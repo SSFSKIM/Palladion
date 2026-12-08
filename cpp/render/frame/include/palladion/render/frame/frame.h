@@ -5,7 +5,8 @@
 // Reads. Exactly what FD6 lets a delegate read: the snapshot (root FrameSnapshot), the resolved
 // preset given at construction (output size, 3D samples, shutter steps n, view and output transform,
 // Tier-0 mode, the resolved variant of `tier1.transparency`), the resources the snapshot names by
-// hash (MeshData for Tier-1 draws, PathData for overlay paths) through FrameInput::resources, and the
+// hash (MeshData and ExprGraph kernels for Tier-1 draws, PathData for overlay paths) through
+// FrameInput::resources, and the
 // device. No package, timeline, frame index or clock; blobs are not read in K6.a.
 //
 // Does, per frame. Validates the snapshot (validate_snapshot with n); Tier 0 builds the overlay's
@@ -64,20 +65,24 @@
 //   at construction  FRAME_OUTPUT_TRANSFORM_UNAVAILABLE (not "sRGB"), FRAME_SAMPLES_UNSUPPORTED (not 4)
 //   at submit        SNAPSHOT_INVALID; FRAME_OVERLAY_INVALID; FRAME_OVERLAY_TOO_LARGE (Y5TooLarge);
 //                    on a frame with Tier-1 content: FRAME_VARIANT_UNAVAILABLE (the resolved preset's
-//                    `tier1.transparency` is not `abuf_px_cs`), TIER1_KERNEL_GEOMETRY_UNSUPPORTED,
-//                    TIER1_CARD_UNSUPPORTED (a card with draws), TIER1_LIGHTS_EXCEEDED (more than 8),
-//                    TIER1_DRAWS_EXCEEDED (more than 65535), TIER1_RESOURCE_INVALID (a mesh missing or
-//                    malformed); on a frame with SceneReferred content (the only content whose pixels
+//                    `tier1.transparency` is neither `abuf_px_cs` nor `tile`),
+//                    TIER1_CARD_UNSUPPORTED (a card draw that is a stroke, has a paint other than a
+//                    solid one, a colour or opacity outside [0, 1], no transform or geometry, or
+//                    more than 65535 on a card), TIER1_LIGHTS_EXCEEDED (more than 8),
+//                    TIER1_DRAWS_EXCEEDED (more than 65535 draws and cards), TIER1_RESOURCE_INVALID
+//                    (a mesh, a path or an ExprGraph kernel missing or malformed), TIER1_KERNEL_GEOMETRY_INVALID (a
+//                    KernelGeometry the expression pre-pass refuses); on a frame with SceneReferred content (the only content whose pixels
 //                    read it): FRAME_VIEW_TRANSFORM_UNAVAILABLE, naming the view transform. A frame of
 //                    overlays, background and DisplayReferred draws renders under any view transform.
 //   at finish        TIER1_POOL_EXHAUSTED: the frame cannot be made exact within one storage binding;
 //                    TIER1_LAYERS_EXCEEDED: a pixel's transparency list is longer than 4096 fragments.
 // Every refusal at submit (a Refused thrown by submit itself; a capture's never escapes as one, see
 // FrameLost), and the std::logic_error for a slot whose frame is unfinished, comes before the frame
-// takes its slot (FRAME_OVERLAY_TOO_LARGE as Tier 0 records, before the slot is
-// taken): the slot rotation is as it was, nothing is recorded and no encoder is open. A refusal at
-// finish ends that ticket. Any other exception once the slot is taken (a capture that throws, above;
-// a device failure) consumes the slot the same way, with the frame's encoder submitted.
+// takes its slot: every limit (Tier 0's binding, the pre-pass's jobs) is checked before anything is
+// recorded, so the slot rotation is as it was, nothing is recorded and no encoder is open. A refusal
+// at finish ends that ticket. Any other exception once the slot is taken (a capture that throws,
+// above; a device failure, std::runtime_error, a pre-pass job the device fails included) consumes
+// the slot the same way, with the frame's encoder submitted.
 // Construction throws std::runtime_error when the device cannot run the passes.
 #pragma once
 #include <cstdint>
@@ -128,6 +133,16 @@ struct FrameStats {
   std::uint64_t unresolved = 0;    // unresolved pixels of the busiest step
   std::uint32_t max_layers = 0;    // most translucent layers at one sample
   std::uint32_t bands = 0;         // A-buffer bands of the last recording
+  std::uint64_t cpu_submit_ns = 0; // CPU time in submit: validation, Tier-1 preparation, Tier 0's strips,
+                                   // recording, and the device's submit
+  std::uint64_t gpu_ns = 0;        // GPU time of the last recording, its first command to its last: only with
+                                   // FrameOptions::profile on a device whose timestamps bracket work (rhi
+                                   // Caps::timestamps), else 0
+  std::uint64_t composite_gpu_ns = 0;  // of that, the composite passes' GPU time, each step's pass between
+                                       // timestamps of its own, summed over the steps: under gpu_ns's
+                                       // conditions and not on Metal, whose RHI timestamps (the command
+                                       // buffer's) do not bracket one pass; else 0
+  std::uint64_t tier1_bytes = 0;   // Tier 1's device memory after the frame (tier1::Tier1Pass::device_bytes)
 };
 
 struct FrameOutput {
@@ -149,6 +164,11 @@ struct FrameOptions {
   int worker_threads = -1;          // Tier 0's strip builder; -1: the preset's tuning.worker_threads (0: one per core)
   tier1::Limits limits;             // Tier 1's pool sizes and binding limit (tests provoke overflow with small ones)
   std::uint64_t overlay_binding_limit = 0;  // Tier 0's binding limit (0: the device's)
+  // GPU timestamps around each recording, for FrameStats::gpu_ns (timing tools: pld-w3d). Off by
+  // default, so timing never touches rendering: a frame finished after 256 later submissions of the
+  // device has lost its timestamps (rhi.h, readTimestamps), and reading them then counts a device
+  // error; with this off nothing is read.
+  bool profile = false;
 };
 
 // A frame read back to the CPU (tests, readback sinks).

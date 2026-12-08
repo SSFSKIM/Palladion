@@ -1,6 +1,20 @@
 # cpp/render/frame/ — owner K6 (C1 FD2): the frame entry point (palladion/render/frame/frame.h):
 # Tier 0's overlay, Tier 1's 3D pass (cpp/render/tier1) and the composite of FD10, with the table of
 # view transforms. Its tests cover Tier 1 as well.
+
+# pld-ocio-views: the build step that writes OpenColorIO's GPU code for the view transforms
+# (shaders/frame/CMakeLists.txt runs it). It links the lock's shared OpenColorIO and runs only at
+# build time: nothing that renders links OpenColorIO, and what the views compute reaches the
+# rendering executable as generated code and tables (FD6).
+find_package(OpenColorIO CONFIG REQUIRED)
+add_executable(pld-ocio-views tools/pld_ocio_views.cpp)
+target_compile_options(pld-ocio-views PRIVATE -Wall -Wextra)
+target_link_libraries(pld-ocio-views PRIVATE OpenColorIO::OpenColorIO pld_ir)
+
+# The committed contrast table of the AgX view is what its script writes (colour/NOTICE.md).
+add_test(NAME pld_render_frame_agx_contrast
+  COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/colour/make_agx_contrast.py" --check)
+
 pld_library(pld_render_frame
   SOURCES src/frame.cpp
   DEPS pld_frame_shaders
@@ -15,14 +29,18 @@ target_link_libraries(pld_closedform_k6 PUBLIC pld_closedform)
 pld_library(pld_render_frame_testing SOURCES testing/closedform_render.cpp PUBLIC_DEPS pld_render_frame pld_closedform)
 target_include_directories(pld_render_frame_testing PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/testing")
 
-pld_test(pld_render_frame_test SOURCES tests/frame_test.cpp DEPS pld_render_frame pld_closedform_k6 pld_closedform_s3)
+pld_test(pld_render_frame_test SOURCES tests/frame_test.cpp DEPS pld_render_frame pld_frame_shaders pld_closedform_k6 pld_closedform_s3)
+target_compile_definitions(pld_render_frame_test PRIVATE PLD_FRAME_VIEWS_DEPFILE="${CMAKE_BINARY_DIR}/shaders/frame/generated/views.d"
+  PLD_OCIO_VIEWS_TOOL="$<TARGET_FILE:pld-ocio-views>" PLD_FRAME_COLOUR_DIR="${CMAKE_CURRENT_SOURCE_DIR}/colour")
+add_dependencies(pld_render_frame_test pld-ocio-views)
 
 # Every closed-form fixture and the standing checks (derived synchronisation against oracle mode,
 # frames in flight, pool overflow, the float64 recomputation, entity fields kept out of colour) on
 # every backend this host has, under its validation with zero errors (FD2); run by K0's gpu-smoke
 # (`ctest -L gpu`). Without a device it skips, unless PALLADION_REQUIRE_GPU=1.
 pld_test(pld_render_frame_gpu_test SOURCES tests/frame_gpu_test.cpp
-  DEPS pld_render_frame_testing pld_closedform_k6 pld_closedform_s3 LABELS gpu)
+  DEPS pld_render_frame_testing pld_closedform_k6 pld_closedform_s3 pld_reference_ocio pld_typeset LABELS gpu)
+target_compile_definitions(pld_render_frame_gpu_test PRIVATE PLD_FRAME_COLOUR_DIR="${CMAKE_CURRENT_SOURCE_DIR}/colour")
 if(APPLE)
   # Metal reads its validation switches when the process starts; Vulkan on macOS is KosmicKrisp in
   # a process of its own (it runs on Metal, and under Metal's debug layer it crashes).

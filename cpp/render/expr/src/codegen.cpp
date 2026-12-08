@@ -125,6 +125,7 @@ struct Walker {
         case ExprOp::Const: break;  // skipped above
         case ExprOp::Time:
         case ExprOp::RuntimeInput:
+        case ExprOp::Read:
           r.v = T.load(Buf::Leaves, T.bin(Bin::IAdd, leaf_base, T.ulit(L.leaf_slot[x])));
           break;
         case ExprOp::Param:

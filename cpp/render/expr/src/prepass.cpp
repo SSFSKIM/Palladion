@@ -249,26 +249,21 @@ struct Prepass::Impl {
     return b != nullptr;
   }
 
-  Outputs record(rhi::CommandEncoder& enc, Surface& s, std::uint32_t mode, const Grid& grid,
-                 std::span<const float> uv, std::span<const float> leaves, bool surface_normal) {
-    Outputs o;
-    auto refuse = [&](std::string why) {
-      Outputs r;
-      r.error = std::move(why);
-      return r;
-    };
-    if (s.owner != id) return refuse("the surface was prepared by another pre-pass (its evaluator and kernels are that one's)");
+  /// Why the job would be refused (empty: it would not be), its sizes in `o`. Records nothing;
+  /// under Kernel it waits for the surface's kernel, as record would.
+  std::string check(const Surface& s, std::uint32_t mode, const Grid& grid, std::span<const float> uv,
+                    std::span<const float> leaves, bool surface_normal, Outputs& o) {
+    if (s.owner != id) return "the surface was prepared by another pre-pass (its evaluator and kernels are that one's)";
     if (mode == abi::kModePoints && uv.size() % 2 != 0)
-      return refuse("the explicit points hold " + std::to_string(uv.size()) + " coordinates, not (u, v) pairs");
+      return "the explicit points hold " + std::to_string(uv.size()) + " coordinates, not (u, v) pairs";
     const std::uint64_t samples = mode == abi::kModeGrid ? std::uint64_t(grid.u) * grid.v : uv.size() / 2;
     if (mode == abi::kModeGrid && samples != 0 && !grid_size_ok(grid.u, grid.v, surface_normal))
-      return refuse(std::string("a ") +
-                    (surface_normal ? "surface's grid is at least 2 x 2" : "curve's grid is at least 2 x 1") +
-                    " samples (abi.h), not " + std::to_string(grid.u) + " x " + std::to_string(grid.v));
+      return std::string("a ") + (surface_normal ? "surface's grid is at least 2 x 2" : "curve's grid is at least 2 x 1") +
+             " samples (abi.h), not " + std::to_string(grid.u) + " x " + std::to_string(grid.v);
     const std::uint32_t lc = s.leaf_count;
     if (lc == 0 ? !leaves.empty() : (leaves.empty() || leaves.size() % lc != 0))
-      return refuse("the leaves hold " + std::to_string(leaves.size()) + " values, not leaf_count (" +
-                    std::to_string(lc) + ") per shutter step");
+      return "the leaves hold " + std::to_string(leaves.size()) + " values, not leaf_count (" + std::to_string(lc) +
+             ") per shutter step";
     const std::uint64_t steps = lc == 0 ? 1 : leaves.size() / lc;
     const std::uint64_t cells =
         mode == abi::kModeGrid && surface_normal && samples != 0 ? std::uint64_t(grid.u - 1) * (grid.v - 1) : 0;
@@ -283,23 +278,33 @@ struct Prepass::Impl {
     for (const auto& [name, n] : {std::pair{"leaves", leaves.size()}, std::pair{"tape or constants", s.aux.size()},
                                   std::pair{"explicit points", uv.size()}})
       if (4 * std::uint64_t(n) > limit)
-        return refuse("the pre-pass's " + std::string(name) + " are " + std::to_string(4 * std::uint64_t(n)) +
-                      " bytes, over the largest storage binding, " + std::to_string(limit) + " bytes");
+        return "the pre-pass's " + std::string(name) + " are " + std::to_string(4 * std::uint64_t(n)) +
+               " bytes, over the largest storage binding, " + std::to_string(limit) + " bytes";
     if (!over.empty())
-      return refuse("the pre-pass job of " + std::to_string(samples) + " samples x " + std::to_string(steps) +
-                    " steps (" + std::to_string(bytes) + " bytes of output) is " + over);
+      return "the pre-pass job of " + std::to_string(samples) + " samples x " + std::to_string(steps) + " steps (" +
+             std::to_string(bytes) + " bytes of output) is " + over;
     o.steps = static_cast<std::uint32_t>(steps);
     o.count = static_cast<std::uint32_t>(samples);
     o.cells = static_cast<std::uint32_t>(cells);
     o.derivatives = s.derivatives;
+    // The evaluator last: under Kernel this waits for the kernel; a rejected one is refused.
+    if (s.kernel && o.count != 0 && !pipeline(*s.kernel)) return s.kernel->error;
+    return {};
+  }
 
-    // The evaluator first: under Kernel this waits for the kernel, and a rejected one
-    // records nothing.
-    rhi::ComputePipeline* eval = interp;
-    if (s.kernel && o.count != 0) {
-      eval = pipeline(*s.kernel);
-      if (!eval) return refuse(s.kernel->error);
-    }
+  Outputs record(rhi::CommandEncoder& enc, Surface& s, std::uint32_t mode, const Grid& grid,
+                 std::span<const float> uv, std::span<const float> leaves, bool surface_normal) {
+    Outputs o;
+    auto refuse = [&](std::string why) {
+      Outputs r;
+      r.error = std::move(why);
+      return r;
+    };
+    // Every refusal of the job is check's: add a new limit there. Nothing below refuses but the
+    // device itself (a buffer, bind group or pass it does not create).
+    if (std::string why = check(s, mode, grid, uv, leaves, surface_normal, o); !why.empty()) return refuse(std::move(why));
+    rhi::ComputePipeline* eval = s.kernel && o.count != 0 ? pipeline(*s.kernel) : interp;
+    const std::uint32_t lc = s.leaf_count;
 
     using namespace rhi;
     BufferSet& b = s.buffers;
@@ -447,7 +452,7 @@ std::shared_ptr<Surface> Prepass::prepare(const eval::Graph& kernel, const schem
   if (!s) return nullptr;
   if (s->leaf_count != g.leaf_count()) {
     error = "the KernelGeometry's leaf_count is " + std::to_string(g.leaf_count()) + ", but its kernel has " +
-            std::to_string(s->leaf_count) + " Time and RuntimeInput nodes";
+            std::to_string(s->leaf_count) + " Time, RuntimeInput and Read nodes";
     return nullptr;
   }
   if (!grid_size_ok(g.u_samples(), g.v_samples(), true)) {
@@ -470,18 +475,33 @@ bool Prepass::ready(const Surface& s) const {
   return s.kernel->created;
 }
 
+namespace {
+// A KernelGeometry's grid and leaves.
+Grid grid_of(const schema::KernelGeometry& g) {
+  Grid grid;
+  grid.u = g.u_samples();
+  grid.v = g.v_samples();
+  if (const schema::Vec4f* d = g.domain()) grid.u0 = d->x(), grid.u1 = d->y(), grid.v0 = d->z(), grid.v1 = d->w();
+  return grid;
+}
+std::span<const float> leaves_of(const schema::KernelGeometry& g) {
+  return g.params() ? std::span(g.params()->data(), g.params()->size()) : std::span<const float>();
+}
+}  // namespace
+
+std::string Prepass::check(const Surface& s, const Grid& grid, std::span<const float> leaves) const {
+  Outputs o;
+  return impl_->check(s, abi::kModeGrid, grid, {}, leaves, s.surface_normal, o);
+}
+
+std::string Prepass::check(const Surface& s, const schema::KernelGeometry& g) const { return check(s, grid_of(g), leaves_of(g)); }
+
 Outputs Prepass::record(rhi::CommandEncoder& enc, Surface& s, const Grid& grid, std::span<const float> leaves) {
   return impl_->record(enc, s, abi::kModeGrid, grid, {}, leaves, s.surface_normal);
 }
 
 Outputs Prepass::record(rhi::CommandEncoder& enc, Surface& s, const schema::KernelGeometry& g) {
-  Grid grid;
-  grid.u = g.u_samples();
-  grid.v = g.v_samples();
-  if (const schema::Vec4f* d = g.domain()) grid.u0 = d->x(), grid.u1 = d->y(), grid.v0 = d->z(), grid.v1 = d->w();
-  std::span<const float> leaves;
-  if (g.params()) leaves = std::span(g.params()->data(), g.params()->size());
-  return record(enc, s, grid, leaves);
+  return record(enc, s, grid_of(g), leaves_of(g));
 }
 
 Outputs Prepass::record_points(rhi::CommandEncoder& enc, Surface& s, std::span<const float> uv,

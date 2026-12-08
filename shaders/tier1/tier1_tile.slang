@@ -1,0 +1,135 @@
+// The Metal tile variant of Tier 1's transparency (`tile`, S3's `tiler`; tier1.h states the path),
+// as far as Slang can say it. Slang has no framebuffer fetch, raster order groups, imageblocks or
+// tile kernels, so that pass's entry points are hand-written MSL in cpp/render/tier1/src/tile_mtl.mm,
+// appended to this module's Metal output: they hold storage and plumbing only, and everything a
+// fragment or a sample computes comes from the functions below, which are the shared path's own
+// (tier1_geometry.slang, tier1_list.slang), so the two variants' Y10 have one source.
+//
+// The MSL calls these by their emitted names (`<name>_0`, a trailing KernelContext_0 pointer when
+// they read gScene or gCard; the MSL binds gScene at buffer 0 and gCard, tier1_card.slang's, at 1). Hence: every export takes and returns scalars and vectors only (Slang passes a
+// struct by pointer and renames its fields), is [noinline] (tileSampleDepth aside), and has a name
+// unique in the module; one
+// called from the tile kernel takes no derivative.
+#include "tier1_geometry.slang"
+#include "tier1_list.slang"
+#include "tier1_card.slang"
+
+// ---- fragment stage ---------------------------------------------------------------------------
+
+// The depth plane of a fragment (msaa.slang's depthPlane, its arithmetic restated) at pixel p's
+// centre, as tier1_build.slang's buildNode evaluates it. The slopes come from the caller: the
+// derivatives of tileNdcZ taken in the fragment function's own body, since on Apple GPUs a
+// derivative taken inside a function the fragment calls is wrong on pixels a primitive covers in
+// part when the fragment runs per sample (found at K6.b: the glow's diagonal in k6-partial-coverage).
+[noinline]
+float tileNdcZ(float4 clip) { return clip.z / clip.w; }
+
+[noinline]
+float tileCentreDepth(float4 clip, float2 slope, int2 p) {
+    float3 ndc = clip.xyz / clip.w;
+    float2 viewport = float2(gScene.step.size.xy);
+    DepthPlane dp;
+    dp.at = float3((ndc.x * 0.5 + 0.5) * viewport.x, (0.5 - ndc.y * 0.5) * viewport.y, ndc.z);
+    dp.slope = slope;
+    return depthAt(dp, float2(p) + 0.5);
+}
+
+// Left to the Metal compiler to inline, unlike the other exports: called from the hand-written
+// fsTileCard as a function of its own, it makes Metal's shader validation abort the process inside
+// MetalTools (a nil inserted while decoding a report, K6.b report), though it touches no memory.
+float tileSampleDepth(float centre, float2 slope, uint s) { return sampleDepthAt(centre, slope, s); }
+
+// A translucent fragment as the build stores it: (key, colour rg, colour ba), the colour
+// premultiplied (display-linear, or pre-exposed radiance) as four halves.
+[noinline]
+uint3 tileTranslucent(float4 pos, float4 clip, float3 world, float3 nrm, uint draw, bool front) {
+    VSOut i;
+    i.pos = pos; i.clip = clip; i.world = world; i.nrm = nrm; i.draw = draw;
+    float4 c = shade(i, front);
+    return uint3(draw << 16, packHalf2(c.r, c.g), packHalf2(c.b, c.a));
+}
+
+// A card fragment as the build stores it: (key, colour rg, colour ba), and 1 when it adds a layer
+// (tier1_card.slang's cardLayerKept); its colour tier1_card.slang's cardColour. d: ddx(local),
+// ddy(local), taken in the fragment function's own body.
+[noinline]
+uint4 tileCard(uint gi, float2 local, float4 d, float3 world, bool front) {
+    float4 c = cardColour(gi, local, d, world, front);
+    uint4 meta = gCard.glyphs[gi].meta;
+    return uint4((meta.x << 16) | meta.y, packHalf2(c.r, c.g), packHalf2(c.b, c.a), cardLayerKept(c) ? 1u : 0u);
+}
+
+// An opaque fragment as the tile header keeps it: its colour as the opaque pass's target would hold
+// it (tier1_opaque.slang's fsOpaque) in three halves, and its draw + 1: (r | g << 16, b | (draw + 1) << 16).
+[noinline]
+uint2 tileOpaque(float3 world, float3 nrm, uint draw, bool front) {
+    DrawRec d = gScene.draws[draw];
+    float3 c = (d.meta.x & kFlagDisplay) != 0 ? d.base.rgb : sceneRadiance(d, world, nrm, front);
+    return uint2(packHalf2(c.r, c.g), f2h(c.b) | ((draw + 1u) << 16));
+}
+
+// ---- tile stage -------------------------------------------------------------------------------
+
+// The step's sizes (width, height, node capacity, store capacity) and its band (first row, lights,
+// end row).
+[noinline]
+uint4 tileSize() { return gScene.step.size; }
+[noinline]
+uint4 tileBand() { return gScene.step.band; }
+
+// Composites one fragment under the sample's stack; the stack is (O, W) in `ow`, (S, T) in `st`.
+[noinline]
+void tileUnder(uint id, uint rg, uint ba, inout float4 ow, inout float4 st, inout uint front) {
+    Acc a;
+    a.O = ow.xyz; a.W = ow.w; a.S = st.xyz; a.T = st.w; a.front = front;
+    Frag f;
+    f.z = 0; f.id = id; f.rg = rg; f.ba = ba;
+    under(a, f);
+    ow = float4(a.O, a.W); st = float4(a.S, a.T); front = a.front;
+}
+
+// Ends the sample's stack with the header's opaque surface, or the background; the sample's words.
+[noinline]
+uint4 tileEndStack(uint hx, uint hy, inout float4 ow, inout float4 st, inout uint front) {
+    Acc a;
+    a.O = ow.xyz; a.W = ow.w; a.S = st.xyz; a.T = st.w; a.front = front;
+    uint od = hy >> 16;
+    float3 opaque = float3(unpackHalf2(hx), h2f(hy & 0xFFFFu));
+    bool scene = od != 0u && (gScene.draws[od - 1u].meta.x & kFlagDisplay) == 0;
+    uint4 w = endStack(a, od, opaque, scene, gScene.step.background.rgb);
+    ow = float4(a.O, a.W); st = float4(a.S, a.T); front = a.front;
+    return w;
+}
+
+// The entity-table slot of a key (tier1_scene.slang).
+[noinline]
+uint tileEntitySlot(uint key) { return entitySlot(key); }
+
+[noinline]
+float4 tileCombine(uint4 w0, uint4 w1, uint4 w2, uint4 w3, out float3 s, out uint differ) {
+    float4 ow;
+    bool d;
+    combineSamples(w0, w1, w2, w3, ow, s, d);
+    differ = d ? 1u : 0u;
+    return ow;
+}
+
+// Exists so that slangc emits the functions above; no pipeline is made from it.
+[shader("fragment")]
+float4 fsTileExports(VSOut i, bool front : SV_IsFrontFace, uint s : SV_SampleIndex) : SV_Target0 {
+    float nz = tileNdcZ(i.clip);
+    float2 slope = float2(ddx(nz), ddy(nz));
+    float zc = tileCentreDepth(i.clip, slope, int2(i.pos.xy));
+    uint3 t = tileTranslucent(i.pos, i.clip, i.world, i.nrm, i.draw, front);
+    uint2 o = tileOpaque(i.world, i.nrm, i.draw, front);
+    float z = tileSampleDepth(zc, slope, s);
+    float4 ow = float4(0), st = float4(0, 0, 0, 1);
+    uint fr = kNoDraw;
+    tileUnder(t.x, t.y, t.z, ow, st, fr);
+    uint4 w = tileEndStack(o.x, o.y, ow, st, fr);
+    float3 sm;
+    uint differ;
+    float4 r = tileCombine(w, w, w, w, sm, differ);
+    uint4 cd = tileCard(i.draw, i.world.xy, float4(i.nrm.xy, i.nrm.xy), i.world, front);
+    return r + float4(sm, z) + float4(tileSize() + tileBand() + cd) + float(differ + fr + tileEntitySlot(fr));
+}

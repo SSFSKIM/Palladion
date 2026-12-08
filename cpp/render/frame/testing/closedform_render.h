@@ -17,9 +17,12 @@ const rhi::VariantRegistry& registry();
 
 // A fixture's preset (root Preset, preferences left empty: closedform.h) with the registry's
 // preference lines, resolved for `device`; throws std::runtime_error naming why it does not resolve.
-rhi::ResolvedPreset resolve(std::span<const std::uint8_t> preset, const rhi::Caps& device);
+// A non-empty `transparency` replaces the lines of tier1.transparency with that one variant, so a
+// test or a tool renders with the variant it names (the preset chooses: FD8).
+rhi::ResolvedPreset resolve(std::span<const std::uint8_t> preset, const rhi::Caps& device, std::string_view transparency = {});
 
 // Renders a closed-form input through a FrameRenderer made for its preset, with the entity buffer.
-reference::closedform::Rendered render(rhi::Device& device, const reference::closedform::RenderInput& in, FrameOptions options = {});
+reference::closedform::Rendered render(rhi::Device& device, const reference::closedform::RenderInput& in, FrameOptions options = {},
+                                       std::string_view transparency = {});
 
 }  // namespace palladion::render::frame::testing

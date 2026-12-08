@@ -92,6 +92,15 @@ def hello(build_id: str, client: str) -> bytes:
 
 
 def submit(request: int, job: str, roots: dict[str, str], payload: bytes, resource_sizes: list[int]) -> bytes:
+    # The limits first, before anything is encoded: the payload, the strings and the sizes
+    # alone are a lower bound on the message (the frame check after encoding is exact).
+    floor = (len(payload) + len(job.encode()) + sum(len(v.encode()) for v in roots.values() if v)
+             + 8 * len(resource_sizes))
+    if floor > MAX_MESSAGE:
+        raise ProtocolError(f"a message of at least {floor} bytes is over the limit of {MAX_MESSAGE}")
+    for size in resource_sizes:
+        if size > MAX_RESOURCE:
+            raise ProtocolError(f"a resource of {size} bytes is over 4 GiB")
     b = flatbuffers.Builder(256 + len(payload))
     strings = {k: b.CreateString(v) for k, v in roots.items() if v}
     w.RootsStart(b)

@@ -10,6 +10,7 @@
 #include "palladion/eval/morph_bake.h"
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/properties.h"
+#include "palladion/eval/reads.h"
 #include "palladion/eval/time.h"
 #include "palladion/ir/schema.h"
 
@@ -267,22 +268,50 @@ bool refuse_v1_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   bool ok = true;
   const schema::Composition* comp = pkg.composition();
   if (comp == nullptr) return true;
-  if (comp->reads() && comp->reads()->size())
-    ok = unimplemented(d, "Composition.reads: a read of another node is not evaluated yet (C3 V1, M2)") && ok;
-  if (const auto* g = comp->expr(); g && g->nodes())
-    for (std::uint32_t i = 0; i < g->nodes()->size(); ++i)
-      if (g->nodes()->Get(i)->op() == schema::ExprOp::Read) {
-        ok = unimplemented(d, "expression node " + std::to_string(i) +
-                                  ": a Read leaf is not evaluated yet (C3 V1, M2)") && ok;
+  if (const auto* reads = comp->reads())
+    for (std::uint32_t r = 0; r < reads->size(); ++r)
+      if (reads->Get(r)->captured()) {
+        ok = unimplemented(d, "Composition.reads[" + std::to_string(r) +
+                                  "]: a captured read is not evaluated yet (C3 V1, M3)") && ok;
         break;
       }
-  if (const auto* nodes = comp->nodes())
-    for (std::uint32_t i = 0; i < nodes->size(); ++i)
-      if (nodes->Get(i)->kind_type() == schema::NodeKind::Tracker) {
-        ok = unimplemented(d, "node " + std::to_string(i) + ": a Tracker is not evaluated yet (C3 V1, M2)") && ok;
-        break;
+  // A spring's bake evaluates its track's values without the scene: a read on a
+  // track that holds a spring waits for the bake order (C3 V1, M4).
+  if (const auto* tracks = comp->tracks(); tracks && comp->reads() && comp->reads()->size()) {
+    const Graph graph = from_schema(comp->expr());
+    for (std::uint32_t t = 0; t < tracks->size(); ++t) {
+      const schema::Track& tr = *tracks->Get(t);
+      bool spring = false;
+      std::vector<std::uint32_t> roots;
+      auto add = [&](schema::Value type, const void* v) {
+        if (type == schema::Value::ExprRef && static_cast<const schema::ExprRef*>(v)->outputs())
+          for (std::uint32_t o : *static_cast<const schema::ExprRef*>(v)->outputs()) roots.push_back(o);
+      };
+      for (std::uint32_t c = 0; tr.clips() && c < tr.clips()->size(); ++c) {
+        const schema::Clip& clip = *tr.clips()->Get(c);
+        if (const auto* sp = clip.content_as_Spring()) {
+          spring = true;
+          add(sp->target_type(), sp->target());
+        } else if (const auto* tw = clip.content_as_Tween()) {
+          add(tw->from_type(), tw->from());
+          add(tw->to_type(), tw->to());
+          if (tw->rate() != kNone) roots.push_back(tw->rate());
+        } else if (const auto* ec = clip.content_as_ExprClip(); ec && ec->value() && ec->value()->outputs()) {
+          for (std::uint32_t o : *ec->value()->outputs()) roots.push_back(o);
+        }
       }
-  ok = refuse_property(pkg, schema::PropertyId::Value, "C3 V1, M2", d) && ok;
+      if (const auto* nodes = comp->nodes(); nodes && tr.node() < nodes->size())
+        if (const auto* props = nodes->Get(tr.node())->properties())
+          for (const schema::Property* p : *props)
+            if (p->id() == tr.property()) add(p->value_type(), p->value());
+      roots.erase(std::remove_if(roots.begin(), roots.end(), [&](std::uint32_t o) { return o >= graph.nodes.size(); }),
+                  roots.end());
+      if (spring && !reads_of(graph, roots).empty())
+        ok = unimplemented(d, "track " + std::to_string(t) +
+                                  ": a spring on a track whose values read another node is not baked yet (C3 V1, M4)") &&
+             ok;
+    }
+  }
   ok = refuse_property(pkg, schema::PropertyId::StrokeScale, "C3 V1, M4", d) && ok;
   ok = refuse_property(pkg, schema::PropertyId::Geometry, "C3 V1, M3", d) && ok;
   each_clip(pkg, [&](std::uint32_t t, std::uint32_t c, const schema::Clip& clip) {
@@ -371,11 +400,16 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   const Graph graph = from_schema(comp->expr());
   const std::uint32_t inputs = pkg.runtime_inputs() ? pkg.runtime_inputs()->size() : 0;
   std::string error;
-  const std::vector<NodeFacts> facts = validate(graph, inputs, error);
-  if (facts.empty() && !graph.nodes.empty()) {
+  const std::vector<NodeFacts> own = validate(graph, inputs, error);
+  if (own.empty() && !graph.nodes.empty()) {
     diagnostics.add(ir::code("PACKAGE_INVALID"), error);
     return false;
   }
+  // Binding times through reads (reads.h), and the order they need: a cycle of
+  // reads is EXPR_READ_CYCLE.
+  const auto through = facts_through_reads(pkg, graph, own, diagnostics);
+  if (!through || !read_graph(pkg, graph, diagnostics)) return false;
+  const std::vector<NodeFacts>& facts = *through;
   bool ok = true;
   Walker walker([&](std::span<const std::uint32_t> outputs, const Context& ctx) {
     auto invalid = [&](const std::string& what) {
@@ -397,11 +431,22 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
         std::string input = "a runtime input";
         if (slot && pkg.runtime_inputs() && pkg.runtime_inputs()->Get(*slot)->name())
           input = "runtime input '" + pkg.runtime_inputs()->Get(*slot)->name()->str() + "'";
+        else if (!slot && f.has_read)
+          input = "a runtime input, through what it reads of another node";
         ir::Diagnostic& d = diagnostics.add(
             ir::code("RUNTIME_INPUT_IN_BAKED_SINK"),
             ctx.sink + " is baked at build, but its value (" + ctx.path.substr(1) + ") depends on " + input +
                 (f.has_time ? " and on time" : "") +
                 ". Make it independent of the runtime input, or drive a property evaluated at run time.");
+        locate(d, pkg, ctx);
+        ok = false;
+        return;
+      }
+      if (!ctx.sink.empty() && f.has_read) {  // the bake that reads the scene: C3 V1, M4
+        ir::Diagnostic& d = diagnostics.add(
+            ir::code("SCHEMA_MEMBER_UNIMPLEMENTED"),
+            ctx.sink + " is baked at build, and its value (" + ctx.path.substr(1) +
+                ") reads another node, which a bake does not evaluate yet (C3 V1, M4)");
         locate(d, pkg, ctx);
         ok = false;
         return;

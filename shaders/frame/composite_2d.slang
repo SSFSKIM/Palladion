@@ -1,4 +1,5 @@
 // The composite of a frame with no Tier-1 content (composite_common.slang).
+#define COMPOSITE_BACKDROP 0
 #include "composite_common.slang"
 
 // A frame whose Tier-1 section is empty: the background is the backdrop (W' = S' = 0).

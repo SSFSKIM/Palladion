@@ -1,0 +1,458 @@
+#include "palladion/eval/reads.h"
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <limits>
+#include <queue>
+#include <set>
+#include <unordered_map>
+
+#include "palladion/eval/properties.h"
+#include "palladion/eval/scene.h"
+
+namespace palladion::eval {
+
+namespace {
+
+namespace S = palladion::schema;
+
+constexpr std::uint32_t kProps = std::uint32_t(kPropertyCount);
+constexpr std::uint32_t kStepsPerNode = kProps + 3;  // properties, transform, paint, geometry
+
+/// What a node's world transform is made of (with its parent's world).
+constexpr S::PropertyId kTransformProps[] = {S::PropertyId::Translation, S::PropertyId::Rotation,
+                                             S::PropertyId::Angle, S::PropertyId::Scale};
+/// What its inherited paint state is made of (with its parent's).
+constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::PropertyId::Opacity,
+                                         S::PropertyId::StrokeScale};
+/// The properties that can change a node's points (path operations, morph), with its
+/// world transform and its geometry's own expressions: what a box read depends on.
+constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
+                                            S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
+                                            S::PropertyId::Geometry};
+
+void append(std::vector<std::uint32_t>& out, const S::ExprRef* ref) {
+  if (ref && ref->outputs()) out.insert(out.end(), ref->outputs()->begin(), ref->outputs()->end());
+}
+void append(std::vector<std::uint32_t>& out, S::Value type, const void* v) {
+  if (type == S::Value::ExprRef) append(out, static_cast<const S::ExprRef*>(v));
+}
+void append_node(std::vector<std::uint32_t>& out, std::uint32_t n) {
+  if (n != kNone) out.push_back(n);
+}
+
+/// The expressions of a package, by what evaluation computes from them.
+struct Roots {
+  /// (node, property) -> the expressions of its base value and of every clip on it.
+  std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> property;
+  /// Whether (node, property) has a track with clips.
+  std::unordered_map<std::uint64_t, bool> tracked;
+  /// node -> the expressions of its geometry.
+  std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> geometry;
+
+  static std::uint64_t key(std::uint32_t node, S::PropertyId p) { return std::uint64_t(node) * kProps + std::uint32_t(p); }
+
+  explicit Roots(const S::Composition& comp) {
+    const auto* nodes = comp.nodes();
+    for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+      const S::Node& n = *nodes->Get(i);
+      if (const auto* props = n.properties())
+        for (const S::Property* p : *props)
+          if (std::uint32_t(p->id()) < kProps) append(property[key(i, p->id())], p->value_type(), p->value());
+      std::vector<std::uint32_t> g;
+      if (const S::Path2D* path = n.kind_as_Path2D()) {
+        if (const S::ParametricCurve* c = path->source_as_ParametricCurve()) {
+          append_node(g, c->x());
+          append_node(g, c->y());
+          append_node(g, c->z());
+        } else if (const S::ExprPath* e = path->source_as_ExprPath()) {
+          append(g, e->points());
+        }
+      } else if (const S::Surface* s = n.kind_as_Surface()) {
+        if (const S::ParametricSurface* ps = s->source_as_ParametricSurface()) {
+          append_node(g, ps->x());
+          append_node(g, ps->y());
+          append_node(g, ps->z());
+        }
+      }
+      if (!g.empty()) geometry[i] = std::move(g);
+    }
+    if (const auto* tracks = comp.tracks())
+      for (const S::Track* tr : *tracks) {
+        if (!nodes || tr->node() >= nodes->size() || std::uint32_t(tr->property()) >= kProps) continue;
+        auto& out = property[key(tr->node(), tr->property())];
+        if (tr->clips() && tr->clips()->size()) tracked[key(tr->node(), tr->property())] = true;
+        for (std::uint32_t c = 0; tr->clips() && c < tr->clips()->size(); ++c) {
+          const S::Clip& clip = *tr->clips()->Get(c);
+          if (const S::Tween* tw = clip.content_as_Tween()) {
+            append(out, tw->from_type(), tw->from());
+            append(out, tw->to_type(), tw->to());
+            append_node(out, tw->rate());
+          } else if (const S::ExprClip* ec = clip.content_as_ExprClip()) {
+            append(out, ec->value());
+          } else if (const S::Spring* sp = clip.content_as_Spring()) {
+            append(out, sp->target_type(), sp->target());
+          } else if (const S::ProgressClip* pc = clip.content_as_ProgressClip()) {
+            append(out, pc->value());
+          } else if (const S::WarpClip* wc = clip.content_as_WarpClip()) {
+            append(out, wc->map());
+          }
+        }
+      }
+  }
+
+  const std::vector<std::uint32_t>& of(std::uint32_t node, S::PropertyId p) const {
+    static const std::vector<std::uint32_t> none;
+    auto it = property.find(key(node, p));
+    return it == property.end() ? none : it->second;
+  }
+  const std::vector<std::uint32_t>& of_geometry(std::uint32_t node) const {
+    static const std::vector<std::uint32_t> none;
+    auto it = geometry.find(node);
+    return it == geometry.end() ? none : it->second;
+  }
+};
+
+std::vector<std::vector<std::uint32_t>> children_of(const S::Composition& comp) {
+  const std::size_t count = comp.nodes() ? comp.nodes()->size() : 0;
+  std::vector<std::vector<std::uint32_t>> out(count);
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const std::int32_t p = comp.nodes()->Get(i)->parent();
+    if (p >= 0 && std::uint32_t(p) < i) out[std::size_t(p)].push_back(i);
+  }
+  return out;
+}
+
+void subtree(std::uint32_t node, std::span<const std::vector<std::uint32_t>> children,
+             std::vector<std::uint32_t>& out) {
+  std::vector<std::uint32_t> stack{node};
+  while (!stack.empty()) {
+    const std::uint32_t x = stack.back();
+    stack.pop_back();
+    out.push_back(x);
+    for (std::uint32_t c : children[x]) stack.push_back(c);
+  }
+}
+
+std::string node_name(const S::Composition& comp, std::uint32_t i) {
+  const S::Node& n = *comp.nodes()->Get(i);
+  std::string s = n.type_name() ? n.type_name()->str() : "node";
+  if (n.key()) s += "[" + n.key()->str() + "]";
+  return s + " (node " + std::to_string(i) + ")";
+}
+
+}  // namespace
+
+std::uint32_t read_components(S::ReadChannel channel, S::PropertyId property) {
+  switch (channel) {
+    case S::ReadChannel::Property: {
+      const PropertyInfo* info = property_info(property);
+      return info ? info->components : 0;
+    }
+    case S::ReadChannel::World: return 16;
+    case S::ReadChannel::AnchorBox:
+    case S::ReadChannel::PointsBox: return 6;
+    default: return 0;
+  }
+}
+
+std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uint32_t> roots) {
+  std::vector<std::uint32_t> out, stack(roots.begin(), roots.end());
+  std::vector<char> seen(graph.nodes.size(), 0);
+  while (!stack.empty()) {
+    const std::uint32_t x = stack.back();
+    stack.pop_back();
+    if (x >= graph.nodes.size() || seen[x]) continue;
+    seen[x] = 1;
+    const ExprNode& n = graph.nodes[x];
+    if (n.op == ExprOp::Read) out.push_back(n.index);
+    for (std::uint32_t o : n.operands()) stack.push_back(o);
+  }
+  std::sort(out.begin(), out.end());
+  out.erase(std::unique(out.begin(), out.end()), out.end());
+  return out;
+}
+
+std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage& pkg, const Graph& graph,
+                                                          std::span<const NodeFacts> base, ir::Diagnostics& d) {
+  std::vector<NodeFacts> facts(base.begin(), base.end());
+  const S::Composition* comp = pkg.composition();
+  const auto* reads = comp ? comp->reads() : nullptr;
+  const std::uint32_t count = reads ? reads->size() : 0;
+  const std::uint32_t nodes = comp && comp->nodes() ? comp->nodes()->size() : 0;
+  auto invalid = [&](const std::string& what) -> std::optional<std::vector<NodeFacts>> {
+    d.add(ir::code("PACKAGE_INVALID"), what);
+    return std::nullopt;
+  };
+  // Parents precede children (a built package is read without the wire's structure
+  // check): the walks below follow them.
+  for (std::uint32_t i = 0; i < nodes; ++i) {
+    const std::int32_t p = comp->nodes()->Get(i)->parent();
+    if (p < -1 || p >= std::int32_t(i))
+      return invalid("node " + std::to_string(i) + "'s parent " + std::to_string(p) + " does not precede it");
+  }
+  for (std::uint32_t r = 0; r < count; ++r) {
+    const S::Read& e = *reads->Get(r);
+    const std::string at = "Composition.reads[" + std::to_string(r) + "]";
+    if (e.node() >= nodes) return invalid(at + ": node " + std::to_string(e.node()) + " does not exist");
+    if (e.channel() > S::ReadChannel::MAX) return invalid(at + ": an unknown channel");
+    if (e.channel() != S::ReadChannel::Property && e.property() != S::PropertyId::Translation)
+      return invalid(at + ": only a Property read names a property (Translation otherwise)");
+    const std::uint32_t n = read_components(e.channel(), e.property());
+    if (e.component() >= n)
+      return invalid(at + ": component " + std::to_string(e.component()) + " of " + std::to_string(n));
+  }
+  for (std::uint32_t i = 0; i < graph.nodes.size(); ++i)
+    if (graph.nodes[i].op == ExprOp::Read && graph.nodes[i].index >= count)
+      return invalid("expression node " + std::to_string(i) + " reads Composition.reads[" +
+                     std::to_string(graph.nodes[i].index) + "], which does not exist");
+  if (count == 0) return facts;
+
+  const Roots roots(*comp);
+  const auto children = children_of(*comp);
+  struct Taint {
+    bool time = false, input = false;
+    bool operator==(const Taint&) const = default;
+  };
+  std::vector<Taint> taint(count);
+  auto of_roots = [&](const std::vector<std::uint32_t>& rs, Taint& t) {
+    for (std::uint32_t o : rs)
+      if (o < facts.size()) {
+        t.time |= facts[o].has_time;
+        t.input |= facts[o].has_runtime_input;
+      }
+  };
+  auto of_property = [&](std::uint32_t node, S::PropertyId p, Taint& t) {
+    if (roots.tracked.count(Roots::key(node, p))) t.time = true;
+    of_roots(roots.of(node, p), t);
+  };
+  auto of_world = [&](std::uint32_t node, Taint& t) {
+    for (std::int32_t m = std::int32_t(node); m >= 0; m = comp->nodes()->Get(std::uint32_t(m))->parent()) {
+      for (S::PropertyId p : kTransformProps) of_property(std::uint32_t(m), p, t);
+      const std::int32_t parent = comp->nodes()->Get(std::uint32_t(m))->parent();
+      if (parent >= 0) {
+        const auto kind = comp->nodes()->Get(std::uint32_t(parent))->kind_type();
+        if (kind == S::NodeKind::FlexContainer || kind == S::NodeKind::GridContainer) t.time = true;  // key poses
+      }
+    }
+  };
+  for (bool changed = true; changed;) {
+    // Facts with each Read leaf carrying its read's binding times; graphs are in
+    // topological order, so one pass propagates them.
+    for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
+      const ExprNode& n = graph.nodes[i];
+      NodeFacts& f = facts[i];
+      f.has_time = base[i].has_time || (n.op == ExprOp::Read && taint[n.index].time);
+      f.has_runtime_input = base[i].has_runtime_input || (n.op == ExprOp::Read && taint[n.index].input);
+      for (std::uint32_t o : n.operands()) {
+        f.has_time |= facts[o].has_time;
+        f.has_runtime_input |= facts[o].has_runtime_input;
+      }
+    }
+    changed = false;
+    for (std::uint32_t r = 0; r < count; ++r) {
+      const S::Read& e = *reads->Get(r);
+      Taint t;
+      switch (e.channel()) {
+        case S::ReadChannel::Property:
+          of_property(e.node(), e.property(), t);
+          break;
+        case S::ReadChannel::World:
+          of_world(e.node(), t);
+          break;
+        default: {
+          std::vector<std::uint32_t> sub;
+          subtree(e.node(), children, sub);
+          for (std::uint32_t m : sub) {
+            for (S::PropertyId p : kGeometryProps) of_property(m, p, t);
+            of_roots(roots.of_geometry(m), t);
+            of_world(m, t);
+          }
+        }
+      }
+      if (!(t == taint[r])) {
+        taint[r] = t;
+        changed = true;
+      }
+    }
+  }
+  return facts;
+}
+
+std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostics& d) {
+  ReadGraph out;
+  const S::Composition* comp = pkg.composition();
+  const std::uint32_t count = comp && comp->nodes() ? comp->nodes()->size() : 0;
+  out.reads_nodes.resize(count);
+  const std::size_t steps = std::size_t(count) * kStepsPerNode;
+  std::vector<EvalStep> natural(steps);
+  for (std::uint32_t i = 0; i < count; ++i) {
+    for (std::uint32_t k = 0; k < kProps; ++k)
+      natural[std::size_t(i) * kStepsPerNode + k] = {EvalStep::Kind::Property, i, S::PropertyId(k), {}};
+    natural[std::size_t(i) * kStepsPerNode + kProps] = {EvalStep::Kind::Transform, i, S::PropertyId::Translation, {}};
+    natural[std::size_t(i) * kStepsPerNode + kProps + 1] = {EvalStep::Kind::Paint, i, S::PropertyId::Translation, {}};
+    natural[std::size_t(i) * kStepsPerNode + kProps + 2] = {EvalStep::Kind::Geometry, i, S::PropertyId::Translation,
+                                                            {}};
+  }
+  const auto* reads = comp ? comp->reads() : nullptr;
+  if (reads == nullptr || reads->size() == 0) {  // node by node, as without reads
+    out.order = std::move(natural);
+    return out;
+  }
+
+  // The live reads of each step's expressions.
+  const Roots roots(*comp);
+  auto live = [&](std::vector<std::uint32_t> rs) {
+    rs.erase(std::remove_if(rs.begin(), rs.end(), [&](std::uint32_t r) { return reads->Get(r)->captured(); }),
+             rs.end());
+    return rs;
+  };
+  for (const auto& [key, rs] : roots.property) {
+    const std::uint32_t node = std::uint32_t(key / kProps), k = std::uint32_t(key % kProps);
+    natural[std::size_t(node) * kStepsPerNode + k].reads = live(reads_of(graph, rs));
+  }
+  for (const auto& [node, rs] : roots.geometry)
+    natural[std::size_t(node) * kStepsPerNode + kProps + 2].reads = live(reads_of(graph, rs));
+
+  // Dependencies: the step indices each waits for.
+  const auto children = children_of(*comp);
+  auto prop = [](std::uint32_t node, S::PropertyId p) { return std::size_t(node) * kStepsPerNode + std::size_t(p); };
+  auto transform = [](std::uint32_t node) { return std::size_t(node) * kStepsPerNode + kProps; };
+  auto paint = [](std::uint32_t node) { return std::size_t(node) * kStepsPerNode + kProps + 1; };
+  auto geometry = [](std::uint32_t node) { return std::size_t(node) * kStepsPerNode + kProps + 2; };
+  std::vector<std::vector<std::uint32_t>> deps(steps);
+  std::vector<std::vector<std::size_t>> read_deps(reads->size());
+  for (std::uint32_t r = 0; r < reads->size(); ++r) {
+    const S::Read& e = *reads->Get(r);
+    switch (e.channel()) {
+      case S::ReadChannel::Property: read_deps[r] = {prop(e.node(), e.property())}; break;
+      case S::ReadChannel::World: read_deps[r] = {transform(e.node())}; break;
+      default: {
+        std::vector<std::uint32_t> sub;
+        subtree(e.node(), children, sub);
+        for (std::uint32_t m : sub) read_deps[r].push_back(geometry(m));  // each after its transform
+      }
+    }
+  }
+  for (std::uint32_t i = 0; i < count; ++i) {
+    for (S::PropertyId p : kTransformProps) deps[transform(i)].push_back(std::uint32_t(prop(i, p)));
+    const std::int32_t parent = comp->nodes()->Get(i)->parent();
+    for (S::PropertyId p : kPaintProps) deps[paint(i)].push_back(std::uint32_t(prop(i, p)));
+    if (parent >= 0) {
+      deps[transform(i)].push_back(std::uint32_t(transform(std::uint32_t(parent))));
+      deps[paint(i)].push_back(std::uint32_t(paint(std::uint32_t(parent))));
+    }
+    deps[geometry(i)].push_back(std::uint32_t(transform(i)));
+    for (S::PropertyId p : kGeometryProps) deps[geometry(i)].push_back(std::uint32_t(prop(i, p)));
+  }
+  for (std::size_t s = 0; s < steps; ++s)
+    for (std::uint32_t r : natural[s].reads) {
+      for (std::size_t dep : read_deps[r]) deps[s].push_back(std::uint32_t(dep));
+      out.reads_nodes[natural[s].node].push_back(reads->Get(r)->node());
+    }
+  for (auto& v : out.reads_nodes) {
+    std::sort(v.begin(), v.end());
+    v.erase(std::unique(v.begin(), v.end()), v.end());
+  }
+
+  // Kahn's order, the earliest natural step first among those ready.
+  std::vector<std::uint32_t> pending(steps, 0);
+  std::vector<std::vector<std::uint32_t>> users(steps);
+  for (std::size_t s = 0; s < steps; ++s)
+    for (std::uint32_t dep : deps[s]) {
+      ++pending[s];
+      users[dep].push_back(std::uint32_t(s));
+    }
+  std::priority_queue<std::uint32_t, std::vector<std::uint32_t>, std::greater<>> ready;
+  for (std::size_t s = 0; s < steps; ++s)
+    if (pending[s] == 0) ready.push(std::uint32_t(s));
+  std::vector<char> done(steps, 0);
+  out.order.reserve(steps);
+  while (!ready.empty()) {
+    const std::uint32_t s = ready.top();
+    ready.pop();
+    done[s] = 1;
+    out.order.push_back(natural[s]);
+    for (std::uint32_t u : users[s])
+      if (--pending[u] == 0) ready.push(u);
+  }
+  if (out.order.size() == steps) return out;
+
+  // A cycle: walk waiting dependencies from a waiting step until one repeats.
+  std::uint32_t s = 0;
+  while (done[s]) ++s;
+  std::vector<std::uint32_t> path;
+  std::vector<std::int64_t> seen_at(steps, -1);
+  while (seen_at[s] < 0) {
+    seen_at[s] = std::int64_t(path.size());
+    path.push_back(s);
+    for (std::uint32_t dep : deps[s])
+      if (!done[dep]) {
+        s = dep;
+        break;
+      }
+  }
+  std::vector<std::uint32_t> cycle_nodes;
+  for (std::size_t k = std::size_t(seen_at[s]); k < path.size(); ++k)
+    if (std::find(cycle_nodes.begin(), cycle_nodes.end(), natural[path[k]].node) == cycle_nodes.end())
+      cycle_nodes.push_back(natural[path[k]].node);
+  std::sort(cycle_nodes.begin(), cycle_nodes.end());
+  std::string names;
+  for (std::uint32_t n : cycle_nodes) names += (names.empty() ? "" : ", ") + node_name(*comp, n);
+  ir::Diagnostic& diag = d.add(ir::code("EXPR_READ_CYCLE"),
+                               "these nodes read one another's evaluated state in a cycle: " + names);
+  const S::Node& first = *comp->nodes()->Get(cycle_nodes.front());
+  diag.node_id = first.id();
+  if (const auto* p = first.provenance()) {
+    if (p->file()) diag.file = p->file()->str();
+    diag.line = p->line();
+  }
+  return std::nullopt;
+}
+
+std::array<double, 6> subtree_box(std::uint32_t node, bool anchors, const EvaluatedScene& scene,
+                                  std::span<const std::vector<std::uint32_t>> children,
+                                  const std::function<std::optional<LocalPath>(std::uint32_t)>& path) {
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  std::array<double, 3> lo{inf, inf, inf}, hi{-inf, -inf, -inf};
+  auto add = [&](double x, double y, double z) {
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return;
+    lo = {std::min(lo[0], x), std::min(lo[1], y), std::min(lo[2], z)};
+    hi = {std::max(hi[0], x), std::max(hi[1], y), std::max(hi[2], z)};
+  };
+  std::vector<std::uint32_t> sub;
+  subtree(node, children, sub);
+  for (std::uint32_t m : sub) {
+    const EvaluatedNode& n = scene.nodes[m];
+    if (const auto p = path(m)) {
+      const Mat4& w = n.world;
+      auto put = [&](std::size_t k) {
+        if (2 * k + 1 >= p->points.size()) return;
+        const double x = p->points[2 * k], y = p->points[2 * k + 1];
+        add(w[0] * x + w[4] * y + w[12], w[1] * x + w[5] * y + w[13], w[2] * x + w[6] * y + w[14]);
+      };
+      if (!anchors) {
+        for (std::size_t k = 0; 2 * k + 1 < p->points.size(); ++k) put(k);
+        continue;
+      }
+      std::size_t at = 0;
+      for (std::uint8_t v : p->verbs) {
+        const auto verb = S::PathVerb(v);
+        const std::size_t count = verb == S::PathVerb::Close     ? 0
+                                  : verb == S::PathVerb::QuadTo  ? 2
+                                  : verb == S::PathVerb::CubicTo ? 3
+                                                                 : 1;
+        if (count) put(at + count - 1);  // the segment's end: an anchor
+        at += count;
+      }
+    } else if (!n.bounds.empty()) {
+      add(n.bounds.min[0], n.bounds.min[1], n.bounds.min[2]);
+      add(n.bounds.max[0], n.bounds.max[1], n.bounds.max[2]);
+    }
+  }
+  if (!(lo[0] <= hi[0])) return {0, 0, 0, 0, 0, 0};  // Manim's empty box
+  return {lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]};
+}
+
+}  // namespace palladion::eval

@@ -2,8 +2,10 @@
 // entry point on one backend, under its validation, judged in process within FD15; the frames are
 // written as PNG for the gate's cross-host comparison (ci/jobs.d/k6.toml).
 //
-//   pld-frame-closedform --out DIR [--backend metal|vulkan] [NAME...]
+//   pld-frame-closedform --out DIR [--backend metal|vulkan] [--transparency VARIANT] [NAME...]
 //
+// The preset chooses tier1.transparency's variant (FD8: tile on Metal with tile memory, else
+// abuf_px_cs); --transparency renders with the one it names instead.
 // Writes DIR/frames/<name>.png and DIR/results.json. Exit 0 when every fixture passes and the device
 // reported no error, 1 otherwise, 2 on a usage error or when there is no device.
 #include <cstdio>
@@ -28,6 +30,8 @@ int main(int argc, char** argv) {
   rhi::Backend backend = rhi::Backend::Vulkan;
 #endif
   std::vector<std::string> names;
+  std::string transparency;
+  const char* usage = "usage: pld-frame-closedform --out DIR [--backend metal|vulkan] [--transparency VARIANT] [NAME...]\n";
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--out" && i + 1 < argc) {
@@ -40,15 +44,17 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "unknown backend %s\n", b.c_str());
         return 2;
       }
+    } else if (a == "--transparency" && i + 1 < argc) {
+      transparency = argv[++i];
     } else if (a.rfind("--", 0) == 0) {
-      std::fprintf(stderr, "usage: pld-frame-closedform --out DIR [--backend metal|vulkan] [NAME...]\n");
+      std::fprintf(stderr, "%s", usage);
       return 2;
     } else {
       names.push_back(a);
     }
   }
   if (out.empty()) {
-    std::fprintf(stderr, "usage: pld-frame-closedform --out DIR [--backend metal|vulkan] [NAME...]\n");
+    std::fprintf(stderr, "%s", usage);
     return 2;
   }
   rhi::DeviceOptions o;
@@ -69,7 +75,7 @@ int main(int argc, char** argv) {
   fs::create_directories(fs::path(out) / "frames");
   const std::vector<cf::Result> results = cf::run(
       [&](const cf::RenderInput& in) {
-        cf::Rendered r = palladion::render::frame::testing::render(*dev, in);
+        cf::Rendered r = palladion::render::frame::testing::render(*dev, in, {}, transparency);
         palladion::reference::ImageU8 img;
         img.width = int(r.width);
         img.height = int(r.height);

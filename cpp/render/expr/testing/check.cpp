@@ -172,9 +172,14 @@ CheckResult check(const ReferenceExpr& e, const std::vector<std::array<double, 2
   R.samples = static_cast<int>(points.size());
   // The time the GPU receives is f32.
   const double time = static_cast<double>(static_cast<float>(e.time));
+  // Every leaf holds the time (run_check's leaves), a Read's included (C3 AD6).
+  std::size_t read_count = 0;
+  for (const auto& n : e.graph.nodes)
+    if (n.op == eval::ExprOp::Read) read_count = std::max<std::size_t>(read_count, n.index + 1);
+  const std::vector<double> reads(read_count, time);
   for (std::size_t i = 0; i < points.size(); ++i) {
     const double params[2] = {points[i][0], points[i][1]};
-    const eval::Point pt{time, {}, std::span<const double>(params, e.params)};
+    const eval::Point pt{time, {}, std::span<const double>(params, e.params), reads};
     eval::Decisions dec;
     dec.near_margin = kNearRel;
     const Cpu c = evaluate(*prog, pt, &dec);

@@ -1,0 +1,104 @@
+// Reads (C3 AD6): expressions that read another node's evaluated state, the order
+// that evaluates what is read before what reads it, and the binding times a read
+// carries from what it reads.
+//
+// Evaluation at an instant runs in steps (scene.cpp): a node's property (its base
+// value with every track applied), its transform (local and world), its paint state
+// (visibility, opacity, inherited from its parent's), and its geometry with its
+// bounds. Without reads the steps run node by node, each node's properties,
+// transform, paint, then geometry, as evaluation always has. A read adds edges:
+//
+// - a property step waits for what the reads of its base value and clips read;
+// - a transform step waits for the node's translation, rotation, angle and scale
+//   and its parent's transform;
+// - a paint step waits for the node's visibility, opacity and stroke scale and its
+//   parent's paint;
+// - a geometry step waits for the node's transform, for the properties that change
+//   its points (trim, dash offset, morph progress, geometry), and for
+//   what the reads of its geometry's expressions read;
+// - a read of a property waits for that property's step; of a world element, for
+//   the node's transform step; of a box, for the geometry steps of the node and of
+//   every descendant.
+//
+// The order is the steps' topological order, ties broken by node order then step
+// kind, so it does not depend on how the graph was found. A cycle is the build error
+// EXPR_READ_CYCLE, naming its nodes. A captured read (Read.captured) is no edge: a
+// capture looks only backwards (AD7).
+//
+// Binding times: a read carries both flags of what it reads, independently and
+// transitively (AD6): a property read, the union over the property's base value and
+// every clip on it (a clip makes it time-varying), and what those read; a world
+// read, that of the transform properties of the node and its ancestors (and time
+// where an ancestor lays out its children); a box read, that of the world and of
+// the point-changing properties and geometry expressions of the node's subtree.
+// They are computed to a fixpoint over the graph.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "palladion/eval/expr_graph.h"
+#include "palladion/ir/diagnostics.h"
+#include "palladion/ir/schema.h"
+
+namespace palladion::eval {
+
+struct EvaluatedScene;
+
+/// How many components a read channel has: a property's own count, 16 for a world
+/// transform, 6 for a box (min x, y, z, max x, y, z).
+std::uint32_t read_components(schema::ReadChannel channel, schema::PropertyId property);
+
+/// Graph facts with every Read leaf carrying the binding times of what it reads,
+/// transitively (the header); `facts` are validate()'s for `graph`. Nothing, with a
+/// PACKAGE_INVALID diagnostic, when a read entry or a Read leaf is malformed (a node,
+/// channel, property or component out of range) or a parent does not precede its child.
+std::optional<std::vector<NodeFacts>> facts_through_reads(const schema::ScenePackage& package, const Graph& graph,
+                                                          std::span<const NodeFacts> facts,
+                                                          ir::Diagnostics& diagnostics);
+
+/// The Read leaves an expression reaches, by Composition.reads index (sorted, unique).
+std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uint32_t> roots);
+
+/// A step of evaluation at an instant (the header).
+struct EvalStep {
+  enum class Kind : std::uint8_t { Property, Transform, Paint, Geometry };
+  Kind kind = Kind::Property;
+  std::uint32_t node = 0;
+  schema::PropertyId property = schema::PropertyId::Translation;  // Kind::Property only
+  /// The live reads its expressions read: their values are taken before it runs.
+  std::vector<std::uint32_t> reads;
+};
+
+struct ReadGraph {
+  /// Every step, dependencies first.
+  std::vector<EvalStep> order;
+  /// Per node, the nodes its live reads read (sorted, unique): what reads what.
+  std::vector<std::vector<std::uint32_t>> reads_nodes;
+};
+
+/// The order of a package whose expressions validated: EXPR_READ_CYCLE (naming the
+/// nodes of one cycle) when the live reads make one, and nothing then.
+std::optional<ReadGraph> read_graph(const schema::ScenePackage& package, const Graph& graph,
+                                    ir::Diagnostics& diagnostics);
+
+/// A node's path geometry in local units, for box reads: verbs and x, y per point.
+struct LocalPath {
+  std::span<const std::uint8_t> verbs;
+  std::span<const double> points;
+};
+
+/// The box of node `node`'s subtree in `scene` (the header): over every control
+/// point, or only the anchors (the on-curve points), each carried through its node's
+/// world transform; min x, y, z then max x, y, z, and zeros when the subtree has no
+/// point. `children` lists each node's children; `path(i)` gives node i's path, or
+/// nothing for a node without one, whose bounds' corners stand in (a surface).
+std::array<double, 6> subtree_box(std::uint32_t node, bool anchors, const EvaluatedScene& scene,
+                                  std::span<const std::vector<std::uint32_t>> children,
+                                  const std::function<std::optional<LocalPath>(std::uint32_t)>& path);
+
+}  // namespace palladion::eval

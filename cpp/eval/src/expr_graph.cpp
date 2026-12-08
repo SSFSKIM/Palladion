@@ -166,10 +166,12 @@ std::vector<NodeFacts> validate(const Graph& graph, std::uint32_t input_count, s
     // Facts.
     f.has_time = n.op == ExprOp::Time;
     f.has_runtime_input = n.op == ExprOp::RuntimeInput;
+    f.has_read = n.op == ExprOp::Read;
     f.params = n.op == ExprOp::Param ? n.index + 1 : 0;
     for (std::uint32_t o : ops) {
       f.has_time |= facts[o].has_time;
       f.has_runtime_input |= facts[o].has_runtime_input;
+      f.has_read |= facts[o].has_read;
       f.params = std::max(f.params, facts[o].params);
     }
     if (n.op == ExprOp::LoopIndex || n.op == ExprOp::LoopState) {
@@ -226,6 +228,7 @@ Builder::E Builder::boolean(bool v) {
 Builder::E Builder::time() { return add({.op = ExprOp::Time}); }
 Builder::E Builder::param(std::uint32_t i) { return add({.op = ExprOp::Param, .index = i}); }
 Builder::E Builder::runtime_input(std::uint32_t slot) { return add({.op = ExprOp::RuntimeInput, .index = slot}); }
+Builder::E Builder::read(std::uint32_t index) { return add({.op = ExprOp::Read, .index = index}); }
 
 Builder::E Builder::op(ExprOp op, E a) {
   const OpRow& row = op_row(op);

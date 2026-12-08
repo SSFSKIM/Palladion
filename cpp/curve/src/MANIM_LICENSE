@@ -13,6 +13,27 @@ What was ported into cpp/curve, and where:
   TransformMatchingShapes.get_mobject_key (centred on the anchors' box, scaled to unit height,
   rounded to three decimals). Changed: the rounded points are hashed with SHA-256 over a
   fixed byte form instead of Python's salted hash().
+- morph.cpp: VMobject.align_points with what it calls (get_subpaths, the null subpath and the
+  dropping of useless end points of its get_nth_subpath, insert_n_curves_to_point_list), and
+  manim.utils.bezier's bezier_remap, subdivide_bezier and subdivision matrix for cubics;
+  manim.utils.bezier.interpolate; the subpath and close rule of
+  Camera.set_cairo_context_path. Changed: points are x and y only; a shape with no points is
+  given its null curve at the origin directly; the matrix product is summed in a fixed order.
+  Changed too: the subdivision matrix's integers and bezier_remap's index product are computed
+  in full width, where Manim's are numpy int32 and overflow from 1291 parts of one curve.
+  Changed too: the aligned shapes are returned as one list of path verbs and the points it
+  takes (a contour per pair of subpaths, closed when both are; a curve's start after its
+  contour's first is not repeated), where Manim keeps four points per curve and its renderer
+  reads the subpaths back from them at every step.
+  The topology-aware rule in the same file is not Manim's; it uses Manim's subpaths and its
+  null subpath for a contour with no partner.
+- warp.cpp: the handle rule of VMobject.apply_function (scale_handle_to_anchor_distances by
+  pre_function_handle_to_anchor_scale_factor before the map and by its inverse after),
+  VMobject.change_anchor_mode("smooth") (make_smooth), and manim.utils.bezier's
+  get_smooth_cubic_bezier_handle_points, get_smooth_closed_cubic_bezier_handle_points,
+  get_smooth_open_cubic_bezier_handle_points and is_closed. Changed: points are x and y only;
+  the solvers' coefficients are computed per call instead of memoized; on a path with verbs,
+  subpaths are the path's own.
 
 The licence texts of the release follow.
 

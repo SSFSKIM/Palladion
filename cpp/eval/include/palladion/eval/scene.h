@@ -11,8 +11,12 @@
 //   (validate_snapshot), which keys.h hashes into the frame key.
 //
 // Any frame is a pure function of (package, time, inputs): a SceneEvaluator holds
-// only what it derived from the package at creation, so frames come out identical
-// in any order, from any number of evaluators and from a fresh process.
+// what it derived from the package at creation, plus, computed at first use, the
+// start and end values of clips whose values read another node (C3 AD6). Each of
+// those is the value at the clip's own solved instant, evaluated from the package
+// and the inputs alone, never from the frame that asked; so frames come out
+// identical in any order, from any number of evaluators, from several threads and
+// from a fresh process.
 //
 // Time (FD6, binding). Absolute time enters only through an explicit Time leaf. A
 // clip is evaluated at clip-local time, t - t_start in integer Flicks, converted to
@@ -115,6 +119,11 @@ struct EvaluatedNode {
 struct EvaluatedScene {
   std::int64_t time = 0;             // Flicks
   std::vector<EvaluatedNode> nodes;  // parallel to Composition.nodes
+  /// The value of each read (Composition.reads, C3 AD6) that some step took, at this
+  /// instant; `has_read` marks which. A read no expression of the scene takes live
+  /// (a captured one, say) holds 0 and is unmarked.
+  std::vector<double> reads;
+  std::vector<char> has_read;
 };
 
 class SceneEvaluator {
