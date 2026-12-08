@@ -927,14 +927,16 @@ def cmd_run(a) -> int:
             report(n)
     threads = [threading.Thread(target=worker, args=(k, m), daemon=True) for k, m in machines.items()]
     live = None
-    if any(m.ssh for m in machines.values()):  # its syncs own ~/c1/<worktree> there until it ends
-        live = on.take_live(f"run {run_id}", wait=False)
+    remote = sorted({m.ssh for m in machines.values() if m.ssh})
+    if remote:  # its syncs own ~/c1/<worktree> on those machines until it ends
+        holder_text = " ".join(["run", run_id, *remote])
+        live = on.take_live(holder_text, wait=False)
         while live is None:
             holder = on.live_holder()
-            if holder.startswith("run "):
-                raise GateError(f"{holder} is using this worktree's checkouts on the machines (~/{on.remote_dir()}); "
+            if holder[:1] == ["run"]:
+                raise GateError(f"run {holder[1]} is using this worktree's checkouts (~/{on.remote_dir()}); "
                                 "wait for it to end")
-            live = on.take_live(f"run {run_id}", wait=True)  # a by-hand sync: seconds
+            live = on.take_live(holder_text, wait=True)  # a by-hand sync: seconds
         os.environ[on.LIVE_ENV] = run_id
     for t in threads:
         t.start()

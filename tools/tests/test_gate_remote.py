@@ -112,6 +112,6 @@ def test_the_runs_own_syncs_pass_under_its_hold_and_the_hold_ends_with_it(remote
     r, status, rd = run(checkout, tmp_path, env, "x")
     assert status[("x", "r")][0] == "pass", r.stdout + r.stderr
     lock = home / ".local/share/palladion-gate/live/wt.lock"
-    assert lock.read_text().startswith("run ")
+    assert lock.read_text().split()[0] == "run" and lock.read_text().split()[2:] == ["fakehost"]
     r = subprocess.run([str(checkout / "tools/on"), "r", "true"], cwd=checkout, env=env, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr  # free once the run ended

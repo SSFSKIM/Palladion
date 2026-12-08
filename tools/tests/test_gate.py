@@ -391,12 +391,14 @@ def test_a_sync_is_refused_while_a_gate_run_uses_the_worktrees_checkouts(repo, t
 
     with open(lock, "w") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
-        f.write("run 20261208-000000-wt-abc-1")
+        f.write("run 20261208-000000-wt-abc-1 nowhere.invalid")
         f.flush()
-        for args in (("a", "true"), ("a", "--commit", "HEAD", "true")):
+        for args in (("a", "true"), ("a", "--commit", "HEAD", "true"), ("nowhere.invalid", "true")):
             r = on(*args)
-            assert r.returncode != 0 and "run 20261208-000000-wt-abc-1 is using ~/c1/wt" in r.stderr, r.stderr
-        # --no-sync, and the run's own syncs, go ahead (and then fail to reach the made-up machine)
+            assert r.returncode != 0 and "run 20261208-000000-wt-abc-1 is using ~/c1/wt on" in r.stderr, r.stderr
+        # a machine the run does not use, --no-sync, and the run's own syncs go ahead (and then fail to
+        # reach the made-up machine)
+        assert "is using" not in on("elsewhere.invalid", "true").stderr
         assert "is using" not in on("a", "--no-sync", "true").stderr
         assert "is using" not in on("a", "true", PALLADION_GATE_LIVE_RUN="20261208-000000-wt-abc-1").stderr
         # a second gate run from this worktree is refused before it reaches any machine

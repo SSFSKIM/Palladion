@@ -73,7 +73,8 @@ requirements and never relaxes a plan.
   - `PALLADION_BUILD_EPOCH` in `cmake/Palladion.cmake`, when raised, makes every build directory
     recompile everything on its next build and makes older cache entries miss. Nobody needs to
     delete build directories by hand.
-- Linux builds and CPU tests run on the L4: `tools/on l4 '<command line>'`. It syncs this
+- Linux builds and CPU tests run off this Mac, on the CPU build machine or the L4:
+  `tools/on l4 '<command line>'` (`tools/on` takes a host or any ssh alias). It syncs this
   worktree to `~/c1/<worktree>/` there and runs the line inside `tools/env`. The same
   works for `tools/on mini` (the Metal Mac).
 
@@ -88,8 +89,9 @@ requirements and never relaxes a plan.
   host's commit status counts the job as passed on that commit and names it in the
   description.
 - While a gate run uses other machines, `tools/on` from a worktree of the same name refuses
-  to sync (`--no-sync` still works), and a second gate run from it is refused. Look at the
-  machines with plain `ssh` meanwhile.
+  to sync to those machines. It still syncs to any other machine, and `--no-sync` always
+  works. A second gate run from the same worktree is refused. Look at the run's machines with
+  plain `ssh` meanwhile.
 - Hosts (`ci/hosts.toml`):
   - `mac`: the mini over ssh.
   - `mini`: the same machine, for runs that must happen there.
