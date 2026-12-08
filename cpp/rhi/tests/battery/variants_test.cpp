@@ -135,7 +135,8 @@ VariantFrames render(Device& d, std::string_view variant, uint32_t slots, uint64
     RenderPipelineDesc rd;
     rd.vertex = {s.module, "vsScene"};
     rd.fragment = {s.module, "fsScene"};
-    rd.bindGroupLayouts = std::span<BindGroupLayout* const>(&s.sceneLayout, 1);
+    BindGroupLayout* both[] = {s.sceneLayout, s.resolveLayout};  // the entry points' Metal code declares both groups
+    rd.bindGroupLayouts = both;
     rd.colorTargets = std::span<const ColorTargetState>(&ct, 1);
     rd.sampleCount = 4;
     rd.label = "scene";
