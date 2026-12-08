@@ -197,6 +197,33 @@ TEST_F(Failures, AnUploadThatRodeAFailedSubmissionIsRefused) {
     d->destroy(tex);
 }
 
+// A whole write by a failed submission stays refused through later partial writes that succeed, staged upload or GPU
+// copy, until a write covers the whole buffer again (byte ranges are not tracked).
+TEST_F(Failures, APartialRewriteLeavesAFailedWholeWriteRefused) {
+    Buffer* rb = readback("failure.partial");
+    Buffer* other = readback("failure.other");
+    // A texture upload is always staged, so the buffer's then queues behind it.
+    Texture* tex = d->createTexture({Format::RGBA8Unorm, 4, 4, 1, kTexCopyDst | kTexSampled, "failure.tex"});
+    std::vector<uint8_t> texels(64, 1), bytes(kBytes, 7);
+    d->writeTexture(tex, texels.data(), 16);
+    d->writeBuffer(rb, 0, bytes.data(), kBytes);
+    hook::failSubmission(*d, d->lastSubmitted() + 1);
+    d->settle(copy(other, 0));  // the whole upload rides it, and fails
+    d->writeTexture(tex, texels.data(), 16);
+    d->writeBuffer(rb, 0, bytes.data(), 4);  // a partial upload, staged, that succeeds
+    const SubmitSerial good = copy(other, 1);
+    EXPECT_NO_THROW(d->wait(good));
+    EXPECT_EQ(d->mapRead(rb), nullptr) << "a partial upload made the failed whole upload's bytes readable";
+    CommandEncoder* enc = d->beginCommands();
+    enc->copyBufferToBuffer(source, 0, rb, 0, 4);  // a partial copy that succeeds
+    EXPECT_NO_THROW(d->wait(d->submit(enc)));
+    EXPECT_EQ(d->mapRead(rb), nullptr) << "a partial copy made the failed whole upload's bytes readable";
+    EXPECT_GE(messagesNaming("no write since covered all of the buffer"), 2u);
+    d->settle(copy(rb, 3));  // a whole copy
+    EXPECT_TRUE(holds(rb, 4));
+    d->destroy(tex);
+}
+
 // A frame of several submissions (a render, then a copy on the copy queue when there is one) is Failed when any
 // failed, not only its last (FrameSlots::release over serials).
 TEST_F(Failures, AFrameOfSeveralSubmissionsFailsWhenAnyFailed) {

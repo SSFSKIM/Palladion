@@ -333,6 +333,7 @@ struct MtlEnc final : CommandEncoder {
     PassNames passNames;                       // for GPU errors
     void noteLabel(const char* label) { passNames.add(label); }
     std::vector<Buffer*> readbackWrites;       // detail::noteReadbackWrites
+    std::vector<Buffer*> readbackWholes;       // of those, the ones a copy or clear wrote all of (noteReadbackWrite)
     std::vector<MtlTex*> handedOff;  // stamped with the serial at submit
     std::vector<MtlTex*> takenBack;  // reacquiring until submitted
 
@@ -728,6 +729,7 @@ public:
     }
     Errors& errorSink() override { return errors; }
     std::vector<Buffer*> uploadReadbacks;  // readback buffers the queued uploads write (SyncState::uploadedBy)
+    std::vector<Buffer*> uploadWholes;     // of those, the ones an upload writes all of (noteReadbackWrite)
     std::set<SubmitSerial> lostSignals;  // testing::loseCompletionSignal: submit signals no event for these
     void loseCompletionSignal(SubmitSerial s) override { lostSignals.insert(s); }
     void dropFeedback(SubmitSerial s) override {
@@ -797,8 +799,9 @@ public:
         if (!b) return;
         auto* x = static_cast<MtlBuf*>(b);
         garbage.push_back({nextSerial(), x->buf, nil});
-        if (open) std::erase(open->readbackWrites, b);
+        if (open) std::erase(open->readbackWrites, b), std::erase(open->readbackWholes, b);
         std::erase(uploadReadbacks, b);
+        std::erase(uploadWholes, b);
         delete x;
     }
     void destroy(Sampler* s) override {
@@ -1496,13 +1499,14 @@ void MtlDev::writeBuffer(Buffer* b, uint64_t offset, const void* data, uint64_t 
     if (uploads.empty() && completed(lastSerial)) {
         std::memcpy(static_cast<uint8_t*>(x->buf.contents) + offset, data, size);
         // A CPU write, not a GPU one: when it covers the whole buffer, nothing a failed submission wrote is left.
-        if (offset == 0 && size == b->desc.size) x->sync.writtenBy = x->sync.uploadedBy = 0;
+        if (offset == 0 && size == b->desc.size) x->sync.writtenBy = x->sync.uploadedBy = x->sync.coveredFrom = 0;
         return;
     }
     auto [staging, stagingOffset] = stage(data, size);
     addUpload({staging, stagingOffset, x->buf, nil, 0, 0, offset, size, 0, 0, 0, {}}, uploadUse(b), x->sync);
     if ((b->desc.usage & kBufReadback) && std::find(uploadReadbacks.begin(), uploadReadbacks.end(), b) == uploadReadbacks.end())
         uploadReadbacks.push_back(b);
+    if ((b->desc.usage & kBufReadback) && offset == 0 && size == b->desc.size) uploadWholes.push_back(b);
 }
 
 void MtlDev::writeTexture(Texture* t, const void* data, uint32_t bytesPerRow) {
@@ -1634,8 +1638,12 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
         [be endEncoding];
         [uc endCommandBuffer];
         uploads.clear();
-        for (Buffer* b : uploadReadbacks) static_cast<MtlBuf*>(b)->sync.uploadedBy = serial;  // they ride this one
+        for (Buffer* b : uploadReadbacks) {  // they ride this one
+            static_cast<MtlBuf*>(b)->sync.uploadedBy = serial;
+            noteReadbackWrite(static_cast<MtlBuf*>(b)->sync, serial, std::ranges::find(uploadWholes, b) != uploadWholes.end());
+        }
         uploadReadbacks.clear();
+        uploadWholes.clear();
         uploadBatch = 0;
         uploadSync = {};
         cmds[count++] = uc;
@@ -1701,7 +1709,10 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
     }
     cmds[count++] = e->cmd;
     commit();
-    for (Buffer* b : e->readbackWrites) static_cast<MtlBuf*>(b)->sync.writtenBy = serial;
+    for (Buffer* b : e->readbackWrites) {
+        static_cast<MtlBuf*>(b)->sync.writtenBy = serial;
+        noteReadbackWrite(static_cast<MtlBuf*>(b)->sync, serial, std::ranges::find(e->readbackWholes, b) != e->readbackWholes.end());
+    }
     if (!lostSignals.erase(serial)) [queue signalEvent:event value:serial];
     pending.push_back({serial, e->allocator, uploadAllocator, std::move(e->timestamps)});
     for (MtlTex* t : e->handedOff) t->sync.heldFrom = serial;
@@ -1927,6 +1938,7 @@ void MtlEnc::copyTextureToBuffer(Texture* src, Buffer* dst, uint64_t dstOffset, 
           destinationBytesPerRow:bytesPerRow
         destinationBytesPerImage:uint64_t(bytesPerRow) * src->desc.height];
     [ce endEncoding];
+    if (copiesWhole(src, dst, dstOffset, bytesPerRow)) readbackWholes.push_back(dst);
 }
 
 void MtlEnc::copyBufferToBuffer(Buffer* src, uint64_t so, Buffer* dst, uint64_t dso, uint64_t size) {
@@ -1937,6 +1949,7 @@ void MtlEnc::copyBufferToBuffer(Buffer* src, uint64_t so, Buffer* dst, uint64_t 
     if (!ce) return;
     [ce copyFromBuffer:static_cast<MtlBuf*>(src)->buf sourceOffset:so toBuffer:static_cast<MtlBuf*>(dst)->buf destinationOffset:dso size:size];
     [ce endEncoding];
+    if (dso == 0 && size == dst->desc.size) readbackWholes.push_back(dst);
 }
 
 void MtlEnc::clearBuffer(Buffer* b, uint64_t offset, uint64_t size) {
@@ -1947,6 +1960,7 @@ void MtlEnc::clearBuffer(Buffer* b, uint64_t offset, uint64_t size) {
     if (!ce) return;
     [ce fillBuffer:static_cast<MtlBuf*>(b)->buf range:NSMakeRange(offset, size) value:0];
     [ce endEncoding];
+    if (offset == 0 && size == b->desc.size) readbackWholes.push_back(b);
 }
 
 uint32_t MtlDev::takeTimestamp() {

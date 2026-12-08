@@ -1199,7 +1199,23 @@ bool DeviceBase::refuseRead(const SyncState& st, const char* label) {
                            "is read", label, (unsigned long long)by, f->c_str());
         return true;
     }
-    return false;
+    // An earlier writer whose bytes a later partial write left in place.
+    const SubmitSerial last = std::max(st.writtenBy, st.uploadedBy);
+    if (!last || !completed(last) || !st.coveredFrom || st.coveredFrom >= last) return false;
+    if (!failedBetween(st.coveredFrom - 1, last - 1)) return false;
+    errorSink().report("mapRead: buffer '%s': a submission from %llu through %llu failed, and no write since covered "
+                       "all of the buffer: nothing of it is read", label, (unsigned long long)st.coveredFrom,
+                       (unsigned long long)(last - 1));
+    return true;
+}
+
+bool copiesWhole(const Texture* src, const Buffer* dst, uint64_t dstOffset, uint32_t bytesPerRow) {
+    return dstOffset == 0 && bytesPerRow == uint64_t(src->desc.width) * formatInfo(src->desc.format).bytesPerTexel &&
+           uint64_t(bytesPerRow) * src->desc.height >= dst->desc.size;
+}
+
+void noteReadbackWrite(SyncState& st, SubmitSerial s, bool whole) {
+    if (whole || !st.coveredFrom) st.coveredFrom = s;
 }
 
 bool DeviceBase::refuseTimestamps(SubmitSerial s) {

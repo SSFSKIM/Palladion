@@ -302,6 +302,7 @@ struct VkEnc final : CommandEncoder {
     PassRules rules;
     std::vector<Use> uses;
     std::vector<Buffer*> readbackWrites;  // detail::noteReadbackWrites
+    std::vector<Buffer*> readbackWholes;  // of those, the ones a copy or clear wrote all of (noteReadbackWrite)
     Derived derived;
     std::vector<QueueWait> waits;   // on the other queue's batches
     SyncLocal hostWrites;           // the producers of host-readable buffers' contents (several resources)
@@ -562,8 +563,9 @@ public:
             vkDestroyBuffer(d, buf, nullptr);
             vkFreeMemory(d, mem, nullptr);
         });
-        if (open) std::erase(open->readbackWrites, b);
+        if (open) std::erase(open->readbackWrites, b), std::erase(open->readbackWholes, b);
         std::erase(uploadReadbacks, b);
+        std::erase(uploadWholes, b);
         delete x;
     }
     void destroy(Sampler* s) override {
@@ -748,6 +750,7 @@ public:
     }
     void dropFeedback(SubmitSerial) override { errors.report("testing::dropFeedback: Vulkan has no commit feedback"); }
     std::vector<Buffer*> uploadReadbacks;  // readback buffers the queued uploads write (SyncState::uploadedBy)
+    std::vector<Buffer*> uploadWholes;     // of those, the ones an upload writes all of (noteReadbackWrite)
     void notifyCompleted(SubmitSerial s, std::function<void(SubmitOutcome)> fn) override {
         {
             std::lock_guard lock(notifyMutex);
@@ -1933,6 +1936,7 @@ void VkDev::writeBuffer(Buffer* b, uint64_t offset, const void* data, uint64_t s
         produce(uploadHost, kUseCopy, kAccTransferWrite, 0, {});
         if (std::find(uploadReadbacks.begin(), uploadReadbacks.end(), b) == uploadReadbacks.end())
             uploadReadbacks.push_back(b);
+        if (offset == 0 && size == b->desc.size) uploadWholes.push_back(b);
     }
     addUpload({src, srcOffset, x->buffer, VK_NULL_HANDLE, {}, 0, 0, 0, offset, size, {}}, uploadUse(b), x->sync);
 }
@@ -2210,8 +2214,12 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
         }
         chunks.clear();
         if (uploadBatch) batches.push_back({uploadBatch, 0, s});
-        for (Buffer* b : uploadReadbacks) static_cast<VkBuf*>(b)->sync.uploadedBy = s;  // the serial that ran them
+        for (Buffer* b : uploadReadbacks) {  // the serial that ran them
+            static_cast<VkBuf*>(b)->sync.uploadedBy = s;
+            noteReadbackWrite(static_cast<VkBuf*>(b)->sync, s, std::ranges::find(uploadWholes, b) != uploadWholes.end());
+        }
         uploadReadbacks.clear();
+        uploadWholes.clear();
         uploadBatch = 0;
         uploadSync = {};
         uploadHost = {};
@@ -2243,7 +2251,10 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
     batches.push_back({e->id, e->queue, serial});
     for (VkBuf* b : e->handedOff) b->sync.heldFrom = serial;
     for (VkBuf* b : e->takenBack) b->sync.reacquiring = false;
-    for (Buffer* b : e->readbackWrites) static_cast<VkBuf*>(b)->sync.writtenBy = serial;
+    for (Buffer* b : e->readbackWrites) {
+        static_cast<VkBuf*>(b)->sync.writtenBy = serial;
+        noteReadbackWrite(static_cast<VkBuf*>(b)->sync, serial, std::ranges::find(e->readbackWholes, b) != e->readbackWholes.end());
+    }
     for (auto it = garbage.rbegin(); it != garbage.rend() && !it->serial; ++it) it->serial = serial;
     open = nullptr;
     delete e;
@@ -2474,6 +2485,7 @@ void VkEnc::copyTextureToBuffer(Texture* src, Buffer* dst, uint64_t dstOffset, u
     r.imageSubresource = t->first();
     r.imageExtent = {src->desc.width, src->desc.height, 1};
     vkCmdCopyImageToBuffer(cmd, t->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, static_cast<VkBuf*>(dst)->buffer, 1, &r);
+    if (copiesWhole(src, dst, dstOffset, bytesPerRow)) readbackWholes.push_back(dst);
 }
 
 void VkEnc::copyBufferToBuffer(Buffer* src, uint64_t so, Buffer* dst, uint64_t dso, uint64_t size) {
@@ -2483,6 +2495,7 @@ void VkEnc::copyBufferToBuffer(Buffer* src, uint64_t so, Buffer* dst, uint64_t d
     if (!barrier("copyBufferToBuffer")) return;
     const VkBufferCopy r{so, dso, size};
     vkCmdCopyBuffer(cmd, static_cast<VkBuf*>(src)->buffer, static_cast<VkBuf*>(dst)->buffer, 1, &r);
+    if (dso == 0 && size == dst->desc.size) readbackWholes.push_back(dst);
 }
 
 void VkEnc::clearBuffer(Buffer* b, uint64_t offset, uint64_t size) {
@@ -2490,6 +2503,7 @@ void VkEnc::clearBuffer(Buffer* b, uint64_t offset, uint64_t size) {
     uses.push_back(clearUse(b));
     if (!barrier("clearBuffer")) return;
     vkCmdFillBuffer(cmd, static_cast<VkBuf*>(b)->buffer, offset, size, 0);
+    if (offset == 0 && size == b->desc.size) readbackWholes.push_back(b);
 }
 
 NativePass* VkEnc::beginNativePass(const NativePassDesc& d) {

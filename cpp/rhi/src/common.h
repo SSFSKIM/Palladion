@@ -289,6 +289,10 @@ struct SyncState {
     SubmitSerial heldFrom = 0; // the submission that handed it off (0: not yet submitted)
     SubmitSerial writtenBy = 0;   // a readback buffer: the last submission a pass or copy of which wrote it (0: none)
     SubmitSerial uploadedBy = 0;  // and the last that ran a staged upload into it (writeBuffer through the GPU)
+    // A readback buffer: the earliest submission whose bytes may still be in it: the last that wrote all of it, or
+    // the first writer since, when none has (0: none). mapRead refuses when any submission from it through the last
+    // writer failed (noteReadbackWrite).
+    SubmitSerial coveredFrom = 0;
     // The open encoder's use of the resource, for an upload recorded after it (uploads run before the encoder).
     uint64_t encoderBatch = 0;
     SyncCore beforeEncoder;  // the state before the encoder's first use
@@ -477,6 +481,12 @@ public:
 // The readback buffers (kBufReadback) an encoder's passes and copies write: at submit each is marked written by the
 // submission (mapRead refuses it once that one has failed). After admitUses, from the merged uses.
 void noteReadbackWrites(std::vector<Buffer*>& out, std::span<const Use> merged);
+// A readback buffer written by submission `s` (a pass, a copy, or a staged upload that rode it); `whole`: the write
+// covers every byte, so nothing an earlier submission wrote is left. A partial write keeps every earlier writer back to
+// the last whole one in the window mapRead checks (byte ranges are not tracked).
+void noteReadbackWrite(SyncState&, SubmitSerial s, bool whole);
+// Whether copyTextureToBuffer writes every byte of `dst`: tightly packed rows from offset 0 that reach its end.
+bool copiesWhole(const Texture* src, const Buffer* dst, uint64_t dstOffset, uint32_t bytesPerRow);
 
 // Backend entry points (each defined in its backend's translation units; absent backends return null).
 std::unique_ptr<Device> createVulkanDevice(const DeviceOptions&);
