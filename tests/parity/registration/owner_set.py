@@ -40,11 +40,16 @@ The rule, fixed with its seed before any scene was run:
   accepted    with at least four frames that hold a quantity. The walk stops at sixteen
               accepted scenes, or after `BOUND[0]` candidates if fewer than `BOUND[1]`
               are accepted by then. A candidate that fails is counted and never repaired.
-              A run is bounded at `TIMEOUT` seconds of processor time, so that what
-              else the machine is doing does not decide a candidate (and at `WALL`
-              seconds by the clock, against a run that only waits). A walk still
-              depends on its host's speed: the registered file is the registration,
-              and a rerun need not equal it.
+              A scene's three runs together are bounded at `TIMEOUT` seconds of
+              processor time, which judges the scene (past it: failed, counted), and
+              at `WALL` seconds by the clock, which only caps how long a scene may
+              hold the machine. A scene the clock stops while it is under the
+              processor bound was starved, not judged: it is set aside with the
+              load, run once more after the rest of the walk, and counted as not run
+              if the clock stops it again. The set is the first sixteen accepted in
+              the walk's order, whenever each was run, so what else the machine was
+              doing does not decide it. A walk still depends on its host's speed: the
+              registered file is the registration, and a rerun need not equal it.
 
 This is the fifth form of the rule (after two rounds of review); the seed never changed. No comparison with another
 renderer existed while it changed: each form selects on what this instrument can measure
@@ -64,6 +69,7 @@ import hashlib
 import json
 import os
 import random
+import resource
 import shutil
 import signal
 import subprocess
@@ -91,7 +97,8 @@ VALID = 0.5 * measure.PIXEL
 MARGIN = 6 * measure.PIXEL
 PER_FRAME = 8
 TIMEOUT = 600
-WALL = 6 * TIMEOUT
+WALL = 900
+BUSY = "stopped by the clock under the processor bound"
 LINKED = {".json", ".txt", ".csv", ".tsv", ".svg", ".png", ".jpg", ".jpeg", ".npy", ".npz", ".yaml", ".yml", ".tex",
           ".wav", ".mp3", ".md", ".toml", ".cfg"}
 SECRET = ("secret", "credential", "token", "password", "apikey", "api_key", "api-key", ".pem", ".key",
@@ -165,8 +172,9 @@ def processor_seconds(group: int) -> float:
     return total
 
 
-def run(mode, scratch, box, work, media, module, cls, out, request=None, log=None):
-    """One sandboxed run. Returns None on success, else a category of failure."""
+def run(mode, scratch, box, work, media, module, cls, out, budget, request=None, log=None):
+    """One sandboxed run, inside what is left of its scene's `budget` (processor seconds,
+    and a deadline by the clock). Returns None on success, else a category of failure."""
     python = sys.executable
     env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/Library/TeX/texbin", "HOME": str(box / "home"),
            "TMPDIR": str(box / "tmp"), "LANG": "en_US.UTF-8", "PYTHONDONTWRITEBYTECODE": "1"}
@@ -183,14 +191,17 @@ def run(mode, scratch, box, work, media, module, cls, out, request=None, log=Non
     # Its own process group, so that the time bound ends everything the run started.
     child = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
                              cwd=str(box), start_new_session=True)
-    began, late = time.time(), False
+    before, late = resource.getrusage(resource.RUSAGE_CHILDREN), None
     while True:
         try:
-            _, stderr = child.communicate(timeout=5)
+            _, stderr = child.communicate(timeout=2)
             break
         except subprocess.TimeoutExpired:
-            if processor_seconds(child.pid) > TIMEOUT or time.time() - began > WALL:
-                late = True
+            if processor_seconds(child.pid) > budget["processor"]:
+                late = "time bound"
+            elif time.time() > budget["deadline"]:
+                late = BUSY
+            if late:
                 break
     try:
         os.killpg(child.pid, signal.SIGKILL)
@@ -198,7 +209,9 @@ def run(mode, scratch, box, work, media, module, cls, out, request=None, log=Non
         pass
     if late:
         child.communicate()
-        return "timeout"
+        return late
+    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    budget["processor"] -= (after.ru_utime + after.ru_stime) - (before.ru_utime + before.ru_stime)
     r = subprocess.CompletedProcess(cmd, child.returncode, "", stderr)
     if log is not None:
         log.write_text(r.stderr[-20000:])
@@ -368,6 +381,87 @@ def choose(found):
     return sorted(picks)
 
 
+def judge(vid, s, root, scratch, run_root):
+    """One candidate through its three runs. Returns (outcome, registration entry or None,
+    counts): `counts` holds what the walk adds up when the outcome stands."""
+    counts = {"raster": Counter(), "missed": Counter(), "whole": [0, 0], "every": 0}
+    shutil.rmtree(run_root, ignore_errors=True)
+    box = run_root / "box"  # all a run may write; the driver's own files stay beside it
+    box.mkdir(parents=True)
+    budget = {"processor": float(TIMEOUT), "deadline": time.time() + WALL}  # for the scene's runs together
+    outcome, entry = "accepted", None
+    try:
+        work, media = shadow(root / vid / "source", box, root)
+        fail = run("plain", scratch, box, work, media, s["file"], s["name"], box / "plain.npz", budget,
+                   log=run_root / "plain.log")
+        refused = box / "plain.npz.refused"
+        if fail is None and not produced(refused):
+            fail = run("scaled", scratch, box, work, media, s["file"], s["name"], box / "scaled.npz", budget,
+                       log=run_root / "scaled.log")
+        if fail is not None:
+            outcome = "failed: " + fail
+        elif produced(refused):
+            outcome = "refused: " + {"camera": "a moving or 3D camera", "frame": "a frame that is not 8 units high"}.get(
+                refused.read_text(), "for another reason")
+        elif not produced(box / "plain.npz") or not produced(box / "scaled.npz"):
+            outcome = "failed: no record"
+        else:
+            plain, scaled = np.load(box / "plain.npz"), np.load(box / "scaled.npz")
+            counts["whole"] = [int(sum(n for _, n, _, w in plain["plays"] if w)), int(plain["end"])]
+            grounds = {tuple(g) for g in plain["stamps"][:, 2:6].tolist()}
+            bg = [int(x) for x in next(iter(grounds))[:3]] if grounds else [0, 0, 0]
+            fp, fs = frames_of(plain), frames_of(scaled)
+            found = quantities(fp, fs, bg)
+            picks = choose(found)
+            if len(grounds) > 1 or any(g[3] < 1.0 for g in grounds):
+                outcome = "rejected: a background that changes or is not opaque"
+            elif not picks:
+                outcome = "rejected: " + why_not(plain, fp, fs, found)
+            else:
+                request = {"frames": {str(k): [{"colour": q["colour"], "window": q["window"]}
+                                               for q in found[k]] for k in picks},
+                           "every": bool(plain["styled"])}  # see instrument.py: the drawing state
+                counts["every"] = int(bool(plain["styled"]))
+                fail = run("raster", scratch, box, work, media, s["file"], s["name"], box / "raster.json", budget,
+                           request=request, log=run_root / "raster.log")
+                if fail is None and not produced(box / "raster.json"):
+                    fail = "no record"
+                if fail is not None:
+                    outcome = "failed: " + fail
+                else:
+                    got = json.loads((box / "raster.json").read_text())["readings"]
+                    frames = []
+                    for k in picks:
+                        qs = []
+                        for q, reading in zip(found[k], got.get(str(k), [])):
+                            known = q["geometry"]
+                            if reading is None:
+                                counts["raster"]["no reading"] += 1
+                                continue
+                            d = max(abs(reading[f] - known[f]) for f in ("x", "y", "width", "height"))
+                            px = d / measure.PIXEL
+                            counts["raster"]["within half a pixel" if px <= 0.5 else "within one pixel" if px <= 1
+                                             else "within three pixels" if px <= 3 else "further"] += 1
+                            if px > 0.5:
+                                counts["missed"][side(reading, known)] += 1
+                            if d <= VALID:
+                                qs.append({"colour": q["colour"], "window": q["window"], "geometry": known,
+                                           "manim": reading, "deviation_px": d / measure.PIXEL})
+                        if qs:
+                            play, offset = place(plain["plays"], k)
+                            frames.append({"frame": k, "play": play, "offset": offset, "quantities": qs})
+                    if len(frames) < MIN_FRAMES:
+                        outcome = "rejected: fewer than four frames hold a quantity Manim's raster confirms"
+                    else:
+                        entry = {"video": vid, "ordinal": s["ordinal"], "file": s["file"], "class": s["name"],
+                                 "background": bg, "frames": frames, "seed": int(plain["seed"]),
+                                 "plays": len(plain["plays"])}
+    except Exception as e:  # the driver's own failure on a candidate: counted, never repaired
+        outcome = "failed: the driver (" + type(e).__name__ + ")"
+    shutil.rmtree(box, ignore_errors=True)  # the bulk goes once it is measured: the copy, caches, records
+    return outcome, entry, counts
+
+
 def main() -> None:
     features_path, twelve_path = (Path(a).expanduser().resolve() for a in sys.argv[1:3])
     scratch = private(sys.argv[3], "owner_set: the scratch of a walk")
@@ -385,11 +479,24 @@ def main() -> None:
     started = time.time()
     marker = scratch / "batch-start"
     marker.write_text("")
-    tally, accepted, worst, readings_n = Counter(), [], 0.0, 0
-    confirmed, whole_share = Counter(), [0, 0]  # how Manim's raster answered; frames in whole plays, of all
-    missed = Counter()  # where it read differently: on which side of the geometry
+    tally, accepted, aside = Counter(), [], []  # accepted: (place in the walk's order, entry)
+    confirmed, missed, whole_share = Counter(), Counter(), [0, 0]
     state = scratch / "progress.json"
-    for vid in twelve + rest:
+
+    def settle(place_, outcome, entry, counts):
+        tally[outcome] += 1
+        tally["of them, scenes rasterised at every frame"] += counts["every"]
+        confirmed.update(counts["raster"])
+        missed.update(counts["missed"])
+        whole_share[0] += counts["whole"][0]
+        whole_share[1] += counts["whole"][1]
+        if entry is not None:
+            accepted.append((place_, entry))
+        state.write_text(json.dumps({"tally": dict(tally), "accepted": len(accepted), "raster": dict(confirmed),
+                                     "missed": dict(missed), "set aside": len(aside),
+                                     "whole_play_frames": whole_share, "seconds": round(time.time() - started)}))
+
+    for place_, vid in enumerate(twelve + rest):
         if len(accepted) >= ACCEPT or (tally["candidates run"] >= BOUND[0] and len(accepted) < BOUND[1]):
             break
         v = videos[vid]
@@ -406,92 +513,21 @@ def main() -> None:
         s = candidates[int(pick * len(candidates))]
         tally["candidates run"] += 1
         run_root = scratch / f"run-{tally['candidates run']:03d}"
-        shutil.rmtree(run_root, ignore_errors=True)
-        box = run_root / "box"  # all a run may write; the driver's own files stay beside it
-        box.mkdir(parents=True)
-        outcome = "accepted"
-        try:
-            work, media = shadow(root / vid / "source", box, root)
-            fail = run("plain", scratch, box, work, media, s["file"], s["name"], box / "plain.npz",
-                       log=run_root / "plain.log")
-            refused = box / "plain.npz.refused"
-            if fail is None and not produced(refused):
-                fail = run("scaled", scratch, box, work, media, s["file"], s["name"], box / "scaled.npz",
-                           log=run_root / "scaled.log")
-            if fail is not None:
-                outcome = "failed: " + fail
-            elif produced(refused):
-                outcome = "refused: " + {"camera": "a moving or 3D camera", "frame": "a frame that is not 8 units high"}.get(
-                    refused.read_text(), "for another reason")
-            elif not produced(box / "plain.npz") or not produced(box / "scaled.npz"):
-                outcome = "failed: no record"
-            else:
-                plain, scaled = np.load(box / "plain.npz"), np.load(box / "scaled.npz")
-                whole_share[0] += int(sum(n for _, n, _, w in plain["plays"] if w))
-                whole_share[1] += int(plain["end"])
-                grounds = {tuple(g) for g in plain["stamps"][:, 2:6].tolist()}
-                bg = [int(x) for x in next(iter(grounds))[:3]] if grounds else [0, 0, 0]
-                if len(grounds) > 1 or any(g[3] < 1.0 for g in grounds):
-                    outcome = "rejected: a background that changes or is not opaque"
-                else:
-                    fp, fs = frames_of(plain), frames_of(scaled)
-                    found = quantities(fp, fs, bg)
-                    picks = choose(found)
-                    if not picks:
-                        outcome = "rejected: " + why_not(plain, fp, fs, found)
-                    else:
-                        request = {"frames": {str(k): [{"colour": q["colour"], "window": q["window"]}
-                                                       for q in found[k]] for k in picks},
-                                   "every": bool(plain["styled"])}  # see instrument.py: the drawing state
-                        tally["of them, scenes rasterised at every frame"] += int(bool(plain["styled"]))
-                        fail = run("raster", scratch, box, work, media, s["file"], s["name"], box / "raster.json",
-                                   request=request, log=run_root / "raster.log")
-                        if fail is None and not produced(box / "raster.json"):
-                            fail = "no record"
-                        if fail is not None:
-                            outcome = "failed: " + fail
-                        else:
-                            got = json.loads((box / "raster.json").read_text())["readings"]
-
-                            frames = []
-                            for k in picks:
-                                qs = []
-                                for q, reading in zip(found[k], got.get(str(k), [])):
-                                    known = q["geometry"]
-                                    if reading is None:
-                                        confirmed["no reading"] += 1
-                                        continue
-                                    d = max(abs(reading[f] - known[f]) for f in ("x", "y", "width", "height"))
-                                    px = d / measure.PIXEL
-                                    confirmed["within half a pixel" if px <= 0.5 else "within one pixel" if px <= 1
-                                              else "within three pixels" if px <= 3 else "further"] += 1
-                                    if px > 0.5:
-                                        missed[side(reading, known)] += 1
-                                    if d <= VALID:
-                                        qs.append({"colour": q["colour"], "window": q["window"], "geometry": known,
-                                                   "manim": reading, "deviation_px": d / measure.PIXEL})
-                                if qs:
-                                    frames.append({"frame": k, "quantities": qs})
-                            for f in frames:
-                                f["play"], f["offset"] = place(plain["plays"], f["frame"])
-                            if len(frames) < MIN_FRAMES:
-                                outcome = "rejected: fewer than four frames hold a quantity Manim's raster confirms"
-                            else:
-                                accepted.append({"video": vid, "ordinal": s["ordinal"], "file": s["file"],
-                                                 "class": s["name"], "background": bg, "frames": frames,
-                                                 "seed": int(plain["seed"]),
-                                                 "plays": len(plain["plays"])})
-                                for f in frames:
-                                    for q in f["quantities"]:
-                                        worst = max(worst, q["deviation_px"])
-                                        readings_n += 1
-        except Exception as e:  # the driver's own failure on a candidate: counted, never repaired
-            outcome = "failed: the driver (" + type(e).__name__ + ")"
-        tally[outcome] += 1
-        shutil.rmtree(box, ignore_errors=True)  # the bulk goes once it is measured: the copy, caches, records
-        state.write_text(json.dumps({"tally": dict(tally), "accepted": len(accepted), "raster": dict(confirmed),
-                                     "missed": dict(missed),
-                                     "whole_play_frames": whole_share, "seconds": round(time.time() - started)}))
+        outcome, entry, counts = judge(vid, s, root, scratch, run_root)
+        if outcome == "failed: " + BUSY:  # starved, not judged: once more when the walk is done
+            aside.append((place_, vid, s, run_root, os.getloadavg()[0]))
+            tally["set aside for load, to run again"] += 1
+            continue
+        settle(place_, outcome, entry, counts)
+    for place_, vid, s, run_root, _load in aside:
+        outcome, entry, counts = judge(vid, s, root, scratch, run_root)
+        settle(place_, "not run: machine busy" if outcome == "failed: " + BUSY else outcome, entry, counts)
+    # The set is the first sixteen accepted in the walk's order, whenever each was run.
+    accepted.sort(key=lambda a: a[0])
+    tally["accepted after the sixteenth in the walk's order, left out"] += max(0, len(accepted) - ACCEPT)
+    accepted = [entry for _, entry in accepted[:ACCEPT]]
+    worst = max((q["deviation_px"] for a in accepted for f in a["frames"] for q in f["quantities"]), default=0.0)
+    readings_n = sum(len(f["quantities"]) for a in accepted for f in a["frames"])
     newer = subprocess.run(["find", str(root), "-newer", str(marker), "-not", "-type", "l", "-print", "-quit"],
                            capture_output=True, text=True).stdout.strip()
     registration = {"rule": "C3 V10 owner parity set, fifth form", "seed": SEED, "count": len(accepted),
@@ -501,10 +537,15 @@ def main() -> None:
                     "scenes": accepted}
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(registration, indent=1, sort_keys=True) + "\n")
+    state.write_text(json.dumps({"tally": dict(tally), "accepted": len(accepted), "raster": dict(confirmed),
+                                 "missed": dict(missed), "set aside": len(aside),
+                                 "loads when set aside": [round(a[4]) for a in aside],
+                                 "whole_play_frames": whole_share, "seconds": round(time.time() - started)}))
+    quiet = ("candidates run", "videos with no candidate", "of them, scenes rasterised at every frame")
     print("accepted", len(accepted), "of", tally["candidates run"], "candidates run;",
           "videos with no candidate", tally["videos with no candidate"])
     for k, n in sorted(tally.items()):
-        if k not in ("candidates run", "videos with no candidate", "of them, scenes rasterised at every frame"):
+        if k not in quiet and n:
             print(f"  {k}: {n}")
     print("candidates rasterised at every frame (a path with a cap or joint style of its own):",
           tally["of them, scenes rasterised at every frame"])
@@ -514,6 +555,8 @@ def main() -> None:
     print("Manim's raster against its geometry, over every quantity asked:", dict(sorted(confirmed.items())))
     print("  where it read differently, the reading's edges lie:", dict(sorted(missed.items())))
     print("frames in plays and waits of whole frames:", whole_share[0], "of", whole_share[1], "recorded")
+    if aside:
+        print("load when a scene was set aside:", [round(a[4]) for a in aside])
     if len(accepted) < ACCEPT:
         print("STOPPED SHORT of", ACCEPT, "accepted")
     print("anything under the reference set newer than the batch's start:", "YES, STOP" if newer else "nothing")
