@@ -274,7 +274,20 @@ TEST_F(Rules, AnAllocationTheDeviceCannotBackIsRefused) {
     td.dimension = TextureDimension::D2Array;
     td.arrayLayers = uint32_t(std::min<uint64_t>(2 * heap / layerBytes + 1, 2048));
     EXPECT_EQ(d->createTexture(td), nullptr);
-    ASSERT_EQ(nd.messages.size(), 3u);
+    // A buffer past maxBufferSize is refused before it is created (creating it is invalid usage, which validation
+    // would report), where that limit is below what the heaps hold.
+    VkPhysicalDeviceMaintenance4Properties m4{};
+    m4.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_4_PROPERTIES;
+    VkPhysicalDeviceProperties2 p2{};
+    p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    p2.pNext = &m4;
+    vkGetPhysicalDeviceProperties2(palladion::rhi::vulkan::physicalDevice(*d), &p2);
+    size_t expected = 3;
+    if (m4.maxBufferSize < heap) {
+        EXPECT_EQ(d->createBuffer({m4.maxBufferSize + 256, kBufStorage, "beyond-max-buffer-size"}), nullptr);
+        ++expected;
+    }
+    ASSERT_EQ(nd.messages.size(), expected);
     for (const std::string& m : nd.messages) EXPECT_NE(m.find("not allocated"), std::string::npos) << m;
     // The device is still usable.
     Buffer* small = d->createBuffer({256, kBufStorage | kBufCopyDst, "after"});
@@ -283,7 +296,7 @@ TEST_F(Rules, AnAllocationTheDeviceCannotBackIsRefused) {
     enc->clearBuffer(small, 0, 256);
     d->wait(d->submit(enc));
     d->destroy(small);
-    EXPECT_EQ(d->errorCount(), 3u);
+    EXPECT_EQ(d->errorCount(), uint32_t(expected));
 }
 
 // The timestamps in flight are bounded (4096 on both backends): the one past the bound is refused and reported, the
