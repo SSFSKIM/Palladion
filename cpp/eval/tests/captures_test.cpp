@@ -1493,9 +1493,10 @@ TEST(Instant, TheSameInAnyOrderAndOnThreads) {
   std::vector<std::thread> pool;
   for (std::size_t w = 0; w < 4; ++w)
     pool.emplace_back([&, w] {
-      for (std::size_t k = asks.size() - 1 - w; k < asks.size(); k -= 4)
-        ir::Diagnostics d;  // EXPECT is not used off the main thread
+      for (std::size_t k = asks.size() - 1 - w; k < asks.size(); k -= 4) {
+        ir::Diagnostics d;  // no EXPECT off the main thread
         ok[k] = same_scene(threaded->evaluate_in(asks[k].first, asks[k].second, d), expect[k]) && d.items().empty();
+      }
     });
   for (std::thread& th : pool) th.join();
   for (std::size_t k = 0; k < asks.size(); ++k) EXPECT_TRUE(ok[k]) << k;
