@@ -1194,10 +1194,11 @@ TEST(Release, ATieItHidesIsRefusedOnlyWhereItResurfaces) {
 
 TEST(Release, ATieAnEndReadsInTheLeftLimitIsRefused) {
   // a: a released tween over [0, 10); two steps at 2; at 10, a writer that holds (a
-  // step, or a tween of positive length). Frames and state 2 at 10 see that writer,
-  // but the left limit of 10 does not: there the tween has released and the writer
-  // has not started, so the two steps are tied. b's tween ending at 10 reading a
-  // live takes that state; without the read, nothing does.
+  // step, or a tween of positive length). The frame at 10 shows either writer (state 2
+  // sees the step only; the tween first appears in state 3), but the left limit of 10
+  // sees neither: there the tween has released and the writer has not started, so the
+  // two steps are tied. b's tween ending at 10 reading a live takes that state;
+  // without the read, nothing does.
   for (bool step : {true, false})
     for (bool reads : {true, false}) {
       Package s;
