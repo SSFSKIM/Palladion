@@ -16,6 +16,12 @@ From a checkout root inside `tools/env`, with a release build:
 
 ## Rows: `K1.e`, the static path
 
+**Limit: a package with a morph gets no static path.** At more than one shutter step, a package
+holding any morph (every `Transform`, every `TransformMatchingTex`) runs without the static path
+on every frame, morphing or not, and pays the "before" cost below, until the follow-up that
+treats only the morph's node as varying over its span lands (`static_plan.off` in
+`cpp/eval/src/static_path.cpp`). At one shutter step nothing is lost.
+
 On `palladion-l4`, release, `measure.py` under the measurement lock. "Before" is
 `c8a0e13` (the evaluator before `K1.e`), "after" is `19a331d` (the static path with
 its review's fixes; the C++ is unchanged since). Runs 3 and 4 used `perf/` as of
