@@ -107,11 +107,13 @@ pub(crate) fn typeset(tex: &str) -> Result<Typeset, TsError> {
         let index = MapIndex::new(&conv.map);
         let mut ts = Typeset::new(eq.width().to_pt() / EM_PT, eq.baseline().to_pt() / EM_PT, (eq.height() - eq.baseline()).to_pt() / EM_PT);
         for item in raw {
-            let node = resolve(&w, &item, off, &index, &spans).and_then(|r| tree.lookup(r.l0, r.l1, &r.kind));
-            let src = node.map(|n| {
-                let n = &tree.nodes[n as usize];
-                (n.start, n.end)
-            });
+            let (node, src) = match text_glyph(&w, &item, off, &index, &spans, &tree) {
+                Some((node, src)) => (Some(node), Some(src)),
+                None => {
+                    let node = resolve(&w, &item, off, &index, &spans).and_then(|r| tree.lookup(r.l0, r.l1, &r.kind));
+                    (node, node.map(|n| (tree.nodes[n as usize].start, tree.nodes[n as usize].end)))
+                }
+            };
             ts.push(item, node.unwrap_or(NONE), src);
         }
         ts.content.syntax = tree.nodes;
@@ -148,6 +150,44 @@ fn resolve<'a>(
     ix.innermost((r.start - off) as u32, (r.end - off) as u32)
 }
 
+/// A glyph set from characters that carry their own records (a text run's, emitter.rs):
+/// its node and the source range of the characters it sets, one character or the cluster
+/// a ligature covers. The glyph's place in its element's text narrows its span to those
+/// characters. `None` for any other item, which `resolve` attributes by its span.
+fn text_glyph(
+    w: &EqWorld,
+    item: &RawItem,
+    off: usize,
+    ix: &MapIndex<'_>,
+    spans: &HashMap<Span, Range<usize>>,
+    tree: &syntax::Tree,
+) -> Option<(u32, (u32, u32))> {
+    if item.text_range.is_empty() || item.span.id()? != w.main() {
+        return None;
+    }
+    let r = spans.get(&item.span).cloned().or_else(|| w.range(item.span))?;
+    let s = r.start + item.span_off as usize;
+    let e = (s + item.text_range.len()).min(r.end);
+    if r.start < off || s >= e {
+        return None;
+    }
+    let (s, e) = ((s - off) as u32, (e - off) as u32);
+    let first = ix.innermost(s, s + 1)?;
+    let last = ix.innermost(e - 1, e)?;
+    if std::ptr::eq(first, last) {
+        if let Some(n) = tree.lookup(first.l0, first.l1, &first.kind) {
+            return Some((n, (tree.nodes[n as usize].start, tree.nodes[n as usize].end)));
+        }
+    }
+    if first.kind != "Char" || last.kind != "Char" {
+        return None;
+    }
+    // a cluster: the innermost node that holds it
+    let src = tree.chars_src(first.l0, last.l1)?;
+    let node = ix.innermost_where(s, e, |r| tree.lookup(r.l0, r.l1, &r.kind))?;
+    Some((node, src))
+}
+
 /// Innermost-containing-record index over the emitter's source map. The records form a
 /// laminar family (nested or disjoint), so after sorting by (t0 asc, t1 desc, child last)
 /// the innermost record containing [s, e) is on the parent chain of the last record whose
@@ -178,6 +218,22 @@ impl<'a> MapIndex<'a> {
             stack.push(k);
         }
         MapIndex { recs, parent }
+    }
+
+    /// The first value `f` gives on the records containing [s, e), innermost first.
+    pub(crate) fn innermost_where<T>(&self, s: u32, e: u32, f: impl Fn(&SpanRec) -> Option<T>) -> Option<T> {
+        let n = self.recs.partition_point(|r| r.t0 <= s);
+        let mut k = n.checked_sub(1);
+        while let Some(i) = k {
+            let r = self.recs[i];
+            if r.t0 <= s && e <= r.t1 {
+                if let Some(v) = f(r) {
+                    return Some(v);
+                }
+            }
+            k = self.parent[i];
+        }
+        None
     }
 
     pub(crate) fn innermost(&self, s: u32, e: u32) -> Option<&'a SpanRec> {

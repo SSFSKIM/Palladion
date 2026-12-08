@@ -23,11 +23,22 @@ pub struct SyntaxNodeOut {
 pub(crate) struct Tree {
     pub nodes: Vec<SyntaxNodeOut>,
     index: HashMap<(u32, u32, &'static str), u32>,
+    /// `Char` nodes by the start and by the end of their CST range.
+    char_starts: HashMap<u32, u32>,
+    char_ends: HashMap<u32, u32>,
 }
 
 impl Tree {
     pub(crate) fn lookup(&self, cst_start: u32, cst_end: u32, kind: &str) -> Option<u32> {
         self.index.get(&(cst_start, cst_end, kind_name_str(kind)?)).copied()
+    }
+
+    /// The source range of the characters at CST [start, end), from the `Char` node that
+    /// starts there to the one that ends there; `(NONE, NONE)` when either is unknown.
+    pub(crate) fn chars_src(&self, start: u32, end: u32) -> Option<(u32, u32)> {
+        let a = &self.nodes[*self.char_starts.get(&start)? as usize];
+        let b = &self.nodes[*self.char_ends.get(&end)? as usize];
+        Some(if a.start == NONE || b.start == NONE || b.end < a.start { (NONE, NONE) } else { (a.start, b.end) })
     }
 }
 
@@ -94,6 +105,10 @@ impl Builder<'_> {
         let id = self.tree.nodes.len() as u32;
         self.tree.nodes.push(SyntaxNodeOut { parent, start: src.0, end: src.1.max(src.0), kind });
         self.tree.index.insert((cst.0, cst.1, kind), id);
+        if kind == "Char" {
+            self.tree.char_starts.insert(cst.0, id);
+            self.tree.char_ends.insert(cst.1, id);
+        }
         self.csts.push(cst);
         id
     }
@@ -250,7 +265,7 @@ fn only_child(n: &SyntaxNode, k: K) -> Option<SyntaxNode> {
 
 /// Build the node table of a parsed equation (pre-order: parents precede children).
 pub(crate) fn build(root: &SyntaxNode, om: &OffsetMap, ligatures: &[(u32, u32)], source_len: u32) -> Tree {
-    let mut b = Builder { om, ligatures, tree: Tree { nodes: Vec::new(), index: HashMap::new() }, csts: Vec::new() };
+    let mut b = Builder { om, ligatures, tree: Tree { nodes: Vec::new(), index: HashMap::new(), char_starts: HashMap::new(), char_ends: HashMap::new() }, csts: Vec::new() };
     b.element(&El::Node(root.clone()), NONE);
     // the root holds the whole source, whatever order macros put its pieces in
     if let Some(r) = b.tree.nodes.first_mut() {

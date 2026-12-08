@@ -139,3 +139,52 @@ fn a_script_with_nothing_before_it() {
             r#"TokenCaret"^" Char"2"]] TokenUnderscore"_" Char"i"]"#
         ));
 }
+
+/// Each drawn item's source text and node kind.
+fn items(tex: &str) -> Vec<(&str, &'static str)> {
+    let c = math(tex);
+    c.items
+        .iter()
+        .map(|it| {
+            let (s, e) = it.source;
+            let kind = if it.node == NONE { "none" } else { c.syntax[it.node as usize].kind };
+            (if s == NONE { "?" } else { &tex[s as usize..e as usize] }, kind)
+        })
+        .collect()
+}
+
+#[test]
+fn an_item_of_a_text_run_carries_its_own_characters() {
+    let tex = r"\text{Hello world}";
+    let got = items(tex);
+    let want: Vec<(&str, &str)> = "Helloworld".chars().map(|c| (&tex[tex.find(c).unwrap()..][..1], "Char")).collect();
+    assert_eq!(got, want);
+    // the ranges are the characters', in order
+    let c = math(tex);
+    let w = nth(tex, "world", 0).0;
+    assert_eq!(c.items[5].source, (w, w + 1));
+    // a ligature's item covers the characters it sets, under their word
+    assert_eq!(items(r"\text{office}"), vec![("o", "Char"), ("ffi", "TokenWord"), ("c", "Char"), ("e", "Char")]);
+    // TeX's quote ligatures: `` is one character in the output
+    assert_eq!(items(r"\text{``a}"), vec![("``", "TokenWord"), ("a", "Char")]);
+    // and '' one character whose node spans both apostrophes
+    assert_eq!(items(r"\text{a'' b}")[1], ("''", "TokenApostrophe"));
+    // a run beside math
+    assert_eq!(items(r"x \text{ if } y"), vec![("x", "Char"), ("i", "Char"), ("f", "Char"), ("y", "Char")]);
+}
+
+#[test]
+fn a_script_at_the_start_of_a_cell_or_row_has_no_base() {
+    for tex in [r"\begin{aligned} a & ^2 \end{aligned}", r"\begin{aligned} a \\ ^2 \end{aligned}"] {
+        let c = math(tex);
+        let at = tex.find('^').unwrap() as u32;
+        let a = attach_at(&c, at);
+        assert_eq!(shape(tex, &c, a, true), r#"ItemAttachComponent"^2"[TokenCaret"^" Char"2"]"#, "{tex}");
+        assert_eq!(c.syntax[c.syntax[a as usize].parent as usize].kind, "ItemEnv");
+    }
+    // set in the new row, not as a's superscript
+    let tex = r"\begin{aligned} a \\ ^2 \end{aligned}";
+    let c = math(tex);
+    let (a, two) = (&c.items[0], &c.items[1]);
+    assert!(two.transform[5] < a.transform[5] - 0.5, "{:?} {:?}", a.transform, two.transform);
+}

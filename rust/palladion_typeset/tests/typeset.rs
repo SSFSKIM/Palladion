@@ -1100,8 +1100,8 @@ fn text_is_set_in_palladion_text() {
         by_source,
         [
             ("x", "PalladionMath-Regular"),
-            ("if", "PalladionText-Regular"),
-            ("if", "PalladionText-Regular"),
+            ("i", "PalladionText-Regular"),
+            ("f", "PalladionText-Regular"),
             ("y", "PalladionMath-Regular"),
             ("a", "PalladionText-Regular"),
             ("b", "PalladionText-Bold"),
@@ -1880,4 +1880,27 @@ fn scale_and_stated_baseline_refusals() {
         let b = layout(vec![root(), sized(0, "width: 1em; height: 1em", Some(v))]);
         assert_eq!(b[1].baseline, v);
     }
+}
+
+/// S2's 18 layout boxes (flex and grid at 48 and 24 em) as f32 bits, every box field and
+/// every item's outline, transform, colour, node and source, written to `$PLD_S2_DUMP`;
+/// two builds are compared with `cmp` (run with `--ignored`).
+#[test]
+#[ignore]
+fn s2_layout_dump() {
+    let Ok(path) = std::env::var("PLD_S2_DUMP") else { return };
+    let mut out = String::new();
+    for b in [flex(48.0), flex(24.0), grid(48.0), grid(24.0)] {
+        for x in &b {
+            let f = [x.left, x.top, x.width, x.height, x.content_left, x.baseline].map(f32::to_bits);
+            out += &format!("box {f:?}\n");
+            if let Some(c) = &x.content {
+                out += &format!("  content {:?}\n", [c.width, c.height, c.depth].map(f32::to_bits));
+                for it in &c.items {
+                    out += &format!("  item {} {} {:?} {} {} {:?}\n", it.outline, it.rule, it.transform.map(f32::to_bits), it.rgba, it.node, it.source);
+                }
+            }
+        }
+    }
+    std::fs::write(path, out).unwrap();
 }

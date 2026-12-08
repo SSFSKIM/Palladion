@@ -298,8 +298,23 @@ impl Converter {
                     }
                 } else {
                     // write the word directly in text mode, with TeX's opening quotes as
-                    // the characters its ligatures make (a backtick would open Typst raw text)
-                    f.write_str(&elem.as_token().unwrap().text().replace("``", "\u{201c}").replace('`', "\u{2018}"))?;
+                    // the characters its ligatures make (a backtick would open Typst raw
+                    // text); each character written records the source characters it
+                    // stands for, so that a glyph names its own (`math::text_glyph`)
+                    let text = elem.as_token().unwrap().text().to_string();
+                    let base: u32 = elem.text_range().start().into();
+                    let mut chars = text.char_indices().peekable();
+                    while let Some((off, c)) = chars.next() {
+                        let (out, len) = match c {
+                            '`' if chars.next_if(|&(_, n)| n == '`').is_some() => ('\u{201c}', 2),
+                            '`' => ('\u{2018}', 1),
+                            c => (c, c.len_utf8() as u32),
+                        };
+                        let t0 = f.buf.len() as u32;
+                        f.write_char(out)?;
+                        let l0 = base + off as u32;
+                        f.map.push(SpanRec { t0, t1: f.buf.len() as u32, l0, l1: l0 + len, kind: "Char".into() });
+                    }
                 }
             }
             // do nothing
