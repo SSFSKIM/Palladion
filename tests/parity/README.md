@@ -23,6 +23,6 @@ repository or of any test.
   (`tools/gate blobs add`, `.doperpowers/repo-facts.md`).
 
 Every `goldens/<name>.json` names, in its `generator` field, the committed script
-under `generators/` that made it, and that script exists; one generator may write several
-goldens. `python/palladion/mobject/tests/test_parity_harness.py` (c3-sdk) enforces this, so
+under `generators/` that made it: the script exists, is not a helper (`_`-prefixed), and
+names the golden it writes; one generator may write several goldens. `python/palladion/mobject/tests/test_parity_harness.py` (c3-sdk) enforces this, so
 adding a golden needs no edit here.

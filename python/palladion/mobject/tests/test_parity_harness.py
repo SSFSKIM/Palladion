@@ -1,6 +1,7 @@
 """The parity harness's rule (C3 contract Z5): every golden under `tests/parity/goldens/`
 names, in its provenance field `generator`, the committed script under
-`tests/parity/generators/` that made it, and that script exists. One generator may write
+`tests/parity/generators/` that made it: the script exists, is a generator (not a helper,
+whose name starts with `_`), and names the golden it writes. One generator may write
 several goldens. A child adds a golden with its generator and edits nothing else."""
 
 from __future__ import annotations
@@ -23,3 +24,5 @@ def test_a_golden_names_the_generator_that_made_it(golden: Path) -> None:
     assert gen.parent == PARITY / "generators" and gen.suffix == ".py", (
         f"{golden.name}: its generator {named!r} is not a script under tests/parity/generators/")
     assert gen.is_file(), f"{golden.name}: its generator {named} does not exist"
+    assert not gen.name.startswith("_"), f"{golden.name}: {named} is a helper, not a generator"
+    assert golden.stem in gen.read_text(), f"{golden.name}: {named} does not name the golden it writes"
