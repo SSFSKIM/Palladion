@@ -1,6 +1,8 @@
 // The `measure` job's messages (C1 FD3, FD14; owner K3): intrinsic sizes of equations
 // and text for the builder's float escape (root I1), answered through the typesetting
-// library (contract Y6) and cached by content under the cache root's typeset/.
+// library (contract Y6) and cached by content under the cache root's typeset/; on
+// request, also the structure of the result (K3.g), so authoring code can address the
+// parts of a formula before the package is built.
 
 namespace palladion.daemon.wire;
 
@@ -16,6 +18,10 @@ table MeasureItem {
   weight: uint16;     // text: CSS weight 100-900; 0 is 400
   italic: bool;       // text
   wrap_width: float;  // text: wrap width in em; 0 sets the text on one line
+  // Also return the result's structure (MeasureResult.structure). An item without it
+  // is answered with the same bytes, from the same cache entry, as before the flag
+  // existed.
+  structure: bool;
 }
 
 table MeasureRequest {
@@ -31,6 +37,77 @@ struct Ink {
   y1: float;
 }
 
+// A node of a math request's LaTeX syntax tree (PldTsSyntaxNode), as the library
+// reports it. The table's order is a contract: parents before their children, and
+// the children of a node in the order they are written. A reader takes a node's
+// children in table order: a byte range cannot recover it, since a node a macro
+// built has none. No node carries text: a reader cuts a node's text from the
+// request's own source by its range.
+struct SyntaxNode {
+  parent: uint;        // index of an earlier node; 0xFFFFFFFF for the root (node 0)
+  source_start: uint;  // byte range in the request's source; 0xFFFFFFFF in both when
+  source_end: uint;    //   the library reports it unknown (palladion_typeset.h, Provenance)
+  kind: uint;          // index into MeasureStructure.kinds: the parser's name ("Char", ...)
+}
+
+// An item's ink box in em, in its result's frame (see MeasuredItem).
+struct ItemInk {
+  x0: double;
+  y0: double;
+  x1: double;
+  y1: double;
+}
+
+// One typeset item (PldTsItem).
+//
+// Frame: y = 0 is the result's first baseline and y grows upward (a subscript or a
+// denominator has a negative y); x = 0 is the left end of the first baseline and x
+// grows rightward: the zero of MeasureResult's box and ink. An item's origin and its
+// ink box are in that one frame, in em of the 10 pt base size.
+struct MeasuredItem {
+  node: uint;          // index into MeasureStructure.nodes; 0xFFFFFFFF when the library
+                       //   names none (always, for a Text request)
+  source_start: uint;  // byte range in the request's source; 0xFFFFFFFF in both when
+  source_end: uint;    //   unknown, as the library reports it: the daemon guesses none
+  x: float;            // where the item's outline origin is placed: the library's item
+  y: float;            //   transform's e and f, exactly as the library has them
+  rule: bool;          // PLD_TS_ITEM_RULE: a shape the layout draws itself, from no face;
+                       //   clear on a glyph and on a glyph assembly
+  inked: bool;         // the item draws something; when clear, ink is zeros
+  // The exact extrema of the item's outline placed by its transform (curve extrema,
+  // not control points), computed by the daemon in binary64 from the library's float
+  // outline and transform in a fixed order; the library reports no per-item box.
+  ink: ItemInk;
+  // The item's shape signature: BLAKE3-256 of its outline resource as the build writes
+  // it into the package (the library's item outline as returned, through the one
+  // function that writes those bytes for the build and for this job), with no item
+  // transform and no font size applied, so it is free of size and position. It is an
+  // equality key only; nothing looks a resource up by it.
+  //   - One letter at two sizes or in two places, within one equation or across two,
+  //     has one signature; another letter has another.
+  //   - A letter set from another optical size of the face (a script-size alternate)
+  //     has another signature, and so do two rules of different length: a reader that
+  //     matches parts pairs by syntax first, and Manim's own shape key separates them
+  //     too.
+  //   - A rule's signature is equal for equal rules in equal places only, until the
+  //     library emits shapes in their own frame (K3.h): today a rule's position is in
+  //     its contours. Meanwhile a reader keys a rule by its box.
+  //   - A glyph assembly (one item for a stretched delimiter, radical, arrow, brace or
+  //     bar) carries one, of its whole outline.
+  signature: [ubyte:32];
+}
+
+// A result's structure, present when its item asked for it and the library set it.
+table MeasureStructure {
+  kinds: [string];        // the node kinds `nodes` names, each once, in order of first use
+  nodes: [SyntaxNode];    // math: the request's syntax tree; empty for Text
+  // Every item the library emitted, inked or not, in its emission order. That order is
+  // the one the engine's key ordinals count in (an item's key is its source range and
+  // its ordinal among the items sharing that range): a reader that drops an item or
+  // reorders them breaks every key it computes.
+  items: [MeasuredItem];
+}
+
 // One item's measurement: the library's status (PLD_TS_* of palladion_typeset.h, 0 is
 // success) and message, and on success its box in em of the 10 pt base size: width,
 // height above and depth below the first baseline.
@@ -41,14 +118,22 @@ table MeasureResult {
   height: float;
   depth: float;
   ink: Ink;
+  structure: MeasureStructure;  // only on success, and only when the item asked for it
 }
 
-// The payload of the job's Result: one result per item, in item order.
+// The payload of the job's Result: one result per item, in item order. A reply that
+// would not fit in one message frame is refused as a whole, naming the item at which
+// it passes the limit.
 table MeasureReply {
   results: [MeasureResult];
 }
 
-// One entry of <cache root>/typeset/: the key it was stored under and its result.
+// One entry of <cache root>/typeset/: the key it was stored under and its result. An
+// item is held under one of two keys: without the structure flag under the key it had
+// before the flag existed, its result holding no structure; with it under a key of its
+// own, its result holding the structure. Each kind of request reads only its own entry.
+// A miss without the flag does what it did before the flag existed; a miss with it
+// stores both entries from its one library call.
 table TypesetCacheEntry {
   key: [ubyte];
   result: MeasureResult;
