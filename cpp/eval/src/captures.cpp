@@ -771,16 +771,4 @@ std::shared_ptr<const EvaluatedPath> SceneEvaluator::Impl::warp_at(const TrackEv
   return warp(*this, tr, c, memo, double(t - c.start) / double(c.end - c.start), t, scene.reads);
 }
 
-std::shared_ptr<const EvaluatedPath> SceneEvaluator::Impl::warp_end(const TrackEval& tr, const ClipEval& c) const {
-  std::call_once(c.memo->end_once, [&] {
-    // The map at progress 1, its live reads taken in state 1 at the clip's end.
-    const ClipMemo& captures = captures_of(tr, c);
-    in_state(tr, c, Memo::Kind::End, true, [&](EvaluatedScene& sc, const Activation&) {
-      take_in_force(tr, &c, sc);
-      c.memo->warp_end = warp(*this, tr, c, captures, 1.0, c.end, sc.reads);
-    });
-  });
-  return c.memo->warp_end;
-}
-
 }  // namespace palladion::eval
