@@ -129,3 +129,25 @@ def test_a_leaf_under_a_nested_owner_in_the_selection_is_edited_once() -> None:
     outer = InWorld(inner).shift(2 * RIGHT)
     Group(p, outer).shift(RIGHT)
     assert np.allclose(p.get_center(), (3.5, 1.5, 0))
+
+
+def test_curve_reads_are_on_screen_under_a_stretched_owner() -> None:
+    p = VMobject().set_points_as_corners([ORIGIN, RIGHT, RIGHT + UP])
+    w = InWorld(p)
+    w.stretch(4, 0, about_point=ORIGIN)
+    assert p.get_arc_length() == pytest.approx(5)
+    assert np.allclose(p.point_from_proportion(0.5), (2.5, 0, 0))
+    assert p.proportion_from_point((2.5, 0, 0)) == pytest.approx(0.5)
+    assert p.get_nth_curve_length(0) == pytest.approx(4)
+    f, length = p.get_nth_curve_function_with_length(1)
+    assert np.allclose(f(1), (4, 1, 0)) and length == pytest.approx(1)
+
+
+def test_a_curve_function_starts_where_the_path_does_under_nested_owners() -> None:
+    p = VMobject().set_points_as_corners([(1, 2, 0), (3, 2, 0), (3, 5, 0)])
+    inner = InWorld(p).rotate(0.7, about_point=(1, 1, 0)).shift(2 * UP)
+    InWorld(inner).rotate(-1.1, about_point=ORIGIN).shift(3 * LEFT)
+    assert np.allclose(p.get_nth_curve_function(0)(0), p.get_start())
+    assert np.allclose(p.get_nth_curve_function(1)(1), p.get_end())
+    assert p.get_arc_length() == pytest.approx(5)
+    assert np.allclose(p.point_from_proportion(0.4), p.get_nth_curve_function(0)(1))

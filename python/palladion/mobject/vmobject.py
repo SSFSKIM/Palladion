@@ -46,7 +46,7 @@ from .handle import Mobject
 from .membership import owner_of, scene_affine, to_scene
 from .placement import _stack
 from .vector import VectorFamily
-from .values import as_point, fold, pack, point, split_constant
+from .values import as_point, fold, is_expr, pack, point, split_constant
 
 V = fb.PathVerb
 _NONE3 = (None, None, None)
@@ -519,36 +519,60 @@ class VMobject(VectorFamily, Mobject):
     def get_nth_curve_function(self, n: int):
         return self._curve_function(n)
 
-    def _curve_function(self, n: int):
-        f = mm.bezier(self._points[4 * n:4 * (n + 1)])
-        if self._T == _NONE3:
+    def _scene_curves(self) -> tuple[np.ndarray, tuple]:
+        """The control points on screen, as one representation every curve read shares:
+        a constant n×3 array mapped through the owners above, and the translation whose
+        components are expressions (`None` where they are not), which a length drops."""
+        P = self._points
+        if owner_of(self) is None:
+            return P, self._T
+        (a, off), = to_scene(self, [(P, self._T)])
+        return a, off
+
+    def _shown(self, p: np.ndarray, off: tuple):
+        """A point of the constant scene curve, with the expression translation added."""
+        return np.array(p, dtype=float) if off == _NONE3 else point(list(_stack([(p.reshape(1, 3), off)])[0]))
+
+    def _curve_function(self, n: int, curves=None):
+        a, off = curves if curves is not None else self._scene_curves()
+        f = mm.bezier(a[4 * n:4 * (n + 1)])
+        if off == _NONE3:
             return f
-        return lambda t: self._world_point(np.asarray(f(t)))
+        return lambda t: self._shown(np.asarray(f(t)), off)
+
+    @staticmethod
+    def _length_pieces(control_points: np.ndarray, sample_points: int | None) -> np.ndarray:
+        curve = mm.bezier(control_points)
+        points = np.array([curve(a) for a in np.linspace(0, 1, 10 if sample_points is None else sample_points)])
+        return np.linalg.norm(points[1:] - points[:-1], axis=1)
 
     def get_nth_curve_length_pieces(self, n: int, sample_points: int | None = None) -> np.ndarray:
-        if sample_points is None:
-            sample_points = 10
-        curve = mm.bezier(self._points[4 * n:4 * (n + 1)])
-        points = np.array([curve(a) for a in np.linspace(0, 1, sample_points)])
-        diffs = points[1:] - points[:-1]
-        return np.linalg.norm(diffs, axis=1)
+        return self._length_pieces(self._scene_curves()[0][4 * n:4 * (n + 1)], sample_points)
 
     def get_nth_curve_length(self, n: int, sample_points: int | None = None) -> float:
         return np.sum(self.get_nth_curve_length_pieces(n, sample_points=sample_points))
 
     def get_nth_curve_function_with_length(self, n: int, sample_points: int | None = None):
-        return self._curve_function(n), self.get_nth_curve_length(n, sample_points)
+        curves = self._scene_curves()
+        return (self._curve_function(n, curves),
+                np.sum(self._length_pieces(curves[0][4 * n:4 * (n + 1)], sample_points)))
 
     def get_num_curves(self) -> int:
         return len(self._points) // 4
 
     def get_curve_functions(self):
+        curves = self._scene_curves()
         for n in range(self.get_num_curves()):
-            yield self._curve_function(n)
+            yield self._curve_function(n, curves)
 
-    def get_curve_functions_with_lengths(self, **kwargs):
+    def get_curve_functions_with_lengths(self, sample_points: int | None = None):
+        curves = self._scene_curves()
         for n in range(self.get_num_curves()):
-            yield self.get_nth_curve_function_with_length(n, **kwargs)
+            yield (self._curve_function(n, curves),
+                   np.sum(self._length_pieces(curves[0][4 * n:4 * (n + 1)], sample_points)))
+
+    def _curve_lengths(self, a: np.ndarray, sample_points: int | None = None) -> list:
+        return [np.sum(self._length_pieces(a[4 * n:4 * (n + 1)], sample_points)) for n in range(len(a) // 4)]
 
     def point_from_proportion(self, alpha: float):
         if alpha < 0 or alpha > 1:
@@ -556,34 +580,37 @@ class VMobject(VectorFamily, Mobject):
         self.throw_error_if_no_points()
         if alpha == 1:
             return self.get_last_point()
-        curves_and_lengths = tuple((mm.bezier(self._points[4 * n:4 * (n + 1)]), self.get_nth_curve_length(n))
-                                   for n in range(self.get_num_curves()))
-        target_length = alpha * sum(length for _, length in curves_and_lengths)
+        a, off = self._scene_curves()
+        lengths = self._curve_lengths(a)
+        target_length = alpha * sum(lengths)
         current_length = 0
-        for curve, length in curves_and_lengths:
+        for n, length in enumerate(lengths):
             if current_length + length >= target_length:
                 residue = (target_length - current_length) / length if length != 0 else 0
-                return self._world_point(np.asarray(curve(residue)))
+                return self._shown(np.asarray(mm.bezier(a[4 * n:4 * (n + 1)])(residue)), off)
             current_length += length
         raise Exception("point_from_proportion found no curve")
 
     def proportion_from_point(self, point) -> float:
         self.throw_error_if_no_points()
-        p = self._local(point)
-        num_curves = self.get_num_curves()
-        total_length = self.get_arc_length()
+        a, off = self._scene_curves()
+        p = as_point(point, "proportion_from_point")
+        p = np.array([fold(p[i] - off[i]) if off[i] is not None else p[i] for i in range(3)], dtype=object)
+        if any(is_expr(c) for c in p):
+            raise TypeError(f"{type(self).__name__}.proportion_from_point: the path or the point moves with an "
+                            "expression, so where along it the point lies has no number in Python")
+        p = p.astype(float)
+        lengths = self._curve_lengths(a)
         target_length = 0
-        for n in range(num_curves):
-            control_points = self._points[4 * n:4 * (n + 1)]
-            length = self.get_nth_curve_length(n)
-            proportions = mm.proportions_along_bezier_curve_for_point(p, control_points)
+        for n, length in enumerate(lengths):
+            proportions = mm.proportions_along_bezier_curve_for_point(p, a[4 * n:4 * (n + 1)])
             if len(proportions) > 0:
                 target_length += length * max(proportions)
                 break
             target_length += length
         else:
             raise ValueError(f"Point {point} does not lie on this curve.")
-        return target_length / total_length
+        return target_length / sum(lengths)
 
     def get_anchors_and_handles(self) -> list:
         return [self._world(self._points[i::4]) for i in range(4)]
@@ -601,7 +628,7 @@ class VMobject(VectorFamily, Mobject):
         return self._world(self._anchor_array())
 
     def get_arc_length(self, sample_points_per_curve: int | None = None) -> float:
-        return sum(self.get_nth_curve_length(n, sample_points_per_curve) for n in range(self.get_num_curves()))
+        return sum(self._curve_lengths(self._scene_curves()[0], sample_points_per_curve))
 
     def get_num_points(self) -> int:
         return len(self._points)
