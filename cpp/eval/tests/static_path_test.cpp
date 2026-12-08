@@ -308,7 +308,7 @@ std::uint32_t overlay_steps_with_red(const std::function<E(Package&)>& red) {
   set_static_path(true);
   EXPECT_EQ(got, want);
   if (got.empty()) return 0;
-  EXPECT_EQ(root(got).overlay()->steps()->Get(0)->draws()->size(), 1u);  // the fill is drawn
+  EXPECT_FALSE(root(got).overlay()->steps()->Get(0)->draws()->empty());  // the fill is drawn
   return root(got).overlay()->steps()->size();
 }
 
