@@ -3837,8 +3837,21 @@ class Clip(object):
             return obj
         return None
 
+    # When true, the clip does not hold: from its end the property takes what it would
+    # take if the clip were absent (an earlier clip's hold or the base; on the additive
+    # layer, nothing added), and a released clip is never a predecessor (a FromCurrent,
+    # a Spring's start, and a ProgressClip's state parameters resolve past
+    # it). Spans are half-open, so at its end the clip is already absent, for evaluation,
+    # captures and left-limit reads alike. A zero-length released clip is refused.
+    # Clip
+    def Release(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def ClipStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(7)
 
 def ClipAddInterval(builder, interval):
     builder.PrependUint32Slot(0, interval, 0)
@@ -3857,6 +3870,9 @@ def ClipAddContent(builder, content):
 
 def ClipAddProvenance(builder, provenance):
     builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(provenance), 0)
+
+def ClipAddRelease(builder, release):
+    builder.PrependBoolSlot(6, release, 0)
 
 def ClipEnd(builder):
     return builder.EndObject()
