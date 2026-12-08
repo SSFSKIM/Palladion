@@ -16,8 +16,21 @@ def rel(pc):
     return None
 stacks = [[int(x, 16) for x in l.split()] for l in open(prefix + ".pcs") if l.strip()]
 addrs = sorted({r for st in stacks for pc in st if (r := rel(pc)) is not None})
-out = subprocess.run(["addr2line", "-f", "-C", "-e", binary] + [hex(a) for a in addrs], capture_output=True, text=True).stdout.splitlines()
-fn = {a: out[2 * i] for i, a in enumerate(addrs)}
+# With its inlined frames (-i), innermost first: a function inlined into its caller
+# still names the sample, so categories hold whatever the compiler inlined.
+out = subprocess.run(["addr2line", "-a", "-i", "-f", "-C", "-e", binary] + [hex(a) for a in addrs],
+                     capture_output=True, text=True).stdout.splitlines()
+pairs = {}
+k = 0
+while k < len(out):
+    a = int(out[k], 16)
+    k += 1
+    names = []
+    while k < len(out) and not (out[k].startswith("0x") and all(ch in "0123456789abcdefx" for ch in out[k])):
+        names.append(out[k])
+        k += 2  # function, then file:line
+    pairs[a] = names or ["?"]
+fn = {a: pairs.get(a, ["?"])[0] for a in addrs}
 # Categories by K1.e. A sample is classified by the first match walking up from its
 # leaf, except that work done to compare the overlay's shutter steps is classified by
 # its caller first: before K1.e that packed and canonically encoded each step (the same
@@ -41,19 +54,16 @@ PACKING = ("::Pack(", "FlatBufferBuilder", "::Create", "plan_encode", "Encoder::
 def overlay_comparison(names):
     if any("same_step" in n or "same_draw" in n or "canonical_encoding" in n for n in names):
         return True
-    packing = any(any(k in n for k in PACKING) for n in names)
-    # Packing inside the realizer (the frame itself is packed after it, by snapshot()
-    # or realize()); or, where the realizer was inlined, a step packed on its own,
-    # not under the frame's Pack.
-    return packing and (any("Realizer::" in n for n in names) or (
-        any("OverlayStep::Pack" in n for n in names)
-        and not any("FrameSnapshot::Pack" in n or "OverlaySection::Pack" in n for n in names)))
+    # Packing inside Realizer::overlay, inlined or not (the frame itself is packed
+    # after the realizer returns, by snapshot() or realize()).
+    return any("Realizer::overlay" in n for n in names) and any(any(k in n for k in PACKING) for n in names)
 
 
 incl = collections.Counter(); selfc = collections.Counter()
 for st in stacks:
     names = [fn.get(rel(pc), "?") if rel(pc) is not None else "<lib>" for pc in st]
     selfc[names[0] if names[0] != "<lib>" else "<lib> (under " + next((n for n in names if n != "<lib>"), "?")[:60] + ")"] += 1
+    names = [n for pc in st for n in (pairs.get(rel(pc), ["?"]) if rel(pc) is not None else ["<lib>"])]
     cat = OVERLAY if overlay_comparison(names) else None
     for n in names:
         if cat:
