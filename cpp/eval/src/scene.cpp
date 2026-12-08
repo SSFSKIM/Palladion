@@ -1049,6 +1049,18 @@ bool Preparer::tracks() {
       }
       out.clips.push_back(std::move(ce));
     }
+    // A released clip has positive length (the build's track stage), and is no
+    // clip's predecessor, whatever the clip's kind: it holds nothing to start from.
+    for (std::uint32_t c = 0; c < out.clips.size(); ++c)
+      if (out.clips[c].released && out.clips[c].end == out.clips[c].start)
+        return invalid(where + ": clip " + std::to_string(c) + " is released and has zero length",
+                       std::int32_t(tr.node()));
+    for (auto it = resolved_.lower_bound({t, 0}); it != resolved_.end() && it->first.first == t; ++it)
+      if (it->second >= 0 && std::uint32_t(it->second) < out.clips.size() &&
+          out.clips[std::uint32_t(it->second)].released)
+        return invalid(where + ": clip " + std::to_string(it->first.second) + "'s predecessor, clip " +
+                           std::to_string(it->second) + ", is released: it holds nothing to start from",
+                       std::int32_t(tr.node()));
     out.index = ClipIndex::of(out.clips);
     // Absolute clips of positive length on one track do not overlap (the build's
     // PROPERTY_CONFLICT): the selection rule (ClipIndex) holds by it.
@@ -1156,10 +1168,6 @@ bool Preparer::clip_ends(TrackEval& tr, const std::map<std::uint32_t, std::int32
         if (std::uint32_t(ce.pred) == c || pe.end > ce.start)
           return invalid("clip " + std::to_string(c) + "'s predecessor, clip " + std::to_string(ce.pred) +
                              ", does not end at or before its start",
-                         std::int32_t(node));
-        if (pe.released)
-          return invalid("clip " + std::to_string(c) + "'s predecessor, clip " + std::to_string(ce.pred) +
-                             ", is released: it holds nothing to start from",
                          std::int32_t(node));
         if (!end(std::uint32_t(ce.pred))) return false;
         if (tr.clips[std::uint32_t(ce.pred)].memo) ce.memo = std::make_shared<ClipMemo>();

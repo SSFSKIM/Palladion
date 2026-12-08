@@ -369,18 +369,37 @@ void Resolver::held_ambiguity(std::uint32_t t) {
     if (absolute(t, c) && span(t, c).empty()) instants[span(t, c).start].push_back(c);
   for (const auto& [at, clips] : instants) {
     if (clips.size() < 2) continue;
-    bool covered = false;  // another writer's span holds the frame, and it holds its end after
-    for (std::uint32_t w = 0; w < track(t).clips()->size() && !covered; ++w) {
-      const Span s = span(t, w);
-      covered = holds(t, w) && s.start <= at && at < s.end;
+    // The pair holds from `at` until a later writer that holds its end supersedes
+    // it: a step after `at`, or a clip spanning the instant the walk stands at. A
+    // released clip spanning it hides the pair only while it runs, and hands the
+    // property back at its end, where the walk goes on. Positive-length absolute
+    // clips do not overlap (conflicts), so at most one spans any instant.
+    std::int64_t now = at;
+    bool shown = false;
+    for (;;) {
+      bool superseded = false;
+      std::int64_t spanning = -1;
+      for (std::uint32_t w = 0; w < track(t).clips()->size(); ++w) {
+        if (!absolute(t, w)) continue;
+        const Span s = span(t, w);
+        superseded = superseded || (holds(t, w) && at < s.end && s.end <= now);
+        if (s.start <= now && now < s.end) spanning = w;
+      }
+      if (superseded || (spanning >= 0 && holds(t, std::uint32_t(spanning)))) break;
+      if (spanning < 0) {
+        shown = true;
+        break;
+      }
+      now = span(t, std::uint32_t(spanning)).end;
     }
-    if (covered) continue;
+    if (!shown) continue;
     ir::Diagnostic& diag =
         add(ir::code("AMBIGUOUS_PREDECESSOR"), t, clips[1],
             subject(t) + ": " + where(t, clips[0]) + " and " + where(t, clips[1]) +
-                " set the property at the same instant, so the value held from frame " + std::to_string(at) +
+                " set the property at the same instant, so the value held from frame " + std::to_string(now) +
+                (now == at ? std::string() : " (where the released clips spanning their instant have ended)") +
                 " has two latest writers.");
-    diag.time_start = grid_.frame_start(at);
+    diag.time_start = grid_.frame_start(now);
   }
 }
 

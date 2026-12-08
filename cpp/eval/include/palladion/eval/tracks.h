@@ -16,8 +16,10 @@
 //   AMBIGUOUS_PREDECESSOR when that is not
 //   unique, which on frames that no two writers share means two zero-length writers
 //   at one instant, or a zero-length clip at the instant of another (the two are
-//   unordered); also when such a pair leaves the value held after them ambiguous
-//   (a writer that spans their instant settles it, unless it is released). No
+//   unordered); also when such a pair leaves the value held after them ambiguous:
+//   when a frame shows their hold, which a later writer that holds its end (a
+//   step after them, or a clip spanning their instant) prevents; a released clip
+//   spanning it only defers it to its end. No
 //   writer before the clip: the property's base value (predecessor -1).
 // - Captures (captures.h): clips that need one another's captures or ends at one
 //   instant are EXPR_READ_CYCLE.

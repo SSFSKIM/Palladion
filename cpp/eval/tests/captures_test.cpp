@@ -1055,17 +1055,19 @@ TEST(Release, AnAdditiveClipAddsNothingAfterItsEnd) {
   }
 }
 
-/// a's opacity goes from 0.8 to 0.2 over [0, 10), released. At 10: a's own
-/// ProgressClip halves its current value; b captures a's opacity; c's tween ending
-/// at 10 reads a live (its end, in state 1); a step at 10 sets d to a, read live
-/// (state 2). Each sees a without the released clip: 0.8.
+/// a's opacity, whose base reads src's (0.6) live, goes to 0.2 over [0, 10),
+/// released. At 10: a's own ProgressClip halves its current value; b captures a's
+/// opacity; c's tween ending at 10 reads a live (its end, in state 1); a step at 10
+/// sets d to a, read live (state 2). Each sees a without the released clip: its
+/// base, through src's opacity, 0.6.
 struct ReleasedEnd {
   Package s;
-  std::uint32_t a = 0, b = 0, c = 0, d = 0;
+  std::uint32_t a = 0, b = 0, c = 0, d = 0, src = 0;
   explicit ReleasedEnd(bool released, bool paths = false) {
     auto node = [&] { return paths ? s.path(0, unit_square()) : s.group(); };
-    a = node(), b = node(), c = node(), d = node();
-    s.base(a, P::Opacity, constant({0.8}));
+    a = node(), b = node(), c = node(), d = node(), src = node();
+    s.base(src, P::Opacity, constant({0.6}));
+    s.base(a, P::Opacity, expr({read(s, src, C::Property, 0, P::Opacity).id}));
     const auto one = s.frames(10), step = s.elastic(0), two = s.frames(10);
     s.t().root = s.seq({one, step, two, s.frames(5)});
     s.tween(a, P::Opacity, one, from_current(), constant({0.2}));
@@ -1085,7 +1087,7 @@ TEST(Release, ReadsAtTheEndInstantSeeTheClipAbsent) {
     ASSERT_TRUE(built);
     auto e = evaluator(*built);
     ASSERT_TRUE(e);
-    const double held = released ? 0.8 : 0.2;
+    const double held = released ? 0.6 : 0.2;
     for (std::int64_t f : {10, 15, 22}) {
       const EvaluatedScene at = e->evaluate(f * r.s.frame);
       EXPECT_DOUBLE_EQ(at.nodes[r.a][P::Opacity][0], held * 0.5) << released << f;
@@ -1156,6 +1158,81 @@ TEST(Release, ItSettlesNoTieOfStepsItSpans) {
     } else {
       EXPECT_TRUE(build(s));
     }
+  }
+}
+
+TEST(Release, ATieItHidesIsRefusedOnlyWhereItResurfaces) {
+  // A released tween on a's opacity over [0, 10); two steps set it at 2, and in one
+  // scene a third step sets it at 5. When the tween releases, the hold is the step
+  // at 5's, so nothing chooses between the two at 2; without it, theirs resurfaces.
+  for (bool superseded : {true, false}) {
+    Package s;
+    const auto a = s.group();
+    const auto r = s.frames(10), z1 = s.elastic(0), z2 = s.elastic(0), z3 = s.elastic(0);
+    const auto steps = superseded ? s.seq({s.frames(2), s.par({z1, z2}), s.frames(3), z3})
+                                  : s.seq({s.frames(2), s.par({z1, z2})});
+    s.t().root = s.seq({s.par({r, steps}), s.frames(10)});
+    s.tween(a, P::Opacity, r, constant({1}), constant({0.5}));
+    release(s, a, P::Opacity, 0);
+    s.tween(a, P::Opacity, z1, constant({0.2}), constant({0.2}));
+    s.tween(a, P::Opacity, z2, constant({0.3}), constant({0.3}));
+    if (!superseded) {
+      const ir::Diagnostics d = refused(s);
+      EXPECT_TRUE(d.contains("AMBIGUOUS_PREDECESSOR")) << messages(d);
+      EXPECT_NE(messages(d).find("held from frame 10"), std::string::npos) << messages(d);
+      continue;
+    }
+    s.tween(a, P::Opacity, z3, constant({0.7}), constant({0.7}));
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    EXPECT_DOUBLE_EQ(e->evaluate(5 * s.frame).nodes[a][P::Opacity][0], 0.75);
+    for (std::int64_t f : {10, 15}) EXPECT_DOUBLE_EQ(e->evaluate(f * s.frame).nodes[a][P::Opacity][0], 0.7) << f;
+  }
+}
+
+TEST(Release, AZeroLengthReleasedSpanInABuiltPackageIsInvalid) {
+  // A package whose solved span for a released clip is [5, 5): refused when the
+  // evaluator is made, not shown as absent.
+  Package s;
+  const auto a = s.group();
+  const auto one = s.frames(10);
+  s.t().root = s.seq({one, s.frames(10)});
+  s.tween(a, P::Opacity, one, constant({0}), constant({1}));
+  release(s, a, P::Opacity, 0);
+  auto built = build(s, [&](ir::PackageBuild& pb) { pb.object().baked->solved[one] = S::SolvedInterval(5, 5); });
+  ASSERT_TRUE(built);
+  ir::Diagnostics d;
+  EXPECT_FALSE(SceneEvaluator::create(*built->container, d));
+  EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+  EXPECT_NE(messages(d).find("is released and has zero length"), std::string::npos) << messages(d);
+}
+
+TEST(Release, AReleasedPredecessorInABuiltPackageIsInvalid) {
+  // A package whose resolved_from names a released clip as a clip's predecessor: a
+  // spring's, whose start is in its bake, and a from_current tween's. Refused when
+  // the evaluator is made.
+  for (bool spring : {true, false}) {
+    Package s;
+    const auto a = s.group();
+    const auto one = s.frames(10), two = s.frames(10);
+    s.t().root = s.seq({one, two});
+    s.tween(a, P::Opacity, one, constant({0}), constant({1}));
+    release(s, a, P::Opacity, 0);
+    if (spring)
+      s.spring(a, P::Opacity, two, constant({0.5}), 120, 22);
+    else
+      s.tween(a, P::Opacity, two, from_current(), constant({0.5}));
+    auto built = build(s, [&](ir::PackageBuild& pb) {
+      for (auto& r : pb.object().baked->resolved_from)
+        if (r->track == 0 && r->clip == 1) r->predecessor = 0;
+    });
+    ASSERT_TRUE(built);
+    ir::Diagnostics d;
+    EXPECT_FALSE(SceneEvaluator::create(*built->container, d)) << spring;
+    EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+    EXPECT_NE(messages(d).find("is released: it holds nothing to start from"), std::string::npos) << messages(d);
   }
 }
 
