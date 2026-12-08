@@ -38,3 +38,16 @@ def test_a_typeset_target_is_left_where_it_was() -> None:
         assert (target.width, target.height) == (width, height)
         assert tuple(target.node.rotation) == (0.0, 0.0, 0.0, 1.0)
         assert np.linalg.norm(brace.get_direction() - np.array([1.0, -1.0, 0.0]) / np.sqrt(2)) < 1e-9
+
+
+@pytest.mark.xfail(strict=True, reason="waits for V3's Z4 fix (c3/v3-m4): a member of a rigid owner reads in "
+                                       "scene coordinates; remove this mark when it is merged")
+def test_a_brace_on_a_member_of_a_shifted_owner_is_where_the_member_is_drawn() -> None:
+    from palladion.mobject import InWorld
+
+    member = G.Square(side_length=1.0)
+    InWorld(member).shift((3.0, 1.0, 0.0))
+    free = G.Square(side_length=1.0).shift((3.0, 1.0, 0.0))
+    np.testing.assert_allclose(G.Brace(member).points, G.Brace(free).points, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(G.SurroundingRectangle(member).points, G.SurroundingRectangle(free).points,
+                               rtol=0, atol=1e-12)
