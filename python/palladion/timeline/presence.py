@@ -6,8 +6,8 @@ and `removes`: a node is on screen from frame 0 if `scene.add` put it there, els
 its first introduction; introducing a collection or an owner introduces its members;
 introducing an item of an owner that is not on screen brings the owner on as a frame
 only. Each change is a write of `visible`: a removal a step at the remover's end, an
-introduction a step at its start (a span over the introducer, where the node is also
-removed, so a removal at that instant comes first), events that the tree places at one
+introduction a step at its start (where the node is also removed, a span of its frame,
+so a removal at that instant comes first), events that the tree places at one
 instant merged in Manim's order (what ends, then what begins).
 
 **Paint order** (AD5) is the order of first introduction in the tree, always: what
@@ -25,6 +25,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from palladion.core import Node
+from palladion.core import timing as T
 
 from .animation import Item, Parallel, Sequential
 from .composition import AnimationGroup, Succession
@@ -44,7 +45,7 @@ class _Event:
     which: str
     item: Item
     order: int
-    span: bool = False  # an introduction at a start: may be a span over `interval`
+    span: bool = False  # an introduction at a start: a span of its frame where the node is also removed
 
 
 @dataclass
@@ -232,7 +233,7 @@ class PresenceMixin:
     def write_presence(self, target: tuple, evs: list, removed: bool) -> None:
         """The node's writes of presence (`presence_target`): merged where the tree puts
         them at one instant (what ends there before what begins), each a step, an
-        introduction a span over its introducer where the node is also removed."""
+        introduction a span of its frame where the node is also removed."""
         node, prop, on, off = target
         value = {1.0: on, 0.0: off}
 
@@ -243,13 +244,15 @@ class PresenceMixin:
         for ev in sorted(evs, key=lambda e: (e.which == "start", e.order)):
             key = self.canonical(ev)
             merged[key] = ev
+        f = self.core.frame
         for key, ev in merged.items():
             self.current = ev.item
-            if ev.span and removed and ev.value == 1.0:
-                node.tween(prop, start=v(1.0), to=v(1.0), during=ev.interval, site=ev.item.site)
-                continue
             point = ev.interval.start if ev.which == "start" else ev.interval.end
-            step = self.core.beat(0, label="presence", site=ev.item.site)
+            # an introduction where the node is also removed holds its own frame: a removal
+            # at that instant (a step) comes before it, one at the next frame after it, and
+            # two introductions at different frames never share one
+            length = T.Flicks(f) if ev.span and removed and ev.value == 1.0 else 0
+            step = self.core.beat(length, label="presence", site=ev.item.site)
             self.core.constrain(point, step.start, lo=0, hi=0, label="presence", site=ev.item.site)
             node.tween(prop, start=v(ev.value), to=v(ev.value), during=step, site=ev.item.site)
         self.current = None

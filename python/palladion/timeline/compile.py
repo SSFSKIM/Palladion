@@ -313,10 +313,11 @@ class Compiler(PresenceMixin):
         return self.cue(f"t={p}", T.to_flicks(p), site), T.Flicks(0)
 
     def cue(self, name: str, flicks: int, site) -> T.Cue:
-        """The cue of a time, one per time, at the line of the first pin to it."""
-        key = (name, flicks)
+        """The cue of a time on the frame grid (visual events are on it), one per frame
+        whatever its spelling, named and placed by the first pin to it."""
+        key = int(self.core.frame_offset(flicks))
         if key not in self.cues:
-            self.cues[key] = self.core.cue(name, T.Flicks(flicks), site=site)
+            self.cues[key] = self.core.cue(name, T.Flicks(key), site=site)
         return self.cues[key]
 
     def own(self, narration):

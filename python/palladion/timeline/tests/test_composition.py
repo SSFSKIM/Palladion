@@ -154,6 +154,36 @@ def test_introductions_at_one_pinned_instant_write_one_step() -> None:
     assert len(model.clips(model.node("a"), P.Visible)) == 1
 
 
+def test_introductions_at_one_frame_spelled_differently_write_one_step() -> None:
+    a = subject("a")
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Parallel(Show(a).at(1), Show(a).at(1.0))
+    model = Model(s.to_wire())
+    assert len(model.clips(model.node("a"), P.Visible)) == 1
+
+
+def test_overlapping_introductions_of_a_node_that_is_removed_build(pld_ir) -> None:
+    from .test_animate import square
+
+    a = square()
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Parallel(Show(a), Show(a).at(0.5), Hide(a, run_time=2))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    assert [len(pld_ir.entities(f)) for f in (0, 20, 59, 60, 70)] == [1, 1, 1, 0, 0]
+
+
+def test_a_removal_inside_a_long_introduction_hides_the_node(pld_ir) -> None:
+    from .test_animate import square
+
+    a = square()
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Parallel(Show(a, run_time=3), Hide(a, run_time=2))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    assert [len(pld_ir.entities(f)) for f in (0, 59, 60, 89, 95)] == [1, 1, 0, 0, 0]
+
+
 def _scene_for_bytes():
     from palladion.animation import FadeIn
 
