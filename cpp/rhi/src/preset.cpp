@@ -59,7 +59,7 @@ std::vector<std::string> VariantRegistry::passes() const {
     return {s.begin(), s.end()};
 }
 
-std::vector<std::string> builtinPresetNames() { return {"preview", "master-1080p", "master-4k"}; }
+std::vector<std::string> builtinPresetNames() { return {"preview", "master-1080p", "master-4k", "shared"}; }
 
 std::optional<schema::PresetT> builtinPreset(std::string_view name, const VariantRegistry& registry) {
     struct Builtin {
@@ -71,6 +71,7 @@ std::optional<schema::PresetT> builtinPreset(std::string_view name, const Varian
         {"preview", 1920, 1080, schema::ExprEvaluator::Tape},
         {"master-1080p", 1920, 1080, schema::ExprEvaluator::Kernel},
         {"master-4k", 3840, 2160, schema::ExprEvaluator::Kernel},
+        {"shared", 1920, 1080, schema::ExprEvaluator::Tape},
     };
     for (const Builtin& b : kBuiltins) {
         if (b.name != name) continue;
@@ -85,8 +86,23 @@ std::optional<schema::PresetT> builtinPreset(std::string_view name, const Varian
         p.settings->output_transform = "sRGB";
         p.settings->expr_evaluator = b.evaluator;
         p.settings->tier0_mode = schema::Tier0Mode::Hybrid64;
-        for (const schema::PassPreferenceT& line : registry.preferences())
-            p.preferences.push_back(std::make_unique<schema::PassPreferenceT>(line));
+        if (name == "shared") {
+            // One line per pass and backend: the variants registered for every backend, in registration order. A
+            // pass with none has no line, so resolution fails for it rather than picking a backend's own variant.
+            constexpr uint32_t kEvery = kBackendVulkan | kBackendMetal;
+            for (const std::string& pass : registry.passes())
+                for (const schema::Backend backend : {schema::Backend::Vulkan, schema::Backend::Metal}) {
+                    auto line = std::make_unique<schema::PassPreferenceT>();
+                    line->pass = pass;
+                    line->backend = backend;
+                    for (const PassVariant& v : registry.variants())
+                        if (v.pass == pass && (v.backends & kEvery) == kEvery) line->variants.push_back(v.variant);
+                    if (!line->variants.empty()) p.preferences.push_back(std::move(line));
+                }
+        } else {
+            for (const schema::PassPreferenceT& line : registry.preferences())
+                p.preferences.push_back(std::make_unique<schema::PassPreferenceT>(line));
+        }
         p.tuning = std::make_unique<schema::TuningT>();
         p.tuning->frames_in_flight = 3;
         p.tuning->copy_queue = false;  // an opt-in (preset.h)
