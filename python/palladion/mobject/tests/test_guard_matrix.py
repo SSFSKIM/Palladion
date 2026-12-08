@@ -85,8 +85,8 @@ OPERATIONS = [
     ("numpy as numbers", lambda v: np.asarray(v, dtype=float)),
 ]
 # The reads Python gives no hook for on the core's scalar Expr until C1's (`__format__`,
-# `__round__`): a scalar case's refusal there awaits the core.
-_CORE_PENDING = {"round()", "a format spec"}
+# `__round__`, which come with `add_escape_case`): a scalar case's refusal there awaits it.
+_CORE_PENDING = set() if hasattr(X, "add_escape_case") else {"round()", "a format spec"}
 
 # A read the SDK holds, raising where it is read: (id, code, the read on one line).
 READS = [
@@ -128,8 +128,8 @@ def test_a_concrete_read_of_a_case_raises_its_code_at_the_authors_line(case_id, 
     if op_id in _CORE_PENDING and isinstance(value, X.Expr):
         pytest.xfail("round() and a format spec of a scalar Expr: the core's __round__/__format__ (C1)")
     e = _assert_raises_at(op, code, value)
-    reactive = "DecimalNumber" if op_id in ("round()", "a format spec") and not isinstance(value, X.Expr) \
-        else "where()/select()"
+    shown = op_id in ("round()", "a format spec") and (not isinstance(value, X.Expr) or hasattr(X, "set_reactive_form"))
+    reactive = "DecimalNumber" if shown else "where()/select()"
     assert reactive in str(e), str(e)
 
 
@@ -212,3 +212,14 @@ def test_a_registered_scalar_case_reaches_float_of_an_expr():
         _assert_raises_at(lambda e: float(e), "UNFINISHED_LAYOUT_READ", v)
     finally:
         guards.CASES.pop("UNFINISHED_LAYOUT_READ", None)
+
+
+@pytest.mark.xfail(strict=True, reason="the core's refusal of format() and round() appends the SDK's sentence "
+                                       "through C1's palladion.expr.set_reactive_form")
+def test_format_and_round_of_a_scalar_name_the_decimal_number_form():
+    """The core cannot name an SDK class: `guards` gives it the sentence for `format()`
+    and `round()` (a number on screen is a `DecimalNumber` following the value, V6)."""
+    for op in (lambda e: format(e, ".2f"), lambda e: round(e, 2)):
+        with pytest.raises(DiagnosticError) as info:
+            op(X.time() * 2)
+        assert info.value.code == "TIME_VARYING_READ" and "DecimalNumber" in str(info.value), str(info.value)

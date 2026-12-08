@@ -19,6 +19,8 @@ reaches its case in one of two ways (binding on every case):
   `palladion.expr.add_escape_case` (C1), consulted only where the core refuses anyway;
   until that hook is on trunk a scalar case reaches only the SDK's own values (the
   scalar-reach test in the guard matrix is a strict xfail that flips when it lands).
+  The sentence the core's own refusal of `format()` and `round()` ends with is given
+  to it the same way (`set_reactive_form`).
 
 A guarded value never reaches the core as a constant or an estimate. K1's two cases are
 the core's own (time, runtime input) and are listed here for the SDK's points. Later
@@ -67,6 +69,13 @@ CASES: dict[str, Case] = {
     "RUNTIME_INPUT_READ": Case("RUNTIME_INPUT_READ", lambda c: isinstance(c, Expr) and c.has_runtime_input,
                                "depends on a runtime input", _POINT),
 }
+
+
+# The core cannot name an SDK class: its refusal of `format()` and `round()` of a scalar
+# ends with this sentence (C1's `set_reactive_form`, keyed by conversion), once it has it.
+if hasattr(X, "set_reactive_form"):
+    for _what in ("format()", "round()"):
+        X.set_reactive_form(_what, _SHOWN)
 
 
 def register(case: Case) -> Case:
