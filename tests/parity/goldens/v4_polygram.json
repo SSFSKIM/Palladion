@@ -1775,6 +1775,7 @@
   {
    "name": "round_corners list that does not divide",
    "raises": "ValueError",
+   "raises_at": 1,
    "steps": [
     [
      "new",
@@ -3321,6 +3322,7 @@
   {
    "name": "Star impossible density",
    "raises": "ValueError",
+   "raises_at": 0,
    "steps": [
     [
      "new",

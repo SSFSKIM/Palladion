@@ -8,10 +8,18 @@ import pytest
 
 from .golden import PARITY, golden, run_case
 
+# Each generator's golden, so that a missing one fails rather than shrinks the suite.
+SUITES = sorted(p.stem for p in (PARITY / "generators").glob("v4_*.py"))
 # Goldens whose cases need more than the default namespace run in a test of their own.
 OWN_TEST = {"v4_labeled"}
-MODULES = sorted(p.stem for p in (PARITY / "goldens").glob("v4_*.json") if p.stem not in OWN_TEST)
+MODULES = [m for m in SUITES if m not in OWN_TEST and (PARITY / "goldens" / f"{m}.json").is_file()]
 CASES = [(m, c) for m in MODULES for c in golden(m)]
+
+
+@pytest.mark.parametrize("suite", SUITES)
+def test_each_generator_has_its_golden(suite) -> None:
+    assert (PARITY / "goldens" / f"{suite}.json").is_file(), f"no golden for {suite}: run its generator"
+    assert golden(suite), f"{suite}'s golden has no cases"
 
 
 @pytest.mark.parametrize("case", [c for _, c in CASES], ids=[f"{m}: {c['name']}" for m, c in CASES])

@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _v4 import built, do, get, new, run_cases  # noqa: E402
+from _v4 import built, do, get, let, new, run_cases  # noqa: E402
 
 RED, GREEN = "#FC6255", "#83C167"
 TARGETS = [new("c", "Circle", radius=0.6), do("c", "shift", [[-1.0, 0.5, 0.0]]),
@@ -37,6 +37,8 @@ CASES = [
                                                   fill_opacity=0.4, buff=0.2, stroke_width=3, stroke_opacity=1)]),
     ("BackgroundRectangle set_style", [*TARGETS, new("m", "BackgroundRectangle", "$c"),
                                        do("m", "set_style", [0.3], {"stroke_color": RED})]),
+    ("BackgroundRectangle partial", [*TARGETS, new("m", "BackgroundRectangle", "$c"),
+                                     let("p", "m", "get_subcurve", [0, 0.5]), get("p", "original_fill_opacity")]),
     ("Cross default", [new("m", "Cross")]),
     ("Cross over a shape", [*TARGETS, new("m", "Cross", "$t"), new("n", "Cross", "$b", stroke_color=GREEN,
                                                                    stroke_width=2, scale_factor=0.5)]),

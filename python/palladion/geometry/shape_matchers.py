@@ -49,6 +49,12 @@ class BackgroundRectangle(SurroundingRectangle):
                          fill_opacity=fill_opacity, buff=buff, **kwargs)
         self.original_fill_opacity = self.fill_opacity
 
+    def _become_partial(self, vmobject, a: float, b: float):
+        """Manim's `pointwise_become_partial`: a partial background is the whole rectangle,
+        its fill opacity `b` of the original's; the points stay."""
+        self.set_fill(opacity=b * self.original_fill_opacity)
+        return self
+
     def set_style(self, fill_opacity, **kwargs):
         """Manim's: only the fill's opacity is taken; the paint stays black with no stroke."""
         super().set_style(stroke_color=BLACK, stroke_width=0, fill_color=BLACK, fill_opacity=fill_opacity)

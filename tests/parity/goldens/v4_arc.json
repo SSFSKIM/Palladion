@@ -3775,6 +3775,7 @@
   {
    "name": "ArcBetweenPoints radius too small",
    "raises": "ValueError",
+   "raises_at": 0,
    "steps": [
     [
      "new",
@@ -9791,6 +9792,7 @@
   {
    "name": "ArcPolygonFromArcs refuses a line",
    "raises": "ValueError",
+   "raises_at": 1,
    "steps": [
     [
      "new",
@@ -14699,6 +14701,7 @@
   {
    "name": "no tip to get",
    "raises": "Exception",
+   "raises_at": 1,
    "steps": [
     [
      "new",

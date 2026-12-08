@@ -3,6 +3,7 @@
   {
    "name": "ArrowTip is abstract",
    "raises": "NotImplementedError",
+   "raises_at": 0,
    "steps": [
     [
      "new",

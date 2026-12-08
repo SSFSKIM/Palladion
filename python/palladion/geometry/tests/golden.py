@@ -1,6 +1,10 @@
 """Running V4's goldens on Palladion's handles (C3 V4; contract Z5): each case's program
 (`tests/parity/programs.py`) runs here as the generator ran it on the pinned Manim, and
-its records (`tests/parity/v4_record.py`) equal the golden's within 1e-9."""
+its records (`tests/parity/v4_record.py`) equal the golden's within 1e-9. Each read is
+taken when its step runs, as the generator encodes it then: a mobject is recorded and
+an array copied, so a later step's edit does not reach it. A case where Manim raised
+runs cleanly up to the step that raised (`raises_at`), and that step raises the same
+exception class."""
 
 from __future__ import annotations
 
@@ -64,9 +68,28 @@ def decode(v) -> np.ndarray:
     return np.frombuffer(base64.b64decode(v["f64le"]), "<f8").reshape(v["shape"])
 
 
+class Snapshot:
+    """A mobject's record, taken when it was read."""
+
+    def __init__(self, mob) -> None:
+        self.record = RECORD.record(mob, is_group, is_label)
+
+
+def snapshot(v):
+    if isinstance(v, Mobject):
+        return Snapshot(v)
+    if isinstance(v, np.ndarray):
+        return v.copy()
+    if isinstance(v, dict):
+        return {k: snapshot(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)) and not isinstance(v, Color):
+        return [snapshot(x) for x in v]
+    return v
+
+
 def check(expected, got, where: str) -> None:
-    if isinstance(got, Mobject):
-        got = RECORD.record(got, is_group, is_label)
+    if isinstance(got, Snapshot):
+        got = got.record
         assert "shape" in expected, where
         expected = expected["shape"]
     if expected == {"none": True}:
@@ -99,16 +122,18 @@ def check(expected, got, where: str) -> None:
 
 def run_case(case: dict, namespace: Namespace | None = None) -> None:
     ns = namespace or Namespace()
-    results: list = []
     if "raises" in case:
+        at = case["raises_at"]
+        PROGRAMS.run(case["steps"][:at], ns, Color, lambda step, v: None)
         try:
-            PROGRAMS.run(case["steps"], ns, Color, lambda step, v: results.append(v))
+            PROGRAMS.run(case["steps"][:at + 1], ns, Color, lambda step, v: None)
         except Exception as e:  # noqa: BLE001 -- compared by class name below
-            assert type(e).__name__ == case["raises"], f"raised {type(e).__name__}: {e}; Manim raised {case['raises']}"
+            assert type(e).__name__ == case["raises"], \
+                f"step {at} raised {type(e).__name__}: {e}; Manim raised {case['raises']}"
             return
-        raise AssertionError(f"Manim raised {case['raises']}; this ran")
+        raise AssertionError(f"Manim raised {case['raises']} at step {at}; this ran")
     steps = []
-    objs = PROGRAMS.run(case["steps"], ns, Color, lambda step, v: steps.append((step, v)))
+    objs = PROGRAMS.run(case["steps"], ns, Color, lambda step, v: steps.append((step, snapshot(v))))
     assert len(steps) == len(case["results"])
     for (step, got), expected in zip(steps, case["results"], strict=True):
         check(expected, got, f"{step[1]}.{step[2]}{step[3] if len(step) > 3 else ''}")

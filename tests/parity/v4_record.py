@@ -7,8 +7,9 @@ A shape's record is one entry per member of `get_family()`, in family order:
 - a path: its class name, control points, curve count, the length of each subpath
   (`get_subpaths`), fill and stroke colour and opacity, stroke width and `z_index`;
 - a collection (`is_group`): its class name only, since it draws nothing;
-- a typeset label (`is_label`): its box (`get_center`, `width`, `height`), and none of
-  its own members, whose outlines are the typesetting's, not the shape's.
+- a typeset label (`is_label`): its box (`get_center`, `width`, `height`) and its paint
+  (`get_fill_color`, `get_fill_opacity`: what its glyphs are drawn in), and none of its
+  own members, whose outlines are the typesetting's, not the shape's.
 
 A step program (`programs.py`) builds the shapes; `ClassRef(name)` there is the class
 named, for a constructor that takes a class (`tip_shape=`).
@@ -33,7 +34,7 @@ def member(m, is_group, is_label) -> dict:
     name = type(m).__name__
     if is_label(m):
         return {"class": "label", "center": np.asarray(m.get_center(), dtype=float), "width": float(m.width),
-                "height": float(m.height)}
+                "height": float(m.height), "fill": m.get_fill_color(), "fill_opacity": float(m.get_fill_opacity())}
     if is_group(m):
         return {"class": name}
     return {

@@ -13102,6 +13102,7 @@
   {
    "name": "Angle of parallel lines",
    "raises": "ValueError",
+   "raises_at": 2,
    "steps": [
     [
      "new",

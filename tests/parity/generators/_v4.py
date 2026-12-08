@@ -4,7 +4,8 @@ venv, never in a test.
 
 A case is `(name, steps)`. Its golden holds the steps, `results` (each `get` step's
 value, in order) and `shapes` (the record of every named mobject at the end), or
-`raises` (the class name of the exception Manim raised) when the program fails.
+`raises` (the class name of the exception Manim raised) and `raises_at` (the index of
+the step that raised, found by running ever longer prefixes) when the program fails.
 
 A recorded value is an array of numbers (`f64`), `{"rgb": ...}` (a colour's encoded
 RGB), `{"none": true}`, `{"list": [...]}`, `{"shape": record}` (a mobject), a dict, a
@@ -69,6 +70,16 @@ def encode(v):
     return f64(np.asarray(v, dtype=float))
 
 
+def raises_at(steps: list, ns) -> tuple[int, str] | None:
+    """The index of the first step whose prefix raises, and the exception's class name."""
+    for i in range(len(steps)):
+        try:
+            run_program(steps[:i + 1], ns, manim.ManimColor, lambda step, v: None)
+        except Exception as e:  # noqa: BLE001 -- recorded by class
+            return i, type(e).__name__
+    return None
+
+
 def run_cases(name: str, cases: list, generator: str, namespace: Namespace | None = None) -> Path:
     ns = namespace or Namespace()
     out = []
@@ -79,8 +90,10 @@ def run_cases(name: str, cases: list, generator: str, namespace: Namespace | Non
         results: list = []
         try:
             objs = run_program(steps, ns, manim.ManimColor, lambda step, v: results.append(encode(v)))
-        except Exception as e:  # noqa: BLE001 -- the golden records which
-            out.append({"name": case_name, "steps": steps, "raises": type(e).__name__})
+        except Exception as e:  # noqa: BLE001 -- the golden records which, and at which step
+            at = raises_at(steps, ns)
+            assert at is not None and at[1] == type(e).__name__, (case_name, at, e)
+            out.append({"name": case_name, "steps": steps, "raises": type(e).__name__, "raises_at": at[0]})
             continue
         shapes = {k: encode(record(o, is_group, is_label)) for k, o in objs.items() if isinstance(o, manim.Mobject)}
         out.append({"name": case_name, "steps": steps, "results": results, "shapes": shapes})

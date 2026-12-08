@@ -11,8 +11,15 @@ the origin as Manim centres a typeset string. Manim's `Label` and `LabeledDot` m
 their string labels with the stand-in too. The test (`test_labeled.py`) builds real
 `palladion.tex.MathTex` and `palladion.text.Text` under a provider of the same boxes,
 read from each case's `boxes` (the boxes of the strings its steps name). A label is
-recorded by its box (`v4_record.py`), so the comparison is of the label's placement and
-of the shapes and rectangles around it.
+recorded by its box and its paint (`v4_record.py`), so the comparison is of the label's
+placement and colour and of the shapes and rectangles around it.
+
+A stand-in is its own one glyph, so its own fill is the paint a real one's glyphs get:
+the colour given (`MathTex(color=...)`, `Label`'s `label_config`, `LabeledDot`'s
+`BLACK`), else the default `VMobject` colour, at opacity 1, as measured on real
+`MathTex` and `Text` glyphs of the pinned release. A real one's own fill is not that
+paint (`SingleStringMathTex.init_colors` leaves it at opacity 0, and `Text`'s is black),
+so the `MathTex` stand-in sets its own fill as `VMobject.init_colors` does.
 
 The sweep is registered here: each constructor parameter at its default and at values
 that change the construction (`label_position` 0, 0.5 and 1; each of `label_config`,
@@ -73,6 +80,9 @@ class MathTex(manim.MathTex):
         scale = font_size / manim.DEFAULT_FONT_SIZE
         _rectangle(self, width * scale, height * scale)
         self.initial_height = self.height
+
+    def init_colors(self, propagate_colors: bool = True):
+        return manim.VMobject.init_colors(self, propagate_colors)
 
 
 class Text(manim.Text):

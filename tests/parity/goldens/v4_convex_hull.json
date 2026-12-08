@@ -2004,6 +2004,7 @@
   {
    "name": "of two points",
    "raises": "ValueError",
+   "raises_at": 0,
    "steps": [
     [
      "new",
