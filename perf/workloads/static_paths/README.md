@@ -58,9 +58,11 @@ from the package's hash and verification at load.
 | 10⁴ static paths, 1, before | 4.9 | — | 0 | 4.8 | 3.0 | 3.8 | 0.2 | 0.3 |
 | 10⁴ static paths, 1, after | 4.9 | — | 0 | 5.2 | 2.8 | 3.9 | 0.2 | 0 |
 
-Over the whole process, the package's load and the evaluator's creation hold 12.4%
-of the samples on 10⁴ paths at 8 steps after (41 frames), 1.3% before, and 3.4% and
-1.9% on W-math; the frame loop's split above leaves them out. After `K1.e` the
+Over the whole process, the samples classified as load (the package's load and the
+evaluator's creation, by leaf; the resource hashing under `parse_container` falls in
+keys) are 12.4% on 10⁴ paths at 8 steps after (the profile's 40 frames, `0:40`),
+1.3% before, and 3.4% and 1.9% on W-math; the frame loop's split above leaves all
+startup out by phase. After `K1.e` the
 overlay's comparison (`same_step`) does not show at this sampling rate. On W-math
 every frame moves (a tween per group), so its eight overlay steps are all realized,
 packed and hashed; inheritance is mostly the copy of the first step's scene.

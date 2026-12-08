@@ -58,6 +58,8 @@ def overlay_comparison(names):
     Realizer::overlay where it was inlined into snapshot(); a step packed outside the
     frame's Pack, or encoded under snapshot(), is then the overlay's."""
     has = lambda k: any(k in n for n in names)
+    if has("validate_snapshot") or has("Checker::"):
+        return False  # the self-check's encoding (PALLADION_SELF_CHECK=1) is the check's
     if has("same_step") or has("same_draw"):
         return True
     if has("Realizer::overlay") and any(has(k) for k in PACKING):
