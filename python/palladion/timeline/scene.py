@@ -109,15 +109,23 @@ class Scene:
         members, in its place. An owner is not dissolved (its node draws its members):
         it stays, and what is removed leaves its family (ported from Manim CE 0.20.1,
         `scene/scene.py`; licences and notice beside this file)."""
-        from palladion.mobject.membership import reachable
-
         gone = {id(f) for m in mobjects for f in m.get_family()}
         edits: list = []
 
+        removed = {id(m) for m in mobjects}
+
         def take_out(owner) -> None:
-            for h in reachable([owner]):
+            """Prunes the surviving graph's links to what is removed, without descending
+            into a removed branch, which stays whole and reusable."""
+            seen, stack = set(), [owner]
+            while stack:
+                h = stack.pop()
+                if id(h) in seen or id(h) in removed:
+                    continue
+                seen.add(id(h))
                 if any(id(m) in gone for m in h.submobjects):
                     edits.append((h, h.submobjects))
+                stack.extend(h.submobjects)
 
         def keep(handles) -> list:
             out = []
