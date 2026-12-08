@@ -146,17 +146,22 @@ fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, out: &mut Vec<RawItem>, 
             }
             FrameItem::Shape(shape, span) => {
                 let path = geometry(&shape.geometry);
+                // the outline in the shape's own frame (its origin, at its size, in em with
+                // y up); the item's transform carries its position, as a glyph's does, so
+                // equal shapes are equal outlines wherever they stand
                 let m = *out_affine * at;
+                let [a, b, c, d, e, f] = m.as_coeffs();
+                let linear = Affine::new([a, b, c, d, 0.0, 0.0]);
                 if let Some(fill) = &shape.fill {
                     let mut closed = path.clone();
                     if !matches!(shape.geometry, Geometry::Line(_)) {
                         close_subpaths(&mut closed);
-                        push_shape(out, Path::from_kurbo(&closed, &m), rgba(fill), *span);
+                        push_shape(out, Path::from_kurbo(&closed, &linear), (e, f), rgba(fill), *span);
                     }
                 }
                 if let Some(stroke) = &shape.stroke {
                     let outline = timed(Phase::Stroke, || stroke_outline(&path, stroke));
-                    push_shape(out, Path::from_kurbo(&outline, &m), rgba(&stroke.paint), *span);
+                    push_shape(out, Path::from_kurbo(&outline, &linear), (e, f), rgba(&stroke.paint), *span);
                 }
             }
             // Images, links and introspection tags carry no typeset ink.
@@ -165,13 +170,13 @@ fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, out: &mut Vec<RawItem>, 
     }
 }
 
-fn push_shape(out: &mut Vec<RawItem>, path: Path, rgba: u32, span: Span) {
+fn push_shape(out: &mut Vec<RawItem>, path: Path, (e, f): (f64, f64), rgba: u32, span: Span) {
     if path.is_empty() {
         return;
     }
     out.push(RawItem {
         ink: Ink::Shape(Arc::new(path)),
-        transform: Affine::IDENTITY.as_coeffs(),
+        transform: [1.0, 0.0, 0.0, 1.0, e, f],
         rgba,
         span,
         span_off: 0,

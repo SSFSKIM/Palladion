@@ -16,8 +16,18 @@
  * boxes are y down from the root's top-left corner.
  *
  * Drawing. A content's items are outlines of the batch's outline table placed by an
- * affine transform; the same glyph used anywhere in the batch is one outline. An outline
- * is a path of verbs over points (em, y up):
+ * affine transform. An item's outline is free of position: a glyph's is in the glyph's
+ * own em, free of size as well; a shape's and a glyph assembly's are at their own size,
+ * in em of the content, so the same shape at two sizes is two outlines. The item's
+ * transform places the outline, and equal outlines are one entry of the table wherever
+ * in the batch they stand. The origin of a shape's outline, the point its transform's
+ * translation (e, f) places, is the start of the path the layout drew: for a rule (a
+ * fraction bar, a radical's vinculum, an over- or underline, the stroke of \not or
+ * \cancel) the start of the line it strokes, on the line's centre: a horizontal rule's
+ * left end, halfway between its ink box's top and bottom; for a frame or a background
+ * (\boxed, \colorbox) the rectangle's top-left corner, on the stroke's centre line for
+ * a frame. An assembly's origin is its first part's glyph origin. An outline is a path
+ * of verbs over points (em, y up):
  *   MOVE 0 (1 point), LINE 1 (1 point), QUAD 2 (2 points), CUBIC 3 (3 points),
  *   CLOSE 4 (no point).
  * Every path is filled with the non-zero rule; strokes arrive already converted to fills.
@@ -119,7 +129,12 @@ extern "C" {
 
 /* Bumped on any change to this file's types or semantics.
  *   6, since K3.h: PldTsItem gained ink, the item's exact ink box (PldTsContent.ink is
- *      the union of the items' boxes). Every other type is version 5's.
+ *      the union of the items' boxes). A shape's outline is in its own frame with its
+ *      position in the item's transform (version 5 drew it in the content's frame with
+ *      an identity transform), and equal shapes and assemblies share one outline entry,
+ *      as equal glyphs did (Drawing). A rule's ink box moves by at most a few millionths
+ *      of an em: its points are rounded to float in its own frame, then placed. Every
+ *      other type is version 5's.
  *   5, since K3.f: the types are unchanged, and the library reports differently for some
  *      requests that set before (the typeset cache keys on the engine build, so no older
  *      result is read):
@@ -179,8 +194,8 @@ extern "C" {
 /* PldTsItem.flags. */
 #define PLD_TS_ITEM_RULE 1u /* a shape the layout draws itself, from no face: fraction
                                bars, radical vincula, over- and underlines, the strokes
-                               of \not and \cancel, frames, backgrounds (\colorbox), an
-                               array's rules; clear on a glyph and on a glyph assembly */
+                               of \not and \cancel, frames, backgrounds (\colorbox);
+                               clear on a glyph and on a glyph assembly */
 
 /* Outline verbs. */
 #define PLD_TS_MOVE 0u

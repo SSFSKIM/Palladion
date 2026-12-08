@@ -211,6 +211,7 @@ pub(crate) struct Typeset {
     pub content: Content,
     refs: Vec<OutlineRef>,
     glyphs: HashMap<outline::GlyphKey, u32>,
+    shapes: HashMap<outline::ShapeKey, u32>,
 }
 
 impl Typeset {
@@ -219,6 +220,7 @@ impl Typeset {
             content: Content { width: width as f32, height: height as f32, depth: depth as f32, ..Default::default() },
             refs: Vec::new(),
             glyphs: HashMap::new(),
+            shapes: HashMap::new(),
         }
     }
 
@@ -234,9 +236,14 @@ impl Typeset {
                 });
                 (idx, path)
             }
+            // equal shapes and assemblies (outlines free of position) share an entry
             frame::Ink::Shape(path) | frame::Ink::Assembly(path) => {
-                self.refs.push(OutlineRef::Shape(path.clone()));
-                (self.refs.len() as u32 - 1, path)
+                let n = self.refs.len() as u32;
+                let idx = *self.shapes.entry(outline::ShapeKey::of(&path)).or_insert_with(|| {
+                    self.refs.push(OutlineRef::Shape(path.clone()));
+                    n
+                });
+                (idx, path)
             }
         };
         let bounds = frame::item_bounds(&path, &item.transform).map(|b| b.map(|v| v as f32));
@@ -327,6 +334,7 @@ fn batch(requests: &[Request]) -> Batch {
 fn assemble(partials: Vec<Result<Partial, TsError>>) -> Batch {
     let mut outlines: Vec<Outline> = Vec::new();
     let mut glyphs: HashMap<outline::GlyphKey, u32> = HashMap::new();
+    let mut shapes: HashMap<outline::ShapeKey, u32> = HashMap::new();
     let mut finish = |ts: Typeset| -> Content {
         let map: Vec<u32> = ts
             .refs
@@ -336,10 +344,10 @@ fn assemble(partials: Vec<Result<Partial, TsError>>) -> Batch {
                     outlines.push(Outline { glyph: Some(key.glyph), font: Some(g.font_name.clone()), path: g.path.clone() });
                     outlines.len() as u32 - 1
                 }),
-                OutlineRef::Shape(path) => {
+                OutlineRef::Shape(path) => *shapes.entry(outline::ShapeKey::of(&path)).or_insert_with(|| {
                     outlines.push(Outline { glyph: None, font: None, path });
                     outlines.len() as u32 - 1
-                }
+                }),
             })
             .collect();
         let mut c = ts.content;
