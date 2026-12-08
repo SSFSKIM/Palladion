@@ -97,14 +97,20 @@ class Owner(Mobject):
         `_member_groups`: in the coordinates this owner is drawn in."""
         out = []
         for h in held(self):
-            if h._owns_members() and not h.RIGID:
-                groups = h._drawn_groups(anchors)
-            elif h._carries():
-                groups = h._point_groups(anchors)
-            else:
+            if not (h._owns_members() and not h.RIGID) and not h._carries():
                 continue
-            out.extend(self._member_groups(h, groups))
+            out.extend(self._read_member(h, anchors))
         return out
+
+    def _read_member(self, member: Mobject, anchors: bool) -> list:
+        """The guarded read of a member's geometry this owner draws: `_member_read` first,
+        then its point groups (a grouping owner's, what it draws), through `_member_groups`."""
+        self._member_read(member)
+        if member._owns_members() and not member.RIGID:
+            groups = member._drawn_groups(anchors)
+        else:
+            groups = member._point_groups(anchors)
+        return self._member_groups(member, groups)
 
     def _point_groups(self, anchors: bool) -> list:
         return self._drawn_groups(anchors) if self.RIGID else []

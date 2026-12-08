@@ -296,8 +296,10 @@ def test_an_owner_refuses_a_members_read_before_the_member_is_measured() -> None
     set_measure_provider(None)
     try:
         eq, p = MathTex("a+b"), tri("p")
-        _refusing(eq, p)
-        for read in (eq.get_center, lambda: eq.width, p.get_center, lambda: p.points, p.get_arc_length):
+        row = _refusing(eq, p)
+        outer = InWorld(row)
+        for read in (eq.get_center, lambda: eq.width, p.get_center, lambda: p.points, p.get_arc_length,
+                     row.get_center, lambda: row.width, outer.get_center, lambda: outer.height):
             with pytest.raises(_Refused):
                 read()
         eq.shift(UP)  # a vector edit needs no read
