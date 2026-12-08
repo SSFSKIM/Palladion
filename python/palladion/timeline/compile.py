@@ -29,12 +29,14 @@ introduction a step at its start (a span over the introducer, where the node is 
 removed, so a removal at that instant comes first), events that the tree places at one
 instant merged in Manim's order (what ends, then what begins).
 
-**Paint order** (AD5): the scene's root children are its slots: what `scene.add` put
-there and nothing introduces, in its order, then each introduced node at its last
-introduction, in the order of the timeline, a morph's target in its source's slot.
-`z_index` sorts before slots in the engine. A named difference: the engine's order is
-one for the whole scene, so a node introduced again (after a removal, or while on
-screen, which Manim's `add` moves to the top) is in that last slot from the start.
+**Paint order** (AD5) is the order of first introduction in the tree, always: what
+`scene.add` put on screen, in its order, then each node the timeline introduces, at its
+first introduction in the tree's order, a morph's target in its source's slot. It never
+depends on a pin's value or on solved times; authors change it with `z_index` (which the
+engine sorts before slots) and Manim's order methods. Named differences: a node introduced
+again keeps its slot (Manim's `add` moves it to the top), and a later member of a
+`Succession` inside a group keeps its tree place (Manim sets it up when it becomes
+active, above the group's other introductions).
 """
 
 from __future__ import annotations
@@ -360,11 +362,11 @@ class Compiler:
             for point, edge, what in ((it._at, iv.start, "at"), (it._until, iv.end, "until")):
                 if point is None:
                     continue
-                anchor, offset = self.point(point)
+                anchor, offset = self.point(point, it.site)
                 self.core.constrain(anchor, edge, lo=offset, hi=offset, label=f"{type(it).__name__}.{what}",
                                     site=it.site)
 
-    def point(self, p):
+    def point(self, p, site=None):
         """The anchor a pin is written from and its offset in Flicks."""
         from palladion.narration.narration import NarrationCue
 
@@ -385,12 +387,13 @@ class Compiler:
                 raise ValueError(f"{p!r}: narration {n.asset_id!r} is not in this scene's timeline; add it, "
                                  "so the speech plays where its words are cued")
             return self.intervals[id(n)].start, self.core.frame_offset(p.offset)
-        return self.cue(f"t={p}", T.to_flicks(p)), T.Flicks(0)
+        return self.cue(f"t={p}", T.to_flicks(p), site), T.Flicks(0)
 
-    def cue(self, name: str, flicks: int) -> T.Cue:
+    def cue(self, name: str, flicks: int, site) -> T.Cue:
+        """The cue of a time, one per time, at the line of the first pin to it."""
         key = (name, flicks)
         if key not in self.cues:
-            self.cues[key] = self.core.cue(name, T.Flicks(flicks))
+            self.cues[key] = self.core.cue(name, T.Flicks(flicks), site=site)
         return self.cues[key]
 
     def own(self, narration):
@@ -554,7 +557,7 @@ class Compiler:
         nodes: dict[int, Node] = {}
         slots: dict[int, tuple] = {}  # a node's paint slot: (order, tie) of its last introduction
         after: dict[int, Node] = {}  # a morph's target -> the source whose slot it takes
-        frame_only: set[int] = set()
+        frame_only: dict[int, None] = {}
         removed: set[int] = set()
 
         def add(n: Node, ev: _Event) -> None:
@@ -565,7 +568,7 @@ class Compiler:
             for top in family_nodes([h], type(item).__name__):
                 for n in _subtree(top):  # introducing a node introduces what it owns
                     add(n, _Event(1.0, iv, which, item, order, span=which == "start"))
-                slots[id(top)] = (order, len(slots))
+                slots.setdefault(id(top), (order, len(slots)))
                 if source is not None:
                     src = family_nodes([source], type(item).__name__)
                     if src:
@@ -573,7 +576,7 @@ class Compiler:
                 a = top.parent
                 while a is not None and a is not self.core.root:  # an item's owner: a frame only
                     add(a, _Event(1.0, iv, which, item, order, span=which == "start"))
-                    frame_only.add(id(a))
+                    frame_only[id(a)] = None
                     top_a = a
                     a = a.parent
                     if a is None or a is self.core.root:
@@ -595,14 +598,14 @@ class Compiler:
         # Which nodes keep their own visibility: an introduced top node, a removed node,
         # and every member of an owner brought on as a frame only (each waits for its own
         # introduction or its owner's whole one). The rest follow their parent.
-        own: set[int] = set()
+        own: dict[int, None] = {}  # in the order the timeline names the nodes: the wire is stable
         for nid, n in nodes.items():
             if id(n) in self.present and nid not in removed:
                 continue  # on screen from frame 0, never removed: nothing to write
             p = n.parent
             if nid in removed or p is None or p is self.core.root or id(p) in frame_only \
                     or id(p) in self.present and id(n) not in self.present:
-                own.add(nid)
+                own[nid] = None
         # A node is drawn where it is present and its authored `visible` holds (AD3): read
         # the authored value before presence writes anything.
         authored = {nid: _authored_visible(nodes[nid]) for nid in own}
@@ -637,7 +640,8 @@ class Compiler:
             if not present:
                 node.visible = 0.0
             return node, "visible", (on,), (0.0,)
-        t = Tracker()
+        t = Tracker(label=f"presence of {_name(node)}")
+        t.site = node.site  # its provenance is the node's, whichever line asked for the wire
         t.value = (1.0 if present else 0.0, 0.0)
         self.presence_trackers.append(t)
         holds = authored if authored.type == X.Type.Bool else X.logical_not(X.eq(authored, 0.0))
@@ -672,7 +676,10 @@ class Compiler:
     def canonical(self, ev: _Event) -> tuple:
         """An instant the tree places `ev` at, named so that events the tree puts at one
         instant share it: a start follows its chain back (a Sequential child starts where
-        the one before it ends, a Parallel child with its group)."""
+        the one before it ends, a Parallel child with its group) to a pin, named by its
+        anchor and offset. Introductions the tree cannot place at one instant (two pins
+        to different anchors that the solve puts together) stay two steps, each writing
+        the same constant."""
         iv, which = ev.interval, ev.which
         if which == "start":
             item = self.item_of.get(id(iv))
@@ -691,11 +698,14 @@ class Compiler:
                     iv = self.intervals[id(parent)]
                     continue
                 break
+            if item is not None and item._at is not None:  # pinned: one instant per anchor and offset
+                anchor, offset = self.point(item._at, item.site)
+                return ("pin", id(anchor), int(offset))
         return (which, id(iv))
 
     def paint_order(self, slots: dict, after: dict) -> None:
         root = self.core.root
-        first = [c for c in root.children if id(c) in self.present and id(c) not in slots]
+        first = [c for c in root.children if id(c) in self.present]
         kept = {id(c) for c in first}
         late = [c for c in root.children if id(c) not in kept]
         late.sort(key=lambda c: slots.get(id(c), (self.order + 1, 0)))

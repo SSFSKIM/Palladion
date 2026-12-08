@@ -122,12 +122,14 @@ def test_a_morphs_target_takes_its_sources_slot() -> None:
     assert root_order(s) == ["a", "src", "tgt", "b"]
 
 
-def test_a_node_introduced_again_takes_a_new_last_slot() -> None:
-    x, y, z = subject("x"), subject("y"), subject("z")
+def test_paint_order_is_the_order_of_first_introduction_in_the_tree() -> None:
+    x, y, z, w = subject("x"), subject("y"), subject("z"), subject("w")
     s = TL.Scene(fps=30)
     s.add(x, y)
-    s.timeline = TL.Sequential(Show(z), Hide(x), Show(x))
-    assert root_order(s) == ["y", "z", "x"]
+    # x introduced again keeps its slot (a named difference: Manim moves it to the top);
+    # w is pinned before z in time but comes after it in the tree
+    s.timeline = TL.Sequential(TL.Parallel(Show(z).at(3.0), Show(w).at(1.0)), Hide(x), Show(x))
+    assert root_order(s) == ["x", "y", "z", "w"]
 
 
 def test_until_stretches_elastic_content_to_its_point(pld_ir) -> None:
@@ -142,3 +144,31 @@ def test_until_stretches_elastic_content_to_its_point(pld_ir) -> None:
     assert p.returncode == 0, p.stderr
     spans = {label: (x, y) for label, x, y in pld_ir.spans()}
     assert spans["S"] == (0, 75)
+
+
+def test_introductions_at_one_pinned_instant_write_one_step() -> None:
+    a = subject("a")
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Parallel(Show(a).at(1.0), Show(a).at(1.0))
+    model = Model(s.to_wire())
+    assert len(model.clips(model.node("a"), P.Visible)) == 1
+
+
+def _scene_for_bytes():
+    from palladion.animation import FadeIn
+
+    t = M.ValueTracker(0)
+    a, b = subject("a"), subject("b")
+    a.node.visible = t.get_value() > 0.5
+    s = TL.Scene(fps=30)
+    s.add(b)
+    s.timeline = TL.Sequential(FadeIn(a), Hide(b).at(2.0), t.animate.set_value(1), Show(b).at(5.0))
+    return s
+
+
+def test_the_wire_is_the_same_whichever_line_asks_for_it() -> None:
+    s = _scene_for_bytes()
+    first = s.to_wire()
+    second = s.to_wire()  # another line
+    assert first == second
+    assert _scene_for_bytes().to_wire() == first
