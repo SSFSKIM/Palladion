@@ -87,11 +87,13 @@ def main() -> int:
     ap.add_argument("--frames", type=int, default=0, help="F (default: 40 at 8 steps on 10^4 paths, else 120)")
     ap.add_argument("--runs", type=int, default=5)
     ap.add_argument("--profile", action="store_true")
-    ap.add_argument("--lock", default=os.path.expanduser("~/locks/measure"),
+    # The mini's ~/locks/measure.lock serialises Palladion's timed runs there (the mini's other
+    # projects take their own locks, hence the load recorded beside the rows); the L4's is ~/locks/measure.
+    ap.add_argument("--lock", default=os.path.expanduser("~/locks/measure.lock" if sys.platform == "darwin" else "~/locks/measure"),
                     help="a lock file to flock, or a wrapper to run under (this Mac: ~/.local/share/palladion-spikes/measure)")
     a = ap.parse_args()
-    # On the Macs the lock is a wrapper that runs a command under its own lock file
-    # (~/locks/measure on the mini): run this whole script under it.
+    # A lock that is an executable is a wrapper running a command under its own lock file (this
+    # Mac's spikes' wrapper): run this whole script under it.
     if os.path.isfile(a.lock) and os.access(a.lock, os.X_OK) and not os.environ.get("PALLADION_MEASURE_LOCKED"):
         os.execve(a.lock, [a.lock, sys.executable, *sys.argv], dict(os.environ, PALLADION_MEASURE_LOCKED="1"))
     builds = dict(x.split("=", 1) for x in a.pld_ir)
