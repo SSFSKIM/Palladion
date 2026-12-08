@@ -132,9 +132,22 @@ class PresenceMixin:
             nodes[id(n)] = n
             events.setdefault(id(n), _Presence()).events.append(ev)
 
+        # A member a layout container adopts for a later pose is structure until that pose:
+        # an introduction of its owner before then does not bring it on (it keeps its own
+        # presence, below).
+        posed_at: dict[int, int] = {}  # node id -> the order of the pose that brings it on
+        posed_tops: set[int] = set()
+        for item, _, _, _, end_order in self.presence_items:
+            for n in family_nodes(getattr(item, "_structural", list)(), type(item).__name__):
+                posed_tops.add(id(n))
+                for x in _subtree(n):
+                    posed_at[id(x)] = min(posed_at.get(id(x), end_order), end_order)
+
         def introduce(h, item: Item, iv, which: str, order: int, source=None) -> None:
             for top in family_nodes([h], type(item).__name__):
                 for n in _subtree(top):  # introducing a node introduces what it owns
+                    if n is not top and posed_at.get(id(n), order) > order:
+                        continue
                     add(n, _Event(1.0, iv, which, item, order, span=which == "start"))
                 slots.setdefault(id(top), (order, len(slots)))
                 if source is not None:
@@ -171,7 +184,7 @@ class PresenceMixin:
             if id(n) in self.present and nid not in removed:
                 continue  # on screen from frame 0, never removed: nothing to write
             p = n.parent
-            if nid in removed or p is None or p is self.core.root or id(p) in frame_only \
+            if nid in removed or p is None or p is self.core.root or id(p) in frame_only or nid in posed_tops \
                     or id(p) in self.present and id(n) not in self.present:
                 own[nid] = None
         # A node is drawn where it is present and its authored `visible` holds (AD3): read

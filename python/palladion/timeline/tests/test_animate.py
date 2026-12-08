@@ -494,6 +494,36 @@ def test_a_member_an_animated_add_adopts_is_on_screen_from_the_pose_not_from_fra
         assert (model.node("old"), P.Visible) not in model.base or model.base[(model.node("old"), P.Visible)] == (1.0,)
 
 
+def test_a_member_on_screen_before_a_container_adopts_it_keeps_its_presence() -> None:
+    old, new = square(), square(at=(2.0, 0.0))
+    old.node.key, new.node.key = "old", "new"
+    box = PosedContainer(old)
+    s = TL.Scene(fps=30)
+    s.add(box, new)
+    s.timeline = TL.Sequential(TL.Wait(1), box.animate.add(new))
+    model = Model(s.to_wire())
+    i = model.node("new")
+    assert model.base.get((i, P.Visible), (1.0,)) == (1.0,) and not model.clips(i, P.Visible)
+
+
+def test_an_earlier_introduction_of_the_container_leaves_out_what_it_adopts_later() -> None:
+    from palladion.animation import FadeIn
+
+    old, new = square(), square(at=(2.0, 0.0))
+    old.node.key, new.node.key = "old", "new"
+    box = PosedContainer(old)
+    s = TL.Scene(fps=30)
+    pose = box.animate.add(new)
+    pose.key = "pose"
+    s.timeline = TL.Sequential(FadeIn(box, key="in"), TL.Wait(1, key="w"), pose)
+    model = Model(s.to_wire())
+    i = model.node("new")
+    # its own presence, off until the pose's step: the owner's FadeIn does not bring it on
+    assert model.base[(i, P.Visible)] == (0.0,)
+    (step,) = model.clips(i, P.Visible)
+    assert step.end == (1.0,)
+
+
 def test_a_failing_adoption_leaves_the_members_as_they_were_and_fails_again() -> None:
     old, new = square(), square(at=(2.0, 0.0))
     box = FailingContainer(old)

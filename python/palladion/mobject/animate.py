@@ -137,12 +137,13 @@ class AnimationBuilder(Animation):
             flat.extend(a if isinstance(a, (list, tuple)) else [a])
         return [real] + [a for a in flat if isinstance(a, Mobject) and a is not real]
 
-    def _adopt(self) -> None:
+    def _adopt(self, on_scene=frozenset()) -> None:
         """At the hand-over, before membership settles: a layout container takes the
         members its posed calls name, for the whole scene (V8). Done once it succeeds; a
         hook that fails leaves the container's members as they were, and is asked again
         next time. What it brought in is structure, not presence: those handles are on
-        screen from the pose (`_presence`), not from frame 0."""
+        screen from the pose (`_presence`), not from frame 0, unless the scene already
+        had them on screen (`on_scene`, ids of the handles `scene.add` put there)."""
         if not self._layout_calls or self._adopted is not None:
             return
         from .membership import reachable
@@ -155,7 +156,7 @@ class AnimationBuilder(Animation):
             real._set_members(members)
             raise
         seen = {id(h) for h in before}
-        self._adopted = [h for h in reachable([real]) if id(h) not in seen]
+        self._adopted = [h for h in reachable([real]) if id(h) not in seen and id(h) not in on_scene]
 
     def _structural(self) -> list:
         """The handles the hand-over attached as structure, not as authored presence."""

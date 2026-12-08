@@ -165,10 +165,11 @@ class Scene:
         from palladion.mobject.membership import reachable
 
         with settling():
+            on_scene = frozenset(id(h) for h in reachable(list(self._handles)))
             for item in self._timeline_items():
                 adopt = getattr(item, "_adopt", None)
                 if adopt is not None:
-                    adopt()
+                    adopt(on_scene)
             self._sync_root()
             for m in reachable(list(self._handles) + self._timeline_handles()):
                 m._hand_over()
