@@ -1701,7 +1701,9 @@ std::string violationClass(const mutants::sc::Violation& v) {
 }
 // What a dependency is, independently of the number a run gives it. A barrier entry: the derivation step it belongs
 // to (counted whether or not the step records a barrier, so a step that a completion emptied keeps its number), its
-// image, and its masks as derived, with how many entries of that step came before it alike. A wait: the batch that
+// image (by its first appearance in what the run's passes and uploads touch: a run creates some of its textures
+// anew, so handles differ between runs), and its masks as derived, with how many entries of that step came before
+// it alike. A wait: the batch that
 // waits (its serial), the queue it waits on, the batch it waits for (that queue's serial), and its stages as derived.
 struct Dependency {
     bool wait = false;
@@ -1714,6 +1716,17 @@ struct Dependency {
 std::map<uint64_t, Dependency> dependenciesOf(const std::vector<mutants::Record>& records) {
     using palladion::rhi::vulkan::TraceEvent;
     std::map<uint64_t, Dependency> out;
+    std::map<uint64_t, uint64_t> image;  // handle -> its order of first appearance, from 1
+    auto name = [&](uint64_t h) {
+        if (h && !image.count(h)) image[h] = image.size() + 1;
+    };
+    for (const mutants::Record& r : records) {
+        for (const mutants::Touch& t : r.touches) name(t.resource);
+        if (!r.unit && r.event.kind == TraceEvent::Boundary)
+            name(uint64_t(r.event.image)), name(uint64_t(r.event.buffer));
+    }
+    for (const mutants::Record& r : records)  // what no pass or upload touched: in the order of its barriers
+        if (!r.unit && r.event.kind == TraceEvent::Barrier) name(uint64_t(r.event.image));
     std::vector<Dependency> seen;  // the barrier entries so far (their `of` not yet set)
     for (const mutants::Record& r : records) {
         if (r.unit) continue;
@@ -1721,7 +1734,7 @@ std::map<uint64_t, Dependency> dependenciesOf(const std::vector<mutants::Record>
         if (e.kind == TraceEvent::Barrier) {
             Dependency d{false,
                          e.step,
-                         uint64_t(e.image),
+                         e.image ? image.at(uint64_t(e.image)) : 0,
                          0,
                          {e.derivedSrcStages, e.derivedSrcAccess, e.derivedDstStages, e.derivedDstAccess},
                          e.discard};
@@ -1741,7 +1754,8 @@ std::string describe(const Dependency& d) {
                   (unsigned long long)d.masks[2], (unsigned long long)d.masks[3]);
     return (d.wait ? "the wait of batch " + std::to_string(d.at) + " on queue " + std::to_string(d.on) +
                          " for its batch " + std::to_string(d.of)
-                   : "an entry of step " + std::to_string(d.at) + (d.on ? " (image" : " (memory") +
+                   : "an entry of step " + std::to_string(d.at) +
+                         (d.on ? " (image " + std::to_string(d.on) : std::string(" (memory")) +
                          (d.discard ? ", discards" : "") + ", " + std::to_string(d.of) + " alike before)") +
            ", masks " + m;
 }
