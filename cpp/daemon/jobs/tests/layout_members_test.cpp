@@ -564,3 +564,44 @@ TEST(LayoutMembers, ANestedContainerWithoutABaselineChild) {
 }
 
 }  // namespace
+
+namespace {
+
+// The wrapping row: width 5, wrap, gap 0.5, justify and align center; items A 2 by 2, B 2 by 1,
+// C 2 by 2. CSS: line 1 holds A and B (2 + 0.5 + 2 = 4.5 <= 5), C wraps to line 2. Each line is
+// 2 tall with the gap between them: the row is 5 by 4.5, x in [-2.5, 2.5], y in [-2.25, 2.25].
+// Line 1's free 0.5 is split about it (0.25 on the left), line 2's free 3 (1.5); B is centred in
+// line 1's height.
+TEST(LayoutMembers, RowWithAWidthWrapsAndAlignsItsLines) {
+  et::Package p;
+  const std::uint32_t row = jt::flex(p, 0, et::constant({0.5}), S::FlexAlign::Center);
+  flex_of(p, row).wrap = true;
+  flex_of(p, row).justify = S::FlexJustify::Center;
+  flex_of(p, row).width = et::constant({5});
+  const std::uint32_t a = p.path(row, rect(2, 2)), b = p.path(row, rect(2, 1)), c = p.path(row, rect(2, 2));
+  p.t().root = p.seq({p.frames(1)});
+  auto l = built(p);
+  ASSERT_TRUE(l);
+  expect_box(*l, a, {-2.25, 0.25, -0.25, 2.25});
+  expect_box(*l, b, {0.25, 0.75, 2.25, 1.75});
+  expect_box(*l, c, {-1, -2.25, 1, -0.25});
+}
+
+// grow in a row with a width: 10 wide, two 2 by 2 squares with grow 1 each share the free 6: each
+// box is 5 wide, [-5, 0] and [0, 5], its square at the box's start.
+TEST(LayoutMembers, GrowInARowWithAWidth) {
+  et::Package p;
+  const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
+  flex_of(p, row).width = et::constant({10});
+  const std::uint32_t a = p.path(row, rect(2, 2)), b = p.path(row, rect(2, 2));
+  item(p, a).grow = 1;
+  item(p, b).grow = 1;
+  p.t().root = p.seq({p.frames(1)});
+  auto l = built(p);
+  ASSERT_TRUE(l);
+  expect_box(*l, a, {-5, -1, 0, 1});
+  expect_box(*l, b, {0, -1, 5, 1});
+  expect_origin(*l, a, -4, 0);
+}
+
+}  // namespace

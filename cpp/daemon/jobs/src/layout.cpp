@@ -239,6 +239,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       c.justify = f->justify();
       c.a = input(f->gap_type(), f->gap(), i, "FlexContainer.gap");
       c.b = input(f->padding_type(), f->padding(), i, "FlexContainer.padding");
+      c.width = size(f->width_type(), f->width(), i, "FlexContainer.width");
       c.height = size(f->height_type(), f->height(), i, "FlexContainer.height");
       const bool row = c.direction == S::FlexDirection::Row;
       if (c.wrap && !(row ? c.width.present : c.height.present))

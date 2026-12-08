@@ -347,7 +347,6 @@ bool refuse_v1_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
 /// reads that member; the checks of check_layout stay.
 const std::vector<std::string_view>& layout_members_not_laid_out() {
   static const std::vector<std::string_view> members = {
-      "FlexContainer.width",
       "Composition.layout_poses",
       "Baked.layout_travel",
   };

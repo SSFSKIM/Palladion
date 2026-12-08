@@ -418,7 +418,6 @@ TEST(Layout, APackageThatUsesNoneOfV8sMembersIsUnchanged) {
 TEST(Layout, EachMemberNotLaidOutYetIsRefusedByName) {
   using Edit = std::function<void(LayoutPkg&)>;
   const std::vector<std::pair<std::string, Edit>> uses = {
-      {"FlexContainer.width", [](LayoutPkg& p) { p.flex(1).width = constant(4); }},
       {"Composition.layout_poses", [](LayoutPkg& p) { p.pose(1); }},
       {"Baked.layout_travel", [](LayoutPkg& p) { p.travel(2, 0, 10, 10); }},
   };
@@ -430,17 +429,6 @@ TEST(Layout, EachMemberNotLaidOutYetIsRefusedByName) {
     EXPECT_EQ(d.items()[0].code->code, "SCHEMA_MEMBER_UNIMPLEMENTED") << member;
     EXPECT_NE(d.items()[0].message.find(member + " is not laid out yet"), std::string::npos) << d.items()[0].message;
   }
-  // A member a pose's set names is refused as on a node; one it does not name is unread.
-  LayoutPkg p;
-  S::FlexContainerT state;
-  state.width = constant(3);
-  state.gap = constant(1);
-  p.set(p.pose(1), 1, std::move(state), {5});  // gap only
-  const std::vector<std::string> named = messages(p.validate(), "SCHEMA_MEMBER_UNIMPLEMENTED");
-  EXPECT_FALSE(has(named, "FlexContainer.width")) << named.size();
-  p.pkg->composition->layout_poses[0]->sets[0]->fields = {5, 9};
-  EXPECT_TRUE(has(messages(p.validate(), "SCHEMA_MEMBER_UNIMPLEMENTED"),
-                  "Composition.layout_poses[0].sets[0]: FlexContainer.width"));
 }
 
 /// The structural checks run while the members are refused: each adds PACKAGE_INVALID beside the refusal.
