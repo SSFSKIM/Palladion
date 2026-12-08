@@ -22,8 +22,10 @@ constant evaluator behind `float()` applies the same rules.
 
 The float/bool escape rule (root I1): `float()`, `int()` and `bool()` succeed on a
 constant expression and raise `TIME_VARYING_READ` or `RUNTIME_INPUT_READ` on a value
-that varies with time or a runtime input, before the script can branch on it.
-`==` keeps Python's identity meaning (an `Expr` is hashable); use `eq()`.
+that varies with time or a runtime input, before the script can branch on it;
+`format()`, `round()` and `complex()` follow the same rule, and `math.trunc()` stays
+symbolic like `math.floor()`. A layer above the core can give such a refusal a more
+specific code (`add_escape_case`); it never refuses a constant. `==` keeps Python's identity meaning (an `Expr` is hashable); use `eq()`.
 """
 
 from __future__ import annotations
@@ -47,7 +49,7 @@ __all__ = [
     "Expr", "Op", "Type", "time", "param", "runtime_input", "const", "lift", "call_site", "where", "select", "eq", "logical_not",
     "logical_and", "logical_or", "sin", "cos", "tan", "arcsin", "arccos", "arctan", "arctan2", "sinh",
     "cosh", "tanh", "exp", "log", "sqrt", "floor", "ceil", "minimum", "maximum", "trace", "Graph", "loop",
-    "summation", "read",
+    "summation", "read", "leaves", "add_escape_case",
 ]
 
 _PKG = str(Path(__file__).resolve().parents[1])
@@ -139,6 +141,11 @@ class Expr:
 
     # -- the escape rule -------------------------------------------------
     def _concrete(self, what: str) -> float:
+        if _ESCAPES and (self.has_time or self.has_runtime_input):  # a Read leaf sets has_time
+            for code, (applies, reads, reactive) in _ESCAPES.items():
+                if applies(self):
+                    file, line = call_site()
+                    raise DiagnosticError(code, f"{what} of a value that {reads} ({self!r}): {reactive}.", file, line)
         if self.has_time:
             file, line = call_site()
             raise DiagnosticError("TIME_VARYING_READ", f"{what} of a value that varies with time ({self!r}).", file, line)
@@ -167,6 +174,20 @@ class Expr:
 
     def __bool__(self) -> bool:
         return bool(self._concrete("bool()"))
+
+    def __format__(self, spec: str) -> str:
+        # f"{e}" is format(e, ""): it formats the value, as for a float.
+        v = self._concrete("format() (`{e!r}` prints the expression itself)")
+        return format(bool(v) if self.type == Type.Bool else float(v), spec)
+
+    def __round__(self, ndigits=None):
+        v = float(self._concrete("round()"))
+        return round(v) if ndigits is None else round(v, ndigits)
+
+    def __complex__(self) -> complex:
+        return complex(float(self._concrete("complex()")))
+
+    def __trunc__(self): return where(self < 0, ceil(self), floor(self))
 
     # -- arithmetic ----------------------------------------------------------
     def __add__(self, o): return _binary(Op.Add, self, o)
@@ -227,6 +248,44 @@ class Expr:
 
 
 _OP_NAMES = {v: k for k, v in vars(Op).items() if not k.startswith("_")}
+
+# Registered escape cases by code, in registration order (add_escape_case).
+_ESCAPES: dict[str, tuple[Callable[[Expr], bool], str, str]] = {}
+
+
+def add_escape_case(code: str, applies: Callable[[Expr], bool], reads: str, reactive: str) -> None:
+    """Give the escape rule's refusal a more specific code: a concrete read (`float()`,
+    `bool()`, `format()`...) of an expression for which `applies(e)` is true raises
+    `DiagnosticError(code, "<what> of a value that <reads> (<e>): <reactive>.")`.
+
+    Cases are checked in registration order, before the core's own two, and only when
+    the core refuses anyway (the expression has a Time, Read or RuntimeInput leaf): a
+    constant is never refused, and its read never calls `applies`. `applies` runs
+    inside `float()` and the like, so it neither raises nor reads a concrete value
+    (walk the expression with `leaves()`). Registering a code again replaces its case
+    in place. `code` must be in the diagnostics registry."""
+    from palladion.ir.diagnostics import registry
+    if code not in registry():
+        raise ValueError(f"{code!r} is not in the diagnostics registry (cpp/ir/diagnostics/)")
+    if not callable(applies):
+        raise TypeError(f"applies is a function of an Expr, not {type(applies).__name__}")
+    _ESCAPES[code] = (applies, str(reads), str(reactive))
+
+
+def leaves(e: Expr):
+    """The leaves `e` reads (nodes without arguments: time, params, runtime inputs,
+    reads, loop variables, constants), each distinct leaf once, in order of first
+    appearance. An expression is a shared graph: walking it as a tree is exponential
+    on repeated subexpressions."""
+    seen, stack = set(), [lift(e)]
+    while stack:
+        x = stack.pop()
+        if id(x) in seen:
+            continue
+        seen.add(id(x))
+        if not x.args:
+            yield x
+        stack.extend(reversed(x.args))
 
 def const(v: float) -> Expr:
     """A constant (its exact bits: -0.0 and NaN payloads are kept)."""
