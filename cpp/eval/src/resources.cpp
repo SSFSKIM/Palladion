@@ -1,6 +1,7 @@
 #include "palladion/eval/resources.h"
 
 #include <cmath>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -59,10 +60,14 @@ std::string sampled_expression_problem(std::span<const std::uint8_t> bytes) {
   const std::size_t values = f->values() ? f->values()->size() : 0;
   if (dims == 0 || values % dims != 0 || values / dims < 2)
     return "holds fewer than 2 samples, or a number of values that is not a multiple of its dims";
-  if (!(std::isfinite(f->domain_min()) && std::isfinite(f->domain_max()) && f->domain_min() < f->domain_max()))
-    return "has a domain that is not finite with its minimum below its maximum";
-  for (double v : *f->values())
-    if (!std::isfinite(v)) return "holds a sample that is not finite";
+  if (!(f->domain_min() < f->domain_max() && std::isfinite(f->domain_max() - f->domain_min())))
+    return "has a domain that is not finite with its minimum below its maximum and a finite width";
+  const auto& v = *f->values();
+  for (std::uint32_t k = 0; k < v.size(); ++k) {
+    if (!std::isfinite(v[k])) return "holds a sample that is not finite";
+    // Interpolation takes the difference of neighbouring samples of one component.
+    if (k >= dims && !std::isfinite(v[k] - v[k - dims])) return "holds neighbouring samples whose difference overflows";
+  }
   return {};
 }
 
@@ -92,10 +97,6 @@ std::string mesh_data_problem(std::span<const std::uint8_t> bytes) {
   return ok ? std::string() : "is malformed (counts, or an index past its vertices)";
 }
 
-namespace {
-
-/// Sampled expression nodes (C3 B2): each one's resource and component, and none in an
-/// expression K8's pre-pass evaluates on the GPU (a ParametricSurface's x, y, z).
 bool check_sampled_expressions(const S::ScenePackage& package, std::uint32_t count,
                                const std::function<std::span<const std::uint8_t>(std::uint32_t)>& resource,
                                ir::Diagnostics& diagnostics) {
@@ -105,6 +106,7 @@ bool check_sampled_expressions(const S::ScenePackage& package, std::uint32_t cou
   const auto& nodes = *expr->nodes();
   bool ok = true;
   bool any = false;
+  std::map<std::uint32_t, std::string> problems;  // by resource: a table read by many nodes is checked once
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {
     const S::ExprNode& e = *nodes.Get(i);
     if (e.op() != S::ExprOp::Sampled) continue;
@@ -113,11 +115,15 @@ bool check_sampled_expressions(const S::ScenePackage& package, std::uint32_t cou
     std::string p;
     if (ref == nullptr || ref->index() >= count) {
       p = "names a resource that is missing or out of range";
-    } else if (std::string why = sampled_expression_problem(resource(ref->index())); !why.empty()) {
-      p = "names a sampled function that " + why;
-    } else if (const auto* f = flatbuffers::GetRoot<S::SampledFunction>(resource(ref->index()).data());
-               e.index() >= f->dims()) {
-      p = "reads component " + std::to_string(e.index()) + " of a sampled function of " + std::to_string(f->dims());
+    } else {
+      auto [at, fresh] = problems.try_emplace(ref->index());
+      if (fresh) at->second = sampled_expression_problem(resource(ref->index()));
+      if (!at->second.empty()) {
+        p = "names a sampled function that " + at->second;
+      } else if (const auto* f = flatbuffers::GetRoot<S::SampledFunction>(resource(ref->index()).data());
+                 e.index() >= f->dims()) {
+        p = "reads component " + std::to_string(e.index()) + " of a sampled function of " + std::to_string(f->dims());
+      }
     }
     if (p.empty()) continue;
     diagnostics.add(ir::code("PACKAGE_INVALID"), "expression node " + std::to_string(i) + " (Sampled) " + p);
@@ -163,14 +169,12 @@ bool check_sampled_expressions(const S::ScenePackage& package, std::uint32_t cou
   return ok;
 }
 
-}  // namespace
-
 bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t count,
                               const std::function<std::span<const std::uint8_t>(std::uint32_t)>& resource,
                               ir::Diagnostics& diagnostics) {
+  bool ok = check_sampled_expressions(package, count, resource, diagnostics);
   const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
-  if (nodes == nullptr) return true;
-  bool ok = true;
+  if (nodes == nullptr) return ok;
   for (std::uint32_t i = 0; i < nodes->size(); ++i) {
     const S::Node& n = *nodes->Get(i);
     auto check = [&](const S::ResourceRef* ref, const char* what, std::string (*problem)(std::span<const std::uint8_t>)) {
@@ -194,7 +198,7 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
       if (const auto* m = s->source_as_MeshResource()) check(m->data(), "mesh", mesh_data_problem);
     }
   }
-  return check_sampled_expressions(package, count, resource, diagnostics) && ok;
+  return ok;
 }
 
 }  // namespace palladion::eval

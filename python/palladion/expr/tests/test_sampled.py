@@ -27,6 +27,13 @@ def test_a_table_is_immutable_and_its_identity_is_its_content() -> None:
         a.dims = 2
     with pytest.raises(ValueError):
         a.values[0, 0] = 1.0
+    # Nothing reachable from the table makes what it evaluates differ from what it stores.
+    with pytest.raises(ValueError):
+        a.values.setflags(write=True)
+    src = np.array([0.0, 1.0, 4.0])
+    c = table(src)
+    src[0] = 9.0
+    assert float(E.sampled(c, 0.0)) == 0.0
 
 
 @pytest.mark.parametrize("make", [
@@ -35,6 +42,8 @@ def test_a_table_is_immutable_and_its_identity_is_its_content() -> None:
     lambda: E.SampledTable(0.0, math.inf, [1.0, 2.0]),     # an infinite one
     lambda: E.SampledTable(0.0, 1.0, [1.0, math.nan]),     # a sample that is not finite
     lambda: E.SampledTable(0.0, 1.0, np.zeros((2, 0))),    # no component
+    lambda: E.SampledTable(-1e308, 1e308, [1.0, 2.0]),     # a width that overflows
+    lambda: E.SampledTable(0.0, 1.0, [-1e308, 1e308]),     # neighbours whose difference overflows
 ])
 def test_malformed_tables_are_refused(make) -> None:
     with pytest.raises(ValueError):
@@ -47,8 +56,10 @@ def test_sampled_traces_one_node_per_component() -> None:
     e = E.sampled(t, x, 1)
     assert e.op == Op.Sampled and e.args == (x,) and e.index == 1 and e.owner is t
     assert e.has_time and not e.has_param  # the argument's binding time
-    with pytest.raises(ValueError):
-        E.sampled(t, x, 2)
+    for bad in (2, -1, 0.5, 1.9, True):
+        with pytest.raises(ValueError):
+            E.sampled(t, x, bad)
+    assert E.sampled(t, x, np.int64(1)) is e
     with pytest.raises(TypeError):
         E.sampled(np.zeros(3), x)
 
@@ -62,6 +73,7 @@ def test_the_constant_evaluator_holds_the_ends() -> None:
     assert 4.0 - 1e-14 < float(E.sampled(t, down(2.0))) <= 4.0
     assert float(E.sampled(t, 1.5)) == 2.5
     assert math.isnan(float(E.sampled(t, math.nan)))
+    assert math.isnan(float(E.sampled(t, math.inf))) and math.isnan(float(E.sampled(t, -math.inf)))
 
 
 def test_a_graph_keeps_its_tables_and_a_bare_graph_refuses_them() -> None:

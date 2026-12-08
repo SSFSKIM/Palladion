@@ -32,6 +32,7 @@ import contextvars
 import functools
 import hashlib
 import math
+import operator
 import struct
 import sys
 import weakref
@@ -312,12 +313,17 @@ class SampledTable:
             vals = vals.reshape(-1, 1)
         if vals.ndim != 2 or vals.shape[0] < 2 or vals.shape[1] < 1:
             raise ValueError(f"a sampled function has at least 2 samples of at least 1 component, not shape {vals.shape}")
-        if not (math.isfinite(lo) and math.isfinite(hi) and lo < hi):
-            raise ValueError(f"a sampled function's domain is finite with its minimum below its maximum, not [{lo}, {hi}]")
+        if not (lo < hi and math.isfinite(hi - lo)):
+            raise ValueError(f"a sampled function's domain is finite with its minimum below its maximum and a finite "
+                             f"width, not [{lo}, {hi}]")
         if not np.isfinite(vals).all():
             raise ValueError("a sampled function's samples are finite")
-        vals.setflags(write=False)
+        with np.errstate(over="ignore", invalid="ignore"):
+            if not np.isfinite(np.diff(vals, axis=0)).all():
+                raise ValueError("a sampled function's neighbouring samples have a finite difference")
         data = sampled_function_bytes(lo, hi, vals)
+        # Read from a copy of the stored samples that no one can make writable.
+        vals = np.frombuffer(vals.astype("<f8").tobytes(), dtype="<f8").reshape(vals.shape)
         for name, v in (("domain_min", lo), ("domain_max", hi), ("dims", vals.shape[1]), ("values", vals),
                         ("_bytes", data), ("_digest", hashlib.sha256(data).digest())):
             object.__setattr__(self, name, v)
@@ -341,13 +347,17 @@ class SampledTable:
 
 def sampled(table: SampledTable, x, component: int = 0) -> Expr:
     """Component `component` of `table` at `x`: linear between samples, held at the
-    nearest end outside the domain, NaN at a NaN `x` (ExprIR's Sampled). Its binding
+    nearest end outside the domain, NaN at a NaN or infinite `x` (ExprIR's Sampled). Its binding
     time is `x`'s. Evaluated on the CPU only: a parametric surface may not reach it."""
     if not isinstance(table, SampledTable):
         raise TypeError(f"sampled() reads a SampledTable, not {type(table).__name__}")
-    if isinstance(component, bool) or not 0 <= int(component) < table.dims:
+    try:
+        c = operator.index(component) if not isinstance(component, bool) else -1
+    except TypeError:
+        c = -1
+    if not 0 <= c < table.dims:
         raise ValueError(f"component {component!r} of a sampled function of {table.dims}")
-    return Expr(Op.Sampled, Type.F64, (_f64(x),), 0.0, int(component), table)
+    return Expr(Op.Sampled, Type.F64, (_f64(x),), 0.0, c, table)
 
 
 def runtime_input(slot: int, owner: object = None) -> Expr:
@@ -689,8 +699,8 @@ _EVAL = {
 def _sampled_value(t: SampledTable, c: int, x) -> np.float64:
     """The engine's Sampled value rule (cpp/eval expr_ops sampled_value), op for op."""
     x = _f(x)
-    if np.isnan(x):
-        return x
+    if not np.isfinite(x):
+        return _f(math.nan)
     v = t.values
     n = v.shape[0]
     lo, hi = _f(t.domain_min), _f(t.domain_max)

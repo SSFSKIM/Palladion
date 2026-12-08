@@ -129,6 +129,12 @@ TEST(SampledInPackages, TheBuildRefusesATableItCannotEvaluate) {
   EXPECT_NE(component.find("PACKAGE_INVALID"), std::string::npos) << component;
   EXPECT_NE(component.find("component 2"), std::string::npos) << component;
 
+  const std::string wide = refusal([&](Package& s) { translate(s, sampled(s, -1e308, 1e308, 1, {0, 1}, s.b.time())); });
+  EXPECT_NE(wide.find("finite width"), std::string::npos) << wide;
+  const std::string steep =
+      refusal([&](Package& s) { translate(s, sampled(s, 0, 1, 2, {0, -1e308, 1, 1e308}, s.b.time(), 1)); });
+  EXPECT_NE(steep.find("difference overflows"), std::string::npos) << steep;
+
   const std::string kind = refusal([&](Package& s) {
     const std::uint32_t r = s.resource(unit_square());
     translate(s, s.b.sampled(nullptr, r, s.b.time()));

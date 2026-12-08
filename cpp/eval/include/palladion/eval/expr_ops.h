@@ -115,14 +115,19 @@ struct OpContext {
 /// value a period from it.
 ///
 /// Sampled (C3 B2) is component `index` of its table at its argument x, on the CPU only:
-/// NaN at a NaN x; the first sample at x <= domain_min and the last at x >= domain_max
-/// (held outside the domain, exact at both ends); otherwise, with s = (x - min) /
-/// (max - min) * (n - 1), i = min(floor(s), n - 2) and f = s - i, the value
-/// v[i] + f * (v[i+1] - v[i]) clamped between v[i] and v[i+1], computed in that order
-/// (Python's constant evaluator runs the same operations). Its derivative is the slope
-/// of the segment x lies in, (v[i+1] - v[i]) * (n - 1) / (max - min), right-continuous,
-/// 0 outside [min, max); its interval the hull of its values at the box's ends and the
-/// samples between; its f32 bound unbounded (no GPU evaluator runs it).
+/// NaN at a NaN or infinite x; the first sample at x <= domain_min and the last at
+/// x >= domain_max (held outside the domain, exact at both ends); otherwise, with
+/// s = (x - min) / (max - min) * (n - 1), i = min(floor(s), n - 2) and f = s - i, the
+/// value v[i] + f * (v[i+1] - v[i]) clamped between v[i] and v[i+1], computed in that
+/// order (Python's constant evaluator runs the same operations). The table's width and
+/// its neighbouring samples' differences are finite (resources.h), so none of it
+/// overflows. Its derivative is the slope of segment i, (v[i+1] - v[i]) * (n - 1) /
+/// (max - min), and 0 outside [min, max): right-continuous, except that a knot whose
+/// rounded s falls just below it takes the segment to its left (s is rounded, and i
+/// follows it, so the value and the derivative agree). Its interval is the hull of its
+/// values at the box's ends and the samples between, NaN possible where an end is
+/// infinite; its interval derivative also holds the slope just below the box (a
+/// corner's left side); its f32 bound is unbounded (no GPU evaluator runs it).
 ///
 /// Mod's CPU value is fmod(a, b), exact where a and b share a sign; where fmod is nonzero
 /// with b's opposite sign, fmod + b, rounded once (so it can equal b: -1e-20 mod 1 is 1);

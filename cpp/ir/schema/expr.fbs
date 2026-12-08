@@ -59,8 +59,8 @@ enum ExprOp : ushort {
                      // where fmod is nonzero with b's opposite sign, plus b, rounded once (so it can equal b);
                      // a zero result takes b's sign; NaN for b = 0 or an infinite a. A threshold op like Floor.
   // A sampled function (C3 B2), evaluated on the CPU only.
-  Sampled = 41,      // component `index` of the SampledFunction `resource` at `a`: NaN at a NaN a; the first
-                     // sample at a <= domain_min, the last at a >= domain_max; else t = ((a - min) / (max - min))
+  Sampled = 41,      // component `index` of the SampledFunction `resource` at `a`: NaN at a NaN or infinite a;
+                     // the first sample at a <= domain_min, the last at a >= domain_max; else t = ((a - min) / (max - min))
                      // * (count - 1), i = min(floor(t), count - 2), f = t - i, and v[i] + f * (v[i+1] - v[i])
                      // clamped between v[i] and v[i+1], each step rounded in that order. CPU only.
 }

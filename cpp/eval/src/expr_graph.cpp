@@ -179,7 +179,7 @@ std::vector<NodeFacts> validate(const Graph& graph, std::uint32_t input_count, s
     if (n.op == ExprOp::RuntimeInput && n.index >= input_count)
       return fail(i, "runtime-input slot " + std::to_string(n.index) + " is not declared");
     if (n.op == ExprOp::Sampled)
-      if (auto t = graph.tables.find(n.resource); t != graph.tables.end() && n.index >= t->second->dims)
+      if (auto t = graph.tables.find(n.resource); t != graph.tables.end() && t->second && n.index >= t->second->dims)
         return fail(i, "reads component " + std::to_string(n.index) + " of a sampled function of " +
                            std::to_string(t->second->dims));
 
@@ -250,7 +250,7 @@ Builder::E Builder::param(std::uint32_t i) { return add({.op = ExprOp::Param, .i
 Builder::E Builder::runtime_input(std::uint32_t slot) { return add({.op = ExprOp::RuntimeInput, .index = slot}); }
 Builder::E Builder::read(std::uint32_t index) { return add({.op = ExprOp::Read, .index = index}); }
 Builder::E Builder::sampled(std::shared_ptr<const SampledTable> table, std::uint32_t resource, E x, std::uint32_t component) {
-  graph.tables[resource] = std::move(table);
+  if (table) graph.tables[resource] = std::move(table);  // none: left unbound, which a program refuses
   return add({.op = ExprOp::Sampled, .a = x.id, .index = component, .resource = resource});
 }
 

@@ -514,9 +514,12 @@ bool Preparer::run(std::span<const double> inputs) {
   for (const PropertyInfo& info : properties()) e_.blank.properties[std::size_t(info.id)] = info.unset;
 
   // Expressions and track shapes: what the build's validation stage checked.
-  if (!validate_expressions(pkg, d_) || !check_tracks(pkg, d_)) return false;
-  e_.graph = package_graph(pkg, {[&](std::uint32_t r) { return e_.container->resource(r); },
-                                 std::uint32_t(e_.container->resources.size())});
+  const PackageResources resources{[&](std::uint32_t r) { return e_.container->resource(r); },
+                                   std::uint32_t(e_.container->resources.size())};
+  if (!validate_expressions(pkg, d_) || !check_tracks(pkg, d_) ||
+      !check_sampled_expressions(pkg, resources.count, resources.bytes, d_))
+    return false;
+  e_.graph = package_graph(pkg, resources);
   std::string error;
   facts_ = validate(e_.graph, std::uint32_t(slots), error);
   if (facts_.empty() && !e_.graph.nodes.empty()) return invalid(error);

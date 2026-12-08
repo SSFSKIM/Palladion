@@ -5,11 +5,13 @@
 #include <gtest/gtest.h>
 
 #include <bit>
+#include <cfloat>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <memory>
 #include <random>
+#include <tuple>
 
 #include "palladion/eval/expr_program.h"
 
@@ -62,8 +64,8 @@ TEST(SampledExpr, HeldAtTheEndsAndExactThere) {
   for (std::uint32_t c = 0; c < 2; ++c) {
     const One o = program(t, c);
     const double first = t->values[c], last = t->values[6 + c];
-    for (double x : {-1.0, down(-1.0), -1e300, -double(INFINITY)}) EXPECT_EQ(at(o.p, x), first) << x;
-    for (double x : {2.0, up(2.0), 1e300, double(INFINITY)}) EXPECT_EQ(at(o.p, x), last) << x;
+    for (double x : {-1.0, down(-1.0), -1e300, -DBL_MAX}) EXPECT_EQ(at(o.p, x), first) << x;
+    for (double x : {2.0, up(2.0), 1e300, DBL_MAX}) EXPECT_EQ(at(o.p, x), last) << x;
     // One ulp inside each end: between the end's segment's samples.
     const double in_lo = at(o.p, up(-1.0)), in_hi = at(o.p, down(2.0));
     EXPECT_TRUE(in_lo >= std::min(first, t->values[2 + c]) && in_lo <= std::max(first, t->values[2 + c]));
@@ -171,6 +173,38 @@ TEST(SampledExpr, EnclosuresHoldWhatTheEvaluatorComputes) {
   EXPECT_EQ(failures, 0);
 }
 
+TEST(SampledExpr, NonFiniteArgumentsGiveNaN) {
+  const auto t = table(0, 2, 1, {3, 1, 4});
+  const One o = program(t);
+  EXPECT_TRUE(std::isnan(at(o.p, INFINITY)));
+  EXPECT_TRUE(std::isnan(at(o.p, -INFINITY)));
+  EXPECT_TRUE(std::isnan(at(o.p, NAN)));
+  // A box reaching an infinity may give NaN, and holds the end sample beside it.
+  std::vector<Interval> iv(1);
+  const Interval below[1] = {Interval::of(-INFINITY, 0.5)};
+  o.p.evaluate(Box{Interval::point(0), {}, below}, iv);
+  EXPECT_TRUE(iv[0].may_be_nan);
+  EXPECT_TRUE(iv[0].contains(3) && iv[0].contains(at(o.p, 0.5))) << iv[0].lo << " " << iv[0].hi;
+  const Interval inside[1] = {Interval::of(-1e300, 1e300)};
+  o.p.evaluate(Box{Interval::point(0), {}, inside}, iv);
+  EXPECT_FALSE(iv[0].may_be_nan);
+}
+
+TEST(SampledExpr, AnIntervalDerivativeHoldsBothSidesOfACorner) {
+  const One o = program(table(0, 2, 1, {0, 1, 0}));
+  auto slopes = [&](double x) {
+    const Interval box[1] = {Interval::point(x)};
+    std::vector<IntervalDual> iv(1);
+    o.p.evaluate(Box{Interval::point(0), {}, box}, iv);
+    return iv[0].d;
+  };
+  for (auto [x, left, right] : {std::tuple{1.0, 1.0, -1.0}, {0.0, 0.0, 1.0}, {2.0, -1.0, 0.0}}) {
+    const Interval d = slopes(x);
+    EXPECT_TRUE(d.contains(left) && d.contains(right)) << x << ": [" << d.lo << ", " << d.hi << "]";
+    EXPECT_EQ(dual_at(o.p, x).d[0], right) << x;  // the point derivative stays right-continuous
+  }
+}
+
 TEST(SampledExpr, AProgramRefusesAnUnboundOrNarrowTable) {
   Builder b;
   const E x = b.param(0);
@@ -186,6 +220,11 @@ TEST(SampledExpr, AProgramRefusesAnUnboundOrNarrowTable) {
   const std::uint32_t out2[1] = {z.id};
   EXPECT_FALSE(Program::compile(b.graph, out2, 1, 0, error));
   EXPECT_NE(error.find("component 2"), std::string::npos) << error;
+  // No table given: unbound, refused (not a null dereference).
+  const E w = b.sampled(nullptr, 7, x);
+  const std::uint32_t out3[1] = {w.id};
+  EXPECT_FALSE(Program::compile(b.graph, out3, 1, 0, error));
+  EXPECT_NE(error.find("not bound"), std::string::npos) << error;
 }
 
 /// The cost of one evaluation beside Add's (reported, not asserted): the value

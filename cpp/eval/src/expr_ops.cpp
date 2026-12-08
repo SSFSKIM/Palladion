@@ -1059,7 +1059,7 @@ std::uint32_t segment_of(const SampledTable& t, double x) {
 }
 /// The value rule (expr_ops.h states it); Python's constant evaluator mirrors it op for op.
 double sampled_value(const SampledTable& t, std::uint32_t c, double x) {
-  if (std::isnan(x)) return x;
+  if (!std::isfinite(x)) return Interval::kNaN;
   const std::uint32_t n = t.count();
   if (x <= t.domain_min) return sample_at(t, 0, c);
   if (x >= t.domain_max) return sample_at(t, n - 1, c);
@@ -1078,6 +1078,10 @@ double sampled_value(const SampledTable& t, std::uint32_t c, double x) {
 double segment_slope(const SampledTable& t, std::uint32_t i, std::uint32_t c) {
   return (sample_at(t, i + 1, c) - sample_at(t, i, c)) * double(t.count() - 1) / (t.domain_max - t.domain_min);
 }
+/// The derivative rule's slope at x: its segment's inside [min, max), 0 outside.
+double slope_at(const SampledTable& t, std::uint32_t c, double x) {
+  return x >= t.domain_min && x < t.domain_max ? segment_slope(t, segment_of(t, x), c) : 0.0;
+}
 bool bound_table(const OpContext& n) { return n.table != nullptr && n.index < n.table->dims && n.table->count() >= 2; }
 
 double v_sampled(const double* x, const OpContext& n) {
@@ -1088,17 +1092,19 @@ Dual d_sampled(const Dual* x, const OpContext& n) {
   if (!bound_table(n)) return Dual{v, {}};
   const SampledTable& t = *n.table;
   const double a = x[0].v;
-  const double slope = a >= t.domain_min && a < t.domain_max ? segment_slope(t, segment_of(t, a), n.index) : 0.0;
-  return chain(x[0], v, slope);
+  return chain(x[0], v, slope_at(t, n.index, a));
 }
 /// Within a segment the computed values lie between its two samples and are monotone
 /// in x, so over a box they lie between the values at its ends and the samples of
-/// the segments it reaches between them.
+/// the segments it reaches between them; an infinite end may also give NaN, and the
+/// values near it are the end sample's.
 Interval i_sampled(const Interval* x, const OpContext& n) {
   const Interval& a = x[0];
   if (a.empty() || !bound_table(n)) return inherit(Interval::nan(), {a});
   const SampledTable& t = *n.table;
-  Interval r = hull({sampled_value(t, n.index, a.lo), sampled_value(t, n.index, a.hi)});
+  Interval r = hull({sampled_value(t, n.index, std::max(a.lo, t.domain_min)),
+                     sampled_value(t, n.index, std::min(a.hi, t.domain_max))});
+  r.may_be_nan = std::isinf(a.lo) || std::isinf(a.hi);
   for (std::uint32_t k = segment_of(t, a.lo) + 1; k <= segment_of(t, a.hi); ++k) {
     const double v = sample_at(t, k, n.index);
     r.lo = std::min(r.lo, v);
@@ -1422,14 +1428,16 @@ Interval di_select(const IntervalDual* x, const Interval&, const OpContext&) {
   return join(x[1].d, x[2].d);
 }
 /// Sampled: the slopes of the segments the box reaches, 0 where it reaches outside
-/// [min, max), times the argument's derivative.
+/// [min, max), and the slope just below its lower end (the left side of a corner
+/// there), times the argument's derivative.
 Interval di_sampled(const IntervalDual* x, const Interval&, const OpContext& n) {
   const IntervalDual& a = x[0];
   if (zero(a.d)) return kZero;
   if (a.v.empty() || !bound_table(n)) return Interval::nan();
   const SampledTable& t = *n.table;
   Interval s{kInf, -kInf, false, false};
-  if (a.v.lo < t.domain_min || a.v.hi >= t.domain_max) s.lo = s.hi = 0;
+  if (std::isfinite(a.v.lo)) s.lo = s.hi = slope_at(t, n.index, std::nextafter(a.v.lo, -kInf));
+  if (a.v.lo < t.domain_min || a.v.hi >= t.domain_max) s.lo = std::min(s.lo, 0.0), s.hi = std::max(s.hi, 0.0);
   for (std::uint32_t k = segment_of(t, a.v.lo); k <= segment_of(t, a.v.hi); ++k) {
     if (a.v.hi < t.domain_min || a.v.lo >= t.domain_max) break;  // wholly outside: 0 only
     const double v = segment_slope(t, k, n.index);
