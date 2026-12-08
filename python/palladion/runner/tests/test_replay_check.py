@@ -87,6 +87,8 @@ def _module():
 def _pass(root: Path, frame_bytes: bytes) -> None:
     (root / "frames").mkdir(parents=True)
     (root / "frames" / "0.rgba").write_bytes(frame_bytes)
+    (root / "frames" / "1.rgba.tmp.4242").write_bytes(frame_bytes)  # a write a dying daemon left
+    (root / "daemon.core").write_bytes(frame_bytes)
     (root / "frames.json").write_text('{"frames": [{"frame": 0, "file": "frames/0.rgba"}]}')
     (root / "scene.pldn").write_bytes(b"package")
     (root / "scene.sheet.png").write_bytes(b"png")
