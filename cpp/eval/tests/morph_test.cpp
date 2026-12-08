@@ -268,6 +268,100 @@ TEST(Morph, InterpolatesPointsAndStyleAndRenders) {
   EXPECT_EQ(strokes, 1);
 }
 
+// The morphed style is the value of the node's five style properties, computed in each one's
+// own step: a read of one sees it, from a node before the morph in node order as from one
+// after, in a frame and in the state before a frame's steps.
+TEST(Morph, AReadOfAMorphsStyleSeesTheMorphedValue) {
+  Package s;
+  const auto iv = s.frames(20);
+  s.t().root = s.seq({s.frames(5), iv, s.frames(5)});
+  const auto before = tracker(s);
+  const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kRing));
+  style(s, a, {1, 0, 0}, 1, {0, 0, 1}, 1, 0.04);
+  style(s, z, {0, 1, 0}, 0.5, {1, 1, 0}, 0.5, 0.12);
+  const auto m = morph(s, 0, a, z, iv);
+  s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+  const auto after = tracker(s);
+  s.base(before, P::Value, expr({read(s, m, C::Property, 0, P::FillOpacity).id, read(s, m, C::Property, 1, P::FillColor).id}));
+  s.base(after, P::Value, expr({read(s, m, C::Property, 0, P::StrokeWidth).id, read(s, m, C::Property, 2, P::StrokeColor).id}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  struct Want {
+    std::int64_t frame;
+    double fill_opacity, green, width, blue;
+  };
+  for (const Want& w : {Want{0, 1, 0, 0.04, 1}, Want{15, 0.75, 0.5, 0.08, 0.5}, Want{28, 0.5, 1, 0.12, 0}}) {
+    SCOPED_TRACE(w.frame);
+    ir::Diagnostics d;
+    for (const EvaluatedScene& scene :
+         {e->evaluate(w.frame * s.frame), e->evaluate_in(w.frame * s.frame, InstantState::LeftLimit, d),
+          e->evaluate_in(w.frame * s.frame, InstantState::StepsApplied, d)}) {
+      EXPECT_EQ(scene.nodes[before][P::Value][0], w.fill_opacity);
+      EXPECT_EQ(scene.nodes[before][P::Value][1], w.green);
+      EXPECT_DOUBLE_EQ(scene.nodes[after][P::Value][0], w.width);
+      EXPECT_EQ(scene.nodes[after][P::Value][1], w.blue);
+      EXPECT_EQ(scene.nodes[m][P::FillOpacity][0], w.fill_opacity);
+    }
+    EXPECT_TRUE(d.items().empty()) << messages(d);
+  }
+}
+
+// What the morph node itself sets or animates on those five is not its style. Here its own
+// fill opacity reads a node after it, so that step runs late, and its own stroke width is
+// animated: both come out morphed. A capture of the animated one, taken halfway through the
+// morph, holds the morphed value of that instant.
+TEST(Morph, TheMorphsStyleStandsOverWhatTheNodeSetsOrAnimates) {
+  Package s;
+  const auto iv = s.frames(20), held = s.frames(5);
+  s.t().root = s.seq({s.frames(5), s.par({iv, s.seq({s.frames(10), held, s.frames(5)})}), s.frames(5)});
+  const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kRing));
+  style(s, a, {1, 0, 0}, 1, {0, 0, 1}, 1, 0.04);
+  style(s, z, {0, 1, 0}, 0.5, {1, 1, 0}, 0.5, 0.12);
+  const auto m = morph(s, 0, a, z, iv);
+  s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+  const auto later = tracker(s);
+  s.base(later, P::Value, constant({0.9, 0}));
+  s.base(m, P::FillOpacity, expr({read(s, later, C::Property, 0, P::Value).id}));
+  s.tween(m, P::StrokeWidth, iv, constant({3}), constant({4}));
+  // A ProgressClip over frames 15 to 20 whose value is the width captured at its start.
+  const auto capture = tracker(s);
+  auto r = std::make_unique<S::ReadT>();
+  r->node = m;
+  r->channel = C::Property;
+  r->property = P::StrokeWidth;
+  r->captured = true;
+  s.pkg->composition->reads.push_back(std::move(r));
+  S::ProgressClipT pc;
+  pc.value = std::make_unique<S::ExprRefT>();
+  pc.value->outputs = {s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1)).id, s.b.constant(0).id};
+  S::ClipContentUnion u;
+  u.Set(std::move(pc));
+  s.clip(capture, P::Value, held, std::move(u), S::ClipMode::Absolute, 0);
+
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene half = e->evaluate(15 * s.frame), on = e->evaluate(18 * s.frame);
+  EXPECT_EQ(half.nodes[m][P::FillOpacity][0], 0.75);
+  EXPECT_DOUBLE_EQ(half.nodes[m][P::StrokeWidth][0], 0.08);
+  EXPECT_DOUBLE_EQ(on.nodes[m][P::StrokeWidth][0], 0.04 + 0.08 * 13 / 20);
+  EXPECT_DOUBLE_EQ(half.nodes[capture][P::Value][0], 0.08);
+  EXPECT_DOUBLE_EQ(on.nodes[capture][P::Value][0], 0.08);
+  // The frame draws the morphed fill, not the 0.9 the node sets.
+  const auto bytes = snapshot_of(*e, 15);
+  ASSERT_FALSE(bytes.empty());
+  int fills = 0;
+  for (const S::Draw2D* draw : *root(bytes).overlay()->steps()->Get(0)->draws())
+    if (draw->geometry_as_InlinePath() && !draw->stroke()) {
+      ++fills;
+      EXPECT_FLOAT_EQ(draw->paint_as_SolidPaint()->color()->w(), 0.75f);
+    }
+  EXPECT_EQ(fills, 1);
+}
+
 TEST(Morph, AProgressThatIsNotFiniteDrawsNothing) {
   SquareToRing f;
   f.s.pkg->composition->tracks.clear();

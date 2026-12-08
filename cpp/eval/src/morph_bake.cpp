@@ -713,21 +713,28 @@ bool prepare_morph(const ir::Container& package, std::uint32_t node, const S::Mo
   return true;
 }
 
-std::shared_ptr<const EvaluatedPath> morph_at(const MorphPrep& prep, EvaluatedNode& node) {
+bool morph_style(const MorphPrep& prep, S::PropertyId property, double p, std::array<double, 4>& out) {
+  std::size_t at = 0, components = 1;  // where the property's values are among the nine
+  switch (property) {
+    case S::PropertyId::FillColor: at = 0, components = 3; break;
+    case S::PropertyId::FillOpacity: at = 3; break;
+    case S::PropertyId::StrokeColor: at = 4, components = 3; break;
+    case S::PropertyId::StrokeOpacity: at = 7; break;
+    case S::PropertyId::StrokeWidth: at = 8; break;
+    default: return false;
+  }
+  if (!prep.data || !std::isfinite(p)) return false;
+  // Interpolated as the straight path interpolates points: the source's at 0 and the target's
+  // at 1 exactly.
+  for (std::size_t k = 0; k < components; ++k)
+    out[k] = (1 - p) * prep.data->source_style[at + k] + p * prep.data->target_style[at + k];
+  return true;
+}
+
+std::shared_ptr<const EvaluatedPath> morph_at(const MorphPrep& prep, double p) {
   static const std::shared_ptr<const EvaluatedPath> nothing = std::make_shared<const EvaluatedPath>();
-  const double p = node[S::PropertyId::MorphProgress][0];
   if (!prep.data || !std::isfinite(p)) return nothing;
   const MorphPrep::Data& data = *prep.data;
-  // The style, interpolated as the straight path interpolates points: the source's at 0 and
-  // the target's at 1 exactly.
-  std::array<double, kStyle> style;
-  for (std::size_t k = 0; k < kStyle; ++k) style[k] = (1 - p) * data.source_style[k] + p * data.target_style[k];
-  auto& props = node.properties;
-  std::copy_n(style.begin(), 3, props[std::size_t(S::PropertyId::FillColor)].begin());
-  props[std::size_t(S::PropertyId::FillOpacity)][0] = style[3];
-  std::copy_n(style.begin() + 4, 3, props[std::size_t(S::PropertyId::StrokeColor)].begin());
-  props[std::size_t(S::PropertyId::StrokeOpacity)][0] = style[7];
-  props[std::size_t(S::PropertyId::StrokeWidth)][0] = style[8];
   {
     std::lock_guard lock(data.last.mutex);
     if (data.last.set && std::bit_cast<std::uint64_t>(data.last.p) == std::bit_cast<std::uint64_t>(p))

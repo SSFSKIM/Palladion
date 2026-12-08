@@ -15,9 +15,12 @@
 // path, or along an arc of `path_arc` radians when |path_arc| >= 0.01 (Manim's
 // path_along_arc about the z axis, ported in morph_bake.cpp), under the aligned verbs at every
 // p, the one-point subpaths at either end included, as Manim's renderer keeps them; and the
-// style as (1 - p) * source + p * target in sRGB-encoded values, written over the node's
-// FillColor, FillOpacity, StrokeColor, StrokeOpacity and StrokeWidth. A progress that is not
-// finite draws nothing. Trim, dash and warps of the morph node apply to the result.
+// style as (1 - p) * source + p * target in sRGB-encoded values. That style is the value of
+// the node's FillColor, FillOpacity, StrokeColor, StrokeOpacity and StrokeWidth, each computed
+// in the property's own step after MorphProgress's (reads.h), so a read of one sees it; what
+// the node itself sets or animates on those five is not used. A progress that is not finite
+// draws nothing, and leaves the five the node's own values. Trim, dash and warps of the morph
+// node apply to the result.
 //
 // Baked, so no runtime input may reach it (root I1): check_morphs refuses one anywhere in what
 // the endpoints' points, styles and transforms reach, and in what places the morph's parent.
@@ -25,6 +28,7 @@
 // evaluator of the package with the earlier levels baked; a morph not baked yet has no
 // geometry there, and the order guarantees nothing sampled reads one.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -77,8 +81,13 @@ struct MorphPrep {
 };
 bool prepare_morph(const ir::Container& package, std::uint32_t node, const schema::Morph& morph, MorphPrep& out,
                    const std::string& node_name, ir::Diagnostics& diagnostics);
-/// The geometry at the node's MorphProgress; writes the interpolated style into `node`.
-/// Never null; the same path object for the same progress as the call before.
-std::shared_ptr<const EvaluatedPath> morph_at(const MorphPrep& prep, EvaluatedNode& node);
+/// The geometry at `progress` (the node's MorphProgress). Never null; the same path object
+/// for the same progress as the call before.
+std::shared_ptr<const EvaluatedPath> morph_at(const MorphPrep& prep, double progress);
+/// The morph's value of `property` at `progress` into `out`, for FillColor, FillOpacity,
+/// StrokeColor, StrokeOpacity and StrokeWidth. False, with `out` as it was, for any other
+/// property, for a morph with no bake and for a progress that is not finite: the node's own
+/// value then stands.
+bool morph_style(const MorphPrep& prep, schema::PropertyId property, double progress, std::array<double, 4>& out);
 
 }  // namespace palladion::eval

@@ -1353,6 +1353,10 @@ void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::i
     case EvalStep::Kind::Property: {
       const std::size_t k = std::size_t(step.property);
       if (step.property == S::PropertyId::Geometry) break;  // no value: run_geometry applies its warps
+      // C3 V2: a morph's fill and stroke are its endpoints' at its progress, whose step this
+      // one waits for (reads.h), in place of what the node sets or animates.
+      if (p.morph && morph_style(p.morph_prep, step.property, n[S::PropertyId::MorphProgress][0], n.properties[k]))
+        break;
       if (p.track[k] >= 0)
         track_value(*this, tracks[std::size_t(p.track[k])], p.base[k], t, scene, activation, n.properties[k]);
       else
@@ -1450,8 +1454,8 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
   } else if (p.surface_varies) {
     local_bounds = surface_bounds(*p.surface, p.kernel, seconds, inputs, scene.reads);
   }
-  if (p.morph) {  // C3 V2: the morph at its progress, its style written into the node
-    n.geometry.path = morph_at(p.morph_prep, n);
+  if (p.morph) {  // C3 V2: the morph at its progress (its style is its property steps')
+    n.geometry.path = morph_at(p.morph_prep, n[S::PropertyId::MorphProgress][0]);
     local_bounds = n.geometry.path ? path_bounds(*n.geometry.path) : Bounds{};
   }
   if (const std::int32_t w = p.track[std::size_t(S::PropertyId::Geometry)]; w >= 0) {
