@@ -6,15 +6,17 @@ never run by hand on a scene that has not been through that driver's sandbox.
     <manim venv>/bin/python -I -B instrument.py MODE WORK MEDIA MODULE CLASS OUT [REQUEST]
 
 MODE  plain    the scene as written, frame by frame, without rasterising: for every
-               frame of its whole-frame prefix, each drawn path with its colours and box.
+               frame of its whole-frame plays and waits, each drawn path with its
+               colours and box.
       scaled   the same with every typeset or imported outline scaled by `SCALE` when it
                is built. A shape whose box is the same in both runs does not depend on
                typesetting: A3's "placed by coordinates", decided without reading the scene.
       raster   the scene as written, rasterising the frames REQUEST names with Manim's
                Cairo camera and reading the colours it names with `measure.read`.
 
-The whole-frame prefix ends at the first play or wait that does not show exactly
-run_time x 30 frames; nothing after it is recorded. The process must have no network
+A play or wait is of whole frames when it shows exactly run_time x 30 frames; the frames
+of any other are not recorded, and the record stops at `MAX_FRAMES` frames or `MAX_ROWS`
+paths, with the play it stops in dropped. The process must have no network
 (the driver's sandbox denies it; sockets are also disabled here before the scene's module
 is imported), and it writes only OUT and Manim's own files under MEDIA.
 """
@@ -31,7 +33,7 @@ REQUEST = json.loads(pathlib.Path(sys.argv[7]).read_text()) if len(sys.argv) > 7
 SCALE = 1.07
 FPS = 30
 MAX_FRAMES = 5400
-MAX_ROWS = 3_000_000
+MAX_ROWS = 1_500_000
 TEX_PROGRAMS = {"latex", "xelatex", "lualatex", "pdflatex", "dvisvgm"}
 
 
@@ -117,8 +119,8 @@ scene = cls()
 renderer = scene.renderer
 draw, play = renderer.update_frame, renderer.play
 renderer.update_frame = lambda *a, **k: None
-state = {"k": 0, "end": None}
-rows, plays, readings = [], [], {}
+state = {"k": 0, "rows": 0}
+rows, stamps, plays, readings = [], [], [], {}  # per recorded frame: its paths, and (frame, frames held)
 wanted = {int(k): v for k, v in (REQUEST or {}).get("frames", {}).items()}
 
 
@@ -140,7 +142,8 @@ def members():
     return [m for top in scene.mobjects for m in top.family_members_with_points() if isinstance(m, manim.VMobject)]
 
 
-def record(k):
+def record(k, held):
+    found = []
     for i, m in enumerate(members()):
         shape = type(m).__name__ in SHAPES and type(m).__module__.startswith("manim.")
         fill_op, stroke_op, width = float(m.get_fill_opacity()), float(m.get_stroke_opacity()), float(m.get_stroke_width())
@@ -155,8 +158,11 @@ def record(k):
             box = (float(p[:, 0].min()), float(p[:, 1].min()), float(p[:, 0].max()), float(p[:, 1].max()))
         if box is None:
             continue
-        rows.append([k, i, SHAPES.index(type(m).__name__) if shape else -1, int(gradient),
-                     *(fill or (-1, -1, -1)), fill_op, *(stroke or (-1, -1, -1)), stroke_op, width, *box])
+        found.append([k, i, SHAPES.index(type(m).__name__) if shape else -1, int(gradient),
+                      *(fill or (-1, -1, -1)), fill_op, *(stroke or (-1, -1, -1)), stroke_op, width, *box])
+    rows.append(np.array(found, dtype=float).reshape(-1, 17))
+    stamps.append([k, held])
+    state["rows"] += len(found)
 
 
 def add_frame(frame, num_frames=1):
@@ -168,27 +174,31 @@ def add_frame(frame, num_frames=1):
                 renderer.static_image = still
                 image = np.array(renderer.camera.pixel_array)
                 bg, _ = background()
-                readings[k] = [measure.read(image, tuple(c), background=bg) for c in wanted[k]]
+                readings[k] = [measure.read(image, tuple(q["colour"]), window=q["window"], background=bg)
+                               for q in wanted[k]]
                 if k == max(wanted):
                     state["k"] = k + 1
                     raise Done
-        elif k == state["k"] or num_frames == 1:
-            record(k)  # a frozen frame is recorded once: `held` below says for how long
+        elif k == state["k"]:
+            record(k, num_frames)  # a frozen frame is recorded once, with how long it is held
     state["k"] += num_frames
-    if state["k"] > MAX_FRAMES or len(rows) > MAX_ROWS:
-        state["end"] = state["k"]
+    if MODE != "raster" and (state["k"] > MAX_FRAMES or state["rows"] > MAX_ROWS):
         raise Done
 
 
 def instrumented_play(scene_, *args, **kwargs):
-    start = state["k"]
-    play(scene_, *args, **kwargs)
+    start, mark = state["k"], len(rows)
+    try:
+        play(scene_, *args, **kwargs)
+    except Done:
+        del rows[mark:], stamps[mark:]  # the play the record stops in is not known to be whole
+        state["k"] = start
+        raise
     n, run_time = state["k"] - start, float(scene_.duration)
     whole = abs(run_time * FPS - round(run_time * FPS)) < 1e-6 and n == round(run_time * FPS)
     plays.append([start, n, run_time, int(whole)])
-    if not whole and MODE != "raster":
-        state["end"] = start
-        raise Done
+    if not whole:
+        del rows[mark:], stamps[mark:]
 
 
 renderer.add_frame = add_frame
@@ -197,10 +207,10 @@ try:
     scene.render()
 except Done:
     pass
-end = state["end"] if state["end"] is not None else state["k"]
 if MODE == "raster":
     pathlib.Path(OUT).write_text(json.dumps({"readings": {str(k): v for k, v in readings.items()}}))
 else:
-    np.savez_compressed(OUT, rows=np.array([r for r in rows if r[0] < end], dtype=float).reshape(-1, 17),
-                        plays=np.array(plays, dtype=float).reshape(-1, 4), end=end,
+    np.savez_compressed(OUT, rows=np.concatenate(rows) if rows else np.zeros((0, 17)),
+                        stamps=np.array(stamps, dtype=float).reshape(-1, 2),
+                        plays=np.array(plays, dtype=float).reshape(-1, 4), end=state["k"],
                         background=np.array([*background()[0], background()[1]], dtype=float))

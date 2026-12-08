@@ -18,16 +18,34 @@ The rule, fixed with its seed before any scene was run:
   no write outside SCRATCH, on a copy of the scene's scripts:
     a shape     is a path of one of `shapes.py`'s classes, one solid colour, whose box is
                 the same whether or not typeset and imported outlines are scaled 7%;
-    a quantity  is a colour at a frame, when every path drawn in that colour, or in a
-                colour that lies along the same line from the background, is such a
-                shape wholly inside the frame, and Manim's own raster of the frame, read
-                by `measure.read`, returns the box of their geometry within half a pixel;
-    frames      lie in the scene's whole-frame prefix (before the first play or wait
-                that does not show run_time x 30 frames): up to twelve, evenly spaced
-                among the frames at which some candidate quantity's box moves, and the
-                first frame after the last of them;
+    a quantity  is the ink of such shapes of one colour that touch or nearly touch,
+                wholly inside the frame, read in a window `MARGIN` pixels around them,
+                when no other path whose colour lies along the same line from the
+                background reaches into that window, and Manim's own raster of the
+                frame, read there by `measure.read`, returns the box of their geometry
+                within half a pixel; at most `PER_FRAME` a frame, the first drawn first;
+    frames      lie in a play or wait of whole frames (one that shows exactly
+                run_time x 30 frames), wherever it stands in the scene's first
+                `instrument.MAX_FRAMES` frames: up to `MAX_FRAMES`, evenly spaced over
+                the frames at which a quantity moves and the first frame of each
+                stretch over which the same shapes stand still, and the first frame
+                after the last motion. A frame is registered as the ordinal of its play
+                or wait in the scene and its offset inside it, with Manim's index
+                beside them: the comparison takes the other renderer's frame at the
+                start of that play plus the offset, so it does not depend on how long
+                an earlier play of fractional run time lasted there;
   accepted    with at least four frames that hold a quantity. The walk stops at sixteen
-              accepted scenes. A candidate that fails is counted and never repaired.
+              accepted scenes, or after `BOUND[0]` candidates if fewer than `BOUND[1]`
+              are accepted by then. A candidate that fails is counted and never repaired.
+              A run is bounded at `TIMEOUT` seconds, so a walk depends on its host:
+              the registered file is the registration, and a rerun need not equal it.
+
+This is the fourth form of the rule; the seed, the candidates and their order never
+changed. No comparison with another renderer existed while it changed: each form selects
+on what this instrument can measure in Manim's own frames. The first asked that a colour
+be worn by coordinate shapes only, anywhere in the frame, and that a quantity move; the
+second replaced the frame by a window around the shapes; the third let shapes that stand
+still count; all three kept to the frames before the first play of fractional run time.
 """
 from __future__ import annotations
 
@@ -54,8 +72,11 @@ from shapes import SHAPES  # noqa: E402
 SEED = 20261207
 ACCEPT = 16
 MIN_FRAMES = 4
-MAX_FRAMES = 12
+MAX_FRAMES = 24
+BOUND = (60, 10)
 VALID = 0.5 * measure.PIXEL
+MARGIN = 6 * measure.PIXEL
+PER_FRAME = 8
 TIMEOUT = 600
 LINKED = {".json", ".txt", ".csv", ".tsv", ".svg", ".png", ".jpg", ".jpeg", ".npy", ".npz", ".yaml", ".yml", ".tex",
           ".wav", ".mp3", ".md", ".toml", ".cfg"}
@@ -144,18 +165,25 @@ def run(mode, scratch, work, media, module, cls, out, request=None, log=None):
 
 
 def frames_of(record):
-    """rows by frame, with a frozen frame's rows standing for the frames it was held."""
-    rows, end = record["rows"], int(record["end"])
+    """rows by frame over the whole-frame plays, a frozen frame's rows standing for the
+    frames it was held."""
     by = {}
-    for r in rows:
+    for r in record["rows"]:
         by.setdefault(int(r[0]), []).append(r)
-    out, last = {}, None
-    for k in range(end):
-        if k in by:
-            last = by[k]
-        if last is not None:
-            out[k] = last
+    out = {}
+    for k, held in record["stamps"]:
+        for j in range(int(k), int(k + held)):
+            out[j] = by.get(int(k), [])
     return out
+
+
+def place(plays, k):
+    """(ordinal, offset) of frame `k` in the scene's plays and waits."""
+    for i, (start, n, _, whole) in enumerate(plays):
+        if start <= k < start + n:
+            assert whole
+            return i, int(k - start)
+    raise KeyError(k)
 
 
 def along(c, other, bg):
@@ -170,45 +198,72 @@ def along(c, other, bg):
 
 
 def quantities(plain, scaled, bg):
-    """{frame: {colour: box}}: per frame, the colours every path of which is a shape that
-    does not depend on typesetting, with the union box of their ink."""
+    """{frame: [quantity]}: per frame, the clusters of free shapes of one colour that no
+    other ink of that colour's line reaches, each with its window, the union box of its
+    geometry and its members' boxes (to tell when it moves)."""
     half_w, half_h = measure.FRAME_HEIGHT * measure.WIDTH / measure.HEIGHT / 2, measure.FRAME_HEIGHT / 2
     out = {}
+
+    def near(p, q, gap):
+        return p[0] < q[2] + gap and q[0] < p[2] + gap and p[1] < q[3] + gap and q[1] < p[3] + gap
+
+    held = {}  # a frozen frame's rows are one list for every frame it is held: read once
     for k, rows in plain.items():
         other = scaled.get(k)
         if other is None or len(other) != len(rows):
             continue
-        drawn = {}
+        if (id(rows), id(other)) in held:
+            if held[id(rows), id(other)]:
+                out[k] = held[id(rows), id(other)]
+            continue
+        drawn = []  # (member index, colours, free, box)
         for a, b in zip(rows, other):
             colours = {tuple(int(v) for v in a[4:7])} if a[7] > 0 and a[4] >= 0 else set()
             if a[11] > 0 and a[12] > 0 and a[8] >= 0:
                 colours.add(tuple(int(v) for v in a[8:11]))
-            box = tuple(a[13:17])
-            good = (a[2] >= 0 and not a[3] and len(colours) == 1 and a[1] == b[1]
+            box = tuple(float(v) for v in a[13:17])
+            free = (a[2] >= 0 and not a[3] and len(colours) == 1 and a[1] == b[1]
                     and max(abs(x - y) for x, y in zip(box, b[13:17])) <= 1e-9
                     and box[0] > -half_w and box[2] < half_w and box[1] > -half_h and box[3] < half_h)
             if a[3]:
-                colours.add(None)  # a gradient: its ink can lie along any line
-            for c in colours:
-                drawn.setdefault(c, []).append((good, box))
-        found = {}
-        for c, items in drawn.items():
-            if c is None or c == tuple(bg) or not all(g for g, _ in items) or None in drawn:
+                colours = {None}  # a gradient: its ink can lie along any line
+            if colours:
+                drawn.append((int(a[1]), colours, free, box))
+        found, used = [], set()
+        for i, colours, free, box in drawn:
+            if not free or i in used:
                 continue
-            if any(o != c and o is not None and along(c, o, bg) for o in drawn):
+            c = next(iter(colours))
+            if c == tuple(bg):
                 continue
-            found[c] = measure.union([b for _, b in items])
+            cluster, grew = {i: box}, True
+            while grew:  # shapes of this colour that touch or nearly touch are read together
+                grew = False
+                for j, cj, fj, bj in drawn:
+                    if j not in cluster and fj and cj == colours and any(near(bj, bb, MARGIN) for bb in cluster.values()):
+                        cluster[j] = bj
+                        grew = True
+            used |= set(cluster)
+            u = measure.union(list(cluster.values()))
+            window = (u["x"] - u["width"] / 2 - MARGIN, u["y"] - u["height"] / 2 - MARGIN,
+                      u["x"] + u["width"] / 2 + MARGIN, u["y"] + u["height"] / 2 + MARGIN)
+            if any(j not in cluster and near(bj, window, 0.0)
+                   and any(o is None or o == c or along(c, o, bg) for o in cj) for j, cj, fj, bj in drawn):
+                continue
+            found.append({"colour": list(c), "window": list(window), "geometry": u,
+                          "members": {str(j): list(bb) for j, bb in sorted(cluster.items())}})
+        held[id(rows), id(other)] = found[:PER_FRAME]
         if found:
-            out[k] = found
+            out[k] = found[:PER_FRAME]
     return out
 
 
 def why_not(plain, fp, fs, found) -> str:
     """Which condition of the rule left a scene without a frame to register."""
-    if int(plain["end"]) == 0:
-        return "its first play or wait is not whole frames"
+    if not fp:
+        return "no play or wait of whole frames"
     if not any(r[2] >= 0 for rows in fp.values() for r in rows):
-        return "no shape on screen in the whole-frame prefix"
+        return "no shape on screen in a whole-frame play"
     same = [max(abs(x - y) for x, y in zip(a[13:17], b[13:17])) <= 1e-9
             for k, rows in fp.items() if k in fs and len(fs[k]) == len(rows)
             for a, b in zip(rows, fs[k]) if a[2] >= 0]
@@ -217,25 +272,32 @@ def why_not(plain, fp, fs, found) -> str:
     if not any(same):
         return "every shape's box depends on typesetting"
     if not found:
-        return "every free shape's colour is also worn by another path"
-    return "no quantity moves in the whole-frame prefix"
+        return "other ink of its colour reaches every free shape"
+    return "no frame to read"
 
 
 def choose(found):
-    """Up to MAX_FRAMES frames evenly spaced among those where a quantity moves, and the
-    first frame after the last of them."""
-    moving, previous = [], {}
+    """Up to MAX_FRAMES frames, evenly spaced over those worth reading: every frame at
+    which a quantity moves, and the first frame of every stretch over which the same
+    shapes are read standing still; and the first frame after the last motion."""
+    worth, moving, previous = [], [], None
     for k in sorted(found):
-        if any(c in previous and any(abs(found[k][c][f] - previous[c][f]) > 1e-6 for f in ("x", "y", "width", "height"))
-               for c in found[k]) and k - 1 in found:
+        before = {j: bb for q in found.get(k - 1, []) for j, bb in q["members"].items()}
+        now = sorted(tuple(q["members"]) for q in found[k])
+        if any(j in before and max(abs(x - y) for x, y in zip(bb, before[j])) > 1e-6
+               for q in found[k] for j, bb in q["members"].items()):
             moving.append(k)
-        previous = found[k]
-    if not moving:
+            worth.append(k)
+        elif now != previous:
+            worth.append(k)
+        previous = now
+    if not worth:
         return []
-    n = min(MAX_FRAMES, len(moving))
-    picks = sorted({moving[round(i * (len(moving) - 1) / max(n - 1, 1))] for i in range(n)})
-    after = moving[-1] + 1
-    return picks + ([after] if after in found else [])
+    n = min(MAX_FRAMES, len(worth))
+    picks = {worth[round(i * (len(worth) - 1) / max(n - 1, 1))] for i in range(n)}
+    if moving and moving[-1] + 1 in found:
+        picks.add(moving[-1] + 1)
+    return sorted(picks)
 
 
 def main() -> None:
@@ -257,9 +319,10 @@ def main() -> None:
     marker = scratch / "batch-start"
     marker.write_text("")
     tally, accepted, worst, readings_n = Counter(), [], 0.0, 0
+    confirmed, whole_share = Counter(), [0, 0]  # how Manim's raster answered; frames in whole plays, of all
     state = scratch / "progress.json"
     for vid in twelve + rest:
-        if len(accepted) >= ACCEPT:
+        if len(accepted) >= ACCEPT or (tally["candidates run"] >= BOUND[0] and len(accepted) < BOUND[1]):
             break
         v = videos[vid]
         candidates = [s for s in v["scenes"] if s["manim_base"] == "Scene" and s["shapes"]
@@ -290,6 +353,8 @@ def main() -> None:
                 outcome = "failed: no record"
             else:
                 plain, scaled = np.load(run_root / "plain.npz"), np.load(run_root / "scaled.npz")
+                whole_share[0] += int(sum(n for _, n, _, w in plain["plays"] if w))
+                whole_share[1] += int(plain["end"])
                 bg = [int(x) for x in plain["background"][:3]]
                 if plain["background"][3] < 1.0:
                     outcome = "rejected: a background that is not opaque"
@@ -300,7 +365,8 @@ def main() -> None:
                     if not picks:
                         outcome = "rejected: " + why_not(plain, fp, fs, found)
                     else:
-                        request = {"frames": {str(k): [list(c) for c in sorted(found[k])] for k in picks}}
+                        request = {"frames": {str(k): [{"colour": q["colour"], "window": q["window"]}
+                                                       for q in found[k]] for k in picks}}
                         fail = run("raster", scratch, work, media, s["file"], s["name"], run_root / "raster.json",
                                    request=request, log=run_root / "raster.log")
                         if fail is not None:
@@ -310,22 +376,28 @@ def main() -> None:
                             frames = []
                             for k in picks:
                                 qs = []
-                                for c, reading in zip(sorted(found[k]), got.get(str(k), [])):
-                                    known = found[k][c]
+                                for q, reading in zip(found[k], got.get(str(k), [])):
+                                    known = q["geometry"]
                                     if reading is None:
+                                        confirmed["no reading"] += 1
                                         continue
                                     d = max(abs(reading[f] - known[f]) for f in ("x", "y", "width", "height"))
+                                    px = d / measure.PIXEL
+                                    confirmed["within half a pixel" if px <= 0.5 else "within one pixel" if px <= 1
+                                              else "within three pixels" if px <= 3 else "further"] += 1
                                     if d <= VALID:
-                                        qs.append({"colour": list(c), "geometry": known, "manim": reading,
-                                                   "deviation_px": d / measure.PIXEL})
+                                        qs.append({"colour": q["colour"], "window": q["window"], "geometry": known,
+                                                   "manim": reading, "deviation_px": d / measure.PIXEL})
                                 if qs:
                                     frames.append({"frame": k, "quantities": qs})
+                            for f in frames:
+                                f["play"], f["offset"] = place(plain["plays"], f["frame"])
                             if len(frames) < MIN_FRAMES:
                                 outcome = "rejected: fewer than four frames hold a quantity Manim's raster confirms"
                             else:
                                 accepted.append({"video": vid, "ordinal": s["ordinal"], "file": s["file"],
                                                  "class": s["name"], "background": bg, "frames": frames,
-                                                 "whole_frame_prefix": int(plain["end"])})
+                                                 "plays": len(plain["plays"])})
                                 for f in frames:
                                     for q in f["quantities"]:
                                         worst = max(worst, q["deviation_px"])
@@ -337,11 +409,11 @@ def main() -> None:
         for name in ("work", "media", "plain.npz", "scaled.npz"):
             target = run_root / name
             shutil.rmtree(target, ignore_errors=True) if target.is_dir() else target.unlink(missing_ok=True)
-        state.write_text(json.dumps({"tally": dict(tally), "accepted": len(accepted),
-                                     "seconds": round(time.time() - started)}))
+        state.write_text(json.dumps({"tally": dict(tally), "accepted": len(accepted), "raster": dict(confirmed),
+                                     "whole_play_frames": whole_share, "seconds": round(time.time() - started)}))
     newer = subprocess.run(["find", str(root), "-newer", str(marker), "-not", "-type", "l", "-print", "-quit"],
                            capture_output=True, text=True).stdout.strip()
-    registration = {"rule": "C3 V10 owner parity set, version 1", "seed": SEED, "count": len(accepted),
+    registration = {"rule": "C3 V10 owner parity set, fourth form", "seed": SEED, "count": len(accepted),
                     "features_sha256": hashlib.sha256(raw).hexdigest(),
                     "twelve_sha256": hashlib.sha256(twelve_path.read_bytes()).hexdigest(),
                     "measurement": {"pixel": measure.PIXEL, "valid_within": VALID, "fps": 30},
@@ -356,6 +428,10 @@ def main() -> None:
     print("scenes from the twelve", sum(1 for a in accepted if a["video"] in twelve),
           "; frames", sum(len(a["frames"]) for a in accepted), "; quantities", readings_n,
           f"; largest distance of Manim's reading from its geometry {worst:.3f} px")
+    print("Manim's raster against its geometry, over every quantity asked:", dict(sorted(confirmed.items())))
+    print("frames in plays and waits of whole frames:", whole_share[0], "of", whole_share[1], "recorded")
+    if len(accepted) < ACCEPT:
+        print("STOPPED SHORT of", ACCEPT, "accepted")
     print("anything under the reference set newer than the batch's start:", "YES, STOP" if newer else "nothing")
     print("registration sha256", hashlib.sha256(out.read_bytes()).hexdigest())
 

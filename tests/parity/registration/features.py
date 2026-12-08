@@ -56,7 +56,7 @@ CLASS_CAT, METHODS, RATES, TOP = census.CLASS_CAT, census.METHODS, census.RATES,
 
 # Shapes whose position and size are exactly defined by their arguments (no typesetting,
 # no import): the constructors a parity scene can be judged on.
-SHAPES = set(_shapes.SHAPES)
+SHAPES = set(_shapes.CONSTRUCTED)  # what a script constructs: an arrow builds its own tips
 assert SHAPES <= set(CLASS_CAT), SHAPES - set(CLASS_CAT)
 # Methods that set a position or a size from coordinates.
 PLACEMENT = {"move_to", "shift", "next_to", "to_edge", "to_corner", "align_to", "arrange", "arrange_in_grid",
