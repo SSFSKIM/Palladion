@@ -198,3 +198,50 @@ def test_the_origin_of_a_logarithmic_axis_says_why_it_has_none() -> None:
     a = Axes(x_range=(0, 10, 1), y_range=(-2, 6, 1), y_axis_config={"scaling": LogBase()})
     with pytest.raises(ValueError, match="0 has no place on a logarithmic axis"):
         a.get_origin()
+
+
+# Fix wave 2 ------------------------------------------------------------------------------
+def test_c2p_binds_its_keywords_as_parameters() -> None:
+    a = small_axes()
+    np.testing.assert_array_equal(a.c2p(y=2, x=1), a.c2p(1, 2))
+    with pytest.raises(TypeError, match="multiple values for argument 'x'"):
+        a.c2p(1, x=2, y=3)
+    with pytest.raises(TypeError, match="missing coordinate 'x'"):
+        a.c2p(y=3)
+
+
+def test_custom_labels_given_as_an_iterator_are_all_added() -> None:
+    class Halves(LogBase):
+        def get_custom_labels(self, val_range, **kw):
+            from palladion.plot.numbers import decimal_number
+
+            return (decimal_number(v / 2) for v in val_range)
+
+    with using_measure_provider(BOXES):
+        a = Axes(x_range=(0, 3, 1), y_range=(0, 2, 1), y_axis_config={"scaling": Halves()}, key="a")
+        a.add_coordinates()
+    assert len(a.y_axis.labels) == len(a.y_axis.get_tick_range())
+
+
+def test_p2c_takes_a_batch_of_two_component_points() -> None:
+    a = small_axes()
+    np.testing.assert_array_equal(a.p2c([[1, 2], [3, 4]]), a.p2c([[1, 2, 0], [3, 4, 0]]))
+
+
+def test_a_number_line_converts_batches_holding_an_expression() -> None:
+    line = NumberLine(x_range=[-3, 3, 1])
+    t = X.time()
+    pts = line.n2p([1, t])
+    assert pts.shape == (2, 3)
+    np.testing.assert_allclose(at(pts, 2.0), line.n2p([1.0, 2.0]), rtol=0, atol=1e-12)
+    nums = line.p2n([[1, 2, 3], [t, 1, 0]])
+    assert nums.shape == (2,)
+    np.testing.assert_allclose(at(nums, 0.5), line.p2n([[1, 2, 3], [0.5, 1, 0]]), rtol=0, atol=1e-12)
+
+
+def test_every_element_of_a_reactive_batch_is_an_expression() -> None:
+    a = small_axes()
+    pts = a.c2p([1, X.time()], [2, 3])
+    assert all(isinstance(e, X.Expr) for e in pts.flat)
+    np.sin(pts)  # elementwise, as on a reactive point
+    assert float(pts[2, 0]) == 0.0  # a constant element still reads as its number

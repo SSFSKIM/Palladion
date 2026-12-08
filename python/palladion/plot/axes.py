@@ -45,7 +45,7 @@ from palladion.theme.constants import (DEFAULT_MOBJECT_TO_EDGE_BUFFER, DEGREES, 
                                        SMALL_BUFF, TAU, UP, UR)
 from palladion.theme.default import current_theme
 
-from ._values import difference, has_expr, merge_dicts_recursively, update_dict_recursively
+from ._values import contains_expr, difference, expr_batch, has_expr, merge_dicts_recursively, update_dict_recursively
 from .number_line import NumberLine
 from .scale import LinearBase, LogBase
 
@@ -53,14 +53,23 @@ PLOT_STROKE_WIDTH = 4.0
 DEFAULT_SAMPLES = 1024
 
 
-def _contains_expr(v) -> bool:
-    if isinstance(v, Expr):
-        return True
-    if isinstance(v, np.ndarray):
-        return v.dtype == object and any(_contains_expr(x) for x in v.flat)
-    if isinstance(v, (list, tuple)):
-        return any(_contains_expr(x) for x in v)
-    return False
+def _bind_coordinates(coords: tuple, keywords: tuple) -> tuple:
+    """`coords` with the keywords `x`, `y`, `z` bound as Python binds parameters: each
+    names its axis; one given also by position, or one after a coordinate not given,
+    is a TypeError."""
+    names = ("x", "y", "z")
+    given = {i: v for i, v in enumerate(keywords) if v is not None}
+    if not given:
+        return coords
+    slots = list(coords) + [None] * (max(given) + 1 - len(coords))
+    for i, v in given.items():
+        if i < len(coords):
+            raise TypeError(f"coords_to_point() got multiple values for argument '{names[i]}'")
+        slots[i] = v
+    missing = [names[i] for i, v in enumerate(slots) if v is None]
+    if missing:
+        raise TypeError(f"coords_to_point() is missing coordinate {', '.join(repr(m) for m in missing)}")
+    return tuple(slots)
 
 
 def _shift_onto_screen(mob, **kwargs):
@@ -268,8 +277,8 @@ class Axes(Owner, CoordinateSystem):
         by axis give a column per point, a list of points a row per point). An
         expression among the coordinates, or axes an expression moved, give points that
         follow it."""
-        coords = coords + tuple(v for v in (x, y, z) if v is not None)
-        if _contains_expr(coords) or self._moved_by_expr():
+        coords = _bind_coordinates(coords, (x, y, z))
+        if contains_expr(coords) or self._moved_by_expr():
             return self._coords_to_point_expr(coords)
         coords = np.asarray(coords)
         origin = self.x_axis.number_to_point(self._origin_shift([self.x_axis.x_min, self.x_axis.x_max]))
@@ -312,9 +321,7 @@ class Axes(Owner, CoordinateSystem):
             arr = arr[0]
         if arr.ndim == 1:
             return self._point_expr(arr)
-        out = np.empty((arr.shape[1], 3), dtype=object)
-        for i in range(arr.shape[1]):
-            out[i] = list(self._point_expr(arr[:, i]))
+        out = expr_batch([list(self._point_expr(arr[:, i])) for i in range(arr.shape[1])])
         return out if transposed else out.T
 
     def _point_expr(self, coords):
@@ -328,13 +335,15 @@ class Axes(Owner, CoordinateSystem):
         """The axis coordinates of a scene point (2 or 3 components), or a row of them for
         each of a list of points. A point holding an expression, or axes an expression
         moved, give coordinates as expressions (a `Vector` for one point)."""
-        if _contains_expr(point_) or self._moved_by_expr():
+        if contains_expr(point_) or self._moved_by_expr():
             if np.ndim(point_) == 2 and not isinstance(point_, Vector):
-                return np.array([list(self._coords_of(row)) for row in point_], dtype=object)
+                return expr_batch([list(self._coords_of(row)) for row in point_])
             return self._coords_of(point_)
         point_ = np.asarray(point_, dtype=float)
         if point_.ndim == 1:
             point_ = as_point(point_)
+        elif point_.ndim == 2 and point_.shape[1] == 2:  # points of two components, as one point may be
+            point_ = np.column_stack([point_, np.zeros(len(point_))])
         result = np.asarray([axis.point_to_number(point_) for axis in self.get_axes()])
         if point_.ndim == 2:
             return result.T

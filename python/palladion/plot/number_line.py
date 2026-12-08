@@ -31,11 +31,12 @@ import numpy as np
 
 from palladion.expr import Expr
 from palladion.geometry.line import Line
-from palladion.mobject import Mobject, Typeset, VGroup
+from palladion.mobject import Mobject, Typeset, VGroup, as_point
 from palladion.theme.constants import DEFAULT_ARROW_TIP_LENGTH, DOWN, LEFT, MED_SMALL_BUFF, OUT, RIGHT, UP
 from palladion.theme.default import current_theme
 
-from ._values import difference, dot, has_expr, interpolate, merge_dicts_recursively, normalize
+from ._values import (contains_expr, difference, dot, expr_batch, has_expr, interpolate, merge_dicts_recursively,
+                      normalize)
 from .numbers import decimal_number
 from .scale import LinearBase
 
@@ -125,7 +126,7 @@ class NumberLine(Line):
 
     def _custom_labels(self, tick_range, **kwargs) -> list:
         """The scaling's own labels for `tick_range`, each keyed as this line's next label."""
-        labels = self.scaling.get_custom_labels(tick_range, **kwargs)
+        labels = list(self.scaling.get_custom_labels(tick_range, **kwargs))
         for label in labels:
             label.node.key = self._part_key("label")
         return labels
@@ -199,6 +200,10 @@ class NumberLine(Line):
             number = self.scaling.inverse_function(number)
             alpha = (number - self.x_range[0]) / (self.x_range[1] - self.x_range[0])
             return interpolate(self.get_start(), self.get_end(), alpha)
+        if np.ndim(number) > 0 and (contains_expr(number) or self._moved_by_expr()):
+            # Manim's shape, a row per number, each converted alone.
+            return expr_batch([list(self.number_to_point(n if isinstance(n, Expr) else float(n)))
+                               for n in np.asarray(number, dtype=object).reshape(-1)])
         number = np.asarray(number)
         scalar = number.ndim == 0
         number = self.scaling.inverse_function(number)
@@ -209,6 +214,9 @@ class NumberLine(Line):
     def point_to_number(self, point):
         """The number at the projection of `point` on the line; an expression where the
         point holds one."""
+        if np.ndim(point) == 2 and (contains_expr(point) or self._moved_by_expr()):
+            # Manim's shape, a number per point, each converted alone.
+            return expr_batch([self.point_to_number(as_point(row, "p2n")) for row in point])
         if not has_expr(point):
             point = np.asarray(point)
         start, end = self.get_start_and_end()
@@ -228,6 +236,9 @@ class NumberLine(Line):
 
     def p2n(self, point):
         return self.point_to_number(point)
+
+    def _moved_by_expr(self) -> bool:
+        return has_expr(self.get_start()) or has_expr(self.get_end())
 
     def get_vector(self) -> np.ndarray:
         """End minus start: constant however an expression moved the line."""

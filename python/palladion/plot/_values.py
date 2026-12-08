@@ -17,8 +17,30 @@ import itertools as it
 
 import numpy as np
 
+from palladion import expr as X
 from palladion.expr import Expr
 from palladion.mobject.values import Vector, fold, point, split_constant
+
+
+def contains_expr(v) -> bool:
+    """Whether `v` (a number, an expression, or a nested sequence or array) holds an expression."""
+    if isinstance(v, Expr):
+        return True
+    if isinstance(v, np.ndarray):
+        return v.dtype == object and any(contains_expr(x) for x in v.flat)
+    if isinstance(v, (list, tuple)):
+        return any(contains_expr(x) for x in v)
+    return False
+
+
+def expr_batch(rows) -> np.ndarray:
+    """A batch (an array of points or numbers) holding an expression, with every element
+    an `Expr`: numpy's ufuncs act on an object array element by element, so a constant
+    element is lifted to a constant expression, which still reads as its number."""
+    out = np.array(rows, dtype=object)
+    flat = out.reshape(-1)
+    flat[:] = [X.lift(v) for v in flat]
+    return out
 
 
 def has_expr(v) -> bool:
