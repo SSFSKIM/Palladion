@@ -36,9 +36,10 @@
  * 0.150 em down, read from Palladion Math's MATH table); a <fraction> character other
  * than ¼ ½ ¾ is set as its numerator raised, U+2044 and its denominator lowered; ¼ ½ ¾
  * are the face's own glyphs. A <super> or <sub> character that is a letter or symbol in
- * its own right (general category Lo or So: ª º ™ ℠, and CJK's U+3196-U+319F) keeps a
- * linked face's glyph, and is decomposed only where no linked face has one; the others
- * (categories No, Sm, Ps, Pe, Lm) are always decomposed. The middle dot U+00B7 is
+ * its own right (general category Lo or So: ª º ™ ℠, CJK's U+3196-U+319F and the raised
+ * MC MD MR signs U+1F16A-U+1F16C) keeps a linked face's glyph, and is decomposed only
+ * where no linked face has one; the others (categories No, Sm, Ps, Pe, Lm) are always
+ * decomposed. The middle dot U+00B7 is
  * 0.278 em wide with its ink centred, in every style.
  *
  * Provenance (math). An item names the node of the request's LaTeX syntax tree it came
@@ -121,7 +122,9 @@ extern "C" {
  *      - text: script characters and fractions set from their decompositions; the middle
  *        dot 0.278 em wide; a text argument opening a line with -, +, one or more =, or a
  *        number and a full stop is set as written (it was set as a list or a heading),
- *        and so are < (read as a label), ... (an ellipsis) and -? (a soft hyphen).
+ *        and so are < (read as a label), ... (an ellipsis), -? (a soft hyphen) and a -
+ *        before a digit that opens a word (\text{-1}: a minus sign, now a hyphen as in
+ *        TeX).
  *   5: PldTsLayoutNode gained flags, scale and baseline: PLD_TS_NODE_SCALE sets a leaf at
  *      its own size, and PLD_TS_NODE_BASELINE lets a sized box state its first baseline.
  *      A node whose flags are 0 means what a version-4 node meant, and a request that

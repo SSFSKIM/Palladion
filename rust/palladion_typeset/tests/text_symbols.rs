@@ -236,3 +236,22 @@ fn whitespace_trimmed_before_a_text_command_is_safe() {
         assert_eq!(c.items.len(), 2, "{n}");
     }
 }
+
+#[test]
+fn a_hyphen_before_a_digit_stays_a_hyphen() {
+    // Typst's markup reads `-` before a digit at a word's start as a minus sign; TeX's
+    // text sets the hyphen the author typed, the glyph `a-b` uses
+    let glyph = |tex: &str| {
+        let (b, c) = one(Request::Math(tex));
+        let it = c.items.iter().find(|i| i.source.0 != NONE && &tex[i.source.0 as usize..i.source.1 as usize] == "-").expect(tex);
+        (b.outlines[it.outline as usize].glyph, it.advance)
+    };
+    for (tex, control) in [
+        (r"\text{-1}", r"\text{a-b}"),
+        (r"\text{x = -3}", r"\text{a-b}"),
+        (r"\text{(-3)}", r"\text{a-b}"),
+        (r"\textbf{-2}", r"\textbf{a-b}"),
+    ] {
+        assert_eq!(glyph(tex), glyph(control), "{tex}");
+    }
+}
