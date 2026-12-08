@@ -14,9 +14,9 @@ out of the flow where it stands, and `in_flow=True` puts it back there.
 **On `.animate`** (`row.animate.remove(b)`, `row.animate(run_time=0.5).reorder(d, a, c)`,
 `card.animate.layout(width=5.0)`), V3's builder keeps the calls a container names
 (`_layout_method`) in chain order and hands them back three times.
-- At the hand-over (`adopt`) the whole chain is checked first and kept (`Prepared`): the
-  compile reads the arguments as the hand-over took them, never the author's objects
-  again. Then a member a joining call brings in becomes one of the container's items for
+- At the hand-over (`adopt`) the whole chain is checked first, and each checked keyword is
+  written back into the call's own keywords in an immutable form the core takes again, so
+  the compile, which reads only the calls it is handed, reads what was checked. Then a member a joining call brings in becomes one of the container's items for
   the whole scene, out of the flow on the base: the tree does not change in time.
 - For presence (`presence`) `add`, `insert` and `add_to_back` introduce their item at the
   animation's end and `remove` removes it there. One chain cannot both add and remove an
@@ -42,7 +42,6 @@ from __future__ import annotations
 import operator
 import random
 import weakref
-from dataclasses import dataclass
 
 from palladion.core.nodes import layout_members
 from palladion.mobject import manim_math as mm
@@ -159,6 +158,10 @@ def bind(container, name: str, args, kwargs) -> dict:
                          "container's, so write the method on each nested container's .animate")
     if name == "shuffle":
         seeded(b["seed"])
+    if name == "sort":
+        for k in ("point_to_num_func", "submob_func"):
+            if b[k] is not None and not callable(b[k]):
+                raise TypeError(f"{call}: {k} is a function of the item, not {b[k]!r}")
     if name == "insert":
         b["index"] = index(b["index"], call)
     if name == "layout" and b["item"] is None:
@@ -281,73 +284,46 @@ def presence(container, name: str, args, kwargs) -> tuple[list, list]:
     return [], []
 
 
-@dataclass(frozen=True)
-class Prepared:
-    """One call of a chain as the hand-over checked it, kept for the compile, which reads
-    nothing else: the handles (held weakly: the container holds them as members), an
-    insert's index, a sort's functions, a shuffle's seed, and a `layout` call's members as
-    the core names them, each value taken once (tracks and areas as tuples)."""
-
-    name: str
-    refs: tuple = ()
-    index: int = 0
-    point_to_num_func: object = None
-    submob_func: object = None
-    seed: int = 0
-    item: object = None  # a weak reference to the item, or None: the container's own members
-    members: tuple = ()  # ((name, value), ...)
-
-    @property
-    def mobjects(self) -> tuple:
-        return tuple(r() for r in self.refs)
-
-    @property
-    def target(self):
-        return None if self.item is None else self.item()
-
-
-def prepare(container, name: str, args, kwargs) -> Prepared:
-    """The call checked whole (its arguments, and a `layout` call's values as the core checks
-    them) and taken once."""
-    call = _call(container, name)
-    b = bind(container, name, args, kwargs)
-    check_items(container, name, call, b.get("mobjects", ()))
-    p = Prepared(name, tuple(weakref.ref(m) for m in b.get("mobjects", ())), b.get("index", 0),
-                 b.get("point_to_num_func"), b.get("submob_func"), b.get("seed", 0))
-    if name == "layout":
-        _, _, m = members_of(container, b, call)
-        frozen = tuple((k, tuple(v) if isinstance(v, list) else v) for k, v in m.items())
-        item = None if b["item"] is OMITTED else weakref.ref(b["item"])
-        p = Prepared(name, item=item, members=frozen)
-    return p
-
-
-# Per container, each call of a chain the hand-over prepared, by the call's identity: V3's
-# builder hands the same call objects back at the compile. A builder adopts once, before any
-# compile of it, so an entry is written before it is read; nothing here holds a handle.
-_PREPARED: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
-
-
-def prepared(container, call: tuple) -> Prepared:
-    p = _PREPARED.get(container, {}).get(id(call))
-    return p if p is not None else prepare(container, *call)
+def frozen_members(container, b: dict, call: str) -> dict:
+    """A checked `layout` call's keywords, each by the author's name, in the immutable form
+    the core takes again: a length as the core coerced it (one component), tracks as a
+    tuple of `GridTrack`, areas as a tuple, a name (an alignment, a direction) as given."""
+    node, table, m = members_of(container, b, call)
+    coerced = layout_members(table, m, node, pose=True)
+    out = {}
+    for k, v in b["members"].items():
+        if v is None or isinstance(v, (str, bool)):
+            out[k] = v
+            continue
+        one = (_members.container_members(table, {k: v}, call, _members.var(container)) if b["item"] is OMITTED
+               else _members.item_members(container, b["item"], {k: v}, call))
+        if k in ("columns", "rows") and table == "GridContainer":
+            tracks = one["column_tracks" if k == "columns" else "row_tracks"]
+            out[k] = tracks if tracks is not None else coerced[k]
+        else:
+            (name,) = one
+            out[k] = one[name] if name == "areas" else coerced[name]
+    return out
 
 
 def adopt(container, calls) -> None:
     """`_layout_adopt`: checks the whole chain (each call's arguments and values, an item's
-    presence, what a reorder must name given the chain before it) and keeps it for the
-    compile, then makes each member a joining call names an item of the container for the
-    whole scene, out of the flow on the base (the pose puts it in). Refuses before
-    changing anything."""
+    presence, what a reorder must name given the chain before it), then writes each checked
+    keyword back into the call's own keywords in its immutable form, so the compile, which
+    reads only the calls it is handed, reads what was checked; then makes each member a
+    joining call names, and that is not already one of the container's items, an item of
+    the container for the whole scene, out of the flow on the base (the pose puts it in).
+    Refuses before changing anything."""
     new: list = []
     went: dict[int, str] = {}  # id -> "joins" | "leaves": presence in this chain
     known: dict[int, tuple] = {}  # id -> (handle, in the flow), where the chain says so
-    ready = {}
-    for c in calls:
-        name = c[0]
+    writes: list = []  # (the call's keywords, their checked form)
+    items = held(container)  # its resolved direct children: a collection's members included
+    for name, args, kwargs in calls:
         call = _call(container, name)
-        p = ready[id(c)] = prepare(container, *c)
-        xs = p.mobjects
+        b = bind(container, name, args, kwargs)
+        xs = b.get("mobjects", ())
+        check_items(container, name, call, xs)
         if name in _JOINING or name == "remove":
             way = "leaves" if name == "remove" else "joins"
             for x in xs:
@@ -357,14 +333,19 @@ def adopt(container, calls) -> None:
                                      "both; write the one change meant")
                 known[id(x)] = (x, way == "joins")
             if name in _JOINING:
-                new.extend(m for m in xs if not any(m is s for s in container.submobjects + new))
+                new.extend(m for m in xs if not any(m is h for h in [*items, *new]))
         elif name == "reorder":
             _check_known(container, xs, known, call)
-        elif name == "layout" and p.target is not None:
-            m = dict(p.members)
-            if "in_flow" in m:
-                known[id(p.target)] = (p.target, m["in_flow"])
-    _PREPARED.setdefault(container, {}).update(ready)
+        elif name == "layout":
+            checked = frozen_members(container, b, call)
+            writes.append((kwargs, checked))
+            if b["item"] is not OMITTED and "in_flow" in checked:
+                known[id(b["item"])] = (b["item"], checked["in_flow"])
+        if name in ("insert", "shuffle"):  # a keyword index or seed, as a plain int
+            fixed = {k: (b["index"] if k == "index" else int(v)) for k, v in kwargs.items() if k in ("index", "seed")}
+            writes.append((kwargs, fixed))
+    for kwargs, checked in writes:
+        kwargs.update(checked)
     if new:
         container.add(*new)
         for m in new:
@@ -386,7 +367,7 @@ def _check_known(container, ms, known: dict, call: str) -> None:
 
 
 def plan(container, calls, scene, site) -> list:
-    """The pose the chain `calls` makes, from the calls as the hand-over prepared them:
+    """The pose the chain `calls` makes, from the calls as the hand-over checked them:
     `[(node, members)]` by the schema's names, the container's own first, for
     `Scene.layout_pose`. A pose that changes the flow's members or order states `order` on
     every item of the container, its rank in the whole sequence."""
@@ -407,35 +388,35 @@ def plan(container, calls, scene, site) -> list:
                              "container it is an item of")
         return m
 
-    for c in calls:
-        p = prepared(container, c)
-        name, call = p.name, _call(container, p.name)
+    for name, args, kwargs in calls:
+        call = _call(container, name)
+        p = bind(container, name, args, kwargs)
         check_items(container, name, call + where)
-        xs = [item(m, call) for m in p.mobjects] if name != "reorder" else list(p.mobjects)
+        xs = [item(m, call) for m in p.get("mobjects", ())] if name != "reorder" else list(p["mobjects"])
         if name == "add":
             flow.add(xs)
         elif name == "add_to_back":
             flow.add_to_back(xs)
         elif name == "insert":
-            flow.insert(p.index, xs[0])
+            flow.insert(p["index"], xs[0])
         elif name == "remove":
             flow.set_in_flow(xs, False)
         elif name == "reorder":
             flow.reorder(xs, call + where)
         elif name == "sort":
-            if p.submob_func is None:
+            if p["submob_func"] is None:
                 for m in flow.flow():
                     no_base_slot(m, call + where)
-            flow.sort(sort_key(p.point_to_num_func, p.submob_func, call + where))
+            flow.sort(sort_key(p["point_to_num_func"], p["submob_func"], call + where))
         elif name == "invert":
             flow.invert()
         elif name == "shuffle":
-            flow.shuffle(seeded(p.seed))
-        elif p.target is None:
-            own.update(p.members)
+            flow.shuffle(seeded(p["seed"]))
+        elif p["item"] is OMITTED:
+            own.update(members_of(container, p, call + where)[2])
         else:
-            x = item(p.target, call)
-            m = dict(p.members)
+            x = item(p["item"], call)
+            m = members_of(container, p, call + where)[2]
             state(x).update(m)
             if "in_flow" in m:
                 flow.set_in_flow([x], m["in_flow"])
