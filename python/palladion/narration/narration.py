@@ -23,6 +23,7 @@ import os
 
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import guards
 from palladion.timeline.animation import Item
 
 FLICKS_PER_SECOND = 705_600_000
@@ -38,15 +39,29 @@ def _norm(word: str) -> str:
     return word[i:j].casefold()
 
 
-class UnboundSpeech(ValueError):
+_MATERIALIZE = "materialize the scene's speech requests (`palladion-materializer materialize`), then build again"
+
+
+class UnboundSpeech(DiagnosticError, ValueError):
     """The scene needs speech assets its lock directory does not bind, or binds to a
-    blob that is not honoured (C1 FD3; C6-D7)."""
+    blob that is not honoured (C1 FD3; C6-D7): `UNMATERIALIZED_SPEECH_DURATION`, the
+    code of a speech duration with no bound asset (C3 AD3), naming every such narration."""
 
     def __init__(self, narrations):
         self.ids = tuple(n.asset_id for n in narrations)
         why = ", ".join(f"{n.asset_id} ({n.status.status}{': ' + n.status.reason if n.status.reason else ''})"
                         for n in narrations)
-        super().__init__(f"speech not bound: {why}. Materialize the scene's requests, then build again")
+        file, line = call_site()
+        super().__init__("UNMATERIALIZED_SPEECH_DURATION", f"speech not bound: {why}: {_MATERIALIZE}.", file, line)
+
+
+# The speech duration's guard (C3 AD3): held by the SDK, which raises it where the length
+# of a narration with no bound asset is read as a number.
+SPEECH_DURATION = guards.register(guards.Case(
+    "UNMATERIALIZED_SPEECH_DURATION", lambda c: isinstance(c, Narration) and not c.bound,
+    "is the length of a narration with no bound speech asset",
+    f"{_MATERIALIZE}; or place things by `narration.start`, `narration.end` and `narration.cue(...)` on the "
+    "timeline, which follow the audio once it is bound, instead of reading its length"))
 
 
 class NarrationCue:
@@ -92,9 +107,16 @@ class Narration(Item):
 
     @property
     def duration_flicks(self) -> int:
+        """The audio's length in flicks; with no bound asset, `UNMATERIALIZED_SPEECH_DURATION`."""
         if self.entry is None:
-            raise UnboundSpeech([self])
+            guards.raise_case(SPEECH_DURATION, f"narration {self.asset_id!r} has no bound speech asset "
+                              f"({self.status.status}), so its length is not known: {SPEECH_DURATION.reactive}.")
         return self.entry["media"]["duration_flicks"]
+
+    @property
+    def duration(self) -> float:
+        """The audio's length in seconds, as `duration_flicks` reads it."""
+        return self.duration_flicks / FLICKS_PER_SECOND
 
     def cue(self, word_or_phrase: str, occurrence: int = 1) -> NarrationCue:
         """The time of the `occurrence`-th (from 1) appearance of a word or phrase in

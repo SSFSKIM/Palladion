@@ -13,6 +13,7 @@ When `V3` is on trunk, every other child of `C3` writes its classes in one set o
 - [x] (2026-12-07) The narration compile (`AD5`) on `K9`'s clip: #45, head 3b41183, review-clean.
 - [ ] M3 — the timeline: the compile of `AD5`, `.animate`, trackers, live reads.
 - [ ] M4 — guards, the idiom table, the export list; whole-branch review at `high`.
+  - [x] (2026-12-08) Its timeline-free part, a pull request of its own from `c3/v3-m4`: review-clean at b9be91f after six task-review rounds at `high`. It includes the guard mechanism (`mobject/guards.py`), `c3.toml`, `compat/`'s generated idiom table and coverage gate, the export list by subpackage, the speech case, the branch forms with `mob.visible`, VDict and CurvesAsSubmobjects, and the `Z4` corrections below. Left for the timeline pull request: the idiom rows that need M3 (`mob.animate.become` and the like, `get_value()` used as a number), and the scalar-`Expr` reach of guard cases, which waits on C1's `add_escape_case` hook (`c3/v1-expr-escape`), with strict xfails in place.
 
 ## Plan of Work
 
@@ -40,6 +41,13 @@ When `V3` is on trunk, every other child of `C3` writes its classes in one set o
   - *Measurement.* `set_measure_provider(p)` takes an object with one method per question. `p.ink_box(TypesetRequest)` is the only one so far. `RecordedBoxes` serves tests.
   - *Not yet available* (refused, worded as not yet): `SpringTo` on a collection or on a handle whose members have nodes of their own (`V5` gives it one shared displacement); a control-point edit reaching glyph outlines (the engine's warp, `AD8`).
   - *Frame.* The theme holds the frame. A `Scene` frame argument that differs from the current theme's raises, naming how to set the theme's frame.
+- **`Z4` corrections (M4's timeline-free part, b9be91f):**
+  - *Scene coordinates.* Every read and edit through a handle is in scene coordinates, as Manim's points are. A member's point groups are mapped up its ancestor chain through `Owner._member_groups(member, groups)`: identity for a grouping owner, the node's affine for a rigid one. Edits map their vectors through `Owner._member_linear(member)` and their about-points through the inverse. Curve functions, lengths and proportions read the scene curve. A copy that leaves an owner keeps its scene place.
+  - *Pre-read hook.* `Owner._member_read(member)` runs up the chain before any member's own geometry is evaluated, and an owner's extent reads members through `Owner._read_member`. A shift never calls it. Layout containers (`V8`) override it and `_member_groups` for `UNFINISHED_LAYOUT_READ` and their slots.
+  - *Container items.* A base shift of an item of a layout container writes the node's translation, which offsets the item from its slot. A linear edit folds into the points, so it changes the room the item takes. A shift made before the item joins stays in its shape.
+  - *Indexing* follows Manim's `split()`, and an owner leaves itself out of it, so `owner[0]` is its first member.
+  - *Guards.* `guards.register(Case)` is the one entry point, and registered cases take precedence over `K1`'s two. A reactive index raises the guard, through a `Static` ndarray view on the arrays the SDK returns. Once C1's hook lands, `register` forwards to `palladion.expr.add_escape_case`.
+  - *Idioms* are diagnosed after normal attribute lookup fails, so probes such as `hasattr` stay quiet. A Manim hook (`construct` on an empty scene, `interpolate_mobject` and the like) is diagnosed where the class is used. The star name `Animation` is the idiom's; the vocabulary's classes subclass the internal base.
 
 ### M3 — the timeline (`AD5`)
 
