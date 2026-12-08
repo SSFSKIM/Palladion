@@ -115,6 +115,14 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
       invalid(diagnostics, "the wire carries baked results or an entity table, which only the build writes (FD4)");
       return std::nullopt;
     }
+    // A glyph's item is bound by the build (C3 AD9): the wire leaves it unbound.
+    if (const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr)
+      for (std::uint32_t i = 0; i < nodes->size(); ++i)
+        if (const auto* g = nodes->Get(i)->kind_as_Glyph(); g && g->item() != 0xFFFFFFFFu) {
+          invalid(diagnostics, "node " + std::to_string(i) + ": the wire binds a glyph's item, which only the build "
+                                                             "writes (FD4)");
+          return std::nullopt;
+        }
   }
   std::vector<std::uint8_t> ir(c->ir.begin(), c->ir.end());
   bool refs_ok = true;
@@ -265,7 +273,7 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads)
   return true;
 }
 
-bool entity_stage(PackageBuild& build, Diagnostics&) {
+bool entity_stage(PackageBuild& build, Diagnostics& diagnostics) {
   schema::ScenePackageT& pkg = build.object();
   pkg.entities.clear();
   pkg.entities.push_back(std::make_unique<schema::EntityT>());  // the null entity
@@ -274,6 +282,17 @@ bool entity_stage(PackageBuild& build, Diagnostics&) {
     auto e = std::make_unique<schema::EntityT>();
     e->node = i;
     e->node_id = n.id;
+    if (const auto* g = n.kind.AsGlyph()) {  // C3 AD9: a glyph's entity names its item
+      if (g->item == 0xFFFFFFFFu) {
+        // The typeset stage binds every declared glyph or refuses; none ran for this one.
+        diagnostics.add(code("SCHEMA_MEMBER_UNIMPLEMENTED"),
+                        "node " + std::to_string(i) +
+                            ": a Glyph is bound to its item by the build's typeset stage, which has not "
+                            "typeset its parent by items (K9.b)");
+        return false;
+      }
+      e->sub_element = std::int32_t(g->item);
+    }
     if (n.provenance) e->provenance = std::make_unique<schema::ProvenanceT>(*n.provenance);
     pkg.entities.push_back(std::move(e));
   }

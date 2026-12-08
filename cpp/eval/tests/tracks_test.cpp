@@ -309,5 +309,22 @@ TEST(Tracks, StructureIsChecked) {
   }
 }
 
+TEST(Tracks, AClipTaggedWithoutItsTableIsInvalid) {
+  // A Tween tag with no table (the object API cannot pack one: the tag is set in
+  // place on a packed clip whose content is NONE, stored as every builder stores it).
+  Three f;
+  f.s.tween(f.n, P::Opacity, f.a, constant({0}), constant({1}));
+  f.s.pkg->composition->tracks[0]->clips[0]->content.Reset();
+  const S::ScenePackage& pkg = f.s.pack();
+  const S::Clip* clip = pkg.composition()->tracks()->Get(0)->clips()->Get(0);
+  auto* table = reinterpret_cast<flatbuffers::Table*>(const_cast<S::Clip*>(clip));
+  ASSERT_TRUE(table->SetField<std::uint8_t>(S::Clip::VT_CONTENT_TYPE, std::uint8_t(S::ClipContent::Tween), 0));
+  ASSERT_EQ(clip->content_type(), S::ClipContent::Tween);
+  ir::Diagnostics d;
+  EXPECT_FALSE(check_tracks(pkg, d));
+  EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+  EXPECT_NE(messages(d).find("no content"), std::string::npos) << messages(d);
+}
+
 }  // namespace
 }  // namespace palladion::eval

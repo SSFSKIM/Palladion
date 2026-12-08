@@ -234,6 +234,55 @@ TEST(Container, RefusesMalformedInput) {
   EXPECT_TRUE(refused(built, Verify::Full));
 }
 
+// FlatBuffers verifies a union whose tag names a member and whose value is absent;
+// the build's object API, and every reader after it, would dereference it.
+TEST(Container, RefusesAUnionTagWithoutItsValue) {
+  auto set_tag = [](const void* table, flatbuffers::voffset_t field, std::uint8_t tag) {
+    auto* t = reinterpret_cast<flatbuffers::Table*>(const_cast<void*>(table));
+    return t->SetField<std::uint8_t>(field, tag, 0);
+  };
+  // The wire: a clip whose content is NONE (stored, as every builder stores it),
+  // then tagged Tween in place.
+  auto pkg = test::minimal_package();
+  pkg->composition->nodes.push_back(test::node(-1, "Scene"));
+  auto track = std::make_unique<S::TrackT>();
+  track->property = S::PropertyId::Opacity;
+  track->clips.push_back(std::make_unique<S::ClipT>());
+  pkg->composition->tracks.push_back(std::move(track));
+  auto w = test::wire(*pkg, {});
+  {
+    Diagnostics d;
+    const auto c = parse_container(w, Verify::Structure, d);
+    ASSERT_TRUE(c) << d.items().front().message;
+    ASSERT_TRUE(set_tag(c->package()->composition()->tracks()->Get(0)->clips()->Get(0), S::Clip::VT_CONTENT_TYPE,
+                        std::uint8_t(S::ClipContent::Tween)));
+  }
+  Diagnostics d;
+  EXPECT_FALSE(parse_container(w, Verify::Structure, d));
+  ASSERT_TRUE(d.contains("PACKAGE_INVALID"));
+  EXPECT_NE(d.items().front().message.find("composition.tracks[0].clips[0].content"), std::string::npos)
+      << d.items().front().message;
+  Diagnostics db;
+  EXPECT_FALSE(build_package(w, db));
+  EXPECT_TRUE(db.contains("PACKAGE_INVALID"));
+
+  // A built package: a node whose kind is NONE, tagged Path2D in place.
+  auto built_pkg = test::minimal_package();
+  built_pkg->composition->nodes.push_back(test::node(-1, "Scene"));
+  built_pkg->composition->nodes[0]->kind.Reset();
+  auto file = build_ok(test::wire(*built_pkg, {})).file;
+  {
+    Diagnostics d0;
+    const auto c = parse_container(file, Verify::Structure, d0);
+    ASSERT_TRUE(c);
+    ASSERT_TRUE(set_tag(c->package()->composition()->nodes()->Get(0), S::Node::VT_KIND_TYPE,
+                        std::uint8_t(S::NodeKind::Path2D)));
+  }
+  Diagnostics dp;
+  EXPECT_FALSE(parse_container(file, Verify::Structure, dp));
+  EXPECT_TRUE(dp.contains("PACKAGE_INVALID"));
+}
+
 TEST(Container, BuildRefusesBadReferencesVersionsAndPackages) {
   auto expect_refused = [](const std::vector<std::uint8_t>& w, const char* why) {
     Diagnostics d;

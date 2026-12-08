@@ -31,7 +31,8 @@
       "name": "release",
       "configurePreset": "release",
       "output": { "outputOnFailure": true },
-      "execution": { "jobs": 8, "noTestsAction": "error" }
+      "execution": { "jobs": 8, "noTestsAction": "error" },
+      "environment": { "PALLADION_SELF_CHECK": "1" }
     },
     {
       "name": "sanitize",

@@ -166,6 +166,10 @@ bool Resolver::check_structure() {
           return node_invalid(i, what + " (" + std::string(info->name) +
                                      ") is out of order or repeated; a node's properties are sorted by id and unique");
         previous = int(p->id());
+        if (p->id() == S::PropertyId::Geometry) {
+          ok = node_invalid(i, what + " (geometry) has no base value: only a WarpClip writes it") && ok;
+          continue;
+        }
         std::size_t n = 0;
         if (p->value_type() == S::Value::Constant && p->value_as_Constant()->values())
           n = p->value_as_Constant()->values()->size();
@@ -198,6 +202,10 @@ bool Resolver::check_structure() {
       if (cl.mode() != S::ClipMode::Absolute && cl.mode() != S::ClipMode::Additive)
         return invalid(t, c, "unknown clip mode");
       if (cl.blend() != S::ClipBlend::None) return invalid(t, c, "unknown blend mode");
+      if (cl.content() == nullptr) {  // a tag without its table
+        ok = invalid(t, c, "the clip has no content") && ok;
+        continue;
+      }
       switch (cl.content_type()) {
         case S::ClipContent::Tween: {
           const S::Tween& tw = *cl.content_as_Tween();
@@ -226,8 +234,28 @@ bool Resolver::check_structure() {
             ok = invalid(t, c, "a Spring needs a finite positive stiffness and mass and a finite non-negative damping") && ok;
           break;
         }
+        case S::ClipContent::ProgressClip: {  // C3 AD7
+          const S::ProgressClip& pc = *cl.content_as_ProgressClip();
+          if (cl.mode() != S::ClipMode::Absolute) ok = invalid(t, c, "a ProgressClip is an absolute clip") && ok;
+          ok = (pc.value() ? check_value(t, c, S::Value::ExprRef, pc.value(), "the ProgressClip's value")
+                           : invalid(t, c, "the ProgressClip has no value")) &&
+               ok;
+          break;
+        }
+        case S::ClipContent::WarpClip: {  // C3 AD8: a map of a point, on the Geometry track only
+          const S::WarpClip& wc = *cl.content_as_WarpClip();
+          if (cl.mode() != S::ClipMode::Absolute) ok = invalid(t, c, "a WarpClip is an absolute clip") && ok;
+          const std::size_t n = wc.map() && wc.map()->outputs() ? wc.map()->outputs()->size() : 0;
+          if (n != 2) ok = invalid(t, c, "a WarpClip's map has 2 outputs (x, y), not " + std::to_string(n)) && ok;
+          break;
+        }
         default: ok = invalid(t, c, "the clip has no content") && ok;
       }
+      const bool geometry = track(t).property() == S::PropertyId::Geometry;
+      if (geometry != (cl.content_type() == S::ClipContent::WarpClip))
+        ok = invalid(t, c, geometry ? "the Geometry track holds WarpClips only"
+                                    : "a WarpClip is on the Geometry track") &&
+             ok;
     }
   }
   return ok;
