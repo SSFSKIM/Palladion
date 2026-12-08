@@ -11,7 +11,7 @@ import pytest
 from palladion.client import Math, ProtocolError, Roots, Text, protocol, regen, verify
 from palladion.client import wire_fb as w
 from palladion.client import DaemonError, build_id_of
-from palladion.client.client import decode_measure, encode_measure
+from palladion.client.client import _ITEM, _NODE, Item, Structure, SyntaxNode, decode_measure, encode_measure
 
 
 def test_generated_module_matches_the_schema():
@@ -236,7 +236,7 @@ def test_the_verifier_reads_every_table_of_the_schema():
     schema = verify.daemon_schema(protocol.SCHEMA_DIR)
     import re
     assert sorted(schema.tables) == sorted(re.findall(r"^table (\w+)", text, re.M))
-    assert schema.structs == {"Ink": (16, 4)}
+    assert schema.structs == {"Ink": (16, 4), "SyntaxNode": (16, 4), "MeasuredItem": (72, 4)}
     assert [f for f, _t in schema.tables["Result"]] == ["request", "status", "message", "payload", "resources"]
 
 
@@ -297,3 +297,116 @@ def test_a_failed_build_id_says_how_the_binary_ended(tmp_path, body, how, text):
     with pytest.raises(DaemonError) as e:
         build_id_of(exe)
     assert str(e.value) == f"{exe} --print-build-id failed ({how})" + (f": {text}" if text else "")
+
+
+# ------------------------------------------------------------------- structure (K3.g)
+
+NONE = 0xFFFFFFFF
+
+
+def _structured_reply(nodes, items, kinds=("Root", "Char")) -> bytes:
+    """A MeasureReply of one successful result whose structure holds `nodes` (parent,
+    start, end, kind) and `items` (node, start, end, x, y, rule, inked, ink, signature)."""
+    b = flatbuffers.Builder(256)
+    names = [b.CreateString(k) for k in kinds]
+    w.MeasureStructureStartKindsVector(b, len(names))
+    for o in reversed(names):
+        b.PrependUOffsetTRelative(o)
+    kinds_off = b.EndVector()
+    w.MeasureStructureStartNodesVector(b, len(nodes))
+    for n in reversed(nodes):
+        w.CreateSyntaxNode(b, *n)
+    nodes_off = b.EndVector()
+    w.MeasureStructureStartItemsVector(b, len(items))
+    for node, start, end, x, y, rule, inked, ink, sig in reversed(items):
+        w.CreateMeasuredItem(b, node, start, end, x, y, rule, inked, *ink, list(sig))
+    items_off = b.EndVector()
+    w.MeasureStructureStart(b)
+    w.MeasureStructureAddKinds(b, kinds_off)
+    w.MeasureStructureAddNodes(b, nodes_off)
+    w.MeasureStructureAddItems(b, items_off)
+    st = w.MeasureStructureEnd(b)
+    w.MeasureResultStart(b)
+    w.MeasureResultAddWidth(b, 1.0)
+    w.MeasureResultAddStructure(b, st)
+    one = w.MeasureResultEnd(b)
+    w.MeasureReplyStartResultsVector(b, 1)
+    b.PrependUOffsetTRelative(one)
+    results = b.EndVector()
+    w.MeasureReplyStart(b)
+    w.MeasureReplyAddResults(b, results)
+    b.Finish(w.MeasureReplyEnd(b))
+    return bytes(b.Output())
+
+
+def test_a_measure_request_asks_for_structure_only_when_flagged():
+    plain = encode_measure([Math("x"), Text("y")])
+    # Without the flag the request is the bytes it was before the flag existed: no field.
+    for i in range(2):
+        assert w.MeasureRequest.GetRootAs(plain, 0).Items(i)._tab.Offset(16) == 0
+    assert encode_measure([Math("x", structure=False), Text("y", structure=False)]) == plain
+    flagged = w.MeasureRequest.GetRootAs(encode_measure([Math("x", structure=True), Text("y", structure=True)]), 0)
+    assert flagged.Items(0).Structure() and flagged.Items(1).Structure()
+
+
+def test_the_client_reads_structs_as_the_schema_lays_them_out():
+    schema = verify.daemon_schema(protocol.SCHEMA_DIR)
+    assert (_NODE.size, _ITEM.size) == (schema.structs["SyntaxNode"][0], schema.structs["MeasuredItem"][0])
+
+
+def test_a_structure_decodes_as_the_wire_holds_it():
+    sig = bytes(range(32))
+    reply = _structured_reply(
+        [(NONE, 0, 5, 0), (0, 0, 1, 1), (0, NONE, NONE, 1)],
+        [(1, 0, 1, 0.5, -0.25, False, True, (0.125, -0.5, 0.75, 0.625), sig),
+         (NONE, NONE, NONE, 1.0, 0.0, True, False, (0.0, 0.0, 0.0, 0.0), bytes(32))])
+    [m] = decode_measure(reply)
+    assert m.structure == Structure(
+        (SyntaxNode(None, (0, 5), "Root"), SyntaxNode(0, (0, 1), "Char"), SyntaxNode(0, None, "Char")),
+        (Item(1, (0, 1), (0.5, -0.25), (0.125, -0.5, 0.75, 0.625), False, sig),
+         Item(None, None, (1.0, 0.0), None, True, bytes(32))))
+    # A float goes through as the wire's float32: nothing is rounded again.
+    [m] = decode_measure(_structured_reply([], [(NONE, 0, 1, 0.1, 0.0, False, False, (0.0,) * 4, bytes(32))]))
+    assert m.structure.items[0].origin[0] == struct.unpack("<f", struct.pack("<f", 0.1))[0]
+    # A result without the field has no structure.
+    assert decode_measure(_result_reply_without_structure())[0].structure is None
+
+
+def _result_reply_without_structure() -> bytes:
+    b = flatbuffers.Builder(64)
+    w.MeasureResultStart(b)
+    one = w.MeasureResultEnd(b)
+    w.MeasureReplyStartResultsVector(b, 1)
+    b.PrependUOffsetTRelative(one)
+    results = b.EndVector()
+    w.MeasureReplyStart(b)
+    w.MeasureReplyAddResults(b, results)
+    b.Finish(w.MeasureReplyEnd(b))
+    return bytes(b.Output())
+
+
+@pytest.mark.parametrize("nodes, items, says", [
+    ([(NONE, 0, 1, 7)], [], "names kind 7"),
+    ([(NONE, NONE, 1, 0)], [], "unknown at one end only"),
+    ([], [(NONE, 0, NONE, 0.0, 0.0, False, False, (0.0,) * 4, bytes(32))], "unknown at one end only"),
+])
+def test_a_structure_the_daemon_never_writes_is_refused(nodes, items, says):
+    with pytest.raises(ProtocolError, match=says):
+        decode_measure(_structured_reply(nodes, items))
+
+
+def test_every_truncation_of_a_structured_reply_is_refused():
+    payload = _structured_reply([(NONE, 0, 1, 0)], [(0, 0, 1, 0.0, 0.0, False, True, (0.0, 0.0, 1.0, 1.0), bytes(32))])
+    end = _extent(payload, "MeasureReply", None)
+    for cut in range(end):
+        with pytest.raises(ProtocolError):
+            decode_measure(payload[:cut])
+
+
+def test_the_verifier_knows_fixed_arrays_in_structs_only():
+    schema = verify.parse_schema("struct S { a: uint; b: [ubyte:3]; c: [uint:2]; }")
+    assert schema.structs["S"] == (16, 4)  # 4, then 3 bytes, padded to 8, then 8
+    for bad in ("table T { a: [ubyte:3]; }", "struct S { a: [S:2]; }", "struct S { a: [ubyte:0]; }",
+                "struct S { a: [ubyte]; }"):
+        with pytest.raises(verify.VerifyError):
+            verify.parse_schema(bad)

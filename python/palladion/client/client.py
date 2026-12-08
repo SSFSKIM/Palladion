@@ -203,9 +203,11 @@ class MeasureStatus(enum.IntEnum):
 
 @dataclass(frozen=True)
 class Math:
-    """A LaTeX math body, set in display style as Manim's MathTex."""
+    """A LaTeX math body, set in display style as Manim's MathTex. `structure` asks for
+    the result's Structure too."""
 
     source: str
+    structure: bool = False
 
 
 @dataclass(frozen=True)
@@ -215,12 +217,50 @@ class Text:
     weight: int = 0         # CSS weight 100-900; 0 is 400
     italic: bool = False
     wrap_width: float = 0.0  # em; 0 sets the text on one line
+    structure: bool = False  # also return the result's Structure
+
+
+@dataclass(frozen=True)
+class SyntaxNode:
+    """A node of a math request's syntax tree: its parent's index (None for the root),
+    its byte range in the request's source (None when the library reports it unknown)
+    and the library parser's name for its kind."""
+
+    parent: int | None
+    source: tuple[int, int] | None
+    kind: str
+
+
+@dataclass(frozen=True)
+class Item:
+    """A typeset item, in em with y up from the first baseline (MeasuredItem in
+    cpp/daemon/ipc/schema/measure.fbs states each field): its syntax node's index and
+    source byte range (None when unknown), its origin, its ink box (None when it draws
+    nothing), whether it is a rule, and its shape signature (32 bytes; an equality key)."""
+
+    node: int | None
+    source: tuple[int, int] | None
+    origin: tuple[float, float]
+    ink: tuple[float, float, float, float] | None
+    rule: bool
+    signature: bytes
+
+
+@dataclass(frozen=True)
+class Structure:
+    """A result's structure: its syntax nodes (parents first, children in written order;
+    empty for Text) and every item the library emitted, in its emission order (the order
+    the engine's key ordinals count in)."""
+
+    nodes: tuple[SyntaxNode, ...]
+    items: tuple[Item, ...]
 
 
 @dataclass(frozen=True)
 class Measurement:
     """An item's box in em of the 10 pt base size: width, height above and depth below
-    the first baseline, and the ink bounds (x0, y0, x1, y1; y up)."""
+    the first baseline, and the ink bounds (x0, y0, x1, y1; y up); and its Structure
+    when the item asked for it and succeeded."""
 
     status: int
     message: str
@@ -228,6 +268,7 @@ class Measurement:
     height: float
     depth: float
     ink: tuple[float, float, float, float]
+    structure: Structure | None = None
 
     @property
     def ok(self) -> bool:
@@ -253,6 +294,8 @@ def encode_measure(items: Sequence[Math | Text]) -> bytes:
             w.MeasureItemAddWrapWidth(b, item.wrap_width)
         else:
             w.MeasureItemAddKind(b, w.MeasureKind.Math)
+        if item.structure:  # unset otherwise: the item is the bytes it was before the flag
+            w.MeasureItemAddStructure(b, True)
         offsets.append(w.MeasureItemEnd(b))
     w.MeasureRequestStartItemsVector(b, len(offsets))
     for off in reversed(offsets):
@@ -262,6 +305,48 @@ def encode_measure(items: Sequence[Math | Text]) -> bytes:
     w.MeasureRequestAddItems(b, items_off)
     b.Finish(w.MeasureRequestEnd(b))
     return bytes(b.Output())
+
+
+_NONE = 0xFFFFFFFF  # PLD_TS_NONE: no parent, no node, an unknown range
+_NODE = struct.Struct("<IIII")  # SyntaxNode
+_ITEM = struct.Struct("<IIIff??2xffff32s")  # MeasuredItem
+
+
+def _structs(table, slot: int, layout: struct.Struct) -> list[tuple]:
+    """The elements of a verified table's vector of structs at vtable `slot`, unpacked in
+    one pass (a test checks each layout against the schema's)."""
+    o = table.Offset(slot)
+    if o == 0:
+        return []
+    start, count = table.Vector(o), table.VectorLen(o)
+    return list(layout.iter_unpack(table.Bytes[start:start + count * layout.size]))
+
+
+def _range(start: int, end: int, what: str) -> tuple[int, int] | None:
+    if start == _NONE and end == _NONE:
+        return None
+    if _NONE in (start, end):
+        raise ProtocolError(f"a measure reply whose {what} has a range unknown at one end only")
+    return start, end
+
+
+def _structure(st) -> Structure:
+    try:
+        kinds = [st.Kinds(i).decode("utf-8") for i in range(st.KindsLength())]
+    except UnicodeDecodeError as e:
+        raise ProtocolError(f"a measure reply with a node kind that is not UTF-8: {e}") from None
+    nodes = []
+    for i, (parent, start, end, kind) in enumerate(_structs(st._tab, 6, _NODE)):
+        if kind >= len(kinds):
+            raise ProtocolError(f"a measure reply whose syntax node {i} names kind {kind} of {len(kinds)}")
+        nodes.append(SyntaxNode(None if parent == _NONE else parent, _range(start, end, f"syntax node {i}"),
+                                kinds[kind]))
+    items = []
+    for i, (node, start, end, x, y, rule, inked, x0, y0, x1, y1, sig) in enumerate(
+            _structs(st._tab, 8, _ITEM)):
+        items.append(Item(None if node == _NONE else node, _range(start, end, f"item {i}"), (x, y),
+                          (x0, y0, x1, y1) if inked else None, rule, sig))
+    return Structure(tuple(nodes), tuple(items))
 
 
 def decode_measure(payload: bytes) -> list[Measurement]:
@@ -275,8 +360,10 @@ def decode_measure(payload: bytes) -> list[Measurement]:
             message = (r.Message() or b"").decode("utf-8")
         except UnicodeDecodeError as e:
             raise ProtocolError(f"a measure reply with a message that is not UTF-8: {e}") from None
+        st = r.Structure()
         out.append(Measurement(r.Status(), message, r.Width(), r.Height(), r.Depth(),
-                               (ink.X0(), ink.Y0(), ink.X1(), ink.Y1()) if ink else (0.0,) * 4))
+                               (ink.X0(), ink.Y0(), ink.X1(), ink.Y1()) if ink else (0.0,) * 4,
+                               _structure(st) if st is not None else None))
     return out
 
 

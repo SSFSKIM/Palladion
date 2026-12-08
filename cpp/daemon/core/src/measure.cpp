@@ -17,6 +17,7 @@
 #include <unordered_map>
 
 #include "palladion/daemon/core/build_id.h"
+#include "palladion/daemon/core/item_outline.h"
 #include "palladion_typeset.h"
 
 namespace palladion::daemon {
@@ -41,7 +42,9 @@ void put_bytes(blake3_hasher& h, std::string_view s) {
 
 // The reply's budget: a message frame less what the Result around the payload takes
 // (its table, request id, status, an empty message, the payload's length and padding,
-// the Message and its identifier: under 200 bytes), with room to spare.
+// the Message and its identifier: under 200 bytes), with room to spare. A reply past it
+// is refused here, naming the item, rather than replaced by the server's anonymous
+// "larger than a frame" error.
 constexpr std::size_t kReplyBudget = ipc::kMaxMessageBytes - 1024;
 
 flatbuffers::Offset<wire::MeasureResult> build_result(flatbuffers::FlatBufferBuilder& fbb, const MeasureValue& v) {
@@ -76,8 +79,12 @@ MeasureValue read_result(const wire::MeasureResult& r) {
     if (st->kinds()) {
       for (const flatbuffers::String* k : *st->kinds()) out.kinds.push_back(k->str());
     }
-    if (st->nodes()) out.nodes.assign(st->nodes()->begin(), st->nodes()->end());
-    if (st->items()) out.items.assign(st->items()->begin(), st->items()->end());
+    if (st->nodes()) {
+      for (const wire::SyntaxNode* n : *st->nodes()) out.nodes.push_back(*n);
+    }
+    if (st->items()) {
+      for (const wire::MeasuredItem* it : *st->items()) out.items.push_back(*it);
+    }
   }
   return v;
 }
@@ -95,12 +102,13 @@ using Signature = std::array<std::uint8_t, 32>;
 
 // The item's shape signature: BLAKE3-256 of its outline resource as the build writes it.
 Signature signature_of(const PldTsResults& results, const PldTsItem& item) {
-  // K3.g: the one missing call. The shared function (K9) that writes an item's outline
-  // resource arrives as a commit of its own; until it is cherry-picked here, no
-  // signature is computed and every one is zero.
-  (void)results;
-  (void)item;
-  return Signature{};
+  const std::vector<std::uint8_t> bytes = item_outline(results, item);
+  blake3_hasher h;
+  blake3_hasher_init(&h);
+  blake3_hasher_update(&h, bytes.data(), bytes.size());
+  Signature sig;
+  blake3_hasher_finalize(&h, sig.data(), sig.size());
+  return sig;
 }
 
 // One successful item's structure, read from the library's result.
@@ -346,7 +354,7 @@ void register_measure_job(JobRegistry& registry) {
       in.source = view(item->source());
       in.structure = item->structure();
       if (in.kind != PLD_TS_MATH && in.kind != PLD_TS_TEXT) {
-        values[i] = MeasureValue{PLD_TS_ERR_INVALID, "measure takes Math and Text items", 0, 0, 0, {}};
+        values[i] = MeasureValue{PLD_TS_ERR_INVALID, "measure takes Math and Text items", 0, 0, 0, {}, {}};
         continue;
       }
       keys[i] = cache.key(in);
@@ -367,9 +375,8 @@ void register_measure_job(JobRegistry& registry) {
             // The one library call answers the item without the structure too.
             MeasureInput plain = inputs[i];
             plain.structure = false;
-            MeasureValue without = measured[k];
-            without.structure.reset();
-            cache.store(cache.key(plain), without);
+            const MeasureValue& v = measured[k];
+            cache.store(cache.key(plain), MeasureValue{v.status, v.message, v.width, v.height, v.depth, v.ink, {}});
           }
         }
         values[i] = std::move(measured[k]);
@@ -381,7 +388,8 @@ void register_measure_job(JobRegistry& registry) {
     results.reserve(n);
     for (std::size_t i = 0; i < n; ++i) {
       results.push_back(build_result(fbb, *values[i]));
-      if (fbb.GetSize() > kReplyBudget) {
+      // What is built so far, and the vector of n offsets still to come.
+      if (fbb.GetSize() + 4 * (n + 1) > kReplyBudget) {
         throw JobError("measure: the reply passes the protocol's limit of " + std::to_string(ipc::kMaxMessageBytes) +
                        " bytes a message at request item " + std::to_string(i) +
                        (values[i]->structure ? " (its structure holds " + std::to_string(values[i]->structure->items.size()) +
