@@ -68,10 +68,11 @@ void expect_baked(et::Package& p, const std::vector<Box>& expected) {
   }
 }
 
-// Each fixture is one of the stage's own tests at 0b7d42e2 (layout_test.cpp), or a scene of
-// the Python suite's containers composed again here, or a scene that exercises what the
-// stage did not measure then (a translation, a transform that is an expression of time, an
-// identity written as a constant), which must still bake the same.
+// Each fixture is one of the stage's own tests at 0b7d42e2 (layout_test.cpp), one of the
+// Python suite's container trees exactly as the SDK emits them, a variant of those, or a scene
+// that exercises what the stage did not measure then (a translation, a transform that is an
+// expression of time, an identity written as a constant), which must still bake the same.
+// (src/layout.cpp is the same file at 0b7d42e2 and at acc279bf.)
 
 TEST(LayoutBytes, RowOfBoxes) {  // layout_test.cpp: RowOfBoxesCentredOnTheContainer
   et::Package p;
@@ -141,8 +142,7 @@ TEST(LayoutBytes, WrapWithoutAWidth) {  // layout_test.cpp: WrapWithoutAWidthIsA
   });
 }
 
-// python/palladion/timeline/tests/test_contract_build.py: Flex(Text("p"), Text("q"), gap=0.2)
-// shifted down by 2.
+// A variant of the Python suite's row (below): centred items.
 TEST(LayoutBytes, RowOfTwoTexts) {
   et::Package p;
   const std::uint32_t row = jt::flex(p, 0, et::constant({0.2}));
@@ -156,8 +156,7 @@ TEST(LayoutBytes, RowOfTwoTexts) {
   });
 }
 
-// python/palladion/timeline/tests/test_timeline.py: Grid(Flex(Text("a"), Text("b"), gap=0.25),
-// columns=2), with a second cell.
+// A variant of the Python suite's grid (below): gaps, centred items and a second cell.
 TEST(LayoutBytes, GridHoldingARowOfTexts) {
   et::Package p;
   const std::uint32_t g = jt::grid(p, 0, 2, 0, et::constant({0.25}), et::constant({0.25}));
@@ -171,6 +170,53 @@ TEST(LayoutBytes, GridHoldingARowOfTexts) {
     {3, 0, -0x1.e872bp-2, -0x1.d242e8p-3, -0x1.263ab4p-3, 0x1.d242e8p-3, -0x1.e872bp-2, -0x1.d242e8p-3, -0x1.d242e8p-3},
     {4, 0, 0x1.b38aap-4, -0x1.d242e8p-3, 0x1.e872b2p-2, 0x1.d242e8p-3, 0x1.b38aap-4, -0x1.d242e8p-3, -0x1.d242e8p-3},
     {5, 0, -0x1.f4d28p-3, -0x1.486ebp-1, 0x1.72d3a8p+0, 0x1.486ebp-1, -0x1.f4d28p-3, -0x1.6b148519d2bbp-4, -0x1.6b148519d2bbp-4},
+  });
+}
+
+// The Python suite's container trees exactly as the SDK emits them (members, defaults, keys,
+// children and the Text style properties, read from a dump of each scene's wire): Flex's
+// default align and justify are "start", Grid's gaps 0. These two were recorded from the stage
+// at acc279bf (src/layout.cpp of that commit built into this test).
+void python_text(et::Package& p, std::uint32_t parent, std::string source) {
+  const std::uint32_t t = jt::text(p, parent, std::move(source));
+  p.base(t, S::PropertyId::FillColor, et::constant({1, 1, 1}));
+  p.base(t, S::PropertyId::FillOpacity, et::constant({1}));
+  p.base(t, S::PropertyId::StrokeColor, et::constant({1, 1, 1}));
+  p.base(t, S::PropertyId::StrokeWidth, et::constant({0}));
+}
+
+// python/palladion/timeline/tests/test_contract_build.py:
+// Flex(Text("p"), Text("q"), gap=0.2, key="row").shift(DOWN * 2)
+TEST(LayoutBytes, PythonContractBuildRow) {
+  et::Package p(30);
+  const std::uint32_t row = jt::flex(p, 0, et::constant({0.2}), S::FlexAlign::Start);
+  p.pkg->composition->nodes[row]->key = "row";
+  p.base(row, S::PropertyId::Translation, et::constant({0, -2, 0}));
+  python_text(p, row, "p");
+  python_text(p, row, "q");
+  p.t().root = p.seq({p.frames(1)});
+  expect_baked(p, {
+    {2, 0, -0x1.d867c2p-2, -0x1.d242e8p-3, -0x1.735eep-4, 0x1.d242e8p-3, -0x1.d867c2p-2, -0x1.d242e8p-3, -0x1.d242e8p-3},
+    {3, 0, 0x1.bfd458p-4, -0x1.d242e8p-3, 0x1.d867c6p-2, 0x1.d242e8p-3, 0x1.bfd458p-4, -0x1.d242e8p-3, -0x1.d242e8p-3},
+  });
+}
+
+// python/palladion/timeline/tests/test_timeline.py:
+// Grid(Flex(Text("a"), Text("b"), gap=0.25, key="row"), columns=2, key="grid"): one occupied
+// cell and an empty auto column.
+TEST(LayoutBytes, PythonTimelineGrid) {
+  et::Package p(30);
+  const std::uint32_t g = jt::grid(p, 0, 2, 0, et::constant({0}), et::constant({0}));
+  p.pkg->composition->nodes[g]->key = "grid";
+  const std::uint32_t row = jt::flex(p, g, et::constant({0.25}), S::FlexAlign::Start);
+  p.pkg->composition->nodes[row]->key = "row";
+  python_text(p, row, "a");
+  python_text(p, row, "b");
+  p.t().root = p.seq({p.frames(1)});
+  expect_baked(p, {
+    {2, 0, -0x1.e872bp-2, -0x1.d242e8p-3, 0x1.e872bp-2, 0x1.d242e8p-3, 0x0p+0, 0x0p+0, -0x1.d242e8p-3},
+    {3, 0, -0x1.e872bp-2, -0x1.d242e8p-3, -0x1.263ab4p-3, 0x1.d242e8p-3, -0x1.e872bp-2, -0x1.d242e8p-3, -0x1.d242e8p-3},
+    {4, 0, 0x1.b38aap-4, -0x1.d242e8p-3, 0x1.e872b2p-2, 0x1.d242e8p-3, 0x1.b38aap-4, -0x1.d242e8p-3, -0x1.d242e8p-3},
   });
 }
 
