@@ -6,10 +6,14 @@
 // (tier1_geometry.slang, tier1_list.slang), so the two variants' Y10 have one source.
 //
 // The MSL calls these by their emitted names (`<name>_0`, a trailing KernelContext_0 pointer when
-// they read gScene or gCard; the MSL binds gScene at buffer 0 and gCard, tier1_card.slang's, at 1). Hence: every export takes and returns scalars and vectors only (Slang passes a
-// struct by pointer and renames its fields), is [noinline] (tileSampleDepth aside), and has a name
-// unique in the module; one
-// called from the tile kernel takes no derivative.
+// they read gScene or gCard; the MSL binds gScene at buffer 0 and gCard, tier1_card.slang's, at 1).
+// Hence: every export takes and returns scalars and vectors only (Slang passes a struct by pointer
+// and renames its fields) and has a name unique in the module; one called from the tile kernel takes
+// no derivative. The tile stage's exports are [noinline]. The fragment stage's are not: tile_mtl.mm
+// marks them always_inline in the assembled MSL (kFragmentExports there), because a fragment function
+// that reads its sample runs per sample, and Apple's GPUs run its sample-independent part once per
+// pixel only where that part is in the function's own body: shading behind a call that is not
+// inlined runs once per covered sample (K6.c: about 1.5 times the tile pass's time on W-3d).
 #include "tier1_geometry.slang"
 #include "tier1_list.slang"
 #include "tier1_card.slang"
@@ -21,10 +25,8 @@
 // derivatives of tileNdcZ taken in the fragment function's own body, since on Apple GPUs a
 // derivative taken inside a function the fragment calls is wrong on pixels a primitive covers in
 // part when the fragment runs per sample (found at K6.b: the glow's diagonal in k6-partial-coverage).
-[noinline]
 float tileNdcZ(float4 clip) { return clip.z / clip.w; }
 
-[noinline]
 float tileCentreDepth(float4 clip, float2 slope, int2 p) {
     float3 ndc = clip.xyz / clip.w;
     float2 viewport = float2(gScene.step.size.xy);
@@ -34,14 +36,13 @@ float tileCentreDepth(float4 clip, float2 slope, int2 p) {
     return depthAt(dp, float2(p) + 0.5);
 }
 
-// Left to the Metal compiler to inline, unlike the other exports: called from the hand-written
-// fsTileCard as a function of its own, it makes Metal's shader validation abort the process inside
-// MetalTools (a nil inserted while decoding a report, K6.b report), though it touches no memory.
+// Called from the hand-written fsTileCard as a function of its own, it makes Metal's shader
+// validation abort the process inside MetalTools (a nil inserted while decoding a report, K6.b
+// report), though it touches no memory; inlined, as every fragment-stage export is, it does not.
 float tileSampleDepth(float centre, float2 slope, uint s) { return sampleDepthAt(centre, slope, s); }
 
 // A translucent fragment as the build stores it: (key, colour rg, colour ba), the colour
 // premultiplied (display-linear, or pre-exposed radiance) as four halves.
-[noinline]
 uint3 tileTranslucent(float4 pos, float4 clip, float3 world, float3 nrm, uint draw, bool front) {
     VSOut i;
     i.pos = pos; i.clip = clip; i.world = world; i.nrm = nrm; i.draw = draw;
@@ -52,7 +53,6 @@ uint3 tileTranslucent(float4 pos, float4 clip, float3 world, float3 nrm, uint dr
 // A card fragment as the build stores it: (key, colour rg, colour ba), and 1 when it adds a layer
 // (tier1_card.slang's cardLayerKept); its colour tier1_card.slang's cardColour. d: ddx(local),
 // ddy(local), taken in the fragment function's own body.
-[noinline]
 uint4 tileCard(uint gi, float2 local, float4 d, float3 world, bool front) {
     float4 c = cardColour(gi, local, d, world, front);
     uint4 meta = gCard.glyphs[gi].meta;
@@ -61,7 +61,6 @@ uint4 tileCard(uint gi, float2 local, float4 d, float3 world, bool front) {
 
 // An opaque fragment as the tile header keeps it: its colour as the opaque pass's target would hold
 // it (tier1_opaque.slang's fsOpaque) in three halves, and its draw + 1: (r | g << 16, b | (draw + 1) << 16).
-[noinline]
 uint2 tileOpaque(float3 world, float3 nrm, uint draw, bool front) {
     DrawRec d = gScene.draws[draw];
     float3 c = (d.meta.x & kFlagDisplay) != 0 ? d.base.rgb : sceneRadiance(d, world, nrm, front);

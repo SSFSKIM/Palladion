@@ -13,7 +13,10 @@
 //  * a fragment that writes its depth and fails the depth test leaves its sample's tile contents
 //    untouched while its device writes stay, so an overflow node is reached only through the head the
 //    tile keeps, and late Z is the visibility test;
-//  * a fragment runs its sample-independent part once per pixel, so shading is at pixel rate;
+//  * a fragment function that reads its sample runs its sample-independent part once per pixel, but
+//    only the part in its own body: a call it does not inline runs once per covered sample (K6.c), so
+//    the Slang functions a fragment calls are forced inline (kFragmentExports) and shading is at
+//    pixel rate;
 //  * one allocation counter for the overflow pool is a word every core writes for every node (2.2x
 //    to 3.1x on S3's 12-layer fixture), so the pool is striped by screen tile (kTileStripes).
 //
@@ -267,6 +270,28 @@ kernel void tkTileResolve(imageblock<TileBlk, imageblock_layout_implicit> blk, u
 }
 )msl";
 
+// The Slang functions the fragment functions call (tier1_tile.slang): marked always_inline where the
+// module defines them, so that their work, sample-independent, runs once per pixel; at K6.c's head the
+// Metal compiler inlined them unmarked, but its choice is a heuristic and a call it keeps runs per
+// sample. It is also what keeps tileSampleDepth from the validator's abort (tier1_tile.slang).
+constexpr const char* kFragmentExports[] = {"tileNdcZ_0", "tileCentreDepth_0", "tileSampleDepth_0", "tileTranslucent_0", "tileCard_0", "tileOpaque_0"};
+
+// The Slang module's MSL with each of kFragmentExports marked always_inline at its definition: the
+// first line naming it, unindented, with no `;` (a call is indented, a prototype ends in one).
+std::string inlineFragmentExports(std::string msl) {
+  for (const char* name : kFragmentExports) {
+    const size_t at = msl.find(std::string(" ") + name + "(");
+    const size_t line = at == std::string::npos ? at : msl.rfind('\n', at) + 1;
+    const std::string text = at == std::string::npos ? std::string() : msl.substr(line, msl.find('\n', at) - line);
+    const size_t prev = line > 1 ? msl.rfind('\n', line - 2) + 1 : line;  // the line above, where Slang puts an attribute
+    const bool noinline = msl.substr(prev, line - prev).find("noinline") != std::string::npos;
+    if (text.empty() || text[0] == ' ' || text.find(';') != std::string::npos || noinline)
+      throw std::runtime_error(std::string("Tier1Pass (tile): tier1_tile's MSL has no definition of ") + name + " to inline, or marks it noinline");
+    msl.insert(line, "__attribute__((always_inline))\n");
+  }
+  return msl;
+}
+
 MTL4LibraryFunctionDescriptor* function(id<MTLLibrary> lib, const char* name) {
   MTL4LibraryFunctionDescriptor* f = [MTL4LibraryFunctionDescriptor new];
   f.library = lib;
@@ -281,7 +306,7 @@ class MtlTilePass final : public TilePass {
     id<MTL4Compiler> compiler = metal::compiler(d);
     if (!device.areRasterOrderGroupsSupported) throw std::runtime_error("Tier1Pass: the tile variant needs raster order groups");
     const ShaderSource& src = shaders::tier1_tile();
-    const std::string text = std::string(src.msl) + kMsl;
+    const std::string text = inlineFragmentExports(std::string(src.msl)) + kMsl;
     NSError* err = nil;
     MTL4LibraryDescriptor* ld = [MTL4LibraryDescriptor new];
     ld.source = [[NSString alloc] initWithBytes:text.data() length:text.size() encoding:NSUTF8StringEncoding];
