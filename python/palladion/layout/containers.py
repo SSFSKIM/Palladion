@@ -8,7 +8,9 @@ theirs are its children. Gaps and padding are in units.
 without `with`, it is finished when the constructor returns. While a container is open,
 a read of a bound it places (an item's centre, width or edge, a placement against an
 item, the container's own extent, an item of a container nested in it) raises
-`UNFINISHED_LAYOUT_READ` at the author's line (AD3's guard). A shift of an item reads
+`UNFINISHED_LAYOUT_READ` at the author's line (AD3's guard); so does a read of anything
+in a layout tree any container of which is open, since the tree is measured whole. A
+`with` block re-entered on the same container keeps it open until the outermost one ends. A shift of an item reads
 nothing: a slot is a translation (`LayoutOwner._member_linear`).
 
 **The control.** Once finished, the same read asks the layout measurement for the
@@ -41,30 +43,42 @@ _CASE = guards.register(guards.Case(
     "finish the container (end its `with` block) and read it then, or express what depends on it as a live read: "
     "`item.live` reads it through the engine, and `a.always.next_to(item, ...)` keeps `a` beside it on every frame"))
 
-# The containers whose `with` block is running.
-_OPEN: weakref.WeakSet = weakref.WeakSet()
+# The containers whose `with` block is running, with how many of their blocks are (a
+# block re-entered on the same container keeps it open until the outermost one ends).
+_OPEN: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
 class _Container(LayoutOwner):
     """What `Flex` and `Grid` share: the open state, the guard, and reads through the layout."""
 
     def __enter__(self):
-        _OPEN.add(self)
+        _OPEN[self] = _OPEN.get(self, 0) + 1
         return self
 
     def __exit__(self, *exc) -> bool:
-        _OPEN.discard(self)
+        depth = _OPEN.pop(self) - 1
+        if depth:
+            _OPEN[self] = depth
         return False
 
     def _guard(self, subject: str) -> None:
-        """Raises the container guard when a container of this one's layout tree, at or
-        above it, is still open."""
-        for c in measure.chain(self):
-            if c in _OPEN:
-                held = "" if c is self else f" (it holds {measure.label(self.node)})"
-                guards.raise_case(_CASE, f"reading {subject} needs the layout of {measure.label(c.node)}{held}, "
-                                         f"which is still open: it is solved when the `with` block that builds it "
-                                         f"ends: {_CASE.reactive}.")
+        """Raises the container guard when a container anywhere in this one's layout tree is
+        still open: the tree is measured whole, so every container in it must be finished.
+        Names this container when it is open, else the innermost open one above it, else an
+        open one below or beside it."""
+        ancestors = measure.chain(self)
+        root = ancestors[-1]
+        opened = [c for c in list(_OPEN) if measure.in_tree(c, root)]
+        if not opened:
+            return
+        c = next((a for a in ancestors if a in _OPEN), opened[0])
+        if c is self:
+            needs = f"the layout of {measure.label(c.node)}, which is still open"
+        else:
+            needs = (f"the layout of the tree {measure.label(self.node)} is in, and {measure.label(c.node)} in it "
+                     "is still open")
+        guards.raise_case(_CASE, f"reading {subject} needs {needs}: the tree is solved once the `with` block "
+                                 f"that builds {measure.label(c.node)} ends: {_CASE.reactive}.")
 
     def _box(self, node, subject: str) -> measure.LayoutBox:
         return measure.solve(self, subject)[id(node)]

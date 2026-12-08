@@ -18,7 +18,8 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.layout import Flex, Grid
 from palladion.layout.measure import (FlexLayout, GridLayout, LayoutNode, LayoutRequest, RecordedLayout,
                                       layout_request)
-from palladion.mobject import InWorld, Mobject, RecordedBoxes, VMobject, set_measure_provider, using_measure_provider
+from palladion.mobject import (InWorld, Mobject, RecordedBoxes, TypesetRequest, VMobject, set_measure_provider,
+                               using_measure_provider)
 from palladion.theme.constants import DOWN, ORIGIN, RIGHT, UP
 from palladion.tex import MathTex
 
@@ -103,6 +104,36 @@ def test_an_item_of_a_nested_container_raises_while_the_outer_one_is_open() -> N
             _raises_here(lambda: deep.submobjects[0].get_top())
 
 
+def test_an_open_container_anywhere_in_the_tree_holds_every_read_of_it() -> None:
+    """The whole tree is measured at once, so a container still open below the one read
+    (or beside the item read) holds the read, and the provider is not asked."""
+    c = rect(1, 1, "c")
+    provider = RecordedLayout()
+    with using_measure_provider(provider):
+        outer = Flex(c, key="outer")
+        with Flex(key="inner") as inner:
+            outer.add(inner)
+            inner.add(rect(1, 1))
+            message = _raises_here(lambda: outer.get_center())
+            assert "Flex 'inner'" in message and "Flex 'outer'" in message
+            assert "Flex 'inner'" in _raises_here(lambda: c.get_center())
+            assert provider.asked == []
+        request = layout_request(outer)
+        provider.record(request, [(-1, -0.5, 1, 0.5, 0, 0, -0.5), (-1, -0.5, 0, 0.5, -0.5, 0, -0.5),
+                                  (0, -0.5, 1, 0.5, 0.5, 0, -0.5), (-0.5, -0.5, 0.5, 0.5, 0, 0, -0.5)])
+        assert np.allclose(c.get_center(), (-0.5, 0, 0)) and provider.asked == [request]
+
+
+def test_a_with_block_re_entered_on_the_same_container_stays_open_until_the_outer_one_ends(layouts) -> None:
+    a, b = rect(2, 1), rect(1, 1)
+    row = Flex(a, b, gap=0.5)
+    with row:
+        with row:
+            pass
+        _raises_here(lambda: a.get_center())
+    assert np.allclose(a.get_center(), (-0.75, 0, 0))
+
+
 def test_a_container_built_without_with_is_finished_when_the_call_returns(layouts) -> None:
     a, b = rect(2, 1), rect(1, 1)
     row = Flex(a, b, gap=0.5)
@@ -179,6 +210,9 @@ def test_a_typeset_item_is_typeset_by_the_provider() -> None:
         request = layout_request(row)
         leaf = request.nodes[1]
         assert leaf.typeset == eq._request() and leaf.em == em and leaf.box is None
+        eq._request = lambda: TypesetRequest("math", "asked of the handle")  # the handle's own request
+        assert layout_request(row).nodes[1].typeset == TypesetRequest("math", "asked of the handle")
+        del eq._request
         # Top-aligned in a row 1 high: the equation's box is em high, its baseline 0.75 em below its top.
         w = 2 * em
         x0 = -(w + 1) / 2
@@ -220,6 +254,11 @@ def test_an_item_the_request_cannot_describe_is_refused_naming_it(layouts) -> No
         a.get_center()
     row = Flex(Mobject(CoreGroup(key="g")), rect(1, 1))
     with pytest.raises(TypeError, match="Group 'g'"):
+        row.get_center()
+    from palladion.core import Text as CoreText
+
+    row = Flex(Mobject(CoreText("x", key="t")), rect(1, 1))  # a typeset leaf's request is its handle's
+    with pytest.raises(TypeError, match="Text 't'.*Text or a MathTex"):
         row.get_center()
 
 

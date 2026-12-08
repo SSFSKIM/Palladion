@@ -38,8 +38,8 @@ from typing import NamedTuple
 from palladion.core import Equation, Flex, Grid, Node, Path, Text
 from palladion.expr import Expr
 from palladion.ir import schema_fb as fb
-from palladion.mobject.membership import owner_of
-from palladion.mobject.typeset import RecordedBoxes, TypesetRequest, measure_provider
+from palladion.mobject.membership import owner_of, reachable
+from palladion.mobject.typeset import RecordedBoxes, Typeset, TypesetRequest, measure_provider
 from palladion.mobject.values import fold
 
 _CONTAINERS = (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
@@ -151,10 +151,19 @@ def _length(node: Node, name: str) -> float:
     return float(v)
 
 
-def _describe(root: Node) -> tuple[LayoutRequest, list[Node]]:
-    """The request for the tree whose root container is `root`, with each request node's core node."""
+def _describe(root) -> tuple[LayoutRequest, list[Node]]:
+    """The request for the tree whose root container is the handle `root`, with each request
+    node's core node. A typeset leaf's request is its handle's own (`Typeset._request`), the
+    one its ink box is asked with."""
     out: list[LayoutNode] = []
     nodes: list[Node] = []
+    found: dict | None = None
+
+    def typeset_handles() -> dict:
+        nonlocal found
+        if found is None:
+            found = {id(h.node): h for h in reachable([root]) if isinstance(h, Typeset)}
+        return found
 
     def visit(n: Node, parent: int | None, container: Node | None) -> None:
         me = len(out)
@@ -168,11 +177,11 @@ def _describe(root: Node) -> tuple[LayoutRequest, list[Node]]:
             out[me] = LayoutNode(parent, container=GridLayout(
                 n.columns, n.rows, _length(n, "column_gap"), _length(n, "row_gap")))
         elif isinstance(n, (Equation, Text)):
-            kind = "math" if isinstance(n, Equation) else "text"
-            engine = "tex" if getattr(n, "engine", fb.TexEngine.Typst) == fb.TexEngine.Tex else "typst"
-            st = n.style
-            out[me] = LayoutNode(parent, typeset=TypesetRequest(kind, n.source, engine, st.font_family, st.weight,
-                                                                st.italic), em=float(st.font_size))
+            h = typeset_handles().get(id(n))
+            if h is None:
+                raise TypeError(f"{label(n)}, an item of {label(container)}, is a core text node wrapped as a "
+                                "Mobject: its request is its handle's, so make it a Text or a MathTex")
+            out[me] = LayoutNode(parent, typeset=h._request(), em=float(n.style.font_size))
         elif isinstance(n, Path):
             p = n.points.reshape(-1, 2)
             if len(p):
@@ -189,14 +198,27 @@ def _describe(root: Node) -> tuple[LayoutRequest, list[Node]]:
             for c in n.children:
                 visit(c, me, n)
 
-    visit(root, None, None)
+    visit(root.node, None, None)
     return LayoutRequest(tuple(out)), nodes
+
+
+def in_tree(container, root) -> bool:
+    """Whether `container` is in the layout tree whose root container is `root`: `root`
+    itself, or reached from it through containers alone."""
+    n = container.node
+    while n is not None:
+        if n is root.node:
+            return True
+        n = n.parent
+        if n is None or n.KIND not in _CONTAINERS:
+            return False
+    return False
 
 
 def layout_request(container) -> LayoutRequest:
     """The question `container`'s layout tree asks the measurement (the tree of its root
     container); raises, naming the item, what the request cannot describe."""
-    return _describe(chain(container)[-1].node)[0]
+    return _describe(chain(container)[-1])[0]
 
 
 # The last answer per root container: (provider, request, boxes). A tree asks again when
@@ -210,7 +232,7 @@ def solve(container, subject: str) -> dict[int, LayoutBox]:
     asked of the measure provider once per state of the tree. `subject` names what is read,
     for the message when there is no provider to ask."""
     root = chain(container)[-1]
-    request, nodes = _describe(root.node)
+    request, nodes = _describe(root)
     provider = measure_provider()
     cached = _SOLVED.get(root)
     if cached is not None and cached[0] is provider and cached[1] == request:
