@@ -1,0 +1,2394 @@
+{
+ "cases": [
+  {
+   "name": "ArrowTip is abstract",
+   "raises": "NotImplementedError",
+   "raises_at": 0,
+   "steps": [
+    [
+     "new",
+     "m",
+     "ArrowTip"
+    ]
+   ]
+  },
+  {
+   "name": "ArrowTriangleTip default",
+   "results": [
+    {
+     "f64le": "LjMzMzMzs78AAAAAAAC2vAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "MDMzMzMz279qcccK+F2xvAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "ZGZmZmZm1r9YOuLUH4iSPAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "GC1EVPshCUA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "ZGZmZmZm1j8=",
+     "shape": [
+      1
+     ]
+    }
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "ArrowTriangleTip",
+       "curves": {
+        "f64le": "AAAAAAAACEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "MDMzMzMz279qcccK+F2xvAAAAAAAAAAAuru7u7u7078G3t3d3d2tvwAAAAAAAAAAh4iIiIiIyL/03d3d3d29vwAAAAAAAAAAMjMzMzMzs79yZmZmZmbGvwAAAAAAAAAAMjMzMzMzs79yZmZmZmbGvwAAAAAAAAAAMDMzMzMzs78Q3t3d3d2tvwAAAAAAAAAALDMzMzMzs7+s3d3d3d2tPwAAAAAAAAAAKDMzMzMzs79aZmZmZmbGPwAAAAAAAAAAKDMzMzMzs79aZmZmZmbGPwAAAAAAAAAAgoiIiIiIyL/I3d3d3d29PwAAAAAAAAAAuLu7u7u707+33d3d3d2tPwAAAAAAAAAAMDMzMzMz279qcccK+F2xvAAAAAAAAAAA",
+        "shape": [
+         12,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAACEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAKEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "ArrowTriangleTip"
+    ],
+    [
+     "get",
+     "m",
+     "base",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_point",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "vector",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_angle",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "length",
+     [],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "ArrowTriangleTip length, start angle, style",
+   "results": [
+    {
+     "f64le": "f/OK0mYVyL8PppH+U9zHvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "bBh304D00z/ixQQbxPmyvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "LJK8PDT/3z88hh7i4768PwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "q6/sunhHzD8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "OnnYX6Fl4D8=",
+     "shape": [
+      1
+     ]
+    }
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "ArrowTriangleTip",
+       "curves": {
+        "f64le": "AAAAAAAACEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "oJ+fn5+f7z+ZmJiYmJjYP1VVVVVVVdU/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "mpmZmZmZ2T8=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "bBh304D00z/ixQQbxPmyvwAAAAAAAAAAgC6pGtCevD9E7vDFLiyyvwAAAAAAAAAAtQSKGGOUtr+kFt1wmV6xvwAAAAAAAAAA+k3vkuVx0r8GP8kbBJGwvwAAAAAAAAAA+k3vkuVx0r8GP8kbBJGwvwAAAAAAAAAAF+JNi/ScyL9wjtP8cDfHvwAAAAAAAAAAbFB64TusuL+vPuH1LxPTvwAAAAAAAAAAgKrcWKyOPr8otlhtp4ravwAAAAAAAAAAgKrcWKyOPr8otlhtp4ravwAAAAAAAAAAyuK4UfeGuj+YNCZLlUbTvwAAAAAAAAAAIFHlpz6Wyj8QZudRBgXIvwAAAAAAAAAAbBh304D00z/ixQQbxPmyvwAAAAAAAAAA",
+        "shape": [
+         12,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "oJ+fn5+f7z+ZmJiYmJjYP1VVVVVVVdU/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAKEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "ArrowTriangleTip",
+     {
+      "color": "#FC6255",
+      "fill_opacity": 0.4,
+      "length": 0.6,
+      "start_angle": 0.5,
+      "stroke_width": 1
+     }
+    ],
+    [
+     "get",
+     "m",
+     "base",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_point",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "vector",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_angle",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "length",
+     [],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "ArrowTriangleFilledTip default",
+   "results": [
+    {
+     "f64le": "LjMzMzMzs78AAAAAAAC2vAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "MDMzMzMz279qcccK+F2xvAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "ZGZmZmZm1r9YOuLUH4iSPAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "GC1EVPshCUA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "ZGZmZmZm1j8=",
+     "shape": [
+      1
+     ]
+    }
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "ArrowTriangleFilledTip",
+       "curves": {
+        "f64le": "AAAAAAAACEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "MDMzMzMz279qcccK+F2xvAAAAAAAAAAAuru7u7u7078G3t3d3d2tvwAAAAAAAAAAh4iIiIiIyL/03d3d3d29vwAAAAAAAAAAMjMzMzMzs79yZmZmZmbGvwAAAAAAAAAAMjMzMzMzs79yZmZmZmbGvwAAAAAAAAAAMDMzMzMzs78Q3t3d3d2tvwAAAAAAAAAALDMzMzMzs7+s3d3d3d2tPwAAAAAAAAAAKDMzMzMzs79aZmZmZmbGPwAAAAAAAAAAKDMzMzMzs79aZmZmZmbGPwAAAAAAAAAAgoiIiIiIyL/I3d3d3d29PwAAAAAAAAAAuLu7u7u707+33d3d3d2tPwAAAAAAAAAAMDMzMzMz279qcccK+F2xvAAAAAAAAAAA",
+        "shape": [
+         12,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAKEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "ArrowTriangleFilledTip"
+    ],
+    [
+     "get",
+     "m",
+     "base",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_point",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "vector",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_angle",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "length",
+     [],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "ArrowTriangleFilledTip length, start angle, style",
+   "results": [
+    {
+     "f64le": "f/OK0mYVyL8PppH+U9zHvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "bBh304D00z/ixQQbxPmyvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "LJK8PDT/3z88hh7i4768PwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "q6/sunhHzD8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "OnnYX6Fl4D8=",
+     "shape": [
+      1
+     ]
+    }
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "ArrowTriangleFilledTip",
+       "curves": {
+        "f64le": "AAAAAAAACEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "oJ+fn5+f7z+ZmJiYmJjYP1VVVVVVVdU/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "mpmZmZmZ2T8=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "bBh304D00z/ixQQbxPmyvwAAAAAAAAAAgC6pGtCevD9E7vDFLiyyvwAAAAAAAAAAtQSKGGOUtr+kFt1wmV6xvwAAAAAAAAAA+k3vkuVx0r8GP8kbBJGwvwAAAAAAAAAA+k3vkuVx0r8GP8kbBJGwvwAAAAAAAAAAF+JNi/ScyL9wjtP8cDfHvwAAAAAAAAAAbFB64TusuL+vPuH1LxPTvwAAAAAAAAAAgKrcWKyOPr8otlhtp4ravwAAAAAAAAAAgKrcWKyOPr8otlhtp4ravwAAAAAAAAAAyuK4UfeGuj+YNCZLlUbTvwAAAAAAAAAAIFHlpz6Wyj8QZudRBgXIvwAAAAAAAAAAbBh304D00z/ixQQbxPmyvwAAAAAAAAAA",
+        "shape": [
+         12,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "oJ+fn5+f7z+ZmJiYmJjYP1VVVVVVVdU/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAKEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "ArrowTriangleFilledTip",
+     {
+      "color": "#FC6255",
+      "fill_opacity": 0.4,
+      "length": 0.6,
+      "start_angle": 0.5,
+      "stroke_width": 1
+     }
+    ],
+    [
+     "get",
+     "m",
+     "base",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_point",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "vector",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_angle",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "length",
+     [],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "ArrowCircleTip default",
+   "results": [
+    {
+     "f64le": "ZmZmZmZmxr/9i+NYMECavAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "ZmZmZmZmxj8AAAAAAAAAAAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "ZmZmZmZm1j/9i+NYMECaPAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "kIiiiCLAsjw=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "ZmZmZmZm1j8=",
+     "shape": [
+      1
+     ]
+    }
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "ArrowCircleTip",
+       "curves": {
+        "f64le": "AAAAAAAAIEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "oJ+fn5+f7z+ZmJiYmJjYP1VVVVVVVdU/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "ZmZmZmZmxj8AAAAAAAAAAAAAAAAAAAAAZmZmZmZmxj+lx5MEbsOnPwAAAAAAAAAABr5R4j0KxD+WXlpa2Ua3PwAAAAAAAAAAUu1+j6qtvz9Q7X6Pqq2/PwAAAAAAAAAAUu1+j6qtvz9Q7X6Pqq2/PwAAAAAAAAAAl15aWtlGtz8FvlHiPQrEPwAAAAAAAAAAp8eTBG7Dpz9mZmZmZmbGPwAAAAAAAAAAo03prWi1aDxmZmZmZmbGPwAAAAAAAAAAo03prWi1aDxmZmZmZmbGPwAAAAAAAAAApMeTBG7Dp79mZmZmZmbGPwAAAAAAAAAAll5aWtlGt78GvlHiPQrEPwAAAAAAAAAAUO1+j6qtv79S7X6Pqq2/PwAAAAAAAAAAUO1+j6qtv79S7X6Pqq2/PwAAAAAAAAAABb5R4j0KxL+XXlpa2Ua3PwAAAAAAAAAAZmZmZmZmxr+ox5MEbsOnPwAAAAAAAAAAZmZmZmZmxr+jTemtaLV4PAAAAAAAAAAAZmZmZmZmxr+jTemtaLV4PAAAAAAAAAAAZmZmZmZmxr+ix5MEbsOnvwAAAAAAAAAAB75R4j0KxL+WXlpa2Ua3vwAAAAAAAAAAU+1+j6qtv79Q7X6Pqq2/vwAAAAAAAAAAU+1+j6qtv79Q7X6Pqq2/vwAAAAAAAAAAmF5aWtlGt78FvlHiPQrEvwAAAAAAAAAAqceTBG7Dp79mZmZmZmbGvwAAAAAAAAAAOvpugg6IgrxmZmZmZmbGvwAAAAAAAAAAOvpugg6IgrxmZmZmZmbGvwAAAAAAAAAAoceTBG7Dpz9mZmZmZmbGvwAAAAAAAAAAlF5aWtlGtz8HvlHiPQrEvwAAAAAAAAAAT+1+j6qtvz9T7X6Pqq2/vwAAAAAAAAAAT+1+j6qtvz9T7X6Pqq2/vwAAAAAAAAAABb5R4j0KxD+YXlpa2Ua3vwAAAAAAAAAAZWZmZmZmxj+rx5MEbsOnvwAAAAAAAAAAZmZmZmZmxj+jTemtaLWIvAAAAAAAAAAA",
+        "shape": [
+         32,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "oJ+fn5+f7z+ZmJiYmJjYP1VVVVVVVdU/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAACEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAQEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "ArrowCircleTip"
+    ],
+    [
+     "get",
+     "m",
+     "base",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_point",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "vector",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_angle",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "length",
+     [],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "ArrowCircleTip length, start angle, style",
+   "results": [
+    {
+     "f64le": "MzMzMzMz07+cPnnnhsCgPAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "MzMzMzMz0z8AAAAAAAAAAAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "MzMzMzMz4z+cPnnnhsCgvAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "BBPKgYvrq7w=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "MzMzMzMz4z8=",
+     "shape": [
+      1
+     ]
+    }
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "ArrowCircleTip",
+       "curves": {
+        "f64le": "AAAAAAAAIEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "oJ+fn5+f7z+ZmJiYmJjYP1VVVVVVVdU/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "mpmZmZmZ2T8=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "MzMzMzMz0z8AAAAAAAAAAAAAAAAAAAAAMzMzMzMz0z9F9BBNXl60PwAAAAAAAAAA4aJqnVkt0T9c4yi7lfPDPwAAAAAAAAAAjxT/eiQnyz+OFP96JCfLPwAAAAAAAAAAjxT/eiQnyz+OFP96JCfLPwAAAAAAAAAAXeMou5Xzwz/gomqdWS3RPwAAAAAAAAAARvQQTV5etD8zMzMzMzPTPwAAAAAAAAAA1dR+cMctdTwzMzMzMzPTPwAAAAAAAAAA1dR+cMctdTwzMzMzMzPTPwAAAAAAAAAAQ/QQTV5etL8zMzMzMzPTPwAAAAAAAAAAXOMou5Xzw7/homqdWS3RPwAAAAAAAAAAjhT/eiQny7+PFP96JCfLPwAAAAAAAAAAjhT/eiQny7+PFP96JCfLPwAAAAAAAAAA4KJqnVkt0b9d4yi7lfPDPwAAAAAAAAAAMzMzMzMz079H9BBNXl60PwAAAAAAAAAAMzMzMzMz07/V1H5wxy2FPAAAAAAAAAAAMzMzMzMz07/V1H5wxy2FPAAAAAAAAAAAMzMzMzMz079C9BBNXl60vwAAAAAAAAAA4aJqnVkt0b9c4yi7lfPDvwAAAAAAAAAAkRT/eiQny7+OFP96JCfLvwAAAAAAAAAAkRT/eiQny7+OFP96JCfLvwAAAAAAAAAAXuMou5Xzw7/gomqdWS3RvwAAAAAAAAAASPQQTV5etL8zMzMzMzPTvwAAAAAAAAAAPz++KKvEj7wzMzMzMzPTvwAAAAAAAAAAPz++KKvEj7wzMzMzMzPTvwAAAAAAAAAAQfQQTV5etD8zMzMzMzPTvwAAAAAAAAAAW+Mou5Xzwz/homqdWS3RvwAAAAAAAAAAjRT/eiQnyz+RFP96JCfLvwAAAAAAAAAAjRT/eiQnyz+RFP96JCfLvwAAAAAAAAAA4KJqnVkt0T9e4yi7lfPDvwAAAAAAAAAAMjMzMzMz0z9J9BBNXl60vwAAAAAAAAAAMzMzMzMz0z/V1H5wxy2VvAAAAAAAAAAA",
+        "shape": [
+         32,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "oJ+fn5+f7z+ZmJiYmJjYP1VVVVVVVdU/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAQEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "ArrowCircleTip",
+     {
+      "color": "#FC6255",
+      "fill_opacity": 0.4,
+      "length": 0.6,
+      "start_angle": 0.5,
+      "stroke_width": 1
+     }
+    ],
+    [
+     "get",
+     "m",
+     "base",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_point",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "vector",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_angle",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "length",
+     [],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "ArrowCircleFilledTip default",
+   "results": [
+    {
+     "f64le": "ZmZmZmZmxr/9i+NYMECavAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "ZmZmZmZmxj8AAAAAAAAAAAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "ZmZmZmZm1j/9i+NYMECaPAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "kIiiiCLAsjw=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "ZmZmZmZm1j8=",
+     "shape": [
+      1
+     ]
+    }
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "ArrowCircleFilledTip",
+       "curves": {
+        "f64le": "AAAAAAAAIEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "oJ+fn5+f7z+ZmJiYmJjYP1VVVVVVVdU/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "ZmZmZmZmxj8AAAAAAAAAAAAAAAAAAAAAZmZmZmZmxj+lx5MEbsOnPwAAAAAAAAAABr5R4j0KxD+WXlpa2Ua3PwAAAAAAAAAAUu1+j6qtvz9Q7X6Pqq2/PwAAAAAAAAAAUu1+j6qtvz9Q7X6Pqq2/PwAAAAAAAAAAl15aWtlGtz8FvlHiPQrEPwAAAAAAAAAAp8eTBG7Dpz9mZmZmZmbGPwAAAAAAAAAAo03prWi1aDxmZmZmZmbGPwAAAAAAAAAAo03prWi1aDxmZmZmZmbGPwAAAAAAAAAApMeTBG7Dp79mZmZmZmbGPwAAAAAAAAAAll5aWtlGt78GvlHiPQrEPwAAAAAAAAAAUO1+j6qtv79S7X6Pqq2/PwAAAAAAAAAAUO1+j6qtv79S7X6Pqq2/PwAAAAAAAAAABb5R4j0KxL+XXlpa2Ua3PwAAAAAAAAAAZmZmZmZmxr+ox5MEbsOnPwAAAAAAAAAAZmZmZmZmxr+jTemtaLV4PAAAAAAAAAAAZmZmZmZmxr+jTemtaLV4PAAAAAAAAAAAZmZmZmZmxr+ix5MEbsOnvwAAAAAAAAAAB75R4j0KxL+WXlpa2Ua3vwAAAAAAAAAAU+1+j6qtv79Q7X6Pqq2/vwAAAAAAAAAAU+1+j6qtv79Q7X6Pqq2/vwAAAAAAAAAAmF5aWtlGt78FvlHiPQrEvwAAAAAAAAAAqceTBG7Dp79mZmZmZmbGvwAAAAAAAAAAOvpugg6IgrxmZmZmZmbGvwAAAAAAAAAAOvpugg6IgrxmZmZmZmbGvwAAAAAAAAAAoceTBG7Dpz9mZmZmZmbGvwAAAAAAAAAAlF5aWtlGtz8HvlHiPQrEvwAAAAAAAAAAT+1+j6qtvz9T7X6Pqq2/vwAAAAAAAAAAT+1+j6qtvz9T7X6Pqq2/vwAAAAAAAAAABb5R4j0KxD+YXlpa2Ua3vwAAAAAAAAAAZWZmZmZmxj+rx5MEbsOnvwAAAAAAAAAAZmZmZmZmxj+jTemtaLWIvAAAAAAAAAAA",
+        "shape": [
+         32,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "oJ+fn5+f7z+ZmJiYmJjYP1VVVVVVVdU/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAQEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "ArrowCircleFilledTip"
+    ],
+    [
+     "get",
+     "m",
+     "base",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_point",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "vector",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_angle",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "length",
+     [],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "ArrowCircleFilledTip length, start angle, style",
+   "results": [
+    {
+     "f64le": "MzMzMzMz07+cPnnnhsCgPAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "MzMzMzMz0z8AAAAAAAAAAAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "MzMzMzMz4z+cPnnnhsCgvAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "BBPKgYvrq7w=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "MzMzMzMz4z8=",
+     "shape": [
+      1
+     ]
+    }
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "ArrowCircleFilledTip",
+       "curves": {
+        "f64le": "AAAAAAAAIEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "oJ+fn5+f7z+ZmJiYmJjYP1VVVVVVVdU/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "mpmZmZmZ2T8=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "MzMzMzMz0z8AAAAAAAAAAAAAAAAAAAAAMzMzMzMz0z9F9BBNXl60PwAAAAAAAAAA4aJqnVkt0T9c4yi7lfPDPwAAAAAAAAAAjxT/eiQnyz+OFP96JCfLPwAAAAAAAAAAjxT/eiQnyz+OFP96JCfLPwAAAAAAAAAAXeMou5Xzwz/gomqdWS3RPwAAAAAAAAAARvQQTV5etD8zMzMzMzPTPwAAAAAAAAAA1dR+cMctdTwzMzMzMzPTPwAAAAAAAAAA1dR+cMctdTwzMzMzMzPTPwAAAAAAAAAAQ/QQTV5etL8zMzMzMzPTPwAAAAAAAAAAXOMou5Xzw7/homqdWS3RPwAAAAAAAAAAjhT/eiQny7+PFP96JCfLPwAAAAAAAAAAjhT/eiQny7+PFP96JCfLPwAAAAAAAAAA4KJqnVkt0b9d4yi7lfPDPwAAAAAAAAAAMzMzMzMz079H9BBNXl60PwAAAAAAAAAAMzMzMzMz07/V1H5wxy2FPAAAAAAAAAAAMzMzMzMz07/V1H5wxy2FPAAAAAAAAAAAMzMzMzMz079C9BBNXl60vwAAAAAAAAAA4aJqnVkt0b9c4yi7lfPDvwAAAAAAAAAAkRT/eiQny7+OFP96JCfLvwAAAAAAAAAAkRT/eiQny7+OFP96JCfLvwAAAAAAAAAAXuMou5Xzw7/gomqdWS3RvwAAAAAAAAAASPQQTV5etL8zMzMzMzPTvwAAAAAAAAAAPz++KKvEj7wzMzMzMzPTvwAAAAAAAAAAPz++KKvEj7wzMzMzMzPTvwAAAAAAAAAAQfQQTV5etD8zMzMzMzPTvwAAAAAAAAAAW+Mou5Xzwz/homqdWS3RvwAAAAAAAAAAjRT/eiQnyz+RFP96JCfLvwAAAAAAAAAAjRT/eiQnyz+RFP96JCfLvwAAAAAAAAAA4KJqnVkt0T9e4yi7lfPDvwAAAAAAAAAAMjMzMzMz0z9J9BBNXl60vwAAAAAAAAAAMzMzMzMz0z/V1H5wxy2VvAAAAAAAAAAA",
+        "shape": [
+         32,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "oJ+fn5+f7z+ZmJiYmJjYP1VVVVVVVdU/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAQEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "ArrowCircleFilledTip",
+     {
+      "color": "#FC6255",
+      "fill_opacity": 0.4,
+      "length": 0.6,
+      "start_angle": 0.5,
+      "stroke_width": 1
+     }
+    ],
+    [
+     "get",
+     "m",
+     "base",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_point",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "vector",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_angle",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "length",
+     [],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "ArrowSquareTip default",
+   "results": [
+    {
+     "f64le": "ZmZmZmZmxr9mZmZmZmbGvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "ZmZmZmZmxj9mZmZmZmbGPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "ZmZmZmZm1j9mZmZmZmbWPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "GC1EVPsh6T8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "Ue1+j6qt3z8=",
+     "shape": [
+      1
+     ]
+    }
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "ArrowSquareTip",
+       "curves": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "ZmZmZmZmxj9mZmZmZmbGPwAAAAAAAAAA4N3d3d3drT9mZmZmZmbGPwAAAAAAAAAA293d3d3drb9mZmZmZmbGPwAAAAAAAAAAZmZmZmZmxr9mZmZmZmbGPwAAAAAAAAAAZmZmZmZmxr9mZmZmZmbGPwAAAAAAAAAAZmZmZmZmxr/g3d3d3d2tPwAAAAAAAAAAZmZmZmZmxr/b3d3d3d2tvwAAAAAAAAAAZmZmZmZmxr9mZmZmZmbGvwAAAAAAAAAAZmZmZmZmxr9mZmZmZmbGvwAAAAAAAAAA4N3d3d3drb9mZmZmZmbGvwAAAAAAAAAA293d3d3drT9mZmZmZmbGvwAAAAAAAAAAZmZmZmZmxj9mZmZmZmbGvwAAAAAAAAAAZmZmZmZmxj9mZmZmZmbGvwAAAAAAAAAAZmZmZmZmxj/g3d3d3d2tvwAAAAAAAAAAZmZmZmZmxj/b3d3d3d2tPwAAAAAAAAAAZmZmZmZmxj9mZmZmZmbGPwAAAAAAAAAA",
+        "shape": [
+         16,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAACEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAMEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "ArrowSquareTip"
+    ],
+    [
+     "get",
+     "m",
+     "base",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_point",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "vector",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_angle",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "length",
+     [],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "ArrowSquareTip length, start angle, style",
+   "results": [
+    {
+     "f64le": "MzMzMzMz078zMzMzMzPTvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "MzMzMzMz0z8zMzMzMzPTPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "MzMzMzMz4z8zMzMzMzPjPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "GC1EVPsh6T8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "jxT/eiQn6z8=",
+     "shape": [
+      1
+     ]
+    }
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "ArrowSquareTip",
+       "curves": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "oJ+fn5+f7z+ZmJiYmJjYP1VVVVVVVdU/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "mpmZmZmZ2T8=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "MzMzMzMz0z8zMzMzMzPTPwAAAAAAAAAAm5mZmZmZuT8zMzMzMzPTPwAAAAAAAAAAmJmZmZmZub8zMzMzMzPTPwAAAAAAAAAAMzMzMzMz078zMzMzMzPTPwAAAAAAAAAAMzMzMzMz078zMzMzMzPTPwAAAAAAAAAAMzMzMzMz07+bmZmZmZm5PwAAAAAAAAAAMzMzMzMz07+YmZmZmZm5vwAAAAAAAAAAMzMzMzMz078zMzMzMzPTvwAAAAAAAAAAMzMzMzMz078zMzMzMzPTvwAAAAAAAAAAm5mZmZmZub8zMzMzMzPTvwAAAAAAAAAAmJmZmZmZuT8zMzMzMzPTvwAAAAAAAAAAMzMzMzMz0z8zMzMzMzPTvwAAAAAAAAAAMzMzMzMz0z8zMzMzMzPTvwAAAAAAAAAAMzMzMzMz0z+bmZmZmZm5vwAAAAAAAAAAMzMzMzMz0z+YmZmZmZm5PwAAAAAAAAAAMzMzMzMz0z8zMzMzMzPTPwAAAAAAAAAA",
+        "shape": [
+         16,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "oJ+fn5+f7z+ZmJiYmJjYP1VVVVVVVdU/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAMEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "ArrowSquareTip",
+     {
+      "color": "#FC6255",
+      "fill_opacity": 0.4,
+      "length": 0.6,
+      "start_angle": 0.5,
+      "stroke_width": 1
+     }
+    ],
+    [
+     "get",
+     "m",
+     "base",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_point",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "vector",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_angle",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "length",
+     [],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "ArrowSquareFilledTip default",
+   "results": [
+    {
+     "f64le": "ZmZmZmZmxr9mZmZmZmbGvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "ZmZmZmZmxj9mZmZmZmbGPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "ZmZmZmZm1j9mZmZmZmbWPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "GC1EVPsh6T8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "Ue1+j6qt3z8=",
+     "shape": [
+      1
+     ]
+    }
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "ArrowSquareFilledTip",
+       "curves": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "ZmZmZmZmxj9mZmZmZmbGPwAAAAAAAAAA4N3d3d3drT9mZmZmZmbGPwAAAAAAAAAA293d3d3drb9mZmZmZmbGPwAAAAAAAAAAZmZmZmZmxr9mZmZmZmbGPwAAAAAAAAAAZmZmZmZmxr9mZmZmZmbGPwAAAAAAAAAAZmZmZmZmxr/g3d3d3d2tPwAAAAAAAAAAZmZmZmZmxr/b3d3d3d2tvwAAAAAAAAAAZmZmZmZmxr9mZmZmZmbGvwAAAAAAAAAAZmZmZmZmxr9mZmZmZmbGvwAAAAAAAAAA4N3d3d3drb9mZmZmZmbGvwAAAAAAAAAA293d3d3drT9mZmZmZmbGvwAAAAAAAAAAZmZmZmZmxj9mZmZmZmbGvwAAAAAAAAAAZmZmZmZmxj9mZmZmZmbGvwAAAAAAAAAAZmZmZmZmxj/g3d3d3d2tvwAAAAAAAAAAZmZmZmZmxj/b3d3d3d2tPwAAAAAAAAAAZmZmZmZmxj9mZmZmZmbGPwAAAAAAAAAA",
+        "shape": [
+         16,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAMEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "ArrowSquareFilledTip"
+    ],
+    [
+     "get",
+     "m",
+     "base",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_point",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "vector",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_angle",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "length",
+     [],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "ArrowSquareFilledTip length, start angle, style",
+   "results": [
+    {
+     "f64le": "MzMzMzMz078zMzMzMzPTvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "MzMzMzMz0z8zMzMzMzPTPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "MzMzMzMz4z8zMzMzMzPjPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "GC1EVPsh6T8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "jxT/eiQn6z8=",
+     "shape": [
+      1
+     ]
+    }
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "ArrowSquareFilledTip",
+       "curves": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "oJ+fn5+f7z+ZmJiYmJjYP1VVVVVVVdU/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "mpmZmZmZ2T8=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "MzMzMzMz0z8zMzMzMzPTPwAAAAAAAAAAm5mZmZmZuT8zMzMzMzPTPwAAAAAAAAAAmJmZmZmZub8zMzMzMzPTPwAAAAAAAAAAMzMzMzMz078zMzMzMzPTPwAAAAAAAAAAMzMzMzMz078zMzMzMzPTPwAAAAAAAAAAMzMzMzMz07+bmZmZmZm5PwAAAAAAAAAAMzMzMzMz07+YmZmZmZm5vwAAAAAAAAAAMzMzMzMz078zMzMzMzPTvwAAAAAAAAAAMzMzMzMz078zMzMzMzPTvwAAAAAAAAAAm5mZmZmZub8zMzMzMzPTvwAAAAAAAAAAmJmZmZmZuT8zMzMzMzPTvwAAAAAAAAAAMzMzMzMz0z8zMzMzMzPTvwAAAAAAAAAAMzMzMzMz0z8zMzMzMzPTvwAAAAAAAAAAMzMzMzMz0z+bmZmZmZm5vwAAAAAAAAAAMzMzMzMz0z+YmZmZmZm5PwAAAAAAAAAAMzMzMzMz0z8zMzMzMzPTPwAAAAAAAAAA",
+        "shape": [
+         16,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "oJ+fn5+f7z+ZmJiYmJjYP1VVVVVVVdU/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAMEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "ArrowSquareFilledTip",
+     {
+      "color": "#FC6255",
+      "fill_opacity": 0.4,
+      "length": 0.6,
+      "start_angle": 0.5,
+      "stroke_width": 1
+     }
+    ],
+    [
+     "get",
+     "m",
+     "base",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_point",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "vector",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_angle",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "length",
+     [],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "StealthTip default",
+   "results": [
+    {
+     "f64le": "NTMzMzMz2D9mZmZmZmZ2vAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "NDMzMzMz3z8AAAAAAAAAAAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "/P//////uz9mZmZmZmZ2PAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "nZmZmZmZqTw=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "ZGZmZmZmxj8=",
+     "shape": [
+      1
+     ]
+    }
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "StealthTip",
+       "curves": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "NDMzMzMz3z8AAAAAAAAAAAAAAAAAAAAAeHd3d3d32z/d3d3d3d2dPwAAAAAAAAAAvLu7u7u71z/d3d3d3d2tPwAAAAAAAAAAAAAAAAAA1D9mZmZmZma2PwAAAAAAAAAAAAAAAAAA1D9mZmZmZma2PwAAAAAAAAAAZ2ZmZmZm1T/e3d3d3d2tPwAAAAAAAAAAzczMzMzM1j/e3d3d3d2dPwAAAAAAAAAANDMzMzMz2D8AAAAAAAAAAAAAAAAAAAAANDMzMzMz2D8AAAAAAAAAAAAAAAAAAAAAzczMzMzM1j/d3d3d3d2dvwAAAAAAAAAAZ2ZmZmZm1T/d3d3d3d2tvwAAAAAAAAAAAAAAAAAA1D9mZmZmZma2vwAAAAAAAAAAAAAAAAAA1D9mZmZmZma2vwAAAAAAAAAAvLu7u7u71z/e3d3d3d2tvwAAAAAAAAAAeHd3d3d32z/e3d3d3d2dvwAAAAAAAAAANDMzMzMz3z8AAAAAAAAAAAAAAAAAAAAA",
+        "shape": [
+         16,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAACEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAMEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "StealthTip"
+    ],
+    [
+     "get",
+     "m",
+     "base",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_point",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "vector",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_angle",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "length",
+     [],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "StealthTip length, start angle, style",
+   "results": [
+    {
+     "f64le": "zczMzMzM1D8AAAAAAAAAAAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "ZmZmZmZm5j8AAAAAAAAAAAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "////////1z8AAAAAAAAAAAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "MzMzMzMz4z8=",
+     "shape": [
+      1
+     ]
+    }
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "StealthTip",
+       "curves": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "oJ+fn5+f7z+ZmJiYmJjYP1VVVVVVVdU/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "mpmZmZmZ2T8=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "ZmZmZmZm5j8AAAAAAAAAAAAAAAAAAAAAAAAAAAAA4D+YmZmZmZm5PwAAAAAAAAAANDMzMzMz0z+YmZmZmZnJPwAAAAAAAAAAnJmZmZmZuT8zMzMzMzPTPwAAAAAAAAAAnJmZmZmZuT8zMzMzMzPTPwAAAAAAAAAAZ2ZmZmZmxj+amZmZmZnJPwAAAAAAAAAAAAAAAAAA0D+amZmZmZm5PwAAAAAAAAAAzczMzMzM1D8AAAAAAAAAAAAAAAAAAAAAzczMzMzM1D8AAAAAAAAAAAAAAAAAAAAAAAAAAAAA0D+YmZmZmZm5vwAAAAAAAAAAaWZmZmZmxj+YmZmZmZnJvwAAAAAAAAAAnJmZmZmZuT8zMzMzMzPTvwAAAAAAAAAAnJmZmZmZuT8zMzMzMzPTvwAAAAAAAAAANDMzMzMz0z+amZmZmZnJvwAAAAAAAAAAAAAAAAAA4D+amZmZmZm5vwAAAAAAAAAAZmZmZmZm5j8AAAAAAAAAAAAAAAAAAAAA",
+        "shape": [
+         16,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "oJ+fn5+f7z+ZmJiYmJjYP1VVVVVVVdU/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAMEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "StealthTip",
+     {
+      "color": "#FC6255",
+      "fill_opacity": 0.4,
+      "length": 0.6,
+      "start_angle": 0.5,
+      "stroke_width": 1
+     }
+    ],
+    [
+     "get",
+     "m",
+     "base",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_point",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "vector",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_angle",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "length",
+     [],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "ArrowTriangleTip width",
+   "results": [
+    {
+     "f64le": "AgAAAACApTwAAAAAAPC0vAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "/f//////37+xsqYn2Rq2vAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAA4L8QK2t6kq1yvAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "GC1EVPshCcA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAA4D8=",
+     "shape": [
+      1
+     ]
+    }
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "ArrowTriangleTip",
+       "curves": {
+        "f64le": "AAAAAAAACEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "/f//////37+xsqYn2Rq2vAAAAAAAAAAAUlVVVVVV1b9sERERERGRvwAAAAAAAAAAVFVVVVVVxb9BERERERGhvwAAAAAAAAAAAAAAAAAAgDzKmZmZmZmpvwAAAAAAAAAAAAAAAAAAgDzKmZmZmZmpvwAAAAAAAAAAAAAAAAAAqDxzERERERGRvwAAAAAAAAAAAAAAAAAAqDyxEBERERGRPwAAAAAAAAAAAAAAAAAAqDxqmZmZmZmpPwAAAAAAAAAAAAAAAAAAqDxqmZmZmZmpPwAAAAAAAAAAUFVVVVVVxb/jEBERERGhPwAAAAAAAAAAUlVVVVVV1b+3EBERERGRPwAAAAAAAAAA/f//////37+xsqYn2Rq2vAAAAAAAAAAA",
+        "shape": [
+         12,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAACEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAKEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "ArrowTriangleTip",
+     {
+      "length": 0.5,
+      "width": 0.1
+     }
+    ],
+    [
+     "get",
+     "m",
+     "base",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_point",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "vector",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_angle",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "length",
+     [],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "ArrowTriangleFilledTip width",
+   "results": [
+    {
+     "f64le": "LDMzMzMzs78AAAAAAIC/vAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "MDMzMzMz279FYNDbLUKpvAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "ZWZmZmZm1r/ezxcS6d6yPAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "Fy1EVPshCUA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "ZWZmZmZm1j8=",
+     "shape": [
+      1
+     ]
+    }
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "ArrowTriangleFilledTip",
+       "curves": {
+        "f64le": "AAAAAAAACEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "MDMzMzMz279FYNDbLUKpvAAAAAAAAAAAuru7u7u707+rmZmZmZm5vwAAAAAAAAAAh4iIiIiIyL+kmZmZmZnJvwAAAAAAAAAAMjMzMzMzs785MzMzMzPTvwAAAAAAAAAAMjMzMzMzs785MzMzMzPTvwAAAAAAAAAALjMzMzMzs7+1mZmZmZm5vwAAAAAAAAAALDMzMzMzs7+AmZmZmZm5PwAAAAAAAAAAJjMzMzMzs78tMzMzMzPTPwAAAAAAAAAAJjMzMzMzs78tMzMzMzPTPwAAAAAAAAAAgoiIiIiIyL+RmZmZmZnJPwAAAAAAAAAAubu7u7u707+KmZmZmZm5PwAAAAAAAAAAMDMzMzMz279FYNDbLUKpvAAAAAAAAAAA",
+        "shape": [
+         12,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAKEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "ArrowTriangleFilledTip",
+     {
+      "width": 0.6
+     }
+    ],
+    [
+     "get",
+     "m",
+     "base",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_point",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "vector",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "tip_angle",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "length",
+     [],
+     {}
+    ]
+   ]
+  }
+ ],
+ "generator": "tests/parity/generators/v4_tips.py",
+ "manim": "0.20.1"
+}
