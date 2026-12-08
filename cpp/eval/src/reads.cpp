@@ -320,7 +320,8 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
           std::vector<std::uint32_t> sub;
           subtree(e.node(), children, sub);
           for (std::uint32_t m : sub) {
-            for (S::PropertyId p : kGeometryProps) of_property(m, p, t);
+            for (S::PropertyId p : kGeometryProps)
+              if (p != S::PropertyId::MorphProgress) of_property(m, p, t);  // SCRATCH (never pushed)
             of_roots(roots.of_geometry(m), t);
             of_world(m, t);
           }
