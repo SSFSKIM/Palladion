@@ -112,20 +112,19 @@ class Scene:
         gone = {id(f) for m in mobjects for f in m.get_family()}
         edits: list = []
 
-        removed = {id(m) for m in mobjects}
-
         def take_out(owner) -> None:
-            """Prunes the surviving graph's links to what is removed, without descending
-            into a removed branch, which stays whole and reusable."""
+            """Prunes the surviving graph's links to what is removed, following only links
+            that survive, so a removed branch (reached through any alias) stays whole and
+            reusable."""
             seen, stack = set(), [owner]
             while stack:
                 h = stack.pop()
-                if id(h) in seen or id(h) in removed:
+                if id(h) in seen:
                     continue
                 seen.add(id(h))
                 if any(id(m) in gone for m in h.submobjects):
                     edits.append((h, h.submobjects))
-                stack.extend(h.submobjects)
+                stack.extend(m for m in h.submobjects if id(m) not in gone)
 
         def keep(handles) -> list:
             out = []

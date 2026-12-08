@@ -314,3 +314,16 @@ def test_scene_remove_of_a_nested_owner_leaves_it_whole_and_reusable() -> None:
     again.add(child)
     assert keys(again.root) == ["child"]
     s.to_wire()
+
+
+def test_scene_remove_through_an_alias_leaves_the_removed_branch_whole() -> None:
+    p = tri("p")
+    g = VGroup(p)
+    child = InWorld(g, key="child")
+    outer = InWorld(child, g, tri("c"), key="outer")
+    s = Scene()
+    s.add(outer)
+    s.remove(child)
+    assert list(g) == [p] and child.submobjects == [g] and keys(child.node) == ["p"]
+    assert keys(outer.node) == ["c"]
+    s.to_wire()
