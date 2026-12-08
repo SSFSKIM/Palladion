@@ -186,7 +186,8 @@ uint32_t renderFrames(Device& d, size_t& afterWarmup, size_t& atEnd) {
             d.destroy(stepGroup);
             // After frame f, word x holds the sum over frames 0..f of (frame + 1 + x).
             const uint32_t n = f + 1;
-            frames.release(k, serial, [&wrong, &s, n] {
+            frames.release(k, serial, [&wrong, &s, n](SubmitOutcome o) {
+                EXPECT_EQ(o, SubmitOutcome::Completed);
                 bool ok = true;
                 for (uint32_t x = 0; x < kWords; ++x) ok = ok && s.wordsMapped[x] == n * (n + 1) / 2 + n * x;
                 for (uint32_t x = 0; x < kSize; ++x) {

@@ -301,6 +301,7 @@ struct VkEnc final : CommandEncoder {
     VkNative np;
     PassRules rules;
     std::vector<Use> uses;
+    std::vector<Buffer*> readbackWrites;  // detail::noteReadbackWrites
     Derived derived;
     std::vector<QueueWait> waits;   // on the other queue's batches
     SyncLocal hostWrites;           // the producers of host-readable buffers' contents (several resources)
@@ -346,7 +347,7 @@ void setName(VkDevice dev, PFN_vkSetDebugUtilsObjectNameEXT fn, VkObjectType typ
     fn(dev, &ni);
 }
 
-class VkDev final : public Device {
+class VkDev final : public DeviceBase {
 public:
     Errors errors;
     Caps caps_;
@@ -475,7 +476,7 @@ public:
     // notifyCompleted
     std::mutex notifyMutex;
     std::condition_variable notifyCv;
-    std::multimap<SubmitSerial, std::function<void()>> callbacks;
+    std::multimap<SubmitSerial, std::function<void(SubmitOutcome)>> callbacks;
     bool stopping = false;
     std::thread notifier;
 
@@ -561,6 +562,7 @@ public:
             vkDestroyBuffer(d, buf, nullptr);
             vkFreeMemory(d, mem, nullptr);
         });
+        if (open) std::erase(open->readbackWrites, b);
         delete x;
     }
     void destroy(Sampler* s) override {
@@ -700,12 +702,29 @@ public:
         }
         return r == VK_SUCCESS;
     }
-    void wait(SubmitSerial s) override {
+    void settle(SubmitSerial s) override {
         if (completed(s)) return;
         waitFor(s, UINT64_MAX);
         completed(s);
     }
-    void notifyCompleted(SubmitSerial s, std::function<void()> fn) override {
+    // Core Vulkan reports no error for one submission: a fault loses the device, and the wait that sees it aborts
+    // (waitFor), as does a submission the queue refuses (VK_CHECK on vkQueueSubmit2). So the failures here are the
+    // test hook's only (C1 K2.g).
+    std::mutex failedMutex;
+    std::map<SubmitSerial, std::string> failed;
+    std::optional<std::string> failure(SubmitSerial s) override {
+        std::lock_guard lock(failedMutex);
+        const auto f = failed.find(s);
+        return f == failed.end() ? std::nullopt : std::optional<std::string>(f->second);
+    }
+    void injectFailure(SubmitSerial s) override {
+        const std::string message = "submission " + std::to_string(s) + ": injected failure";
+        errors.report("vulkan: %s", message.c_str());
+        std::lock_guard lock(failedMutex);
+        failed.emplace(s, "vulkan: " + message);
+    }
+    Errors& errorSink() override { return errors; }
+    void notifyCompleted(SubmitSerial s, std::function<void(SubmitOutcome)> fn) override {
         {
             std::lock_guard lock(notifyMutex);
             callbacks.emplace(s, std::move(fn));
@@ -721,6 +740,7 @@ public:
             errors.report("mapRead: buffer '%s' was not created with readback usage", b ? b->desc.label : "(null)");
             return nullptr;
         }
+        if (refuseRead(x->sync.writtenBy, b->desc.label)) return nullptr;
         return x->mapped;
     }
     bool readTimestamps(SubmitSerial s, std::span<uint64_t> out) override {
@@ -729,6 +749,7 @@ public:
             errors.report("readTimestamps: submission %llu has not completed", (unsigned long long)s);
             return false;
         }
+        if (refuseTimestamps(s)) return false;
         collect();
         if (!timestamps.read(s, out)) {
             errors.report("readTimestamps: submission %llu has no %zu timestamps (or they expired)",
@@ -1244,10 +1265,11 @@ void VkDev::notifyLoop() {
         const SubmitSerial v = refreshCompleted();
         lock.lock();
         while (!callbacks.empty() && callbacks.begin()->first <= v) {
+            const SubmitSerial done = callbacks.begin()->first;
             auto fn = std::move(callbacks.begin()->second);
             callbacks.erase(callbacks.begin());
             lock.unlock();
-            fn();
+            fn(failure(done) ? SubmitOutcome::Failed : SubmitOutcome::Completed);
             lock.lock();
         }
         if (stopping && callbacks.empty()) return;
@@ -2190,10 +2212,11 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
     batches.push_back({e->id, e->queue, serial});
     for (VkBuf* b : e->handedOff) b->sync.heldFrom = serial;
     for (VkBuf* b : e->takenBack) b->sync.reacquiring = false;
+    for (Buffer* b : e->readbackWrites) static_cast<VkBuf*>(b)->sync.writtenBy = serial;
     for (auto it = garbage.rbegin(); it != garbage.rend() && !it->serial; ++it) it->serial = serial;
     open = nullptr;
     delete e;
-    if (oracle()) wait(serial);  // one frame in flight
+    if (oracle()) settle(serial);  // one frame in flight
     return serial;
 }
 
@@ -2244,6 +2267,7 @@ bool VkEnc::barrier(const char* what) {
     // An exported buffer is the main queue's: refused in a copy-only encoder whichever queue runs it (oracle mode or a
     // device without a copy queue runs copy-only encoders on the main queue).
     if (!admitUses(dev->errors, uses, stateOf, what, copyOnly)) return false;
+    noteReadbackWrites(readbackWrites, uses);
     dev->tally([](SyncCounters& k) { ++k.passes; });
     if (dev->oracle()) {
         oracleBarrier(what);

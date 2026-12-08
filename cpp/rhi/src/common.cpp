@@ -1,9 +1,11 @@
 #include "common.h"
 
 #include "palladion/rhi/shader.h"
+#include "palladion/rhi/testing.h"
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <unordered_map>
 
@@ -1188,6 +1190,29 @@ bool checkEntryBindings(Errors& err, const char* pipeline, const ShaderEntryPoin
     return true;
 }
 
+bool DeviceBase::refuseRead(SubmitSerial writtenBy, const char* label) {
+    if (!writtenBy || !completed(writtenBy)) return false;
+    const std::optional<std::string> f = failure(writtenBy);
+    if (!f) return false;
+    errorSink().report("mapRead: buffer '%s' was last written by submission %llu, which failed (%s): nothing of it is "
+                       "read", label, (unsigned long long)writtenBy, f->c_str());
+    return true;
+}
+
+bool DeviceBase::refuseTimestamps(SubmitSerial s) {
+    const std::optional<std::string> f = failure(s);
+    if (!f) return false;
+    errorSink().report("readTimestamps: submission %llu failed (%s)", (unsigned long long)s, f->c_str());
+    return true;
+}
+
+void noteReadbackWrites(std::vector<Buffer*>& out, std::span<const Use> merged) {
+    for (const Use& u : merged)
+        if (u.buffer && u.write && (u.buffer->desc.usage & kBufReadback) &&
+            std::find(out.begin(), out.end(), u.buffer) == out.end())
+            out.push_back(u.buffer);
+}
+
 void TimestampHistory::add(SubmitSerial s, std::vector<uint64_t> ns) {
     if (ring_.size() < kKeep) {
         ring_.emplace_back(s, std::move(ns));
@@ -1210,3 +1235,16 @@ bool TimestampHistory::read(SubmitSerial s, std::span<uint64_t> out) const {
 
 }  // namespace detail
 }  // namespace palladion::rhi
+
+namespace palladion::rhi::testing {
+
+void failSubmission(Device& device, SubmitSerial serial) {
+    auto* d = dynamic_cast<detail::DeviceBase*>(&device);
+    if (!d) {
+        std::fprintf(stderr, "[rhi] testing::failSubmission: not a backend's device\n");
+        std::abort();
+    }
+    d->injectFailure(serial);
+}
+
+}  // namespace palladion::rhi::testing

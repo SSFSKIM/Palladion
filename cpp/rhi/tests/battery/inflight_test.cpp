@@ -165,7 +165,8 @@ Frames render(Device& d, const Config& cfg) {
                 c->copyTextureToBuffer(s.post, s.readback, 0, kRowBytes);
                 last = d.submit(c);
             }
-            fs.release(k, last, [&run, &retired, f, bytes = s.bytes] {
+            fs.release(k, last, [&run, &retired, f, bytes = s.bytes](SubmitOutcome o) {
+                EXPECT_EQ(o, SubmitOutcome::Completed);
                 run.frames[f].assign(bytes, bytes + kFrameBytes);
                 retired.fetch_add(1);
             });

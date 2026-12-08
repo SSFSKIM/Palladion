@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -286,6 +287,7 @@ struct SyncState {
     bool held = false;         // handed off (CommandEncoder::handOff), not yet taken back
     bool reacquiring = false;  // taken back by the open encoder, which is not yet submitted
     SubmitSerial heldFrom = 0; // the submission that handed it off (0: not yet submitted)
+    SubmitSerial writtenBy = 0;  // a readback buffer: the last submission a pass or copy of which wrote it (0: none)
     // The open encoder's use of the resource, for an upload recorded after it (uploads run before the encoder).
     uint64_t encoderBatch = 0;
     SyncCore beforeEncoder;  // the state before the encoder's first use
@@ -445,6 +447,31 @@ private:
     bool indexSet_ = false;
     bool depthReadOnly_ = false;
 };
+
+// What both backends add to Device: each submission's outcome (C1 K2.g). wait is settle followed by the outcome, so a
+// failed submission throws at the one gate every reader of its results passes.
+class DeviceBase : public Device {
+public:
+    void wait(SubmitSerial s) final {
+        if (!s) return;
+        settle(s);
+        if (std::optional<std::string> f = failure(s)) throw SubmissionFailed(s, *f);
+    }
+    // After completed(s): its failure's message (already reported through Errors), or nullopt if it completed. On Metal
+    // this waits, bounded, for the submission's commit feedback; feedback that never arrives counts as a failure.
+    virtual std::optional<std::string> failure(SubmitSerial) = 0;
+    // testing::failSubmission: the submission fails as if the GPU had reported an error for it.
+    virtual void injectFailure(SubmitSerial) = 0;
+    // mapRead's refusal: the readback buffer's last writer (`writtenBy`, 0: none) has completed and failed. Reports it.
+    bool refuseRead(SubmitSerial writtenBy, const char* label);
+    // readTimestamps' refusal of a failed submission. Reports it.
+    bool refuseTimestamps(SubmitSerial);
+    virtual Errors& errorSink() = 0;
+};
+
+// The readback buffers (kBufReadback) an encoder's passes and copies write: at submit each is marked written by the
+// submission (mapRead refuses it once that one has failed). After admitUses, from the merged uses.
+void noteReadbackWrites(std::vector<Buffer*>& out, std::span<const Use> merged);
 
 // Backend entry points (each defined in its backend's translation units; absent backends return null).
 std::unique_ptr<Device> createVulkanDevice(const DeviceOptions&);

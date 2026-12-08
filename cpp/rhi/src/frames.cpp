@@ -27,12 +27,12 @@ FrameSlots::~FrameSlots() { drain(); }
 uint32_t FrameSlots::acquire() {
     const uint32_t slot = next_;
     next_ = (next_ + 1) % slots();
-    if (serials_[slot]) dev_.wait(serials_[slot]);
+    if (serials_[slot]) dev_.settle(serials_[slot]);  // reuse orders only: the frame's reader checked its outcome
     retiring_->waitFor(slot);
     return slot;
 }
 
-void FrameSlots::release(uint32_t slot, SubmitSerial last, std::function<void()> retired) {
+void FrameSlots::release(uint32_t slot, SubmitSerial last, std::function<void(SubmitOutcome)> retired) {
     serials_[slot] = last;
     last_ = std::max(last_, last);
     if (!retired) return;
@@ -40,8 +40,8 @@ void FrameSlots::release(uint32_t slot, SubmitSerial last, std::function<void()>
         std::lock_guard lock(retiring_->mutex);
         retiring_->pending[slot] = true;
     }
-    dev_.notifyCompleted(last, [r = retiring_, slot, fn = std::move(retired)] {
-        fn();
+    dev_.notifyCompleted(last, [r = retiring_, slot, fn = std::move(retired)](SubmitOutcome outcome) {
+        fn(outcome);
         {
             std::lock_guard lock(r->mutex);
             r->pending[slot] = false;
@@ -51,7 +51,7 @@ void FrameSlots::release(uint32_t slot, SubmitSerial last, std::function<void()>
 }
 
 void FrameSlots::drain() {
-    if (last_) dev_.wait(last_);
+    if (last_) dev_.settle(last_);
     for (uint32_t s = 0; s < slots(); ++s) retiring_->waitFor(s);
 }
 

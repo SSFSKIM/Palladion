@@ -92,6 +92,21 @@ struct Pool {
     ~Pool() { objc_autoreleasePoolPop(token); }
 };
 
+// How long a reader waits for a completed submission's commit feedback before it counts the submission as failed
+// (Device::wait, notifyCompleted's outcome, mapRead; C1 K2.g). Worst delay measured: see FEEDBACK_BOUND_MEASURED.
+constexpr std::chrono::seconds kFeedbackBound{10};
+
+// The longest a reader has waited for feedback in this process, and how many waits there were, for measuring the
+// bound: printed when a device is destroyed under PALLADION_RHI_FEEDBACK_STATS=1.
+std::atomic<int64_t> gFeedbackDelayMaxNs{0};
+std::atomic<uint64_t> gFeedbackWaits{0};
+void noteFeedbackDelay(std::chrono::steady_clock::duration d) {
+    const int64_t ns = std::chrono::duration_cast<std::chrono::nanoseconds>(d).count();
+    gFeedbackWaits.fetch_add(1, std::memory_order_relaxed);
+    int64_t m = gFeedbackDelayMaxNs.load(std::memory_order_relaxed);
+    while (ns > m && !gFeedbackDelayMaxNs.compare_exchange_weak(m, ns, std::memory_order_relaxed)) {}
+}
+
 constexpr NSUInteger kVertexSlotBase = 20;  // argument-table buffer slots 0..3 hold bind groups, 20.. vertex buffers
 static_assert(kVertexSlotBase + kMaxVertexBuffers <= 31);
 constexpr uint64_t kBindArenaBytes = 4ull << 20;
@@ -292,6 +307,7 @@ struct MtlEnc final : CommandEncoder {
     uint32_t timestampCount = 0;
     std::vector<id<MTL4CommandBuffer>> ended;  // command buffers a timestamp ended, in order, before `cmd`
     std::vector<std::string> labels;           // the first passes' labels, for GPU errors
+    std::vector<Buffer*> readbackWrites;       // detail::noteReadbackWrites
     bool moreLabels = false;
     void noteLabel(const char* label) {
         if (!label || !*label || std::find(labels.begin(), labels.end(), label) != labels.end()) return;
@@ -333,9 +349,15 @@ struct MtlEnc final : CommandEncoder {
     // runs after the writes.
     void settleTables(std::span<BindGroup* const> groups);
     void markTablesPending(std::span<BindGroup* const> groups, uint32_t stages);
+    // admitUses, and the readback buffers the admitted uses write (their writer is the submission).
+    bool admit(std::vector<Use>& uses, const char* label) {
+        if (!admitUses(errors(), uses, stateOf, label, false)) return false;
+        noteReadbackWrites(readbackWrites, uses);
+        return true;
+    }
     // A compute encoder for a copy, or nil when its uses are refused (admitUses).
     id<MTL4ComputeCommandEncoder> copyEncoder(const char* label, std::vector<Use>& uses) {
-        if (!admitUses(errors(), uses, stateOf, label, false)) return nil;
+        if (!admit(uses, label)) return nil;
         id<MTL4ComputeCommandEncoder> ce = [cmd computeCommandEncoder];
         ce.label = str(label);
         noteLabel(label);
@@ -355,7 +377,7 @@ struct MtlEnc final : CommandEncoder {
     void takeBack(Buffer*) override;
 };
 
-class MtlDev final : public Device {
+class MtlDev final : public DeviceBase {
 public:
     Errors errors;
     Caps caps_;
@@ -522,8 +544,11 @@ public:
             delete open;
             open = nullptr;
         }
-        if (lastSerial) wait(lastSerial);
+        if (lastSerial) settle(lastSerial);
         drainFeedback(lastSerial);  // the GPU errors of every submission
+        if (const char* v = std::getenv("PALLADION_RHI_FEEDBACK_STATS"); v && *v == '1')
+            std::fprintf(stderr, "[rhi][metal] feedback waits %llu, longest %.3f ms\n",
+                         (unsigned long long)gFeedbackWaits.load(), double(gFeedbackDelayMaxNs.load()) / 1e6);
         collect();
         // A device that never submitted is awaited too: Metal's submission queue can still hold its command queue (an
         // open pass's device, measured at load). Its counts settle within a few microseconds, 0.7 ms with a pass open.
@@ -571,15 +596,39 @@ public:
             std::this_thread::sleep_for(std::chrono::microseconds(100));
     }
 
-    // Commit feedback (GPU errors) arrives on a Metal thread after the submission completes, one per SubmitSerial. The
-    // handlers share this state with the device and own it with it, so a handler that arrives after a drain gave up
-    // (or after the device is gone) touches nothing else; the errors it carries reach `errors` at the next drain.
+    // Commit feedback (GPU errors) arrives on a Metal thread after the submission completes, one per committed
+    // command buffer, each naming its SubmitSerial. The handlers share this state with the device and own it with it,
+    // so a handler that arrives after a drain gave up (or after the device is gone) touches nothing else; the errors it
+    // carries reach `errors` at the next drain. A submission's outcome (C1 K2.g) is known once all its command
+    // buffers' feedback is in: the shared event can be signalled before the feedback arrives, so a reader waits for it.
     struct Feedback {
         std::mutex mutex;
         std::condition_variable cv;
-        SubmitSerial through = 0;                // every serial up to this one has reported
-        std::set<SubmitSerial> early;            // reported, beyond `through`
-        std::vector<std::string> gpuErrors;      // not yet passed to `errors`
+        SubmitSerial through = 0;                     // every serial up to this one has reported
+        std::set<SubmitSerial> early;                 // reported, beyond `through`
+        std::map<SubmitSerial, uint32_t> remaining;   // command buffers of a submission still to report
+        std::vector<std::string> gpuErrors;           // not yet passed to `errors`
+        std::map<SubmitSerial, std::string> failed;   // the submissions that failed, with their first error
+        std::set<SubmitSerial> injected;              // testing::failSubmission, not yet reported
+        bool reported(SubmitSerial s) const { return s <= through || early.count(s); }
+        void fail(SubmitSerial s, const std::string& message) {  // under `mutex`
+            gpuErrors.push_back(message);
+            failed.emplace(s, message);
+        }
+        // Waits, up to kFeedbackBound, for submission s's feedback (s has completed). Its failure, if any; feedback
+        // that never arrives fails it, as an unknown outcome must not pass for a good one.
+        std::optional<std::string> outcome(SubmitSerial s) {
+            std::unique_lock lock(mutex);
+            if (!reported(s)) {
+                const auto start = std::chrono::steady_clock::now();
+                if (!cv.wait_for(lock, kFeedbackBound, [&] { return reported(s); }))
+                    fail(s, "submission " + std::to_string(s) + ": its commit feedback did not arrive within " +
+                                std::to_string(kFeedbackBound.count()) + " s, so its outcome is unknown");
+                noteFeedbackDelay(std::chrono::steady_clock::now() - start);
+            }
+            const auto f = failed.find(s);
+            return f == failed.end() ? std::nullopt : std::optional<std::string>(f->second);
+        }
     };
     std::shared_ptr<Feedback> feedback = std::make_shared<Feedback>();
     void drainFeedback(SubmitSerial upTo) {
@@ -594,6 +643,21 @@ public:
         if (!arrived)
             errors.report("metal: commit feedback for submissions up to %llu did not arrive", (unsigned long long)upTo);
     }
+    std::optional<std::string> failure(SubmitSerial s) override {
+        std::optional<std::string> f = feedback->outcome(s);
+        if (f) drainFeedback(0);  // its error reaches the sink before the caller learns of it
+        if (f) *f = "metal command buffer: " + *f;
+        return f;
+    }
+    void injectFailure(SubmitSerial s) override {
+        {
+            std::lock_guard lock(feedback->mutex);
+            if (feedback->reported(s)) feedback->fail(s, "submission " + std::to_string(s) + ": injected failure");
+            else feedback->injected.insert(s);
+        }
+        feedback->cv.notify_all();
+    }
+    Errors& errorSink() override { return errors; }
 
     const Caps& caps() const override { return caps_; }
     void track(id<MTLAllocation> a) {
@@ -657,6 +721,7 @@ public:
         if (!b) return;
         auto* x = static_cast<MtlBuf*>(b);
         garbage.push_back({nextSerial(), x->buf, nil});
+        if (open) std::erase(open->readbackWrites, b);
         delete x;
     }
     void destroy(Sampler* s) override {
@@ -700,17 +765,27 @@ public:
     CommandEncoder* beginCommands(Queue) override;
     SubmitSerial submit(CommandEncoder*) override;
     bool completed(SubmitSerial s) override { return s <= event.signaledValue; }
-    void wait(SubmitSerial s) override {
+    void settle(SubmitSerial s) override {
         Pool pool;
-        while (![event waitUntilSignaledValue:s timeoutMS:60000])
-            std::fprintf(stderr, "[rhi][metal] still waiting for submission %llu\n", (unsigned long long)s);
+        // A GPU fault can lose the queued signal, so the event never reaches s; the submission's commit feedback still
+        // arrives, with its error, and ends the wait (wait then throws: failure() finds it).
+        for (uint32_t waited = 1; ![event waitUntilSignaledValue:s timeoutMS:1000]; ++waited) {
+            {
+                std::lock_guard lock(feedback->mutex);
+                if (feedback->reported(s) && feedback->failed.count(s)) return;
+            }
+            if (waited % 60 == 0)
+                std::fprintf(stderr, "[rhi][metal] still waiting for submission %llu\n", (unsigned long long)s);
+        }
     }
-    void notifyCompleted(SubmitSerial s, std::function<void()> fn) override {
+    void notifyCompleted(SubmitSerial s, std::function<void(SubmitOutcome)> fn) override {
         Pool pool;
+        std::shared_ptr<Feedback> fbState = feedback;  // the block may outlive the device
         [event notifyListener:listener
                       atValue:s
                         block:^(id<MTLSharedEvent>, uint64_t) {
-                          fn();
+                          // The failure reaches the sink at the device's next drain (errorCount, wait, destruction).
+                          fn(fbState->outcome(s) ? SubmitOutcome::Failed : SubmitOutcome::Completed);
                         }];
     }
     void collect();
@@ -720,6 +795,7 @@ public:
             errors.report("mapRead: buffer '%s' was not created with readback usage", b ? b->desc.label : "(null)");
             return nullptr;
         }
+        if (refuseRead(static_cast<MtlBuf*>(b)->sync.writtenBy, b->desc.label)) return nullptr;
         return static_cast<MtlBuf*>(b)->buf.contents;
     }
     bool readTimestamps(SubmitSerial s, std::span<uint64_t> out) override {
@@ -729,6 +805,7 @@ public:
             errors.report("readTimestamps: submission %llu has not completed", (unsigned long long)s);
             return false;
         }
+        if (refuseTimestamps(s)) return false;
         collect();
         if (!timestamps.read(s, out)) {
             errors.report("readTimestamps: submission %llu has no %zu timestamps (or they expired)",
@@ -1476,7 +1553,11 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
     std::string what = "submission " + std::to_string(serial);
     for (size_t i = 0; i < e->labels.size(); ++i) what += (i ? ", " : " (passes ") + e->labels[i];
     if (!e->labels.empty()) what += e->moreLabels ? ", ...)" : ")";
-    auto commit = [&](bool last) {
+    {
+        std::lock_guard lock(feedback->mutex);
+        feedback->remaining[serial] = uint32_t(e->ended.size()) + 1;  // one feedback per command buffer committed
+    }
+    auto commit = [&] {
         // The block's own copies (it captures a C++ reference as a reference): it may outlive the device.
         std::shared_ptr<Feedback> fbState = feedback;
         const std::string about = what;
@@ -1484,16 +1565,20 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
         MTL4CommitOptions* opts = [MTL4CommitOptions new];
         [opts addFeedbackHandler:^(id<MTL4CommitFeedback> fb) {
           @autoreleasepool {  // on Metal's thread, which has none: fb.error is autoreleased
+              bool reported = false;
               {
                   std::lock_guard lock(fbState->mutex);
-                  if (NSError* error = fb.error)
-                      fbState->gpuErrors.emplace_back(about + ": " + error.localizedDescription.UTF8String);
-                  if (last) {
+                  if (NSError* error = fb.error) fbState->fail(ser, about + ": " + error.localizedDescription.UTF8String);
+                  // The submission's outcome is known once every command buffer of it has reported, in any order.
+                  if (--fbState->remaining[ser] == 0) {
+                      fbState->remaining.erase(ser);
+                      if (fbState->injected.erase(ser)) fbState->fail(ser, about + ": injected failure");
                       fbState->early.insert(ser);
                       while (fbState->early.erase(fbState->through + 1)) ++fbState->through;
+                      reported = true;
                   }
               }
-              if (last) fbState->cv.notify_all();
+              if (reported) fbState->cv.notify_all();
           }
         }];
         [queue commit:cmds.data() count:cmds.size() options:opts];
@@ -1502,14 +1587,15 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
     // Each command buffer a timestamp ended: nothing after it starts before its sample is written (header comment).
     for (id<MTL4CommandBuffer> c : e->ended) {
         cmds.push_back(c);
-        commit(false);
+        commit();
         if (!tsEvent) tsEvent = [device newEvent];
         [queue signalEvent:tsEvent value:++tsEventValue];
         [queue waitForEvent:tsEvent value:tsEventValue];
         freeCommandBuffers.push_back(c);
     }
     cmds.push_back(e->cmd);
-    commit(true);
+    commit();
+    for (Buffer* b : e->readbackWrites) static_cast<MtlBuf*>(b)->sync.writtenBy = serial;
     [queue signalEvent:event value:serial];
     pending.push_back({serial, e->allocator, uploadAllocator, std::move(e->timestamps)});
     for (MtlTex* t : e->handedOff) t->sync.heldFrom = serial;
@@ -1517,7 +1603,7 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
     freeCommandBuffers.push_back(e->cmd);  // reusable once committed
     open = nullptr;
     delete e;
-    if (oracle()) wait(serial);  // one frame in flight
+    if (oracle()) settle(serial);  // one frame in flight
     return serial;
 }
 
@@ -1649,7 +1735,7 @@ RenderPass* MtlEnc::beginRenderPass(const RenderPassDesc& d) {
     std::vector<Use> uses;
     settleTables(d.bindGroups);
     appendRenderPassUses(uses, d);
-    if (!admitUses(errors(), uses, stateOf, d.label, false)) {
+    if (!admit(uses, d.label)) {
         rules.end();
         return nullptr;
     }
@@ -1701,7 +1787,7 @@ ComputePass* MtlEnc::beginComputePass(const ComputePassDesc& d) {
     std::vector<Use> uses;
     settleTables(d.bindGroups);
     appendComputePassUses(uses, d);
-    if (!admitUses(errors(), uses, stateOf, d.label, false)) {
+    if (!admit(uses, d.label)) {
         rules.end();
         return nullptr;
     }
@@ -1827,7 +1913,7 @@ uint32_t MtlEnc::writeTimestamp() {
 NativePass* MtlEnc::beginNativePass(const NativePassDesc& d) {
     if (!outsidePass("beginNativePass") || !passAllowed("beginNativePass")) return nullptr;
     std::vector<Use> uses;
-    if (!appendNativeUses(errors(), uses, d, true) || !admitUses(errors(), uses, stateOf, d.label, false))
+    if (!appendNativeUses(errors(), uses, d, true) || !admit(uses, d.label))
         return nullptr;
     rules.beginNative(d);
     noteLabel(d.label);

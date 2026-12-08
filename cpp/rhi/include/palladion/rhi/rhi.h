@@ -25,7 +25,8 @@
 //     bit-identical frames (synchronisation validation cannot see what a wrong derivation misses).
 //  2. Device::submit returns a serial and never blocks (the one exception is the test-only SyncMode::Oracle, whose submit
 //     waits for the submission to complete; the default, SyncMode::Derived, never does). Completion is waited on (wait) or notified (notifyCompleted)
-//     per serial. GPU timestamps belong to the submission whose encoder wrote them and are readable only once that
+//     per serial; a submission that failed on the GPU is never taken for one that completed: wait throws, the
+//     notification carries the outcome, mapRead and readTimestamps refuse its results. GPU timestamps belong to the submission whose encoder wrote them and are readable only once that
 //     serial has completed. Frame slots belong to the renderer, which holds them with palladion/rhi/frames.h.
 //  3. A hand-off to a hardware encoder states which side holds a surface or buffer when (C1 FD12). The renderer holds
 //     a resource until an encoder hands it off (CommandEncoder::handOff); from then on any use of it is an error until
@@ -96,6 +97,7 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -586,6 +588,17 @@ struct PipelineCacheStats {
 
 using SubmitSerial = uint64_t;  // 0 is never a submission
 
+// How a submission ended. Failed: the GPU reported an error for it (Metal's commit feedback names the submission), so
+// nothing it wrote may be used. Each submission has its own outcome: a failure never fails a later submission, even one
+// that read what the failed one wrote (the caller that waits on the later one has waited on, or settled, the earlier).
+enum class SubmitOutcome : uint8_t { Completed, Failed };
+
+// Thrown by Device::wait for a submission that failed, after the failure has reached DeviceOptions::onError.
+struct SubmissionFailed : std::runtime_error {
+    SubmissionFailed(SubmitSerial s, const std::string& what) : std::runtime_error(what), serial(s) {}
+    SubmitSerial serial;
+};
+
 // The queue an encoder's submission runs on. Work on the two queues is ordered by what the passes and copies declare,
 // like work on one: the backend derives the waits.
 enum class Queue : uint8_t { Main, Copy };
@@ -697,17 +710,32 @@ public:
     // The encoder is consumed by submit, which returns its serial (increasing over both queues) and never blocks.
     virtual CommandEncoder* beginCommands(Queue queue = Queue::Main) = 0;
     virtual SubmitSerial submit(CommandEncoder*) = 0;
-    virtual bool completed(SubmitSerial) = 0;  // that submission and every earlier one (on either queue) have completed
-    virtual void wait(SubmitSerial) = 0;       // blocks until completed(serial)
-    // Calls fn once, on a device-owned thread, after completed(serial), without blocking the caller. fn must not call
-    // into the Device. Callbacks run one at a time; callbacks registered in serial order run in that order.
-    virtual void notifyCompleted(SubmitSerial, std::function<void()> fn) = 0;
+    // That submission and every earlier one (on either queue) have finished, each completed or failed: completion
+    // orders, it does not say a submission's results may be used (wait does, notifyCompleted's outcome does).
+    virtual bool completed(SubmitSerial) = 0;
+    // The gate before using what a submission wrote: blocks until completed(serial), then throws SubmissionFailed if
+    // that submission failed (its own outcome only: an earlier failed one does not make it throw). A caller that goes
+    // on to read the submission's results (mapRead, later passes over what it wrote, a hand-off to an encoder) waits
+    // with this, so a failure cannot pass unnoticed. On Metal the outcome is the submission's commit feedback, waited
+    // for (bounded) once it has completed; a fault that loses the submission's completion signal still ends the wait,
+    // by its feedback's error, instead of leaving it to retry.
+    virtual void wait(SubmitSerial) = 0;
+    // Blocks until completed(serial) and says nothing of the outcome: for ordering only, before reusing, taking back or
+    // releasing what the submission used (frame slots, a take-back, destruction). Never the gate before reading what
+    // it wrote: that is wait.
+    virtual void settle(SubmitSerial) = 0;
+    // Calls fn once with the submission's outcome, on a device-owned thread, after completed(serial), without blocking
+    // the caller. fn must not call into the Device. Callbacks run one at a time; callbacks registered in serial order
+    // run in that order.
+    virtual void notifyCompleted(SubmitSerial, std::function<void(SubmitOutcome)> fn) = 0;
 
-    // A kBufReadback buffer's contents, valid once the submission that last wrote it has completed.
+    // A kBufReadback buffer's contents, valid once the submission that last wrote it has completed. Null, with an
+    // error, when that submission has completed and failed: its bytes never reach the caller. (A pointer taken before
+    // the writing submission completed is the buffer's mapping, read only after wait or a Completed outcome.)
     virtual const void* mapRead(Buffer*) = 0;
     // The timestamps the submission's encoder wrote, in nanoseconds on one GPU clock, indexed as writeTimestamp
-    // returned them. Only after completed(serial): otherwise false and an error. A submission's timestamps stay
-    // readable until 256 later submissions have completed.
+    // returned them. Only after completed(serial), and only for a submission that did not fail: otherwise false and an
+    // error. A submission's timestamps stay readable until 256 later submissions have completed.
     virtual bool readTimestamps(SubmitSerial, std::span<uint64_t> outNanoseconds) = 0;
 
     // Validation, device and interface-rule errors seen so far. A conformance run requires 0.
