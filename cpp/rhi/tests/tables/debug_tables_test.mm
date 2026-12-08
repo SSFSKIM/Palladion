@@ -6,8 +6,9 @@
 // reads group 1 and leaves it bound; pass 2 runs csStale, whose Metal code reads group 1 too but whose entry point
 // records group 0 alone (a module made by hand: the toolchain would record group 1 and refuse a pipeline without it),
 // so the RHI lets the pass set group 0 alone. Without the layer csStale reads pass 1's binding; under it the process
-// aborts on the slot never set. With one table per device the layer saw pass 1's binding and said nothing. The child
-// prints a line once pass 1 has run and another just before pass 2's dispatch, so the abort is known to be that one.
+// aborts on the slot never set. With one table per device the layer saw pass 1's binding and said nothing. Both passes
+// are in one recording, so a table per recording would be caught too. The child prints a line once pass 1 has ended
+// and another just before pass 2's dispatch, so the abort is known to be that one.
 //
 // Under the layer a pass whose fresh table cannot be made is refused, with an error, rather than run on the shared
 // table (a test hook makes the allocation fail).
@@ -97,10 +98,9 @@ int scenario() {
     c->setBindGroup(1, gIn);
     c->dispatch(1);
     c->end();
-    d->wait(d->submit(enc));
-    std::printf("pass 1 ran\n");
+    std::printf("pass 1 ended\n");
     std::fflush(stdout);
-    enc = d->beginCommands();
+    // In the same recording: a table per recording rather than per pass would hand pass 2 pass 1's binding.
     c = enc->beginComputePass({std::span<BindGroup* const>(pair, 1), "leaves group 1 unset"});
     c->setPipeline(stale);
     c->setBindGroup(0, gOut);
@@ -220,10 +220,10 @@ TEST(DebugTables, APassSeesNoBindingAnEarlierPassSet) {
     ASSERT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << output;
     EXPECT_NE(output.find("values 41 42"), std::string::npos) << output;
     // Under the layer, in assert mode, the slot csStale reads and its pass never set aborts the process at pass 2's
-    // dispatch, after pass 1 ran.
+    // dispatch, after pass 1 ended.
     output = runChild("stale", {"MTL_DEBUG_LAYER=1", "MTL_DEBUG_LAYER_ERROR_MODE=assert"}, status);
     EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) << "status " << status << ":\n" << output;
-    const size_t ran = output.find("pass 1 ran"), dispatches = output.find("pass 2 dispatches"),
+    const size_t ran = output.find("pass 1 ended"), dispatches = output.find("pass 2 dispatches"),
                  report = output.find("Compute Function(csStale): Buffer binding at index 1 ");
     EXPECT_TRUE(ran != std::string::npos && dispatches != std::string::npos && report != std::string::npos &&
                 ran < dispatches && dispatches < report)

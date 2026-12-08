@@ -462,8 +462,8 @@ public:
     ~MtlDev() override {
         // A recording abandoned: nothing of it is submitted. Its command buffer and allocator may be a completed
         // submission's, recycled, so they are kept until Metal's releases have been awaited, and released last here.
-        id<MTL4CommandBuffer> abandonedCmd;
-        id<MTL4CommandAllocator> abandonedAllocator;
+        __attribute__((objc_precise_lifetime)) id<MTL4CommandBuffer> abandonedCmd;
+        __attribute__((objc_precise_lifetime)) id<MTL4CommandAllocator> abandonedAllocator;
         if (open) {
             open->closePass();
             [open->cmd endCommandBuffer];
