@@ -204,3 +204,28 @@ def test_a_succession_two_groups_deep_is_not_dropped() -> None:
     s.timeline = TL.AnimationGroup(TL.AnimationGroup(TL.Succession(sq.animate.shift(C.RIGHT))))
     model = Model(s.to_wire())
     assert model.clips(model.node("sq"), P.Translation)
+
+
+def test_a_succession_runs_its_declared_time_on_one_clock() -> None:
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Succession(*(TL.Wait(1, key=f"w{i}") for i in range(7)), run_time=1)
+    model = Model(s.to_wire())
+    t = model.comp.Timing()
+    frames = [t.Intervals(model.labels.index(f"w{i}")).Preferred() * 30 // 705_600_000 for i in range(7)]
+    assert sum(frames) == 30 and frames == [5, 4, 4, 5, 4, 4, 4]  # from frame ceil(30 k / 7)
+
+
+def test_a_member_that_reads_live_state_and_ends_before_its_group_is_refused() -> None:
+    from palladion.theme import constants as C
+
+    from .test_animate import square
+
+    t = M.ValueTracker(0)
+    sq, other = square(), square(at=(3.0, 0.0))
+    s = TL.Scene(fps=30)
+    s.add(sq, other)
+    live = sq.animate.set_fill(opacity=1)
+    live._views.view(sq)._paint["fill_opacity"] = t.get_value()  # a value read live
+    s.timeline = TL.AnimationGroup(live, other.animate(run_time=2).shift(C.UP))
+    with pytest.raises(NotImplementedError, match="reads live"):
+        s.to_wire()

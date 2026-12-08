@@ -61,7 +61,7 @@ def namespace():
     ns.Subject = manim.Mobject
     ns.Probe = Probe
     ns.ProbeMap = lambda group, **kw: manim.LaggedStartMap(Probe, group, **kw)
-    for name in ("linear", "smooth", "there_and_back", "rush_into", "double_smooth"):
+    for name in ("linear", "smooth", "there_and_back", "rush_into", "double_smooth", "ease_in_quad"):
         setattr(ns, f"rate_{name}", (lambda f: lambda: f)(getattr(manim.rate_functions, name)))
     ns.Change = lambda mob, method, *args, **kw: manim.ApplyMethod(getattr(mob, method), *args, **kw)
     return ns
@@ -108,6 +108,12 @@ CASES = [
     ("a lagged group under a rate that turns back", "members", subjects(3) + probes([1, 1, 1]) + [
         ["new", "tb", "rate_there_and_back"],
         ["new", "g", "LaggedStart", "$p0", "$p1", "$p2", {"lag_ratio": 0.5, "rate_func": "$tb"}]], "g", 60),
+    ("a probe in a group that turns back, inside a group: progress 1 is not its finish", "members",
+     subjects(1) + probes([1]) + [
+        ["new", "tb", "rate_there_and_back"],
+        ["new", "inner", "AnimationGroup", "$p0", {"rate_func": "$tb"}],
+        ["new", "w", "Wait", 2],
+        ["new", "g", "AnimationGroup", "$inner", "$w"]], "g", 60),
     # One object under two members of a Succession (kind "object").
     ("a Succession of two shifts of one square", "object", square() + [
         ["new", "a0", "Change", "$sq", "shift", RIGHT], ["new", "a1", "Change", "$sq", "shift", [0.0, 2.0, 0.0]],
@@ -122,6 +128,14 @@ CASES = [
         ["new", "sm", "rate_smooth"],
         ["new", "a0", "Change", "$sq", "shift", [2.0, 0.0, 0.0]], ["new", "a1", "Change", "$sq", "shift", [0.0, 1.0, 0.0]],
         ["new", "g", "Succession", "$a0", "$a1", {"rate_func": "$sm"}]], "g", 60),
+    ("a Succession under a rate of p squared: the hand-off is the first frame past the first member", "object",
+     square() + [
+        ["new", "sq2", "rate_ease_in_quad"],
+        ["new", "a0", "Change", "$sq", "shift", [2.0, 0.0, 0.0]], ["new", "a1", "Change", "$sq", "shift", [0.0, 1.0, 0.0]],
+        ["new", "g", "Succession", "$a0", "$a1", {"rate_func": "$sq2"}]], "g", 60),
+    ("a Succession of seven shifts in one second: one clock, whole frames", "object", square() + [
+        st for i in range(7) for st in [["new", f"a{i}", "Change", "$sq", "shift", [0.25, 0.125 * (i % 3), 0.0]]]] + [
+        ["new", "g", "Succession", "$a0", "$a1", "$a2", "$a3", "$a4", "$a5", "$a6", {"run_time": 1}]], "g", 30),
 ]
 
 

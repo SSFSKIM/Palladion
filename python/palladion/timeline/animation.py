@@ -138,6 +138,10 @@ class Change:
     # A scale that is uneven in the scene's plane: right only while the node is not turned,
     # so the compile refuses it on a node another animation turns.
     stretches: bool = False
+    # `finish(current)`, what Manim's `finish()` leaves, where it is not `value(1, current)`:
+    # a group's (each member's own finish), which is not its progress 1 (under a rate
+    # function that turns back, progress 1 is where it began). The clip ends on it.
+    finish: Callable | None = None
 
 
 class Animation(Item):

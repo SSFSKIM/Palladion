@@ -17,7 +17,8 @@ at the group's start (Manim's `AnimationGroup.begin` begins every member at once
 before it left, handing off on the frame grid. Two members that write one property of
 one object compose as AD5 states (a named difference): the last listed of those inside
 their own windows shows, the value last written holds where none is, and the group ends
-at the last listed writer's end value. Members are introduced at the group's start and
+on what the last listed writer's `finish()` leaves (Manim finishes every member, in order,
+only when the play ends: a member at progress 1 inside the group is not finished). Members are introduced at the group's start and
 removed at its end, as Manim's `_setup_scene` and `clean_up_from_scene` do.
 """
 
@@ -165,8 +166,25 @@ class AnimationGroup(Animation):
         for key in order:
             ws = writers[key]
             node, prop = ws[0][1].node, ws[0][1].prop
-            out.append(Change(node, prop, self._composed(ws)))
+            for k, c in ws:
+                self._holds(k, c)
+            out.append(Change(node, prop, self._composed(ws), finish=_finish_of(ws[-1][1])))
         return out
+
+    def _holds(self, k: int, c: Change) -> None:
+        """Refuses a member whose value reads live state when the group would show it held:
+        in Manim a member that has finished (or not begun) inside the group is not asked
+        again, so it keeps what it last wrote, while a clip of the group evaluates its
+        reads at every instant. Only a member that ends with the group (under a rate
+        function that never turns back) is asked until the end."""
+        e = _exact(self.timings[k][1])
+        turns_back = not self._linear() and not _increasing(self.rate_func)
+        if (e == self.max_end_time and not turns_back) or not _live(c):
+            return
+        raise NotImplementedError(
+            f"{type(self.animations[k]).__name__}, a member of {type(self).__name__}, writes {c.prop} from state it "
+            "reads live, and the group holds what it wrote once its window is over, which one clip of the group "
+            "cannot read back: put the member beside the group in a Parallel, or end it with the group")
 
     def _composed(self, ws: list):
         """The value of one property under its writers `ws` ((member index, change), in
@@ -176,10 +194,9 @@ class AnimationGroup(Animation):
 
         def value(p, cur):
             tau = self.group_time(p)
-            if len(ws) == 1:  # its own progress; at the group's end its own end (Manim's finish())
+            if len(ws) == 1:  # its own progress (a member at progress 1 is not finished: see finish)
                 k, c = ws[0]
-                inside = c.value(self.member_progress(k, tau), cur)
-                return tuple(_where(_ge(p, 1.0), a, b) for a, b in zip(c.value(1.0, cur), inside, strict=True))
+                return tuple(c.value(self.member_progress(k, tau), cur))
             last_k, last = ws[-1]
             v = list(last.value(0.0, cur))  # before every window: begin()'s writes, the last listed last
             # where no window is open: the value last written, the latest end (ties: the last listed)
@@ -190,8 +207,7 @@ class AnimationGroup(Animation):
                 s, e = (float(x) for x in timings[k])
                 inside = _and(_ge(tau, s), _ge(e, tau))
                 v = [_where(inside, a, b) for a, b in zip(c.value(self.member_progress(k, tau), cur), v, strict=True)]
-            end = last.value(1.0, cur)  # the group ends at the last listed writer's end value
-            return tuple(_where(_ge(p, 1.0), a, b) for a, b in zip(end, v, strict=True))
+            return tuple(v)
 
         return value
 
@@ -238,28 +254,38 @@ class Succession(AnimationGroup):
     def _groupable(self) -> bool:
         return False
 
-    def plan(self):
-        """The members' spans in the group's linear progress, [a, b] each: under a linear
-        rate function a member's share of the group's run time; under an increasing one,
-        where the rate function reaches the member's start and end (found by bisection)."""
+    def clock(self, fps) -> tuple[int, list[int]]:
+        """The group on the frame grid: `N`, its run time in whole frames, and the frame at
+        which each member begins, `bounds[k]` (`bounds[-1] == N`): the first frame whose
+        group time, `rate_func(i / N) · max_end_time`, reaches the end of the member
+        before (Manim moves on when the time is at or past it)."""
+        N = int(Fraction(_exact(self.run_time)) * Fraction(fps) + Fraction(1, 2))
         M = float(self.max_end_time)
-        if M == 0:
-            return [(0.0, 0.0) for _ in self.animations]
-        if self.rate_func is linear:
-            return [(float(s) / M, float(e) / M) for s, e in self.timings]
-        g = _monotone(self.rate_func, type(self).__name__)
-        return [(g(float(s) / M), g(float(e) / M)) for s, e in self.timings]
+        times = [float(self.rate_func(i / N)) * M if N else M for i in range(N + 1)]
+        if any(b < a for a, b in zip(times, times[1:])):
+            raise NotImplementedError(f"{type(self).__name__}: a rate function that decreases leaves the members' "
+                                      "hand-offs to Manim's frame sampling, which V5 registers")
+        bounds = [0]
+        for _, e in self.timings[:-1]:
+            e = float(e)
+            k = next((i for i in range(bounds[-1], N + 1) if times[i] >= e), None)
+            if k is None:
+                raise NotImplementedError(f"{type(self).__name__}: its rate function stops short of a member, which "
+                                          "Manim leaves unplayed: V5 registers it")
+            bounds.append(k)
+        bounds.append(N)
+        return N, bounds
 
-    def member_value(self, k: int, span, change: Change):
-        """Member k's change over its own interval, `span` its share of the group's
-        progress: its linear progress inside the member's interval maps to the group's,
-        then through the group's rate function to the member's own progress."""
-        a, b = span
+    def member_value(self, k: int, frames, change: Change):
+        """Member k's change over its frames `(b0, b1, N)` of the group's clock: its linear
+        progress there is the group's, then the group's time through the rate function,
+        and the member's own progress is that time over its window."""
+        b0, b1, N = frames
         M = float(self.max_end_time)
         s, e = (float(x) for x in self.timings[k])
 
         def value(p, cur):
-            tau = self.rate_func(a + p * (b - a)) * M
+            tau = self.rate_func((b0 + p * (b1 - b0)) / N if N else 1.0) * M
             q = _clip01((tau - s) / (e - s)) if e > s else 1.0
             return tuple(change.value(q, cur))
 
@@ -306,26 +332,34 @@ def _exact(v):
     return Fraction(v) if isinstance(v, float) and math.isfinite(v) else v
 
 
-def _monotone(rate, what: str):
-    """The inverse of an increasing rate function from 0 to 1 over [0, 1], by bisection,
-    or NotImplementedError naming V5 when it decreases or stops short."""
-    xs = [i / 1000 for i in range(1001)]
-    ys = [float(rate(x)) for x in xs]
-    if abs(ys[0]) > 1e-12 or abs(ys[-1] - 1) > 1e-12 or any(b < a for a, b in zip(ys, ys[1:])):
-        raise NotImplementedError(f"{what}: a rate function that decreases or does not run from 0 to 1 leaves the "
-                                  "members' hand-offs to Manim's frame sampling, which V5 registers")
+def _finish_of(c: Change):
+    """What a member's `finish()` leaves: its own finish, else its value at progress 1."""
+    if c.finish is not None:
+        return c.finish
+    return lambda cur: tuple(c.value(1.0, cur))
 
-    def inverse(y: float) -> float:
-        lo, hi = 0.0, 1.0
-        for _ in range(80):
-            mid = (lo + hi) / 2
-            if float(rate(mid)) < y:
-                lo = mid
-            else:
-                hi = mid
-        return hi
 
-    return inverse
+def _increasing(rate) -> bool:
+    ys = [float(rate(i / 1000)) for i in range(1001)]
+    return all(b >= a for a, b in zip(ys, ys[1:]))
+
+
+def _live(c: Change) -> bool:
+    """Whether a change's value reads state live (a read not captured at the start)."""
+    from palladion.ir.schema_fb import ExprOp
+
+    n = getattr(type(c.node), c.prop).components
+    out = c.value(X.param(0), tuple(X.param(i + 1) for i in range(n)))
+    stack, seen = [x for x in out if isinstance(x, X.Expr)], set()
+    while stack:
+        e = stack.pop()
+        if id(e) in seen:
+            continue
+        seen.add(id(e))
+        if e.op == ExprOp.Read and not e.owner.captured:
+            return True
+        stack.extend(e.args)
+    return False
 
 
 __all__ = ["AnimationGroup", "LaggedStart", "LaggedStartMap", "Succession", "DEFAULT_LAGGED_START_LAG_RATIO"]

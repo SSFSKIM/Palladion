@@ -306,40 +306,42 @@ class Compiler:
                                    label=item.key or item.asset_id, site=item.site)
 
     def succession(self, g: Succession) -> T.Interval:
-        """A `Sequential` of the members, each over its share of the group's run time:
-        under a linear rate function its run time scaled to the group's, exactly; under
-        an increasing one, where the rate function reaches its start and end."""
+        """A `Sequential` of the members on one clock, the group's: its run time in whole
+        frames, and member k from the first frame at which the group's time (its rate
+        function of its linear progress, times its members' total) reaches the member's
+        start, as Manim's `Succession.interpolate` hands off. Each member's progress is
+        the group's time over its window, so rounding a boundary to a frame never
+        rescales a member: the frames show the group's time. Where every boundary is the
+        member's own run time in whole frames, the member is its own leaf."""
         for a in g.animations:
             if a._at is not None or a._until is not None:
                 raise ValueError(f"{type(a).__name__} is a member of a Succession, which places it after the one "
                                  "before it: anchor the Succession, or write the members in a Sequential")
-        M = Fraction(g.max_end_time)
-        R = Fraction(g.run_time)
-        linear = g._linear()
-        spans = None if linear else g.plan()
+        N, bounds = g.clock(self.core.frame_rate)
+        f = self.core.frame
+        exact = g._linear() and Fraction(g.run_time) == Fraction(g.max_end_time)
         parts = []
         for k, a in enumerate(g.animations):
-            s, e = (Fraction(x) for x in g.timings[k])
-            if linear:
-                length = ("fixed", (e - s) * R / M if M else Fraction(0))
-            else:
-                length = ("fixed", (spans[k][1] - spans[k][0]) * R)
+            frames = bounds[k + 1] - bounds[k]
+            own = exact and Fraction(g.timings[k][1] - g.timings[k][0]) * self.core.frame_rate == frames
             if isinstance(a, (Succession, AnimationGroup)) and (isinstance(a, Succession) or a._successions()):
-                if not linear or R != M:
+                if not own:
                     raise NotImplementedError("a group with intervals of its own inside a Succession that rescales "
-                                              "or remaps time is left to Manim's frame sampling, which V5 registers")
+                                              "or remaps time, or whose members are not whole frames, is left to "
+                                              "Manim's frame sampling, which V5 registers")
                 parts.append(self.item(a))
                 continue
-            if not linear and not a._groupable():
-                raise TypeError(f"{type(a).__name__} in a Succession whose rate function is not linear: its motion "
-                                "is not a value of its progress, so the group's rate cannot be applied to it")
-            ivk = self.beat(a, length=length)
+            if not own and not a._groupable():
+                raise TypeError(f"{type(a).__name__} in a Succession that maps its members' time (a rate function "
+                                "other than linear, a run time of its own, or members that are not whole frames): "
+                                "its motion is not a value of its progress, so the group's clock cannot be applied")
+            ivk = self.beat(a, length=("fixed", T.Flicks(frames * f)))
             self.intervals[id(a)] = ivk
             self.item_of[id(ivk)] = a
-            if linear:
+            if own:
                 self.leaves.append((a, ivk))
             else:
-                self.remapped.append((g, k, spans[k], a, ivk))
+                self.remapped.append((g, k, (bounds[k], bounds[k + 1], N), a, ivk))
             parts.append(ivk)
         return self.core.seq(*parts, label=g.key or "Succession", site=g.site)
 
@@ -466,6 +468,9 @@ class Compiler:
 
         if isinstance(item, Narration):
             return True
+        place = self.places.get(id(item))
+        if place is not None and isinstance(place.parent, Succession):
+            return True  # whole frames on the group's clock
         if isinstance(item, Animation):
             if item.length[0] != "fixed":
                 return False
@@ -509,8 +514,12 @@ class Compiler:
         prop = getattr(type(node), c.prop)
         n = prop.components
 
+        finish = c.finish
+
         def fn(p, *cur):
             out = tuple(c.value(p, cur))
+            if finish is not None:  # the clip ends on what finish() leaves (its end value is at p = 1)
+                out = tuple(_select_end(p, f, v) for f, v in zip(finish(cur), out, strict=True))
             if len(out) != n:
                 raise ValueError(f"{type(self.current).__name__}: a change of {c.prop} has {n} component(s), not "
                                  f"{len(out)}")
@@ -584,7 +593,7 @@ class Compiler:
         for g, k, span, a, iv in self.remapped:
             self.current = a
             for c in a.changes():
-                self.change(Change(c.node, c.prop, g.member_value(k, span, c)), iv)
+                self.change(Change(c.node, c.prop, g.member_value(k, span, c), finish=c.finish), iv)
         self.current = None
 
     # -- presence ------------------------------------------------------------------------
@@ -777,6 +786,12 @@ class Compiler:
             if top is not self.core.root:
                 self.core.root.add(top)
                 stack.extend(r.node for r in _reads_in_scene(top, ()))
+
+
+def _select_end(p, at_end, inside):
+    from palladion.timeline.composition import _ge, _where
+
+    return _where(_ge(p, 1.0), at_end, inside)
 
 
 def _rate_traces(a: Item) -> None:

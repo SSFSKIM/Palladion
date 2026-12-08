@@ -52,9 +52,10 @@ def namespace():
     for k in ("AnimationGroup", "LaggedStart", "LaggedStartMap", "Succession"):
         setattr(ns, k, getattr(TL, k))
     ns.Subject = lambda: M.Mobject(Tracker())
+    ns.Wait = TL.Wait
     ns.Probe = Probe
     ns.ProbeMap = lambda group, **kw: TL.LaggedStartMap(Probe, group, **kw)
-    for name in ("linear", "smooth", "there_and_back", "rush_into", "double_smooth"):
+    for name in ("linear", "smooth", "there_and_back", "rush_into", "double_smooth", "ease_in_quad"):
         setattr(ns, f"rate_{name}", (lambda f: lambda: f)(getattr(R, name)))
     ns.Change = lambda mob, method, *args, **kw: getattr(mob.animate(**kw), method)(*args)
     return ns
