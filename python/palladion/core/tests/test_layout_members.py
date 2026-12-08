@@ -15,6 +15,7 @@ from palladion.core import (FROM_CURRENT, Equation, Flex, Grid, GridTrack, Group
 from palladion.core import nodes as N
 from palladion.core import scene as S
 from palladion.ir import container
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir import schema_fb as fb
 
 V = fb.PathVerb
@@ -250,6 +251,35 @@ def test_a_flag_is_a_bool() -> None:
     assert a.layout_item is None and row.wrap is False and s._layout_poses == []
     assert Flex(wrap=np.bool_(True)).wrap is True
     assert a.set_layout_item(in_flow=np.False_).layout_item == {"in_flow": False}
+
+
+def test_a_constant_expression_is_its_value_and_a_varying_one_is_refused_where_it_is_read() -> None:
+    # A Bool expression is a flag and a number expression a count, through their guarded conversions: a
+    # constant emits the bytes its plain value does; a varying one raises TIME_VARYING_READ at the author's line.
+    def wire(columns, wrap, order, in_flow) -> bytes:
+        s = Scene()
+        cell = Text("x")
+        row = Flex(Path(*SQUARE), wrap=wrap)
+        s.add(Grid(cell, columns=columns), row)
+        s.timeline = iv = s.beat(1)
+        cell.set_layout_item(order=order, in_flow=in_flow)
+        s.layout_pose(row, {row: {"wrap": wrap}}, during=iv)
+        return s.to_wire()
+
+    assert wire(E.const(2), E.const(True), E.const(-1), E.const(False)) == wire(2, True, -1, False)
+    for make in (lambda: Flex(wrap=E.time() < 3), lambda: Grid(columns=E.time() + 1),
+                 lambda: Path(*SQUARE).set_layout_item(in_flow=E.time() > 1),
+                 lambda: Path(*SQUARE).set_layout_item(row=E.floor(E.time()))):
+        with pytest.raises(DiagnosticError) as info:
+            make()
+        assert info.value.code == "TIME_VARYING_READ" and info.value.file == __file__
+    # The wrong kinds stay refused: a fractional count, a number as a flag, a flag as a count.
+    with pytest.raises(TypeError, match="columns is a whole number"):
+        Grid(columns=E.const(1.5))
+    with pytest.raises(TypeError, match="wrap is a bool, not Expr"):
+        Flex(wrap=E.const(1))
+    with pytest.raises(TypeError, match="order is a whole number, not Expr"):
+        Path(*SQUARE).set_layout_item(order=E.const(True))
 
 
 # -- items ------------------------------------------------------------------------------

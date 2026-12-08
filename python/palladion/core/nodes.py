@@ -16,6 +16,7 @@ from __future__ import annotations
 import functools
 import inspect
 import math
+import operator
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -701,7 +702,14 @@ def _named(table: dict):
 
 def _integer(lo: int, hi: int):
     def to(v, what):
-        if isinstance(v, bool) or not isinstance(v, (int, np.integer)):
+        if isinstance(v, Expr) and v.type != fb.ExprType.Bool:
+            # A number expression's guarded conversion: a whole constant reads, a varying one raises
+            # TIME_VARYING_READ (or RUNTIME_INPUT_READ) at the author's line.
+            try:
+                v = operator.index(v)
+            except TypeError as e:
+                raise TypeError(f"{what} is a whole number: {e}") from None
+        elif isinstance(v, bool) or not isinstance(v, (int, np.integer)):
             raise TypeError(f"{what} is a whole number, not {type(v).__name__}")
         if not lo <= int(v) <= hi:
             raise ValueError(f"{what} is in [{lo}, {hi}], not {v}")
@@ -743,6 +751,8 @@ _U32, _I32 = (0, 2**32 - 1), (-(2**31), 2**31 - 1)
 
 
 def _BOOL(v, what):
+    if isinstance(v, Expr) and v.type == fb.ExprType.Bool:
+        return bool(v)  # the guarded conversion: TIME_VARYING_READ for a varying one, at the author's line
     if not isinstance(v, (bool, np.bool_)):
         raise TypeError(f"{what} is a bool, not {type(v).__name__}")
     return bool(v)

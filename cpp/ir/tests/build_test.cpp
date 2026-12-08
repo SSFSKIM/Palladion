@@ -4,6 +4,8 @@
 // names every node (K1.d).
 #include <gtest/gtest.h>
 
+#include <tuple>
+
 #include "palladion/ir/build.h"
 #include "test_support.h"
 
@@ -160,6 +162,57 @@ TEST(BuildStages, AnEmptyAreaIsRefusedBeforeItRepacksAsAutomaticPlacement) {
     ASSERT_TRUE(d.contains("PACKAGE_INVALID")) << in_pose;
     EXPECT_NE(d.items()[0].message.find(in_pose ? "Composition.layout_poses[0].sets[0]: LayoutItem.area is empty"
                                                  : "node 1: LayoutItem.area is empty"),
+              std::string::npos)
+        << d.items()[0].message;
+  }
+}
+
+/// A wire of one flex container (node 0) whose `width` holds a Constant of 2, its tag `width_tag`, and whose
+/// node kind's tag is `kind_tag`. Built by hand: the object API never writes a value under tag NONE.
+std::vector<std::uint8_t> wire_with_tags(S::Value width_tag, S::NodeKind kind_tag) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  auto values = fbb.CreateVector(std::vector<double>{2.0});
+  auto width = S::CreateConstant(fbb, values);
+  S::FlexContainerBuilder fc(fbb);
+  if (width_tag != S::Value::NONE) fc.add_width_type(width_tag);
+  fc.add_width(width.Union());
+  auto flex = fc.Finish();
+  auto type = fbb.CreateString("Flex");
+  S::NodeBuilder n(fbb);
+  n.add_parent(-1);
+  n.add_type_name(type);
+  if (kind_tag != S::NodeKind::NONE) n.add_kind_type(kind_tag);
+  n.add_kind(flex.Union());
+  auto node = n.Finish();
+  auto nodes = fbb.CreateVector(std::vector{node});
+  auto comp = S::CreateComposition(fbb, nodes);
+  S::Rational fps(60, 1);
+  S::ScenePackageBuilder p(fbb);
+  p.add_schema_version(kSchemaVersion);
+  p.add_frame_rate(&fps);
+  p.add_composition(comp);
+  fbb.Finish(p.Finish(), S::ScenePackageIdentifier());
+  std::span<const std::uint8_t> ir(fbb.GetBufferPointer(), fbb.GetSize());
+  return serialize_container(ir, {}, {}, 0, Hash{});
+}
+
+TEST(BuildStages, AUnionValueUnderTagNoneIsRefusedBeforeItRepacksAsAbsent) {
+  // The verifier lets a value under tag NONE through, and unpacking drops it: the member would vanish before
+  // its checks. Intake refuses it on the wire as it is, wherever the union is (a node's kind, a Value).
+  {
+    Diagnostics ok;
+    auto b = PackageBuild::from_wire(wire_with_tags(S::Value::Constant, S::NodeKind::FlexContainer), ok);
+    ASSERT_TRUE(b) << (ok.items().empty() ? "" : ok.items()[0].message);
+    EXPECT_EQ(b->view().composition()->nodes()->Get(0)->kind_as_FlexContainer()->width_type(), S::Value::Constant);
+  }
+  for (const auto& [width, kind, path] :
+       {std::tuple{S::Value::NONE, S::NodeKind::FlexContainer, "composition.nodes[0].kind.width"},
+        std::tuple{S::Value::Constant, S::NodeKind::NONE, "composition.nodes[0].kind"}}) {
+    Diagnostics d;
+    EXPECT_FALSE(PackageBuild::from_wire(wire_with_tags(width, kind), d)) << path;
+    ASSERT_TRUE(d.contains("PACKAGE_INVALID")) << path;
+    EXPECT_NE(d.items()[0].message.find(std::string(path) + ": a union holds a value but its tag is NONE"),
               std::string::npos)
         << d.items()[0].message;
   }

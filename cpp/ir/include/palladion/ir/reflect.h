@@ -3,6 +3,7 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 
 #include "palladion/ir/schema.h"
@@ -20,11 +21,18 @@ std::string dump_json(const reflection::Object& type, const flatbuffers::Table& 
 void for_each_resource_ref(const reflection::Object& type, flatbuffers::Table& table,
                            const std::function<void(std::uint32_t& index)>& visit);
 
-/// The path of the first union in the table's tree whose tag names a member but whose
-/// value is absent ("composition.tracks[0].clips[2].content"), or empty when there is
-/// none. FlatBuffers' verifier accepts such a union; every reader would dereference it.
-/// It does not follow vectors of unions: neither schema has one, and a schema diff that
-/// adds one extends this walk in the same diff.
-std::string first_union_without_value(const reflection::Object& type, const flatbuffers::Table& table);
+/// A union whose tag and value disagree, at `path` ("composition.tracks[0].clips[2].content").
+struct UnionMismatch {
+  std::string path;
+  bool untagged;  // a value under tag NONE; else a tag naming a member with no value
+};
+
+/// The first union in the table's tree whose tag names a member but whose value is
+/// absent, or whose value is present under tag NONE. FlatBuffers' verifier accepts
+/// both: every reader would dereference the first, and the object API drops the
+/// second's value on repack, so the member would vanish before any check reads it.
+/// It does not follow vectors of unions: neither schema has one, and a schema diff
+/// that adds one extends this walk in the same diff.
+std::optional<UnionMismatch> first_mismatched_union(const reflection::Object& type, const flatbuffers::Table& table);
 
 }  // namespace palladion::ir

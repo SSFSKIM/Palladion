@@ -275,9 +275,10 @@ std::string dump_json(const reflection::Object& type, const flatbuffers::Table& 
   return out;
 }
 
-std::string first_union_without_value(const reflection::Object& type, const flatbuffers::Table& table) {
+std::optional<UnionMismatch> first_mismatched_union(const reflection::Object& type, const flatbuffers::Table& table) {
   const reflection::Schema& s = schema();
   std::vector<std::string> trail;  // the failing path, innermost first, built only on failure
+  bool untagged = false;
   std::function<bool(const reflection::Object&, const flatbuffers::Table&)> walk =
       [&](const reflection::Object& o, const flatbuffers::Table& t) {
         for (const reflection::Field* f : *o.fields()) {
@@ -296,17 +297,20 @@ std::string first_union_without_value(const reflection::Object& type, const flat
             const reflection::Field* tf = detail::union_type_field(o, *f);
             const std::uint8_t tag = tf ? t.GetField<std::uint8_t>(tf->offset(), 0) : 0;
             const auto* st = t.GetPointer<const flatbuffers::Table*>(f->offset());
-            if (tag != 0 && st == nullptr) return trail.push_back(f->name()->str()), true;
+            if ((tag != 0) != (st != nullptr)) {
+              untagged = tag == 0;
+              return trail.push_back(f->name()->str()), true;
+            }
             const reflection::Object* member = detail::union_member(s, *f, tag);
             if (member && st && walk(*member, *st)) return trail.push_back(f->name()->str()), true;
           }
         }
         return false;
       };
-  if (!walk(type, table)) return {};
+  if (!walk(type, table)) return std::nullopt;
   std::string path;
   for (auto it = trail.rbegin(); it != trail.rend(); ++it) path += (path.empty() ? "" : ".") + *it;
-  return path;
+  return UnionMismatch{std::move(path), untagged};
 }
 
 void for_each_resource_ref(const reflection::Object& type, flatbuffers::Table& table,
