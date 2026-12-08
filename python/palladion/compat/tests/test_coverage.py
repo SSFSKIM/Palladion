@@ -211,7 +211,6 @@ def _op(row):
 # name) -> that child. Each raises NotImplementedError until then (a strict xfail, so a
 # built one passes the gate only once it leaves this list).
 DEFERRED = {("Mobject", "set_sheen"): "C2", ("Mobject", "set_cap_style"): "V1",
-            ("Mobject", "add_background_rectangle"): "V4",
             ("class:Vector", "coordinate_label"): "V6", ("class:Brace", "get_text"): "V6"}
 
 

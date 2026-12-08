@@ -668,8 +668,16 @@ class Placement:
             m._reverse_points()
         return self
 
-    def add_background_rectangle(self, color=None, opacity: float = 0.75, **kwargs):
-        raise NotImplementedError("add_background_rectangle stands on BackgroundRectangle, which V4 builds")
+    def add_background_rectangle(self, color=None, opacity: float = 0.75, **kwargs) -> Placement:
+        """Manim's: a `BackgroundRectangle` around this mobject, kept as
+        `background_rectangle` and added behind the other members (`add_to_back`); its
+        paint order among this mobject's own points is Manim's too (the mobject's own
+        path, then the rectangle)."""
+        from palladion.geometry import BackgroundRectangle
+
+        self.background_rectangle = BackgroundRectangle(self, color=color, fill_opacity=opacity, **kwargs)
+        self.add_to_back(self.background_rectangle)
+        return self
 
     def set(self, **kwargs) -> Placement:
         for attr, value in kwargs.items():
