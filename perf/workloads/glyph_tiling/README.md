@@ -67,3 +67,13 @@ These rows were measured by `V6`'s executor, using the `PLD_GLYPH_CANDIDATES` an
 
 **Reading.** A hidden node still pays its property evaluation, transform and bounds. Emitting no draw saves the snapshot's draw work, roughly half the per-node cost at 8 steps in these rows. At 1 step it saves little.
 
+### `pld-ir keys` per frame, before and after `K1.e`
+
+The four packages above, timed as `perf/workloads/static_paths/measure.py` times its scenes: (time of frames 0..1+F) − (time of frame 0 alone), over F, the median of 5 runs, the two builds alternating within each run. F is 20, and 5 for 7143 glyph. On `palladion-l4`, release, under the measurement lock, load 3.0 at the start and 10.3 at the end. "Before" is `c8a0e13`, "after" `19a331d` (the static path with its review's fixes). Nothing in these scenes moves, so after `K1.e` a frame at 8 shutter steps costs what one at 1 step does.
+
+| Scene | 1 step, before → after (ms) | 8 steps, before → after (ms) |
+|---|---|---|
+| 715 whole | 0.54 → 0.54 | 4.83 → 0.54 |
+| 715 glyph | 11.05 → 10.58 | 97.36 → 10.45 |
+| 7143 whole | 6.85 → 6.50 | 71.66 → 6.85 |
+| 7143 glyph | 232.2 → 223.8 | 1827.2 → 213.0 |
