@@ -18,7 +18,7 @@ if [ "$(uname -s)" = Darwin ]; then variants="abuf_px_cs tile"; else variants="a
 # only Palladion's timed runs, so a row taken during another project's job shows in ps.txt.
 note() {
   echo "$1: $(uptime)" >> "$out/uptime.txt"
-  { echo "== $1"; if [ "$(uname -s)" = Darwin ]; then ps -Ao comm,%cpu -r; else ps -Ao comm,%cpu --sort=-%cpu; fi | head -8 || true; } >> "$out/ps.txt"
+  { echo "== $1"; if [ "$(uname -s)" = Darwin ]; then ps -Ac -o comm,%cpu -r; else ps -Ao comm,%cpu --sort=-%cpu; fi | head -8 || true; } >> "$out/ps.txt"
 }
 run() {
   note "before $*"
