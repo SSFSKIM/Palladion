@@ -61,8 +61,9 @@ struct Items::Affine {
 std::optional<double> Items::uniform_scale(const Affine& a) {
   const double k = std::max({std::abs(a.m[0][0]), std::abs(a.m[0][1]), std::abs(a.m[1][0]), std::abs(a.m[1][1])});
   const double tol = 1e-12 * k;
-  if (!(a.m[0][0] > 0) || !(a.m[1][1] > 0) || !std::isfinite(k) || std::abs(a.m[0][1]) > tol ||
-      std::abs(a.m[1][0]) > tol || std::abs(a.m[0][0] - a.m[1][1]) > tol)
+  // Each test is written so that a NaN entry fails it.
+  if (!(a.m[0][0] > 0) || !(a.m[1][1] > 0) || !std::isfinite(k) || !(std::abs(a.m[0][1]) <= tol) ||
+      !(std::abs(a.m[1][0]) <= tol) || !(std::abs(a.m[0][0] - a.m[1][1]) <= tol))
     return std::nullopt;
   return a.m[0][0];
 }
@@ -77,7 +78,7 @@ std::optional<double> Items::uniform_scale3(const Affine& a) {
   if (!std::isfinite(k) || !(a.m[0][0] > 0)) return std::nullopt;
   for (int i = 0; i < 3; ++i)
     for (int j = 0; j < 3; ++j)
-      if (std::abs(a.m[i][j] - (i == j ? a.m[0][0] : 0)) > tol) return std::nullopt;
+      if (!(std::abs(a.m[i][j] - (i == j ? a.m[0][0] : 0)) <= tol)) return std::nullopt;  // NaN fails too
   return a.m[0][0];
 }
 

@@ -470,6 +470,24 @@ TEST(LayoutItems, NestedContainerTiltedOutOfThePlaneIsRefused) {
       << m;
 }
 
+// A scale component that is not a number is no uniform scale: std::max and a `> tol` test both
+// let a NaN through, so the tests are written to fail on one. A nested container whose constant
+// scale evaluates to (1, sqrt(-1), 1) is refused, and a text under such a scale has no baseline.
+TEST(LayoutItems, AScaleThatIsNotANumberIsNoUniformScale) {
+  et::Package p;
+  const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
+  const std::uint32_t inner = jt::flex(p, row, et::constant({0}));
+  const ev::E one = p.b.constant(1.0);
+  const ev::E nan = ev::sqrt(p.b.constant(-1.0));
+  p.base(inner, S::PropertyId::Scale, et::expr({one.id, nan.id, one.id}));
+  p.path(inner, et::unit_square());
+  p.t().root = p.seq({p.frames(1)});
+  ir::Diagnostics d;
+  EXPECT_FALSE(jt::build(p, d));
+  const std::string m = et::messages(d);
+  EXPECT_NE(m.find("Flex (node " + std::to_string(inner) + ")"), std::string::npos) << m;
+}
+
 // The product of nested scales from the root container down stays within 2^-16 to 2^16, the
 // typesetting interface's range for a scale. Refused, naming the first container whose product
 // leaves the range and the product: two scales of 1e-200 (whose product is 0; the outer one
