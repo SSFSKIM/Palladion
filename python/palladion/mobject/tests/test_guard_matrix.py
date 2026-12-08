@@ -79,6 +79,7 @@ OPERATIONS = [
     ("an if", lambda v: 1 if v else 0),
     ("round()", lambda v: round(v)),
     ("a format spec", lambda v: f"{v:.2f}"),
+    ("complex()", lambda v: complex(v)),
     ("a list index", lambda v: [0, 1, 2, 3][v]),
     ("a member by index", lambda v: VGroup(_square(), _square())[v]),
     ("a range", lambda v: range(v)),
