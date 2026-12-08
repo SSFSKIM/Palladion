@@ -1,6 +1,7 @@
 // Test helper: the self-intersection check of the topology-aware morph's property (C3 V2's
-// report, "Stated before the first run"). A shape in Manim's layout is flattened in float64 and
-// its contours are tested: each is simple, and no two meet. Touching counts as crossing.
+// report, "Stated before the first run"). A path is flattened in float64 and its contours, which
+// are its subpaths as its verbs state them, are tested: each is simple, and no two meet.
+// Touching counts as crossing.
 #pragma once
 #include <algorithm>
 #include <array>
@@ -31,13 +32,12 @@ struct Meeting {
   }
 };
 
-// The contours of a shape, flattened within `tolerance` of its curves: the subpaths the
-// renderer draws, each cubic in equal parameter steps, consecutive vertices within 1e-12 merged,
-// and contours of no length (perimeter <= 1e-9) or no area (the triangles about the first vertex
-// sum to <= 1e-12 in absolute value) left out.
-inline std::vector<Polygon> contours_of(std::span<const double> manim_xy, double tolerance = 1e-4) {
+// The contours of a path of moves, cubics and closes, flattened within `tolerance` of its
+// curves: its subpaths, each cubic in equal parameter steps, consecutive vertices within 1e-12
+// merged, and contours of no length (perimeter <= 1e-9) or no area (the triangles about the
+// first vertex sum to <= 1e-12 in absolute value) left out.
+inline std::vector<Polygon> contours_of(const palladion::curve::PathD& path, double tolerance = 1e-4) {
   using palladion::curve::Verb;
-  const palladion::curve::PathD path = palladion::curve::path_of_manim_points(manim_xy);
   std::vector<Polygon> raw;
   std::size_t k = 0;
   auto same = [](const std::array<double, 2>& a, const std::array<double, 2>& b) {
@@ -145,6 +145,6 @@ inline std::optional<Meeting> meeting(const std::vector<Polygon>& contours) {
   return std::nullopt;
 }
 
-inline std::optional<Meeting> meeting(std::span<const double> manim_xy) { return meeting(contours_of(manim_xy)); }
+inline std::optional<Meeting> meeting(const palladion::curve::PathD& path) { return meeting(contours_of(path)); }
 
 }  // namespace morph_check
