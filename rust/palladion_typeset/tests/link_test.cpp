@@ -28,6 +28,23 @@ PldTsRequest text(std::string_view t) {
   return r;
 }
 
+// A layout node with no flags: a version-4 node.
+PldTsLayoutNode node(uint32_t parent, std::string_view style, const PldTsRequest* leaf) {
+  PldTsLayoutNode n{};
+  n.parent = parent;
+  n.style = str(style);
+  n.leaf = leaf;
+  return n;
+}
+
+PldTsRequest layout_of(const PldTsLayoutNode* nodes, size_t count) {
+  PldTsRequest r{};
+  r.kind = PLD_TS_LAYOUT;
+  r.nodes = nodes;
+  r.node_count = count;
+  return r;
+}
+
 // Every item names an outline of the table, and every outline's verbs and points are in
 // the arena's buffers, consistent with each other.
 void expect_well_formed(const PldTsResults* out, const PldTsContent& c) {
@@ -129,9 +146,9 @@ TEST(TypesetC, DefaultTextFaceAndMissingGlyphs) {
 TEST(TypesetC, LayoutTreeWithLeaves) {
   PldTsRequest leaves[2] = {math("e^{i\\pi} + 1 = 0"), text("Euler")};
   const PldTsLayoutNode nodes[3] = {
-      {PLD_TS_NONE, str("display: flex; flex-direction: row; gap: 1em; align-items: baseline"), nullptr},
-      {0, str(""), &leaves[1]},
-      {0, str(""), &leaves[0]},
+      node(PLD_TS_NONE, "display: flex; flex-direction: row; gap: 1em; align-items: baseline", nullptr),
+      node(0, "", &leaves[1]),
+      node(0, "", &leaves[0]),
   };
   PldTsRequest req{};
   req.kind = PLD_TS_LAYOUT;
@@ -163,8 +180,8 @@ TEST(TypesetC, PaddedTextLeafBoxHoldsItsContent) {
   for (const char* root : {"display: flex; align-items: flex-start", "display: grid"}) {
     PldTsRequest leaf = text("the rate at which a sum of two odd but real terms can grow or end");
     const PldTsLayoutNode nodes[2] = {
-        {PLD_TS_NONE, str(root), nullptr},
-        {0, str("width: 8em; padding: 0em 2em"), &leaf},
+        node(PLD_TS_NONE, root, nullptr),
+        node(0, "width: 8em; padding: 0em 2em", &leaf),
     };
     PldTsRequest req{};
     req.kind = PLD_TS_LAYOUT;
@@ -188,8 +205,8 @@ TEST(TypesetC, PaddedTextLeafBoxHoldsItsContent) {
 TEST(TypesetC, UnitlessZeroIsALength) {
   PldTsRequest leaf = text("x");
   const PldTsLayoutNode nodes[2] = {
-      {PLD_TS_NONE, str("display: flex; padding: 0 2em; gap: 0"), nullptr},
-      {0, str("margin: 0; flex-grow: 0; flex-basis: 0"), &leaf},
+      node(PLD_TS_NONE, "display: flex; padding: 0 2em; gap: 0", nullptr),
+      node(0, "margin: 0; flex-grow: 0; flex-basis: 0", &leaf),
   };
   PldTsRequest req{};
   req.kind = PLD_TS_LAYOUT;
@@ -209,16 +226,16 @@ TEST(TypesetC, EveryLeafOfEveryLayoutIsReadable) {
   PldTsRequest leaves[6] = {math("a^2"), text("first"), math("\\frac{1}{2}"),
                             text("second leaf"), math("\\sqrt{x}"), text("third")};
   const PldTsLayoutNode tree_a[3] = {
-      {PLD_TS_NONE, str("display: flex; gap: 1em"), nullptr},
-      {0, str(""), &leaves[0]},
-      {0, str(""), &leaves[1]},
+      node(PLD_TS_NONE, "display: flex; gap: 1em", nullptr),
+      node(0, "", &leaves[0]),
+      node(0, "", &leaves[1]),
   };
   const PldTsLayoutNode tree_b[5] = {
-      {PLD_TS_NONE, str("display: grid; grid-template-columns: auto auto"), nullptr},
-      {0, str(""), &leaves[2]},
-      {0, str(""), &leaves[3]},
-      {0, str("display: flex"), nullptr},
-      {3, str(""), &leaves[4]},
+      node(PLD_TS_NONE, "display: grid; grid-template-columns: auto auto", nullptr),
+      node(0, "", &leaves[2]),
+      node(0, "", &leaves[3]),
+      node(0, "display: flex", nullptr),
+      node(3, "", &leaves[4]),
   };
   PldTsRequest reqs[4]{};
   reqs[0].kind = PLD_TS_LAYOUT;
@@ -286,7 +303,7 @@ TEST(TypesetC, InvalidCalls) {
   // a layout's text leaf is wrapped by its box, so the same width there is not read
   PldTsRequest leaf = text("a b");
   leaf.wrap_width = -1.0f;
-  const PldTsLayoutNode nodes[2] = {{PLD_TS_NONE, str("display: flex"), nullptr}, {0, str(""), &leaf}};
+  const PldTsLayoutNode nodes[2] = {node(PLD_TS_NONE, "display: flex", nullptr), node(0, "", &leaf)};
   PldTsRequest layout{};
   layout.kind = PLD_TS_LAYOUT;
   layout.nodes = nodes;
@@ -295,5 +312,100 @@ TEST(TypesetC, InvalidCalls) {
   ASSERT_EQ(pld_typeset(both, 2, &out), PLD_TS_OK);
   EXPECT_EQ(out->results[0].status, PLD_TS_ERR_INVALID);
   EXPECT_EQ(out->results[1].status, PLD_TS_OK) << view(out->results[1].message);
+  pld_typeset_free(out);
+}
+
+// Version 5: a leaf set at its own size beside a sized box that states its baseline, in
+// a row aligned on baselines; the leaf's content is its content alone, magnified.
+TEST(TypesetC, ScaledLeafAndStatedBaseline) {
+  PldTsRequest leaf = math("\\frac{m}{n} + 1");
+  PldTsLayoutNode nodes[3] = {
+      node(PLD_TS_NONE, "display: flex; align-items: baseline; gap: 1em", nullptr),
+      node(0, "width: 1em; height: 3em", nullptr),
+      node(0, "", &leaf),
+  };
+  nodes[1].flags = PLD_TS_NODE_BASELINE;
+  nodes[1].baseline = 2.5f;
+  nodes[2].flags = PLD_TS_NODE_SCALE;
+  nodes[2].scale = 1.5f;
+  PldTsRequest reqs[2] = {layout_of(nodes, 3), leaf};
+
+  PldTsResults* out = nullptr;
+  ASSERT_EQ(pld_typeset(reqs, 2, &out), PLD_TS_OK);
+  const PldTsResult& r = out->results[0];
+  ASSERT_EQ(r.status, PLD_TS_OK) << view(r.message);
+  const PldTsContent& alone = out->results[1].content;
+  const PldTsLayoutBox& sized = r.boxes[1];
+  const PldTsLayoutBox& big = r.boxes[2];
+  EXPECT_EQ(sized.content, nullptr);
+  EXPECT_EQ(sized.baseline, 2.5f);
+  ASSERT_NE(big.content, nullptr);
+  EXPECT_NEAR(sized.top + sized.baseline, big.top + big.baseline, 1e-4);
+  EXPECT_EQ(r.boxes[0].baseline, sized.top + 2.5f - r.boxes[0].top);
+  const PldTsContent& c = *big.content;
+  EXPECT_EQ(c.width, alone.width * 1.5f);
+  EXPECT_EQ(c.height, alone.height * 1.5f);
+  EXPECT_EQ(c.depth, alone.depth * 1.5f);
+  ASSERT_EQ(c.item_count, alone.item_count);
+  for (size_t i = 0; i < c.item_count; ++i) {
+    for (int k = 0; k < 6; ++k) EXPECT_EQ(c.items[i].transform[k], alone.items[i].transform[k] * 1.5f) << i;
+    EXPECT_EQ(c.items[i].source_start, alone.items[i].source_start);
+    EXPECT_EQ(c.items[i].node, alone.items[i].node);
+  }
+  expect_well_formed(out, c);
+  pld_typeset_free(out);
+}
+
+// The new fields are read only under their flags, and a flag where it does not apply,
+// an unknown flag, or a value out of range is an invalid request.
+TEST(TypesetC, NodeFlagsAreCheckedAndOnlyTheirValuesRead) {
+  PldTsRequest leaf = text("tide");
+  // flags 0 with junk in the values: a version-4 node, the same boxes as a zeroed one
+  PldTsLayoutNode plain[2] = {node(PLD_TS_NONE, "display: flex", nullptr), node(0, "", &leaf)};
+  PldTsLayoutNode junk[2] = {plain[0], plain[1]};
+  for (PldTsLayoutNode& n : junk) {
+    n.scale = NAN;
+    n.baseline = -INFINITY;
+  }
+  // a flag where it does not apply, or a value it refuses
+  PldTsLayoutNode bad[7][2];
+  for (auto& b : bad) {
+    b[0] = node(PLD_TS_NONE, "display: flex", nullptr);
+    b[1] = node(0, "", &leaf);
+  }
+  bad[0][1].flags = 4;  // not defined
+  bad[1][1].flags = PLD_TS_NODE_SCALE;
+  bad[1][1].scale = 0.0f;
+  bad[2][1].flags = PLD_TS_NODE_SCALE;
+  bad[2][1].scale = NAN;
+  bad[3][0].flags = PLD_TS_NODE_SCALE;  // on a container
+  bad[3][0].scale = 2.0f;
+  bad[4][1].flags = PLD_TS_NODE_BASELINE;  // on a leaf
+  bad[4][1].baseline = 1.0f;
+  bad[5][0].flags = PLD_TS_NODE_BASELINE;  // on a node with children
+  bad[5][0].baseline = 1.0f;
+  bad[6][1] = node(0, "width: 1em", nullptr);
+  bad[6][1].flags = PLD_TS_NODE_BASELINE;
+  bad[6][1].baseline = INFINITY;
+
+  PldTsRequest reqs[9] = {layout_of(plain, 2), layout_of(junk, 2)};
+  for (size_t i = 0; i < 7; ++i) reqs[2 + i] = layout_of(bad[i], 2);
+  PldTsResults* out = nullptr;
+  ASSERT_EQ(pld_typeset(reqs, 9, &out), PLD_TS_OK);
+  const PldTsResult& a = out->results[0];
+  const PldTsResult& b = out->results[1];
+  ASSERT_EQ(a.status, PLD_TS_OK) << view(a.message);
+  ASSERT_EQ(b.status, PLD_TS_OK) << view(b.message);
+  for (size_t i = 0; i < 2; ++i) {
+    EXPECT_EQ(a.boxes[i].top, b.boxes[i].top);
+    EXPECT_EQ(a.boxes[i].width, b.boxes[i].width);
+    EXPECT_EQ(a.boxes[i].height, b.boxes[i].height);
+    EXPECT_EQ(a.boxes[i].baseline, b.boxes[i].baseline);
+  }
+  EXPECT_EQ(a.boxes[1].content->width, b.boxes[1].content->width);
+  for (size_t i = 0; i < 7; ++i) {
+    EXPECT_EQ(out->results[2 + i].status, PLD_TS_ERR_INVALID) << i;
+    EXPECT_FALSE(view(out->results[2 + i].message).empty()) << i;
+  }
   pld_typeset_free(out);
 }

@@ -86,9 +86,11 @@ def test_layouts_types_visibility_and_threads_come_from_reflection(tmp_path):
     assert "{3, uint32_t(kStageFragment), BindingType::Texture, false, TextureDimension::D2, 0},  // lut" in cpp
     assert "{4, uint32_t(kStageFragment), BindingType::Sampler, false, TextureDimension::D2, 0},  // lutSampler" in cpp
     assert '{"gFrame", "FrameParams", kGroup0}' in cpp and '{"gPass", "PassParams", kGroup1}' in cpp
-    assert '{"csMain", kStageCompute, {8, 4, 1}, std::span<const ShaderBindingUse>(kUses2, 3)}' in cpp
-    assert '{"vsMain", kStageVertex, {1, 1, 1}, std::span<const ShaderBindingUse>(kUses0, 2)}' in cpp
-    assert '{"fsMain", kStageFragment, {1, 1, 1}, std::span<const ShaderBindingUse>(kUses1, 3)}' in cpp
+    # The last field is the groups each entry point's Metal code declares (a mask): Slang gives every entry function
+    # every ParameterBlock of its module, used or not.
+    assert '{"csMain", kStageCompute, {8, 4, 1}, std::span<const ShaderBindingUse>(kUses2, 3), 0x3u}' in cpp
+    assert '{"vsMain", kStageVertex, {1, 1, 1}, std::span<const ShaderBindingUse>(kUses0, 2), 0x3u}' in cpp
+    assert '{"fsMain", kStageFragment, {1, 1, 1}, std::span<const ShaderBindingUse>(kUses1, 3), 0x3u}' in cpp
     # Each entry point lists exactly the bindings it touches, with their kind (checked at pipeline creation).
     uses = re.search(r"const ShaderBindingUse kUses2\[\] = \{\n(.*?)\n\};", cpp, re.S).group(1)
     assert uses.split("\n") == ["    {0, 0, BindingType::UniformBuffer, false, TextureDimension::D2, 0},",
@@ -98,6 +100,94 @@ def test_layouts_types_visibility_and_threads_come_from_reflection(tmp_path):
     assert "kSpirv[]" in cpp and "kMsl[]" in cpp and "[[fragment]]" in cpp
     assert (tmp_path / "dep.d").read_text().startswith(f"{out / 'mod.gen.cpp'}: ")
     assert "mod.slang" in (tmp_path / "dep.d").read_text()
+
+
+def test_the_groups_each_metal_route_declares_are_read_from_its_entry_function(tmp_path):
+    out, cpp = compile_src(tmp_path, TWO_BLOCKS)
+    groups = [{"block": "gFrame"}, {"block": "gPass"}]
+    # Slang's MSL: one text for the module, every entry function taking both blocks.
+    msl = (out / "mod.metal").read_text()
+    for e in ("vsMain", "fsMain", "csMain"):
+        assert shaderc.metal_declared_groups("mod", msl, e, groups) == {0, 1}, e
+    # SPIRV-Cross's MSL: one text per entry point, each set's argument buffer a parameter.
+    for i, e in enumerate(("vsMain", "fsMain", "csMain")):
+        cross = re.search(r'const char kCross%d\[\] =\n(.*?)\)pldmsl";\n' % i, cpp, re.S).group(1)
+        assert shaderc.metal_declared_groups("mod", cross, e, groups, cross=True) == {0, 1}, e
+    # What is read is the entry function's own parameter list, not other functions' nor the module's blocks.
+    slang_text = """
+[[kernel]] void other(A_0 constant* gA_0 [[buffer(0)]], B_0 constant* gB_0 [[buffer(1)]])
+{
+}
+[[fragment]] [[early_fragment_tests]]
+pixelOutput_0 fsOne(float4 pos_0 [[position]], B_0 constant* gB_1 [[buffer(1)]])
+{
+}
+"""
+    assert shaderc.metal_declared_groups("m", slang_text, "fsOne", groups) == {1}
+    assert shaderc.metal_declared_groups("m", slang_text, "other", groups) == {0, 1}
+    cross_text = """
+[[ early_fragment_tests ]] fragment main0_out fsOne(main0_in in [[stage_in]], constant spvDescriptorSetBuffer1& spvDescriptorSet1 [[buffer(1)]])
+{
+}
+"""
+    assert shaderc.metal_declared_groups("m", cross_text, "fsOne", groups, cross=True) == {1}
+    # A buffer that is no ParameterBlock's, or an entry function not found, is a toolchain defect: refused.
+    with pytest.raises(shaderc.ShaderError, match="Metal buffer 1"):
+        shaderc.metal_declared_groups("m", slang_text, "fsOne", groups[:1])
+    with pytest.raises(shaderc.ShaderError, match="no entry function 'fsTwo'"):
+        shaderc.metal_declared_groups("m", slang_text, "fsTwo", groups)
+
+
+ATTRIBUTE_NAMED = """
+struct A { RWStructuredBuffer<uint> a; };
+ParameterBlock<A> gA;
+[shader("compute")][numthreads(1, 1, 1)] void csUse(uint3 t : SV_DispatchThreadID) { gA.a[0] = 1u; }
+[shader("fragment")] float4 buffer(float4 pos : SV_Position) : SV_Target0 { return float4(1.0); }
+"""
+
+
+def test_an_entry_named_like_an_attribute_is_read_from_its_own_signature(tmp_path):
+    # `buffer` also appears inside csUse's parameter list as `[[buffer(0)]]`: the entry function is the identifier
+    # before a signature's parameter list, never a token inside one. SPIRV-Cross names the function `_buffer`.
+    out, cpp = compile_src(tmp_path, ATTRIBUTE_NAMED)
+    assert '{"buffer", kStageFragment, {1, 1, 1}, std::span<const ShaderBindingUse>(kUses1, 0), 0x1u}' in cpp
+    cross = re.search(r'const char kCross1\[\] =\n(.*?)\)pldmsl";\n', cpp, re.S).group(1)
+    assert " _buffer(" in cross
+    assert shaderc.metal_declared_groups("mod", cross, "buffer", [{"block": "gA"}], cross=True) == {0}
+    # A SPIRV-Cross text whose one entry function bears another name, or that has none, is refused.
+    with pytest.raises(shaderc.ShaderError, match="SPIRV-Cross named entry point 'fsTwo''s function '_buffer'"):
+        shaderc.metal_declared_groups("mod", cross, "fsTwo", [{"block": "gA"}], cross=True)
+    with pytest.raises(shaderc.ShaderError, match="no entry function"):
+        shaderc.metal_declared_groups("mod", "struct S {};\n", "buffer", [{"block": "gA"}], cross=True)
+
+
+ONE_UNUSED = """
+struct S { StructuredBuffer<float4> pos; };
+struct B { RWStructuredBuffer<uint> out; };
+ParameterBlock<S> gScene;
+ParameterBlock<B> gBuild;
+struct VOut { float4 pos : SV_Position; };
+[shader("vertex")]
+VOut vsMesh(uint vid : SV_VulkanVertexID) { VOut o; o.pos = gScene.pos[vid]; return o; }
+[shader("fragment")]
+float4 fsBuild(VOut i) : SV_Target0 { InterlockedAdd(gBuild.out[0], 1u); return gScene.pos[0]; }
+"""
+
+
+def test_declared_but_unused_groups_are_reported_without_failing(tmp_path, capsys):
+    # vsMesh's Metal code takes gBuild, which it never reads: correct code (its pipeline binds the group), reported.
+    out, cpp = compile_src(tmp_path, ONE_UNUSED)
+    assert '{"vsMesh", kStageVertex, {1, 1, 1}, std::span<const ShaderBindingUse>(kUses0, 1), 0x3u}' in cpp
+    assert '{"fsBuild", kStageFragment, {1, 1, 1}, std::span<const ShaderBindingUse>(kUses1, 2), 0x3u}' in cpp
+    err = capsys.readouterr().err
+    assert err.count("declared on Metal but unused") == 1, err
+    assert "vsMesh: group 1 (gBuild)" in err and "fsBuild" not in err
+    # A module whose entry points use every group they declare reports nothing; neither does a SPIR-V-only module.
+    compile_src(tmp_path, ONE_UNUSED.replace("o.pos = gScene.pos[vid];", "o.pos = gScene.pos[vid + gBuild.out[0]];"),
+                name="all_used")
+    out, cpp = compile_src(tmp_path, "//! targets spirv\n" + ONE_UNUSED, name="spirv_only")
+    assert "declared on Metal" not in capsys.readouterr().err
+    assert '{"vsMesh", kStageVertex, {1, 1, 1}, std::span<const ShaderBindingUse>(kUses0, 1), 0x0u}' in cpp
 
 
 def make_tokens(text: str) -> list[str]:

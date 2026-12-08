@@ -10,6 +10,7 @@ margin past the deadline it tests.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import random
@@ -197,11 +198,23 @@ def test_the_build_id_names_the_bytes_beside_the_client_at_each_call(rt):
     exe = rt.dir / "palladiond-x"
     shutil.copy2(DAEMON, exe)
     assert build_id_of(exe) == build_id_of(DAEMON)
-    # Replaced in place by other bytes of the same size, with its mtime put back.
+    # Replaced by other bytes under the same name, with its mtime put back. The new bytes
+    # go to a new file renamed over the old: macOS may kill an exec of a signed image that
+    # was rewritten in place after it ran. It also runs an image only with a valid
+    # signature, so there the other bytes are a new ad hoc signature under another
+    # identifier; elsewhere one byte is appended.
     before = exe.stat()
-    with open(exe, "r+b") as f:
-        f.seek(0, os.SEEK_END)
-        f.write(b"B")
+    other = rt.dir / "palladiond-x.new"
+    shutil.copyfile(exe, other)
+    if sys.platform == "darwin":
+        subprocess.run(["codesign", "--force", "--sign", "-", "--identifier", "pld.test.other-bytes", str(other)],
+                       check=True, capture_output=True)
+    else:
+        with open(other, "ab") as f:
+            f.write(b"B")
+    assert other.read_bytes() != exe.read_bytes()
+    other.chmod(before.st_mode)
+    os.replace(other, exe)
     os.utime(exe, ns=(before.st_atime_ns, before.st_mtime_ns))
     assert build_id_of(exe) != build_id_of(DAEMON)
 
@@ -239,9 +252,9 @@ def read_frame(conn: socket.socket) -> bytes:
     return body
 
 
-def welcome_frame(build_id: str, pid: int) -> bytes:
+def welcome_frame(build_id: str, pid: int, proto_id: str | None = None) -> bytes:
     b = flatbuffers.Builder(128)
-    build, proto = b.CreateString(build_id), b.CreateString(protocol.protocol_id())
+    build, proto = b.CreateString(build_id), b.CreateString(proto_id or protocol.protocol_id())
     w.WelcomeStart(b)
     w.WelcomeAddBuildId(b, build)
     w.WelcomeAddProtocol(b, proto)
@@ -304,9 +317,17 @@ def test_the_runtime_directory_must_be_private_and_the_path_short(rt):
     wide.chmod(0o755)
     with pytest.raises(DaemonError, match="has mode 755; it must be 700"):
         rt.client(sock=wide / "palladiond.sock").connect()
-    # /tmp belongs to root (and is world-writable): never a runtime directory.
-    with pytest.raises(DaemonError, match="belongs to uid 0|has mode 1777"):
+    # /tmp belongs to root (and is world-writable): never a runtime directory. Run as
+    # root, the directory is this user's, and its mode refuses it (reported without its
+    # sticky bit).
+    owner = "has mode 777" if os.getuid() == 0 else "belongs to uid 0"
+    with pytest.raises(DaemonError, match=owner):
         rt.client(sock=Path("/tmp/palladiond-k3-test.sock")).connect()
+    with pytest.raises(DaemonError, match=owner):
+        rt.client(sock=Path("/tmp/palladiond-k3-test.sock")).stop(wait=1.0)
+    # A daemon of another uid at a socket in a directory of this user's cannot be made
+    # without a second user (or root), so the peer-uid checks of connect() and stop()
+    # ("runs as uid", "which process of this user") have no test here.
     deep = rt.dir / ("d" * 120)
     with pytest.raises(DaemonError, match="over this platform's limit .*PALLADION_RUNTIME_DIR"):
         rt.client(sock=deep / "palladiond.sock")
@@ -573,10 +594,10 @@ def queued():
     return protocol._message(b, w.Body.Queued, w.QueuedEnd(b))
 
 
-def started():
+def started(request=1):
     b = flatbuffers.Builder(64)
     w.StartedStart(b)
-    w.StartedAddRequest(b, 1)
+    w.StartedAddRequest(b, request)
     return protocol._message(b, w.Body.Started, w.StartedEnd(b))
 
 
@@ -616,16 +637,41 @@ if mode == "started-close":  # runs the job at its Submit, then goes away
     conn.sendall(queued() + started())
     conn.close()
     sys.exit(0)
-if mode in ("error-close", "garbage-close"):  # refuses the Submit while it is sent, then goes away
+if mode in ("error-close", "garbage-close", "other-started-close", "started-error-close"):  # answers wrongly
+    # while the Submit's resource is still being sent, then goes away
     read_frame(conn)  # Hello
     conn.sendall(welcome())
     read_frame(conn)  # Submit; its resource is never read
     if mode == "error-close":
         conn.sendall(protocol_error("the fake refuses this submission"))
-    else:  # a message frame no verifier accepts
+    elif mode == "garbage-close":  # a message frame no verifier accepts
         conn.sendall(protocol.HEADER.pack(8, protocol.MESSAGE, protocol.RESERVED) + bytes(8))
+    elif mode == "other-started-close":  # a Started for a request this connection never sent
+        conn.sendall(started(request=2))
+    else:  # starts the job, then refuses it
+        conn.sendall(queued() + started() + protocol_error("the fake refuses after starting"))
     conn.close()
     sys.exit(0)
+if mode == "drop-submit":  # on every connection: reads the Submit, not its resource, and goes away
+    for n in range(1, 6):
+        read_frame(conn)  # Hello
+        conn.sendall(welcome())
+        read_frame(conn)  # Submit
+        print("submit", flush=True)
+        if n == 5:  # a retry past the client's cap ends at once, not at the suite's timeout
+            conn.sendall(protocol_error("a fifth submission"))
+        conn.close()
+        conn = server.accept()[0]
+if mode == "flood":  # welcomes the stop, then sends Queued without end
+    read_frame(conn)  # Hello
+    conn.sendall(welcome())
+    frames = queued() * 1024
+    try:
+        while True:
+            conn.sendall(frames)
+    except OSError:  # the client closed: wait for the test to end this process
+        while True:
+            time.sleep(60)
 if not mode.startswith("mute") and mode != "deaf":
     read_frame(conn)  # Hello
     conn.sendall(welcome())
@@ -644,6 +690,17 @@ if not mode.startswith("mute") and mode != "deaf":
         assert w.Message.GetRootAs(read_frame(conn), 0).BodyType() == w.Body.Withdraw
         conn.sendall(frame[3:])  # ... and the rest arrives after its Withdraw
         conn.sendall(result(w.JobStatus.Withdrawn, b""))
+if mode == "mute-welcome":  # welcomes as another build, protocol or pid, then answers nothing
+    read_frame(conn)  # Hello
+    kind = sys.argv[4]
+    b = flatbuffers.Builder(256)
+    bid = b.CreateString("e" * 64 if kind == "build" else build_id)
+    proto = b.CreateString("another protocol" if kind == "protocol" else protocol.protocol_id())
+    w.WelcomeStart(b)
+    w.WelcomeAddBuildId(b, bid)
+    w.WelcomeAddProtocol(b, proto)
+    w.WelcomeAddPid(b, os.getpid() + 1 if kind == "pid" else os.getpid())
+    conn.sendall(protocol._message(b, w.Body.Welcome, w.WelcomeEnd(b)))
 if mode == "mute-exit":  # hung, then gone on its own
     time.sleep(float(sys.argv[4]))
     sys.exit(0)
@@ -750,6 +807,45 @@ def test_stop_reports_a_daemon_that_exits_on_its_own_and_kills_nothing(rt):
         assert c.events == [f"stopped palladiond pid {fake.proc.pid} at {fake.path}"], c.events
 
 
+WRONG_WELCOME = [("build", BuildMismatch, "is build eeee"), ("protocol", BuildMismatch, "protocol another protocol"),
+                 ("pid", DaemonError, "says it is pid")]
+
+
+@pytest.mark.parametrize("kind, error, says", WRONG_WELCOME)
+def test_stop_kills_nothing_that_welcomes_as_another_daemon(rt, kind, error, says):
+    # A peer that welcomes the stop as another build, protocol or pid than the kernel
+    # attests, and then goes silent past the budget, is not the daemon to kill.
+    with Fake(rt, "mute-welcome", kind) as fake:
+        c = rt.client(sock=fake.path)
+        with pytest.raises(error, match=says) as e:
+            c.stop(wait=WAIT)  # a mis-welcome raises at once; the budget only bounds a descheduled fake
+        assert type(e.value) is error
+        assert fake.proc.poll() is None and not kills(c.events) and not c.started
+        assert any(str(fake.path) in line and f"pid {fake.proc.pid}" in line and "nothing was killed" in line
+                   for line in c.events), c.events
+
+
+@pytest.mark.parametrize("kind, error, says", WRONG_WELCOME)
+def test_the_last_read_of_a_stop_kills_nothing_that_welcomes_as_another_daemon(rt, kind, error, says):
+    # The same Welcome taken by the read at the budget's expiry.
+    victim = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+    ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        c = rt.client()
+        theirs.sendall(welcome_frame("e" * 64 if kind == "build" else c.build_id,
+                                     victim.pid + 1 if kind == "pid" else victim.pid,
+                                     "another protocol" if kind == "protocol" else None))
+        c._sock = ours
+        with pytest.raises(error, match=says) as e:
+            c._stop_at_expiry(victim.pid, 0.0)
+        assert type(e.value) is error and victim.poll() is None and not kills(c.events)
+    finally:
+        victim.kill()
+        victim.wait()
+        ours.close()
+        theirs.close()
+
+
 def test_a_request_over_the_limits_fails_plainly_and_is_never_sent(rt):
     c = rt.client()
     c.connect()
@@ -757,6 +853,105 @@ def test_a_request_over_the_limits_fails_plainly_and_is_never_sent(rt):
         c.call("test.echo", bytes(protocol.MAX_MESSAGE + 1))
     assert not isinstance(e.value, OutcomeUnknown)
     assert c.call("test.echo", b"x").payload == b"x" and len(c.started) == 1
+
+
+def test_a_request_over_the_limits_reaches_no_peer(rt):
+    # Observed at the peer: after the Hello, not a byte of the refused request arrives.
+    path = rt.dir / "watcher.sock"
+    received = bytearray()
+
+    def script(conn):
+        read_frame(conn)  # Hello
+        conn.sendall(welcome_frame(build_id_of(DAEMON), os.getpid()))
+        while chunk := conn.recv(1 << 16):
+            received.extend(chunk)
+
+    done = fake_daemon(path, script)
+    c = rt.client(sock=path)
+    c.connect()
+    with pytest.raises(ProtocolError, match="over the limit"):
+        c.call("test.echo", bytes(protocol.MAX_MESSAGE + 1))
+    c.close()
+    done()
+    assert received == b""
+
+
+def test_stop_bounds_its_last_read_of_a_peer_that_never_stops_sending(rt):
+    # The flood end to end: the stop ends. What its last read meets depends on scheduling:
+    # the cap, or a partial frame (indeterminate, nothing killed), or a moment with
+    # nothing in flight, which is silence on the attested peer and earns the SIGKILL as
+    # any stop's expiry does. (The cap itself: the socket-pair test after this one.)
+    with Fake(rt, "flood") as fake:
+        c = rt.client(sock=fake.path)
+        t, out = in_thread(c.stop, 0.5)
+        t.join(20)
+        stuck, flooding = t.is_alive(), fake.proc.poll() is None
+        fake.proc.kill()  # releases a stop that never ended
+        t.join(WAIT)
+        assert not stuck, "the stop's last read never ended"
+        assert out, out
+        if out[0] is None:
+            assert [e.split(" at ")[0] for e in kills(c.events)] == [f"killed palladiond pid {fake.proc.pid}"], c.events
+        else:
+            assert type(out[0]) is DaemonError and "nothing was killed" in str(out[0]), out
+            assert flooding and not kills(c.events), c.events
+
+
+def queued_frame() -> bytes:
+    b = flatbuffers.Builder(64)
+    w.QueuedStart(b)
+    w.QueuedAddRequest(b, 1)
+    w.QueuedAddAhead(b, 0)
+    return protocol._message(b, w.Body.Queued, w.QueuedEnd(b))
+
+
+@pytest.mark.parametrize("first", ["", "refused", "welcome"])
+def test_the_last_read_of_a_stop_takes_a_bounded_amount(rt, first):
+    # At the budget's expiry the peer's connection already holds more than a daemon's
+    # reply to a stop could be (whole frames, the connection open): the last read takes
+    # a bounded amount and calls the rest indeterminate; nothing is killed. A refusal,
+    # or a Welcome of another build, complete in what it took still says so.
+    victim = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+    ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        theirs.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
+        ours.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
+        frame = queued_frame()
+        theirs.setblocking(False)
+        lead = {"": b"", "refused": refused_frame(), "welcome": welcome_frame("e" * 64, victim.pid)}[first]
+        theirs.sendall(lead + frame * ((128 << 10) // len(frame) + 1))  # all of it buffered, or this raises
+        c = rt.client()
+        c._sock = ours
+        error, says = (DaemonError, "indeterminate; nothing was killed") if not first else (BuildMismatch, "is build")
+        with pytest.raises(error, match=says) as e:
+            c._stop_at_expiry(victim.pid, 0.0)
+        assert type(e.value) is error and victim.poll() is None and not kills(c.events), c.events
+    finally:
+        victim.kill()
+        victim.wait()
+        ours.close()
+        theirs.close()
+
+
+def test_the_deadline_check_after_started_reads_a_bounded_amount(rt):
+    # At the deadline the connection already holds more than one read takes: the check
+    # needs one byte to know the answer has begun, so it takes one read and leaves the
+    # rest to be read as the answer. (Reading until the connection is empty would hold a
+    # client whose peer never stops sending past its deadline.)
+    ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        theirs.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
+        ours.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
+        frame = queued_frame()
+        theirs.setblocking(False)
+        theirs.sendall(frame * ((128 << 10) // len(frame) + 1))  # all of it buffered, or this raises
+        c = rt.client()
+        c._sock = ours
+        assert c._answer_begun()
+        assert 0 < len(c._rbuf) <= 1 << 16, len(c._rbuf)
+    finally:
+        ours.close()
+        theirs.close()
 
 
 def refused_frame() -> bytes:
@@ -861,7 +1056,9 @@ def test_a_send_that_fails_after_started_is_not_sent_again(rt):
 
 
 @pytest.mark.parametrize("mode, cause", [("error-close", "the fake refuses this submission"),
-                                         ("garbage-close", "a malformed Message")])
+                                         ("garbage-close", "a malformed Message"),
+                                         ("other-started-close", "unexpected Started(request=2)"),
+                                         ("started-error-close", "the fake refuses after starting")])
 def test_a_protocol_error_read_after_a_failed_send_is_not_sent_again(rt, mode, cause):
     # The daemon answered the half-sent request with a protocol error (its own, or a frame
     # that breaks the protocol) and went away: no Started was seen, but the request is
@@ -873,6 +1070,20 @@ def test_a_protocol_error_read_after_a_failed_send_is_not_sent_again(rt, mode, c
         assert isinstance(e.value.__cause__, ProtocolError) and cause in str(e.value.__cause__), e.value.__cause__
         assert fake.proc.wait(WAIT) == 0
         assert not c.started and not kills(c.events) and c._sock is None
+
+
+def test_a_job_whose_daemon_goes_away_while_it_is_sent_is_sent_again_three_times(rt):
+    # The daemon reads each Submit and goes away before reading its resource: the write
+    # fails, the drain finds the end of stream with no Started, so the job ran nothing
+    # and is sent again; after three such losses the fourth gives up.
+    with Fake(rt, "drop-submit") as fake:
+        c = rt.client(sock=fake.path)
+        with pytest.raises(DaemonError, match="went away 4 times before job test.echo started") as e:
+            c.call("test.echo", b"", [bytes(8 << 20)])
+        assert not isinstance(e.value, OutcomeUnknown)
+        assert [fake.proc.stdout.readline() for _ in range(4)] == ["submit\n"] * 4
+        assert sum("never started, so sending it again" in line for line in c.events) == 3, c.events
+        assert fake.proc.poll() is None and not c.started and not kills(c.events)
 
 
 def test_a_job_whose_daemon_dies_at_its_final_empty_resource_runs_once(rt):
@@ -1033,6 +1244,76 @@ def test_a_daemon_started_with_stdin_closed_holds_dev_null_there(rt):
     assert descriptor_target(pid, 0) == "/dev/null"
     c = rt.client()
     assert c.call("test.echo", b"x").payload == b"x" and c.pid == pid and not c.started
+
+
+CLIENT_WITH_CLOSED = r"""
+import os, sys
+from pathlib import Path
+from palladion.client import Client, Roots
+closed, said, daemon, sock, start_timeout, *args = sys.argv[1:]
+for fd in map(int, closed.split(",")):
+    os.close(fd)
+c = Client(roots=Roots(), daemon=Path(daemon), socket=Path(sock), daemon_args=tuple(args),
+           start_timeout=float(start_timeout), report=lambda line: None)
+try:
+    c.connect()
+    Path(said).write_text(f"connected {c.pid}")
+except Exception as e:
+    Path(said).write_text(f"gave up: {type(e).__name__}: {e}")
+"""
+
+
+def client_with_closed(rt, closed: str, start_timeout: float, *args: str) -> str:
+    """A client process whose descriptors `closed` (say "0,1,2") are closed before it
+    starts a daemon; what it says."""
+    said = rt.dir / "said"
+    subprocess.run([sys.executable, "-c", CLIENT_WITH_CLOSED, closed, str(said), str(DAEMON), str(rt.socket),
+                    str(start_timeout), "--test-jobs", "--idle-exit", "900", *args], timeout=WAIT, check=True)
+    return said.read_text()
+
+
+def lock_is_free(path: Path) -> bool:
+    fd = os.open(path, os.O_WRONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def test_a_start_lock_opened_where_stdin_was_still_passes_to_the_daemon(rt):
+    # With stdin closed the lock file would open as descriptor 0, which the starter's own
+    # stdin replaces. The client gives up while its daemon is still starting (it listens
+    # only when the test ends it, far past the client's wait); the daemon must hold the
+    # lock, so that a next client waits for it instead of starting a second daemon.
+    said = client_with_closed(rt, "0", 5.0, "--test-delay-listen", "600")
+    assert said.startswith("gave up: "), said
+    waiting = re.compile(r"palladiond\[(\d+)\]: waiting 600 s before it listens")
+    # The daemon names itself in its log before its wait; the client may have given up
+    # before the daemon was spawned at all.
+    wait_for(lambda: rt.log.exists() and waiting.search(rt.log.read_text(errors="replace")), "the daemon's pid")
+    daemons = waiting.findall(rt.log.read_text(errors="replace"))
+    assert len(daemons) == 1, daemons
+    pid = int(daemons[0])
+    lock = rt.socket.with_name(rt.socket.name + ".lock")
+    try:
+        assert not lock_is_free(lock), "the client gave up and the starting daemon does not hold the start lock"
+    finally:
+        os.kill(pid, signal.SIGKILL)
+        wait_dead(pid)
+    # The daemon was what held it (its starter, which held the same lock, exits on its own
+    # once the daemon is spawned).
+    wait_for(lambda: lock_is_free(lock), "the start lock to be free once the daemon is gone")
+
+
+def test_a_client_with_its_standard_descriptors_closed_starts_its_daemon(rt):
+    # With 0, 1 and 2 closed the start lock and the ready pipe would sit where the
+    # starter's stdin, stdout and stderr go.
+    said = client_with_closed(rt, "0,1,2", WAIT)
+    assert said.startswith("connected "), said
+    assert rt.daemon_pids() == {int(said.split()[1])}
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="XPC is macOS's")
