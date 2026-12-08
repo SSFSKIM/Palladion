@@ -28,7 +28,7 @@ of its own (a fraction's bar after its denominator, a matrix by columns, an acce
 after its letter); `items`, their indices and their keys stay in that order (AD9:
 the engine computes the same key from the library's order), and `order` is a
 permutation of them. It is read from the syntax tree and the ink boxes only, by one
-rule:
+rule and two exceptions:
 
 - A syntax node's *pieces* are its child subtrees that hold items, each one unit,
   and the items whose node it is. The pieces go in columns left to right, and top to
@@ -42,11 +42,24 @@ rule:
   index before the sign that reaches above it); pieces whose middles agree to 1e-4 em
   go by left edge, then children before the node's own items, in tree order, then the
   typesetter's order.
-- **The one exception**: a node with a cell separator among its children (`&`,
+- **The first exception**: a node with a cell separator among its children (`&`,
   `\\\\`: the `matrix` family, `array`, `cases`, `aligned` and their kin, and the
   equation's own rows, as Manim sets a `MathTex` in `align*`) keeps source order, row
   by row: its child subtrees, in tree order, are one piece, ordered inside each by the
   rule, and that piece and the node's own items (the delimiters) are ordered by the rule.
+- **The second exception**: the scripts of one nucleus. An attach (a nucleus and its
+  scripts) is read as one node with the attaches nested on its nucleus (the tree nests
+  `x_i^2` as `(x_i)^2`), without changing the tree or any index: its pieces are the
+  nucleus, the superscripts (primes among them) and the subscripts, each in written
+  order, whichever was written first.
+  Where the scripts stand beside the nucleus, they are one column after it,
+  superscripts above subscripts, however much their ink overlaps (an integral's
+  staggered limits): the nucleus, then the superscripts, then the subscripts, as TeX
+  sets the superscript box before the subscript box. Where every script clears the
+  nucleus's ink above or below (a display operator's limits), the rule reads the
+  attach as it is, which already puts the three in one column, top to bottom. A
+  nucleus with no ink (`{}_a^b X`) has its scripts beside it. An attach of another
+  shape, or one whose nodes hold items of their own, is read by the rule.
 - The rule is total: an item with no node, or a node the tree does not have, is a
   piece of the tree's root (of the top level when the tree has no single root). The
   rule never reads source ranges, so a node with an unknown range orders as any.
@@ -54,15 +67,6 @@ rule:
 **Named differences from Manim's order** (`test_glyph_order_parity.py` measures them
 against the golden `tests/parity/goldens/tex_glyph_order.json`):
 
-- A base with both scripts written subscript first (`x_i^2`, `\\int_a^b`): TeX outputs
-  the base, the superscript, then the subscript. The tree nests the attachments
-  (`(x_i)^2`), so the base and its subscript are one piece: where the superscript
-  overlaps the subscript horizontally (`x_i^2`) it comes first, else (an integral's
-  limits, the subscript tucked under the slanted sign) it comes last. Written
-  superscript first (`x^2_i`, `\\int^b_a`) the order agrees, as it does for limits set
-  above and below (`\\sum_{i=1}^{n}`). Were the tree to hold a base and its scripts
-  as siblings, `x_i^2` would agree and an integral's limits still not (the subscript
-  shares the sign's column, the superscript stands right of both).
 - Overlaid pieces at one height (`\\not`, `\\cancel`): the slash and what it crosses
   share their middle, so they go by left edge. TeX outputs the slash first; the rule
   agrees for `\\cancel{x}`, whose stroke starts left of the letter, and not for
@@ -116,6 +120,8 @@ class SyntaxNode:
 _OVERLAP = 0.25
 # Children of a node that make it an environment of cells, ordered row by row.
 CELL_SEPARATORS = frozenset({"TokenAmpersand", "ItemNewLine"})
+# A node attaching scripts to a nucleus (the scripts exception).
+_ATTACH = "ItemAttachComponent"
 
 
 @dataclass(frozen=True)
@@ -193,7 +199,56 @@ def _tex_order(st: Structure) -> list[int]:
         overlap, narrower = min(b[2], hi) - max(b[0], lo), min(b[2] - b[0], hi - lo)
         return overlap > _OVERLAP * narrower if narrower > 0 else overlap >= 0
 
+    def scripts_of(node: int):
+        """The attach `node` with the attaches nested on its nucleus read as one: its
+        nucleus's clause, its superscripts (primes among them) and its subscripts, each in
+        written order; None where the tree is not of that shape or a node on the way
+        holds items of its own (the general rule then reads it)."""
+        sups: list[int] = []
+        subs: list[int] = []
+        while True:
+            cs = kids.get(node, [])
+            if own.get(node) or not cs or st.syntax[cs[0]].kind != "ClauseArgument" or own.get(cs[0]):
+                return None
+            mine_sups, mine_subs, k = [], [], 1
+            while k < len(cs):
+                kind = st.syntax[cs[k]].kind
+                if kind == "TokenApostrophe":
+                    mine_sups.append(cs[k])
+                    k += 1
+                elif kind in ("TokenCaret", "TokenUnderscore") and k + 1 < len(cs) and not own.get(cs[k]):
+                    (mine_sups if kind == "TokenCaret" else mine_subs).append(cs[k + 1])
+                    k += 2
+                else:
+                    return None
+            sups[:0], subs[:0] = mine_sups, mine_subs  # an inner attach's scripts were written first
+            inner = kids.get(cs[0], [])
+            if len(inner) != 1 or st.syntax[inner[0]].kind != _ATTACH:
+                return cs[0], sups, subs
+            node = inner[0]
+
+    def beside(nucleus: list[int], scripts: list[list[int]]) -> bool:
+        """Whether the scripts stand beside the nucleus: unless every inked script clears
+        the nucleus's ink above or below (a display operator's limits)."""
+        if not any(st.items[i].ink is not None for i in nucleus):
+            return True
+        _, n0, _, n1 = box(nucleus)
+        inked = [box(sc) for sc in scripts if any(st.items[i].ink is not None for i in sc)]
+        return not inked or not all(b[1] >= n1 or b[3] <= n0 for b in inked)
+
+    memo: dict[int | None, list[int]] = {}
+
     def walk(node: int | None) -> list[int]:
+        if node not in memo:
+            memo[node] = read(node)
+        return memo[node]
+
+    def read(node: int | None) -> list[int]:
+        if node is not None and st.syntax[node].kind == _ATTACH and (got := scripts_of(node)) is not None:
+            clause, sups, subs = got
+            nucleus, scripts = walk(clause), [walk(c) for c in sups + subs]
+            if beside(nucleus, scripts):
+                return nucleus + [i for sc in scripts for i in sc]
         subs = [s for s in (walk(c) for c in kids.get(node, ())) if s]
         if node is not None and any(st.syntax[c].kind in CELL_SEPARATORS for c in kids.get(node, ())):
             subs = [[i for s in subs for i in s]] if subs else []

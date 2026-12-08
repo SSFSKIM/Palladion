@@ -33,13 +33,6 @@ COUNT_DIFFERS = {
 }
 # Cases whose counts agree and whose order differs (the docstring's named differences).
 ORDER_DIFFERS = {
-    r"\int_a^b f": "scripts written subscript first", r"x_i^2": "scripts written subscript first",
-    r"y_{n+1}^{2}": "scripts written subscript first", r"\int_0^1 x \, dx": "scripts written subscript first",
-    r"\int_{-\infty}^{\infty} e^{-x^2} dx": "scripts written subscript first",
-    r"f_0'": "scripts written subscript first", r"x_0'": "scripts written subscript first",
-    r"(a+b)_i^2": "scripts written subscript first", r"x_{i_j}^2": "scripts written subscript first",
-    r"A_{ij}^{T}": "scripts written subscript first", r"\int_0^{2\pi} g": "scripts written subscript first",
-    r"\sum\nolimits_{i}^{n} x": "scripts written subscript first",
     r"x \not\in A": "an overlaid slash at one height", r"x \not= y": "an overlaid slash at one height",
 }
 

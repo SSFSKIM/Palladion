@@ -134,3 +134,60 @@ def test_an_equation_hands_out_its_glyphs_in_the_order() -> None:
         assert [g.item.source for g in eq.select_term(r"\frac{a}{b}")] == [(6, 7), (0, 11), (9, 10)]
         assert [(*c.source_range, c.ordinal) for c in eq.node.children if isinstance(c, Glyph)] == [
             (6, 7, 0), (0, 11, 0), (9, 10, 0)]
+
+
+# The scripts of one nucleus (the second exception): read as one node, the
+# nucleus then one column of its scripts, superscripts above subscripts.
+
+def attached(base_first: str, second: str) -> tuple[SyntaxNode, ...]:
+    """The library's nesting of `x<base_first><second>` as `(x<base_first>)<second>`:
+    0 root, 1 outer attach, 2 its clause, 3 inner attach, 4 inner clause, 5 nucleus,
+    6 first marker, 7 first script, 8 second marker, 9 second script."""
+    marker = {"_": "TokenUnderscore", "^": "TokenCaret"}
+    return tree((None, "ScopeRoot"), (0, "ItemAttachComponent"), (1, "ClauseArgument"), (2, "ItemAttachComponent"),
+                (3, "ClauseArgument"), (4, "ItemText"), (3, marker[base_first]), (3, "TokenWord"),
+                (1, marker[second]), (1, "TokenWord"))
+
+
+def test_scripts_written_subscript_first_follow_their_nucleus_as_one_column() -> None:
+    syntax = attached("_", "^")
+    x, two, i = (item(5, (0.03, -0.01, 0.53, 0.44)), item(9, (0.62, 0.41, 0.93, 0.88)),
+                 item(7, (0.61, -0.25, 0.82, 0.22)))
+    st = Structure((x, two, i), syntax)
+    assert st.order == (0, 1, 2)  # x, 2, i, though 2 and i overlap and the tree makes (x_i) one unit
+    assert st.syntax == syntax
+
+
+def test_staggered_side_limits_are_one_column_after_the_sign() -> None:
+    # \int_a^b: the subscript tucks under the slanted sign, the superscript stands right of it.
+    syntax = attached("_", "^")
+    sign, b, a = (item(5, (0.06, -0.86, 0.94, 1.36)), item(9, (1.05, 1.11, 1.33, 1.60)),
+                  item(7, (0.60, -0.92, 0.96, -0.60)))
+    assert Structure((sign, a, b), syntax).order == (0, 2, 1)
+
+
+def test_limits_above_and_below_stay_one_column_top_to_bottom() -> None:
+    # \int\limits_a^b: the limits clear the sign's ink above and below.
+    syntax = attached("_", "^")
+    sign, b, a = (item(5, (0.06, -0.86, 0.94, 1.36)), item(9, (0.59, 1.56, 0.88, 2.05)),
+                  item(7, (0.10, -1.47, 0.46, -1.15)))
+    assert Structure((sign, b, a), syntax).order == (1, 0, 2)
+
+
+def test_a_prime_after_a_subscript_is_a_superscript() -> None:
+    # x_0': the prime is the outer attach's own token, after the subscript.
+    syntax = tree((None, "ScopeRoot"), (0, "ItemAttachComponent"), (1, "ClauseArgument"), (2, "ItemAttachComponent"),
+                  (3, "ClauseArgument"), (4, "ItemText"), (3, "TokenUnderscore"), (3, "TokenWord"),
+                  (1, "TokenApostrophe"))
+    x, prime, zero = (item(5, (0.03, -0.01, 0.53, 0.44)), item(8, (0.62, 0.48, 0.81, 0.80)),
+                      item(7, (0.61, -0.26, 0.93, 0.22)))
+    assert Structure((x, prime, zero), syntax).order == (0, 1, 2)
+
+
+def test_an_empty_nucleus_puts_its_scripts_first() -> None:
+    # {}_a^b X: the column of scripts, then what follows.
+    syntax = attached("_", "^") + (SyntaxNode(0, 0, 0, "ItemText"),)
+    b, a, big_x = (item(9, (0.05, 0.41, 0.33, 0.90)), item(7, (0.04, -0.25, 0.40, 0.06)),
+                   item(10, (0.51, 0.0, 1.34, 0.68)))
+    syntax = tuple(n if k != 5 else SyntaxNode(4, 0, 0, "ItemCurly") for k, n in enumerate(syntax))
+    assert Structure((big_x, a, b), syntax).order == (2, 1, 0)
