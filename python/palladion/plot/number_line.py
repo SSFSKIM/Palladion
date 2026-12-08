@@ -290,10 +290,15 @@ class NumberLine(Line):
 
     def get_number_mobjects(self, *numbers: float, **kwargs) -> VGroup:
         if len(numbers) == 0:
-            # Manim's: no class defines this method, so with no numbers this raises
-            # AttributeError, as the pinned release does.
             numbers = self.default_numbers_to_display()
         return VGroup([self.get_number_mobject(number, **kwargs) for number in numbers])
+
+    def default_numbers_to_display(self) -> list:
+        """The numbers shown when none are named: the tick values less `numbers_to_exclude`.
+        (The pinned Manim calls this method and defines it nowhere, so its
+        `get_number_mobjects()` and `get_labels()` raise AttributeError; this is the
+        set `add_numbers` shows by default.)"""
+        return [x for x in self.get_tick_range() if x not in self.numbers_to_exclude]
 
     def get_labels(self) -> VGroup:
         return self.get_number_mobjects()

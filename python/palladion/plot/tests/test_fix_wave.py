@@ -245,3 +245,11 @@ def test_every_element_of_a_reactive_batch_is_an_expression() -> None:
     assert all(isinstance(e, X.Expr) for e in pts.flat)
     np.sin(pts)  # elementwise, as on a reactive point
     assert float(pts[2, 0]) == 0.0  # a constant element still reads as its number
+
+
+def test_get_labels_shows_the_default_numbers() -> None:
+    # The pinned Manim raises AttributeError here: it calls default_numbers_to_display and defines it nowhere.
+    with using_measure_provider(BOXES):
+        line = NumberLine(x_range=[-2, 2, 1], numbers_to_exclude=[0])
+        labels = line.get_labels()
+    assert [m.node.source for m in labels] == ["-2", "-1", "1", "2"]

@@ -40,7 +40,8 @@ from palladion.mobject import Mobject, VGroup
 from palladion.mobject.owner import Owner
 from palladion.mobject.placement import _numbers
 from palladion.mobject.style import apply_style
-from palladion.mobject.values import Vector, as_point, fold, point
+from palladion.mobject.values import Vector, as_point, fold
+from palladion.mobject.values import point as make_point
 from palladion.theme.colors import BLUE_D, WHITE
 from palladion.theme.constants import (DEFAULT_MOBJECT_TO_EDGE_BUFFER, DEGREES, DL, DOWN, LEFT, MED_SMALL_BUFF, RIGHT,
                                        SMALL_BUFF, TAU, UP, UR)
@@ -92,7 +93,7 @@ def _shift_onto_screen(mob, **kwargs):
         dotted = fold(edge_center[dim] * vect[dim])
         if isinstance(dotted, Expr):
             step = X.minimum(0.0, max_val - dotted)
-            mob.shift(point([step * c if c else 0.0 for c in vect]))
+            mob.shift(make_point([step * c if c else 0.0 for c in vect]))
         elif dotted > max_val:
             mob.to_edge(vect, **kwargs)
     return mob
@@ -332,27 +333,27 @@ class Axes(Owner, CoordinateSystem):
             points = points + difference(axis.number_to_point(nums), origin)
         return points
 
-    def point_to_coords(self, point_):
+    def point_to_coords(self, point):
         """The axis coordinates of a scene point (2 or 3 components), or a row of them for
         each of a list of points. A point holding an expression, or axes an expression
         moved, give coordinates as expressions (a `Vector` for one point)."""
-        if contains_expr(point_) or self._moved_by_expr():
-            if np.ndim(point_) == 2 and not isinstance(point_, Vector):
-                return expr_batch([list(self._coords_of(row)) for row in point_])
-            return self._coords_of(point_)
-        point_ = np.asarray(point_, dtype=float)
-        if point_.ndim == 1:
-            point_ = as_point(point_)
-        elif point_.ndim == 2 and point_.shape[1] == 2:  # points of two components, as one point may be
-            point_ = np.column_stack([point_, np.zeros(len(point_))])
-        result = np.asarray([axis.point_to_number(point_) for axis in self.get_axes()])
-        if point_.ndim == 2:
+        if contains_expr(point) or self._moved_by_expr():
+            if np.ndim(point) == 2 and not isinstance(point, Vector):
+                return expr_batch([list(self._coords_of(row)) for row in point])
+            return self._coords_of(point)
+        point = np.asarray(point, dtype=float)
+        if point.ndim == 1:
+            point = as_point(point)
+        elif point.ndim == 2 and point.shape[1] == 2:  # points of two components, as one point may be
+            point = np.column_stack([point, np.zeros(len(point))])
+        result = np.asarray([axis.point_to_number(point) for axis in self.get_axes()])
+        if point.ndim == 2:
             return result.T
         return result
 
     def _coords_of(self, point_):
         p = as_point(point_, "p2c")
-        return point([axis.point_to_number(p) for axis in self.get_axes()])
+        return make_point([axis.point_to_number(p) for axis in self.get_axes()])
 
     def get_axes(self) -> VGroup:
         return self.axes
