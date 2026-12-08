@@ -371,6 +371,12 @@ class _View:
         return lin_reduce(values, take_min) if values else Lin(0.0)
 
     # -- what edits do -----------------------------------------------------------------------
+    def _shift_in(self, v):
+        """A move is recorded in the scene's coordinates: what reads of the chain's box add,
+        and what the lowering takes into a part's own coordinates against its owners as
+        they stand at the move's start (`lowering._item_move`)."""
+        return v
+
     def _shift_own(self, v) -> None:
         self._ops.append(("shift", as_point(v, "shift")))
 

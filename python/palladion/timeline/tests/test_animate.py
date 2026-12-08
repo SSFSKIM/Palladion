@@ -357,7 +357,7 @@ def test_an_item_of_a_layout_container_moves_by_animate_on_top_of_the_pose(conta
     move = a.animate(run_time=2, rate_func=linear).shift(0.5 * C.RIGHT)
     pose.key, move.key = "pose", "move"
     s.timeline = TL.Parallel(pose, move)
-    pl = _in_parallel(s, ("pose", (0, 30)), ("move", (0, 60)))
+    pl = _watching_container(_in_parallel(s, ("pose", (0, 30)), ("move", (0, 60))).watch(a, b), row)
     base = np.array(a.node.translation, dtype=float)
     for frame, r in ((0, 0.0), (30, 0.5), (60, 1.0)):  # the item's own translation, in the container's units
         np.testing.assert_allclose(pl.prop(a, P.Translation, frame), base + r * 0.5 / container_scale * C.RIGHT,
@@ -377,8 +377,76 @@ def test_the_engine_moves_a_layout_item_inside_its_scaled_container(pld_ir) -> N
     s.timeline = TL.Parallel(pose, move)
     p = pld_ir.build(s)
     assert p.returncode == 0, p.stderr
-    pl = _in_parallel(s, ("pose", (0, 30)), ("move", (0, 60))).watch(a, b)
+    pl = _watching_container(_in_parallel(s, ("pose", (0, 30)), ("move", (0, 60))).watch(a, b), row)
     engine_agrees(pld_ir, pl, [a, b], (15, 30, 45, 60))  # one map V (the container's scale) at every frame
+
+
+def _watching_container(pl: Played, row) -> Played:
+    """The container's world is read by the move (its scale is not 1, so it is not `watch`ed)."""
+    pl.by_node[pl.index(row)] = row
+    return pl
+
+
+def test_a_layout_items_move_is_converted_by_the_container_as_it_stands_at_the_start() -> None:
+    a, b = square(), square(at=(2.0, 0.0))
+    move = a.animate(rate_func=linear).shift(C.RIGHT)  # written before a is an item, and before the scale
+    row = LayoutStub(a, b)
+    row.node.scale = (2.0, 2.0, 2.0)
+    s = TL.Scene(fps=30)
+    s.add(row)
+    move.key = "move"
+    s.timeline = move
+    pl = _watching_container(Played(s, "move").watch(a, b), row)
+    base = np.array(a.node.translation, dtype=float)
+    np.testing.assert_allclose(pl.prop(a, P.Translation, 30), base + 0.5 * C.RIGHT, atol=1e-12)
+
+
+def test_a_layout_items_move_reads_a_container_scaled_by_an_earlier_clip() -> None:
+    a, b = square(), square(at=(2.0, 0.0))
+    row = LayoutStub(a, b)
+    s = TL.Scene(fps=30)
+    s.add(row)
+    grow = row.animate(rate_func=linear).scale(2.0, about_point=C.ORIGIN)
+    move = a.animate(rate_func=linear).shift(C.RIGHT)
+    grow.key, move.key = "grow", "move"
+    s.timeline = TL.Sequential(grow, move)
+    pl = _watching_container(Played(s, "grow", "move").watch(a, b), row)
+    base = np.array(a.node.translation, dtype=float)
+    np.testing.assert_allclose(pl.prop(a, P.Translation, 60), base + 0.5 * C.RIGHT, atol=1e-12)
+
+
+def test_the_engine_moves_a_layout_item_by_its_scene_vector_after_the_container_grew(pld_ir) -> None:
+    a, b = square(), square(at=(2.0, 0.0))
+    row = LayoutStub(a, b)
+    s = TL.Scene(fps=30)
+    s.add(row)
+    grow = row.animate(rate_func=linear).scale(2.0, about_point=C.ORIGIN)
+    move = a.animate(rate_func=linear).shift(C.RIGHT)
+    grow.key, move.key = "grow", "move"
+    s.timeline = TL.Sequential(grow, move)
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+
+    def centre_x(frame):
+        da, _ = _draws(pld_ir, frame)
+        return (_affine(da) @ [0.5, 0.5, 1.0])[0]
+
+    unit = _affine(_draws(pld_ir, 0)[1])[0, 0]  # frame units per scene unit (b's side is 1 at frame 0)
+    assert (centre_x(60) - centre_x(30)) / unit == pytest.approx(1.0, abs=1e-5)
+
+
+def test_a_move_through_an_unregistered_core_parent_stays_refused() -> None:
+    from palladion.core import Group
+
+    a = square()
+    g = Group()
+    g.scale = (2.0, 2.0, 2.0)
+    g.add(a.node)
+    s = TL.Scene(fps=30)
+    s.add(M.Mobject(g))
+    s.timeline = a.animate.shift(C.RIGHT)
+    with pytest.raises(NotImplementedError, match="not available yet"):
+        s.to_wire()
 
 
 def test_a_turn_or_scale_of_a_layout_item_under_animate_stays_refused() -> None:

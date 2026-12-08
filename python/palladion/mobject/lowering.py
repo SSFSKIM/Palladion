@@ -73,7 +73,7 @@ def _composed(v):
 def _placement_changes(v, node, r_of) -> list[Change]:
     """The node's translation, angle and scale under the composed map of the view's edits."""
     if node.parent is not None and node.parent.parent is not None:
-        if not _in_layouts(v._real):
+        if not _in_layouts(node):
             raise NotImplementedError(f"`.animate` moves {v._real!r}, whose node is drawn inside another's "
                                       f"({node.parent.type_name}): a move in the scene's coordinates through its "
                                       "owner's transform is not available yet; animate the owner, or move the part "
@@ -109,24 +109,27 @@ def _placement_changes(v, node, r_of) -> list[Change]:
     return out
 
 
-def _in_layouts(handle) -> bool:
-    """Whether every owner from `handle` up to the scene's root is a layout container."""
-    from .membership import owner_of
+def _in_layouts(node) -> bool:
+    """Whether every node from `node`'s parent up to the scene's root is the node of a
+    registered layout container (a core parent no owner stands for is not one)."""
+    from .membership import _OWNER, _is_root
     from .owner import LayoutOwner
 
-    h = handle
-    while (o := owner_of(h)) is not None:
-        if not isinstance(o, LayoutOwner):
+    n = node.parent
+    while n is not None and not _is_root(n):
+        if not isinstance(getattr(n, _OWNER, None), LayoutOwner):
             return False
-        h = o
-    return True
+        n = n.parent
+    return n is not None
 
 
 def _item_move(v, node, r_of) -> list[Change]:
     """An item of layout containers: the layout owns its slot as a translation, so the
-    item's own move (its vector already in the item's coordinates, through each
-    container's `_member_linear`) is a tween of its node's translation, which adds to
-    the slot and to the container's pose."""
+    item's own move is a tween of its node's translation, which adds to the slot and to
+    the container's pose. The chain records the vector in the scene's coordinates; it is
+    taken into the item's here, through the containers' world transform as it stands at
+    the move's start (read there: the base, and any clip before). A container that
+    turns or scales during the move carries the move with it, as it does the item."""
     A, b, theta, centre, _ = _composed(v)
     if centre is not None or any(_not_one(A[i, i]) or (i != j and _nonzero(A[i, j]))
                                  for i in range(3) for j in range(3)):
@@ -134,7 +137,31 @@ def _item_move(v, node, r_of) -> list[Change]:
                                   "move is available, as a turn or scale about the item's own centre needs its slot, "
                                   "which the layout places at build; turn or size it before the timeline, or animate "
                                   "the container")
-    return [Change(node, "translation", _translation_lines(np.ones(3), b, r_of))]
+    local = _into(node.parent, b, v._vs.captured)
+    return [Change(node, "translation", _translation_lines(np.ones(3), local, r_of))]
+
+
+def _into(parent, b, captured: bool) -> list:
+    """The scene vector `b` in `parent`'s coordinates: W^-1 b, W the linear part of its
+    world transform (read, column-major), by the rows of the adjugate (W's column cross
+    products) over the determinant."""
+    if not any(_nonzero(x) for x in b):
+        return [0.0, 0.0, 0.0]
+    W = [[parent.read_world(4 * col + row, captured=captured) for row in range(3)] for col in range(3)]
+
+    def cross(p, q):
+        return [add(p[1] * q[2], -(p[2] * q[1])), add(p[2] * q[0], -(p[0] * q[2])), add(p[0] * q[1], -(p[1] * q[0]))]
+
+    def dot(p, q):
+        out = 0.0
+        for x, y in zip(p, q, strict=True):
+            if _nonzero(y):
+                out = add(out, x * y)
+        return out
+
+    rows = [cross(W[1], W[2]), cross(W[2], W[0]), cross(W[0], W[1])]
+    det = dot(W[0], rows[0])
+    return [dot(r, b) / det for r in rows]
 
 
 def _unturned(node, v, angle_ok: bool = False) -> None:
