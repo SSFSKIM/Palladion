@@ -78,6 +78,14 @@ def test_a_gap_in_readable_frames_starts_a_new_stretch():
     assert owner_set.choose(found) == [0, 40, 80, 120]
 
 
+def test_a_stillness_between_two_motions_is_sampled_at_its_first_frame():
+    def q(x):
+        return [{"members": {"0": [x, 0.0, x + 1.0, 1.0]}}]
+
+    found = {0: q(0.0), 1: q(1.0), 2: q(1.0), 3: q(1.0), 4: q(2.0), 5: q(2.0)}
+    assert owner_set.choose(found) == [0, 1, 2, 4, 5]  # 2 and 5 are where the shape first stands still again
+
+
 def test_a_reading_that_misses_is_placed_against_the_geometry():
     known = {"x": 0.0, "y": 0.0, "width": 2.0, "height": 1.0}
     px = owner_set.measure.PIXEL

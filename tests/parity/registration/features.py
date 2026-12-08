@@ -31,8 +31,9 @@ Everything here is decided by names of the pinned Manim release and by syntax:
   scenes     every class with a scene ancestor that defines `construct`, in a fixed
              order (file path, then line): its ordinal in the video, and what its body
              plays (run times that are whole frames at 30 fps, a play with no `run_time`
-             of its own lasting as long as its longest animation; animated coordinates;
-             shapes placed by coordinates).
+             of its own lasting as long as its longest animation where the call says how
+             long that is, see `play_duration`; animated coordinates; shapes placed by
+             coordinates).
 """
 from __future__ import annotations
 
@@ -153,6 +154,38 @@ def step_parameter(fn, scene_updater=False) -> str | None:
     if scene_updater:
         return names[0] if names else None
     return "dt" if "dt" in names else None
+
+
+GROUPS_OF_ANIMATIONS = {"AnimationGroup", "LaggedStart", "LaggedStartMap", "Succession"}
+assert GROUPS_OF_ANIMATIONS <= set(CLASS_CAT)
+
+
+def play_duration(play):
+    """How long a `self.play(...)` without `run_time=` lasts, where the call says: as long
+    as its longest animation. An animation class of the release lasts its own `run_time=`
+    or the release's default, taken as one second (the defaults are whole seconds, which
+    is all that is asked of this number); an `.animate` chain likewise. A group of
+    animations with no run time of its own, a starred argument, or anything the author
+    built elsewhere is not known: None."""
+    longest = 0.0
+    for a in play.args:
+        calls = [y for y in ast.walk(a) if isinstance(y, ast.Call)]
+        animate = next((y for y in calls if isinstance(y.func, ast.Attribute) and y.func.attr == "animate"), None)
+        bare = any(isinstance(y, ast.Attribute) and y.attr == "animate" for y in ast.walk(a))
+        if isinstance(a, ast.Call) and CLASS_CAT.get(called(a)) == "animation":
+            own = next((k.value for k in a.keywords if k.arg == "run_time"), None)
+            if own is None and called(a) in GROUPS_OF_ANIMATIONS:
+                return None
+            d = 1.0 if own is None else literal(own)
+        elif animate is not None or bare:
+            own = next((k.value for k in animate.keywords if k.arg == "run_time"), None) if animate is not None else None
+            d = 1.0 if own is None else literal(own)
+        else:
+            return None
+        if d is None:
+            return None
+        longest = max(longest, d)
+    return longest if play.args else None
 
 
 def called(node) -> str | None:
@@ -401,17 +434,8 @@ class Video:
                     continue
                 if x.func.attr == "play":
                     rt = next((k.value for k in x.keywords if k.arg == "run_time"), None)
-                    if rt is not None:
-                        v = literal(rt)
-                        whole = v is not None and whole_frames(v)
-                    else:
-                        # No override: the play lasts as long as its longest animation. The
-                        # release's own defaults are whole seconds; a run time written on an
-                        # animation or an `.animate(...)` inside the call decides.
-                        inner = [literal(k.value) for a in x.args for y in ast.walk(a) if isinstance(y, ast.Call)
-                                 for k in y.keywords if k.arg == "run_time"]
-                        v = None if any(i is None for i in inner) else max(inner + [1.0])
-                        whole = all(i is not None and whole_frames(i) for i in inner)
+                    v = literal(rt) if rt is not None else play_duration(x)
+                    whole = v is not None and whole_frames(v)
                     animated = sorted({a.attr for a in ast.walk(x) if isinstance(a, ast.Attribute)
                                        and a.attr in PLACEMENT and has(a.value, lambda y: isinstance(
                                            y, ast.Attribute) and y.attr == "animate")})
@@ -963,8 +987,8 @@ def videos():
                         continue
                     f = Path(dp) / fn
                     real = os.path.realpath(f)
-                    if real in seen:
-                        continue
+                    if real in seen or root.resolve() not in Path(real).parents:
+                        continue  # a link out of the set is not of the set (the driver's copy omits it too)
                     seen.add(real)
                     src = f.read_text(errors="replace")
                     tree = census.parse(src)

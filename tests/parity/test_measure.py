@@ -133,6 +133,13 @@ def test_level_is_read_from_the_interior_not_from_the_brightest_pixel():
     paint_rect(frame, 100.0, 100.0, 180.0, 150.0, (100, 100, 100))
     frame[120, 140] = 128  # one pixel at the registered code must not pass the shape
     assert measure.read(frame, "white")["level"] == 100
+    quarter = blank()
+    paint_rect(quarter, 300.0, 300.0, 500.0, 500.0, (64, 64, 64))
+    quarter[400, 400] = 128
+    assert measure.read(quarter, "white")["level"] == 64
+    stroke = blank()  # a stroke with rows it only partly covers: they are not its interior
+    paint_rect(stroke, 300.0, 300.4, 500.0, 304.6, (255, 255, 255), opacity=0.5)
+    assert measure.read(stroke, "white")["level"] == 128
 
 
 def test_a_shape_moved_by_exactly_one_pixel_agrees_wherever_it_is():

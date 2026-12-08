@@ -11,18 +11,24 @@ MODE  plain    the scene as written, frame by frame, without rasterising: for ev
       scaled   the same with every typeset or imported outline scaled by `SCALE` when it
                is built. A shape whose box is the same in both runs does not depend on
                typesetting: A3's "placed by coordinates", decided without reading the scene.
-      raster   the scene as written, rasterising the frames REQUEST names with Manim's
-               Cairo camera and reading the colours it names with `measure.read`.
+      raster   the scene as written, rasterising the frames REQUEST names as the release
+               composes them (the image of what it holds static at the play's start,
+               with the moving objects drawn over it) and reading the colours REQUEST
+               names with `measure.read`.
 
 A play or wait is of whole frames when it shows exactly run_time x 30 frames; the frames
 of any other are not recorded, and the record stops at `MAX_FRAMES` frames or `MAX_ROWS`
 paths, with the play it stops in dropped.
 
 The scene runs as it would under the release: the frame hooks keep the renderer's clock
-(`Scene.time`) and its skipping of frames, and every run of a scene starts from the same
-random seed. A path that a `Transform` is carrying through in-between shapes is recorded
-as no shape (A3 leaves those to the eye): that is every member of a `Transform` whose
-target is not its start moved and stretched along the axes, or that travels on an arc.
+(`Scene.time`) and its skipping of frames, and a scene that sets no random seed of its
+own gets `SEED` in every run. A path that a `Transform` is carrying through in-between
+shapes is recorded as no shape (A3 leaves those to the eye). A `Transform`'s in-between
+is exactly defined, and its members stay shapes, when one of its start and target is the
+other moved, turned, stretched or sheared (an affine image) and the points travel
+straight or about given centres, or when one is the other moved, turned and scaled and
+the points travel on arcs; with any other path function, or before a member of a
+`Succession` has begun, nothing is assumed.
 
 The boundary is the driver's sandbox, which holds for this process and whatever it
 starts: no network, and no write outside the run's own directory. Disabling sockets and
@@ -91,13 +97,13 @@ sys.path[:0] = [str(module_path.parent), WORK]
 
 
 def settle():
-    config.seed = SEED  # a scene with no seed of its own takes this one when it is built
     config.pixel_width, config.pixel_height, config.frame_rate = measure.WIDTH, measure.HEIGHT, FPS
     config.dry_run, config.disable_caching, config.media_dir = True, True, MEDIA
     config.verbosity, config.progress_bar = "ERROR", "none"
 
 
 settle()
+config.seed = SEED  # a scene that sets none takes this one when it is built; a script's own choice stands
 if MODE == "scaled":
     from manim.mobject.svg.svg_mobject import SVGMobject
 
@@ -131,9 +137,32 @@ class Done(Exception):
 
 scene = cls()
 renderer = scene.renderer
-draw, play = renderer.update_frame, renderer.play
-renderer.update_frame = lambda *a, **k: None
-state = {"k": 0, "rows": 0, "morph": (None, frozenset())}
+draw, play, save_static = renderer.update_frame, renderer.play, renderer.save_static_frame_data
+state = {"k": 0, "rows": 0, "static": False, "verdicts": {}}
+
+
+def frozen():
+    try:
+        return bool(scene.is_current_animation_frozen_frame())
+    except Exception:
+        return False
+
+
+def update_frame(scene_, mobjects=None, **kwargs):
+    """Rasterise only what a reading needs, and then exactly as the release does: the
+    static image at a play's start, a wait's one frame, and the frames asked for."""
+    if MODE == "raster" and (state["static"] or state["k"] in wanted or frozen()):
+        draw(scene_, mobjects, **kwargs)
+
+
+def save_static_frame_data(scene_, static_mobjects):
+    state["static"] = True
+    try:
+        return save_static(scene_, static_mobjects)
+    finally:
+        state["static"] = False
+
+
 rows, stamps, plays, readings = [], [], [], {}  # per recorded frame: its paths; (frame, frames held, background)
 wanted = {int(k): v for k, v in (REQUEST or {}).get("frames", {}).items()}
 
@@ -156,45 +185,55 @@ def members():
     return [m for top in scene.mobjects for m in top.family_members_with_points() if isinstance(m, manim.VMobject)]
 
 
-def stretched(start, target, translation_only):
-    """Whether `target`'s points are `start`'s moved and stretched along the axes."""
-    if start.shape != target.shape:
+def image_of(source, target, similarity):
+    """Whether `target`'s points are an affine image of `source`'s in the plane (moved,
+    turned, stretched, sheared), or with `similarity` only moved, turned and scaled."""
+    if source.shape != target.shape or not len(source):
+        return source.shape == target.shape
+    scale = max(1.0, float(np.abs(target[:, :2]).max()))
+    if similarity:
+        z, w = source[:, 0] + 1j * source[:, 1], target[:, 0] + 1j * target[:, 1]
+        basis = np.stack([z, np.ones_like(z)], axis=1)
+        fit = basis @ np.linalg.lstsq(basis, w, rcond=None)[0]
+        return float(np.abs(fit - w).max()) <= 1e-6 * scale
+    basis = np.concatenate([source[:, :2], np.ones((len(source), 1))], axis=1)
+    fit = basis @ np.linalg.lstsq(basis, target[:, :2], rcond=None)[0]
+    return float(np.abs(fit - target[:, :2]).max()) <= 1e-6 * scale
+
+
+def exact(a):
+    """Whether a begun `Transform` shows, between its ends, only images of one of them."""
+    start, target = getattr(a, "starting_mobject", None), getattr(a, "target_copy", None)
+    path = getattr(a, "path_func", None)
+    where = (getattr(path, "__module__", ""), getattr(path, "__qualname__", ""))
+    if where in (("manim.utils.bezier", "interpolate"), ("manim.utils.paths", "path_along_circles.<locals>.path")):
+        similarity = False
+    elif where == ("manim.utils.paths", "path_along_arc.<locals>.path"):
+        similarity = True
+    else:
         return False
-    for axis in (0, 1):
-        s, t = start[:, axis], target[:, axis]
-        spread = float(s.max() - s.min()) if len(s) else 0.0
-        if spread < 1e-9:
-            if len(t) and float(t.max() - t.min()) > 1e-6:
-                return False
-            continue
-        a = float((t.max() - t.min()) / spread)
-        fits = [np.abs(sign * a * (s - s.mean()) + t.mean() - t).max() for sign in (1.0, -1.0)]
-        if min(fits) > 1e-6 * max(1.0, spread) or (translation_only and (abs(a - 1.0) > 1e-6 or fits[0] > 1e-6)):
-            return False
-    return True
+    if start is None or target is None:
+        return False
+    ss, tt = start.family_members_with_points(), target.family_members_with_points()
+    return len(ss) == len(tt) and all(
+        image_of(x.points, y.points, similarity) or image_of(y.points, x.points, similarity) for x, y in zip(ss, tt))
 
 
 def morphing():
-    """ids of the paths the current play's `Transform`s carry through in-between shapes."""
-    current = getattr(scene, "animations", None)
-    if state["morph"][0] is current:
-        return state["morph"][1]
-    out, pending = set(), list(current or [])
+    """ids of the paths that `Transform`s of the current play carry through in-between
+    shapes. A member of a `Succession` that has not begun yet is not looked at."""
+    out, pending = set(), list(getattr(scene, "animations", None) or [])
     while pending:
         a = pending.pop()
         pending.extend(getattr(a, "animations", None) or [])
-        if not isinstance(a, manim.Transform):
+        if not isinstance(a, manim.Transform) or getattr(a, "starting_mobject", None) is None:
             continue
-        start, target = getattr(a, "starting_mobject", None), getattr(a, "target_copy", None)
-        exact = start is not None and target is not None
-        if exact:
-            ss, tt = start.family_members_with_points(), target.family_members_with_points()
-            arc = abs(float(getattr(a, "path_arc", 0.0) or 0.0)) > 1e-12
-            exact = len(ss) == len(tt) and all(stretched(x.points, y.points, arc) for x, y in zip(ss, tt))
-        if not exact:
+        known = state["verdicts"].get(id(a))
+        if known is None or known[0] is not a:
+            known = state["verdicts"][id(a)] = (a, exact(a))
+        if not known[1]:
             out.update(id(m) for m in a.mobject.get_family())
-    state["morph"] = (current, frozenset(out))
-    return state["morph"][1]
+    return out
 
 
 def record(k, held):
@@ -227,10 +266,7 @@ def add_frame(frame, num_frames=1):
     for k in range(state["k"], state["k"] + num_frames):
         if MODE == "raster":
             if k in wanted:
-                still, renderer.static_image = renderer.static_image, None
-                draw(scene)
-                renderer.static_image = still
-                image = np.array(renderer.camera.pixel_array)
+                image = np.array(frame)  # what the release would write for this frame
                 bg, _ = background()
                 readings[k] = [measure.read(image, tuple(q["colour"]), window=q["window"], background=bg)
                                for q in wanted[k]]
@@ -259,8 +295,8 @@ def instrumented_play(scene_, *args, **kwargs):
         del rows[mark:], stamps[mark:]
 
 
-renderer.add_frame = add_frame
-renderer.play = instrumented_play
+renderer.add_frame, renderer.update_frame = add_frame, update_frame
+renderer.play, renderer.save_static_frame_data = instrumented_play, save_static_frame_data
 try:
     scene.render()
 except Done:
@@ -270,4 +306,5 @@ if MODE == "raster":
 else:
     np.savez_compressed(OUT, rows=np.concatenate(rows) if rows else np.zeros((0, 17)),
                         stamps=np.array(stamps, dtype=float).reshape(-1, 6),
-                        plays=np.array(plays, dtype=float).reshape(-1, 4), end=state["k"], seed=SEED)
+                        plays=np.array(plays, dtype=float).reshape(-1, 4), end=state["k"],
+                        seed=-1 if scene.random_seed is None else int(scene.random_seed))

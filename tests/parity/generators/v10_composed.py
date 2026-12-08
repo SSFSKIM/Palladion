@@ -8,9 +8,10 @@ scene has the registered number of frames, and at every registered frame records
 quantity's box as Manim's own objects give it (`measure.ink_box` over the members that
 wear the colour). With no scene named it writes tests/parity/goldens/v10_composed.json.
 
-`--render` also rasterises the registered frames with Manim's Cairo camera, reads them
-with `measure.read`, and prints how far the reading lies from the geometry: the check
-that the registered procedure recovers a position that is known. `--keep DIR` writes
+`--render` also rasterises the registered frames as the release composes them (its
+static image with the moving objects over it), reads them with `measure.read`, and
+prints how far the reading lies from the geometry: the check that the registered
+procedure recovers a position that is known. `--keep DIR` writes
 those frames as PNG (outside the repository).
 """
 
@@ -123,8 +124,20 @@ def run(entry, render=False, keep=None):
             "progress_bar": "none", "background_color": manim.BLACK}):
         scene = cls()
         renderer = scene.renderer
-        draw, state = renderer.update_frame, {"k": 0}
-        renderer.update_frame = lambda *a, **k: None
+        draw, save_static, state = renderer.update_frame, renderer.save_static_frame_data, {"k": 0, "static": False}
+
+        def update_frame(scene_, mobjects=None, **kwargs):
+            """Rasterise only what is read, and then as the release does: the static image
+            at a play's start, a wait's one frame, and the registered frames."""
+            if render and (state["static"] or state["k"] in want or scene.is_current_animation_frozen_frame()):
+                draw(scene_, mobjects, **kwargs)
+
+        def save_static_frame_data(scene_, static_mobjects):
+            state["static"] = True
+            try:
+                return save_static(scene_, static_mobjects)
+            finally:
+                state["static"] = False
 
         def add_frame(frame, num_frames=1):
             renderer.time += num_frames * (1 / renderer.camera.frame_rate)  # the release's clock, kept
@@ -134,10 +147,7 @@ def run(entry, render=False, keep=None):
                 inside_frame(scene, entry["scene"])
                 case["geometry"].append(boxes(scene, entry["quantities"]))
                 if render:
-                    still, renderer.static_image = renderer.static_image, None
-                    draw(scene)
-                    renderer.static_image = still
-                    image = np.array(renderer.camera.pixel_array)
+                    image = np.array(frame)  # what the release would write for this frame
                     unmixed(image, entry["scene"], k)
                     case["measured"].append([measure.read(image, q["colour"], q.get("window"))
                                              for q in entry["quantities"]])
@@ -153,6 +163,7 @@ def run(entry, render=False, keep=None):
             plays.append(state["k"] - start)
 
         renderer.add_frame, renderer.play = add_frame, counted
+        renderer.update_frame, renderer.save_static_frame_data = update_frame, save_static_frame_data
         scene.render()
     if state["k"] != entry["frames"]["count"]:
         raise SystemExit(f"{entry['scene']}: {state['k']} frames, registered {entry['frames']['count']}")

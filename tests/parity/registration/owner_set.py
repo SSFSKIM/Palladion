@@ -12,7 +12,8 @@ The rule, fixed with its seed before any scene was run:
 
   candidates  a scene on Manim's plain `Scene` whose body constructs a coordinate shape
               (`shapes.py`) and has a play of whole frames at 30 fps that animates a
-              coordinate (`features.py`), one drawn uniformly per video;
+              coordinate (`features.py`), and which is the definition its file binds to
+              its name (the last of that name), one drawn uniformly per video;
   order       the twelve's videos in their order, then the rest in a seeded order;
   judged by `instrument.py`, run under the pinned release in a sandbox with no network and
   no write outside the run's own directory, on a copy of the scene's scripts, from one
@@ -42,16 +43,17 @@ The rule, fixed with its seed before any scene was run:
               A run is bounded at `TIMEOUT` seconds, so a walk depends on its host:
               the registered file is the registration, and a rerun need not equal it.
 
-This is the fifth form of the rule; the seed never changed. No comparison with another
+This is the fifth form of the rule (after two rounds of review); the seed never changed. No comparison with another
 renderer existed while it changed: each form selects on what this instrument can measure
 in Manim's own frames. The first asked that a colour be worn by coordinate shapes only,
 anywhere in the frame, and that a quantity move; the second replaced the frame by a
 window around the shapes; the third let shapes that stand still count; all three kept to
 the frames before the first play of fractional run time, and the fourth registered by
-play and offset. The fifth followed a review of the fourth: the instrument now keeps the
-scene's clock and seeds the scene, a `Transform`'s in-between shapes are no quantity, a
-background that changes is refused, a stretch of stillness after a gap is sampled, and
-the feature record that names the candidates was corrected.
+play and offset. The fifth followed reviews of the fourth: the instrument keeps the
+scene's clock and seeds the scene, reads the frame as the release composes it (its static
+image under the moving objects), a `Transform`'s in-between shapes are no quantity, a
+background that changes is refused, every stretch of stillness is sampled, and the
+feature record that names the candidates was corrected.
 """
 from __future__ import annotations
 
@@ -321,19 +323,20 @@ def choose(found):
     """Up to MAX_FRAMES frames, evenly spaced over those worth reading: every frame at
     which a quantity moves, and the first frame of every stretch over which the same
     shapes are read standing still; and the first frame after the last motion."""
-    worth, moving, previous = [], [], None
+    worth, moving, previous, was_moving = [], [], None, False
     for k in sorted(found):
         if k - 1 not in found:
             previous = None  # after a gap (a play of fractional run time, nothing readable) a stretch is new
         before = {j: bb for q in found.get(k - 1, []) for j, bb in q["members"].items()}
         now = sorted(tuple(q["members"]) for q in found[k])
-        if any(j in before and max(abs(x - y) for x, y in zip(bb, before[j])) > 1e-6
-               for q in found[k] for j, bb in q["members"].items()):
+        moves = any(j in before and max(abs(x - y) for x, y in zip(bb, before[j])) > 1e-6
+                    for q in found[k] for j, bb in q["members"].items())
+        if moves:
             moving.append(k)
             worth.append(k)
-        elif now != previous:
+        elif now != previous or was_moving:  # a stillness begins: new shapes, or the motion has stopped
             worth.append(k)
-        previous = now
+        previous, was_moving = now, moves
     if not worth:
         return []
     n = min(MAX_FRAMES, len(worth))
@@ -368,7 +371,11 @@ def main() -> None:
         if len(accepted) >= ACCEPT or (tally["candidates run"] >= BOUND[0] and len(accepted) < BOUND[1]):
             break
         v = videos[vid]
+        bound = {}  # a file that defines a name twice binds the last: only that one can be run by name
+        for s in v["scenes"]:
+            bound[s["file"], s["name"]] = max(bound.get((s["file"], s["name"]), 0), s["line"])
         candidates = [s for s in v["scenes"] if s["manim_base"] == "Scene" and s["shapes"]
+                      and bound[s["file"], s["name"]] == s["line"]
                       and any(p["whole"] and (p["animated"] or p["movers"]) for p in s["plays"])]
         pick = rng.random()  # drawn for every video, so the order does not depend on who had candidates
         if not candidates:
