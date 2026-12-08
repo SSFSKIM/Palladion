@@ -7,7 +7,6 @@
 #include <stdexcept>
 
 #include "palladion/curve/warp.h"
-#include "palladion/eval/validate.h"
 
 namespace palladion::eval {
 
@@ -59,13 +58,6 @@ bool check_path_ops(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       if (auto why = path_ops_problem(*path); !why.empty())
         ok = invalid(d, "node " + std::to_string(i) + ": " + why, nodes->Get(i)->id()) && ok;
     }
-  if (const auto* tracks = comp->tracks())
-    for (std::uint32_t t = 0; t < tracks->size(); ++t)
-      if (const auto* clips = tracks->Get(t)->clips())
-        for (std::uint32_t c = 0; c < clips->size(); ++c)
-          if (clips->Get(c)->content_type() == S::ClipContent::WarpClip)
-            ok = unimplemented(d, "track " + std::to_string(t) + ", clip " + std::to_string(c) +
-                                      ": a WarpClip is not evaluated yet (C3 V2, M3)") && ok;
   return ok;
 }
 

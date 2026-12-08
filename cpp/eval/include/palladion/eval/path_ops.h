@@ -14,7 +14,8 @@
 
 namespace palladion::eval {
 
-/// The validation stage: a dash pattern's numbers, and the members not evaluated yet (warps).
+/// The validation stage: a trim mode and a dash pattern's numbers. A WarpClip's shape, and
+/// that its node has control points of its own, is check_tracks' (tracks.h).
 bool check_path_ops(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
 /// What a Path2D and its node declare of trim and dash, read once.

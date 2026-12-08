@@ -353,11 +353,6 @@ bool refuse_path_ops_members(const schema::ScenePackage& pkg, ir::Diagnostics& d
   for (schema::PropertyId id : {schema::PropertyId::TrimStart, schema::PropertyId::TrimEnd,
                                 schema::PropertyId::DashOffset})
     ok = refuse_property(pkg, id, "C3 V2", d) && ok;
-  each_clip(pkg, [&](std::uint32_t t, std::uint32_t c, const schema::Clip& clip) {
-    if (clip.content_type() == schema::ClipContent::WarpClip)
-      ok = unimplemented(d, "track " + std::to_string(t) + ", clip " + std::to_string(c) +
-                                ": a WarpClip is not evaluated yet (C3 V2)") && ok;
-  });
   return ok;
 }
 
