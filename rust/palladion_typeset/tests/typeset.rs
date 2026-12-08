@@ -5,7 +5,7 @@
 use std::process::Command;
 
 use palladion_typeset::{
-    Batch, Content, ErrorKind, LayoutBox, LayoutNode, Leaf, NONE, Output, Request, TextRequest, typeset_batch,
+    Batch, Content, ErrorKind, LayoutBox, LayoutNode, Leaf, NONE, Outline, Output, Request, TextRequest, typeset_batch,
 };
 
 const AMSMATH_20: &str = include_str!("../corpus/amsmath-20.txt");
@@ -811,10 +811,10 @@ fn flex(width: f32) -> Vec<LayoutBox> {
         "display: flex; flex-direction: row; flex-wrap: wrap; gap: 0.8em 1.2em; align-items: flex-start; width: {width}em"
     );
     layout(vec![
-        LayoutNode { parent: None, style: &root, leaf: None },
-        LayoutNode { parent: Some(0), style: "", leaf: Some(text("Definition")) },
-        LayoutNode { parent: Some(0), style: "", leaf: Some(Leaf::Math(EQ)) },
-        LayoutNode { parent: Some(0), style: "flex-grow: 1; flex-shrink: 1; flex-basis: 16em", leaf: Some(text(PARA)) },
+        LayoutNode { parent: None, style: &root, leaf: None, ..Default::default() },
+        LayoutNode { parent: Some(0), style: "", leaf: Some(text("Definition")), ..Default::default() },
+        LayoutNode { parent: Some(0), style: "", leaf: Some(Leaf::Math(EQ)), ..Default::default() },
+        LayoutNode { parent: Some(0), style: "flex-grow: 1; flex-shrink: 1; flex-basis: 16em", leaf: Some(text(PARA)), ..Default::default() },
     ])
 }
 
@@ -847,15 +847,16 @@ fn grid(width: f32) -> Vec<LayoutBox> {
          grid-template-columns: auto 1fr; gap: 0.8em 1.6em; width: {width}em"
     );
     layout(vec![
-        LayoutNode { parent: None, style: &root, leaf: None },
+        LayoutNode { parent: None, style: &root, leaf: None, ..Default::default() },
         LayoutNode {
             parent: Some(0),
             style: "grid-area: title",
             leaf: Some(Leaf::Text(TextRequest { text: "The derivative as a limit", weight: 700, ..Default::default() })),
+            ..Default::default()
         },
-        LayoutNode { parent: Some(0), style: "grid-area: eq", leaf: Some(Leaf::Math(EQ)) },
-        LayoutNode { parent: Some(0), style: "grid-area: note", leaf: Some(text(PARA)) },
-        LayoutNode { parent: Some(0), style: "grid-area: caption", leaf: Some(Leaf::Math(r"h \to 0")) },
+        LayoutNode { parent: Some(0), style: "grid-area: eq", leaf: Some(Leaf::Math(EQ)), ..Default::default() },
+        LayoutNode { parent: Some(0), style: "grid-area: note", leaf: Some(text(PARA)), ..Default::default() },
+        LayoutNode { parent: Some(0), style: "grid-area: caption", leaf: Some(Leaf::Math(r"h \to 0")), ..Default::default() },
     ])
 }
 
@@ -884,15 +885,15 @@ fn grid_named_areas_place_and_rewrap() {
 #[test]
 fn invalid_layouts_are_errors() {
     for nodes in [
-        vec![LayoutNode { parent: Some(0), style: "", leaf: None }],
+        vec![LayoutNode { parent: Some(0), style: "", leaf: None, ..Default::default() }],
         vec![
-            LayoutNode { parent: None, style: "display: flex", leaf: None },
-            LayoutNode { parent: Some(0), style: "width: 10px", leaf: Some(text("x")) },
+            LayoutNode { parent: None, style: "display: flex", leaf: None, ..Default::default() },
+            LayoutNode { parent: Some(0), style: "width: 10px", leaf: Some(text("x")), ..Default::default() },
         ],
         vec![
-            LayoutNode { parent: None, style: "", leaf: None },
-            LayoutNode { parent: Some(2), style: "", leaf: None },
-            LayoutNode { parent: Some(0), style: "", leaf: None },
+            LayoutNode { parent: None, style: "", leaf: None, ..Default::default() },
+            LayoutNode { parent: Some(2), style: "", leaf: None, ..Default::default() },
+            LayoutNode { parent: Some(0), style: "", leaf: None, ..Default::default() },
         ],
     ] {
         let r = typeset_batch(&[Request::Layout(nodes)]).results.into_iter().next().unwrap();
@@ -1041,12 +1042,12 @@ fn a_mark_built_from_reordered_macro_arguments_has_an_unknown_range() {
 #[test]
 fn layout_depth_is_bounded() {
     let deep: Vec<LayoutNode> = (0..200)
-        .map(|i| LayoutNode { parent: if i == 0 { None } else { Some(i - 1) }, style: "", leaf: None })
+        .map(|i| LayoutNode { parent: if i == 0 { None } else { Some(i - 1) }, style: "", leaf: None, ..Default::default() })
         .collect();
     let r = typeset_batch(&[Request::Layout(deep)]).results.into_iter().next().unwrap();
     assert!(matches!(r, Err(ref e) if e.kind == ErrorKind::Limit), "{r:?}");
     let ok: Vec<LayoutNode> = (0..40)
-        .map(|i| LayoutNode { parent: if i == 0 { None } else { Some(i - 1) }, style: "", leaf: None })
+        .map(|i| LayoutNode { parent: if i == 0 { None } else { Some(i - 1) }, style: "", leaf: None, ..Default::default() })
         .collect();
     assert!(typeset_batch(&[Request::Layout(ok)]).results[0].is_ok());
 }
@@ -1054,11 +1055,11 @@ fn layout_depth_is_bounded() {
 #[test]
 fn hidden_subtrees_draw_nothing() {
     let b = layout(vec![
-        LayoutNode { parent: None, style: "display: flex", leaf: None },
-        LayoutNode { parent: Some(0), style: "display: none", leaf: None },
-        LayoutNode { parent: Some(1), style: "", leaf: Some(text("hidden")) },
-        LayoutNode { parent: Some(0), style: "display: none", leaf: Some(Leaf::Math("x")) },
-        LayoutNode { parent: Some(0), style: "margin: 0em 0em 0em -0.5em", leaf: Some(text("shown")) },
+        LayoutNode { parent: None, style: "display: flex", leaf: None, ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: none", leaf: None, ..Default::default() },
+        LayoutNode { parent: Some(1), style: "", leaf: Some(text("hidden")), ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: none", leaf: Some(Leaf::Math("x")), ..Default::default() },
+        LayoutNode { parent: Some(0), style: "margin: 0em 0em 0em -0.5em", leaf: Some(text("shown")), ..Default::default() },
     ]);
     for i in [1, 2, 3] {
         assert!(b[i].content.is_none() && b[i].baseline.is_nan(), "node {i}: {:?}", b[i]);
@@ -1339,4 +1340,544 @@ fn glyph_advances_are_shaped() {
     let f = math(r"\frac{1}{2}");
     assert!(f.items.iter().filter(|i| i.rule).all(|i| i.advance == 0.0));
     assert!(f.items.iter().filter(|i| !i.rule).all(|i| i.advance > 0.0));
+}
+
+#[test]
+fn unitless_zero_is_a_length_only_where_css_takes_one() {
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: grid; grid-template-columns: minmax(0, 1fr) 4em; padding: 0 2em", leaf: None, ..Default::default() },
+        LayoutNode { parent: Some(0), style: "grid-row: 1; grid-column: 2 / 3; margin: 0", leaf: Some(text("x")), ..Default::default() },
+    ]);
+    assert!(close(b[1].left, 2.0 + b[0].width - 4.0 - 4.0, 1e-3), "{:?}", b[1]);
+    // a flex factor of 0 stays a number
+    let f = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; width: 20em", leaf: None, ..Default::default() },
+        LayoutNode { parent: Some(0), style: "flex-grow: 0; flex-basis: 0", leaf: Some(text("x")), ..Default::default() },
+        LayoutNode { parent: Some(0), style: "flex-grow: 1", leaf: Some(text("y")), ..Default::default() },
+    ]);
+    assert!(f[1].width < 2.0 && f[2].width > 15.0, "{f:?}");
+}
+
+#[test]
+fn a_zero_percentage_stays_a_percentage() {
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; width: 20em; padding: 0% 2em", leaf: None, ..Default::default() },
+        LayoutNode { parent: Some(0), style: "width: 0%; flex-shrink: 0", leaf: None, ..Default::default() },
+        LayoutNode { parent: Some(0), style: "width: 50%; flex-shrink: 0", leaf: None, ..Default::default() },
+    ]);
+    assert!(close(b[1].left, 2.0, 1e-3) && close(b[1].width, 0.0, 1e-3), "{b:?}");
+    assert!(close(b[2].left, 2.0, 1e-3) && close(b[2].width, 8.0, 1e-3), "{b:?}");
+}
+
+// --- Layout, version 5: a leaf set at its own size (`scale`) and a sized box that states
+// its first baseline (`baseline`). Every string here was written for these checks.
+
+const SCALE_EQ: &str = r"\int_0^{1} \frac{x^{2}\,dx}{\sqrt{1+x^{3}}} = \frac{2}{3}\left(\sqrt{2}-1\right)";
+const SCALE_PARA: &str = "Seven quiet lanterns drift above the harbour while the tide turns slowly toward \
+                          the shore, and a gull counts them twice before it sleeps.";
+
+fn node<'a>(parent: Option<usize>, style: &'a str, leaf: Option<Leaf<'a>>) -> LayoutNode<'a> {
+    LayoutNode { parent, style, leaf, ..Default::default() }
+}
+
+fn scaled<'a>(parent: usize, style: &'a str, leaf: Leaf<'a>, s: f32) -> LayoutNode<'a> {
+    LayoutNode { scale: Some(s), ..node(Some(parent), style, Some(leaf)) }
+}
+
+fn sized(parent: usize, style: &str, baseline: Option<f32>) -> LayoutNode<'_> {
+    LayoutNode { baseline, ..node(Some(parent), style, None) }
+}
+
+/// Every number of a content as bits, with each item's identity and what it draws:
+/// equal vectors are bit-identical contents (Content's own == would let 0.0 equal -0.0).
+/// A glyph is its outline's index in the batch's table; a rule, whose outline is its
+/// request's own, is its path.
+fn bits(c: &Content, outlines: &[Outline]) -> Vec<u64> {
+    let mut v: Vec<u64> = [c.width, c.height, c.depth].iter().chain(&c.ink).map(|x| u64::from(x.to_bits())).collect();
+    for it in &c.items {
+        if it.rule {
+            let p = &outlines[it.outline as usize].path;
+            v.extend(p.verbs.iter().map(|&x| u64::from(x)).chain(p.points.iter().map(|x| u64::from(x.to_bits()))));
+        } else {
+            v.push(u64::from(it.outline));
+        }
+        v.extend([u64::from(it.rule), u64::from(it.rgba), u64::from(it.node)]);
+        v.extend([u64::from(it.source.0), u64::from(it.source.1), u64::from(it.advance.to_bits())]);
+        v.extend(it.transform.iter().map(|x| u64::from(x.to_bits())));
+    }
+    v
+}
+
+/// What Y6 states a leaf at scale `s` is: its content set alone, with every length
+/// multiplied by `s` in f32.
+fn times(c: &Content, s: f32) -> Content {
+    let mut c = c.clone();
+    for v in [&mut c.width, &mut c.height, &mut c.depth].into_iter().chain(&mut c.ink) {
+        *v *= s;
+    }
+    for it in &mut c.items {
+        it.advance *= s;
+        for v in &mut it.transform {
+            *v *= s;
+        }
+    }
+    c
+}
+
+/// A layout and standalone requests in one batch, so that glyph outlines compare; with
+/// the batch's outline table.
+fn layout_and(nodes: Vec<LayoutNode>, alone: Vec<Request>) -> (Vec<LayoutBox>, Vec<Content>, Vec<Outline>) {
+    let mut reqs = vec![Request::Layout(nodes)];
+    reqs.extend(alone);
+    let batch = typeset_batch(&reqs);
+    let mut it = batch.results.into_iter();
+    let Some(Ok(Output::Layout(b))) = it.next() else { panic!("the layout failed") };
+    let rest = it.map(|r| match r {
+        Ok(Output::Content(c)) => c,
+        other => panic!("{other:?}"),
+    });
+    (b, rest.collect(), batch.outlines)
+}
+
+#[test]
+fn a_scaled_math_leaf_is_its_content_alone_magnified() {
+    for s in [1.3f32, 2.0, 0.55] {
+        let (b, alone, o) = layout_and(
+            vec![node(None, "display: flex; align-items: flex-start", None), scaled(0, "padding: 0.25em", Leaf::Math(SCALE_EQ), s)],
+            vec![Request::Math(SCALE_EQ)],
+        );
+        let c = b[1].content.as_ref().unwrap();
+        assert_eq!(bits(c, &o), bits(&times(&alone[0], s), &o), "scale {s}");
+        assert_eq!(c.syntax, alone[0].syntax);
+        // the box holds the magnified content, and its padding stays in tree em
+        assert!(close(b[1].width, c.width + 0.5, 1e-4) && close(b[1].height, c.height + c.depth + 0.5, 1e-4), "{:?}", b[1]);
+        assert!(close(b[1].content_left, b[1].left + 0.25, 1e-6));
+        assert_eq!(b[1].baseline.to_bits(), (0.25 + c.height).to_bits());
+    }
+}
+
+#[test]
+fn a_scaled_text_leaf_wraps_at_its_width_in_its_own_em() {
+    for s in [1.3f32, 0.7] {
+        // the content box is 11 em of the tree, 11 / s em of the leaf's own
+        let wrap = 11.0f32 / s;
+        let (b, alone, o) = layout_and(
+            vec![node(None, "display: flex; align-items: flex-start", None), scaled(0, "width: 13em; padding: 0em 1em", text(SCALE_PARA), s)],
+            vec![
+                Request::Text(TextRequest { text: SCALE_PARA, wrap: Some(wrap), ..Default::default() }),
+                Request::Text(text_req(SCALE_PARA)),
+            ],
+        );
+        let c = b[1].content.as_ref().unwrap();
+        assert_eq!(bits(c, &o), bits(&times(&alone[0], s), &o), "scale {s}");
+        assert!(c.width <= 11.0 + 1e-4, "it wraps inside its content box: {}", c.width);
+        assert!(c.depth > alone[1].depth * s + 1.0, "it wraps to several lines");
+        assert!(close(b[1].height, c.height + c.depth, 1e-4), "its auto height holds it: {:?}", b[1]);
+    }
+}
+
+#[test]
+fn a_row_of_two_sizes_aligns_on_baselines_and_rewraps() {
+    // a large heading, a mid-size equation and a small paragraph that fills the rest
+    let (b, alone, o) = layout_and(
+        vec![
+            node(None, "display: flex; flex-direction: row; align-items: baseline; gap: 1em; width: 30em", None),
+            scaled(0, "", text("Harbour"), 2.0),
+            scaled(0, "", Leaf::Math(r"n_{k+1} = 2\,n_k"), 1.5),
+            scaled(0, "flex-grow: 1; flex-basis: 0em", text(SCALE_PARA), 0.8),
+        ],
+        vec![Request::Text(text_req("Harbour")), Request::Math(r"n_{k+1} = 2\,n_k")],
+    );
+    let line = |i: usize| b[i].top + b[i].baseline;
+    assert!(close(line(1), line(2), 1e-4) && close(line(1), line(3), 1e-4), "{b:?}");
+    assert!(close(b[0].baseline, line(1) - b[0].top, 1e-4), "the row's first baseline");
+    assert_eq!(bits(b[1].content.as_ref().unwrap(), &o), bits(&times(&alone[0], 2.0), &o));
+    assert_eq!(bits(b[2].content.as_ref().unwrap(), &o), bits(&times(&alone[1], 1.5), &o));
+    // the paragraph took the width left over and wrapped at it, in its own em
+    let p = &b[3];
+    let c = p.content.as_ref().unwrap();
+    assert!(close(p.left + p.width, 30.0, 1e-3), "{p:?}");
+    assert!(c.width <= p.width + 1e-4 && c.depth > 1.0, "{c:?}");
+    let (_, again, _) = layout_and(
+        vec![node(None, "", None)],
+        vec![Request::Text(TextRequest { text: SCALE_PARA, wrap: Some(p.width / 0.8), ..Default::default() })],
+    );
+    assert_eq!(c.width.to_bits(), (again[0].width * 0.8).to_bits());
+    assert_eq!(c.depth.to_bits(), (again[0].depth * 0.8).to_bits());
+}
+
+#[test]
+fn a_sized_box_states_its_first_baseline() {
+    // flex: a padded box whose baseline sits 1.25 em below its border box's top, a text
+    // leaf, and a box whose baseline lies above it
+    let b = layout(vec![
+        node(None, "display: flex; align-items: baseline; gap: 0.5em", None),
+        sized(0, "width: 2em; height: 3em; padding: 0.5em", Some(1.25)),
+        node(Some(0), "", Some(text("Ruler"))),
+        sized(0, "width: 1em; height: 1em", Some(-0.25)),
+    ]);
+    assert_eq!(b[1].baseline, 1.25);
+    assert_eq!(b[3].baseline, -0.25);
+    assert!(b[1].content.is_none() && b[3].content.is_none());
+    let line = |i: usize| b[i].top + b[i].baseline;
+    assert!(close(line(1), line(2), 1e-4) && close(line(3), line(2), 1e-4), "{b:?}");
+    assert!(close(b[0].baseline, line(1) - b[0].top, 1e-4), "the container takes its first child's");
+
+    // grid: one row aligned on baselines, a box beside an equation
+    let g = layout(vec![
+        node(None, "display: grid; grid-template-columns: auto auto; align-items: baseline", None),
+        sized(0, "width: 1em; height: 4em", Some(3.0)),
+        node(Some(0), "", Some(Leaf::Math(r"\frac{p}{q}"))),
+    ]);
+    assert!(close(g[1].top + 3.0, g[2].top + g[2].baseline, 1e-4), "{g:?}");
+
+    // without a stated baseline a box has none, and aligns by its bottom edge (taffy's
+    // synthesized baseline, version 4's behaviour)
+    let n = layout(vec![
+        node(None, "display: flex; align-items: baseline", None),
+        sized(0, "width: 1em; height: 2em", None),
+        node(Some(0), "", Some(text("Ruler"))),
+    ]);
+    assert!(n[1].baseline.is_nan());
+    assert!(close(n[1].top + n[1].height, n[2].top + n[2].baseline, 1e-4), "{n:?}");
+}
+
+#[test]
+fn scale_changes_no_identity() {
+    let leaves = [Leaf::Math(SCALE_EQ), text("Seven lanterns")];
+    for leaf in leaves {
+        // one leaf per batch: its outlines, rules included, have the same indices
+        let at = |s: Option<f32>| {
+            let (b, _, o) = layout_and(vec![node(None, "display: flex", None), LayoutNode { scale: s, ..node(Some(0), "", Some(leaf)) }], vec![]);
+            (b[1].content.clone().unwrap(), o)
+        };
+        let (base, o) = at(None);
+        let id = |c: &Content| -> Vec<(u32, bool, u32, u32, (u32, u32))> {
+            c.items.iter().map(|it| (it.outline, it.rule, it.rgba, it.node, it.source)).collect()
+        };
+        // scale 1 is no scale at all
+        assert_eq!(bits(&at(Some(1.0)).0, &o), bits(&base, &o));
+        for s in [0.5, 3.0, 7.25] {
+            let (c, _) = at(Some(s));
+            assert_eq!(id(&c), id(&base), "scale {s}");
+            assert_eq!(c.syntax, base.syntax, "scale {s}");
+        }
+    }
+    // a wrapped text leaf keeps its identity at the same effective wrap width: 9 em of
+    // its own em in a 9-em box at scale 1 and in a 27-em box at scale 3
+    let wrapped = |width: &str, s: f32| {
+        let (b, _, _) = layout_and(
+            vec![node(None, "display: flex; align-items: flex-start", None), scaled(0, width, text(SCALE_PARA), s)],
+            vec![],
+        );
+        b[1].content.clone().unwrap()
+    };
+    let (one, three) = (wrapped("width: 9em", 1.0), wrapped("width: 27em", 3.0));
+    assert!(one.depth > 1.0, "it wraps");
+    let id = |c: &Content| -> Vec<(u32, u32, (u32, u32))> { c.items.iter().map(|it| (it.outline, it.node, it.source)).collect() };
+    assert_eq!(id(&one), id(&three));
+}
+
+#[test]
+fn a_scaled_leaf_at_zero_width_wraps_as_a_version_4_leaf() {
+    // a content box of 0 em takes every break, as an unscaled leaf in the tree does
+    let at = |s: Option<f32>| {
+        let (b, _, o) = layout_and(
+            vec![node(None, "display: flex; align-items: flex-start", None), LayoutNode { scale: s, ..node(Some(0), "width: 0em", Some(text("a b c"))) }],
+            vec![],
+        );
+        (b[1].content.clone().unwrap(), o)
+    };
+    let (plain, o) = at(None);
+    let (big, _) = at(Some(2.0));
+    assert!(plain.depth > 1.5, "three lines: {plain:?}");
+    assert_eq!(bits(&big, &o), bits(&times(&plain, 2.0), &o));
+}
+
+#[test]
+fn scale_is_limited_to_a_range_whose_sums_stay_finite() {
+    let first = |nodes: Vec<LayoutNode>| typeset_batch(&[Request::Layout(nodes)]).results.into_iter().next().unwrap();
+    let row = || node(None, "display: flex; width: 1em", None);
+    // past the range: refused, saying why
+    for s in [1.8e38f32, 65536.0 * 2.0, 1.0 / 131072.0, f32::from_bits(1)] {
+        let r = first(vec![row(), scaled(0, "min-width: 0em", text("m m"), s), scaled(0, "min-width: 0em", text("m m"), s)]);
+        assert!(matches!(r, Err(ref e) if e.kind == ErrorKind::Invalid && e.message.contains("65536")), "scale {s}: {r:?}");
+    }
+    // at its ends: two leaves shrink into a 1-em row, and one fits a 0.5-em grid track,
+    // with every box finite
+    for s in [65536.0f32, 1.0 / 65536.0] {
+        let b = layout(vec![row(), scaled(0, "min-width: 0em", text("m m"), s), scaled(0, "min-width: 0em", text("m m"), s)]);
+        assert!(b.iter().all(|b| b.width.is_finite() && b.height.is_finite() && b.top.is_finite()), "scale {s}: {b:?}");
+        assert!(b[1].width + b[2].width <= 1.0 + 1e-6, "scale {s}: {b:?}");
+        let g = layout(vec![node(None, "display: grid; grid-template-columns: 0.5em", None), scaled(0, "min-width: 0em", text("m m"), s)]);
+        assert!(g.iter().all(|b| b.width.is_finite() && b.height.is_finite()), "scale {s}: {g:?}");
+        assert!(close(g[1].width, 0.5, 1e-6), "scale {s}: {g:?}");
+    }
+}
+
+#[test]
+fn a_scaled_leaf_at_the_ends_of_its_own_em() {
+    // a positive width that rounds to 0 in the leaf's em wraps at every break, as 0 does
+    let tiny_width = format!("width: 0.{}1em", "0".repeat(40));
+    let (b, _, o) = layout_and(
+        vec![
+            node(None, "display: flex; align-items: flex-start", None),
+            scaled(0, &tiny_width, text("a b c"), 65536.0),
+            node(Some(0), "width: 0em", Some(text("a b c"))),
+        ],
+        vec![],
+    );
+    assert!(b[1].width > 0.0, "{:?}", b[1]);
+    let narrow = b[2].content.as_ref().unwrap();
+    assert!(narrow.depth > 1.5, "three lines");
+    assert_eq!(bits(b[1].content.as_ref().unwrap(), &o), bits(&times(narrow, 65536.0), &o));
+    // a width that overflows in the leaf's em sets it unwrapped
+    let huge_width = format!("width: 1{}em", "0".repeat(34));
+    let s = 1.0 / 65536.0;
+    let (b, alone, o) = layout_and(
+        vec![node(None, "display: flex; align-items: flex-start", None), scaled(0, &huge_width, text("a b c"), s)],
+        vec![Request::Text(text_req("a b c"))],
+    );
+    assert!(b[1].width > 1e33, "{:?}", b[1]);
+    assert_eq!(bits(b[1].content.as_ref().unwrap(), &o), bits(&times(&alone[0], s), &o));
+}
+
+/// Where a box's first baseline puts it in its parent's line: its reported baseline, or,
+/// when it reports none, its bottom edge (as CSS synthesizes one).
+fn baseline_line(b: &LayoutBox) -> f32 {
+    b.top + if b.baseline.is_nan() { b.height } else { b.baseline }
+}
+
+#[test]
+fn a_container_reports_the_baseline_its_layout_aligns_it_by() {
+    // an inner row whose first child has no baseline and whose second states 3 em: CSS
+    // takes the first item, synthesized from its bottom edge, so the row reports 1 em and
+    // its outer row aligns it there, in flex and in grid
+    for outer in ["display: flex; align-items: baseline", "display: grid; grid-template-columns: auto auto; align-items: baseline"] {
+        let b = layout(vec![
+            node(None, outer, None),
+            node(Some(0), "display: flex", None),
+            sized(1, "width: 1em; height: 1em", None),
+            sized(1, "width: 1em; height: 4em", Some(3.0)),
+            node(Some(0), "", Some(text("Ruler"))),
+        ]);
+        assert_eq!(b[1].baseline, 1.0, "{outer}: {:?}", b[1]);
+        assert!(close(baseline_line(&b[1]), baseline_line(&b[4]), 1e-4), "{outer}: {b:?}");
+        // two levels down, through padding: the stated box is the inner row's first item
+        let d = layout(vec![
+            node(None, outer, None),
+            node(Some(0), "display: flex", None),
+            node(Some(1), "display: flex; padding: 0.5em", None),
+            sized(2, "width: 1em; height: 4em", Some(2.5)),
+            node(Some(0), "", Some(text("Ruler"))),
+        ]);
+        assert!(close(d[1].baseline, 3.0, 1e-6), "{outer}: {:?}", d[1]);
+        assert!(close(baseline_line(&d[1]), baseline_line(&d[4]), 1e-4), "{outer}: {d:?}");
+    }
+}
+
+#[test]
+fn an_absolutely_positioned_child_gives_its_container_no_baseline() {
+    // the reviewer's probe: an absolute child stating 3 em at top: 1em comes first, and
+    // the row's baseline is its in-flow text's
+    let b = layout(vec![
+        node(None, "display: flex; align-items: baseline", None),
+        sized(0, "width: 0.5em; height: 1em", Some(0.5)),
+        node(Some(0), "display: flex; position: relative", None),
+        sized(2, "position: absolute; top: 1em; left: 0em; width: 1em; height: 4em", Some(3.0)),
+        node(Some(2), "", Some(text("Ax"))),
+    ]);
+    assert!(close(b[2].baseline, b[4].top + b[4].baseline - b[2].top, 1e-6), "{b:?}");
+    assert!(close(baseline_line(&b[2]), baseline_line(&b[1]), 1e-4), "{b:?}");
+    // with only an absolute child, a row computes no baseline
+    let n = layout(vec![node(None, "display: flex; position: relative", None), sized(0, "position: absolute; top: 1em; width: 1em; height: 1em", Some(3.0))]);
+    assert!(n[0].baseline.is_nan(), "{n:?}");
+}
+
+#[test]
+fn a_parent_aligns_a_height_dependent_container_by_a_preliminary_baseline() {
+    // Y6's stated residue: a column justified to its end, stretched or sized by percentage
+    // to a 10-em row, reports its final first baseline (9.75 em), while its flex or grid
+    // parent aligned it by its baseline at its content height (0.75 em)
+    for (outer, height) in [
+        ("display: flex; align-items: baseline; height: 10em", "height: stretch"),
+        ("display: grid; grid-template-columns: auto auto; grid-template-rows: 10em; align-items: baseline", "height: stretch"),
+        ("display: grid; grid-template-columns: auto auto; grid-template-rows: 10em; align-items: baseline", "height: 100%"),
+    ] {
+        let column = format!("display: flex; flex-direction: column; justify-content: end; {height}");
+        let b = layout(vec![
+            node(None, outer, None),
+            sized(0, "width: 0.5em; height: 1em", Some(0.75)),
+            node(Some(0), &column, None),
+            sized(2, "width: 1em; height: 1em", Some(0.75)),
+        ]);
+        assert!(close(b[2].height, 10.0, 1e-6) && close(b[2].baseline, 9.75, 1e-6), "{outer} / {height}: {b:?}");
+        assert!(close(baseline_line(&b[1]), b[2].top + 0.75, 1e-6), "{outer} / {height}: {b:?}");
+    }
+}
+
+#[test]
+fn a_grid_takes_its_first_row_with_an_item_and_a_block_an_actual_baseline() {
+    // the grid's first track is empty: its row 2 holds the one item, whose bottom edge is
+    // synthesized since it has no baseline
+    let g = layout(vec![node(None, "display: grid; grid-template-rows: 2em 2em", None), sized(0, "grid-row: 2; width: 1em; height: 1em", None)]);
+    assert_eq!(g[0].baseline, 3.0, "{g:?}");
+    // a block synthesizes nothing: with no child that has a baseline, it has none
+    let b = layout(vec![node(None, "display: block", None), sized(0, "width: 1em; height: 1em", None)]);
+    assert!(b[0].baseline.is_nan(), "{b:?}");
+}
+
+#[test]
+fn grid_aligns_a_wrapping_row_by_its_min_content_baseline() {
+    // Y6's stated residue: grid measures a baseline-aligned item's baseline at min-content
+    // width. An inner row that wraps there (two 4-em items, each alone on a line) but not
+    // at its 10-em column puts its first baseline elsewhere at the two widths, so the grid
+    // aligns it by a baseline other than the one it reports.
+    let b = layout(vec![
+        node(None, "display: grid; grid-template-columns: 10em auto; align-items: baseline", None),
+        node(Some(0), "display: flex; flex-wrap: wrap; align-items: baseline", None),
+        sized(1, "width: 4em; height: 1em", None),
+        sized(1, "width: 4em; height: 4em", Some(3.0)),
+        sized(0, "width: 0.5em; height: 1em", Some(0.5)),
+    ]);
+    // at 10 em one line: the box with no baseline sits 2 em down, level with 3 em
+    assert!(close(b[1].width, 10.0, 1e-6) && close(b[1].baseline, 3.0, 1e-6), "{b:?}");
+    assert!(close(b[2].top, b[1].top + 2.0, 1e-6), "{b:?}");
+    // the grid aligned it by its min-content baseline instead (1 em: the first line holds
+    // the box with no baseline alone)
+    assert!(close(baseline_line(&b[4]), b[1].top + 1.0, 1e-4), "{b:?}");
+}
+
+/// Trees for the baseline property: a parent aligned on baselines holding a reference box
+/// and generated containers, nested, with wrapping rows, absolute children, stated and
+/// unstated baselines and short text leaves. Every style is written for this test.
+///
+/// The property holds where a container's first baseline does not depend on the
+/// dimensions a parent's preliminary layout differs in (Y6's residue): the generator
+/// sets no height on a container (fixed, percentage or `stretch`) and justifies no
+/// content toward the end, so its baseline does not depend on its height; under a grid
+/// parent it also writes no wrapping row and no text, so the baseline does not depend on
+/// its width either. Under a flex parent wrapping rows and text stay in, since flex lays an item
+/// out at its final width.
+struct BaselineTree {
+    styles: Vec<String>,
+    parent: Vec<Option<usize>>,
+    leaf: Vec<Option<&'static str>>,
+    baseline: Vec<Option<f32>>,
+}
+
+impl BaselineTree {
+    fn push(&mut self, parent: Option<usize>, style: String, leaf: Option<&'static str>, baseline: Option<f32>) -> usize {
+        self.styles.push(style);
+        self.parent.push(parent);
+        self.leaf.push(leaf);
+        self.baseline.push(baseline);
+        self.styles.len() - 1
+    }
+
+    fn nodes(&self) -> Vec<LayoutNode<'_>> {
+        (0..self.styles.len())
+            .map(|i| LayoutNode { baseline: self.baseline[i], ..node(self.parent[i], &self.styles[i], self.leaf[i].map(text)) })
+            .collect()
+    }
+}
+
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.0 >> 33
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+    fn em(&mut self, lo: u64, hi: u64) -> f32 {
+        (lo + self.below(hi - lo + 1)) as f32 * 0.25
+    }
+}
+
+/// A container under `parent`; `wraps`: whether its first baseline may depend on its width.
+fn gen_container(t: &mut BaselineTree, r: &mut Lcg, parent: usize, depth: u32, wraps: bool) {
+    let mut style = match r.below(if wraps { 6 } else { 5 }) {
+        0 => "display: flex".to_string(),
+        1 => "display: flex; flex-direction: column".to_string(),
+        2 => "display: grid; grid-template-columns: 2em 2em".to_string(),
+        3 => "display: block".to_string(),
+        4 => "display: flex; flex-direction: row-reverse".to_string(),
+        _ => format!("display: flex; flex-wrap: wrap; width: {}em", r.em(8, 20)),
+    };
+    for extra in ["align-items: baseline", "padding: 0.25em", "position: relative", "gap: 0.25em"] {
+        if r.below(3) == 0 {
+            style.push_str("; ");
+            style.push_str(extra);
+        }
+    }
+    let me = t.push(Some(parent), style, None, None);
+    for _ in 0..(1 + r.below(4)) {
+        match r.below(10) {
+            0..=3 => {
+                let stated = (r.below(5) < 3).then(|| r.em(0, 16) - 0.5);
+                t.push(Some(me), format!("width: {}em; height: {}em", r.em(2, 12), r.em(2, 16)), None, stated);
+            }
+            4 => {
+                let style = "position: absolute; top: 1em; left: 0em; width: 1em; height: 4em".to_string();
+                t.push(Some(me), style, None, Some(3.0));
+            }
+            5 if wraps => {
+                t.push(Some(me), String::new(), Some(["Ax", "Rule", "ab cd"][r.below(3) as usize]), None);
+            }
+            _ if depth < 3 => gen_container(t, r, me, depth + 1, wraps),
+            _ => {
+                t.push(Some(me), "width: 1em; height: 1em".to_string(), None, None);
+            }
+        }
+    }
+}
+
+#[test]
+fn every_container_reports_the_baseline_it_is_aligned_by() {
+    let mut r = Lcg(20261207);
+    for n in 0..200 {
+        // under a flex row aligned on baselines: containers whose first baseline does not
+        // depend on their height; under a grid row: nor on their width (see BaselineTree)
+        let grid = n % 2 == 1;
+        let mut t = BaselineTree { styles: vec![], parent: vec![], leaf: vec![], baseline: vec![] };
+        let root = if grid { "display: grid; grid-template-columns: auto auto auto auto; align-items: baseline" } else { "display: flex; align-items: baseline" };
+        t.push(None, root.to_string(), None, None);
+        let reference = t.push(Some(0), "width: 0.5em; height: 1em".to_string(), None, Some(0.5));
+        let start = t.styles.len();
+        for _ in 0..(1 + r.below(3)) {
+            gen_container(&mut t, &mut r, 0, 1, !grid);
+        }
+        let b = layout(t.nodes());
+        let line = baseline_line(&b[reference]);
+        for c in (start..t.styles.len()).filter(|&c| t.parent[c] == Some(0)) {
+            assert!(close(baseline_line(&b[c]), line, 1e-4), "tree {n}, node {c}: {:?}\n{:?}\n{b:?}", t.styles, t.baseline);
+        }
+    }
+}
+
+#[test]
+fn scale_and_stated_baseline_refusals() {
+    let invalid = |nodes: Vec<LayoutNode>, what: &str| {
+        let r = typeset_batch(&[Request::Layout(nodes)]).results.into_iter().next().unwrap();
+        assert!(matches!(r, Err(ref e) if e.kind == ErrorKind::Invalid), "{what}: {r:?}");
+    };
+    let root = || node(None, "display: flex", None);
+    for s in [0.0, -0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        invalid(vec![root(), scaled(0, "", text("x"), s)], &format!("scale {s}"));
+    }
+    invalid(vec![LayoutNode { scale: Some(2.0), ..root() }, node(Some(0), "", Some(text("x")))], "scale on a container");
+    invalid(vec![root(), LayoutNode { scale: Some(2.0), ..sized(0, "width: 1em", None) }], "scale on a sized box");
+    for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        invalid(vec![root(), sized(0, "width: 1em", Some(v))], &format!("baseline {v}"));
+    }
+    invalid(vec![root(), LayoutNode { baseline: Some(1.0), ..node(Some(0), "", Some(text("x"))) }], "baseline on a leaf");
+    invalid(vec![LayoutNode { baseline: Some(1.0), ..root() }, sized(0, "width: 1em", None)], "baseline on a container");
+    // any finite baseline is a baseline
+    for v in [-40.0, 0.0, 1e6] {
+        let b = layout(vec![root(), sized(0, "width: 1em; height: 1em", Some(v))]);
+        assert_eq!(b[1].baseline, v);
+    }
 }

@@ -22,6 +22,7 @@ from .lockfile import (
     validate_header,
     validate_import,
 )
+from .project import PROJECT_FILE, PROJECT_FORMAT, Project, find_project, project_of_directory
 from .status import BindingStatus, binding_status
 from .manifest import (
     dump_manifest,
@@ -53,6 +54,9 @@ __all__ = [
     "BindingStatus",
     "Lock",
     "LockDirectory",
+    "PROJECT_FILE",
+    "PROJECT_FORMAT",
+    "Project",
     "SCHEMAS",
     "binding_status",
     "canonical_bytes",
@@ -60,12 +64,14 @@ __all__ = [
     "dump_bytes",
     "dump_manifest",
     "dumps",
+    "find_project",
     "honour_entry",
     "identity_hash",
     "load_manifest",
     "loads",
     "lock_dir_for",
     "parse_manifest",
+    "project_of_directory",
     "read_lock",
     "request_hash",
     "request_identity",
