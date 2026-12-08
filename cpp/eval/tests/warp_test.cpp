@@ -366,6 +366,56 @@ TEST(Warp, AMapThatIsFixedOverItsClipIsRealizedOnce) {
   EXPECT_EQ(geometry(mid, by_time).points, bent(FrameGrid::seconds(7 * s.frame)));
 }
 
+// Realizing a fixed map once changes no output. Each shutter step of the frame holds what
+// apply_warp gives at that step's instant, and the frame is byte for byte the frame of a twin
+// scene whose map computes the same numbers but reads time, and so is realized at every
+// step: with one shutter step and with eight.
+TEST(Warp, AFixedMapsFrameEqualsTheFrameRealizedAtEveryStep) {
+  struct Scene {
+    Package s;
+    std::uint32_t node = 0;
+    explicit Scene(bool reads_time) {
+      const auto iv = s.frames(10);
+      s.t().root = s.seq({s.frames(2), iv, s.frames(2)});
+      node = s.path(0, unit_square());
+      s.base(node, P::Translation, constant({0.5, -0.25, 0}));
+      s.base(node, P::Scale, constant({1.5, 0.75, 1}));
+      s.base(node, P::FillOpacity, constant({1}));  // a fill and the default stroke: two draws
+      E x = s.b.param(1) + s.b.param(2) * s.b.param(2) + 3.0;  // never zero: a sum with 0 keeps its bits
+      if (reads_time) x = x + s.b.time() * 0.0;
+      warp(s, node, iv, x, s.b.param(2));
+    }
+  };
+  Scene once(false), every(true);
+  auto built_once = build(once.s), built_every = build(every.s);
+  ASSERT_TRUE(built_once && built_every);
+  auto e = evaluator(*built_once), twin = evaluator(*built_every);
+  ASSERT_TRUE(e && twin);
+  // The twin is realized at each instant, the fixed map once.
+  const std::int64_t f = once.s.frame;
+  EXPECT_NE(twin->evaluate(4 * f).nodes[every.node].geometry.path, twin->evaluate(7 * f).nodes[every.node].geometry.path);
+  EXPECT_EQ(e->evaluate(4 * f).nodes[once.node].geometry.path, e->evaluate(7 * f).nodes[once.node].geometry.path);
+
+  const EvaluatedPath square{{0, 1, 1, 1, 4}, {-1, -1, 1, -1, 1, 1, -1, 1}, true};
+  const WarpMap map = [](double x, double y) -> std::array<double, 2> { return {x + y * y + 3.0, y}; };
+  for (const std::uint32_t steps : {1u, 8u}) {
+    SCOPED_TRACE(steps);
+    for (const std::int64_t frame : {2, 6, 11}) {  // the clip's first frame, one inside it, its last
+      SCOPED_TRACE(frame);
+      for (const std::int64_t t : e->step_times(frame, steps)) {
+        const EvaluatedScene scene = e->evaluate(t);
+        const EvaluatedPath want = apply_warp(square, scene.nodes[once.node].world, map, false);
+        EXPECT_EQ(geometry(scene, once.node).verbs, want.verbs);
+        EXPECT_EQ(geometry(scene, once.node).points, want.points);
+      }
+      const auto bytes = snapshot_of(*e, frame, steps);
+      ASSERT_FALSE(bytes.empty());
+      EXPECT_EQ(root(bytes).overlay()->steps()->Get(0)->draws()->size(), 2u);  // the warped fill and stroke
+      EXPECT_EQ(bytes, snapshot_of(*twin, frame, steps));
+    }
+  }
+}
+
 TEST(Warp, OverlappingWarpsOfOneNodeConflict) {
   Package s;
   const auto one = s.frames(10), two = s.frames(10);

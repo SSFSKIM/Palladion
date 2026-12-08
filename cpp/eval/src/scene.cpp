@@ -423,9 +423,10 @@ class Preparer {
       if (o < facts_.size() && facts_[o].has_read) return true;
     return false;
   }
-  /// Whether a warp's map is the same over its clip (C3 AD8): it reads neither its progress
-  /// (Param 0), time nor a live read. A captured read is taken once, and a runtime input is
-  /// fixed for the evaluator.
+  /// Whether a warp's map is the same at every instant of its clip (C3 AD8's constant
+  /// input): it reads neither its progress (Param 0), time nor a live read, any live read
+  /// counting as one that varies. Two leaves are treated as fixed: a captured read, taken
+  /// once at the clip's start, and a runtime input, which has one value for an evaluator.
   bool fixed_map(std::span<const std::uint32_t> outputs) const {
     const auto* reads = comp_->reads();
     std::vector<std::uint32_t> stack(outputs.begin(), outputs.end());

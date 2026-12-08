@@ -787,8 +787,14 @@ const std::vector<std::uint32_t>& SceneEvaluator::Impl::captured_reads(const Tra
 
 std::shared_ptr<const EvaluatedPath> SceneEvaluator::Impl::warp_at(const TrackEval& tr, const ClipEval& c,
                                                                    std::int64_t t, EvaluatedScene& scene) const {
-  // A map that is the same over the clip is realized once, not at every shutter step: the
-  // points the clip ends at and then holds are its points throughout.
+  // C3 AD8's constant-input realization: a map that is the same over the clip
+  // (ClipEval::warp_fixed) is realized once, not at every shutter step. It is exact, not
+  // an approximation: a step's points are the map applied to the start points and frame
+  // the clip captured once, and such a map reads nothing that differs between steps (not
+  // its progress, time or a live read; a captured read is taken once at the clip's start,
+  // a runtime input is one value for this evaluator), so every step computes the same
+  // operations on the same numbers as the clip's end does, bit for bit. The memo is this
+  // evaluator's, which has one set of runtime inputs.
   if (c.warp_fixed) return warp_end(tr, c);
   const ClipMemo& memo = captures_of(tr, c);
   take_in_force(tr, &c, scene);
