@@ -261,7 +261,20 @@ class StubContainer(M.Owner):
 
     def _layout_pose(self, calls, *, interval, rate_func, site):
         self.calls.append(("pose", [c[0] for c in calls], interval, rate_func, site))
-        raise NotImplementedError("layout poses land with V8's schema")
+        if not getattr(self, "posed", False):
+            raise NotImplementedError("layout poses land with V8's schema")
+
+
+class PosedContainer(StubContainer):
+    """A container whose pose is written (as V8's will be once the schema has it)."""
+
+    posed = True
+
+
+class FailingContainer(StubContainer):
+    def _layout_adopt(self, calls):
+        super()._layout_adopt(calls)  # members change, then the hook fails
+        raise RuntimeError("the container refuses")
 
 
 def test_the_builder_hands_a_containers_posed_calls_to_it() -> None:
@@ -385,3 +398,31 @@ def test_the_engine_evaluates_a_chain_of_changes_as_the_model_does(pld_ir) -> No
         got = _engine_points(pld_ir, frame, local)
         want = np.c_[pl.points(sq, frame)[:, :2], np.ones(len(local))] @ V
         np.testing.assert_allclose(got, want, atol=2e-4, err_msg=f"frame {frame}")
+
+
+def test_a_member_an_animated_add_adopts_is_on_screen_from_the_pose_not_from_frame_0() -> None:
+    old, new = square(), square(at=(2.0, 0.0))
+    old.node.key, new.node.key = "old", "new"
+    box = PosedContainer(old)
+    s = TL.Scene(fps=30)
+    s.add(box)
+    s.timeline = TL.Sequential(TL.Wait(1), box.animate.add(new))
+    for _ in range(2):  # and again, once the container has adopted it
+        model = Model(s.to_wire())
+        i = model.node("new")
+        assert model.base[(i, P.Visible)] == (0.0,)
+        (step,) = model.clips(i, P.Visible)
+        assert step.end == (1.0,)
+        assert (model.node("old"), P.Visible) not in model.base or model.base[(model.node("old"), P.Visible)] == (1.0,)
+
+
+def test_a_failing_adoption_leaves_the_members_as_they_were_and_fails_again() -> None:
+    old, new = square(), square(at=(2.0, 0.0))
+    box = FailingContainer(old)
+    s = TL.Scene(fps=30)
+    s.add(box)
+    s.timeline = TL.Sequential(box.animate.add(new))
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="refuses"):
+            s.to_wire()
+        assert box.submobjects == [old]

@@ -61,7 +61,7 @@ class AnimationBuilder(Animation):
         self._calls: list[tuple] = []  # every method of the chain, (name, args, kwargs)
         self._layout_calls: list[tuple] = []  # those a layout container makes a key pose of
         self._sealed = False  # animation arguments come once, before the first method
-        self._adopted = False
+        self._adopted: list | None = None  # the handles the container's adoption brought in
 
     # -- Manim's builder -----------------------------------------------------------------
     def __call__(self, **kwargs) -> AnimationBuilder:
@@ -139,10 +139,27 @@ class AnimationBuilder(Animation):
 
     def _adopt(self) -> None:
         """At the hand-over, before membership settles: a layout container takes the
-        members its posed calls name, for the whole scene (V8)."""
-        if self._layout_calls and not self._adopted:
-            self._adopted = True
-            self.mobjects[0]._layout_adopt(list(self._layout_calls))
+        members its posed calls name, for the whole scene (V8). Done once it succeeds; a
+        hook that fails leaves the container's members as they were, and is asked again
+        next time. What it brought in is structure, not presence: those handles are on
+        screen from the pose (`_presence`), not from frame 0."""
+        if not self._layout_calls or self._adopted is not None:
+            return
+        from .membership import reachable
+
+        real = self.mobjects[0]
+        before, members = reachable([real]), list(real.submobjects)
+        try:
+            real._layout_adopt(list(self._layout_calls))
+        except BaseException:
+            real._set_members(members)
+            raise
+        seen = {id(h) for h in before}
+        self._adopted = [h for h in reachable([real]) if id(h) not in seen]
+
+    def _structural(self) -> list:
+        """The handles the hand-over attached as structure, not as authored presence."""
+        return list(self._adopted or ())
 
     def _groupable(self) -> bool:
         return not self._layout_calls

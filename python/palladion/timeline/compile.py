@@ -215,9 +215,19 @@ class Compiler:
         self.presence_items.append((a, start_iv, end_iv, start_order, self.order))
 
     def _present_now(self) -> set[int]:
+        """The nodes on screen from frame 0: under the root now, less what the hand-over
+        attached as structure (a member a layout container adopted for a later pose)."""
+        from palladion.mobject.handle import family_nodes
+
+        structural = set()
+        for it in self.items:
+            for n in family_nodes(getattr(it, "_structural", list)(), type(it).__name__):
+                structural.update(id(x) for x in _subtree(n))
         out, stack = set(), list(self.core.root.children)
         while stack:
             n = stack.pop()
+            if id(n) in structural:
+                continue
             out.add(id(n))
             stack.extend(n.children)
         return out
