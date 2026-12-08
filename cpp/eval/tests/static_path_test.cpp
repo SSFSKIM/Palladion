@@ -321,10 +321,11 @@ void style(Package& s, std::uint32_t node, std::array<double, 3> fill, double fi
 /// A square that morphs into a triangle over frames 5 to 25 (MorphProgress 0 to 1), each
 /// endpoint with its own style; a still square beside it; three nodes that read the morph's
 /// style: one's fill is the morph's fill, live; one's opacity follows its stroke width,
-/// live; one takes its fill opacity at the start of a ProgressClip over frames 10 to 20.
+/// live; one takes its fill opacity at the start of a ProgressClip over frames 10 to 20;
+/// and a label that follows the right edge of the morph's points, live.
 struct MorphScene {
   Package s;
-  std::uint32_t m = 0, still = 0, fill = 0, dimmed = 0, captured = 0;
+  std::uint32_t m = 0, still = 0, fill = 0, dimmed = 0, captured = 0, label = 0;
   MorphScene() {
     Spans span{s, {}};
     const std::uint32_t iv = span(5, 20);
@@ -355,6 +356,11 @@ struct MorphScene {
     s.base(captured, P::FillColor, constant({0, 0, 0}));
     s.base(captured, P::FillOpacity, constant({1}));
     progress(s, captured, P::Opacity, span(10, 10), {read(s, m, C::Property, 0, P::FillOpacity, true)});
+    label = s.path(0, unit_square());
+    s.base(label, P::Translation, expr({(read(s, m, C::PointsBox, 3) + 1.5).id, s.b.constant(0).id,
+                                        s.b.constant(0).id}));
+    s.base(label, P::FillColor, constant({1, 1, 0}));
+    s.base(label, P::FillOpacity, constant({1}));
     span.finish(30);
   }
 };
@@ -391,8 +397,8 @@ TEST(StaticPath, AMorphRunsItsProgressStyleAndPointsAgainAndNothingElse) {
       {Kind::Property, P::StrokeColor},   {Kind::Property, P::StrokeOpacity}, {Kind::Property, P::StrokeWidth},
       {Kind::Geometry, P::Translation}};
   // Inside the morph: the morph's progress, its five style steps and its points; the live
-  // readers' reading steps (and their paint, for the opacity); the still square and the
-  // capture held by its ProgressClip run nothing again.
+  // readers' reading steps (their paint, for the opacity; their transform, for the
+  // label); the still square and the capture held by its ProgressClip run nothing again.
   for (const std::int64_t frame : {5, 12, 24}) {
     SCOPED_TRACE(frame);
     auto steps = rerun(frame);
@@ -402,6 +408,8 @@ TEST(StaticPath, AMorphRunsItsProgressStyleAndPointsAgainAndNothingElse) {
     EXPECT_TRUE(steps[f.fill].count({Kind::Property, P::FillColor}));
     EXPECT_TRUE(steps[f.dimmed].count({Kind::Property, P::Opacity}));
     EXPECT_TRUE(steps[f.dimmed].count({Kind::Paint, P::Translation}));
+    EXPECT_TRUE(steps[f.label].count({Kind::Property, P::Translation}));
+    EXPECT_TRUE(steps[f.label].count({Kind::Transform, P::Translation}));
   }
   // Before it and after it, the morph holds: no step of it runs again.
   for (const std::int64_t frame : {0, 4, 25, 29}) {

@@ -5,7 +5,8 @@ steps, for one or more builds of pld-ir side by side.
 Scenes: static_paths.py's 10^4 static paths (V1's stand-in for W-illus, nothing
 moves), bench_builder.py's W-math-sized scene (2,337 paths, a tween per group), and
 that scene with one Transform (w_math_morph: a glyph morphs into a square over its
-first beat, frames 0 to 60 of the 120 timed). --scene picks some of them.
+first beat, frames 0 to 60 of the 120 timed), opt-in: a build before the morph
+evaluator refuses it. --scene picks the scenes (default: the first two).
 Per frame is (time of frames 0..1+F) - (time of frame 0 alone), over F, the median
 of the runs; builds alternate within each run, so load drifts alike on all of them.
 The timed part holds the machine's measurement lock and the load average is
@@ -65,9 +66,10 @@ def w_math_morph(bench):
 
 
 SCENES = ("static_paths_1e4", "w_math", "w_math_morph")
+DEFAULT_SCENES = SCENES[:2]  # w_math_morph is opt-in
 
 
-def scenes(out: Path, pld_ir: str, names=SCENES) -> dict[str, Path]:
+def scenes(out: Path, pld_ir: str, names=DEFAULT_SCENES) -> dict[str, Path]:
     env = dict(os.environ, PYTHONPATH=str(ROOT / "python"))
     if "static_paths_1e4" in names:
         subprocess.run([sys.executable, str(Path(__file__).with_name("static_paths.py")), str(out), "10000"],
@@ -123,7 +125,7 @@ def main() -> int:
     ap.add_argument("--pld-ir", action="append", required=True, help="label=path, repeatable")
     ap.add_argument("--frames", type=int, default=0, help="F (default: 40 at 8 steps on 10^4 paths, else 120)")
     ap.add_argument("--runs", type=int, default=5)
-    ap.add_argument("--scene", action="append", choices=SCENES, help="repeatable (default: all)")
+    ap.add_argument("--scene", action="append", choices=SCENES, help="repeatable (default: static_paths_1e4 and w_math)")
     ap.add_argument("--profile", action="store_true")
     ap.add_argument("--lock", default=os.path.expanduser("~/locks/measure"),
                     help="a lock file to flock, or a wrapper to run under (this Mac: ~/.local/share/palladion-spikes/measure)")
@@ -135,7 +137,7 @@ def main() -> int:
     builds = dict(x.split("=", 1) for x in a.pld_ir)
     with tempfile.TemporaryDirectory() as d:
         tmp = Path(d)
-        built = scenes(tmp, next(iter(builds.values())), tuple(a.scene or SCENES))
+        built = scenes(tmp, next(iter(builds.values())), tuple(a.scene or DEFAULT_SCENES))
         lock = None
         if not os.environ.get("PALLADION_MEASURE_LOCKED"):  # else the wrapper below holds it
             os.makedirs(os.path.dirname(os.path.abspath(a.lock)), exist_ok=True)

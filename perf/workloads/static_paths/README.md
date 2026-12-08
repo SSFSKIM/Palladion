@@ -7,13 +7,19 @@
   `cpp/ir/tests/py/bench_builder.py`'s W-math-sized scene, and on that scene with one
   `Transform` (`w_math_morph`), at 1 and 8 shutter steps, for one or more builds of `pld-ir`
   side by side, under the measurement lock and with the load average beside the rows.
-  `--scene` picks some of the scenes. `--profile` adds the split by category from
+  `--scene` picks the scenes; without it, the first two. `w_math_morph` is opt-in, because a
+  build before the morph evaluator refuses it. `--profile` adds the split by category from
   `perf/tools/profile/` (Linux).
 
 From a checkout root inside `tools/env`, with a release build:
 
-    python3 perf/workloads/static_paths/measure.py \
+    python3 perf/workloads/static_paths/measure.py --scene static_paths_1e4 --scene w_math \
         --pld-ir before=<old pld-ir> --pld-ir after=build/release/cpp/ir/pld-ir --profile
+
+For the morph rows, with two builds that both evaluate morphs:
+
+    python3 perf/workloads/static_paths/measure.py --scene w_math --scene w_math_morph \
+        --pld-ir before=<old pld-ir> --pld-ir after=build/release/cpp/ir/pld-ir
 
 ## Rows: `K1.e`, the static path
 
@@ -21,6 +27,11 @@ From a checkout root inside `tools/env`, with a release build:
 node runs its `MorphProgress`, its five style steps and its points again at each later shutter
 step, with whatever reads them; outside the span it holds like any other node, and every other
 node keeps the static path throughout. The rows are under "One `Transform`" below.
+
+**Limit: a live read of a tracked property re-runs on every frame.** Whether a step can vary is
+decided by binding time. A node that reads a tracked property live, a morph's style or box
+included, is therefore time-varying on every frame, not only during the span in which that
+property changes. A captured read in a `ProgressClip` holds.
 
 On `palladion-l4`, release, `measure.py` under the measurement lock. "Before" is
 `c8a0e13` (the evaluator before `K1.e`), "after" is `19a331d` (the static path with
