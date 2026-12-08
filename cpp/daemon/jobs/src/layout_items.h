@@ -38,11 +38,16 @@ class Items {
   /// with LAYOUT_UNSUPPORTED added, for what is not an item.
   std::optional<Extent> measure(std::uint32_t node, ir::Diagnostics& d);
 
+  /// The positive uniform scale of a nested container's measured linear part (1 for the
+  /// identity); nothing, with LAYOUT_UNSUPPORTED added, under a turn, a stretch or a mirror.
+  std::optional<double> container_scale(std::uint32_t node, ir::Diagnostics& d);
+
  private:
   struct Affine;  // a 3x4 transform, rows of (linear | translation)
   struct Bounds;
-  std::array<double, 4> base(std::uint32_t node, schema::PropertyId id);
-  Affine transform(std::uint32_t node, bool translation);
+  std::array<double, 4> base(std::uint32_t node, schema::PropertyId id, ir::Diagnostics& d);
+  Affine transform(std::uint32_t node, bool translation, ir::Diagnostics& d);
+  static std::optional<double> uniform_scale(const Affine& a);
   bool contribute(std::uint32_t item, std::uint32_t node, const Affine& to_item, Bounds& b, ir::Diagnostics& d);
   const schema::PathData* path_data(const schema::Node& n) const;
 
@@ -52,6 +57,7 @@ class Items {
   std::vector<std::vector<std::uint32_t>> children_;
   std::vector<const schema::TypesetResult*> typeset_;
   std::optional<std::vector<eval::NodeFacts>> facts_;  // binding times, asked for once
+  bool refused_ = false;  // a base value was refused during the current measure
 };
 
 }  // namespace palladion::daemon::jobs::layout

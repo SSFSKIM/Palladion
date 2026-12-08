@@ -298,4 +298,205 @@ TEST(LayoutItems, GroupIsOneItemOverItsSubtree) {
   EXPECT_NEAR(s.nodes[sq1].bounds.min[0], b1.min()->x() + 0.5, kTol) << "the square is the group's left edge";
 }
 
+// A nested container's own constant uniform scale changes the room it takes: an inner row
+// scaled 2, holding one 2 by 2 square, takes a 4 by 4 slot in a gapless row beside a square:
+// 6 wide in all, so its box is [-3, 1] x [-2, 2] with the origin at its centre (-1, 0), and the
+// square beside it [1, 3]. Inside it the square's box is in the inner row's own coordinates,
+// [-1, 1]^2, and the evaluator, which applies the row's scale, draws it on the row's box.
+TEST(LayoutItems, NestedContainerTakesTheRoomOfItsScale) {
+  et::Package p;
+  const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
+  const std::uint32_t inner = jt::flex(p, row, et::constant({0}));
+  p.base(inner, S::PropertyId::Scale, et::constant({2, 2, 1}));
+  const std::uint32_t a = p.path(inner, et::unit_square());
+  const std::uint32_t b = p.path(row, et::unit_square());
+  p.t().root = p.seq({p.frames(1)});
+  ir::Diagnostics d;
+  auto l = jt::build(p, d);
+  ASSERT_TRUE(l) << et::messages(d);
+  const S::LayoutBox &bi = *l->of(inner)[0], &ba = *l->of(a)[0], &bb = *l->of(b)[0];
+  EXPECT_NEAR(bi.min()->x(), -3, kTol);
+  EXPECT_NEAR(bi.max()->x(), 1, kTol);
+  EXPECT_NEAR(bi.min()->y(), -2, kTol);
+  EXPECT_NEAR(bi.max()->y(), 2, kTol);
+  EXPECT_NEAR(bi.origin()->x(), -1, kTol);
+  EXPECT_NEAR(bi.origin()->y(), 0, kTol);
+  EXPECT_NEAR(bb.min()->x(), 1, kTol);
+  EXPECT_NEAR(bb.max()->x(), 3, kTol);
+  EXPECT_NEAR(ba.min()->x(), -1, kTol);
+  EXPECT_NEAR(ba.max()->x(), 1, kTol);
+  EXPECT_NEAR(ba.origin()->x(), 0, kTol);
+  auto ev = ev::SceneEvaluator::create(*l->c, d);
+  ASSERT_TRUE(ev) << et::messages(d);
+  const auto s = ev->evaluate(0);
+  EXPECT_NEAR(s.nodes[a].bounds.min[0], -3, kTol);
+  EXPECT_NEAR(s.nodes[a].bounds.max[0], 1, kTol);
+  EXPECT_NEAR(s.nodes[a].bounds.min[1], -2, kTol);
+  EXPECT_NEAR(s.nodes[a].bounds.max[1], 2, kTol);
+  EXPECT_NEAR(s.nodes[b].bounds.min[0], 1, kTol);
+}
+
+// Scales multiply down the tree. Inner row B, scaled 3, holds a 2 by 2 square: 6 by 6 in A.
+// A, scaled 2, holds B, a gap of 0.5 and a square: 8.5 by 6 in its own coordinates, 17 by 12 in
+// the outer row, beside a square: 19 wide. So A's box is [-9.5, 7.5] x [-6, 6] (origin (-1, 0));
+// in A's coordinates B's box is [-4.25, 1.75] x [-3, 3] (origin (-1.25, 0)) and A's square
+// [2.25, 4.25]; in B's, its square is [-1, 1]^2. Drawn, B's square is -1 + 2 (-1.25 + 3 [-1, 1])
+// = [-9.5, 2.5] by [-6, 6]: on A's box at the left, top and bottom.
+TEST(LayoutItems, ScaledRowInsideAScaledRow) {
+  et::Package p;
+  const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
+  const std::uint32_t a = jt::flex(p, row, et::constant({0.5}));
+  p.base(a, S::PropertyId::Scale, et::constant({2, 2, 1}));
+  const std::uint32_t b = jt::flex(p, a, et::constant({0}));
+  p.base(b, S::PropertyId::Scale, et::constant({3, 3, 1}));
+  const std::uint32_t bs = p.path(b, et::unit_square());
+  const std::uint32_t as = p.path(a, et::unit_square());
+  const std::uint32_t rs = p.path(row, et::unit_square());
+  p.t().root = p.seq({p.frames(1)});
+  ir::Diagnostics d;
+  auto l = jt::build(p, d);
+  ASSERT_TRUE(l) << et::messages(d);
+  const auto box = [&](std::uint32_t n, std::array<double, 6> want) {  // min, max, origin
+    const S::LayoutBox& x = *l->of(n)[0];
+    const double got[6] = {x.min()->x(), x.min()->y(), x.max()->x(), x.max()->y(), x.origin()->x(), x.origin()->y()};
+    for (int k = 0; k < 6; ++k) EXPECT_NEAR(got[k], want[std::size_t(k)], kTol) << "node " << n << ", value " << k;
+  };
+  box(a, {-9.5, -6, 7.5, 6, -1, 0});
+  box(rs, {7.5, -1, 9.5, 1, 8.5, 0});
+  box(b, {-4.25, -3, 1.75, 3, -1.25, 0});
+  box(as, {2.25, -1, 4.25, 1, 3.25, 0});
+  box(bs, {-1, -1, 1, 1, 0, 0});
+  auto ev = ev::SceneEvaluator::create(*l->c, d);
+  ASSERT_TRUE(ev) << et::messages(d);
+  const auto s = ev->evaluate(0);
+  EXPECT_NEAR(s.nodes[bs].bounds.min[0], -9.5, kTol);
+  EXPECT_NEAR(s.nodes[bs].bounds.max[0], 2.5, kTol);
+  EXPECT_NEAR(s.nodes[bs].bounds.min[1], -6, kTol);
+  EXPECT_NEAR(s.nodes[bs].bounds.max[1], 6, kTol);
+}
+
+// A nested container turned, stretched or mirrored is refused, naming it (a named limit).
+TEST(LayoutItems, NestedContainerUnderATurnStretchOrMirrorIsRefused) {
+  const std::pair<S::PropertyId, std::vector<double>> cases[] = {
+      {S::PropertyId::Angle, {std::numbers::pi / 2}},
+      {S::PropertyId::Scale, {2, 1, 1}},
+      {S::PropertyId::Scale, {-1, 1, 1}},
+  };
+  for (const auto& [property, value] : cases) {
+    et::Package p;
+    const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
+    const std::uint32_t inner = jt::flex(p, row, et::constant({0}));
+    p.base(inner, property, et::constant(value));
+    p.path(inner, et::unit_square());
+    p.t().root = p.seq({p.frames(1)});
+    ir::Diagnostics d;
+    EXPECT_FALSE(jt::build(p, d));
+    const std::string m = et::messages(d);
+    EXPECT_NE(m.find("LAYOUT_UNSUPPORTED: Flex (node " + std::to_string(inner) + "): a container nested in another"),
+              std::string::npos)
+        << m;
+  }
+}
+
+// A scale whose expression reads the scene (a tracker no clip animates) may be Constant by the
+// validator's binding times, but the build cannot evaluate a read before layout: refused,
+// naming the item and the property, rather than measured at 1 and drawn at another size.
+TEST(LayoutItems, ConstantReadThroughTheSceneIsRefused) {
+  et::Package p;
+  S::NodeKindUnion k;
+  k.Set(S::TrackerT{});
+  const std::uint32_t tracker = p.add(std::move(k), 0, "Tracker");
+  p.base(tracker, S::PropertyId::Value, et::constant({2, 0}));
+  auto r = std::make_unique<S::ReadT>();
+  r->node = tracker;
+  r->channel = S::ReadChannel::Property;
+  r->property = S::PropertyId::Value;
+  p.pkg->composition->reads.push_back(std::move(r));
+  const ev::E v = p.b.read(0);
+  const ev::E one = p.b.constant(1.0);
+  const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
+  const std::uint32_t sq = p.path(row, et::unit_square());
+  p.base(sq, S::PropertyId::Scale, et::expr({v.id, v.id, one.id}));
+  p.t().root = p.seq({p.frames(1)});
+  ir::Diagnostics d;
+  EXPECT_FALSE(jt::build(p, d));
+  const std::string m = et::messages(d);
+  EXPECT_NE(m.find("LAYOUT_UNSUPPORTED: Path (node " + std::to_string(sq) + "): its base Scale"), std::string::npos)
+      << m;
+}
+
+// A group walks its whole subtree: a path beneath a text and one beneath a tracker widen its
+// box (each shifted 5 to the right), and a container beneath a text is refused.
+TEST(LayoutItems, GroupWalksEverySubtree) {
+  et::Package p;
+  const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
+  const std::uint32_t g = p.group(row);
+  const std::uint32_t label = jt::text(p, g, "x");
+  const std::uint32_t under_text = p.path(label, et::unit_square());
+  p.base(under_text, S::PropertyId::Translation, et::constant({5, 0, 0}));
+  S::NodeKindUnion k;
+  k.Set(S::TrackerT{});
+  const std::uint32_t tracker = p.add(std::move(k), g, "Tracker");
+  const std::uint32_t under_tracker = p.path(tracker, et::unit_square());
+  p.base(under_tracker, S::PropertyId::Translation, et::constant({0, -5, 0}));
+  p.t().root = p.seq({p.frames(1)});
+  ir::Diagnostics d;
+  auto l = jt::build(p, d);
+  ASSERT_TRUE(l) << et::messages(d);
+  const S::TypesetResult& t = *l->typeset(label);
+  const S::LayoutBox& bg = *l->of(g)[0];
+  // x from -1 (the square under the tracker, [-1, 1] x [-6, -4]) to 6 (the one under the text,
+  // [4, 6] x [-1, 1]); y from -6 to the higher of the text's height and that square's top, 1.
+  EXPECT_NEAR(bg.max()->x() - bg.min()->x(), 7, kTol);
+  EXPECT_NEAR(bg.max()->y() - bg.min()->y(), std::max(1.0, t.height()) + 6, kTol);
+  EXPECT_NEAR(bg.origin()->x(), bg.min()->x() + 1, kTol);
+
+  et::Package q;
+  const std::uint32_t qrow = jt::flex(q, 0, et::constant({0}));
+  const std::uint32_t qg = q.group(qrow);
+  const std::uint32_t qt = jt::text(q, qg, "x");
+  const std::uint32_t inner = jt::flex(q, qt, et::constant({0}));
+  q.path(inner, et::unit_square());
+  q.t().root = q.seq({q.frames(1)});
+  ir::Diagnostics dq;
+  EXPECT_FALSE(jt::build(q, dq));
+  EXPECT_NE(et::messages(dq).find("node " + std::to_string(inner) + " beneath it is of kind FlexContainer"),
+            std::string::npos)
+      << et::messages(dq);
+}
+
+// Classifying the linear part tolerates rounding: a full turn either way, or a turn and its
+// inverse, leaves an equation upright and aligned on its baseline beside an unturned one; a
+// genuine small turn (1e-6) makes it a sized box aligned by its bottom edge.
+TEST(LayoutItems, AFullTurnKeepsTheBaseline) {
+  constexpr double kTau = 2 * std::numbers::pi;
+  et::Package p;
+  const std::uint32_t row = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Baseline);
+  const std::uint32_t ref = jt::equation(p, row, "y_1");
+  const std::uint32_t turn = jt::equation(p, row, "y_1");
+  p.base(turn, S::PropertyId::Angle, et::constant({kTau}));
+  const std::uint32_t back = jt::equation(p, row, "y_1");
+  p.base(back, S::PropertyId::Angle, et::constant({-kTau}));
+  const std::uint32_t undone = jt::equation(p, row, "y_1");
+  p.base(undone, S::PropertyId::Rotation, et::constant({0, 0, std::sin(0.35), std::cos(0.35)}));
+  p.base(undone, S::PropertyId::Angle, et::constant({-0.7}));
+  const std::uint32_t small = jt::equation(p, row, "y_1");
+  p.base(small, S::PropertyId::Angle, et::constant({1e-6}));
+  p.t().root = p.seq({p.frames(1)});
+  ir::Diagnostics d;
+  auto l = jt::build(p, d);
+  ASSERT_TRUE(l) << et::messages(d);
+  const S::TypesetResult& t = *l->typeset(ref);
+  ASSERT_GT(t.depth(), 0);
+  const double line = l->of(ref)[0]->origin()->y();
+  for (const std::uint32_t n : {turn, back, undone}) {
+    const S::LayoutBox& b = *l->of(n)[0];
+    EXPECT_NEAR(b.origin()->y(), line, kTol) << "node " << n;
+    EXPECT_EQ(b.baseline(), b.origin()->y()) << "node " << n;
+  }
+  const S::LayoutBox& bs = *l->of(small)[0];
+  EXPECT_EQ(bs.baseline(), bs.min()->y());
+  EXPECT_NEAR(bs.min()->y(), line, 1e-4) << "aligned by its bottom edge";
+}
+
 }  // namespace

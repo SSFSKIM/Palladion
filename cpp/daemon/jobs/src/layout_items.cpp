@@ -54,6 +54,18 @@ struct Items::Affine {
   }
 };
 
+// A positive uniform scale in the container's plane: the projected 2x2 block is s I up to a
+// relative 1e-12 (a full turn, or a turn and its inverse, leaves rounding of that order), and
+// s is its first diagonal entry (exactly 1 for the identity).
+std::optional<double> Items::uniform_scale(const Affine& a) {
+  const double k = std::max({std::abs(a.m[0][0]), std::abs(a.m[0][1]), std::abs(a.m[1][0]), std::abs(a.m[1][1])});
+  const double tol = 1e-12 * k;
+  if (!(a.m[0][0] > 0) || !(a.m[1][1] > 0) || !std::isfinite(k) || std::abs(a.m[0][1]) > tol ||
+      std::abs(a.m[1][0]) > tol || std::abs(a.m[0][0] - a.m[1][1]) > tol)
+    return std::nullopt;
+  return a.m[0][0];
+}
+
 struct Items::Bounds {
   double x0 = INFINITY, y0 = INFINITY, x1 = -INFINITY, y1 = -INFINITY;
   void add(const Affine& a, double x, double y) {
@@ -86,9 +98,12 @@ Items::Items(ir::PackageBuild& build, std::function<const eval::Graph&()> graph)
 }
 
 // A property's base value where its binding time is Constant, and the value it holds unset
-// otherwise (an expression of time, a runtime input or a read acts on top of the layout and
-// takes no room). An expression's binding time is the validator's analysis of the graph.
-std::array<double, 4> Items::base(std::uint32_t node, S::PropertyId id) {
+// otherwise (an expression of time or of a runtime input acts on top of the layout and takes
+// no room). An expression's binding time is the validator's analysis of the graph. One that
+// reads the scene and depends on nothing else may be Constant (a read of a node no clip
+// animates), but the build cannot evaluate a read before layout: refused, with refused_ set,
+// rather than measured as the identity and drawn at another size.
+std::array<double, 4> Items::base(std::uint32_t node, S::PropertyId id, ir::Diagnostics& d) {
   const eval::PropertyInfo& info = *eval::property_info(id);
   std::array<double, 4> v = info.unset;
   const S::Node* n = pkg_.composition()->nodes()->Get(node);
@@ -108,11 +123,22 @@ std::array<double, 4> Items::base(std::uint32_t node, S::PropertyId id) {
       facts_ = eval::validate(graph, inputs ? inputs->size() : 0, error);
     }
     std::vector<std::uint32_t> outputs;
+    bool read = false;
     for (const std::uint32_t o : *r->outputs()) {
       if (o >= facts_->size()) return info.unset;  // an invalid graph has no facts
       const eval::NodeFacts& f = (*facts_)[o];
-      if (f.has_time || f.has_runtime_input || f.has_read || f.free || f.params) return info.unset;
+      if (f.has_time || f.has_runtime_input || f.free || f.params) return info.unset;
+      read |= f.has_read;
       outputs.push_back(o);
+    }
+    if (read) {
+      at_node(d, pkg_, node,
+              std::string("its base ") + S::EnumNamePropertyId(id) +
+                  " has no time of its own but reads another node's value (a scene read), which the build "
+                  "cannot evaluate before layout, so the room it takes is unknown: write the value itself, or an "
+                  "expression of time, which acts on top of the layout and takes no room");
+      refused_ = true;
+      return info.unset;
     }
     std::string error;
     const std::optional<eval::Program> program = eval::Program::compile(graph, outputs, 0, 0, error);
@@ -126,10 +152,10 @@ std::array<double, 4> Items::base(std::uint32_t node, S::PropertyId id) {
 
 // T * R * Rz(angle) * S of the node's constant base values (T only when asked for), with the
 // evaluator's arithmetic (cpp/eval/src/scene.cpp, local_transform).
-Items::Affine Items::transform(std::uint32_t node, bool translation) {
-  const auto q = eval::unit_quaternion(base(node, S::PropertyId::Rotation));
-  const double angle = base(node, S::PropertyId::Angle)[0];
-  const auto s = base(node, S::PropertyId::Scale);
+Items::Affine Items::transform(std::uint32_t node, bool translation, ir::Diagnostics& d) {
+  const auto q = eval::unit_quaternion(base(node, S::PropertyId::Rotation, d));
+  const double angle = base(node, S::PropertyId::Angle, d)[0];
+  const auto s = base(node, S::PropertyId::Scale, d);
   const double x = q[0], y = q[1], z = q[2], w = q[3];
   const double r[3][3] = {
       {1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)},
@@ -146,7 +172,7 @@ Items::Affine Items::transform(std::uint32_t node, bool translation) {
       a.m[row][col] = v * s[std::size_t(col)];
     }
   if (translation) {
-    const auto t = base(node, S::PropertyId::Translation);
+    const auto t = base(node, S::PropertyId::Translation, d);
     for (int row = 0; row < 3; ++row) a.m[row][3] = t[std::size_t(row)];
   }
   return a;
@@ -160,24 +186,21 @@ const S::PathData* Items::path_data(const S::Node& n) const {
   return flatbuffers::GetRoot<S::PathData>(build_.resource(r).data());
 }
 
-// Adds what `node`, under `to_item` (its transform into the item's measured frame), contributes
-// to the extent of Group item `item`; false, with the refusal added, for a node of a kind the
-// layout cannot measure.
+// Adds what `node`, under `to_item` (its transform into the item's measured frame), and its
+// subtree contribute to the extent of Group item `item`; false, with the refusal added, where
+// a node beneath the group is of a kind the layout cannot measure.
 bool Items::contribute(std::uint32_t item, std::uint32_t node, const Affine& to_item, Bounds& b,
                        ir::Diagnostics& d) {
   const S::Node& n = *pkg_.composition()->nodes()->Get(node);
   bool ok = true;
-  auto down = [&] {
-    for (const std::uint32_t k : children_[node]) ok = contribute(item, k, to_item * transform(k, true), b, d) && ok;
-  };
   switch (n.kind_type()) {
-    case S::NodeKind::Group: down(); return ok;
     case S::NodeKind::Text:
     case S::NodeKind::Equation:
-      if (const S::TypesetResult* t = typeset_[node]) {  // its Glyph children draw inside this box
+      if (const S::TypesetResult* t = typeset_[node]) {
         for (const double x : {0.0, t->width()})
           for (const double y : {-t->depth(), t->height()}) b.add(to_item, x, y);
-        return true;
+      } else {
+        ok = false;
       }
       break;
     case S::NodeKind::Path2D:
@@ -185,36 +208,41 @@ bool Items::contribute(std::uint32_t item, std::uint32_t node, const Affine& to_
         if (data->points())
           for (std::uint32_t k = 0; k + 1 < data->points()->size(); k += 2)
             b.add(to_item, data->points()->Get(k), data->points()->Get(k + 1));
-        down();
-        return ok;
+      } else {
+        ok = false;
       }
       break;
-    case S::NodeKind::Glyph:
+    case S::NodeKind::Group:
+    case S::NodeKind::Glyph:  // drawn inside its text's typeset box
     case S::NodeKind::Tracker:
-    case S::NodeKind::AudioStemNode:
-      return true;  // nothing drawn of its own
-    default: break;
+    case S::NodeKind::AudioStemNode: break;  // nothing drawn of its own
+    default: ok = false;
   }
-  const bool container = n.kind_type() == S::NodeKind::FlexContainer || n.kind_type() == S::NodeKind::GridContainer;
-  at_node(d, pkg_, item,
-          "a Group is laid out as one box over the paths with path data, texts and groups beneath it, and node " +
-              std::to_string(node) + " beneath it is of kind " + S::EnumNameNodeKind(n.kind_type()) +
-              (container ? ", a container, whose size is the layout's to solve" : "") +
-              ": make that node an item of its own, or place the group by its transform outside the container");
-  return false;
+  if (!ok) {
+    const bool container =
+        n.kind_type() == S::NodeKind::FlexContainer || n.kind_type() == S::NodeKind::GridContainer;
+    at_node(d, pkg_, item,
+            "a Group is laid out as one box over the paths with path data, texts and groups beneath it, and node " +
+                std::to_string(node) + " beneath it is of kind " + S::EnumNameNodeKind(n.kind_type()) +
+                (container ? ", a container, whose size is the layout's to solve" : "") +
+                ": make that node an item of its own, or place the group by its transform outside the container");
+  }
+  for (const std::uint32_t k : children_[node]) ok = contribute(item, k, to_item * transform(k, true, d), b, d) && ok;
+  return ok;
 }
 
 std::optional<Extent> Items::measure(std::uint32_t node, ir::Diagnostics& d) {
   const S::Node& n = *pkg_.composition()->nodes()->Get(node);
-  const Affine m = transform(node, false);  // the measured linear part
+  refused_ = false;
+  const Affine m = transform(node, false, d);  // the measured linear part
+  if (refused_) return std::nullopt;
   if (const S::TypesetResult* t = typeset_[node]) {
-    const double s = m.m[0][0];
-    if (m.m[0][1] == 0 && m.m[1][0] == 0 && m.m[1][1] == s && s >= kMinScale && s <= kMaxScale) {
+    if (const std::optional<double> s = uniform_scale(m); s && *s >= kMinScale && *s <= kMaxScale) {
       // Set at its own scale: its typeset box, scaled, with its baseline.
       Extent e;
-      e.w = t->width() * s;
-      e.h = (t->height() + t->depth()) * s;
-      e.oy = t->height() * s;
+      e.w = t->width() * *s;
+      e.h = (t->height() + t->depth()) * *s;
+      e.oy = t->height() * *s;
       e.baseline = true;
       return e;
     }
@@ -233,13 +261,26 @@ std::optional<Extent> Items::measure(std::uint32_t node, ir::Diagnostics& d) {
   if (n.kind_type() == S::NodeKind::Group) {
     Bounds b;
     bool ok = true;
-    for (const std::uint32_t k : children_[node]) ok = contribute(node, k, m * transform(k, true), b, d) && ok;
-    if (!ok) return std::nullopt;
+    for (const std::uint32_t k : children_[node]) ok = contribute(node, k, m * transform(k, true, d), b, d) && ok;
+    if (!ok || refused_) return std::nullopt;
     return b.extent();
   }
   at_node(d, pkg_, node,
           "a layout item is a Text, an Equation, a Path with path data, a Group of those, or a flex or grid "
           "container, and this kind is not laid out yet: place it by its transform outside the container");
+  return std::nullopt;
+}
+
+std::optional<double> Items::container_scale(std::uint32_t node, ir::Diagnostics& d) {
+  refused_ = false;
+  const Affine m = transform(node, false, d);
+  if (refused_) return std::nullopt;
+  if (const std::optional<double> s = uniform_scale(m)) return s;
+  at_node(d, pkg_, node,
+          "a container nested in another is laid out under a positive uniform scale only, and this one's constant "
+          "base Rotation, Angle or Scale turns, stretches, mirrors or collapses it in the container's plane (a named limit): "
+          "turn or stretch its items instead, give a row the other direction, or place the container outside the "
+          "layout, where a root container is placed by its own transform");
   return std::nullopt;
 }
 

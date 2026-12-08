@@ -7,14 +7,16 @@
 // Rotation, Angle and Scale at its base value where that value's binding time is Constant
 // (the validator's analysis of the expression graph, for an expression) and the identity
 // otherwise: a scale or turn that is an expression of time or of a runtime input acts on top of
-// the layout and takes no room. The extent is projected onto the container's plane (x and y).
+// the layout and takes no room. A Constant reached through a scene read cannot be evaluated
+// before layout and is refused, naming the node and the property. The extent is projected onto the container's plane (x and y).
 // Translation is never measured: a base translation offsets the item from its slot. `min` and
 // `max` are that box and `origin` is where the item's local origin falls in it, so the
 // evaluator's placement (the parent, a translation by `origin`, then the node's own transform
 // about its local origin) puts the measured extent exactly on the box. (A text's ink is not its
 // typeset box: glyphs reach past it, as past a CSS line box.)
 // - A Text or Equation whose measured linear part is a uniform, positive scale s within the
-//   typesetting interface's range (2^-16 to 2^16; the identity included) is set at its own
+//   typesetting interface's range (2^-16 to 2^16; the identity included; "uniform" up to a
+//   relative 1e-12, so a full turn or a turn and its inverse stays upright) is set at its own
 //   scale: its typeset box (width by height + depth, the origin at the left end of its first
 //   baseline, in frame units: em times TextStyle.font_size) times s, with its first baseline.
 //   Under any other measured linear part (a turn, a stretch, a mirror, a scale out of range) it
@@ -27,11 +29,17 @@
 // - A Group: one box over its subtree. Each node beneath it is taken under its own constant
 //   base transform, translation included (inside the group it is position), composed down the
 //   tree, then under the group's measured linear part. A Path2D with path data contributes its
-//   control points (and its children theirs), a Text or Equation its typeset box (its Glyph
-//   children draw inside it), a nested Group its own subtree; a Glyph, Tracker or audio stem
-//   contributes nothing. Anything else beneath a group (a container, a curve without path
+//   control points, a Text or Equation its typeset box (its Glyph children draw inside it); a
+//   Group, Glyph, Tracker or audio stem contributes nothing of its own; and every node's
+//   children are walked. Anything else beneath a group (a container, a curve without path
 //   data, 3D content) is refused, naming the group and the node.
 // - A nested flex or grid container is laid out in the same tree, centred on its own origin.
+//   Under a positive uniform constant scale s its subtree's request has every length
+//   multiplied by s (by the product, under scaled containers inside it), so its parent reserves
+//   its scaled border box; the boxes inside it are written in its own coordinates (divided
+//   back), which the evaluator scales by s. A named limit: a nested container that its
+//   constant base turns, stretches or mirrors is refused, naming the remedies (turn or stretch
+//   its items, give a row the other direction, or place it outside the layout).
 // - Anything else is LAYOUT_UNSUPPORTED, naming the node.
 // - Alignment: align "baseline" aligns typeset items on their first baselines (stated to the
 //   library as a sized box's first baseline, PLD_TS_NODE_BASELINE), and a box without one by
@@ -161,6 +169,7 @@ struct Tree {
   std::int64_t frame = 0;
   std::vector<std::uint32_t> nodes;  // package node of each request node, root first
   std::vector<std::uint32_t> parent; // request node's parent, PLD_TS_NONE for the root
+  std::vector<double> scale;         // lengths of the request in the node's own coordinates
 };
 
 }  // namespace
@@ -235,13 +244,19 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   // Items' extents.
   layout::Items items(build, graph);
   std::vector<Extent> extent(count);
+  std::vector<double> scale(count, 1);  // a nested container's own uniform scale
   for (const Container& c : containers)
     for (const std::uint32_t i : children[c.node]) {
-      if (container_of[i] >= 0) continue;
-      if (std::optional<Extent> e = items.measure(i, d))
+      if (container_of[i] >= 0) {
+        if (std::optional<double> s = items.container_scale(i, d))
+          scale[i] = *s;
+        else
+          ok = false;
+      } else if (std::optional<Extent> e = items.measure(i, d)) {
         extent[i] = *e;
-      else
+      } else {
         ok = false;
+      }
     }
   if (!ok) return false;
 
@@ -285,28 +300,37 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       Tree t;
       t.frame = poses[pose];
       std::vector<PldTsLayoutNode>& ln = trees_nodes.emplace_back();
-      auto add = [&](std::uint32_t node, std::uint32_t parent, std::string css, auto& self) -> void {
+      // `k`: the product of the scales of the nested containers from the root down to this
+      // node's own coordinates (a container's own scale included), by which every length of
+      // the request is multiplied there.
+      auto add = [&](std::uint32_t node, std::uint32_t parent, std::string css, double k, auto& self) -> void {
         const std::string& s = styles.emplace_back(std::move(css));
         const std::uint32_t me = std::uint32_t(t.nodes.size());
         t.nodes.push_back(node);
         t.parent.push_back(parent);
+        t.scale.push_back(k);
         PldTsLayoutNode& l = ln.emplace_back(PldTsLayoutNode{parent, PldTsStr{s.data(), s.size()}, nullptr, 0, 0, 0});
         if (container_of[node] < 0 && extent[node].baseline) {
           l.flags = PLD_TS_NODE_BASELINE;
-          l.baseline = float(extent[node].oy);
+          l.baseline = float(extent[node].oy * k);
         }
         if (const int c = container_of[node]; c >= 0) {
-          for (const std::uint32_t k : children[node]) {
-            if (container_of[k] >= 0) {
-              const Container& kc = containers[std::size_t(container_of[k])];
-              self(k, me, container_css(kc, value(kc.a, pose), value(kc.b, pose)) + "; flex-shrink: 0", self);
+          for (const std::uint32_t i : children[node]) {
+            if (container_of[i] >= 0) {
+              const Container& ic = containers[std::size_t(container_of[i])];
+              const double ki = k * scale[i];
+              self(i, me, container_css(ic, value(ic.a, pose) * ki, value(ic.b, pose) * ki) + "; flex-shrink: 0", ki,
+                   self);
             } else {
-              self(k, me, item_css(extent[k]), self);
+              Extent e = extent[i];
+              e.w *= k;
+              e.h *= k;
+              self(i, me, item_css(e), k, self);
             }
           }
         }
       };
-      add(root.node, PLD_TS_NONE, container_css(root, value(root.a, pose), value(root.b, pose)), add);
+      add(root.node, PLD_TS_NONE, container_css(root, value(root.a, pose), value(root.b, pose)), 1.0, add);
       PldTsRequest r{};
       r.kind = PLD_TS_LAYOUT;
       r.nodes = ln.data();
@@ -337,9 +361,12 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
     for (std::size_t k = 1; k < t.nodes.size(); ++k) {
       const PldTsLayoutBox& b = r.boxes[k];
       const PldTsLayoutBox& pb = r.boxes[t.parent[k]];
+      // In the parent's local coordinates: the request's lengths there are scaled by `ks`, which
+      // the evaluator applies as the parent's own scale (and its scaled ancestors').
+      const double ks = t.scale[t.parent[k]];
       const double cx = double(pb.left) + double(pb.width) / 2, cy = double(pb.top) + double(pb.height) / 2;
-      const double x0 = double(b.left) - cx, top = cy - double(b.top);  // y up from the container's centre
-      const double x1 = x0 + double(b.width), y0 = top - double(b.height);
+      const double x0 = (double(b.left) - cx) / ks, top = (cy - double(b.top)) / ks;  // y up from the parent's centre
+      const double x1 = x0 + double(b.width) / ks, y0 = top - double(b.height) / ks;
       const std::uint32_t node = t.nodes[k];
       auto box = std::make_unique<S::LayoutBoxT>();
       box->node = node;
