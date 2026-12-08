@@ -13,8 +13,8 @@ point, as it adds them. Each segment becomes one cubic curve as Manim converts i
 does not end at its start). The brace is then flipped, stretched to the target's width
 and put `buff` below it, all in the frame turned so that `direction` points down.
 
-Manim turns the target there and back; here its boundary points are turned, so the
-author's target is left as it was. The `Line` that `BraceBetweenPoints` and `ArcBrace` measure is a
+Manim turns the target there and back; here a copy is turned, so the author's target
+is left as it was. The `Line` that `BraceBetweenPoints` and `ArcBrace` measure is a
 construction aid and is not keyed. `get_tex` returns a new, unkeyed equation, as a
 copy is: it is the author's, not a piece of the brace, and may be asked for twice.
 `BraceLabel` and `BraceText` are V6's.
@@ -27,9 +27,8 @@ import re
 import numpy as np
 
 from palladion.mobject import VMobject
-from palladion.mobject.manim_math import rotation_matrix
 from palladion.theme.colors import BLACK
-from palladion.theme.constants import DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, DOWN, LEFT, ORIGIN, OUT, RIGHT, UP
+from palladion.theme.constants import DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, DOWN, LEFT, ORIGIN, RIGHT, UP
 
 from .arc import Arc
 from .line import Line
@@ -184,13 +183,11 @@ class Brace(VMobject):
                  should_remove_null_curves: bool = False, **kwargs) -> None:
         self.buff = buff
         angle = -np.arctan2(*direction[:2]) + np.pi
-        # Manim turns the target by -angle about the origin, reads two corners and turns it
-        # back. Here its boundary points, in scene coordinates, are turned instead, with
-        # the same matrix and product, so the target is not edited.
-        turned = np.dot(np.asarray(mobject.get_points_defining_boundary(), dtype=float),
-                        rotation_matrix(-angle, OUT).T)
-        left, right = (np.array([mobject.get_extremum_along_dim(turned, dim, key) for dim, key in enumerate(d)])
-                       for d in (DOWN + LEFT, DOWN + RIGHT))
+        # Manim turns the target by -angle and back; a copy turned gives the same corners.
+        turned = mobject.copy()
+        turned.rotate(-angle, about_point=ORIGIN)
+        left = turned.get_corner(DOWN + LEFT)
+        right = turned.get_corner(DOWN + RIGHT)
         target_width = right[0] - left[0]
         linear_section_length = max(0, (target_width * sharpness - _DEFAULT_MIN_WIDTH) / 2)
         self._path_segments = _PathReader(_PATH_TEMPLATE.format(linear_section_length, -linear_section_length)).read()
