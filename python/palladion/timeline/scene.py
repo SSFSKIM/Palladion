@@ -114,20 +114,10 @@ class Scene:
         from palladion.mobject.handle import family_nodes
 
         family_nodes(mobjects, "Scene.add")  # handles only, at the author's line
-        return self._edit(self._front(self._without(mobjects) + list(mobjects)), "Scene.add")
-
-    def _without(self, mobjects) -> list:
-        """The scene's handles with `mobjects` and their families taken out, as Manim's
-        `restructure_mobjects` does before it adds them again: a collection holding one
-        of them is dissolved into its other members, in its place (an owner stays whole:
-        its node draws its members)."""
-        gone = {id(f) for m in mobjects for f in m.get_family()}
-        return _restructured(self._handles, gone)
-
-    def _front(self, handles: list) -> list:
-        """`handles` with the foreground mobjects last, as Manim's `add` keeps them."""
-        fg = [h for h in handles if any(h is f for f in self._foreground)]
-        return [h for h in handles if not any(h is f for f in fg)] + fg
+        # Manim's `add`: the foreground mobjects go back on top with them, after the list is
+        # restructured without the families of all of them.
+        moved = [m for m in mobjects if not any(m is f for f in self._foreground)] + list(self._foreground)
+        return self._edit(_restructured(self._handles, _families(moved)) + moved, "Scene.add")
 
     # -- layers (Manim's `Scene` methods, ported from Manim CE 0.20.1, `scene/scene.py`) ----
     def bring_to_front(self, *mobjects) -> Scene:
@@ -136,11 +126,14 @@ class Scene:
         return self.add(*mobjects)
 
     def bring_to_back(self, *mobjects) -> Scene:
-        """Puts `mobjects`, in their order, at the bottom of the paint order."""
+        """Puts `mobjects`, in their order, at the bottom of the paint order: Manim's
+        `remove` (out of the foreground too) and then a prepend."""
         from palladion.mobject.handle import family_nodes
 
         family_nodes(mobjects, "Scene.bring_to_back")
-        return self._edit(self._front(list(mobjects) + self._without(mobjects)), "Scene.bring_to_back")
+        gone = _families(mobjects)
+        return self._edit(list(mobjects) + _restructured(self._handles, gone), "Scene.bring_to_back",
+                          foreground=_restructured(self._foreground, gone))
 
     def add_foreground_mobjects(self, *mobjects) -> Scene:
         """Adds `mobjects` above everything of their `z_index`, staying there whatever is
@@ -157,9 +150,10 @@ class Scene:
         return self.add_foreground_mobjects(mobject)
 
     def remove_foreground_mobjects(self, *to_remove) -> Scene:
-        """Takes `to_remove` out of the foreground: they stay on screen where they are, as
-        in Manim, which removes them from its foreground list only."""
-        self._foreground = [f for f in self._foreground if not any(f is m for m in to_remove)]
+        """Takes `to_remove` (and their families) out of the foreground, a foreground
+        collection holding one dissolving into its other members: they stay on screen
+        where they are, as in Manim, which restructures its foreground list only."""
+        self._foreground = _restructured(self._foreground, _families(to_remove))
         return self
 
     def remove_foreground_mobject(self, mobject) -> Scene:
@@ -175,7 +169,7 @@ class Scene:
         members, in its place. An owner is not dissolved (its node draws its members):
         it stays, and what is removed leaves its family (ported from Manim CE 0.20.1,
         `scene/scene.py`; licences and notice beside this file)."""
-        gone = {id(f) for m in mobjects for f in m.get_family()}
+        gone = _families(mobjects)
         edits: list = []
 
         def take_out(owner) -> None:
@@ -234,8 +228,9 @@ class Scene:
         old_handles, old_foreground, done = self._handles, self._foreground, []
         try:
             for h, new in members:
-                done.append((h, h.submobjects))
+                old = h.submobjects
                 h.submobjects = new
+                done.append((h, old))  # journalled once it took: a refused edit changed nothing to undo
             self._handles = handles
             if foreground is not None:
                 self._foreground = foreground
@@ -338,6 +333,10 @@ class Scene:
 idioms.install(Scene, "Scene")
 
 __all__ = ["Scene"]
+
+
+def _families(mobjects) -> set[int]:
+    return {id(f) for m in mobjects for f in m.get_family()}
 
 
 def _restructured(handles: list, gone: set, on_owner=None) -> list:

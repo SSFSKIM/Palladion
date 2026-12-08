@@ -305,6 +305,22 @@ def test_scene_remove_keeps_an_owner_and_takes_the_member_out_of_it() -> None:
     s.to_wire()
 
 
+def test_a_refused_scene_remove_leaves_every_owner_whole() -> None:
+    from palladion.ir.diagnostics import DiagnosticError
+    from palladion.timeline import Sequential
+
+    a, x, b, y = tri("a"), tri("x"), tri("b"), tri("y")
+    w1, w2 = InWorld(a, x, key="w1"), InWorld(b, y, key="w2")
+    s = Scene()
+    s.add(w1, w2)
+    s.timeline = Sequential(w2.animate.shift(UP))
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
+        s.remove(a, b)  # w1's edit comes first and succeeds; w2's is refused
+    assert w1.submobjects == [a, x] and keys(w1.node) == ["a", "x"]
+    assert w2.submobjects == [b, y] and keys(w2.node) == ["b", "y"]
+    s.to_wire()
+
+
 def test_a_failed_scene_replace_changes_nothing() -> None:
     a, b, x = tri("a"), tri("b"), tri("x")
     g = VGroup(a, x)

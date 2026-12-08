@@ -198,6 +198,31 @@ def test_a_remove_that_fails_keeps_the_foreground() -> None:
     assert s.foreground_mobjects == before
 
 
+def test_bring_to_back_takes_a_foreground_object_out_of_the_foreground() -> None:
+    a, b, c, d = (subject(k) for k in ("a", "b", "c", "d"))
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.add_foreground_mobjects(b)
+    s.add(c)
+    assert root_order(s) == ["a", "c", "b"]
+    s.bring_to_back(b)  # Manim: removed from both lists, then put first
+    assert root_order(s) == ["b", "a", "c"] and s.foreground_mobjects == []
+    s.add(d)
+    assert root_order(s) == ["b", "a", "c", "d"]
+
+
+def test_removing_a_member_of_a_foreground_collection_dissolves_it_as_manim() -> None:
+    a, b, c, d = (subject(k) for k in ("a", "b", "c", "d"))
+    s = TL.Scene(fps=30)
+    s.add_foreground_mobjects(M.Group(a, b))
+    s.add(c)
+    assert root_order(s) == ["c", "a", "b"]
+    s.remove_foreground_mobjects(a)
+    assert s.foreground_mobjects == [b] and root_order(s) == ["c", "a", "b"]
+    s.add(d)  # the foreground (b) goes back on top, out of its collection
+    assert root_order(s) == ["c", "a", "d", "b"]
+
+
 def test_a_foreground_object_stays_above_what_the_timeline_introduces() -> None:
     a, b, c = (subject(k) for k in ("a", "b", "c"))
     s = TL.Scene(fps=30)

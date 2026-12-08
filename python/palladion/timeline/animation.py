@@ -112,8 +112,11 @@ class Item:
         """Manim's `copy`: an item with the same values and an identity of its own (so it
         is a second place on the timeline), acting on the same handles. A group's items
         are copied with it (a Sequential's or Parallel's items, an animation group's
-        animations); an anchor (`at` or `until`) to an item inside the copied tree points
-        to that item's copy, and one to an item outside stays."""
+        animations); an anchor (`at` or `until`) to an item inside the copied tree, or to
+        a word of a narration inside it, points to that item's copy, and one to an item
+        outside stays."""
+        from palladion.narration.narration import NarrationCue
+
         made: dict[int, Item] = {}
         new = self._copy_tree(made)
         for it in made.values():
@@ -121,6 +124,9 @@ class Item:
                 point = getattr(it, name)
                 if isinstance(point, TimePoint) and id(point.item) in made:
                     setattr(it, name, TimePoint(made[id(point.item)], point.which))
+                elif isinstance(point, NarrationCue) and id(point.narration) in made:
+                    setattr(it, name, NarrationCue(made[id(point.narration)], point.phrase, point.occurrence,
+                                                   point.offset))
         return new
 
     def _copy_tree(self, made: dict):
