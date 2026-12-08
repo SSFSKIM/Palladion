@@ -365,9 +365,10 @@ def floor_divide(a, b) -> Expr:
     fl = floor(div)
     snapped = where(0.5 < div - fl, fl + 1.0, fl)
     far = where(eq(b, 0.0), q, where(eq(div, 0.0), signed_zero, snapped))
-    # b - b is 0 exactly where b is finite (no infinite constant: f32's error bound would
-    # have none, and the whole expression with it).
-    return where(logical_and(abs(q) < 2.0 ** 49, eq(b - b, 0.0)), near, far)
+    # 0 b is 0 exactly where b is finite, NaN where not: no infinite constant (f32's error
+    # bound would have none, and the expression with it), and one occurrence of b, so an
+    # enclosure decides it (b - b over a box would hold nonzero values).
+    return where(logical_and(abs(q) < 2.0 ** 49, eq(0.0 * b, 0.0)), near, far)
 
 
 def where(cond, if_true, if_false) -> Expr:

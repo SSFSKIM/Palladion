@@ -90,13 +90,17 @@ E floor_divide_near(Builder& b, E x, E d) {
   const E up = b.op(ExprOp::And, eq(q, q0), lt(abs(d), 2.0 * abs(m)));
   E near = select(up, q0 - 1.0, q0);
   near = select(eq(near, b.constant(0)), select(lt(1.0 / q, b.constant(0)), b.constant(-0.0), b.constant(0)), near);
-  const E finite = eq(d - d, b.constant(0));
+  const E finite = eq(0.0 * d, b.constant(0));
   return select(b.op(ExprOp::And, lt(abs(q), b.constant(0x1p49)), finite), near, b.constant(NAN));
 }
 
 TEST(PlotBreaks, FloorDivisionFromModBreaksAtEveryMultiple) {
   const auto r = breaks([](Builder& b, E x) { return floor_divide_near(b, x, b.constant(3)); }, -7, 7);
   expect_breaks_at(r, -7, 7, {-6, -3, 0, 3, 6}, [](double x) { return std::floor(x / 3); }, 1e-6);
+  // A varying divisor: 7 // x is 2 all over [3, 3.1].
+  const auto c = breaks([](Builder& b, E x) { return floor_divide_near(b, b.constant(7), x); }, 3, 3.1);
+  ASSERT_EQ(c.pieces.size(), 1u);
+  EXPECT_EQ(c.pieces[0].t1, 3.1);
   Builder b;
   const E x = b.param(0);
   const E y = floor_divide_near(b, x, b.constant(3));

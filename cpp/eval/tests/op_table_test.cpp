@@ -194,6 +194,10 @@ TEST(OpTable, ModDerivativeTakesTheQuotientsFloor) {
     x[0].v = 0x1p1010;
     x[1].v = x[1].d[0] = 0x3p-30;  // b' = b: the tangent is -(a - r)
     EXPECT_EQ(row.derivative(x, OpContext{}).d[0], -0x1p1010);
+    x[0].v = 0x1p-959;  // a subnormal divisor: b' / b leaves f64's range, k b' does not
+    x[1].v = 0x1p-1023;
+    x[1].d[0] = 2;
+    EXPECT_EQ(row.derivative(x, OpContext{}).d[0], -0x1p65);
   }
   // The forced side from fmod: -1 mod 1e20 is 1e20 (rounded), its other side -1.
   const double rounded[2] = {-1, 1e20};
@@ -201,6 +205,10 @@ TEST(OpTable, ModDerivativeTakesTheQuotientsFloor) {
   OpContext other;
   other.side = 1 - row.decide(rounded).side;
   EXPECT_EQ(row.value(rounded, other), -1);
+  // Forced two periods' worth from fmod: -(2^1023 - ulp) mod 2^1023 forced to side 0.
+  const double huge[2] = {std::nextafter(-0x1p1023, 0.0), 0x1p1023};
+  other.side = 1 - row.decide(huge).side;
+  EXPECT_TRUE(std::isfinite(row.value(huge, other)));
   const double near[2] = {6.0000001, 3};  // past 2 periods; forced to the far side, k = 1
   const int natural = row.decide(near).side;
   EXPECT_EQ(slope_in_b(near[0], near[1], natural), -2);

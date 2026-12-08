@@ -912,7 +912,7 @@ double v_mod(const double* x, const OpContext& n) {
   if (n.side < 0 || n.side == c_mod(x).side) return r;
   const double m = std::fmod(a, b);
   const int j = (m != 0 && (b < 0) != (m < 0) ? 1 : 0) + (n.side == 1 ? -1 : 1);
-  return j == 0 ? m : m + (j == 2 ? 2 * b : j * b);
+  return j == 0 ? m : j == 2 ? std::fma(2.0, b, m) : m + j * b;  // 2 b may overflow where the sum does not
 }
 /// The floor Q of the real quotient a / b, for finite a and finite nonzero b whose rounded
 /// quotient is below 2^53 in magnitude (false otherwise), exactly. fl(a / b) is within
@@ -963,8 +963,12 @@ Dual d_mod(const Dual* x, const OpContext& n) {
   } else if (!floor_quotient(a, b, k)) {
     // A quotient past 2^53 (or a NaN): k b' as (a - r) (b' / b), which neither forms k,
     // whose last unit is beside the point there, nor overflows where k would.
-    for (int i = 0; i < kTangents; ++i)
-      o.d[i] = x[0].d[i] - (x[1].d[i] == 0 ? 0.0 : (a - o.v) * (x[1].d[i] / b));
+    for (int i = 0; i < kTangents; ++i) {
+      if (x[1].d[i] == 0) continue;
+      double kb = (a - o.v) * (x[1].d[i] / b);
+      if (!std::isfinite(kb)) kb = ((a - o.v) / b) * x[1].d[i];  // b' / b alone left f64's range
+      o.d[i] = x[0].d[i] - kb;
+    }
     return o;
   }
   if (n.side >= 0 && n.side != c_mod(xv).side) k += n.side == 1 ? 1 : -1;
