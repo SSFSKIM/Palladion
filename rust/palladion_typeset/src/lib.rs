@@ -133,6 +133,10 @@ pub struct Item {
     pub node: u32,
     /// Provenance: byte range in the request's source, or (`NONE`, `NONE`).
     pub source: (u32, u32),
+    /// x0, y0, x1, y1 of this item's ink in the content's frame, exact (the extrema of its
+    /// placed outline, the values the content's `ink` is the union of); NaN, all four,
+    /// when it draws nothing.
+    pub ink: [f32; 4],
     /// A glyph's shaped advance in em (kerning included); 0 for a rule or an assembly. Rust-side only,
     /// for the layout measures: not part of the C interface.
     pub advance: f32,
@@ -235,9 +239,9 @@ impl Typeset {
                 (self.refs.len() as u32 - 1, path)
             }
         };
-        if let Some(b) = frame::item_bounds(&path, &item.transform) {
+        let bounds = frame::item_bounds(&path, &item.transform).map(|b| b.map(|v| v as f32));
+        if let Some(b) = bounds {
             let ink = &mut self.content.ink;
-            let b = b.map(|v| v as f32);
             *ink = if self.content.items.is_empty() {
                 b
             } else {
@@ -251,6 +255,7 @@ impl Typeset {
             rgba: item.rgba,
             node,
             source: source.unwrap_or((NONE, NONE)),
+            ink: bounds.unwrap_or([f32::NAN; 4]),
             advance: item.advance as f32,
         });
     }

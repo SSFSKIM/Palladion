@@ -1904,3 +1904,23 @@ fn s2_layout_dump() {
     }
     std::fs::write(path, out).unwrap();
 }
+
+#[test]
+fn each_item_reports_its_exact_ink_box() {
+    // the content's ink box is the union of the items' boxes, value for value; an item
+    // that draws nothing (a space glyph) has NaN
+    for tex in [r"\frac{a}{b} + \sqrt{x^2}", r"\text{a b} = \left( \frac{1}{2} \right)", r"\int_0^1 f"] {
+        let c = math(tex);
+        let drawn: Vec<[f32; 4]> = c.items.iter().map(|i| i.ink).filter(|b| !b[0].is_nan()).collect();
+        assert!(!drawn.is_empty());
+        let u = drawn.iter().fold([f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY], |u, b| {
+            [u[0].min(b[0]), u[1].min(b[1]), u[2].max(b[2]), u[3].max(b[3])]
+        });
+        assert_eq!(u, c.ink, "{tex}");
+        assert!(c.items.iter().all(|i| i.ink.iter().all(|v| v.is_nan()) || i.ink.iter().all(|v| v.is_finite())), "{tex}");
+    }
+    // a fraction bar's box is the bar
+    let c = math(r"\frac{a}{b}");
+    let bar = c.items.iter().find(|i| i.rule).unwrap();
+    assert!(bar.ink[2] - bar.ink[0] > 0.4 && bar.ink[3] - bar.ink[1] < 0.06, "{:?}", bar.ink);
+}

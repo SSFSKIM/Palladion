@@ -118,6 +118,8 @@ extern "C" {
 #endif
 
 /* Bumped on any change to this file's types or semantics.
+ *   6, since K3.h: PldTsItem gained ink, the item's exact ink box (PldTsContent.ink is
+ *      the union of the items' boxes). Every other type is version 5's.
  *   5, since K3.f: the types are unchanged, and the library reports differently for some
  *      requests that set before (the typeset cache keys on the engine build, so no older
  *      result is read):
@@ -157,7 +159,7 @@ extern "C" {
  *      design, with its bold and italic) and text inside equations (\text and its kin)
  *      is set in it; PldTsContent.ink is exact (version 2 bounded control points, so its
  *      box could be larger than the ink). Every version-2 type is unchanged. */
-#define PLD_TS_ABI_VERSION 5u
+#define PLD_TS_ABI_VERSION 6u
 
 /* "No index": a root's parent, an unattributed item's node and source range. */
 #define PLD_TS_NONE 0xFFFFFFFFu
@@ -292,6 +294,10 @@ typedef struct PldTsItem {
   uint32_t source_start;  /* byte range in the request's source; PLD_TS_NONE (both) when
                              no range is available (text items carry a range with no node) */
   uint32_t source_end;
+  float ink[4];           /* x0, y0, x1, y1 of this item's ink in the content's frame (em,
+                             y up from the first baseline), exact: the extrema of its
+                             placed outline, the values PldTsContent.ink is the union of;
+                             NaN, all four, for an item that draws nothing */
 } PldTsItem;
 
 /* A node of a math request's LaTeX syntax tree, in pre-order (parents first). kind is
