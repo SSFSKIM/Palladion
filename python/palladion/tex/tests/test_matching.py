@@ -25,7 +25,7 @@ from palladion.tex.matching import MatchSide, match_tex
 from palladion.tex.structure import UNKNOWN, Item, Structure, SyntaxNode
 
 ROOT = Path(__file__).resolve().parents[4]
-_COMMANDS = {"frac": 2, "sqrt": 1, "mathbf": 1, "hat": 1, "phantom": 1}
+_COMMANDS = {"frac": 2, "sqrt": 1, "mathbf": 1, "hat": 1, "phantom": 1, "substack": 1}
 
 
 class _Composer:
@@ -86,7 +86,10 @@ class _Composer:
                 prev, i = (n, i), i + 1
                 continue
             run = None
-            if c in "()":
+            if self.s.startswith("\\\\", i) or c == "&":  # a row break or a cell separator draws nothing
+                self.node(parent, i, i + (1 if c == "&" else 2), "TokenAmpersand" if c == "&" else "ItemNewLine")
+                prev, i = None, i + (1 if c == "&" else 2)
+            elif c in "()":
                 n = self.node(parent, i, i + 1, "TokenLParen" if c == "(" else "TokenRParen")
                 self.item(n, i, i + 1, glyph=ord(c))
                 prev, i = (n, i), i + 1
@@ -583,10 +586,15 @@ def test_words_of_text_are_terms() -> None:
     assert {p.rule for p in match_tex(s, t).pairs} == {"subtree"}
 
 
+def test_tool_words_of_text_are_terms(tool) -> None:
+    s, t = MatchSide.of(MathTex(r"\text{no where}")), MatchSide.of(MathTex(r"\text{now here}"))
+    assert "subtree" not in {p.rule for p in match_tex(s, t).pairs}
+
+
 @pytest.mark.xfail(strict=False, reason="the typesetting library's text ranges: the glyphs of a text run all carry "
                    "the run's range and node (`\\text{no where}`: seven items on ItemText [6, 14)), so no letter of one "
                    "phrase is keyed as a letter")
-def test_tool_words_of_text_are_terms(tool) -> None:
+def test_tool_letters_of_text_pair_by_letter(tool) -> None:
     s, t = MatchSide.of(MathTex(r"\text{no where}")), MatchSide.of(MathTex(r"\text{now here}"))
     m = match_tex(s, t)
     text = (lambda side_, k: side_.source[side_.structure.items[k].source[0]:side_.structure.items[k].source[1]])
@@ -699,3 +707,45 @@ def test_isolated_occurrences_are_numbered_with_the_ones_that_draw_nothing() -> 
     assert [len(items) for _, items in s.isolated] == [0, 1, 1]
     got = named(match_tex(s, t), s, t)["pairs"]
     assert "x@12 -> x@2 [isolated]" in got and "x@14 -> x@0 [atom]" in got
+
+
+# -- fix wave 3 -------------------------------------------------------------------------------
+
+
+def _sig(src: str) -> tuple:
+    from palladion.tex.matching import _View
+
+    return _View(side(src)).root.sig
+
+
+def test_cells_are_a_grid() -> None:
+    assert _sig(r"&a\\b") != _sig(r"a\\b")  # the a is in another column
+    assert _sig(r"\\a&b") != _sig(r"a&b")  # a leading break leaves an empty row
+    assert _sig(r"a&b\\\\") != _sig(r"a&b")  # of two final breaks one leaves an empty row
+    assert _sig(r"a&b\\") == _sig(r"a&b")  # TeX ignores a terminal break
+    assert _sig(r"a&&b") != _sig(r"a&b")  # an empty cell is a cell
+    assert _sig(r"a\\") == _sig("a")
+
+
+def test_a_group_is_transparent_by_its_normalised_members() -> None:
+    s, t = side(r"\frac{\substack{a\\}}{b}+a"), side(r"a+\frac{\substack{a}}{b}")
+    got = named(match_tex(s, t), s, t)["pairs"]
+    assert "a@16 -> a@18 [subtree]" in got and "a@25 -> a@0 [atom]" in got
+
+
+def test_tool_matrices_exchanged_in_a_sum_go_to_their_namesakes(tool) -> None:
+    row, col = r"\begin{pmatrix} a & b \end{pmatrix}", r"\begin{pmatrix} a \\ b \end{pmatrix}"
+    s, t = MatchSide.of(MathTex(row + " + " + col)), MatchSide.of(MathTex(col + " + " + row))
+    m = match_tex(s, t)
+    first = (lambda side_, k, cut: side_.structure.items[k].source[0] < cut)
+    assert m.fade_out == () and m.fade_in == ()
+    for p in m.pairs:
+        if p.rule == "subtree":  # the first matrix of one side is the second of the other
+            assert first(s, p.source, len(row)) != first(t, p.target, len(col))
+    assert sorted(p.rule for p in m.pairs).count("subtree") == 8
+
+
+def test_tool_a_terminal_row_break_does_not_change_a_term(tool) -> None:
+    s = MatchSide.of(MathTex(r"\begin{pmatrix} a & b \\ \end{pmatrix}"))
+    t = MatchSide.of(MathTex(r"\begin{pmatrix} a & b \end{pmatrix}"))
+    assert {p.rule for p in match_tex(s, t).pairs} == {"subtree"}

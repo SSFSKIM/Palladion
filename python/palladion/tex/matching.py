@@ -80,15 +80,22 @@ gives, ink included).
 structure a selection reads is never changed. Wrappers (`ItemText`, `TokenWord`,
 `ClauseArgument`, a brace group with one member) are transparent, except that in the
 argument of a text command (`\\text`, `\\mbox`, ...) each word is a term, so `no where`
-is not `now here`. Nodes that draw nothing but shape a term (`&`, `\\\\`, an empty
-argument `{}`) stay in its signature and never pair, so a row is not a column and
-`\\frac{1}{}` is not `\\frac{}{1}`; a separator that parts nothing (a terminal `\\\\`),
-an empty group that is not an argument, and spacing commands leave. Nested attaches on one
+is not `now here`. Members split by `\\\\` and `&` are the grid they make (rows of
+cells, empty cells and empty rows included, one final empty row dropped as TeX ignores a
+terminal `\\\\`), so a row is not a column, `&a\\\\b` is not `a\\\\b`, and `a & b \\\\` is
+`a & b`; an empty argument `{}` stays in a term's signature, so `\\frac{1}{}` is not
+`\\frac{}{1}`. None of these pairs. An empty group that is not an argument and spacing
+commands leave. A group is transparent when its normalised members are one (`{a\\\\}`
+is `a`). Nested attaches on one
 nucleus are one term with a superscript (its primes, then an explicit `^`, in source
 order) and a subscript, so `x_i^2`, `x^2_i`, `x_0'` and `x'_0` compare as TeX's noad
 does. Node ranges may include trailing spaces: labels drop spaces in mathematics and
 keep one between words of text. Recorded, not handled: a space beside punctuation in
-text is in no term's signature (`\\text{a,b}` and `\\text{a, b}` are equal subtrees).
+text is in no term's signature (`\\text{a,b}` and `\\text{a, b}` are equal subtrees); and
+two expansions of a macro argument that tie in range, kind and every drawn field
+(`\\newcommand{\\sq}[1]{#1\\hspace{-.5em}#1}\\sq{1}`: one glyph twice at one place) are
+interchangeable, so which pairs with which follows the node table: nothing drawn differs,
+and telling them apart would need an occurrence ordinal from the typesetting library.
 
 A structure without a syntax tree (an `engine="tex"` equation, V6's M5) takes stage 1
 only: `trees=True` refuses it, naming the in-process engine.
@@ -217,23 +224,36 @@ def _align(a, b, out: list, rule: str, fade: bool, fa: bool = False, fb: bool = 
 # -- the normalised view of a structure ---------------------------------------------------
 
 _WRAPPERS = frozenset({"ItemText", "TokenWord", "ClauseArgument"})
-# Nodes that draw nothing but say what a term is: a column from a row (a separator
-# between cells or rows), an empty argument slot from an absent one. They join
-# signatures and never pair.
-_MARKERS = frozenset({"TokenAmpersand", "ItemNewLine"})
+# Separators that draw nothing but make an array's grid: rows split at `\\\\`, cells at
+# `&`. They never pair.
+_ROW, _CELL = "ItemNewLine", "TokenAmpersand"
+_MARKERS = frozenset({_ROW, _CELL})
 
 
-def _between(kids: list) -> list:
-    """Members without the separators that part nothing: one before the first member
-    that draws or after the last (a terminal `\\\\`)."""
-    def separator(v) -> bool:
-        return v.kind in _MARKERS
-    lo, hi = 0, len(kids)
-    while lo < hi and separator(kids[lo]):
-        lo += 1
-    while hi > lo and separator(kids[hi - 1]):
-        hi -= 1
-    return kids[lo:hi]
+def _grid(kids: list) -> list:
+    """Members with separators as the grid they make: rows split at `\\\\`, cells split
+    at `&`, empty cells and empty rows kept, one final empty row dropped (TeX ignores a
+    terminal `\\\\`). A grid of one cell is its members; members without separators are
+    returned as they are."""
+    if not any(v.kind in _MARKERS for v in kids):
+        return kids
+    rows: list[list[list]] = [[[]]]
+    for v in kids:
+        if v.kind == _ROW:
+            rows.append([[]])
+        elif v.kind == _CELL:
+            rows[-1].append([])
+        else:
+            rows[-1][-1].append(v)
+    if len(rows) > 1 and rows[-1] == [[]]:
+        rows.pop()
+    if len(rows) == 1 and len(rows[0]) == 1:
+        return rows[0][0]
+    pos = next((v.pos for v in kids if v.kind not in _MARKERS), kids[0].pos)
+    return [_VNode("row", "", pos, [], [_VNode("cell", "", pos, [], cell, candidate=False) for cell in row],
+                   candidate=False) for row in rows]
+
+
 # Commands whose argument is typeset text: there words are terms and spaces count.
 _TEXT_COMMANDS = frozenset({"\\text", "\\textrm", "\\textit", "\\textbf", "\\textsf", "\\texttt", "\\textup",
                             "\\textsl", "\\textsc", "\\textnormal", "\\mbox", "\\hbox"})
@@ -316,7 +336,7 @@ class _View:
         roots = []
         for r in self._kids.get(None, []):
             roots.extend(self._norm(r))
-        self.root = _VNode("root", "", 0, children=_between(roots), candidate=False)
+        self.root = _VNode("root", "", 0, children=_grid(roots), candidate=False)
         self.nodes: list[_VNode] = []
         self._finish(self.root, ())
         # The order of items within a part: the normalised tree's (a node's own marks,
@@ -390,6 +410,8 @@ class _View:
         kids: list[_VNode] = []
         for c in self._kids.get(n, []):
             kids.extend(self._norm(c))
+        if syn.kind not in _WRAPPERS:  # a wrapper hands its separators to the node it is spliced into
+            kids = _grid(kids)
         atoms = list(self._on.get(n, []))
         if not atoms:
             slot = syn.parent is not None and self.structure.syntax[syn.parent].kind == "ClauseArgument"
@@ -399,7 +421,7 @@ class _View:
             word = syn.kind == "TokenWord" and n in self._textual
             if (syn.kind in _WRAPPERS and not word) or (syn.kind == "ItemCurly" and len(kids) == 1) or not kids:
                 return kids
-        return [_VNode(syn.kind, self._label(n), syn.start, atoms, _between(kids))]
+        return [_VNode(syn.kind, self._label(n), syn.start, atoms, kids)]
 
     def _scripts(self, n: int):
         """The base and the scripts of one attach node, in source order."""
