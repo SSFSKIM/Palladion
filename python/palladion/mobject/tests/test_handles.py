@@ -156,3 +156,18 @@ def test_matching_a_style_gives_the_same_full_style(kind) -> None:
             elif v is not None:
                 assert np.allclose(np.asarray(got[k], dtype=float), np.asarray(v, dtype=float)), k
     assert dst.get_fill_opacity() == 0.6 and dst.get_fill_opacities().shape == (1,)
+
+
+@pytest.mark.parametrize("owner_first", [False, True], ids=["member first", "owner first"])
+def test_a_copy_of_a_family_where_a_member_is_also_an_owners_keeps_one_node(owner_first) -> None:
+    from palladion.core import Group as CoreGroup
+    from palladion.mobject import Group, Owner, VMobject
+
+    child = VMobject().set_points_as_corners([[0, 0, 0], [1, 0, 0], [1, 1, 0]])
+    owner = Owner(CoreGroup(), child)
+    g = Group(owner, child) if owner_first else Group(child, owner)
+    c = g.copy()
+    c_owner, c_child = (c[0], c[1]) if owner_first else (c[1], c[0])
+    assert c_child.node is not child.node
+    assert c_child.node.parent is c_owner.node
+    assert c_owner.node.children == [c_child.node]

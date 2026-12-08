@@ -50,7 +50,13 @@ def _copy_value(v, memo: dict):
     return v
 
 
+_NODES_FIRST = "palladion: nodes copied"  # a memo key no id can equal
+
+
 def copy_handle(handle, memo: dict):
+    if _NODES_FIRST not in memo:
+        memo[_NODES_FIRST] = True
+        _copy_top_nodes(handle, memo)
     got = memo.get(id(handle))
     if got is not None:
         return got
@@ -62,6 +68,22 @@ def copy_handle(handle, memo: dict):
             continue
         new.__dict__[name] = _copy_value(v, memo)
     return new
+
+
+def _copy_top_nodes(handle, memo: dict) -> None:
+    """Copies, before any handle, the largest subtrees the family's nodes form (an owner's
+    node with its members'), so a member reached as a handle of its own, before or after
+    its owner, finds its node inside the owner's copy rather than a second, detached one."""
+    from .membership import reachable
+
+    nodes = [h.node for h in reachable([handle]) if getattr(h, "node", None) is not None]
+    ids = {id(n) for n in nodes}
+    for n in nodes:
+        a = n.parent
+        while a is not None and id(a) not in ids:
+            a = a.parent
+        if a is None:
+            copy_node(n, memo)
 
 
 __all__ = ["copy_node", "copy_handle"]
