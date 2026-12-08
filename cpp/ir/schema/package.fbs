@@ -297,8 +297,12 @@ table GridContainer {
   /// (as LayoutItem.area) and `.` separated by spaces, every row with the same
   /// number of cells, every name one rectangle. The build refuses anything else.
   areas:[string] (id: 14);
-  align:FlexAlign (id: 15);           // CSS align-items; Start
-  justify_items:FlexAlign (id: 16);   // CSS justify-items; Start
+  /// CSS align-items and justify-items. The default, Stretch, is CSS's `normal`: an
+  /// item with no stated size on an axis (a nested container, a text a width
+  /// reaches) fills its area there, and an item with a stated size keeps it and sits
+  /// at the area's start. Start places every item at the start at its own size.
+  align:FlexAlign = Stretch (id: 15);
+  justify_items:FlexAlign = Stretch (id: 16);
 }
 
 /// A surface traced to ExprIR: point (x, y, z) of Param 0 = u and Param 1 = v.
