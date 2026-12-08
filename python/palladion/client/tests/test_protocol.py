@@ -389,10 +389,36 @@ def _result_reply_without_structure() -> bytes:
     ([(NONE, 0, 1, 7)], [], "names kind 7"),
     ([(NONE, NONE, 1, 0)], [], "unknown at one end only"),
     ([], [(NONE, 0, NONE, 0.0, 0.0, False, False, (0.0,) * 4, bytes(32))], "unknown at one end only"),
+    ([(0, 0, 1, 0)], [], "node 0 does not name an earlier node"),
+    ([(NONE, 0, 1, 0), (1, 0, 1, 0)], [], "node 1 does not name an earlier node"),
+    ([(NONE, 0, 1, 0)], [(1, 0, 1, 0.0, 0.0, False, False, (0.0,) * 4, bytes(32))], "names syntax node 1 of 1"),
 ])
 def test_a_structure_the_daemon_never_writes_is_refused(nodes, items, says):
     with pytest.raises(ProtocolError, match=says):
         decode_measure(_structured_reply(nodes, items))
+
+
+def test_kind_names_that_share_their_bytes_are_refused_before_they_are_copied():
+    b = flatbuffers.Builder(64)
+    name = b.CreateString("x" * 64)
+    w.MeasureStructureStartKindsVector(b, 1000)
+    for _ in range(1000):
+        b.PrependUOffsetTRelative(name)
+    kinds = b.EndVector()
+    w.MeasureStructureStart(b)
+    w.MeasureStructureAddKinds(b, kinds)
+    st = w.MeasureStructureEnd(b)
+    w.MeasureResultStart(b)
+    w.MeasureResultAddStructure(b, st)
+    one = w.MeasureResultEnd(b)
+    w.MeasureReplyStartResultsVector(b, 1)
+    b.PrependUOffsetTRelative(one)
+    results = b.EndVector()
+    w.MeasureReplyStart(b)
+    w.MeasureReplyAddResults(b, results)
+    b.Finish(w.MeasureReplyEnd(b))
+    with pytest.raises(ProtocolError, match="share their bytes"):
+        decode_measure(bytes(b.Output()))
 
 
 def test_every_truncation_of_a_structured_reply_is_refused():

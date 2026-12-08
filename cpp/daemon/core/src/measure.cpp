@@ -67,7 +67,11 @@ flatbuffers::Offset<wire::MeasureResult> build_result(flatbuffers::FlatBufferBui
   return wire::CreateMeasureResult(fbb, v.status, message, v.width, v.height, v.depth, &ink, structure);
 }
 
-MeasureValue read_result(const wire::MeasureResult& r) {
+// The value an entry holds, or nullopt when its kind table could not have been written by
+// the daemon: each kind is a string of its own, so their lengths sum to less than the
+// entry's size (checked before any is copied, as a verified buffer may point many
+// entries at one string).
+std::optional<MeasureValue> read_result(const wire::MeasureResult& r, std::size_t entry_size) {
   MeasureValue v;
   v.status = r.status();
   v.message = r.message() ? r.message()->str() : std::string();
@@ -78,6 +82,11 @@ MeasureValue read_result(const wire::MeasureResult& r) {
   if (const wire::MeasureStructure* st = r.structure()) {
     MeasureStructure& out = v.structure.emplace();
     if (st->kinds()) {
+      std::size_t total = 0;
+      for (const flatbuffers::String* k : *st->kinds()) {
+        total += k->size();
+        if (total >= entry_size) return std::nullopt;
+      }
       for (const flatbuffers::String* k : *st->kinds()) out.kinds.push_back(k->str());
     }
     if (st->nodes()) {
@@ -237,8 +246,8 @@ std::optional<MeasureValue> TypesetCache::load(const CacheKey& key, const Measur
       !std::equal(key.begin(), key.end(), entry->key()->begin()) || !entry->result()) {
     return std::nullopt;
   }
-  MeasureValue v = read_result(*entry->result());
-  if (!check_value(input, v).empty()) return std::nullopt;
+  std::optional<MeasureValue> v = read_result(*entry->result(), bytes.size());
+  if (!v || !check_value(input, *v).empty()) return std::nullopt;
   return v;
 }
 
@@ -345,13 +354,66 @@ void register_measure_job(JobRegistry& registry) {
     const auto* request = flatbuffers::GetRoot<wire::MeasureRequest>(q.payload.data());
     const std::size_t n = request->items() ? request->items()->size() : 0;
 
-    std::vector<MeasureInput> inputs(n);
-    std::vector<CacheKey> keys(n);
-    std::vector<std::optional<MeasureValue>> values(n);
-    std::vector<std::size_t> misses;
+    // Items are resolved in request order, at most a chunk of them pending at a time, and
+    // each result goes into the reply as soon as every item before it has: no more than a
+    // chunk's values are held, and a reply too large for a frame is refused at the item
+    // where it passes, before anything far past it is measured.
+    bool structured = false;
+    for (std::size_t i = 0; i < n; ++i) structured = structured || request->items()->Get(i)->structure();
+    flatbuffers::FlatBufferBuilder fbb;
+    std::vector<flatbuffers::Offset<wire::MeasureResult>> results;
+    results.reserve(n);
+    std::vector<MeasureInput> inputs;
+    std::vector<CacheKey> keys;
+    std::vector<std::optional<MeasureValue>> values;
+    std::vector<std::size_t> misses;  // indices into the pending vectors above
+    std::size_t first = 0;            // the request index of pending entry 0
+    auto flush = [&] {
+      if (!misses.empty()) {
+        std::vector<MeasureInput> batch(misses.size());
+        for (std::size_t k = 0; k < misses.size(); ++k) batch[k] = inputs[misses[k]];
+        std::vector<MeasureValue> measured = measure_uncached(batch);
+        for (std::size_t k = 0; k < misses.size(); ++k) {
+          const std::size_t j = misses[k];
+          // A caught library bug is not a property of the input: measure it again next time.
+          if (measured[k].status != PLD_TS_ERR_INTERNAL) {
+            cache.store(keys[j], measured[k]);
+            if (inputs[j].structure) {
+              // The one library call answers the item without the structure too.
+              MeasureInput plain = inputs[j];
+              plain.structure = false;
+              const MeasureValue& v = measured[k];
+              cache.store(cache.key(plain), MeasureValue{v.status, v.message, v.width, v.height, v.depth, v.ink, {}});
+            }
+          }
+          values[j] = std::move(measured[k]);
+        }
+        misses.clear();
+      }
+      for (std::size_t j = 0; j < values.size(); ++j) {
+        const std::size_t i = first + j;
+        results.push_back(build_result(fbb, *values[j]));
+        // What is built so far, and the vector of n offsets still to come. A request
+        // that asks for no structure is held to nothing it was not held to before.
+        if (structured && fbb.GetSize() + 4 * (n + 1) > kReplyBudget) {
+          throw JobError("measure: the reply passes what one message can carry (" +
+                         std::to_string(ipc::kMaxMessageBytes) + " bytes) at request item " + std::to_string(i) +
+                         (values[j]->structure ? " (its structure holds " +
+                                                     std::to_string(values[j]->structure->items.size()) +
+                                                     " items); ask for fewer items, or for the structure of fewer"
+                                               : "; ask for fewer items, or for the structure of fewer"));
+        }
+      }
+      first += values.size();
+      inputs.clear();
+      keys.clear();
+      values.clear();
+    };
     for (std::size_t i = 0; i < n; ++i) {
       const wire::MeasureItem* item = request->items()->Get(i);
-      MeasureInput& in = inputs[i];
+      MeasureInput& in = inputs.emplace_back();
+      keys.emplace_back();
+      std::optional<MeasureValue>& value = values.emplace_back();
       in.kind = static_cast<std::uint32_t>(item->kind());
       in.flags = item->italic() ? PLD_TS_TEXT_ITALIC : 0u;
       in.weight = item->weight();
@@ -360,49 +422,18 @@ void register_measure_job(JobRegistry& registry) {
       in.source = view(item->source());
       in.structure = item->structure();
       if (in.kind != PLD_TS_MATH && in.kind != PLD_TS_TEXT) {
-        values[i] = MeasureValue{PLD_TS_ERR_INVALID, "measure takes Math and Text items", 0, 0, 0, {}, {}};
-        continue;
+        value = MeasureValue{PLD_TS_ERR_INVALID, "measure takes Math and Text items", 0, 0, 0, {}, {}};
+      } else {
+        keys.back() = cache.key(in);
+        value = cache.load(keys.back(), in);
       }
-      keys[i] = cache.key(in);
-      values[i] = cache.load(keys[i], in);
-      if (!values[i]) misses.push_back(i);
+      if (!value) misses.push_back(values.size() - 1);
+      // A run of answers known without the library goes out at once; otherwise up to a
+      // chunk of items wait for one library call.
+      if (misses.empty() || values.size() == kChunk) flush();
     }
-    for (std::size_t start = 0; start < misses.size(); start += kChunk) {
-      const std::size_t count = std::min(kChunk, misses.size() - start);
-      std::vector<MeasureInput> batch(count);
-      for (std::size_t k = 0; k < count; ++k) batch[k] = inputs[misses[start + k]];
-      std::vector<MeasureValue> measured = measure_uncached(batch);
-      for (std::size_t k = 0; k < count; ++k) {
-        const std::size_t i = misses[start + k];
-        // A caught library bug is not a property of the input: measure it again next time.
-        if (measured[k].status != PLD_TS_ERR_INTERNAL) {
-          cache.store(keys[i], measured[k]);
-          if (inputs[i].structure) {
-            // The one library call answers the item without the structure too.
-            MeasureInput plain = inputs[i];
-            plain.structure = false;
-            const MeasureValue& v = measured[k];
-            cache.store(cache.key(plain), MeasureValue{v.status, v.message, v.width, v.height, v.depth, v.ink, {}});
-          }
-        }
-        values[i] = std::move(measured[k]);
-      }
-    }
+    flush();
 
-    flatbuffers::FlatBufferBuilder fbb;
-    std::vector<flatbuffers::Offset<wire::MeasureResult>> results;
-    results.reserve(n);
-    for (std::size_t i = 0; i < n; ++i) {
-      results.push_back(build_result(fbb, *values[i]));
-      // What is built so far, and the vector of n offsets still to come.
-      if (fbb.GetSize() + 4 * (n + 1) > kReplyBudget) {
-        throw JobError("measure: the reply passes the protocol's limit of " + std::to_string(ipc::kMaxMessageBytes) +
-                       " bytes a message at request item " + std::to_string(i) +
-                       (values[i]->structure ? " (its structure holds " + std::to_string(values[i]->structure->items.size()) +
-                                                   " items); ask for fewer items, or for the structure of fewer"
-                                             : "; ask for fewer items"));
-      }
-    }
     fbb.Finish(wire::CreateMeasureReplyDirect(fbb, &results));
     JobReply reply;
     reply.payload.assign(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());

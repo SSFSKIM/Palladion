@@ -331,19 +331,33 @@ def _range(start: int, end: int, what: str) -> tuple[int, int] | None:
 
 
 def _structure(st) -> Structure:
+    """A verified MeasureStructure read into values, refused where its indices break what
+    the schema states (a kind, a parent or an item's node that names no earlier entry)."""
+    t = st._tab
+    o = t.Offset(4)
+    if o:  # each kind is a string of its own: their lengths cannot sum past the buffer
+        start, total = t.Vector(o), 0
+        for j in range(t.VectorLen(o)):
+            at = start + 4 * j
+            total += struct.unpack_from("<I", t.Bytes, at + struct.unpack_from("<I", t.Bytes, at)[0])[0]
+            if total >= len(t.Bytes):
+                raise ProtocolError("a measure reply whose kind names share their bytes")
     try:
         kinds = [st.Kinds(i).decode("utf-8") for i in range(st.KindsLength())]
     except UnicodeDecodeError as e:
         raise ProtocolError(f"a measure reply with a node kind that is not UTF-8: {e}") from None
     nodes = []
-    for i, (parent, start, end, kind) in enumerate(_structs(st._tab, 6, _NODE)):
+    for i, (parent, start, end, kind) in enumerate(_structs(t, 6, _NODE)):
         if kind >= len(kinds):
             raise ProtocolError(f"a measure reply whose syntax node {i} names kind {kind} of {len(kinds)}")
+        if (parent != _NONE) if i == 0 else (parent >= i):
+            raise ProtocolError(f"a measure reply whose syntax node {i} does not name an earlier node as its parent")
         nodes.append(SyntaxNode(None if parent == _NONE else parent, _range(start, end, f"syntax node {i}"),
                                 kinds[kind]))
     items = []
-    for i, (node, start, end, x, y, rule, inked, x0, y0, x1, y1, sig) in enumerate(
-            _structs(st._tab, 8, _ITEM)):
+    for i, (node, start, end, x, y, rule, inked, x0, y0, x1, y1, sig) in enumerate(_structs(t, 8, _ITEM)):
+        if node != _NONE and node >= len(nodes):
+            raise ProtocolError(f"a measure reply whose item {i} names syntax node {node} of {len(nodes)}")
         items.append(Item(None if node == _NONE else node, _range(start, end, f"item {i}"), (x, y),
                           (x0, y0, x1, y1) if inked else None, rule, sig))
     return Structure(tuple(nodes), tuple(items))

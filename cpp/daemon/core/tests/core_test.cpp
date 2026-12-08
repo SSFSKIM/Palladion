@@ -595,6 +595,22 @@ TEST(MeasureStructure, ACachedStructureIsCheckedBeforeUse) {
   pd::MeasureInput text{PLD_TS_TEXT, 0, 0, 0.0f, "", src, true};
   EXPECT_NE(pd::check_value(text, first), "");  // nodes in a text result
 
+  // A verified entry whose kind table points many entries at one string is a miss,
+  // refused before the strings are copied.
+  {
+    flatbuffers::FlatBufferBuilder fbb;
+    const auto name = fbb.CreateString(std::string(64, 'k'));
+    const std::vector<flatbuffers::Offset<flatbuffers::String>> many(1000, name);
+    const auto kinds = fbb.CreateVector(many);
+    const auto st = wire::CreateMeasureStructure(fbb, kinds);
+    const auto result = wire::CreateMeasureResult(fbb, 0, fbb.CreateString(""), 0, 0, 0, nullptr, st);
+    fbb.Finish(wire::CreateTypesetCacheEntry(fbb, fbb.CreateVector(key.data(), key.size()), result));
+    write_file(cache.path_of(key), std::string_view(reinterpret_cast<const char*>(fbb.GetBufferPointer()), fbb.GetSize()));
+    ASSERT_TRUE(pd::ipc::verify_root<wire::TypesetCacheEntry>(
+        std::span<const std::uint8_t>(fbb.GetBufferPointer(), fbb.GetSize())));
+    EXPECT_FALSE(cache.load(key, in));
+  }
+
   pd::MeasureValue planted = first;
   planted.structure->nodes[1] = wire::SyntaxNode(7, 0, 1, 0);
   cache.store(key, planted);
@@ -638,4 +654,11 @@ TEST(MeasureStructure, AReplyPastTheFrameLimitIsRefusedNamingTheItem) {
   // The same items without the structure fit.
   const std::vector<Item> plain(20, Item{wire::MeasureKind::Text, text, 0, false});
   EXPECT_EQ(run_measure(r, roots, measure_payload(plain)).size(), 20u);
+  // Items are answered in order: what lies more than a chunk past the refusal is never
+  // measured (no entry appears for it).
+  std::vector<Item> then = many;
+  for (int k = 0; k < 200; ++k) then.push_back({wire::MeasureKind::Math, "y_{" + std::to_string(k) + "}", 0, true});
+  const std::size_t before = count_files(dir.path() / "typeset", false);
+  EXPECT_THROW(run_measure_bytes(r, roots, measure_payload(then)), pd::JobError);
+  EXPECT_EQ(count_files(dir.path() / "typeset", false), before);
 }
