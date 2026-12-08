@@ -18,6 +18,7 @@ extern char** environ;
 #include "palladion/eval/testing/reference_exprs.h"
 #include "palladion/render/expr/abi.h"
 #include "palladion/render/expr/emit.h"
+#include "palladion/render/expr/tape.h"
 
 namespace pe = palladion::eval;
 using namespace palladion::render::expr;
@@ -198,4 +199,27 @@ TEST(EmitMsl, MathModeIsChosenByName) {
   const std::string p = emit_msl(l, precise);
   EXPECT_EQ(p.find("fast::"), std::string::npos);
   EXPECT_NE(p.find("precise::sin"), std::string::npos);
+}
+
+// A read of another node (C3 AD6) is a third leaf class costing exactly what time
+// costs on the GPU: the same graph with a Read where a Time was emits the same MSL,
+// SPIR-V and tape, only the leaf's value (filled per step by the snapshot producer)
+// differs.
+TEST(Emit, AReadEmitsWhatTimeEmits) {
+  for (const auto& e : pe::testing::reference_expressions()) {
+    pe::Graph g = e.graph;
+    bool any = false;
+    for (pe::ExprNode& n : g.nodes)
+      if (n.op == ExprOp::Time) n.op = ExprOp::Read, n.index = 0, any = true;
+    if (!any) continue;
+    std::string err;
+    const auto a = lower(e.graph, e.outputs, e.params, err);
+    const auto b = lower(g, e.outputs, e.params, err);
+    ASSERT_TRUE(a && b) << e.id << ": " << err;
+    EXPECT_EQ(emit_msl(*a), emit_msl(*b)) << e.id;
+    EXPECT_EQ(emit_spirv(*a), emit_spirv(*b)) << e.id;
+    const auto ta = compile_tape(*a, err), tb = compile_tape(*b, err);
+    ASSERT_TRUE(ta && tb) << e.id << ": " << err;
+    EXPECT_EQ(ta->words, tb->words) << e.id;
+  }
 }

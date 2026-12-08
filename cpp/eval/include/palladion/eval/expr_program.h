@@ -20,12 +20,14 @@
 
 namespace palladion::eval {
 
-/// A point: absolute time in seconds, every runtime-input slot's value, and the
-/// domain parameters (a Program reads Param i < its param count).
+/// A point: absolute time in seconds, every runtime-input slot's value, the
+/// domain parameters (a Program reads Param i < its param count), and the value of
+/// every read (Composition.reads, by index; C3 AD6), which a Read leaf reads.
 struct Point {
   double time = 0;
   std::span<const double> inputs;
   std::span<const double> params;
+  std::span<const double> reads;
 };
 
 /// A box: the same, each as an interval. A time or input pinned to a value is a
@@ -34,6 +36,7 @@ struct Box {
   Interval time = Interval::point(0);
   std::span<const Interval> inputs;
   std::span<const Interval> params;
+  std::span<const Interval> reads;
 };
 
 /// Decisions near their threshold, and decisions forced to a side (S5's check: at a
