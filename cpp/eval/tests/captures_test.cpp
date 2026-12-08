@@ -999,8 +999,8 @@ TEST(Captures, DISABLED_ChainDepth) { late_in_chain_on_a_small_stack(20000); }
 
 // The static path's cost on the chain (K1.e): per frame, a snapshot at 1 and 8 shutter
 // steps through the static path and through the reference path (set_static_path),
-// over 50 frames spread along a chain of 20,000 clips per node, every clip's memo
-// made first. Run by hand: --gtest_also_run_disabled_tests --gtest_filter='*ChainSnapshotCost*'.
+// over 50 frames spread along the first 18,000 clips of a chain of 20,000 per node
+// (its values overflow near the end), every clip's memo made first. Run by hand: --gtest_also_run_disabled_tests --gtest_filter='*ChainSnapshotCost*'.
 TEST(Captures, DISABLED_ChainSnapshotCost) {
   const std::uint32_t n = 20000;
   auto s = chain(n, 2);
@@ -1010,7 +1010,7 @@ TEST(Captures, DISABLED_ChainSnapshotCost) {
   ASSERT_TRUE(e);
   (void)e->evaluate((std::int64_t(n) * 2 + 1) * s->frame);  // every memo made
   std::vector<std::int64_t> frames;
-  for (std::uint32_t k = 0; k < n; k += n / 50) frames.push_back(std::int64_t(k) * 2 + 1);
+  for (std::uint32_t k = 0; k < n * 9 / 10; k += n * 9 / 10 / 50) frames.push_back(std::int64_t(k) * 2 + 1);
   using clock = std::chrono::steady_clock;
   for (std::uint32_t steps : {1u, 8u})
     for (bool fast : {false, true}) {

@@ -296,6 +296,7 @@ std::uint32_t overlay_steps_with_red(const std::function<E(Package&)>& red) {
   Package s;
   const auto p = s.path(0, unit_square());
   s.base(p, P::FillColor, expr({red(s).id, s.b.constant(0.5).id, s.b.constant(0.5).id}));
+  s.base(p, P::FillOpacity, constant({1}));
   s.t().root = s.frames(10);
   auto built = build(s);
   if (!built) return 0;
@@ -306,7 +307,9 @@ std::uint32_t overlay_steps_with_red(const std::function<E(Package&)>& red) {
   const auto want = snapshot_of(*e, 3, 8);
   set_static_path(true);
   EXPECT_EQ(got, want);
-  return got.empty() ? 0 : root(got).overlay()->steps()->size();
+  if (got.empty()) return 0;
+  EXPECT_EQ(root(got).overlay()->steps()->Get(0)->draws()->size(), 1u);  // the fill is drawn
+  return root(got).overlay()->steps()->size();
 }
 
 TEST(StaticPath, StepsCompareByBitsAsTheCanonicalEncodingDoes) {
