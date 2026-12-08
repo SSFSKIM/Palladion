@@ -1613,9 +1613,14 @@ RenderPipeline* VkDev::createRenderPipeline(const RenderPipelineDesc& d) {
     ri.colorAttachmentCount = uint32_t(formats.size());
     ri.pColorAttachmentFormats = formats.data();
     ri.depthAttachmentFormat = toVk(d.depth.format);
+    // Per-stage feedback is required on some NVIDIA Linux drivers (observed on 570.211.01) for
+    // VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT to be set on cache hits.
     VkPipelineCreationFeedback feedback{};
+    VkPipelineCreationFeedback stageFeedback[2]{};
     VkPipelineCreationFeedbackCreateInfo fi{VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO};
     fi.pPipelineCreationFeedback = &feedback;
+    fi.pipelineStageCreationFeedbackCount = fs ? 2u : 1u;
+    fi.pPipelineStageCreationFeedbacks = stageFeedback;
     ri.pNext = &fi;
     VkGraphicsPipelineCreateInfo ci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
     ci.pNext = &ri;
@@ -1653,8 +1658,11 @@ ComputePipeline* VkDev::createComputePipeline(const ComputePipelineDesc& d) {
     p->layout = pipelineLayout(d.bindGroupLayouts, p->layouts);
     p->usedGroups = usedGroups(*e);
     VkPipelineCreationFeedback feedback{};
+    VkPipelineCreationFeedback stageFeedback{};
     VkPipelineCreationFeedbackCreateInfo fi{VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO};
     fi.pPipelineCreationFeedback = &feedback;
+    fi.pipelineStageCreationFeedbackCount = 1;
+    fi.pPipelineStageCreationFeedbacks = &stageFeedback;
     VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.pNext = &fi;
     ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, cs->module,
