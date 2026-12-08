@@ -10,12 +10,13 @@ A read the SDK holds (a narration's length with no bound asset) raises at the re
 V3 builds the mechanism (`palladion.mobject.guards`) with K1's two cases, the speech
 duration and the first two controls. The others join as one row each, with their case
 registered in `guards`: the container read and a child's box in a finished container
-(V8), the external-TeX width and a constant `MathTex`'s size (V6). V10 runs the whole
+(V8, in `layout/tests/test_container_guard.py`), the external-TeX width and a constant `MathTex`'s size (V6). V10 runs the whole
 matrix in the production SDK as A5's evidence.
 """
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 
 import numpy as np
@@ -198,21 +199,33 @@ def test_the_speech_duration_and_the_wire_carry_one_code():
 _SENTINEL = object()
 
 
+@contextlib.contextmanager
+def _case(case):
+    """Registers `case` for the block, then puts back what was registered under its code
+    (V8's container case lives for the whole session)."""
+    previous = guards.CASES.get(case.code)
+    guards.register(case)
+    try:
+        yield case
+    finally:
+        if previous is None:
+            guards.CASES.pop(case.code, None)
+        else:
+            guards.register(previous)
+
+
 @pytest.mark.xfail(strict=True, reason="a scalar case reaches the core through C1's palladion.expr.add_escape_case")
 def test_a_registered_scalar_case_reaches_float_of_an_expr():
     """A case registered with `scalar=True` refines the core's own refusal of an
     expression it applies to (here a runtime input of a sentinel owner, so no other test
     meets it)."""
-    guards.register(guards.Case(
-        "UNFINISHED_LAYOUT_READ",
-        lambda e: any(leaf.op == X.Op.RuntimeInput and getattr(leaf, "owner", None) is _SENTINEL
-                      for leaf in X.leaves(e)),
-        "is a bound placed by a container still open", "read it once the container is built", scalar=True))
-    try:
+    with _case(guards.Case(
+            "UNFINISHED_LAYOUT_READ",
+            lambda e: any(leaf.op == X.Op.RuntimeInput and getattr(leaf, "owner", None) is _SENTINEL
+                          for leaf in X.leaves(e)),
+            "is a bound placed by a container still open", "read it once the container is built", scalar=True)):
         v = X.runtime_input(0, _SENTINEL) + 1
         _assert_raises_at(lambda e: float(e), "UNFINISHED_LAYOUT_READ", v)
-    finally:
-        guards.CASES.pop("UNFINISHED_LAYOUT_READ", None)
 
 
 @pytest.mark.xfail(strict=True, reason="the core's refusal of format() and round() appends the SDK's sentence "
@@ -229,15 +242,12 @@ def test_format_and_round_of_a_scalar_name_the_decimal_number_form():
 def test_a_registered_case_takes_precedence_over_k1s_two_on_a_composite_read():
     """The SDK's cases are asked before K1's broad two, as the core asks them on a
     scalar: a layout read that also varies with time reports the layout case."""
-    guards.register(guards.Case(
-        "UNFINISHED_LAYOUT_READ", lambda c: isinstance(c, X.Expr) and c.has_time,
-        "is a bound placed by a container still open", "read it once the container is built"))
-    try:
+    with _case(guards.Case(
+            "UNFINISHED_LAYOUT_READ", lambda c: isinstance(c, X.Expr) and c.has_time,
+            "is a bound placed by a container still open", "read it once the container is built")):
         p = _moved(X.time()).get_center()
         _assert_raises_at(lambda v: float(v), "UNFINISHED_LAYOUT_READ", p)
         _assert_raises_at(lambda v: f"{v}", "UNFINISHED_LAYOUT_READ", p)
-    finally:
-        guards.CASES.pop("UNFINISHED_LAYOUT_READ", None)
 
 
 @pytest.mark.parametrize("index_id, make, index", [
@@ -294,3 +304,23 @@ def test_the_branch_forms_are_in_the_vocabulary():
                  "logical_not"):
         assert getattr(palladion, name) is getattr(X, name), name
     assert float(palladion.maximum(2.0, 3.0)) == 3.0
+
+
+def test_the_matrix_leaves_a_registered_case_as_it_found_it():
+    """V8 registers UNFINISHED_LAYOUT_READ for the whole session; the tests that
+    register their own case under that code restore V8's when they end."""
+    theirs = guards.Case("UNFINISHED_LAYOUT_READ", lambda c: False, "is V8's", "V8's form")
+    previous = guards.CASES.get("UNFINISHED_LAYOUT_READ")
+    guards.CASES["UNFINISHED_LAYOUT_READ"] = theirs
+    try:
+        test_a_registered_case_takes_precedence_over_k1s_two_on_a_composite_read()
+        try:
+            test_a_registered_scalar_case_reaches_float_of_an_expr()
+        except BaseException:  # its strict xfail until C1's hook is on trunk
+            pass
+        assert guards.CASES.get("UNFINISHED_LAYOUT_READ") is theirs
+    finally:
+        if previous is None:
+            guards.CASES.pop("UNFINISHED_LAYOUT_READ", None)
+        else:
+            guards.CASES["UNFINISHED_LAYOUT_READ"] = previous
