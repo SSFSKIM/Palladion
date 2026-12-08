@@ -410,3 +410,7 @@ def test_a_flat_path_on_an_in_world_plane_keeps_its_node_transform_at_the_hand_o
     s.to_wire()
     assert p.node.translation == (2.0, 0.0, 0.0) and np.array_equal(p._pts, before)
     assert q.node.angle is not None and np.array_equal(q._pts, before)
+    r = _line()
+    r.node.tween("translation", to=(1.0, 0.0, 0.0), during=(0, 1))  # clips on the core node: theirs to say
+    s.add(InWorld(r))
+    s._hand_over()

@@ -15,6 +15,7 @@ from __future__ import annotations
 import numpy as np
 
 from palladion.core import Group, Node
+from palladion.core.nodes import Tracked
 
 from .frame import quaternion_matrix
 from .handle import Mobject
@@ -51,6 +52,8 @@ def refuse_off_plane(handle) -> None:
     card = None if node is None else _card_above(node)
     if card is None:
         return
+    if any(isinstance(getattr(node, k), Tracked) for k in ("translation", "rotation", "scale")):
+        return  # animated by clips given on the core node: what they reach is the clips' to say
     R = quaternion_matrix(node.rotation)
     tz, sz = fold(node.translation[2]), fold(node.scale[2])
     pz = handle._own_depths()
