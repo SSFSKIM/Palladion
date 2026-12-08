@@ -1245,7 +1245,7 @@ void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const Value
     if (t < c.end) {
       e.take_in_force(tr, &c, scene);
       clip_value(e, tr, c, t, reads, add);
-    } else
+    } else {
       add = e.end_of(tr, c);
     }
     if (tr.property == S::PropertyId::Rotation)
