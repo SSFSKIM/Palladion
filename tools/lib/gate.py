@@ -65,6 +65,7 @@ from pathlib import Path
 
 import gate_blobs
 import gate_announce
+import on
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNS_ROOT = Path.home() / ".local/share/palladion-gate/runs"
@@ -330,6 +331,7 @@ def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path,
     art = d / "artifacts"
     art.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
+    env.pop(on.LIVE_ENV, None)  # a job's own tools/on is not the run's sync
     env.update({"PALLADION_GATE_HOST": host, "PALLADION_GATE_JOB": job, "PALLADION_ARTIFACTS": str(art),
                 "PALLADION_GATE_RUN_ID": run_id})
     if (d / "inputs").is_dir():
@@ -546,18 +548,24 @@ class Machine:
                     or f"could not release {path} (exit {r.returncode}); its line expires on its own"
             print(f"gate: {host}: {said}", flush=True)
 
-    def space_problem(self, need_gb: float, host: str) -> str:
-        """Why the machine's home disk is too full for this run's jobs, or ""."""
+    def preflight(self, need_gb: float, host: str, lock_hash: str) -> str:
+        """Why this run's jobs cannot start on the machine, or "": its home disk is below
+        the floor, or (a remote machine) it has no dependency install for the run's lock,
+        which tools/env would only warn about while every job failed on it."""
         if self.ssh is None:  # the volume the checkout, and so its build directories, live on
-            free = shutil.disk_usage(ROOT).free
+            free, installed = shutil.disk_usage(ROOT).free, True  # CI bootstraps before the gate
         else:
-            r = bounded([*SSH, self.ssh, 'mkdir -p "$HOME/c1" && df -Pk "$HOME/c1" | tail -1'], 120)
+            r = bounded([*SSH, self.ssh, preflight_command(lock_hash)], 120)
             try:
-                free = int(r.stdout.split()[3]) * 1024
+                free = int(r.stdout.splitlines()[0].split()[3]) * 1024
             except (IndexError, ValueError):
                 return f"could not read the free space on {host}'s machine: {r.stderr.strip()}"
-        if free < need_gb * 1e9:
+            installed = "install-ok" in r.stdout.splitlines()
+        if need_gb and free < need_gb * 1e9:
             return f"host {host} has {free / 1e9:.0f} GB free, needs {need_gb:g} (ci/hosts.toml min_free_gb)"
+        if not installed:
+            return (f"host {host} has no dependency install for this lock ({lock_hash[:12]}): "
+                    f"run `tools/on {host} tools/bootstrap`")
         return ""
 
     def run_node(self, root: Path, run_dir: Path, run_id: str, node: Node, d: Path, log,
@@ -691,6 +699,16 @@ SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAli
 TRANSFER_TIMEOUT = 30 * 60
 
 
+def preflight_command(lock_hash: str) -> str:
+    """The remote half of Machine.preflight: the home disk's `df` line, then
+    `install-ok` when an install for the lock is published there (tools/env)."""
+    if not re.fullmatch(r"[0-9a-f]+", lock_hash):
+        raise GateError(f"bad lock hash {lock_hash!r}")
+    return ('mkdir -p "$HOME/c1" && df -Pk "$HOME/c1" | tail -1 && '
+            f'for d in "${{PALLADION_DEPS:-$HOME/.local/share/palladion-deps}}"/*/{lock_hash}; do '
+            '[ -f "$d/env.sh" ] && echo install-ok; done; true')
+
+
 def bounded(cmd: list[str], timeout: float, stdin=None) -> subprocess.CompletedProcess:
     """Run with a deadline; at the deadline the whole process group (ssh, rsync) dies."""
     p = subprocess.Popen(cmd, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -774,6 +792,8 @@ def cmd_run(a) -> int:
                     and json.loads(st.read_text()).get("selection") == selection_key(n.groups)):
                 n.status, n.reason = "pass", "resumed"
 
+    lock_hash = subprocess.run([str(ROOT / "tools/env"), "--lock-hash"], capture_output=True, text=True,
+                               check=True).stdout.strip()  # what the remote machines must have installed
     machines: dict[str, Machine] = {}
     for n in nodes.values():
         if n.host in here:
@@ -805,9 +825,9 @@ def cmd_run(a) -> int:
         mine_all = [nodes[k] for k in order if machine_of[k] == mkey and nodes[k].status == "pending"]
         need = max((float(cfg.hosts[n.host].get("min_free_gb", 0)) for n in mine_all), default=0)
         try:
-            why = m.space_problem(need, mine_all[0].host) if mine_all and need else ""
+            why = m.preflight(need, mine_all[0].host, lock_hash) if mine_all and (need or m.ssh) else ""
         except Exception as e:  # a probe that cannot run fails the machine's jobs, never strands them
-            why = f"could not check the free space on {mine_all[0].host}'s machine: {e!r}"
+            why = f"could not check {mine_all[0].host}'s machine: {e!r}"
         if why:  # fail fast: a build that dies of a full disk half-way reads as a defect of the change
             with cv:
                 for n in mine_all:
@@ -864,10 +884,22 @@ def cmd_run(a) -> int:
         if n.status in ("skip", "fail") or n.reason == "resumed":
             report(n)
     threads = [threading.Thread(target=worker, args=(k, m), daemon=True) for k, m in machines.items()]
+    live = None
+    if any(m.ssh for m in machines.values()):  # its syncs own ~/c1/<worktree> there until it ends
+        live = on.take_live(f"run {run_id}", wait=False)
+        while live is None:
+            holder = on.live_holder()
+            if holder.startswith("run "):
+                raise GateError(f"{holder} is using this worktree's checkouts on the machines (~/{on.remote_dir()}); "
+                                "wait for it to end")
+            live = on.take_live(f"run {run_id}", wait=True)  # a by-hand sync: seconds
+        os.environ[on.LIVE_ENV] = run_id
     for t in threads:
         t.start()
     for t in threads:
         t.join()
+    if live is not None:
+        os.close(live)
 
     summary = {"run_id": run_id, "commit": head, "dirty": dirty, "requested": a.names, "hosts": hosts, "as": here,
                "nodes": [{"job": n.job, "host": n.host, "status": n.status, "reason": n.reason,

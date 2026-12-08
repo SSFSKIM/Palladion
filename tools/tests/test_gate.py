@@ -337,3 +337,71 @@ def test_a_gate_run_niced_sends_its_compiles_to_a_niced_server_and_fails_a_timed
             assert "a timed job runs at normal priority" in r.stdout
         seen[extra] = server
     assert seen[0] != seen[10]
+
+
+def test_the_preflight_finds_the_install_for_the_runs_lock(tmp_path):
+    """The remote half of the check before a machine's first job, run here in a shell."""
+    import sys
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+    home = tmp_path / "home"
+    (home / ".local/share/palladion-deps/linux-x86_64/abc123").mkdir(parents=True)
+    cmd = gate_mod.preflight_command("abc123")
+
+    def probe(**env):
+        r = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, check=True,
+                           env={"PATH": os.environ["PATH"], "HOME": str(home), **env})
+        return r.stdout.splitlines()
+
+    lines = probe()
+    assert len(lines[0].split()) >= 4 and lines[1:] == []  # the directory, but no published install
+    (home / ".local/share/palladion-deps/linux-x86_64/abc123/env.sh").write_text("")
+    assert probe()[1:] == ["install-ok"]
+    assert probe(PALLADION_DEPS=str(tmp_path / "elsewhere"))[1:] == []
+    with pytest.raises(SystemExit):
+        gate_mod.preflight_command("abc; rm -rf ~")
+
+
+def test_a_remote_machine_without_the_install_fails_before_any_job(monkeypatch):
+    import sys
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+    df = "/dev/disk 100000000 1 90000000 1% /home/x/c1\n"
+    for out, want in ((df + "install-ok\n", ""),
+                      (df, "host l4 has no dependency install for this lock (abc123): run `tools/on l4 tools/bootstrap`"),
+                      ("/dev/disk 1 1 1000 1% /x\ninstall-ok\n", "host l4 has 0 GB free, needs 20")):
+        monkeypatch.setattr(gate_mod, "bounded", lambda cmd, t, out=out: subprocess.CompletedProcess(cmd, 0, out, ""))
+        got = gate_mod.Machine("some-alias").preflight(20, "l4", "abc123")
+        assert got.startswith(want) and (want or got == ""), got
+
+
+def test_a_sync_is_refused_while_a_gate_run_uses_the_worktrees_checkouts(repo, tmp_path):
+    import fcntl
+    home = tmp_path / "home"
+    lock = home / ".local/share/palladion-gate/live" / f"{repo.name}.lock"
+    lock.parent.mkdir(parents=True)
+    write(repo, "ci/hosts.toml", HOSTS.replace('description = "first"', 'description = "first"\nssh = "nowhere.invalid"'))
+    write(repo, "ci/jobs.d/k0.toml", '[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\n')
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PALLADION_GATE")}
+    env["HOME"] = str(home)
+
+    def on(*args, **extra):
+        return subprocess.run([str(repo / "tools/on"), *args], cwd=repo, capture_output=True, text=True,
+                              env={**env, **extra}, timeout=120)
+
+    with open(lock, "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.write("run 20261208-000000-wt-abc-1")
+        f.flush()
+        for args in (("a", "true"), ("a", "--commit", "HEAD", "true")):
+            r = on(*args)
+            assert r.returncode != 0 and "run 20261208-000000-wt-abc-1 is using ~/c1/wt" in r.stderr, r.stderr
+        # --no-sync, and the run's own syncs, go ahead (and then fail to reach the made-up machine)
+        assert "is using" not in on("a", "--no-sync", "true").stderr
+        assert "is using" not in on("a", "true", PALLADION_GATE_LIVE_RUN="20261208-000000-wt-abc-1").stderr
+        # a second gate run from this worktree is refused before it reaches any machine
+        r = subprocess.run([str(repo / "tools/gate"), "run", "x", "--run-dir", str(tmp_path / "run")], cwd=repo,
+                           capture_output=True, text=True, env={**env, "PALLADION_GATE_SLOTS_DIR": str(repo / ".slots")})
+        assert r.returncode != 0 and "run 20261208-000000-wt-abc-1 is using this worktree's checkouts" in r.stderr
+    r = on("a", "true")  # free again: the sync starts (and cannot reach the machine)
+    assert r.returncode != 0 and "is using" not in r.stderr
