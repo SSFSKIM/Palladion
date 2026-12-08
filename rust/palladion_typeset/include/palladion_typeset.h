@@ -177,8 +177,8 @@ extern "C" {
 /* PldTsItem.flags. */
 #define PLD_TS_ITEM_RULE 1u /* a shape the layout draws itself, from no face: fraction
                                bars, radical vincula, over- and underlines, the strokes
-                               of \not and \cancel, frames, backgrounds (\colorbox), an
-                               array's rules; clear on a glyph and on a glyph assembly */
+                               of \not and \cancel, frames, backgrounds (\colorbox);
+                               clear on a glyph and on a glyph assembly */
 
 /* Outline verbs. */
 #define PLD_TS_MOVE 0u
