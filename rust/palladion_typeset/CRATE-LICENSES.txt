@@ -18,3 +18,4 @@ N/A (1): palladion_typeset
 Unicode-3.0 (27): icu_collator, icu_collator_data, icu_collections, icu_locale, icu_locale_core, icu_locale_data, icu_locale_fallback, icu_locale_fallback_data, icu_normalizer, icu_normalizer_data, icu_properties, icu_properties_data, icu_provider, icu_provider_blob, icu_segmenter, icu_segmenter_data, litemap, potential_utf, tinystr, writeable, yoke, yoke-derive, zerofrom, zerofrom-derive, zerotrie, zerovec, zerovec-derive
 Zlib (3): foldhash, slotmap, zlib-rs
 Added by hand, not cargo-license output: fonts linked through crates (see deny.toml): typst-assets' 14 Foxit PDF fallback fonts, BSD-style (LICENSE-PDFium-fonts.txt).
+Added by hand, adapted source: src/boxtree.rs follows taffy 0.16.1's TaffyView (MIT); its licence is src/boxtree-taffy-LICENSE.txt and its notice heads the file.

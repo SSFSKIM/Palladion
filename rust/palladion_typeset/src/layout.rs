@@ -1,17 +1,16 @@
 //! Layout trees: taffy flex and grid, whose leaves are measured by typesetting them in
 //! the library (S2 section 8). Rounding is off, and each leaf reports its first baseline,
-//! which taffy's own leaf layout drops (C1 FD13).
+//! which taffy's own leaf layout drops (C1 FD13), as does a sized box that states one.
+//! A leaf with a scale is set at the base em and magnified (Y6, version 5). The tree is
+//! `boxtree`, taffy's own layout with each container's first baseline readable after it.
 use std::collections::HashMap;
 
 use taffy::prelude::*;
 use taffy::{LayoutInput, LayoutOutput, ResolveOrZero};
 
+use crate::boxtree::{Node, Tree};
 use crate::css;
 use crate::{ErrorKind, LayoutBox, LayoutNode, Leaf, TsError, Typeset};
-
-struct Ctx {
-    index: usize,
-}
 
 /// Measured content of a leaf at a wrap width (em bits; `None`: unwrapped).
 type Key = (usize, Option<u32>);
@@ -23,9 +22,44 @@ fn typeset_leaf(leaf: &Leaf, wrap: Option<f32>) -> Result<Typeset, TsError> {
     }
 }
 
+/// A leaf's content set at the base em, magnified to `s` em of the tree: every length
+/// times `s` in f32, which is what Y6 promises a scaled leaf is.
+fn magnify(ts: &mut Typeset, s: f32) {
+    let c = &mut ts.content;
+    for v in [&mut c.width, &mut c.height, &mut c.depth].into_iter().chain(&mut c.ink) {
+        *v *= s;
+    }
+    for it in &mut c.items {
+        it.advance *= s;
+        for v in &mut it.transform {
+            *v *= s;
+        }
+    }
+}
+
+/// A wrap width of the tree in a leaf's own em; a width that overflows there (a tiny
+/// scale) does not bound the leaf, which is set unwrapped.
+fn own_em(w: f32, scale: Option<f32>) -> Option<f32> {
+    match scale {
+        None => Some(w),
+        Some(s) => Some(w / s).filter(|q| q.is_finite()),
+    }
+}
+
+/// A length magnified for the solver, kept finite (a huge scale saturates at the
+/// largest float rather than handing taffy an infinity).
+fn finite(v: f32) -> f32 {
+    v.clamp(-f32::MAX, f32::MAX)
+}
+
 fn invalid(msg: impl Into<String>) -> TsError {
     TsError::new(ErrorKind::Invalid, msg)
 }
+
+/// The range of a leaf's scale (Y6): a scale moves a size by at most 2^16 either way. It
+/// bounds the factor, not sums of sizes that are already large.
+pub const MIN_SCALE: f32 = 1.0 / 65536.0;
+pub const MAX_SCALE: f32 = 65536.0;
 
 /// Taffy lays a tree out recursively, one stack frame chain per level: deeper trees are
 /// refused (a layout this deep is not a layout an author means).
@@ -58,43 +92,52 @@ pub(crate) fn solve(nodes: &[LayoutNode]) -> Result<Vec<(LayoutBox, Option<Types
         if n.leaf.is_some() && !children[i].is_empty() {
             return Err(invalid(format!("node {i} has content and children")));
         }
+        if let Some(s) = n.scale {
+            if n.leaf.is_none() {
+                return Err(invalid(format!("node {i}: a scale is a leaf's, and node {i} has no content")));
+            }
+            if !(MIN_SCALE..=MAX_SCALE).contains(&s) {
+                return Err(invalid(format!("node {i}: scale {s} is outside 1/65536 to 65536")));
+            }
+        }
+        if let Some(b) = n.baseline {
+            if n.leaf.is_some() || !children[i].is_empty() {
+                return Err(invalid(format!("node {i}: a stated baseline is a sized box's (no content, no children)")));
+            }
+            if !b.is_finite() {
+                return Err(invalid(format!("node {i}: baseline {b} em is not finite")));
+            }
+        }
     }
-    let mut tree: TaffyTree<Ctx> = TaffyTree::new();
-    tree.disable_rounding();
-    let mut ids: Vec<NodeId> = Vec::with_capacity(nodes.len());
     // `display: none` hides a node and everything under it: no content, no baseline.
     let mut hidden: Vec<bool> = vec![false; nodes.len()];
+    let mut tnodes: Vec<Node> = Vec::with_capacity(nodes.len());
     for (i, n) in nodes.iter().enumerate() {
         let style = css::style(n.style).map_err(|e| invalid(format!("node {i}: {e}")))?;
         hidden[i] = style.display == taffy::Display::None || n.parent.is_some_and(|p| hidden[p]);
-        let id = if n.leaf.is_some() {
-            tree.new_leaf_with_context(style, Ctx { index: i })
-        } else {
-            tree.new_leaf(style)
-        }
-        .map_err(|e| invalid(format!("node {i}: {e}")))?;
-        ids.push(id);
+        let mut t = Node::new(style);
+        t.children = children[i].iter().map(|&k| NodeId::from(k)).collect();
+        tnodes.push(t);
     }
-    for (i, kids) in children.iter().enumerate() {
-        if !kids.is_empty() {
-            let kid_ids: Vec<NodeId> = kids.iter().map(|&k| ids[k]).collect();
-            tree.set_children(ids[i], &kid_ids).map_err(|e| invalid(format!("node {i}: {e}")))?;
-        }
-    }
-
     // Measured leaves, by node and wrap width; the first error stops the layout.
     let mut measured: HashMap<Key, Typeset> = HashMap::new();
     let mut error: Option<TsError> = None;
-    let root_width = match tree.style(ids[0]).map(|s| s.size.width) {
-        Ok(w) if w.tag() == taffy::CompactLength::LENGTH_TAG => AvailableSpace::Definite(w.value()),
+    let root_width = match tnodes[0].style.size.width {
+        w if w.tag() == taffy::CompactLength::LENGTH_TAG => AvailableSpace::Definite(w.value()),
         _ => AvailableSpace::MaxContent,
     };
-    tree.compute_layout_with_measure(
-        ids[0],
-        Size { width: root_width, height: AvailableSpace::MaxContent },
-        |inputs: LayoutInput, _id, ctx: Option<&mut Ctx>, style: &taffy::Style| -> LayoutOutput {
-            let Some(ctx) = ctx else { return taffy::compute_leaf_layout(inputs, style, |_, _| 0.0, |_, _| Size::ZERO) };
-            let Some(leaf) = nodes[ctx.index].leaf.as_ref() else { return LayoutOutput::HIDDEN };
+    let mut tree = Tree {
+        nodes: tnodes,
+        measure: |inputs: LayoutInput, index: usize, style: &taffy::Style| -> LayoutOutput {
+            let node = &nodes[index];
+            let Some(leaf) = node.leaf.as_ref() else {
+                // a sized box, with its stated baseline if it has one
+                let mut out = taffy::compute_leaf_layout(inputs, style, |_, _| 0.0, |_, _| Size::ZERO);
+                if node.baseline.is_some() {
+                    out.baselines.first = node.baseline;
+                }
+                return out;
+            };
             let mut baseline = None;
             let mut out = taffy::compute_leaf_layout(inputs, style, |_, _| 0.0, |known, avail| {
                 if error.is_some() {
@@ -103,15 +146,16 @@ pub(crate) fn solve(nodes: &[LayoutNode]) -> Result<Vec<(LayoutBox, Option<Types
                 // Text wraps at the content box, in this size pass as in the final setting
                 // below: `avail` is already the content box (taffy subtracts padding and
                 // border from a known or styled width), while `known` is the border box.
+                // A scaled leaf wraps at that width in its own em.
                 let wrap = match leaf {
                     Leaf::Math(_) => None,
                     Leaf::Text(_) => match avail.width {
-                        AvailableSpace::Definite(w) => Some(w),
+                        AvailableSpace::Definite(w) => own_em(w, node.scale),
                         AvailableSpace::MinContent => Some(0.0),
                         AvailableSpace::MaxContent => None,
                     },
                 };
-                let key = (ctx.index, wrap.map(f32::to_bits));
+                let key = (index, wrap.map(f32::to_bits));
                 if !measured.contains_key(&key) {
                     match typeset_leaf(leaf, wrap) {
                         Ok(ts) => {
@@ -124,16 +168,24 @@ pub(crate) fn solve(nodes: &[LayoutNode]) -> Result<Vec<(LayoutBox, Option<Types
                     }
                 }
                 let c = &measured[&key].content;
-                baseline = Some(c.height);
-                Size { width: known.width.unwrap_or(c.width), height: known.height.unwrap_or(c.height + c.depth) }
+                // the content as it will be set: magnified when the leaf has a scale
+                let (w, h, d) = match node.scale {
+                    Some(s) => (finite(c.width * s), finite(c.height * s), finite(c.depth * s)),
+                    None => (c.width, c.height, c.depth),
+                };
+                baseline = Some(h);
+                let hd = if node.scale.is_some() { finite(h + d) } else { h + d };
+                Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(hd) }
             });
             let pad = style.padding.top.resolve_or_zero(inputs.parent_size.width, |_, _| 0.0)
                 + style.border.top.resolve_or_zero(inputs.parent_size.width, |_, _| 0.0);
             out.baselines.first = baseline.map(|b| pad + b);
             out
         },
-    )
-    .map_err(|e| invalid(format!("layout: {e}")))?;
+    };
+    tree.compute(0, Size { width: root_width, height: AvailableSpace::MaxContent });
+    let layouts: Vec<taffy::Layout> = (0..nodes.len()).map(|i| *tree.layout(i)).collect();
+    let aligned: Vec<Option<f32>> = (0..nodes.len()).map(|i| tree.first_baseline(i)).collect();
     if let Some(e) = error {
         return Err(e);
     }
@@ -141,7 +193,7 @@ pub(crate) fn solve(nodes: &[LayoutNode]) -> Result<Vec<(LayoutBox, Option<Types
     // Absolute boxes (parents precede children), then each leaf's content at its width.
     let mut out: Vec<(LayoutBox, Option<Typeset>)> = Vec::with_capacity(nodes.len());
     for (i, n) in nodes.iter().enumerate() {
-        let l = tree.layout(ids[i]).map_err(|e| invalid(format!("node {i}: {e}")))?;
+        let l = &layouts[i];
         let (px, py) = match n.parent {
             Some(p) => (out[p].0.left, out[p].0.top),
             None => (0.0, 0.0),
@@ -161,26 +213,32 @@ pub(crate) fn solve(nodes: &[LayoutNode]) -> Result<Vec<(LayoutBox, Option<Types
             Some(leaf) if !hidden[i] => {
                 let wrap = match leaf {
                     Leaf::Math(_) => None,
-                    Leaf::Text(_) => Some(l.content_box_width()),
+                    Leaf::Text(_) => own_em(l.content_box_width(), n.scale),
                 };
                 let key = (i, wrap.map(f32::to_bits));
-                let ts = match measured.remove(&key) {
+                let mut ts = match measured.remove(&key) {
                     Some(ts) => ts,
                     None => typeset_leaf(leaf, wrap)?,
                 };
+                if let Some(s) = n.scale {
+                    magnify(&mut ts, s);
+                }
                 b.baseline = l.padding.top + l.border.top + ts.content.height;
                 Some(ts)
+            }
+            None if !hidden[i] => {
+                b.baseline = n.baseline.unwrap_or(f32::NAN);
+                None
             }
             _ => None,
         };
         out.push((b, ts));
     }
-    // A container's first baseline is that of its first child that has one.
-    for i in (0..nodes.len()).rev() {
-        if nodes[i].leaf.is_none() && !hidden[i] {
-            if let Some(&k) = children[i].iter().find(|&&k| !out[k].0.baseline.is_nan()) {
-                out[i].0.baseline = out[k].0.top + out[k].0.baseline - out[i].0.top;
-            }
+    // A container's first baseline is the one taffy computed for its final layout, by
+    // CSS's rule (Y6); NaN when it computed none.
+    for i in 0..nodes.len() {
+        if !children[i].is_empty() && !hidden[i] {
+            out[i].0.baseline = aligned[i].unwrap_or(f32::NAN);
         }
     }
     Ok(out)
