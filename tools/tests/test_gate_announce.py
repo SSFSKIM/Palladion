@@ -205,7 +205,6 @@ def test_a_failed_job_keeps_the_line_and_only_the_gate_dying_removes_it(tmp_path
                 raise death
         assert not path.exists()
         path.write_text("x")
-    assert gate.ANNOUNCED == []
 
 
 def test_a_run_that_cannot_write_leaves_another_runs_line(tmp_path):
@@ -218,6 +217,25 @@ def test_a_run_that_cannot_write_leaves_another_runs_line(tmp_path):
         with gate_announce.Announcement(str(path), "palladion run mine", say=said.append):
             raise RuntimeError
     assert path.read_text() == theirs and said
+
+
+def test_a_run_that_cannot_write_still_withdraws_its_own_earlier_line(tmp_path):
+    path = tmp_path / "palladion"
+    path.write_text("2026-12-08T03:10Z 2026-12-08T03:35Z palladion run mine\n")  # its previous node's
+    (tmp_path / ".palladion.tmp").mkdir()
+    with pytest.raises(RuntimeError):
+        with gate_announce.Announcement(str(path), "palladion run mine", say=lambda s: None):
+            raise RuntimeError
+    assert not path.exists()
+
+
+def test_a_stop_before_the_refresh_thread_started_still_withdraws(tmp_path):
+    path = tmp_path / "palladion"
+    a = gate_announce.Announcement(str(path), "palladion run mine", say=pytest.fail)
+    a.write()
+    a.thread = gate_announce.threading.Thread(target=lambda: None)  # assigned, never started
+    a.remove()
+    assert not path.exists()
 
 
 def test_release_leaves_a_line_that_is_not_the_runs_or_a_slot_that_is_held(tmp_path, monkeypatch):

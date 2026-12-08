@@ -107,17 +107,17 @@ class Announcement:
     def halt(self) -> None:
         """Stop refreshing. The line stays until `remove` or until it expires."""
         self.stop.set()
-        if self.thread is not None:
+        if self.thread is not None and self.thread.ident is not None:  # started (a signal may cut in before)
             self.thread.join()
 
     def remove(self) -> None:
         """Withdraw this run's line; a line another run left there stays."""
         self.halt()
         try:
-            try:
-                os.unlink(self.tmp)
-            except FileNotFoundError:
-                pass
+            os.unlink(self.tmp)
+        except OSError:  # gone already, or not ours to remove: the line is what matters
+            pass
+        try:
             remove_if_ours(self.path, self.reason)
         except OSError as e:
             self.say(f"could not remove {self.path}: {e.strerror}; its line expires on its own")

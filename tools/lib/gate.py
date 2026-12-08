@@ -46,7 +46,6 @@ those statuses and the hosted check `premerge (linux)`.
 from __future__ import annotations
 
 import argparse
-import atexit
 import contextlib
 import fcntl
 import json
@@ -414,16 +413,6 @@ def announce_reason(run_id: str) -> str:
     return f"palladion run {run_id}"
 
 
-ANNOUNCED: list[gate_announce.Announcement] = []  # this process's, while a node runs
-
-
-@atexit.register
-def _withdraw() -> None:
-    """A gate stopped while a node of a daemon thread (the local path) holds the slot."""
-    for ann in list(ANNOUNCED):
-        ann.remove()
-
-
 @contextlib.contextmanager
 def holding_slot(spec: dict, entries: list[Entry], run_id: str, say):
     """One of the machine's gate slots, and on a host with an `announce_file`, the
@@ -439,19 +428,15 @@ def holding_slot(spec: dict, entries: list[Entry], run_id: str, say):
         if spec.get("announce_file"):
             deadline = gate_announce.utcnow() + timedelta(minutes=sum(e.timeout for e in entries) + 5)
             ann = gate_announce.Announcement(spec["announce_file"], announce_reason(run_id), say, deadline=deadline)
-            ANNOUNCED.append(ann)
             ann.start()
         yield
+        if ann is not None:
+            ann.halt()
     except BaseException:
         if ann is not None:
             ann.remove()
         raise
-    else:
-        if ann is not None:
-            ann.halt()
     finally:
-        if ann is not None:
-            ANNOUNCED.remove(ann)
         slot.close()
 
 
