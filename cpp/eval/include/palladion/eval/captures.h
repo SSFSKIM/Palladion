@@ -15,7 +15,8 @@
 //   then are in, zero-length steps among them; clips of positive length that start
 //   then are left out (an absolute one leaves its property at its current value, an
 //   additive one adds nothing);
-// - its end, held after it as a tween's is: its expression at its end with its
+// - its end, held after it as a tween's is (never a released clip's: from its end
+//   the property is what it would be without the clip): its expression at its end with its
 //   start, its captures and its own live reads taken in state 1 of its end instant,
 //   so the clip is continuous from the left at its end. A zero-length step reads
 //   its live reads in state 2, with the steps it reads applied.
@@ -60,12 +61,14 @@ struct Memo {
 
 /// A track's clips sorted for selection at an instant, the rule of track_value
 /// (scene.cpp): the absolute clip that spans t, else the latest absolute clip that
-/// ended by t (by end, then start, then index), skipping the clips `left_out` names;
-/// and the additive clips. Absolute clips of positive length on one track do not
-/// overlap (PROPERTY_CONFLICT), so each lookup is a binary search.
+/// ended by t (by end, then start, then index) and holds its end, skipping the clips
+/// `left_out` names; and the additive clips. A released clip (Clip.release) never
+/// holds: from its end the selection is what it would be without it. Absolute clips
+/// of positive length on one track do not overlap (PROPERTY_CONFLICT), so each
+/// lookup is a binary search.
 struct ClipIndex {
   std::vector<std::uint32_t> by_start;  // absolute, positive length: by start
-  std::vector<std::uint32_t> by_end;    // absolute: by (end, start, index)
+  std::vector<std::uint32_t> by_end;    // absolute and not released: by (end, start, index)
   std::vector<std::uint32_t> additive;  // by index
 
   template <class Clips>
@@ -76,7 +79,7 @@ struct ClipIndex {
         out.additive.push_back(k);
         continue;
       }
-      out.by_end.push_back(k);
+      if (!clips[k].released) out.by_end.push_back(k);
       if (clips[k].end > clips[k].start) out.by_start.push_back(k);
     }
     std::sort(out.by_start.begin(), out.by_start.end(),
@@ -125,6 +128,7 @@ class ClipGraph {
   struct Clip {
     std::int64_t start = 0, end = 0;  // solved frames, half-open
     bool absolute = true;
+    bool released = false;  // Clip.release: absent from its end, so its end is never needed
     schema::ClipContent kind = schema::ClipContent::NONE;
     bool from_current = false;  // starts from the current value: has a Start
     std::int32_t pred = -1;     // that value's clip, or -1 for the base value

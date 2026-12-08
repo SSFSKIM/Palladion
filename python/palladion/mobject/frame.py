@@ -64,8 +64,9 @@ def affine_vector(L: np.ndarray, v, about):
     for i in range(3):
         acc = 0.0
         for j in range(3):
-            if L[i, j] != 0:
-                acc = add(acc, L[i, j] * d[j] if L[i, j] != 1 else d[j])
+            lij = fold(L[i, j])
+            if is_expr(lij) or lij != 0:
+                acc = add(acc, d[j] if not is_expr(lij) and lij == 1 else lij * d[j])
         out.append(add(acc, about[i]))
     return out
 

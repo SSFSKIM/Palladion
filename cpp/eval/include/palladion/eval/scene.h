@@ -33,6 +33,8 @@
 // the latest absolute clip that ended at or before t (by end, then start), else the
 // base value. Each additive clip adds its value while it runs and its end value
 // after it ends (an additive shift stays shifted), and nothing before it starts. A
+// released clip (Clip.release) holds nothing: from its end, on either layer, the
+// property is what it would be without it. A
 // clip's end value is the one the build used (bake.h): a Tween's from + (to - from) *
 // rate(1) with its values read at the end's time, an ExprClip at its clip-local
 // length, a ProgressClip at progress 1 with the captures it took at its start

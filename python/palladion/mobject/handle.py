@@ -39,7 +39,9 @@ about-point down it (`membership.to_scene`, `Owner._member_groups`).
 
 from __future__ import annotations
 
+import contextlib
 import random
+import sys
 import weakref
 
 import numpy as np
@@ -148,6 +150,7 @@ class Mobject(Placement, StyleMixin):
     def _frame_edit(self, L, about, v) -> None:
         from .frame import frame_of
 
+        _guard_edit(self)
         frame_of(self).edit(L, about, v)
 
     # -- family ------------------------------------------------------------------------
@@ -163,7 +166,10 @@ class Mobject(Placement, StyleMixin):
 
     def _set_members(self, members: list) -> None:
         """Every change of membership or order comes here: an owner's node follows it,
-        and a change the owner refuses leaves the members as they were."""
+        and a change the owner refuses leaves the members as they were. Once the timeline
+        has taken the handle, its members are the timeline's too (the hand-over settles
+        them, as the SDK's own)."""
+        _guard_edit(self)
         from .membership import link
 
         old, self._submobjects = self._submobjects, members
@@ -304,6 +310,48 @@ class Mobject(Placement, StyleMixin):
     def _hand_over(self) -> None:
         """Settles, before the scene is compiled, what this handle left until needed."""
 
+    # -- the timeline ---------------------------------------------------------------------
+    @property
+    def animate(self):
+        """Manim's builder: `mob.animate.shift(UP).scale(2)` is one animation of the
+        timeline, a change from the state when it starts (`animate.py`);
+        `mob.animate(run_time=2, rate_func=linear)` gives its arguments first."""
+        from .animate import AnimationBuilder
+
+        return AnimationBuilder(self)
+
+    @property
+    def live(self):
+        """This handle read through the engine (C3 AD6): `mob.live.get_center()` is an
+        expression of its evaluated state at each instant, tracks included, never a
+        number in Python. Its edits are refused."""
+        from .animate import live
+
+        return live(self)
+
+    @property
+    def always(self):
+        """Manim's continuous anchoring: `a.always.next_to(b, UP)` is `a.next_to(b.live, UP)`."""
+        from .animate import Always
+
+        return Always(self)
+
+    # -- Manim's `Mobject.set_default` (ported from Manim CE 0.20.1, `mobject/mobject.py`;
+    # licences beside this file): changes the defaults of a class's constructor; called
+    # with nothing, restores them.
+    def __init_subclass__(cls, **kwargs) -> None:
+        super().__init_subclass__(**kwargs)
+        cls._original__init__ = cls.__init__
+
+    @classmethod
+    def set_default(cls, **kwargs) -> None:
+        import functools
+
+        if kwargs:
+            cls.__init__ = functools.partialmethod(cls.__init__, **kwargs)
+        else:
+            cls.__init__ = cls._original__init__
+
     # -- pickling: the links to parents are weak, and are made again from the members -----
     def __getstate__(self):
         state = dict(self.__dict__)
@@ -337,7 +385,81 @@ class Mobject(Placement, StyleMixin):
 
 # Manim's methods and attributes that rest on mutable state or per-frame Python: each
 # raises MANIM_IDIOM on every handle, naming the form to write (compat/).
+Mobject._original__init__ = Mobject.__init__
 idioms.install(Mobject, "Mobject")
+
+
+# -- the timeline takes a handle's base (AD2, BASE_EDIT_AFTER_TIMELINE) ---------------------
+_QUIET = [0]  # > 0 while the SDK itself settles a base (the hand-over, a typeset node's centring)
+
+
+@contextlib.contextmanager
+def settling():
+    """Base edits the SDK makes on the author's behalf (the hand-over) are not the author's."""
+    _QUIET[0] += 1
+    try:
+        yield
+    finally:
+        _QUIET[0] -= 1
+
+
+def take(handles, item) -> None:
+    """`item` joined a timeline tree: the bases of `handles` and of their families are the
+    timeline's from now on (the first item to take a handle is the one named)."""
+    from .membership import reachable
+
+    for h in reachable(list(handles)):
+        if isinstance(h, Mobject) and "_taken_by" not in h.__dict__:
+            h._taken_by = item
+
+
+def _guard_edit(handle) -> None:
+    """Raises BASE_EDIT_AFTER_TIMELINE when an author edits the base of a handle the
+    timeline has taken: the edit would change the object from the first frame."""
+    item = handle.__dict__.get("_taken_by")
+    if item is None or _QUIET[0]:
+        return
+    from palladion.expr import call_site
+    from palladion.ir.diagnostics import DiagnosticError
+
+    from .animate import FAMILY_METHODS
+
+    file, line = call_site()
+    method = _authored_method()
+    where = f" at {item.site[0]}:{item.site[1]}" if item.site[1] > 0 else ""
+    if method in FAMILY_METHODS or method in ("set_members", "members_changed"):
+        how = ("change its members before the timeline names it; to bring a member on screen at a point of the "
+               "timeline, add it to the collection before then and introduce it there with `Add(x)` or `FadeIn(x)`")
+    else:
+        how = (f"to change it at that point of the timeline, write `mob.animate.{method}(...)` there, or "
+               f"`mob.animate(run_time=0).{method}(...)` to change it at once; to change it from the start, edit "
+               "it before the timeline names it")
+    raise DiagnosticError(
+        "BASE_EDIT_AFTER_TIMELINE",
+        f"{method}(...) edits the base of {handle!r} after the timeline took it (the {type(item).__name__}{where}): "
+        f"it would change the object from the first frame. {how[0].upper()}{how[1:]}.", file, line)
+
+
+def guard_family(handle) -> None:
+    """Raises BASE_EDIT_AFTER_TIMELINE before an edit of `handle`'s family changes any of
+    it, when the timeline has taken one of its members."""
+    if _QUIET[0]:
+        return
+    for m in handle.get_family():
+        if "_taken_by" in m.__dict__:
+            _guard_edit(m)
+
+
+def _authored_method() -> str:
+    """The SDK method the author's line called: the last frame inside palladion before
+    the author's."""
+    from palladion.expr import _internal
+
+    f, inner = sys._getframe(1), None
+    while f is not None and _internal(f.f_code.co_filename):
+        inner, f = f, f.f_back
+    name = inner.f_code.co_name if inner is not None else "an edit"
+    return name.lstrip("_") or name
 
 
 def _without(members: list, mobjects) -> list:
@@ -378,4 +500,4 @@ def family_nodes(mobjects, what: str) -> list[Node]:
     return kept[::-1]
 
 
-__all__ = ["Mobject", "family_nodes"]
+__all__ = ["Mobject", "family_nodes", "take", "settling"]

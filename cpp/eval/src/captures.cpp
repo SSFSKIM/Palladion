@@ -107,6 +107,7 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
         clip.end = solved[sc.interval()].end();
       }
       clip.absolute = sc.mode() == S::ClipMode::Absolute;
+      clip.released = sc.release();
       clip.kind = sc.content_type();
       const S::Tween* tw = sc.content_as_Tween();
       clip.from_current = (tw && tw->from_type() == S::Value::FromCurrent) || clip.kind == S::ClipContent::ProgressClip;
@@ -148,7 +149,7 @@ void ClipGraph::in_force(std::uint32_t t, const Leave& leave, const Memo* reader
     reads.insert(reads.end(), tr.base_live.begin(), tr.base_live.end());
   for (std::uint32_t k : tr.index.additive) {
     const Clip& c = tr.clips[k];
-    if (at < c.start || left_out(k)) continue;
+    if (at < c.start || (c.released && at >= c.end) || left_out(k)) continue;
     if (at < c.end)
       active_clip(k);
     else if (needs)
@@ -284,8 +285,9 @@ bool ClipGraph::check(const S::ScenePackage& pkg, ir::Diagnostics& d) const {
   // instant; and it holds a computation that reads state 2 (a start, a capture, a
   // step's end), since without one each need between clips of different tracks
   // follows the read graph (acyclic) and each within a track a predecessor (acyclic
-  // too). Those are also where a tie shows: depth first from each, along needs at
-  // the same instant; one on the path found again is a cycle.
+  // too). Those, and the ends of positive length that read live (state 1), are
+  // where a tie shows: depth first from each, along needs at the same instant; one
+  // on the path found again is a cycle.
   const S::Composition& comp = *pkg.composition();
   auto instant = [&](const Memo& m) {
     const Clip& c = clip(m.track, m.clip);
@@ -335,11 +337,15 @@ bool ClipGraph::check(const S::ScenePackage& pkg, ir::Diagnostics& d) const {
     if (f.plan.walk && !f.plan.walk->checked)
       for (const auto& tie : f.plan.walk->ties) {
         const Memo a{Memo::Kind::End, tie[0], tie[1]}, b{Memo::Kind::End, tie[0], tie[2]};
+        const bool left_limit = f.plan.leave.steps;  // a clip's end of positive length
         ir::Diagnostic& diag = d.add(
             ir::code("AMBIGUOUS_PREDECESSOR"),
             describe(a) + " and " + describe(b) + " set the property at the same instant, and " + describe(m) +
-                " reads it there with the instant's steps applied (its start or its captures), where nothing "
-                "covers them: neither comes first.");
+                (left_limit ? " reads it live at its end, frame " + std::to_string(f.plan.leave.at) +
+                                  ", before what starts there (the instant's left limit)"
+                            : " reads it at frame " + std::to_string(f.plan.leave.at) +
+                                  " with the instant's steps applied (its start or its captures)") +
+                ", where nothing holds after them: neither comes first.");
         locate(diag, b, f.plan.leave.at);
         ok = false;
       }
@@ -349,9 +355,14 @@ bool ClipGraph::check(const S::ScenePackage& pkg, ir::Diagnostics& d) const {
     for (std::uint32_t k = 0; k < tracks_[t].clips.size() && ok; ++k)
       for (Memo::Kind kind : {Memo::Kind::Start, Memo::Kind::End, Memo::Kind::Capture}) {
         const Clip& c = tracks_[t].clips[k];
-        const bool root = (kind == Memo::Kind::Start && c.from_current && c.pred < 0) ||
-                          (kind == Memo::Kind::Capture && c.captures()) ||
-                          (kind == Memo::Kind::End && c.end == c.start && c.kind != S::ClipContent::Spring);
+        // An end of positive length reads state 1 live, where a tie can show that
+        // frames and state 2 do not: what superseded it starts at that instant (a
+        // step, or a clip after a released one). A released clip's end is never read.
+        const bool root =
+            (kind == Memo::Kind::Start && c.from_current && c.pred < 0) ||
+            (kind == Memo::Kind::Capture && c.captures()) ||
+            (kind == Memo::Kind::End && c.kind != S::ClipContent::Spring &&
+             (c.end == c.start || (!c.released && !c.live.empty())));
         const Memo m{kind, t, k};
         if (!root || state[id(m)] || !ok) continue;
         std::vector<Frame> path;

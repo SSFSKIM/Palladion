@@ -69,6 +69,7 @@ struct Activation {
 struct ClipEval {
   std::int64_t start = 0, end = 0;  // Flicks, half-open
   bool absolute = true;
+  bool released = false;  // Clip.release: absent from its end (ClipIndex)
   S::ClipContent kind = S::ClipContent::NONE;
   // Tween
   bool from_current = false;

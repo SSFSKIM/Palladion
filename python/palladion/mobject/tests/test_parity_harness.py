@@ -15,7 +15,7 @@ REPO = PARITY.parents[1]
 GOLDENS = sorted((PARITY / "goldens").glob("*.json"))
 
 # A generator that writes several goldens: its stem to theirs.
-SHARED = {"v2_paths": ("v2_dash", "v2_partial", "v2_shape_key")}
+SHARED = {"v2_paths": ("v2_dash", "v2_partial", "v2_shape_key"), "v2_morph": ("v2_align", "v2_warp")}
 
 
 def _generator_of(stem: str) -> Path:

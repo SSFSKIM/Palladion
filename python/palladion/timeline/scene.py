@@ -26,14 +26,11 @@ from pathlib import Path
 from palladion.compat import idioms
 from palladion.core import Node
 from palladion.core import Scene as CoreScene
-from palladion.core import timing as T
 from palladion.expr import call_site
 from palladion.theme.colors import color
 from palladion.theme.default import current_theme
 
-from .animation import Animation, Item, Parallel, Sequential, TimePoint
-
-INT64_MAX = T.INT64_MAX
+from .animation import Item
 
 
 class Scene:
@@ -59,9 +56,10 @@ class Scene:
         aspect = theme_aspect
         self.core = CoreScene(fps, background=color(background), frame_height=frame_height, aspect=aspect,
                               key=key)
-        self.timeline: Item | None = None
+        self._timeline: Item | None = None
         self.narrations: list = []
         self._handles: list = []  # what `add` was given, in Manim's order of `scene.mobjects`
+        self._foreground: list = []  # Manim's foreground mobjects: painted above the rest of their z_index
         self._placed: set[int] = set()  # the root's children those handles put there
         file, _ = call_site()
         # The scene's lock directory, read when a narration is declared (C6: `<stem>.lock/`
@@ -85,6 +83,22 @@ class Scene:
         self._blob_store = store
 
     @property
+    def timeline(self) -> Item | None:
+        """The root of the timeline tree. Its handles' bases are the timeline's once it is
+        set: an edit of one after that raises BASE_EDIT_AFTER_TIMELINE."""
+        return self._timeline
+
+    @timeline.setter
+    def timeline(self, item) -> None:
+        if item is not None and not isinstance(item, Item):
+            raise TypeError(f"scene.timeline is a Sequential, Parallel or animation, not {type(item).__name__}")
+        self._timeline = item
+        if item is not None:
+            from .animation import _take_tree
+
+            _take_tree(item)
+
+    @property
     def root(self) -> Node:
         return self.core.root
 
@@ -100,8 +114,54 @@ class Scene:
         from palladion.mobject.handle import family_nodes
 
         family_nodes(mobjects, "Scene.add")  # handles only, at the author's line
-        return self._edit([h for h in self._handles if not any(h is m for m in mobjects)] + list(mobjects),
-                          "Scene.add")
+        return self._edit(self._front([h for h in self._handles if not any(h is m for m in mobjects)]
+                                      + list(mobjects)), "Scene.add")
+
+    def _front(self, handles: list) -> list:
+        """`handles` with the foreground mobjects last, as Manim's `add` keeps them."""
+        fg = [h for h in handles if any(h is f for f in self._foreground)]
+        return [h for h in handles if not any(h is f for f in fg)] + fg
+
+    # -- layers (Manim's `Scene` methods, ported from Manim CE 0.20.1, `scene/scene.py`) ----
+    def bring_to_front(self, *mobjects) -> Scene:
+        """Puts `mobjects` on top of the paint order (below the foreground mobjects), as
+        Manim's: an `add` again."""
+        return self.add(*mobjects)
+
+    def bring_to_back(self, *mobjects) -> Scene:
+        """Puts `mobjects`, in their order, at the bottom of the paint order."""
+        from palladion.mobject.handle import family_nodes
+
+        family_nodes(mobjects, "Scene.bring_to_back")
+        rest = [h for h in self._handles if not any(h is m for m in mobjects)]
+        return self._edit(self._front(list(mobjects) + rest), "Scene.bring_to_back")
+
+    def add_foreground_mobjects(self, *mobjects) -> Scene:
+        """Adds `mobjects` above everything of their `z_index`, staying there whatever is
+        added or introduced later (Manim's foreground mobjects)."""
+        old = list(self._foreground)
+        self._foreground = [f for f in self._foreground if not any(f is m for m in mobjects)] + list(mobjects)
+        try:
+            return self.add(*mobjects)
+        except BaseException:
+            self._foreground = old
+            raise
+
+    def add_foreground_mobject(self, mobject) -> Scene:
+        return self.add_foreground_mobjects(mobject)
+
+    def remove_foreground_mobjects(self, *to_remove) -> Scene:
+        """Takes `to_remove` out of the foreground: they stay on screen where they are, as
+        in Manim, which removes them from its foreground list only."""
+        self._foreground = [f for f in self._foreground if not any(f is m for m in to_remove)]
+        return self
+
+    def remove_foreground_mobject(self, mobject) -> Scene:
+        return self.remove_foreground_mobjects(mobject)
+
+    @property
+    def foreground_mobjects(self) -> list:
+        return list(self._foreground)
 
     def remove(self, *mobjects) -> Scene:
         """Takes `mobjects` and their families off, as Manim's `restructure_mobjects`
@@ -198,12 +258,7 @@ class Scene:
                               what=what)
 
     def _timeline_handles(self) -> list:
-        out, items = [], [self.timeline] if self.timeline is not None else []
-        while items:
-            it = items.pop()
-            out.extend(getattr(it, "mobjects", ()))
-            items.extend(getattr(it, "items", ()))
-        return out
+        return [m for it in self._timeline_items() for m in it._handles()]
 
     def narrate(self, asset_id: str, text: str, *, key: str | None = None, **spec):
         """Declares a speech request (`spec` is the provider's: voice, model, ...) and
@@ -239,23 +294,36 @@ class Scene:
         if unbound:
             raise UnboundSpeech(unbound)
         self._hand_over()
-        journal = _Journal(self.core)
-        try:
-            _Compiler(self, journal).compile()
-            return self.core.to_wire()
-        finally:
-            journal.restore()
+        from .compile import wire
+
+        return wire(self)
 
     def _hand_over(self) -> None:
         """Settles the scene's tree (every owner's members and the root's children, from
         the handles as they stand now), then what a handle leaves until it is needed (a
         typeset node's centring on its ink box), for every handle the scene was given
         or the timeline names."""
+        from palladion.mobject.handle import settling
         from palladion.mobject.membership import reachable
 
-        self._sync_root()
-        for m in reachable(list(self._handles) + self._timeline_handles()):
-            m._hand_over()
+        with settling():
+            on_scene = frozenset(id(h) for h in reachable(list(self._handles)))
+            for item in self._timeline_items():
+                adopt = getattr(item, "_adopt", None)
+                if adopt is not None:
+                    adopt(on_scene)
+            self._sync_root()
+            for m in reachable(list(self._handles) + self._timeline_handles()):
+                m._hand_over()
+
+    def _timeline_items(self) -> list:
+        out, items = [], [self.timeline] if self.timeline is not None else []
+        while items:
+            it = items.pop()
+            out.append(it)
+            items.extend(getattr(it, "items", ()))
+            items.extend(getattr(it, "animations", ()))
+        return out
 
     def write_wire(self, path) -> None:
         data = self.to_wire()
@@ -272,263 +340,5 @@ class Scene:
 # Manim's `play`, `wait`, scene updaters and the rest of its stateful scene: each raises
 # MANIM_IDIOM, naming the timeline form (compat/).
 idioms.install(Scene, "Scene")
-
-
-class _Journal:
-    """What the compile changes, put back in place after the wire is written, so a
-    caller holding any of these collections sees them as they were."""
-
-    def __init__(self, core: CoreScene):
-        self.core = core
-        self.lists = [(getattr(core, k), list(getattr(core, k)))
-                      for k in ("_intervals", "_constraints", "_cues", "_narrations")]
-        self.blobs = (core._blobs, dict(core._blobs))
-        self.lists.append((core.root.children, list(core.root.children)))
-        self.grouped = set(core._grouped)
-        self.timeline = core.timeline
-        self.nodes: dict[int, tuple] = {}
-
-    def touch(self, node: Node) -> None:
-        if id(node) not in self.nodes:
-            self.nodes[id(node)] = (node, list(node._clips), dict(node._props), node.parent)
-
-    def restore(self) -> None:
-        for live, saved in self.lists:
-            live[:] = saved
-        live, saved = self.blobs
-        live.clear()
-        live.update(saved)
-        self.core._grouped.clear()
-        self.core._grouped.update(self.grouped)
-        self.core.timeline = self.timeline
-        for node, clips, props, parent in self.nodes.values():
-            node._clips[:] = clips
-            node._props.clear()
-            node._props.update(props)
-            node.parent = parent
-
-
-def _name(n: Node) -> str:
-    return n.type_name if n.key is None else f"{n.type_name} {n.key!r}"
-
-
-def _earlier(a: tuple, b: tuple, node: Node) -> bool:
-    """Whether the leaf at path `a` runs before the one at `b`; refused where a Parallel
-    leaves their order to the solve."""
-    for (ga, ka), (gb, kb) in zip(a, b):
-        if ka != kb:
-            if isinstance(ga, Parallel):
-                raise ValueError(f"{_name(node)} could be introduced first by either of two parallel animations: "
-                                 "add it with scene.add, or introduce it once")
-            return ka < kb
-    return False
-
-
-def _tween(node: Node, prop: str, **kw):
-    return Node.tween(node, prop, **kw)
-
-
-class _Compiler:
-    def __init__(self, scene: Scene, journal: _Journal):
-        self.s, self.core, self.j = scene, scene.core, journal
-        self.intervals: dict[int, T.Interval] = {}
-        self.pins: list[tuple[Item, object]] = []
-        self.cues: dict[tuple, T.Cue] = {}
-        self.present: set[int] = set()
-        stack = list(self.core.root.children)
-        while stack:
-            n = stack.pop()
-            self.present.add(id(n))
-            stack.extend(n.children)
-
-    # -- time ----------------------------------------------------------------
-    def compile(self) -> None:
-        root = self.s.timeline
-        if root is None:
-            return
-        if not isinstance(root, Item):
-            raise TypeError(f"scene.timeline is a Sequential, Parallel or animation, not {type(root).__name__}")
-        self.introductions(root)
-        iv = self.item(root)
-        if self.pinned(root):
-            iv = self.at(root, self.core.seq(self.hold(root), iv, label="hold"))
-        self.core.timeline = iv
-        for item, point in self.pins:
-            anchor, offset = self.point(point)
-            self.at(item, self.core.constrain(anchor, self.intervals[id(item)].start, lo=offset, hi=offset,
-                                              label=f"{type(item).__name__}.at"))
-
-    @staticmethod
-    def at(item: Item, made):
-        """`made` (an interval or constraint the compile made for `item`) at the author's line of `item`."""
-        made.site = item.site
-        return made
-
-    def introductions(self, root: Item) -> None:
-        """Finds, for each node no `scene.add` put on screen, the animation that introduces it
-        first. Children of a Sequential run in order; those of a Parallel have no order the
-        compile can know before the solve, so a node two of them could each introduce first
-        is refused until presence is placed in solved time (AD5's presence and paint slots)."""
-        first: dict[int, tuple] = {}
-
-        def walk(it: Item, path: tuple) -> None:
-            if isinstance(it, (Sequential, Parallel)):
-                for k, c in enumerate(it.items):
-                    walk(c, path + ((it, k),))
-            elif isinstance(it, Animation):
-                for top in it.introduces():
-                    stack = [top]  # introducing a node puts its whole subtree on screen
-                    while stack:
-                        n = stack.pop()
-                        stack.extend(n.children)
-                        if id(n) in self.present:
-                            continue
-                        if id(n) not in first or _earlier(path, first[id(n)][1], n):
-                            first[id(n)] = (it, path)
-
-        walk(root, ())
-        self.first = {k: v[0] for k, v in first.items()}
-
-    @staticmethod
-    def pinned(item: Item) -> bool:
-        return item._at is not None
-
-    def hold(self, item: Item) -> T.Interval:
-        """The implicit hold before a pinned `item`. Pinned at a cue or a time, it is an
-        empty group, all of whose length is a group's hold, so the solve stretches elastic
-        content anywhere before it first (K1.c ranks holds above weighted deviations).
-        Pinned to another item's start or end, it is a free wait: the pin follows that item,
-        and charging the wait as a hold would pull on the item's own length."""
-        if isinstance(item._at, TimePoint):
-            return self.at(item, self.core.beat(0, min=0, max=T.Flicks(INT64_MAX), weight=0, label="hold"))
-        return self.at(item, self.core.seq(label="hold"))
-
-    def item(self, item: Item) -> T.Interval:
-        if id(item) in self.intervals:
-            raise ValueError(f"a {type(item).__name__} appears twice in the timeline")
-        from palladion.narration.narration import Narration
-
-        if isinstance(item, Sequential):
-            parts = []
-            for c in item.items:
-                ivc = self.item(c)
-                if self.pinned(c):
-                    parts.append(self.hold(c))
-                parts.append(ivc)
-            iv = self.core.seq(*parts, label="Sequential")
-        elif isinstance(item, Parallel):
-            parts = []
-            for c in item.items:
-                ivc = self.item(c)
-                parts.append(self.at(c, self.core.seq(self.hold(c), ivc, label="hold")) if self.pinned(c) else ivc)
-            iv = self.core.par(*parts, label="Parallel")
-        elif isinstance(item, Narration):
-            self.own(item)
-            e = item.entry
-            if e is None:
-                from palladion.narration.narration import UnboundSpeech
-
-                raise UnboundSpeech([item])
-            iv = self.core.narration(e["blob"].removeprefix("sha256:"), size=e["size"],
-                                     duration_flicks=e["media"]["duration_flicks"], key=item.key,
-                                     label=item.key or item.asset_id)
-        elif isinstance(item, Animation):
-            iv = self.leaf(item)
-        else:
-            raise TypeError(f"{type(item).__name__} is not a timeline item")
-        iv.site = item.site
-        self.intervals[id(item)] = iv
-        if self.pinned(item):
-            self.pins.append((item, item._at))
-        return iv
-
-    def leaf(self, a: Animation) -> T.Interval:
-        label = a.key or type(a).__name__
-        if a.length[0] == "fixed":
-            iv = self.core.beat(a.length[1], label=label)
-        else:
-            _, lo, hi = a.length
-            iv = self.core.beat(lo, min=lo, max=T.Flicks(INT64_MAX) if hi is None else hi, weight=a.weight,
-                                label=label)
-        self.current = a
-        for m in a.introduces():
-            if self.first.get(id(m)) is a:
-                self.introduce(m, iv)
-        a.emit(self, iv)
-        for m in a.subjects():
-            if not self.on_screen(m):
-                raise ValueError(f"{type(a).__name__} acts on {_name(m)}, which is never on screen: add it with "
-                                 "scene.add, or introduce it first (FadeIn, ...)")
-        return iv
-
-    def on_screen(self, node: Node) -> bool:
-        return id(node) in self.present or id(node) in self.first
-
-    def own(self, narration):
-        if narration.scene is not self.s:
-            raise ValueError(f"narration {narration.asset_id!r} belongs to another scene: declare it with this "
-                             "scene's narrate()")
-        return narration
-
-    def point(self, p):
-        """The anchor a pin is written from and its offset in Flicks."""
-        from palladion.narration.narration import NarrationCue
-
-        if isinstance(p, TimePoint):
-            iv = self.intervals.get(id(p.item))
-            if iv is None:
-                raise ValueError(f"{p!r}: anchored to an item that is not in this scene's timeline")
-            return (iv.start if p.which == "start" else iv.end), T.Flicks(0)
-        if isinstance(p, NarrationCue):
-            n = self.own(p.narration)
-            if id(n) not in self.intervals:
-                raise ValueError(f"{p!r}: narration {n.asset_id!r} is not in this scene's timeline; add it, "
-                                 "so the speech plays where its words are cued")
-            # The word's offset on the frame grid, by the core's one rounding rule: the solve
-            # never rounds a hard bound, so a fractional frame here would be GRID_INFEASIBLE.
-            return self.intervals[id(n)].start, self.core.frame_offset(p.offset)
-        return self.cue(f"t={p}", T.to_flicks(p)), T.Flicks(0)
-
-    def cue(self, name: str, flicks: int) -> T.Cue:
-        key = (name, flicks)
-        if key not in self.cues:
-            self.cues[key] = self.core.cue(name, T.Flicks(flicks))
-        return self.cues[key]
-
-    # -- content ---------------------------------------------------------------
-    def node(self, node: Node) -> Node:
-        """A node a clip is about to be written on, journaled so the scene is left as it was."""
-        self.j.touch(node)
-        return node
-
-    def introduce(self, node: Node, interval: T.Interval) -> None:
-        """Puts `node` on screen from the start of `interval` (AD5's presence): a node no
-        `scene.add` put there joins the scene's root, hidden until then."""
-        if id(node) in self.present:
-            return
-        if node.parent is not None:
-            raise ValueError(f"{node.type_name} is inside a {node.parent.type_name} that is not in the scene: "
-                             "add its container to the scene")
-        self.node(node)
-        self.core.root.add(node)
-        # Presence is a constant step to 1 at the introduction. A constant authored base is
-        # ANDed into it (exact); an authored expression is M3's live presence's to combine.
-        authored = node.visible
-        step = authored if isinstance(authored, float) else 1.0
-        node.visible = 0.0
-        self.tween(node, "visible", start=step, to=step, during=interval)
-        stack = [node]
-        while stack:
-            n = stack.pop()
-            self.present.add(id(n))
-            stack.extend(n.children)
-
-    def tween(self, node: Node, prop: str, **kw):
-        """A tween on `node` for the animation being compiled, at its author's line."""
-        return self.at(self.current, _tween(self.node(node), prop, **kw))
-
-    def spring(self, node: Node, prop: str, **kw):
-        return self.at(self.current, Node.spring(self.node(node), prop, **kw))
-
 
 __all__ = ["Scene"]

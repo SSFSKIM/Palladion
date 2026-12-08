@@ -102,25 +102,41 @@ def test_the_scene_follows_families_changed_after_add() -> None:
 
 
 def test_a_spring_of_several_nodes_is_not_available_yet() -> None:
+    from palladion.timeline import Sequential
+
+    def compiled(m):
+        s = Scene()
+        s.add(m)
+        s.timeline = Sequential(SpringTo(m, (1, 0), stiffness=100, damping=20))  # written: no family walk
+        s.to_wire()
+
+    with pytest.raises(NotImplementedError, match="VGroup.*is not available yet"):
+        compiled(VGroup(tri("a"), tri("b")))
     a, b = tri("a"), tri("b")
-    with pytest.raises(NotImplementedError, match="VGroup is not available yet"):
-        SpringTo(VGroup(a, b), (1, 0), stiffness=100, damping=20)
     a.add(b)
     with pytest.raises(NotImplementedError, match="not available yet"):
-        SpringTo(a, (1, 0), stiffness=100, damping=20)
-    SpringTo(InWorld(tri(), tri()), (1, 0), stiffness=100, damping=20)  # an owner is one node
+        compiled(a)
+    compiled(InWorld(tri(), tri()))  # an owner is one node
+    with pytest.raises(TypeError, match="Mobject\\(node\\)"):
+        SpringTo(a.node, (1, 0), stiffness=100, damping=20)
 
 
 def test_a_spring_is_checked_again_when_the_family_has_grown() -> None:
     from palladion.timeline import Sequential
 
+    from palladion.ir.diagnostics import DiagnosticError
+
     a, b = tri("a"), tri("b")
     s = Scene()
     s.add(a, b)
-    s.timeline = Sequential(SpringTo(a, (1, 0), stiffness=100, damping=20))
+    spring = SpringTo(a, (1, 0), stiffness=100, damping=20)
     a.add(b)  # live: the spring would now leave b behind
+    s.timeline = Sequential(spring)
     with pytest.raises(NotImplementedError, match="not available yet"):
         s.to_wire()
+    # once the timeline has the family, a change of its members is refused at its line
+    with pytest.raises(DiagnosticError, match=r"BASE_EDIT_AFTER_TIMELINE.*FadeIn\(x\)"):
+        a.add(tri("c"))
 
 def boxes():
     from palladion.mobject import RecordedBoxes
