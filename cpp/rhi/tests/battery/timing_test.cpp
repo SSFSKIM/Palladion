@@ -188,7 +188,7 @@ uint64_t median(std::vector<uint64_t> v) {
 // Metal the command buffer's own timestamp read a load at 0.0074 to 0.016 of its time, and four times a load at about
 // twice. What a correct pair reads moves too, with no defect: the GPU's clock follows its load (one load read 2.2,
 // 1.3, then 0.7 ms as the clock rose), and other processes' GPU work, time-sliced in, adds to a reading (under a
-// competing load on the macbook, one load of a series read 0.41 of the series' median, and twice the load's least
+// competing load on the M1 Max, one load of a series read 0.41 of the series' median, and twice the load's least
 // reading 0.68 of the load's). So each bound sits an order of magnitude from the defect's reading and several times
 // beyond what external load did: the cases judge only what the defect breaks by orders of magnitude.
 
