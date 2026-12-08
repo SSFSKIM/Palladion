@@ -101,6 +101,9 @@ class AnimationGroup(Animation):
     def removes(self):
         return [m for a in self.animations for m in a.removes()]
 
+    def places(self):
+        return [p for a in self.animations for p in a.places()]
+
     def _handles(self) -> list:
         return [m for a in self.animations for m in a._handles()]
 
@@ -276,6 +279,9 @@ class Succession(AnimationGroup):
 
     def removes(self):
         return [m for a in self.animations for m in a.removes()]
+
+    def places(self):
+        return [p for a in self.animations for p in a.places()]
 
     def _groupable(self) -> bool:
         return False

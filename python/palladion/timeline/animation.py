@@ -16,8 +16,9 @@ implicit hold, so fixed content plays at its speed and then holds.
 things, both about handles and nodes, never about time:
 
 - *presence* (AD5): `introduces()` (on screen from its start), `introduces_at_end()`
-  (on screen from its end, each with the handle whose paint slot it takes, or None)
-  and `removes()` (off screen from its end);
+  (on screen from its end, each with the handle whose paint rank it takes, or None),
+  `removes()` (off screen from its end) and `places()` (to the front or back of the
+  paint order at its start);
 - *change*: `changes()`, a list of `Change`: per node and property, the value as a
   function of the animation's linear progress `p` (an expression in [0, 1]) and of the
   property's current value when the animation starts (AD7). A value may read other
@@ -183,11 +184,17 @@ class Animation(Item):
 
     def introduces_at_end(self):
         """`(handle, source)` pairs this animation puts on screen at its end, each taking
-        `source`'s paint slot (a morph's target), or a new last slot when `source` is None."""
+        `source`'s paint rank (a morph's target), or the top when `source` is None."""
         return ()
 
     def removes(self):
         """The handles this animation takes off screen at its end."""
+        return ()
+
+    def places(self):
+        """`(handle, "front" | "back")` pairs this animation moves, at its start, to the top
+        or the bottom of the paint order among nodes of its `z_index` (Manim's
+        `bring_to_front` and `bring_to_back`)."""
         return ()
 
     # -- change (AD7) ------------------------------------------------------------------

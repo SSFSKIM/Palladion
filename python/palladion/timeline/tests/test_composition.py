@@ -126,10 +126,113 @@ def test_paint_order_is_the_order_of_first_introduction_in_the_tree() -> None:
     x, y, z, w = subject("x"), subject("y"), subject("z"), subject("w")
     s = TL.Scene(fps=30)
     s.add(x, y)
-    # x introduced again keeps its slot (a named difference: Manim moves it to the top);
     # w is pinned before z in time but comes after it in the tree
-    s.timeline = TL.Sequential(TL.Parallel(Show(z).at(3.0), Show(w).at(1.0)), Hide(x), Show(x))
+    s.timeline = TL.Sequential(TL.Parallel(Show(z).at(3.0), Show(w).at(1.0)))
     assert root_order(s) == ["x", "y", "z", "w"]
+
+
+# -- paint order on re-placement (AD5): z_index first, then the tree order of each node's
+# latest placement --------------------------------------------------------------------------
+class BringToBack(Animation):
+    """A placement at the bottom, as Manim's `Scene.bring_to_back` (V5 names the item)."""
+
+    def __init__(self, *mobjects, **kw):
+        super().__init__(*mobjects, run_time=0, **kw)
+
+    def places(self):
+        return [(m, "back") for m in self.mobjects]
+
+
+def painted(color):
+    from .test_animate import square
+
+    return square().set_fill(color, opacity=1.0).set_stroke(width=0)
+
+
+def paint_order(pld_ir, frame: int) -> list[str]:
+    """The colours the engine draws at `frame`, bottom first, by their strongest channel."""
+    import json
+    import struct
+    import subprocess
+
+    out = subprocess.run([pld_ir.exe, "snapshot", str(pld_ir.tmp / "scene.pldn"), "--frame", str(frame)],
+                         capture_output=True, text=True, check=True)
+    names = []
+    for d in json.loads(out.stdout)["overlay"]["steps"][0]["draws"]:
+        c = d["paint"]["value"]["color"]
+        rgb = [struct.unpack(">f", bytes.fromhex(c[k].removeprefix("f32:")))[0] for k in "xyz"]
+        names.append("rgb"[rgb.index(max(rgb))])
+    return names
+
+
+def z_writes(model, key: str) -> tuple:
+    i = model.node(key)
+    return model.base.get((i, P.ZIndex), (0.0,))[0], [c.end[0] for c in model.clips(i, P.ZIndex)]
+
+
+def test_a_node_placed_again_writes_its_new_rank_at_that_instant() -> None:
+    x, y = subject("x"), subject("y")
+    s = TL.Scene(fps=30)
+    s.add(x, y)
+    s.timeline = TL.Sequential(TL.Wait(1), Show(x))
+    model = Model(s.to_wire())
+    (x0, xs), (y0, ys) = z_writes(model, "x"), z_writes(model, "y")
+    assert x0 < y0 and ys == [] and len(xs) == 1 and xs[0] > y0
+    assert x.z_index == 0  # the handle reads back what its author wrote
+
+
+def test_a_scene_placed_once_writes_no_ranks() -> None:
+    x, y = subject("x"), subject("y")
+    s = TL.Scene(fps=30)
+    s.add(x)
+    s.timeline = TL.Sequential(Show(y))
+    model = Model(s.to_wire())
+    assert all((model.node(k), P.ZIndex) not in model.base and not model.clips(model.node(k), P.ZIndex)
+               for k in ("x", "y"))
+
+
+def test_placing_again_a_node_whose_z_index_is_an_expression_is_refused() -> None:
+    t = M.ValueTracker(0)
+    x, y = subject("x"), subject("y")
+    x.node.z_index = t.value
+    s = TL.Scene(fps=30)
+    s.add(x, y)
+    s.timeline = TL.Sequential(TL.Wait(1), Show(y))
+    with pytest.raises(NotImplementedError, match="z_index"):
+        s.to_wire()
+
+
+@pytest.mark.parametrize("case", ["again", "after removal", "z_index", "to back", "tree order"])
+def test_the_engine_paints_in_the_order_of_latest_placement(pld_ir, case) -> None:
+    from palladion.theme.colors import BLUE, GREEN, RED
+
+    r, g, b = painted(RED), painted(GREEN), painted(BLUE)
+    s = TL.Scene(fps=30)
+    if case == "again":  # adding what is on screen moves it to the top
+        s.add(r, g)
+        s.timeline = TL.Sequential(TL.Wait(1), Show(r), TL.Wait(1))
+        want = {15: "rg", 29: "rg", 30: "gr", 45: "gr"}
+    elif case == "after removal":
+        s.add(r, g)
+        s.timeline = TL.Sequential(TL.Wait(1), Hide(r), Show(r), TL.Wait(1))
+        want = {15: "rg", 45: "rg", 60: "gr", 75: "gr"}  # Hide removes at its end, where Show begins
+    elif case == "z_index":  # z_index sorts first, whatever the placements
+        b.set_z_index(-1)
+        s.add(r, g, b)
+        s.timeline = TL.Sequential(TL.Wait(1), Show(r), Show(b), TL.Wait(1))
+        want = {15: "brg", 45: "bgr", 75: "bgr"}
+    elif case == "to back":
+        s.add(r, g, b)
+        s.timeline = TL.Sequential(TL.Wait(1), BringToBack(b), TL.Wait(1), Show(b), TL.Wait(1))
+        want = {15: "rgb", 30: "brg", 45: "brg", 75: "rgb"}
+    else:  # ranks follow the tree, not the solved times
+        s.add(g, r)
+        s.timeline = TL.Sequential(TL.Parallel(Show(r).at(2.0), Show(g).at(1.0)), TL.Wait(1))
+        want = {15: "gr", 45: "rg", 75: "rg"}
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    assert {f: "".join(paint_order(pld_ir, f)) for f in want} == want
+    assert b.z_index == (-1 if case == "z_index" else 0)
 
 
 def test_until_stretches_elastic_content_to_its_point(pld_ir) -> None:

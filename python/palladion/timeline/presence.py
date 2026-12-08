@@ -10,14 +10,17 @@ introduction a step at its start (where the node is also removed, a span of its 
 so a removal at that instant comes first), events that the tree places at one
 instant merged in Manim's order (what ends, then what begins).
 
-**Paint order** (AD5) is the order of first introduction in the tree, always: what
-`scene.add` put on screen, in its order, then each node the timeline introduces, at its
-first introduction in the tree's order, a morph's target in its source's slot. It never
-depends on a pin's value or on solved times; authors change it with `z_index` (which the
-engine sorts before slots) and Manim's order methods. Named differences: a node introduced
-again keeps its slot (Manim's `add` moves it to the top), and a later member of a
-`Succession` inside a group keeps its tree place (Manim sets it up when it becomes
-active, above the group's other introductions).
+**Paint order** (AD5): at every frame, `z_index` first, then the tree order of each
+node's latest placement at or before the frame. A placement is what `scene.add` put on
+screen (in its order), an introduction (again, or of what is on screen: Manim's `add`
+moves it to the top), a bring to front or back (`Item.places`); a morph's target takes its
+source's rank. Ranks never depend on a pin's value or on solved times. The root's children
+are in the order of first placement; where a node is placed twice, ranks are written into
+`z_index` (`placement_ranks`). Named differences: a later member of a `Succession` inside
+a group keeps its tree place (Manim sets it up when it becomes active, above the group's
+other introductions); inside an owner (the glyphs of a typeset node) `z_index` orders
+among that owner's children only; and an item introduced while its owner is on screen
+stays in its owner's order (Manim adds it to the scene again, drawn on top).
 """
 
 from __future__ import annotations
@@ -144,8 +147,19 @@ class PresenceMixin:
                 for x in _subtree(n):
                     posed_at[id(x)] = min(posed_at.get(id(x), end_order), end_order)
 
+        # Placements (paint order, AD5): (order in the tree, node under the root, "top", "back"
+        # or the source whose rank a morph's target takes, event); those before the timeline
+        # first, in `scene.add`'s order.
+        placements: list[tuple] = [(-1, c, "top", None) for c in self.core.root.children if id(c) in self.present]
+
+        def place(n: Node, how, item: Item, iv, which: str, order: int) -> None:
+            placements.append((order, n, how, _Event(0.0, iv, which, item, order)))
+
         def introduce(h, item: Item, iv, which: str, order: int, source=None) -> None:
             for top in family_nodes([h], type(item).__name__):
+                if top.parent is None or top.parent is self.core.root:
+                    src = family_nodes([source], type(item).__name__) if source is not None else []
+                    place(top, src[0] if src else "top", item, iv, which, order)
                 for n in _subtree(top):  # introducing a node introduces what it owns
                     if n is not top and posed_at.get(id(n), order) > order:
                         continue
@@ -162,6 +176,8 @@ class PresenceMixin:
                     top_a = a
                     a = a.parent
                     if a is None or a is self.core.root:
+                        if id(top_a) not in slots and id(top_a) not in self.present:  # its first placement only
+                            place(top_a, "top", item, iv, which, order)
                         slots.setdefault(id(top_a), (order, len(slots)))
 
         def remove(h, item: Item, iv, order: int) -> None:
@@ -176,6 +192,11 @@ class PresenceMixin:
                 introduce(h, item, end_iv, "end", end_order, source)
             for h in item.removes():
                 remove(h, item, end_iv, end_order)
+            for h, how in item.places():
+                for n in family_nodes([h], type(item).__name__):
+                    while n.parent is not None and n.parent is not self.core.root:
+                        n = n.parent
+                    place(n, "top" if how == "front" else "back", item, start_iv, "start", start_order)
 
         # Which nodes keep their own visibility: an introduced top node, a removed node,
         # and every member of an owner brought on as a frame only (each waits for its own
@@ -205,7 +226,70 @@ class PresenceMixin:
         for nid in own:
             self.write_presence(targets[nid], events[nid].events, nid in removed)
         self.paint_order(slots, after)
+        self.placement_ranks(placements)
         self.core.root.add(*self.presence_trackers)
+
+    def placement_ranks(self, placements: list) -> None:
+        """Paint order at every frame (AD5): `z_index` first, then the tree order of each
+        node's latest placement at or before the frame (an introduction, an introduction
+        again, an introduction of what is on screen, a bring to front or back). Where no
+        node is placed twice, the order of the root's children says it (`paint_order`).
+        Else each placement takes a rank in the tree's order (to the back below every rank
+        before it; a morph's target its source's), and a node's `z_index` is written as
+        `index · (placements + 1) + rank` with `index` its authored `z_index` among the
+        scene's distinct ones: the base value, then a step at each later placement. The
+        engine sorts siblings by `z_index`, stably over the root's children."""
+        from palladion import expr as X
+
+        placements.sort(key=lambda p: p[0])  # stable: in the tree's order
+        backs = sum(1 for p in placements if p[2] == "back")
+        ranks: dict[int, list] = {}
+        latest: dict[int, int] = {}
+        nodes: dict[int, Node] = {}
+        tops = back = 0
+        for _, n, how, ev in placements:
+            if how == "back":
+                back += 1
+                r = backs - back
+            elif isinstance(how, Node) and id(how) in latest:
+                r = latest[id(how)]
+            else:
+                r = backs + tops
+                tops += 1
+            latest[id(n)] = r
+            nodes[id(n)] = n
+            ranks.setdefault(id(n), []).append((r, ev))
+        if all(len(v) == 1 for v in ranks.values()):
+            return
+        z = {}
+        for nid, n in nodes.items():
+            v = n.base("z_index")
+            if isinstance(v, X.Expr) and v.op != X.Op.Const:
+                raise NotImplementedError(
+                    f"{_name(n)}: its z_index is an expression, and the scene places a node again (an introduction "
+                    "again, an introduction of what is on screen, a bring to front or back): its place among nodes "
+                    "of equal z_index is written into z_index, which an expression's value would cross. Give it a "
+                    "number, or introduce each node once")
+            z[nid] = float(v.value if isinstance(v, X.Expr) else v)
+        index = {v: k for k, v in enumerate(sorted(set(z.values())))}
+        width = len(placements) + 1
+        for nid, writes in ranks.items():
+            n = nodes[nid]
+            base = index[z[nid]] * width
+            by_instant: dict = {}
+            for r, ev in writes:  # one write per instant the tree names: the latest in the tree
+                key = ("before", None) if ev is None else self.canonical(ev)
+                by_instant.pop(key, None)
+                by_instant[key] = (r, ev)
+            (first, _), *later = by_instant.values()
+            n.z_index = float(base + first)
+            for r, ev in later:
+                self.current = ev.item
+                point = ev.interval.start if ev.which == "start" else ev.interval.end
+                step = self.core.beat(0, label="placement", site=ev.item.site)
+                self.core.constrain(point, step.start, lo=0, hi=0, label="placement", site=ev.item.site)
+                n.tween("z_index", start=float(base + r), to=float(base + r), during=step, site=ev.item.site)
+            self.current = None
 
     def presence_target(self, node: Node, authored, present: bool) -> tuple:
         """Where `node`'s presence is written, as `(node, property, value of present,
