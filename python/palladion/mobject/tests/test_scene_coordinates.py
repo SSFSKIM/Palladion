@@ -352,42 +352,61 @@ def test_a_path_edit_keeps_a_container_items_offset(edit_id, edit) -> None:
     assert np.allclose(item.points, free.points), edit_id
 
 
-def _drawn(handle, xy) -> np.ndarray:
-    """Where the package draws a node's 2D point: through its node's transform and its owners'."""
-    from palladion.mobject.frame import linear_of
-
-    p, n = np.array([xy[0], xy[1], 0.0]), handle.node
-    while n is not None and n.type_name != "Scene":
-        p = linear_of(n) @ p + np.array([float(c) for c in n.translation])
-        n = n.parent
-    return p
+def _line() -> VMobject:
+    return VMobject().set_points_as_corners([ORIGIN, RIGHT])
 
 
-def test_a_paths_depth_in_an_in_world_plane_is_drawn_where_it_reads() -> None:
+def _quarter_about_x(m):
+    m.node.rotation = (2 ** -0.5, 0.0, 0.0, 2 ** -0.5)
+    return m
+
+
+@pytest.mark.parametrize("make", [
+    lambda: _line().shift(OUT),  # the points' depth (the reviewer's repro: an owner turned about UP showed none)
+    lambda: _line().rotate(0.3, UP),  # points that leave the plane
+    lambda: setattr((p := _line()).node, "translation", (0.0, 0.0, 1.0)) or p,  # the node's depth
+    lambda: _quarter_about_x(_line()),  # a node turned out of the plane
+], ids=["points", "turned-points", "translation", "turned-node"])
+def test_a_depth_on_an_in_world_plane_is_refused_at_the_hand_over(make) -> None:
+    # The evaluator draws a plane's content by each node's x and y, then the plane's
+    # transform: a depth there is not drawn, while every read measures it.
     from palladion.timeline import Scene
 
-    p = VMobject().set_points_as_corners([ORIGIN, RIGHT]).shift(OUT)
-    w = InWorld(p)
-    w.rotate(PI / 2, UP, about_point=ORIGIN)
     s = Scene()
-    s.add(w)
-    s._hand_over()
-    assert np.allclose(w.get_center(), (1, 0, -0.5))
-    xy = p.node.points.reshape(-1, 2)
-    assert np.allclose((_drawn(p, xy[0]) + _drawn(p, xy[-1])) / 2, w.get_center())
-    s._hand_over()  # again: nothing moves
-    assert np.allclose((_drawn(p, xy[0]) + _drawn(p, xy[-1])) / 2, w.get_center())
-
-
-def test_a_path_that_leaves_its_in_world_plane_is_refused_at_the_hand_over() -> None:
-    from palladion.timeline import Scene
-
-    def turned():
-        return VMobject().set_points_as_corners([ORIGIN, RIGHT]).rotate(0.3, UP)
-
-    s = Scene()
-    s.add(turned())
+    s.add(make())
     s._hand_over()  # on screen the depth is not drawn, as Manim's camera drops it
-    s.add(InWorld(turned()))
-    with pytest.raises(ValueError, match="leave the plane"):
+    w = InWorld(make())
+    w.rotate(PI / 2, UP, about_point=ORIGIN)
+    s.add(w)
+    with pytest.raises(ValueError, match="an InWorld of its own, placed at that depth"):
         s._hand_over()
+
+
+def test_a_typeset_depth_on_an_in_world_plane_is_refused() -> None:
+    from palladion.mobject import RecordedBoxes, using_measure_provider
+    from palladion.text import Text
+    from palladion.timeline import Scene
+
+    with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 2.0, 0.75))):
+        s = Scene()
+        s.add(InWorld(Text("a").shift(OUT)))
+        with pytest.raises(ValueError, match="InWorld of its own"):
+            s._hand_over()
+
+
+def test_a_flat_path_on_an_in_world_plane_keeps_its_node_transform_at_the_hand_over() -> None:
+    # What clips and expressions act on is the node's transform: the hand-over reads the
+    # depth without folding it into the points.
+    from palladion import expr as X
+    from palladion.timeline import Scene
+
+    p = _line()
+    before = p.points.copy()
+    p.node.translation = (2.0, 0.0, 0.0)
+    q = _line()
+    q.node.angle = X.time()
+    s = Scene()
+    s.add(InWorld(p, q))
+    s.to_wire()
+    assert p.node.translation == (2.0, 0.0, 0.0) and np.array_equal(p._pts, before)
+    assert q.node.angle is not None and np.array_equal(q._pts, before)

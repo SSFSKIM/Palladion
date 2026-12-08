@@ -19,9 +19,9 @@ The node is a core `Path` whose verbs and 2D points are written from the control
 points on every edit: a move to each subpath's start, a cubic per curve, and a close
 where a subpath ends where it began, as Cairo is told. Reading `points` gives the
 constant array; assigning it is a Manim idiom (`MANIM_IDIOM`, compat/). On screen
-the depth is not drawn, as Manim's camera drops it; in an in-world plane, where it
-is, the hand-over gives a flat path's depth to its node and refuses one that leaves
-the plane.
+the depth is not drawn, as Manim's camera drops it; on an in-world plane, which
+draws its content flat, a path with depth is refused at the hand-over
+(`embed.refuse_off_plane`).
 
 **How a class declares itself (Z4).** A shape class subclasses `VMobject`, passes its
 style defaults to `super().__init__` as Manim's classes do, and builds its points
@@ -37,7 +37,7 @@ from __future__ import annotations
 import numpy as np
 
 from palladion.compat import idioms
-from palladion.core import Node, Path
+from palladion.core import Path
 from palladion.ir import schema_fb as fb
 from palladion.theme import constants as C
 from palladion.theme.colors import BLACK
@@ -52,7 +52,6 @@ from .vector import VectorFamily
 from .values import as_point, fold, is_expr, pack, point, split_constant, static
 
 V = fb.PathVerb
-_PLANAR_IN_WORLD = Node.EMBEDDINGS["planar_in_world"]
 _NONE3 = (None, None, None)
 
 
@@ -369,37 +368,8 @@ class VMobject(VectorFamily, Mobject):
         self._T = tuple(T)
         self._lower_to_node()
 
-    def _in_world(self) -> bool:
-        """Whether an in-world plane holds the node, so its depth is drawn (on screen it is
-        not, as Manim's camera drops it)."""
-        n = self.node.parent
-        while n is not None:
-            if n.embedding == _PLANAR_IN_WORLD:
-                return True
-            n = n.parent
-        return False
-
-    def _hand_over(self) -> None:
-        """The node draws the points' x and y only. In an in-world plane, a path whose
-        points share one depth gets it as its node's translation, so what is drawn under
-        the plane's transform is what reads say; one whose points leave the plane is
-        refused, naming the rewrite (reads would measure a path the package does not draw)."""
-        if len(self._pts) == 0 or not self._in_world():
-            return
-        if not self._in_layout():
-            self._fold()
-        z = self._pts[:, 2]
-        if not z.any():
-            return
-        if np.ptp(z) > 1e-9 or not _identity(self.node):
-            raise ValueError(f"{self!r} is drawn in an in-world plane, and its points leave the plane (their depths "
-                             f"run from {np.min(z):g} to {np.max(z):g}): a path there is flat; turn the InWorld rather "
-                             "than the path, or put the path in an InWorld of its own")
-        depth = float(np.mean(z))
-        self._pts = self._pts.copy()
-        self._pts[:, 2] = 0.0
-        t = self.node.translation
-        self.node.translation = (t[0], t[1], add(t[2], depth))
+    def _own_depths(self) -> np.ndarray:
+        return self._pts[:, 2]
 
     def _repeat_points(self, count: int) -> None:
         self._set_points(np.concatenate([self._points] * count))

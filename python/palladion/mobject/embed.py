@@ -2,19 +2,68 @@
 
 Its children lie on its plane, placed by its transform (the schema's PlanarInWorld
 embedding): it owns them, as a core group node, and is a rigid owner, so its base
-edits place the plane. Any 2D content outside an `InWorld` is Screen content: drawn
+edits place the plane. The evaluator draws what a plane holds flat: each node under
+it by the x and y of its transform, then the plane's. A depth in the plane's
+coordinates (a path's points, a node's translation or a turn out of the plane) is not
+drawn, so the hand-over refuses it (`refuse_off_plane`), naming the rewrite: an
+`InWorld` of its own placed at that depth. Any 2D content outside an `InWorld` is Screen content: drawn
 in frame units over the scene and display-referred, which is the core's default.
 """
 
 from __future__ import annotations
 
-from palladion.core import Group
+import numpy as np
 
+from palladion.core import Group, Node
+
+from .frame import quaternion_matrix
 from .handle import Mobject
 from .owner import Owner
+from .values import fold, is_expr
+
+_PLANAR_IN_WORLD = Node.EMBEDDINGS["planar_in_world"]
 
 
 class InWorld(Owner):
     def __init__(self, *children: Mobject, key: str | None = None):
         super().__init__(Group(key=key, type_name="InWorld",
                                embedding="planar_in_world"), *children)
+
+
+def _card_above(node):
+    """The in-world card whose plane `node` lies on, or None: the nearest node above it
+    that sets PlanarInWorld (a node that sets it itself is a card, placed in 3D)."""
+    if node.embedding == _PLANAR_IN_WORLD:
+        return None
+    n = node.parent
+    while n is not None:
+        if n.embedding == _PLANAR_IN_WORLD:
+            return n
+        n = n.parent
+    return None
+
+
+def refuse_off_plane(handle) -> None:
+    """At the hand-over: refuses a handle on an in-world plane whose node or own points
+    have a depth in the plane's coordinates, which the evaluator would not draw while
+    every read measures it."""
+    node = handle.node
+    card = None if node is None else _card_above(node)
+    if card is None:
+        return
+    R = quaternion_matrix(node.rotation)
+    tz, sz = fold(node.translation[2]), fold(node.scale[2])
+    pz = handle._own_depths()
+    if abs(R[2, 0]) > 1e-12 or abs(R[2, 1]) > 1e-12:
+        why = "its node is turned out of the plane"
+    elif is_expr(tz) or (len(pz) and np.any(pz) and is_expr(sz)):
+        why = "its depth varies with an expression"
+    else:
+        z = R[2, 2] * float(sz) * pz + tz if len(pz) else np.array([tz])
+        if not np.any(np.abs(z) > 1e-9):
+            return
+        why = f"its depth runs from {np.min(z):g} to {np.max(z):g}" if np.ptp(z) > 1e-9 else f"its depth is {z[0]:g}"
+    raise ValueError(f"{handle!r} lies on the in-world plane of {card.type_name} {card.key or ''}".rstrip()
+                     + f", and {why} there: a plane draws what it holds flat (each node by its x and y), so that "
+                     "depth would not be drawn: put it in an InWorld of its own, placed at that depth, with its "
+                     "points and its node's translation at depth 0")

@@ -266,12 +266,16 @@ class Scene:
         """Settles the scene's tree (every owner's members and the root's children, from
         the handles as they stand now), then what a handle leaves until it is needed (a
         typeset node's centring on its ink box), for every handle the scene was given
-        or the timeline names."""
+        or the timeline names; then refuses a depth an in-world plane would not draw."""
+        from palladion.mobject.embed import refuse_off_plane
         from palladion.mobject.membership import reachable
 
         self._sync_root()
-        for m in reachable(list(self._handles) + self._timeline_handles()):
+        handles = reachable(list(self._handles) + self._timeline_handles())
+        for m in handles:
             m._hand_over()
+        for m in handles:
+            refuse_off_plane(m)
 
     def write_wire(self, path) -> None:
         data = self.to_wire()

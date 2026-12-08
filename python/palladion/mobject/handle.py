@@ -308,6 +308,11 @@ class Mobject(Placement, StyleMixin):
     def _hand_over(self) -> None:
         """Settles, before the scene is compiled, what this handle left until needed."""
 
+    def _own_depths(self) -> np.ndarray:
+        """The depths of the points this handle's node draws, in the node's coordinates
+        (none of its own here): what `embed.refuse_off_plane` checks on an in-world plane."""
+        return np.zeros(0)
+
     # -- pickling: the links to parents are weak, and are made again from the members -----
     def __getstate__(self):
         state = dict(self.__dict__)
