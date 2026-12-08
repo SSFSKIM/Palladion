@@ -20,7 +20,9 @@ Differences from Manim, both because a layout here is baked into the package:
   networkx iterates sets of vertices in `planar` and `partite`, so in Manim such a
   graph is laid out differently from run to run; here it gets the layout Manim gives
   the same graph on numbered vertices. Vertices that are numbers, or tuples of
-  numbers, go to networkx as they are and get Manim's positions.
+  numbers, go to networkx as they are and get Manim's positions. A set of vertices
+  given as an argument (a part of `partitions` or of `nlist`, say) is taken in the
+  order of `vertices`, for the same reason.
 - `kamada_kawai`, `spectral` on a graph with a repeated eigenvalue, and `spring` run
   long are numerical solutions whose digits depend on the host's linear algebra, in
   Manim as here (the same library versions on two hosts differed by up to 7.8e-4 on
@@ -173,36 +175,51 @@ def _hash_stable(v) -> bool:
     return v is None or (isinstance(v, numbers.Number) and v == v)
 
 
+def _in_vertex_order(config: dict, place: dict) -> dict:
+    """`config` with every set of vertices it holds (a part of `partitions`, `nlist` or
+    `subset_key`, or `fixed`) made a list in the order of `vertices`. networkx walks such a
+    set in its hash table's order, which for names changes with the process and for
+    numbers with the order they were put in."""
+
+    def ordered(vs):
+        return sorted(vs, key=lambda v: place.get(v, len(place))) if isinstance(vs, (set, frozenset)) else vs
+
+    out = dict(config)
+    for key in ("partitions", "nlist"):
+        if out.get(key) is not None:
+            out[key] = [ordered(vs) for vs in out[key]]
+    if out.get("fixed") is not None:
+        out["fixed"] = ordered(out["fixed"])
+    if isinstance(out.get("subset_key"), Mapping):
+        out["subset_key"] = {layer: ordered(vs) for layer, vs in out["subset_key"].items()}
+    return out
+
+
 def _numbered(config: dict, index: dict) -> dict:
     """`config` with the vertices it names replaced by their numbers: Manim's
     `partitions` and `root_vertex`, and networkx's `nlist`, `fixed`, `pos`, `dist` and a
-    `subset_key` given as a dictionary of layers. A list stays a list in its order and a
-    set a set, so the numbered graph is given exactly what the named one was (a set of
-    numbers is walked in the same order in every process). A `pos` or `dist` may name
-    what the graph lacks, as networkx allows: such a key gets a number past the vertices,
-    since `spring` reads the range of every position it is given."""
+    `subset_key` given as a dictionary of layers. A `pos`, `dist` or `fixed` may name
+    what the graph lacks, as networkx allows: such a key gets a number past the
+    vertices, since `spring` reads the range of every position it is given."""
     index = dict(index)
 
     def number(v):
         return index.setdefault(v, len(index))
 
-    def part(vs):
-        return {index[v] for v in vs} if isinstance(vs, (set, frozenset)) else [index[v] for v in vs]
-
     out = dict(config)
     for key in ("partitions", "nlist"):
         if out.get(key) is not None:
-            out[key] = [part(vs) for vs in out[key]]
+            out[key] = [[index[v] for v in vs] for vs in out[key]]
     if out.get("root_vertex") is not None:
         out["root_vertex"] = index[out["root_vertex"]]
-    if out.get("fixed") is not None:
-        out["fixed"] = part(out["fixed"])
     if isinstance(out.get("pos"), Mapping):
         out["pos"] = {number(v): p for v, p in out["pos"].items()}
     if isinstance(out.get("dist"), Mapping):
         out["dist"] = {number(u): {number(v): d for v, d in row.items()} for u, row in out["dist"].items()}
+    if out.get("fixed") is not None:
+        out["fixed"] = [number(v) for v in out["fixed"]]
     if isinstance(out.get("subset_key"), Mapping):
-        out["subset_key"] = {layer: part(vs) for layer, vs in out["subset_key"].items()}
+        out["subset_key"] = {layer: [index[v] for v in vs] for layer, vs in out["subset_key"].items()}
     return out
 
 
@@ -276,9 +293,11 @@ def graph_layout(vertices: Sequence[Hashable], edges: Sequence[tuple[Hashable, H
                 raise TypeError(f"layout_config's seed is a whole number, not {type(seed).__name__}: a layout is "
                                 "baked into the package, so it cannot draw from a generator that the process holds")
             config["seed"] = 0 if seed is None else int(seed)
+        place = {v: i for i, v in enumerate(vertices)}
+        config = _in_vertex_order(config, place)
         name = {v: v for v in vertices}
         if not all(_hash_stable(v) for v in vertices):
-            name = {v: i for i, v in enumerate(vertices)}
+            name = place
             config = _numbered(config, name)
             edges = [(name[e[0]], name[e[1]], *e[2:]) for e in edges]
         g = _graph(name.values(), edges, directed)

@@ -122,12 +122,21 @@ def test_a_position_given_for_what_the_graph_lacks_counts_as_in_networkx():
     assert np.array_equal(named["b"], numbered[1])
 
 
-def test_a_set_of_named_vertices_is_the_set_of_their_numbers():
+def test_a_set_of_vertices_is_taken_in_the_order_of_the_vertices():
     names = list("abcdefghij")
-    named = graph_layout(names, [], "shell", layout_config={"nlist": [{"b", "i", "j"}, set(names) - {"b", "i", "j"}]})
+    inner = ["b", "i", "j"]
+    outer = [v for v in names if v not in inner]
+    want = graph_layout(names, [], "shell", layout_config={"nlist": [inner, outer]})
+    named = graph_layout(names, [], "shell", layout_config={"nlist": [set(inner), set(outer)]})
     numbered = graph_layout(list(range(10)), [], "shell",
-                            layout_config={"nlist": [{1, 8, 9}, set(range(10)) - {1, 8, 9}]})
-    assert all(np.array_equal(named[v], numbered[i]) for i, v in enumerate(names))
+                            layout_config={"nlist": [{9, 8, 1}, set(range(10)) - {1, 8, 9}]})
+    for i, v in enumerate(names):
+        assert np.array_equal(named[v], want[v]) and np.array_equal(numbered[i], want[v])
+
+
+def test_a_fixed_vertex_the_graph_lacks_is_passed_on_as_in_networkx():
+    graph_layout(["a", "b"], [("a", "b")], "spring",
+                 layout_config={"pos": {"a": [0.0, 0.0], "other": [5.0, 5.0]}, "fixed": ["a", "other"]})
 
 
 def test_a_vertex_that_is_nan_is_numbered_like_a_name():
@@ -227,6 +236,7 @@ def test_a_layout_is_the_same_in_every_process():
             "for name, kw in (('planar', {}), ('partite', {'partitions': [['root'], ['a', 'b']]}), ('spring', {}),\n"
             "                 ('kamada_kawai', {}), ('circular', {}), ('layered', {}),\n"
             "                 ('partite', {'partitions': [{'root', 'leaf'}, {'a', 'b', 'c'}]}),\n"
+            "                 ('shell', {'layout_config': {'nlist': [{'b', 'c', 'alone'}, {'root', 'a', 'leaf'}]}}),\n"
             "                 ('partite', {'partitions': [['root']],\n"
             "                              'layout_config': {'subset_key': {0: {'root', 'c'}, 1: {'a', 'b', 'leaf', 'alone'}}}})):\n"
             "    p = graph_layout(vs, es, name, **kw)\n"
@@ -236,4 +246,4 @@ def test_a_layout_is_the_same_in_every_process():
     for seed in ("1", "2", "3"):
         env = {**__import__("os").environ, "PYTHONHASHSEED": seed}
         runs.append(subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True, env=env).stdout)
-    assert runs[0] == runs[1] == runs[2] and len(runs[0].split()) == 8
+    assert runs[0] == runs[1] == runs[2] and len(runs[0].split()) == 9
