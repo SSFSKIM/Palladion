@@ -21,6 +21,7 @@
 //   A display-referred Tier-1 draw, drawn unlit, holds zero emission, metalness and
 //   roughness.
 #include <algorithm>
+#include <atomic>
 #include <optional>
 #include <cmath>
 #include <cstring>
@@ -462,5 +463,11 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   }
   return bytes;
 }
+
+namespace {
+std::atomic<bool> g_static_path{true};
+}  // namespace
+
+void set_static_path(bool on) { g_static_path.store(on, std::memory_order_relaxed); }
 
 }  // namespace palladion::eval

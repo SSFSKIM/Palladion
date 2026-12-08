@@ -303,6 +303,12 @@ void end_value_of(const TrackEval& tr, const ClipEval& ce, const Vec4& start_val
 void read(const ValueSource& v, std::int64_t t, std::span<const double> inputs, std::span<const double> reads,
           std::uint32_t components, Vec4& out);
 
+/// Whether SceneEvaluator::snapshot takes the static path (K1.e, on by default) or the
+/// reference path: every shutter step evaluated in full and the overlay's steps
+/// compared by canonical encoding, as before it. The same bytes and diagnostics
+/// either way; for tests (static_path_test.cpp), which compare the two.
+void set_static_path(bool on);
+
 /// The 2D affine [a b c d e f] of a world matrix's x and y (z dropped).
 std::array<double, 6> affine2(const Mat4& m);
 Mat4 multiply(const Mat4& a, const Mat4& b);
