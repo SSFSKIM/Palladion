@@ -3,10 +3,11 @@
 - `static_paths.py` was written by `C3`'s child `V1` for its `K1.e` profile and is kept
   unchanged: 10^4 static closed paths of 8 cubics in 100 groups, one 10 s beat, nothing
   animated (a stand-in for W-illus).
-- `measure.py` (`K1.f`) times `pld-ir keys` per frame on that scene and on
-  `cpp/ir/tests/py/bench_builder.py`'s W-math-sized scene, at 1 and 8 shutter steps, for
-  one or more builds of `pld-ir` side by side, under the measurement lock and with the
-  load average beside the rows. `--profile` adds the split by category from
+- `measure.py` (`K1.f`) times `pld-ir keys` per frame on that scene, on
+  `cpp/ir/tests/py/bench_builder.py`'s W-math-sized scene, and on that scene with one
+  `Transform` (`w_math_morph`), at 1 and 8 shutter steps, for one or more builds of `pld-ir`
+  side by side, under the measurement lock and with the load average beside the rows.
+  `--scene` picks some of the scenes. `--profile` adds the split by category from
   `perf/tools/profile/` (Linux).
 
 From a checkout root inside `tools/env`, with a release build:
@@ -16,11 +17,10 @@ From a checkout root inside `tools/env`, with a release build:
 
 ## Rows: `K1.e`, the static path
 
-**Limit: a package with a morph gets no static path.** At more than one shutter step, a package
-holding any morph (every `Transform`, every `TransformMatchingTex`) runs without the static path
-on every frame, morphing or not, and pays the "before" cost below, until the follow-up that
-treats only the morph's node as varying over its span lands (`static_plan.off` in
-`cpp/eval/src/static_path.cpp`). At one shutter step nothing is lost.
+**Morphs.** A package with a morph takes the static path. Over a morph's span the morph's
+node runs its `MorphProgress`, its five style steps and its points again at each later shutter
+step, with whatever reads them; outside the span it holds like any other node, and every other
+node keeps the static path throughout. The rows are under "One `Transform`" below.
 
 On `palladion-l4`, release, `measure.py` under the measurement lock. "Before" is
 `c8a0e13` (the evaluator before `K1.e`), "after" is `19a331d` (the static path with
@@ -85,3 +85,28 @@ started during it), ms per frame at 8 steps, two runs each:
 Every frame of the chain moves, so the static path saves nothing there; what it adds
 is classifying the steps and copying the first scene. At one step both paths take
 0.009 ms.
+
+## Rows: one `Transform`, the morph on the static path
+
+`measure.py --scene w_math --scene w_math_morph`: W-math, and W-math with one `Transform` (a
+glyph morphs into a square over the first beat, frames 0 to 60 of the 120 timed). On
+`palladion-l4`, release, under the measurement lock, on 28 CPUs. "After" is `215668a`, where a
+morph takes the static path. "Before" is the same tree with `K1.e`'s off switch put back for a
+package holding a morph (a local build, not committed). W-math holds no morph, so its two
+builds run the same code, and their difference is the noise.
+
+| Run, load | Scene | Steps | Before, ms/frame | After, ms/frame |
+|---|---|---|---|---|
+| 1 (5 runs), 6.7 → 14.4 | W-math | 1 | 2.67 | 2.31 |
+| | W-math | 8 | 16.04 | 14.98 |
+| | W-math + `Transform` | 1 | 1.95 | 1.90 |
+| | W-math + `Transform` | 8 | 20.40 | 15.70 |
+| 2 (7 runs), 19.8 → 9.2 | W-math | 1 | 1.86 | 1.82 |
+| | W-math | 8 | 13.71 | 14.09 |
+| | W-math + `Transform` | 1 | 1.86 | 1.86 |
+| | W-math + `Transform` | 8 | 18.57 | 14.25 |
+
+At 8 steps, one morph used to cost the whole package 4.3 to 4.7 ms per frame (23% in run 2).
+It now costs about what W-math without it does. Half the timed frames lie inside the morph's
+span. At 1 step nothing changes.
+
