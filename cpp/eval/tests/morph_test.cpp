@@ -758,6 +758,53 @@ TEST(Morph, AMorphNotBakedHasNoGeometryAndAMalformedBakeIsInvalid) {
   }
 }
 
+// A build closes no package whose Morph has no bake: it would draw nothing and say nothing. The
+// bake stage writes one for every Morph, so this is a build that did not run it, or a later
+// stage that dropped one.
+TEST(Morph, FinishRefusesAMorphWithNoBake) {
+  struct Case {
+    const char* what;
+    bool bake_stage;
+    std::function<void(ir::PackageBuild&)> last;
+  };
+  const std::vector<Case> cases = {
+      {"no bake stage", false, {}},
+      {"its bake dropped", true, [](ir::PackageBuild& pb) { pb.object().baked->morphs.erase(pb.object().baked->morphs.begin() + 1); }},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.what);
+    // Two morphs; the second is the one whose bake is dropped.
+    SquareToRing f;
+    const auto m0 = morph(f.s, 0, f.z, f.a, f.iv);
+    f.s.pkg->composition->nodes[m0]->provenance = at_line(41);
+    f.s.pkg->composition->nodes[f.m]->provenance = at_line(57);
+    ASSERT_LT(f.m, m0);
+    const std::vector<std::uint8_t> wire = f.s.wire();
+    ir::Diagnostics d;
+    auto pb = ir::PackageBuild::from_wire(wire, d);
+    ASSERT_TRUE(pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d)) << messages(d);
+    if (c.bake_stage) ASSERT_TRUE(ir::bake_stage(*pb, d)) << messages(d);
+    ASSERT_TRUE(ir::entity_stage(*pb, d)) << messages(d);
+    if (c.last) c.last(*pb);
+    EXPECT_FALSE(pb->finish(d));
+    ASSERT_EQ(d.items().size(), 1u) << messages(d);
+    const ir::Diagnostic& diag = d.items()[0];
+    EXPECT_EQ(diag.code->code, "PACKAGE_INVALID");
+    const std::uint32_t named = c.bake_stage ? m0 : f.m;  // the first one without a bake
+    EXPECT_NE(diag.message.find("node " + std::to_string(named) + " is a Morph with no bake"), std::string::npos)
+        << diag.message;
+    EXPECT_EQ(diag.message.find("more") != std::string::npos, !c.bake_stage) << diag.message;
+    EXPECT_EQ(diag.node_id, pb->view().composition()->nodes()->Get(named)->id());
+    EXPECT_EQ(diag.line, c.bake_stage ? 41u : 57u);
+    // With its bakes, the same build closes.
+    if (!c.bake_stage) {
+      ir::Diagnostics ok;
+      ASSERT_TRUE(ir::bake_stage(*pb, ok)) << messages(ok);
+      EXPECT_TRUE(pb->finish(ok)) << messages(ok);
+    }
+  }
+}
+
 TEST(Morph, TheWireCarriesNoMorphBakes) {
   SquareToRing f;
   f.s.pkg->baked = std::make_unique<S::BakedT>();
