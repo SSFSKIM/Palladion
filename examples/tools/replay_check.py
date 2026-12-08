@@ -70,11 +70,27 @@ def scene_name(arg: str) -> str:
     return d.name
 
 
+MARKER = ".palladion-replay-check"  # written into each artifact directory this script makes
+
+
+def claim(d: Path) -> None:
+    """Makes `d` this script's own: empties it only if this script made it (absent, empty, or
+    holding the marker an earlier run wrote), else raises ValueError and deletes nothing."""
+    if d.is_symlink() or (d.exists() and not d.is_dir()):
+        raise ValueError(f"{d}: not a directory this check made; nothing was deleted")
+    if d.is_dir() and any(d.iterdir()):
+        if not (d / MARKER).is_file():
+            raise ValueError(f"{d}: holds files and no {MARKER} marker, so this check did not make it; "
+                             "nothing was deleted (name another --out)")
+        shutil.rmtree(d)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / MARKER).write_text("made by examples/tools/replay_check.py; emptied by its next run\n")
+
+
 def check(scene: str, out: Path, runtime: Path, no_python: Path) -> dict:
     result: dict = {"scene": scene, "failures": []}
     fail = result["failures"].append
     first, replay = out / scene / "run", out / scene / "replay"
-    shutil.rmtree(out / scene, ignore_errors=True)
     env = validation_env()
     env["PALLADION_RUNTIME_DIR"] = str(runtime)
     p = subprocess.run([sys.executable, str(ROOT / "examples" / scene / "scene.py"), "--sheet", "--render", "--out",
@@ -174,6 +190,11 @@ def main() -> int:
     if out == examples or examples in out.parents:
         ap.error(f"--out {args.out}: inside examples/, where the check would empty a scene's own directory")
     out.mkdir(parents=True, exist_ok=True)
+    try:
+        for scene in scenes:  # every artifact directory, before anything runs
+            claim(out / scene)
+    except ValueError as e:
+        ap.error(str(e))
     results = []
     with tempfile.TemporaryDirectory(prefix="pldrt-", dir="/tmp") as rt:
         runtime = Path(rt) / "rt"

@@ -53,3 +53,23 @@ def test_an_output_inside_examples_is_refused_before_anything_is_emptied(tmp_pat
                            cwd=tmp_path, capture_output=True, text=True)
         assert p.returncode == 2 and "inside examples/" in p.stderr, (out, p.stderr)
         assert (scene / "scene.py").is_file(), f"--out {out}: the scene's own directory was emptied"
+
+
+def test_only_a_directory_the_check_made_is_emptied(tmp_path):
+    # An artifact directory with content and no marker (another checkout's examples/, say) is
+    # refused and left intact; one holding the marker of an earlier run is the check's own.
+    out = tmp_path / "out"
+    theirs = out / "walking_skeleton"
+    theirs.mkdir(parents=True)
+    (theirs / "scene.py").write_text("keep me")
+    p = _run(tmp_path, "walking_skeleton")
+    assert p.returncode == 2 and "nothing was deleted" in p.stderr, p.stderr
+    assert (theirs / "scene.py").read_text() == "keep me"
+    sys.path.insert(0, str(SCRIPT.parent))
+    try:
+        import replay_check
+    finally:
+        sys.path.remove(str(SCRIPT.parent))
+    (theirs / replay_check.MARKER).write_text("")
+    replay_check.claim(theirs)
+    assert sorted(x.name for x in theirs.iterdir()) == [replay_check.MARKER]
