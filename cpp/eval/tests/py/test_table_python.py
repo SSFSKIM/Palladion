@@ -89,6 +89,7 @@ def test_the_tracer_emits_what_the_table_states() -> None:
         for arg, want in zip(e.args, row["operands"]):
             assert want == "any" and arg.type in (E.Type.F64, E.Type.Bool) or type_name[arg.type] == want, row["name"]
         assert row["result"] == "any" or type_name[e.type] == row["result"], row["name"]
+        assert ("resource" in row["flags"]) == (e.op == E.Op.Sampled), row["name"]  # reads a package resource
 
 
 # ---------------------------------------------------------------- evaluation through pld-ir

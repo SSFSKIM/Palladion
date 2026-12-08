@@ -119,15 +119,18 @@ struct OpContext {
 /// x >= domain_max (held outside the domain, exact at both ends); otherwise, with
 /// s = (x - min) / (max - min) * (n - 1), i = min(floor(s), n - 2) and f = s - i, the
 /// value v[i] + f * (v[i+1] - v[i]) clamped between v[i] and v[i+1], computed in that
-/// order (Python's constant evaluator runs the same operations). The table's width and
+/// order (Python's constant evaluator runs the same operations). It returns a sample
+/// exactly only at the domain's two ends: at an interior sample's own argument the
+/// rounded s may fall just below it, giving the left segment at f just under 1. The table's width and
 /// its neighbouring samples' differences are finite (resources.h), so none of it
 /// overflows. Its derivative is the slope of segment i, (v[i+1] - v[i]) * (n - 1) /
 /// (max - min), and 0 outside [min, max): right-continuous, except that a knot whose
 /// rounded s falls just below it takes the segment to its left (s is rounded, and i
 /// follows it, so the value and the derivative agree). Its interval is the hull of its
 /// values at the box's ends and the samples between, NaN possible where an end is
-/// infinite; its interval derivative also holds the slope just below the box (a
-/// corner's left side); its f32 bound is unbounded (no GPU evaluator runs it).
+/// infinite; its interval derivative also holds both sides of a knot at either end of
+/// the box (a corner, wherever the rounded s puts it); its f32 bound is unbounded (no
+/// GPU evaluator runs it).
 ///
 /// Mod's CPU value is fmod(a, b), exact where a and b share a sign; where fmod is nonzero
 /// with b's opposite sign, fmod + b, rounded once (so it can equal b: -1e-20 mod 1 is 1);

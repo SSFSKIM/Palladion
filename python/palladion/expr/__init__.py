@@ -304,7 +304,7 @@ class SampledTable:
 
     Read with `sampled(table, x, component)`."""
 
-    __slots__ = ("domain_min", "domain_max", "dims", "values", "_bytes", "_digest")
+    __slots__ = ("domain_min", "domain_max", "dims", "_values", "_bytes", "_digest")
 
     def __init__(self, domain_min: float, domain_max: float, values) -> None:
         lo, hi = float(domain_min), float(domain_max)
@@ -324,12 +324,18 @@ class SampledTable:
         data = sampled_function_bytes(lo, hi, vals)
         # Read from a copy of the stored samples that no one can make writable.
         vals = np.frombuffer(vals.astype("<f8").tobytes(), dtype="<f8").reshape(vals.shape)
-        for name, v in (("domain_min", lo), ("domain_max", hi), ("dims", vals.shape[1]), ("values", vals),
+        for name, v in (("domain_min", lo), ("domain_max", hi), ("dims", vals.shape[1]), ("_values", vals),
                         ("_bytes", data), ("_digest", hashlib.sha256(data).digest())):
             object.__setattr__(self, name, v)
 
     def __setattr__(self, name, value):
         raise AttributeError("a SampledTable is immutable")
+
+    @property
+    def values(self) -> np.ndarray:
+        """The samples, (count, dims), read-only: a fresh view, so nothing done to it
+        reaches what the table evaluates."""
+        return self._values.view()
 
     def resource_bytes(self) -> bytes:
         return self._bytes
@@ -347,7 +353,11 @@ class SampledTable:
 
 def sampled(table: SampledTable, x, component: int = 0) -> Expr:
     """Component `component` of `table` at `x`: linear between samples, held at the
-    nearest end outside the domain, NaN at a NaN or infinite `x` (ExprIR's Sampled). Its binding
+    nearest end outside the domain, NaN at a NaN or infinite `x` (ExprIR's Sampled).
+    A sample comes back exactly only at the domain's two ends: at an interior sample's
+    own argument the rounded position may fall just below it, giving the left segment
+    at a fraction just under 1, so a caller that needs the sample itself reads the
+    table, not this. Its binding
     time is `x`'s. Evaluated on the CPU only: a parametric surface may not reach it."""
     if not isinstance(table, SampledTable):
         raise TypeError(f"sampled() reads a SampledTable, not {type(table).__name__}")
@@ -701,7 +711,7 @@ def _sampled_value(t: SampledTable, c: int, x) -> np.float64:
     x = _f(x)
     if not np.isfinite(x):
         return _f(math.nan)
-    v = t.values
+    v = t._values
     n = v.shape[0]
     lo, hi = _f(t.domain_min), _f(t.domain_max)
     if x <= lo:

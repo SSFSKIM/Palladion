@@ -81,7 +81,7 @@ int ops() {
   for (const ev::OpRow& r : ev::op_table()) {
     std::string flags;
     for (auto [bit, name] : {std::pair{ev::kLeaf, "leaf"}, {ev::kDecision, "decision"}, {ev::kMayJump, "may_jump"},
-                             {ev::kLoop, "loop"}, {ev::kVariadic, "variadic"}})
+                             {ev::kLoop, "loop"}, {ev::kVariadic, "variadic"}, {ev::kResource, "resource"}})
       if (r.flags & bit) flags += std::string(flags.empty() ? "" : ",") + "\"" + name + "\"";
     std::string operands;
     for (int k = 0; k < r.arity; ++k) operands += std::string(k ? "," : "") + "\"" + operand_name(r.operands[k]) + "\"";

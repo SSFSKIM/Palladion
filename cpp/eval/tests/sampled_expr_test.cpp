@@ -185,9 +185,41 @@ TEST(SampledExpr, NonFiniteArgumentsGiveNaN) {
   o.p.evaluate(Box{Interval::point(0), {}, below}, iv);
   EXPECT_TRUE(iv[0].may_be_nan);
   EXPECT_TRUE(iv[0].contains(3) && iv[0].contains(at(o.p, 0.5))) << iv[0].lo << " " << iv[0].hi;
+  const Interval above[1] = {Interval::of(1.5, INFINITY)};
+  o.p.evaluate(Box{Interval::point(0), {}, above}, iv);
+  EXPECT_TRUE(iv[0].may_be_nan);
+  EXPECT_TRUE(iv[0].contains(4) && iv[0].contains(at(o.p, 1.5))) << iv[0].lo << " " << iv[0].hi;
+  const Interval all[1] = {Interval::of(-INFINITY, INFINITY)};
+  o.p.evaluate(Box{Interval::point(0), {}, all}, iv);
+  EXPECT_TRUE(iv[0].may_be_nan && iv[0].contains(1) && iv[0].contains(3) && iv[0].contains(4));
   const Interval inside[1] = {Interval::of(-1e300, 1e300)};
   o.p.evaluate(Box{Interval::point(0), {}, inside}, iv);
   EXPECT_FALSE(iv[0].may_be_nan);
+}
+
+TEST(SampledExpr, ACornerWhoseKnotTheRoundedPositionReachesHoldsBothSides) {
+  // On [-1, 1] the knot at 0: one ulp below it, the rounded position is still on it.
+  const One o = program(table(-1, 1, 1, {0, 1, 0}));
+  const Interval box[1] = {Interval::point(0)};
+  std::vector<IntervalDual> iv(1);
+  o.p.evaluate(Box{Interval::point(0), {}, box}, iv);
+  EXPECT_TRUE(iv[0].d.contains(1) && iv[0].d.contains(-1)) << iv[0].d.lo << " " << iv[0].d.hi;
+  // On [0, 22] with 23 samples, 15's position rounds just below it: the segment past it too.
+  std::vector<double> v(23, 0.0);
+  v[14] = 1;
+  const One q = program(table(0, 22, 1, v));
+  const Interval at15[1] = {Interval::point(15)};
+  q.p.evaluate(Box{Interval::point(0), {}, at15}, iv);
+  EXPECT_TRUE(iv[0].d.contains(-1) && iv[0].d.contains(0)) << iv[0].d.lo << " " << iv[0].d.hi;
+}
+
+TEST(SampledExpr, AFiniteSlopeDoesNotOverflow) {
+  const One o = program(table(0, 1e308, 1, {0, 1e308, 0}));  // slopes 2 and -2
+  EXPECT_EQ(dual_at(o.p, 2e307).d[0], 2);
+  const Interval box[1] = {Interval::of(1e307, 3e307)};
+  std::vector<IntervalDual> iv(1);
+  o.p.evaluate(Box{Interval::point(0), {}, box}, iv);
+  EXPECT_TRUE(iv[0].d.contains(2) && iv[0].d.hi < 3) << iv[0].d.lo << " " << iv[0].d.hi;
 }
 
 TEST(SampledExpr, AnIntervalDerivativeHoldsBothSidesOfACorner) {
@@ -220,6 +252,12 @@ TEST(SampledExpr, AProgramRefusesAnUnboundOrNarrowTable) {
   const std::uint32_t out2[1] = {z.id};
   EXPECT_FALSE(Program::compile(b.graph, out2, 1, 0, error));
   EXPECT_NE(error.find("component 2"), std::string::npos) << error;
+  // A resource index names one table, the first bound.
+  Builder c;
+  const E first = c.sampled(table(0, 1, 1, {0, 1}), 4, c.param(0));
+  const E again = c.sampled(table(0, 1, 1, {5, 6}), 4, c.param(0));
+  EXPECT_EQ(first.id, again.id);
+  EXPECT_EQ(c.graph.tables.at(4)->values[1], 1);
   // No table given: unbound, refused (not a null dereference).
   const E w = b.sampled(nullptr, 7, x);
   const std::uint32_t out3[1] = {w.id};

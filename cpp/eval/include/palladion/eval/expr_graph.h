@@ -99,7 +99,8 @@ class Builder {
   E runtime_input(std::uint32_t slot);
   /// A read of another node (C3 AD6): entry `index` of Composition.reads.
   E read(std::uint32_t index);
-  /// Component `component` of `table` at `x`, the table bound as resource `resource`.
+  /// Component `component` of `table` at `x`, the table bound as resource `resource`
+  /// (a resource index names one table: the first bound to it stays).
   E sampled(std::shared_ptr<const SampledTable> table, std::uint32_t resource, E x, std::uint32_t component = 0);
   E op(ExprOp op, E a);
   E op(ExprOp op, E a, E b);

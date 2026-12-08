@@ -250,7 +250,9 @@ Builder::E Builder::param(std::uint32_t i) { return add({.op = ExprOp::Param, .i
 Builder::E Builder::runtime_input(std::uint32_t slot) { return add({.op = ExprOp::RuntimeInput, .index = slot}); }
 Builder::E Builder::read(std::uint32_t index) { return add({.op = ExprOp::Read, .index = index}); }
 Builder::E Builder::sampled(std::shared_ptr<const SampledTable> table, std::uint32_t resource, E x, std::uint32_t component) {
-  if (table) graph.tables[resource] = std::move(table);  // none: left unbound, which a program refuses
+  // A resource index names one table, the first bound; none bound: unbound, which a
+  // program refuses.
+  if (table) graph.tables.try_emplace(resource, std::move(table));
   return add({.op = ExprOp::Sampled, .a = x.id, .index = component, .resource = resource});
 }
 

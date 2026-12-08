@@ -278,7 +278,8 @@ std::optional<std::vector<Bake>> bake_stateful(const schema::ScenePackage& packa
   // A Sampled node left unbound (its table not valid) would fail a program the bake
   // relies on: refused here, so the bake never runs without its tables.
   for (std::uint32_t i = 0; i < graph.nodes.size(); ++i)
-    if (graph.nodes[i].op == ExprOp::Sampled && !graph.tables.count(graph.nodes[i].resource)) {
+    if (const ExprNode& e = graph.nodes[i];
+        e.op == ExprOp::Sampled && (!graph.tables.count(e.resource) || e.index >= graph.tables.at(e.resource)->dims)) {
       diagnostics.add(ir::code("PACKAGE_INVALID"), "expression node " + std::to_string(i) +
                                                        " (Sampled) is not bound to a valid sampled function");
       return std::nullopt;

@@ -34,6 +34,9 @@ def test_a_table_is_immutable_and_its_identity_is_its_content() -> None:
     c = table(src)
     src[0] = 9.0
     assert float(E.sampled(c, 0.0)) == 0.0
+    d = E.SampledTable(0.0, 1.0, [[0.0, 10.0], [1.0, 11.0], [2.0, 12.0]])
+    d.values.shape = (2, 3)  # reshapes a view, not the table
+    assert d.values.shape == (3, 2) and float(E.sampled(d, 0.5)) == 1.0
 
 
 @pytest.mark.parametrize("make", [
