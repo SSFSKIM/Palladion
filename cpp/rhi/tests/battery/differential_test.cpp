@@ -547,7 +547,6 @@ struct Outcome {
     std::vector<uint32_t> words;
     std::vector<int> from;
     bool complete = false;  // every output was read back
-    uint64_t gpuNs = 0;     // main-queue encoders, first to last timestamp, summed (0 without timestamps)
 };
 
 // A test-only pause after every submit (ms), to show that a witness does not lean on host timing.
@@ -667,10 +666,10 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed) {
     }
 
     std::vector<SubmitSerial> serials;
-    std::vector<std::pair<SubmitSerial, bool>> timed;  // (serial, has timestamps)
     CommandEncoder* enc = nullptr;
     bool copyEncoder = false;
-    const bool timestamps = d.caps().timestamps;
+    // No timestamps: a timestamp orders the queue's later work after its earlier work, which would hide the holes the
+    // differential exists to find.
     const uint32_t pause = pauseAfterSubmit();
     for (size_t i = 0; i < script.size(); ++i) {
         const Step& st = script[i];
@@ -726,12 +725,9 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed) {
                     d.wait(serials[serials.size() - 3]);
                 copyEncoder = st.op == Op::BeginCopy;
                 enc = d.beginCommands(copyEncoder ? Queue::Copy : Queue::Main);
-                if (timestamps && !copyEncoder) enc->writeTimestamp();
                 break;
             case Op::Submit:
-                if (timestamps && !copyEncoder) enc->writeTimestamp();
                 serials.push_back(d.submit(enc));
-                timed.push_back({serials.back(), timestamps && !copyEncoder});
                 enc = nullptr;
                 if (pause) std::this_thread::sleep_for(std::chrono::milliseconds(pause));
                 break;
@@ -891,10 +887,6 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed) {
         out.words.insert(out.words.end(), w + g * kWords, w + (g + finals) * kWords);
         out.from.insert(out.from.end(), finals, -1);
     }
-    for (auto [serial, has] : timed) {
-        uint64_t ns[2] = {};
-        if (has && d.readTimestamps(serial, ns)) out.gpuNs += ns[1] - ns[0];
-    }
     for (auto it = cleanup.rbegin(); it != cleanup.rend(); ++it) (*it)();
     return out;
 }
@@ -1013,12 +1005,10 @@ TEST_F(Differential, FixedSeedsGiveTheOraclesResults) {
     if (requireCopyQueue()) ASSERT_TRUE(dd->caps().copyQueue) << "this host has a copy queue";
     Rig rig(*dd);
     ASSERT_TRUE(rig.ok());
-    uint64_t gpuNs = 0;
     for (uint32_t k = 0; k < win.count; ++k) {
         const uint32_t seed = win.first + k;
         const Script script = generate(seed);
         const Outcome got = run(rig, script, seed);
-        gpuNs += got.gpuNs;
         const uint32_t deviceErrors = dd->errorCount();  // drains the command buffers' feedback too
         const Outcome want = oracleOutcome(seed);
         ASSERT_TRUE(want.complete) << "the oracle ran nothing, seed " << seed;
@@ -1040,7 +1030,6 @@ TEST_F(Differential, FixedSeedsGiveTheOraclesResults) {
     recordObservation("differential.layout-transitions", std::to_string(k.layoutTransitions));
     recordObservation("differential.layout-barriers", std::to_string(k.layoutBarriers));
     recordObservation("differential.queue-waits", std::to_string(k.queueWaits));
-    if (gpuNs) recordGpuTime("differential", gpuNs);
 }
 
 // Each known hole, reinstated, on the fixed seeds: a seed shows it with a capture off the oracle's, on a run that read

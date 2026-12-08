@@ -4,7 +4,7 @@
 # environment, and writes the frames the cross-backend comparison reads.
 pld_shader_library(pld_rhi_battery_shaders NAMESPACE palladion::rhi::battery
   SOURCES smoke.slang basics.slang portability.slang coverage.slang hazard.slang syncstats.slang inflight.slang resources.slang bias.slang variants.slang
-  handoff.slang differential.slang differential_table.slang timing.slang)
+  handoff.slang differential.slang differential_table.slang timing.slang timing_render.slang)
 
 add_executable(pld_rhi_battery
   battery_main.cpp smoke_test.cpp basics_test.cpp portability_test.cpp negative_test.cpp hazard_test.cpp inflight_test.cpp

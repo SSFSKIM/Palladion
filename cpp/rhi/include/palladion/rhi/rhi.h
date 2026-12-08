@@ -505,14 +505,22 @@ public:
     virtual void copyBufferToBuffer(Buffer* src, uint64_t srcOffset, Buffer* dst, uint64_t dstOffset, uint64_t size) = 0;
     // Zero-fill; offset and size multiples of 4.
     virtual void clearBuffer(Buffer*, uint64_t offset, uint64_t size) = 0;
-    // A GPU timestamp after everything recorded so far: written once the work recorded before it, and every earlier
-    // submission's, has completed. It holds back nothing after it, so a later pass may start before it is written (two
-    // of them bracket a pass that waits for the work before it, as a frame's passes do). Returns its index among this
-    // submission's timestamps (0, 1, 2, ...), read with Device::readTimestamps once the submission completed; ~0u when
-    // !Caps::timestamps, and ~0u with an error past 4096 timestamps of submissions not yet completed.
-    // A submission that writes none records nothing for them. On Metal each one is an encoder of its own that drains
-    // the queue before it (about 20 us of GPU time each on an M1 Max): a pair around every pass slows a frame of short
-    // passes by tens of percent, while a pair around a whole submission costs it well under 1%.
+    // A GPU timestamp between what was recorded before it and what is recorded after it, on the queue the encoder
+    // records for (a copy-queue encoder writes none): it is written once the work recorded before it, and every earlier
+    // submission's on that queue, has completed, and no work recorded after it starts before then. A submission on
+    // the other queue (Caps::copyQueue) may still be running. So two of them bracket exactly the work between them,
+    // whatever that work depends on. Returns its index among this submission's timestamps (0, 1, 2, ...), read with
+    // Device::readTimestamps once the submission completed; ~0u when !Caps::timestamps, and ~0u with an error when
+    // the device's timestamps of submissions not yet completed are at their bound (4096 on Vulkan; on Metal between
+    // 3072 and 4096, its entries being reused a counter heap of 1024 at a time).
+    // A submission that writes none records nothing for them. Each one orders the queue: the work after it waits for
+    // all the work before it, as it would not otherwise (on Metal also an encoder of its own).
+    // Measured cost, against the same work without timestamps:
+    //   whole frame (a pair around each of pld-frame-measure's frames): on palladion-l4 (Vulkan) +0.1%, inside a
+    //     round-to-round spread of +-3%; on Metal not yet measured on a quiet machine (owed, from the mini);
+    //   a pair around each short pass (about 0.2 ms each): on Metal (an Apple M1 Max under other load) 16-19 us of
+    //     GPU time a timestamp, +16-20% over nine such passes;
+    //   frames in flight (three, a pair around each frame): on palladion-l4 +0.6%, the same as one in flight.
     virtual uint32_t writeTimestamp() = 0;
 
     // The native seam: a pass recorded with the backend's own API, which declares what it touches (null and an error
