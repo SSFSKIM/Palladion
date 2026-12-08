@@ -146,6 +146,9 @@ requirements and never relaxes a plan.
    - a head missing any green premerge context;
    - a head that lacks a commit of `origin/main` touching anything outside `docs/`.
    It merges with a merge commit pinned to the tested head.
+   If `tools/land` stops at `ci/hosts.toml: bad host … or keys ['announce_file']`,
+   the checkout predates the gate's announcement on the mini. Merge `main`, which landing needs
+   anyway.
 4. When the L4 is down, `--owe l4` lands without that context. The debt is written on the
    pull request and must be cleared before the child closes.
 5. Documents go to `main` directly under the same lock, always with `-k` (without it the
