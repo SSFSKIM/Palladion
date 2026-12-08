@@ -7,7 +7,8 @@
 // of its end (state 1); takes each one's geometry as evaluated (its trim, dash and warps
 // applied) into the morph node's parent space, in the two dimensions the renderer draws in:
 // through the 2D affine the endpoint is drawn with (of its world transform on the screen, of
-// its transform within its card on an in-world card), then back through the 2D affine the
+// its transform within its card on an in-world card), onto the morph's card where the
+// endpoint is drawn on another card in the same plane, then back through the 2D affine the
 // morph's parent gives the morph at the same instant; aligns the two by the morph's rule
 // (curve/morph.h); and writes the aligned arrays with both styles as a MorphData resource,
 // named by Baked.morphs. The morph node's own transform then applies to those points as to
@@ -90,7 +91,9 @@ struct MorphBaked {
 /// far and closed (solved, resolved, spring bakes, and the morphs of earlier levels). In the
 /// order of `nodes`. Nothing, with the diagnostics, when the package does not evaluate, an
 /// endpoint's curve is not resolved (PLOT_UNRESOLVED), an endpoint has no finite place in
-/// the morph's parent space at its instant (PACKAGE_INVALID), or the state a sample is
+/// the morph's parent space at its instant (PACKAGE_INVALID), an endpoint is drawn in a plane
+/// the morph is not (MORPH_ENDPOINT: one on the screen and one on an in-world card, or cards
+/// that do not lie in one plane at that instant), or the state a sample is
 /// taken in holds, through two writers that nothing orders, a value of the morph's node, of
 /// the sampled endpoint, of the morph's parent or of a node the last two depend on there
 /// (AMBIGUOUS_PREDECESSOR, as SceneEvaluator::evaluate_in reports the tie).

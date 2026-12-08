@@ -701,6 +701,42 @@ std::array<double, 6> drawn_affine(const S::Composition& comp, const EvaluatedSc
   return affine2(m);
 }
 
+/// The 2D affine from the plane of the card whose root is `from` to the plane of the card
+/// whose root is `to`: where a point drawn on the one lies on the other. Nothing when the
+/// two planes differ, or `to`'s placement cannot be inverted.
+std::optional<std::array<double, 6>> between_cards(const S::Composition& comp, const EvaluatedScene& scene,
+                                                   std::int32_t from, std::int32_t to) {
+  // Through their nearest common ancestor, so that what places both alike does not enter: a
+  // card nested in the other is related by its own chain of local transforms alone, exactly.
+  const auto* nodes = comp.nodes();
+  std::vector<std::int32_t> above;  // `to` and its ancestors
+  for (std::int32_t j = to; j >= 0; j = nodes->Get(std::uint32_t(j))->parent()) above.push_back(j);
+  std::int32_t common = from;
+  while (common >= 0 && std::find(above.begin(), above.end(), common) == above.end())
+    common = nodes->Get(std::uint32_t(common))->parent();
+  // A card's root in the common ancestor's space (the world's, when there is none).
+  auto placed = [&](std::int32_t card) {
+    if (common < 0) return scene.nodes[std::size_t(card)].world;
+    Mat4 m = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    for (std::int32_t j = card; j != common; j = nodes->Get(std::uint32_t(j))->parent())
+      m = multiply(scene.nodes[std::size_t(j)].local, m);
+    return m;
+  };
+  const Mat4 r = to == common ? placed(from) : multiply(inverse(placed(to)), placed(from));
+  for (double v : r)
+    if (!std::isfinite(v)) return std::nullopt;
+  // `from`'s plane, its z = 0, lands in `to`'s: the z of its x and y directions and of its
+  // origin are zero, to the rounding of the products above (none for a nested card that is
+  // only moved, scaled or turned in its plane).
+  constexpr double kRounding = 1e-12;
+  const double x = std::sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
+  const double y = std::sqrt(r[4] * r[4] + r[5] * r[5] + r[6] * r[6]);
+  const double reach = x + y + std::fabs(r[12]) + std::fabs(r[13]) + std::fabs(r[14]);
+  if (std::fabs(r[2]) > kRounding * x || std::fabs(r[6]) > kRounding * y || std::fabs(r[14]) > kRounding * reach)
+    return std::nullopt;
+  return affine2(r);
+}
+
 /// Node `x` of `scene` as an endpoint of the morph `node`.
 bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const EvaluatedScene& scene,
                    std::uint32_t node, std::uint32_t x, const char* which, Endpoint& out, ir::Diagnostics& d) {
@@ -726,12 +762,33 @@ bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const Ev
     default: return invalid(d, comp, node, what + " has no control points to morph");
   }
   // Into the morph's parent space, in the two dimensions the renderer draws in: the endpoint
-  // through the affine it is drawn with, then back through the affine the morph's parent
-  // gives the morph (on a card whose root is the morph, none). Not through the inverse of a
+  // through the affine it is drawn with, onto the morph's plane where it is drawn on another
+  // card, then back through the affine the morph's parent gives the morph (on a card whose
+  // root is the morph, none). Not through the inverse of a
   // 4x4: a parent turned out of the plane, or flattened along z, still draws by its 2D part.
   const std::int32_t parent = comp.nodes()->Get(node)->parent();
-  const std::int32_t card = card_of(comp, node);
-  const std::array<double, 6> a = drawn_affine(comp, scene, std::int32_t(x), card_of(comp, x));
+  const std::int32_t card = card_of(comp, node), from = card_of(comp, x);
+  std::array<double, 6> a = drawn_affine(comp, scene, std::int32_t(x), from);
+  if (from != card) {
+    // Drawn in another plane than the morph's: onto the morph's, where the two coincide.
+    if (from < 0 || card < 0)
+      return report(d, ir::code("MORPH_ENDPOINT"), comp, node,
+                    what + " is drawn " + (from < 0 ? "on the screen" : "on the in-world card " + name_of(comp, std::uint32_t(from))) +
+                        ", and the morph " + (card < 0 ? "on the screen" : "on the in-world card " + name_of(comp, std::uint32_t(card))) +
+                        ". A camera places a card on the screen, so the two have no fixed relation: put the morph "
+                        "and its endpoints on the screen together, or on cards in one plane.");
+    const auto onto = between_cards(comp, scene, from, card);
+    if (!onto)
+      return report(d, ir::code("MORPH_ENDPOINT"), comp, node,
+                    what + " is drawn on the in-world card " + name_of(comp, std::uint32_t(from)) +
+                        ", and the morph on the in-world card " + name_of(comp, std::uint32_t(card)) +
+                        ": at the morph's instant the two cards do not lie in one plane (or the morph's card is "
+                        "placed by a transform that cannot be inverted). A morph is drawn in one plane: put its "
+                        "endpoints on cards that lie in it.");
+    const std::array<double, 6>& c = *onto;
+    a = {c[0] * a[0] + c[2] * a[1], c[1] * a[0] + c[3] * a[1], c[0] * a[2] + c[2] * a[3],
+         c[1] * a[2] + c[3] * a[3], c[0] * a[4] + c[2] * a[5] + c[4], c[1] * a[4] + c[3] * a[5] + c[5]};
+  }
   const std::array<double, 6> b = drawn_affine(comp, scene, card == std::int32_t(node) ? -1 : parent, card);
   const double det = b[0] * b[3] - b[1] * b[2];
   if (det == 0 || !std::isfinite(det))

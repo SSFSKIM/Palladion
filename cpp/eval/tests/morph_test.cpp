@@ -472,6 +472,52 @@ TEST(Morph, OnACardTheParentSpaceIsWithinTheCard) {
   EXPECT_LE(max_diff(bake->target, want.target), 1e-12);
 }
 
+// An endpoint on another card than the morph's is drawn in that card's plane. Where the two
+// planes are one, it is taken onto the morph's card: a card nested in the morph's, moved and
+// scaled within its plane, in either direction. Where they are not (a nested card turned out
+// of the plane), or one is the screen, which a camera relates to a card, the morph is refused.
+TEST(Morph, AnEndpointOnAnotherCardIsTakenOntoTheMorphsPlane) {
+  struct Case {
+    const char* what;
+    bool morph_on_inner;       // the morph on the nested card and the source on the outer, or the reverse
+    std::vector<double> turn;  // the nested card's rotation
+    bool screen_source;        // the source on the screen instead
+    std::optional<curve::PathD> source;  // where the source bakes; none: refused
+  };
+  const std::vector<Case> cases = {
+      {"the source on the nested card", false, {0, 0, 0, 1}, false, moved(kSquare, 2, 0.5, 4, 1)},
+      {"the morph on the nested card", true, {0, 0, 0, 1}, false, moved(kSquare, 0.5, 2, -2, -2)},
+      {"the nested card turned about X", false, {0.5, 0, 0, std::sqrt(0.75)}, false, std::nullopt},
+      {"the source on the screen", false, {0, 0, 0, 1}, true, std::nullopt},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.what);
+    Package s;
+    s.camera();
+    const auto iv = s.frames(10);
+    s.t().root = s.seq({iv, s.frames(2)});
+    const auto outer = s.group(0, S::Embedding::PlanarInWorld);
+    s.base(outer, P::Rotation, constant({0, 0.5, 0, std::sqrt(0.75)}));  // wherever the outer card stands
+    s.base(outer, P::Translation, constant({1, 2, 3}));
+    const auto inner = s.group(outer, S::Embedding::PlanarInWorld);
+    s.base(inner, P::Translation, constant({4, 1, 0}));
+    s.base(inner, P::Scale, constant({2, 0.5, 1}));
+    s.base(inner, P::Rotation, constant(c.turn));
+    const auto of_morph = c.morph_on_inner ? inner : outer, of_source = c.morph_on_inner ? outer : inner;
+    const auto a = s.path(c.screen_source ? 0 : of_source, data_of(kSquare));
+    const auto z = s.path(of_morph, data_of(kTriangle));
+    const auto m = morph(s, of_morph, a, z, iv);
+    ir::Diagnostics d;
+    auto built = build_staged(s, Stages{}, d);
+    EXPECT_EQ(built != nullptr, c.source.has_value()) << messages(d);
+    EXPECT_EQ(d.contains("MORPH_ENDPOINT"), !c.source.has_value()) << messages(d);
+    if (!built || !c.source) continue;
+    const auto bake = bake_of(*built, m);
+    ASSERT_TRUE(bake);
+    EXPECT_LE(max_diff(bake->source, aligned(*c.source, kTriangle).source), 1e-12);
+  }
+}
+
 // The source is evaluated at the interval's solved start before activation (state 2: the
 // instant's zero-length steps applied, the clips that start there left out), the target in the
 // left limit of its end (state 1: clips ending there at their ends, nothing of that instant
