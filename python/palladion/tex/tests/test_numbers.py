@@ -1,0 +1,160 @@
+"""`DecimalNumber`, `Integer` and `Variable` with a constant value (C3 V6 M2): one glyph
+node per character placed as Manim places it, `set_value` before the timeline, and
+Manim's public methods. Where Manim's numbers are checked: `test_number_goldens.py`."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+import palladion
+from palladion.core import Glyph
+from palladion.tex import DecimalNumber, Integer, MathTex, Variable
+from palladion.text import Text
+from palladion.theme import BLUE, DOWN, LEFT, RED, RIGHT, UL, UP, WHITE
+
+
+def texts(d) -> list[str]:
+    return [p.tex_string for p in d]
+
+
+def test_a_constant_is_a_glyph_node_per_character(fake) -> None:
+    d = DecimalNumber(-1234.567, include_sign=True, show_ellipsis=True, unit=r"\text{kg}")
+    assert texts(d) == ["-", "1", ",", "2", "3", "4", ".", "5", "7", r"\dots", r"\text{kg}"]
+    assert d.node.source == r"{-}{1}{,}{2}{3}{4}{.}{5}{7}{\dots}{\text{kg}}"
+    assert all(isinstance(c, Glyph) for c in d.node.children) and len(d.node.children) == len(d._glyphs)
+    assert d.unit_sign is d[-1] and d.get_value() == -1234.567
+    assert DecimalNumber(3).unit_sign is None and texts(DecimalNumber(3)) == ["3", ".", "0", "0"]
+
+
+def test_characters_are_arranged_as_manim_arranges_ink(fake) -> None:
+    """Bottoms aligned, `digit_buff_per_font_unit · font_size` apart, a separator lowered by
+    half its height, a minus's top at half the next digit's height, the whole centred
+    before those moves."""
+    d = DecimalNumber(-1234.5, font_size=48)
+    buff = 0.001 * 48
+    lefts = [p.get_left()[0] for p in d]
+    rights = [p.get_right()[0] for p in d]
+    assert np.allclose(np.array(lefts[1:]) - np.array(rights[:-1]), buff, atol=1e-12)
+    digits = [p for p in d if p.tex_string.isdigit()]
+    assert len({round(p.get_bottom()[1], 12) for p in digits}) == 1
+    base = digits[0].get_bottom()[1]
+    comma = d[2]
+    assert comma.get_bottom()[1] == pytest.approx(base - comma.height / 2, abs=1e-12)
+    assert d[0].get_top()[1] == pytest.approx(base + d[1].height / 2, abs=1e-12)
+    assert lefts[0] == pytest.approx(-rights[-1], abs=1e-12)  # centred across
+
+
+def test_set_value_keeps_the_edge_and_the_frame(fake) -> None:
+    for edge in (LEFT, RIGHT, UL, DOWN):
+        d = DecimalNumber(7.5, edge_to_fix=edge).scale(1.5).shift(2 * UP + LEFT)
+        point = d.get_critical_point(edge)
+        d.set_value(-12345.678)
+        assert d.get_critical_point(edge) == pytest.approx(point, abs=1e-12)
+        assert d.font_size == pytest.approx(72)
+        assert texts(d) == ["-", "1", "2", ",", "3", "4", "5", ".", "6", "8"]
+
+
+def test_a_number_keeps_its_turn_across_values(fake) -> None:
+    """A named difference: Manim rebuilds the number upright; here it stays turned,
+    with the edge's point fixed in its own coordinates."""
+    d = DecimalNumber(12.5).rotate(math.pi / 2)
+    left = d[0].get_bottom()  # the left edge, turned to the bottom
+    d.set_value(4567.25)
+    assert d.width < d.height  # still upright text turned
+    assert d[0].get_bottom()[1] == pytest.approx(left[1], abs=1e-12)
+    assert d.node.angle == pytest.approx(math.pi / 2)
+
+
+def test_set_value_rebuilds_the_glyphs_under_the_same_node(fake) -> None:
+    d = DecimalNumber(1.5)
+    node, old = d.node, list(d._glyphs)
+    d.set_value(1234.25)
+    assert d.node is node and node.source == "{1}{,}{2}{3}{4}{.}{2}{5}"
+    assert [c for c in node.children] == [g.node for g in d._glyphs] and not any(g.node.parent for g in old)
+    d._hand_over()  # the declared glyphs are its node's children, all of them
+
+
+def test_paint_follows_the_number_not_the_index(fake) -> None:
+    """As in Manim 0.20.1 (measured): a colour or opacity set on the number carries over
+    a new value; one set on a character does not (`init_colors` repaints the family)."""
+    d = DecimalNumber(12.5)
+    d.set_color(RED)
+    d.set_value(3.25)
+    assert all(p.get_fill_color() == RED for p in d)
+    e = DecimalNumber(12.5)
+    e[0].set_color(BLUE)
+    e.set_value(34.5)
+    assert all(p.get_fill_color() == WHITE for p in e)
+    f = DecimalNumber(12.5, color=RED).set_opacity(0.5)
+    f.set_value(7)
+    assert all(p.get_fill_color() == RED and p.get_fill_opacity() == 0.5 for p in f)
+
+
+def test_what_was_added_is_dropped_by_set_value_as_in_manim(fake) -> None:
+    d = DecimalNumber(1.5)
+    extra = MathTex("x")
+    d.add(extra)
+    assert d.submobjects[-1] is extra
+    d.set_value(2.5)
+    assert extra not in d.submobjects and len(d.submobjects) == 4
+
+
+def test_integer_and_the_value_methods(fake) -> None:
+    i = Integer(2.5)
+    assert texts(i) == ["2"] and i.get_value() == 2 and isinstance(i.get_value(), int)
+    i.increment_value(1.5)
+    assert texts(i) == ["4"] and i.get_value() == 4
+    d = DecimalNumber(0.35, num_decimal_places=1)
+    assert texts(d) == ["0", ".", "3"] and d._get_num_string(-0.005) == "0.0"
+    d.increment_value()
+    assert texts(d) == ["1", ".", "4"]
+    d.font_size = 24
+    assert d.font_size == pytest.approx(24)
+
+
+def test_what_is_not_available_says_so(fake) -> None:
+    with pytest.raises(ValueError, match="finite"):
+        DecimalNumber(float("nan"))
+    with pytest.raises(NotImplementedError, match="complex"):
+        DecimalNumber(1 + 2j)
+    with pytest.raises(ValueError, match="at most 15"):
+        DecimalNumber(1e14, num_decimal_places=2)
+    with pytest.raises(NotImplementedError, match="mob_class"):
+        DecimalNumber(1, mob_class=Text)
+    with pytest.raises(NotImplementedError, match="BackgroundRectangle"):
+        DecimalNumber(1, include_background_rectangle=True)
+    with pytest.raises(ValueError, match="value_range"):
+        DecimalNumber(1, value_range=(3, 2))
+    assert DecimalNumber(5, value_range=(0, 10)).value_range == (0, 10)
+    assert texts(DecimalNumber(12345678, value_range=(0, 10), num_decimal_places=0)) == list("12,345,678")
+
+
+def test_variable_is_label_equals_value(fake) -> None:
+    v = Variable(3.14159, "x", num_decimal_places=3)
+    assert texts(v.value) == ["3", ".", "1", "4", "2"]
+    assert v.submobjects == [v.label, v.value]
+    eq = v.label.submobjects[-1]
+    assert isinstance(eq, MathTex) and eq.tex_string == "="
+    assert v.value.get_left()[0] == pytest.approx(v.label.get_right()[0] + 0.25, abs=1e-12)
+    w = Variable(7.6, MathTex("n"), var_type=Integer)
+    assert texts(w.value) == ["8"]
+    with pytest.raises(TypeError, match="var_type"):
+        Variable(1, "x", var_type=MathTex)
+
+
+def test_the_names_are_in_the_vocabulary() -> None:
+    for name in ("DecimalNumber", "Integer", "Variable"):
+        assert name in palladion.__all__ and getattr(palladion, name) is globals()[name]
+
+
+def test_a_number_on_the_library(tool) -> None:
+    """The library sets each character of a constant's source as its own item(s), and
+    the glyphs land bottom-aligned whatever the library's own placement."""
+    d = DecimalNumber(-98765.4321, num_decimal_places=3, show_ellipsis=True, unit=r"^\circ")
+    assert texts(d)[:3] == ["-", "9", "8"] and len(d[-2]) == 3  # \dots is three items
+    bottoms = {round(p.get_bottom()[1], 9) for p in d if p.tex_string.isdigit() or p.tex_string == "."}
+    assert len(bottoms) == 1
+    assert d[-1].get_top()[1] == pytest.approx(max(p.get_top()[1] for p in d), abs=1e-12)  # the raised unit

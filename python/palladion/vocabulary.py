@@ -24,3 +24,8 @@ __all__ = ["Scene", "Sequential", "Parallel", "Wait", "Hold", "FadeIn", "SpringT
 from palladion.tex import BulletedList, SingleStringMathTex, Tex, Title  # noqa: E402
 
 __all__ += ["Tex", "SingleStringMathTex", "Title", "BulletedList"]
+
+# V6's M2 (numbers).
+from palladion.tex import DecimalNumber, Integer, Variable  # noqa: E402
+
+__all__ += ["DecimalNumber", "Integer", "Variable"]

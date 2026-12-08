@@ -1,0 +1,260 @@
+"""`DecimalNumber`, `Integer` and `Variable` (C3 AD3, AD9, AD10; V6 M2).
+
+Ported from `manim/mobject/text/numbers.py` of Manim CE 0.20.1 (MIT, licence in
+MANIM-LICENSE.txt beside this file): the signatures, the formatting options and the
+arrangement (`arrangement.py`), with the digits computed by `digits.py`.
+
+**A constant number** is one equation node whose source is its string, a glyph node
+per character (each in its own group, so its own item), each translated from where
+the build set it to where Manim's arrangement puts its ink box: Manim arranges ink
+boxes with its own buff and aligns bottoms, which is not where a typesetter sets
+digits, so a number is never one whole node. Its members are its characters (the
+ellipsis and the unit one member each, `unit_sign` the unit), as Manim's are.
+`set_value(number)` rebuilds the characters under the same node and keeps the critical
+point of `edge_to_fix` where it was; as in Manim, what was added to the number is
+dropped, and the new glyphs take the number's own paint.
+
+**A number given an expression** (a tracker's value, time, a runtime input, any F64
+`Expr`) shows the value at every frame (`following.py`); that waits for the glyph
+choice member of `AD9` and `K1.g`, and until both are on trunk the constructor and
+`set_value` raise saying so, at the author's line.
+
+Named differences from Manim 0.20.1:
+- a number keeps its turn and stretch across value changes: the new value is laid out
+  in the number's own coordinates, where Manim rebuilds it upright and sizes it by
+  its height;
+- `value_range=(lo, hi)` declares what a number that follows a value can show
+  (default |v| < 10^6, negatives included); outside it, the number shows a comparison
+  sign with all nines, or with the smallest value (`digits.py`). A constant shows its
+  own digits, up to 15 with the decimal places;
+- `mob_class` other than `MathTex` (Manim's `Text` digits), complex values and NaN or
+  infinite values are not available.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from palladion.expr import Expr, call_site
+from palladion.mobject.collection import VGroup
+from palladion.mobject.frame import frame_of
+from palladion.mobject.values import fold
+from palladion.theme.constants import DEFAULT_FONT_SIZE, LEFT, RIGHT
+
+from .arrangement import GLYPHS, lay_out
+from .digits import MAX_DIGITS, NUMBERS, NumberFormat, digits_needed, slots_for_range
+from .following import CHOICE, TEXT, group
+from .mathtex import MathTex, SingleStringMathTex, _part_finder
+from .parts import TexSelection
+from .source import Source
+
+_NAN_BOX = (math.nan, math.nan)
+
+
+def _constant(value):
+    """The number a value is, or None for an expression that varies (time, a runtime
+    input, a read, a parameter)."""
+    if isinstance(value, Expr):
+        if value.has_time or value.has_runtime_input or value.has_param or value.has_loop:
+            return None
+        return float(value)
+    if isinstance(value, (complex, np.complexfloating)):
+        raise NotImplementedError("a complex DecimalNumber (two digit fields and i) is not available yet")
+    return float(fold(value))
+
+
+def _text(p) -> str:
+    """The TeX of a shown glyph (`arrangement.Placed`)."""
+    if p.role == "digit":
+        return str(int(p.state))
+    if p.role in ("sign", "mark"):
+        return TEXT[p.role, p.state]
+    return TEXT[p.role]
+
+
+class DecimalNumber(SingleStringMathTex):
+    """Manim's `DecimalNumber`: a number shown with `num_decimal_places` places."""
+
+    _PARTS = True
+
+    def __init__(self, number: float = 0, num_decimal_places: int = 2, mob_class=MathTex, include_sign: bool = False,
+                 group_with_commas: bool = True, digit_buff_per_font_unit: float = 0.001, show_ellipsis: bool = False,
+                 unit: str | None = None, unit_buff_per_font_unit: float = 0,
+                 include_background_rectangle: bool = False, edge_to_fix=LEFT, font_size: float = DEFAULT_FONT_SIZE,
+                 stroke_width: float = 0, fill_opacity: float = 1.0, *, value_range=None, **kwargs):
+        if mob_class not in (MathTex, SingleStringMathTex):
+            raise NotImplementedError(f"DecimalNumber(mob_class={getattr(mob_class, '__name__', mob_class)}): digits "
+                                      "set as text are not available yet; the digits are MathTex")
+        self.num_decimal_places = num_decimal_places
+        self.mob_class = mob_class
+        self.include_sign = include_sign
+        self.group_with_commas = group_with_commas
+        self.digit_buff_per_font_unit = digit_buff_per_font_unit
+        self.show_ellipsis = show_ellipsis
+        self.unit = unit
+        self.unit_buff_per_font_unit = unit_buff_per_font_unit
+        self.include_background_rectangle = include_background_rectangle
+        self.edge_to_fix = edge_to_fix
+        self.value_range = value_range
+        self._font_size = font_size
+        int_slots, negatives = slots_for_range(value_range, num_decimal_places)
+        self._following = self._format(int_slots, negatives)
+        value = self._value_of(number)
+        self.number = number
+        shown = self._shown(value)
+        self._setup([group(t) for _, t in shown], "", None, font_size=font_size, stroke_width=stroke_width,
+                    fill_opacity=fill_opacity, **kwargs)
+        self._centred = True  # the glyphs are placed where Manim's constructor puts them
+        self._place(value, shown, None)
+        if include_background_rectangle:
+            self.add_background_rectangle()
+
+    # -- the value ----------------------------------------------------------------------------
+    def _format(self, int_slots: int, negatives: bool) -> NumberFormat:
+        return NumberFormat(places=self.num_decimal_places, int_slots=int_slots, negatives=negatives,
+                            include_sign=self.include_sign, group_with_commas=self.group_with_commas,
+                            show_ellipsis=self.show_ellipsis, unit=self.unit)
+
+    def _value_of(self, number) -> float:
+        """The constant to show; an expression goes to the following form's encoding,
+        which raises until it can be emitted."""
+        value = _constant(number)
+        if value is None:
+            CHOICE.emit(self, number, self._following)
+        if not math.isfinite(value):
+            raise ValueError(f"{type(self).__name__} shows a finite number, not {value!r}")
+        return value
+
+    def _constant_format(self, value: float) -> NumberFormat:
+        places = self.num_decimal_places
+        need = digits_needed(value, places)
+        if need + places > MAX_DIGITS:
+            raise ValueError(f"{value!r} at {places} decimal places is {need + places} digits; a number shows at most "
+                             f"{MAX_DIGITS}, where its digits are exact")
+        return self._format(need, True)
+
+    def _buffs(self) -> tuple[float, float]:
+        """Manim's: the digits' buff and the unit's gap, at the font size it was made at."""
+        f = self._font_size
+        return self.digit_buff_per_font_unit * f, (self.unit_buff_per_font_unit + self.digit_buff_per_font_unit) * f
+
+    def _shown(self, value: float) -> list[tuple[str, str]]:
+        """Each glyph Manim makes for `value`, in order, as its role and its TeX: each
+        shown character, the ellipsis, the unit."""
+        layout = lay_out(NUMBERS, value, self._constant_format(value), dict.fromkeys(GLYPHS, (0.0, 0.0)), buff=0.0)
+        return [(p.role, self.unit if p.role == "unit" else _text(p)) for p in layout.placed if p.shown]
+
+    def _place(self, value: float, shown: list[tuple[str, str]], anchor) -> None:
+        """Declares the glyphs and moves each character's ink box to where Manim's
+        arrangement puts it: at the origin (`anchor` None) or with the critical point
+        of `edge_to_fix` at `anchor`, in the number's own coordinates."""
+        self._declare()
+        em = self.node.style.font_size
+        inks = []
+        for part, (_, text) in zip(self._parts, shown, strict=True):
+            part.tex_string = text
+            part.match_style(self, family=False)  # a character's own paint is the number's, as Manim's init_colors
+            boxes = [g.item.ink for g in part.submobjects if g.item.ink is not None]
+            if not boxes:
+                raise ValueError(f"{type(self).__name__}: the typesetter drew nothing for {text!r}")
+            inks.append((min(b[0] for b in boxes) * em, min(b[1] for b in boxes) * em,
+                         max(b[2] for b in boxes) * em, max(b[3] for b in boxes) * em))
+        measured = dict.fromkeys(GLYPHS, _NAN_BOX)  # a glyph this value does not show is never measured
+        for (role, text), ink in zip(shown, inks, strict=True):
+            key = role if role in ("dots", "unit") else text
+            if math.isnan(measured[key][0]):
+                measured[key] = (ink[2] - ink[0], ink[3] - ink[1])
+        buff, gap = self._buffs()
+        layout = lay_out(NUMBERS, value, self._constant_format(value), measured, buff=buff, unit_gap=gap,
+                         anchor=anchor, edge=self.edge_to_fix)
+        placed = [p for p in layout.placed if p.shown]
+        for part, p, ink in zip(self._parts, placed, inks, strict=True):
+            for g in part.submobjects:
+                frame_of(g).edit(np.identity(3), None, [p.x - ink[0], p.y - ink[1], 0.0])
+        self.unit_sign = self._parts[-1] if self.unit is not None else None
+
+    def _own_box(self) -> tuple[float, float, float, float]:
+        """The box of its glyphs in its own coordinates, as they are now."""
+        pts = np.vstack([a for g in self._glyphs if g.item.ink is not None for a, _ in g._local_groups()])
+        return float(pts[:, 0].min()), float(pts[:, 0].max()), float(pts[:, 1].min()), float(pts[:, 1].max())
+
+    def set_value(self, number):
+        """Shows `number` from now on, keeping the critical point of `edge_to_fix`
+        where it is; the number keeps its size, turn and stretch."""
+        value = self._value_of(number)
+        l, r, b, t = self._own_box()
+        e = self.edge_to_fix
+        anchor = (l if e[0] < 0 else r if e[0] > 0 else (l + r) / 2, b if e[1] < 0 else t if e[1] > 0 else (b + t) / 2)
+        self._check_source()
+        shown = self._shown(value)
+        parts = [group(t) for _, t in shown]
+        self._source = Source(parts, "")
+        self.node.source = self._source.source
+        self.__dict__.pop("_ink", None)
+        self._structure, self._glyphs = None, None
+        self._parts = [TexSelection(self, _part_finder(i), tex_string=s, what=f"part {i} {s!r}")
+                       for i, s in enumerate(parts)]
+        self.tex_strings = parts
+        self.tex_string = self._source.author
+        self.number = number
+        self._place(value, shown, anchor)
+        self._set_members(list(self._parts))  # as Manim rebuilds its family
+        if self.include_background_rectangle:
+            self.add_background_rectangle()
+        return self
+
+    def get_value(self):
+        return self.number
+
+    def increment_value(self, delta_t: float = 1) -> None:
+        self.set_value(self.get_value() + delta_t)
+
+    def _get_num_string(self, number) -> str:
+        value = self._value_of(number)
+        layout = lay_out(NUMBERS, value, self._constant_format(value), dict.fromkeys(GLYPHS, (0.0, 0.0)), buff=0.0)
+        return "".join(_text(p) for p in layout.placed if p.shown and p.role not in ("dots", "unit"))
+
+
+class Integer(DecimalNumber):
+    """Manim's `Integer`: a `DecimalNumber` with no decimal places."""
+
+    def __init__(self, number: float = 0, num_decimal_places: int = 0, **kwargs):
+        super().__init__(number=number, num_decimal_places=num_decimal_places, **kwargs)
+
+    def get_value(self) -> int:
+        return int(np.round(super().get_value()))
+
+
+class Variable(VGroup):
+    """Manim's `Variable`: `label = value`, the label a `MathTex` when given as a
+    string, an "=" added to it, the value placed to its right. The value is a constant
+    `DecimalNumber` (or `Integer`) until a number can follow a tracker: `tracker` waits
+    for that, and for the value tracker of the timeline. Style keywords are accepted
+    and, as in Manim, change nothing that is drawn."""
+
+    def __init__(self, var: float, label, var_type=DecimalNumber, num_decimal_places: int = 2, **kwargs):
+        super().__init__()
+        self.label = MathTex(label) if isinstance(label, str) else label
+        equals = MathTex("=").next_to(self.label, RIGHT)
+        self.label.add(equals)
+        if var_type is DecimalNumber:
+            self.value = DecimalNumber(var, num_decimal_places=num_decimal_places)
+        elif var_type is Integer:
+            self.value = Integer(var)
+        else:
+            raise TypeError(f"Variable's var_type is DecimalNumber or Integer, not {var_type!r}")
+        self.value.next_to(self.label, RIGHT)
+        self.add(self.label, self.value)
+
+    @property
+    def tracker(self):
+        file, line = call_site()
+        raise NotImplementedError(f"{file}:{line}: Variable.tracker is a value tracker its value follows; that "
+                                  "waits for the timeline's value tracker and for a number that follows a value (the "
+                                  "glyph choice member of AD9, K1.g's Mod). Until then make a new Variable for a new "
+                                  "value.")
+
+
+__all__ = ["DecimalNumber", "Integer", "Variable"]
