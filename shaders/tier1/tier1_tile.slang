@@ -12,13 +12,14 @@
 // no derivative.
 //
 // Inlining, by stage:
-//  * The fragment stage's exports carry no [noinline]: tile_mtl.mm marks each always_inline in the
-//    assembled MSL (kFragmentExports there) and refuses a module whose definition is missing or
-//    marked noinline. A fragment function that reads its sample (framebuffer fetch, sample_id) runs
-//    per sample on Apple GPUs, which run its sample-independent part once per pixel only where that
-//    part lies in the function's own body: behind a call that is not inlined, shading runs once per
-//    covered sample (K6.c: the tile pass took about 1.5 times as long on W-3d). So shading here is at
-//    pixel rate only while it is inlined. A new fragment export joins kFragmentExports.
+//  * The fragment stage's exports carry no [noinline], nor does anything they call: the per-sample
+//    fragment functions that call them (fsTileBuild, fsTileCard in tile_mtl.mm) are `flatten`, which
+//    inlines every call beneath them that is not noinline. A fragment function that reads its
+//    sample (framebuffer fetch, sample_id) runs per sample on Apple GPUs, which run its
+//    sample-independent part once per pixel only where that part lies in the function's own body:
+//    behind a call that is not inlined, shading runs once per covered sample (K6.c: the tile pass
+//    took about 1.5 times as long on W-3d). So shading here is at pixel rate only while it is
+//    inlined, and a [noinline] added on a fragment path undoes it.
 //  * The tile stage's exports are [noinline]: the kernel runs once per pixel, so nothing is lost.
 #include "tier1_geometry.slang"
 #include "tier1_list.slang"
@@ -44,7 +45,7 @@ float tileCentreDepth(float4 clip, float2 slope, int2 p) {
 
 // Called from the hand-written fsTileCard as a function of its own, it makes Metal's shader
 // validation abort the process inside MetalTools (a nil inserted while decoding a report, K6.b
-// report), though it touches no memory; inlined, as every fragment-stage export is, it does not.
+// report), though it touches no memory; inlined, by fsTileCard's flatten, it does not.
 float tileSampleDepth(float centre, float2 slope, uint s) { return sampleDepthAt(centre, slope, s); }
 
 // A translucent fragment as the build stores it: (key, colour rg, colour ba), the colour
