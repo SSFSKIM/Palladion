@@ -1,0 +1,276 @@
+"""`mob.animate` (C3 AD5, AD7): a change from the state when it starts, as the wire's
+clips say it (`wiremodel.py` evaluates them, captured reads from the object's points
+under its evaluated transform), against Manim's arithmetic on the points."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from palladion import mobject as M
+from palladion import timeline as TL
+from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.rate import linear, smooth
+from palladion.theme import constants as C
+from palladion.theme.colors import RED
+
+from .wiremodel import Model
+
+P = fb.PropertyId
+FLICKS = 705_600_000
+
+
+def square(side=1.0, at=(0.0, 0.0)) -> M.VMobject:
+    x, y = at
+    return M.VMobject().set_points_as_corners(
+        [[x, y, 0], [x + side, y, 0], [x + side, y + side, 0], [x, y + side, 0], [x, y, 0]])
+
+
+class Played:
+    """A scene's wire, its intervals laid out back to back from their preferred lengths
+    in the order given, and the state of its paths at a frame."""
+
+    def __init__(self, scene: TL.Scene, *leaves):
+        self.scene, self.model = scene, Model(scene.to_wire())
+        t = self.model.comp.Timing()
+        fps = scene.frame_rate
+        self.spans, at = {}, 0
+        for leaf in leaves:
+            i = self.model.labels.index(leaf)
+            n = int(t.Intervals(i).Preferred() * fps / FLICKS)
+            self.spans[i] = (at, at + n)
+            at += n
+        self.order = _preorder(scene)
+
+    def index(self, handle) -> int:
+        return self.order.index(handle.node)
+
+    def prop(self, handle, prop: int, frame, *, left: bool = False) -> tuple:
+        from palladion.core.nodes import UNSET
+
+        return self.model.value(self.index(handle), prop, frame, self.spans, unset=UNSET[prop], reads=self._reads,
+                                left=left)
+
+    def points(self, handle, frame, *, left: bool = False) -> np.ndarray:
+        """The path's points in the scene at `frame`: its base points under the evaluated
+        transform (the base transform is the identity, so its points are local)."""
+        local = self.local[id(handle)]
+        t = np.array(self.prop(handle, P.Translation, frame, left=left))
+        a = self.prop(handle, P.Angle, frame, left=left)[0]
+        s = np.array(self.prop(handle, P.Scale, frame, left=left))
+        R = np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1]])
+        return t + (local * s) @ R.T
+
+    def _reads(self, frame, node, channel, prop, comp, captured):
+        assert captured and channel in (fb.ReadChannel.AnchorBox, fb.ReadChannel.PointsBox)
+        h = self.by_node[node]
+        p = self.points(h, frame, left=True)
+        return (p.min(axis=0) if comp < 3 else p.max(axis=0))[comp % 3]
+
+    def watch(self, *handles) -> Played:
+        self.local = {id(h): np.array(h.points, dtype=float) for h in handles}
+        self.by_node = {self.index(h): h for h in handles}
+        for h in handles:
+            assert tuple(h.node.translation) == (0.0, 0.0, 0.0) and tuple(h.node.scale) == (1.0, 1.0, 1.0)
+        return self
+
+
+def _preorder(scene) -> list:
+    order, stack = [], [scene.root]
+    while stack:
+        x = stack.pop()
+        order.append(x)
+        stack.extend(reversed(x.children))
+    return order
+
+
+def played(sq, *anims, fps=30, keys=None):
+    s = TL.Scene(fps=fps)
+    s.add(*sq)
+    keys = keys or [f"a{i}" for i in range(len(anims))]
+    for a, k in zip(anims, keys, strict=True):
+        a.key = k
+    s.timeline = TL.Sequential(*anims)
+    return Played(s, *keys).watch(*sq)
+
+
+def test_a_scale_by_2_then_by_3_ends_at_6() -> None:
+    sq = square(at=(1.0, 0.5))
+    c = sq.get_center()
+    pl = played([sq], sq.animate.scale(2), sq.animate(run_time=0.5).scale(3))
+    assert pl.prop(sq, P.Scale, 45) == pytest.approx((6.0, 6.0, 6.0))  # Manim scales z too
+    expected = c + 6 * (pl.local[id(sq)] - c)
+    np.testing.assert_allclose(pl.points(sq, 45), expected, atol=1e-12)
+    # half way through the second: Manim's straight lines from what the first left
+    mid = c + 2 * (pl.local[id(sq)] - c)
+    r = smooth(0.5)
+    np.testing.assert_allclose(pl.points(sq, 30 + 7.5), mid + r * ((c + 3 * (mid - c)) - mid), atol=1e-12)
+
+
+def test_a_chain_is_one_change_and_each_method_reads_what_the_one_before_left() -> None:
+    sq = square()
+    other = square(at=(3.0, 0.0))
+    anim = sq.animate(rate_func=linear).shift(C.UP).scale(2).next_to(other, C.RIGHT)
+    pl = played([sq, other], anim)
+    got = pl.points(sq, 30)
+    ref = pl.local[id(sq)] + C.UP
+    cc = ref.mean(axis=0) * 0 + (ref.min(axis=0) + ref.max(axis=0)) / 2
+    ref = cc + 2 * (ref - cc)
+    target = np.array([4.0, 0.5, 0.0]) + C.RIGHT * C.DEFAULT_MOBJECT_TO_MOBJECT_BUFFER
+    ref = ref + (target - np.array([ref[:, 0].min(), (ref[:, 1].min() + ref[:, 1].max()) / 2, 0.0]))
+    np.testing.assert_allclose(got, ref, atol=1e-12)
+    start = pl.local[id(sq)]
+    np.testing.assert_allclose(pl.points(sq, 12), start + 0.4 * (ref - start), atol=1e-12)
+
+
+def test_a_turn_turns_the_object_and_ends_where_manims_does() -> None:
+    sq = square(at=(1.0, 0.0))
+    pl = played([sq], sq.animate(rate_func=linear).rotate(math.pi / 2))
+    local = pl.local[id(sq)]
+    c = (local.min(axis=0) + local.max(axis=0)) / 2
+    R = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1.0]])
+    np.testing.assert_allclose(pl.points(sq, 30), c + (local - c) @ R.T, atol=1e-12)
+    a = math.pi / 4  # half way: turned by half, about the centre (Manim cuts the chord)
+    R2 = np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1.0]])
+    np.testing.assert_allclose(pl.points(sq, 15), c + (local - c) @ R2.T, atol=1e-12)
+
+
+def test_a_turn_and_a_scale_about_another_point_reach_manims_end() -> None:
+    sq = square()
+    anim = sq.animate(rate_func=linear).scale(0.5).rotate(1.0, about_point=(2.0, 0.0, 0.0)) \
+        .scale(3, about_point=C.UP).shift(C.LEFT)
+    pl = played([sq], anim)
+    local = pl.local[id(sq)]
+    R = np.array([[math.cos(1.0), -math.sin(1.0), 0], [math.sin(1.0), math.cos(1.0), 0], [0, 0, 1.0]])
+    c = (local.min(axis=0) + local.max(axis=0)) / 2
+    ref = c + 0.5 * (local - c)
+    ref = np.array([2.0, 0, 0]) + (ref - np.array([2.0, 0, 0])) @ R.T
+    ref = C.UP + 3 * (ref - C.UP) + C.LEFT
+    np.testing.assert_allclose(pl.points(sq, 30), ref, atol=1e-12)
+
+
+def test_a_lag_ratio_over_a_groups_members() -> None:
+    a, b = square(), square(at=(2.0, 0.0))
+    g = M.VGroup(a, b)
+    pl = played([a, b], g.animate(rate_func=linear, lag_ratio=0.5).shift(C.UP))
+    # member k's progress is the rate of p · 1.5 - k · 0.5, clipped (Manim's get_sub_alpha)
+    for frame in (0, 10, 15, 20, 30):
+        p = frame / 30
+        for k, h in enumerate((a, b)):
+            r = min(max(p * 1.5 - 0.5 * k, 0.0), 1.0)
+            np.testing.assert_allclose(pl.points(h, frame), pl.local[id(h)] + r * C.UP, atol=1e-12)
+
+
+def test_paint_is_a_tween_from_the_current_value() -> None:
+    sq = square()
+    pl = played([sq], sq.animate.set_fill(RED, opacity=0.5))
+    (clip,) = pl.model.clips(pl.index(sq), P.FillColor)
+    assert clip.kind == "tween" and clip.start is None
+    assert pl.prop(sq, P.FillOpacity, 30) == pytest.approx((0.5,))
+    assert pl.prop(sq, P.FillColor, 30) == pytest.approx(tuple(RED))
+
+
+def test_animation_arguments_come_once_before_the_methods() -> None:
+    sq = square()
+    with pytest.raises(ValueError, match="passed before accessing methods"):
+        sq.animate.shift(C.UP)(run_time=2)
+    with pytest.raises(ValueError, match="only be passed once"):
+        sq.animate(run_time=2)(rate_func=linear)
+    with pytest.raises(AttributeError):
+        sq.animate.no_such_method(1)
+
+
+@pytest.mark.parametrize("write, match", [
+    (lambda sq: sq.animate.get_start(), "reads the points"),
+    (lambda sq: sq.animate.apply_function(lambda p: p), "warp"),
+    (lambda sq: sq.animate.rotate(1.0, C.UP), "about an axis other than OUT"),
+    (lambda sq: sq.animate.set_z_index(2), "z_index"),
+    (lambda sq: sq.animate.rotate(0.5).stretch(2, 0, about_point=C.ORIGIN), "shear"),
+    (lambda sq: sq.animate.rotate(0.5).scale(2), "after a turn"),
+], ids=["a point read", "a function of the points", "a turn out of the plane",
+        "z_index", "a stretch after a turn", "a scale about the centre after a turn"])
+def test_what_is_not_a_value_of_progress_is_refused_at_the_authors_line(write, match) -> None:
+    sq = square()
+    with pytest.raises((NotImplementedError, TypeError), match=match):
+        write(sq)
+
+
+def test_a_read_after_a_turn_in_the_chain_is_refused() -> None:
+    sq = square()
+    b = sq.animate.rotate(1.0)
+    with pytest.raises(NotImplementedError, match="after a turn"):
+        b.next_to(square(), C.RIGHT)
+
+
+def test_animated_membership_of_a_plain_collection_names_add_and_fadein() -> None:
+    g = M.VGroup(square())
+    with pytest.raises(TypeError, match=r"Add\(x\).*FadeIn\(x\)"):
+        g.animate.add(square())
+    with pytest.raises(TypeError, match=r"FadeOut\(x\)"):
+        g.animate.remove(g[0])
+
+
+def test_a_base_edit_after_the_timeline_names_the_animate_form() -> None:
+    sq = square()
+    s = TL.Scene(fps=30)
+    s.add(sq)
+    s.timeline = TL.Sequential(sq.animate.shift(C.UP))
+    with pytest.raises(DiagnosticError, match=r"mob\.animate\.scale\(\.\.\.\)") as e:
+        sq.scale(2)
+    assert e.value.code == "BASE_EDIT_AFTER_TIMELINE"
+    assert e.value.file == __file__
+
+
+# -- the layout seam (V8): a stub container ----------------------------------------------------
+class StubContainer(M.Owner):
+    """Stands for V8's container: `add` and `layout` under `.animate` are one key pose."""
+
+    def __init__(self, *members):
+        from palladion.core import Group
+
+        super().__init__(Group(), *members)
+        self.calls = []
+
+    def _layout_method(self, name: str) -> bool:
+        return name in ("add", "remove", "layout")
+
+    def _layout_presence(self, name, args, kwargs):
+        self.calls.append(("presence", name))
+        if name == "add":
+            return list(args), []
+        if name == "remove":
+            return [], list(args)
+        return [], []
+
+    def _layout_adopt(self, calls):
+        self.calls.append(("adopt", [c[0] for c in calls]))
+        for name, args, _ in calls:
+            if name == "add":
+                self.add(*args)
+
+    def _layout_pose(self, calls, *, interval, rate_func, site):
+        self.calls.append(("pose", [c[0] for c in calls], interval, rate_func, site))
+        raise NotImplementedError("layout poses land with V8's schema")
+
+
+def test_the_builder_hands_a_containers_posed_calls_to_it() -> None:
+    old, new = square(), square(at=(2.0, 0.0))
+    box = StubContainer(old)
+    s = TL.Scene(fps=30)
+    s.add(box)
+    anim = box.animate(rate_func=linear).add(new).layout(gap=0.2)
+    line = anim.site
+    s.timeline = TL.Sequential(anim)
+    assert anim.introduces_at_end() == [(new, None)] and anim.removes() == []
+    with pytest.raises(NotImplementedError, match="layout poses"):
+        s.to_wire()
+    adopt = [c for c in box.calls if c[0] == "adopt"]
+    pose = [c for c in box.calls if c[0] == "pose"]
+    assert adopt == [("adopt", ["add", "layout"])]
+    (_, names, interval, rate_func, site), = pose
+    assert names == ["add", "layout"] and rate_func is linear and site == line
+    assert interval is not None
+    assert any(m is new for m in box.submobjects)  # a member for the whole scene from the hand-over

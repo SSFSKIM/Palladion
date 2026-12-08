@@ -111,3 +111,28 @@ def test_the_golden_holds_each_kind_of_group() -> None:
     assert {"a LaggedStart of three", "a nested group", "a member of no length",
             "a LaggedStartMap over a group's parts", "a group rescaled to its run time"} <= names
     assert GOLDEN["manim"] == "0.20.1" and GOLDEN["generator"] == "tests/parity/generators/timeline.py"
+
+
+OBJECTS = [c for c in GOLDEN["cases"] if c["kind"] == "object"]
+
+
+@pytest.mark.parametrize("case", OBJECTS, ids=[c["name"] for c in OBJECTS])
+def test_a_successions_members_on_one_object_equal_manims_state_at_every_frame(case) -> None:
+    from .test_animate import Played
+
+    objs = PROGRAMS.run(case["steps"], namespace(), Color, lambda step, v: None)
+    group = objs[case["play"]]
+    keys = []
+    for k, a in enumerate(group.animations):
+        a.key = f"m{k}"
+        keys.append(a.key)
+    sq = objs["sq"]
+    s = TL.Scene(fps=case["fps"])
+    s.add(sq)
+    s.timeline = group
+    pl = Played(s, *keys).watch(sq)
+    n = case["frames"]
+    assert max(e for _, e in pl.spans.values()) == n
+    expected = decode(case["results"])
+    got = np.array([pl.points(sq, k) for k in range(n + 1)])
+    np.testing.assert_allclose(got, expected, rtol=0, atol=1e-12, err_msg=case["name"])

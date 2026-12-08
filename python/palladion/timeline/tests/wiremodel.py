@@ -125,20 +125,22 @@ class Model:
         return v(out)
 
     # -- the absolute layer, frame by frame (AD7, as these tests need it) ----------------
-    def value(self, node: int, prop: int, frame: int, spans, unset=None, reads=None) -> tuple:
-        """`prop` of `node` at `frame`, `spans[i]` the solved (start, end) of interval i."""
+    def value(self, node: int, prop: int, frame: int, spans, unset=None, reads=None, left: bool = False) -> tuple:
+        """`prop` of `node` at `frame`, `spans[i]` the solved (start, end) of interval i;
+        `left`, its left limit there (what a clip starting at `frame` captures: nothing
+        that starts there applied)."""
         clips = sorted(self.clips(node, prop), key=lambda c: spans[c.interval])
         base = self.base.get((node, prop), unset)
         cur = base
         for c in clips:
             s, e = spans[c.interval]
-            if frame < s:
+            if frame < s or (left and frame == s and e > s):
                 break
             if e == s:
                 p = 1.0
             else:
                 p = min((frame - s) / (e - s), 1.0)
-            cur = self.clip_value(c, p, cur, lambda *a: reads(s, *a) if reads else None)
+            cur = self.clip_value(c, p, cur, (lambda s: lambda *a: reads(s, *a))(s) if reads else None)
             if frame < e:
                 return cur
         return cur

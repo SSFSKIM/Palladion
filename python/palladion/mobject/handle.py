@@ -231,6 +231,16 @@ class Mobject(Placement, StyleMixin):
     def _hand_over(self) -> None:
         """Settles, before the scene is compiled, what this handle left until needed."""
 
+    # -- the timeline ---------------------------------------------------------------------
+    @property
+    def animate(self):
+        """Manim's builder: `mob.animate.shift(UP).scale(2)` is one animation of the
+        timeline, a change from the state when it starts (`animate.py`);
+        `mob.animate(run_time=2, rate_func=linear)` gives its arguments first."""
+        from .animate import AnimationBuilder
+
+        return AnimationBuilder(self)
+
     # -- copy ----------------------------------------------------------------------------
     def copy(self) -> Mobject:
         """A new handle, and a new node with the same values, for this one and each of its

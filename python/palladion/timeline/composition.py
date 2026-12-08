@@ -1,8 +1,9 @@
 """Manim's composition of animations (C3 AD5; owner V3): `AnimationGroup`, `LaggedStart`,
 `LaggedStartMap` and `Succession`.
 
-Ported from `manim/animation/composition.py` of Manim CE 0.20.1 (MIT, licence in
-MANIM-LICENSE.txt beside this file; the notice there names what changed): the members'
+Ported from `manim/animation/composition.py` of Manim CE 0.20.1 (MIT: the licences of
+3Blue1Brown and of the Manim Community developers, MANIM-LICENSE.txt and
+MANIM-LICENSE.community.txt beside this file; what changed is below): the members'
 timings (`build_animations_with_timings`), the group's run time (`init_run_time`), its
 progress through its rate function (`interpolate`), and the defaults as executed (a
 `LaggedStartMap` gives its keywords to its members, not to itself).
