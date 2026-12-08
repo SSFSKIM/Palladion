@@ -120,10 +120,9 @@ requirements and never relaxes a plan.
 - `examples` runs every scene in `examples/SUPPORTED` as
   `python3 examples/<dir>/scene.py --all --preset preview --out <dir>`. Add a line there,
   not a job.
-- A timed job takes the machine's measurement lock and records the load average. On the mini it is
-  `lockf -k -t <seconds> ~/locks/measure.lock <command>`, which serialises Palladion's timed runs
-  there and nothing else (the mini's other projects take their own locks, so record the load and
-  `ps`); on the L4, `flock ~/locks/measure <command>`.
+- A timed job runs under `tools/measure <command>`, which serialises Palladion's own timed runs on
+  that machine and nothing else (other projects take their own locks), and records the load average
+  beside its rows.
 
 ## Landing
 
