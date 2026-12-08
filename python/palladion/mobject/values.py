@@ -38,6 +38,26 @@ def is_expr(v) -> bool:
     return isinstance(v, Expr)
 
 
+_PLAIN_INDEX = (int, slice, type(None), type(Ellipsis), np.integer)
+
+
+class Static(np.ndarray):
+    """A constant array the SDK hands out (a point, control points, a box): numpy's in
+    every way but one. An index that holds an expression (or an array of them) raises
+    its guard (root I1) where numpy would raise IndexError; an integer, a slice or a
+    tuple of them takes numpy's path unchanged."""
+
+    def __getitem__(self, index):
+        if not (isinstance(index, _PLAIN_INDEX) or (isinstance(index, tuple)
+                                                    and all(isinstance(i, _PLAIN_INDEX) for i in index))):
+            guards.check_index(index)
+        return super().__getitem__(index)
+
+
+def static(a: np.ndarray) -> np.ndarray:
+    return a.view(Static) if type(a) is np.ndarray else a
+
+
 class Vector(np.ndarray):
     """A point or vector with expressions among its components, or an array of such
     points (a path's control points). A concrete read of the whole (`float()`, `int()`,
@@ -76,6 +96,9 @@ class Vector(np.ndarray):
         if out is None:
             return result
         target = out[0] if isinstance(out, tuple) else out
+        if not isinstance(target, Vector) and guards.case_of(np.asarray(result, dtype=object)) is not None:
+            raise TypeError(f"numpy.{ufunc.__name__}(..., out=...): the result varies, and a plain array would hand "
+                            "it out unguarded; write into a Vector (an array the SDK gave), or leave out out=")
         np.asarray(target)[...] = np.asarray(result, dtype=object)
         return target
 
@@ -126,9 +149,9 @@ def pack(values) -> np.ndarray:
         return values  # a reduction to one component
     a = np.asarray(values)
     if a.dtype != object:
-        return a
+        return static(a)
     if not any(isinstance(c, Expr) for c in a.reshape(-1)):
-        return a.astype(float)
+        return static(a.astype(float))
     return a.view(Vector)
 
 
@@ -162,7 +185,7 @@ def point(components):
     comps = [fold(c) for c in components]
     if any(isinstance(c, Expr) for c in comps):
         return Vector(comps)
-    return np.array(comps, dtype=float)
+    return np.array(comps, dtype=float).view(Static)
 
 
 def as_point(v, what: str = "a point"):

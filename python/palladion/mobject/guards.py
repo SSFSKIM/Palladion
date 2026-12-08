@@ -88,10 +88,17 @@ def register(case: Case) -> Case:
     return case
 
 
+_K1 = ("TIME_VARYING_READ", "RUNTIME_INPUT_READ")
+
+
 def case_of(value) -> tuple[Case, object] | None:
-    """The first case met by a component of `value`, with that component."""
-    for c in _components(value):
-        for case in CASES.values():
+    """The case `value` meets, with the component that meets it: registered cases first,
+    in registration order, then K1's two, as the core asks them on a scalar, so a
+    specific case wins over the broad ones whichever component carries it."""
+    components = _components(value)
+    order = [c for k, c in CASES.items() if k not in _K1] + [CASES[k] for k in _K1]
+    for case in order:
+        for c in components:
             if case.applies(c):
                 return case, c
     return None
@@ -120,6 +127,8 @@ def check_index(index) -> None:
     for i in index if isinstance(index, tuple) else (index,):
         if isinstance(i, Expr):
             operator.index(i)  # the core's escape rule, at the author's line
+        elif isinstance(i, np.ndarray) and i.dtype == object:
+            check(i, "an index", "an index array")
 
 
 def raise_case(case: Case, message: str) -> None:

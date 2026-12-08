@@ -30,7 +30,7 @@ from . import manim_math as mm
 from .frame import add, affine_vector
 from .membership import owner_of, scene_affine, scene_linear, to_scene
 from .values import (Lin, Vector, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, pack, point,
-                     split_constant)
+                     split_constant, static)
 
 
 class Placement:
@@ -762,9 +762,10 @@ def _stack(groups) -> np.ndarray:
     """The groups' points in scene coordinates: float64 when no translation is an expression."""
     groups = list(groups)
     if not groups:
-        return np.zeros((0, 3))
+        return static(np.zeros((0, 3)))
     if all(all(e is None for e in off) for _, off in groups):
-        return np.concatenate([a for a, _ in groups]) if len(groups) > 1 else np.array(groups[0][0])
+        return static(np.concatenate([np.asarray(a) for a, _ in groups]) if len(groups) > 1
+                      else np.array(groups[0][0]))
     rows = []
     for a, off in groups:
         for p in a:

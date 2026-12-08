@@ -224,3 +224,48 @@ def test_format_and_round_of_a_scalar_name_the_decimal_number_form():
         with pytest.raises(DiagnosticError) as info:
             op(X.time() * 2)
         assert info.value.code == "TIME_VARYING_READ" and "DecimalNumber" in str(info.value), str(info.value)
+
+
+def test_a_registered_case_takes_precedence_over_k1s_two_on_a_composite_read():
+    """The SDK's cases are asked before K1's broad two, as the core asks them on a
+    scalar: a layout read that also varies with time reports the layout case."""
+    guards.register(guards.Case(
+        "UNFINISHED_LAYOUT_READ", lambda c: isinstance(c, X.Expr) and c.has_time,
+        "is a bound placed by a container still open", "read it once the container is built"))
+    try:
+        p = _moved(X.time()).get_center()
+        _assert_raises_at(lambda v: float(v), "UNFINISHED_LAYOUT_READ", p)
+        _assert_raises_at(lambda v: f"{v}", "UNFINISHED_LAYOUT_READ", p)
+    finally:
+        guards.CASES.pop("UNFINISHED_LAYOUT_READ", None)
+
+
+@pytest.mark.parametrize("index_id, make, index", [
+    ("a time index into a static path's points", lambda: _square().points, lambda: X.time()),
+    ("a point index into a moving path's points", lambda: _moved(X.time()).points,
+     lambda: _moved(X.time()).get_center()),
+    ("a time index into a static centre", lambda: _square().get_center(), lambda: X.time()),
+    ("a tuple with a time index into static points", lambda: _square().points, lambda: (X.time(), 0)),
+])
+def test_an_sdk_array_indexed_by_a_moving_value_raises_the_guard(index_id, make, index):
+    a, i = make(), index()
+    _assert_raises_at(lambda a, i: a[i], "TIME_VARYING_READ", a, i)
+
+
+def test_a_static_array_indexes_as_numpy_does():
+    pts = _square().points
+    assert pts[1][0] == pts[1, 0] and len(pts[1:3]) == 2 and pts[[0, 2]].shape == (2, 3)
+    assert pts[pts[:, 0] > 0].shape[1] == 3 and pts[..., 0].shape == (len(pts),)
+    assert pts[np.int64(2)].shape == (3,) and pts[X.const(2)].shape == (3,)
+
+
+def test_a_moving_result_is_not_written_into_a_plain_array():
+    c = _moved(X.time()).get_center()
+    with pytest.raises(TypeError, match="write into a Vector"):
+        np.add(c, 1, out=np.empty(3, dtype=object))
+    still = np.empty(3, dtype=object)
+    np.add(_square().get_center().astype(object), 1, out=still)  # a constant result may go anywhere
+    assert list(still) == [1.0, 1.0, 1.0]
+    import pickle
+
+    assert np.array_equal(pickle.loads(pickle.dumps(_square().points)), _square().points)

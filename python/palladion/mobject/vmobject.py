@@ -46,7 +46,7 @@ from .handle import Mobject
 from .membership import owner_of, scene_affine, to_scene
 from .placement import _stack
 from .vector import VectorFamily
-from .values import as_point, fold, is_expr, pack, point, split_constant
+from .values import as_point, fold, is_expr, pack, point, split_constant, static
 
 V = fb.PathVerb
 _NONE3 = (None, None, None)
@@ -201,14 +201,14 @@ class VMobject(VectorFamily, Mobject):
         detached from the path's own array."""
         T = self._T
         if T == _NONE3 and owner_of(self) is None:
-            return np.array(a)
+            return static(np.array(a))
         return _stack(to_scene(self, [(a, T)]))
 
     def _world_point(self, p: np.ndarray):
         """One point in scene coordinates: a float64 array, or a `Vector` (AD3)."""
         T = self._T
         if T == _NONE3 and owner_of(self) is None:
-            return np.array(p, dtype=float)
+            return static(np.array(p, dtype=float))
         return point(list(_stack(to_scene(self, [(p.reshape(1, 3), T)]))[0]))
 
     def _set_points(self, points) -> VMobject:
@@ -531,7 +531,7 @@ class VMobject(VectorFamily, Mobject):
 
     def _shown(self, p: np.ndarray, off: tuple):
         """A point of the constant scene curve, with the expression translation added."""
-        return np.array(p, dtype=float) if off == _NONE3 else point(list(_stack([(p.reshape(1, 3), off)])[0]))
+        return static(np.array(p, dtype=float)) if off == _NONE3 else point(list(_stack([(p.reshape(1, 3), off)])[0]))
 
     def _curve_function(self, n: int, curves=None):
         a, off = curves if curves is not None else self._scene_curves()
