@@ -218,7 +218,7 @@ TEST_F(Failures, APartialRewriteLeavesAFailedWholeWriteRefused) {
     enc->copyBufferToBuffer(source, 0, rb, 0, 4);  // a partial copy that succeeds
     EXPECT_NO_THROW(d->wait(d->submit(enc)));
     EXPECT_EQ(d->mapRead(rb), nullptr) << "a partial copy made the failed whole upload's bytes readable";
-    EXPECT_GE(messagesNaming("no write since covered all of the buffer"), 2u);
+    EXPECT_GE(messagesNaming("between the last write that covered all of the buffer"), 2u);
     d->settle(copy(rb, 3));  // a whole copy
     EXPECT_TRUE(holds(rb, 4));
     d->destroy(tex);

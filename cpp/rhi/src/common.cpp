@@ -1203,9 +1203,13 @@ bool DeviceBase::refuseRead(const SyncState& st, const char* label) {
     const SubmitSerial last = std::max(st.writtenBy, st.uploadedBy);
     if (!last || !completed(last) || !st.coveredFrom || st.coveredFrom >= last) return false;
     if (!failedBetween(st.coveredFrom - 1, last - 1)) return false;
-    errorSink().report("mapRead: buffer '%s': a submission from %llu through %llu failed, and no write since covered "
-                       "all of the buffer: nothing of it is read", label, (unsigned long long)st.coveredFrom,
-                       (unsigned long long)(last - 1));
+    for (SubmitSerial s = st.coveredFrom; s < last; ++s)
+        if (const std::optional<std::string> f = failure(s)) {
+            errorSink().report("mapRead: buffer '%s': submission %llu failed (%s), between the last write that covered "
+                               "all of the buffer and its last writer: nothing of it is read", label,
+                               (unsigned long long)s, f->c_str());
+            break;
+        }
     return true;
 }
 
