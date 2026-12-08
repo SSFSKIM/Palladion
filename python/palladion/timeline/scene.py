@@ -325,12 +325,13 @@ class Scene:
                 m._hand_over()
 
     def _timeline_items(self) -> list:
+        """The timeline's items in authored order (preorder, left to right): the order the
+        hand-over applies adoptions in."""
         out, items = [], [self.timeline] if self.timeline is not None else []
         while items:
             it = items.pop()
             out.append(it)
-            items.extend(getattr(it, "items", ()))
-            items.extend(getattr(it, "animations", ()))
+            items.extend(reversed([*getattr(it, "items", ()), *getattr(it, "animations", ())]))
         return out
 
     def write_wire(self, path) -> None:

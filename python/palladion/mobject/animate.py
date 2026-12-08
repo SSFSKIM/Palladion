@@ -142,12 +142,16 @@ class AnimationBuilder(Animation):
     # -- presence and the layout seam (V8) ---------------------------------------------------
     def _presence(self) -> tuple[list, list]:
         real = self.mobjects[0]
-        ins, outs = [], []
+        last: dict[int, tuple] = {}  # each handle's last call in chain order wins: (handle, joins)
         for name, args, kwargs in self._layout_calls:
             i, o = real._layout_presence(name, args, kwargs)
-            ins.extend(i)
-            outs.extend(o)
-        return ins, outs
+            for h in o:
+                last.pop(id(h), None)
+                last[id(h)] = (h, False)
+            for h in i:
+                last.pop(id(h), None)
+                last[id(h)] = (h, True)
+        return [h for h, joins in last.values() if joins], [h for h, joins in last.values() if not joins]
 
     def _changes_members(self) -> bool:
         """Whether a posed call of this chain brings members into its container or takes

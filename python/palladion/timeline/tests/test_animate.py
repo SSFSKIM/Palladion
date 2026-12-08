@@ -1185,3 +1185,25 @@ def test_a_stagger_over_a_rigid_owners_members_is_refused() -> None:
     s.timeline = w.animate(rate_func=linear, lag_ratio=0.5).shift(C.RIGHT)
     with pytest.raises(NotImplementedError, match="lag_ratio"):
         s.to_wire()
+
+
+def test_adoptions_are_applied_in_the_authored_order() -> None:
+    a, b = square(), square(at=(2.0, 0.0))
+    row = PosedContainer()
+    s = TL.Scene(fps=30)
+    s.add(row)
+    s.timeline = TL.Sequential(row.animate.add(a), row.animate.add(b))
+    s.to_wire()
+    assert row.submobjects == [a, b] and row.node.children == [a.node, b.node]
+
+
+def test_the_last_membership_call_of_a_layout_chain_wins() -> None:
+    x, y = square(), square(at=(2.0, 0.0))
+    x.node.key = "x"
+    row = PosedContainer(x, y)
+    s = TL.Scene(fps=30)
+    s.add(row)
+    anim = row.animate.remove(x).add(x)
+    assert anim.removes() == [] and anim.introduces_at_end() == [(x, None)]
+    model = Model((setattr(s, "timeline", anim), s.to_wire())[1])
+    assert all(c.end != (0.0,) for c in model.clips(model.node("x"), P.Visible))
