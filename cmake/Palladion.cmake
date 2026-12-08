@@ -136,7 +136,8 @@ endfunction()
 
 # The load guard of GPU test binaries (cmake/gpu_test_guard.cpp). An object library:
 # its objects go into each binary whole, so the linker cannot drop the initializer.
-add_library(pld_gpu_test_guard OBJECT "${CMAKE_CURRENT_LIST_DIR}/gpu_test_guard.cpp")
+# Built only for the binaries that link it.
+add_library(pld_gpu_test_guard OBJECT EXCLUDE_FROM_ALL "${CMAKE_CURRENT_LIST_DIR}/gpu_test_guard.cpp")
 find_package(Threads REQUIRED)
 target_link_libraries(pld_gpu_test_guard PUBLIC Threads::Threads)
 
