@@ -9,7 +9,9 @@
 - `Vector`, `point`: values and points (AD3).
 """
 
-from .collection import Group, VGroup
+import numpy as _np
+
+from .collection import CurvesAsSubmobjects, Group, VDict, VGroup
 from .embed import InWorld
 from .handle import Mobject, family_nodes
 from .owner import LayoutOwner, Owner
@@ -19,6 +21,10 @@ from .typeset import (MeasureProvider, RecordedBoxes, Typeset, TypesetRequest, m
 from .values import Vector, as_point, point
 from .vmobject import VectorizedPoint, VMobject
 
-__all__ = ["Mobject", "VMobject", "VectorizedPoint", "Group", "VGroup", "Owner", "LayoutOwner", "InWorld", "Typeset", "TypesetRequest",
-           "MeasureProvider", "RecordedBoxes", "set_measure_provider", "measure_provider", "using_measure_provider",
-           "Vector", "point", "as_point", "family_nodes", "STROKE_WIDTH_UNIT", "apply_style"]
+# What `from palladion import *` gives authors (vocabulary.py); the rest is imported by name.
+# `np` is numpy, as Manim's `from manim import *` gives it: its ufuncs trace through
+# expressions (`Vector`, root I2).
+np = _np
+
+__all__ = ["Mobject", "VMobject", "VectorizedPoint", "Group", "VGroup", "VDict", "CurvesAsSubmobjects",
+           "InWorld", "np"]
