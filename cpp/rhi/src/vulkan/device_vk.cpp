@@ -731,6 +731,26 @@ Errors& VkEnc::errors() { return dev->errors; }
 // Device creation
 // ---------------------------------------------------------------------------------------------------------------------
 
+// An instance without layers, created by the process's first device and never destroyed, so the loader keeps the
+// drivers loaded between devices (rhi.h, createDevice: reloading NVIDIA's costs static TLS glibc never returns). A
+// deliberate leak, held here so leak checkers see it reachable.
+VkInstance gDriverPin = VK_NULL_HANDLE;
+
+void pinDrivers(VkInstanceCreateFlags flags, const std::vector<const char*>& portability) {
+    static std::once_flag once;
+    std::call_once(once, [&] {
+        VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+        app.pApplicationName = "palladion";
+        app.apiVersion = VK_API_VERSION_1_3;
+        VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+        ici.flags = flags;
+        ici.pApplicationInfo = &app;
+        ici.enabledExtensionCount = uint32_t(portability.size());
+        ici.ppEnabledExtensionNames = portability.data();
+        if (vkCreateInstance(&ici, nullptr, &gDriverPin) != VK_SUCCESS) gDriverPin = VK_NULL_HANDLE;
+    });
+}
+
 bool VkDev::init(const DeviceOptions& opt) {
     errors.sink = opt.onError;
     sync = opt.sync;
@@ -756,10 +776,13 @@ bool VkDev::init(const DeviceOptions& opt) {
     const bool debugUtils = hasInstanceExt(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     if (debugUtils) iext.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     VkInstanceCreateFlags iflags = 0;
+    std::vector<const char*> portability;
     if (hasInstanceExt(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)) {
         iext.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+        portability.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
         iflags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
     }
+    pinDrivers(iflags, portability);
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.pApplicationName = "palladion";
     app.apiVersion = VK_API_VERSION_1_3;
