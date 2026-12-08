@@ -49,12 +49,17 @@
 // - Alignment: align "baseline" aligns typeset items on their first baselines (stated to the
 //   library as a sized box's first baseline, PLD_TS_NODE_BASELINE), and a box without one by
 //   its bottom edge, as CSS synthesizes one. `LayoutBox.baseline` is a typeset item's first
-//   baseline and `min.y` for any other item, a nested container included. The library aligns
-//   a nested container by its first baseline in a preliminary layout, which can differ from
-//   the one of its final layout (palladion_typeset.h, PldTsLayoutBox: an inner row that wraps,
-//   a stretched container whose content is justified away from its start). Nothing a package
-//   states today can make them differ: nothing has a width to wrap at, and a row aligned on
-//   baselines stretches none of its items. The limit's fixture comes with those members.
+//   baseline, `min.y` for any other leaf item, and a nested container's first baseline as the
+//   library computes it for the container's final layout (CSS's rule, PldTsLayoutBox): its
+//   first line's or row's item aligned on baselines, else its first item, an item without a
+//   baseline giving the bottom of its own box. A nested container with no item in the flow has
+//   none, and reports its bottom edge, `min.y`, which is what the library aligns it by. The
+//   value is in the container's parent's coordinates, as `min` and `max` are. The library
+//   aligns a nested container by its first baseline in a preliminary layout, which can differ
+//   from the one of its final layout, reported here, where that baseline depends on the
+//   container's final size (palladion_typeset.h, PldTsLayoutBox: an inner row that wraps under
+//   a grid, a stretched container whose content is justified away from its start): a named
+//   limit of the library, not worked around.
 //
 // What a typeset item is not yet. Every item is a sized box: the library sets no text in the
 // layout (one counted call per build for the stage, FD3). A text keeps the size the typeset
@@ -523,7 +528,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       box->max = std::make_unique<S::Vec2>(x1, top);
       if (container_of[node] >= 0) {
         box->origin = std::make_unique<S::Vec2>((x0 + x1) / 2, (y0 + top) / 2);
-        box->baseline = y0;
+        box->baseline = std::isnan(b.baseline) ? y0 : top - double(b.baseline) / ks;
       } else {
         const Extent& e = extent[node];
         box->origin = std::make_unique<S::Vec2>(x0 + e.ox, top - e.oy);

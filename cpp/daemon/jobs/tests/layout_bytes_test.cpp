@@ -3,6 +3,12 @@
 // stage at 0b7d42e2. Each fixture's boxes below were baked by that stage and are compared
 // exactly, bit for bit as doubles, in order: a box that moves by its last bit fails here.
 // Never re-record them; a fixture that has to move is a finding for the report.
+//
+// One ruled exception (C1, V8's stage part 2): a nested container's `baseline` is its true first
+// baseline, where K9's stage wrote min.y. Two values moved for it and nothing else did, each
+// marked below with K9's value: NestedColumnInARow's column (its first square's bottom edge) and
+// GridHoldingARowOfTexts's row (its first text's baseline). PythonTimelineGrid's row keeps its
+// value: its first text has no depth, so its baseline is the row's bottom edge.
 #include <gtest/gtest.h>
 
 #include <bit>
@@ -124,7 +130,7 @@ TEST(LayoutBytes, NestedColumnInARow) {  // layout_test.cpp: ContainerWithoutSwe
   p.path(row, et::unit_square());
   p.t().root = p.seq({p.frames(30)});
   expect_baked(p, {
-    {2, 0, -0x1p+1, -0x1.066666p+1, 0x0p+0, 0x1.066666p+1, -0x1p+0, 0x0p+0, -0x1.066666p+1},
+    {2, 0, -0x1p+1, -0x1.066666p+1, 0x0p+0, 0x1.066666p+1, -0x1p+0, 0x0p+0, 0x1.99998p-5},  // K9: -0x1.066666p+1
     {3, 0, -0x1p+0, 0x1.99998p-5, 0x1p+0, 0x1.066666p+1, 0x0p+0, 0x1.0cccccp+0, 0x1.99998p-5},
     {4, 0, -0x1p+0, -0x1.066666p+1, 0x1p+0, -0x1.99998p-5, 0x0p+0, -0x1.0cccccp+0, -0x1.066666p+1},
     {5, 0, 0x0p+0, -0x1p+0, 0x1p+1, 0x1p+0, 0x1p+0, 0x0p+0, -0x1p+0},
@@ -166,7 +172,7 @@ TEST(LayoutBytes, GridHoldingARowOfTexts) {
   jt::equation(p, g, "(\\sum_{k=1}^{n} k^2)");
   p.t().root = p.seq({p.frames(1)});
   expect_baked(p, {
-    {2, 0, -0x1.72d3a8p+0, -0x1.486ebp-1, -0x1.fa694p-2, 0x1.486ebp-1, -0x1.f16df8p-1, 0x0p+0, -0x1.486ebp-1},
+    {2, 0, -0x1.72d3a8p+0, -0x1.486ebp-1, -0x1.fa694p-2, 0x1.486ebp-1, -0x1.f16df8p-1, 0x0p+0, -0x1.d242e8p-3},  // K9: -0x1.486ebp-1
     {3, 0, -0x1.e872bp-2, -0x1.d242e8p-3, -0x1.263ab4p-3, 0x1.d242e8p-3, -0x1.e872bp-2, -0x1.d242e8p-3, -0x1.d242e8p-3},
     {4, 0, 0x1.b38aap-4, -0x1.d242e8p-3, 0x1.e872b2p-2, 0x1.d242e8p-3, 0x1.b38aap-4, -0x1.d242e8p-3, -0x1.d242e8p-3},
     {5, 0, -0x1.f4d28p-3, -0x1.486ebp-1, 0x1.72d3a8p+0, 0x1.486ebp-1, -0x1.f4d28p-3, -0x1.6b148519d2bbp-4, -0x1.6b148519d2bbp-4},

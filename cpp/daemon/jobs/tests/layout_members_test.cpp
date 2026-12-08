@@ -506,3 +506,61 @@ TEST(LayoutMembers, ANegativeSizeIsRefused) {
 }
 
 }  // namespace
+
+namespace {
+
+// A nested container's LayoutBox.baseline is its true first baseline, in its parent's
+// coordinates, where the library aligns it: in a row aligned on baselines, a text and a nested row
+// share one line, which is the text's origin and the nested row's reported baseline. The nested
+// row (aligned to the start, so none of its items is aligned on baselines) takes its first item's:
+// its small text's baseline, which, moved by the row's origin, lands on the line too, near the
+// row's top (its square makes it 2 tall), far from its bottom edge.
+TEST(LayoutMembers, ANestedContainersBaselineIsItsFirstBaseline) {
+  et::Package p;
+  const std::uint32_t row = jt::flex(p, 0, et::constant({0.25}), S::FlexAlign::Baseline);
+  const std::uint32_t big = jt::text(p, row, "Ag", 1.0);
+  const std::uint32_t inner = jt::flex(p, row, et::constant({0.25}), S::FlexAlign::Start);
+  const std::uint32_t small = jt::text(p, inner, "x", 0.4);
+  p.path(inner, rect(2, 2));
+  p.t().root = p.seq({p.frames(1)});
+  auto l = built(p);
+  ASSERT_TRUE(l);
+  const S::LayoutBox &bb = *l->of(big)[0], &bi = *l->of(inner)[0], &bs = *l->of(small)[0];
+  EXPECT_NEAR(bi.baseline(), bb.origin()->y(), kTol);
+  EXPECT_NEAR(bs.baseline() + bi.origin()->y(), bi.baseline(), kTol);
+  EXPECT_GT(bi.baseline(), bi.min()->y() + 1) << "not the bottom edge";
+}
+
+// A nested container whose items have no baseline takes its first item's bottom edge (CSS's
+// rule: a column takes its first item, and an item without a baseline gives the bottom of its
+// box): a column of two 2 by 2 squares, 4.5 tall, reports the first square's bottom, 2 below its
+// top, and a text beside it in a row aligned on baselines sits there. A nested container with no
+// item in the flow has no baseline and reports its bottom edge, where a square beside it, aligned
+// by its own bottom edge, sits too.
+TEST(LayoutMembers, ANestedContainerWithoutABaselineChild) {
+  et::Package p;
+  const std::uint32_t row = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Baseline);
+  const std::uint32_t col = jt::flex(p, row, et::constant({0.5}), S::FlexAlign::Start, S::FlexDirection::Column);
+  p.path(col, rect(2, 2));
+  p.path(col, rect(2, 2));
+  const std::uint32_t t = jt::text(p, row, "A");
+  const std::uint32_t row2 = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Baseline);
+  const std::uint32_t empty = jt::flex(p, row2, et::constant({0}), S::FlexAlign::Start, S::FlexDirection::Row,
+                                       et::constant({0.5}));
+  const std::uint32_t gone = p.path(empty, rect(2, 2));
+  item(p, gone).in_flow = false;
+  const std::uint32_t sq = p.path(row2, rect(2, 2));
+  p.t().root = p.seq({p.frames(1)});
+  auto l = built(p);
+  ASSERT_TRUE(l);
+  const S::LayoutBox &bc = *l->of(col)[0], &bt = *l->of(t)[0];
+  EXPECT_NEAR(bc.max()->y() - bc.min()->y(), 4.5, kTol);
+  EXPECT_NEAR(bc.baseline(), bc.max()->y() - 2, kTol);
+  EXPECT_NEAR(bt.origin()->y(), bc.baseline(), kTol);
+  const S::LayoutBox &be = *l->of(empty)[0], &bq = *l->of(sq)[0];
+  EXPECT_NEAR(be.max()->y() - be.min()->y(), 1, kTol);
+  EXPECT_EQ(be.baseline(), be.min()->y());
+  EXPECT_NEAR(bq.min()->y(), be.min()->y(), kTol);
+}
+
+}  // namespace
