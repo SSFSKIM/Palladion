@@ -57,7 +57,14 @@ class PackageBuild {
   std::size_t resource_count() const { return resources_.size(); }
   std::span<const std::uint8_t> resource(std::uint32_t i) const { return resources_[i]; }
 
-  /// Stage 8: hashes and sorts the resources, hashes the IR, lays out the container.
+  /// The package as built so far, closed: its resources hashed, sorted by hash and equal ones
+  /// merged, every reference rewritten, the IR hashed and the container laid out. For a stage
+  /// that evaluates the scene it is building (the morph bakes); it makes none of finish()'s
+  /// checks, and the build keeps its package and its resource indices and goes on.
+  std::optional<BuiltPackage> closed_so_far(Diagnostics& diagnostics);
+
+  /// Stage 8: the package closed (closed_so_far), once it holds what the stages owe it.
+  /// PACKAGE_INVALID for a Morph node with no bake: the build did not run the bake stage.
   std::optional<BuiltPackage> finish(Diagnostics& diagnostics);
 
  private:

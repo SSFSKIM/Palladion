@@ -670,12 +670,20 @@ TEST(Morph, AlongAnArcEqualsManimsPathAlongArc) {
 // prepares it.
 TEST(Morph, AMorphNotBakedHasNoGeometryAndAMalformedBakeIsInvalid) {
   {
+    // The package as the bake stage sees it before it bakes a morph (finish() closes none such).
     SquareToRing f;
     ir::Diagnostics d;
-    auto built = build_staged(f.s, {.last = [](ir::PackageBuild& pb) { pb.object().baked->morphs.clear(); }}, d);
-    ASSERT_TRUE(built) << messages(d);
-    auto e = evaluator(*built);
-    ASSERT_TRUE(e);
+    const std::vector<std::uint8_t> wire = f.s.wire();
+    auto pb = ir::PackageBuild::from_wire(wire, d);
+    ASSERT_TRUE(pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) &&
+                ir::entity_stage(*pb, d))
+        << messages(d);
+    const auto so_far = pb->closed_so_far(d);
+    ASSERT_TRUE(so_far) << messages(d);
+    const auto container = ir::parse_container(so_far->file, ir::Verify::Full, d);
+    ASSERT_TRUE(container) << messages(d);
+    auto e = SceneEvaluator::create(*container, d);
+    ASSERT_TRUE(e) << messages(d);
     const EvaluatedScene scene = e->evaluate(15 * f.s.frame);
     EXPECT_TRUE(geometry(scene, f.m).verbs.empty());
     EXPECT_TRUE(scene.nodes[f.m].bounds.empty());

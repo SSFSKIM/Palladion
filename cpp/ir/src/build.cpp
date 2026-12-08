@@ -158,7 +158,7 @@ std::uint32_t PackageBuild::add_resource(std::vector<std::uint8_t> bytes) {
   return std::uint32_t(resources_.size() - 1);
 }
 
-std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
+std::optional<BuiltPackage> PackageBuild::closed_so_far(Diagnostics& diagnostics) {
   // Resources: hash, sort by hash, merge equal ones, and rewrite every reference.
   const std::size_t count = resources_.size();
   std::vector<Hash> hashes(count);
@@ -172,9 +172,11 @@ std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
     if (kept.empty() || hashes[kept.back()] != hashes[old]) kept.push_back(old);
     remap[old] = static_cast<std::uint32_t>(kept.size() - 1);
   }
+  // On a copy: the build keeps its package and its resource indices.
   view();
+  std::vector<std::uint8_t> ir = packed_;
   bool refs_ok = true;
-  each_resource_ref(packed_, [&](std::uint32_t& index) {
+  each_resource_ref(ir, [&](std::uint32_t& index) {
     if (index >= count) {
       refs_ok = false;
       return;
@@ -185,25 +187,55 @@ std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
     invalid(diagnostics, "a resource reference is out of range");
     return std::nullopt;
   }
-  package_.reset(schema::GetScenePackage(packed_.data())->UnPack());
-  package_->resources.clear();
+  std::unique_ptr<schema::ScenePackageT> closed(schema::GetScenePackage(ir.data())->UnPack());
+  closed->resources.clear();
   std::vector<std::span<const std::uint8_t>> resources;
   std::vector<Hash> sorted_hashes;
   for (std::uint32_t old : kept) {
     auto entry = std::make_unique<schema::ResourceEntryT>();
     entry->hash = std::make_unique<schema::Hash256>(flatbuffers::span<const std::uint8_t, 32>(hashes[old].bytes));
     entry->size = resources_[old].size();
-    package_->resources.push_back(std::move(entry));
+    closed->resources.push_back(std::move(entry));
     resources.push_back(resources_[old]);
     sorted_hashes.push_back(hashes[old]);
   }
-  stale_ = true;
-  const schema::ScenePackage& packed = view();
+  ir = pack(*closed, ir.size());
   BuiltPackage out;
-  out.ir_hash = canonical_hash(packed);
+  out.ir_hash = canonical_hash(*schema::GetScenePackage(ir.data()));
   out.package_hash = package_hash(out.ir_hash);
-  out.file = serialize_container(packed_, resources, sorted_hashes, kFlagBuilt, out.package_hash);
+  out.file = serialize_container(ir, resources, sorted_hashes, kFlagBuilt, out.package_hash);
   return out;
+}
+
+std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
+  // A Morph draws its bake and nothing else (C3 AD8), and an evaluator takes one without a
+  // bake as not baked yet (the bake stage's own packages hold such), so a package closed
+  // without one would draw nothing and say nothing.
+  const auto& nodes = package_->composition->nodes;
+  std::vector<bool> has_bake(nodes.size(), false);
+  if (package_->baked)
+    for (const auto& m : package_->baked->morphs)
+      if (m && m->node < nodes.size()) has_bake[m->node] = true;
+  std::uint32_t first = 0, missing = 0;
+  for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+    const schema::Path2DT* path = nodes[i]->kind.AsPath2D();
+    if (path && path->source.AsMorph() && !has_bake[i] && missing++ == 0) first = i;
+  }
+  if (missing) {
+    const schema::NodeT& n = *nodes[first];
+    Diagnostic& diag = diagnostics.add(
+        code("PACKAGE_INVALID"),
+        "node " + std::to_string(first) + " is a Morph with no bake" +
+            (missing > 1 ? ", as are " + std::to_string(missing - 1) + " more" : "") +
+            ": no stage of this build wrote one, and the bake stage (ir::bake_stage) bakes every Morph");
+    diag.node_id = n.id;
+    if (n.provenance) {
+      diag.file = n.provenance->file;
+      diag.line = n.provenance->line;
+    }
+    return std::nullopt;
+  }
+  return closed_so_far(diagnostics);
 }
 
 namespace {
@@ -279,49 +311,6 @@ bool spring_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned thread
   return true;
 }
 
-/// The package as built so far, closed as finish() closes it (resources hashed, sorted by
-/// hash and merged, every reference rewritten), for a stage that evaluates the scene.
-/// `build` keeps its resource indices.
-std::optional<std::vector<std::uint8_t>> closed_so_far(PackageBuild& build, Diagnostics& diagnostics) {
-  const std::size_t count = build.resource_count();
-  std::vector<Hash> hashes(count);
-  for (std::size_t i = 0; i < count; ++i) hashes[i] = blake3(build.resource(std::uint32_t(i)));
-  std::vector<std::uint32_t> order(count);
-  std::iota(order.begin(), order.end(), 0u);
-  std::stable_sort(order.begin(), order.end(), [&](auto a, auto b) { return hashes[a] < hashes[b]; });
-  std::vector<std::uint32_t> remap(count);
-  std::unique_ptr<schema::ScenePackageT> copy(build.view().UnPack());
-  copy->resources.clear();
-  std::vector<std::span<const std::uint8_t>> resources;
-  std::vector<Hash> sorted_hashes;
-  for (std::uint32_t old : order) {
-    if (sorted_hashes.empty() || sorted_hashes.back() != hashes[old]) {
-      auto entry = std::make_unique<schema::ResourceEntryT>();
-      entry->hash = std::make_unique<schema::Hash256>(flatbuffers::span<const std::uint8_t, 32>(hashes[old].bytes));
-      entry->size = build.resource(old).size();
-      copy->resources.push_back(std::move(entry));
-      resources.push_back(build.resource(old));
-      sorted_hashes.push_back(hashes[old]);
-    }
-    remap[old] = std::uint32_t(sorted_hashes.size() - 1);
-  }
-  std::vector<std::uint8_t> ir = pack(*copy, 0);
-  bool refs_ok = true;
-  each_resource_ref(ir, [&](std::uint32_t& index) {
-    if (index >= count) {
-      refs_ok = false;
-      return;
-    }
-    index = remap[index];
-  });
-  if (!refs_ok) {
-    invalid(diagnostics, "a resource reference is out of range");
-    return std::nullopt;
-  }
-  const Hash hash = package_hash(canonical_hash(*schema::GetScenePackage(ir.data())));
-  return serialize_container(ir, resources, sorted_hashes, kFlagBuilt, hash);
-}
-
 /// The morphs (C3 AD8; morph_bake.h), on the package with the bakes before them: writes
 /// `baked.morphs`.
 bool morph_bakes(PackageBuild& build, Diagnostics& diagnostics) {
@@ -331,9 +320,9 @@ bool morph_bakes(PackageBuild& build, Diagnostics& diagnostics) {
   if (!levels) return false;
   if (!levels->empty()) baked(build).morphs.clear();
   for (const std::vector<std::uint32_t>& level : *levels) {
-    const auto file = closed_so_far(build, diagnostics);
-    if (!file) return false;
-    std::optional<Container> package = parse_container(*file, Verify::Structure, diagnostics);
+    const auto so_far = build.closed_so_far(diagnostics);
+    if (!so_far) return false;
+    std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
     if (!package) return false;
     package->verified = Verify::Full;  // its hashes were computed from these bytes just now
     auto bakes = eval::bake_morphs(*package, level, diagnostics);
