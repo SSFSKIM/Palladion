@@ -167,6 +167,17 @@ void draw_list(rhi::RenderPass& pass, const Prepared& p, std::uint32_t step, std
                rhi::RenderPipeline* const pipelines[3], std::span<rhi::BindGroup* const> groups);
 
 
+// ---- the node pool ------------------------------------------------------------------------------
+
+inline constexpr std::uint64_t kNodeBytes = 32;  // an abuf_px_cs node (tier1_abuf.slang): 8 words
+// The shaders index a node's words with 32 bits (tier1_abuf.slang, idx * 8; tile_mtl.mm, n * 5), so a
+// pool of more words would hand two nodes one storage.
+inline constexpr std::uint64_t kMostNodeWords = std::uint64_t(1) << 32;
+// The most nodes of `node_bytes` a pool may hold within a storage binding of `limit` bytes: what the
+// binding holds, at most kMostNodeWords words; for the tile pool (`tile`) a whole number per stripe (kTileStripes).
+std::uint64_t most_nodes(std::uint64_t limit, std::uint64_t node_bytes, bool tile);
+
+
 // ---- the tile variant (tile_mtl.mm; Metal only) ---------------------------------------------
 
 inline constexpr std::uint32_t kTileStripes = 64;      // allocation stripes of its overflow pool

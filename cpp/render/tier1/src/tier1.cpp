@@ -125,7 +125,7 @@ M4 projection(const S::CameraStep& c, double aspect) {
   return p;
 }
 
-constexpr uint64_t kNodeBytes = 32, kStoreBytesPerPixel = 64;
+constexpr uint64_t kStoreBytesPerPixel = 64;
 
 void put(float* dst, const M4& a) {
   for (int i = 0; i < 16; ++i) dst[i] = float(a.m[size_t(i)]);
@@ -238,6 +238,11 @@ void draw_list(RenderPass& pass, const Prepared& p, uint32_t step, std::span<con
   }
 }
 
+uint64_t most_nodes(uint64_t limit, uint64_t node_bytes, bool tile) {
+  const uint64_t n = std::min<uint64_t>(limit, kMostNodeWords * 4) / node_bytes;
+  return tile ? n / kTileStripes * kTileStripes : n;
+}
+
 }  // namespace detail
 
 using detail::DrawRecord;
@@ -246,6 +251,7 @@ using detail::kMaxLights;
 using detail::kFlagTranslucent;
 using detail::kFlagDisplay;
 using detail::kUniformStride;
+using detail::kNodeBytes;
 using detail::refuse;
 using detail::round_half;
 using detail::srgb_decode;
@@ -418,13 +424,7 @@ struct Tier1Pass::Impl {
   }
   ~Impl() { destroy_all(); }
 
-  // The most nodes one binding holds, and the shaders address: they index a node's words with 32 bits
-  // (tier1_abuf.slang, idx * 8; tile_mtl.mm, n * 5), so a pool of more than 2^32 words would hand two
-  // nodes one storage. For the tile pool a whole number per stripe.
-  uint64_t most_nodes() const {
-    const uint64_t n = std::min<uint64_t>(limit, uint64_t(1) << 34) / node_bytes;
-    return tile ? n / detail::kTileStripes * detail::kTileStripes : n;
-  }
+  uint64_t most_nodes() const { return detail::most_nodes(limit, node_bytes, tile); }
 
   void create_pipelines() {
     auto module = [&](const ShaderSource& src, BindGroupLayout** layouts, uint32_t groups) {
