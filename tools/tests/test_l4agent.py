@@ -1,0 +1,326 @@
+"""tools/l4agent/l4agent.py: the L4's in-use check, holds, the idle clock and the post-resume check."""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+from conftest import REPO
+
+sys.path.insert(0, str(REPO / "tools/l4agent"))
+import l4agent  # noqa: E402
+
+T0 = 1_800_000_000.0
+BOOT = "11111111-2222-3333-4444-555555555555"
+
+
+class Box:
+    """A staged machine: a /proc tree, a home, a state directory and an etc."""
+
+    def __init__(self, tmp: Path):
+        self.tmp = tmp
+        self.paths = l4agent.Paths(home=str(tmp / "home"), state=str(tmp / "state"), proc=str(tmp / "proc"),
+                                   etc=str(tmp / "etc"))
+        (tmp / "proc/sys/kernel/random").mkdir(parents=True)
+        (tmp / "proc/sys/kernel/random/boot_id").write_text(BOOT + "\n")
+        (tmp / "proc/stat").write_text(f"cpu 1 2 3\nbtime {int(T0 - 3600)}\n")
+        (tmp / "proc/locks").write_text("")
+        (tmp / "home/locks").mkdir(parents=True)
+        (tmp / "home/locks/measure").write_text("")
+        (tmp / "etc").mkdir()
+        self.pause_rc(0)
+
+    def proc(self, pid, comm, cmdline, *, ppid=1, uid=1000, cpu=0, start=100, nvidia=False):
+        d = self.tmp / "proc" / str(pid)
+        (d / "fd").mkdir(parents=True, exist_ok=True)
+        fields = ["S", str(ppid)] + ["0"] * 9 + [str(cpu), "0"] + ["0"] * 6 + [str(start)] + ["0"] * 5
+        (d / "stat").write_text(f"{pid} ({comm}) {' '.join(fields)}\n")
+        (d / "status").write_text(f"Name:\t{comm}\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n")
+        (d / "cmdline").write_bytes(cmdline.replace(" ", "\0").encode() + b"\0")
+        if nvidia and not (d / "fd/3").is_symlink():
+            os.symlink("/dev/nvidia0", d / "fd/3")
+
+    def gone(self, pid):
+        import shutil
+        shutil.rmtree(self.tmp / "proc" / str(pid))
+
+    def hold_measure(self, waiter=False):
+        st = os.stat(self.paths.measure)
+        dev = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
+        line = f"1: -> FLOCK  ADVISORY  WRITE 99 {dev} 0 EOF" if waiter else f"1: FLOCK  ADVISORY  WRITE 99 {dev} 0 EOF"
+        (self.tmp / "proc/locks").write_text(line + "\n")
+
+    def pause_rc(self, rc, out="accepted"):
+        p = self.paths.pause_cmd
+        p.write_text(f"#!/bin/sh\necho {out}\necho called >> {self.tmp}/pause-calls\nexit {rc}\n")
+        p.chmod(0o755)
+
+    def pause_calls(self):
+        f = self.tmp / "pause-calls"
+        return len(f.read_text().splitlines()) if f.exists() else 0
+
+    def clock(self):
+        return json.loads(self.paths.clock.read_text())
+
+
+class FakeFirewall:
+    def __init__(self):
+        self.closed, self.knocks, self.log = False, 0, []
+
+    def close(self):
+        self.closed = True
+        self.log.append("close")
+
+    def open(self):
+        self.closed = False
+        self.log.append("open")
+
+    def count(self):
+        return self.knocks if self.closed else 0
+
+
+@pytest.fixture
+def box(tmp_path):
+    return Box(tmp_path)
+
+
+def no_gpu():
+    return ""
+
+
+def tick(box, now, fw=None, gpu=no_gpu, during_grace=None):
+    fw = fw or FakeFirewall()
+
+    def sleep(_s):
+        if during_grace:
+            during_grace(fw)
+
+    return l4agent.tick(box.paths, now, fw=fw, gpu=gpu, sleep=sleep, clock_fn=lambda: now + l4agent.GRACE_S), fw
+
+
+# ------------------------------------------------------------------ in use
+
+def test_logged_in_sessions_count_and_internet_preauth_does_not(box):
+    box.proc(10, "sshd", "sshd: root [priv]", uid=0)
+    box.proc(11, "sshd", "sshd: root [net]", uid=105)
+    assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu) == []
+    box.proc(20, "sshd", "sshd: dev [priv]", uid=0)
+    box.proc(21, "sshd", "sshd: dev@notty", ppid=20)
+    box.proc(22, "bash", "bash -c make", ppid=21, cpu=5000)  # inside the session: covered by it
+    assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu) == ["1 ssh session(s)"]
+
+
+def test_the_measurement_lock_is_read_never_taken_and_a_waiter_is_not_a_holder(box):
+    box.hold_measure(waiter=True)
+    assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu) == []
+    box.hold_measure()
+    assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu) == ["measurement lock held"]
+
+
+def test_gpu_utilisation_counts(box):
+    assert l4agent.busy(box.paths, T0, {}, gpu=lambda: "37") == ["GPU utilisation 37%"]
+
+
+def test_a_detached_process_counts_while_it_works_and_not_while_it_idles(box):
+    box.proc(30, "exe", "/home/dev/c1/wt/build/release/bin/palladiond --socket s", cpu=3, nvidia=True)
+    box.proc(31, "systemd", "/lib/systemd/systemd --user", cpu=9999)
+    box.proc(32, "cron", "/usr/sbin/cron -f", uid=0, cpu=9999)
+    clock = {}
+    first = l4agent.busy(box.paths, T0, clock, gpu=no_gpu)
+    assert first == ["working outside a session: exe (GPU)"]  # first sight is conservative
+    assert l4agent.busy(box.paths, T0 + 60, clock, gpu=no_gpu) == []  # idle palladiond: not work
+    box.proc(30, "exe", "x", cpu=3 + l4agent.ACTIVE_TICKS, nvidia=True)
+    assert l4agent.busy(box.paths, T0 + 120, clock, gpu=no_gpu) == ["working outside a session: exe (GPU)"]
+    box.proc(30, "exe", "x", cpu=3 + l4agent.ACTIVE_TICKS, start=999)  # same pid, a new process
+    assert len(l4agent.busy(box.paths, T0 + 180, clock, gpu=no_gpu)) == 1
+
+
+def test_holds_expire_on_their_own_and_are_bounded(box):
+    hid = l4agent.add_hold(box.paths, T0, T0 + 3600, "landing #58", "k0")
+    assert l4agent.busy(box.paths, T0 + 10, {}, gpu=no_gpu)[0].startswith(f"hold {hid} until ")
+    assert l4agent.busy(box.paths, T0 + 3600, {}, gpu=no_gpu) == []
+    for until, reason in ((T0 - 1, "x"), (T0 + l4agent.MAX_HOLD_S + 1, "x"), (T0 + 60, " ")):
+        with pytest.raises(SystemExit):
+            l4agent.add_hold(box.paths, T0, until, reason, "k0")
+    l4agent.sweep_holds(box.paths, T0 + 3600)
+    assert list(box.paths.holds.glob("*.json")) == []
+
+
+# ------------------------------------------------------------------ the idle clock
+
+def test_idle_for_the_whole_window_pauses_with_the_firewall_closed(box):
+    box.paths.state.mkdir()
+    box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
+    what, fw = tick(box, T0 + box.paths.idle_s - 60)
+    assert what.startswith("idle ") and box.pause_calls() == 0
+    what, fw = tick(box, T0 + l4agent.IDLE_S)
+    assert what == "paused" and box.pause_calls() == 1 and fw.closed  # stays closed: going down
+    assert json.loads(box.paths.fingerprint.read_text())["boot_id"] == BOOT
+    what, _ = tick(box, T0 + l4agent.IDLE_S + 60)
+    assert what == "pausing" and box.pause_calls() == 1
+
+
+def test_a_fresh_boot_starts_the_clock_at_boot(box):
+    what, _ = tick(box, T0)  # boot was an hour ago and nobody came
+    assert what == "paused"
+    box2 = Box(box.tmp / "b")
+    what, _ = tick(box2, T0 - 3600 + 60)
+    assert what.startswith("idle 60")
+
+
+def test_a_caller_racing_the_pause_cancels_it(box):
+    box.paths.state.mkdir()
+    box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
+    now = T0 + l4agent.IDLE_S
+
+    def knock(fw):
+        fw.knocks = 1  # a SYN arrived and was dropped; its retransmit will connect
+
+    what, fw = tick(box, now, during_grace=knock)
+    assert what.startswith("pause cancelled: 1 connection attempt") and not fw.closed
+    assert box.pause_calls() == 0 and box.clock()["last_activity"] == now + l4agent.GRACE_S
+
+    box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
+
+    def login(fw):
+        box.proc(40, "sshd", "sshd: dev@notty")  # connected just before the rule went in
+
+    what, fw = tick(box, now, during_grace=login)
+    assert what == "pause cancelled: 1 ssh session(s)" and not fw.closed and box.pause_calls() == 0
+
+
+def test_busy_resets_the_clock(box):
+    box.paths.state.mkdir()
+    box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
+    box.hold_measure()
+    what, _ = tick(box, T0 + 7200)
+    assert what == "busy: measurement lock held" and box.clock()["last_activity"] == T0 + 7200
+
+
+def test_a_failed_pause_keeps_the_machine_up_says_so_and_backs_off(box):
+    box.paths.state.mkdir()
+    box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
+    box.pause_rc(1, "provider API unreachable")
+    now = T0 + l4agent.IDLE_S
+    what, fw = tick(box, now)
+    assert what == "pause failed" and not fw.closed
+    c = box.clock()
+    assert "provider API unreachable" in c["failures"][0]["error"]
+    assert c["next_attempt"] == now + l4agent.GRACE_S + l4agent.BACKOFF_S[0]
+    assert "PAUSE FAILED" in box.paths.events.read_text()
+    what, _ = tick(box, now + 60)
+    assert what == "idle; waiting to retry the pause" and box.pause_calls() == 1
+    box.pause_rc(0)
+    what, _ = tick(box, c["next_attempt"])
+    assert what == "paused" and "failures" not in box.clock()
+    st = l4agent.status(box.paths, c["next_attempt"], gpu=no_gpu)
+    assert st["pause_failures"] == [] and st["uptime_token"] == BOOT
+
+
+def test_a_pause_the_provider_accepted_but_never_did_reopens(box):
+    box.paths.state.mkdir()
+    box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0, "pause_requested_at": T0}))
+    fw = FakeFirewall()
+    fw.closed = True
+    what, fw = tick(box, T0 + l4agent.PAUSE_SETTLE_S, fw=fw)
+    assert what == "pause did not happen" and not fw.closed and box.clock()["failures"]
+
+
+def test_a_pause_request_skips_the_wait_but_not_the_in_use_check(box):
+    box.paths.state.mkdir()
+    box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
+    l4agent.write_json(box.paths.request, {"at": T0, "by": "k0"})
+    box.proc(50, "sshd", "sshd: dev@notty")
+    what, _ = tick(box, T0 + 30)
+    assert what.startswith("busy")
+    box.gone(50)
+    what, _ = tick(box, T0 + 90)
+    assert what == "paused" and not box.paths.request.exists()
+    l4agent.write_json(box.paths.request, {"at": T0, "by": "k0"})
+    box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0 + 600}))
+    what, _ = tick(box, T0 + 600 + l4agent.REQUEST_TTL_S)  # lapsed
+    assert what.startswith("idle ")
+
+
+# ------------------------------------------------------------------ after a resume
+
+def stage_install(box):
+    h = box.paths.home
+    for d in ("c1/wt-a", "c1/wt-b", ".local/share/palladion-deps/linux-x86_64/abc",
+              ".local/share/palladion-deps/linux-x86_64/cache/sccache", ".local/share/palladion-gate/blobs/sha256"):
+        (h / d).mkdir(parents=True, exist_ok=True)
+    (h / ".local/share/palladion-gate/blobs/sha256/aa").write_text("x")
+    box.paths.state.mkdir(exist_ok=True)
+    box.paths.disk_token.write_text("tok\n")
+    box.paths.expect.write_text(json.dumps({"gpu": "NVIDIA L4", "driver": "615.71.10", "vulkan": "1.4.351"}))
+
+
+def same_gpu():
+    return {"gpu": "NVIDIA L4", "driver": "615.71.10"}
+
+
+def test_verify_passes_on_the_same_machine_and_names_each_difference(box):
+    stage_install(box)
+    l4agent.fingerprint(box.paths, T0)
+    assert l4agent.verify(box.paths, gpu=same_gpu, vk=lambda h: "1.4.351") == []
+    import shutil
+    shutil.rmtree(box.paths.home / "c1/wt-b")
+    box.paths.disk_token.write_text("other\n")
+    f = l4agent.verify(box.paths, gpu=lambda: {"gpu": "NVIDIA L4", "driver": "580.196.07"}, vk=lambda h: "")
+    assert any("driver is 580.196.07, pinned 615.71.10" in x for x in f)
+    assert any("Vulkan API is unreadable" in x for x in f)
+    assert any("c1: missing wt-b" in x for x in f)
+    assert any("disk token differs" in x for x in f)
+
+
+def test_verify_without_a_fingerprint_fails(box):
+    stage_install(box)
+    assert l4agent.verify(box.paths, gpu=same_gpu, vk=lambda h: "1.4.351") == ["no fingerprint from before the pause"]
+
+
+def test_the_command_line_hold_round_trip(box, capsys):
+    base = ["--home", str(box.paths.home), "--state", str(box.paths.state), "--etc", str(box.paths.etc)]
+    import time
+    assert l4agent.main(base + ["hold", "add", "--until", str(time.time() + 600), "--reason", "timed block"]) == 0
+    hid = capsys.readouterr().out.strip()
+    l4agent.main(base + ["hold", "list"])
+    assert json.loads(capsys.readouterr().out)[0]["reason"] == "timed block"
+    l4agent.main(base + ["hold", "release", hid])
+    with pytest.raises(SystemExit):
+        l4agent.main(base + ["hold", "release", "../../etc/passwd"])
+
+
+def test_the_machine_local_file_sets_the_idle_period_and_the_hold_ceiling(box):
+    (box.paths.etc / "config.json").write_text(json.dumps({"home": str(box.paths.home), "idle_s": 600,
+                                                           "max_hold_s": 3600}))
+    p = l4agent.Paths(state=str(box.paths.state), proc=str(box.paths.proc), etc=str(box.paths.etc))
+    assert p.idle_s == 600 and p.home == box.paths.home
+    with pytest.raises(SystemExit):
+        l4agent.add_hold(p, T0, T0 + 3601, "too long", "k0")
+    box.paths = p
+    box.paths.state.mkdir()
+    box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
+    assert tick(box, T0 + 600)[0] == "paused"
+
+
+def test_a_leftover_drop_rule_is_removed_whenever_no_pause_is_under_way(box):
+    fw = FakeFirewall()
+    fw.closed = True  # restored from somewhere, or left by a crash between close and pause
+    box.proc(60, "sshd", "sshd: dev@notty")
+    what, fw = tick(box, T0, fw=fw)
+    assert what.startswith("busy") and not fw.closed
+
+
+def test_only_the_accept_verb_moves_the_baseline_and_it_says_what_moved(box):
+    stage_install(box)
+    l4agent.fingerprint(box.paths, T0)
+    newer = lambda: {"gpu": "NVIDIA L4", "driver": "620.1"}  # noqa: E731
+    assert l4agent.verify(box.paths, gpu=newer, vk=lambda h: "1.4.351")  # refused
+    with pytest.raises(SystemExit):
+        l4agent.accept_baseline(box.paths, T0, " ", "k0", gpu=newer, vk=lambda h: "1.4.351")
+    l4agent.accept_baseline(box.paths, T0, "driver update by the design session", "k0", gpu=newer,
+                            vk=lambda h: "1.4.351")
+    assert l4agent.verify(box.paths, gpu=newer, vk=lambda h: "1.4.351") == []
+    assert "driver 615.71.10 -> 620.1" in box.paths.events.read_text()
