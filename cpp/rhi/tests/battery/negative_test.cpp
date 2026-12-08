@@ -3,6 +3,8 @@
 #include "battery.h"
 #include "palladion/shaders/pld_rhi_battery_shaders.h"
 
+#include <algorithm>
+
 namespace battery {
 namespace {
 
@@ -235,6 +237,27 @@ TEST_F(Rules, TimestampsAreReadOnlyAfterCompletion) {
     expectOne("has not completed");
     EXPECT_TRUE(d->readTimestamps(s, ts));
     EXPECT_LE(ts[0], ts[1]);
+}
+
+// The timestamps in flight are bounded (4096 on both backends): the one past the bound is refused and reported, the
+// others are recorded and read, and the entries come back once their submission completes.
+TEST_F(Rules, TimestampsInFlightAreBounded) {
+    if (!d->caps().timestamps) GTEST_SKIP() << "no timestamps on this device";
+    constexpr uint32_t kBound = 4096;
+    CommandEncoder* enc = d->beginCommands();
+    for (uint32_t i = 0; i < kBound; ++i) ASSERT_EQ(enc->writeTimestamp(), i);
+    EXPECT_EQ(enc->writeTimestamp(), ~0u);
+    const SubmitSerial s = d->submit(enc);
+    d->wait(s);
+    expectOne("timestamps in flight");
+    std::vector<uint64_t> ts(kBound);
+    EXPECT_TRUE(d->readTimestamps(s, ts));
+    EXPECT_TRUE(std::is_sorted(ts.begin(), ts.end()));
+    enc = d->beginCommands();
+    EXPECT_EQ(enc->writeTimestamp(), 0u);
+    EXPECT_EQ(enc->writeTimestamp(), 1u);
+    d->wait(d->submit(enc));
+    EXPECT_EQ(d->errorCount(), 1u);
 }
 
 TEST_F(Rules, APipelineWhoseLayoutsMissAShaderBindingIsRefused) {

@@ -4,12 +4,12 @@
 # environment, and writes the frames the cross-backend comparison reads.
 pld_shader_library(pld_rhi_battery_shaders NAMESPACE palladion::rhi::battery
   SOURCES smoke.slang basics.slang portability.slang coverage.slang hazard.slang syncstats.slang inflight.slang resources.slang bias.slang variants.slang
-  handoff.slang differential.slang differential_table.slang)
+  handoff.slang differential.slang differential_table.slang timing.slang)
 
 add_executable(pld_rhi_battery
   battery_main.cpp smoke_test.cpp basics_test.cpp portability_test.cpp negative_test.cpp hazard_test.cpp inflight_test.cpp
   resources_test.cpp cache_test.cpp variants_test.cpp variants_vk.cpp
-  handoff_test.cpp differential_test.cpp)
+  handoff_test.cpp differential_test.cpp timing_test.cpp)
 # Vulkan structures are initialised as {sType} with the rest zeroed.
 set_source_files_properties(variants_vk.cpp handoff_test.cpp PROPERTIES COMPILE_OPTIONS "-Wno-missing-field-initializers")
 if(APPLE)

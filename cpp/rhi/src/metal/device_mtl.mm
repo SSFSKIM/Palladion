@@ -21,6 +21,15 @@
 //  * Pipeline state Metal keeps on the encoder (depth-stencil state, cull mode, winding) lives in the RHI pipeline
 //    and is applied by setPipeline; threads per threadgroup come from the module's generated entry points.
 //  * Copies and fills run on a compute encoder (Metal 4 has no blit encoder).
+//  * Timestamps: a timestamp the command buffer writes (writeTimestampIntoHeap) does not wait for the encoders before it
+//    (they run concurrently unless a barrier orders them): a pass after other work in flight read a fifth of its
+//    duration, a 12 ms load in the third of three submissions in flight 5 ms. A queue barrier does not hold back a
+//    timestamp either, only the stages after it. So writeTimestamp records an encoder of its own: a queue barrier after
+//    every writer stage, a one-thread dispatch it holds back, and a timestamp of that encoder, which waits for the
+//    encoder's dispatch. It is written once everything recorded and submitted before it has completed, and holds back
+//    nothing after it (Vulkan's ALL_COMMANDS timestamp). Every timestamp lives in one counter heap per device, a ring
+//    of kTimestampEntries: a process holds at most 32 counter heaps (macOS 27, any size), so a heap per encoder ran
+//    out with about 32 submissions in flight, and Metal then reported errors.
 //  * Autorelease pools: the caller needs none (rhi.h). Metal and the driver autorelease objects on the recording
 //    thread (encoders, labels, a released device's allocators; inside draws and dispatches under the validation
 //    layers), and with no pool in place they are never released, so every call that reaches Metal drains a pool of
@@ -77,7 +86,8 @@ constexpr NSUInteger kVertexSlotBase = 20;  // argument-table buffer slots 0..3 
 static_assert(kVertexSlotBase + kMaxVertexBuffers <= 31);
 constexpr uint64_t kBindArenaBytes = 4ull << 20;
 constexpr uint64_t kStagingChunk = 4ull << 20;
-constexpr NSUInteger kTimestampsPerHeap = 64;
+// The device's timestamp ring: the largest counter heap Metal makes (4096 on macOS 27), and Vulkan's query pool size.
+constexpr uint32_t kTimestampEntries = 4096;
 // Every stage a pass, copy or native pass can write from (a native pass's tile kernel included).
 constexpr MTLStages kWriterStages = MTLStageVertex | MTLStageFragment | MTLStageTile | MTLStageDispatch | MTLStageBlit;
 
@@ -266,7 +276,7 @@ struct MtlEnc final : CommandEncoder {
     MtlCPass cp;
     MtlNative np;
     PassRules rules;
-    std::vector<id<MTL4CounterHeap>> heaps;
+    uint32_t firstTimestamp = 0;  // its timestamps' first entry in the device's ring, contiguous (modulo the ring)
     uint32_t timestampCount = 0;
     std::vector<MtlTex*> handedOff;  // stamped with the serial at submit
     std::vector<MtlTex*> takenBack;  // reacquiring until submitted
@@ -404,13 +414,17 @@ public:
     struct Pending {
         SubmitSerial serial;
         id<MTL4CommandAllocator> allocator, uploadAllocator;
-        std::vector<id<MTL4CounterHeap>> heaps;
-        uint32_t timestamps = 0;
+        uint32_t firstTimestamp = 0, timestamps = 0;
     };
     std::deque<Pending> pending;
     std::vector<id<MTL4CommandAllocator>> freeAllocators;
     std::vector<id<MTL4CommandBuffer>> freeCommandBuffers;
-    std::vector<id<MTL4CounterHeap>> freeHeaps;
+    // The timestamp ring (the file's header comment), made by the first writeTimestamp: entries are taken at `tsNext`
+    // in recording order and freed in serial order as their submissions are collected.
+    id<MTL4CounterHeap> tsHeap;
+    id<MTLComputePipelineState> tsWait;  // the one-thread dispatch a timestamp waits behind
+    uint32_t tsNext = 0, tsLive = 0;
+    bool timestampSetup();
     TimestampHistory timestamps;
 
     struct Upload {
@@ -1422,7 +1436,7 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
     }];
     [queue commit:cmds count:count options:opts];
     [queue signalEvent:event value:serial];
-    pending.push_back({serial, e->allocator, uploadAllocator, std::move(e->heaps), e->timestampCount});
+    pending.push_back({serial, e->allocator, uploadAllocator, e->firstTimestamp, e->timestampCount});
     for (MtlTex* t : e->handedOff) t->sync.heldFrom = serial;
     for (MtlTex* t : e->takenBack) t->sync.reacquiring = false;
     freeCommandBuffers.push_back(e->cmd);  // reusable once committed
@@ -1471,23 +1485,25 @@ void MtlDev::collect() {
     const SubmitSerial done = event.signaledValue;
     while (!pending.empty() && pending.front().serial <= done) {
         Pending& p = pending.front();
-        std::vector<uint64_t> ns(p.timestamps);
-        const NSUInteger entry = [device sizeOfCounterHeapEntry:MTL4CounterHeapTypeTimestamp];
-        for (uint32_t i = 0; i < p.timestamps; i += kTimestampsPerHeap) {
-            id<MTL4CounterHeap> heap = p.heaps[i / kTimestampsPerHeap];
-            const NSUInteger n = std::min<NSUInteger>(kTimestampsPerHeap, p.timestamps - i);
-            NSData* data = [heap resolveCounterRange:NSMakeRange(0, n)];
-            for (NSUInteger k = 0; data && k < n && (k + 1) * entry <= data.length; ++k) {
-                MTL4TimestampHeapEntry te;
-                std::memcpy(&te, static_cast<const uint8_t*>(data.bytes) + k * entry, sizeof te);
-                ns[i + k] = uint64_t(double(te.timestamp) * nsPerTick);
+        if (p.timestamps) {
+            std::vector<uint64_t> ns(p.timestamps);
+            const NSUInteger entry = [device sizeOfCounterHeapEntry:MTL4CounterHeapTypeTimestamp];
+            // At most two ranges: up to the ring's end, then from its start.
+            for (uint32_t i = 0; i < p.timestamps;) {
+                const uint32_t first = (p.firstTimestamp + i) % kTimestampEntries;
+                const uint32_t n = std::min(p.timestamps - i, kTimestampEntries - first);
+                NSData* data = [tsHeap resolveCounterRange:NSMakeRange(first, n)];
+                for (NSUInteger k = 0; data && k < n && (k + 1) * entry <= data.length; ++k) {
+                    MTL4TimestampHeapEntry te;
+                    std::memcpy(&te, static_cast<const uint8_t*>(data.bytes) + k * entry, sizeof te);
+                    ns[i + k] = uint64_t(double(te.timestamp) * nsPerTick);
+                }
+                [tsHeap invalidateCounterRange:NSMakeRange(first, n)];
+                i += n;
             }
+            tsLive -= p.timestamps;
+            timestamps.add(p.serial, std::move(ns));
         }
-        for (id<MTL4CounterHeap> h : p.heaps) {
-            [h invalidateCounterRange:NSMakeRange(0, kTimestampsPerHeap)];
-            freeHeaps.push_back(h);
-        }
-        if (p.timestamps) timestamps.add(p.serial, std::move(ns));
         freeAllocators.push_back(p.allocator);
         if (p.uploadAllocator) freeAllocators.push_back(p.uploadAllocator);
         pending.pop_front();
@@ -1653,32 +1669,51 @@ void MtlEnc::clearBuffer(Buffer* b, uint64_t offset, uint64_t size) {
     [ce endEncoding];
 }
 
+bool MtlDev::timestampSetup() {
+    if (tsHeap) return true;
+    NSError* err = nil;
+    if (!tsWait) {
+        id<MTLLibrary> lib = [device newLibraryWithSource:@"kernel void pld_rhi_timestamp_wait() {}" options:nil error:&err];
+        id<MTLFunction> fn = [lib newFunctionWithName:@"pld_rhi_timestamp_wait"];
+        tsWait = fn ? [device newComputePipelineStateWithFunction:fn error:&err] : nil;
+        if (!tsWait) {
+            errors.report("writeTimestamp: its pipeline: %s", err ? err.localizedDescription.UTF8String : "failed");
+            return false;
+        }
+    }
+    MTL4CounterHeapDescriptor* hd = [MTL4CounterHeapDescriptor new];
+    hd.type = MTL4CounterHeapTypeTimestamp;
+    hd.count = kTimestampEntries;
+    tsHeap = [device newCounterHeapWithDescriptor:hd error:&err];
+    if (!tsHeap) {  // the process's 32 counter heaps are taken (the file's header comment)
+        errors.report("writeTimestamp: counter heap: %s", err ? err.localizedDescription.UTF8String : "failed");
+        return false;
+    }
+    [tsHeap invalidateCounterRange:NSMakeRange(0, kTimestampEntries)];
+    return true;
+}
+
 uint32_t MtlEnc::writeTimestamp() {
     Pool pool;
-    if (!dev->caps_.timestamps || copyOnly || !outsidePass("writeTimestamp")) return ~0u;
-    const uint32_t index = timestampCount++;
-    if (index / kTimestampsPerHeap >= heaps.size()) {
-        id<MTL4CounterHeap> heap;
-        if (!dev->freeHeaps.empty()) {
-            heap = dev->freeHeaps.back();
-            dev->freeHeaps.pop_back();
-        } else {
-            MTL4CounterHeapDescriptor* hd = [MTL4CounterHeapDescriptor new];
-            hd.type = MTL4CounterHeapTypeTimestamp;
-            hd.count = kTimestampsPerHeap;
-            NSError* err = nil;
-            heap = [dev->device newCounterHeapWithDescriptor:hd error:&err];
-            if (!heap) {
-                errors().report("writeTimestamp: counter heap: %s", err ? err.localizedDescription.UTF8String : "failed");
-                --timestampCount;
-                return ~0u;
-            }
-            [heap invalidateCounterRange:NSMakeRange(0, kTimestampsPerHeap)];
-        }
-        heaps.push_back(heap);
+    if (!dev->caps_.timestamps || copyOnly || !outsidePass("writeTimestamp") || !dev->timestampSetup()) return ~0u;
+    if (dev->tsLive == kTimestampEntries) dev->collect();  // entries of submissions completed since beginCommands
+    if (dev->tsLive == kTimestampEntries) {
+        errors().report("writeTimestamp: more than %u timestamps in flight", kTimestampEntries);
+        return ~0u;
     }
-    [cmd writeTimestampIntoHeap:heaps[index / kTimestampsPerHeap] atIndex:index % kTimestampsPerHeap];
-    return index;
+    const uint32_t entry = dev->tsNext;
+    dev->tsNext = (entry + 1) % kTimestampEntries;
+    ++dev->tsLive;
+    if (!timestampCount) firstTimestamp = entry;
+    // Not a synchronisation of resources (no SyncCounters): it holds back only this encoder's own dispatch.
+    id<MTL4ComputeCommandEncoder> ce = [cmd computeCommandEncoder];
+    ce.label = @"rhi timestamp";
+    [ce barrierAfterQueueStages:kWriterStages beforeStages:MTLStageDispatch visibilityOptions:MTL4VisibilityOptionNone];
+    [ce setComputePipelineState:dev->tsWait];
+    [ce dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+    [ce writeTimestampWithGranularity:MTL4TimestampGranularityPrecise intoHeap:dev->tsHeap atIndex:entry];
+    [ce endEncoding];
+    return timestampCount++;
 }
 
 NativePass* MtlEnc::beginNativePass(const NativePassDesc& d) {

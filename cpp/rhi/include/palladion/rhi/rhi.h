@@ -505,8 +505,11 @@ public:
     virtual void copyBufferToBuffer(Buffer* src, uint64_t srcOffset, Buffer* dst, uint64_t dstOffset, uint64_t size) = 0;
     // Zero-fill; offset and size multiples of 4.
     virtual void clearBuffer(Buffer*, uint64_t offset, uint64_t size) = 0;
-    // A GPU timestamp after everything recorded so far. Returns its index among this submission's timestamps
-    // (0, 1, 2, ...), read with Device::readTimestamps once the submission completed; ~0u when !Caps::timestamps.
+    // A GPU timestamp after everything recorded so far: written once the work recorded before it, and every earlier
+    // submission's, has completed. It holds back nothing after it, so a later pass may start before it is written (two
+    // of them bracket a pass that waits for the work before it, as a frame's passes do). Returns its index among this
+    // submission's timestamps (0, 1, 2, ...), read with Device::readTimestamps once the submission completed; ~0u when
+    // !Caps::timestamps, and ~0u with an error past 4096 timestamps of submissions not yet completed.
     virtual uint32_t writeTimestamp() = 0;
 
     // The native seam: a pass recorded with the backend's own API, which declares what it touches (null and an error

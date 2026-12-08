@@ -6,9 +6,9 @@
 // FrameRenderer `--warm` times, then `--reps` times. The device is wrapped so that every encoder carries one GPU
 // timestamp right after it begins and one right before it is submitted. A frame's time is the interval between the
 // two of its main submission (the frame's own, or the re-render after a pool overflow): GPU time, not the CPU's, and
-// not the whole frame. On Vulkan it leaves out the uploads (the frame's uniforms among them), which run in a command
-// buffer prepended to the submission; on Metal, work may begin before the first marker. Rules compared with it are
-// compared on the same interval. Validation is off unless `--validation` (which fails when it is not active). The
+// not the whole frame. It leaves out the uploads (the frame's uniforms among them), which run in a command buffer
+// ahead of the encoder's and complete before the first marker. Rules compared with it are compared on the same
+// interval. Validation is off unless `--validation` (which fails when it is not active). The
 // SyncCounters are differenced over the measured frames and given per frame. The fixture's frame is then judged as
 // K6's runner judges it (a failure exits 1).
 //
