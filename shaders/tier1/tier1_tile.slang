@@ -9,11 +9,17 @@
 // they read gScene or gCard; the MSL binds gScene at buffer 0 and gCard, tier1_card.slang's, at 1).
 // Hence: every export takes and returns scalars and vectors only (Slang passes a struct by pointer
 // and renames its fields) and has a name unique in the module; one called from the tile kernel takes
-// no derivative. The tile stage's exports are [noinline]. The fragment stage's are not: tile_mtl.mm
-// marks them always_inline in the assembled MSL (kFragmentExports there), because a fragment function
-// that reads its sample runs per sample, and Apple's GPUs run its sample-independent part once per
-// pixel only where that part is in the function's own body: shading behind a call that is not
-// inlined runs once per covered sample (K6.c: about 1.5 times the tile pass's time on W-3d).
+// no derivative.
+//
+// Inlining, by stage:
+//  * The fragment stage's exports carry no [noinline]: tile_mtl.mm marks each always_inline in the
+//    assembled MSL (kFragmentExports there) and refuses a module whose definition is missing or
+//    marked noinline. A fragment function that reads its sample (framebuffer fetch, sample_id) runs
+//    per sample on Apple GPUs, which run its sample-independent part once per pixel only where that
+//    part lies in the function's own body: behind a call that is not inlined, shading runs once per
+//    covered sample (K6.c: the tile pass took about 1.5 times as long on W-3d). So shading here is at
+//    pixel rate only while it is inlined. A new fragment export joins kFragmentExports.
+//  * The tile stage's exports are [noinline]: the kernel runs once per pixel, so nothing is lost.
 #include "tier1_geometry.slang"
 #include "tier1_list.slang"
 #include "tier1_card.slang"
