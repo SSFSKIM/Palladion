@@ -165,3 +165,22 @@ def test_defect_a_marker_where_a_run_starts_mid_line_is_literal(tool, request, m
 @pytest.mark.parametrize("text, tail", [("1) a", "a"), ("* a", "a"), ("-a", "-a")])
 def test_openings_that_are_not_markers_are_literal(tool, text, tail) -> None:
     literal(Tex(text), tail)
+
+
+# More Typst markup a text run's characters meet (the library owner's sweep; fixed with the
+# markers). Witnesses from the tool on this branch's base.
+@pytest.mark.parametrize("text, tail, witness", [
+    ("a<b", "b", "`\\text{a<b}` does not compile: `<b` opens a label"),
+    ("<a> b", "b", "`\\text{<a> b}` sets only `b`: `<a>` is a label"),
+    ("a...", ".", "`\\text{a...}` sets two items: `...` is one ellipsis glyph (280)"),
+    ("a-?b", "b", "`\\text{a-?b}` sets two items: `-?` is a soft hyphen and draws nothing"),
+], ids=["label-unspaced", "label", "ellipsis", "soft-hyphen"])
+def test_defect_typst_markup_in_a_run_is_literal(tool, request, text, tail, witness) -> None:
+    request.applymarker(pytest.mark.xfail(strict=False, reason=f"K3: Typst markup in a \\text run: {witness}"))
+    literal(Tex(text), tail)
+
+
+def test_a_spaced_less_than_in_a_run_is_literal(tool) -> None:
+    """`\\text{a < b}` sets its three characters today (the `<` and `b` carry the whole run's
+    range, the word-range defect above, not a generated item)."""
+    literal(Tex("a < b"), "b")
