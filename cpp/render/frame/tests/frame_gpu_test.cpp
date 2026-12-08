@@ -1409,24 +1409,35 @@ TEST_P(FrameGpuTest, AFailureAnywhereOnTheDeviceSinceTheRendererWasMadeSpendsIt)
     EXPECT_TRUE(frame_failed([&] { r.render(input(st)); }).first) << "the frame whose re-render failed";
     EXPECT_TRUE(frame_failed([&] { r.render(input(st)); }).first) << "the frame after it";
   }
-  {  // the re-render's encoder, submitted unfinished when its capture throws: no one waits on it with wait
-    const cf::Built c = stress(256, 160, true, true, 1);
+  // An encoder abandoned when its capture throws, at submit (the frame's own) or in finish's re-render after a pool
+  // overflow: submitted unfinished and settled, never waited on. It may have written the slot's target, so a read()
+  // of the slot's earlier output and the next frame's finish refuse.
+  for (const uint32_t throw_at : {1u, 2u}) {
+    SCOPED_TRACE(throw_at == 1 ? "abandoned at submit" : "abandoned in the re-render");
+    const cf::Built c = stress(256, 160, true, true, 1), flat = stress(256, 160, false, true, 1);
     fr::FrameOptions o = options(1);
     o.limits.initial_nodes = 1000;
     o.limits.initial_store = 64;
     fr::FrameRenderer r(dev, resolve(c.preset, dev.caps()), o);
+    const fr::FrameOutput earlier = r.render(input(flat));  // no Tier-1 content: no overflow, the pools stay small
     struct CaptureFailed : std::runtime_error {
       CaptureFailed() : std::runtime_error("capture failed") {}
     };
     auto calls = std::make_shared<uint32_t>(0);
     fr::FrameInput in = input(c);
-    in.capture = [calls](rhi::CommandEncoder&, const fr::StepCapture&) {
-      if (++*calls == 2) throw CaptureFailed();  // the first call is the frame's own recording
+    in.capture = [calls, throw_at](rhi::CommandEncoder&, const fr::StepCapture&) {
+      if (++*calls == throw_at) throw CaptureFailed();  // call 1 is the frame's own recording
     };
-    const fr::Ticket t = r.submit(in);
-    hook::failSubmission(dev, dev.lastSubmitted() + 1);  // the abandoned re-render's encoder
-    EXPECT_THROW(r.finish(t), fr::FrameLost) << "the capture's exception";
-    ASSERT_EQ(*calls, 2u) << "the frame did not overflow into a re-render";
+    if (throw_at == 1) {
+      hook::failSubmission(dev, dev.lastSubmitted() + 1);  // the frame's own encoder, abandoned
+      EXPECT_THROW(r.submit(in), fr::FrameLost) << "the capture's exception";
+    } else {
+      const fr::Ticket t = r.submit(in);
+      hook::failSubmission(dev, dev.lastSubmitted() + 1);  // the abandoned re-render's encoder
+      EXPECT_THROW(r.finish(t), fr::FrameLost) << "the capture's exception";
+      ASSERT_EQ(*calls, 2u) << "the frame did not overflow into a re-render";
+    }
+    EXPECT_TRUE(frame_failed([&] { r.read(earlier); }).first) << "read() copied a target the failed encoder wrote";
     EXPECT_TRUE(frame_failed([&] { r.render(input(c)); }).first) << "the frame after a failed abandoned encoder";
   }
   {  // another renderer's frame on the same device

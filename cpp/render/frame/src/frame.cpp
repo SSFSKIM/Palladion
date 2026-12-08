@@ -532,7 +532,9 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
     I.write_uniforms(s);
     I.record_frame(*enc, index, s);
   } catch (...) {
-    I.frame_slots.release(index, I.dev.submit(enc));
+    // What was recorded may have written the slot's target: its serial is the slot's last (read's window).
+    s.serial = I.dev.submit(enc);
+    I.frame_slots.release(index, s.serial);
     s.prepared.reset();
     s.capture = nullptr;
     throw;
@@ -582,7 +584,10 @@ FrameOutput FrameRenderer::finish(Ticket t) {
           I.tier1->prepass(*enc, *s.prepared);  // a new submission records the pre-pass again
           I.record_frame(*enc, t.slot, s);
         } catch (...) {
-          I.dev.settle(I.dev.submit(enc));  // ends what was recorded; a later frame's window covers its outcome
+          // Ends what was recorded, which may have written the slot's target: its serial is the slot's last, so a
+          // later frame's window and read's cover its outcome.
+          s.serial = I.dev.submit(enc);
+          I.dev.settle(s.serial);
           throw;
         }
         s.ts_last = I.profile ? enc->writeTimestamp() : ~0u;
@@ -657,10 +662,15 @@ CpuFrame FrameRenderer::read(const FrameOutput& o) {
   f.height = o.height;
   f.rgba8.resize(size_t(o.width) * o.height * 4);
   const uint8_t* p = static_cast<const uint8_t*>(I.dev.mapRead(I.read_rgba));
+  const void* e = o.entity ? I.dev.mapRead(I.read_entity) : nullptr;
+  // A refusal by mapRead: a failed earlier write to the read buffer that this copy did not cover whole (rhi.h).
+  if (!p || (o.entity && !e))
+    frame_failed("FrameRenderer::read: the device refused the read buffer, which a failed submission wrote; make a new "
+                 "renderer");
   for (uint32_t y = 0; y < o.height; ++y) std::memcpy(&f.rgba8[size_t(y) * o.width * 4], p + size_t(y) * row, size_t(o.width) * 4);
   if (o.entity) {
     f.entity.resize(size_t(o.width) * o.height);
-    std::memcpy(f.entity.data(), I.dev.mapRead(I.read_entity), entity_bytes);
+    std::memcpy(f.entity.data(), e, entity_bytes);
   }
   return f;
 }
