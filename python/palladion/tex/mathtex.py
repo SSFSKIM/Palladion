@@ -83,6 +83,7 @@ first baseline) at the origin, where Manim leaves dvisvgm's page coordinates.
 from __future__ import annotations
 
 import contextlib
+import functools
 
 import numpy as np
 
@@ -91,7 +92,7 @@ from palladion.expr import call_site
 from palladion.ir.schema_fb import ExprOp
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import add, affine_vector
-from palladion.mobject.membership import _PROBE, owner_of, register_owner
+from palladion.mobject.membership import _PROBE, last_held, owner_of, register_owner
 from palladion.mobject.owner import LayoutOwner, Owner
 from palladion.mobject.style import apply_style
 from palladion.mobject.typeset import Typeset
@@ -544,8 +545,7 @@ class SingleStringMathTex(Typeset):
     def _foreign(self) -> list:
         """What was added to it that its node holds directly (the kernel's record of the
         last settlement), its own glyphs aside."""
-        return [h for h in getattr(self, "_held_handles", {}).values()
-                if h is not None and not (isinstance(h, TexGlyph) and h._equation is self)]
+        return [h for h in last_held(self) if not (isinstance(h, TexGlyph) and h._equation is self)]
 
     def _check_source(self) -> None:
         if self.node.source != self._source.source:
@@ -792,36 +792,44 @@ class Tex(MathTex):
         super().__init__(*tex_strings, arg_separator=arg_separator, tex_environment=tex_environment, **kwargs)
 
 
+# The finders are partials of module functions, not closures, so an equation's selections
+# pickle with it.
 def _part_finder(i: int):
-    def find(eq) -> list[int]:
-        return eq._parts[i].__dict__["_part_items"]
-    return find
+    return functools.partial(_find_part, i)
+
+
+def _find_part(i: int, eq) -> list[int]:
+    return eq._parts[i].__dict__["_part_items"]
 
 
 def _group_finder(groups):
     """Parts (indices) and isolated substrings (spans): the union of their items."""
-    def find(eq) -> list[int]:
-        items: set[int] = set()
-        for g in groups:
-            if isinstance(g, int):
-                items.update(eq._parts[g].__dict__["_part_items"])
-            else:
-                items.update(k for k, it in enumerate(eq._structure.items) if it.source is not None and g.holds(it.source))
-        return sorted(items)
-    return find
+    return functools.partial(_find_groups, tuple(groups))
+
+
+def _find_groups(groups, eq) -> list[int]:
+    items: set[int] = set()
+    for g in groups:
+        if isinstance(g, int):
+            items.update(eq._parts[g].__dict__["_part_items"])
+        else:
+            items.update(k for k, it in enumerate(eq._structure.items) if it.source is not None and g.holds(it.source))
+    return sorted(items)
 
 
 def _tex_finder(spans, *, first: bool):
-    def find(eq) -> list[int]:
-        items = eq._structure.items
-        if first:
-            for sp in spans:
-                got = [k for k, it in enumerate(items) if it.source is not None and sp.holds(it.source)]
-                if got:
-                    return got
-            return []
-        return [k for k, it in enumerate(items) if it.source is not None and any(sp.holds(it.source) for sp in spans)]
-    return find
+    return functools.partial(_find_tex, tuple(spans), first)
+
+
+def _find_tex(spans, first: bool, eq) -> list[int]:
+    items = eq._structure.items
+    if first:
+        for sp in spans:
+            got = [k for k, it in enumerate(items) if it.source is not None and sp.holds(it.source)]
+            if got:
+                return got
+        return []
+    return [k for k, it in enumerate(items) if it.source is not None and any(sp.holds(it.source) for sp in spans)]
 
 
 def term_nodes(structure: Structure, source: str, term: str) -> list[int]:
@@ -849,20 +857,22 @@ def term_nodes(structure: Structure, source: str, term: str) -> list[int]:
 
 
 def _term_finder(term: str, occurrence: int | None, site):
-    def find(eq) -> list[int]:
-        st = eq._structure
-        nodes = term_nodes(st, eq.node.source, term)
-        where = f"{site[0]}:{site[1]}: " if site else ""
-        if not nodes:
-            raise LookupError(f"{where}no syntax node of {term!r} in {type(eq).__name__} {eq.tex_string!r}: a run of "
-                              "sibling terms is selected by TeX (select_tex)")
-        if occurrence is not None:
-            if not 1 <= occurrence <= len(nodes):
-                raise LookupError(f"{where}{term!r} is {len(nodes)} term(s) of {eq.tex_string!r}, not {occurrence}")
-            nodes = [nodes[occurrence - 1]]
-        under = set().union(*(st.subtree(n) for n in nodes))
-        return [k for k, it in enumerate(st.items) if it.node is not None and it.node in under]
-    return find
+    return functools.partial(_find_term, term, occurrence, site)
+
+
+def _find_term(term: str, occurrence: int | None, site, eq) -> list[int]:
+    st = eq._structure
+    nodes = term_nodes(st, eq.node.source, term)
+    where = f"{site[0]}:{site[1]}: " if site else ""
+    if not nodes:
+        raise LookupError(f"{where}no syntax node of {term!r} in {type(eq).__name__} {eq.tex_string!r}: a run of "
+                          "sibling terms is selected by TeX (select_tex)")
+    if occurrence is not None:
+        if not 1 <= occurrence <= len(nodes):
+            raise LookupError(f"{where}{term!r} is {len(nodes)} term(s) of {eq.tex_string!r}, not {occurrence}")
+        nodes = [nodes[occurrence - 1]]
+    under = set().union(*(st.subtree(n) for n in nodes))
+    return [k for k, it in enumerate(st.items) if it.node is not None and it.node in under]
 
 
 __all__ = ["SingleStringMathTex", "MathTex", "Tex", "term_nodes", "EM_PER_FONT_SIZE"]

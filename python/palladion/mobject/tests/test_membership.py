@@ -413,3 +413,42 @@ def test_an_empty_owner_entering_is_the_handle_the_hook_receives() -> None:
     w._members_moving = lambda entering, leaving: seen.extend(h for h, _ in entering)
     g.add(empty)
     assert seen == [empty] and empty.node.parent is w.node
+
+
+def test_a_loaded_owner_is_told_what_leaves_it() -> None:
+    import pickle
+
+    p = tri("p")
+    g = VGroup(p)
+    w = Watching(g, key="w")
+    w2 = pickle.loads(pickle.dumps(w))
+    g2 = w2.submobjects[0]
+    p2 = g2.submobjects[0]
+    w2.calls.clear()
+    g2.remove(p2)  # p2 is no longer reached: only the owner's record names it
+    assert w2.calls == [([], [("p", None)])] and p2.node.parent is None
+
+
+def test_a_member_of_an_owner_round_trips_through_pickle_alone() -> None:
+    import pickle
+
+    a = tri("a")
+    inner = InWorld(a, key="in")
+    InWorld(inner, key="out")  # inner's node now names an owner above it: a cycle in the graph
+    loaded = pickle.loads(pickle.dumps(inner))
+    assert loaded.submobjects[0].node.key == "a" and loaded.submobjects[0].node.parent is loaded.node
+    pair = pickle.loads(pickle.dumps((a, inner)))
+    assert pair[0] is pair[1].submobjects[0]
+
+
+def test_last_held_is_what_the_last_settlement_placed_not_the_pending_members() -> None:
+    from palladion.mobject.membership import last_held
+
+    a, b = tri("a"), tri("b")
+    g = VGroup(a)
+    w = InWorld(g, key="w")
+    assert last_held(w) == [a]
+    g._submobjects.append(b)  # not settled: the record stays as the last settlement left it
+    assert last_held(w) == [a]
+    g.add()  # a membership change settles
+    assert last_held(w) == [a, b]
