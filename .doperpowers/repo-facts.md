@@ -78,6 +78,9 @@ requirements and never relaxes a plan.
     After a reboot, someone logs back in.
   - If `gpu-smoke` reports no Metal device, the mini is logged out. A session does not touch the
     mini's login settings; it reports it.
+  - The mini has Apple's Metal Toolchain component (`xcodebuild -downloadComponent MetalToolchain`,
+    about 840 MB), so `xcrun metal` compiles there: `pld_render_tier1_tile_pixel_rate` needs it for
+    its AIR step. After an Xcode update, check that `xcrun metal` still runs.
   - `linux`: GitHub's hosted Ubuntu 22.04 in CI, the L4 in the local loop.
   - The mini is shared. Its gate jobs run at `nice 10` (`timed = true` in a job entry opts out).
     Before each job there the gate itself reads its quiet file on the mini (`quiet_file` in
