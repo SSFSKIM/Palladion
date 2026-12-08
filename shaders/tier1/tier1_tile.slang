@@ -12,35 +12,41 @@
 // no derivative.
 //
 // Inlining, by stage:
-//  * The fragment stage's exports carry no [noinline], nor does anything they call: the per-sample
-//    fragment functions that call them (fsTileBuild, fsTileCard in tile_mtl.mm) are `flatten`, which
-//    inlines every call beneath them that is not noinline. A fragment function that reads its
-//    sample (framebuffer fetch, sample_id) runs per sample on Apple GPUs, which run its
-//    sample-independent part once per pixel only where that part lies in the function's own body:
-//    behind a call that is not inlined, shading runs once per covered sample (K6.c: the tile pass
-//    took about 1.5 times as long on W-3d). So shading here is at pixel rate only while it is
-//    inlined, and a [noinline] added on a fragment path undoes it.
-//  * The tile stage's exports are [noinline]: the kernel runs once per pixel, so nothing is lost.
+//  * A fragment function that reads its sample (framebuffer fetch, sample_id) runs per sample on
+//    Apple GPUs, which run its sample-independent part once per pixel only where that part lies in
+//    the function's own body: behind a call that is not inlined, shading runs once per covered sample
+//    (K6.c: the tile pass took about 1.5 times as long on W-3d). So nothing a per-sample fragment
+//    computes may be left as a call. Two mechanisms hold that, one per compiler:
+//      - Slang: every function the fragment stage's exports reach is [ForceInline] where it is
+//        defined (tier1_geometry, tier1_card, tier1_list, half16), or restated in the export
+//        (tileCentreDepth's depth plane), so each export Slang emits is a leaf;
+//      - Metal: fsTileBuild and fsTileCard (tile_mtl.mm) are `flatten`, which inlines those leaves.
+//        `flatten` alone is not enough: it does not reach a callee's callees.
+//    cpp/render/tier1/tests/tile_pixel_rate.py checks both: each export a per-sample fragment calls
+//    is a leaf in the emitted MSL, and, where the Metal toolchain is installed, the fragment's AIR
+//    calls no function of the module. A new callee on the fragment path is [ForceInline].
+//  * The tile stage's exports are [noinline] (tileSize aside, which the fragment stage calls): the
+//    kernel runs once per pixel, so nothing is lost.
 #include "tier1_geometry.slang"
 #include "tier1_list.slang"
 #include "tier1_card.slang"
 
 // ---- fragment stage ---------------------------------------------------------------------------
 
-// The depth plane of a fragment (msaa.slang's depthPlane, its arithmetic restated) at pixel p's
-// centre, as tier1_build.slang's buildNode evaluates it. The slopes come from the caller: the
-// derivatives of tileNdcZ taken in the fragment function's own body, since on Apple GPUs a
-// derivative taken inside a function the fragment calls is wrong on pixels a primitive covers in
-// part when the fragment runs per sample (found at K6.b: the glow's diagonal in k6-partial-coverage).
+// The depth plane of a fragment at pixel p's centre, as tier1_build.slang's buildNode evaluates it:
+// msaa.slang's depthPlane and depthAt, their arithmetic restated so that no call is left in a
+// fragment's body. The slopes come from the caller: the derivatives of tileNdcZ taken in the fragment
+// function's own body, since on Apple GPUs a derivative taken inside a function the fragment calls is
+// wrong on pixels a primitive covers in part when the fragment runs per sample (found at K6.b: the
+// glow's diagonal in k6-partial-coverage).
 float tileNdcZ(float4 clip) { return clip.z / clip.w; }
 
 float tileCentreDepth(float4 clip, float2 slope, int2 p) {
     float3 ndc = clip.xyz / clip.w;
     float2 viewport = float2(gScene.step.size.xy);
-    DepthPlane dp;
-    dp.at = float3((ndc.x * 0.5 + 0.5) * viewport.x, (0.5 - ndc.y * 0.5) * viewport.y, ndc.z);
-    dp.slope = slope;
-    return depthAt(dp, float2(p) + 0.5);
+    float3 at = float3((ndc.x * 0.5 + 0.5) * viewport.x, (0.5 - ndc.y * 0.5) * viewport.y, ndc.z);
+    float2 pos = float2(p) + 0.5;
+    return at.z + slope.x * (pos.x - at.x) + slope.y * (pos.y - at.y);  // depthAt's arithmetic, inline
 }
 
 // Called from the hand-written fsTileCard as a function of its own, it makes Metal's shader
@@ -77,8 +83,8 @@ uint2 tileOpaque(float3 world, float3 nrm, uint draw, bool front) {
 // ---- tile stage -------------------------------------------------------------------------------
 
 // The step's sizes (width, height, node capacity, store capacity) and its band (first row, lights,
-// end row).
-[noinline]
+// end row). tileSize is called by the fragment stage too (an overflow's node capacity), so it is not
+// [noinline].
 uint4 tileSize() { return gScene.step.size; }
 [noinline]
 uint4 tileBand() { return gScene.step.band; }

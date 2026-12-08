@@ -15,8 +15,9 @@
 //    tile keeps, and late Z is the visibility test;
 //  * a fragment function that reads its sample runs its sample-independent part once per pixel, but
 //    only the part in its own body: a call it does not inline runs once per covered sample (K6.c), so
-//    fsTileBuild and fsTileCard are `flatten` (every call beneath them inlined, a [noinline] one
-//    aside: none of the fragment stage's exports is one) and shading is at pixel rate;
+//    what fsTileBuild and fsTileCard call is a leaf of Slang's output ([ForceInline] there) and they
+//    are `flatten`, so their AIR calls nothing of the module and shading is at pixel rate
+//    (tier1_tile.slang, "Inlining", and tests/tile_pixel_rate.py);
 //  * one allocation counter for the overflow pool is a word every core writes for every node (2.2x
 //    to 3.1x on S3's 12-layer fixture), so the pool is striped by screen tile (kTileStripes).
 //
@@ -142,8 +143,8 @@ static inline TileOut tileAppend(TileIn fb, float zs, uint draw, uint3 t, device
     return o;
 }
 
-// Translucent geometry. Shading and the depth plane run once per pixel, the append per sample: the
-// function is flattened, since only what is inlined into it runs at pixel rate (header).
+// Translucent geometry. Shading and the depth plane run once per pixel, the append per sample: only
+// what is inlined into the function runs at pixel rate (header).
 [[fragment]] __attribute__((flatten)) TileOut fsTileBuild(TileVaryings in [[stage_in]], bool front [[front_facing]], uint sid [[sample_id]], float4 pos [[position]], TileIn fb,
                                  SceneParams_default_0 constant* gScene [[buffer(0)]], device atomic_uint* stripes [[buffer(2)]], device uint* nodes [[buffer(3)]]) {
     thread KernelContext_0 kc; kc.gScene_0 = gScene;
