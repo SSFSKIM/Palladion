@@ -33,7 +33,7 @@ Round render(const std::string& cacheDir, uint32_t threads, bool extra) {
     constexpr uint32_t W = 32, H = 16;
     ShaderModule* basics = createShaderModule(*d, sh::basics());
     ShaderModule* bias = createShaderModule(*d, sh::bias());
-    BindGroupLayout* cl = createBindGroupLayout(*d, sh::basics(), 0);
+    BindGroupLayout* cl[] = {createBindGroupLayout(*d, sh::basics(), 0), createBindGroupLayout(*d, sh::basics(), 1)};
     BindGroupLayout* bl = createBindGroupLayout(*d, sh::bias(), 0);
     const ColorTargetState rgba = colorTarget(Format::RGBA8Unorm), rgba16 = colorTarget(Format::RGBA16Float);
     auto quadPipeline = [&](const ColorTargetState* ct, CullMode cull, const char* label) {
@@ -49,7 +49,7 @@ Round render(const std::string& cacheDir, uint32_t threads, bool extra) {
     auto computePipeline = [&](const char* entry) {
         ComputePipelineDesc cd;
         cd.compute = {basics, entry};
-        cd.bindGroupLayouts = std::span<BindGroupLayout* const>(&cl, 1);
+        cd.bindGroupLayouts = cl;  // the entry points' Metal code declares both of basics' groups
         cd.label = entry;
         return d->createComputePipeline(cd);
     };
@@ -80,7 +80,7 @@ Round render(const std::string& cacheDir, uint32_t threads, bool extra) {
     Texture* image = d->createTexture({Format::RGBA8Unorm, W, H, 1, kTexStorage | kTexCopySrc, "gradient"});
     Buffer* values = d->createBuffer({256 * 4, kBufStorage, "values"});
     BindGroupEntry ce[] = {bindBuffer(0, ubo), bindTexture(1, image), bindBuffer(2, values)};
-    BindGroup* cg = d->createBindGroup({cl, ce, "compute"});
+    BindGroup* cg = d->createBindGroup({cl[0], ce, "compute"});
     const float a[12] = {1, 0.5f, 0, 1, -1, -1, 0.5f, 0.5f, 0.5f, 0, 0, 0};
     const float b[12] = {0, 0.25f, 1, 1, -0.5f, -0.5f, 1, 1, 0.5f, 0, 0, 0};
     Buffer* ua = d->createBuffer({48, kBufUniform | kBufCopyDst, "quad-a"});
@@ -136,7 +136,7 @@ Round render(const std::string& cacheDir, uint32_t threads, bool extra) {
     for (ComputePipeline* p : {gradient, squares}) d->destroy(p);
     for (RenderPipeline* p : {quad, quadBack, quad16})
         if (p) d->destroy(p);
-    d->destroy(cl);
+    for (BindGroupLayout* l : cl) d->destroy(l);
     d->destroy(bl);
     d->destroy(basics);
     d->destroy(bias);

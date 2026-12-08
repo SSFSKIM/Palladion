@@ -115,7 +115,7 @@ table KernelGeometry {
   kernel:Hash256 (id: 0);
   outputs:[uint] (id: 1);
   /// The leaf values per shutter step, step-major: step s's value of leaf i (the
-  /// graph's Time and RuntimeInput nodes in node order) at s * leaf_count + i. The
+  /// graph's Time, RuntimeInput and Read nodes in node order) at s * leaf_count + i. The
   /// steps collapse as every per-step vector does (header): leaf_count values when
   /// every step's values are bit-identical, leaf_count * n otherwise, so an animated
   /// surface moves within the shutter as Tier1Draw.model does. How K8's pre-pass
@@ -173,8 +173,7 @@ table SolidPaint { color:Vec4f (id: 0); }
 /// Paints are an extensible union: gradients (C2) are appended members.
 union Paint2D { SolidPaint }
 
-enum LineJoin : ubyte { Miter = 0, Round = 1, Bevel = 2 }
-enum LineCap : ubyte { Butt = 0, Round = 1, Square = 2 }
+// LineJoin and LineCap are common.fbs's: a package's Path2D names them too.
 
 /// A stroke, expanded to a fill by Tier 0; `width` in frame units after the transform.
 table Stroke {
