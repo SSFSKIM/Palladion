@@ -109,15 +109,22 @@ class Scene:
         members, in its place. An owner is not dissolved (its node draws its members):
         it stays, and what is removed leaves its family (ported from Manim CE 0.20.1,
         `scene/scene.py`; licences and notice beside this file)."""
-        from palladion.mobject.membership import reachable
-
         gone = {id(f) for m in mobjects for f in m.get_family()}
         edits: list = []
 
         def take_out(owner) -> None:
-            for h in reachable([owner]):
+            """Prunes the surviving graph's links to what is removed, following only links
+            that survive, so a removed branch (reached through any alias) stays whole and
+            reusable."""
+            seen, stack = set(), [owner]
+            while stack:
+                h = stack.pop()
+                if id(h) in seen:
+                    continue
+                seen.add(id(h))
                 if any(id(m) in gone for m in h.submobjects):
                     edits.append((h, h.submobjects))
+                stack.extend(m for m in h.submobjects if id(m) not in gone)
 
         def keep(handles) -> list:
             out = []
@@ -504,8 +511,12 @@ class _Compiler:
                              "add its container to the scene")
         self.node(node)
         self.core.root.add(node)
+        # Presence is a constant step to 1 at the introduction. A constant authored base is
+        # ANDed into it (exact); an authored expression is M3's live presence's to combine.
+        authored = node.visible
+        step = authored if isinstance(authored, float) else 1.0
         node.visible = 0.0
-        self.tween(node, "visible", start=1.0, to=1.0, during=interval)
+        self.tween(node, "visible", start=step, to=step, during=interval)
         stack = [node]
         while stack:
             n = stack.pop()

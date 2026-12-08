@@ -58,6 +58,12 @@ class Owner(Mobject):
         known in Python yet raises here, naming when they will be."""
         return frame_of(self).map_groups(groups) if self.RIGID else groups
 
+    def _member_read(self, member: Mobject) -> None:
+        """Called before any read of `member` (a handle whose node this owner's node holds)
+        evaluates its own geometry, owner by owner up the chain; not for a vector edit (a
+        shift). An owner whose members cannot be read yet raises here, so the refusal
+        comes before a member asks for what it cannot have (a typeset member's ink)."""
+
     def _member_linear(self, member: Mobject) -> np.ndarray:
         """The linear part of `_member_groups` for `member`, read through it: what a
         vector (a shift) needs."""
@@ -114,6 +120,12 @@ class LayoutOwner(Owner):
     def _member_groups(self, member: Mobject, groups: list) -> list:
         raise TypeError(f"{member!r} is an item of a layout container, which places it at build: read where it is "
                         f"from the finished container (V8's layout measurement)")
+
+    def _member_read(self, member: Mobject) -> None:
+        """Called before any read of `member` (a handle whose node this owner's node holds)
+        evaluates its own geometry, owner by owner up the chain; not for a vector edit (a
+        shift). An owner whose members cannot be read yet raises here, so the refusal
+        comes before a member asks for what it cannot have (a typeset member's ink)."""
 
     def _member_linear(self, member: Mobject) -> np.ndarray:
         """A slot is a translation: a vector maps through the container's node alone."""

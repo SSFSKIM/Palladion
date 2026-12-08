@@ -223,3 +223,73 @@ def test_a_grouped_path_and_an_owner_pickle() -> None:
     g.add(tri("c"))  # its members know it again
     w = pickle.loads(pickle.dumps(InWorld(tri("p")).shift(RIGHT)))
     assert w.submobjects[0].node.parent is w.node and np.allclose(w.submobjects[0].get_center(), (1.5, 0.5, 0))
+
+
+def test_visible_is_authored_on_a_node_and_distributed_by_a_collection() -> None:
+    from palladion import expr as X
+
+    a, b = tri("a"), tri("b")
+    assert a.visible is True
+    a.visible = False
+    assert a.visible is False and a.node.visible == 0.0
+    shown = X.time() > 1
+    g = VGroup(a, b)
+    g.visible = shown
+    assert g.visible is shown and a.visible is shown and b.visible is shown
+    assert isinstance(b.node.visible, X.Expr)
+    with pytest.raises(TypeError, match="bool or a boolean expression"):
+        a.visible = 0.5
+
+
+def test_the_compile_keeps_the_authored_visible_base(monkeypatch) -> None:
+    """`mob.visible` stores the authored base only. A node the timeline introduces is
+    hidden until its introduction by a constant presence step; a constant authored base
+    is ANDed into that step (exact), and an expression is left to M3's live presence,
+    which ANDs a presence tracker with it. The hand-over leaves every base as authored."""
+    from palladion import expr as X
+    from palladion.core import Node
+    from palladion.timeline import Sequential
+
+    a, b, c = tri("a"), tri("b"), tri("c")
+    a.visible = False
+    b.visible = False
+    shown = X.time() > 1
+    c.visible = shown
+    seen = {}
+    tween = Node.tween
+
+    def record(node, prop, **kw):
+        if prop == "visible":
+            seen[node.key] = (kw["start"], kw["to"])
+        return tween(node, prop, **kw)
+
+    monkeypatch.setattr(Node, "tween", record)
+    s = Scene()
+    s.add(a)
+    s.timeline = Sequential(FadeIn(b), FadeIn(c))
+    s.to_wire()
+    assert seen == {"b": (0.0, 0.0), "c": (1.0, 1.0)}
+    assert a.node.visible == 0.0 and b.node.visible == 0.0 and c.node.visible is not None
+    assert isinstance(c.node.visible, X.Expr)  # the authored base, as it was
+
+
+def test_copies_leave_the_originals_parent_links_as_they_were() -> None:
+    a = tri("a")
+    g = VGroup(a)
+    before = dict(a._parents)
+    for _ in range(5):
+        g.copy()
+    assert a._parents == before
+
+
+def test_indexing_an_owner_reaches_its_members_as_a_groups_does() -> None:
+    """Manim's `__getitem__`, `__iter__` and `__len__` read `split()` (mobject.py:2433),
+    which lists the mobject itself only when it has points of its own: an owner's points
+    are its members', so it indexes as a group does; a path with members keeps itself first."""
+    a, b = tri("a"), tri("b")
+    w = InWorld(a, b)
+    assert w[0] is a and list(w) == [a, b] and len(w) == 2 and list(w[0:1]) == [a]
+    row = Flex(tri("c"), tri("d"))
+    assert len(row) == 2 and row[1] is row.submobjects[1]
+    p = tri("p").add(b)
+    assert list(p) == [p, b] and len(VGroup(a, b)) == 2

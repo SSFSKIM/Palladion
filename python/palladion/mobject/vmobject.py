@@ -43,7 +43,7 @@ from palladion.theme.default import current_theme
 from . import manim_math as mm
 from .frame import add, affine_vector, linear_of
 from .handle import Mobject
-from .membership import owner_of, scene_affine, to_scene
+from .membership import member_read, owner_of, scene_affine, to_scene
 from .placement import _stack
 from .vector import VectorFamily
 from .values import as_point, fold, is_expr, pack, point, split_constant, static
@@ -199,6 +199,7 @@ class VMobject(VectorFamily, Mobject):
     def _world(self, a: np.ndarray):
         """Points in scene coordinates (the translation and the owners above applied),
         detached from the path's own array."""
+        member_read(self)
         T = self._T
         if T == _NONE3 and owner_of(self) is None:
             return static(np.array(a))
@@ -206,6 +207,7 @@ class VMobject(VectorFamily, Mobject):
 
     def _world_point(self, p: np.ndarray):
         """One point in scene coordinates: a float64 array, or a `Vector` (AD3)."""
+        member_read(self)
         T = self._T
         if T == _NONE3 and owner_of(self) is None:
             return static(np.array(p, dtype=float))
@@ -285,7 +287,27 @@ class VMobject(VectorFamily, Mobject):
             return []
         return [(self._anchor_array() if anchors else self._points, self._T)]
 
+    # An item of a layout container (AD11): a shift offsets it from its slot, so it goes to
+    # the node's translation and leaves the shape alone; a linear edit changes the room it
+    # takes, so it goes into the points (the offset moving with it). A shift made before the
+    # item joins the container is in its points already: what an item carries in is its
+    # shape, and the layout absorbs it.
+    def _in_layout(self) -> bool:
+        p = self.node.parent
+        return p is not None and p.KIND in (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
+
+    def _fold_linear(self) -> None:
+        """The node's constant linear part goes into the points; its translation stays."""
+        if not _identity(self.node):
+            self._pts = self._pts @ linear_of(self.node).T
+            self.node.rotation, self.node.angle, self.node.scale = (0.0, 0.0, 0.0, 1.0), 0.0, (1.0, 1.0, 1.0)
+
     def _shift_own(self, v) -> None:
+        if self._in_layout():
+            self._fold_linear()
+            self.node.translation = tuple(add(t, v[i]) for i, t in enumerate(self.node.translation))
+            self._lower_to_node()
+            return
         self._fold()
         if v.dtype != object and self._T == _NONE3:
             self._points = self._points.astype("float")
@@ -295,6 +317,12 @@ class VMobject(VectorFamily, Mobject):
         self._move_translation([add(self._T[i] if self._T[i] is not None else 0.0, v[i]) for i in range(3)])
 
     def _affine_own(self, func, L, about) -> None:
+        if self._in_layout() and L is not None:
+            self._fold_linear()
+            self._pts = func(self._pts.astype(float))  # about the shape's own origin
+            self.node.translation = tuple(affine_vector(L, list(self.node.translation), about))
+            self._lower_to_node()
+            return
         self._fold()
         if about.dtype != object and self._T == _NONE3:
             points = self._points - about
@@ -523,6 +551,7 @@ class VMobject(VectorFamily, Mobject):
         """The control points on screen, as one representation every curve read shares:
         a constant n×3 array mapped through the owners above, and the translation whose
         components are expressions (`None` where they are not), which a length drops."""
+        member_read(self)
         P = self._points
         if owner_of(self) is None:
             return P, self._T

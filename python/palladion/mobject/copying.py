@@ -63,7 +63,7 @@ def copy_handle(handle, memo: dict):
     got = memo.get(id(handle))
     if got is not None:
         return got
-    new = copy.copy(handle)
+    new = object.__new__(type(handle))  # no pickle restoration: it would link the original's members to it
     memo[id(handle)] = new
     for name, v in list(vars(handle).items()):
         new.__dict__[name] = {} if name == "_parents" else _copy_value(v, memo)
@@ -76,22 +76,35 @@ def copy_handle(handle, memo: dict):
     return new
 
 
-def copy_placed(handle):
-    """`handle.copy()`: a copy of the family that sits where the original is drawn. A
-    copied handle whose owner is not copied leaves that owner, so the owners' mapping
-    above it is baked into its own state (points, or its node's transform); a copied
-    owner keeps its members, which it still maps."""
+def copy_placed(handle, memo: dict | None = None):
+    """`handle.copy()`, `handle.deepcopy()` and `copy.deepcopy(handle)`: a copy of the
+    family that sits where the original is drawn. A copied handle whose owner is not
+    copied leaves that owner, so the owners' mapping above it is baked into its own
+    state (points, or its node's transform); a copied owner keeps its members, which it
+    still maps. `memo` is `copy.deepcopy`'s, shared across one deep copy."""
+    from .frame import affine_vector
     from .membership import held, owner_of, scene_affine
     from .values import point
 
-    memo: dict = {}
+    memo = {} if memo is None else memo
+    before = set(memo)
     new = copy_handle(handle, memo)
     for orig in [h for h in _handles(handle) if h.node is not None]:
         o = owner_of(orig)
+        if id(orig) in before:
+            # Copied earlier in this deep copy and baked as detached; now that its owner is
+            # copied too, it is mapped back into the owner's frame.
+            baked = memo.pop(("placed", id(orig)), None)
+            if baked is not None and o is not None and id(o) in memo:
+                A, b = baked
+                Ai = np.linalg.inv(A)
+                _bake(orig, memo, Ai, point(affine_vector(Ai, [-c for c in b], np.zeros(3))), held)
+            continue
         if o is None or id(o) in memo:
             continue
         A, b = scene_affine(orig)
         _bake(orig, memo, A, point(b), held)
+        memo[("placed", id(orig))] = (A, b)
     return new
 
 
@@ -104,7 +117,14 @@ def _handles(handle) -> list:
 def _bake(orig, memo: dict, A: np.ndarray, b, held) -> None:
     new = memo[id(orig)]
     if new._carries():
-        new._affine_own(lambda points: points @ A.T, A, np.zeros(3))
+        try:
+            new._affine_own(lambda points: points @ A.T, A, np.zeros(3))
+        except TypeError as e:
+            if "shear" not in str(e):
+                raise
+            raise TypeError(f"{type(orig).__name__}.copy(): the composed transform of the owners above it and its "
+                            "own node has a shear, which a node's transform cannot hold: copy the outer owner "
+                            "instead") from e
         new._shift_own(b)
     elif new._owns_members():  # a grouping owner holds no transform: its members take the mapping
         for h in held(orig):

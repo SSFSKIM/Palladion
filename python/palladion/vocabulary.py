@@ -32,6 +32,8 @@ from palladion.text import *  # noqa: F401,F403
 from palladion.text import __all__ as _text
 from palladion.three_d import *  # noqa: F401,F403
 from palladion.three_d import __all__ as _three_d
+from palladion.branch import *  # noqa: F401,F403
+from palladion.branch import __all__ as _branch
 from palladion.compat import *  # noqa: F401,F403,E402 (last: the idioms)
 from palladion.compat import __all__ as _compat
 

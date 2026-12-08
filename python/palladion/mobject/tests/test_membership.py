@@ -299,3 +299,31 @@ def test_a_failed_scene_replace_changes_nothing() -> None:
         s.replace(a, b)
     assert list(g) == [a, x] and keys(s.root) == ["a", "x"] and b.node.parent is not s.root
     s.to_wire()
+
+
+def test_scene_remove_of_a_nested_owner_leaves_it_whole_and_reusable() -> None:
+    a, b = tri("a"), tri("b")
+    child = InWorld(a, b, key="child")
+    outer = InWorld(child, tri("c"), key="outer")
+    s = Scene()
+    s.add(outer)
+    s.remove(child)
+    assert keys(outer.node) == ["c"] and child.submobjects == [a, b] and keys(child.node) == ["a", "b"]
+    assert child.node.parent is None
+    again = Scene()
+    again.add(child)
+    assert keys(again.root) == ["child"]
+    s.to_wire()
+
+
+def test_scene_remove_through_an_alias_leaves_the_removed_branch_whole() -> None:
+    p = tri("p")
+    g = VGroup(p)
+    child = InWorld(g, key="child")
+    outer = InWorld(child, g, tri("c"), key="outer")
+    s = Scene()
+    s.add(outer)
+    s.remove(child)
+    assert list(g) == [p] and child.submobjects == [g] and keys(child.node) == ["p"]
+    assert keys(outer.node) == ["c"]
+    s.to_wire()

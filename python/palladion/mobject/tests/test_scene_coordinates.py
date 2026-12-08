@@ -204,3 +204,104 @@ def test_a_copy_of_an_open_containers_item_waits_for_its_slot() -> None:
     with pytest.raises(TypeError, match="finished container"):
         a.copy()  # where it is drawn is the slot V8 measures
     assert len(row.copy().submobjects) == 2  # the container itself copies whole
+
+
+def test_copy_deepcopy_follows_the_scene_placed_contract() -> None:
+    import copy
+
+    p = tri("p")
+    _placed(p)
+    for c in (copy.deepcopy(p), p.deepcopy(), p.copy()):
+        assert c.node.parent is None and np.allclose(c.get_center(), p.get_center())
+    both = copy.deepcopy([p, p])
+    assert both[0] is both[1] and np.allclose(both[0].get_center(), p.get_center())
+
+
+def test_a_copy_whose_composed_transform_shears_says_so() -> None:
+    p = tri("p")
+    inner = InWorld(p).rotate(0.5)
+    InWorld(inner).stretch(3, 0, about_point=ORIGIN)
+    with pytest.raises(TypeError, match="composed transform.*shear.*copy the outer owner"):
+        inner.copy()
+
+
+@pytest.mark.parametrize("order", ["member first", "owner first"])
+def test_deep_copying_an_owner_and_its_member_together_keeps_their_places(order) -> None:
+    import copy
+
+    p = tri("p")
+    w = InWorld(p).shift(5 * RIGHT)
+    if order == "member first":
+        q, wc = copy.deepcopy([p, w])
+    else:
+        wc, q = copy.deepcopy([w, p])
+    assert wc.submobjects == [q] and q.node.parent is wc.node
+    assert np.allclose(q.get_center(), p.get_center()) and np.allclose(wc.get_center(), w.get_center())
+
+
+class _Placed:
+    """A stand-in for V8's finished container: its hook adds a fixed slot origin."""
+
+    SLOT = np.array([10.0, 0.0, 0.0])
+
+    @staticmethod
+    def make(*items):
+        from palladion.layout import Flex
+        from palladion.mobject.frame import frame_of
+
+        class Placed(Flex):
+            def _member_groups(self, member, groups):
+                return frame_of(self).map_groups([(a + _Placed.SLOT, off) for a, off in groups])
+
+        return Placed(*items)
+
+
+def test_a_shift_offsets_a_container_path_item_from_its_slot() -> None:
+    sq = tri("sq")
+    row = _Placed.make(tri("o"), sq)
+    pts = sq._pts.copy()
+    sq.shift(UP)
+    assert sq.node.translation == (0.0, 1.0, 0.0) and np.array_equal(sq._pts, pts)  # the shape is unchanged
+    assert np.allclose(row[1].get_center(), _Placed.SLOT + (0.5, 1.5, 0))  # slot plus offset, as drawn
+    sq.scale(2)  # a linear edit changes the room it takes
+    assert sq.width == pytest.approx(2) and np.allclose(sq.get_center(), _Placed.SLOT + (0.5, 1.5, 0))
+    assert np.allclose(np.ptp(sq._pts[:, 0]), 2) and sq.node.scale == (1.0, 1.0, 1.0)
+
+
+def test_a_shift_before_joining_a_container_is_part_of_the_shape() -> None:
+    sq = tri("sq").shift(UP)
+    _Placed.make(sq)
+    assert sq.node.translation == (0.0, 0.0, 0.0) and np.allclose(sq._pts[0], (0, 1, 0))
+
+
+class _Refused(Exception):
+    pass
+
+
+def _refusing(*items):
+    from palladion.layout import Flex
+
+    class Refusing(Flex):
+        def _member_read(self, member):
+            raise _Refused(f"{member!r} is not placed yet")
+
+    return Refusing(*items)
+
+
+def test_an_owner_refuses_a_members_read_before_the_member_is_measured() -> None:
+    from palladion.mobject import measure_provider, set_measure_provider
+    from palladion.tex import MathTex
+
+    previous = measure_provider()
+    set_measure_provider(None)
+    try:
+        eq, p = MathTex("a+b"), tri("p")
+        _refusing(eq, p)
+        for read in (eq.get_center, lambda: eq.width, p.get_center, lambda: p.points, p.get_arc_length):
+            with pytest.raises(_Refused):
+                read()
+        eq.shift(UP)  # a vector edit needs no read
+        p.shift(UP)
+        assert eq.node.translation == (0.0, 1.0, 0.0) and p.node.translation == (0.0, 1.0, 0.0)
+    finally:
+        set_measure_provider(previous)

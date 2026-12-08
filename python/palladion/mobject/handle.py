@@ -95,6 +95,32 @@ class Mobject(Placement, StyleMixin):
         k = f" key={self.key!r}" if self.key is not None else ""
         return f"<{type(self).__name__}{k}>"
 
+    # -- visibility (AD3, "A branch on a value") ---------------------------------------
+    @property
+    def visible(self):
+        """What was authored: `True` unless set; a bool or a boolean expression."""
+        return self.__dict__.get("_visible", True)
+
+    @visible.setter
+    def visible(self, value) -> None:
+        """Sets the node's authored Visible base (0 hides its subtree, which keeps its
+        box); a collection sets each member's. A node is drawn where it is present and
+        its `visible` holds: combining the two is the compile's (M3's live presence)."""
+        from palladion.expr import Expr, Type, where
+
+        if isinstance(value, Expr) and value.type == Type.Bool:
+            base = where(value, 1.0, 0.0)
+        elif isinstance(value, (bool, np.bool_)):
+            value = bool(value)
+            base = 1.0 if value else 0.0
+        else:
+            raise TypeError(f"visible is a bool or a boolean expression, not {type(value).__name__}")
+        if self.node is not None:
+            self.node.visible = base
+        for m in self._submobjects if self.node is None else ():
+            m.visible = value
+        self._visible = value
+
     # -- the four primitives (Z4) ------------------------------------------------------
     def _point_groups(self, anchors: bool) -> list:
         raise TypeError(f"{type(self).__name__} wraps a {self.node.type_name} node whose extent is the build's: "
@@ -206,7 +232,10 @@ class Mobject(Placement, StyleMixin):
         return grid
 
     def split(self) -> list:
-        return ([self] if self._has_own_points() else []) + list(self._submobjects)
+        """Manim's: itself when it has points of its own, then its members. An owner's
+        points are its members' (a group's), so an owner lists only its members."""
+        own = self._has_own_points() and not self._owns_members()
+        return ([self] if own else []) + list(self._submobjects)
 
     def __getitem__(self, value):
         parts = self.split()
@@ -301,9 +330,9 @@ class Mobject(Placement, StyleMixin):
         return self.copy()
 
     def __deepcopy__(self, memo):
-        from .copying import copy_handle
+        from .copying import copy_placed
 
-        return copy_handle(self, memo)
+        return copy_placed(self, memo)
 
 
 # Manim's methods and attributes that rest on mutable state or per-frame Python: each

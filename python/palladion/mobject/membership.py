@@ -58,6 +58,15 @@ def owner_of(handle):
     return None if p is None else getattr(p, _OWNER, None)
 
 
+def member_read(handle) -> None:
+    """Asks each owner up the chain above `handle` whether its member may be read now
+    (`Owner._member_read`), before the member's own geometry is evaluated."""
+    h = handle
+    while (o := owner_of(h)) is not None:
+        o._member_read(h)
+        h = o
+
+
 def to_scene(handle, groups: list) -> list:
     """`handle`'s own point groups, in its owner's coordinates, mapped up the chain of
     owners above it to the scene's."""
@@ -326,5 +335,5 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
     return keep
 
 
-__all__ = ["settle", "reachable", "held", "drawn_through", "register_owner", "owner_of", "to_scene", "scene_affine",
+__all__ = ["settle", "reachable", "held", "drawn_through", "register_owner", "owner_of", "member_read", "to_scene", "scene_affine",
            "scene_linear", "link", "follow"]
