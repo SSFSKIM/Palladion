@@ -14,6 +14,7 @@ import os
 import struct
 import re
 import sys
+from collections.abc import Callable, Mapping
 from fractions import Fraction
 from pathlib import Path as FsPath
 
@@ -21,7 +22,7 @@ import flatbuffers
 import numpy as np
 
 from palladion import ir
-from palladion.expr import Expr, Graph, call_site, lift, runtime_input
+from palladion.expr import Expr, Graph, call_site, lift, runtime_input, trace
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 
@@ -59,6 +60,7 @@ class Scene:
         self._compiling = False
         self._broken: str | None = None  # why a failed compiling() left the scene unusable
         self._narrations: list[tuple[bytes, T.Interval, int, str | None]] = []
+        self._layout_poses: list[N.LayoutPose] = []
 
     @property
     def frame_rate(self) -> Fraction:
@@ -175,11 +177,46 @@ class Scene:
         self._constraints.append(c)
         return c
 
+    # -- layout (C3 Z6) ------------------------------------------------------------
+    def layout_pose(self, container: N.Node, sets: Mapping, *, during: T.Interval, rate: Callable | None = None,
+                    site=None) -> N.LayoutPose:
+        """Declares a key pose of `container`, a Flex or a Grid, and its span (package.fbs
+        LayoutPose). From the solved end of `during` on, each node of `sets` has the members
+        given set and every other member keeps the value in force. `sets` maps a node to
+        its members, `{node: {member: value}}`: the container takes its own (as
+        `set_layout`), a child of it its item's (as `set_layout_item`), and a member given
+        None (`width=None`) becomes absent. With positive length `during` is the span over
+        which the nodes the pose moves travel to their new slots, by `rate` (a function of
+        progress in [0, 1], traced, as a tween's; None is linear); with zero length the pose
+        steps. Poses apply in the order of their ends, and at one end in the order declared
+        here."""
+        site = T.site_of(site)  # checked before anything changes
+        if not isinstance(container, N._Container):
+            raise TypeError(f"a layout pose's container is a Flex or a Grid, not {type(container).__name__}")
+        if not isinstance(during, T.Interval) or not any(during is x for x in self._intervals):
+            raise ValueError("a layout pose runs during an interval of this scene")
+        if not isinstance(sets, Mapping):
+            raise TypeError(f"a layout pose's sets map a node to its members, not a {type(sets).__name__}")
+        out = []
+        for node, members in sets.items():
+            if node is container:
+                table = container.TABLE
+            elif isinstance(node, N.Node) and node.parent is container:
+                table = "LayoutItem"
+            else:
+                raise ValueError(f"a layout pose of {container.type_name} sets members of the container or of its "
+                                 f"children, and {getattr(node, 'type_name', node)!r} is neither")
+            named = N.layout_members(table, members, node)
+            out.append((node, table, tuple(sorted(named.items(), key=lambda m: N.field_id(table, m[0])))))
+        pose = N.LayoutPose(container, during, None if rate is None else trace(rate)[0], tuple(out), site)
+        self._layout_poses.append(pose)
+        return pose
+
     # -- transactions ------------------------------------------------------------
     # The scene's own state a compile may change, restored by `compiling()`; the rest
     # of its attributes are fixed at construction (tests enumerate both).
     _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
-                 "_inputs", "_blobs", "_narrations")
+                 "_inputs", "_blobs", "_narrations", "_layout_poses")
     _FIXED = ("_frame", "_frame_rate", "root", "_input_owner", "_compiling", "_broken")
 
     @contextlib.contextmanager
@@ -438,30 +475,11 @@ class _Emitter:
             fb.EquationAddStyle(b, style)
             fb.EquationAddEngine(b, n.engine)
             return fb.NodeKind.Equation, fb.EquationEnd(b)
-        if isinstance(n, N.Flex):
-            gt, gap = self.value(n.gap)
-            pt, pad = self.value(n.padding)
-            fb.FlexContainerStart(b)
-            fb.FlexContainerAddDirection(b, n.direction)
-            fb.FlexContainerAddWrap(b, n.wrap)
-            fb.FlexContainerAddAlign(b, n.align)
-            fb.FlexContainerAddJustify(b, n.justify)
-            fb.FlexContainerAddGapType(b, gt)
-            fb.FlexContainerAddGap(b, gap)
-            fb.FlexContainerAddPaddingType(b, pt)
-            fb.FlexContainerAddPadding(b, pad)
-            return fb.NodeKind.FlexContainer, fb.FlexContainerEnd(b)
-        if isinstance(n, N.Grid):
-            ct, cg = self.value(n.column_gap)
-            rt, rg = self.value(n.row_gap)
-            fb.GridContainerStart(b)
-            fb.GridContainerAddColumns(b, n.columns)
-            fb.GridContainerAddRows(b, n.rows)
-            fb.GridContainerAddColumnGapType(b, ct)
-            fb.GridContainerAddColumnGap(b, cg)
-            fb.GridContainerAddRowGapType(b, rt)
-            fb.GridContainerAddRowGap(b, rg)
-            return fb.NodeKind.GridContainer, fb.GridContainerEnd(b)
+        if isinstance(n, N._Container):
+            # Every member the container holds; one left None (an optional member unset,
+            # a grid's unset alignment) is not written.
+            members = {name: getattr(n, name) for name in N.LAYOUT_TABLES[n.TABLE]}
+            return n.KIND, self.layout_table(n.TABLE, members)
         if isinstance(n, N.Surface):
             if n.mesh is None:
                 idx = [self.expr_index(e) for e in n.components]
@@ -531,6 +549,68 @@ class _Emitter:
             fb.Path2DAddDash(b, dash)
         return fb.NodeKind.Path2D, fb.Path2DEnd(b)
 
+    def layout_table(self, table: str, members: dict) -> int:
+        """A FlexContainer, GridContainer or LayoutItem holding `members` (as
+        `N.layout_members` gives them) in field order; a member that is None is not
+        written, so it reads as absent."""
+        b, spec = self.b, N.LAYOUT_TABLES[table]
+        order = sorted((m for m, v in members.items() if v is not None), key=lambda m: N.field_id(table, m))
+        made = {}  # nested objects first, in field order
+        for m in order:
+            kind, v = spec[m][0], members[m]
+            if kind == "value":
+                made[m] = self.value(v)
+            elif kind == "string":
+                made[m] = self.string(v)
+            elif kind == "strings":
+                made[m] = self.vector(getattr(fb, f"{table}Start{N._camel(m)}Vector"), [self.string(x) for x in v])
+            elif kind == "tracks":
+                tracks = []
+                for t in v:
+                    fb.GridTrackStart(b)
+                    fb.GridTrackAddSizing(b, N.TRACK_SIZING[t.sizing])
+                    fb.GridTrackAddValue(b, t.value)
+                    tracks.append(fb.GridTrackEnd(b))
+                made[m] = self.vector(getattr(fb, f"{table}Start{N._camel(m)}Vector"), tracks)
+        getattr(fb, f"{table}Start")(b)
+        for m in order:
+            add = getattr(fb, f"{table}Add{N._camel(m)}")
+            if spec[m][0] == "value":
+                getattr(fb, f"{table}Add{N._camel(m)}Type")(b, made[m][0])
+                add(b, made[m][1])
+            else:
+                add(b, made.get(m, members[m]))
+        return getattr(fb, f"{table}End")(b)
+
+    def layout_pose(self, p: N.LayoutPose) -> int:
+        b = self.b
+        where = f"the layout pose at {p.site[0]}:{p.site[1]}"
+        if id(p.container) not in self.node_index:
+            raise ValueError(f"{where}: its container is not in this scene")
+        if id(p.during) not in self.interval_index:
+            raise ValueError(f"{where} runs during an interval of another scene")
+        sets = []
+        for node, table, members in p.sets:
+            if not (node is p.container or node.parent is p.container):
+                raise ValueError(f"{where}: {node.type_name} is no longer a child of {p.container.type_name}")
+            state = self.layout_table(table, dict(members))
+            fields = b.CreateNumpyVector(np.asarray([N.field_id(table, m) for m, _ in members], dtype=np.uint16))
+            fb.LayoutSetStart(b)
+            fb.LayoutSetAddNode(b, self.node_index[id(node)])
+            fb.LayoutSetAddStateType(b, getattr(fb.LayoutState, table))
+            fb.LayoutSetAddState(b, state)
+            fb.LayoutSetAddFields(b, fields)
+            sets.append(fb.LayoutSetEnd(b))
+        sets_vec = self.vector(fb.LayoutPoseStartSetsVector, sets)
+        prov = self.provenance(p.site)
+        fb.LayoutPoseStart(b)
+        fb.LayoutPoseAddContainer(b, self.node_index[id(p.container)])
+        fb.LayoutPoseAddInterval(b, self.interval_index[id(p.during)])
+        fb.LayoutPoseAddRate(b, Graph.NONE if p.rate is None else self.expr_index(p.rate))
+        fb.LayoutPoseAddSets(b, sets_vec)
+        fb.LayoutPoseAddProvenance(b, prov)
+        return fb.LayoutPoseEnd(b)
+
     def style(self, st: N.TextStyle) -> int:
         b = self.b
         family = self.string(st.font_family)
@@ -552,6 +632,7 @@ class _Emitter:
         type_name = self.string(n.type_name)
         label = self.string(n.label) if n.label else None
         prov = self.provenance(n.site)
+        item = self.layout_table("LayoutItem", n.layout_item) if n.layout_item else None
         fb.NodeStart(b)
         fb.NodeAddId(b, 0)
         fb.NodeAddParent(b, parent)
@@ -566,6 +647,8 @@ class _Emitter:
         fb.NodeAddProvenance(b, prov)
         if label is not None:
             fb.NodeAddLabel(b, label)
+        if item is not None:
+            fb.NodeAddLayoutItem(b, item)
         return fb.NodeEnd(b)
 
     def property(self, pid: int, v) -> int:
@@ -618,6 +701,7 @@ class _Emitter:
             for c in n._clips:
                 tracks.setdefault((self.node_index[id(n)], c.prop.pid), []).append(c)
         track_offsets = [self.track(ni, pid, clips) for (ni, pid), clips in sorted(tracks.items())]
+        pose_offsets = [self.layout_pose(p) for p in s._layout_poses]
 
         timing = self.timing()
         cue_offsets = []
@@ -659,6 +743,7 @@ class _Emitter:
         tracks_vec = self.vector(fb.CompositionStartTracksVector, track_offsets)
         cues_vec = self.vector(fb.CompositionStartCuesVector, cue_offsets)
         clips_vec = self.vector(fb.CompositionStartNarrationsVector, clip_offsets) if clip_offsets else None
+        poses_vec = self.vector(fb.CompositionStartLayoutPosesVector, pose_offsets) if pose_offsets else None
         fb.CompositionStart(b)
         fb.CompositionAddNodes(b, nodes_vec)
         fb.CompositionAddExpr(b, expr)
@@ -670,6 +755,8 @@ class _Emitter:
         if clips_vec is not None:
             fb.CompositionAddNarrations(b, clips_vec)
         fb.CompositionAddReads(b, reads_vec)
+        if poses_vec is not None:
+            fb.CompositionAddLayoutPoses(b, poses_vec)
         composition = fb.CompositionEnd(b)
 
         inputs = []
