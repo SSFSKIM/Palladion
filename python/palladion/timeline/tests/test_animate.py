@@ -1390,3 +1390,12 @@ def test_a_group_adding_its_own_placement_keeps_its_members_cleanup_order() -> N
     s.timeline = _Front(_Remove(x), _AtEnd(x))
     model = Model(s.to_wire())
     assert all(c.end == (1.0,) for c in model.clips(model.node("x"), P.Visible))
+
+
+def test_a_paint_lag_over_an_owner_counts_its_drawn_members_only() -> None:
+    a, b = square(), square(at=(2.0, 0.0))
+    for m in (a, b):
+        m.set_fill(RED, opacity=0.0)
+    w = M.InWorld(a, b)
+    pl = played([w], w.animate(rate_func=linear, lag_ratio=0.5).set_fill(opacity=1.0)).watch(a, b)
+    assert (pl.prop(a, P.FillOpacity, 15)[0], pl.prop(b, P.FillOpacity, 15)[0]) == pytest.approx((0.75, 0.25))

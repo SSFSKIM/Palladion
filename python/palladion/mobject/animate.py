@@ -117,7 +117,8 @@ class AnimationBuilder(Animation):
         if name in FAMILY_METHODS:
             raise _membership(real, name)
         if "_order" not in self.__dict__:  # the family as Manim's target copy has it, for lag_ratio
-            self._order = [m._real for m in self._views.view(real).family_members_with_points()]
+            self._order = [m._real for m in self._views.view(real).family_members_with_points()
+                           if not (m._real._owns_members() and m._real._carries())]  # drawn parts, no carrier
         method = getattr(self._views.view(real), name)  # AttributeError, as Manim's getattr on the target
         if not callable(method):
             raise TypeError(f"`.animate.{name}`: {name} of {type(real).__name__} is not a method: call one of its "
