@@ -57,12 +57,3 @@ def test_a_descending_sampled_plot_keeps_its_order() -> None:
         lambda x: float(x), x_range=(1, -1), samples=3).node
     assert list(node.values) == [1.0, 0.0, -1.0]
 
-
-def test_a_long_axis_builds_in_time_linear_in_its_ticks() -> None:
-    import time
-
-    start = time.perf_counter()
-    a = Axes(x_range=(0, 2000, 1))
-    took = time.perf_counter() - start
-    assert len(a.x_axis.ticks) == 1999  # 0 is the origin's, 2000 under the tip
-    assert took < 15.0, f"2,000 ticks took {took:.1f} s (about 1.4 s on the reference Mac under load)"

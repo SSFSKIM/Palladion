@@ -114,7 +114,9 @@ def axes_c2p_moved_y():
 
 
 def _keys(mob) -> list:
-    return [n.key for n in mob.family_nodes()]
+    """The keys of the system and of every member it holds, walked by handle (an
+    owner's `family_nodes` is its own node only)."""
+    return [m.node.key for m in mob.get_family() if m.node is not None]
 
 
 def _keyed_systems(key):

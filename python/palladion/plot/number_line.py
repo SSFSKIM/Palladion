@@ -116,14 +116,19 @@ class NumberLine(Line):
         if self.include_numbers or self.numbers_to_include is not None:
             if self.scaling.custom_labels:
                 tick_range = self.get_tick_range()
-                custom_labels = self.scaling.get_custom_labels(
+                custom_labels = self._custom_labels(
                     tick_range, unit_decimal_places=decimal_number_config["num_decimal_places"])
-                for label in custom_labels:
-                    label.node.key = self._part_key("label")
                 self.add_labels(dict(zip(tick_range, custom_labels, strict=True)))
             else:
                 self.add_numbers(x_values=self.numbers_to_include, excluding=self.numbers_to_exclude,
                                  font_size=self.font_size)
+
+    def _custom_labels(self, tick_range, **kwargs) -> list:
+        """The scaling's own labels for `tick_range`, each keyed as this line's next label."""
+        labels = self.scaling.get_custom_labels(tick_range, **kwargs)
+        for label in labels:
+            label.node.key = self._part_key("label")
+        return labels
 
     def _part_key(self, role: str) -> str | None:
         """The key of the next part in `role` this line makes: `<key>.<role><i>`."""
@@ -141,14 +146,15 @@ class NumberLine(Line):
     # -- ticks --------------------------------------------------------------------------
     def add_ticks(self) -> None:
         """Adds the ticks, as `self.ticks`."""
-        ticks = VGroup()
+        made = []
         elongated_tick_size = self.tick_size * self.longer_tick_multiple
         elongated_tick_offsets = np.array(self.numbers_with_elongated_ticks) - self.x_min
         for x in self.get_tick_range():
             size = self.tick_size
             if np.any(np.isclose(x - self.x_min, elongated_tick_offsets)):
                 size = elongated_tick_size
-            ticks.add(self._tick(x, size, self._part_key("tick")))
+            made.append(self._tick(x, size, self._part_key("tick")))
+        ticks = VGroup(*made)  # one membership change, not one per tick
         self.add(ticks)
         self.ticks = ticks
 
@@ -210,13 +216,26 @@ class NumberLine(Line):
         unit_vect = normalize(along)
         offset = difference(point, start) if has_expr(point) or has_expr(start) else point - start
         proportion = dot(offset, unit_vect) / np.dot(along, unit_vect)
-        return interpolate(self.x_min, self.x_max, proportion)
+        if isinstance(self.scaling, LinearBase):
+            return interpolate(self.x_min, self.x_max, proportion)
+        # A scaled axis: the value drawn at that proportion, so p2n inverts n2p. (The
+        # pinned Manim interpolates between the scaled ends, which on a logarithmic
+        # axis is not the number drawn there.)
+        return self.scaling.function(interpolate(self.x_range[0], self.x_range[1], proportion))
 
     def n2p(self, number):
         return self.number_to_point(number)
 
     def p2n(self, point):
         return self.point_to_number(point)
+
+    def get_vector(self) -> np.ndarray:
+        """End minus start: constant however an expression moved the line."""
+        return difference(self.get_end(), self.get_start())
+
+    def get_length(self) -> float:
+        start, end = self.get_start_and_end()
+        return float(np.linalg.norm(difference(start, end)))
 
     def get_unit_size(self) -> float:
         return self.get_length() / (self.x_range[1] - self.x_range[0])
@@ -279,12 +298,11 @@ class NumberLine(Line):
             font_size = self.font_size
         if label_constructor is None:
             label_constructor = self.label_constructor
-        numbers = VGroup()
-        for x in x_values:
-            if x in excluding:
-                continue
-            numbers.add(self._number_mobject(x, None, None, font_size, label_constructor, self._part_key("number"),
-                                             **kwargs))
+        kwargs = dict(kwargs)
+        direction, buff = kwargs.pop("direction", None), kwargs.pop("buff", None)
+        made = [self._number_mobject(x, direction, buff, font_size, label_constructor, self._part_key("number"),
+                                     **kwargs) for x in x_values if x not in excluding]
+        numbers = VGroup(*made)
         self.add(numbers)
         self.numbers = numbers
         return self
@@ -323,6 +341,10 @@ class NumberLine(Line):
             label_constructor = self.label_constructor
         if isinstance(label_tex, str):
             return label_constructor(label_tex, **kwargs)
+        if isinstance(label_tex, Expr):
+            # A value's number, never its printed tree: a varying one raises its
+            # diagnostic here, as formatting it would (C3 AD3).
+            label_tex = float(label_tex)
         return label_constructor(str(label_tex), **kwargs)
 
     @staticmethod

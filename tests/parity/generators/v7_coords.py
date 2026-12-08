@@ -26,6 +26,10 @@ ticks, numbers and labels made and added, axis labels (one pushed back onto the 
 `add_coordinates` with default, listed and labelled values, turns about a number,
 `get_vector`, `prepare_for_nonlinear_transform`, `get_radian_label`.
 
+On a logarithmic axis `p2c` and `p2n` are not read here: Palladion's invert `c2p` and
+`n2p` (the design session's ruling), where the pinned Manim interpolates between the
+scaled ends; `test_fix_wave.py` asserts the inverse.
+
 Labels are typeset by the pinned release (LaTeX, Pango) and compared by their boxes
 (`_v7.py`). It writes three goldens, `v7_number_line`, `v7_axes` and `v7_polar_plane`,
 each under the size a committed golden keeps to.
@@ -87,7 +91,7 @@ NUMBER_LINE = [
                                                       reads=("get_tick_range",))),
     ("NumberLine log scale", [new("s", "LogBase"),
                               *built("NumberLine", x_range=[0, 3, 1], scaling="$s", include_numbers=True),
-                              get("m", "get_tick_range"), get("m", "n2p", [100.0]), get("m", "p2n", [[0.5, 0, 0]]),
+                              get("m", "get_tick_range"), get("m", "n2p", [100.0]),
                               get("m", "get_unit_size")]),
     ("NumberLine log base 2, plain numbers", [
         new("s", "LogBase", base=2, custom_labels=False),
@@ -159,8 +163,7 @@ AXES = [
     ("Axes logarithmic", [new("s", "LogBase", custom_labels=True),
                           *built("Axes", x_range=[0, 10, 1], y_range=[-2, 6, 1], tips=False,
                               axis_config={"include_numbers": True}, y_axis_config={"scaling": "$s"}),
-                          get("m", "c2p", [5.0, 100.0]), get("m", "p2c", [[1.0, 1.0, 0.0]]),
-                          get("m", "p2c", [[0.0, -3.0, 0.0]])]),
+                          get("m", "c2p", [5.0, 100.0])]),
     ("Axes logarithmic origin", [new("s", "LogBase"), *built("Axes", x_range=[0, 10, 1], y_range=[-2, 6, 1],
                                                               y_axis_config={"scaling": "$s"}),
                                  get("m", "get_origin")]),

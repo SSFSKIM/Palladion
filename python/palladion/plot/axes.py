@@ -30,6 +30,7 @@ import numbers
 
 import numpy as np
 
+from palladion import expr as X
 from palladion.core import Group, ParametricCurve, SampledCurve
 from palladion.expr import Expr
 from palladion.geometry.arc import Circle
@@ -38,7 +39,7 @@ from palladion.mobject import Mobject, VGroup
 from palladion.mobject.owner import Owner
 from palladion.mobject.placement import _numbers
 from palladion.mobject.style import apply_style
-from palladion.mobject.values import point
+from palladion.mobject.values import Vector, as_point, fold, point
 from palladion.theme.colors import BLUE_D, WHITE
 from palladion.theme.constants import (DEFAULT_MOBJECT_TO_EDGE_BUFFER, DEGREES, DL, DOWN, LEFT, MED_SMALL_BUFF, RIGHT,
                                        SMALL_BUFF, TAU, UP, UR)
@@ -46,7 +47,7 @@ from palladion.theme.default import current_theme
 
 from ._values import difference, has_expr, merge_dicts_recursively, update_dict_recursively
 from .number_line import NumberLine
-from .scale import LinearBase
+from .scale import LinearBase, LogBase
 
 PLOT_STROKE_WIDTH = 4.0
 DEFAULT_SAMPLES = 1024
@@ -63,7 +64,14 @@ def _contains_expr(v) -> bool:
 
 
 def _shift_onto_screen(mob, **kwargs):
-    """Manim's `Mobject.shift_onto_screen`, against the current theme's frame."""
+    """Manim's `Mobject.shift_onto_screen`, against the current theme's frame.
+
+    With numbers it is Manim's branch and arithmetic. Where the edge is an expression
+    (a label of axes an expression moves) the branch is a value: past the margin by `d`,
+    the shift is `minimum(0, max_val - d)` along the direction, which is what `to_edge`
+    shifts by there and nothing short of it; so the label follows the axes while it is
+    on screen and holds at the margin when they carry it past. The four directions are
+    taken in Manim's order, each reading the label where the last left it."""
     theme = current_theme()
     space_lengths = [theme.frame_x_radius, theme.frame_y_radius]
     for vect in UP, DOWN, LEFT, RIGHT:
@@ -71,7 +79,11 @@ def _shift_onto_screen(mob, **kwargs):
         buff = kwargs.get("buff", DEFAULT_MOBJECT_TO_EDGE_BUFFER)
         max_val = space_lengths[dim] - buff
         edge_center = mob.get_edge_center(vect)
-        if np.dot(edge_center, vect) > max_val:
+        dotted = fold(edge_center[dim] * vect[dim])
+        if isinstance(dotted, Expr):
+            step = X.minimum(0.0, max_val - dotted)
+            mob.shift(point([step * c if c else 0.0 for c in vect]))
+        elif dotted > max_val:
             mob.to_edge(vect, **kwargs)
     return mob
 
@@ -114,8 +126,8 @@ class CoordinateSystem:
         x, y = self.point_to_coords(point)
         return np.sqrt(x**2 + y**2), np.arctan2(y, x)
 
-    def c2p(self, *coords):
-        return self.coords_to_point(*coords)
+    def c2p(self, *coords, **xyz):
+        return self.coords_to_point(*coords, **xyz)
 
     def p2c(self, point):
         return self.point_to_coords(point)
@@ -133,6 +145,11 @@ class CoordinateSystem:
         return self.get_axes()[index]
 
     def get_origin(self):
+        for axis in self.get_axes():
+            if isinstance(axis.scaling, LogBase):
+                raise ValueError("get_origin: the origin is where each coordinate is 0, and the number 0 has no place "
+                                 "on a logarithmic axis (it is 10 to the power of minus infinity): name a point by "
+                                 "coordinates the axis holds, as c2p(x, 1)")
         return self.coords_to_point(0, 0)
 
     def get_x_axis(self) -> NumberLine:
@@ -178,7 +195,7 @@ class CoordinateSystem:
                 labels = axis.labels
             elif values is None and axis.scaling.custom_labels:
                 tick_range = axis.get_tick_range()
-                axis.add_labels(dict(zip(tick_range, axis.scaling.get_custom_labels(tick_range), strict=True)))
+                axis.add_labels(dict(zip(tick_range, axis._custom_labels(tick_range), strict=True)))
                 labels = axis.labels
             else:
                 axis.add_numbers(values, **kwargs)
@@ -245,11 +262,14 @@ class Axes(Owner, CoordinateSystem):
         axis.shift(-axis.number_to_point(self._origin_shift([axis.x_min, axis.x_max])))
         return axis
 
-    def coords_to_point(self, *coords):
-        """The scene point of axis coordinates, wherever the axes now are; also a column
-        of points for lists of coordinates, as Manim's. An expression among the
-        coordinates gives a point that follows it."""
-        if _contains_expr(coords) or any(has_expr(axis.get_start()) for axis in self.axes):
+    def coords_to_point(self, *coords, x=None, y=None, z=None):
+        """The scene point of axis coordinates, wherever the axes now are: `c2p(x, y)`,
+        also by keyword (AD12), or Manim's forms for many points (lists of coordinates
+        by axis give a column per point, a list of points a row per point). An
+        expression among the coordinates, or axes an expression moved, give points that
+        follow it."""
+        coords = coords + tuple(v for v in (x, y, z) if v is not None)
+        if _contains_expr(coords) or self._moved_by_expr():
             return self._coords_to_point_expr(coords)
         coords = np.asarray(coords)
         origin = self.x_axis.number_to_point(self._origin_shift([self.x_axis.x_min, self.x_axis.x_max]))
@@ -271,9 +291,33 @@ class Axes(Owner, CoordinateSystem):
             return points
         return points.T
 
+    def _moved_by_expr(self) -> bool:
+        """Whether an expression moved an end of any axis (the line or its tip alone)."""
+        return any(has_expr(axis.get_start()) or has_expr(axis.get_end()) for axis in self.axes)
+
     def _coords_to_point_expr(self, coords):
-        if len(coords) == 1:
-            coords = tuple(coords[0])
+        """`coords_to_point` with expressions: Manim's shapes, each point converted
+        alone, so no component is coerced to a number."""
+        arr = np.empty(len(coords), dtype=object)
+        arr[:] = [c if isinstance(c, Expr) or np.ndim(c) == 0 else np.asarray(c, dtype=object) for c in coords]
+        arr = np.array(arr.tolist(), dtype=object)
+        transposed = False
+        if arr.ndim == 3:
+            arr = arr[0]
+            if arr.shape[0] == 1:
+                arr = arr[0]
+            else:
+                arr, transposed = arr.T, True
+        elif arr.ndim == 2 and arr.shape[0] == 1:
+            arr = arr[0]
+        if arr.ndim == 1:
+            return self._point_expr(arr)
+        out = np.empty((arr.shape[1], 3), dtype=object)
+        for i in range(arr.shape[1]):
+            out[i] = list(self._point_expr(arr[:, i]))
+        return out if transposed else out.T
+
+    def _point_expr(self, coords):
         origin = self.x_axis.number_to_point(self._origin_shift([self.x_axis.x_min, self.x_axis.x_max]))
         points = self.x_axis.number_to_point(coords[0])
         for axis, nums in zip(self.axes.submobjects[1:], coords[1:], strict=False):
@@ -281,14 +325,24 @@ class Axes(Owner, CoordinateSystem):
         return points
 
     def point_to_coords(self, point_):
-        """The axis coordinates of a scene point (or of each of an array of points)."""
-        if has_expr(point_) or _contains_expr(point_):
-            return point([axis.point_to_number(point_) for axis in self.get_axes()])
-        point_ = np.asarray(point_)
+        """The axis coordinates of a scene point (2 or 3 components), or a row of them for
+        each of a list of points. A point holding an expression, or axes an expression
+        moved, give coordinates as expressions (a `Vector` for one point)."""
+        if _contains_expr(point_) or self._moved_by_expr():
+            if np.ndim(point_) == 2 and not isinstance(point_, Vector):
+                return np.array([list(self._coords_of(row)) for row in point_], dtype=object)
+            return self._coords_of(point_)
+        point_ = np.asarray(point_, dtype=float)
+        if point_.ndim == 1:
+            point_ = as_point(point_)
         result = np.asarray([axis.point_to_number(point_) for axis in self.get_axes()])
         if point_.ndim == 2:
             return result.T
         return result
+
+    def _coords_of(self, point_):
+        p = as_point(point_, "p2c")
+        return point([axis.point_to_number(p) for axis in self.get_axes()])
 
     def get_axes(self) -> VGroup:
         return self.axes
