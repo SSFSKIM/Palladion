@@ -28,7 +28,7 @@ from palladion.theme.default import current_theme
 
 from . import manim_math as mm
 from .frame import add, affine_vector
-from .membership import scene_affine, scene_linear, to_scene
+from .membership import owner_of, scene_affine, scene_linear, to_scene
 from .values import (Lin, Vector, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, pack, point,
                      split_constant)
 
@@ -55,7 +55,23 @@ class Placement:
         return mm.remove_list_redundancies([self] + [m for s in kids for m in s._geometry_family(skip)])
 
     def _carriers(self) -> list:
-        return [m for m in self._geometry_family() if m._carries()]
+        """The handles of the family whose own geometry an edit reaches, each once: one
+        whose node a rigid owner in the selection draws (by settled node ancestry) moves
+        with that owner and gets no edit of its own."""
+        family = [m for m in self._geometry_family() if m._carries()]
+        rigid = {id(m) for m in family if m._owns_members()}
+        if not rigid:
+            return family
+
+        def drawn_by_selected(m) -> bool:
+            h = m
+            while (o := owner_of(h)) is not None:
+                if id(o) in rigid:
+                    return True
+                h = o
+            return False
+
+        return [m for m in family if not drawn_by_selected(m)]
 
     def _scene_groups(self, anchors: bool) -> list:
         """This handle's own point groups in scene coordinates."""

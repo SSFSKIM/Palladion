@@ -106,3 +106,26 @@ def test_a_grouping_owner_maps_nothing_and_the_hook_is_the_one_point() -> None:
     assert np.allclose(b.get_center(), (0.5, 10.5, 0))  # reads go through the hook alone
     b.move_to(ORIGIN)
     assert np.allclose(b.get_center(), ORIGIN)  # and about-points come back through it
+
+
+@pytest.mark.parametrize("order", ["owner first", "leaf first"])
+def test_a_leaf_drawn_through_an_owner_in_the_selection_is_edited_once(order) -> None:
+    from palladion.mobject import Group
+
+    p = tri("p")
+    w = InWorld(p).shift(4 * RIGHT)
+    g = Group(w, p) if order == "owner first" else Group(p, w)
+    g.shift(RIGHT)
+    assert np.allclose(p.get_center(), (5.5, 0.5, 0))
+    g.scale(2, about_point=ORIGIN)
+    assert np.allclose(p.get_center(), (11, 1, 0)) and p.width == pytest.approx(2)
+
+
+def test_a_leaf_under_a_nested_owner_in_the_selection_is_edited_once() -> None:
+    from palladion.mobject import Group
+
+    p = tri("p")
+    inner = InWorld(p).shift(UP)
+    outer = InWorld(inner).shift(2 * RIGHT)
+    Group(p, outer).shift(RIGHT)
+    assert np.allclose(p.get_center(), (3.5, 1.5, 0))
