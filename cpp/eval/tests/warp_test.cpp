@@ -4,9 +4,14 @@
 // against curve::warp on the geometry the clip captured.
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <future>
 #include <limits>
 #include <string>
+#include <thread>
 
 #include "../../curve/tests/json_lite.h"
 #include "palladion/curve/morph.h"
@@ -414,6 +419,59 @@ TEST(Warp, AFixedMapsFrameEqualsTheFrameRealizedAtEveryStep) {
       EXPECT_EQ(bytes, snapshot_of(*twin, frame, steps));
     }
   }
+}
+
+// A capture of a group's box runs its members' geometry while it holds the state of its own
+// instant. Ten members are mid-warp then, each with a fixed map and its own later end. Their
+// one realization comes from each clip's captures, so it asks for no state of another
+// instant: asking for ten of them from inside the capture would drop the state the capture
+// holds, and wait on it for ever. On an evaluator that has computed nothing yet.
+TEST(Warp, ACaptureOverMembersWithFixedWarpsFinishes) {
+  Package s;
+  std::vector<std::uint32_t> branches;  // each 40 frames
+  // Before the group in node order: the frame evaluates the tracker, and so its capture,
+  // before any member's own step has realized that member's warp.
+  const auto t = tracker(s);
+  const auto g = s.group();
+  for (std::int64_t k = 0; k < 10; ++k) {
+    const auto member = s.path(g, unit_square());
+    s.base(member, P::Translation, constant({3.0 * double(k), 0, 0}));
+    const auto iv = s.frames(18 + k);  // frames 2 to 20 + k
+    branches.push_back(s.seq({s.frames(2), iv, s.frames(20 - k)}));
+    warp(s, member, iv, s.b.param(1) + s.b.param(2) * s.b.param(2), s.b.param(2));
+  }
+  // The tracker takes the right edge of the group's box, captured at frame 5.
+  const auto hold = s.frames(5);
+  branches.push_back(s.seq({s.frames(5), hold, s.frames(30)}));
+  auto r = std::make_unique<S::ReadT>();
+  r->node = g;
+  r->channel = C::AnchorBox;
+  r->component = 3;
+  r->captured = true;
+  s.pkg->composition->reads.push_back(std::move(r));
+  S::ProgressClipT pc;
+  pc.value = std::make_unique<S::ExprRefT>();
+  pc.value->outputs = {s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1)).id, s.b.constant(0).id};
+  S::ClipContentUnion u;
+  u.Set(std::move(pc));
+  s.clip(t, P::Value, hold, std::move(u));
+  s.t().root = s.par(branches);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+
+  // On a thread, so that waiting for ever fails the test here and does not hang the run.
+  std::promise<double> value;
+  std::future<double> result = value.get_future();
+  std::thread worker([&] { value.set_value(e->evaluate(6 * s.frame).nodes[t][P::Value][0]); });
+  if (result.wait_for(std::chrono::seconds(60)) != std::future_status::ready) {
+    std::fprintf(stderr, "Warp.ACaptureOverMembersWithFixedWarpsFinishes: the evaluation did not return in 60 s\n");
+    std::abort();  // the worker cannot be joined
+  }
+  worker.join();
+  // The last member stands at x = 27, and its warped square reaches x + y^2 = 2.
+  EXPECT_EQ(result.get(), 29);
 }
 
 TEST(Warp, OverlappingWarpsOfOneNodeConflict) {

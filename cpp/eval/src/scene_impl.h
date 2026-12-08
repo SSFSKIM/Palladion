@@ -52,6 +52,10 @@ struct ClipMemo {
   // into its embedding then; its geometry after it.
   std::shared_ptr<const EvaluatedPath> warp_start, warp_end;
   Mat4 warp_frame{};
+  // A WarpClip whose map is fixed over the clip (ClipEval::warp_fixed): its one
+  // realization, made from the captures alone (fixed_warp).
+  std::once_flag fixed_once;
+  std::shared_ptr<const EvaluatedPath> warp_fixed;
 };
 
 struct ClipEval;
@@ -80,7 +84,7 @@ struct ClipEval {
   std::shared_ptr<const Program> expr;
   bool smooth_handles = false;  // WarpClip
   // WarpClip: its map reads neither its progress, time nor a live read, so it gives the
-  // same points at every instant of the clip: realized once, as the clip's end (warp_at).
+  // same points at every instant of the clip: realized once (fixed_warp).
   bool warp_fixed = false;
   // Spring
   const S::BakedTrackData* baked = nullptr;
@@ -267,6 +271,9 @@ struct SceneEvaluator::Impl {
   std::shared_ptr<const EvaluatedPath> warp_at(const TrackEval& tr, const ClipEval& c, std::int64_t t,
                                                EvaluatedScene& scene) const;
   std::shared_ptr<const EvaluatedPath> warp_end(const TrackEval& tr, const ClipEval& c) const;
+  /// A fixed-map warp's points (ClipEval::warp_fixed): one path for the clip and its
+  /// hold, from its captures, with no evaluation of the scene at another instant.
+  std::shared_ptr<const EvaluatedPath> fixed_warp(const TrackEval& tr, const ClipEval& c) const;
   /// Computes `m` if it is not yet, and first everything it needs (not recursively).
   void ensure(const Memo& m) const;
   bool made(const Memo& m) const;
