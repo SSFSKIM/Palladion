@@ -485,6 +485,8 @@ def main(argv):
     lines = "".join(json.dumps({"id": k, "tex": s["tex"]}) + "\n" for k, s in enumerate(sample))
     run = subprocess.run([binary, "items"], input=lines, capture_output=True, text=True, check=True)
     ours = [json.loads(l) for l in run.stdout.splitlines()]
+    for o in ours:  # the measure reads drawn items only
+        o["items"] = [i for i in o.get("items", []) if i["ink"] is not None]
     assert len(ours) == len(sample) and all(o["id"] == k for k, o in enumerate(ours))
     try:
         rows = score(sample, ours)

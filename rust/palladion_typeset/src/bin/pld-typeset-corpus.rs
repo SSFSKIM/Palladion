@@ -19,8 +19,9 @@
 //!   pld-typeset-corpus items
 //!       Reads JSON lines {"id", "tex"} on stdin and writes, per line, the equation's ink as
 //!       the layout comparisons read it (layout/score_manim.py, layout/score_lualatex.py):
-//!       the content box, each item's ink box, origin, advance, source range, node kind and
-//!       font, and the syntax tree.
+//!       the content box, and per item (in drawing order, items without ink included with
+//!       a null ink box) its ink box, origin (x, y), advance, source range, syntax node
+//!       (index and kind) and font; then the syntax tree.
 //!   pld-typeset-corpus canon FILE
 //!       Typesets each line of FILE as one batch and prints the batch, results and
 //!       outline table, in a canonical form (the determinism test compares two runs).
@@ -418,27 +419,30 @@ fn items() -> i32 {
                 let items: Vec<Value> = c
                     .items
                     .iter()
-                    .filter_map(|it| {
+                    .map(|it| {
                         let o = &b.outlines[it.outline as usize];
                         let t = it.transform.map(f64::from);
                         // exact ink: the extrema of the placed outline (S2 3.3a), as the
-                        // reference side bounds its SVG paths
-                        let ink = o.path.bounds_through(t)?;
+                        // reference side bounds its SVG paths; null for an item that draws
+                        // nothing
+                        let ink = o.path.bounds_through(t);
                         let node = c.syntax.get(it.node as usize);
                         let known = it.source.0 != palladion_typeset::NONE;
-                        Some(json!({
+                        json!({
                             "rule": it.rule,
                             "s0": known.then_some(it.source.0),
                             "s1": known.then_some(it.source.1),
+                            "node": node.is_some().then_some(it.node),
                             "kind": node.map(|n| n.kind),
                             "text": node.filter(|n| n.kind == "Char").and_then(|n| tex.get(n.start as usize..n.end as usize)),
                             "x": t[4],
+                            "y": t[5],
                             "adv": (!it.rule).then_some(it.advance),
                             "ink": ink,
                             "font": o.font.as_deref(),
                             "gid": o.glyph,
                             "scale": t[0],
-                        }))
+                        })
                     })
                     .collect();
                 let syntax: Vec<Value> = c.syntax.iter().map(|n| json!([n.parent as i64, n.start, n.end, n.kind])).collect();
