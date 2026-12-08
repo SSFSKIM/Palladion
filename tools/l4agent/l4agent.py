@@ -31,12 +31,13 @@ Python >= 3.10 (the image's python3).
     stray test leftover) does not keep the machine up for the hour it may linger.
     Processes inside a live session are covered by the session.
 
-A pause that races new work is made harmless: before pausing, the agent drops new
-SYNs to port 22 with a counting firewall rule, waits GRACE seconds, and checks
-again. Work that appeared, or any SYN that arrived (its sender retransmits about a
-second later), removes the rule and cancels the pause. Only then is the provider
-asked to pause; from that moment a caller's probe fails, and the caller's resume
-path waits for Paused and resumes.
+A pause that races new work is made harmless: before pausing, the agent writes /run/nologin (sshd's
+PAM account step then refuses new logins of ordinary users, with the file's line as the reason; sessions
+already in are untouched), waits for logins already under way to land, and checks again. Anything found
+removes the file and gives up this attempt. Only then is the provider asked to pause. A refused caller
+reruns its command, which finds the machine pausing or paused and resumes it. The file never outlives a
+broken agent: the timer's unit removes it before the agent runs unless a pause call is in flight and
+younger than FENCE_MAX_S, and a boot clears /run.
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ import os
 import re
 import secrets
 import shlex
+import stat
 import subprocess
 import sys
 import time
@@ -54,13 +56,17 @@ from pathlib import Path
 
 VERSION = 1
 IDLE_S = 20 * 60          # pause after this long with nothing in use (config.json "idle_s")
-GRACE_S = 5               # firewall closed, waiting for a racing caller's SYN
+GRACE_S = 5               # fence up, waiting for logins under way to show as sessions
 MAX_HOLD_S = 12 * 3600    # a hold may not reach further than this (config.json "max_hold_s")
 REQUEST_TTL_S = 5 * 60    # a pause request lapses after this
 PAUSE_SETTLE_S = 10 * 60  # a pause the provider accepted but that has not happened by then failed
+UNKNOWN_SETTLE_S = 3 * 60 # a pause whose outcome is unknown keeps ssh fenced this long before reopening
+TICK_GAP_S = 5 * 60       # a longer silence between ticks means the machine was paused and is back
+DRAIN_S = 30              # how long the fenced machine waits for logins already under way to land
 DECISIONS_MAX = 20_000_000  # bytes of decisions.jsonl before it rotates to decisions.jsonl.1
 BACKOFF_S = (5 * 60, 10 * 60, 20 * 60, 40 * 60, 60 * 60)
-RULE_COMMENT = "palladion-l4-pausing"
+FENCE_TAG = "[palladion-l4-idle]"  # marks our /run/nologin, so nothing removes systemd's own
+FENCE_MAX_S = 15 * 60     # the unit's ExecStartPre removes our nologin once the in-flight marker is older
 ACTIVE_TICKS = 50         # CPU (1/100 s) a process outside any session uses between two checks to count as working
 PROVIDER_DAEMONS = {"nv-hostengine", "dcgm-exporter", "nvidia-persistenced", "nvidia-powerd"}
 USER_DAEMONS = {"systemd", "(sd-pam)"}  # the per-user manager a login starts
@@ -89,6 +95,9 @@ class Paths:
         self.disk_token = self.state / "disk-token"
         self.events = self.state / "events.log"
         self.decisions = self.state / "decisions.jsonl"
+        self.pausing = self.state / "pausing"  # exists while a pause call is in flight (the unit reads its age)
+        self.verified = self.state / "verified.json"
+        self.blob_store = Path(conf.get("blob_store") or self.home / ".local/share/palladion/blobs")
         self.pause_cmd = self.etc / "pause"      # executable; exit 0 = the provider accepted the pause
         self.expect = self.etc / "expect.json"   # pinned GPU, driver, Vulkan
 
@@ -141,11 +150,11 @@ def event(paths: Paths, now: float, msg: str) -> None:
 # ------------------------------------------------------------------ processes
 
 class Proc:
-    __slots__ = ("pid", "ppid", "uid", "comm", "cmdline", "cputicks", "start", "nvidia")
+    __slots__ = ("pid", "ppid", "uid", "comm", "cmdline", "cputicks", "start", "nvidia", "cwd")
 
-    def __init__(self, pid, ppid, uid, comm, cmdline, cputicks, start, nvidia):
+    def __init__(self, pid, ppid, uid, comm, cmdline, cputicks, start, nvidia, cwd=""):
         self.pid, self.ppid, self.uid, self.comm = pid, ppid, uid, comm
-        self.cmdline, self.cputicks, self.start, self.nvidia = cmdline, cputicks, start, nvidia
+        self.cmdline, self.cputicks, self.start, self.nvidia, self.cwd = cmdline, cputicks, start, nvidia, cwd
 
 
 def processes(paths: Paths) -> dict[int, Proc]:
@@ -178,12 +187,32 @@ def processes(paths: Paths) -> dict[int, Proc]:
                     continue
         except OSError:
             pass
-        out[int(d.name)] = Proc(int(d.name), int(f[1]), uid, comm, cmdline, int(f[11]) + int(f[12]), int(f[19]), nvidia)
+        try:
+            cwd = os.readlink(d / "cwd")
+        except OSError:
+            cwd = ""
+        out[int(d.name)] = Proc(int(d.name), int(f[1]), uid, comm, cmdline, int(f[11]) + int(f[12]), int(f[19]), nvidia,
+                                cwd)
     return out
 
 
+def is_sshd(p: Proc) -> bool:
+    return p.comm.startswith("sshd") and p.cmdline.startswith("sshd:") and "[listener]" not in p.cmdline
+
+
 def ssh_sessions(procs: dict[int, Proc]) -> list[Proc]:
-    return [p for p in procs.values() if p.comm.startswith("sshd") and SSHD_SESSION.match(p.cmdline)]
+    """Authenticated ssh connections: the per-connection sshd process that runs as the logged-in user
+    ("sshd: user@notty", or "sshd: user" for a connection with no session channel, as `ssh -N` makes).
+    Pre-authentication children run as root or the privilege-separation user, so they never count."""
+    return [p for p in procs.values() if is_sshd(p) and p.uid >= 1000]
+
+
+def preauth(procs: dict[int, Proc]) -> list[Proc]:
+    """Connections sshd accepted that have not (yet) authenticated: root or privsep sshd processes with no
+    user-owned sshd below them."""
+    authed_parents = {p.ppid for p in ssh_sessions(procs)}
+    return [p for p in procs.values() if is_sshd(p) and p.uid < 1000 and p.pid not in authed_parents
+            and procs.get(p.ppid) is not None and not is_sshd(procs[p.ppid])]
 
 
 def in_session(pid: int, procs: dict[int, Proc], sessions: set[int]) -> bool:
@@ -227,22 +256,48 @@ def gpu_busy(run=subprocess.run) -> str:
 
 # ------------------------------------------------------------------ holds
 
+def read_small(p: Path, limit: int = 65536):
+    """A user-owned file read safely by root: a regular file, not followed through a symlink, bounded."""
+    try:
+        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        return os.read(fd, limit)
+    finally:
+        os.close(fd)
+
+
+def load_hold(f: Path):
+    raw = read_small(f)
+    try:
+        return json.loads(raw) if raw else None
+    except ValueError:
+        return None
+
+
 def holds(paths: Paths, now: float) -> list[dict]:
     out = []
+    if paths.holds.is_symlink():
+        return out
     try:
         files = sorted(paths.holds.glob("*.json"))
     except OSError:
         return out
     for f in files:
-        h = load_json(f, None)
+        h = load_hold(f)
         if isinstance(h, dict) and isinstance(h.get("until"), (int, float)) and h["until"] > now:
             out.append({**h, "id": f.stem})
     return out
 
 
 def sweep_holds(paths: Paths, now: float) -> None:
-    for f in paths.holds.glob("*.json") if paths.holds.is_dir() else []:
-        h = load_json(f, None)
+    if paths.holds.is_symlink() or not paths.holds.is_dir():
+        return
+    for f in paths.holds.glob("*.json"):
+        h = load_hold(f)
         if not isinstance(h, dict) or not isinstance(h.get("until"), (int, float)) or h["until"] <= now:
             try:
                 f.unlink()
@@ -265,13 +320,32 @@ def add_hold(paths: Paths, now: float, until: float, reason: str, by: str) -> st
 
 # ------------------------------------------------------------------ in use
 
+def ancestors(pid: int, procs: dict[int, Proc]) -> set[int]:
+    out, seen = set(), 0
+    while pid in procs and seen < 4096:
+        out.add(pid)
+        pid = procs[pid].ppid
+        seen += 1
+    return out
+
+
+def idle_daemon(p: Proc) -> bool:
+    """Long-lived helpers that wait for work and exit on their own idle timeout: they count only while
+    they use CPU (the compiler cache server; palladiond, which keeps the GPU warm for an hour after use)."""
+    return p.comm == "sccache" or "/palladiond " in p.cmdline + " " or p.cmdline.startswith("palladiond ")
+
+
 def busy(paths: Paths, now: float, clock: dict, procs: dict[int, Proc] | None = None,
-         gpu=gpu_busy, me: int | None = None) -> list[str]:
-    """Why the machine is in use now. Updates clock["cpu"] (per-process CPU seen last tick)."""
+         gpu=gpu_busy, me: int | None = None, observer: bool = False) -> list[str]:
+    """Why the machine is in use now. Updates clock["cpu"] (per-process CPU seen last tick).
+    With observer=True (a status query over ssh) the caller's own connection is not counted."""
     procs = processes(paths) if procs is None else procs
     me = os.getpid() if me is None else me
+    mine = ancestors(me, procs)
     reasons = []
     sess = ssh_sessions(procs)
+    if observer:
+        sess = [p for p in sess if p.pid not in mine]
     if sess:
         reasons.append(f"{len(sess)} ssh session(s)")
     if measure_lock_held(paths):
@@ -284,57 +358,51 @@ def busy(paths: Paths, now: float, clock: dict, procs: dict[int, Proc] | None = 
     seen_before = clock.get("cpu", {})
     seen_now = {}
     working: dict[str, int] = {}
-    sids = {p.pid for p in sess}
+    sids = {p.pid for p in ssh_sessions(procs)}
+    trees = [str(paths.home / "c1"), str(paths.home / ".local/share/palladion-gate/runs")]
     for p in procs.values():
-        if p.pid == me or p.uid < 1000 or p.comm in USER_DAEMONS or in_session(p.pid, procs, sids):
+        if p.pid in mine or p.uid < 1000 or p.comm in USER_DAEMONS or in_session(p.pid, procs, sids):
             continue
         key = f"{p.pid}:{p.start}"
         seen_now[key] = p.cputicks
-        before = seen_before.get(key)
-        if before is None or p.cputicks - before >= ACTIVE_TICKS:  # new since the last check, or it worked
-            name = p.comm + (" (GPU)" if p.nvidia else "")
-            working[name] = working.get(name, 0) + 1
-    if working:
-        reasons.append("working outside a session: " + ", ".join(
-            n if c == 1 else f"{n} x{c}" for n, c in sorted(working.items())))
+        ours = p.nvidia or any(p.cwd == t or p.cwd.startswith(t + "/") or t + "/" in p.cmdline for t in trees)
+        if ours and not idle_daemon(p):
+            kind = "detached work"  # a gate run's, a checkout's or a GPU process: counts for its lifetime
+        else:
+            before = seen_before.get(key)
+            if before is not None and p.cputicks - before < ACTIVE_TICKS:
+                continue  # an idle helper or leftover
+            kind = "working outside a session"
+        name = f"{kind}: {p.comm}" + (" (GPU)" if p.nvidia else "")
+        working[name] = working.get(name, 0) + 1
+    for name, c in sorted(working.items()):
+        reasons.append(name if c == 1 else f"{name} x{c}")
     clock["cpu"] = seen_now
     return reasons
 
 
-# ------------------------------------------------------------------ firewall
+# ------------------------------------------------------------------ the login fence
 
-class Firewall:
-    """A counting DROP rule for new connections to port 22."""
+class Fence:
+    """/run/nologin while a pause is decided and under way: new logins of ordinary users are refused with
+    its line, sessions already in are untouched. Only a file carrying FENCE_TAG is ours to remove."""
 
-    def __init__(self, run=subprocess.run):
-        self.run = run
+    def __init__(self, path: Path = Path("/run/nologin")):
+        self.path = path
 
-    def _ipt(self, *args) -> subprocess.CompletedProcess:
-        return self.run(["iptables", "-w", *args], capture_output=True, text=True, timeout=60)
-
-    def _spec(self):
-        return ["-p", "tcp", "--dport", "22", "--syn", "-m", "comment", "--comment", RULE_COMMENT, "-j", "DROP"]
-
-    def close(self) -> None:
-        self.open()  # never two
-        r = self._ipt("-I", "INPUT", "1", *self._spec())
-        if r.returncode:
-            raise RuntimeError(f"iptables -I failed: {r.stderr.strip()}")
+    def close(self, idle_s: float) -> None:
+        tmp = self.path.with_name(self.path.name + ".palladion")
+        tmp.write_text(f"palladion-l4 is pausing: nothing used it for {idle_s / 60:.0f} minutes. Run your command "
+                       f"again in a minute and it will be resumed. {FENCE_TAG}\n")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, self.path)
 
     def open(self) -> None:
-        while self._ipt("-D", "INPUT", *self._spec()).returncode == 0:
-            pass
-
-    def count(self) -> int:
-        r = self._ipt("-L", "INPUT", "-n", "-v", "-x")
-        n = 0
-        for line in r.stdout.splitlines():
-            if RULE_COMMENT in line:
-                n += int(line.split()[0])
-        return n
+        if FENCE_TAG in read(self.path):
+            self.path.unlink(missing_ok=True)
 
     def is_closed(self) -> bool:
-        return RULE_COMMENT in self._ipt("-S", "INPUT").stdout
+        return FENCE_TAG in read(self.path)
 
 
 # ------------------------------------------------------------------ fingerprint and verify
@@ -346,11 +414,12 @@ def _ls(p: Path) -> list[str]:
         return []
 
 
-def _tree_count(p: Path) -> int:
-    n = 0
-    for _root, _dirs, files in os.walk(p):
-        n += len(files)
-    return n
+def blob_ids(store: Path) -> list[str]:
+    """The ids held by a blob store laid out as <store>/sha256/<2 hex>/<rest> (the materializer's)."""
+    out = []
+    for sub in _ls(store / "sha256"):
+        out += [f"{sub}{name}" for name in _ls(store / "sha256" / sub)]
+    return sorted(out)
 
 
 def gpu_identity(run=subprocess.run) -> dict:
@@ -364,10 +433,16 @@ def gpu_identity(run=subprocess.run) -> dict:
 
 
 def vulkan_api(home: Path, run=subprocess.run) -> str:
+    """The Vulkan API version the user's SDK reports. The SDK is the user's, so as root this runs as that user."""
     sdks = sorted((home / "sdk").glob("*/setup-env.sh"))
     pre = f"source {shlex.quote(str(sdks[-1]))} >/dev/null 2>&1; " if sdks else ""
+    drop = []
+    if os.geteuid() == 0:
+        import pwd
+        drop = ["runuser", "-u", pwd.getpwuid(home.stat().st_uid).pw_name, "--"]
     try:
-        r = run(["bash", "-c", pre + "vulkaninfo --summary 2>/dev/null"], capture_output=True, text=True, timeout=120)
+        r = run([*drop, "bash", "-c", pre + "vulkaninfo --summary 2>/dev/null"], capture_output=True, text=True,
+                timeout=120)
     except (OSError, subprocess.TimeoutExpired):
         return ""
     for line in r.stdout.splitlines():
@@ -387,18 +462,29 @@ def snapshot(paths: Paths) -> dict:
     return {
         "disk_token": read(paths.disk_token).strip(),
         "c1": _ls(h / "c1"),
-        "locks": _ls(h / "locks"),
+        "locks": [n for n in _ls(h / "locks") if n != paths.request.name and not n.endswith(".tmp")],
         "deps": _ls(h / ".local/share/palladion-deps/linux-x86_64"),
-        "blobs": _tree_count(h / ".local/share/palladion-gate/blobs"),
+        "blobs": blob_ids(paths.blob_store),
         "sccache": (h / ".local/share/palladion-deps/linux-x86_64/cache/sccache").is_dir(),
         "host_keys": host_keys(),
     }
 
 
-def fingerprint(paths: Paths, now: float) -> dict:
+def fingerprint(paths: Paths, now: float, force: bool = False) -> dict:
+    """Record what a resume must bring back. A boot whose post-resume check failed keeps the last trusted
+    fingerprint (pausing a refused machine must not make its losses the baseline); only accept-baseline
+    (force) moves it then."""
+    v = load_json(paths.verified, {})
+    if not force and v.get("boot_id") == boot_id(paths) and not v.get("ok") and paths.fingerprint.exists():
+        return load_json(paths.fingerprint, {})
     fp = {**snapshot(paths), "taken": now, "boot_id": boot_id(paths)}
     write_json(paths.fingerprint, fp)
+    os.chmod(paths.fingerprint, 0o644)
     return fp
+
+
+def record_verify(paths: Paths, now: float, fails: list[str]) -> None:
+    write_json(paths.verified, {"boot_id": boot_id(paths), "ok": not fails, "at": now, "failures": fails})
 
 
 def verify(paths: Paths, gpu=gpu_identity, vk=vulkan_api) -> list[str]:
@@ -423,8 +509,9 @@ def verify(paths: Paths, gpu=gpu_identity, vk=vulkan_api) -> list[str]:
         missing = sorted(set(fp.get(k, [])) - set(now[k]))
         if missing:
             fails.append(f"{k}: missing {', '.join(missing[:8])}{' ...' if len(missing) > 8 else ''}")
-    if now["blobs"] < fp.get("blobs", 0):
-        fails.append(f"blob store: {now['blobs']} files, had {fp['blobs']}")
+    lost = sorted(set(fp.get("blobs", [])) - set(now["blobs"]))
+    if lost:
+        fails.append(f"blob store: {len(lost)} blob(s) missing")
     if fp.get("sccache") and not now["sccache"]:
         fails.append("the compiler cache directory is gone")
     if expect.get("host_keys_pinned") and fp.get("host_keys") and now["host_keys"] != fp["host_keys"]:
@@ -436,7 +523,7 @@ def verify(paths: Paths, gpu=gpu_identity, vk=vulkan_api) -> list[str]:
 
 def status(paths: Paths, now: float, gpu=gpu_busy) -> dict:
     clock = load_json(paths.clock, {})
-    reasons = busy(paths, now, dict(clock), gpu=gpu)
+    reasons = busy(paths, now, dict(clock), gpu=gpu, observer=True)
     last = clock.get("last_activity")
     return {
         "version": VERSION,
@@ -469,26 +556,39 @@ def tick(paths: Paths, now: float, **kw) -> str:
     return what
 
 
-def _tick(paths: Paths, now: float, *, seen: list, fw=None, gpu=gpu_busy, sleep=time.sleep, clock_fn=time.time,
+def _tick(paths: Paths, now: float, *, seen: list, fence=None, gpu=gpu_busy, sleep=time.sleep, clock_fn=time.time,
           run=subprocess.run, procs_fn=None) -> str:
-    fw = fw or Firewall(run)
+    fence = fence or Fence()
     procs_fn = procs_fn or (lambda: processes(paths))
     clock = load_json(paths.clock, {})
     bid = boot_id(paths)
     if clock.get("boot_id") != bid:  # a fresh boot (a resume): the clock starts at boot
         clock = {"boot_id": bid, "last_activity": max(boot_time(paths), 0) or now}
+    elif clock.get("pause_requested_at") and now - clock.get("last_tick", now) > TICK_GAP_S:
+        # A resume that kept memory: a tick runs at all, so the pause is over. The clock starts now.
+        event(paths, now, f"resumed after a {int(now - clock['last_tick'])} s gap (memory kept); fence removed")
+        for k in ("pause_requested_at", "settle_s"):
+            clock.pop(k, None)
+        clock["last_activity"] = now
+    clock["last_tick"] = now
     sweep_holds(paths, now)
     if not clock.get("pause_requested_at"):
-        fw.open()  # the rule is never saved; any copy left by a crash or a restore goes
+        fence.open()  # nothing is in flight: no fence may stand
+        paths.pausing.unlink(missing_ok=True)
 
-    if clock.get("pause_requested_at"):  # the provider accepted a pause; we are going down
-        if now - clock["pause_requested_at"] < PAUSE_SETTLE_S:
+    if clock.get("pause_requested_at"):  # a pause was accepted (or may have been); we are going down
+        settle = clock.get("settle_s", PAUSE_SETTLE_S)
+        if now - clock["pause_requested_at"] < settle:
             write_json(paths.clock, clock)
             return "pausing"
-        fw.open()
-        fail(paths, clock, now, f"the provider accepted a pause {int(now - clock['pause_requested_at'])} s ago "
-                                f"but the machine is still running")
+        fence.open()
+        paths.pausing.unlink(missing_ok=True)
+        how = "was accepted" if settle == PAUSE_SETTLE_S else "had an unknown outcome"
+        fail(paths, clock, now, f"a pause that {how} {int(now - clock['pause_requested_at'])} s ago "
+                                f"has not happened; logins are open again")
         clock.pop("pause_requested_at", None)
+        clock.pop("settle_s", None)
+        clock["last_activity"] = now
         write_json(paths.clock, clock)
         return "pause did not happen"
 
@@ -520,31 +620,48 @@ def _tick(paths: Paths, now: float, *, seen: list, fw=None, gpu=gpu_busy, sleep=
 
     # Pause, harmlessly against a racing caller.
     try:
-        fw.close()
-    except RuntimeError as e:
-        fail(paths, clock, now, str(e))
+        fence.close(idle)
+    except OSError as e:
+        fail(paths, clock, now, f"could not write the login fence: {e}")
         write_json(paths.clock, clock)
         return "pause failed"
     sleep(GRACE_S)
+    # Connections accepted before the rule went in may still be authenticating: wait for them to finish.
+    waited = 0
+    procs = procs_fn()
+    while preauth(procs) and waited < DRAIN_S:
+        sleep(1)
+        waited += 1
+        procs = procs_fn()
     later = clock_fn()
-    again = busy(paths, later, clock, procs=procs_fn(), gpu=gpu)
-    knocks = fw.count()
-    seen.extend(again + ([f"{knocks} connection attempt(s) during the grace"] if knocks else []))
-    if again or knocks:
-        fw.open()
-        clock["last_activity"] = later
+    again = busy(paths, later, clock, procs=procs, gpu=gpu)
+    pending = len(preauth(procs))
+    why = "; ".join(again + ([f"{pending} ssh handshake(s) still unfinished"] if pending else []))
+    seen.extend(again)
+    if why:
+        fence.open()
+        # This attempt is given up; the idle clock is kept (an unfinished handshake may be a scanner's),
+        # and real work restarts it at the next tick, which sees it.
         write_json(paths.clock, clock)
-        why = "; ".join(again) if again else f"{knocks} connection attempt(s) during the grace"
         event(paths, later, f"pause cancelled: {why}")
         return "pause cancelled: " + why
     fingerprint(paths, later)
-    ok, msg = provider_pause(paths, run)
-    if not ok:
-        fw.open()
+    paths.pausing.touch()
+    outcome, msg = provider_pause(paths, run)
+    if outcome == "failed":
+        fence.open()
+        paths.pausing.unlink(missing_ok=True)
         fail(paths, clock, later, f"the pause command failed: {msg or 'no output'}")
         write_json(paths.clock, clock)
         return "pause failed"
     paths.request.unlink(missing_ok=True)
+    if outcome == "unknown":  # it may yet happen: keep the fence a while rather than admit work it would cut
+        clock["pause_requested_at"] = later
+        clock["settle_s"] = UNKNOWN_SETTLE_S
+        write_json(paths.clock, clock)
+        event(paths, later, f"pause outcome unknown ({msg or 'no output'}); logins stay closed for "
+                            f"{UNKNOWN_SETTLE_S} s")
+        return "pause outcome unknown"
     clock["pause_requested_at"] = later
     clock.pop("failures", None)
     clock.pop("next_attempt", None)
@@ -554,14 +671,18 @@ def _tick(paths: Paths, now: float, *, seen: list, fw=None, gpu=gpu_busy, sleep=
     return "paused"
 
 
-def provider_pause(paths: Paths, run=subprocess.run) -> tuple[bool, str]:
+def provider_pause(paths: Paths, run=subprocess.run) -> tuple[str, str]:
     """Ask the provider to pause this machine: the one place that knows how (a machine-local
-    executable, <etc>/pause, exit 0 when the provider accepted)."""
+    executable, <etc>/pause: exit 0 accepted, 1 refused or failed, anything else unknown).
+    Returns ("ok" | "failed" | "unknown", message)."""
     try:
         r = run([str(paths.pause_cmd)], capture_output=True, text=True, timeout=180)
-        return r.returncode == 0, (r.stdout + r.stderr).strip()[-500:]
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return False, str(e)
+    except subprocess.TimeoutExpired:
+        return "unknown", "the pause command timed out"
+    except OSError as e:
+        return "failed", str(e)
+    msg = (r.stdout + r.stderr).strip()[-500:]
+    return {0: "ok", 1: "failed"}.get(r.returncode, "unknown"), msg
 
 
 def accept_baseline(paths: Paths, now: float, reason: str, by: str, gpu=gpu_identity, vk=vulkan_api) -> dict:
@@ -575,7 +696,8 @@ def accept_baseline(paths: Paths, now: float, reason: str, by: str, gpu=gpu_iden
     if not all(new[k] for k in ("gpu", "driver", "vulkan")):
         raise SystemExit(f"l4agent: cannot read the identity to accept: {new}")
     write_json(paths.expect, new)
-    fingerprint(paths, now)
+    fingerprint(paths, now, force=True)
+    record_verify(paths, now, [])
     moved = ", ".join(f"{k} {old.get(k)} -> {new[k]}" for k in ("gpu", "driver", "vulkan") if old.get(k) != new[k])
     event(paths, now, f"baseline accepted by {by}: {reason} ({moved or 'identity unchanged; fingerprint renewed'})")
     return new
@@ -640,6 +762,7 @@ def main(argv: list[str]) -> int:
     sub.add_parser("tick")
     for name in ("busy", "status", "verify"):
         sub.add_parser(name).add_argument("--json", action="store_true")
+    sub.choices["verify"].add_argument("--record", action="store_true", help="remember the result for this boot (root)")
     hp = sub.add_parser("hold")
     hs = hp.add_subparsers(dest="hcmd", required=True)
     ha = hs.add_parser("add")
@@ -669,6 +792,8 @@ def main(argv: list[str]) -> int:
         print(json.dumps(s, indent=1) if a.json else "\n".join(f"{k}: {v}" for k, v in s.items()))
     elif a.cmd == "verify":
         f = verify(paths)
+        if a.record:
+            record_verify(paths, now, f)
         print(json.dumps({"ok": not f, "failures": f}) if a.json else ("\n".join(f) or "ok"))
         return 1 if f else 0
     elif a.cmd == "hold":

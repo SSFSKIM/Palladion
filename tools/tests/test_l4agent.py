@@ -32,9 +32,11 @@ class Box:
         (tmp / "etc").mkdir()
         self.pause_rc(0)
 
-    def proc(self, pid, comm, cmdline, *, ppid=1, uid=1000, cpu=0, start=100, nvidia=False):
+    def proc(self, pid, comm, cmdline, *, ppid=1, uid=1000, cpu=0, start=100, nvidia=False, cwd=None):
         d = self.tmp / "proc" / str(pid)
         (d / "fd").mkdir(parents=True, exist_ok=True)
+        if cwd and not (d / "cwd").is_symlink():
+            os.symlink(cwd, d / "cwd")
         fields = ["S", str(ppid)] + ["0"] * 9 + [str(cpu), "0"] + ["0"] * 6 + [str(start)] + ["0"] * 5
         (d / "stat").write_text(f"{pid} ({comm}) {' '.join(fields)}\n")
         (d / "status").write_text(f"Name:\t{comm}\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n")
@@ -65,20 +67,17 @@ class Box:
         return json.loads(self.paths.clock.read_text())
 
 
-class FakeFirewall:
+class FakeFence:
     def __init__(self):
-        self.closed, self.knocks, self.log = False, 0, []
+        self.closed, self.log = False, []
 
-    def close(self):
+    def close(self, idle_s):
         self.closed = True
         self.log.append("close")
 
     def open(self):
         self.closed = False
         self.log.append("open")
-
-    def count(self):
-        return self.knocks if self.closed else 0
 
 
 @pytest.fixture
@@ -91,13 +90,13 @@ def no_gpu():
 
 
 def tick(box, now, fw=None, gpu=no_gpu, during_grace=None):
-    fw = fw or FakeFirewall()
+    fw = fw or FakeFence()
 
     def sleep(_s):
         if during_grace:
             during_grace(fw)
 
-    return l4agent.tick(box.paths, now, fw=fw, gpu=gpu, sleep=sleep, clock_fn=lambda: now + l4agent.GRACE_S), fw
+    return l4agent.tick(box.paths, now, fence=fw, gpu=gpu, sleep=sleep, clock_fn=lambda: now + l4agent.GRACE_S), fw
 
 
 # ------------------------------------------------------------------ in use
@@ -123,18 +122,31 @@ def test_gpu_utilisation_counts(box):
     assert l4agent.busy(box.paths, T0, {}, gpu=lambda: "37") == ["GPU utilisation 37%"]
 
 
-def test_a_detached_process_counts_while_it_works_and_not_while_it_idles(box):
-    box.proc(30, "exe", "/home/dev/c1/wt/build/release/bin/palladiond --socket s", cpu=3, nvidia=True)
+def test_idle_helpers_count_only_while_they_work(box):
+    pd = "/home/dev/c1/wt/build/release/bin/palladiond --socket s"
+    box.proc(30, "exe", pd, cpu=3, nvidia=True, cwd="/")
+    box.proc(33, "sccache", "/home/dev/.local/share/palladion-deps/x/sccache", cpu=7)
     box.proc(31, "systemd", "/lib/systemd/systemd --user", cpu=9999)
     box.proc(32, "cron", "/usr/sbin/cron -f", uid=0, cpu=9999)
     clock = {}
     first = l4agent.busy(box.paths, T0, clock, gpu=no_gpu)
-    assert first == ["working outside a session: exe (GPU)"]  # first sight is conservative
-    assert l4agent.busy(box.paths, T0 + 60, clock, gpu=no_gpu) == []  # idle palladiond: not work
-    box.proc(30, "exe", "x", cpu=3 + l4agent.ACTIVE_TICKS, nvidia=True)
+    assert first == ["working outside a session: exe (GPU)", "working outside a session: sccache"]  # first sight
+    assert l4agent.busy(box.paths, T0 + 60, clock, gpu=no_gpu) == []  # idle palladiond and sccache: not work
+    box.proc(30, "exe", pd, cpu=3 + l4agent.ACTIVE_TICKS, nvidia=True)
     assert l4agent.busy(box.paths, T0 + 120, clock, gpu=no_gpu) == ["working outside a session: exe (GPU)"]
-    box.proc(30, "exe", "x", cpu=3 + l4agent.ACTIVE_TICKS, start=999)  # same pid, a new process
+    box.proc(30, "exe", pd, cpu=3 + l4agent.ACTIVE_TICKS, start=999)  # same pid, a new process
     assert len(l4agent.busy(box.paths, T0 + 180, clock, gpu=no_gpu)) == 1
+
+
+def test_detached_work_of_a_checkout_a_gate_run_or_on_the_gpu_counts_for_its_lifetime(box):
+    box.proc(34, "python3", "python3 tools/lib/gate.py exec unit", cwd=str(box.paths.home / "c1/wt"))
+    box.proc(35, "sleep", "sleep 600", cwd=str(box.paths.home / ".local/share/palladion-gate/runs/r1/l4/unit"))
+    box.proc(36, "bench", "./bench", nvidia=True, cwd="/tmp")
+    box.proc(37, "vim", "vim notes", cwd="/tmp")  # ours, not in a tree, idle after first sight
+    clock = {}
+    l4agent.busy(box.paths, T0, clock, gpu=no_gpu)
+    assert l4agent.busy(box.paths, T0 + 3600, clock, gpu=no_gpu) == [
+        "detached work: bench (GPU)", "detached work: python3", "detached work: sleep"]
 
 
 def test_holds_expire_on_their_own_and_are_bounded(box):
@@ -170,25 +182,18 @@ def test_a_fresh_boot_starts_the_clock_at_boot(box):
     assert what.startswith("idle 60")
 
 
-def test_a_caller_racing_the_pause_cancels_it(box):
+def test_a_caller_racing_the_pause_cancels_it_and_the_clock_is_kept(box):
     box.paths.state.mkdir()
     box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
     now = T0 + l4agent.IDLE_S
 
-    def knock(fw):
-        fw.knocks = 1  # a SYN arrived and was dropped; its retransmit will connect
-
-    what, fw = tick(box, now, during_grace=knock)
-    assert what.startswith("pause cancelled: 1 connection attempt") and not fw.closed
-    assert box.pause_calls() == 0 and box.clock()["last_activity"] == now + l4agent.GRACE_S
-
-    box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
-
     def login(fw):
-        box.proc(40, "sshd", "sshd: dev@notty")  # connected just before the rule went in
+        box.proc(40, "sshd", "sshd: dev@notty")  # logged in just before the fence went up
 
     what, fw = tick(box, now, during_grace=login)
     assert what == "pause cancelled: 1 ssh session(s)" and not fw.closed and box.pause_calls() == 0
+    assert box.clock()["last_activity"] == T0
+    assert tick(box, now + 60)[0].startswith("busy") and box.clock()["last_activity"] == now + 60
 
 
 def test_busy_resets_the_clock(box):
@@ -222,7 +227,7 @@ def test_a_failed_pause_keeps_the_machine_up_says_so_and_backs_off(box):
 def test_a_pause_the_provider_accepted_but_never_did_reopens(box):
     box.paths.state.mkdir()
     box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0, "pause_requested_at": T0}))
-    fw = FakeFirewall()
+    fw = FakeFence()
     fw.closed = True
     what, fw = tick(box, T0 + l4agent.PAUSE_SETTLE_S, fw=fw)
     assert what == "pause did not happen" and not fw.closed and box.clock()["failures"]
@@ -305,8 +310,8 @@ def test_the_machine_local_file_sets_the_idle_period_and_the_hold_ceiling(box):
     assert tick(box, T0 + 600)[0] == "paused"
 
 
-def test_a_leftover_drop_rule_is_removed_whenever_no_pause_is_under_way(box):
-    fw = FakeFirewall()
+def test_a_leftover_fence_is_removed_whenever_no_pause_is_under_way(box):
+    fw = FakeFence()
     fw.closed = True  # restored from somewhere, or left by a crash between close and pause
     box.proc(60, "sshd", "sshd: dev@notty")
     what, fw = tick(box, T0, fw=fw)
@@ -364,3 +369,133 @@ def test_the_pause_relay_worker():
     r = subprocess.run([node, "--test", str(REPO / "tools/l4agent/pause-worker/worker.test.mjs")],
                        capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
+
+
+def test_authenticated_connections_without_a_shell_count_and_status_ignores_its_own(box):
+    box.proc(80, "sshd", "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups", uid=0)
+    box.proc(81, "sshd", "sshd: dev [priv]", uid=0, ppid=80)
+    box.proc(82, "sshd", "sshd: dev", ppid=81)  # ssh -N: authenticated, no session channel
+    assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu) == ["1 ssh session(s)"]
+    assert l4agent.preauth(l4agent.processes(box.paths)) == []
+    box.proc(90, "python3", "python3 l4agent.py status", ppid=82)  # status asked over that connection
+    assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu, me=90, observer=True) == []
+    assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu, me=90) == ["1 ssh session(s)"]
+
+
+def test_handshakes_accepted_before_the_fence_are_drained(box):
+    box.proc(80, "sshd", "sshd: /usr/sbin/sshd -D [listener] 1 of 10-100 startups", uid=0)
+    box.paths.state.mkdir()
+    box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
+    now = T0 + l4agent.IDLE_S
+
+    def accepted(fw):
+        box.proc(83, "sshd", "sshd: [accepted]", uid=0, ppid=80)
+        box.proc(84, "sshd", "sshd: dev [net]", uid=110, ppid=83)
+
+    sleeps = []
+
+    def sleep(s):
+        sleeps.append(s)
+        if s == l4agent.GRACE_S:
+            accepted(None)
+        elif len(sleeps) == 3:  # it authenticates while the agent waits
+            box.proc(85, "sshd", "sshd: dev@notty", ppid=83)
+            box.gone(84)
+
+    fw = FakeFence()
+    what = l4agent.tick(box.paths, now, fence=fw, gpu=no_gpu, sleep=sleep, clock_fn=lambda: now + 8)
+    assert what == "pause cancelled: 1 ssh session(s)" and box.pause_calls() == 0 and not fw.closed
+
+    box.gone(85)
+    box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
+    sleeps.clear()
+    what = l4agent.tick(box.paths, now, fence=fw, gpu=no_gpu, sleep=lambda s: sleeps.append(s),
+                        clock_fn=lambda: now + 40)  # a scanner that never finishes inside the drain
+    assert what == "pause cancelled: 1 ssh handshake(s) still unfinished" and box.pause_calls() == 0
+    assert len(sleeps) == 1 + l4agent.DRAIN_S and box.clock()["last_activity"] == T0
+
+
+def test_an_unknown_pause_outcome_keeps_ssh_fenced_then_reopens(box):
+    box.paths.state.mkdir()
+    box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
+    box.pause_rc(2, "relay: unreachable")
+    now = T0 + l4agent.IDLE_S
+    what, fw = tick(box, now)
+    assert what == "pause outcome unknown" and fw.closed
+    what, fw = tick(box, now + 60, fw=fw)
+    assert what == "pausing" and fw.closed
+    what, fw = tick(box, now + 5 + l4agent.UNKNOWN_SETTLE_S, fw=fw)
+    assert what == "pause did not happen" and not fw.closed and box.clock()["failures"]
+
+
+def test_the_real_fence_writes_a_tagged_nologin_and_removes_only_its_own(tmp_path):
+    f = l4agent.Fence(tmp_path / "nologin")
+    f.close(1200)
+    text = (tmp_path / "nologin").read_text()
+    assert "20 minutes" in text and "again in a minute" in text and f.is_closed()
+    f.open()
+    assert not (tmp_path / "nologin").exists()
+    (tmp_path / "nologin").write_text("System is booting up.\n")  # systemd's: not ours
+    f.open()
+    assert (tmp_path / "nologin").exists()
+
+
+def test_the_in_flight_marker_lives_exactly_as_long_as_the_pause_call(box):
+    box.paths.state.mkdir()
+    box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
+    box.pause_rc(1, "relay: refused")
+    what, fw = tick(box, T0 + l4agent.IDLE_S)
+    assert what == "pause failed" and not box.paths.pausing.exists() and not fw.closed
+    box.pause_rc(0)
+    what, fw = tick(box, T0 + l4agent.IDLE_S + l4agent.BACKOFF_S[0] + 10)
+    assert what == "paused" and box.paths.pausing.exists() and fw.closed
+
+
+def test_the_pause_request_is_not_part_of_the_fingerprint(box):
+    stage_install(box)
+    l4agent.write_json(box.paths.request, {"at": T0, "by": "k0"})
+    l4agent.fingerprint(box.paths, T0)
+    box.paths.request.unlink()
+    assert l4agent.verify(box.paths, gpu=same_gpu, vk=lambda h: "1.4.351") == []
+
+
+def test_a_refused_boot_keeps_the_last_trusted_fingerprint(box):
+    stage_install(box)
+    l4agent.fingerprint(box.paths, T0)
+    import shutil
+    shutil.rmtree(box.paths.home / "c1/wt-b")
+    fails = l4agent.verify(box.paths, gpu=same_gpu, vk=lambda h: "1.4.351")
+    l4agent.record_verify(box.paths, T0, fails)
+    l4agent.fingerprint(box.paths, T0 + 60)  # the refused machine idles and pauses again
+    assert any("wt-b" in f for f in l4agent.verify(box.paths, gpu=same_gpu, vk=lambda h: "1.4.351"))
+
+
+def test_blobs_are_compared_by_id(box):
+    stage_install(box)
+    store = box.paths.blob_store / "sha256"
+    (store / "ab").mkdir(parents=True)
+    (store / "ab" / "cdef").write_text("x")
+    l4agent.fingerprint(box.paths, T0)
+    (store / "ab" / "cdef").unlink()
+    (store / "ab" / "0000").write_text("y")  # a different blob does not stand in for the lost one
+    assert l4agent.verify(box.paths, gpu=same_gpu, vk=lambda h: "1.4.351") == ["blob store: 1 blob(s) missing"]
+
+
+def test_a_hold_that_is_not_a_regular_file_is_ignored(box):
+    box.paths.holds.mkdir(parents=True)
+    os.mkfifo(box.paths.holds / "stall.json")
+    os.symlink("/etc/passwd", box.paths.holds / "link.json")
+    assert l4agent.holds(box.paths, T0) == []
+    l4agent.sweep_holds(box.paths, T0)
+
+
+def test_a_resume_that_kept_memory_drops_the_fence_on_its_first_tick(box):
+    box.paths.state.mkdir()
+    box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
+    what, fw = tick(box, T0 + l4agent.IDLE_S)
+    assert what == "paused" and fw.closed
+    assert tick(box, T0 + l4agent.IDLE_S + 60, fw=fw)[0] == "pausing"
+    later = T0 + l4agent.IDLE_S + 3600  # same boot id, an hour of silence: it was paused and is back
+    what, fw = tick(box, later, fw=fw)
+    assert what.startswith("idle 0") and not fw.closed and not box.paths.pausing.exists()
+    assert "memory kept" in box.paths.events.read_text()
