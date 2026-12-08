@@ -8,7 +8,12 @@ When `K9` is on trunk, an agent's scene script travels the path Phase 1 is built
 
 ## Progress
 
-- [ ] M1 — the walking skeleton, 2D only (gate `K9.a`).
+- [x] M1 — the walking skeleton, 2D only (gate `K9.a`). Built and reviewed (2026-12-07):
+  - the delegate, the build job's typeset, layout and blob stages, and palladiond's jobs: build, render, sheet, keys, lint, dump, blobs and pick. Each package-naming request carries its `package_hash`;
+  - `palladion.run`, and the native `palladion` binary with its C++ client, held to Y8 by K3's own scenarios;
+  - `examples/walking_skeleton` and the `replay` job.
+
+  Passing on Metal (this Mac) and on Vulkan (the L4), with validation on. Both fixes it waited on, K3.c's detach and K6's resolve, are on trunk. It lands as `c1/k9a`'s pull request.
 - [ ] M2 — the fixture (gate `K9.b`).
 - [ ] M3 — keys, encode, examples, measurements (gate `K9.c`); whole-branch review at `high`.
 
@@ -39,7 +44,7 @@ When `K9` is on trunk, an agent's scene script travels the path Phase 1 is built
 
 - **The delegate is where purity is kept or lost.** Everything a frame depends on is in the snapshot, the resolved preset and the resources and blobs the snapshot names. If the delegate reads the package, the clock, an environment variable or the daemon's state while rendering, the render key stops describing the frame and the cache serves wrong frames silently. The test that a hold renders once and that replay is bit-identical is what catches it; keep both running from M1.
 - **One executable renders** (`FD6`, `FD14`). The engine build id is the hash of `palladiond`'s image, and the native `palladion` binary is its client for every job. A test that renders in process uses its own build id and its own cache root. Anything that can change a frame is linked statically into the daemon or its identity enters the render epoch.
-- **The build is `K1`'s library, in `K1`'s order.** `PackageBuild` runs `from_wire`, `validate_stage`, then typesetting, `solve_stage`, `resolve_stage`, then layout, `bake_stage`, the blob check and `finish`; a stage that returns false stops the build and its diagnostics carry code, node id and `file:line`. The build job adds the two stages that are `K3`'s and writes the package; it computes nothing of its own. Outlines from `Y6` become package resources here, in em units as the library returns them.
+- **The build is `K1`'s library, in `K1`'s order.** `PackageBuild` runs `from_wire`, `validate_stage`, then typesetting, `solve_stage`, `resolve_stage`, then layout, `bake_stage`, the blob check and `finish`; a stage that returns false stops the build and its diagnostics carry code, node id and `file:line`. The build job adds the two stages that are `K3`'s and writes the package; it computes nothing of its own. Outlines from `Y6` become package resources here, in frame units: the library's em times the node's `TextStyle.font_size`, as `package.fbs` states for `TypesetResult.outlines` and the evaluator draws them (corrected at `K9.a`; the C1 session confirmed the schema is the truth).
 - **Python talks to the daemon twice** (`FD3`): during the script for the intrinsic measurements root `I1` allows, and at the end to hand over the IR. Python computes no hash, solves nothing and lays nothing out.
 - **Timing in the fixture** (`FD6`, as `K1.c` built it): a `beat(d)` of fractional length lands on its nearer frame, so an unanchored chain drifts by up to half a frame a beat. The fixture anchors to its narration cues, which is the idiom `C3` will document; a window (`min`, `max`) stretches to fill the time before a cue and a fixed length holds. Write the scene so both cases appear.
 - **Speech** (`FD3`; `C6`'s ruling on ids): a scene's id is its script's stem and its lock directory is `<stem>.lock/` beside the script. The `examples` job runs `examples/<dir>/scene.py`, so the fixture's stem is `scene` and its lock directory `examples/foundation_seams/scene.lock/`, which reuses `C6`'s entry file from `python/palladion_materializer/fixtures/s4-narration/` under the fixture's own ids (the request hash covers neither project nor scene). The SDK reads it only through `palladion_materializer.formats` and calls its `check_speech_drift`; the daemon never parses a lockfile. `C6`'s diagnostic codes are in `cpp/ir/diagnostics/c6.toml`. Every build writes `<out>/requests.json` first, before anything else can fail.

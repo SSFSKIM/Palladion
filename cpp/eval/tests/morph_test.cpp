@@ -14,7 +14,6 @@
 #include "palladion/curve/morph.h"
 #include "palladion/curve/shape_key.h"
 #include "palladion/eval/morph_bake.h"
-#include "palladion/eval/reads.h"
 #include "scene_build.h"
 
 namespace palladion::eval::test {
@@ -409,6 +408,170 @@ TEST(Morph, TheEndpointsAreTakenIntoTheMorphsParentSpace) {
   EXPECT_EQ(geometry(at0, m).verbs, world.verbs);
   EXPECT_LE(max_diff(through(at0.nodes[m].world, geometry(at0, m).points), world.source), 1e-12);
   EXPECT_LE(max_diff(through(at1.nodes[m].world, geometry(at1, m).points), world.target), 1e-12);
+}
+
+// That space is the one the renderer draws in, which has two dimensions: a node on the screen
+// is drawn through the 2D part of its world transform, so the endpoints go back through the
+// 2D part of the parent's. A parent turned 60 degrees about X draws its content at half
+// height: the morph still draws the source where the source is drawn. A parent flattened
+// along z has no inverse in 3D and the identity in 2D.
+TEST(Morph, TheParentSpaceIsTheOneTheRendererDrawsIn) {
+  const curve::Aligned want = aligned(kSquare, moved(kTriangle, 1, 1, 0, 2));
+  struct Case {
+    const char* what;
+    P property;
+    std::vector<double> value;
+  };
+  for (const Case& c : {Case{"turned about X", P::Rotation, {0.5, 0, 0, std::sqrt(0.75)}},
+                        Case{"flattened along z", P::Scale, {1, 1, 0}}}) {
+    SCOPED_TRACE(c.what);
+    Package s;
+    const auto iv = s.frames(10);
+    s.t().root = s.seq({iv, s.frames(2)});
+    const auto g = s.group();
+    s.base(g, c.property, constant(c.value));
+    const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kTriangle));
+    s.base(z, P::Translation, constant({0, 2, 0}));
+    const auto m = morph(s, g, a, z, iv);
+    s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+    ir::Diagnostics d;
+    auto built = build_staged(s, Stages{}, d);
+    ASSERT_TRUE(built) << messages(d);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    // `through` is the 2D part of the world transform, as the frame's draws take it.
+    const EvaluatedScene at0 = e->evaluate(0), at1 = e->evaluate(10 * s.frame);
+    EXPECT_LE(max_diff(through(at0.nodes[m].world, geometry(at0, m).points), want.source), 1e-12);
+    EXPECT_LE(max_diff(through(at1.nodes[m].world, geometry(at1, m).points), want.target), 1e-12);
+  }
+}
+
+// On an in-world card the content is drawn through its transform within the card, the local
+// transforms below the card's root, whatever places the card in the world: here a card that is
+// turned and flattened. The morph, under a group scaled by 2, holds the source at half size.
+TEST(Morph, OnACardTheParentSpaceIsWithinTheCard) {
+  Package s;
+  s.camera();
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv, s.frames(2)});
+  const auto card = s.group(0, S::Embedding::PlanarInWorld);
+  s.base(card, P::Rotation, constant({0.5, 0, 0, std::sqrt(0.75)}));
+  s.base(card, P::Scale, constant({1, 1, 0}));
+  const auto a = s.path(card, data_of(kSquare)), z = s.path(card, data_of(kTriangle));
+  s.base(a, P::Translation, constant({1, 0, 0}));
+  const auto g = s.group(card);
+  s.base(g, P::Scale, constant({2, 2, 1}));
+  const auto m = morph(s, g, a, z, iv);
+  ir::Diagnostics d;
+  auto built = build_staged(s, Stages{}, d);
+  ASSERT_TRUE(built) << messages(d);
+  const auto bake = bake_of(*built, m);
+  ASSERT_TRUE(bake);
+  const curve::Aligned want = aligned(moved(kSquare, 0.5, 0.5, 0.5, 0), moved(kTriangle, 0.5, 0.5, 0, 0));
+  EXPECT_LE(max_diff(bake->source, want.source), 1e-12);
+  EXPECT_LE(max_diff(bake->target, want.target), 1e-12);
+}
+
+// An endpoint on another card than the morph's is drawn in that card's plane. Where the two
+// planes are one in the world, it is taken onto the morph's card: a card nested in the
+// morph's, moved and scaled within its plane, in either direction. What a card does along its
+// own z draws nothing, so it does not count: a morph's card flattened along z still has its
+// plane, and a nested card moved along a z that is flattened stays in it. Where the planes
+// differ (a nested card turned out of the plane, however the morph's card is stretched along
+// z), or one of the two is the screen, which a camera relates to a card, the morph is refused.
+TEST(Morph, AnEndpointOnAnotherCardIsTakenOntoTheMorphsPlane) {
+  const double s45 = std::sin(std::atan(1.0) / 2), c45 = std::cos(std::atan(1.0) / 2);  // a turn of 45 degrees
+  struct Case {
+    const char* what;
+    bool morph_on_inner;              // the morph on the nested card and the source on the outer, or the reverse
+    std::vector<double> turn;         // the nested card's rotation
+    std::vector<double> outer_scale;  // the outer card's scale
+    double inner_z;                   // the nested card's place along the outer card's z
+    double inner_scale_z;             // the nested card's scale along its own z
+    bool screen_source;               // the source on the screen instead
+    std::optional<curve::PathD> source;  // where the source bakes; none: refused
+  };
+  const std::vector<Case> cases = {
+      {"the source on the nested card", false, {0, 0, 0, 1}, {1, 1, 1}, 0, 1, false, moved(kSquare, 2, 0.5, 4, 1)},
+      {"the morph on the nested card", true, {0, 0, 0, 1}, {1, 1, 1}, 0, 1, false, moved(kSquare, 0.5, 2, -2, -2)},
+      {"the nested card turned about X", false, {0.5, 0, 0, std::sqrt(0.75)}, {1, 1, 1}, 0, 1, false, std::nullopt},
+      {"the source on the screen", false, {0, 0, 0, 1}, {1, 1, 1}, 0, 1, true, std::nullopt},
+      {"the morph's card flattened along z", false, {0, 0, 0, 1}, {1, 1, 0}, 0, 1, false, moved(kSquare, 2, 0.5, 4, 1)},
+      {"the morph on the nested card, which is flattened along z", true, {0, 0, 0, 1}, {1, 1, 1}, 0, 0, false,
+       moved(kSquare, 0.5, 2, -2, -2)},
+      {"the nested card moved along a flattened z", false, {0, 0, 0, 1}, {1, 1, 0}, 1, 1, false,
+       moved(kSquare, 2, 0.5, 4, 1)},
+      {"the nested card moved along z", false, {0, 0, 0, 1}, {1, 1, 1}, 1, 1, false, std::nullopt},
+      {"the nested card turned 45 degrees, the morph's card stretched along z", false, {s45, 0, 0, c45}, {1, 1, 1e13},
+       0, 1, false, std::nullopt},
+      {"the morph on the nested card, turned 45 degrees and stretched along its z", true, {s45, 0, 0, c45}, {1, 1, 1},
+       0, 1e13, false, std::nullopt},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.what);
+    Package s;
+    s.camera();
+    const auto iv = s.frames(10);
+    s.t().root = s.seq({iv, s.frames(2)});
+    const auto outer = s.group(0, S::Embedding::PlanarInWorld);
+    s.base(outer, P::Rotation, constant({0, 0.5, 0, std::sqrt(0.75)}));  // wherever the outer card stands
+    s.base(outer, P::Translation, constant({1, 2, 3}));
+    s.base(outer, P::Scale, constant(c.outer_scale));
+    const auto inner = s.group(outer, S::Embedding::PlanarInWorld);
+    s.base(inner, P::Translation, constant({4, 1, c.inner_z}));
+    s.base(inner, P::Scale, constant({2, 0.5, c.inner_scale_z}));
+    s.base(inner, P::Rotation, constant(c.turn));
+    const auto of_morph = c.morph_on_inner ? inner : outer, of_source = c.morph_on_inner ? outer : inner;
+    const auto a = s.path(c.screen_source ? 0 : of_source, data_of(kSquare));
+    const auto z = s.path(of_morph, data_of(kTriangle));
+    const auto m = morph(s, of_morph, a, z, iv);
+    ir::Diagnostics d;
+    auto built = build_staged(s, Stages{}, d);
+    EXPECT_EQ(built != nullptr, c.source.has_value()) << messages(d);
+    EXPECT_EQ(d.contains("MORPH_ENDPOINT"), !c.source.has_value()) << messages(d);
+    if (!built || !c.source) continue;
+    const auto bake = bake_of(*built, m);
+    ASSERT_TRUE(bake);
+    EXPECT_LE(max_diff(bake->source, aligned(*c.source, kTriangle).source), 1e-12);
+  }
+}
+
+// A Morph that sets its own embedding is a card of its own, placed in the world by its own
+// transform. Nothing of the morph's own is baked: its endpoints, on a sibling card, are baked
+// in the plane of its parent's frame, and its own transform applies when it is drawn. Here
+// that transform follows a runtime input: the bake is the same whatever the input's default,
+// and with the input at 5 the morph draws the source moved by 5.
+TEST(Morph, AMorphThatIsItsOwnCardBakesNothingOfItsOwnTransform) {
+  const curve::Aligned want = aligned(kSquare, kTriangle);
+  for (const double by_default : {4.0, 9.0}) {
+    SCOPED_TRACE(by_default);
+    Package s;
+    s.camera();
+    const auto iv = s.frames(10);
+    s.t().root = s.seq({iv, s.frames(2)});
+    const auto card = s.group(0, S::Embedding::PlanarInWorld);
+    const auto a = s.path(card, data_of(kSquare)), z = s.path(card, data_of(kTriangle));
+    const auto m = morph(s, 0, a, z, iv);
+    s.pkg->composition->nodes[m]->embedding = S::Embedding::PlanarInWorld;
+    const E k = s.slider("k");
+    s.pkg->runtime_inputs.back()->max = 10;
+    s.pkg->runtime_inputs.back()->default_value = by_default;
+    s.base(m, P::Translation, expr({k.id, s.b.constant(0).id, s.b.constant(0).id}));
+    ir::Diagnostics d;
+    auto built = build_staged(s, Stages{}, d);
+    ASSERT_TRUE(built) << messages(d);
+    const auto bake = bake_of(*built, m);
+    ASSERT_TRUE(bake);
+    EXPECT_LE(max_diff(bake->source, want.source), 1e-12);
+    EXPECT_LE(max_diff(bake->target, want.target), 1e-12);
+    const double input[1] = {5};
+    auto e = evaluator(*built, input);
+    ASSERT_TRUE(e);
+    const EvaluatedScene at0 = e->evaluate(0);
+    // The card's plane is the morph's world transform, and its content the baked points.
+    EXPECT_EQ(at0.nodes[m].world[12], 5);
+    EXPECT_LE(max_diff(geometry(at0, m).points, want.source), 1e-12);
+  }
 }
 
 // The source is evaluated at the interval's solved start before activation (state 2: the
@@ -873,20 +1036,6 @@ TEST(Morph, ACaptureALaterClipTakesIsNoDependency) {
   const E c = (captured(s, g, C::AnchorBox, 0) + captured(s, g, C::AnchorBox, 3)) * 0.5;
   progress(s, g, P::Scale, grow, {k, k, s.b.constant(1)});
   progress(s, g, P::Translation, grow, {c * (1.0 - k), s.b.constant(0), s.b.constant(0)});
-  // Elsewhere, a shape that follows another's box by a live read.
-  const auto other = s.path(0, data_of(kTriangle));
-  const auto live = follower(s, other);
-
-  // NodeReach without captures: the group no longer reaches its members through the clip,
-  // and what a live read reaches is the same.
-  ir::Diagnostics d;
-  const auto all = NodeReach::of(s.pack(), d), uncaptured = NodeReach::of(s.pack(), d, NodeReach::Captured::Exclude);
-  ASSERT_TRUE(all && uncaptured) << messages(d);
-  EXPECT_EQ(*all->reached(g, d), (std::vector<std::uint32_t>{0, a, z, m}));
-  EXPECT_EQ(*uncaptured->reached(g, d), (std::vector<std::uint32_t>{0}));
-  EXPECT_EQ(*all->reached(live, d), (std::vector<std::uint32_t>{0, other}));
-  EXPECT_EQ(*uncaptured->reached(live, d), *all->reached(live, d));
-
   auto built = build(s);
   ASSERT_TRUE(built);
   const auto bake = bake_of(*built, m);
@@ -926,6 +1075,90 @@ TEST(Morph, ACaptureTakenByTheSampleIsADependency) {
     EXPECT_EQ(built.has_value(), !c.refused) << messages(d);
     EXPECT_EQ(d.contains("EXPR_READ_CYCLE"), c.refused) << messages(d);
     if (c.refused) EXPECT_NE(messages(d).find("node " + std::to_string(m)), std::string::npos) << messages(d);
+  }
+}
+
+// Only a clip that can give a value at a sample is a dependency of it, and a captured node is
+// followed as it stood when captured. The morph runs over frames 10 to 20: its source is
+// sampled at 10 with the steps applied, its target in the left limit of 20.
+TEST(Morph, OnlyClipsThatGiveAValueAtASampleAreDependencies) {
+  struct Scene {
+    Package s;
+    std::uint32_t a = 0, z = 0, m = 0;
+    std::vector<std::uint32_t> branches;  // beside the morph's interval, each 30 frames
+    /// An interval over the frames `from` to `to`.
+    std::uint32_t span(std::int64_t from, std::int64_t to) {
+      const auto iv = s.frames(to - from);
+      branches.push_back(s.seq({s.frames(from), iv, s.frames(30 - to)}));
+      return iv;
+    }
+  };
+  struct Case {
+    const char* what;
+    bool refused;
+    std::function<void(Scene&)> make;
+  };
+  auto box = [](Scene& f, bool capture) {
+    return std::vector<E>{read(f.s, f.m, C::PointsBox, 3, P::Translation, capture), f.s.b.constant(0), f.s.b.constant(0)};
+  };
+  auto ids = [](const std::vector<E>& v) {
+    std::vector<std::uint32_t> out;
+    for (const E& e : v) out.push_back(e.id);
+    return out;
+  };
+  const std::vector<Case> cases = {
+      // (a) A released clip that ended before the sample holds nothing there.
+      {"the source's released clip, over by frame 5, captures the morph's box", false,
+       [&](Scene& f) {
+         const auto c = progress(f.s, f.a, P::Translation, f.span(2, 5), box(f, true));
+         f.s.track(f.a, P::Translation).clips[c]->release = true;
+       }},
+      {"the same clip, not released, holds what it captured", true,
+       [&](Scene& f) { progress(f.s, f.a, P::Translation, f.span(2, 5), box(f, true)); }},
+      // (b) A clip that starts after the sample gives nothing to it, whatever it reads.
+      {"the source's clip from frame 12 follows the morph's box", false,
+       [&](Scene& f) { f.s.expr_clip(f.a, P::Translation, f.span(12, 15), ids(box(f, false))); }},
+      {"the source's clip from frame 8 to 12 follows the morph's box", true,
+       [&](Scene& f) { f.s.expr_clip(f.a, P::Translation, f.span(8, 12), ids(box(f, false))); }},
+      {"the source's clip from frame 6 to 9 followed the morph's box, and holds its end", true,
+       [&](Scene& f) { f.s.expr_clip(f.a, P::Translation, f.span(6, 9), ids(box(f, false))); }},
+      {"the same clip, released", false,
+       [&](Scene& f) {
+         const auto c = f.s.expr_clip(f.a, P::Translation, f.span(6, 9), ids(box(f, false)));
+         f.s.track(f.a, P::Translation).clips[c]->release = true;
+       }},
+      // (c) A capture is of its instant: what the captured node comes to depend on later is
+      // not what was captured.
+      {"the target captured a tracker at frame 2; the tracker captures the morph's box at 10", false,
+       [&](Scene& f) {
+         const auto t = tracker(f.s);
+         progress(f.s, f.z, P::Translation, f.span(2, 5),
+                  {captured(f.s, t, C::Property, 0, P::Value), f.s.b.constant(0), f.s.b.constant(0)});
+         progress(f.s, t, P::Value, f.span(10, 13), {captured(f.s, f.m, C::PointsBox, 3), f.s.b.constant(0)});
+       }},
+      {"the target captured the tracker at frame 12, after the tracker captured the morph's box", true,
+       [&](Scene& f) {
+         const auto t = tracker(f.s);
+         progress(f.s, f.z, P::Translation, f.span(12, 15),
+                  {captured(f.s, t, C::Property, 0, P::Value), f.s.b.constant(0), f.s.b.constant(0)});
+         progress(f.s, t, P::Value, f.span(10, 13), {captured(f.s, f.m, C::PointsBox, 3), f.s.b.constant(0)});
+       }},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.what);
+    Scene f;
+    const auto iv = f.s.frames(10);
+    f.branches.push_back(f.s.seq({f.s.frames(10), iv, f.s.frames(10)}));
+    f.a = f.s.path(0, data_of(kSquare));
+    f.z = f.s.path(0, data_of(kTriangle));
+    f.m = morph(f.s, 0, f.a, f.z, iv);
+    f.s.tween(f.m, P::MorphProgress, iv, constant({0}), constant({1}));
+    c.make(f);
+    f.s.t().root = f.s.par(f.branches);
+    ir::Diagnostics d;
+    const auto built = ir::build_package(f.s.wire(), d);
+    EXPECT_EQ(built.has_value(), !c.refused) << messages(d);
+    EXPECT_EQ(d.contains("EXPR_READ_CYCLE"), c.refused) << messages(d);
   }
 }
 
@@ -1028,10 +1261,10 @@ TEST(Morph, ASpringWhoseTrackReadsNoMorphIsBaked) {
   EXPECT_EQ(geometry(e->evaluate(15 * g.s.frame), g.m).points, curve::morph_points(aligned(kSquare, kRing), p));
 }
 
-// The rule itself, on the bake order alone (the build refuses these scenes earlier today:
-// the test below): a spring whose track reads a morph, or a node that depends on one, cannot
-// be baked before it. What its track reads elsewhere does not matter.
-TEST(Morph, TheBakeOrderRefusesASpringWhoseTrackReadsAMorph) {
+// The rule itself: a spring whose track reads a morph, or a node that depends on one, cannot
+// be baked before it. What its track reads elsewhere does not matter (a read the build
+// refuses for another reason today: the test below).
+TEST(Morph, ASpringWhoseTrackReadsAMorphIsRefused) {
   struct Case {
     const char* what;
     bool refused;
@@ -1068,8 +1301,7 @@ TEST(Morph, TheBakeOrderRefusesASpringWhoseTrackReadsAMorph) {
     const auto n = f.s.path(0, data_of(kTriangle));
     f.s.spring(n, P::Translation, f.iv, expr({c.x(f).id, f.s.b.constant(0).id, f.s.b.constant(0).id}), 120, 22);
     ir::Diagnostics d;
-    const auto levels = plan_morphs(f.s.pack(), d);
-    EXPECT_EQ(levels.has_value(), !c.refused) << messages(d);
+    EXPECT_EQ(check_springs_before_morphs(f.s.pack(), d), !c.refused) << messages(d);
     EXPECT_EQ(d.contains("BAKE_INPUT_UNAVAILABLE"), c.refused) << messages(d);
     if (c.refused) {
       EXPECT_NE(messages(d).find("Spring"), std::string::npos) << messages(d);
@@ -1078,17 +1310,21 @@ TEST(Morph, TheBakeOrderRefusesASpringWhoseTrackReadsAMorph) {
   }
 }
 
-// Waits for V1's spring bakes that read the scene (its M4): until then a spring whose target
-// reads another node is refused at validation as not evaluated yet, before the morph stage
-// sees it. With them, this is the acceptance's case: a spring target that reads a morph's box.
-TEST(Morph, DISABLED_ASpringTargetThatReadsAMorphsBoxIsRefused) {
+// Through the build: the validation stage runs the check, before any bake, so the acceptance's
+// case, a spring target that reads a morph's box, is refused by its own code. Until V1's
+// spring bakes read the scene (its M4), validation also says that no spring's track reads
+// another node yet; with them, this is the one refusal left.
+TEST(Morph, ASpringTargetThatReadsAMorphsBoxIsRefusedBeforeAnyBake) {
   SquareToRing f;
   const auto n = f.s.path(0, data_of(kTriangle));
   f.s.spring(n, P::Translation, f.iv,
              expr({read(f.s, f.m, C::PointsBox, 3).id, f.s.b.constant(0).id, f.s.b.constant(0).id}), 120, 22);
-  const ir::Diagnostics d = refused(f.s);
+  ir::Diagnostics d;
+  auto pb = ir::PackageBuild::from_wire(f.s.wire(), d);
+  ASSERT_TRUE(pb) << messages(d);
+  EXPECT_FALSE(ir::validate_stage(*pb, d));
   EXPECT_TRUE(d.contains("BAKE_INPUT_UNAVAILABLE")) << messages(d);
-  EXPECT_FALSE(d.contains("SCHEMA_MEMBER_UNIMPLEMENTED")) << messages(d);
+  EXPECT_TRUE(refused(f.s).contains("BAKE_INPUT_UNAVAILABLE"));
 }
 
 // A spring-driven source under a laid-out parent: the morph takes it where the layout's pose
@@ -1137,7 +1373,12 @@ TEST(Morph, ASpringDrivenSourceUnderALaidOutParentIsTakenAtItsSolvedStart) {
 // What the morph stage costs: N morphs between N pairs of shapes under one parent, each
 // endpoint a node of its own. Prints the stage's time and the time to create an evaluator.
 TEST(MorphCost, DISABLED_ManyMorphs) {
-  for (const std::uint32_t n : {100u, 1000u}) {
+  struct Size {
+    std::uint32_t morphs;
+    bool live_read;  // one read elsewhere in the scene, of nothing a morph depends on
+  };
+  for (const Size size : {Size{100, false}, Size{1000, false}, Size{1000, true}, Size{10000, false}, Size{10000, true}}) {
+    const std::uint32_t n = size.morphs;
     Package s;
     const auto iv = s.frames(20);
     s.t().root = s.seq({iv});
@@ -1148,6 +1389,7 @@ TEST(MorphCost, DISABLED_ManyMorphs) {
       s.base(a, P::Translation, constant({double(k), 0, 0}));
       s.tween(morph(s, 0, a, z, iv), P::MorphProgress, iv, constant({0}), constant({1}));
     }
+    if (size.live_read) follower(s, s.path(0, data_of(kTriangle)));
     const std::vector<std::uint8_t> wire = s.wire();
     ir::Diagnostics d;
     auto pb = ir::PackageBuild::from_wire(wire, d);
@@ -1158,6 +1400,8 @@ TEST(MorphCost, DISABLED_ManyMorphs) {
     const auto t1 = clock::now();
     ASSERT_TRUE(ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) && ir::bake_stage(*pb, d)) << messages(d);
     const auto t2 = clock::now();
+    ASSERT_TRUE(plan_morphs(pb->view(), d)) << messages(d);
+    const auto planned = clock::now();
     ASSERT_TRUE(ir::morph_stage(*pb, d)) << messages(d);
     const auto t3 = clock::now();
     ASSERT_TRUE(ir::entity_stage(*pb, d));
@@ -1168,9 +1412,10 @@ TEST(MorphCost, DISABLED_ManyMorphs) {
     const auto t4 = clock::now();
     ASSERT_TRUE(SceneEvaluator::create(*container, d)) << messages(d);
     const auto t5 = clock::now();
-    std::printf("%u morphs, %u nodes: validate %.1f ms, solve to spring bakes %.1f ms, morph stage %.1f ms, "
-                "evaluator creation %.1f ms\n",
-                n, 3 * n + 2, ms(t1 - t0), ms(t2 - t1), ms(t3 - t2), ms(t5 - t4));
+    std::printf("%u morphs%s: validate %.1f ms, solve to spring bakes %.1f ms, the bake order %.1f ms, morph stage "
+                "%.1f ms, evaluator creation %.1f ms\n",
+                n, size.live_read ? " and a live read" : "", ms(t1 - t0), ms(t2 - t1), ms(planned - t2),
+                ms(t3 - planned), ms(t5 - t4));
   }
 }
 

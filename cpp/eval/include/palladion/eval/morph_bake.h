@@ -5,8 +5,12 @@
 // stage (after layout and the spring bakes) evaluates the source at the interval's solved
 // start, before activation (state 2 of that instant, C3 AD7), and the target in the left limit
 // of its end (state 1); takes each one's geometry as evaluated (its trim, dash and warps
-// applied) into the morph node's parent space, through the endpoint's world transform and the
-// inverse of the morph parent's at the same instant; aligns the two by the morph's rule
+// applied) into the morph node's parent space, in the two dimensions the renderer draws in:
+// through the 2D affine the endpoint is drawn with (of its world transform on the screen, of
+// its transform within its card on an in-world card), onto the morph's card where the
+// endpoint is drawn on another card in the same plane, then back through the 2D affine the
+// morph's parent gives the morph at the same instant (a morph that is its own card's root is
+// baked in the plane of its parent's frame, so that nothing of its own transform is baked); aligns the two by the morph's rule
 // (curve/morph.h); and writes the aligned arrays with both styles as a MorphData resource,
 // named by Baked.morphs. The morph node's own transform then applies to those points as to
 // any path's.
@@ -25,7 +29,9 @@
 // Baked, so no runtime input may reach it (root I1): check_morphs refuses one in what the
 // endpoints' points, styles and transforms are computed from, and in what places the morph's
 // parent.
-// Morphs bake in the order of what their endpoints reach (plan_morphs), each level on an
+// A spring is baked before any morph, so its track may not read one
+// (check_springs_before_morphs). Morphs bake in the order of what their endpoints reach
+// (plan_morphs), each level on an
 // evaluator of the package with the earlier levels baked; a morph not baked yet has no
 // geometry there, and the order guarantees nothing sampled reads one.
 #pragma once
@@ -54,20 +60,27 @@ namespace palladion::eval {
 /// hold (opacity, visibility, a tracker nothing baked reads) is no refusal.
 bool check_morphs(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
+/// Springs bake before morphs, each from its own track: BAKE_INPUT_UNAVAILABLE for each track
+/// that holds a Spring where an expression of the track (a clip's, or the property's base
+/// value) reads a morph, or a node that depends on one at any instant (reads.h NodeReach).
+/// Needs no solved times: the build's validation stage runs it, before any bake. Says nothing
+/// of a package whose expressions or reads do not validate.
+bool check_springs_before_morphs(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
+
 /// The order morphs bake in: `levels[k]` holds the Morph nodes (ascending) that wait only for
 /// morphs of earlier levels. A morph A waits for morph B when B is an endpoint of A or the
 /// parent of A, or one of them depends on B where the bake samples it: the source at the
 /// interval's start with the steps there applied, the target in the left limit of its end,
-/// the parent at both. What a node depends on at an instant is what it reaches through the
-/// reads that are not captured (reads.h NodeReach), and through the captured reads of the
-/// clips, on the tracks of the nodes so reached, that start before that instant, or at it
-/// when the steps are applied: a capture a later clip takes is no dependency. On a package
-/// not solved yet every capture counts. EXPR_READ_CYCLE when morphs wait for one another, or
-/// one for itself: a morph whose source, target or parent depends on the morph is refused
-/// here. BAKE_INPUT_UNAVAILABLE when an expression of a track that holds a Spring (a clip's,
-/// or the property's base value) reads a morph, or a node that depends on one at any
-/// instant: springs bake before morphs, from their own track. Empty levels for a package
-/// without morphs.
+/// the parent at both. What a node depends on at an instant and state follows its parent, the
+/// reads of its base values and geometry, and the reads of the clips that can give a value
+/// there (started, and not released and over), a captured read at the start of its clip
+/// (morph_bake.cpp's SampleReach states the rules; they may count more than evaluation reads,
+/// never less). So a clip that starts after a sample, a released clip that ended before it,
+/// and what a captured node comes to depend on after the capture are no dependency. On a
+/// package not solved yet every read counts at every instant (reads.h NodeReach).
+/// EXPR_READ_CYCLE when morphs wait for one another, or one for itself: a morph whose source,
+/// target or parent depends on the morph is refused here. Empty levels for a package without
+/// morphs.
 std::optional<std::vector<std::vector<std::uint32_t>>> plan_morphs(const schema::ScenePackage& package,
                                                                    ir::Diagnostics& diagnostics);
 
@@ -79,7 +92,9 @@ struct MorphBaked {
 /// far and closed (solved, resolved, spring bakes, and the morphs of earlier levels). In the
 /// order of `nodes`. Nothing, with the diagnostics, when the package does not evaluate, an
 /// endpoint's curve is not resolved (PLOT_UNRESOLVED), an endpoint has no finite place in
-/// the morph's parent space at its instant (PACKAGE_INVALID), or the state a sample is
+/// the morph's parent space at its instant (PACKAGE_INVALID), an endpoint is drawn in a plane
+/// the morph is not (MORPH_ENDPOINT: one on the screen and one on an in-world card, or cards
+/// that do not lie in one plane at that instant), or the state a sample is
 /// taken in holds, through two writers that nothing orders, a value of the morph's node, of
 /// the sampled endpoint, of the morph's parent or of a node the last two depend on there
 /// (AMBIGUOUS_PREDECESSOR, as SceneEvaluator::evaluate_in reports the tie).

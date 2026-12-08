@@ -1,0 +1,128 @@
+// Drives palladiond's K9 jobs in process (register_jobs) over packages built from composed
+// scenes (K1's helper, cpp/eval/tests/scene_build.h), each test in its own directory.
+#pragma once
+#include <gtest/gtest.h>
+
+#include <filesystem>
+#include <random>
+#include <string>
+
+#include <flatbuffers/flatbuffers.h>
+
+#include "palladion/daemon/jobs/jobs.h"
+#include "palladion/daemon/jobs/wire/jobs_generated.h"
+#include "palladion/ir/build.h"
+#include "palladion/ir/container.h"
+#include "scene_build.h"
+
+namespace palladion::daemon::jobs::test {
+
+namespace W = palladion::daemon::jobs::wire;
+namespace fs = std::filesystem;
+namespace S = palladion::schema;
+namespace et = palladion::eval::test;
+namespace ir = palladion::ir;
+
+using palladion::daemon::JobError;
+
+inline const char* schema_id() { return jobs_schema_id().data(); }
+
+/// A square that slides for `frames` frames (none: a scene that lasts no frame).
+inline std::vector<std::uint8_t> sliding_square(std::int64_t frames) {
+  et::Package p;
+  const std::uint32_t sq = p.path(0, et::unit_square());
+  p.base(sq, S::PropertyId::FillColor, et::constant({0.2, 0.6, 1.0}));
+  p.base(sq, S::PropertyId::FillOpacity, et::constant({1.0}));
+  p.base(sq, S::PropertyId::Scale, et::constant({0.5, 0.5, 1.0}));
+  const std::uint32_t slide = p.frames(frames, "slide");
+  p.t().root = slide;
+  if (frames > 0) p.tween(sq, S::PropertyId::Translation, slide, et::constant({-3, 0, 0}), et::constant({3, 0, 0}));
+  ir::Diagnostics d;
+  std::optional<ir::BuiltPackage> built = ir::build_package(p.wire(), d);
+  if (!built) throw std::runtime_error("the test package does not build: " + et::messages(d));
+  return std::move(built->file);
+}
+
+/// `package` with a blob entry that has no digest, laid out again as a built container.
+inline std::vector<std::uint8_t> with_blob_without_digest(const std::vector<std::uint8_t>& package) {
+  ir::Diagnostics d;
+  std::optional<ir::Container> c = ir::parse_container(package, ir::Verify::Full, d);
+  if (!c) throw std::runtime_error("the test package does not parse");
+  S::ScenePackageT t;
+  c->package()->UnPackTo(&t);
+  t.blobs.push_back(std::make_unique<S::BlobT>());
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(S::ScenePackage::Pack(b, &t));
+  std::vector<std::span<const std::uint8_t>> resources;
+  std::vector<ir::Hash> hashes;
+  for (std::size_t i = 0; i < c->resources.size(); ++i) {
+    resources.push_back(c->resource(i));
+    hashes.push_back(c->resources[i].hash);
+  }
+  return ir::serialize_container({b.GetBufferPointer(), b.GetSize()}, resources, hashes, c->flags, c->package_hash);
+}
+
+/// Writes `package` to `path` and returns the hash its header holds.
+inline std::string write_package(const fs::path& path, const std::vector<std::uint8_t>& package) {
+  std::string error;
+  if (!ir::write_file_atomic(path, package, error)) throw std::runtime_error(error);
+  ir::Diagnostics d;
+  return ir::parse_container(package, ir::Verify::Structure, d)->package_hash.hex();
+}
+
+inline std::string diagnostics(const W::Outcome* o) {
+  std::string s;
+  for (std::uint32_t i = 0; o && o->diagnostics() && i < o->diagnostics()->size(); ++i)
+    s += o->diagnostics()->Get(i)->str() + "\n";
+  return s;
+}
+
+inline bool has_code(const W::Outcome* o, const std::string& code) {
+  return diagnostics(o).find("\"" + code + "\"") != std::string::npos;
+}
+
+/// Runs `f`, which must throw a JobError whose message holds `what`.
+template <class F>
+void expect_refused(F&& f, const std::string& what) {
+  try {
+    f();
+    ADD_FAILURE() << "not refused; expected: " << what;
+  } catch (const JobError& e) {
+    EXPECT_NE(std::string(e.what()).find(what), std::string::npos) << e.what();
+  }
+}
+
+struct Daemon {
+  JobRegistry registry;
+  fs::path dir;
+  Roots roots;
+  std::vector<JobReply> replies;  // the tables call() returns read from these
+
+  Daemon() {
+    register_jobs(registry);
+    std::random_device rd;
+    dir = fs::temp_directory_path() / ("pld_jobs_test_" + std::to_string(rd()));
+    fs::create_directories(dir);
+    roots.output = dir;
+  }
+  ~Daemon() {
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+  }
+
+  template <class T>
+  const T* call(const std::string& job, flatbuffers::FlatBufferBuilder& b) {
+    const JobRegistry::Job* j = registry.find(job);
+    if (!j) throw std::logic_error("no job " + job);
+    const std::span<const std::uint8_t> payload(b.GetBufferPointer(), b.GetSize());
+    EXPECT_TRUE(j->verify(payload));
+    static const std::string build_id(64, '0');
+    const JobRequest q{job, roots, payload, {}, build_id};
+    replies.push_back(j->run(q));
+    flatbuffers::Verifier v(replies.back().payload.data(), replies.back().payload.size());
+    EXPECT_TRUE(v.VerifyBuffer<T>(nullptr));
+    return flatbuffers::GetRoot<T>(replies.back().payload.data());
+  }
+};
+
+}  // namespace palladion::daemon::jobs::test

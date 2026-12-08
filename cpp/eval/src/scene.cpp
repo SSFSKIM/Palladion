@@ -431,6 +431,26 @@ class Preparer {
       if (o < facts_.size() && facts_[o].has_read) return true;
     return false;
   }
+  /// Whether a warp's map is the same at every instant of its clip (C3 AD8's constant
+  /// input): it reads neither its progress (Param 0), time nor a live read, any live read
+  /// counting as one that varies. Two leaves are treated as fixed: a captured read, taken
+  /// once at the clip's start, and a runtime input, which has one value for an evaluator.
+  bool fixed_map(std::span<const std::uint32_t> outputs) const {
+    const auto* reads = comp_->reads();
+    std::vector<std::uint32_t> stack(outputs.begin(), outputs.end());
+    std::vector<char> seen(e_.graph.nodes.size(), 0);
+    while (!stack.empty()) {
+      const std::uint32_t x = stack.back();
+      stack.pop_back();
+      if (x >= e_.graph.nodes.size() || seen[x]) continue;
+      seen[x] = 1;
+      const ExprNode& n = e_.graph.nodes[x];
+      if (n.op == ExprOp::Time || (n.op == ExprOp::Param && n.index == 0)) return false;
+      if (n.op == ExprOp::Read && !(reads && n.index < reads->size() && reads->Get(n.index)->captured())) return false;
+      for (std::uint32_t o : n.operands()) stack.push_back(o);
+    }
+    return true;
+  }
 
   /// A Value of `components`: a constant, or an expression evaluated once when it
   /// does not depend on time.
@@ -1038,6 +1058,7 @@ bool Preparer::tracks() {
                      !progress_clip_varies(*e_.pkg, e_.graph, *through_, outputs, out.components);
           if (warp) {
             ce.smooth_handles = clip.content_as_WarpClip()->smooth_handles();
+            ce.warp_fixed = fixed_map(outputs);
           } else {
             auto it = resolved_.find({t, c});
             if (it == resolved_.end())

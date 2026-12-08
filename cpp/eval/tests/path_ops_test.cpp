@@ -276,13 +276,13 @@ TEST(PathOps, OnlyTheDashsOwnRepresentationAndDeclaredModesAreRead) {
     EXPECT_FALSE(ir::build_package(s.wire(), d));
     EXPECT_NE(messages(d).find("2^20"), std::string::npos) << messages(d);
   }
-  {  // a trim mode the schema does not declare
+  {  // a trim mode the schema does not declare: refused by the load-time enum walk
     Package s;
     const auto i = s.path(0, unit_square());
     s.pkg->composition->nodes[i]->kind.AsPath2D()->trim_mode = S::TrimMode(7);
     ir::Diagnostics d;
     EXPECT_FALSE(ir::build_package(s.wire(), d));
-    EXPECT_NE(messages(d).find("trim mode"), std::string::npos) << messages(d);
+    EXPECT_NE(messages(d).find("trim_mode: 7, not a member of TrimMode"), std::string::npos) << messages(d);
   }
   {  // a path drawn from no first point
     Package s;

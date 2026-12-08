@@ -7,6 +7,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <tuple>
 #include <unordered_map>
@@ -209,118 +210,176 @@ void add_targets(const S::Read& read, std::span<const std::vector<std::uint32_t>
 struct Instant {
   std::int64_t frame = std::numeric_limits<std::int64_t>::max();
   bool steps = true;  // with the steps at `frame` applied (state 2); false, its left limit (state 1)
+  bool every() const { return frame == std::numeric_limits<std::int64_t>::max(); }
 };
 
-/// What a node's evaluated state depends on at an instant: what it reaches through the reads
-/// that are not captured (reads.h NodeReach), and through the captures taken by then. A clip
-/// takes its captured reads at its solved start, so the clip's node depends on what they
-/// target from that instant on: not in the left limit of the start, where the clip is absent,
-/// and with the steps there applied, where a clip that starts and ends there has run. A
-/// capture counted this way stands for all its target depended on when it was taken, which is
-/// no later.
+/// What a node's evaluated state depends on at an instant and state: the nodes a walk over
+/// (node, instant, state) visits, by the rules below. They may count more than evaluation
+/// reads, never less.
+///
+/// - A node depends on its parent, and on what the reads in its base values and in its
+///   geometry's expressions target, in the same state.
+/// - A clip on one of its tracks counts when it can give the value there: it starts before
+///   the instant, or at it with the steps applied (in the left limit of its start a clip is
+///   absent); and it is not a released clip that ended before the instant, which holds
+///   nothing. A clip that starts later counts for nothing.
+/// - A clip that counts brings the targets of its reads that are not captured in the same
+///   state, and at its end where it has ended (its held end value was computed there);
+///   the targets of its captured reads at its start with the steps applied, which is when
+///   they are taken, so that what the target comes to depend on later is not followed; the
+///   base values' targets at its start (the value it may start from); and for a warp the node
+///   itself at its start (the points it captures).
+/// - A box read targets every node under its node.
+///
+/// Asked about every instant, a node depends on all it reaches (reads.h NodeReach).
 class SampleReach {
  public:
   static std::optional<SampleReach> of(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     SampleReach out;
-    auto live = NodeReach::of(pkg, d, NodeReach::Captured::Exclude);
-    if (!live) return std::nullopt;
-    out.live_ = std::move(*live);
+    // Every edge at every instant, and the checks that make the walks below safe: the
+    // expressions, the read entries and Read leaves, and parent order.
+    auto all = NodeReach::of(pkg, d);
+    if (!all) return std::nullopt;
+    out.all_ = std::move(*all);
     const S::Composition* comp = pkg.composition();
     const auto* reads = comp ? comp->reads() : nullptr;
-    const auto* tracks = comp ? comp->tracks() : nullptr;
-    bool captured = false;
-    for (std::uint32_t r = 0; reads && r < reads->size() && !captured; ++r) captured = reads->Get(r)->captured();
-    if (!captured || tracks == nullptr || comp->nodes() == nullptr) return out;
-
-    // The captures of each clip, by the node of its track. NodeReach::of validated the
-    // expressions and the reads.
-    const std::uint32_t count = comp->nodes()->size();
     const auto* solved = pkg.baked() ? pkg.baked()->solved() : nullptr;
+    // Without reads a node depends on its ancestors at every instant; not solved (a wire
+    // form), no clip has an instant.
+    if (reads == nullptr || reads->size() == 0 || solved == nullptr || comp->nodes() == nullptr) return out;
+
+    const auto* nodes = comp->nodes();
+    const std::uint32_t count = nodes->size();
     const Graph graph = from_schema(comp->expr());
     const auto children = children_of(*comp);
-    out.captures_.resize(count);
+    out.nodes_.resize(count);
     std::vector<std::uint32_t> stamp(graph.nodes.size(), 0), stack;
     std::uint32_t mark = 0;
-    for (const S::Track* tr : *tracks) {
-      if (tr->node() >= count || !tr->clips()) continue;
-      for (const S::Clip* clip : *tr->clips()) {
-        ++mark;
-        each_clip_root(*clip, [&](std::uint32_t o) { stack.push_back(o); });
-        Capture c;
-        while (!stack.empty()) {
-          const std::uint32_t x = stack.back();
-          stack.pop_back();
-          if (x >= graph.nodes.size() || stamp[x] == mark) continue;
-          stamp[x] = mark;
-          const ExprNode& n = graph.nodes[x];
-          if (n.op == ExprOp::Read && reads->Get(n.index)->captured())
-            add_targets(*reads->Get(n.index), children, c.targets);
-          for (std::uint32_t o : n.operands()) stack.push_back(o);
+    // The targets of the reads under the roots in `stack`: captured ones into `captured`.
+    auto targets = [&](std::vector<std::uint32_t>& live, std::vector<std::uint32_t>& captured) {
+      ++mark;
+      while (!stack.empty()) {
+        const std::uint32_t x = stack.back();
+        stack.pop_back();
+        if (x >= graph.nodes.size() || stamp[x] == mark) continue;
+        stamp[x] = mark;
+        const ExprNode& n = graph.nodes[x];
+        if (n.op == ExprOp::Read) {
+          const S::Read& e = *reads->Get(n.index);
+          add_targets(e, children, e.captured() ? captured : live);
         }
-        if (c.targets.empty()) continue;
-        std::sort(c.targets.begin(), c.targets.end());
-        c.targets.erase(std::unique(c.targets.begin(), c.targets.end()), c.targets.end());
-        // Not solved (a wire form): at every instant.
-        c.start = solved && clip->interval() < solved->size() ? solved->Get(clip->interval())->start()
-                                                              : std::numeric_limits<std::int64_t>::min();
-        out.captures_[tr->node()].push_back(std::move(c));
+        for (std::uint32_t o : n.operands()) stack.push_back(o);
       }
+      for (auto* v : {&live, &captured}) {
+        std::sort(v->begin(), v->end());
+        v->erase(std::unique(v->begin(), v->end()), v->end());
+      }
+    };
+    for (std::uint32_t i = 0; i < count; ++i) {
+      const S::Node& n = *nodes->Get(i);
+      Node& node = out.nodes_[i];
+      node.parent = n.parent();
+      if (const auto* props = n.properties())
+        for (const S::Property* p : *props)
+          if (p->value_type() == S::Value::ExprRef)
+            if (const auto* outputs = static_cast<const S::ExprRef*>(p->value())->outputs())
+              stack.insert(stack.end(), outputs->begin(), outputs->end());
+      if (const S::Path2D* path = n.kind_as_Path2D()) {
+        if (const S::ParametricCurve* c = path->source_as_ParametricCurve()) {
+          stack.insert(stack.end(), {c->x(), c->y(), c->z()});
+        } else if (const S::ExprPath* e = path->source_as_ExprPath(); e && e->points() && e->points()->outputs()) {
+          stack.insert(stack.end(), e->points()->outputs()->begin(), e->points()->outputs()->end());
+        }
+      } else if (const S::Surface* surface = n.kind_as_Surface()) {
+        if (const S::ParametricSurface* ps = surface->source_as_ParametricSurface())
+          stack.insert(stack.end(), {ps->x(), ps->y(), ps->z()});
+      }
+      // A captured read is valid in a clip only (validation refuses one here): as a live one.
+      targets(node.always, node.always);
     }
+    if (const auto* tracks = comp->tracks())
+      for (const S::Track* tr : *tracks) {
+        if (tr->node() >= count || !tr->clips()) continue;
+        for (const S::Clip* clip : *tr->clips()) {
+          Clip c;
+          each_clip_root(*clip, [&](std::uint32_t o) { stack.push_back(o); });
+          targets(c.live, c.captured);
+          c.warp = clip->content_type() == S::ClipContent::WarpClip;
+          if (c.live.empty() && c.captured.empty() && !c.warp && out.nodes_[tr->node()].always.empty()) continue;
+          if (clip->interval() < solved->size()) {
+            c.start = solved->Get(clip->interval())->start();
+            c.end = solved->Get(clip->interval())->end();
+            c.released = clip->release();
+          }  // otherwise at every instant: a span that covers them all, never released
+          out.nodes_[tr->node()].clips.push_back(std::move(c));
+        }
+      }
     return out;
   }
 
   /// What `node` depends on at `at`: sorted, without `node`. Null, with NodeReach's
   /// PACKAGE_INVALID, for a node the package does not hold: what asked is refused.
   const std::vector<std::uint32_t>* of(std::uint32_t node, Instant at, ir::Diagnostics& d) {
-    const std::vector<std::uint32_t>* live = live_of(node, d);
-    if (live == nullptr || captures_.empty()) return live;
-    const auto key = std::tuple(node, at.frame, at.steps);
-    if (auto it = cache_.find(key); it != cache_.end()) return &it->second;
-    // A node's live reach holds the live reach of everything in it, so only what a capture
-    // adds is asked for its own.
-    std::vector<std::uint32_t> out, pending{node};
-    std::vector<char> seen(captures_.size(), 0);
-    seen[node] = 1;
-    auto add = [&](std::uint32_t x) {
-      if (seen[x]) return false;
-      seen[x] = 1;
+    if (nodes_.empty() || at.every() || node >= nodes_.size()) {
+      auto it = every_.find(node);
+      if (it == every_.end()) it = every_.emplace(node, all_.reached(node, d)).first;
+      return it->second ? &*it->second : nullptr;
+    }
+    const State from{node, at.frame, at.steps};
+    if (auto it = cache_.find(from); it != cache_.end()) return &it->second;
+    // Each state once: the walk is bounded by the states there are, and it costs what it
+    // visits, nothing the size of the scene.
+    std::set<State> seen{from};
+    std::vector<State> pending{from};
+    std::vector<std::uint32_t> out;  // the node of each state visited
+    auto visit = [&](std::uint32_t x, std::int64_t frame, bool steps) {
+      if (!seen.insert({x, frame, steps}).second) return;
+      pending.push_back({x, frame, steps});
       out.push_back(x);
-      pending.push_back(x);
-      return true;
     };
-    for (std::uint32_t x : *live) add(x);
     while (!pending.empty()) {
-      const std::uint32_t m = pending.back();
+      const auto [m, frame, steps] = pending.back();
       pending.pop_back();
-      for (const Capture& c : captures_[m]) {
-        if (!(c.start < at.frame || (c.start == at.frame && at.steps))) continue;
-        for (std::uint32_t x : c.targets) {
-          if (!add(x)) continue;
-          const std::vector<std::uint32_t>* more = live_of(x, d);
-          if (more == nullptr) return nullptr;
-          for (std::uint32_t y : *more) add(y);
+      const Node& n = nodes_[m];
+      if (n.parent >= 0) visit(std::uint32_t(n.parent), frame, steps);
+      for (std::uint32_t x : n.always) visit(x, frame, steps);
+      for (const Clip& c : n.clips) {
+        if (!(c.start < frame || (c.start == frame && steps))) continue;  // not started
+        if (c.released && c.end < frame) continue;                        // over, and holds nothing
+        for (std::uint32_t x : c.live) {
+          visit(x, frame, steps);
+          if (c.end < frame) visit(x, c.end, true);
         }
+        for (std::uint32_t x : c.captured) visit(x, c.start, true);
+        for (std::uint32_t x : n.always) visit(x, c.start, true);
+        if (c.warp) visit(m, c.start, true);
       }
     }
     std::sort(out.begin(), out.end());
-    return &cache_.emplace(key, std::move(out)).first->second;
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    out.erase(std::remove(out.begin(), out.end(), node), out.end());
+    return &cache_.emplace(from, std::move(out)).first->second;
   }
 
  private:
-  struct Capture {
-    std::int64_t start = 0;              // the clip's solved start, in frames
-    std::vector<std::uint32_t> targets;  // sorted, unique
+  struct Clip {
+    // The solved span, in frames.
+    std::int64_t start = std::numeric_limits<std::int64_t>::min();
+    std::int64_t end = std::numeric_limits<std::int64_t>::max();
+    bool released = false, warp = false;
+    std::vector<std::uint32_t> live, captured;  // what its reads target: sorted, unique
   };
-  const std::vector<std::uint32_t>* live_of(std::uint32_t node, ir::Diagnostics& d) {
-    auto it = live_cache_.find(node);
-    if (it == live_cache_.end()) it = live_cache_.emplace(node, live_.reached(node, d)).first;
-    return it->second ? &*it->second : nullptr;
-  }
+  struct Node {
+    std::int32_t parent = -1;
+    std::vector<std::uint32_t> always;  // the targets of its base values' and geometry's reads
+    std::vector<Clip> clips;            // those that bring a dependency
+  };
+  using State = std::tuple<std::uint32_t, std::int64_t, bool>;  // node, frame, steps applied
 
-  NodeReach live_;
-  std::vector<std::vector<Capture>> captures_;  // by node; empty when the package captures nothing
-  std::map<std::uint32_t, std::optional<std::vector<std::uint32_t>>> live_cache_;
-  std::map<std::tuple<std::uint32_t, std::int64_t, bool>, std::vector<std::uint32_t>> cache_;
+  NodeReach all_;
+  std::vector<Node> nodes_;  // empty: every query is about every instant
+  std::map<std::uint32_t, std::optional<std::vector<std::uint32_t>>> every_;
+  std::map<State, std::vector<std::uint32_t>> cache_;
 };
 
 /// RUNTIME_INPUT_IN_BAKED_SINK for each morph whose bake holds a value a runtime input reaches
@@ -443,6 +502,85 @@ bool check_morphs(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   return check_binding_times(pkg, *comp, morphs, d);
 }
 
+// ---------------------------------------------------------------- springs and morphs
+
+bool check_springs_before_morphs(const S::ScenePackage& pkg, ir::Diagnostics& d) {
+  const S::Composition* comp = pkg.composition();
+  const auto* nodes = comp ? comp->nodes() : nullptr;
+  const auto* tracks = comp ? comp->tracks() : nullptr;
+  const auto* reads = comp ? comp->reads() : nullptr;
+  if (nodes == nullptr || tracks == nullptr || reads == nullptr || reads->size() == 0) return true;
+  const std::uint32_t count = nodes->size();
+  std::vector<char> is_morph(count, 0);
+  bool any = false;
+  for (std::uint32_t i = 0; i < count; ++i) any = (is_morph[i] = morph_of(*nodes->Get(i)) != nullptr) || any;
+  if (!any) return true;
+
+  // What reaches what at any instant, made for the first spring track that has an
+  // expression. A package whose expressions or reads do not validate is
+  // validate_expressions' to refuse: nothing is said of it here.
+  std::optional<NodeReach> reach;
+  std::optional<Graph> graph;
+  std::vector<std::vector<std::uint32_t>> children;
+  std::vector<std::uint32_t> roots, targets;
+  bool ok = true;
+  for (std::uint32_t t = 0; t < tracks->size(); ++t) {
+    const S::Track& tr = *tracks->Get(t);
+    if (!tr.clips() || tr.node() >= count) continue;
+    std::int64_t spring = -1;
+    for (std::uint32_t c = 0; c < tr.clips()->size() && spring < 0; ++c)
+      if (tr.clips()->Get(c)->content_type() == S::ClipContent::Spring) spring = c;
+    if (spring < 0) continue;
+    roots.clear();
+    for (const S::Clip* clip : *tr.clips()) each_clip_root(*clip, [&](std::uint32_t o) { roots.push_back(o); });
+    if (const auto* props = nodes->Get(tr.node())->properties())
+      for (const S::Property* p : *props)
+        if (p->id() == tr.property() && p->value_type() == S::Value::ExprRef)
+          if (const auto* outputs = static_cast<const S::ExprRef*>(p->value())->outputs())
+            roots.insert(roots.end(), outputs->begin(), outputs->end());
+    if (roots.empty()) continue;
+    if (!reach) {
+      ir::Diagnostics unreported;
+      reach = NodeReach::of(pkg, unreported);
+      if (!reach) return true;
+      graph = from_schema(comp->expr());
+      children = children_of(*comp);
+    }
+    targets.clear();
+    for (std::uint32_t r : reads_of(*graph, roots)) add_targets(*reads->Get(r), children, targets);
+    std::int64_t read = -1, morph = -1;  // the first node read that is a morph or depends on one
+    for (std::size_t k = 0; k < targets.size() && morph < 0; ++k) {
+      const std::uint32_t x = targets[k];
+      if (is_morph[x]) {
+        read = morph = x;
+        break;
+      }
+      const auto reached = reach->reached(x, d);
+      if (!reached) return false;
+      const auto hit = std::find_if(reached->begin(), reached->end(), [&](std::uint32_t y) { return is_morph[y] != 0; });
+      if (hit == reached->end()) continue;
+      read = x;
+      morph = *hit;
+    }
+    if (morph < 0) continue;
+    const PropertyInfo* info = property_info(tr.property());
+    ir::Diagnostic& diag = d.add(
+        ir::code("BAKE_INPUT_UNAVAILABLE"),
+        "track " + std::to_string(t) + ", clip " + std::to_string(spring) + ": the Spring on " +
+            name_of(*comp, tr.node()) + "'s " + std::string(info ? info->name : "property") + " reads " +
+            name_of(*comp, std::uint32_t(read)) +
+            (read == morph ? ", a Morph" : ", which depends on " + name_of(*comp, std::uint32_t(morph)) + ", a Morph") +
+            "; springs are baked before morphs, so the spring cannot read it");
+    diag.node_id = nodes->Get(tr.node())->id();
+    if (const auto* p = tr.clips()->Get(std::uint32_t(spring))->provenance()) {
+      if (p->file()) diag.file = p->file()->str();
+      diag.line = p->line();
+    }
+    ok = false;
+  }
+  return ok;
+}
+
 // ---------------------------------------------------------------- the bake order
 
 std::optional<std::vector<std::vector<std::uint32_t>>> plan_morphs(const S::ScenePackage& pkg, ir::Diagnostics& d) {
@@ -459,65 +597,6 @@ std::optional<std::vector<std::vector<std::uint32_t>>> plan_morphs(const S::Scen
   std::optional<SampleReach> reach = SampleReach::of(pkg, d);
   if (!reach) return std::nullopt;
   const auto* solved = pkg.baked() ? pkg.baked()->solved() : nullptr;
-
-  // Springs bake before morphs. A spring's bake computes its own track (the target, and the
-  // value its predecessor ends at), so what it can read of the scene is what the expressions
-  // of that track read: none of it may be a morph, or depend on one at any instant.
-  bool ok = true;
-  if (const auto* tracks = comp->tracks()) {
-    std::optional<Graph> graph;  // made for the first spring track that has an expression
-    std::vector<std::vector<std::uint32_t>> children;
-    std::vector<std::uint32_t> roots, targets;
-    for (std::uint32_t t = 0; t < tracks->size(); ++t) {
-      const S::Track& tr = *tracks->Get(t);
-      if (!tr.clips() || tr.node() >= count) continue;
-      std::int64_t spring = -1;
-      for (std::uint32_t c = 0; c < tr.clips()->size() && spring < 0; ++c)
-        if (tr.clips()->Get(c)->content_type() == S::ClipContent::Spring) spring = c;
-      if (spring < 0) continue;
-      roots.clear();
-      for (const S::Clip* clip : *tr.clips()) each_clip_root(*clip, [&](std::uint32_t o) { roots.push_back(o); });
-      if (const auto* props = nodes->Get(tr.node())->properties())
-        for (const S::Property* p : *props)
-          if (p->id() == tr.property() && p->value_type() == S::Value::ExprRef)
-            if (const auto* outputs = static_cast<const S::ExprRef*>(p->value())->outputs())
-              roots.insert(roots.end(), outputs->begin(), outputs->end());
-      if (roots.empty()) continue;
-      if (!graph) {  // validated, with the reads: SampleReach::of
-        graph = from_schema(comp->expr());
-        children = children_of(*comp);
-      }
-      targets.clear();
-      for (std::uint32_t r : reads_of(*graph, roots)) add_targets(*comp->reads()->Get(r), children, targets);
-      std::int64_t read = -1, morph = -1;  // the first node read that is a morph or depends on one
-      for (std::size_t k = 0; k < targets.size() && morph < 0; ++k) {
-        const std::uint32_t x = targets[k];
-        const auto* reached = reach->of(x, Instant{}, d);
-        if (!reached) return std::nullopt;
-        const auto hit = slot[x] >= 0 ? reached->end()
-                                      : std::find_if(reached->begin(), reached->end(), [&](std::uint32_t y) { return slot[y] >= 0; });
-        if (slot[x] < 0 && hit == reached->end()) continue;
-        read = x;
-        morph = slot[x] >= 0 ? x : *hit;
-      }
-      if (morph < 0) continue;
-      const PropertyInfo* info = property_info(tr.property());
-      ir::Diagnostic& diag = d.add(
-          ir::code("BAKE_INPUT_UNAVAILABLE"),
-          "track " + std::to_string(t) + ", clip " + std::to_string(spring) + ": the Spring on " +
-              name_of(*comp, tr.node()) + "'s " + std::string(info ? info->name : "property") + " reads " +
-              name_of(*comp, std::uint32_t(read)) +
-              (read == morph ? ", a Morph" : ", which depends on " + name_of(*comp, std::uint32_t(morph)) + ", a Morph") +
-              "; springs are baked before morphs, so the spring cannot read it");
-      diag.node_id = nodes->Get(tr.node())->id();
-      if (const auto* p = tr.clips()->Get(std::uint32_t(spring))->provenance()) {
-        if (p->file()) diag.file = p->file()->str();
-        diag.line = p->line();
-      }
-      ok = false;
-    }
-  }
-  if (!ok) return std::nullopt;
 
   // What each morph waits for: the morphs among its endpoints, its parent and what they
   // depend on where the bake samples them: the source at the interval's start with the steps
@@ -602,6 +681,80 @@ struct Endpoint {
   std::array<double, kStyle> style{};
 };
 
+/// The root of the in-world card node `i` is drawn on, or -1 for a node drawn on the screen
+/// (scene.cpp's Preparer::node: the nearest node, from `i` up, that sets its embedding).
+std::int32_t card_of(const S::Composition& comp, std::uint32_t i) {
+  const auto* nodes = comp.nodes();
+  while (nodes->Get(i)->embedding() == S::Embedding::Inherit && nodes->Get(i)->parent() >= 0)
+    i = std::uint32_t(nodes->Get(i)->parent());
+  return nodes->Get(i)->embedding() == S::Embedding::PlanarInWorld ? std::int32_t(i) : -1;
+}
+
+/// The 2D affine the renderer draws node `i`'s points through (frame_snapshot.cpp): the 2D
+/// part of its world transform on the screen; on a card, of the local transforms from just
+/// below the card's root `card` down to `i`. The identity for `i` < 0 and for the card's root.
+std::array<double, 6> drawn_affine(const S::Composition& comp, const EvaluatedScene& scene, std::int32_t i,
+                                   std::int32_t card) {
+  if (i < 0) return {1, 0, 0, 1, 0, 0};
+  if (card < 0) return affine2(scene.nodes[std::size_t(i)].world);
+  Mat4 m = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  for (std::int32_t j = i; j != card; j = comp.nodes()->Get(std::uint32_t(j))->parent())
+    m = multiply(scene.nodes[std::size_t(j)].local, m);
+  return affine2(m);
+}
+
+/// The plane a card's content is drawn in, in the world: frame_snapshot.cpp places a card by
+/// its root's world transform, and the content has z = 0 there, so what reaches the picture is
+/// that transform's origin and its X and Y axes. Its Z axis does not: a card flattened along
+/// z, or stretched along it, draws the same plane.
+struct Plane {
+  std::array<double, 3> origin, x, y;
+  explicit Plane(const Mat4& w) : origin{w[12], w[13], w[14]}, x{w[0], w[1], w[2]}, y{w[4], w[5], w[6]} {}
+};
+double dot(const std::array<double, 3>& a, const std::array<double, 3>& b) {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+enum class Onto { Same, NoPlane, Apart };
+/// The 2D affine `out` from coordinates on the plane `from` to coordinates on the plane `to`,
+/// where the two are one plane in the world. NoPlane when `to`'s axes span no plane (one is
+/// zero, or they are parallel); Apart when `from` does not lie in `to`'s plane.
+///
+/// kInPlane is the largest part of a length that may stand out of the plane, along its unit
+/// normal: 1e-9. A product of some tens of transforms in doubles is off by about 1e-14 of its
+/// size, so two cards an author placed in one plane pass with five orders to spare; and what
+/// passes is displaced by less than 1e-9 of the extent drawn, four orders below the 2^-16 of
+/// the frame's height curves are flattened to. The measure is in world units against the unit
+/// normal, so no scale of either card along its own z changes the answer.
+Onto onto_plane(const Plane& from, const Plane& to, std::array<double, 6>& out) {
+  constexpr double kInPlane = 1e-9;
+  const double xx = dot(to.x, to.x), yy = dot(to.y, to.y), xy = dot(to.x, to.y);
+  std::array<double, 3> normal = {to.x[1] * to.y[2] - to.x[2] * to.y[1], to.x[2] * to.y[0] - to.x[0] * to.y[2],
+                                  to.x[0] * to.y[1] - to.x[1] * to.y[0]};
+  const double area = std::sqrt(dot(normal, normal));  // |x| |y| sin of the angle between the axes
+  if (!std::isfinite(area) || !(area > kInPlane * std::sqrt(xx) * std::sqrt(yy))) return Onto::NoPlane;
+  for (double& v : normal) v = v / area;
+  const std::array<double, 3> offset = {from.origin[0] - to.origin[0], from.origin[1] - to.origin[1],
+                                        from.origin[2] - to.origin[2]};
+  const double fx = std::sqrt(dot(from.x, from.x)), fy = std::sqrt(dot(from.y, from.y));
+  const double extent = std::sqrt(dot(offset, offset)) + fx + fy + std::sqrt(xx) + std::sqrt(yy);
+  if (!(std::fabs(dot(normal, from.x)) <= kInPlane * fx) || !(std::fabs(dot(normal, from.y)) <= kInPlane * fy) ||
+      !(std::fabs(dot(normal, offset)) <= kInPlane * extent))
+    return Onto::Apart;
+  // A vector of the plane in `to`'s coordinates: the least squares solution on its two axes
+  // (exact for a vector in the plane; what stands out of it, below kInPlane, is dropped).
+  const double det = xx * yy - xy * xy;  // area squared: not zero
+  auto coordinates = [&](const std::array<double, 3>& w) -> std::array<double, 2> {
+    const double wx = dot(to.x, w), wy = dot(to.y, w);
+    return {(yy * wx - xy * wy) / det, (xx * wy - xy * wx) / det};
+  };
+  const auto cx = coordinates(from.x), cy = coordinates(from.y), co = coordinates(offset);
+  out = {cx[0], cx[1], cy[0], cy[1], co[0], co[1]};
+  for (double v : out)
+    if (!std::isfinite(v)) return Onto::NoPlane;
+  return Onto::Same;
+}
+
 /// Node `x` of `scene` as an endpoint of the morph `node`.
 bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const EvaluatedScene& scene,
                    std::uint32_t node, std::uint32_t x, const char* which, Endpoint& out, ir::Diagnostics& d) {
@@ -626,20 +779,67 @@ bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const Ev
     }
     default: return invalid(d, comp, node, what + " has no control points to morph");
   }
-  // Into the morph's parent space: the endpoint's world, then the inverse of the parent's.
+  // Into the morph's parent space, in the two dimensions the renderer draws in: the endpoint
+  // through the affine it is drawn with, onto the morph's plane where it is drawn on another
+  // card, then back through the affine the morph's parent gives the morph (on a card whose
+  // root is the morph, none). Not through the inverse of a
+  // 4x4: a parent turned out of the plane, or flattened along z, still draws by its 2D part.
   const std::int32_t parent = comp.nodes()->Get(node)->parent();
-  const Mat4 m = parent < 0 ? n.world : multiply(inverse(scene.nodes[std::size_t(parent)].world), n.world);
-  const std::array<double, 6> a = affine2(m);
+  const std::int32_t card = card_of(comp, node), from = card_of(comp, x);
+  std::array<double, 6> a = drawn_affine(comp, scene, std::int32_t(x), from);
+  if (from != card) {
+    // Drawn in another plane than the morph's: onto the morph's, where the two coincide.
+    if (from < 0 || card < 0)
+      return report(d, ir::code("MORPH_ENDPOINT"), comp, node,
+                    what + " is drawn " + (from < 0 ? "on the screen" : "on the in-world card " + name_of(comp, std::uint32_t(from))) +
+                        ", and the morph " + (card < 0 ? "on the screen" : "on the in-world card " + name_of(comp, std::uint32_t(card))) +
+                        ". A camera places a card on the screen, so the two have no fixed relation: put the morph "
+                        "and its endpoints on the screen together, or on cards in one plane.");
+    // A morph that is its own card's root is placed in the world by its own transform, and
+    // nothing of the morph's own is baked (it applies on top of the baked points, when the
+    // morph is drawn, like any path's; and no check of the bake looks at it). Its points are
+    // baked in the plane its parent's frame gives it, the world's for a root: the card's
+    // placement without the morph's own transform.
+    const bool own = card == std::int32_t(node);
+    const Mat4 to = !own          ? scene.nodes[std::size_t(card)].world
+                    : parent >= 0 ? scene.nodes[std::size_t(parent)].world
+                                  : Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const std::string where =
+        !own          ? "on the in-world card " + name_of(comp, std::uint32_t(card))
+        : parent >= 0 ? "as an in-world card of its own, in the frame of " + name_of(comp, std::uint32_t(parent)) +
+                            " (its own transform applies after the bake)"
+                      : "as an in-world card of its own, in the world's frame (its own transform applies after the bake)";
+    std::array<double, 6> c;
+    const Onto onto = onto_plane(Plane(scene.nodes[std::size_t(from)].world), Plane(to), c);
+    if (onto != Onto::Same)
+      return report(d, ir::code("MORPH_ENDPOINT"), comp, node,
+                    what + " is drawn on the in-world card " + name_of(comp, std::uint32_t(from)) +
+                        ", and the morph " + where +
+                        (onto == Onto::Apart
+                             ? ": at the morph's instant the two do not lie in one plane. A morph is drawn in one "
+                               "plane: put its endpoints on cards that lie in it."
+                             : ": at the morph's instant that frame spans no plane (its X and Y axes are zero or "
+                               "parallel there), so nothing can be placed in it."));
+    a = {c[0] * a[0] + c[2] * a[1], c[1] * a[0] + c[3] * a[1], c[0] * a[2] + c[2] * a[3],
+         c[1] * a[2] + c[3] * a[3], c[0] * a[4] + c[2] * a[5] + c[4], c[1] * a[4] + c[3] * a[5] + c[5]};
+  }
+  const std::array<double, 6> b = drawn_affine(comp, scene, card == std::int32_t(node) ? -1 : parent, card);
+  const double det = b[0] * b[3] - b[1] * b[2];
+  if (det == 0 || !std::isfinite(det))
+    return invalid(d, comp, node,
+                   what + " has no place in the morph's parent space at the morph's instant: the 2D transform " +
+                       name_of(comp, std::uint32_t(parent)) + " draws its content with cannot be inverted there");
   for (std::size_t k = 0; k + 1 < path.points.size(); k += 2) {
     const double px = path.points[k], py = path.points[k + 1];
-    path.points[k] = a[0] * px + a[2] * py + a[4];
-    path.points[k + 1] = a[1] * px + a[3] * py + a[5];
+    const double qx = a[0] * px + a[2] * py + a[4] - b[4], qy = a[1] * px + a[3] * py + a[5] - b[5];
+    path.points[k] = (b[3] * qx - b[2] * qy) / det;
+    path.points[k + 1] = (b[0] * qy - b[1] * qx) / det;
   }
   for (double v : path.points)
     if (!std::isfinite(v))
       return invalid(d, comp, node,
                      what + " has no finite place in the morph's parent space at the morph's instant: a point or "
-                            "its transform is not finite, or the parent's transform cannot be inverted there");
+                            "a transform it is drawn through is not finite");
   out.points = curve::manim_points(path);
   const std::array<double, 4>& fill = n[S::PropertyId::FillColor];
   const std::array<double, 4>& stroke = n[S::PropertyId::StrokeColor];

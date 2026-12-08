@@ -99,7 +99,9 @@ name = "venv"
 version = "1"
 kind = "venv"
 python = "python"
-packages = ["pytest==9.2.0", "numpy==2.5.5", "flatbuffers==25.12.19"]
+# networkx and scipy: palladion.graph calls them for Manim's graph layouts (C3 V8), at build only and
+# imported on first use; the pins are the versions the layout goldens were generated under.
+packages = ["pytest==9.2.0", "numpy==2.5.5", "flatbuffers==25.12.19", "networkx==3.7", "scipy==1.18.1"]
 prefix_path = false
 path = ["bin"]            # on PATH as a directory: a venv's python found through a symlink is not the venv
 

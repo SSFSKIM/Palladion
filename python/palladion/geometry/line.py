@@ -1,0 +1,324 @@
+"""Lines, arrows, vectors, elbows and angles (C3 V4; AD4).
+
+Ported from `manim/mobject/geometry/line.py` of Manim CE 0.20.1 (MIT; licences in this
+directory, NOTICE.md), operation for operation: a `Line` is one cubic curve with its
+handles at thirds (or an `ArcBetweenPoints` when `path_arc` is not zero), shortened at
+both ends by `buff` by proportion of its curves; an `Arrow` adds a tip whose length is
+at most a quarter of the line's and narrows its stroke on short arrows.
+
+Generated pieces are keyed from the parent's key (Z4): an arrow's tips `"tip"` and
+`"start_tip"` (`arc.py`), an angle's dot `"dot"`. `DashedLine` lands with the dash
+property (V4's second milestone).
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from palladion.mobject import Mobject, VGroup, VMobject
+from palladion.theme.colors import WHITE
+from palladion.theme.constants import (DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, DEGREES, LARGE_BUFF, LEFT,
+                                       MED_SMALL_BUFF, ORIGIN, RIGHT, UP)
+
+from ._space import angle_of_vector, line_intersection, normalize
+from .arc import Arc, ArcBetweenPoints, Dot, TipableVMobject
+from .tips import ArrowTriangleFilledTip
+
+
+def _without_key(kwargs: dict) -> dict:
+    """The style keywords for a construction aid that is not itself drawn."""
+    return {k: v for k, v in kwargs.items() if k != "key"}
+
+
+class Line(TipableVMobject):
+    """A straight path from `start` to `end` (points, or mobjects met at their boundary)."""
+
+    def __init__(self, start=LEFT, end=RIGHT, buff: float = 0, path_arc: float = 0, **kwargs) -> None:
+        self.dim = 3
+        self.buff = buff
+        self.path_arc = path_arc
+        self._set_start_and_end_attrs(start, end)
+        super().__init__(**kwargs)
+
+    def generate_points(self) -> None:
+        self.set_points_by_ends(start=self.start, end=self.end, buff=self.buff, path_arc=self.path_arc)
+
+    def set_points_by_ends(self, start, end, buff: float = 0, path_arc: float = 0) -> None:
+        self._set_start_and_end_attrs(start, end)
+        if path_arc:
+            arc = ArcBetweenPoints(self.start, self.end, angle=self.path_arc)
+            self._set_points(arc.points)
+        else:
+            self.set_points_as_corners(np.asarray([self.start, self.end]))
+        self._account_for_buff(buff)
+
+    def init_points(self) -> None:
+        self.generate_points()
+
+    def _account_for_buff(self, buff: float) -> None:
+        if buff <= 0:
+            return
+        length = self.get_length() if self.path_arc == 0 else self.get_arc_length()
+        if length < 2 * buff:
+            return
+        buff_proportion = buff / length
+        self._become_partial(self, buff_proportion, 1 - buff_proportion)
+
+    def _set_start_and_end_attrs(self, start, end) -> None:
+        # A mobject is met at its boundary in the direction of the other end.
+        rough_start = self._pointify(start)
+        rough_end = self._pointify(end)
+        vect = normalize(rough_end - rough_start)
+        self.start = self._pointify(start, vect)
+        self.end = self._pointify(end, -vect)
+
+    def _pointify(self, mob_or_point, direction=None) -> np.ndarray:
+        if isinstance(mob_or_point, Mobject):
+            mob = mob_or_point
+            if direction is None:
+                return mob.get_center()
+            return mob.get_boundary_point(direction)
+        return np.array(mob_or_point)
+
+    def set_path_arc(self, new_value: float) -> None:
+        self.path_arc = new_value
+        self.init_points()
+
+    def put_start_and_end_on(self, start, end):
+        curr_start, curr_end = self.get_start_and_end()
+        if np.all(curr_start == curr_end):
+            self.start = np.asarray(start)
+            self.end = np.asarray(end)
+            self.generate_points()
+        return super().put_start_and_end_on(start, end)
+
+    def get_vector(self) -> np.ndarray:
+        return self.get_end() - self.get_start()
+
+    def get_unit_vector(self) -> np.ndarray:
+        return normalize(self.get_vector())
+
+    def get_angle(self) -> float:
+        return angle_of_vector(self.get_vector())
+
+    def get_projection(self, point) -> np.ndarray:
+        start = self.get_start()
+        end = self.get_end()
+        unit_vect = normalize(end - start)
+        return start + float(np.dot(point - start, unit_vect)) * unit_vect
+
+    def get_slope(self) -> float:
+        return float(np.tan(self.get_angle()))
+
+    def set_angle(self, angle: float, about_point=None):
+        if about_point is None:
+            about_point = self.get_start()
+        self.rotate(angle - self.get_angle(), about_point=about_point)
+        return self
+
+    def set_length(self, length: float):
+        scale_factor = length / self.get_length()
+        return self.scale(scale_factor)
+
+
+class TangentLine(Line):
+    """A line of `length` tangent to `vmob` at proportion `alpha`, from a chord of `2 · d_alpha`."""
+
+    def __init__(self, vmob, alpha: float, length: float = 1, d_alpha: float = 1e-6, **kwargs) -> None:
+        self.length = length
+        self.d_alpha = d_alpha
+        da = self.d_alpha
+        a1 = np.clip(alpha - da, 0, 1)
+        a2 = np.clip(alpha + da, 0, 1)
+        super().__init__(vmob.point_from_proportion(a1), vmob.point_from_proportion(a2), **kwargs)
+        self.scale(self.length / self.get_length())
+
+
+class Elbow(VMobject):
+    """Two sides of a square of `width`, turned by `angle`: a right-angle mark."""
+
+    def __init__(self, width: float = 0.2, angle: float = 0, **kwargs) -> None:
+        self.angle = angle
+        super().__init__(**kwargs)
+        self.set_points_as_corners(np.array([UP, UP + RIGHT, RIGHT]))
+        self.scale_to_fit_width(width, about_point=ORIGIN)
+        self.rotate(self.angle, about_point=ORIGIN)
+
+
+class Arrow(Line):
+    def __init__(self, *args, stroke_width: float = 6, buff: float = MED_SMALL_BUFF,
+                 max_tip_length_to_length_ratio: float = 0.25, max_stroke_width_to_length_ratio: float = 5,
+                 **kwargs) -> None:
+        self.max_tip_length_to_length_ratio = max_tip_length_to_length_ratio
+        self.max_stroke_width_to_length_ratio = max_stroke_width_to_length_ratio
+        tip_shape = kwargs.pop("tip_shape", ArrowTriangleFilledTip)
+        super().__init__(*args, buff=buff, stroke_width=stroke_width, **kwargs)
+        # Kept so that the stroke can narrow and widen back as the arrow is scaled.
+        self.initial_stroke_width = self.stroke_width
+        self.add_tip(tip_shape=tip_shape)
+        self._set_stroke_width_from_length()
+
+    def scale(self, factor: float, scale_tips: bool = False, **kwargs):
+        """Scales the line; the tips keep their size unless `scale_tips`."""
+        if self.get_length() == 0:
+            return self
+        if scale_tips:
+            super().scale(factor, **kwargs)
+            self._set_stroke_width_from_length()
+            return self
+        has_tip = self.has_tip()
+        has_start_tip = self.has_start_tip()
+        if has_tip or has_start_tip:
+            old_tips = self.pop_tips()
+        super().scale(factor, **kwargs)
+        self._set_stroke_width_from_length()
+        if has_tip:
+            self.add_tip(tip=old_tips[0])
+        if has_start_tip:
+            self.add_tip(tip=old_tips[1], at_start=True)
+        return self
+
+    def get_normal_vector(self) -> np.ndarray:
+        p0, p1, p2 = self.tip.get_start_anchors()[:3]
+        return normalize(np.cross(p2 - p1, p1 - p0))
+
+    def reset_normal_vector(self):
+        self.normal_vector = self.get_normal_vector()
+        return self
+
+    def get_default_tip_length(self) -> float:
+        max_ratio = self.max_tip_length_to_length_ratio
+        return min(self.tip_length, max_ratio * self.get_length())
+
+    def _set_stroke_width_from_length(self):
+        max_ratio = self.max_stroke_width_to_length_ratio
+        self.set_stroke(width=min(self.initial_stroke_width, max_ratio * self.get_length()), family=False)
+        return self
+
+
+class Vector(Arrow):
+    """An arrow from the origin."""
+
+    def __init__(self, direction=RIGHT, buff: float = 0, **kwargs) -> None:
+        self.buff = buff
+        if len(direction) == 2:
+            direction = np.hstack([direction, 0])
+        super().__init__(ORIGIN, direction, buff=buff, **kwargs)
+
+    def coordinate_label(self, integer_labels: bool = True, n_dim: int = 2, color=None, **kwargs):
+        from palladion import vocabulary
+
+        Matrix = getattr(vocabulary, "Matrix", None)
+        if Matrix is None:
+            raise NotImplementedError("Vector.coordinate_label is not available yet: it makes a Matrix, which "
+                                      "waits for V6")
+        vect = np.array(self.get_end())
+        if integer_labels:
+            vect = np.round(vect).astype(int)
+        vect = vect[:n_dim]
+        vect = vect.reshape((n_dim, 1))
+        label = Matrix(vect, **kwargs)
+        label.scale(LARGE_BUFF - 0.2)
+        shift_dir = np.array(self.get_end())
+        if shift_dir[0] >= 0:  # pointing right
+            shift_dir -= label.get_left() + DEFAULT_MOBJECT_TO_MOBJECT_BUFFER * LEFT
+        else:  # pointing left
+            shift_dir -= label.get_right() + DEFAULT_MOBJECT_TO_MOBJECT_BUFFER * RIGHT
+        label.shift(shift_dir)
+        if color is not None:
+            label.set_color(color)
+        return label
+
+
+class DoubleArrow(Arrow):
+    def __init__(self, *args, **kwargs) -> None:
+        if "tip_shape_end" in kwargs:
+            kwargs["tip_shape"] = kwargs.pop("tip_shape_end")
+        tip_shape_start = kwargs.pop("tip_shape_start", ArrowTriangleFilledTip)
+        super().__init__(*args, **kwargs)
+        self.add_tip(at_start=True, tip_shape=tip_shape_start)
+
+
+class Angle(VMobject):
+    """The arc (or, with `elbow`, the corner) marking the angle between two lines,
+    in the quadrant `quadrant` picks; `dot` adds a dot keyed `child_key("dot")`."""
+
+    def __init__(self, line1, line2, radius: float | None = None, quadrant=(1, 1), other_angle: bool = False,
+                 dot: bool = False, dot_radius: float | None = None, dot_distance: float = 0.55, dot_color=WHITE,
+                 elbow: bool = False, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self.lines = (line1, line2)
+        self.quadrant = quadrant
+        self.dot_distance = dot_distance
+        self.elbow = elbow
+        inter = line_intersection([line1.get_start(), line1.get_end()], [line2.get_start(), line2.get_end()])
+        if radius is None:
+            if quadrant[0] == 1:
+                dist_1 = np.linalg.norm(line1.get_end() - inter)
+            else:
+                dist_1 = np.linalg.norm(line1.get_start() - inter)
+            if quadrant[1] == 1:
+                dist_2 = np.linalg.norm(line2.get_end() - inter)
+            else:
+                dist_2 = np.linalg.norm(line2.get_start() - inter)
+            if np.minimum(dist_1, dist_2) < 0.6:
+                radius = (2 / 3) * np.minimum(dist_1, dist_2)
+            else:
+                radius = 0.4
+        else:
+            self.radius = radius
+        anchor_angle_1 = inter + quadrant[0] * radius * line1.get_unit_vector()
+        anchor_angle_2 = inter + quadrant[1] * radius * line2.get_unit_vector()
+        aid = _without_key(kwargs)
+        if elbow:
+            anchor_middle = (inter + quadrant[0] * radius * line1.get_unit_vector()
+                             + quadrant[1] * radius * line2.get_unit_vector())
+            angle_mobject = Elbow(**aid)
+            angle_mobject.set_points_as_corners(np.array([anchor_angle_1, anchor_middle, anchor_angle_2]))
+        else:
+            angle_1 = angle_of_vector(anchor_angle_1 - inter)
+            angle_2 = angle_of_vector(anchor_angle_2 - inter)
+            if not other_angle:
+                start_angle = angle_1
+                if angle_2 > angle_1:
+                    angle_fin = angle_2 - angle_1
+                else:
+                    angle_fin = 2 * np.pi - (angle_1 - angle_2)
+            else:
+                start_angle = angle_1
+                if angle_2 < angle_1:
+                    angle_fin = -angle_1 + angle_2
+                else:
+                    angle_fin = -2 * np.pi + (angle_2 - angle_1)
+            self.angle_value = angle_fin
+            angle_mobject = Arc(radius=radius, angle=self.angle_value, start_angle=start_angle, arc_center=inter,
+                                **aid)
+            if dot:
+                if dot_radius is None:
+                    dot_radius = radius / 10
+                else:
+                    self.dot_radius = dot_radius
+                right_dot = Dot(ORIGIN, radius=dot_radius, color=dot_color, key=self.child_key("dot"))
+                dot_anchor = (inter + (angle_mobject.get_center() - inter)
+                              / np.linalg.norm(angle_mobject.get_center() - inter) * radius * dot_distance)
+                right_dot.move_to(dot_anchor)
+                self.add(right_dot)
+        self._set_points(angle_mobject.points)
+
+    def get_lines(self) -> VGroup:
+        return VGroup(*self.lines)
+
+    def get_value(self, degrees: bool = False) -> float:
+        return self.angle_value / DEGREES if degrees else self.angle_value
+
+    @staticmethod
+    def from_three_points(A, B, C, **kwargs) -> Angle:
+        return Angle(Line(B, A), Line(B, C), **kwargs)
+
+
+class RightAngle(Angle):
+    def __init__(self, line1, line2, length: float | None = None, **kwargs) -> None:
+        super().__init__(line1, line2, radius=length, elbow=True, **kwargs)
+
+
+__all__ = ["Line", "TangentLine", "Elbow", "Arrow", "Vector", "DoubleArrow", "Angle", "RightAngle"]

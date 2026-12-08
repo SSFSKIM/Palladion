@@ -1,0 +1,455 @@
+// palladion: the native command line (C1 FD14; owner K9). A client of palladiond for everything
+// that starts from a .pldn, with no Python; it never renders in process (the daemon owns the
+// device, the pipelines and the caches, and one rendering executable keeps FD6's build id true).
+//
+//   palladion render <package> [--preset NAME] [--size WxH] [--out DIR] [--frames LIST]
+//                    [--no-reuse] [--entity]
+//   palladion sheet  <package> [--preset NAME] [--size WxH] [--out PNG]
+//   palladion keys   <package> --preset NAME [--size WxH] --frames FILE
+//   palladion lint   <package>
+//   palladion dump   <package> [--out FILE] [--frames LIST]
+//   palladion blobs  <package>
+//   palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--size WxH]
+//   palladion blob-root
+//   palladion daemon start|stop|status [--wait SECONDS]
+//
+// render writes raw frames to DIR/frames/ and DIR/frames.json (default <package>.render/).
+// keys prints {"render_epoch", "preset_key", "frames": [{"frame": <descriptor>, "frame_key",
+// "render_key"}]} and renders nothing; FILE holds a JSON array of frame descriptors
+// {"v": 1, "frame": <index on the package's frame grid>} (fields are added, never changed).
+// blobs prints {"store", "blobs": [{"id", "size", "role", "present", "stored"}]}: every blob
+// the package names, looked up in the blob store. LIST is frames and ranges: 0,5,10-20.
+// Every command takes --blob-root DIR, the blob store (default: C6's, default_blob_root());
+// blob-root prints the root a command would send, and starts no daemon.
+// pick renders frame N with the entity buffer and prints, per output pixel X,Y (from the
+// top-left), what drew it: {"frame", "width", "height", "picked": [{"x", "y", "entity", "node",
+// "node_id", "type", "key", "sub_element", "file", "line"}]}; entity 0 (node -1) is background.
+//
+// Exit status: 0 done; 1 a job reported an error; 2 a usage error; 3 the daemon could not be
+// reached or lost the job (the message, the client's own, names the socket, the build id and
+// what recovers it).
+#include <signal.h>
+#include <unistd.h>
+
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include <flatbuffers/flatbuffers.h>
+
+#include "args.h"
+#include "json.h"
+#include "palladion/daemon/cli/client.h"
+#include "palladion/daemon/jobs/schema_id.h"
+#include "palladion/daemon/jobs/wire/jobs_generated.h"
+
+namespace cli = palladion::daemon::cli;
+namespace W = palladion::daemon::jobs::wire;
+namespace fs = std::filesystem;
+
+namespace {
+
+constexpr int kOk = 0, kError = 1, kUsage = 2, kDaemon = 3;
+
+const char* kUsageText =
+    "usage: palladion render <package> [--preset NAME] [--size WxH] [--out DIR] [--frames LIST] [--no-reuse] "
+    "[--entity]\n"
+    "       palladion sheet  <package> [--preset NAME] [--size WxH] [--out PNG]\n"
+    "       palladion keys   <package> --preset NAME [--size WxH] --frames FILE\n"
+    "       palladion lint   <package>\n"
+    "       palladion dump   <package> [--out FILE] [--frames LIST]\n"
+    "       palladion blobs  <package>\n"
+    "       palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--size WxH]\n"
+    "       palladion blob-root\n"
+    "       palladion daemon start|stop|status [--wait SECONDS]\n";
+
+struct Usage : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+
+struct Args {
+  std::string command, sub;
+  fs::path package, out, frames_file, blob_root;
+  std::string preset = "preview", frames;
+  std::uint32_t width = 0, height = 0;
+  bool reuse = true, entity = false, preset_given = false;
+  double wait = 10;
+  std::int64_t frame = -1;
+  std::vector<std::uint32_t> at;  // x, y pairs
+};
+
+std::uint32_t positive(const std::string& s, const std::string& what) {
+  const std::optional<std::int64_t> v = cli::args::whole(s);
+  if (v && *v > 0 && *v < (1L << 20)) return std::uint32_t(*v);
+  throw Usage(what + " takes a positive number, got " + s);
+}
+
+Args parse(int argc, char** argv) {
+  Args a;
+  std::vector<std::string> pos;
+  for (int i = 1; i < argc; ++i) {
+    const std::string s = argv[i];
+    auto value = [&]() -> std::string {
+      if (i + 1 >= argc) throw Usage(s + " needs a value");
+      return argv[++i];
+    };
+    if (s == "--preset") a.preset = value(), a.preset_given = true;
+    else if (s == "--size") {
+      const std::string v = value();
+      const auto x = v.find('x');
+      if (x == std::string::npos) throw Usage("--size takes WxH, got " + v);
+      a.width = positive(v.substr(0, x), "--size");
+      a.height = positive(v.substr(x + 1), "--size");
+    } else if (s == "--out") a.out = value();
+    else if (s == "--blob-root") a.blob_root = value();
+    else if (s == "--frame") {
+      const std::string v = value();
+      const std::optional<std::int64_t> f = cli::args::whole(v);
+      if (!f) throw Usage("--frame takes a frame number, got " + v);
+      a.frame = *f;
+    } else if (s == "--at") {
+      const std::string v = value();
+      const auto p = cli::args::point(v);
+      if (!p) throw Usage("--at takes a pixel X,Y (whole numbers), got " + v);
+      a.at.push_back(p->first);
+      a.at.push_back(p->second);
+    }
+    else if (s == "--frames") a.frames = value();
+    else if (s == "--no-reuse") a.reuse = false;
+    else if (s == "--entity") a.entity = true;
+    else if (s == "--wait") {
+      const std::string v = value();
+      const std::optional<double> w = cli::args::seconds(v);
+      if (!w) throw Usage("--wait takes a non-negative number of seconds, got " + v);
+      a.wait = *w;
+    } else if (s == "-h" || s == "--help") throw Usage("");
+    else if (s.rfind("--", 0) == 0) throw Usage("unknown option " + s);
+    else pos.push_back(s);
+  }
+  if (pos.empty()) throw Usage("");
+  a.command = pos[0];
+  if (a.command == "blob-root") {
+    if (pos.size() != 1) throw Usage("palladion blob-root takes no argument");
+  } else if (a.command == "daemon") {
+    if (pos.size() != 2) throw Usage("palladion daemon takes start, stop or status");
+    a.sub = pos[1];
+  } else if (a.command == "render" || a.command == "sheet" || a.command == "keys" || a.command == "lint" ||
+             a.command == "dump" || a.command == "blobs" || a.command == "pick") {
+    if (pos.size() != 2) throw Usage("palladion " + a.command + " takes one package");
+    a.package = fs::absolute(pos[1]).lexically_normal();
+  } else {
+    throw Usage("unknown command " + a.command);
+  }
+  return a;
+}
+
+std::vector<std::int64_t> frame_list(const std::string& text) {
+  std::string error;
+  std::optional<std::vector<std::int64_t>> out = cli::args::frame_list(text, error);
+  if (!out) throw Usage(error);
+  return std::move(*out);
+}
+
+// The hash of the package a request means (Y8: fixed by the request, not by the file later).
+// Empty for a file that is not a built package: the daemon then says what is wrong with it.
+std::string package_hash(const Args& a) {
+  std::string error;
+  return cli::args::package_hash(a.package, error).value_or("");
+}
+
+// The descriptors of a keys request's frames file, in order.
+// A descriptor's frame from its literal as written (a double has already rounded 1e-400 to 0).
+std::optional<std::int64_t> descriptor_frame(const cli::json::Value& fr) {
+  if (fr.type != cli::json::Value::Type::Number) return std::nullopt;
+  return cli::args::integer(fr.text);
+}
+
+std::vector<cli::json::Value> descriptors(const fs::path& file) {
+  std::ifstream f(file);
+  if (!f) throw Usage("cannot read the frames file " + file.string());
+  std::stringstream ss;
+  ss << f.rdbuf();
+  std::string error;
+  std::optional<cli::json::Value> v = cli::json::parse(ss.str(), error);
+  if (!v) throw Usage(file.string() + ": " + error);
+  if (v->type != cli::json::Value::Type::Array) throw Usage(file.string() + ": a JSON array of frame descriptors");
+  for (const auto& d : v->items) {
+    const auto* ver = d.get("v");
+    const auto* fr = d.get("frame");
+    if (d.type != cli::json::Value::Type::Object || !ver || ver->type != cli::json::Value::Type::Number ||
+        ver->number != 1 || !fr || !descriptor_frame(*fr))
+      throw Usage(file.string() + ": each descriptor is {\"v\": 1, \"frame\": <integer>}");
+  }
+  return v->items;
+}
+
+std::string escape(const std::string& s) {
+  std::string o = "\"";
+  for (char c : s) {
+    if (c == '"' || c == '\\') o += '\\', o += c;
+    else if (static_cast<unsigned char>(c) < 0x20) {
+      char b[8];
+      std::snprintf(b, sizeof b, "\\u%04x", c);
+      o += b;
+    } else o += c;
+  }
+  return o + "\"";
+}
+
+// A descriptor written back as it was given, with its fields in the order of the file's keys.
+std::string write_json(const cli::json::Value& v) {
+  using T = cli::json::Value::Type;
+  switch (v.type) {
+    case T::Null: return "null";
+    case T::Bool: return v.boolean ? "true" : "false";
+    case T::Number: return v.text;
+    case T::String: return escape(v.text);
+    case T::Array: {
+      std::string o = "[";
+      for (std::size_t i = 0; i < v.items.size(); ++i) o += (i ? ", " : "") + write_json(v.items[i]);
+      return o + "]";
+    }
+    case T::Object: {
+      std::string o = "{";
+      bool first = true;
+      for (const auto& [k, x] : v.fields) o += (first ? "" : ", ") + escape(k) + ": " + write_json(x), first = false;
+      return o + "}";
+    }
+  }
+  return "null";
+}
+
+// The outcome's diagnostics, printed as file:line: severity CODE: message (fix); true when ok.
+bool print_outcome(const W::Outcome* o) {
+  if (o && o->diagnostics())
+    for (const auto* d : *o->diagnostics()) {
+      std::string error;
+      auto v = cli::json::parse(d->string_view(), error);
+      if (!v) {
+        std::fprintf(stderr, "%s\n", d->c_str());
+        continue;
+      }
+      auto str = [&](const char* k) { const auto* x = v->get(k); return x ? x->text : std::string(); };
+      const auto* line = v->get("line");
+      std::string where = str("file").empty() ? "" : str("file") + ":" + (line ? line->text : "0") + ": ";
+      std::fprintf(stderr, "%s%s %s: %s%s\n", where.c_str(), str("severity").c_str(), str("code").c_str(),
+                   str("message").c_str(), str("fix").empty() ? "" : (" (" + str("fix") + ")").c_str());
+    }
+  return o && o->ok();
+}
+
+template <class T>
+const T* reply_as(const cli::Reply& r) {
+  flatbuffers::Verifier v(r.payload.data(), r.payload.size());
+  if (!v.VerifyBuffer<T>(nullptr)) throw cli::DaemonError("the daemon's reply does not verify");
+  return flatbuffers::GetRoot<T>(r.payload.data());
+}
+// The reply must outlive the table read from it.
+template <class T>
+const T* reply_as(const cli::Reply&&) = delete;
+
+flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& b, const Args& a) {
+  return W::CreateRenderSettingsDirect(b, a.preset.c_str(), a.width, a.height);
+}
+
+fs::path project_of(const fs::path& p) {
+  for (fs::path d = p.parent_path(); !d.empty(); d = d.parent_path()) {
+    if (fs::exists(d / ".git")) return d;
+    if (d == d.parent_path()) break;
+  }
+  return p.parent_path();
+}
+
+std::vector<std::uint8_t> bytes(flatbuffers::FlatBufferBuilder& b) {
+  return {b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize()};
+}
+
+int render(cli::Client& c, const Args& a) {
+  const fs::path out = a.out.empty() ? fs::path(a.package.string() + ".render") : fs::absolute(a.out);
+  const std::vector<std::int64_t> frames = a.frames.empty() ? std::vector<std::int64_t>{} : frame_list(a.frames);
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateRenderRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
+                                        out.c_str(), &frames, a.reuse, a.entity, package_hash(a).c_str()));
+  const cli::Reply reply = c.call("render", bytes(b));
+  const auto* r = reply_as<W::RenderReply>(reply);
+  const bool ok = print_outcome(r->outcome());
+  if (ok)
+    std::printf("rendered %llu of %llu frames (%llu reused) at %ux%u on %s into %s; typeset calls %llu, backend "
+                "errors %u\n",
+                (unsigned long long)r->rendered(), (unsigned long long)r->frames(), (unsigned long long)r->reused(),
+                r->width(), r->height(), r->device() ? r->device()->c_str() : "", out.c_str(),
+                (unsigned long long)r->typeset_calls(), r->backend_errors());
+  return ok && r->backend_errors() == 0 ? kOk : kError;
+}
+
+int sheet(cli::Client& c, const Args& a) {
+  const fs::path out = a.out.empty() ? fs::path(a.package.string() + ".sheet.png") : fs::absolute(a.out);
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateSheetRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
+                                       out.c_str(), 12, 4, 480, package_hash(a).c_str()));
+  const cli::Reply reply = c.call("sheet", bytes(b));
+  const auto* r = reply_as<W::SheetReply>(reply);
+  const bool ok = print_outcome(r->outcome());
+  if (ok) std::printf("%s\n", out.c_str());
+  return ok && r->backend_errors() == 0 ? kOk : kError;
+}
+
+int keys(cli::Client& c, const Args& a) {
+  if (!a.preset_given) throw Usage("palladion keys needs --preset");
+  if (a.frames.empty()) throw Usage("palladion keys needs --frames FILE");
+  const std::vector<cli::json::Value> ds = descriptors(a.frames);
+  std::vector<std::int64_t> frames;
+  for (const auto& d : ds) frames.push_back(*descriptor_frame(*d.get("frame")));
+  if (frames.empty()) {
+    std::printf("{\"render_epoch\": null, \"preset_key\": null, \"frames\": []}\n");
+    return kOk;
+  }
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateKeysRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
+                                      &frames, package_hash(a).c_str()));
+  const cli::Reply reply = c.call("keys", bytes(b));
+  const auto* r = reply_as<W::KeysReply>(reply);
+  if (!print_outcome(r->outcome())) return kError;
+  if (!r->frame_keys() || !r->render_keys() || r->frame_keys()->size() != ds.size() || r->render_keys()->size() != ds.size())
+    throw cli::DaemonError("the keys reply does not hold one key per frame");
+  std::string o = "{\"render_epoch\": " + escape(r->render_epoch()->str()) + ", \"preset_key\": " +
+                  escape(r->preset_key()->str()) + ", \"frames\": [";
+  for (std::size_t i = 0; i < ds.size(); ++i)
+    o += std::string(i ? ", " : "") + "{\"frame\": " + write_json(ds[i]) + ", \"frame_key\": " +
+         escape(r->frame_keys()->Get(std::uint32_t(i))->str()) + ", \"render_key\": " +
+         escape(r->render_keys()->Get(std::uint32_t(i))->str()) + "}";
+  std::printf("%s]}\n", o.c_str());
+  return kOk;
+}
+
+int lint(cli::Client& c, const Args& a) {
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateLintRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(),
+                                      package_hash(a).c_str()));
+  const cli::Reply reply = c.call("lint", bytes(b));
+  const auto* r = reply_as<W::LintReply>(reply);
+  const bool ok = print_outcome(r->outcome());
+  std::printf("lint: %u error(s), %u warning(s)\n", r->errors(), r->warnings());
+  return ok ? kOk : kError;
+}
+
+int dump(cli::Client& c, const Args& a) {
+  const fs::path out = a.out.empty() ? fs::path(a.package.string() + ".layout.json") : fs::absolute(a.out);
+  const std::vector<std::int64_t> frames = a.frames.empty() ? std::vector<std::int64_t>{} : frame_list(a.frames);
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateDumpRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), out.c_str(),
+                                      &frames, package_hash(a).c_str()));
+  const cli::Reply reply = c.call("dump", bytes(b));
+  const auto* r = reply_as<W::DumpReply>(reply);
+  const bool ok = print_outcome(r->outcome());
+  if (ok) std::printf("%s\n", out.c_str());
+  return ok ? kOk : kError;
+}
+
+int blobs(cli::Client& c, const Args& a) {
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateBlobsRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(),
+                                       package_hash(a).c_str()));
+  const cli::Reply reply = c.call("blobs", bytes(b));
+  const auto* r = reply_as<W::BlobsReply>(reply);
+  if (!print_outcome(r->outcome())) return kError;
+  std::string o = "{\"store\": " + escape(r->store()->str()) + ", \"blobs\": [";
+  for (std::uint32_t i = 0; r->blobs() && i < r->blobs()->size(); ++i) {
+    const W::BlobInfo* x = r->blobs()->Get(i);
+    o += std::string(i ? ", " : "") + "{\"id\": " + escape(x->id()->str()) + ", \"size\": " +
+         std::to_string(x->size()) + ", \"role\": " + escape(x->role() ? x->role()->str() : "") +
+         ", \"present\": " + (x->present() ? "true" : "false") + ", \"stored\": " + std::to_string(x->stored()) +
+         "}";
+  }
+  std::printf("%s]}\n", o.c_str());
+  return kOk;
+}
+
+int pick(cli::Client& c, const Args& a) {
+  if (a.frame < 0 || a.at.empty()) throw Usage("palladion pick takes --frame N and at least one --at X,Y");
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreatePickRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
+                                      a.frame, &a.at, package_hash(a).c_str()));
+  const cli::Reply reply = c.call("pick", bytes(b));
+  const auto* r = reply_as<W::PickReply>(reply);
+  if (!print_outcome(r->outcome())) return kError;
+  auto str = [](const flatbuffers::String* s) { return escape(s ? s->str() : std::string()); };
+  std::string o = "{\"frame\": " + std::to_string(a.frame) + ", \"width\": " + std::to_string(r->width()) +
+                  ", \"height\": " + std::to_string(r->height()) + ", \"picked\": [";
+  for (std::uint32_t i = 0; r->picked() && i < r->picked()->size(); ++i) {
+    const W::Picked* p = r->picked()->Get(i);
+    o += std::string(i ? ", " : "") + "{\"x\": " + std::to_string(p->x()) + ", \"y\": " + std::to_string(p->y()) +
+         ", \"entity\": " + std::to_string(p->entity()) + ", \"node\": " + std::to_string(p->node()) +
+         ", \"node_id\": " + str(p->node_id()) + ", \"type\": " + str(p->type()) + ", \"key\": " +
+         (p->key() ? str(p->key()) : "null") + ", \"sub_element\": " + std::to_string(p->sub_element()) +
+         ", \"file\": " + str(p->file()) + ", \"line\": " + std::to_string(p->line()) + "}";
+  }
+  std::printf("%s]}\n", o.c_str());
+  return kOk;
+}
+
+int daemon(cli::Client& c, const Args& a) {
+  if (a.sub == "start") {
+    c.connect();
+    std::printf("palladiond pid %d (build %s) at %s\n", c.pid(), c.build_id().c_str(), c.socket().c_str());
+    return kOk;
+  }
+  if (a.sub == "stop") {
+    c.stop(a.wait);
+    return kOk;
+  }
+  if (a.sub == "status") {
+    if (c.running()) {
+      std::printf("running: palladiond pid %d (build %s) at %s; jobs:", c.pid(), c.build_id().c_str(),
+                  c.socket().c_str());
+      for (const std::string& j : c.jobs()) std::printf(" %s", j.c_str());
+      std::printf("\n");
+    } else {
+      std::printf("not running: no palladiond of build %s at %s\n", c.build_id().c_str(), c.socket().c_str());
+    }
+    return kOk;
+  }
+  throw Usage("palladion daemon takes start, stop or status");
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  ::signal(SIGPIPE, SIG_IGN);
+  Args a;
+  try {
+    a = parse(argc, argv);
+  } catch (const Usage& u) {
+    if (*u.what()) std::fprintf(stderr, "palladion: %s\n", u.what());
+    std::fputs(kUsageText, stderr);
+    return kUsage;
+  }
+  if (a.command == "blob-root") {
+    std::printf("%s\n", cli::Roots::for_project(".", {}, a.blob_root).blobs.c_str());
+    return kOk;
+  }
+  try {
+    cli::ClientOptions o;
+    if (!a.package.empty())
+      o.roots = cli::Roots::for_project(project_of(a.package), a.package.parent_path(), a.blob_root);
+    cli::Client c(o);
+    if (a.command == "render") return render(c, a);
+    if (a.command == "sheet") return sheet(c, a);
+    if (a.command == "keys") return keys(c, a);
+    if (a.command == "lint") return lint(c, a);
+    if (a.command == "dump") return dump(c, a);
+    if (a.command == "blobs") return blobs(c, a);
+    if (a.command == "pick") return pick(c, a);
+    return daemon(c, a);
+  } catch (const Usage& u) {
+    std::fprintf(stderr, "palladion: %s\n%s", u.what(), kUsageText);
+    return kUsage;
+  } catch (const cli::DaemonError& e) {
+    std::fprintf(stderr, "palladion: %s\n", e.what());
+    return e.kind == cli::DaemonError::Kind::JobFailed ? kError : kDaemon;
+  }
+}

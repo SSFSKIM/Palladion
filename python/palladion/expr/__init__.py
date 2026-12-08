@@ -22,8 +22,10 @@ constant evaluator behind `float()` applies the same rules.
 
 The float/bool escape rule (root I1): `float()`, `int()` and `bool()` succeed on a
 constant expression and raise `TIME_VARYING_READ` or `RUNTIME_INPUT_READ` on a value
-that varies with time or a runtime input, before the script can branch on it.
-`==` keeps Python's identity meaning (an `Expr` is hashable); use `eq()`.
+that varies with time or a runtime input, before the script can branch on it;
+`format()`, `round()` and `complex()` follow the same rule, and `math.trunc()` stays
+symbolic like `math.floor()`. A layer above the core can give such a refusal a more
+specific code (`add_escape_case`); it never refuses a constant. `==` keeps Python's identity meaning (an `Expr` is hashable); use `eq()`.
 """
 
 from __future__ import annotations
@@ -47,7 +49,7 @@ __all__ = [
     "Expr", "Op", "Type", "time", "param", "runtime_input", "const", "lift", "call_site", "where", "select", "eq", "logical_not",
     "logical_and", "logical_or", "sin", "cos", "tan", "arcsin", "arccos", "arctan", "arctan2", "sinh",
     "cosh", "tanh", "exp", "log", "sqrt", "floor", "ceil", "minimum", "maximum", "trace", "Graph", "loop",
-    "summation", "read",
+    "summation", "read", "leaves", "add_escape_case", "set_reactive_form",
 ]
 
 _PKG = str(Path(__file__).resolve().parents[1])
@@ -119,6 +121,15 @@ class Expr:
         object.__setattr__(self, name, value)
 
     def __repr__(self) -> str:
+        return self._render(None, None)
+
+    def _render(self, depth: int | None, budget: list[int] | None) -> str:
+        """The expression as text; when given, `depth` levels of it and `budget[0]`
+        nodes in all, the rest as "…"."""
+        if budget is not None:
+            if budget[0] <= 0:
+                return "…"
+            budget[0] -= 1
         name = _OP_NAMES[self.op]
         if self.op == Op.Const:
             return repr(self.value)
@@ -126,31 +137,51 @@ class Expr:
             return f"{name}({self.index})"
         if self.op == Op.LoopIndex:
             return "loop_index"
-        if self.op == Op.Loop:
-            m = len(self.args) // 2
-            return f"Loop({self.index}, init={self.args[:m]!r}, update={self.args[m:]!r})"
-        if self.op == Op.LoopResult:
-            return f"LoopResult({self.args[0]!r}, {self.index})"
         if self.op == Op.Time:
             return "time"
         if self.op == Op.Read:
             return f"read({self.owner!r})"
-        return f"{name}({', '.join(map(repr, self.args))})"
+        if depth is not None and depth <= 0:
+            return "…"
+        sub = None if depth is None else depth - 1
+        args = []
+        for a in self.args:
+            if budget is not None and budget[0] <= 0:
+                args.append("…")
+                break
+            args.append(a._render(sub, budget))
+        if self.op == Op.Loop:
+            m = min(len(self.args) // 2, len(args))
+            return f"Loop({self.index}, init=({', '.join(args[:m])}), update=({', '.join(args[m:])}))"
+        if self.op == Op.LoopResult:
+            return f"LoopResult({args[0] if args else '…'}, {self.index})"
+        return f"{name}({', '.join(args)})"
+
+    def _shown(self) -> str:
+        """The expression as a refusal shows it: bounded, so a deep or widely shared
+        graph still gets its diagnostic."""
+        text = self._render(6, [60])
+        return text if len(text) <= 300 else text[:299] + "…"
 
     # -- the escape rule -------------------------------------------------
-    def _concrete(self, what: str) -> float:
-        if self.has_time:
+    def _concrete(self, what: str, hint: str = "") -> float:
+        if self.has_time or self.has_runtime_input:  # a Read leaf sets has_time
             file, line = call_site()
-            raise DiagnosticError("TIME_VARYING_READ", f"{what} of a value that varies with time ({self!r}).", file, line)
-        if self.has_runtime_input:
-            file, line = call_site()
-            raise DiagnosticError("RUNTIME_INPUT_READ", f"{what} of a value that depends on a runtime input ({self!r}).",
+            for code, (applies, reads, reactive) in _ESCAPES.items():
+                if applies(self):
+                    raise DiagnosticError(code, f"{what} of a value that {reads} ({self._shown()}): {reactive}.{hint}",
+                                          file, line)
+            code, varies = (("TIME_VARYING_READ", "varies with time") if self.has_time else
+                            ("RUNTIME_INPUT_READ", "depends on a runtime input"))
+            reactive = _REACTIVE_FORMS.get(what, _REACTIVE_GENERIC)
+            raise DiagnosticError(code, f"{what} of a value that {varies} ({self._shown()}): {reactive}.{hint}",
                                   file, line)
         if self.has_param:
-            raise TypeError(f"{what} of an expression of a domain parameter ({self!r}): it has no single value")
+            raise TypeError(f"{what} of an expression of a domain parameter ({self._shown()}): "
+                            f"it has no single value.{hint}")
         if self.has_loop:
             raise TypeError(f"{what} of an expression of a loop variable: it differs per iteration "
-                            "(use where() instead of a Python if)")
+                            f"(use where() instead of a Python if).{hint}")
         return _evaluate(self)
 
     def __float__(self) -> float:
@@ -167,6 +198,20 @@ class Expr:
 
     def __bool__(self) -> bool:
         return bool(self._concrete("bool()"))
+
+    def __format__(self, spec: str) -> str:
+        # f"{e}" is format(e, ""): it formats the value, as for a float.
+        v = self._concrete("format()", " (`{e!r}` or `{e!s}` prints the expression itself)")
+        return format(bool(v) if self.type == Type.Bool else float(v), spec)
+
+    def __round__(self, ndigits=None):
+        v = float(self._concrete("round()"))
+        return round(v) if ndigits is None else round(v, ndigits)
+
+    def __complex__(self) -> complex:
+        return complex(float(self._concrete("complex()")))
+
+    def __trunc__(self): return where(self < 0, ceil(self), floor(self))
 
     # -- arithmetic ----------------------------------------------------------
     def __add__(self, o): return _binary(Op.Add, self, o)
@@ -227,6 +272,60 @@ class Expr:
 
 
 _OP_NAMES = {v: k for k, v in vars(Op).items() if not k.startswith("_")}
+
+# The sentence a conversion's refusal ends with, by conversion (set_reactive_form).
+_CONVERSIONS = ("float()", "int()", "an integer use", "bool()", "format()", "round()", "complex()")
+_REACTIVE_GENERIC = "keep it an expression (attach it to a property, or use where() for a choice)"
+_REACTIVE_FORMS: dict[str, str] = {}
+
+
+def set_reactive_form(what: str, text: str) -> None:
+    """The sentence the core's refusal of conversion `what` (one of `_CONVERSIONS`:
+    "float()", "format()", "round()"...) ends with: the reactive form a layer above
+    the core offers for it (the SDK's own classes, which the core cannot name).
+    Without one, the refusal ends with a generic sentence. Setting it again replaces it."""
+    if what not in _CONVERSIONS:
+        raise ValueError(f"{what!r} is not a conversion the escape rule refuses ({', '.join(_CONVERSIONS)})")
+    _REACTIVE_FORMS[what] = str(text)
+
+
+# Registered escape cases by code, in registration order (add_escape_case).
+_ESCAPES: dict[str, tuple[Callable[[Expr], bool], str, str]] = {}
+
+
+def add_escape_case(code: str, applies: Callable[[Expr], bool], reads: str, reactive: str) -> None:
+    """Give the escape rule's refusal a more specific code: a concrete read (`float()`,
+    `bool()`, `format()`...) of an expression for which `applies(e)` is true raises
+    `DiagnosticError(code, "<what> of a value that <reads> (<e>): <reactive>.")`.
+
+    Cases are checked in registration order, before the core's own two, and only when
+    the core refuses anyway (the expression has a Time, Read or RuntimeInput leaf): a
+    constant is never refused, and its read never calls `applies`. `applies` runs
+    inside `float()` and the like, so it neither raises nor reads a concrete value
+    (walk the expression with `leaves()`). Registering a code again replaces its case
+    in place. `code` must be in the diagnostics registry."""
+    from palladion.ir.diagnostics import registry
+    if code not in registry():
+        raise ValueError(f"{code!r} is not in the diagnostics registry (cpp/ir/diagnostics/)")
+    if not callable(applies):
+        raise TypeError(f"applies is a function of an Expr, not {type(applies).__name__}")
+    _ESCAPES[code] = (applies, str(reads), str(reactive))
+
+
+def leaves(e: Expr):
+    """The leaves `e` reads (nodes without arguments: time, params, runtime inputs,
+    reads, loop variables, constants), each distinct leaf once, in order of first
+    appearance. An expression is a shared graph: walking it as a tree is exponential
+    on repeated subexpressions."""
+    seen, stack = set(), [lift(e)]
+    while stack:
+        x = stack.pop()
+        if id(x) in seen:
+            continue
+        seen.add(id(x))
+        if not x.args:
+            yield x
+        stack.extend(reversed(x.args))
 
 def const(v: float) -> Expr:
     """A constant (its exact bits: -0.0 and NaN payloads are kept)."""

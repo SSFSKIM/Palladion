@@ -6,10 +6,11 @@
   makes every canonical encoding the plan serves, the realizer's per-step overlay
   encodings included, abort unless the reflective encoder writes the same bytes;
   and the keys are the same with the self-check off.
-- What a built package can carry into a snapshot (a transform that is not finite
-  at the frame, the diagnostic scene.h promises; an enum value no snapshot holds)
-  is refused with the same code and message whether the producer runs its full
-  check (self-check on) or its own (off, as in a release build).
+- A transform that is not finite at the frame (the diagnostic scene.h promises) is
+  refused with the same code and message whether the producer runs its full check
+  (self-check on) or its own (off, as in a release build).
+- An enum value no member declares is refused when the package is read, before any
+  snapshot (parse_container); the producer's check is the second to see one.
 
 Run by ctest (`pld_ir_python`), which passes the built `pld-ir` in PALLADION_PLD_IR.
 """
@@ -166,20 +167,14 @@ def unlisted(attr: str) -> Scene:
 
 
 @pytest.mark.parametrize("attr, field", [
-    ("fill_rule", "overlay.steps[0].draws[0].fill_rule"),
-    ("projection", "view.steps[0].projection"),
-    ("domain", "tier1.draws[0].domain"),
+    ("fill_rule", "fill_rule: 7, not a member of FillRule"),
+    ("projection", "projection: 7, not a member of Projection"),
+    ("domain", "domain: 7, not a member of RadiometricDomain"),
 ])
-def test_an_unlisted_value_from_the_package_is_named_alike_with_the_full_check_and_without(tmp_path, attr, field):
+def test_an_unlisted_value_from_the_script_is_refused_at_build(tmp_path, attr, field):
     wire, pldn = tmp_path / "s.wire", tmp_path / "s.pldn"
     unlisted(attr).write_wire(wire)
     built = subprocess.run([PLD_IR, "build", str(wire), "-o", str(pldn)], capture_output=True, text=True)
-    assert built.returncode == 0, built.stderr  # the package validator admits these today
-    diagnostics = {}
-    for self_check in (True, False):
-        p = keys(pldn, "--frames", "0:1", self_check=self_check)
-        assert p.returncode != 0
-        diagnostics[self_check] = [json.loads(line) for line in p.stderr.splitlines() if line.startswith("{")]
-    assert diagnostics[True] == diagnostics[False]
-    assert any(d["code"] == "SNAPSHOT_INVALID" and f": {field}: 7, not a value a snapshot holds" in d["message"]
-               for d in diagnostics[False]), diagnostics[False]
+    assert built.returncode != 0
+    found = [json.loads(line) for line in built.stderr.splitlines() if line.startswith("{")]
+    assert any(d["code"] == "PACKAGE_INVALID" and field in d["message"] for d in found), found

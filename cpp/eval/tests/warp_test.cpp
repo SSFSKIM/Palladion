@@ -4,9 +4,14 @@
 // against curve::warp on the geometry the clip captured.
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <future>
 #include <limits>
 #include <string>
+#include <thread>
 
 #include "../../curve/tests/json_lite.h"
 #include "palladion/curve/morph.h"
@@ -331,6 +336,206 @@ TEST(Warp, InSequenceTheSecondStartsFromTheFirstsResult) {
               return std::array<double, 2>{x, y + 0.0 * x * x};
             }, false).points);
   EXPECT_EQ(geometry(e->evaluate(15 * s.frame), node).points, second.points);
+}
+
+// A map that reads neither its progress, time nor a live read gives the same points at every
+// instant of its clip: the warp is realized once, and every step of every frame takes that
+// one path, the one the clip holds after its end. A map that reads its progress or time is
+// realized at each instant, as before.
+TEST(Warp, AMapThatIsFixedOverItsClipIsRealizedOnce) {
+  Package s;
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({s.frames(2), iv, s.frames(2)});
+  const auto fixed = s.path(0, unit_square()), by_progress = s.path(0, unit_square()), by_time = s.path(0, unit_square());
+  warp(s, fixed, iv, s.b.param(1) + s.b.param(2) * s.b.param(2), s.b.param(2));
+  warp(s, by_progress, iv, s.b.param(1) + s.b.param(0) * s.b.param(2) * s.b.param(2), s.b.param(2));
+  warp(s, by_time, iv, s.b.param(1) + s.b.time() * s.b.param(2) * s.b.param(2), s.b.param(2));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const curve::PathD square{{0, 1, 1, 1, 4}, {-1, -1, 1, -1, 1, 1, -1, 1}};
+  auto bent = [&](double k) {
+    return curve::warp(square, [k](double x, double y) -> std::array<double, 2> { return {x + k * y * y, y}; }, false).points;
+  };
+  const EvaluatedScene early = e->evaluate(4 * s.frame), mid = e->evaluate(7 * s.frame), held = e->evaluate(13 * s.frame);
+  // One path object while the clip runs and after it.
+  EXPECT_EQ(geometry(early, fixed).points, bent(1));
+  EXPECT_EQ(early.nodes[fixed].geometry.path, mid.nodes[fixed].geometry.path);
+  EXPECT_EQ(early.nodes[fixed].geometry.path, held.nodes[fixed].geometry.path);
+  // The others move: by the clip's progress (0.2, then 0.5), by the scene's seconds.
+  EXPECT_EQ(geometry(early, by_progress).points, bent(0.2));
+  EXPECT_EQ(geometry(mid, by_progress).points, bent(0.5));
+  EXPECT_NE(early.nodes[by_progress].geometry.path, mid.nodes[by_progress].geometry.path);
+  EXPECT_EQ(geometry(early, by_time).points, bent(FrameGrid::seconds(4 * s.frame)));
+  EXPECT_EQ(geometry(mid, by_time).points, bent(FrameGrid::seconds(7 * s.frame)));
+}
+
+// Realizing a fixed map once changes no output. Each shutter step of the frame holds what
+// apply_warp gives at that step's instant, and the frame is byte for byte the frame of a twin
+// scene whose map computes the same numbers but reads time, and so is realized at every
+// step: with one shutter step and with eight.
+TEST(Warp, AFixedMapsFrameEqualsTheFrameRealizedAtEveryStep) {
+  struct Scene {
+    Package s;
+    std::uint32_t node = 0;
+    explicit Scene(bool reads_time) {
+      const auto iv = s.frames(10);
+      s.t().root = s.seq({s.frames(2), iv, s.frames(2)});
+      node = s.path(0, unit_square());
+      s.base(node, P::Translation, constant({0.5, -0.25, 0}));
+      s.base(node, P::Scale, constant({1.5, 0.75, 1}));
+      s.base(node, P::FillOpacity, constant({1}));  // a fill and the default stroke: two draws
+      E x = s.b.param(1) + s.b.param(2) * s.b.param(2) + 3.0;  // never zero: a sum with 0 keeps its bits
+      if (reads_time) x = x + s.b.time() * 0.0;
+      warp(s, node, iv, x, s.b.param(2));
+    }
+  };
+  Scene once(false), every(true);
+  auto built_once = build(once.s), built_every = build(every.s);
+  ASSERT_TRUE(built_once && built_every);
+  auto e = evaluator(*built_once), twin = evaluator(*built_every);
+  ASSERT_TRUE(e && twin);
+  // The twin is realized at each instant, the fixed map once.
+  const std::int64_t f = once.s.frame;
+  EXPECT_NE(twin->evaluate(4 * f).nodes[every.node].geometry.path, twin->evaluate(7 * f).nodes[every.node].geometry.path);
+  EXPECT_EQ(e->evaluate(4 * f).nodes[once.node].geometry.path, e->evaluate(7 * f).nodes[once.node].geometry.path);
+
+  const EvaluatedPath square{{0, 1, 1, 1, 4}, {-1, -1, 1, -1, 1, 1, -1, 1}, true};
+  const WarpMap map = [](double x, double y) -> std::array<double, 2> { return {x + y * y + 3.0, y}; };
+  for (const std::uint32_t steps : {1u, 8u}) {
+    SCOPED_TRACE(steps);
+    for (const std::int64_t frame : {2, 6, 11}) {  // the clip's first frame, one inside it, its last
+      SCOPED_TRACE(frame);
+      for (const std::int64_t t : e->step_times(frame, steps)) {
+        const EvaluatedScene scene = e->evaluate(t);
+        const EvaluatedPath want = apply_warp(square, scene.nodes[once.node].world, map, false);
+        EXPECT_EQ(geometry(scene, once.node).verbs, want.verbs);
+        EXPECT_EQ(geometry(scene, once.node).points, want.points);
+      }
+      const auto bytes = snapshot_of(*e, frame, steps);
+      ASSERT_FALSE(bytes.empty());
+      EXPECT_EQ(root(bytes).overlay()->steps()->Get(0)->draws()->size(), 2u);  // the warped fill and stroke
+      EXPECT_EQ(bytes, snapshot_of(*twin, frame, steps));
+    }
+  }
+}
+
+// A capture of a group's box runs its members' geometry while it holds the state of its own
+// instant. Ten members are mid-warp then, each with a fixed map and its own later end. Their
+// one realization comes from each clip's captures, so it asks for no state of another
+// instant: asking for ten of them from inside the capture would drop the state the capture
+// holds, and wait on it for ever. On an evaluator that has computed nothing yet.
+TEST(Warp, ACaptureOverMembersWithFixedWarpsFinishes) {
+  Package s;
+  std::vector<std::uint32_t> branches;  // each 40 frames
+  // Before the group in node order: the frame evaluates the tracker, and so its capture,
+  // before any member's own step has realized that member's warp.
+  const auto t = tracker(s);
+  const auto g = s.group();
+  for (std::int64_t k = 0; k < 10; ++k) {
+    const auto member = s.path(g, unit_square());
+    s.base(member, P::Translation, constant({3.0 * double(k), 0, 0}));
+    const auto iv = s.frames(18 + k);  // frames 2 to 20 + k
+    branches.push_back(s.seq({s.frames(2), iv, s.frames(20 - k)}));
+    warp(s, member, iv, s.b.param(1) + s.b.param(2) * s.b.param(2), s.b.param(2));
+  }
+  // The tracker takes the right edge of the group's box, captured at frame 5.
+  const auto hold = s.frames(5);
+  branches.push_back(s.seq({s.frames(5), hold, s.frames(30)}));
+  auto r = std::make_unique<S::ReadT>();
+  r->node = g;
+  r->channel = C::AnchorBox;
+  r->component = 3;
+  r->captured = true;
+  s.pkg->composition->reads.push_back(std::move(r));
+  S::ProgressClipT pc;
+  pc.value = std::make_unique<S::ExprRefT>();
+  pc.value->outputs = {s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1)).id, s.b.constant(0).id};
+  S::ClipContentUnion u;
+  u.Set(std::move(pc));
+  s.clip(t, P::Value, hold, std::move(u));
+  s.t().root = s.par(branches);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+
+  // On a thread, so that waiting for ever fails the test here and does not hang the run.
+  std::promise<double> value;
+  std::future<double> result = value.get_future();
+  std::thread worker([&] { value.set_value(e->evaluate(6 * s.frame).nodes[t][P::Value][0]); });
+  if (result.wait_for(std::chrono::seconds(60)) != std::future_status::ready) {
+    std::fprintf(stderr, "Warp.ACaptureOverMembersWithFixedWarpsFinishes: the evaluation did not return in 60 s\n");
+    std::abort();  // the worker cannot be joined
+  }
+  worker.join();
+  // The last member stands at x = 27, and its warped square reaches x + y^2 = 2.
+  EXPECT_EQ(result.get(), 29);
+}
+
+// A fixed map may read what its clip captured: the capture is taken once, at the clip's
+// start, so the map is still the same at every instant. Among other reads of the package,
+// before and after it, the map finds its own.
+TEST(Warp, AFixedMapReadsWhatItsClipCaptured) {
+  Package s;
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({s.frames(2), iv, s.frames(2)});
+  const auto t = tracker(s);
+  // 3 when the warp starts (a capture leaves out the clips that start with it), then moving.
+  s.base(t, P::Value, constant({3, 0}));
+  s.tween(t, P::Value, iv, constant({5, 0}), constant({7, 0}));
+  const auto node = s.path(0, unit_square());
+  for (int k = 0; k < 5; ++k) read(s, t, C::Property, 1, P::Value);
+  auto r = std::make_unique<S::ReadT>();
+  r->node = t;
+  r->channel = C::Property;
+  r->property = P::Value;
+  r->captured = true;
+  s.pkg->composition->reads.push_back(std::move(r));
+  const E at_start = s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+  for (int k = 0; k < 5; ++k) read(s, t, C::Property, 1, P::Value);
+  warp(s, node, iv, s.b.param(1) + at_start, s.b.param(2));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const curve::PathD square{{0, 1, 1, 1, 4}, {-1, -1, 1, -1, 1, 1, -1, 1}};
+  const std::vector<double> want =
+      curve::warp(square, [](double x, double y) -> std::array<double, 2> { return {x + 3.0, y}; }, false).points;
+  const EvaluatedScene early = e->evaluate(4 * s.frame), late = e->evaluate(9 * s.frame), held = e->evaluate(13 * s.frame);
+  EXPECT_EQ(geometry(early, node).points, want);
+  EXPECT_EQ(early.nodes[node].geometry.path, late.nodes[node].geometry.path);
+  EXPECT_EQ(early.nodes[node].geometry.path, held.nodes[node].geometry.path);
+}
+
+// Not a check: what the first frame costs when many nodes are mid-warp with fixed maps that
+// capture nothing, in a package that holds many reads the maps do not use.
+TEST(WarpCost, DISABLED_FixedWarpsBesideManyReads) {
+  for (const std::uint32_t reads : {0u, 20000u}) {
+    Package s;
+    const auto iv = s.frames(10);
+    s.t().root = s.seq({iv, s.frames(2)});
+    const auto t = tracker(s);
+    for (std::uint32_t k = 0; k < reads; ++k) read(s, t, C::Property, 0, P::Value);  // entries no expression uses
+    const std::uint32_t warps = 2000;
+    for (std::uint32_t k = 0; k < warps; ++k)
+      warp(s, s.path(0, unit_square()), iv, s.b.param(1) + s.b.param(2) * s.b.param(2), s.b.param(2));
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    using clock = std::chrono::steady_clock;
+    const auto t0 = clock::now();
+    const EvaluatedScene first = e->evaluate(4 * s.frame);
+    const auto t1 = clock::now();
+    const EvaluatedScene second = e->evaluate(5 * s.frame);
+    const auto t2 = clock::now();
+    ASSERT_FALSE(first.nodes.empty() || second.nodes.empty());
+    auto ms = [](clock::duration x) { return std::chrono::duration<double, std::milli>(x).count(); };
+    std::printf("%u fixed warps beside %u reads: the first frame %.1f ms, the next %.1f ms\n", warps, reads,
+                ms(t1 - t0), ms(t2 - t1));
+  }
 }
 
 TEST(Warp, OverlappingWarpsOfOneNodeConflict) {

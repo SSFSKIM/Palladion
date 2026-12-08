@@ -33,9 +33,9 @@ std::string dash_problem(const S::Dash& dash) {
   return {};
 }
 
+// An undeclared trim mode never gets here: parse_container's enum walk refuses it
+// at load, for the wire and the package alike.
 std::string path_ops_problem(const S::Path2D& path) {
-  if (path.trim_mode() != S::TrimMode::Proportion && path.trim_mode() != S::TrimMode::ArcLength)
-    return "its trim mode is not one the schema declares";
   return path.dash() ? dash_problem(*path.dash()) : std::string{};
 }
 
