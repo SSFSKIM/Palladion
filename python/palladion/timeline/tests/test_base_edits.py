@@ -42,6 +42,26 @@ def test_a_refused_base_edit_leaves_the_handle_as_it_was(edit) -> None:
     assert before[1:] == after[1:]
 
 
+def test_visible_is_a_base_edit_refused_before_it_changes() -> None:
+    a, b = square(), square(at=(2.0, 0.0))
+    taken(b)
+    g = M.VGroup(a, b)
+    base = a.node.visible
+    for h in (b, g):
+        with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
+            h.visible = False
+    assert (a.visible, b.visible, a.node.visible, b.node.visible) == (True, True, base, base)
+
+
+def test_the_live_view_refuses_visible() -> None:
+    a = square()
+    taken(a)
+    base = a.node.visible
+    with pytest.raises(TypeError, match="live"):
+        a.live.visible = False
+    assert a.visible is True and a.node.visible == base
+
+
 def test_an_edit_of_a_family_with_one_taken_member_changes_none_of_it() -> None:
     a, b = square(), square(at=(2.0, 0.0))
     taken(b)

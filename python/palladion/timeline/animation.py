@@ -111,14 +111,16 @@ class Item:
     def copy(self):
         """Manim's `copy`: an item with the same values and an identity of its own (so it
         is a second place on the timeline), acting on the same handles. A group's items
-        are copied with it; an anchor to an item inside the copied tree points to that
-        item's copy, and one to an item outside stays."""
+        are copied with it (a Sequential's or Parallel's items, an animation group's
+        animations); an anchor (`at` or `until`) to an item inside the copied tree points
+        to that item's copy, and one to an item outside stays."""
         made: dict[int, Item] = {}
         new = self._copy_tree(made)
         for it in made.values():
-            at = it._at
-            if isinstance(at, TimePoint) and id(at.item) in made:
-                it._at = TimePoint(made[id(at.item)], at.which)
+            for name in ("_at", "_until"):
+                point = getattr(it, name)
+                if isinstance(point, TimePoint) and id(point.item) in made:
+                    setattr(it, name, TimePoint(made[id(point.item)], point.which))
         return new
 
     def _copy_tree(self, made: dict):

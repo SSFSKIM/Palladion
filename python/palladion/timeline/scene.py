@@ -114,8 +114,15 @@ class Scene:
         from palladion.mobject.handle import family_nodes
 
         family_nodes(mobjects, "Scene.add")  # handles only, at the author's line
-        return self._edit(self._front([h for h in self._handles if not any(h is m for m in mobjects)]
-                                      + list(mobjects)), "Scene.add")
+        return self._edit(self._front(self._without(mobjects) + list(mobjects)), "Scene.add")
+
+    def _without(self, mobjects) -> list:
+        """The scene's handles with `mobjects` and their families taken out, as Manim's
+        `restructure_mobjects` does before it adds them again: a collection holding one
+        of them is dissolved into its other members, in its place (an owner stays whole:
+        its node draws its members)."""
+        gone = {id(f) for m in mobjects for f in m.get_family()}
+        return _restructured(self._handles, gone)
 
     def _front(self, handles: list) -> list:
         """`handles` with the foreground mobjects last, as Manim's `add` keeps them."""
@@ -133,8 +140,7 @@ class Scene:
         from palladion.mobject.handle import family_nodes
 
         family_nodes(mobjects, "Scene.bring_to_back")
-        rest = [h for h in self._handles if not any(h is m for m in mobjects)]
-        return self._edit(self._front(list(mobjects) + rest), "Scene.bring_to_back")
+        return self._edit(self._front(list(mobjects) + self._without(mobjects)), "Scene.bring_to_back")
 
     def add_foreground_mobjects(self, *mobjects) -> Scene:
         """Adds `mobjects` above everything of their `z_index`, staying there whatever is
@@ -186,23 +192,10 @@ class Scene:
                     edits.append((h, h.submobjects))
                 stack.extend(m for m in h.submobjects if id(m) not in gone)
 
-        def keep(handles) -> list:
-            out = []
-            for h in handles:
-                if id(h) in gone:
-                    continue
-                if not any(id(f) in gone for f in h.get_family()):
-                    out.append(h)
-                elif h._owns_members():
-                    take_out(h)
-                    out.append(h)
-                else:
-                    out.extend(keep(h.submobjects))
-            return out
-
-        handles = keep(self._handles)
+        handles = _restructured(self._handles, gone, take_out)
         new_members = [(h, [m for m in old if id(m) not in gone]) for h, old in edits]
-        return self._edit(handles, "Scene.remove", new_members)
+        # Manim restructures its foreground list the same way, in the same edit.
+        return self._edit(handles, "Scene.remove", new_members, foreground=_restructured(self._foreground, gone))
 
     def replace(self, old_mobject, new_mobject) -> None:
         """Puts `new_mobject` where `old_mobject` is: in the scene's order, or inside
@@ -231,21 +224,24 @@ class Scene:
         raise ValueError(f"Could not find {old_mobject} in scene")
 
     def clear(self) -> Scene:
-        """Takes everything off the scene."""
-        return self._edit([], "Scene.clear")
+        """Takes everything off the scene, the foreground mobjects too."""
+        return self._edit([], "Scene.clear", foreground=[])
 
-    def _edit(self, handles: list, what: str, members=()) -> Scene:
+    def _edit(self, handles: list, what: str, members=(), *, foreground: list | None = None) -> Scene:
         """One edit of the scene: the handles' members (`members`, pairs of a handle and
-        its new members) and the scene's own handles, applied together or not at all."""
-        old_handles, done = self._handles, []
+        its new members), the scene's own handles and its foreground list (`foreground`,
+        when given), applied together or not at all."""
+        old_handles, old_foreground, done = self._handles, self._foreground, []
         try:
             for h, new in members:
                 done.append((h, h.submobjects))
                 h.submobjects = new
             self._handles = handles
+            if foreground is not None:
+                self._foreground = foreground
             self._sync_root(what)
         except BaseException:
-            self._handles = old_handles
+            self._handles, self._foreground = old_handles, old_foreground
             for h, old in reversed(done):
                 h.submobjects = old
             raise
@@ -342,3 +338,23 @@ class Scene:
 idioms.install(Scene, "Scene")
 
 __all__ = ["Scene"]
+
+
+def _restructured(handles: list, gone: set, on_owner=None) -> list:
+    """Manim's `get_restructured_mobject_list` over `handles`: those in `gone` (ids) are
+    dropped, and a collection whose family holds one of them is replaced, in its place,
+    by its members restructured the same way. An owner is kept whole (`on_owner` is
+    told of it: its node draws its members)."""
+    out = []
+    for h in handles:
+        if id(h) in gone:
+            continue
+        if not any(id(f) in gone for f in h.get_family()):
+            out.append(h)
+        elif h._owns_members():
+            if on_owner is not None:
+                on_owner(h)
+            out.append(h)
+        else:
+            out.extend(_restructured(h.submobjects, gone, on_owner))
+    return out

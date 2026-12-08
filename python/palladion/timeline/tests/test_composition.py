@@ -146,6 +146,58 @@ def test_the_scenes_layer_methods_order_the_root_as_manims() -> None:
     assert root_order(s) == ["c", "d", "b", "a"] and s.foreground_mobjects == []
 
 
+def test_the_layer_methods_reach_into_a_collection_as_manims_restructure() -> None:
+    def fresh():
+        return [subject(k) for k in ("a", "b", "c", "d")], TL.Scene(fps=30)
+
+    (a, b, c, d), s = fresh()
+    s.add(M.Group(a, b, c), d)
+    s.bring_to_back(c)  # the group dissolves into its other members, in its place, before c goes first
+    assert root_order(s) == ["c", "a", "b", "d"]
+    (a, b, c, d), s = fresh()
+    s.add(M.Group(a, b, c), d)
+    s.bring_to_front(a)
+    assert root_order(s) == ["b", "c", "d", "a"]
+    (a, b, c, d), s = fresh()
+    s.add(a, d)
+    s.bring_to_back(M.Group(d, b))  # a collection moved takes its family out of the list first
+    assert root_order(s) == ["d", "b", "a"]
+
+
+def test_remove_and_clear_take_what_leaves_out_of_the_foreground() -> None:
+    a, b, c = (subject(k) for k in ("a", "b", "c"))
+    s = TL.Scene(fps=30)
+    s.add_foreground_mobjects(a)
+    s.remove(a)
+    s.add(a, b)
+    assert root_order(s) == ["a", "b"] and s.foreground_mobjects == []
+    s.add_foreground_mobjects(c)
+    s.clear()
+    s.add(c, b)
+    assert root_order(s) == ["c", "b"] and s.foreground_mobjects == []
+    g = M.Group(a, b)
+    s.add_foreground_mobjects(g)
+    s.remove(a)  # Manim's remove dissolves the foreground list as it does the scene's
+    assert s.foreground_mobjects == [b]
+
+
+def test_a_remove_that_fails_keeps_the_foreground() -> None:
+    a, b = (subject(k) for k in ("a", "b"))
+    s = TL.Scene(fps=30)
+    s.add_foreground_mobjects(a, b)
+    before = s.foreground_mobjects
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("settle failed")
+
+    s._sync_root = boom
+    with pytest.raises(RuntimeError):
+        s.remove(a)
+    with pytest.raises(RuntimeError):
+        s.clear()
+    assert s.foreground_mobjects == before
+
+
 def test_a_foreground_object_stays_above_what_the_timeline_introduces() -> None:
     a, b, c = (subject(k) for k in ("a", "b", "c"))
     s = TL.Scene(fps=30)

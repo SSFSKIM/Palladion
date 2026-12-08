@@ -428,12 +428,17 @@ class Placement:
 
     def rescale_to_fit(self, length, dim: int, stretch: bool = False, **kwargs) -> Placement:
         old_length = fold(self.length_over_dim(dim))
-        if not is_expr(old_length) and old_length == 0:
-            return self
+        if not is_expr(old_length):
+            if old_length == 0:  # Manim leaves a shape of no extent as it is
+                return self
+            factor = length / old_length
+        else:  # the extent is known when it is read (an earlier clip may have collapsed it): the same rule there
+            empty = X.eq(old_length, 0.0)
+            factor = X.where(empty, 1.0, length / X.where(empty, 1.0, old_length))
         if stretch:
-            self.stretch(length / old_length, dim, **kwargs)
+            self.stretch(factor, dim, **kwargs)
         else:
-            self.scale(length / old_length, **kwargs)
+            self.scale(factor, **kwargs)
         return self
 
     def scale_to_fit_width(self, width, **kwargs) -> Placement:

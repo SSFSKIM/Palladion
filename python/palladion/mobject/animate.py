@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from palladion import expr as X
 from palladion.compat import idioms
 from palladion.theme import constants as C
 from palladion.timeline.animation import Animation, Change, _length
@@ -306,9 +307,13 @@ class _View:
                 continue
             L, about = op[1], op[2]
             for d in range(3):
-                k = float(L[d, d])
+                k = fold(L[d, d])
                 a, b = _lin_affine(lo[d], k, about[d]), _lin_affine(hi[d], k, about[d])
-                lo[d], hi[d] = (a, b) if k >= 0 else (b, a)
+                if is_expr(k):  # the factor's sign is known only when it is read: order by it there
+                    lo[d], hi[d] = (Lin.of(X.where(k >= 0, a.value(), b.value())),
+                                    Lin.of(X.where(k >= 0, b.value(), a.value())))
+                else:
+                    lo[d], hi[d] = (a, b) if k >= 0 else (b, a)
         return lo, hi
 
     def _turned_box(self, which: str) -> tuple[list, list]:
@@ -443,12 +448,19 @@ class _View:
 
     def flip(self, axis=C.UP, *, about_point=None, about_edge=None):
         """Manim's flip under `.animate` interpolates the points along chords: a flip about an
-        axis in the plane along x or y is a stretch by -1 across it, which is that motion."""
+        axis in the plane along x or y is a stretch by -1 across both other axes (z too, which
+        moves only what lies off the pivot's plane), and that motion."""
         from .placement import _direction
 
         a = _direction(axis)
         if abs(a[2]) < _TOL and (abs(a[0]) < _TOL) != (abs(a[1]) < _TOL):
-            return self.stretch(-1.0, 0 if abs(a[0]) < _TOL else 1, about_point=about_point, about_edge=about_edge)
+            L = -np.identity(3)
+            L[0 if abs(a[1]) < _TOL else 1] *= -1
+
+            def func(points):
+                return points @ L.T
+
+            return self.apply_points_function_about_point(func, about_point, about_edge, linear=L)
         return super().flip(axis, about_point=about_point, about_edge=about_edge)
 
     def _set_members(self, members) -> None:
@@ -471,15 +483,25 @@ class _View:
         return v * (1 / STROKE_WIDTH_UNIT) if name == "stroke_width" else v
 
     def fade_to(self, color, alpha, family: bool = True):
-        """Manim's `fade_to`: each colour moves `alpha` of the way to `color` from the colour
-        it has when the animation starts (read there, as an expression)."""
+        """Manim's `fade_to`: fill and stroke both become the blend, `alpha` of the way to
+        `color`, of the one colour Manim's `get_color` reads: the fill's, or the stroke's
+        when the fill is fully transparent. Each is the chain's own edit or the value the
+        animation starts with (read there, as an expression, and chosen there)."""
         if self._has_own_points() and self._paints():
             target = [float(c) for c in _paint_color(color)]
             node = self._real.node
-            for name in ("fill_color", "stroke_color"):
-                cur = [self._paint[name][i] if name in self._paint else
-                       node.read(name, i, captured=self._vs.captured) for i in range(3)]
-                self._paint[name] = tuple(add(c, alpha * add(t, -c)) for c, t in zip(cur, target, strict=True))
+
+            def now(name, i):
+                if name in self._paint:
+                    return self._paint[name][i] if name.endswith("color") else self._paint[name]
+                return node.read(name, i, captured=self._vs.captured)
+
+            clear = fold(now("fill_opacity", 0))
+            clear = clear == 0 if not is_expr(clear) else X.eq(clear, 0.0)
+            cur = [(now("stroke_color", i) if clear else now("fill_color", i)) if isinstance(clear, bool) else
+                   X.where(clear, now("stroke_color", i), now("fill_color", i)) for i in range(3)]
+            blend = tuple(add(c, alpha * add(t, -c)) for c, t in zip(cur, target, strict=True))
+            self._paint["fill_color"] = self._paint["stroke_color"] = blend
         if family:
             for m in self._real.submobjects:
                 self._vs.view(m).fade_to(color, alpha)
@@ -556,6 +578,14 @@ class _LiveView(_View):
     def z_index(self, value) -> None:
         self._refuse()
 
+    @property
+    def visible(self):
+        return self._real.visible
+
+    @visible.setter
+    def visible(self, value) -> None:
+        self._refuse()
+
     def __repr__(self) -> str:
         return f"{self._real!r}.live"
 
@@ -567,8 +597,10 @@ def _lin_add(a: Lin, v) -> Lin:
     return Lin.of(add(a.value(), v))
 
 
-def _lin_affine(a: Lin, k: float, about) -> Lin:
-    """`k (a - about) + about`."""
+def _lin_affine(a: Lin, k, about) -> Lin:
+    """`k (a - about) + about`, for a constant or expression factor `k`."""
+    if is_expr(k):
+        return Lin.of(add(k * add(a.value(), -about), about))
     e, c = split_constant(about)
     if e is None:
         return Lin(k * (a.c - c) + c, None if a.e is None or k == 0 else (a.e if k == 1 else k * a.e))

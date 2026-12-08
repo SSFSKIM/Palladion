@@ -71,6 +71,11 @@ class AnimationGroup(Animation):
             run_time = self.max_end_time
         super().__init__(*self._mobjects(), run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
 
+    def _copy_tree(self, made: dict):
+        new = super()._copy_tree(made)
+        new.animations = [a._copy_tree(made) for a in self.animations]
+        return new
+
     def _mobjects(self) -> list:
         out = []
         for a in self.animations:

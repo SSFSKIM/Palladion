@@ -15,7 +15,7 @@ from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import linear, smooth
 from palladion.theme import constants as C
-from palladion.theme.colors import BLUE, RED
+from palladion.theme.colors import BLUE, GREEN, RED, WHITE
 
 from .wiremodel import Model
 
@@ -677,3 +677,117 @@ def test_the_engine_draws_a_size_read_at_the_start(pld_ir) -> None:
     assert p.returncode == 0, p.stderr
     pl = Played(s, "a0", "a1", "a2").watch(sq)
     engine_agrees(pld_ir, pl, [sq], (15, 30, 45, 60, 75, 90))
+
+
+# -- integration review (resized boxes, zero extents, fade_to's one colour, flips off the plane) ---
+def test_a_resize_then_a_box_read_in_one_chain() -> None:
+    sq, other = square(side=2.0, at=(1.0, 1.0)), square(side=1.0, at=(5.0, 0.0))
+    pl = played([sq, other], sq.animate(rate_func=linear).scale_to_fit_width(3.0).next_to(other, C.UP),
+                sq.animate(rate_func=linear).set_width(1.0).set_height(2.0)).watch(sq, other)
+    lo, hi = _box(pl.points(sq, 30))
+    olo, ohi = _box(pl.points(other, 30))
+    assert (hi - lo)[0] == pytest.approx(3.0) and lo[1] == pytest.approx(ohi[1] + C.DEFAULT_MOBJECT_TO_MOBJECT_BUFFER)
+    lo, hi = _box(pl.points(sq, 60))
+    assert (hi - lo)[:2] == pytest.approx([2.0, 2.0])  # set_height scales after set_width: 1 wide, then 2 high
+
+
+def test_a_resize_by_a_negative_factor_keeps_its_box_ordered() -> None:
+    sq, other = square(side=2.0), square(side=1.0, at=(5.0, 0.0))
+    t = M.ValueTracker(-1.5)
+    pl = played([sq, other, t], sq.animate(rate_func=linear).scale(t.value).next_to(other, C.UP)).watch(sq, other, t)
+    lo, hi = _box(pl.points(sq, 30))
+    olo, ohi = _box(pl.points(other, 30))
+    assert (hi - lo)[0] == pytest.approx(3.0) and lo[1] == pytest.approx(ohi[1] + C.DEFAULT_MOBJECT_TO_MOBJECT_BUFFER)
+
+
+def test_a_zero_extent_is_left_as_it_is_as_in_manim() -> None:
+    line = M.VMobject().set_points_as_corners([[0, 0, 0], [0, 2, 0]])
+    pl = played([line], line.animate(rate_func=linear).scale_to_fit_width(2.0)).watch(line)
+    np.testing.assert_allclose(pl.points(line, 30), pl.local[id(line)], atol=1e-12)
+
+
+def test_a_zero_extent_left_by_an_earlier_clip_is_left_as_it_is() -> None:
+    sq = square(side=2.0)
+    pl = played([sq], sq.animate(rate_func=linear).stretch(0.0, 0),
+                sq.animate(rate_func=linear).scale_to_fit_width(2.0)).watch(sq)
+    assert np.all(np.isfinite(pl.points(sq, 60)))
+    lo, hi = _box(pl.points(sq, 60))
+    assert (hi - lo)[:2] == pytest.approx([0.0, 2.0])
+
+
+@pytest.mark.parametrize("fill_opacity", [1.0, 0.0])
+def test_fade_to_blends_the_one_colour_manim_reads(fill_opacity) -> None:
+    sq = square().set_fill(RED, opacity=fill_opacity).set_stroke(BLUE, width=4)
+    pl = played([sq], sq.animate(rate_func=linear).fade_to(GREEN, 0.5)).watch(sq)
+    base = np.array(list(RED if fill_opacity else BLUE))
+    want = 0.5 * (base + np.array(list(GREEN)))
+    np.testing.assert_allclose(pl.prop(sq, P.FillColor, 30), want, atol=1e-12)
+    np.testing.assert_allclose(pl.prop(sq, P.StrokeColor, 30), want, atol=1e-12)
+
+
+def test_fade_to_reads_an_earlier_colour_of_the_chain() -> None:
+    sq = square().set_fill(RED, opacity=1.0).set_stroke(BLUE, width=4)
+    pl = played([sq], sq.animate(rate_func=linear).set_fill(WHITE).fade_to(GREEN, 0.5)).watch(sq)
+    want = 0.5 * (np.array(list(WHITE)) + np.array(list(GREEN)))
+    np.testing.assert_allclose(pl.prop(sq, P.StrokeColor, 30), want, atol=1e-12)
+
+
+def test_a_flip_about_a_pivot_off_the_plane_reflects_z_along_chords() -> None:
+    sq = square(side=2.0, at=(1.0, 0.0))
+    pl = played([sq], sq.animate(rate_func=linear).flip(C.UP, about_point=(0.0, 0.0, 2.0))).watch(sq)
+    start = pl.points(sq, 0)
+    for frame, p in ((15, 0.5), (30, 1.0)):  # Manim: each point moves along its chord to its mirror image
+        mirror = start * [-1, 1, -1] + [0.0, 0.0, 4.0]
+        np.testing.assert_allclose(pl.points(sq, frame), start + p * (mirror - start), atol=1e-9)
+
+
+def test_fade_to_reads_an_earlier_transparency_of_the_chain() -> None:
+    sq = square().set_fill(RED, opacity=1.0).set_stroke(BLUE, width=4)
+    pl = played([sq], sq.animate(rate_func=linear).set_fill(opacity=0.0).fade_to(GREEN, 0.5)).watch(sq)
+    want = 0.5 * (np.array(list(BLUE)) + np.array(list(GREEN)))
+    np.testing.assert_allclose(pl.prop(sq, P.FillColor, 30), want, atol=1e-12)
+
+
+def _colours(pld_ir, frame: int) -> list:
+    import struct
+
+    return [[struct.unpack(">f", bytes.fromhex(d["paint"]["value"]["color"][k].removeprefix("f32:")))[0] for k in "xyz"]
+            for d in _draws(pld_ir, frame)]
+
+
+def test_the_engine_draws_resized_boxes_zero_extents_and_one_faded_colour(pld_ir) -> None:
+    sq, other = square(side=2.0, at=(1.0, 1.0)), square(side=1.0, at=(5.0, 0.0))
+    line = M.VMobject().set_points_as_corners([[-3, -2, 0], [-3, 0, 0]])
+    t = M.ValueTracker(-1.5)
+    anims = [sq.animate(rate_func=linear).scale_to_fit_width(3.0).next_to(other, C.UP),
+             sq.animate(rate_func=linear).scale(t.value).next_to(other, C.DOWN),
+             sq.animate(rate_func=linear).stretch(0.0, 0),
+             sq.animate(rate_func=linear).scale_to_fit_width(2.0),
+             line.animate(rate_func=linear).scale_to_fit_width(2.0)]
+    s = TL.Scene(fps=30)
+    s.add(sq, other, line, t)
+    for k, a in enumerate(anims):
+        a.key = f"a{k}"
+    s.timeline = TL.Sequential(*anims)
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    pl = Played(s, *(f"a{k}" for k in range(5))).watch(sq, other, line, t)
+    engine_agrees(pld_ir, pl, [sq, other, line], (15, 30, 45, 60, 75, 90, 105, 120, 135, 150))
+
+
+@pytest.mark.parametrize("fill_opacity", [1.0, 0.0])
+def test_the_engine_draws_fade_to_with_one_colour(pld_ir, fill_opacity) -> None:
+    sq = square().set_fill(RED, opacity=fill_opacity).set_stroke(BLUE, width=4)
+    a = sq.animate(rate_func=linear).fade_to(GREEN, 0.5)
+    a.key = "a0"
+    s = TL.Scene(fps=30)
+    s.add(sq)
+    s.timeline = a
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    pl = Played(s, "a0").watch(sq)
+    for frame in (15, 30):
+        want = pl.prop(sq, P.FillColor, frame)
+        assert len(_colours(pld_ir, frame)) >= 1
+        for c in _colours(pld_ir, frame):
+            np.testing.assert_allclose(c, want, atol=2e-6, err_msg=f"frame {frame}")

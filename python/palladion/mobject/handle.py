@@ -117,6 +117,7 @@ class Mobject(Placement, StyleMixin):
             base = 1.0 if value else 0.0
         else:
             raise TypeError(f"visible is a bool or a boolean expression, not {type(value).__name__}")
+        guard_family(self)  # a base edit: refused once the timeline has taken the family, before it changes
         if self.node is not None:
             self.node.visible = base
         for m in self._submobjects if self.node is None else ():

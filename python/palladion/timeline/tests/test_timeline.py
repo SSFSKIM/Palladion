@@ -440,6 +440,25 @@ def test_a_copied_groups_anchors_point_inside_the_copy_and_outside_stay() -> Non
     s.to_wire()
 
 
+def test_a_copy_remaps_its_until_anchors_and_copies_an_animation_groups_members() -> None:
+    from palladion.timeline import AnimationGroup
+
+    x, y = Wait(1), Wait(2)
+    c = Sequential(x.until(y.start), y).copy()
+    assert c.items[0]._until.item is c.items[1] and c.items[0]._until.which == "start"
+    a = square("a")
+    g = AnimationGroup(FadeIn(a))
+    twin = g.copy()
+    assert twin.animations[0] is not g.animations[0] and twin.animations[0].mobjects[0] is a
+    inner = Wait(1)
+    h = AnimationGroup(Wait(2), Wait(1))
+    seq = Sequential(inner, Sequential(h).copy())
+    assert seq.items[1].items[0].animations[1] is not h.animations[1]
+    s = Scene(fps=30)
+    s.timeline = Sequential(g, twin)
+    s.to_wire()
+
+
 def test_manims_animation_settings_keep_their_names() -> None:
     from palladion.rate import linear
 
