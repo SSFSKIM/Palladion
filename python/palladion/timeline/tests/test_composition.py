@@ -122,6 +122,14 @@ def test_a_morphs_target_takes_its_sources_slot() -> None:
     assert root_order(s) == ["a", "src", "tgt", "b"]
 
 
+def test_a_morph_listed_before_its_source_takes_its_sources_slot() -> None:
+    a, b, c, d = (subject(k) for k in ("a", "b", "c", "d"))
+    s = TL.Scene(fps=30)
+    s.add(d)
+    s.timeline = TL.Parallel(Morphish(a, b).at(3.0), Show(c).at(2.0), Show(a).at(1.0))
+    assert root_order(s) == ["d", "c", "a", "b"]
+
+
 def test_paint_order_is_the_order_of_first_introduction_in_the_tree() -> None:
     x, y, z, w = subject("x"), subject("y"), subject("z"), subject("w")
     s = TL.Scene(fps=30)
@@ -203,7 +211,8 @@ def test_placing_again_a_node_whose_z_index_is_an_expression_is_refused() -> Non
 
 
 @pytest.mark.parametrize("case", ["again", "after removal", "z_index", "to back", "tree order", "batch to back",
-                                  "timed placements", "morph hand-off", "morph before its source"])
+                                  "timed placements", "morph hand-off", "morph before its source",
+                                  "morph before its source, placed once"])
 def test_the_engine_paints_in_the_order_of_latest_placement(pld_ir, case) -> None:
     from palladion.theme.colors import BLUE, GREEN, RED
 
@@ -242,6 +251,10 @@ def test_the_engine_paints_in_the_order_of_latest_placement(pld_ir, case) -> Non
         s.add(b)
         s.timeline = TL.Parallel(Morphish(r, g).at(3.0), Show(b).at(2.0), Show(r).at(1.0))
         want = {15: "b", 45: "br", 75: "br", 135: "bg"}
+    elif case == "morph before its source, placed once":  # no ranks: the root's order says it
+        s.add(b)
+        s.timeline = TL.Parallel(Morphish(r, g).at(3.0), Show(r).at(1.0))
+        want = {15: "b", 45: "br", 135: "bg"}
     else:  # g takes r's rank at the hand-off (2 s), not the rank r takes later in the tree (at 5 s)
         s.add(r, b)
         s.timeline = TL.Parallel(Show(r).at(5.0), Morphish(r, g).at(1.0))

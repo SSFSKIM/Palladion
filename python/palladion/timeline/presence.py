@@ -421,13 +421,20 @@ class PresenceMixin:
         kept = {id(c) for c in first}
         late = [c for c in root.children if id(c) not in kept]
         late.sort(key=lambda c: slots.get(id(c), (self.order + 1, 0)))
-        order = list(first)
-        for c in late:
-            src = after.get(id(c))
-            if src is not None and src in order:
-                order.insert(order.index(src) + 1, c)
-            else:
-                order.append(c)
+        on_root = {id(c) for c in root.children}
+        # a morph's target takes its source's slot whichever the tree visits first: the
+        # others in order, then each target after its source (a chain after its own source)
+        targets = [c for c in late if after.get(id(c)) is not None and id(after[id(c)]) in on_root]
+        order = list(first) + [c for c in late if not any(c is t for t in targets)]
+        while targets:
+            ready = [t for t in targets if any(x is after[id(t)] for x in order)]
+            if not ready:  # sources that wait on one another: none is anchored, so in slot order
+                order.extend(targets)
+                break
+            for t in ready:
+                src = after[id(t)]
+                order.insert(next(i for i, x in enumerate(order) if x is src) + 1, t)
+            targets = [t for t in targets if not any(t is r for r in ready)]
         root.children[:] = order
 
     def never_on_screen(self) -> None:
