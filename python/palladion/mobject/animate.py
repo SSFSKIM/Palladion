@@ -310,7 +310,23 @@ class _Views:
         v.__dict__.update(_vs=self, _real=real, _ops=[], _paint={}, _values={}, _turned=False)
         self.views[id(real)] = v
         v.__dict__["_submobjects"] = [self.view(m) for m in real.submobjects]
+        for k, val in d.items():  # named and keyed members (`self.icon`, VDict's): the same views
+            if not k.startswith("_"):
+                v.__dict__[k] = self._rebound(val)
         return v
+
+    def _rebound(self, val):
+        """A public attribute's value with each handle in it as its view (in a list, tuple
+        or dict too), so a method of the view never reaches a real member."""
+        from .handle import Mobject
+
+        if isinstance(val, Mobject) and not isinstance(val, _View):
+            return self.view(val)
+        if isinstance(val, dict) and any(isinstance(x, Mobject) for x in val.values()):
+            return {key: self._rebound(x) for key, x in val.items()}
+        if isinstance(val, (list, tuple)) and any(isinstance(x, Mobject) for x in val):
+            return type(val)(self._rebound(x) for x in val)
+        return val
 
 
 class _View:

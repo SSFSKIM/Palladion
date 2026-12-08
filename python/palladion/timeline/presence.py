@@ -186,9 +186,10 @@ class PresenceMixin:
                         slots.setdefault(id(top_a), (order, len(slots)))
 
         def remove(h, item: Item, iv, order: int) -> None:
-            for n in family_nodes([h], type(item).__name__):
-                add(n, _Event(0.0, iv, "end", item, order))
-                removed.add(id(n))
+            for top in family_nodes([h], type(item).__name__):
+                for n in _subtree(top):  # what an owner draws leaves with it: a later frame-only
+                    add(n, _Event(0.0, iv, "end", item, order))  # return of the owner brings none of it
+                    removed.add(id(n))
 
         for item, start_iv, end_iv, start_order, end_order in self.presence_items:
             for h in item.introduces():

@@ -1087,3 +1087,49 @@ def test_the_engine_draws_fade_to_with_one_colour(pld_ir, fill_opacity) -> None:
         for c in drawn:
             assert np.allclose(c, fill, atol=2e-6) or np.allclose(c, stroke, atol=2e-6), (frame, c)
     np.testing.assert_allclose(fill, stroke, atol=1e-12)
+
+
+# -- review-code high (8cd651a5) ------------------------------------------------------------------
+class _Widget(M.VGroup):
+    def __init__(self, icon, frame):
+        super().__init__(icon, frame)
+        self.icon = icon
+
+    def move_icon(self):
+        self.icon.shift(C.RIGHT)
+        return self
+
+
+def test_a_named_child_handle_is_the_chains_view_not_the_real_member() -> None:
+    icon, box = square(), square(side=3.0)
+    w = _Widget(icon, box)
+    before = np.array(icon.points)
+    pl = played([icon, box], TL.Wait(1), w.animate(rate_func=linear).move_icon()).watch(icon, box)
+    np.testing.assert_array_equal(icon.points, before)  # writing the builder moves nothing
+    np.testing.assert_allclose(pl.points(icon, 30), pl.local[id(icon)], atol=1e-12)
+    np.testing.assert_allclose(pl.points(icon, 60), pl.local[id(icon)] + C.RIGHT, atol=1e-12)
+
+
+def test_a_keyed_member_is_reached_through_the_view() -> None:
+    a = square()
+    d = M.VDict({"a": a})
+    assert d.live["a"] is not a and d.live["a"]._real is a
+
+
+class _Remove(TL.Animation):
+    def removes(self):
+        return list(self.mobjects)
+
+
+def test_removing_an_owner_removes_its_members_too() -> None:
+    from palladion.animation import FadeIn
+
+    a, b = square(), square(at=(2.0, 0.0))
+    a.node.key, b.node.key = "a", "b"
+    w = M.InWorld(a, b)
+    s = TL.Scene(fps=30)
+    s.add(w)
+    s.timeline = TL.Sequential(_Remove(w), TL.Wait(1), FadeIn(a))
+    model = Model(s.to_wire())
+    assert [c.end for c in model.clips(model.node("b"), P.Visible)] == [(0.0,)]  # b stays off with its owner
+    assert [c.end for c in model.clips(model.node("a"), P.Visible)] == [(0.0,), (1.0,)]
