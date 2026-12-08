@@ -49,7 +49,7 @@ __all__ = [
     "Expr", "Op", "Type", "time", "param", "runtime_input", "const", "lift", "call_site", "where", "select", "eq", "logical_not",
     "logical_and", "logical_or", "sin", "cos", "tan", "arcsin", "arccos", "arctan", "arctan2", "sinh",
     "cosh", "tanh", "exp", "log", "sqrt", "floor", "ceil", "minimum", "maximum", "trace", "Graph", "loop",
-    "summation", "read", "leaves", "add_escape_case",
+    "summation", "read", "leaves", "add_escape_case", "set_reactive_form",
 ]
 
 _PKG = str(Path(__file__).resolve().parents[1])
@@ -121,6 +121,10 @@ class Expr:
         object.__setattr__(self, name, value)
 
     def __repr__(self) -> str:
+        return self._render(None)
+
+    def _render(self, depth: int | None) -> str:
+        """The expression as text; `depth` levels of it, the rest as "…", when given."""
         name = _OP_NAMES[self.op]
         if self.op == Op.Const:
             return repr(self.value)
@@ -128,33 +132,42 @@ class Expr:
             return f"{name}({self.index})"
         if self.op == Op.LoopIndex:
             return "loop_index"
-        if self.op == Op.Loop:
-            m = len(self.args) // 2
-            return f"Loop({self.index}, init={self.args[:m]!r}, update={self.args[m:]!r})"
-        if self.op == Op.LoopResult:
-            return f"LoopResult({self.args[0]!r}, {self.index})"
         if self.op == Op.Time:
             return "time"
         if self.op == Op.Read:
             return f"read({self.owner!r})"
-        return f"{name}({', '.join(map(repr, self.args))})"
+        if depth is not None and depth <= 0:
+            return "…"
+        sub = None if depth is None else depth - 1
+        args = [a._render(sub) for a in self.args]
+        if self.op == Op.Loop:
+            m = len(args) // 2
+            return f"Loop({self.index}, init=({', '.join(args[:m])}), update=({', '.join(args[m:])}))"
+        if self.op == Op.LoopResult:
+            return f"LoopResult({args[0]}, {self.index})"
+        return f"{name}({', '.join(args)})"
+
+    def _shown(self) -> str:
+        """The expression as a refusal shows it: bounded, so a deep or widely shared
+        graph still gets its diagnostic."""
+        text = self._render(6)
+        return text if len(text) <= 300 else text[:299] + "…"
 
     # -- the escape rule -------------------------------------------------
-    def _concrete(self, what: str) -> float:
-        if _ESCAPES and (self.has_time or self.has_runtime_input):  # a Read leaf sets has_time
+    def _concrete(self, what: str, hint: str = "") -> float:
+        if self.has_time or self.has_runtime_input:  # a Read leaf sets has_time
+            file, line = call_site()
             for code, (applies, reads, reactive) in _ESCAPES.items():
                 if applies(self):
-                    file, line = call_site()
-                    raise DiagnosticError(code, f"{what} of a value that {reads} ({self!r}): {reactive}.", file, line)
-        if self.has_time:
-            file, line = call_site()
-            raise DiagnosticError("TIME_VARYING_READ", f"{what} of a value that varies with time ({self!r}).", file, line)
-        if self.has_runtime_input:
-            file, line = call_site()
-            raise DiagnosticError("RUNTIME_INPUT_READ", f"{what} of a value that depends on a runtime input ({self!r}).",
+                    raise DiagnosticError(code, f"{what}{hint} of a value that {reads} ({self._shown()}): {reactive}.",
+                                          file, line)
+            code, varies = (("TIME_VARYING_READ", "varies with time") if self.has_time else
+                            ("RUNTIME_INPUT_READ", "depends on a runtime input"))
+            reactive = _REACTIVE_FORMS.get(what, _REACTIVE_GENERIC)
+            raise DiagnosticError(code, f"{what}{hint} of a value that {varies} ({self._shown()}): {reactive}.",
                                   file, line)
         if self.has_param:
-            raise TypeError(f"{what} of an expression of a domain parameter ({self!r}): it has no single value")
+            raise TypeError(f"{what} of an expression of a domain parameter ({self._shown()}): it has no single value")
         if self.has_loop:
             raise TypeError(f"{what} of an expression of a loop variable: it differs per iteration "
                             "(use where() instead of a Python if)")
@@ -177,7 +190,7 @@ class Expr:
 
     def __format__(self, spec: str) -> str:
         # f"{e}" is format(e, ""): it formats the value, as for a float.
-        v = self._concrete("format() (`{e!r}` prints the expression itself)")
+        v = self._concrete("format()", " (`{e!r}` or `{e!s}` prints the expression itself)")
         return format(bool(v) if self.type == Type.Bool else float(v), spec)
 
     def __round__(self, ndigits=None):
@@ -248,6 +261,22 @@ class Expr:
 
 
 _OP_NAMES = {v: k for k, v in vars(Op).items() if not k.startswith("_")}
+
+# The sentence a conversion's refusal ends with, by conversion (set_reactive_form).
+_CONVERSIONS = ("float()", "int()", "an integer use", "bool()", "format()", "round()", "complex()")
+_REACTIVE_GENERIC = "keep it an expression (attach it to a property, or use where() for a choice)"
+_REACTIVE_FORMS: dict[str, str] = {}
+
+
+def set_reactive_form(what: str, text: str) -> None:
+    """The sentence the core's refusal of conversion `what` (one of `_CONVERSIONS`:
+    "float()", "format()", "round()"...) ends with: the reactive form a layer above
+    the core offers for it (the SDK's own classes, which the core cannot name).
+    Without one, the refusal ends with a generic sentence. Setting it again replaces it."""
+    if what not in _CONVERSIONS:
+        raise ValueError(f"{what!r} is not a conversion the escape rule refuses ({', '.join(_CONVERSIONS)})")
+    _REACTIVE_FORMS[what] = str(text)
+
 
 # Registered escape cases by code, in registration order (add_escape_case).
 _ESCAPES: dict[str, tuple[Callable[[Expr], bool], str, str]] = {}

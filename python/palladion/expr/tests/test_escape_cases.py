@@ -4,6 +4,7 @@ symbolic)."""
 
 from __future__ import annotations
 
+import itertools
 import math
 
 import pytest
@@ -16,6 +17,27 @@ from palladion.ir.diagnostics import DiagnosticError
 @pytest.fixture(autouse=True)
 def no_cases(monkeypatch):
     monkeypatch.setattr(E, "_ESCAPES", {})
+    monkeypatch.setattr(E, "_REACTIVE_FORMS", {})
+
+
+def test_a_conversion_refusal_ends_with_its_reactive_form() -> None:
+    with pytest.raises(DiagnosticError) as err:
+        round(E.time())
+    assert str(err.value).count(E._REACTIVE_GENERIC) == 1
+    E.set_reactive_form("round()", "use DecimalNumber, which follows the value")
+    E.set_reactive_form("format()", "use DecimalNumber to show it")
+    with pytest.raises(DiagnosticError) as err:
+        round(E.runtime_input(0))
+    assert err.value.code == "RUNTIME_INPUT_READ" and ": use DecimalNumber, which follows the value." in str(err.value)
+    with pytest.raises(DiagnosticError) as err:
+        f"{E.time():.1f}"
+    assert "format() (`{e!r}` or `{e!s}` prints the expression itself) of a value" in str(err.value)
+    assert ": use DecimalNumber to show it." in str(err.value)
+    with pytest.raises(DiagnosticError) as err:
+        float(E.time())
+    assert E._REACTIVE_GENERIC in str(err.value)  # float() has none set
+    with pytest.raises(ValueError, match="not a conversion"):
+        E.set_reactive_form("str()", "x")
 
 
 def reads_target(target):
@@ -46,6 +68,14 @@ def test_cases_run_in_registration_order_and_a_code_registered_again_keeps_its_p
     assert err.value.code == "EXPR_READ_CYCLE" and "first, replaced" in str(err.value)
 
 
+def test_a_runtime_input_alone_reaches_a_later_case() -> None:
+    E.add_escape_case("EXPR_READ_CYCLE", lambda e: e.has_time, "a", "first")
+    E.add_escape_case("TIME_VARYING_READ", lambda e: True, "follows an input", "second")
+    with pytest.raises(DiagnosticError) as err:
+        float(E.runtime_input(0) * 2)
+    assert err.value.code == "TIME_VARYING_READ" and "follows an input" in str(err.value) and "second." in str(err.value)
+
+
 def test_a_constant_read_calls_no_case() -> None:
     calls = []
     E.add_escape_case("EXPR_READ_CYCLE", lambda e: calls.append(e) or True, "x", "y")
@@ -64,7 +94,10 @@ def test_leaves_visits_each_distinct_leaf_once_on_a_shared_graph() -> None:
     e = x + t
     for _ in range(200):  # a tree walk of this is 2**200 nodes
         e = e * e
-    got = list(E.leaves(e))
+    walk = E.leaves(e)
+    got = [next(walk), next(walk)]
+    # Each node visited once: the walk ends within a budget a tree walk would exceed.
+    assert next(itertools.islice(walk, 0, None), None) is None
     assert got == [x, t]
     assert list(E.leaves(3.0))[0].op == Op.Const
 
@@ -82,6 +115,20 @@ def test_format_round_and_complex_follow_the_escape_rule() -> None:
     with pytest.raises(DiagnosticError, match="prints the expression"):
         f"{t}"
     assert f"{t!r}" == "time" and f"{t!s}" == "time"
+
+
+def test_a_refusal_of_a_deep_or_shared_expression_still_reports() -> None:
+    deep = E.time()
+    for _ in range(3000):
+        deep = deep + 1
+    wide = E.time() + 1
+    for _ in range(200):
+        wide = wide * wide
+    for e in (deep, wide):
+        for convert in (float, round, lambda v: format(v, ".2f")):
+            with pytest.raises(DiagnosticError, match="TIME_VARYING_READ") as err:
+                convert(e)
+            assert len(str(err.value)) < 1000
 
 
 def test_trunc_stays_symbolic() -> None:
