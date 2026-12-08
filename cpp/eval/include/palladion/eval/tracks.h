@@ -23,7 +23,9 @@
 //   anything typesets or solves): every reference in range, one track per (node,
 //   property), a node's base properties sorted by id and unique, component counts as
 //   properties.h says, `from_current()` only as an absolute Tween's `from`, springs
-//   absolute with positive stiffness and mass and non-negative damping.
+//   absolute with positive stiffness and mass and non-negative damping; ProgressClips
+//   absolute, and WarpClips absolute with a 2-output map, on the Geometry track,
+//   which holds nothing else and has no base value (C3 AD7, AD8).
 #pragma once
 #include <cstdint>
 #include <optional>

@@ -17,7 +17,7 @@ VectorizedPoint | same | C3 | VectorizedPoint | an invisible anchor
 CurvesAsSubmobjects | same | C3 | CurvesAsSubmobjects |
 DashedVMobject | same | C3 | DashedVMobject | dashes by Manim's rule (count, ratio, offset, equal lengths); follows a path that moves. Equal lengths are exact by arc length where Manim estimates with ten chords a curve: at most 1.04e-4 units apart on the curved goldens (0.014 px at 1080p), equal within 1e-12 on straight paths and with `equal_lengths=False`
 TipableVMobject | general | C3 | path | the shared tip behaviour of arcs and lines (`add_tip`, `pop_tips`, `tip`), on every open path
-Point | same | C3 | Point |
+Point | general | C2+C5 | points | a point cloud of one point; for an anchor that draws nothing write `VectorizedPoint`, for a drawn dot `Dot`
 PMobject | general | C2+C5 | points | a point cloud: one node drawing many dots from an array
 PGroup | general | C2+C5 | points | a group of point clouds
 PointCloudDot | general | C2+C5 | points | a disc of points
@@ -93,7 +93,7 @@ ArrowSquareFilledTip | same | C3 | ArrowSquareFilledTip |
 StealthTip | same | C3 | StealthTip |
 # -- graphs
 GenericGraph | general | C3 | Graph | the shared base of `Graph` and `DiGraph`, not built by authors
-Graph | better | C3 | Graph | Manim's layouts by name (spring, circular, kamada_kawai, planar, random, shell, spectral, spiral, tree, partite), computed once at build by the library Manim calls (networkx, a dependency of the builder only: positions are baked and nothing of it runs at render), plus a layered layout with routed edges that Manim lacks. A layout that draws random numbers takes seed 0 when none is given, so a build is reproducible where Manim draws a new layout each run. The positions of a solver layout (spring, spectral, kamada_kawai) are that library's on the build host, as Manim's are: two hosts agree to rounding on well-conditioned graphs only. With vertices that are strings, Manim's `planar` and `partite` layouts change with the process's hash seed; here such a graph is laid out as the same graph numbered in the order its vertices are given
+Graph | better | C3 | Graph | Manim's layouts by name (spring, circular, kamada_kawai, planar, random, shell, spectral, spiral, tree, partite), computed once at build by the library Manim calls (networkx, a dependency of the builder only: positions are baked and nothing of it runs at render), plus a layered layout with routed edges that Manim lacks. A layout that draws random numbers takes seed 0 when none is given (a seed is a whole number), so a build is reproducible where Manim draws a new layout each run. The positions of a solver layout (spring, spectral, kamada_kawai) are that library's on the build host, as Manim's are: two hosts agree to rounding on well-conditioned graphs only. Two layouts start from random numbers inside the library even with a seed for the rest, `kamada_kawai` in three dimensions and `spectral` from 500 vertices on: here both start from seed 0. With vertices that are strings, Manim's `planar` and `partite` layouts change with the process's hash seed; here such a graph is laid out as the same graph numbered in the order its vertices are given, and a set of vertices given as an argument is taken in that order
 DiGraph | better | C3 | DiGraph | as `Graph`; edges end at the node's outline and are routed around other nodes
 # -- coordinate systems and plots
 Axes | same | C3 | Axes |
@@ -133,7 +133,7 @@ ImageMobject | same | C2 | ImageMobject | colour-managed from the file's tags; r
 AbstractImageMobject | general | C2 | ImageMobject | the shared base of the image mobjects, not built by authors
 ImageMobjectFromCamera | general | C2+C4 | view | an inset view of the scene through a second camera (see cameras)
 # -- text
-Text | better | C2 | Text | set by the typesetting library from bundled faces, so it is the same on every machine; Manim's default font is whatever Pango finds on the render machine (`font=""`)
+Text | better | C2 | Text | set by the typesetting library from bundled faces, so it is the same on every machine; Manim's default font is whatever Pango finds on the render machine (`font=""`). The bundled faces set Latin, Greek, and mathematical operators, arrows and symbols; a character none of them has (Cyrillic, CJK, most dingbats) is a build error naming it, where Pango substitutes a system font
 MarkupText | better | C2 | MarkupText | as `Text`; the Pango markup subset that changes glyphs (bold, italic, colour, size, sub and superscript, underline, strikethrough, font)
 Paragraph | better | C2 | Paragraph | as `Text`, with line alignment
 Code | better | C2 | Code | as `Text` in a monospaced face, with Manim's rectangle or window background, line numbers and Pygments token colours computed at build

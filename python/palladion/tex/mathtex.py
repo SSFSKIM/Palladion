@@ -4,20 +4,23 @@ Manim compiles TeX at 10 pt, imports dvisvgm's SVG at 1 unit per big point and s
 by `font_size / 960`, so an em is `font_size · 72 / (96 · 72.27)` units (10 pt =
 9.96264 bp), measured on the pinned Manim with `\\rule{1em}{1em}`. Filled at opacity
 1 with no stroke, as Manim's. Until V2's glyph nodes, the equation is one node with no
-parts.
+parts. Its ink box comes from the measure provider (`palladion.mobject.typeset`), and
+it is centred on it, as Manim centres an equation.
 """
 
 from __future__ import annotations
 
 from palladion.core import Equation, TextStyle
-from palladion.mobject.handle import Mobject
+from palladion.mobject.typeset import Typeset
 from palladion.mobject.style import apply_style
 from palladion.theme.colors import WHITE
 
 EM_PER_FONT_SIZE = 72 / (96 * 72.27)
 
 
-class MathTex(Mobject):
+class MathTex(Typeset):
+    _KIND = "math"
+
     def __init__(self, *tex_strings: str, font_size: float = 48, color=WHITE, engine: str = "typst",
                  arg_separator: str = " ", key: str | None = None):
         if not tex_strings or not all(isinstance(t, str) for t in tex_strings):
@@ -29,4 +32,4 @@ class MathTex(Mobject):
         super().__init__(apply_style(node, color=color, fill_opacity=1.0, stroke_width=0.0))
         self.tex_strings = tex_strings
         self.tex_string = node.source
-        self.font_size = font_size
+        self._font_size = font_size

@@ -14,12 +14,14 @@
 //   its children): a fill when its alpha is above zero, then a stroke when its width
 //   and alpha are. A stroke draw holds NonZero whatever the path's rule; a fill keeps
 //   the path's. A path resource of the package (a Path2D's, or typeset outlines) goes
-//   out as PathGeometry, by its hash; a path evaluated for the frame (a curve) inline.
+//   out as PathGeometry, by its hash; a path evaluated for the frame (a curve) inline,
+//   its verbs kept.
 // - A draw, card or light that cannot show (hidden, or of zero opacity) is left out,
 //   so it cannot move a key. Opacities and alphas are clamped to [0, 1], NaN to 0.
 //   A display-referred Tier-1 draw, drawn unlit, holds zero emission, metalness and
 //   roughness.
 #include <algorithm>
+#include <optional>
 #include <cmath>
 #include <cstring>
 
@@ -117,20 +119,56 @@ class Realizer {
       return u;
     }
     if (n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path) return std::nullopt;
-    // Narrowed: a point float32 cannot hold ends the run, as a non-finite one does.
+    // Verbs kept (a curve stays a curve). Narrowed: a segment with a point float32
+    // cannot hold, as with a non-finite one, is left out and ends the run; the next
+    // segment starts a new one at its end point.
     S::InlinePathT g;
     const EvaluatedPath& p = *n.geometry.path;
     bool open = false;
+    std::size_t at = 0;  // the next point
+    // After a Close, a segment that does not move first starts where the closed
+    // subpath started (where the pen is); after a dropped segment, at its own end.
+    std::optional<S::Vec2f> start, resume;
     for (std::size_t k = 0; k < p.verbs.size(); ++k) {
-      const float x = f32(p.points[2 * k]), y = f32(p.points[2 * k + 1]);
-      if (S::PathVerb(p.verbs[k]) == S::PathVerb::MoveTo) open = false;
-      if (!std::isfinite(x) || !std::isfinite(y)) {
+      const auto verb = S::PathVerb(p.verbs[k]);
+      const std::size_t count = verb == S::PathVerb::Close     ? 0
+                                : verb == S::PathVerb::QuadTo  ? 2
+                                : verb == S::PathVerb::CubicTo ? 3
+                                                               : 1;
+      if (2 * (at + count) > p.points.size()) break;  // a malformed tail draws nothing
+      if (verb == S::PathVerb::Close) {
+        if (open) g.verbs.push_back(std::uint8_t(verb));
         open = false;
+        resume = start;
         continue;
       }
-      g.verbs.push_back(std::uint8_t(open ? S::PathVerb::LineTo : S::PathVerb::MoveTo));
-      g.points.emplace_back(x, y);
+      bool finite = true;
+      std::array<S::Vec2f, 3> pts;
+      for (std::size_t j = 0; j < count; ++j) {
+        pts[j] = S::Vec2f(f32(p.points[2 * (at + j)]), f32(p.points[2 * (at + j) + 1]));
+        finite = finite && std::isfinite(pts[j].x()) && std::isfinite(pts[j].y());
+      }
+      at += count;
+      if (!finite) {
+        open = false;
+        resume.reset();
+        continue;
+      }
+      if (verb == S::PathVerb::MoveTo || (!open && !resume)) {
+        g.verbs.push_back(std::uint8_t(S::PathVerb::MoveTo));
+        g.points.push_back(pts[count - 1]);
+        start = pts[count - 1];
+      } else {
+        if (!open) {  // after a Close: the pen is at the closed subpath's start
+          g.verbs.push_back(std::uint8_t(S::PathVerb::MoveTo));
+          g.points.push_back(*resume);
+          start = resume;
+        }
+        g.verbs.push_back(std::uint8_t(verb));
+        g.points.insert(g.points.end(), pts.begin(), pts.begin() + std::ptrdiff_t(count));
+      }
       open = true;
+      resume.reset();
     }
     if (g.verbs.empty()) return std::nullopt;
     u.Set(std::move(g));
@@ -270,7 +308,9 @@ class Realizer {
       for (const EvaluatedScene& sc : scenes_) {
         std::vector<float> slice;
         for (std::uint32_t leaf : k.leaves)
-          slice.push_back(f32(leaf == kTimeLeaf ? FrameGrid::seconds(sc.time) : e_.inputs[leaf]));
+          slice.push_back(f32(leaf == kTimeLeaf          ? FrameGrid::seconds(sc.time)
+                              : (leaf & kReadLeaf) != 0 ? sc.reads[leaf & ~kReadLeaf]
+                                                        : e_.inputs[leaf]));
         slices.push_back(std::move(slice));
       }
       const bool held = std::all_of(slices.begin(), slices.end(), [&](const std::vector<float>& s) {
@@ -410,8 +450,11 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   fbb.ForceDefaults(true);
   fbb.Finish(S::FrameSnapshot::Pack(fbb, snapshot.get()));
   std::vector<std::uint8_t> bytes(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
-  // Every snapshot leaves in its one encoding: a failure here is the evaluator's defect.
-  ir::Diagnostics invalid = ir::validate_snapshot(bytes, shutter_steps);
+  // Every snapshot leaves in its one encoding. A non-finite transform (an overflowing
+  // scale, a camera of zero scale) or a package value no snapshot holds is the scene's;
+  // any other failure is the evaluator's defect. The self-check (ir/self_check.h) adds
+  // the costly checks a correct producer cannot fail (snapshot.h).
+  ir::Diagnostics invalid = ir::validate_snapshot(bytes, shutter_steps, ir::producer_snapshot_checks());
   if (invalid.has_errors()) {
     for (const ir::Diagnostic& d : invalid.items())
       diagnostics.add(*d.code, "frame " + std::to_string(frame) + ": " + d.message);

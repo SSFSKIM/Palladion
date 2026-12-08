@@ -181,6 +181,9 @@ TEST(Tape, EveryReadFollowsAWrite) {
   EXPECT_EQ(tape_undefined_read(tape({{kConst | 1 << 8, 0, 0, 0}, {kBegin, 3, 0, 5}, {kConst | 2 << 8, 0, 0, 0},
                                       {kMov | 1 << 8, 2, 0, 0}, {kEnd, 0, 3, 3}, {kOut, 1, 0, 0}})),
             "");
+  // ExprOp::Read's number is no tape opcode: a tape carrying it is refused, not run.
+  constexpr std::uint32_t kReadOp = static_cast<std::uint32_t>(pe::ExprOp::Read);
+  EXPECT_NE(tape_undefined_read(tape({{kReadOp | 0 << 8, 0, 0, 0}, {kOut, 0, 0, 0}})).find("unknown op"), std::string::npos);
   std::string err;
   for (const auto& e : pe::testing::reference_expressions()) {
     const auto l = lower(e.graph, e.outputs, e.params, err);

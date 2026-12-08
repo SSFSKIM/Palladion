@@ -47,7 +47,7 @@ TEST(LoweringTable, TapeOpcodesAreDistinct) {
   std::set<int> seen;
   for (const LowerRow& r : lowering_table()) {
     if (r.tape == TapeOp::None) continue;
-    if (r.op == ExprOp::RuntimeInput) continue;  // Time and RuntimeInput are both leaves
+    if (r.op == ExprOp::RuntimeInput || r.op == ExprOp::Read) continue;  // Time, RuntimeInput and Read are leaves
     EXPECT_TRUE(seen.insert(static_cast<int>(r.tape)).second) << r.name;
   }
   for (TapeOp t : {TapeOp::Mov, TapeOp::LoopEnd, TapeOp::Out}) EXPECT_FALSE(seen.count(static_cast<int>(t)));
@@ -67,6 +67,28 @@ TEST(Lowering, EveryReferenceExpressionLowers) {
     const Lowered l = must_lower(e);
     EXPECT_EQ(l.scopes.size() > 1, e.tagged("loop")) << e.id;
   }
+}
+
+// A Read is a leaf like Time: a slot among the leaves in node order, which the
+// snapshot producer fills with the read's value.
+TEST(Lowering, AReadIsALeaf) {
+  pe::Builder b;
+  const auto u = b.param(0);
+  const auto t = b.time();
+  pe::ExprNode read;
+  read.op = ExprOp::Read;
+  read.index = 4;
+  b.graph.nodes.push_back(read);
+  const std::uint32_t r = std::uint32_t(b.graph.nodes.size() - 1);
+  const auto x = b.op(ExprOp::Mul, u, pe::E{&b, r});
+  std::string err;
+  const auto l = lower(b.graph, std::vector<std::uint32_t>{x.id, t.id, r}, 1, err);
+  ASSERT_TRUE(l) << err;
+  EXPECT_EQ(l->leaf_count, 2u);
+  EXPECT_EQ(l->leaf_slot[t.id], 0u);
+  EXPECT_EQ(l->leaf_slot[r], 1u);
+  EXPECT_EQ(l->tangents_of(0, r), 0);
+  EXPECT_EQ(l->tangents_of(0, x.id), 1);
 }
 
 TEST(Lowering, LoopsAreScopesNotCopies) {

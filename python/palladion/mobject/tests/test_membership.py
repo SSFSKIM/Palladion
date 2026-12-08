@@ -1,0 +1,222 @@
+"""Membership (C3 AD2, Z4): one expansion rule for owners and the scene. An owner's
+node follows its members through every kind of change; the scene's root follows the
+families of what it was given, at `add` and at the hand-over; and a handle that
+stands for no single node is refused where one node is needed."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from palladion.animation import SpringTo
+from palladion.layout import Flex
+from palladion.mobject import InWorld, VGroup, VMobject
+from palladion.theme import DOWN, LEFT, ORIGIN, RIGHT, UP
+from palladion.timeline import Scene
+
+
+def tri(key=None) -> VMobject:
+    return VMobject(key=key).set_points_as_corners([ORIGIN, RIGHT, UP, ORIGIN])
+
+
+def keys(node) -> list:
+    return [n.key for n in node.children]
+
+
+def test_every_change_of_an_owners_members_reaches_its_node() -> None:
+    a, b, c, d = tri("a"), tri("b"), tri("c"), tri("d")
+    w = InWorld(a, b, key="w")
+    w.insert(0, c)
+    assert keys(w.node) == ["c", "a", "b"] and c.node.parent is w.node
+    w.add_to_back(d)
+    assert keys(w.node) == ["d", "c", "a", "b"]
+    w.invert()
+    assert keys(w.node) == ["b", "a", "c", "d"]
+    w.submobjects = [a, d]
+    assert keys(w.node) == ["a", "d"] and b.node.parent is None and c.node.parent is None
+
+
+def test_removing_one_of_two_overlapping_collections_keeps_what_the_other_holds() -> None:
+    a, b, c = tri("a"), tri("b"), tri("c")
+    first, second = VGroup(a, b), VGroup(b, c)
+    w = InWorld(first, second, key="w")
+    assert keys(w.node) == ["a", "b", "c"]
+    w.remove(first)
+    assert keys(w.node) == ["b", "c"] and a.node.parent is None and b.node.parent is w.node
+
+
+def test_a_refused_member_leaves_the_owner_as_it_was() -> None:
+    a, b = tri("a"), tri("b")
+    w, other = InWorld(a, key="w"), InWorld(b, key="o")
+    with pytest.raises(ValueError, match="member of InWorld 'o'"):
+        w.add(VGroup(b))
+    assert w.submobjects == [a] and keys(w.node) == ["a"] and b.node.parent is other.node
+
+
+def test_a_collection_among_an_owners_members_stays_live() -> None:
+    a, b = tri("a"), tri("b")
+    inner = VGroup(a)
+    w = InWorld(inner, key="w")
+    inner.add(b)  # Manim's family is live: b is now in w's family
+    s = Scene()
+    s.add(w)
+    s.to_wire()
+    assert keys(w.node) == ["a", "b"]
+
+
+def test_the_scene_takes_an_owners_member_only_with_its_owner() -> None:
+    item, other = tri("i"), tri("x")
+    row = Flex(item, key="row")
+    with pytest.raises(ValueError, match="member of Flex 'row'"):
+        Scene().add(VGroup(item, other))
+    with pytest.raises(ValueError, match="member of Flex 'row'"):
+        Scene().add(item)
+    s = Scene()
+    s.add(row, VGroup(item, other))  # it comes with its owner, which is added with it
+    assert keys(s.root) == ["row", "x"] and item.node.parent is row.node
+    s.add(VGroup(item))  # its owner is on the scene already
+    assert keys(s.root) == ["row", "x"]
+    with pytest.raises(ValueError, match="on another scene"):
+        Scene().add(row)
+    with pytest.raises(ValueError, match="give it to the InWorld before"):
+        InWorld(other)
+
+
+def test_adding_again_moves_to_the_top_as_in_manim() -> None:
+    a, b = tri("a"), tri("b")
+    s = Scene()
+    s.add(a, b)
+    s.add(a)
+    assert keys(s.root) == ["b", "a"]
+
+
+def test_the_scene_follows_families_changed_after_add() -> None:
+    a, b, c = tri("a"), tri("b"), tri("c")
+    g = VGroup(a, b)
+    s = Scene()
+    s.add(g)
+    a.add(c)
+    g.remove(b)
+    s.to_wire()
+    assert keys(s.root) == ["a", "c"] and b.node.parent is None
+
+
+def test_a_spring_of_several_nodes_is_not_available_yet() -> None:
+    a, b = tri("a"), tri("b")
+    with pytest.raises(NotImplementedError, match="VGroup is not available yet"):
+        SpringTo(VGroup(a, b), (1, 0), stiffness=100, damping=20)
+    a.add(b)
+    with pytest.raises(NotImplementedError, match="not available yet"):
+        SpringTo(a, (1, 0), stiffness=100, damping=20)
+    SpringTo(InWorld(tri(), tri()), (1, 0), stiffness=100, damping=20)  # an owner is one node
+
+
+def test_a_spring_is_checked_again_when_the_family_has_grown() -> None:
+    from palladion.timeline import Sequential
+
+    a, b = tri("a"), tri("b")
+    s = Scene()
+    s.add(a, b)
+    s.timeline = Sequential(SpringTo(a, (1, 0), stiffness=100, damping=20))
+    a.add(b)  # live: the spring would now leave b behind
+    with pytest.raises(NotImplementedError, match="not available yet"):
+        s.to_wire()
+
+def boxes():
+    from palladion.mobject import RecordedBoxes
+
+    return RecordedBoxes(default=(0.0, -0.25, 2.0, 0.75))
+
+
+def test_a_typeset_item_inserted_through_a_live_collection_is_the_layouts() -> None:
+    from palladion.mobject import set_measure_provider
+    from palladion.tex import MathTex
+
+    previous = set_measure_provider(None)  # a layout item asks no provider
+    try:
+        eq, inner = MathTex("a+b"), VGroup(tri("x"))
+        row = Flex(inner, key="row")
+        inner.add(eq)  # live: the Flex learns of it when the tree is settled
+        s = Scene()
+        s.add(row, eq)  # with its owner: drawn with it, not on the root
+        assert keys(s.root) == ["row"] and eq.node.parent is row.node
+        s.to_wire()
+        assert eq.node.parent is row.node and eq.node.translation == (0.0, 0.0, 0.0)
+    finally:
+        set_measure_provider(previous)
+
+
+@pytest.mark.parametrize("order", ["owner first", "equation first"])
+def test_a_typeset_item_removed_through_a_live_collection_is_centred(order) -> None:
+    from palladion.mobject import using_measure_provider
+    from palladion.tex import MathTex
+
+    with using_measure_provider(boxes()):
+        eq = MathTex("a+b")
+        inner = VGroup(tri("x"), eq)
+        row = Flex(inner, key="row")
+        s = Scene()
+        s.add(*((row, eq) if order == "owner first" else (eq, row)))
+        assert eq.node.parent is row.node
+        inner.remove(eq)  # live: eq leaves the layout and is the scene's own
+        s.to_wire()
+        em = eq.node.style.font_size
+        assert eq.node.parent is s.root and np.allclose(eq.node.translation, (-1.0 * em, -0.25 * em, 0.0))
+
+
+def test_a_refused_cycle_leaves_the_tree_as_it_was() -> None:
+    a = tri("a")
+    inner = InWorld(a, key="in")
+    outer = InWorld(inner, key="out")
+    with pytest.raises(ValueError, match="cycle"):
+        inner.submobjects = [outer]
+    assert inner.submobjects == [a] and a.node.parent is inner.node and keys(inner.node) == ["a"]
+    assert inner.node.parent is outer.node and keys(outer.node) == ["in"]
+
+
+def test_an_owner_reads_what_its_node_holds() -> None:
+    path = tri("p")
+    inner = InWorld(path, key="in").shift(4 * RIGHT)
+    outer = InWorld(inner, path, key="out")  # path's node stays the inner owner's
+    assert keys(outer.node) == ["in"] and path.node.parent is inner.node
+    assert np.allclose(outer.get_center(), inner.get_center()) and outer.get_center()[0] == 4.5
+    assert outer.width == inner.width and outer.height == inner.height
+
+
+def test_a_grouping_owner_reads_each_drawn_point_once() -> None:
+    from palladion.plot import Axes
+
+    axis = Axes(tips=False).x_axis
+    base = axis.get_all_points()
+    deco = VMobject().set_points_as_corners([(5, 1, 0), (6, 1, 0), (6, 2, 0)])  # eight points
+    axis.line.add(deco)
+    pts = axis.get_all_points()
+    assert len(pts) == len(base) + 8
+    assert np.allclose(axis.get_center_of_mass(), np.concatenate([base, deco.points]).mean(axis=0))
+
+
+@pytest.mark.parametrize("alias", ["direct", "wrapped", "doubly wrapped"])
+def test_a_grouping_owner_reads_a_shared_node_through_its_rigid_owner(alias) -> None:
+    from palladion.core import Group as CoreGroup
+    from palladion.mobject import Group, Owner
+
+    class Grouping(Owner):
+        RIGID = False
+
+    path = tri("p")
+    inner = InWorld(path, key="in").shift(4 * RIGHT)
+    member = {"direct": path, "wrapped": Group(path), "doubly wrapped": VGroup(VGroup(path))}[alias]
+    outer = Grouping(CoreGroup(type_name="Grouping"), inner, member)
+    assert keys(outer.node) == ["in"]
+    assert np.allclose(outer.get_center(), inner.get_center())
+    for d in (UP + RIGHT, DOWN + LEFT):
+        assert np.allclose(outer.get_corner(d), inner.get_corner(d))
+    assert (outer.width, outer.height, outer.depth) == (inner.width, inner.height, inner.depth) == (1.0, 1.0, 0.0)
+    assert len(outer.get_all_points()) == len(inner.get_all_points())
+    outer.shift(UP)  # moves the shared path once, through its owner
+    assert np.allclose(outer.get_center(), (4.5, 1.5, 0)) and np.allclose(path.get_center(), (0.5, 0.5, 0))
+
+
+def test_a_genuinely_empty_leaf_still_counts_as_manims_zero() -> None:
+    a = tri().shift(3 * RIGHT)
+    assert VGroup(a, VGroup()).width == 4.0  # Manim: the empty VGroup's extent is 0 at the origin

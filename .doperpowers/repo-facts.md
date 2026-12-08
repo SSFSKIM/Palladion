@@ -25,6 +25,10 @@ requirements and never relaxes a plan.
   It puts the install, the venv's `python3`/`pytest`, the pinned `cmake`/`ninja` (Linux),
   `slangc`, `flatc`, `ffmpeg` and `$VULKAN_SDK` on the paths, and puts `python/` and
   `python/palladion_materializer/src` on `PYTHONPATH`.
+- Release `ctest` runs with `PALLADION_SELF_CHECK=1` (the test preset sets it; debug and
+  sanitizer builds have it always): every snapshot is checked in full where it is produced,
+  and every canonical encoding the frame key's plan writes is compared with the reflective
+  encoder's, aborting on a difference (`cpp/ir/include/palladion/ir/self_check.h`).
 - Build: `tools/env cmake --preset release && tools/env cmake --build --preset release`.
   The sanitizer build is the `sanitize` preset (address and undefined-behaviour).
   Under it, ASan's container-overflow detection stays on for our code.
