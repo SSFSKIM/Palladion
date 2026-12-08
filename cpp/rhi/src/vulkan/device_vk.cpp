@@ -713,25 +713,18 @@ public:
     }
     // The stall clock (kStallBound, rhi.h: Device::wait), observed by every wait: with work outstanding and the
     // timelines not moved for kStallBound, the process aborts, naming the oldest outstanding serial. The driver's
-    // device-lost report usually ends a hang first; this is the backstop. The clock runs only while work is
-    // outstanding, and restarts when work becomes outstanding after an idle stretch or after a gap between
-    // observations (no one was waiting, or the process was paused).
+    // device-lost report usually ends a hang first; this is the backstop (StallClock: what counts as observed).
     std::mutex stallMutex;
-    SubmitSerial stallDone = 0;
-    std::chrono::steady_clock::time_point stallMoved{}, stallSeen{};
+    StallClock stall;
     void noteProgress(SubmitSerial done) {
         const SubmitSerial last = lastSubmitted();
         const auto now = std::chrono::steady_clock::now();
         std::lock_guard lock(stallMutex);
-        if (done != stallDone || done >= last || now - stallSeen > std::chrono::seconds(2)) {
-            stallDone = done;
-            stallMoved = now;
-        } else if (now - stallMoved > kStallBound) {
+        if (stall.observe(done, done < last, now)) {
             stallAbort("[rhi][vulkan] watchdog: submission %llu is outstanding and the timelines have not moved in "
                        "%lld s: aborting (crash-only)\n",
                        (unsigned long long)(done + 1), (long long)kStallBound.count());
         }
-        stallSeen = now;
     }
     void settle(SubmitSerial s) override {
         if (completed(s)) return;

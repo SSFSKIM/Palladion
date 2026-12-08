@@ -462,5 +462,26 @@ TEST(TimestampHistory, KeepsTheLastSubmissionsThatWroteAny) {
     EXPECT_TRUE(h.read(9999, {}));    // reading none always succeeds
 }
 
+// The watchdogs' stall clock: a long gap between observations keeps the stall already observed and adds none of
+// itself, so a stuck serial observed in bursts still reaches the bound.
+TEST(StallClock, AGapBetweenObservationsIsDiscountedNotAReset) {
+    using namespace std::chrono_literals;
+    StallClock c;
+    const StallClock::Clock::time_point t0{};
+    EXPECT_FALSE(c.observe(7, true, t0, 20s));
+    // An observer that polls for 7 s, then is away 3 s (a long callback), again and again, while nothing moves.
+    StallClock::Clock::time_point t = t0;
+    bool aborted = false;
+    for (int round = 0; round < 10 && !aborted; ++round) {
+        for (int i = 0; i < 7 && !aborted; ++i) aborted = c.observe(7, true, t += 1s, 20s);
+        if (!aborted) aborted = c.observe(7, true, t += 3s, 20s);
+    }
+    EXPECT_TRUE(aborted) << "the stall observed between gaps was discarded";
+    EXPECT_EQ(t - t0, 26s) << "the 3 s gaps counted toward the stall (7 s observed in each 10 s; 20 s at 26 s)";
+    // Progress resets it.
+    EXPECT_FALSE(c.observe(8, true, t += 1s, 20s));
+    EXPECT_EQ(c.stalled(), StallClock::Clock::duration{});
+}
+
 }  // namespace
 }  // namespace palladion::rhi::detail

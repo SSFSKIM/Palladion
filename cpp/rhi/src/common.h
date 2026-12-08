@@ -509,6 +509,35 @@ private:
 // GPU's own watchdog cuts off a command buffer that runs too long, so honest work completes something sooner; on Metal
 // it is twice the commit-feedback bound, which acts first.
 constexpr std::chrono::seconds kStallBound{20};
+// The stall clock both backends' watchdogs keep (rhi.h, Device::wait): the time observed with work outstanding and
+// no progress. A gap between observations longer than kObservedGap (no one was observing, or the process was paused)
+// is discounted: it neither counts toward the stall nor resets it.
+class StallClock {
+public:
+    using Clock = std::chrono::steady_clock;
+    static constexpr Clock::duration kObservedGap = std::chrono::seconds(2);
+    // One observation: `progress` changes whenever work moves; `outstanding`, whether any work is. True once the
+    // observed stall has reached `bound`.
+    bool observe(uint64_t progress, bool outstanding, Clock::time_point now, Clock::duration bound = kStallBound) {
+        const Clock::duration gap = seen_ ? now - last_ : Clock::duration{};
+        seen_ = true;
+        last_ = now;
+        if (!outstanding || progress != progress_) {
+            progress_ = progress;
+            stalled_ = {};
+            return false;
+        }
+        if (gap <= kObservedGap) stalled_ += gap;  // a gap in the observer's own schedule: frozen, not counted, not reset
+        return stalled_ >= bound;
+    }
+    Clock::duration stalled() const { return stalled_; }
+
+private:
+    bool seen_ = false;
+    uint64_t progress_ = 0;
+    Clock::time_point last_{};
+    Clock::duration stalled_{};
+};
 // The stall abort: a best-effort diagnostic on stderr that cannot block (a full pipe drops it), then abort().
 [[noreturn]] void stallAbort(const char* format, ...) __attribute__((format(printf, 1, 2)));
 

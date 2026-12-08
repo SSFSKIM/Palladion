@@ -470,9 +470,9 @@ public:
     // serials the completion event proves finished, and aborts when nothing moves with work outstanding.
     void watch() {
         using Clock = std::chrono::steady_clock;
-        SubmitSerial lastDone = 0, lastThrough = 0, proven = 0;
-        uint64_t lastCommits = 0;
-        Clock::time_point moved = Clock::now(), provenAt{}, polled = Clock::now();
+        SubmitSerial proven = 0;
+        Clock::time_point provenAt{};
+        StallClock stall;
         std::unique_lock lock(watchMutex);
         while (!watchCv.wait_for(lock, std::chrono::milliseconds(250), [&] { return watchStop; })) {
             Pool pool;
@@ -498,19 +498,14 @@ public:
                 feedback->raise(raiseTo);
                 feedback->cv.notify_all();
             }
-            // Progress: a completion, a submission's outcome, or any commit's feedback. The clock also restarts while
-            // nothing is outstanding (so it starts at the move from idle to outstanding) and after a gap between polls
-            // (the process was paused: only time the watchdog was awake to see counts).
-            const bool idle = std::min(done, through) >= sub;
-            if (done != lastDone || through != lastThrough || commits != lastCommits || idle ||
-                now - polled > std::chrono::seconds(2)) {
-                lastDone = done, lastThrough = through, lastCommits = commits, moved = now;
-            } else if (now - moved > kStallBound) {
+            // Progress: a completion, a submission's outcome, or any commit's feedback (each count only grows, so their
+            // sum moves when any does).
+            const bool outstanding = std::min(done, through) < sub;
+            if (stall.observe(done + through + commits, outstanding, now)) {
                 stallAbort("[rhi][metal] watchdog: submission %llu is outstanding and neither its completion nor its "
                            "commit feedback has moved in %lld s: aborting (crash-only)\n",
                            (unsigned long long)(std::min(done, through) + 1), (long long)kStallBound.count());
             }
-            polled = now;
         }
     }
     uint64_t encoderIds = 0;
