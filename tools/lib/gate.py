@@ -325,9 +325,42 @@ def write_status(d: Path, status: dict) -> None:
     os.replace(tmp, d / "status.json")
 
 
+ARTIFACTS = "=== artifacts: "  # then the node's artifact bytes, after its job
+ARTIFACT_CAP_MIB = 64  # a node's artifacts, the most a run copies back from a machine
+
+
+def artifacts_bytes(art: Path) -> int:
+    total = 0
+    for dirpath, _, files in os.walk(art):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(dirpath, name)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def over_cap(size: int) -> str:
+    """Why a node's artifacts are not copied, or ""."""
+    if size <= ARTIFACT_CAP_MIB * 2**20:
+        return ""
+    return f"its artifacts are {size / 2**20:.1f} MiB, over the cap of {ARTIFACT_CAP_MIB} MiB, so none are copied"
+
+
 def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path, log,
                  run_id: str) -> tuple[str, str]:
-    """Run the node's entries on this machine; return (status, reason)."""
+    """Run the node's entries on this machine, then measure its artifacts; return
+    (status, reason). Artifacts over the cap fail the node, whatever its job did."""
+    status, reason = run_entries(root, job, host, entries, d, log, run_id)
+    size = artifacts_bytes(d / "artifacts")
+    log(f"{ARTIFACTS}{size}\n")
+    if why := over_cap(size):
+        status, reason = "fail", f"{reason}; {why}" if reason else why
+    return status, reason
+
+
+def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, log,
+                run_id: str) -> tuple[str, str]:
     art = d / "artifacts"
     art.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
@@ -621,6 +654,7 @@ class Machine:
         if self.commit:
             cmd += ["--expect-commit", self.commit]
         cmd = [*on, "--no-sync", " ".join(shlex.quote(x) for x in cmd[len(on) + 1:])]
+        size = 0
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
         # Reaching the machine is bounded; the job's deadline runs from its start, so other
         # runs' slots do not count against it.
@@ -636,6 +670,8 @@ class Machine:
                     killer.start()
                 elif text.startswith(NOTICE):
                     print(f"gate: {node.host}: {text[len(NOTICE):].rstrip()}", flush=True)
+                elif text.startswith(ARTIFACTS) and text[len(ARTIFACTS):].strip().isdigit():
+                    size = int(text[len(ARTIFACTS):])
                 log(text)
             rc = proc.wait()
         finally:
@@ -644,13 +680,16 @@ class Machine:
         art = d / "artifacts"
         shutil.rmtree(art, ignore_errors=True)
         art.mkdir(parents=True)
+        if why := over_cap(size):  # the machine failed the node for it too
+            return "fail", why
         r = bounded(["rsync", "-a", "-e", " ".join(SSH), f"{self.ssh}:{remote}/artifacts/", f"{art}/"],
-                    TRANSFER_TIMEOUT)
+                    TRANSFER_TIMEOUT + size / 1e6)  # as the blob sends: 1 s per MB on top
         if rc != 0:
             return "fail", f"remote exit {rc}"
         if r.returncode:
             log(f"(fetching artifacts from {self.ssh} failed: {r.stderr.strip()})\n")
-            return "fail", f"could not fetch the artifacts from {self.ssh}"
+            return "unfetched", f"its job passed; its artifacts ({size / 2**20:.1f} MiB) could not be fetched " \
+                                f"from {self.ssh}: {r.stderr.strip()[-200:]}"
         return "pass", ""
 
     @staticmethod
@@ -813,7 +852,7 @@ def cmd_run(a) -> int:
     order = list(nodes)
 
     def ready(n: Node) -> bool:
-        return all(nodes[d].status in ("pass", "fail", "skip") for d in n.deps)
+        return all(nodes[d].status in ("pass", "fail", "skip", "unfetched") for d in n.deps)
 
     def worker(mkey: str, m: Machine) -> None:
         try:
@@ -844,7 +883,10 @@ def cmd_run(a) -> int:
                         return
                     n = next((x for x in mine if ready(x)), None)
                     if n is not None:
-                        bad = [d for d in n.deps if nodes[d].status != "pass"]
+                        # an unfetched job's artifacts are on its machine: a job there that
+                        # needs it runs, one that consumes them from elsewhere cannot
+                        bad = [d for d in n.deps if nodes[d].status != "pass"
+                               and not (nodes[d].status == "unfetched" and d not in n.inputs)]
                         if bad:
                             n.status = "skip"
                             n.reason = "needs " + ", ".join(f"{j}@{h} ({nodes[(j, h)].status})" for j, h in bad)
@@ -876,7 +918,7 @@ def cmd_run(a) -> int:
                 cv.notify_all()
 
     def report(n: Node) -> None:
-        tag = {"pass": "pass", "fail": "FAIL", "skip": "skip"}[n.status]
+        tag = {"pass": "pass", "fail": "FAIL", "skip": "skip", "unfetched": "UNFETCHED"}[n.status]
         extra = f"  {n.reason}" if n.reason else ""
         print(f"gate: [{tag}] {n.job}@{n.host} {n.seconds:.0f}s{extra}", flush=True)
 
@@ -908,14 +950,17 @@ def cmd_run(a) -> int:
     failed = [n for n in nodes.values() if n.status == "fail"]
     skipped = [n for n in nodes.values() if n.status == "skip"]
     passed = [n for n in nodes.values() if n.status == "pass"]
-    print(f"gate: {len(passed)} passed, {len(failed)} failed, {len(skipped)} skipped; logs in {run_dir}", flush=True)
-    for n in failed:
-        print(f"gate:   FAIL {n.job}@{n.host}: {n.reason}; log {node_dir(run_dir, n.host, n.job) / 'log.txt'}")
+    unfetched = [n for n in nodes.values() if n.status == "unfetched"]
+    print(f"gate: {len(passed)} passed, {len(failed)} failed, {len(skipped)} skipped"
+          f"{f', {len(unfetched)} unfetched' if unfetched else ''}; logs in {run_dir}", flush=True)
+    for n in failed + unfetched:
+        print(f"gate:   {'FAIL' if n.status == 'fail' else 'UNFETCHED'} {n.job}@{n.host}: {n.reason}; "
+              f"log {node_dir(run_dir, n.host, n.job) / 'log.txt'}")
     if not nodes:
         print("gate: nothing to run for these jobs on these hosts", flush=True)
     if a.post:
         post_statuses(cfg, nodes, hosts, here, head)
-    return 1 if failed or (skipped and a.strict) else 0
+    return 1 if failed or unfetched or (skipped and a.strict) else 0
 
 
 def post_statuses(cfg: Config, nodes: dict, hosts: list[str], here: list[str], head: str) -> None:
@@ -932,10 +977,13 @@ def post_statuses(cfg: Config, nodes: dict, hosts: list[str], here: list[str], h
         if any(n.status == "fail" and n.reason.startswith("could not") for n in mine):
             print(f"gate: not posting {ctx!r}: a host was not reached", flush=True)
             continue
-        bad = sorted({n.job for n in mine if n.status != "pass"})
+        # An unfetched job passed on this commit there; only its artifacts did not come back.
+        bad = sorted({n.job for n in mine if n.status not in ("pass", "unfetched")})
+        lost = sorted({n.job for n in mine if n.status == "unfetched"})
         state = "failure" if bad else "success"
         desc = (f"failed: {', '.join(bad)}" if bad else
-                f"{len(mine)} job(s) passed" if mine else "no premerge jobs on this host")[:140]
+                f"{len(mine)} job(s) passed" if mine else "no premerge jobs on this host")
+        desc = (desc + (f"; artifacts of {', '.join(lost)} not fetched" if lost else ""))[:140]
         r = subprocess.run(["gh", "api", "-X", "POST", f"repos/{{owner}}/{{repo}}/statuses/{head}",
                             "-f", f"state={state}", "-f", f"context={ctx}", "-f", f"description={desc}",
                             "--silent"], cwd=ROOT, capture_output=True, text=True)

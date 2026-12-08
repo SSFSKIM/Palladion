@@ -405,3 +405,22 @@ def test_a_sync_is_refused_while_a_gate_run_uses_the_worktrees_checkouts(repo, t
         assert r.returncode != 0 and "run 20261208-000000-wt-abc-1 is using this worktree's checkouts" in r.stderr
     r = on("a", "true")  # free again: the sync starts (and cannot reach the machine)
     assert r.returncode != 0 and "is using" not in r.stderr
+
+
+def test_an_unfetched_job_counts_as_passed_on_its_hosts_status(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+    cfg = SimpleNamespace(hosts={"l4": {"status": "premerge (l4)"}, "cross": {"status": "premerge (cross)"}})
+    n = lambda job, host, status: SimpleNamespace(job=job, host=host, status=status, reason="")  # noqa: E731
+    nodes = {1: n("build", "l4", "pass"), 2: n("replay", "l4", "unfetched"), 3: n("compare", "cross", "skip")}
+    posted = []
+    monkeypatch.setattr(gate_mod.subprocess, "run", lambda cmd, **k: posted.append(cmd) or
+                        subprocess.CompletedProcess(cmd, 0, "", ""))
+    gate_mod.post_statuses(cfg, nodes, ["l4", "cross"], [], "abc")
+    got = {next(a[8:] for a in c if a.startswith("context=")): (next(a[6:] for a in c if a.startswith("state=")),
+                                                                next(a[12:] for a in c if a.startswith("description=")))
+           for c in posted}
+    assert got == {"premerge (l4)": ("success", "2 job(s) passed; artifacts of replay not fetched"),
+                   "premerge (cross)": ("failure", "failed: compare")}
