@@ -28,6 +28,10 @@ void for_each_resource_ref(const reflection::Object& type, flatbuffers::Table& t
 /// that names one whose value is absent. The verifier accepts all three; the first
 /// two would reach a snapshot the renderer refuses, the third every reader would
 /// dereference. An absent field is its schema default. One walk, at load.
+/// Vectors of enums are walked, though no schema has one yet, so no test reaches
+/// them. A vector of unions is not followed: its type vector's tags are checked as
+/// enum values, but neither schema has one, and a schema diff that adds one extends
+/// this walk (each value, and a tag without one) in the same diff.
 std::string first_invalid_enum_or_union(const reflection::Object& type, const flatbuffers::Table& table);
 
 }  // namespace palladion::ir
