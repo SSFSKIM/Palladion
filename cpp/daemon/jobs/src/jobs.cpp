@@ -155,6 +155,20 @@ void write(const fs::path& path, std::span<const std::uint8_t> bytes) {
   if (!ir::write_file_atomic(path, bytes, error)) throw JobError("writing " + path.string() + ": " + error);
 }
 
+// `path` becomes another name of `existing`'s file, by a hard link made beside it and renamed over
+// it, so a reader never sees a partial or missing file.
+void link(const fs::path& existing, const fs::path& path) {
+  const fs::path tmp = path.string() + ".link.tmp";
+  std::error_code ec;
+  fs::remove(tmp, ec);
+  fs::create_hard_link(existing, tmp, ec);
+  if (!ec) fs::rename(tmp, path, ec);
+  if (ec) {
+    fs::remove(tmp);
+    throw JobError("linking " + path.string() + " to " + existing.string() + ": " + ec.message());
+  }
+}
+
 void write(const fs::path& path, const std::string& text) {
   write(path, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()));
 }
@@ -317,16 +331,25 @@ JobReply render_job(const JobRequest& q) {
   std::string manifest;
   std::uint32_t width = 0, height = 0;
   dl::RenderStats stats;
+  // A reused frame is its render key's one file: another name for the frame it repeats, so an
+  // output directory costs its distinct frames, not its length.
+  std::string previous;
   try {
     stats = dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
       width = f.pixels->width;
       height = f.pixels->height;
       const std::string name = frame_name(f.frame);
-      write(out / "frames" / (name + ".rgba"), f.pixels->rgba8);
-      if (r.entity())
-        write(out / "frames" / (name + ".entity"),
-              std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(f.pixels->entity.data()),
-                                            f.pixels->entity.size() * 4));
+      if (!f.rendered && !previous.empty()) {
+        link(out / "frames" / (previous + ".rgba"), out / "frames" / (name + ".rgba"));
+        if (r.entity()) link(out / "frames" / (previous + ".entity"), out / "frames" / (name + ".entity"));
+      } else {
+        write(out / "frames" / (name + ".rgba"), f.pixels->rgba8);
+        if (r.entity())
+          write(out / "frames" / (name + ".entity"),
+                std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(f.pixels->entity.data()),
+                                              f.pixels->entity.size() * 4));
+      }
+      previous = name;
       if (!manifest.empty()) manifest += ",\n";
       manifest += "    {\"frame\": " + std::to_string(f.frame) + ", \"file\": \"frames/" + name +
                   ".rgba\", \"frame_key\": \"" + f.frame_key.hex() + "\", \"render_key\": \"" +

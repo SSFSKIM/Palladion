@@ -128,6 +128,8 @@ TEST(JobsGpu, ATier1PackageRendersAndKnownPixelsPickTheirNodes) {
     ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
     EXPECT_EQ(r->frames(), 2u);
     EXPECT_EQ(r->rendered(), 1u) << "the hold renders once";
+    EXPECT_TRUE(fs::equivalent(out / "frames" / "000000.rgba", out / "frames" / "000001.rgba"))
+        << "the held frame is a second name of the frame it repeats, not a copy";
     EXPECT_EQ(r->typeset_calls(), 0u) << "rendering makes no typesetting call (FD3)";
     EXPECT_EQ(r->backend_errors(), 0u);
   }
