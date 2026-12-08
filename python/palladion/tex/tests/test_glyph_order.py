@@ -242,3 +242,41 @@ def test_an_equation_of_parts_hands_out_its_parts_in_order_each_in_the_order() -
         assert colours[0] == pytest.approx(tuple(Color(RED)[:3]))
         assert colours[2] == pytest.approx(tuple(Color(BLUE)[:3]))
         assert [g.item.source for g in SingleStringMathTex("x_i^2").declare_glyphs()] == [(0, 1), (4, 5), (2, 3)]
+
+
+def test_the_sequence_follows_the_parts_in_their_current_order() -> None:
+    # Reordering the parts (organize_left_to_right, sort, invert) reorders the family;
+    # declare_glyphs, the family walk and the node children follow it, each part's
+    # glyphs in TeX's order (Manim's family walks its parts in their current order).
+    with using_measure_provider(RecordedStructure({"x_i^2": stacked_scripts()})):
+        eq = MathTex("x", "_i", "^2", arg_separator="")
+        eq.invert()
+        seq = [(4, 5), (2, 3), (0, 1)]
+        assert [g.item.source for g in eq.declare_glyphs()] == seq
+        assert [g.item.source for g in eq.family_members_with_points()] == seq
+        assert [c.source_range for c in eq.node.children if isinstance(c, Glyph)] == seq
+        by_x = MathTex("x", "_i", "^2", arg_separator="")
+        by_x.sort(submob_func=lambda m: -m.get_center()[1])  # highest part first
+        assert [g.item.source for g in by_x.declare_glyphs()] == [(4, 5), (0, 1), (2, 3)]
+        assert by_x.declare_glyphs() == by_x.family_members_with_points()
+
+
+def test_a_replaced_structure_does_not_carry_the_caches() -> None:
+    import dataclasses
+
+    st = fraction()
+    assert st.rank == (0, 2, 1)
+    swapped = dataclasses.replace(st, items=(st.items[2], st.items[1], st.items[0]))
+    assert swapped.order == (2, 0, 1) and swapped.rank == (1, 2, 0)  # recomputed, not copied
+    assert [swapped.items[i].rule for i in swapped.order] == [False, True, False]
+
+
+def test_a_long_flat_run_orders_in_near_linear_time() -> None:
+    import time
+
+    n = 4000
+    syntax = tree((None, "ScopeRoot"), *[(0, "Char")] * n)
+    items = tuple(item(k + 1, (0.5 * k, 0.0, 0.5 * k + 0.4, 0.5)) for k in range(n))
+    t0 = time.perf_counter()
+    assert Structure(items, syntax).order == tuple(range(n))
+    assert time.perf_counter() - t0 < 0.5  # quadratic pairs take several seconds here

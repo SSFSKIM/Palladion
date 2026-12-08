@@ -138,9 +138,10 @@ class Structure:
     items: tuple[Item, ...]
     syntax: tuple[SyntaxNode, ...] = ()
     ink: tuple[float, float, float, float] | None = None
-    _children: dict = field(default=None, compare=False, repr=False)
-    _order: tuple = field(default=None, compare=False, repr=False)
-    _rank: tuple = field(default=None, compare=False, repr=False)
+    # Derived caches: not initializer fields, so `dataclasses.replace` does not copy them.
+    _children: dict = field(default=None, init=False, compare=False, repr=False)
+    _order: tuple = field(default=None, init=False, compare=False, repr=False)
+    _rank: tuple = field(default=None, init=False, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         if self.ink is None:
@@ -232,10 +233,15 @@ def _tex_order(st: Structure) -> list[int]:
                 k = group[k]
             return k
 
-        for j in range(len(seqs)):
-            for k in range(j):
+        # Sweep by left edge: a piece can stack only with one whose right edge still
+        # reaches its left edge, so a flat run compares each piece with few others.
+        reaching: list[int] = []
+        for j in sorted(range(len(seqs)), key=lambda k: (boxes[k][0], k)):
+            reaching = [k for k in reaching if boxes[k][2] >= boxes[j][0]]
+            for k in reaching:
                 if stacked(boxes[j], boxes[k]):
                     group[find(j)] = find(k)
+            reaching.append(j)
         columns: dict[int, list[int]] = {}
         for k in range(len(seqs)):
             columns.setdefault(find(k), []).append(k)
