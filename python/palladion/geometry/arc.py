@@ -8,8 +8,10 @@ radius about the origin and shifted to its centre.
 
 `TipableVMobject` is the tip behaviour of an open path: `add_tip` makes a tip
 (`tips.py`), turns it to the path's last tangent, and pulls the path's end back to the
-tip's base. A tip the path makes is keyed `child_key("tip")` (or `"start_tip"`), so a
-keyed arrow's tips keep their identity across edits of the scene (Z4).
+tip's base. A tip `add_tip` makes is keyed `child_key("tip")` (or `"start_tip"`; a later
+tip at the same end `"tip2"`, `"tip3"`, ...), so a keyed arrow's tips keep their identity
+across edits of the scene (Z4); `create_tip` and `get_unpositioned_tip` return unkeyed
+tips, as Manim's do, and `add_tip` goes through them so a subclass's override is used.
 """
 
 from __future__ import annotations
@@ -42,7 +44,9 @@ class TipableVMobject(VMobject):
     def add_tip(self, tip=None, tip_shape=None, tip_length: float | None = None, tip_width: float | None = None,
                 at_start: bool = False):
         if tip is None:
-            tip = self._create_tip(tip_shape, tip_length, tip_width, at_start)
+            tip = self.create_tip(tip_shape, tip_length, tip_width, at_start)
+            if tip.key is None:
+                self._key_tip(tip, at_start)
         else:
             self.position_tip(tip, at_start)
         self.reset_endpoints_based_on_tip(tip, at_start)
@@ -50,22 +54,31 @@ class TipableVMobject(VMobject):
         self.add(tip)
         return self
 
+    def _key_tip(self, tip, at_start: bool) -> None:
+        """Keys a tip `add_tip` made by its role, `tip` or `start_tip`; a later tip at the
+        same end takes the first of `<role>2`, `<role>3`, ... that no member of the path
+        holds, so every tip of a keyed path has its own key (Z4)."""
+        role = "start_tip" if at_start else "tip"
+        if self.child_key(role) is None:
+            return
+        held = {n.key for n in self.family_nodes()}
+        key = next(k for k in (self.child_key(role if i == 1 else f"{role}{i}") for i in itertools.count(1))
+                   if k not in held)
+        if not isinstance(key, str) or not key:  # as `Node.__init__` validates `key=`
+            raise ValueError("key= is a non-empty string")
+        tip.node.key = key
+
     def create_tip(self, tip_shape=None, tip_length: float | None = None, tip_width: float | None = None,
                    at_start: bool = False):
-        return self._create_tip(tip_shape, tip_length, tip_width, at_start, key=None)
-
-    def _create_tip(self, tip_shape, tip_length, tip_width, at_start, key=False):
-        """Manim's `create_tip`; a tip the path adds to itself is keyed by its role."""
-        if key is False:
-            key = self.child_key("start_tip" if at_start else "tip")
-        tip = self._unpositioned_tip(tip_shape, tip_length, tip_width, key)
+        """A tip styled and positioned at the start or end (Manim's); unkeyed, as `add_tip`
+        keys the tips it makes."""
+        tip = self.get_unpositioned_tip(tip_shape, tip_length, tip_width)
         self.position_tip(tip, at_start)
         return tip
 
     def get_unpositioned_tip(self, tip_shape=None, tip_length: float | None = None, tip_width: float | None = None):
-        return self._unpositioned_tip(tip_shape, tip_length, tip_width, None)
-
-    def _unpositioned_tip(self, tip_shape, tip_length, tip_width, key):
+        """A tip styled from the path and `tip_style`, not yet positioned (Manim's); unkeyed
+        unless `tip_style` gives `key`."""
         from .tips import ArrowTriangleFilledTip
 
         style: dict = {}
@@ -80,8 +93,6 @@ class TipableVMobject(VMobject):
         color = self.get_color()
         style.update({"fill_color": color, "stroke_color": color})
         style.update(self.tip_style)
-        if key is not None and "key" not in style:
-            style["key"] = key
         return tip_shape(length=tip_length, **style)
 
     def position_tip(self, tip, at_start: bool = False):

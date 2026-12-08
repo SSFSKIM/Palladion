@@ -54,6 +54,11 @@ def one_of_each(key: str | None) -> list:
         G.FullScreenRectangle(key=k("FullScreenRectangle")),
         G.Brace(target, key=k("Brace")), G.BraceBetweenPoints((0, 0, 0), (2, 1, 0), key=k("BraceBetweenPoints")),
         G.ArcBrace(key=k("ArcBrace")),
+        G.Label("x", key=k("Label")), G.LabeledLine("x", key=k("LabeledLine")),
+        G.LabeledArrow("x", key=k("LabeledArrow")),
+        G.LabeledPolygram([(0, 0, 0), (2, 0, 0), (0, 2, 0)], label="x", key=k("LabeledPolygram")),
+        G.ConvexHull((0, 0), (2, 0), (1, 0.5), (0, 1), key=k("ConvexHull")),
+        G.Line(key=k("TwiceTipped")).add_tip().add_tip().add_tip(at_start=True).add_tip(at_start=True),
     ]
     for tip in (G.ArrowTriangleTip, G.ArrowTriangleFilledTip, G.ArrowCircleTip, G.ArrowCircleFilledTip,
                 G.ArrowSquareTip, G.ArrowSquareFilledTip, G.StealthTip):
@@ -61,7 +66,7 @@ def one_of_each(key: str | None) -> list:
     return out
 
 
-BUILT = {"ArrowTip"}  # an abstract base
+ABSTRACT = {"ArrowTip"}
 
 
 def test_every_class_is_importable_from_palladion_and_has_a_case_here() -> None:
@@ -69,8 +74,7 @@ def test_every_class_is_importable_from_palladion_and_has_a_case_here() -> None:
         made = {type(m).__name__ for m in one_of_each(None)}
     for name in G.__all__:
         assert getattr(palladion, name) is getattr(G, name)
-    missing = set(G.__all__) - made - BUILT - {"Label", "LabeledLine", "LabeledArrow", "LabeledPolygram",
-                                               "ConvexHull"}
+    missing = set(G.__all__) - made - ABSTRACT
     assert not missing
 
 
@@ -96,7 +100,9 @@ def test_generated_pieces_are_keyed_from_the_parent_and_stable() -> None:
     assert all(k is None for k in unkeyed)
     assert {"g.Arc.tip", "g.Arc.start_tip", "g.DoubleArrow.tip", "g.DoubleArrow.start_tip", "g.Angle.dot",
             "g.Rectangle.grid_x1", "g.Rectangle.grid_y3", "g.ArcPolygon.arc0", "g.Cross.line1", "g.Cross.line2",
-            "g.LabeledDot.label"} <= set(first)
+            "g.LabeledDot.label", "g.Label.box", "g.LabeledArrow.tip", "g.LabeledArrow.label.label",
+            "g.TwiceTipped.tip", "g.TwiceTipped.tip2", "g.TwiceTipped.start_tip",
+            "g.TwiceTipped.start_tip2"} <= set(first)
 
 
 def test_a_tip_given_by_the_author_keeps_its_key_and_scaling_an_arrow_keeps_its_tips() -> None:
@@ -112,3 +118,36 @@ def test_a_tip_given_by_the_author_keeps_its_key_and_scaling_an_arrow_keeps_its_
 @pytest.mark.parametrize("cls", [G.Line, G.Arc])
 def test_create_tip_is_unkeyed_until_added(cls) -> None:
     assert cls(key="p").create_tip().key is None
+    assert cls(key="p").get_unpositioned_tip().key is None
+
+
+def test_a_second_tip_at_an_end_takes_the_next_free_key() -> None:
+    line = G.Line(key="l").add_tip().add_tip()
+    assert [m.key for m in line.submobjects] == ["l.tip", "l.tip2"]
+    assert line.tip.key == "l.tip2"
+    taken = G.Line(key="m")
+    taken.add(G.Dot(key="m.tip2"))
+    taken.add_tip().add_tip()
+    assert [m.key for m in taken.submobjects] == ["m.tip2", "m.tip", "m.tip3"]
+
+
+def test_add_tip_uses_a_subclass_s_create_tip_and_keys_what_it_returns() -> None:
+    made = []
+
+    class SquareTipped(G.Line):
+        def create_tip(self, tip_shape=None, tip_length=None, tip_width=None, at_start=False):
+            tip = super().create_tip(G.ArrowSquareTip, tip_length, tip_width, at_start)
+            made.append(tip)
+            return tip
+
+    line = SquareTipped(key="s").add_tip()
+    assert made == [line.tip] and isinstance(line.tip, G.ArrowSquareTip) and line.tip.key == "s.tip"
+
+
+def test_add_tip_uses_a_subclass_s_get_unpositioned_tip() -> None:
+    class CircleTipped(G.Arc):
+        def get_unpositioned_tip(self, tip_shape=None, tip_length=None, tip_width=None):
+            return G.ArrowCircleTip(length=0.2, key="own")
+
+    arc = CircleTipped(key="a").add_tip()
+    assert isinstance(arc.tip, G.ArrowCircleTip) and arc.tip.key == "own"
