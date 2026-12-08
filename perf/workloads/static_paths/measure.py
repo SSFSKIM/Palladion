@@ -8,7 +8,9 @@ Per frame is (time of frames 0..1+F) - (time of frame 0 alone), over F, the medi
 of the runs; builds alternate within each run, so load drifts alike on all of them.
 The timed part holds the machine's measurement lock and the load average is
 recorded beside it. With --profile (Linux), each build is also sampled at 1 and 8
-steps by perf/tools/profile's SIGPROF sampler and the time split by category.
+steps by perf/tools/profile's SIGPROF sampler and the time split by category: over
+the whole process (split_pct), and over the frame loop alone (loop_pct, with
+loop_ms its share of per_frame_ms), the package's load excluded.
 
     The lock is taken inside. From a checkout root, inside tools/env:
     python3 perf/workloads/static_paths/measure.py \\
@@ -67,18 +69,22 @@ def profile(pld_ir: str, pldn: Path, steps: int, frames: int, tmp: Path) -> dict
     keys(pld_ir, pldn, steps, frames, env=dict(os.environ, SAMPLER_OUT=str(prefix), LD_PRELOAD=str(sampler)))
     report = subprocess.run([sys.executable, str(PROFILE / "report.py"), str(prefix), pld_ir, "12"],
                             check=True, capture_output=True, text=True).stdout
-    split, top, section = {}, [], None
+    split, loop, top, section = {}, {}, [], None
     for line in report.splitlines():
         if line.startswith("inclusive"):
             section = split
+        elif line.startswith("frame loop"):
+            section = loop
         elif line.startswith("self"):
             section = top
-        elif section is split and "%" in line:
-            pct, name = line.strip().split("%", 1)
-            split[name.strip()] = float(pct)
         elif section is top and "%" in line:
             top.append(line.strip())
-    return {"split_pct": split, "top_self": top}
+        elif section is not None and "%" in line:
+            pct, name = line.strip().split("%", 1)
+            section[name.strip()] = float(pct)
+    # split_pct: the whole process; loop_pct: the frame loop alone (package load and
+    # evaluator creation excluded), the shares of per_frame_ms.
+    return {"split_pct": split, "loop_pct": loop, "top_self": top}
 
 
 def main() -> int:
@@ -120,6 +126,7 @@ def main() -> int:
                                                  / frames * 1000, 2)}
                     if a.profile:
                         row.update(profile(exe, pldn, steps, frames, tmp))
+                        row["loop_ms"] = {k: round(v * row["per_frame_ms"] / 100, 2) for k, v in row["loop_pct"].items()}
                     rows.append(row)
                     print(json.dumps(row), flush=True)
         load_after = os.getloadavg()
