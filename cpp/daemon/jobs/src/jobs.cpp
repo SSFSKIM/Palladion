@@ -80,6 +80,18 @@ Gpu& gpu() {
 
 std::uint32_t backend_errors(Gpu& g) { return std::max(g.errors.load(), g.device->errorCount()); }
 
+// A job whose renders raised a backend error fails whole, before it writes a manifest or returns
+// pixels: a failed GPU submission can still hand back an output (on Metal the wait returns
+// normally after a failed command buffer), so nothing of such a job may be published or reused.
+// Until the RHI refuses the frame itself (K2.g), the job is the guard.
+void refuse_on_backend_errors(Gpu& g, std::uint32_t before, const char* job) {
+  const std::uint32_t now = backend_errors(g);
+  if (now != before)
+    throw JobError(std::string(job) + ": the GPU backend reported " + std::to_string(now - before) +
+                   " error(s) during this job (see palladiond's log), so its frames are not trusted and "
+                   "nothing was published");
+}
+
 // The request's preset resolved against this device, before any renderer is made for it.
 rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s) {
   const std::string name = s && s->preset() && s->preset()->size() ? s->preset()->str() : "preview";
@@ -336,6 +348,7 @@ JobReply render_job(const JobRequest& q) {
   } catch (const std::runtime_error& e) {
     throw JobError(e.what());
   }
+  refuse_on_backend_errors(g, errors, "render");  // the frames written stay unnamed by any manifest
   write(out / "frames.json", "{\n  \"format\": \"palladion.raw-frames/0\",\n  \"layout\": \"rgba8\",\n  \"width\": " +
                                  std::to_string(width) + ",\n  \"height\": " + std::to_string(height) +
                                  ",\n  \"preset_key\": \"" + delegate.preset().key.hex() + "\",\n  \"render_epoch\": \"" +
@@ -435,6 +448,7 @@ JobReply sheet_job(const JobRequest& q) {
   } catch (const std::runtime_error& e) {
     throw JobError(e.what());
   }
+  refuse_on_backend_errors(g, errors, "sheet");
   // The old sidecar names the old image's frames: it goes before the image is replaced, and the
   // new one is written after it.
   const fs::path sidecar(out.string() + ".json");
@@ -600,6 +614,7 @@ JobReply pick_job(const JobRequest& q) {
   } catch (const std::runtime_error& e) {
     throw JobError(e.what());
   }
+  refuse_on_backend_errors(g, errors, "pick");
   const S::ScenePackage& sp = *pkg->container().package();
   const auto* entities = sp.entities();
   const auto* nodes = sp.composition() ? sp.composition()->nodes() : nullptr;
