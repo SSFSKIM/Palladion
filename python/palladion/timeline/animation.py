@@ -159,6 +159,12 @@ class Animation(Item):
     # solve, relative to other leaves.
     weight = 1.0
 
+    # Manim's: while it plays, the properties of its subjects' families that follow an
+    # expression stop following it (an AnimationGroup: for the whole group). False where
+    # Manim's class sets it so (UpdateFromFunc, ChangingDecimal, MoveAlongPath, ...): such
+    # an animation releases nothing (AD7; the lowering is V1's `Clip.release`).
+    suspend_mobject_updating = True
+
     def __init__(self, *mobjects, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
                  key: str | None = None):
         super().__init__()

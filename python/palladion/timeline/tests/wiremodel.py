@@ -35,6 +35,7 @@ class Clip:
     start: tuple | None = None  # tween: outputs or constants, None for FromCurrent
     end: tuple | None = None
     rate: int = NONE
+    release: bool = False  # a released clip holds nothing from its end, and is no predecessor
 
 
 class Model:
@@ -79,6 +80,11 @@ class Model:
         return None  # FromCurrent
 
     def _clip(self, c) -> Clip:
+        clip = self._content(c)
+        clip.release = bool(getattr(c, "Release", lambda: False)())  # V1's Clip.release, where the schema has it
+        return clip
+
+    def _content(self, c) -> Clip:
         ct, content = c.ContentType(), c.Content()
         if ct == fb.ClipContent.Tween:
             tw = fb.Tween()
@@ -144,6 +150,8 @@ class Model:
                 p = 1.0
             else:
                 p = min((frame - s) / (e - s), 1.0)
+            if c.release and frame >= e:
+                continue  # gone at its end: the property takes what it would without it
             cur = self.clip_value(c, p, cur, _reads_of(reads, s, frame if frame < e else e, frame >= e))
             if frame < e:
                 return cur
