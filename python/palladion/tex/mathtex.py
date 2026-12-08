@@ -63,9 +63,8 @@ import numpy as np
 from palladion.core import Equation, Glyph, TextStyle
 from palladion.expr import call_site
 from palladion.mobject.collection import VGroup
-from palladion.mobject.frame import add
-from palladion.mobject.membership import (_PROBE, follow, held, owner_of, reachable, register_owner, scene_affine,
-                                          to_scene)
+from palladion.mobject.frame import add, affine_vector
+from palladion.mobject.membership import _PROBE, follow, held, owner_of, reachable, register_owner, to_scene
 from palladion.mobject.owner import Owner
 from palladion.mobject.style import apply_style
 from palladion.mobject.typeset import Typeset
@@ -81,6 +80,22 @@ EM_PER_FONT_SIZE = 72 / (96 * 72.27)
 
 def _norm(s: str) -> str:
     return "".join(s.split())
+
+
+def _chain(owner, member):
+    """`(A, b)`: `x_scene = A x + b` for a point in the coordinates `owner` draws `member`
+    in (`b` may hold expressions), through `owner` and the owners above it."""
+    (a, off), = to_scene(owner, owner._member_groups(member, [(_PROBE.copy(), (None, None, None))]))
+    return (a[1:] - a[0]).T, [a[0][i] if off[i] is None else add(off[i], a[0][i]) for i in range(3)]
+
+
+def _between(source, dest):
+    """`(L, t)` taking a point from `source`'s coordinates to `dest`'s (each a `_chain`,
+    or None for scene coordinates): `D⁻¹ (S x + s - d)`, one edit."""
+    S, s = source if source is not None else (np.identity(3), [0.0, 0.0, 0.0])
+    D, d = dest if dest is not None else (np.identity(3), [0.0, 0.0, 0.0])
+    Di = np.linalg.inv(D)
+    return Di @ S, affine_vector(Di, [add(s[i], -d[i]) for i in range(3)], [0.0, 0.0, 0.0])
 
 
 def _apply(h, A, b) -> None:
@@ -298,15 +313,26 @@ class SingleStringMathTex(Typeset):
     _member_linear = Owner._member_linear
     _read_member = Owner._read_member
 
-    def _local_to_scene(self):
-        """`(A, b)`: `x_scene = A x + b` for a point in the equation's coordinates (`b` may
-        hold expressions), through its transform and the owners above it."""
-        (a, off), = to_scene(self, self._member_groups(None, [(_PROBE.copy(), (None, None, None))]))
-        return (a[1:] - a[0]).T, [a[0][i] if off[i] is None else add(off[i], a[0][i]) for i in range(3)]
+    def _owners_above(self) -> list:
+        """The owners whose members this equation is, directly or through collections, up
+        the chain (the handles `membership.follow` would settle above it)."""
+        found, seen, stack = [], set(), [self]
+        while stack:
+            h = stack.pop()
+            if id(h) in seen:
+                continue
+            seen.add(id(h))
+            if h is not self and h._owns_members():
+                found.append(h)
+            for ref in list(h._parents.values()):
+                p = ref()
+                if p is not None and any(m is h for m in p._submobjects):
+                    stack.append(p)
+        return found
 
     # -- what is added to it, kept where it was drawn -----------------------------------------
     def _members_changed(self) -> None:
-        self._sync_foreign()
+        self._sync_foreign(settle=True)
 
     def _foreign_now(self) -> dict:
         """The handles of the nodes the equation's node holds directly by the membership
@@ -327,31 +353,33 @@ class SingleStringMathTex(Typeset):
         return any(h is not self and h.node is not None and not (isinstance(h, TexGlyph) and h._equation is self)
                    for h in reachable([self]))
 
-    def _sync_foreign(self) -> None:
-        """Settles the node's children (and the owners above) and keeps each node entering
-        its direct ownership where it was drawn, moving it from where it was drawn into the
-        equation's coordinates (`A⁻¹ (x - b)` for the equation's `_local_to_scene`), and
-        each leaving one back to scene coordinates: once per node, whichever collection
-        brought it. Nothing changes if any step fails."""
+    def _sync_foreign(self, settle: bool = False) -> None:
+        """Keeps each node entering the equation's direct ownership where it was drawn and
+        each leaving one where it is: one edit per node, from the coordinates of the owner
+        it was drawn in (scene coordinates when none) to those of the owner it goes to,
+        once per node, whichever collection brought it. With `settle` (its own members
+        changed), the tree is settled once, after every conversion has succeeded (the
+        owners above included); nothing changes if any step fails. A read or edit syncs
+        without settling: the kernel settled what a nested collection changed."""
         now = self._foreign_now()
         entering = [h for k, h in now.items() if k not in self._foreign]
         leaving = [h for k, h in self._foreign.items() if k not in now]
         saved = []
         try:
             if entering or leaving:
-                A, b = self._local_to_scene()
-                Ai = np.linalg.inv(A)
+                here = _chain(self, None)
+                above = self._owners_above() if leaving else []
                 for h in entering:
-                    saved.append(_snapshot(h))
                     o = owner_of(h)
-                    if o is not None and o is not self:  # drawn in another owner's coordinates
-                        _apply(h, *scene_affine(h))
-                    _apply(h, np.identity(3), [add(0, -x) for x in b])
-                    _apply(h, Ai, [0.0, 0.0, 0.0])
-                for h in leaving:
+                    old = _chain(o, h) if o is not None and o is not self else None
                     saved.append(_snapshot(h))
-                    _apply(h, A, b)
-            follow(self)
+                    _apply(h, *_between(old, here))
+                for h in leaving:
+                    dest = next((d for d in above if any(x is h for x in held(d))), None)
+                    saved.append(_snapshot(h))
+                    _apply(h, *_between(here, None if dest is None else _chain(dest, h)))
+            if settle:
+                follow(self)
         except BaseException:
             for snap in reversed(saved):
                 _restore(snap)

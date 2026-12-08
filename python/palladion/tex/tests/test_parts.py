@@ -407,3 +407,31 @@ def test_a_collection_holding_an_equation_and_its_part_moves_the_part_once(fake)
     VGroup(eq, eq[0]).shift(RIGHT)
     assert np.allclose(eq[0].get_center(), a0 + RIGHT) and np.allclose(eq[1].get_center(), b0 + RIGHT)
 
+
+
+def test_a_mobject_moving_between_an_owner_and_an_equation_in_it_stays_where_it_is(fake) -> None:
+    eq = MathTex("a+b")
+    path = VMobject().set_points_as_corners([(0, 3, 0), (1, 3, 0)])
+    InWorld(eq, path).scale(2, about_point=ORIGIN).shift(RIGHT)
+    drawn = path.points.copy()
+    eq.add(path)
+    assert path.node.parent is eq.node and np.allclose(path.points, drawn)
+    eq.remove(path)  # back to the InWorld, which draws it through its own transform
+    assert np.allclose(path.points, drawn)
+    # One edit from the old owner's coordinates to the new: a turned equation under a
+    # stretched owner moves into an equation there with no shear on the way.
+    base, turned = MathTex("a"), MathTex("d").rotate(PI / 4)
+    InWorld(base, turned).stretch(2, 0)
+    centre = turned.get_center()
+    base.add(turned)
+    assert np.allclose(turned.get_center(), centre)
+
+
+def test_an_attachment_that_fails_leaves_the_tree_as_it_was(fake) -> None:
+    outer = MathTex("a+b").stretch(2, 0)
+    inner = MathTex("c")
+    inner.add(VMobject().set_points_as_corners([(0, 3, 0), (1, 3, 0)]))  # converting it re-enters inner's sync
+    turned = MathTex("d").rotate(PI / 4)  # would shear under the stretched equation
+    with pytest.raises(TypeError, match="shear"):
+        outer.add(inner, turned)
+    assert outer.node.children == [] and inner.node.parent is None and turned.node.parent is None
