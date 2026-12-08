@@ -4,6 +4,8 @@
 //
 //   from_wire, validate_stage                          K1
 //   typeset_stage                                      here: Y6 through pld_typeset
+//   glyph_stage                                        here: C3's glyph binding (V8 may move it
+//                                                      after layout, to bind re-wrapped text)
 //   solve_stage, resolve_stage                         K1
 //   layout_stage                                       here: Y6's layout at key poses
 //   bake_stage                                         K1
@@ -30,9 +32,22 @@ std::uint64_t typeset_calls();
 /// Typesets every Text and Equation node in one batch and writes `baked.typeset`: per node
 /// its outlines as one PathData resource in frame units (the library's em times the style's
 /// font_size, y up, origin at the first baseline) and its box (width, height, depth) in
-/// frame units. A request the library refuses is a TYPESET_* error naming the node and its
-/// source line, with the library's message. The one writer of `baked.typeset`.
+/// frame units. A node that declares Glyph children (C3 AD9) also gets its items, every one the
+/// library emits, in its emission order: each item's own outline as a resource
+/// (daemon::item_outline, palladion/daemon/core/item_outline.h: the library's outline as
+/// returned, so equal outlines are one resource), its transform from outline units to frame
+/// units (the library's times the font size), its key (source range and the ordinal of
+/// eval::item_keys) and its flags. A request the library refuses is a TYPESET_* error naming
+/// the node and its source line, with the library's message. The one writer of
+/// `baked.typeset`.
 bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
+
+/// Binds every declared Glyph to its item (C3 AD9): per Text or Equation with Glyph children,
+/// the children's keys in node order against its typeset items' keys (eval::bind_glyphs,
+/// GlyphBinding::Declared), writing each Glyph's `item`. A mismatch is GLYPH_STRUCTURE_STALE
+/// naming the typeset node, its id and source line. The one writer of `Glyph.item`, and a stage
+/// of its own in the build's sequence, so it can move to after layout when text re-wraps (V8).
+bool glyph_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
 
 /// Lays out every flex and grid container at its key poses with the library's layout (Y6) and
 /// writes `baked.layout`: what an item's box is, the coordinates, and what a key pose is are in
