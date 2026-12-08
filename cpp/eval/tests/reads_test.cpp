@@ -330,7 +330,7 @@ void progress(Package& s, std::uint32_t node, P property, std::uint32_t interval
 std::optional<std::vector<std::uint32_t>> reached(Package& s, std::uint32_t node, ir::Diagnostics& d) {
   const auto r = NodeReach::of(s.pack(), d);
   if (!r) return std::nullopt;
-  return r->reached(node);
+  return r->reached(node, d);
 }
 
 TEST(NodesReached, AncestorsAndWhatTheirValuesRead) {
@@ -424,8 +424,27 @@ TEST(NodesReached, WithoutReadsAncestorsOnly) {
   ir::Diagnostics d;
   const auto r = NodeReach::of(s.pack(), d);
   ASSERT_TRUE(r) << messages(d);
-  EXPECT_EQ(r->reached(m), (std::vector<std::uint32_t>{0, g}));
-  EXPECT_EQ(r->reached(other), std::vector<std::uint32_t>{0});
+  EXPECT_EQ(*r->reached(m, d), (std::vector<std::uint32_t>{0, g}));
+  EXPECT_EQ(*r->reached(other, d), std::vector<std::uint32_t>{0});
+  EXPECT_EQ(*r->reached(0, d), std::vector<std::uint32_t>{});
+  EXPECT_TRUE(d.items().empty()) << messages(d);
+}
+
+TEST(NodesReached, ANodePastTheCountIsInvalid) {
+  for (bool reads : {false, true}) {
+    Package s;
+    const auto a = s.group(), b = s.group();
+    s.t().root = s.frames(10);
+    if (reads) s.base(a, P::Opacity, expr({read(s, b, C::Property, 0, P::Opacity).id}));
+    ir::Diagnostics d;
+    const auto r = NodeReach::of(s.pack(), d);
+    ASSERT_TRUE(r) << messages(d);
+    const std::uint32_t count = std::uint32_t(s.pkg->composition->nodes.size());
+    EXPECT_FALSE(r->reached(count, d)) << reads;
+    EXPECT_FALSE(r->reached(count + 100, d)) << reads;
+    EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+    EXPECT_TRUE(r->reached(count - 1, d)) << reads;
+  }
 }
 
 }  // namespace
