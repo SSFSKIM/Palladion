@@ -63,7 +63,7 @@ def copy_handle(handle, memo: dict):
     got = memo.get(id(handle))
     if got is not None:
         return got
-    new = copy.copy(handle)
+    new = object.__new__(type(handle))  # no pickle restoration: it would link the original's members to it
     memo[id(handle)] = new
     for name, v in list(vars(handle).items()):
         new.__dict__[name] = {} if name == "_parents" else _copy_value(v, memo)

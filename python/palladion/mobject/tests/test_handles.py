@@ -271,3 +271,12 @@ def test_the_compile_keeps_the_authored_visible_base(monkeypatch) -> None:
     assert seen == {"b": (0.0, 0.0), "c": (1.0, 1.0)}
     assert a.node.visible == 0.0 and b.node.visible == 0.0 and c.node.visible is not None
     assert isinstance(c.node.visible, X.Expr)  # the authored base, as it was
+
+
+def test_copies_leave_the_originals_parent_links_as_they_were() -> None:
+    a = tri("a")
+    g = VGroup(a)
+    before = dict(a._parents)
+    for _ in range(5):
+        g.copy()
+    assert a._parents == before
