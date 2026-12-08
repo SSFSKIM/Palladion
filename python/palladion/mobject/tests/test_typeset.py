@@ -92,7 +92,7 @@ def test_placement_composes_onto_the_node(boxes) -> None:
 def test_a_stretch_of_a_turned_equation_is_refused(boxes) -> None:
     eq = MathTex("a+b").rotate(0.3)
     with pytest.raises(TypeError, match="shear"):
-        eq.stretch(2, 0)
+        eq.stretch(2, 0, about_point=ORIGIN)  # about a point given: a turned box's centre is not read
 
 
 def test_an_item_of_a_container_is_placed_by_the_layout(boxes) -> None:
@@ -124,11 +124,10 @@ def test_font_size_reads_the_scale_and_setting_it_scales(boxes) -> None:
 
 def test_a_refused_edit_changes_nothing(boxes) -> None:
     eq = MathTex("a+b").rotate(0.3)
-    before = (eq.get_center().copy(), eq.width, eq.node.angle, eq.node.scale)
+    before = (eq.node.translation, eq.node.angle, eq.node.scale)
     with pytest.raises(TypeError, match="shear"):
-        eq.stretch(2, 0)
-    assert np.allclose(eq.get_center(), before[0]) and eq.width == before[1]
-    assert (eq.node.angle, eq.node.scale) == before[2:]
+        eq.stretch(2, 0, about_point=ORIGIN)
+    assert (eq.node.translation, eq.node.angle, eq.node.scale) == before
 
 
 def test_a_failed_measurement_is_asked_again_and_then_centres() -> None:
@@ -212,3 +211,47 @@ def test_every_family_edit_of_control_points_is_preflighted(boxes, group) -> Non
         with pytest.raises(NotImplementedError, match="not available yet"):
             edit()
     assert np.array_equal(path.points, before)
+
+
+def _handed_over_translation(read: bool) -> tuple:
+    s = Scene()
+    t = Text("x")
+    if read:
+        t.width  # a size read: Manim centres at construction, so it moves nothing
+    s.add(Flex(t))
+    s._hand_over()
+    return t.node.translation
+
+
+def test_a_size_read_does_not_move_a_later_layout_item() -> None:
+    with using_measure_provider(RecordedBoxes(default=(0, -0.25, 2, 0.75))):
+        assert _handed_over_translation(read=True) == _handed_over_translation(read=False) == (0.0, 0.0, 0.0)
+        t = Text("x").shift(UP)  # an edit outside centres it beneath the shift
+        Flex(t)
+        t._hand_over()
+        assert np.allclose(t.node.translation, UP)  # the slot offset is the authored shift alone
+
+
+def test_a_turned_box_is_not_read_as_its_corners(boxes) -> None:
+    # Manim reduces the glyphs' outlines: after an eighth of a turn the box's corners
+    # stick out past them (Text('O'): 0.459 wide in Manim, the corners 0.634).
+    eq = MathTex("a+b")
+    w = eq.width
+    eq.rotate(PI / 4)  # about its centre, read while upright: allowed
+    for read in (lambda: eq.width, lambda: eq.get_center(), lambda: VGroup(eq).get_top(),
+                 lambda: Text("label").next_to(eq, DOWN)):
+        with pytest.raises(NotImplementedError, match="turned, not by a quarter turn"):
+            read()
+    eq.rotate(PI / 4, about_point=ORIGIN)  # a quarter turn in all: the box's extremes are the glyphs' again
+    assert eq.height == pytest.approx(w)
+
+
+def test_font_size_is_read_off_the_height_as_manims() -> None:
+    # Manim: Text('iiiiiiii', font_size=48).rotate(PI/2).font_size == 153.63, its height
+    # now (the old width) over its height when made.
+    with using_measure_provider(RecordedBoxes(default=(0.0, -0.1, 3.2, 0.9))):
+        t = Text("iiiiiiii", font_size=48)
+        t.rotate(PI / 2)
+        assert t.font_size == pytest.approx(48 * 3.2)
+        t.font_size = 48  # the setter scales by what the getter reads, as Manim's
+        assert t.height == pytest.approx(t.node.style.font_size)

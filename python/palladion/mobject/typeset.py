@@ -14,7 +14,10 @@ naming what to set.
 A typeset handle's base edits compose onto its node's transform (`frame.py`): Manim
 transforms the glyphs' points, and a node's translation, turn and scale do the same
 to what the build draws. Reads reduce the ink box's corners under that transform, for
-both of Manim's point sets. A typeset node inside a layout container is placed by the
+both of Manim's point sets. Difference, named: those corners are the glyphs' extremes
+along the scene's axes only while the box is upright or turned by quarter turns, so a
+read of a node turned otherwise is refused (Manim reads the glyphs' outlines), until
+the provider answers for a turned box. A typeset node inside a layout container is placed by the
 layout (AD11): it is not centred, and its box is the layout's to read (V8).
 """
 
@@ -130,27 +133,41 @@ class Typeset(VectorFamily, Mobject):
 
     def _typeset_frame(self):
         """The node's transform, centred on the ink box at first need, as Manim centres.
-        An item of a layout container is placed by the layout, so not centred; reading
-        where it is goes through the container's `_member_groups`, as every member's does."""
-        if not self._in_container():
+        An item of a layout container is placed by the layout, so not centred (a centring
+        given before it joined is taken off: `_uncentre`); reading where it is goes
+        through the container's `_member_groups`, as every member's does."""
+        if self._in_container():
+            self._uncentre()
+        else:
             self._center_on_ink()
         return frame_of(self)
 
     def _center_on_ink(self) -> None:
         """Centres the node on its ink box, once: before any edit it was given (Manim
         centres at construction), so the centring is composed beneath them. A failed
-        measurement changes nothing, and the next need asks again."""
-        if self.__dict__.get("_centred"):
+        measurement changes nothing, and the next need asks again. The centre, in the
+        node's own coordinates, is kept (`_centring`): the centring is the handle's,
+        apart from what was authored."""
+        if "_centring" in self.__dict__:
             return
         x0, y0, x1, y1 = self.ink_box()
+        centre = np.array([(x0 + x1) / 2, (y0 + y1) / 2, 0.0])
         f = frame_of(self)
-        c = f.M @ np.array([(x0 + x1) / 2, (y0 + y1) / 2, 0.0])
-        f.edit(np.identity(3), None, -c)
-        self._centred = True
+        f.edit(np.identity(3), None, -(f.M @ centre))
+        self._centring = centre
+
+    def _uncentre(self) -> None:
+        """Takes off the centring of `_center_on_ink`, composed beneath every edit since
+        (the node's translation holds it as `-M c` for its current linear part `M`):
+        a layout places an item by its ink box, so the item's translation is then its
+        authored offset from its slot alone, whether or not a read centred it before."""
+        centre = self.__dict__.pop("_centring", None)
+        if centre is not None:
+            f = frame_of(self)
+            f.edit(np.identity(3), None, f.M @ centre)
 
     def _hand_over(self) -> None:
-        if not self._in_container():
-            self._typeset_frame()
+        self._typeset_frame()
 
     def _has_own_points(self) -> bool:
         return True
@@ -158,7 +175,24 @@ class Typeset(VectorFamily, Mobject):
     def _point_groups(self, anchors: bool) -> list:
         x0, y0, x1, y1 = self.ink_box()
         corners = np.array([[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]])
-        return self._typeset_frame().map_groups([(corners, (None, None, None))])
+        f = self._typeset_frame()
+        self._refuse_turned(f.M)
+        return f.map_groups([(corners, (None, None, None))])
+
+    def _refuse_turned(self, M: np.ndarray) -> None:
+        """Manim reduces the glyphs' outline points; the provider gives the upright ink
+        box. Its corners give the glyphs' extremes along each scene axis exactly when
+        each axis reads one of the box's two axes (a quarter turn, a flip, a turn about
+        an axis in its plane), and not after any other turn, where a corner sticks out
+        past every glyph: such a read is refused, not answered with the corners."""
+        A = scene_linear(self)
+        C = (M if A is None else A @ M)[:, :2]
+        tol = 1e-12 * float(np.max(np.abs(C)))
+        if np.any((np.abs(C[:, 0]) > tol) & (np.abs(C[:, 1]) > tol)):
+            raise NotImplementedError(
+                f"{type(self).__name__} {self.node.source!r} is turned, not by a quarter turn, so its extent is "
+                "that of its glyphs' outlines, which the measure provider does not give yet (only the upright "
+                "ink box): place and measure it before turning it, and turn it about an explicit about_point")
 
     def _shift_own(self, v) -> None:
         self._typeset_frame().edit(np.identity(3), None, v)
@@ -173,11 +207,19 @@ class Typeset(VectorFamily, Mobject):
 
     @property
     def font_size(self) -> float:
-        """The size it was made at times the scale base edits have given it (Manim reads it
-        off the height); setting it scales about the centre, as Manim's setter does."""
+        """Manim's: the size it was made at times its height now over its height when made
+        (a turn changes it, as it changes the height); setting it scales about the
+        centre, as Manim's setter does. The height is the ink box's under the node's and
+        the owners' linear parts, which a position does not change."""
+        x0, y0, x1, y1 = self.ink_box()
         M = frame_of(self).M
         A = scene_linear(self)  # the owners above scale it too, on screen
-        return self._font_size * float(np.linalg.norm((M if A is None else A @ M)[:, 1]))
+        self._refuse_turned(M)
+        ys = np.array([[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]]) @ (M if A is None else A @ M)[1]
+        if y1 == y0:
+            raise ValueError(f"{type(self).__name__} {self.node.source!r} has no height, so it has no font size to "
+                             "read (Manim divides by its height when made)")
+        return self._font_size * float(np.max(ys) - np.min(ys)) / (y1 - y0)
 
     @font_size.setter
     def font_size(self, value) -> None:

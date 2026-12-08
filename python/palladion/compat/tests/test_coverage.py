@@ -56,7 +56,8 @@ def _arrow_tip(cls):
 # How a counterpart constructs (or a function is called), where it needs arguments.
 SAMPLES = {
     "FadeIn": lambda cls: cls(VMobject()),
-    "MathTex": lambda cls: cls("x"),
+    # Measured once when made: its font size is read off its height, as Manim's.
+    "MathTex": _measured(lambda cls: (lambda eq: (eq.ink_box(), eq)[1])(cls("x"))),
     "CurvesAsSubmobjects": lambda cls: cls(VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0), (1, 1, 0)])),
     # V4's geometry
     "ArcBetweenPoints": lambda cls: cls((0, 0, 0), (1, 0, 0)),

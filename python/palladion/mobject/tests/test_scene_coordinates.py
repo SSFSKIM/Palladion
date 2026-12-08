@@ -11,7 +11,7 @@ import pytest
 
 from palladion.core import Group as CoreGroup
 from palladion.mobject import InWorld, Owner, VGroup, VMobject
-from palladion.theme import DOWN, LEFT, ORIGIN, OUT, RIGHT, UP
+from palladion.theme import DOWN, LEFT, ORIGIN, OUT, PI, RIGHT, UP
 
 
 def tri(key=None) -> VMobject:
@@ -179,7 +179,8 @@ def test_a_copy_of_a_typeset_member_sits_where_it_is_drawn() -> None:
 
     with using_measure_provider(BOXES):
         eq = MathTex("a+b")
-        _placed(eq)
+        inner = InWorld(eq).rotate(PI / 2, about_point=(1, 0, 0)).shift(UP)  # a turned box reads only by quarters
+        InWorld(inner).scale(2, about_point=ORIGIN).shift(3 * LEFT)
         c = eq.copy()
         assert np.allclose(c.get_center(), eq.get_center()) and c.width == pytest.approx(eq.width)
         assert c.font_size == pytest.approx(eq.font_size)
