@@ -1395,19 +1395,7 @@ impl Converter {
         if matches!(self.mode, LaTeXMode::Math) && typst_name.starts_with('#') {
             // Typst turns source whitespace next to a text frame into a space; TeX ignores
             // spaces in math, so drop it on both sides.
-            let mut keep = f.buf.trim_end().len();
-            if f.buf[..keep].ends_with('\\') && keep < f.buf.len() {
-                keep += 1; // keep the space that ends an escape such as Typst's `\ ` linebreak
-            }
-            f.buf.truncate(keep);
-            // record ends never decrease in push order: only a suffix reaches past `keep`
-            for r in f.map.iter_mut().rev() {
-                if r.t1 as usize <= keep {
-                    break;
-                }
-                r.t1 = keep as u32;
-                r.t0 = r.t0.min(r.t1);
-            }
+            trim_end(f);
             self.after_text = true;
         }
         // \not and \boxed draw marks (a cancel stroke, a frame) that mitex's definitions
@@ -1420,6 +1408,9 @@ impl Converter {
             };
             f.write_str(open)?;
             self.convert(f, args[0].clone(), spec)?;
+            // `#$ x $` would be a block equation (whitespace inside both dollars), which
+            // sets its content otherwise; the argument's spelling must not decide that
+            trim_end(f);
             f.write_str(close)?;
             return Ok(());
         }
@@ -2229,6 +2220,24 @@ pub(crate) enum ConvertFailure {
     Limit(mitex_parser::ParseLimit),
     /// The LaTeX is not understood (unknown command, malformed construct).
     Convert(String),
+}
+
+/// Drop the whitespace that ends the output, keeping the space that ends an escape such
+/// as Typst's `\ ` linebreak, and clip the records that reached into it.
+fn trim_end(f: &mut Out) {
+    let mut keep = f.buf.trim_end().len();
+    if f.buf[..keep].ends_with('\\') && keep < f.buf.len() {
+        keep += 1;
+    }
+    f.buf.truncate(keep);
+    // record ends never decrease in push order: only a suffix reaches past `keep`
+    for r in f.map.iter_mut().rev() {
+        if r.t1 as usize <= keep {
+            break;
+        }
+        r.t1 = keep as u32;
+        r.t0 = r.t0.min(r.t1);
+    }
 }
 
 /// The class Typst would infer for a command's symbol: its shorthand or `sym` character.

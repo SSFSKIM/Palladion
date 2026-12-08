@@ -209,8 +209,9 @@ pub(crate) fn typeset_at(t: &TextRequest, wrap: Option<f64>) -> Result<Typeset, 
     if let Some(pieces) = pieces {
         // a glyph's span names the literal it was set from, and its place in that text
         let spans = crate::math::span_table(&w);
+        let by_doc: std::collections::HashMap<_, _> = pieces.iter().map(|p| (p.doc.clone(), p)).collect();
         for item in raw {
-            let source = spans.get(&item.span).and_then(|r| pieces.iter().find(|p| p.doc == *r)).map(|p| {
+            let source = spans.get(&item.span).and_then(|r| by_doc.get(r)).map(|p| {
                 if p.plain {
                     let s = p.src.0 + u32::from(item.span_off);
                     (s, (s + item.text_range.len() as u32).min(p.src.1))

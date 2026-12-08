@@ -296,3 +296,50 @@ fn a_symbol_passed_alone_as_an_argument_carries_its_command() {
         assert!(c.items.iter().all(|i| i.node != NONE), "{tex}");
     }
 }
+
+#[test]
+fn an_items_range_lies_in_its_nodes() {
+    // whatever the macros: a known range of an item lies within its node's known range
+    for tex in [
+        r"\newcommand{\bx}[1]{\boxed{#1}}\bx{x}",
+        r"\newcommand{\nt}[1]{\not#1}a \nt= b",
+        r"\newcommand{\cat}[3]{\text{#2#1#3}}\cat{f}{f}{i}",
+        r"\newcommand{\w}{\text{office}}\w",
+        r"\newcommand{\f}[1]{\frac{#1}{2}}\f{a} + \sqrt{\f{b}}",
+        r"\text{office's}",
+    ] {
+        let c = math(tex);
+        for it in &c.items {
+            if it.node != NONE && it.source.0 != NONE {
+                let n = &c.syntax[it.node as usize];
+                assert!(n.start == NONE || (n.start <= it.source.0 && it.source.1 <= n.end), "{tex}: {it:?} names {n:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_ligature_names_a_node_that_holds_it() {
+    // a possessive's apostrophe splits the run into atoms; the ligature's node holds its
+    // characters all the same
+    let tex = r"\text{office's}";
+    let c = math(tex);
+    let ffi = c.items.iter().find(|i| i.source != (NONE, NONE) && &tex[i.source.0 as usize..i.source.1 as usize] == "ffi").expect("ffi");
+    let n = &c.syntax[ffi.node as usize];
+    assert!(&tex[n.start as usize..n.end as usize] != "e" && n.start <= ffi.source.0 && ffi.source.1 <= n.end, "{n:?}");
+    // characters a macro put out of source order have no range that holds just them: the
+    // ligature names their run, whose range is unknown
+    let c = math(r"\newcommand{\cat}[3]{\text{#2#1#3}}\cat{f}{f}{i}");
+    assert_eq!(c.items.len(), 1);
+    assert_eq!(c.items[0].source, (NONE, NONE));
+    assert_eq!(c.syntax[c.items[0].node as usize].kind, "ItemText");
+}
+
+#[test]
+fn a_command_helper_of_any_shape_owns_its_marks() {
+    // \colorbox's entry is a glob-shaped command; its background is the command's
+    let tex = r"a + \colorbox{red}{x}";
+    let c = math(tex);
+    let bg = c.items.iter().find(|i| i.rule).expect("a background");
+    assert_eq!(bg.source, nth(tex, r"\colorbox{red}{x}", 0));
+}

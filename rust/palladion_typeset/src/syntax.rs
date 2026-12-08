@@ -37,28 +37,15 @@ impl Tree {
 
     /// The node an item made by a command's definition belongs to, when the command is
     /// named and not the item's source (C1 FD13; Y6's Provenance): the command's node if
-    /// one use of it occurs, else the innermost node holding every use; a node without a
-    /// range gives way to its innermost ancestor with one. `None` when that is the root:
-    /// the item stays unknown.
+    /// one use of it occurs, else the innermost node holding every use. `None` when that
+    /// is the root: the item stays unknown.
     pub(crate) fn command_owner(&self, name: &str) -> Option<u32> {
         let uses = self.commands.get(name)?;
         let mut at = uses[0];
         for &u in &uses[1..] {
             at = self.common_ancestor(at, u);
         }
-        self.with_range(at)
-    }
-
-    /// `n` if it has a source range, else its innermost ancestor that has one; `None`
-    /// when that is the root.
-    pub(crate) fn with_range(&self, mut n: u32) -> Option<u32> {
-        while self.nodes[n as usize].start == NONE {
-            n = self.nodes[n as usize].parent;
-            if n == NONE {
-                return None;
-            }
-        }
-        (self.nodes[n as usize].parent != NONE).then_some(n)
+        (self.nodes[at as usize].parent != NONE).then_some(at)
     }
 
     fn common_ancestor(&self, a: u32, b: u32) -> u32 {
@@ -74,12 +61,22 @@ impl Tree {
         *ca.iter().find(|n| cb.contains(n)).expect("one root")
     }
 
-    /// The source range of the characters at CST [start, end), from the `Char` node that
-    /// starts there to the one that ends there; `(NONE, NONE)` when either is unknown.
-    pub(crate) fn chars_src(&self, start: u32, end: u32) -> Option<(u32, u32)> {
-        let a = &self.nodes[*self.char_starts.get(&start)? as usize];
-        let b = &self.nodes[*self.char_ends.get(&end)? as usize];
-        Some(if a.start == NONE || b.start == NONE || b.end < a.start { (NONE, NONE) } else { (a.start, b.end) })
+    /// The node and source range of a cluster of characters at CST [start, end) (a
+    /// ligature): the innermost node holding all their `Char` nodes, and the range from
+    /// the first character's start to the last one's end. When a character has no range,
+    /// or the characters are not in source order (a macro reordered them), no range holds
+    /// exactly the cluster's characters: the range is the node's own, unknown for a
+    /// macro's reordering as for any composite node (Y6's Provenance).
+    pub(crate) fn cluster(&self, start: u32, end: u32) -> Option<(u32, (u32, u32))> {
+        self.char_starts.get(&start)?;
+        self.char_ends.get(&end)?;
+        let chars: Vec<u32> = (start..end).filter_map(|p| self.char_starts.get(&p).copied()).collect();
+        let (&first, &last) = (chars.first()?, chars.last()?);
+        let node = chars.iter().fold(first, |at, &c| self.common_ancestor(at, c));
+        let ordered = chars.iter().all(|&c| self.nodes[c as usize].start != NONE)
+            && chars.windows(2).all(|w| self.nodes[w[0] as usize].end <= self.nodes[w[1] as usize].start);
+        let n = &self.nodes[node as usize];
+        Some((node, if ordered { (self.nodes[first as usize].start, self.nodes[last as usize].end) } else { (n.start, n.end) }))
     }
 }
 

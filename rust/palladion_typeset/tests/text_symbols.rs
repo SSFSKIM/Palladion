@@ -278,3 +278,14 @@ fn a_hyphen_before_a_digit_stays_a_hyphen() {
         assert_eq!(glyph(tex), glyph(control), "{tex}");
     }
 }
+
+#[test]
+fn a_boxed_argument_sets_the_same_however_it_is_spaced() {
+    // `#$ x $` is a block equation in Typst: the frame must not depend on the spaces
+    for (spaced, tight) in [(r"\boxed{ x }", r"\boxed{x}"), (r"\boxed{ x + y }", r"\boxed{x + y}"), (r"a = \boxed{ \frac{1}{2} }", r"a = \boxed{\frac{1}{2}}")] {
+        let (a, b) = (math(spaced), math(tight));
+        assert_eq!((a.width, a.height, a.depth), (b.width, b.height, b.depth), "{spaced}");
+        let t = |c: &Content| c.items.iter().map(|i| i.transform).collect::<Vec<_>>();
+        assert_eq!(t(&a), t(&b), "{spaced}");
+    }
+}

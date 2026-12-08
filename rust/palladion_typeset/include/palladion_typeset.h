@@ -52,9 +52,10 @@
  * below: their command's range and node when it occurs once.
  *
  * An item set from a text run carries the byte range of the source characters it sets:
- * one character, or the cluster a ligature covers (a ligature's item names the word that
- * holds the cluster; a selection that cuts a cluster decides for itself whether it takes
- * the ligature). A character set from its decomposition (Fonts) is one source character
+ * one character, or the cluster a ligature covers (a ligature's item names the innermost
+ * node holding its characters, their word; a selection that cuts a cluster decides for
+ * itself whether it takes the ligature; characters a macro set out of source order have
+ * no such range, and the item carries its node's, unknown). A character set from its decomposition (Fonts) is one source character
  * however many glyphs it makes: each of them carries that character's range, so the
  * source is unchanged and a selection by substring matches the author's text. A text run
  * sets the author's characters as written: the only rewritings are TeX's ligatures and
@@ -62,17 +63,17 @@
  * the decompositions above; no character is read as markup. This holds in \text{} and
  * in text requests alike. Items of a text request name no node (it has no syntax tree);
  * items of a text run in an equation name the node of their source: a character of a
- * word its Char node, a ligature its word, other punctuation and quotes their own token
- * (TokenComma, TokenLParen, TokenApostrophe).
+ * word its Char node, a ligature the node holding its characters, other punctuation and
+ * quotes their own token (TokenComma, TokenLParen, TokenApostrophe).
  *
- * Unknown items. An item with no range of its own takes the range and node of its
- * innermost ancestor that has one, unless that ancestor is the root: then the item stays
- * unknown (node PLD_TS_NONE, range PLD_TS_NONE), so the gap stays visible. A piece a
- * command's definition makes is held by that command when it occurs once in the
- * equation, and by the innermost node holding every use when it occurs more than once
- * (two \pmod at the top level leave their pieces unknown). An item also stays unknown
- * when the layout engine gives it no position in the source at all: the letters
- * \mathscr builds, and malformed input such as \mathbf( .
+ * Unknown items. A piece a command's definition makes with no token of its own is held
+ * by that command's node when the command occurs once in the equation, and by the
+ * innermost node holding every use when it occurs more than once, and carries that
+ * node's range (unknown for a node a macro built from reordered pieces, as above). When
+ * the holder would be the root, the item stays unknown (node PLD_TS_NONE, range
+ * PLD_TS_NONE), so the gap stays visible: two \pmod at the top level leave their pieces
+ * unknown. An item also stays unknown when the layout engine gives it no position in the
+ * source at all: the letters \mathscr builds, and malformed input such as \mathbf( .
  *
  * Scripts. A script (^, _ or a prime) attaches to the item immediately before it and to
  * nothing else: an atom, a group (braces, a \left…\right pair, an environment), a command
@@ -118,7 +119,9 @@ extern "C" {
  *        after & or \\ has no base and is set in the new cell or row; node indices shift;
  *      - text runs in equations: each item carries its own characters' range and node
  *        (it carried the run's);
- *      - \pmod's pieces, \not's stroke, \boxed's frame and a symbol passed alone as an
+ *      - the pieces a command's definition draws with no token of its own (\pmod's and
+ *        \pod's parentheses and mod, the braces of \set and \Set, \colorbox's
+ *        background), \not's stroke, \boxed's frame and a symbol passed alone as an
  *        argument (\overset{A}{\le}) carry their command's range and node (they were
  *        unknown);
  *      - text: script characters and fractions set from their decompositions; the middle

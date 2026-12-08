@@ -109,18 +109,18 @@ pub(crate) fn typeset(tex: &str) -> Result<Typeset, TsError> {
         let mut owners: HashMap<Span, Option<u32>> = HashMap::new();
         for item in raw {
             let (node, src) = match text_glyph(&w, &item, off, &index, &spans, &tree) {
-                Some((node, src)) => (Some(node), Some(src)),
+                Some((node, src)) => (node, src),
                 None => {
-                    let node = resolve(&w, &item, off, &index, &spans)
-                        .and_then(|r| tree.lookup(r.l0, r.l1, &r.kind))
-                        .or_else(|| {
-                            // once per definition span: an equation may repeat a command
-                            *owners.entry(item.span).or_insert_with(|| spec_command(&w, &item).and_then(|name| tree.command_owner(&name)))
-                        });
-                    (node, node.map(|n| (tree.nodes[n as usize].start, tree.nodes[n as usize].end)))
+                    let node = match resolve(&w, &item, off, &index, &spans).and_then(|r| tree.lookup(r.l0, r.l1, &r.kind)) {
+                        Some(n) => Some(n),
+                        // once per definition span: an equation may repeat a command
+                        None => *owners.entry(item.span).or_insert_with(|| spec_command(&w, &item).and_then(|name| tree.command_owner(&name))),
+                    };
+                    let node = node.unwrap_or(NONE);
+                    (node, if node == NONE { (NONE, NONE) } else { (tree.nodes[node as usize].start, tree.nodes[node as usize].end) })
                 }
             };
-            ts.push(item, node.unwrap_or(NONE), src);
+            ts.push(item, node, Some(src));
         }
         ts.content.syntax = tree.nodes;
         ts
@@ -169,7 +169,8 @@ fn spec_command(w: &EqWorld, item: &RawItem) -> Option<String> {
     let text = w.source(id).ok()?;
     let text = text.text().get(..at)?;
     // the entry the span lies in: the nearest line before it at the entries' indent of
-    // two spaces, `  name: define-cmd(` (or `"name"`); a body's lines are indented more
+    // two spaces, `  name: define-cmd(` (or `"name"`, or another command helper such as
+    // `define-glob-cmd(`); a body's lines are indented more
     for line in text.rsplit('\n') {
         let t = line.trim_start();
         match line.len() - t.len() {
@@ -177,7 +178,11 @@ fn spec_command(w: &EqWorld, item: &RawItem) -> Option<String> {
                 let (key, rest) = t.split_once(':')?;
                 let key = key.trim().trim_matches('"');
                 let named = !key.is_empty() && key.chars().all(|c| c.is_ascii_alphabetic());
-                return (named && rest.trim_start().starts_with("define-cmd(")).then(|| key.to_string());
+                // a command's entry, whatever its argument shape; not a symbol's or an
+                // environment's
+                let helper = rest.trim_start().split('(').next().unwrap_or("");
+                let command = matches!(helper, "define-cmd" | "define-glob-cmd" | "define-greedy-cmd" | "define-infix-cmd");
+                return (named && command).then(|| key.to_string());
             }
             n if n < 2 && !t.is_empty() => return None,
             _ => {}
@@ -218,10 +223,8 @@ fn text_glyph(
     if first.kind != "Char" || last.kind != "Char" {
         return None;
     }
-    // a cluster: the innermost node that holds it
-    let src = tree.chars_src(first.l0, last.l1)?;
-    let node = ix.innermost_where(s, e, |r| tree.lookup(r.l0, r.l1, &r.kind))?;
-    Some((node, src))
+    // a cluster: the innermost node that holds its characters
+    tree.cluster(first.l0, last.l1)
 }
 
 /// Innermost-containing-record index over the emitter's source map. The records form a
@@ -254,22 +257,6 @@ impl<'a> MapIndex<'a> {
             stack.push(k);
         }
         MapIndex { recs, parent }
-    }
-
-    /// The first value `f` gives on the records containing [s, e), innermost first.
-    pub(crate) fn innermost_where<T>(&self, s: u32, e: u32, f: impl Fn(&SpanRec) -> Option<T>) -> Option<T> {
-        let n = self.recs.partition_point(|r| r.t0 <= s);
-        let mut k = n.checked_sub(1);
-        while let Some(i) = k {
-            let r = self.recs[i];
-            if r.t0 <= s && e <= r.t1 {
-                if let Some(v) = f(r) {
-                    return Some(v);
-                }
-            }
-            k = self.parent[i];
-        }
-        None
     }
 
     pub(crate) fn innermost(&self, s: u32, e: u32) -> Option<&'a SpanRec> {
