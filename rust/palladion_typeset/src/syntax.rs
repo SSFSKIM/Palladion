@@ -177,16 +177,17 @@ impl Builder<'_> {
 
     /// `= c^2`: mitex's base is the whole text run `= c`; TeX attaches the script to `c`
     /// alone. The run's leading atoms become siblings before the attachment, which then
-    /// starts at its last atom.
+    /// starts at its last atom. A second script (or a prime) wraps the first attachment,
+    /// so the run is found under the chain of attachments on one nucleus (`a+x_i^2`,
+    /// `a+f''_0`): its leading atoms go before the outermost one, and every attachment of
+    /// the chain starts at the nucleus.
     fn attach(&mut self, n: &SyntaxNode, parent: u32, cst: (u32, u32)) {
-        let base_arg = n.first_child().filter(|a| a.kind() == K::ClauseArgument);
-        let base_text = base_arg.as_ref().and_then(|a| {
-            let mut kids = a.children_with_tokens().filter(|c| !skipped(c.kind()));
-            match (kids.next(), kids.next()) {
-                (Some(El::Node(t)), None) if t.kind() == K::ItemText => Some(t),
-                _ => None,
-            }
-        });
+        // the attachments on one nucleus, outermost first
+        let mut chain = vec![n.clone()];
+        while let Some(inner) = base_arg(chain.last().unwrap()).and_then(|a| only_child(&a, K::ItemAttachComponent)) {
+            chain.push(inner);
+        }
+        let base_text = base_arg(chain.last().unwrap()).and_then(|a| only_child(&a, K::ItemText));
         let atoms = base_text.as_ref().map(Self::atoms).unwrap_or_default();
         if atoms.len() < 2 {
             let me = self.push(parent, cst, self.src(cst), "ItemAttachComponent");
@@ -199,20 +200,51 @@ impl Builder<'_> {
         for &(c, kind) in &atoms[..atoms.len() - 1] {
             self.push(parent, c, self.src(c), kind);
         }
+        let text = base_text.unwrap();
+        self.attach_chain(&chain, parent, &text, last, last_kind);
+    }
+
+    /// One attachment of a chain whose nucleus is the atom `last` of the run `text`: the
+    /// node and its base clause, which holds the next attachment or the nucleus, then its
+    /// script.
+    fn attach_chain(&mut self, chain: &[SyntaxNode], parent: u32, text: &SyntaxNode, last: (u32, u32), last_kind: &'static str) {
+        let n = &chain[0];
+        let cst = cst_of(n);
         let whole = self.src(cst);
         let attach_src = if whole.0 == NONE { whole } else { (self.om.start(last.0), whole.1) };
         let me = self.push(parent, cst, attach_src, "ItemAttachComponent");
-        let (Some(arg), Some(text)) = (base_arg, base_text) else { return };
-        let ar = arg.text_range();
-        let arg_cst = (ar.start().into(), ar.end().into());
+        let arg = base_arg(n).expect("an attachment in a chain has a base clause");
+        let arg_cst = cst_of(&arg);
         let arg_id = self.push(me, arg_cst, (attach_src.0, self.src(arg_cst).1), "ClauseArgument");
-        let tr = text.text_range();
-        let text_cst = (tr.start().into(), tr.end().into());
-        let text_id = self.push(arg_id, text_cst, (attach_src.0, self.src(text_cst).1), "ItemText");
-        self.push(text_id, last, self.src(last), last_kind);
+        if chain.len() > 1 {
+            self.attach_chain(&chain[1..], arg_id, text, last, last_kind);
+        } else {
+            let text_cst = cst_of(text);
+            let text_id = self.push(arg_id, text_cst, (attach_src.0, self.src(text_cst).1), "ItemText");
+            self.push(text_id, last, self.src(last), last_kind);
+        }
         for c in n.children_with_tokens().skip_while(|c| !matches!(c.kind(), K::TokenCaret | K::TokenUnderscore | K::TokenApostrophe)) {
             self.element(&c, me);
         }
+    }
+}
+
+fn cst_of(n: &SyntaxNode) -> (u32, u32) {
+    let r = n.text_range();
+    (r.start().into(), r.end().into())
+}
+
+/// An attachment's base clause.
+fn base_arg(n: &SyntaxNode) -> Option<SyntaxNode> {
+    n.first_child().filter(|a| a.kind() == K::ClauseArgument)
+}
+
+/// The node's one child that carries structure, when it is of kind `k`.
+fn only_child(n: &SyntaxNode, k: K) -> Option<SyntaxNode> {
+    let mut kids = n.children_with_tokens().filter(|c| !skipped(c.kind()));
+    match (kids.next(), kids.next()) {
+        (Some(El::Node(t)), None) if t.kind() == k => Some(t),
+        _ => None,
     }
 }
 
