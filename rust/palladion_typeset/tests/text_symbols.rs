@@ -196,7 +196,19 @@ fn a_text_run_sets_the_authors_characters_as_written() {
     // Every printable ASCII character that is literal in LaTeX's text mode (not one of
     // \ { } $ & # ^ _ ~ % and not a quote, which TeX ligatures), alone, before a space,
     // before a letter, after a line break and mid-run; then the multi-character openings
-    // Typst's markup knows. One item per non-space character, each with its own range.
+    // Typst's markup knows. One item per non-space character, each with its own range and
+    // the text face's own glyph for that character (TeX's `--` and `---` their dashes): a
+    // substitution that keeps the range (a minus for a hyphen) fails too.
+    let bytes = std::fs::read(format!("{}/fonts/PalladionText-Regular.otf", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let face = ttf_parser::Face::parse(&bytes, 0).unwrap();
+    let own = |src: &str| {
+        let c = match src {
+            "--" => '\u{2013}',
+            "---" => '\u{2014}',
+            _ => src.chars().next().unwrap(),
+        };
+        face.glyph_index(c).map(|g| g.0)
+    };
     let literal: Vec<char> = (0x21u8..0x7f).map(char::from).filter(|c| !"\\{}$&#^_~%`'".contains(*c)).collect();
     let mut cases: Vec<String> = Vec::new();
     for ch in &literal {
@@ -211,16 +223,26 @@ fn a_text_run_sets_the_authors_characters_as_written() {
     let mut bad = Vec::new();
     for body in &cases {
         let tex = format!(r"\text{{{body}}}");
-        let got = match &typeset_batch(&[Request::Math(&tex)]).results[0] {
-            Ok(Output::Content(c)) => c.items.iter().map(|i| i.source).collect::<Vec<_>>(),
+        let b = typeset_batch(&[Request::Math(&tex)]);
+        let c = match &b.results[0] {
+            Ok(Output::Content(c)) => c,
             other => {
                 bad.push(format!("{tex:?}: {other:?}"));
                 continue;
             }
         };
+        let got: Vec<_> = c.items.iter().map(|i| i.source).collect();
         let want = written(body, 6);
         if got != want {
             bad.push(format!("{tex:?}: items {got:?}, want {want:?}"));
+            continue;
+        }
+        for (it, &(s, e)) in c.items.iter().zip(&want) {
+            let src = &tex[s as usize..e as usize];
+            let o = &b.outlines[it.outline as usize];
+            if o.font.as_deref() != Some("PalladionText-Regular") || o.glyph != own(src) {
+                bad.push(format!("{tex:?}: {src:?} set as glyph {:?} of {:?}, want {:?}", o.glyph, o.font, own(src)));
+            }
         }
     }
     assert!(bad.is_empty(), "{} of {} cases:\n{}", bad.len(), cases.len(), bad.join("\n"));
