@@ -6,8 +6,10 @@
 //   not depend on a loop variable outside its loop, reading only the domain
 //   parameters the consumer defines (a ParametricCurve's t, a ParametricSurface's u
 //   and v, a rate function's progress, an ExprClip's clip-local time, a
-//   ProgressClip's progress and current value, a WarpClip's progress and point;
-//   none elsewhere).
+//   ProgressClip's progress, current value and elapsed seconds, a WarpClip's
+//   progress and point;
+//   none elsewhere), and holding a captured read only in a ProgressClip's value or
+//   a WarpClip's map, which have a start to take it at (C3 AD7).
 // - Binding times are computed transitively, and every field marked `baked_sink` in
 //   the schema rejects a value that depends on a RuntimeInput
 //   (RUNTIME_INPUT_IN_BAKED_SINK): every ExprRef inside a table or union field's
@@ -62,7 +64,8 @@ struct BakedSink {
 std::vector<BakedSink> baked_sinks(const schema::ScenePackage& package);
 
 /// The fields that name ExprGraph nodes themselves, as "Table.field": ExprRef.outputs
-/// and the node indices of ParametricCurve, ParametricSurface and Tween.rate. A
+/// and the node indices of ParametricCurve, ParametricSurface, Tween.rate, LayoutPose.rate
+/// and LayoutTravel.rate. A
 /// sink is one of these, or a table or union field holding ExprRefs.
 std::vector<std::string> direct_expression_fields();
 

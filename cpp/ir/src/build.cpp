@@ -49,8 +49,20 @@ bool check_structure(const schema::ScenePackage& pkg, Diagnostics& diagnostics) 
       // Absent means unkeyed; an empty key would hash and repack as absent.
       if (n->key() != nullptr && n->key()->size() == 0)
         return invalid(diagnostics, "node " + std::to_string(i) + " has an empty key (an unkeyed node has none)");
+      // An area absent is automatic placement; an empty one would repack as absent.
+      if (const auto* item = n->layout_item(); item && item->area() && item->area()->size() == 0)
+        return invalid(diagnostics, "node " + std::to_string(i) +
+                                        ": LayoutItem.area is empty (an item placed automatically has none)");
     }
   }
+  if (const auto* poses = comp->layout_poses())
+    for (std::uint32_t k = 0; k < poses->size(); ++k)
+      for (std::uint32_t j = 0; poses->Get(k)->sets() && j < poses->Get(k)->sets()->size(); ++j)
+        if (const auto* item = poses->Get(k)->sets()->Get(j)->state_as_LayoutItem();
+            item && item->area() && item->area()->size() == 0)
+          return invalid(diagnostics, "Composition.layout_poses[" + std::to_string(k) + "].sets[" +
+                                          std::to_string(j) + "]: LayoutItem.area is empty (one named with no "
+                                                              "value places the item automatically)");
   if (const schema::ExprGraph* g = comp->expr(); g && g->nodes()) {
     constexpr std::uint32_t kNone = 0xFFFFFFFFu;
     for (std::uint32_t i = 0; i < g->nodes()->size(); ++i) {
@@ -111,7 +123,7 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
     const schema::Baked* baked = pkg.baked();
     if (count(pkg.entities()) ||
         (baked && (count(baked->solved()) || count(baked->resolved_from()) || count(baked->tracks()) ||
-                   count(baked->typeset()) || count(baked->layout())))) {
+                   count(baked->typeset()) || count(baked->layout()) || count(baked->layout_travel())))) {
       invalid(diagnostics, "the wire carries baked results or an entity table, which only the build writes (FD4)");
       return std::nullopt;
     }
