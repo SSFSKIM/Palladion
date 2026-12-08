@@ -1704,7 +1704,8 @@ std::string violationClass(const mutants::sc::Violation& v) {
 // image (by its first appearance in what the run's passes and uploads touch: a run creates some of its textures
 // anew, so handles differ between runs), and its masks as derived, with how many entries of that step came before
 // it alike. A wait: the batch that
-// waits (its serial), the queue it waits on, the batch it waits for (that queue's serial), and its stages as derived.
+// waits, the queue it waits on, the batch it waits for, and its stages as derived; batches by their serials less the
+// run's first (a device's serials go on rising from run to run).
 struct Dependency {
     bool wait = false;
     uint64_t at = 0, on = 0, of = 0;  // barrier: step, image, same entries before; wait: batch, queue, waited batch
@@ -1728,6 +1729,7 @@ std::map<uint64_t, Dependency> dependenciesOf(const std::vector<mutants::Record>
     for (const mutants::Record& r : records)  // what no pass or upload touched: in the order of its barriers
         if (!r.unit && r.event.kind == TraceEvent::Barrier) name(uint64_t(r.event.image));
     std::vector<Dependency> seen;  // the barrier entries so far (their `of` not yet set)
+    SubmitSerial first = 0;        // the run's first batch
     for (const mutants::Record& r : records) {
         if (r.unit) continue;
         const TraceEvent& e = r.event;
@@ -1742,9 +1744,11 @@ std::map<uint64_t, Dependency> dependenciesOf(const std::vector<mutants::Record>
             seen.push_back({d.wait, d.at, d.on, 0, d.masks, d.discard});
             if (e.index) out[e.index] = d;
         }
-        if (e.kind == TraceEvent::Submit)
+        if (e.kind == TraceEvent::Submit) {
+            if (!first) first = e.serial;
             for (const TraceEvent::Wait& w : e.waits)
-                out[w.index] = {true, e.serial, w.queue, w.value, {w.derived, 0, 0, 0}, false};
+                out[w.index] = {true, e.serial - first, w.queue, w.value - first, {w.derived, 0, 0, 0}, false};
+        }
     }
     return out;
 }
@@ -1801,7 +1805,8 @@ std::vector<Mutant> mutantsOf(const std::vector<mutants::Record>& records) {
 
 // A replay verifies only on the dependency the mutant was drawn on: when a completion empties a step, the next
 // step's barrier takes its number (and, of the emitted barriers, its rank) with the same masks, and is not that
-// dependency; nor is a wait, by the same batch with the same stages, for another batch.
+// dependency; nor is a wait, by the same batch with the same stages, for another batch. A later run's batches, whose
+// serials the device numbers on from the earlier run's, are the same batches.
 TEST(DifferentialReplay, IsVerifiedOnTheLogicalDependencyOnly) {
     using palladion::rhi::vulkan::TraceEvent;
     auto barrier = [](uint64_t index, uint64_t step) {
@@ -1827,6 +1832,9 @@ TEST(DifferentialReplay, IsVerifiedOnTheLogicalDependencyOnly) {
     EXPECT_TRUE(replay.at(2) == base.at(3));
     const auto other = dependenciesOf({barrier(1, 1), barrier(2, 2), submit(3, 5, 4)});  // waits for another batch
     EXPECT_FALSE(other.at(3) == base.at(3));
+    // A later run of the same script on the device: its serials are higher, its batches the same.
+    const auto later = dependenciesOf({barrier(1, 1), barrier(2, 2), submit(3, 14, 12)});
+    EXPECT_TRUE(later.at(3) == base.at(3));
 }
 
 class DifferentialMutants : public Case {};
