@@ -354,10 +354,10 @@ void register_measure_job(JobRegistry& registry) {
     const auto* request = flatbuffers::GetRoot<wire::MeasureRequest>(q.payload.data());
     const std::size_t n = request->items() ? request->items()->size() : 0;
 
-    // Items are resolved in request order, at most a chunk of them pending at a time, and
-    // each result goes into the reply as soon as every item before it has: no more than a
-    // chunk's values are held, and a reply too large for a frame is refused at the item
-    // where it passes, before anything far past it is measured.
+    // Items are resolved in request order, and each result goes into the reply as soon as
+    // every item before it has: a structured request holds no more than a chunk's values,
+    // and a reply too large for a frame is refused at the item where it passes, before
+    // anything far past it is measured.
     bool structured = false;
     for (std::size_t i = 0; i < n; ++i) structured = structured || request->items()->Get(i)->structure();
     flatbuffers::FlatBufferBuilder fbb;
@@ -428,9 +428,11 @@ void register_measure_job(JobRegistry& registry) {
         value = cache.load(keys.back(), in);
       }
       if (!value) misses.push_back(values.size() - 1);
-      // A run of answers known without the library goes out at once; otherwise up to a
-      // chunk of items wait for one library call.
-      if (misses.empty() || values.size() == kChunk) flush();
+      // A run of answers known without the library goes out at once, and a chunk of
+      // misses makes one library call, as before the structure existed. A structured
+      // request also holds no more than a chunk of pending items, whose structures can be
+      // megabytes each; a plain one keeps its batches whole.
+      if (misses.empty() || misses.size() == kChunk || (structured && values.size() == kChunk)) flush();
     }
     flush();
 
