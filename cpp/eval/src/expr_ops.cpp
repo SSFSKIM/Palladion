@@ -1106,20 +1106,22 @@ Dual d_sampled(const Dual* x, const OpContext& n) {
 }
 /// Within a segment the computed values lie between its two samples and are monotone
 /// in x, so over a box they lie between the values at its ends and the samples of
-/// the segments it reaches between them; an infinite end may also give NaN, and the
-/// values near it are the end sample's.
+/// the segments it reaches between them, and of a knot within a few ulps of an end
+/// (strictly inside the box whichever segment the rounded position there takes); an
+/// infinite end may also give NaN, and the values near it are the end sample's; a box
+/// of one infinity gives NaN only.
 Interval i_sampled(const Interval* x, const OpContext& n) {
   const Interval& a = x[0];
-  if (a.empty() || !bound_table(n)) return inherit(Interval::nan(), {a});
+  if (a.empty() || !bound_table(n) || (a.is_point() && std::isinf(a.lo))) return inherit(Interval::nan(), {a});
   const SampledTable& t = *n.table;
   Interval r = hull({sampled_value(t, n.index, std::max(a.lo, t.domain_min)),
                      sampled_value(t, n.index, std::min(a.hi, t.domain_max))});
   r.may_be_nan = std::isinf(a.lo) || std::isinf(a.hi);
-  for (std::uint32_t k = segment_of(t, a.lo) + 1; k <= segment_of(t, a.hi); ++k) {
-    const double v = sample_at(t, k, n.index);
-    r.lo = std::min(r.lo, v);
-    r.hi = std::max(r.hi, v);
-  }
+  const std::uint32_t k0 = segment_of(t, a.lo), k1 = segment_of(t, a.hi);
+  auto add = [&](std::uint32_t k) { r.lo = std::min(r.lo, sample_at(t, k, n.index)), r.hi = std::max(r.hi, sample_at(t, k, n.index)); };
+  for (std::uint32_t k = k0 + 1; k <= k1; ++k) add(k);
+  if (a.lo > t.domain_min && a.lo < t.domain_max && near_knot(t, a.lo, true)) add(k0);
+  if (a.hi > t.domain_min && a.hi < t.domain_max && near_knot(t, a.hi, false)) add(k1 + 1);
   return inherit(r, {a});
 }
 Err b_sampled(const Dual*, const Err*, const Dual&, const OpContext&) { return unbounded(); }

@@ -189,6 +189,18 @@ TEST(SampledExpr, NonFiniteArgumentsGiveNaN) {
   o.p.evaluate(Box{Interval::point(0), {}, above}, iv);
   EXPECT_TRUE(iv[0].may_be_nan);
   EXPECT_TRUE(iv[0].contains(4) && iv[0].contains(at(o.p, 1.5))) << iv[0].lo << " " << iv[0].hi;
+  for (double inf : {INFINITY, -INFINITY}) {  // one infinity: NaN only
+    const Interval one[1] = {Interval::point(inf)};
+    o.p.evaluate(Box{Interval::point(0), {}, one}, iv);
+    EXPECT_TRUE(iv[0].may_be_nan && iv[0].empty()) << inf;
+  }
+  // A knot strictly inside a box whose ends' rounded positions take one segment.
+  std::vector<double> v(23, 1e16);
+  v[15] = 0;
+  const One q = program(table(-15, 7, 1, v));
+  const Interval around[1] = {Interval::of(-1, 1e-16)};
+  q.p.evaluate(Box{Interval::point(0), {}, around}, iv);
+  EXPECT_TRUE(iv[0].contains(0)) << iv[0].lo << " " << iv[0].hi;
   const Interval all[1] = {Interval::of(-INFINITY, INFINITY)};
   o.p.evaluate(Box{Interval::point(0), {}, all}, iv);
   EXPECT_TRUE(iv[0].may_be_nan && iv[0].contains(1) && iv[0].contains(3) && iv[0].contains(4));
