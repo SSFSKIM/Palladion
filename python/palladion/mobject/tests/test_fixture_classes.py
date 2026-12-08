@@ -102,3 +102,32 @@ def test_constructor_paint_reaches_the_members_generate_points_made() -> None:
     s = Shape(color="#FC6255", fill_opacity=0.75, stroke_width=8)
     child = s.submobjects[0]
     assert (child.get_color().hex, child.get_fill_opacity(), child.get_stroke_width()) == ("#FC6255", 0.75, 8)
+
+
+def test_the_paint_generate_points_leaves_reaches_its_members() -> None:
+    # Manim CE 0.20.1: parent and child finish with the paint the hook left on the parent
+    # (fill opacity 0.4, width 2; a colour the hook set; a member's own paint replaced).
+    from palladion.mobject import VMobject
+    from palladion.theme import ORIGIN, RIGHT
+
+    def line():
+        return VMobject().set_points_as_corners([ORIGIN, RIGHT])
+
+    class S(VMobject):
+        def generate_points(self) -> None:
+            self.add(line())
+            self.set_fill(opacity=0.4)
+            self.set_stroke(width=2)
+
+    class T(VMobject):
+        def generate_points(self) -> None:
+            self.add(line().set_stroke(width=7).set_fill("#83C167", opacity=1))
+            self.set_color("#FC6255")
+
+    s = S()
+    for m in (s, s.submobjects[0]):
+        assert (m.get_fill_opacity(), m.get_stroke_width()) == (0.4, 2)
+    t = T(color="#58C4DD", stroke_width=3)
+    for m in (t, t.submobjects[0]):
+        assert (m.get_stroke_color().hex, m.get_fill_color().hex, m.get_stroke_width(), m.get_fill_opacity()) \
+            == ("#FC6255", "#FC6255", 3, 0)

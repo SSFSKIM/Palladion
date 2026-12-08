@@ -157,12 +157,13 @@ class StyleMixin:
 
     def _set_material(self, name: str, value) -> None:
         node = self.node
+        value = fold(value)  # a closed expression is its number
         if name == "fill_color":
             node.base_color = srgb_to_linear(value)
             self._style["material_color"] = value
         elif name == "fill_opacity":
             node.opacity = value
-        elif name == "stroke_width" and (not isinstance(value, float) or value != 0):
+        elif name == "stroke_width" and (is_expr(value) or value != 0):
             raise NotImplementedError(f"{type(self).__name__}: a surface's mesh lines (a stroke of width {value!r}) "
                                       "are not drawn by the package: draw lines over it, or leave the width 0")
         else:

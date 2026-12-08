@@ -344,3 +344,15 @@ def test_a_copy_copies_arrays_nested_in_its_nodes_fields() -> None:
     c = m.copy()
     c.node.mesh[0][0] = 7
     assert m.node.mesh[0][0] == 0
+
+
+def test_a_closed_stroke_width_of_zero_on_a_surface_is_zero() -> None:
+    from palladion import expr as X
+    from palladion.three_d import ParametricSurface
+
+    s = ParametricSurface(lambda u, v: (u, v, 0))
+    s.set_stroke(width=X.const(0))
+    s.set_stroke(width=X.const(1) - 1)
+    assert s.get_stroke_width() == 0
+    with pytest.raises(NotImplementedError, match="mesh lines"):
+        s.set_stroke(width=X.time())  # a width that varies may not be 0

@@ -77,25 +77,26 @@ class VMobject(VectorFamily, Mobject):
                  stroke_width=None, *, color=None, z_index=0, key: str | None = None):
         """Paint not given is the current theme's (Manim's defaults in the default theme:
         white, no fill, strokes of width 4 at full opacity). As in Manim (`init_colors`
-        after `generate_points`), the paint reaches the members `generate_points` made."""
+        after `generate_points`), the path's paint as it stands after `generate_points`
+        (which may have changed it) reaches the members it made."""
         theme = current_theme()
         Mobject.__init__(self, Path([], [], key=key, type_name=type(self).__name__))
         self._pts = np.zeros((0, 3))
         fill_opacity = theme.fill_opacity if fill_opacity is None else fill_opacity
         stroke_opacity = theme.stroke_opacity if stroke_opacity is None else stroke_opacity
         stroke_width = theme.stroke_width if stroke_width is None else stroke_width
-
-        def init_colors(family: bool) -> None:
-            self.set_color(theme.color if color is None else color, family=family)
-            self.set_fill(fill_color, fill_opacity, family=family)
-            self.set_stroke(stroke_color, stroke_width, stroke_opacity, family=family)
-
-        init_colors(False)  # the path's own first, so generate_points reads its paint
+        self.set_color(theme.color if color is None else color, family=False)
+        self.set_fill(fill_color, fill_opacity, family=False)
+        self.set_stroke(stroke_color, stroke_width, stroke_opacity, family=False)
         if z_index:
             self.z_index = z_index
         self.generate_points()
         if self._submobjects:
-            init_colors(True)
+            paint = {k: self._get_paint(k) for k in
+                     ("fill_color", "fill_opacity", "stroke_color", "stroke_width", "stroke_opacity")}
+            for s in self._submobjects:
+                s.set_fill(paint["fill_color"], paint["fill_opacity"])
+                s.set_stroke(paint["stroke_color"], paint["stroke_width"], paint["stroke_opacity"])
 
     def generate_points(self) -> None:
         """Builds the points of a shape class (Manim's hook); a plain path has none."""
