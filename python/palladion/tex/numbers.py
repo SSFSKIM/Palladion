@@ -265,9 +265,10 @@ class DecimalNumber(SingleStringMathTex):
         shown = self._shown(value)
         parts = [group(t) for _, t in shown]
         saved = _snapshot(self)  # the handle and its node, for a refusal of the change of the tree itself
+        old = self._revision
         try:
             with self._rebuilding():  # its glyphs are replaced as a set, the one route by which they leave
-                self._revision += 1
+                self._revision = old + 1
                 self.number = number
                 self._source = Source(parts, "")
                 self.node.source = self._source.source
@@ -281,8 +282,19 @@ class DecimalNumber(SingleStringMathTex):
                 self._place(value, shown, anchor, foreign=False)
         except BaseException:
             _restore(saved)
+            self._fresh_revision(old, old + 2)
             raise
         return self
+
+    def _fresh_revision(self, old: int, fresh: int) -> None:
+        """A revision number is never reused: the restored source takes a fresh one, so a
+        selection that resolved during the refused change resolves again; a selection
+        current at `old` (its parts among them) is current at `fresh`."""
+        self._revision = fresh
+        for ref in list(self._registry().refs.values()):
+            sel = ref()
+            if sel is not None and sel.__dict__.get("_revision") == old:
+                sel.__dict__["_revision"] = fresh
 
     def _refuse_other_holders(self) -> None:
         """Refuses, before anything changes, a holder of one of its glyphs or parts other

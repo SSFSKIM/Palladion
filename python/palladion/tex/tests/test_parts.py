@@ -659,3 +659,11 @@ def test_the_plane_test_reads_only_what_couples_the_plane_with_z(fake) -> None:
     InWorld(apart).shift(point([0, 0, a - b]))
     with pytest.raises(ValueError, match="picture plane"):
         apart.add(path)
+
+def test_glyphs_share_the_source_they_were_typeset_from(fake) -> None:
+    from palladion.tex import Tex
+    glyphs = Tex("ab cd").declare_glyphs()
+    assert all(g._typeset_from is glyphs[0]._typeset_from for g in glyphs)
+    r = glyphs[0].item.source
+    src = glyphs[0]._equation.node.source
+    assert repr(glyphs[0]) == f"<TexGlyph 0 {src.encode()[r[0]:r[1]].decode()!r} of Tex>"

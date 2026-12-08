@@ -411,6 +411,33 @@ def test_a_refusal_of_the_tree_change_itself_puts_the_number_back(fake) -> None:
     assert np.allclose(tick.points, drawn)
 
 
+def test_a_selection_resolved_in_a_refused_change_resolves_again(fake) -> None:
+    import math as m
+    from palladion.mobject import InWorld, VMobject
+    from palladion.theme import ORIGIN
+    d = Integer(12)
+    s = d.select_tex("2")
+    d.add(VMobject().set_points_as_corners([(0, 2, 0), (1, 2, 0)]))
+    w = InWorld(d, s)
+    w.rotate(m.pi / 3, axis=RIGHT, about_point=ORIGIN)
+    with pytest.raises(ValueError, match="picture plane"):
+        d.set_value(34)  # the settlement resolves s against "34" before the refusal
+    w.rotate(-m.pi / 3, axis=RIGHT, about_point=ORIGIN)
+    d.set_value(21)  # no read of s in between
+    assert len(s) == 1 and len(d[0]) == 1
+
+
+def test_a_glyph_is_handed_over_by_its_index(fake) -> None:
+    class NoScan(list):
+        def __iter__(self):
+            raise AssertionError("the hand-over scanned the equation's glyphs")
+
+    d = Integer(12)
+    g = d[1][0]
+    d._glyphs = NoScan(d._glyphs)
+    g._hand_over()
+
+
 def test_a_scene_holding_an_old_glyph_refuses_it_at_hand_over(fake) -> None:
     from palladion.timeline import Scene
     d = Integer(12)
