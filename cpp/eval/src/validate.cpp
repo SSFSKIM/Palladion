@@ -270,18 +270,21 @@ bool refuse_property(const schema::ScenePackage& pkg, schema::PropertyId id, con
                               " is not evaluated yet (" + owner + ")");
 }
 
-/// V1's members (C3 AD6, AD7) not evaluated yet.
-bool refuse_v1_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+/// A spring's bake evaluates its track's values without the scene: a read on a
+/// track that holds a spring, live or captured, waits for the bake order (C3 V1,
+/// M4). After the expression checks, so that a misplaced capture is invalid first.
+bool refuse_spring_reads(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   bool ok = true;
   const schema::Composition* comp = pkg.composition();
   if (comp == nullptr) return true;
-  // A spring's bake evaluates its track's values without the scene: a read on a
-  // track that holds a spring waits for the bake order (C3 V1, M4).
   if (const auto* tracks = comp->tracks(); tracks && comp->reads() && comp->reads()->size()) {
     const Graph graph = from_schema(comp->expr());
     for (std::uint32_t t = 0; t < tracks->size(); ++t) {
       const schema::Track& tr = *tracks->Get(t);
       bool spring = false;
+      for (std::uint32_t c = 0; tr.clips() && c < tr.clips()->size(); ++c)
+        spring = spring || tr.clips()->Get(c)->content_type() == schema::ClipContent::Spring;
+      if (!spring) continue;  // only a spring's track is scanned
       std::vector<std::uint32_t> roots;
       auto add = [&](schema::Value type, const void* v) {
         if (type == schema::Value::ExprRef && static_cast<const schema::ExprRef*>(v)->outputs())
@@ -290,7 +293,6 @@ bool refuse_v1_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       for (std::uint32_t c = 0; tr.clips() && c < tr.clips()->size(); ++c) {
         const schema::Clip& clip = *tr.clips()->Get(c);
         if (const auto* sp = clip.content_as_Spring()) {
-          spring = true;
           add(sp->target_type(), sp->target());
         } else if (const auto* tw = clip.content_as_Tween()) {
           add(tw->from_type(), tw->from());
@@ -308,17 +310,20 @@ bool refuse_v1_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
             if (p->id() == tr.property()) add(p->value_type(), p->value());
       roots.erase(std::remove_if(roots.begin(), roots.end(), [&](std::uint32_t o) { return o >= graph.nodes.size(); }),
                   roots.end());
-      // Live reads only: a captured one outside a ProgressClip or WarpClip is invalid
-      // (validate's walk says so).
-      bool live = false;
-      for (std::uint32_t r : reads_of(graph, roots))
-        live = live || (r < comp->reads()->size() && !comp->reads()->Get(r)->captured());
-      if (spring && live)
+      if (!reads_of(graph, roots).empty())
         ok = unimplemented(d, "track " + std::to_string(t) +
                                   ": a spring on a track whose values read another node is not baked yet (C3 V1, M4)") &&
              ok;
     }
   }
+  return ok;
+}
+
+/// V1's members (C3 AD6, AD7) not evaluated yet.
+bool refuse_v1_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  bool ok = true;
+  const schema::Composition* comp = pkg.composition();
+  if (comp == nullptr) return true;
   ok = refuse_property(pkg, schema::PropertyId::StrokeScale, "C3 V1, M4", d) && ok;
   each_path(pkg, [&](std::uint32_t i, const schema::Path2D& p) {
     const std::string node = "node " + std::to_string(i);
@@ -466,7 +471,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
     }
   }, is_sink);
   walker.table(ir::object_of<schema::ScenePackage>(), reinterpret_cast<const flatbuffers::Table&>(pkg), Context{});
-  return ok;
+  return ok && refuse_spring_reads(pkg, diagnostics);
 }
 
 std::vector<BakedSink> baked_sinks(const schema::ScenePackage& pkg) {

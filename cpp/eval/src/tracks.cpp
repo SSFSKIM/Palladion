@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -190,6 +191,15 @@ bool Resolver::check_structure() {
     }
   if (!comp_.tracks()) return ok;
   std::set<std::pair<std::uint32_t, int>> seen;
+  std::optional<std::set<std::int32_t>> glyph_parents;  // C3 AD9: nodes their Glyph children draw
+  auto glyph_parent = [&](std::uint32_t node) {
+    if (!glyph_parents) {
+      glyph_parents.emplace();
+      for (std::uint32_t i = 0; i < node_count; ++i)
+        if (nodes->Get(i)->kind_type() == S::NodeKind::Glyph) glyph_parents->insert(nodes->Get(i)->parent());
+    }
+    return glyph_parents->count(std::int32_t(node)) > 0;
+  };
   for (std::uint32_t t = 0; t < comp_.tracks()->size(); ++t) {
     const S::Track& tr = track(t);
     if (tr.node() >= node_count) return invalid(t, -1, "node " + std::to_string(tr.node()) + " does not exist");
@@ -203,6 +213,11 @@ bool Resolver::check_structure() {
           kind != S::NodeKind::Glyph)
         ok = invalid(t, 0, "a WarpClip maps a node's control points, and " + subject(t) + " is a " +
                                std::string(S::EnumNameNodeKind(kind)) + ", which has none") &&
+             ok;
+      else if ((kind == S::NodeKind::Text || kind == S::NodeKind::Equation) && glyph_parent(tr.node()))
+        ok = invalid(t, 0, "a WarpClip maps a node's control points, and " + subject(t) + " is a " +
+                               std::string(S::EnumNameNodeKind(kind)) +
+                               " drawn by its Glyph children, which has none of its own; warp the glyphs") &&
              ok;
     }
     for (std::uint32_t c = 0; c < tr.clips()->size(); ++c) {

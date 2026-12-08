@@ -657,16 +657,12 @@ void SceneEvaluator::Impl::in_state(const TrackEval& tr, const ClipEval& c, Memo
     if (dropped) recycle(std::move(dropped));
     const Activation independent{t, nullptr, plan.leave.steps};
     std::lock_guard lock(st->mutex);
-    if (!st->scene) {
-      st->scene = Lease::take(*this, t);
-      st->done.assign(order.size(), 0);
-    }
+    if (!st->scene) st->scene = Lease::take(*this, t);
     if (plan.walk && st->complete.insert(plan.walk).second)
       for (std::uint32_t pos : *plan.walk->steps) {
         const std::int32_t s = order_of[pos];
-        if (s < 0 || st->done[std::size_t(s)]) continue;
+        if (s < 0 || !st->done.insert(std::uint32_t(s)).second) continue;
         run_step(*st->scene, std::size_t(s), t, independent);
-        st->done[std::size_t(s)] = 1;
       }
     take(*st->scene, independent);
     return;
@@ -687,10 +683,13 @@ void SceneEvaluator::Impl::in_state(const TrackEval& tr, const ClipEval& c, Memo
 void SceneEvaluator::Impl::recycle(std::shared_ptr<SharedState> st) const {
   // A state no longer kept, once no computation holds it: its scene back to the
   // free list.
+  // Under its lock, so the last computation's writes are seen; another owner still
+  // holding it keeps it (and it is freed with the last).
+  std::lock_guard lock(st->mutex);
   if (st.use_count() != 1 || !st->scene) return;
   std::vector<std::uint32_t> touched;
-  for (std::size_t s = 0; s < st->done.size(); ++s)
-    if (st->done[s]) touched.push_back(order[s].node);
+  touched.reserve(st->done.size());
+  for (std::uint32_t s : st->done) touched.push_back(order[s].node);
   Lease::give(*this, std::move(st->scene), touched);
 }
 

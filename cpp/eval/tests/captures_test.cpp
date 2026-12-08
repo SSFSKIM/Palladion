@@ -404,6 +404,24 @@ TEST(Captures, APredecessorEndingAfterItsClipStartsIsInvalid) {
   EXPECT_NE(messages(d).find("predecessor"), std::string::npos) << messages(d);
 }
 
+TEST(Captures, AClipEndingBeforeItStartsIsInvalid) {
+  // A package whose solved span for a capturing clip runs backwards (start 20, end
+  // 10): refused when the evaluator is made.
+  Package s;
+  const auto a = s.group(), b = s.group();
+  const auto one = s.frames(10), two = s.frames(10);
+  s.t().root = s.seq({one, two, s.frames(5)});
+  progress(s, a, P::Opacity, two, {captured(s, b, C::Property, 0, P::Opacity) * s.b.param(0)});
+  auto built = build(s, [&](ir::PackageBuild& pb) {
+    auto& solved = pb.object().baked->solved;
+    solved[two] = S::SolvedInterval(solved[two].end(), solved[two].start());
+  });
+  ASSERT_TRUE(built);
+  ir::Diagnostics d;
+  EXPECT_FALSE(SceneEvaluator::create(*built->container, d));
+  EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+}
+
 TEST(Captures, ACaptureOfTiedStepsIsAmbiguous) {
   // Two steps set A's opacity at 10 and a tween with its own start starts there:
   // frames show the tween, but B's capture at 10 sees the steps (state 2), and
@@ -501,15 +519,30 @@ TEST(Captures, AReadOfAMissingNodeIsInvalidWhenResolving) {
 }
 
 TEST(Captures, ASpringTargetWithACaptureIsInvalid) {
-  // Invalid (a capture outside a clip with a start), not a member not built yet.
+  // Invalid (a capture outside a clip with a start), not a member not built yet,
+  // whatever else it reads.
   Package s;
   const auto a = s.group(), b = s.group();
   s.t().root = s.frames(30);
   s.spring(a, P::Translation, 0,
-           expr({captured(s, b, C::Property, 0).id, s.b.constant(0).id, s.b.constant(0).id}), 120, 22);
+           expr({captured(s, b, C::Property, 0).id, read(s, b, C::Property, 1).id, s.b.constant(0).id}), 120, 22);
   const ir::Diagnostics d = refused(s);
   EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
   EXPECT_FALSE(d.contains("SCHEMA_MEMBER_UNIMPLEMENTED")) << messages(d);
+}
+
+TEST(Captures, ASpringAfterACapturingClipWaitsForTheBakeOrder) {
+  // The spring's bake starts from the clip's end, which needs its capture: the scene,
+  // which a bake does not evaluate yet (M4).
+  Package s;
+  const auto y = tracker(s);
+  const auto a = s.group();
+  s.base(y, P::Value, constant({0.5, 0}));
+  const auto one = s.frames(10), two = s.frames(30);
+  s.t().root = s.seq({one, two});
+  progress(s, a, P::Opacity, one, {captured(s, y, C::Property, 0, P::Value) * s.b.param(0)});
+  s.spring(a, P::Opacity, two, constant({1}), 120, 22);
+  EXPECT_TRUE(refused(s).contains("SCHEMA_MEMBER_UNIMPLEMENTED"));
 }
 
 TEST(Captures, AWarpOfANodeWithoutPointsIsInvalid) {
@@ -665,6 +698,35 @@ TEST(Captures, DISABLED_ShardCost) {
   // every member's held end).
   using clock = std::chrono::steady_clock;
   auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+  // "sparse-ends": n tweens on n nodes ending at distinct frames, each end reading
+  // one tracker live, and a fresh evaluator's frame after them all (a state per end).
+  for (std::uint32_t n : {100u, 400u, 1600u}) {
+    Package s;
+    const auto y = tracker(s);
+    s.base(y, P::Value, constant({2, 0}));
+    const E ry = read(s, y, C::Property, 0, P::Value);
+    std::vector<std::uint32_t> lanes;
+    for (std::uint32_t k = 0; k < n; ++k) {
+      const auto a = s.group();
+      const auto run = s.frames(std::int64_t(k) + 1);
+      lanes.push_back(run);
+      s.tween(a, P::Translation, run, constant({0, 0, 0}), expr({ry.id, s.b.constant(0).id, s.b.constant(0).id}));
+    }
+    s.t().root = s.seq({s.par(lanes), s.frames(5)});
+    const auto t0 = clock::now();
+    auto built = build(s);
+    const auto t1 = clock::now();
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    const auto t2 = clock::now();
+    ASSERT_TRUE(e);
+    (void)e->evaluate((std::int64_t(n) + 2) * s.frame);
+    const auto t3 = clock::now();
+    (void)e->evaluate((std::int64_t(n) + 3) * s.frame);
+    const auto t4 = clock::now();
+    std::printf("sparse-ends, %u clips: build %.1f ms, evaluator %.1f ms, first frame %.1f ms, next frame %.2f ms\n", n,
+                ms(t0, t1), ms(t1, t2), ms(t2, t3), ms(t3, t4));
+  }
   for (const char* mode : {"sequential", "own", "pivot", "after-move"})
     for (std::uint32_t n : {100u, 400u, 1600u}) {
       const bool sequential = mode[0] == 's', own = mode[0] == 'o', moved = mode[0] == 'a';

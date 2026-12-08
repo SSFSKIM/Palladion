@@ -568,7 +568,7 @@ bool Preparer::run(std::span<const double> inputs) {
       if (tr->property() == S::PropertyId::TrimStart || tr->property() == S::PropertyId::TrimEnd ||
           tr->property() == S::PropertyId::DashOffset)
         path_ops_tracked_.insert(tr->node());
-      else if (tr->property() == S::PropertyId::Geometry)
+      else if (tr->property() == S::PropertyId::Geometry && tr->clips() && tr->clips()->size())
         warped_.insert(tr->node());
   typeset_.emplace(pkg);
   for (std::uint32_t i = 0; i < count; ++i)
@@ -781,7 +781,9 @@ bool Preparer::geometry(std::uint32_t i) {
       // A typeset node that declares Glyph children draws through them (C3 AD9).
       if (glyph_parents_.count(i) && declares_glyphs(*typeset_, i)) {
         if (warped_.count(i))  // its own geometry draws nothing to warp
-          return invalid(name + ": a warp of a text whose glyphs draw it; warp its glyphs instead", std::int32_t(i));
+          return invalid(name + ": a WarpClip on a " + std::string(S::EnumNameNodeKind(n.kind_type())) +
+                             " drawn by its Glyph children, which has no points of its own; warp the glyphs",
+                         std::int32_t(i));
         return true;
       }
       const S::TypesetResult* typeset = typeset_->of(i);
@@ -1120,6 +1122,8 @@ bool Preparer::clip_ends(TrackEval& tr, const std::map<std::uint32_t, std::int32
     if (state[c] == 1) return invalid("a from_current() chain loops", std::int32_t(node));
     state[c] = 1;
     ClipEval& ce = tr.clips[c];
+    if (ce.end < ce.start)  // a solved span runs forwards: its computations look only backwards
+      return invalid("clip " + std::to_string(c) + " ends before it starts", std::int32_t(node));
     if (ce.kind == S::ClipContent::WarpClip) {
       ce.memo = std::make_shared<ClipMemo>();
       state[c] = 2;
