@@ -75,7 +75,7 @@ table ExprNode {
   b:uint = 4294967295 (id: 3);
   c:uint = 4294967295 (id: 4);
   value:double (id: 5);   // Const only
-  index:uint (id: 6);     // RuntimeInput, Param, LoopState, Loop, LoopResult
+  index:uint (id: 6);     // RuntimeInput, Param, LoopState, Loop, LoopResult, Sampled (its component)
   args:[uint] (id: 7);    // Loop only
   resource:ResourceRef (id: 8);  // Sampled only: a SampledFunction resource
 }
