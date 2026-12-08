@@ -39,12 +39,15 @@ import numpy as np
 
 from palladion.core import Node
 
-# An owner's node to the owner: the chain of owners above a handle is its node's parents.
-_OWNERS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+# An owner's node names its owner, so the chain of owners above a handle is its node's
+# parents. The link is part of the node and handle graph (a node and its owner hold each
+# other): an owner lives exactly as long as something reaches it, a member that is still
+# held included, and an unreferenced owner and its subtree are collected together.
+_OWNER = "_palladion_owner"
 
 
 def register_owner(owner) -> None:
-    _OWNERS[owner.node] = owner
+    setattr(owner.node, _OWNER, owner)
 
 
 def owner_of(handle):
@@ -52,7 +55,7 @@ def owner_of(handle):
     placed). It agrees with `held`: both are the rule `settle` places nodes by."""
     n = handle.node
     p = None if n is None else n.parent
-    return None if p is None else _OWNERS.get(p)
+    return None if p is None else getattr(p, _OWNER, None)
 
 
 def to_scene(handle, groups: list) -> list:

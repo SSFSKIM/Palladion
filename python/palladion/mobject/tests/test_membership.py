@@ -253,3 +253,24 @@ def test_scene_clear_empties_the_root() -> None:
     s = Scene()
     s.add(tri("a"), VGroup(tri("b")))
     assert s.clear() is s and keys(s.root) == []
+
+
+def test_an_unreferenced_owner_and_its_subtree_are_collected() -> None:
+    import gc
+    import weakref
+
+    a = tri("a")
+    w = InWorld(a, VGroup(tri("b")), key="w")
+    refs = [weakref.ref(x) for x in (w, w.node, a, a.node)]
+    del w, a
+    gc.collect()
+    assert all(r() is None for r in refs)
+
+
+def test_a_retained_member_reads_through_its_otherwise_unbound_owner() -> None:
+    import gc
+
+    a = tri("a")
+    InWorld(a).shift(3 * RIGHT)
+    gc.collect()
+    assert np.allclose(a.get_center(), (3.5, 0.5, 0))

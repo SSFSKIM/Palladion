@@ -32,6 +32,7 @@ def copy_node(node: Node, memo: dict) -> Node:
     for name, v in vars(node).items():
         if isinstance(v, np.ndarray):
             setattr(new, name, v.copy())
+    new.__dict__.pop("_palladion_owner", None)  # the copy's owner, if any, registers itself
     new.children = []
     for c in node.children:
         child = copy_node(c, memo)
