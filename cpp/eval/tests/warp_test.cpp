@@ -474,6 +474,70 @@ TEST(Warp, ACaptureOverMembersWithFixedWarpsFinishes) {
   EXPECT_EQ(result.get(), 29);
 }
 
+// A fixed map may read what its clip captured: the capture is taken once, at the clip's
+// start, so the map is still the same at every instant. Among other reads of the package,
+// before and after it, the map finds its own.
+TEST(Warp, AFixedMapReadsWhatItsClipCaptured) {
+  Package s;
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({s.frames(2), iv, s.frames(2)});
+  const auto t = tracker(s);
+  // 3 when the warp starts (a capture leaves out the clips that start with it), then moving.
+  s.base(t, P::Value, constant({3, 0}));
+  s.tween(t, P::Value, iv, constant({5, 0}), constant({7, 0}));
+  const auto node = s.path(0, unit_square());
+  for (int k = 0; k < 5; ++k) read(s, t, C::Property, 1, P::Value);
+  auto r = std::make_unique<S::ReadT>();
+  r->node = t;
+  r->channel = C::Property;
+  r->property = P::Value;
+  r->captured = true;
+  s.pkg->composition->reads.push_back(std::move(r));
+  const E at_start = s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+  for (int k = 0; k < 5; ++k) read(s, t, C::Property, 1, P::Value);
+  warp(s, node, iv, s.b.param(1) + at_start, s.b.param(2));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const curve::PathD square{{0, 1, 1, 1, 4}, {-1, -1, 1, -1, 1, 1, -1, 1}};
+  const std::vector<double> want =
+      curve::warp(square, [](double x, double y) -> std::array<double, 2> { return {x + 3.0, y}; }, false).points;
+  const EvaluatedScene early = e->evaluate(4 * s.frame), late = e->evaluate(9 * s.frame), held = e->evaluate(13 * s.frame);
+  EXPECT_EQ(geometry(early, node).points, want);
+  EXPECT_EQ(early.nodes[node].geometry.path, late.nodes[node].geometry.path);
+  EXPECT_EQ(early.nodes[node].geometry.path, held.nodes[node].geometry.path);
+}
+
+// Not a check: what the first frame costs when many nodes are mid-warp with fixed maps that
+// capture nothing, in a package that holds many reads the maps do not use.
+TEST(WarpCost, DISABLED_FixedWarpsBesideManyReads) {
+  for (const std::uint32_t reads : {0u, 20000u}) {
+    Package s;
+    const auto iv = s.frames(10);
+    s.t().root = s.seq({iv, s.frames(2)});
+    const auto t = tracker(s);
+    for (std::uint32_t k = 0; k < reads; ++k) read(s, t, C::Property, 0, P::Value);  // entries no expression uses
+    const std::uint32_t warps = 2000;
+    for (std::uint32_t k = 0; k < warps; ++k)
+      warp(s, s.path(0, unit_square()), iv, s.b.param(1) + s.b.param(2) * s.b.param(2), s.b.param(2));
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    using clock = std::chrono::steady_clock;
+    const auto t0 = clock::now();
+    const EvaluatedScene first = e->evaluate(4 * s.frame);
+    const auto t1 = clock::now();
+    const EvaluatedScene second = e->evaluate(5 * s.frame);
+    const auto t2 = clock::now();
+    ASSERT_FALSE(first.nodes.empty() || second.nodes.empty());
+    auto ms = [](clock::duration x) { return std::chrono::duration<double, std::milli>(x).count(); };
+    std::printf("%u fixed warps beside %u reads: the first frame %.1f ms, the next %.1f ms\n", warps, reads,
+                ms(t1 - t0), ms(t2 - t1));
+  }
+}
+
 TEST(Warp, OverlappingWarpsOfOneNodeConflict) {
   Package s;
   const auto one = s.frames(10), two = s.frames(10);

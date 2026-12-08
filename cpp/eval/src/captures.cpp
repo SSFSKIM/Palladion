@@ -785,7 +785,11 @@ std::shared_ptr<const EvaluatedPath> SceneEvaluator::Impl::fixed_warp(const Trac
   // asking for another instant's state, which could drop the one it holds.
   const ClipMemo& captures = captures_of(tr, c);
   std::call_once(c.memo->fixed_once, [&] {
-    std::vector<double> reads(read_entries.size(), 0.0);  // holds the clip's captures while the map runs
+    // The map reads only its captures, each by its place in the package's reads: a table
+    // that reaches the last of them holds their values while the map runs, and a clip that
+    // captures nothing needs none. Not one value per read of the package, for every clip.
+    const std::vector<std::uint32_t>& captured = captured_reads(tr, c);
+    std::vector<double> reads(captured.empty() ? 0 : std::size_t(*std::max_element(captured.begin(), captured.end())) + 1);
     c.memo->warp_fixed = warp(*this, tr, c, captures, 1.0, c.end, reads);
   });
   return c.memo->warp_fixed;
