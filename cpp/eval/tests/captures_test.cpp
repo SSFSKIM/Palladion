@@ -6,6 +6,7 @@
 // evaluation, preparation and a spring.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -16,6 +17,7 @@
 
 #include <pthread.h>
 
+#include "../src/scene_impl.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/timing.h"
 #include "palladion/eval/tracks.h"
@@ -994,6 +996,37 @@ TEST(Captures, AChainOfClipsIsComputedWithoutAStackFramePerClip) {
 // The same at 20,000 clips per node (about 30 s on the L4). Run by hand:
 // --gtest_also_run_disabled_tests --gtest_filter='*ChainDepth*'.
 TEST(Captures, DISABLED_ChainDepth) { late_in_chain_on_a_small_stack(20000); }
+
+// The static path's cost on the chain (K1.e): per frame, a snapshot at 1 and 8 shutter
+// steps through the static path and through the reference path (set_static_path),
+// over 50 frames spread along a chain of 20,000 clips per node, every clip's memo
+// made first. Run by hand: --gtest_also_run_disabled_tests --gtest_filter='*ChainSnapshotCost*'.
+TEST(Captures, DISABLED_ChainSnapshotCost) {
+  const std::uint32_t n = 20000;
+  auto s = chain(n, 2);
+  auto built = build(*s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  (void)e->evaluate((std::int64_t(n) * 2 + 1) * s->frame);  // every memo made
+  std::vector<std::int64_t> frames;
+  for (std::uint32_t k = 0; k < n; k += n / 50) frames.push_back(std::int64_t(k) * 2 + 1);
+  using clock = std::chrono::steady_clock;
+  for (std::uint32_t steps : {1u, 8u})
+    for (bool fast : {false, true}) {
+      std::vector<double> runs;
+      for (int r = 0; r < 5; ++r) {
+        set_static_path(fast);
+        const auto t0 = clock::now();
+        for (std::int64_t f : frames) (void)snapshot_of(*e, f, steps);
+        runs.push_back(std::chrono::duration<double, std::milli>(clock::now() - t0).count() / double(frames.size()));
+        set_static_path(true);
+      }
+      std::sort(runs.begin(), runs.end());
+      std::printf("chain %u clips per node, %u steps, %s path: %.3f ms per frame (median of 5)\n", n, steps,
+                  fast ? "static" : "reference", runs[2]);
+    }
+}
 
 }  // namespace
 }  // namespace palladion::eval::test
