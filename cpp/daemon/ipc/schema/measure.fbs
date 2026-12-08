@@ -62,8 +62,9 @@ struct MeasuredItem {
   source_start: uint;  // byte range in the request's source; 0xFFFFFFFF in both when
   source_end: uint;    //   unknown, as the library reports it: the daemon guesses none
   // The point the item's outline origin is placed at: the library's item transform's
-  // translation (e, f), exactly as the library has it. palladion_typeset.h (Drawing)
-  // says what that origin is: "The origin of a shape's outline, the point its
+  // translation (e, f), exactly as the library has it. For a glyph that is the face's
+  // glyph origin, on its baseline. For a shape and an assembly, palladion_typeset.h
+  // (Drawing) says what the origin is: "The origin of a shape's outline, the point its
   // transform's translation (e, f) places, is the start of the path the layout drew:
   // for a rule (...) the start of the line it strokes, on the line's centre: a
   // horizontal rule's left end, halfway between its ink box's top and bottom; for a
