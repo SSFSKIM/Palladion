@@ -156,7 +156,9 @@ class Tier1Pass {
  public:
   // Pipelines for `device` and targets for `width` x `height` (the preset's output); `slots` frames
   // in flight. Throws std::runtime_error when the device lacks what the pass needs (4x samples,
-  // 32-wide subgroups) or refuses a pipeline.
+  // 32-wide subgroups) or refuses a pipeline; Refused (TIER1_POOL_EXHAUSTED) when one storage binding
+  // (Limits::binding_limit, else the device's) holds not even the node pool's sentinel (one node; one
+  // per tile stripe) or, for abuf_px_cs, the list heads (4 bytes a pixel).
   // `evaluator`: the expression pre-pass's, from the resolved preset (FD8, FD11), for KernelGeometry.
   Tier1Pass(rhi::Device& device, std::uint32_t width, std::uint32_t height, std::uint32_t slots, Limits = {},
             std::string_view variant = kAbufPxCs, expr::Evaluator evaluator = expr::Evaluator::Tape);

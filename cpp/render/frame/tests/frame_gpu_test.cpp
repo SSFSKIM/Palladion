@@ -975,12 +975,41 @@ TEST_P(FrameGpuTest, ANodeBindingThatHoldsOnlyTheSentinelIsKeptWithinTheLimitAnd
   }
   o.limits.binding_limit = sentinel - 1;
   EXPECT_THROW(t1::Tier1Pass(*dev_, 1, 1, 1, o.limits, GetParam().variant), t1::Refused);
-  fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), o);
-  try {
-    r.render(input(b));
-    ADD_FAILURE() << "a frame was rendered with no node binding";
-  } catch (const fr::Refused& e) {
-    EXPECT_TRUE(e.diagnostics.contains("TIER1_POOL_EXHAUSTED")) << e.what();
+  // At submit, where the pass is made, before anything is recorded: 1 x 1, where abuf_px_cs's list
+  // heads fit, and 64 x 64, where they do not either.
+  auto refused_at_submit = [&](const cf::Built& f, uint64_t limit, const std::string& what) {
+    fr::FrameOptions lo = options();
+    lo.limits.binding_limit = limit;
+    fr::FrameRenderer r(*dev_, resolve(f.preset, dev_->caps()), lo);
+    try {
+      r.submit(input(f));
+      ADD_FAILURE() << what << ": submitted";
+    } catch (const fr::Refused& e) {
+      EXPECT_TRUE(e.diagnostics.contains("TIER1_POOL_EXHAUSTED")) << what << ": " << e.what();
+    }
+  };
+  refused_at_submit(b, sentinel - 1, "1 x 1, a binding below the sentinel");
+  kit::Scene big(64, 64, 1);
+  for (uint32_t i = 0; i < 2; ++i)
+    big.draw(big.quad_mesh({0, 0, 64, 64}, 5.0 + i), i + 1, S::RadiometricDomain::DisplayReferred, true, {0.5, 0.5, 0.5}, 0.5, {0, 0, 0});
+  cf::Built bb;
+  big.finish(bb, "test:reinhard-w4", 4);
+  refused_at_submit(bb, sentinel - 1, "64 x 64, a binding below the sentinel and the list heads");
+  // A binding that holds the sentinel and not abuf_px_cs's list heads (64 x 64 x 4 bytes): refused at
+  // submit for abuf_px_cs; tile has no heads, and refuses the frame at finish (its nodes do not fit).
+  if (!tile) {
+    refused_at_submit(bb, 64 * 64 * 4 - 1, "64 x 64, a binding below the list heads");
+  } else {
+    fr::FrameOptions lo = options();
+    lo.limits.binding_limit = sentinel;
+    fr::FrameRenderer r(*dev_, resolve(bb.preset, dev_->caps()), lo);
+    const fr::Ticket t = r.submit(input(bb));
+    try {
+      r.finish(t);
+      ADD_FAILURE() << "a frame whose nodes do not fit was finished";
+    } catch (const fr::Refused& e) {
+      EXPECT_TRUE(e.diagnostics.contains("TIER1_POOL_EXHAUSTED")) << e.what();
+    }
   }
 }
 

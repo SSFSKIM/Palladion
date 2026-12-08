@@ -390,14 +390,17 @@ struct Tier1Pass::Impl {
     if (caps.subgroupSize != 32) throw std::runtime_error("Tier1Pass: the fused resolve needs 32-wide subgroups");
     limit = caps.maxStorageBufferBindingSize;
     if (lim.binding_limit) limit = std::min(limit, lim.binding_limit);
-    if (uint64_t(w) * h * 4 > limit) throw std::runtime_error("Tier1Pass: the list heads exceed one storage binding");
-    // At least the sentinel, node 0, which is never issued (and one per tile stripe): a pool of only
-    // that refuses every allocation, and check() then refuses the frame. A binding that holds not even
-    // that is refused here, before anything is recorded.
+    // The pool is at least the sentinel, node 0, which is never issued (and one per tile stripe): a
+    // pool of only that refuses every allocation, and check() then refuses the frame. A binding that
+    // holds not even that, or (abuf_px_cs) not the list heads, is refused here: the limit comes from
+    // the preset or the device, and nothing is recorded.
     const uint64_t most = most_nodes();
     if (most == 0)
       refuse(ir::code("TIER1_POOL_EXHAUSTED"), "a storage binding of " + std::to_string(limit) + " bytes holds no node of the " +
                                                    std::string(variant) + " pool (" + std::to_string(node_bytes) + " bytes each)");
+    if (!tile && uint64_t(w) * h * 4 > limit)
+      refuse(ir::code("TIER1_POOL_EXHAUSTED"), "the A-buffer's list heads (" + std::to_string(uint64_t(w) * h * 4) +
+                                                   " bytes) exceed one storage binding (" + std::to_string(limit) + " bytes)");
     node_cap = std::clamp<uint64_t>(lim.initial_nodes ? lim.initial_nodes : uint64_t(w) * h, tile ? detail::kTileStripes : 1, most);
     if (tile) node_cap = node_cap / detail::kTileStripes * detail::kTileStripes;
     store_cap = std::min<uint64_t>(lim.initial_store ? lim.initial_store : std::max<uint64_t>(uint64_t(w) * h / 16, 64),
