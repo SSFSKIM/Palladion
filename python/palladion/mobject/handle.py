@@ -278,10 +278,12 @@ class Mobject(Placement, StyleMixin):
     # -- copy ----------------------------------------------------------------------------
     def copy(self) -> Mobject:
         """A new handle, and a new node with the same values, for this one and each of its
-        family; identities are new (a copy is unkeyed) and the family's sharing is kept."""
-        from .copying import copy_handle
+        family; identities are new (a copy is unkeyed) and the family's sharing is kept.
+        It sits where the original is drawn: a copy that leaves an owner carries the
+        owners' mapping in its own state."""
+        from .copying import copy_placed
 
-        return copy_handle(self, {})
+        return copy_placed(self)
 
     def deepcopy(self) -> Mobject:
         return self.copy()

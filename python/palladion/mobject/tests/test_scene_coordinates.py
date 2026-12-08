@@ -151,3 +151,56 @@ def test_a_curve_function_starts_where_the_path_does_under_nested_owners() -> No
     assert np.allclose(p.get_nth_curve_function(1)(1), p.get_end())
     assert p.get_arc_length() == pytest.approx(5)
     assert np.allclose(p.point_from_proportion(0.4), p.get_nth_curve_function(0)(1))
+
+
+def _placed(member) -> tuple:
+    inner = InWorld(member).rotate(0.6, about_point=(1, 0, 0)).shift(UP)
+    outer = InWorld(inner).scale(2, about_point=ORIGIN).shift(3 * LEFT)
+    return inner, outer
+
+
+def test_a_copy_of_a_member_sits_where_the_member_is_drawn() -> None:
+    p = tri("p")
+    _placed(p)
+    c = p.copy()
+    assert c.node.parent is None
+    assert np.allclose(c.get_center(), p.get_center()) and np.allclose(c.points, p.points)
+    assert c.width == pytest.approx(p.width) and c.get_arc_length() == pytest.approx(p.get_arc_length())
+    g = VGroup(tri("a"), tri("b"))
+    InWorld(g).rotate(1.0).shift(RIGHT)
+    gc = g.copy()
+    assert np.allclose(gc.get_all_points(), g.get_all_points())
+
+
+def test_a_copy_of_a_typeset_member_sits_where_it_is_drawn() -> None:
+    from palladion.mobject import using_measure_provider
+    from palladion.mobject.tests.test_typeset import BOXES
+    from palladion.tex import MathTex
+
+    with using_measure_provider(BOXES):
+        eq = MathTex("a+b")
+        _placed(eq)
+        c = eq.copy()
+        assert np.allclose(c.get_center(), eq.get_center()) and c.width == pytest.approx(eq.width)
+        assert c.font_size == pytest.approx(eq.font_size)
+
+
+def test_a_copy_of_an_owner_inside_another_keeps_its_structure_and_place() -> None:
+    p = tri("p")
+    inner, outer = _placed(p)
+    c = inner.copy()
+    assert len(c.node.children) == 1 and c.submobjects[0].node.parent is c.node
+    assert np.allclose(c.get_center(), inner.get_center())
+    assert np.allclose(c.submobjects[0].get_center(), p.get_center())
+    whole = outer.copy()
+    assert np.allclose(whole.get_center(), outer.get_center()) and len(whole.node.children) == 1
+
+
+def test_a_copy_of_an_open_containers_item_waits_for_its_slot() -> None:
+    from palladion.layout import Flex
+
+    a = tri("a")
+    row = Flex(a, tri("b"))
+    with pytest.raises(TypeError, match="finished container"):
+        a.copy()  # where it is drawn is the slot V8 measures
+    assert len(row.copy().submobjects) == 2  # the container itself copies whole

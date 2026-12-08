@@ -76,4 +76,39 @@ def copy_handle(handle, memo: dict):
     return new
 
 
-__all__ = ["copy_node", "copy_handle"]
+def copy_placed(handle):
+    """`handle.copy()`: a copy of the family that sits where the original is drawn. A
+    copied handle whose owner is not copied leaves that owner, so the owners' mapping
+    above it is baked into its own state (points, or its node's transform); a copied
+    owner keeps its members, which it still maps."""
+    from .membership import held, owner_of, scene_affine
+    from .values import point
+
+    memo: dict = {}
+    new = copy_handle(handle, memo)
+    for orig in [h for h in _handles(handle) if h.node is not None]:
+        o = owner_of(orig)
+        if o is None or id(o) in memo:
+            continue
+        A, b = scene_affine(orig)
+        _bake(orig, memo, A, point(b), held)
+    return new
+
+
+def _handles(handle) -> list:
+    from .membership import reachable
+
+    return reachable([handle])
+
+
+def _bake(orig, memo: dict, A: np.ndarray, b, held) -> None:
+    new = memo[id(orig)]
+    if new._carries():
+        new._affine_own(lambda points: points @ A.T, A, np.zeros(3))
+        new._shift_own(b)
+    elif new._owns_members():  # a grouping owner holds no transform: its members take the mapping
+        for h in held(orig):
+            _bake(h, memo, A, b, held)
+
+
+__all__ = ["copy_node", "copy_handle", "copy_placed"]
