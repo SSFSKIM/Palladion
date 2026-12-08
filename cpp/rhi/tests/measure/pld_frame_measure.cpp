@@ -3,12 +3,12 @@
 // for them, to compare synchronisation rules on real frames (K2.d's rule B against the narrower rules).
 //
 // What it measures. Each registered closed-form fixture (K4.b's registry: S3's and K6's) is rendered through a
-// FrameRenderer `--warm` times, then `--reps` times. The device is wrapped so that every encoder carries one GPU
-// timestamp right after it begins and one right before it is submitted. A frame's time is the interval between the
-// two of its main submission (the frame's own, or the re-render after a pool overflow): GPU time, not the CPU's, and
-// not the whole frame. It leaves out the uploads (the frame's uniforms among them), which run in a command buffer
-// ahead of the encoder's and complete before the first marker. Rules compared with it are compared on the same
-// interval. Validation is off unless `--validation` (which fails when it is not active). The
+// FrameRenderer `--warm` times, then `--reps` times, with FrameOptions::profile: the renderer writes a GPU timestamp
+// before and after each recording, and a frame's time is FrameStats::gpu_ns, the interval of its last recording
+// (the frame's own, or the re-render after a pool overflow): GPU time, not the CPU's, and not the whole frame. It
+// leaves out the uploads (the frame's uniforms among them), which run in a command buffer ahead of the encoder's and
+// complete before the first timestamp. Rules compared with it are compared on the same interval. (The device is not
+// wrapped: the frame's native passes reach the backend's own device through the native seam.) Validation is off unless `--validation` (which fails when it is not active). The
 // SyncCounters are differenced over the measured frames and given per frame. The fixture's frame is then judged as
 // K6's runner judges it (a failure exits 1).
 //
@@ -23,8 +23,8 @@
 //
 // --no-timestamps writes none (the gpu_submit fields read "na"). --pipelined SLOTS times the wall clock instead: the
 // frames run SLOTS in flight (FrameOptions::slots), each submitted before the oldest is finished, and the line adds
-// wall_ms_per_frame over the measured frames. Rendering with and without timestamps there shows what writing them
-// costs a frame.
+// wall_ms_per_frame over the measured frames; the frame judged is then the last pipelined one. Rendering with and
+// without timestamps there shows what writing them costs a frame.
 //
 // To compare rules, build it in each tree and alternate runs under the measurement lock at a quiet moment (`flock
 // ~/locks/measure build/release/bin/pld-frame-measure f12` on the L4), recording the load beside each run; compare the
@@ -46,74 +46,6 @@ namespace cf = palladion::reference::closedform;
 namespace fr = palladion::render::frame;
 
 namespace {
-
-// Forwards everything to the real device; brackets every encoder with GPU timestamps and keeps the last submission.
-class Timed final : public rhi::Device {
-public:
-    explicit Timed(std::unique_ptr<rhi::Device> d) : d_(std::move(d)) {}
-    rhi::SubmitSerial last = 0;
-    bool stamp = true;  // brackets each encoder with timestamps
-
-    const rhi::Caps& caps() const override { return d_->caps(); }
-    rhi::Texture* createTexture(const rhi::TextureDesc& x) override { return d_->createTexture(x); }
-    rhi::Texture* createTextureView(rhi::Texture* t, const rhi::TextureViewDesc& x) override {
-        return d_->createTextureView(t, x);
-    }
-    rhi::Texture* importTexture(const rhi::TextureDesc& x, const rhi::ExternalImage& e) override {
-        return d_->importTexture(x, e);
-    }
-    rhi::Buffer* createBuffer(const rhi::BufferDesc& x) override { return d_->createBuffer(x); }
-    rhi::ExportedMemory exportMemory(rhi::Buffer* b) override { return d_->exportMemory(b); }
-    int exportTimeline() override { return d_->exportTimeline(); }
-    rhi::Sampler* createSampler(const rhi::SamplerDesc& x) override { return d_->createSampler(x); }
-    rhi::BindGroupLayout* createBindGroupLayout(const rhi::BindGroupLayoutDesc& x) override {
-        return d_->createBindGroupLayout(x);
-    }
-    rhi::BindGroup* createBindGroup(const rhi::BindGroupDesc& x) override { return d_->createBindGroup(x); }
-    rhi::ShaderModule* createShaderModule(const rhi::ShaderModuleDesc& x) override { return d_->createShaderModule(x); }
-    rhi::RenderPipeline* createRenderPipeline(const rhi::RenderPipelineDesc& x) override {
-        return d_->createRenderPipeline(x);
-    }
-    rhi::ComputePipeline* createComputePipeline(const rhi::ComputePipelineDesc& x) override {
-        return d_->createComputePipeline(x);
-    }
-    void destroy(rhi::Texture* x) override { d_->destroy(x); }
-    void destroy(rhi::Buffer* x) override { d_->destroy(x); }
-    void destroy(rhi::Sampler* x) override { d_->destroy(x); }
-    void destroy(rhi::BindGroupLayout* x) override { d_->destroy(x); }
-    void destroy(rhi::BindGroup* x) override { d_->destroy(x); }
-    void destroy(rhi::ShaderModule* x) override { d_->destroy(x); }
-    void destroy(rhi::RenderPipeline* x) override { d_->destroy(x); }
-    void destroy(rhi::ComputePipeline* x) override { d_->destroy(x); }
-    void writeBuffer(rhi::Buffer* b, uint64_t offset, const void* data, uint64_t size) override {
-        d_->writeBuffer(b, offset, data, size);
-    }
-    void writeTexture(rhi::Texture* t, const void* data, uint32_t bytesPerRow) override {
-        d_->writeTexture(t, data, bytesPerRow);
-    }
-    rhi::CommandEncoder* beginCommands(rhi::Queue q) override {
-        rhi::CommandEncoder* e = d_->beginCommands(q);
-        if (e && stamp) e->writeTimestamp();  // none on a copy-queue encoder (rhi.h)
-        return e;
-    }
-    rhi::SubmitSerial submit(rhi::CommandEncoder* e) override {
-        if (e && stamp) e->writeTimestamp();
-        return last = d_->submit(e);
-    }
-    bool completed(rhi::SubmitSerial s) override { return d_->completed(s); }
-    void wait(rhi::SubmitSerial s) override { d_->wait(s); }
-    void notifyCompleted(rhi::SubmitSerial s, std::function<void()> fn) override {
-        d_->notifyCompleted(s, std::move(fn));
-    }
-    const void* mapRead(rhi::Buffer* b) override { return d_->mapRead(b); }
-    bool readTimestamps(rhi::SubmitSerial s, std::span<uint64_t> ns) override { return d_->readTimestamps(s, ns); }
-    uint32_t errorCount() override { return d_->errorCount(); }
-    rhi::SyncCounters syncCounters() const override { return d_->syncCounters(); }
-    rhi::PipelineCacheStats pipelineCacheStats() const override { return d_->pipelineCacheStats(); }
-
-private:
-    std::unique_ptr<rhi::Device> d_;
-};
 
 // SyncCounters::layoutBarriers where the tree has it (K2.d's rule B), so the tool also builds on the other rules'.
 template <class K>
@@ -172,17 +104,16 @@ int main(int argc, char** argv) {
     o.onError = [&errors](const char* m) {
         if (errors++ < 20) std::fprintf(stderr, "backend error: %s\n", m);
     };
-    std::unique_ptr<rhi::Device> real = rhi::createDevice(backend, o);
-    if (!real) {
+    std::unique_ptr<rhi::Device> devp = rhi::createDevice(backend, o);
+    if (!devp) {
         std::fprintf(stderr, "no %s device\n", rhi::backendName(backend));
         return 2;
     }
-    if (validation && !real->caps().validation) {
+    if (validation && !devp->caps().validation) {
         std::fprintf(stderr, "validation is not active on the %s device\n", rhi::backendName(backend));
         return 2;
     }
-    Timed dev(std::move(real));
-    dev.stamp = stamp;
+    rhi::Device& dev = *devp;
     std::printf("device %s, timestamps %d, copy queue %d, validation %d\n", dev.caps().adapter.c_str(),
                 int(dev.caps().timestamps), int(dev.caps().copyQueue), int(dev.caps().validation));
     const std::vector<cf::Result> results = cf::run(
@@ -190,6 +121,7 @@ int main(int argc, char** argv) {
             fr::FrameOptions fo;
             fo.worker_threads = 4;  // as K6's runner renders them (closedform_render.cpp)
             if (pipelined) fo.slots = uint32_t(pipelined);
+            fo.profile = stamp;
             fr::FrameRenderer r(dev, fr::testing::resolve(in.preset, dev.caps()), fo);
             const auto& resources = in.resources;
             fr::FrameInput fi;
@@ -203,6 +135,7 @@ int main(int argc, char** argv) {
             fr::FrameOutput out;
             for (int w = 0; w < warm; ++w) out = r.render(fi);
             double wallMs = 0;
+            fr::CpuFrame judged;  // with --pipelined, the last pipelined frame, read back outside the timed interval
             if (pipelined) {
                 std::deque<fr::Ticket> inFlight;
                 const auto t0 = std::chrono::steady_clock::now();
@@ -219,15 +152,15 @@ int main(int argc, char** argv) {
                 }
                 wallMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() /
                          reps;
+                judged = r.read(out);  // before a sequential render reuses its slot
             }
             std::vector<unsigned long long> ns;
-            bool timed = dev.caps().timestamps && dev.stamp;
+            bool timed = dev.caps().timestamps && stamp;
             const rhi::SyncCounters k0 = dev.syncCounters();
             for (int i = 0; i < reps; ++i) {
                 out = r.render(fi);
-                uint64_t t[2] = {};
-                timed = timed && dev.readTimestamps(dev.last, t);
-                ns.push_back(t[1] - t[0]);
+                timed = timed && out.stats.gpu_ns;
+                ns.push_back(out.stats.gpu_ns);
             }
             const rhi::SyncCounters k1 = dev.syncCounters();
             std::vector<unsigned long long> sorted = ns;
@@ -250,7 +183,7 @@ int main(int argc, char** argv) {
             for (size_t i = 0; i < ns.size(); ++i) std::printf("%s%s", i ? "," : "", ts(ns[i]).c_str());
             if (pipelined) std::printf(" slots=%d wall_ms_per_frame=%.3f", pipelined, wallMs);
             std::printf("\n");
-            fr::CpuFrame f = r.read(out);
+            fr::CpuFrame f = pipelined ? std::move(judged) : r.read(out);
             cf::Rendered rendered;
             rendered.width = f.width;
             rendered.height = f.height;
