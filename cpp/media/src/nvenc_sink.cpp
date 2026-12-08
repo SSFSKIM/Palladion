@@ -134,8 +134,8 @@ private:
         NV_ENC_OUTPUT_PTR bitstream = nullptr;
         NV_ENC_INPUT_PTR mapped = nullptr;
         bool encoding = false;       // a frame queued in NVENC, its bitstream not yet collected
-        SubmitSerial encodedFrom = 0;  // the submission that wrote the frame queued (0: read before its submit)
         SubmitSerial handedOff = 0;  // the submission that handed it off, until taken back
+        SubmitSerial encodedFrom = 0;  // the submission that wrote the frame queued (0: read before its submit)
     };
     struct Pending {
         Slot* slot = nullptr;

@@ -95,9 +95,10 @@ struct Pool {
 
 // How long a reader waits for a completed submission's commit feedback before it counts the submission as failed
 // (Device::wait, notifyCompleted's outcome, mapRead; C1 K2.g). The worst delay measured from the event's signal to the
-// feedback was 12.8 ms, over the conformance battery's 2,000 waits that found it not yet in (M1 Max under the debug
-// layer and shader validation, load average 14 to 25, 2026-12-07): the bound is some 780 times that, so a good
-// submission is not failed under ordinary load. A bound reached is a finding (its error names it), not a knob.
+// feedback, over the conformance battery's waits that found it not yet in (M1 Max, debug layer and shader validation):
+// 12.8 ms over about 2,000 such waits at load average 14 to 25 (2026-12-07); 184.5 ms over about 1,650 at load average
+// 184 to 213 (2026-12-08). The bound is 54 times the worst, so a good submission is not failed under load; no run
+// failed one for missing feedback. A bound reached is a finding (its error names it), not a knob.
 constexpr std::chrono::seconds kFeedbackBound{10};
 
 // The longest a reader has waited for feedback in this process, and how many waits there were, for measuring the

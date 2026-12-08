@@ -721,8 +721,8 @@ public:
     // for (bounded) once it has completed; a fault that loses the submission's completion signal still ends the wait,
     // by its feedback's error, instead of leaving it to retry. The feedback bound is 10 s; the worst delay measured
     // from the signal to the feedback was 12.8 ms over about 2,000 waits that found it not yet in (the Metal battery,
-    // both shader routes, debug layer and shader validation, load average 14 to 25), with no submission failed for
-    // feedback that did not arrive. Its cost, provisional (the Mac was loaded): a frame waited on alone pays the
+    // both shader routes, debug layer and shader validation, load average 14 to 25), and 184.5 ms over about 1,650
+    // at load average 184 to 213, with no submission failed for feedback that did not arrive. Its cost, provisional (the Mac was loaded): a frame waited on alone pays the
     // feedback's delay, k6-grey-card with one frame in flight 1.101 -> 1.236 ms median (+0.135 ms; paired round
     // differences -0.13, +0.37, +0.51, +0.29, +0.02, -0.01, +0.28, +0.17 ms; M1 Max, load 18.5 to 20.3, 8 rounds of
     // 400 frames, pld-frame-measure --pipelined 1, against d3cea365); with three in flight and on f12 (1080p) within
