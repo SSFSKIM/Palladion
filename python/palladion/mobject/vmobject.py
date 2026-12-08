@@ -734,18 +734,4 @@ class VectorizedPoint(VMobject):
         self.shift(as_point(new_loc, "set_location") - self.get_location())
 
 
-class Point(VMobject):
-    """Manim's `Point`, a point cloud of one point: it places as that point (no width or
-    height) and, being no `VMobject` in Manim's sense, a `VGroup` refuses it. Changed
-    from Manim: it draws nothing (Manim draws its one point as a dot of the point
-    cloud's thickness; point clouds are C2+C5's)."""
-
-    _VECTOR = False
-
-    def __init__(self, location=C.ORIGIN, color=BLACK, *, key: str | None = None, **kwargs):
-        self.location = location
-        super().__init__(color=color, fill_opacity=0, stroke_width=0, key=key, **kwargs)
-        self._set_points(np.array([location], dtype=float))
-
-
-__all__ = ["VMobject", "VectorizedPoint", "Point"]
+__all__ = ["VMobject", "VectorizedPoint"]

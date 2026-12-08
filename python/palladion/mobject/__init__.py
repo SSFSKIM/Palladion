@@ -19,12 +19,12 @@ from .style import STROKE_WIDTH_UNIT, apply_style
 from .typeset import (MeasureProvider, RecordedBoxes, Typeset, TypesetRequest, measure_provider,
                       set_measure_provider, using_measure_provider)
 from .values import Vector, as_point, point
-from .vmobject import Point, VectorizedPoint, VMobject
+from .vmobject import VectorizedPoint, VMobject
 
 # What `from palladion import *` gives authors (vocabulary.py); the rest is imported by name.
 # `np` is numpy, as Manim's `from manim import *` gives it: its ufuncs trace through
 # expressions (`Vector`, root I2).
 np = _np
 
-__all__ = ["Mobject", "VMobject", "VectorizedPoint", "Point", "Group", "VGroup", "VDict", "CurvesAsSubmobjects",
+__all__ = ["Mobject", "VMobject", "VectorizedPoint", "Group", "VGroup", "VDict", "CurvesAsSubmobjects",
            "InWorld", "np"]

@@ -225,9 +225,6 @@ CASES = [
         ["let", "pa", "d", "__getitem__", ["a"]], ["do", "pa", "rotate", [0.3]],
         ["do", "d", "add", [{"list": [{"list": ["b", "$b"]}]}]], ["do", "d", "arrange", [RIGHT]]]
         + reads("d") + reads("pa")),
-    ("Point: one point", penta() + [["new", "pt", "Point", {"point": [1.0, 2.0, 0.0]}, {}]] + reads("pt") + [
-        ["do", "pt", "shift", [[0.5, 0.5, 0.0]]], ["get", "pt", "location"], ["new", "g", "Group", "$pt", "$p"],
-        ["do", "g", "arrange", [RIGHT]], ["do", "g", "scale", [2.0]]] + reads("pt") + reads("g")),
     ("CurvesAsSubmobjects: a part per curve", wave() + bowed() + [
         ["do", "w", "set_stroke", [{"color": "#83C167"}, 7, 0.5]],
         ["new", "c", "CurvesAsSubmobjects", "$w"], ["get", "c", "__len__"],

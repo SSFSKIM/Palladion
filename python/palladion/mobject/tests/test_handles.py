@@ -193,8 +193,8 @@ def test_the_opengl_mobjects_supporting_reads_and_edits_keep_their_meaning() -> 
     assert np.allclose(VMobject().get_unit_normal(), [0, 0, 1])  # too few points: OUT
 
 
-def test_vdict_point_and_curves_as_submobjects_keep_manims_rules() -> None:
-    from palladion.mobject import CurvesAsSubmobjects, Point, VDict
+def test_vdict_and_curves_as_submobjects_keep_manims_rules() -> None:
+    from palladion.mobject import CurvesAsSubmobjects, VDict
 
     a, b = tri("a"), tri("b")
     d = VDict({"a": a})
@@ -208,12 +208,6 @@ def test_vdict_point_and_curves_as_submobjects_keep_manims_rules() -> None:
         d["g"] = Group(tri())
     with pytest.raises(NotImplementedError, match="V6"):
         VDict({"a": tri()}, show_keys=True)
-
-    p = Point((1, 2, 0))
-    assert np.allclose(p.get_center(), [1, 2, 0]) and p.width == 0
-    with pytest.raises(TypeError, match="Group instead"):
-        VGroup(p)
-    assert Group(p, a).submobjects == [p, a]
 
     c = CurvesAsSubmobjects(rect(0, 0, 2, 1).set_stroke(width=6))
     assert len(c) == 4 and all(part.get_stroke_width() == 6 for part in c)
