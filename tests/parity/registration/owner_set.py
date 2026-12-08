@@ -40,8 +40,11 @@ The rule, fixed with its seed before any scene was run:
   accepted    with at least four frames that hold a quantity. The walk stops at sixteen
               accepted scenes, or after `BOUND[0]` candidates if fewer than `BOUND[1]`
               are accepted by then. A candidate that fails is counted and never repaired.
-              A run is bounded at `TIMEOUT` seconds, so a walk depends on its host:
-              the registered file is the registration, and a rerun need not equal it.
+              A run is bounded at `TIMEOUT` seconds of processor time, so that what
+              else the machine is doing does not decide a candidate (and at `WALL`
+              seconds by the clock, against a run that only waits). A walk still
+              depends on its host's speed: the registered file is the registration,
+              and a rerun need not equal it.
 
 This is the fifth form of the rule (after two rounds of review); the seed never changed. No comparison with another
 renderer existed while it changed: each form selects on what this instrument can measure
@@ -88,6 +91,7 @@ VALID = 0.5 * measure.PIXEL
 MARGIN = 6 * measure.PIXEL
 PER_FRAME = 8
 TIMEOUT = 600
+WALL = 6 * TIMEOUT
 LINKED = {".json", ".txt", ".csv", ".tsv", ".svg", ".png", ".jpg", ".jpeg", ".npy", ".npz", ".yaml", ".yml", ".tex",
           ".wav", ".mp3", ".md", ".toml", ".cfg"}
 SECRET = ("secret", "credential", "token", "password", "apikey", "api_key", "api-key", ".pem", ".key",
@@ -149,6 +153,18 @@ def produced(path: Path) -> bool:
     return path.is_file() and not path.is_symlink()
 
 
+def processor_seconds(group: int) -> float:
+    """Processor time used so far by the live processes of a process group."""
+    total = 0.0
+    for line in subprocess.run(["ps", "-A", "-o", "pgid=,time="], capture_output=True, text=True).stdout.splitlines():
+        pgid, _, spent = line.strip().partition(" ")
+        if pgid.strip() == str(group):
+            days, _, clock = spent.strip().rpartition("-")
+            parts = [float(x) for x in clock.split(":")]
+            total += float(days or 0) * 86400 + sum(x * 60 ** i for i, x in enumerate(reversed(parts)))
+    return total
+
+
 def run(mode, scratch, box, work, media, module, cls, out, request=None, log=None):
     """One sandboxed run. Returns None on success, else a category of failure."""
     python = sys.executable
@@ -167,11 +183,15 @@ def run(mode, scratch, box, work, media, module, cls, out, request=None, log=Non
     # Its own process group, so that the time bound ends everything the run started.
     child = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
                              cwd=str(box), start_new_session=True)
-    try:
-        _, stderr = child.communicate(timeout=TIMEOUT)
-        late = False
-    except subprocess.TimeoutExpired:
-        late = True
+    began, late = time.time(), False
+    while True:
+        try:
+            _, stderr = child.communicate(timeout=5)
+            break
+        except subprocess.TimeoutExpired:
+            if processor_seconds(child.pid) > TIMEOUT or time.time() - began > WALL:
+                late = True
+                break
     try:
         os.killpg(child.pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
