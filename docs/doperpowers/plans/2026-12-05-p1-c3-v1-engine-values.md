@@ -8,8 +8,9 @@ When `V1` is on trunk, the engine evaluates what Manim scripts do with updaters,
 
 ## Progress
 
-- [ ] M1 — the schema change, the whole of `Z2` and `Z3` in one diff, read by the schema owner before it lands.
-- [ ] M2 — reads, trackers, binding times, the cycle check, keys; the kernels' third leaf class and its cost.
+- [x] M1 — the schema change, the whole of `Z2` and `Z3` in one diff, read by the schema owner before it lands (#40; approved, landing after `K9`'s clip with the renumbering).
+- [ ] M2 — reads, trackers, binding times, the cycle check, keys; the kernels' third leaf class and its cost. Evaluation runs as ordered steps (built; tests in progress).
+- [ ] M2b — `K1.e`, the evaluator's static path, on top of M2's steps (`C1`'s, given to this lane; ledger c215528).
 - [ ] M3 — state-at-start clips: captures before activation, one end-value rule.
 - [ ] M4 — expression paths, stroke join, cap and miter limit, the inherited stroke scale, bake order for springs; whole-branch review at `high`.
 
@@ -29,6 +30,12 @@ When `V1` is on trunk, the engine evaluates what Manim scripts do with updaters,
 - **Early in this milestone:** inline paths keep their verbs in the snapshot (today's producer writes every curve as lines). `V2`'s trim and dash reach the snapshot through it. If Tier 0 does not take curves in an inline path, report that before building on it.
 - **Decide first, and report before building further:** what a third leaf class (a read, supplied per shutter step) costs in the snapshot producer and in `K8`'s tape and kernels, on both machines (`C1` asked for the cost on both). Send the files touched and the measurement to the design session; it goes to `C1`.
 - **Interfaces it exposes:** the read graph (what reads what, ordered) that `V2`'s morph stage and the bake order of M4 stand on.
+
+### M2b — the evaluator's static path (`K1.e`)
+
+- **Goal:** a step whose own inputs are all constant keeps its evaluated value; each shutter step runs only what changes (inheritance for a node whose own values hold). Answers `V2`'s measurement of about 2.4 µs per node per shutter step whether or not the node moves.
+- **Binding (`C1`'s terms, ledger c215528):** a pull request of its own after M2, so the byte-equality comparison is reviewed alone. The profile of where the 2.4 µs goes on the 10⁴-glyph scene goes to `C1` (through the design session) before the design is fixed; if most of it is not own-value evaluation, the design follows the profile. Properties: (1) the same bytes at 1 and 8 shutter steps on every supported scene and a generated set (static steps under moving ancestors, a step reading a moving node, constant expressions, runtime inputs with two input sets); (2) staticness from the package only, through `facts_through_reads`; (3) before and after on the L4 under the measurement lock on `W-math`, `W-illus` and `V2`'s tilings, the remaining per-frame time split into inheritance, snapshot serialization and keys, rows in `perf/` with the load beside them. Review at `high`; `C1` reads the diff.
+- **Scope boundary:** no reuse across time for a node that moves at some time, no incremental snapshot, no change to how the frame key is composed; what remains goes to `C11` with the profile.
 
 ### M3 — state-at-start clips
 
