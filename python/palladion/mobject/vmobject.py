@@ -155,7 +155,11 @@ class VMobject(VectorFamily, Mobject):
             node.translation = tuple(0.0 if e is None else e for e in T)
 
     def _fold(self) -> None:
-        """Before an edit: the node's constant transform goes into the points."""
+        """Before an edit: the node's constant transform goes into the points (not for a
+        layout container's item, whose node keeps its offset and turn: `_points` writes
+        through them)."""
+        if self._in_layout():
+            return
         A, _ = self._view()
         if A is not self._pts:
             self._pts = A
@@ -168,7 +172,15 @@ class VMobject(VectorFamily, Mobject):
 
     @_points.setter
     def _points(self, value) -> None:
-        """Points as they read (the node's constant transform applied) become the path's own."""
+        """Points as they read (the node's constant transform applied) become the path's
+        own. A layout container's item keeps its node's transform (its offset from the
+        slot): the points are written back through it."""
+        if self._in_layout():
+            node = self.node
+            c = np.array([split_constant(v)[1] for v in node.translation])
+            p = np.asarray(value, dtype=float) - c
+            self._pts = p if _identity(node) else p @ np.linalg.inv(linear_of(node)).T
+            return
         self._clear_transform()
         self._pts = value
 
@@ -304,7 +316,6 @@ class VMobject(VectorFamily, Mobject):
 
     def _shift_own(self, v) -> None:
         if self._in_layout():
-            self._fold_linear()
             self.node.translation = tuple(add(t, v[i]) for i, t in enumerate(self.node.translation))
             self._lower_to_node()
             return
@@ -491,7 +502,10 @@ class VMobject(VectorFamily, Mobject):
             raise TypeError("append_vectorized_mobject: the two paths are placed by different expressions")
         if self.has_new_path_started():
             self._points = self._points[:-1]
-        self._append_points(vectorized_mobject._points)
+        if owner_of(self) is None and owner_of(vectorized_mobject) is None:
+            self._append_points(vectorized_mobject._points)
+        else:  # the other path where it is drawn, in this one's coordinates
+            self._append_points(self._local_array(vectorized_mobject.points))
 
     def _scale_handles_own(self, factor: float) -> None:
         if len(self._points) < 4:

@@ -296,8 +296,10 @@ def test_an_owner_refuses_a_members_read_before_the_member_is_measured() -> None
     set_measure_provider(None)
     try:
         eq, p = MathTex("a+b"), tri("p")
-        _refusing(eq, p)
-        for read in (eq.get_center, lambda: eq.width, p.get_center, lambda: p.points, p.get_arc_length):
+        row = _refusing(eq, p)
+        outer = InWorld(row)
+        for read in (eq.get_center, lambda: eq.width, p.get_center, lambda: p.points, p.get_arc_length,
+                     row.get_center, lambda: row.width, outer.get_center, lambda: outer.height):
             with pytest.raises(_Refused):
                 read()
         eq.shift(UP)  # a vector edit needs no read
@@ -305,3 +307,45 @@ def test_an_owner_refuses_a_members_read_before_the_member_is_measured() -> None
         assert eq.node.translation == (0.0, 1.0, 0.0) and p.node.translation == (0.0, 1.0, 0.0)
     finally:
         set_measure_provider(previous)
+
+
+def _bent(key=None) -> VMobject:
+    return VMobject(key=key).set_points_smoothly([ORIGIN, RIGHT, RIGHT + UP, 2 * UP])
+
+
+_PATH_EDITS = [
+    ("reverse_direction", lambda m: m.reverse_direction()),
+    ("reverse_points", lambda m: m.reverse_points()),
+    ("make_smooth", lambda m: m.make_smooth()),
+    ("make_jagged", lambda m: m.make_jagged()),
+    ("change_anchor_mode", lambda m: m.change_anchor_mode("smooth")),
+    ("insert_n_curves", lambda m: m.insert_n_curves(3)),
+    ("scale_handle_to_anchor_distances", lambda m: m.scale_handle_to_anchor_distances(0.5)),
+    ("set_points_as_corners", lambda m: m.set_points_as_corners([(1, 1, 0), (3, 1, 0), (3, 2, 0)])),
+    ("set_points_smoothly", lambda m: m.set_points_smoothly([(1, 1, 0), (3, 1, 0), (3, 2, 0)])),
+    ("add_line_to", lambda m: m.add_line_to((5, 5, 0))),
+    ("add_smooth_curve_to", lambda m: m.add_smooth_curve_to((5, 5, 0))),
+    ("close_path", lambda m: m.close_path()),
+    ("append_vectorized_mobject", lambda m: m.append_vectorized_mobject(tri())),
+    ("repeat", lambda m: m.repeat(2)),
+    ("apply_function", lambda m: m.apply_function(lambda p: p + np.array([0.0, 0.1 * p[0], 0.0]))),
+]
+
+
+@pytest.mark.parametrize("edit_id, edit", _PATH_EDITS, ids=[e[0] for e in _PATH_EDITS])
+def test_a_path_edit_keeps_a_container_items_offset(edit_id, edit) -> None:
+    """A geometry edit works on the path's own points and leaves the node's offset from
+    its slot (and any turn or scale it holds) as it was; on screen it does what it does
+    to a free path in the same place."""
+    item, free = _bent("item"), _bent("free")
+    _Placed.make(item)
+    item.node.scale = (2.0, 2.0, 2.0)
+    free.node.scale = (2.0, 2.0, 2.0)
+    item.shift(4 * RIGHT)
+    free.shift(4 * RIGHT + _Placed.SLOT)
+    assert item.node.translation == (4.0, 0.0, 0.0) and item.node.scale == (2.0, 2.0, 2.0)
+    assert np.allclose(item.points, free.points)
+    edit(free)  # points an edit is given are on screen for both
+    edit(item)
+    assert item.node.translation == (4.0, 0.0, 0.0) and item.node.scale == (2.0, 2.0, 2.0), edit_id
+    assert np.allclose(item.points, free.points), edit_id
