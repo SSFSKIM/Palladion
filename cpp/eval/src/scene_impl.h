@@ -37,6 +37,7 @@ struct ValueSource {
   Vec4 values{};
   std::shared_ptr<const Program> program;  // set when the value varies with time or reads
   bool reads = false;                      // it reads another node (C3 AD6)
+  bool time = false;  // it reads time, itself or through a read (facts_through_reads): it varies (K1.e)
 };
 
 /// What the evaluator computes once per clip, when first asked (captures.h): a
@@ -88,6 +89,11 @@ struct ClipEval {
   bool starts_current = false;   // it starts from the current value (has a start)
   std::int32_t pred = -1;        // the clip that start is the end of, or -1 for the base
   std::shared_ptr<ClipMemo> memo;
+  /// Its value holds while it runs (K1.e): a ProgressClip that reads neither time,
+  /// its progress nor its elapsed time (progress_clip_varies). Every other running
+  /// clip varies: a Tween, an ExprClip, a Spring's bake, a warp; a StepClip, when
+  /// it comes, holds.
+  bool holds = false;
 };
 
 inline bool Activation::leaves_out(const ClipEval& c) const {
@@ -137,6 +143,7 @@ struct NodePrep {
   // per tolerance, in `samplings`.
   std::shared_ptr<const Program> curve;
   bool curve_varies = false;
+  bool curve_time = false;  // it reads time, itself or through a read (K1.e)
   double t_min = 0, t_max = 0;
   struct Sampling {
     std::shared_ptr<const EvaluatedPath> path;
@@ -150,6 +157,7 @@ struct NodePrep {
   // A ParametricSurface: its kernel, and its points over (u, v) for its bounds.
   std::shared_ptr<const Program> surface;
   bool surface_varies = false;
+  bool surface_time = false;  // it reads time, itself or through a read (K1.e)
   KernelInfo kernel;
 
   // C3 V2's path operations (path_ops.h), morph (morph_bake.h) and glyph item
@@ -236,6 +244,23 @@ struct SceneEvaluator::Impl {
   mutable SharedStates states;
 
   EvaluatedScene evaluate(std::int64_t t) const;
+
+  // The static path (K1.e, static_path.cpp): the steps of `order` that may vary
+  // within a frame, found at creation; `off` when a later shutter step cannot start
+  // from the first step's scene.
+  struct StaticPlan {
+    bool off = false;
+    std::vector<std::uint32_t> maybe;  // positions in `order`, ascending
+  };
+  StaticPlan static_plan;
+  void plan_static_path();
+  /// The steps of `order` whose values change between instants t0 and t1 of one
+  /// frame (ascending): those whose own inputs change, and those that wait on one.
+  std::vector<std::uint32_t> varying_steps(std::int64_t t0, std::int64_t t1) const;
+  /// The scene at each of a frame's shutter step `times`: the first in full, each
+  /// later one a copy of it with the varying steps run again; the first alone when
+  /// no step varies (the others would equal it).
+  void evaluate_steps(std::span<const std::int64_t> times, std::vector<EvaluatedScene>& out) const;
   /// A scene with every node blank and no read taken, for `run_step`.
   EvaluatedScene blank_scene(std::int64_t t) const;
   /// Runs step `s` of `order` at `t` in `scene`, the clips `activation` leaves out left out.

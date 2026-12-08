@@ -7,6 +7,7 @@ pld_library(pld_eval
           src/time.cpp src/timing.cpp src/timing_optimize.cpp src/properties.cpp src/tracks.cpp src/bake.cpp
           src/scene.cpp src/frame_snapshot.cpp src/resources.cpp
           src/path_ops.cpp src/morph_bake.cpp src/glyph_nodes.cpp src/reads.cpp src/captures.cpp
+          src/static_path.cpp
   PUBLIC_DEPS pld_ir pld_curve)
 
 # S5's 20 reference expressions and sample points, for K1's tests and K8's CPU-match test.

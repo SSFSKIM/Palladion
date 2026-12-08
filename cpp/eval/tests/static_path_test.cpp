@@ -96,7 +96,7 @@ void same_as_reference(const std::string& name, const Built& built, std::span<co
 
 TEST(StaticPath, StaticStepsUnderMovingAncestors) {
   Package s;
-  Spans span{s};
+  Spans span{s, {}};
   const auto mover = s.group();
   s.tween(mover, P::Translation, span(5, 20), constant({0, 0, 0}), constant({2, 1, 0}));
   s.expr_clip(mover, P::Angle, span(10, 15), {(s.b.time() * 0.5).id});
@@ -132,7 +132,7 @@ TEST(StaticPath, StaticStepsUnderMovingAncestors) {
 
 TEST(StaticPath, LiveReadsOfMovingAndStillNodes) {
   Package s;
-  Spans span{s};
+  Spans span{s, {}};
   const auto t = tracker(s);
   s.base(t, P::Value, constant({0, 0}));
   s.tween(t, P::Value, span(5, 20), from_current(), constant({3, 0}));
@@ -167,7 +167,7 @@ TEST(StaticPath, LiveReadsOfMovingAndStillNodes) {
 
 TEST(StaticPath, CapturedReadsAndProgressClips) {
   Package s;
-  Spans span{s};
+  Spans span{s, {}};
   const auto y = tracker(s);
   s.base(y, P::Value, constant({0, 0}));
   s.tween(y, P::Value, span(0, 30), constant({0, 0}), constant({4, 0}));
@@ -193,7 +193,7 @@ TEST(StaticPath, CapturedReadsAndProgressClips) {
 
 TEST(StaticPath, ConstantExpressionsAndRuntimeInputs) {
   Package s;
-  Spans span{s};
+  Spans span{s, {}};
   const E k = s.slider("k");
   const auto a = s.path(0, unit_square());
   s.base(a, P::Translation, expr({(k * 2.0).id, s.b.constant(1).id, s.b.constant(0).id}));
@@ -213,7 +213,7 @@ TEST(StaticPath, ConstantExpressionsAndRuntimeInputs) {
 
 TEST(StaticPath, ThreeDContentAndAnInWorldCard) {
   Package s;
-  Spans span{s};
+  Spans span{s, {}};
   const auto cam = s.camera();
   s.base(cam, P::Translation, constant({0, -5, 0}));
   s.tween(cam, P::Translation, span(20, 10), constant({0, -5, 0}), constant({1, -6, 0}));
@@ -239,7 +239,7 @@ TEST(StaticPath, ThreeDContentAndAnInWorldCard) {
 
 TEST(StaticPath, LayoutPosesChangeAtFrames) {
   Package s;
-  Spans span{s};
+  Spans span{s, {}};
   S::NodeKindUnion flex;
   flex.Set(S::FlexContainerT{});
   const auto row = s.add(std::move(flex), 0, "Row");

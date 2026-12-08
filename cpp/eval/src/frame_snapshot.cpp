@@ -2,7 +2,8 @@
 // narrowed to float32, in its one encoding (snapshot.fbs header):
 //
 // - Steps: the scene is evaluated at each of the preset's shutter steps
-//   (step_times). Every per-step vector collapses on its own to one entry when its
+//   (step_times), a step of evaluation that holds over the frame only once
+//   (static_path.cpp); a frame in which none varies is realized from one scene. Every per-step vector collapses on its own to one entry when its
 //   entries are bit-identical as stored; overlay steps compare whole step tables as
 //   their canonical encodings do (every field but the entity, scalars by their bits),
 //   a kernel's params per step slice.
@@ -111,8 +112,11 @@ class Realizer {
  public:
   /// `reference`: the overlay's steps compared by canonical encoding (set_static_path).
   Realizer(const SceneEvaluator::Impl& e, std::span<const std::int64_t> times, bool reference)
-      : e_(e), reference_(reference) {
-    for (std::int64_t t : times) scenes_.push_back(e.evaluate(t));
+      : e_(e), reference_(reference), times_(times) {
+    if (reference)
+      for (std::int64_t t : times) scenes_.push_back(e.evaluate(t));
+    else
+      e.evaluate_steps(times, scenes_);
     if (e.camera >= 0) {
       const Mat4& cam = scenes_[0].nodes[std::size_t(e.camera)].world;
       origin_ = {cam[12], cam[13], cam[14]};
@@ -131,7 +135,7 @@ class Realizer {
   }
 
  private:
-  std::size_t steps() const { return scenes_.size(); }
+  std::size_t steps() const { return scenes_.size(); }  // 1 for a held frame, however many shutter steps
   const NodePrep& prep(std::uint32_t i) const { return e_.nodes[i]; }
 
   /// A world matrix in the view-relative frame.
@@ -281,6 +285,7 @@ class Realizer {
   std::unique_ptr<S::OverlaySectionT> overlay() const {
     auto o = std::make_unique<S::OverlaySectionT>();
     std::vector<std::vector<std::uint8_t>> encodings;
+    const std::size_t first = unresolved_.size();
     for (const EvaluatedScene& sc : scenes_) {
       auto step = std::make_unique<S::OverlayStepT>();
       paint(sc, e_.roots, [&](std::uint32_t i) {
@@ -301,6 +306,14 @@ class Realizer {
                    : std::all_of(o->steps.begin() + 1, o->steps.end(),
                                  [&](const auto& step) { return same_step(*step, *o->steps[0]); });
     if (held) o->steps.resize(1);
+    // A held frame's one scene stands for every shutter step: the curves its draws
+    // read unresolved are so at each step's time, as the reference path names them.
+    const std::size_t last = unresolved_.size();
+    for (std::size_t k = scenes_.size(); k < times_.size(); ++k)
+      for (std::size_t u = first; u < last; ++u) {
+        const std::uint32_t node = unresolved_[u].first;
+        unresolved_.emplace_back(node, times_[k]);
+      }
     return o;
   }
 
@@ -477,6 +490,7 @@ class Realizer {
 
   const SceneEvaluator::Impl& e_;
   const bool reference_;
+  const std::span<const std::int64_t> times_;
   std::vector<EvaluatedScene> scenes_;
   mutable std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;  // run()'s, by draws()
   std::array<double, 3> origin_{};

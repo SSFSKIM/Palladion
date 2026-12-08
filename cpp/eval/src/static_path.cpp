@@ -1,0 +1,168 @@
+// The static path (K1.e): within one frame's shutter interval, a step of evaluation
+// (reads.h) whose own inputs hold and whose every input step holds gives the value it
+// gave at the first shutter step, so later shutter steps start from a copy of the
+// first step's scene and run only the steps that vary. A frame in which no step varies
+// is the first step's scene alone (frame_snapshot.cpp: every per-step vector collapses).
+//
+// What holds is decided from the package (root I1's binding times, through reads:
+// facts_through_reads) and the frame's interval, never from values: nothing here
+// depends on which frames were evaluated before (scene.h).
+#include <algorithm>
+#include <limits>
+
+#include "scene_impl.h"
+
+namespace palladion::eval {
+
+namespace {
+
+using Kind = EvalStep::Kind;
+
+static_assert(kPropertyCount <= 32, "NodeVaries holds a property per bit");
+
+/// The steps of one node that vary over the interval, as the pass reaches them.
+struct NodeVaries {
+  std::uint32_t properties = 0;  // by PropertyId bit
+  bool transform = false, paint = false;
+  bool any(std::span<const S::PropertyId> ids) const {
+    for (S::PropertyId p : ids)
+      if (properties & (1u << std::uint32_t(p))) return true;
+    return false;
+  }
+};
+
+constexpr S::PropertyId kTransformProps[] = {S::PropertyId::Translation, S::PropertyId::Rotation,
+                                             S::PropertyId::Angle, S::PropertyId::Scale};
+constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::PropertyId::Opacity,
+                                         S::PropertyId::StrokeScale};
+constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
+                                            S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
+                                            S::PropertyId::Geometry};
+
+/// A closed interval of Flicks: a frame's first to last shutter step, or all time.
+struct Span {
+  std::int64_t t0 = std::numeric_limits<std::int64_t>::min();
+  std::int64_t t1 = std::numeric_limits<std::int64_t>::max();
+  bool all() const {
+    return t0 == std::numeric_limits<std::int64_t>::min() && t1 == std::numeric_limits<std::int64_t>::max();
+  }
+  bool inside(std::int64_t t) const { return t0 < t && t <= t1; }  // after t0: it changes what holds
+};
+
+/// Whether the track's selection (ClipIndex) changes within the span: a clip starts
+/// or ends after t0; else whether a clip in force at t0 runs, and its value moves.
+bool clips_vary(const TrackEval& tr, Span span) {
+  for (const ClipEval& c : tr.clips) {
+    if (span.inside(c.start) || span.inside(c.end)) return true;
+    if (c.start <= span.t0 && span.t0 < c.end && !c.holds) return true;
+  }
+  return false;
+}
+
+/// Whether a step's own inputs change over the span (not those of the steps it waits
+/// on). A source of change is one line here: a clip kind in ClipEval::holds, a pose
+/// or a travel of a node's place in the Transform case, a change of points in the
+/// Geometry case.
+bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span) {
+  const NodePrep& p = e.nodes[step.node];
+  switch (step.kind) {
+    case Kind::Property: {
+      if (step.property == S::PropertyId::Geometry) return false;  // no value (run_geometry applies warps)
+      const std::int32_t t = p.track[std::size_t(step.property)];
+      // A base value under clips is read only where none is in force; taken as read.
+      return p.base[std::size_t(step.property)].time || (t >= 0 && clips_vary(e.tracks[std::size_t(t)], span));
+    }
+    case Kind::Transform: {
+      if (p.layout.size() > 1) {  // the key pose in force, by frame
+        if (span.all()) return true;
+        auto pose = [&](std::int64_t t) {
+          return std::upper_bound(p.layout.begin(), p.layout.end(), e.grid.frame_at(t),
+                                  [](std::int64_t f, const auto& box) { return f < box.first; });
+        };
+        if (pose(span.t0) != pose(span.t1)) return true;
+      }
+      return false;
+    }
+    case Kind::Paint:
+      return false;
+    case Kind::Geometry: {
+      if ((p.curve && p.curve_time) || (p.surface && p.surface_time)) return true;
+      const std::int32_t w = p.track[std::size_t(S::PropertyId::Geometry)];
+      return w >= 0 && clips_vary(e.tracks[std::size_t(w)], span);
+    }
+  }
+  return true;
+}
+
+/// Whether step `step` varies over the span: its own inputs, or a step it waits on
+/// (reads.h), whose node's flags `varies` holds from the steps before it. A read of
+/// another node is in the reading value's binding time (facts_through_reads).
+bool varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span, std::vector<NodeVaries>& varies) {
+  const NodePrep& p = e.nodes[step.node];
+  NodeVaries& v = varies[step.node];
+  const NodeVaries* parent = p.parent >= 0 ? &varies[std::size_t(p.parent)] : nullptr;
+  bool out = own_varies(e, step, span);
+  switch (step.kind) {
+    case Kind::Property:
+      if (out) v.properties |= 1u << std::uint32_t(step.property);
+      return out;
+    case Kind::Transform:
+      out = out || v.any(kTransformProps) || (parent && parent->transform);
+      v.transform = out;
+      return out;
+    case Kind::Paint:
+      out = out || v.any(kPaintProps) || (parent && parent->paint);
+      v.paint = out;
+      return out;
+    case Kind::Geometry:
+      // Path operations read the node's properties (path_ops.h): all of them, then.
+      return out || v.transform || (p.ops.any ? v.properties != 0 : v.any(kGeometryProps));
+  }
+  return true;
+}
+
+}  // namespace
+
+void SceneEvaluator::Impl::plan_static_path() {
+  // A morph writes its style into the node's properties at its geometry step
+  // (morph_bake.h): a later shutter step cannot start from the first one's values.
+  for (const NodePrep& p : nodes) static_plan.off = static_plan.off || p.morph;
+  static_plan.maybe.clear();
+  if (static_plan.off) return;
+  std::vector<NodeVaries> flags(nodes.size());
+  for (std::uint32_t s = 0; s < order.size(); ++s)
+    if (varies(*this, order[s], Span{}, flags)) static_plan.maybe.push_back(s);
+}
+
+std::vector<std::uint32_t> SceneEvaluator::Impl::varying_steps(std::int64_t t0, std::int64_t t1) const {
+  std::vector<std::uint32_t> out;
+  if (static_plan.off) {
+    out.resize(order.size());
+    for (std::uint32_t s = 0; s < out.size(); ++s) out[s] = s;
+    return out;
+  }
+  if (static_plan.maybe.empty()) return out;
+  // Steps outside `maybe` hold at all times, so their flags stay clear.
+  std::vector<NodeVaries> flags(nodes.size());
+  for (std::uint32_t s : static_plan.maybe)
+    if (varies(*this, order[s], Span{t0, t1}, flags)) out.push_back(s);
+  return out;
+}
+
+void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, std::vector<EvaluatedScene>& out) const {
+  out.clear();
+  out.push_back(evaluate(times[0]));
+  if (times.size() == 1) return;
+  const std::vector<std::uint32_t> rerun = varying_steps(times.front(), times.back());
+  if (rerun.empty()) return;  // held: every step's scene is the first's
+  for (std::size_t k = 1; k < times.size(); ++k) {
+    EvaluatedScene scene = out[0];
+    scene.time = times[k];
+    // Each step that runs again takes its reads anew, as at the first step.
+    std::fill(scene.has_read.begin(), scene.has_read.end(), 0);
+    for (std::uint32_t s : rerun) run_step(scene, s, times[k], {});
+    out.push_back(std::move(scene));
+  }
+}
+
+}  // namespace palladion::eval
