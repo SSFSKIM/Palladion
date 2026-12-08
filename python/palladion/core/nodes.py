@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -653,7 +654,14 @@ class GridTrack:
     def __post_init__(self):
         if self.sizing not in TRACK_SIZING:
             raise ValueError(f"GridTrack.sizing is one of {', '.join(TRACK_SIZING)}, not {self.sizing!r}")
-        object.__setattr__(self, "value", float(self.value))
+        v = float(self.value)
+        if not math.isfinite(v):
+            raise ValueError(f"GridTrack.value is finite, not {v}")
+        if self.sizing == "fixed" and v < 0:
+            raise ValueError(f"GridTrack.value of a fixed track is a length, >= 0, not {v}")
+        if self.sizing == "fraction" and not v > 0:
+            raise ValueError(f"GridTrack.value of a fraction track is > 0, not {v}")
+        object.__setattr__(self, "value", v)
 
 
 class Grid(_Container):
@@ -701,7 +709,10 @@ def _integer(lo: int, hi: int):
 
 
 def _length(v, what):
-    """A Value of one component, as Flex.gap: a number or an Expr."""
+    """A Value of one component, as Flex.gap: a number or an Expr. Never FROM_CURRENT, which is a
+    clip's start (valid only as Tween.from)."""
+    if isinstance(v, FromCurrent):
+        raise TypeError(f"{what}: FROM_CURRENT is a clip's start, never a layout value")
     return coerce(v, 1, what)
 
 
@@ -759,20 +770,22 @@ LAYOUT_TABLES: dict[str, dict[str, tuple]] = {
 }
 
 
-def layout_members(table: str, members: dict, node: Node) -> dict:
+def layout_members(table: str, members: dict, node: Node, *, pose: bool = False) -> dict:
     """`members` of `table` ("FlexContainer", "GridContainer" or "LayoutItem") as a package
     stores them, for `node`: enums by their names as the constructors take them
     (`direction="column"`, `align_self="center"`), lengths as Flex.gap (a number or an
     Expr), whole numbers, strings, GridTracks; None for a member that may be absent
-    (`width`, `basis`, `area`, the tracks, ...). An unknown member, a value of the wrong
-    kind, and a LayoutItem width or height on a container (which has its own) raise."""
+    (`width`, `basis`, `area`, the tracks, ...), and in a pose's set (`pose`) for any Value
+    member (`gap=None` too). An unknown member, a value of the wrong kind, FROM_CURRENT,
+    and a LayoutItem width or height on a container (which has its own) raise."""
     spec = LAYOUT_TABLES[table]
     kind = type(node).__name__
     out = {}
     for name, v in members.items():
         if name not in spec:
             raise ValueError(f"{kind}: {table} has no member {name!r} (its members: {', '.join(spec)})")
-        _, to, optional = spec[name]
+        kind_of, to, optional = spec[name]
+        optional = optional or (pose and kind_of == "value")
         what = f"{kind} {table}.{name}"
         if v is None and not optional:
             raise ValueError(f"{what} cannot be absent")
