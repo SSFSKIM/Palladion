@@ -143,6 +143,34 @@ requirements and never relaxes a plan.
    lock file is unlinked on exit and the next two writers lock different files):
    `lockf -k -t 300 "$(git rev-parse --path-format=absolute --git-common-dir)/palladion-land.lock" <command>`.
 
+## The L4 on demand
+
+- The L4 is rented by the hour, so it pauses itself when nothing of ours needs it and comes back
+  when something does. `ssh palladion-l4` (so `tools/on l4`, the gate and its artifact fetches)
+  finds it running, or waits while it resumes: a delay of minutes, never a failure the pause caused.
+  A resumed machine is checked before anyone reaches it (GPU, driver and Vulkan versions, the disk,
+  the checkouts, the dependency install, the blob store, the compiler cache). One that differs is
+  refused with the difference named, until `tools/l4 accept --reason R` takes it as the new baseline.
+- "In use" is decided on the machine by its idle agent (`tools/l4agent/l4agent.py`). It counts:
+  - a logged-in ssh session;
+  - the measurement lock (`~/locks/measure`) while held;
+  - an unexpired hold;
+  - GPU utilisation;
+  - a detached process of ours that is using CPU.
+  It pauses after 20 idle minutes (the machine-local config sets the figure).
+- Keep it up deliberately with a hold: `tools/l4 hold --for 2h --reason "<why>"` (or
+  `--until 2026-12-08T18:00Z`). A hold expires on its own and reaches at most 12 hours ahead.
+  `tools/l4 release <id>` ends it early. `tools/l4 status` shows what keeps it up, the holds, and
+  any failed pause. `tools/l4 pause` lets it pause as soon as nothing is in use.
+- A resume may land on other hardware, so a timing comparison never spans one:
+  - `tools/l4 token` prints the uptime token (the kernel's boot id).
+  - A timed run records the token beside its figures.
+  - A before-and-after pair is valid only when both halves carry the same token.
+- The client probes port 22 with a bare TCP connection before each ssh, so the L4's sshd and
+  fail2ban must not count a connection that closes before authentication as a failed login.
+  fail2ban's `normal` mode does not; its `aggressive` and `ddos` modes, and sshd's
+  `PerSourcePenalties` (OpenSSH 9.8 and later), would ban the client.
+
 ## Public repository
 
 - No session approves a fork's workflow run. A fork controls its own copy of the
