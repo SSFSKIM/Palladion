@@ -628,3 +628,62 @@ def test_an_index_is_anything_python_takes_as_one() -> None:
         row.insert(True, d)
     p, _, _ = wired(row, timeline=TL.Sequential(row.animate.insert(np.int64(0), d)))
     assert p.flow("row") == ["d", "a", "c", "b"]
+
+
+# -- fix round 3 ----------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("method", ["add", "add_to_back"])
+def test_an_animated_add_of_an_item_already_a_child_adopts_nothing(method) -> None:
+    from palladion.mobject import VGroup
+
+    a, b, c = keyed("a", "b", "c")
+    group = VGroup(a, b)
+    row = Flex(group, c, key="row")
+    p, _, _ = wired(row, timeline=TL.Sequential(getattr(row.animate, method)(a)))
+    assert row.submobjects == [group, c] and a.node.layout_item is None
+    assert p.flow("row", 0) == ["a", "b", "c"]  # the base flow is untouched
+    assert p.poses()[0].sets["a"]["in_flow"] is True
+
+
+def test_a_value_changed_after_the_hand_over_is_not_read_again() -> None:
+    gap = np.array([0.5])
+    row = Flex(*keyed("a", "b"), key="row")
+
+    def key(m):
+        gap[0] = 7.0  # at the compile, after the hand-over checked it
+        return m.node.key
+
+    s = TL.Scene(fps=30)
+    s.add(row)
+    s.timeline = TL.Sequential(row.animate.sort(submob_func=key), row.animate.layout(gap=gap))
+    assert Package(s.to_wire()).poses()[1].sets == {"row": {"gap": 0.5}}
+    gap[0] = 9.0
+    assert Package(s.to_wire()).poses()[1].sets == {"row": {"gap": 0.5}}
+
+
+def test_a_container_its_own_sort_key_captures_is_collected_with_its_scene() -> None:
+    import gc
+    import weakref
+
+    def build():
+        row = Flex(*keyed("a", "b"), key="row")
+        s = TL.Scene(fps=30)
+        s.add(row)
+        s.timeline = TL.Sequential(row.animate.sort(submob_func=lambda m: row.submobjects.index(m)))
+        s.to_wire()
+        return weakref.ref(row)
+
+    ref = build()
+    gc.collect()
+    assert ref() is None
+
+
+def test_a_sort_key_that_is_not_callable_is_refused_at_the_hand_over() -> None:
+    a, x = keyed("a", "x")
+    row = Flex(a, key="row")
+    s = TL.Scene(fps=30)
+    s.add(row)
+    s.timeline = TL.Sequential(row.animate.add(x).sort(submob_func=3))
+    with pytest.raises(TypeError, match=r"submob_func is a function of the item, not 3"):
+        s.to_wire()
+    assert row.submobjects == [a] and x.node.parent is None
