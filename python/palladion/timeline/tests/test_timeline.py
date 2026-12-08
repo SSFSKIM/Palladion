@@ -358,3 +358,56 @@ def test_a_cue_of_a_narration_placed_elastically_moves_nothing(pld_ir, tmp_path)
     word = next(w["t0"] for w in entry["speech"]["words"] if w["w"].strip(",.").lower() == "curve")
     frame = FLICKS // 30
     assert got["cue"]["F"][0] == got["cue"]["N"][0] + (2 * word + frame) // (2 * frame)
+
+
+def test_a_node_is_drawn_where_it_is_present_and_its_authored_visible_holds(pld_ir) -> None:
+    from palladion.mobject import ValueTracker
+    from palladion.rate import linear
+
+    t = ValueTracker(0)
+    a = square("a")
+    a.node.visible = t.get_value() > 0.5  # authored: shown once the tracker passes 0.5
+    s = Scene(fps=30)
+    s.timeline = Sequential(Wait(1), FadeIn(a, run_time=1, rate_func=ONE),
+                            t.animate(run_time=2, rate_func=linear).set_value(1))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    # absent before the fade; present from it, but hidden until the tracker passes 0.5 at frame 90
+    assert [len(pld_ir.entities(k)) for k in (10, 40, 70, 89)] == [0, 0, 0, 0]
+    assert [len(pld_ir.entities(k)) for k in (91, 110, 130)] == [1, 1, 1]
+
+
+def test_an_authored_visible_of_zero_keeps_an_introduced_node_hidden(pld_ir) -> None:
+    a = square("a")
+    a.node.visible = 0.0
+    s = Scene(fps=30)
+    s.timeline = Sequential(FadeIn(a, run_time=1, rate_func=ONE), Wait(1))
+    assert pld_ir.build(s).returncode == 0
+    assert len(pld_ir.entities(45)) == 0
+
+
+def _branching(t):
+    return 2 * t if t < 0.5 else 1.0
+
+
+def test_a_rate_func_that_branches_is_refused_naming_where() -> None:
+    s = Scene(fps=30)
+    s.timeline = Sequential(FadeIn(square("a"), rate_func=_branching))
+    with pytest.raises(TypeError, match=r"_branching does not trace.*where\(condition, a, b\).*K1\.h"):
+        s.to_wire()
+
+
+@pytest.mark.xfail(strict=True, reason="a rate function that does not trace is sampled at build once K1.h's Sampled "
+                                       "lands (C3 AD13), and never refused")
+def test_a_rate_func_that_branches_compiles() -> None:
+    s = Scene(fps=30)
+    s.timeline = Sequential(FadeIn(square("a"), rate_func=_branching))
+    s.to_wire()
+
+
+def test_a_rate_func_of_plain_arithmetic_traces(pld_ir) -> None:
+    s = Scene(fps=30)
+    s.timeline = Sequential(FadeIn(square("a"), run_time=1, rate_func=lambda t: t * t * (3 - 2 * t)))
+    assert pld_ir.build(s).returncode == 0
+    assert _opacity(pld_ir, 15) == pytest.approx(0.5, abs=1e-6)
+    assert _opacity(pld_ir, 6) == pytest.approx(0.2 * 0.2 * 2.6, abs=1e-6)

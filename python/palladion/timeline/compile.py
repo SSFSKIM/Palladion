@@ -168,6 +168,7 @@ class Compiler:
         self.pins()
         self.emit_leaves()
         self.presence_items: list = []
+        self.presence_trackers: list = []
         self._walk_presence(root, None)
         self.presence()
         self.never_on_screen()
@@ -529,6 +530,11 @@ class Compiler:
                                  "scene.add, or introduce it first (FadeIn, ...)")
 
     def emit_leaves(self) -> None:
+        for a, _ in self.leaves:
+            _rate_traces(a)
+        for g, _, _, a, _ in self.remapped:
+            _rate_traces(g)
+            _rate_traces(a)
         for a, iv in self.leaves:
             self.current = a
             a.emit(self, iv)
@@ -596,25 +602,57 @@ class Compiler:
             if nid in removed or p is None or p is self.core.root or id(p) in frame_only \
                     or id(p) in self.present and id(n) not in self.present:
                 own.add(nid)
+        # A node is drawn where it is present and its authored `visible` holds (AD3): read
+        # the authored value before presence writes anything.
+        authored = {nid: _authored_visible(nodes[nid]) for nid in own}
+        targets: dict[int, tuple] = {}
         for nid in list(own):
             n = nodes[nid]
             if n.parent is None:
                 self.core.root.add(n)  # attached in its slot below
-            if id(n) not in self.present:
-                n.visible = 0.0
+            targets[nid] = self.presence_target(n, authored[nid], id(n) in self.present)
         # Members of a frame-only owner that nothing introduces stay off.
         for oid in frame_only:
             for c in nodes[oid].children:
                 if id(c) not in own and id(c) not in self.present:
                     c.visible = 0.0
         for nid in own:
-            self.write_presence(nodes[nid], events[nid].events, nid in removed)
+            self.write_presence(targets[nid], events[nid].events, nid in removed)
         self.paint_order(slots, after)
+        self.core.root.add(*self.presence_trackers)
 
-    def write_presence(self, node: Node, evs: list, removed: bool) -> None:
-        """The node's writes of `visible`: merged where the tree puts them at one instant
-        (what ends there before what begins), each a step, an introduction a span over
-        its introducer where the node is also removed."""
+    def presence_target(self, node: Node, authored, present: bool) -> tuple:
+        """Where `node`'s presence is written, as `(node, property, value of present,
+        value of absent)`. With an authored `visible` that is a number, its own `visible`:
+        present and authored, both. With one that is an expression, a tracker of its own
+        holds presence and `visible` is that expression and a read of it, so the
+        expression is read live at every instant (a step's value is held from its
+        instant, which would fix the expression's value there)."""
+        from palladion import expr as X
+        from palladion.core import Tracker
+
+        if not isinstance(authored, X.Expr):
+            on = 1.0 if authored != 0 else 0.0
+            if not present:
+                node.visible = 0.0
+            return node, "visible", (on,), (0.0,)
+        t = Tracker()
+        t.value = (1.0 if present else 0.0, 0.0)
+        self.presence_trackers.append(t)
+        holds = authored if authored.type == X.Type.Bool else X.logical_not(X.eq(authored, 0.0))
+        node.visible = X.where(X.logical_and(holds, t.read("value", 0) > 0.5), 1.0, 0.0)
+        return t, "value", (1.0, 0.0), (0.0, 0.0)
+
+    def write_presence(self, target: tuple, evs: list, removed: bool) -> None:
+        """The node's writes of presence (`presence_target`): merged where the tree puts
+        them at one instant (what ends there before what begins), each a step, an
+        introduction a span over its introducer where the node is also removed."""
+        node, prop, on, off = target
+        value = {1.0: on, 0.0: off}
+
+        def v(x):
+            return value[x] if len(on) > 1 else value[x][0]
+
         merged: dict[tuple, _Event] = {}
         for ev in sorted(evs, key=lambda e: (e.which == "start", e.order)):
             key = self.canonical(ev)
@@ -622,12 +660,12 @@ class Compiler:
         for key, ev in merged.items():
             self.current = ev.item
             if ev.span and removed and ev.value == 1.0:
-                node.tween("visible", start=1.0, to=1.0, during=ev.interval, site=ev.item.site)
+                node.tween(prop, start=v(1.0), to=v(1.0), during=ev.interval, site=ev.item.site)
                 continue
             point = ev.interval.start if ev.which == "start" else ev.interval.end
             step = self.core.beat(0, label="presence", site=ev.item.site)
             self.core.constrain(point, step.start, lo=0, hi=0, label="presence", site=ev.item.site)
-            node.tween("visible", start=ev.value, to=ev.value, during=step, site=ev.item.site)
+            node.tween(prop, start=v(ev.value), to=v(ev.value), during=step, site=ev.item.site)
         self.current = None
 
     def canonical(self, ev: _Event) -> tuple:
@@ -689,6 +727,41 @@ class Compiler:
             if top is not self.core.root:
                 self.core.root.add(top)
                 stack.extend(r.node for r in _reads_in_scene(top, ()))
+
+
+def _rate_traces(a: Item) -> None:
+    """Refuses, naming the form to write, an animation (or a member of it) whose
+    `rate_func` does not trace: a Python branch on its argument."""
+    from palladion.expr import trace
+
+    for x in [a, *getattr(a, "animations", ())]:
+        rate = getattr(x, "rate_func", None)
+        if rate is None:
+            continue
+        if x is not a:
+            _rate_traces(x)
+            continue
+        try:
+            trace(rate)
+        except TypeError as e:
+            name = getattr(rate, "__name__", repr(rate))
+            where = f" (at {x.site[0]}:{x.site[1]})" if x.site[1] > 0 else ""
+            raise TypeError(
+                f"{type(x).__name__}{where}: its rate_func {name} does not trace: it branches on its argument (an "
+                "`if`, a comparison, `min` or `max`), and the argument is an expression of progress, not a number. "
+                "Write the branch with `where(condition, a, b)` (and `minimum`, `maximum`), which the engine "
+                "evaluates. A rate function that cannot be traced will be sampled at build instead (C3 AD13's "
+                f"`Sampled`, which C1 builds as K1.h) once that lands. ({e})") from None
+
+
+def _authored_visible(node: Node):
+    """The `visible` an author gave the node (a number or an expression), unset as 1."""
+    v = node.base("visible")
+    from palladion import expr as X
+
+    if isinstance(v, X.Expr):
+        return v.value if v.op == X.Op.Const else v
+    return float(v)
 
 
 def _is_group(item: Item) -> bool:
