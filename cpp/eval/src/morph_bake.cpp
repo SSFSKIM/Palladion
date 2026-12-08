@@ -602,6 +602,28 @@ struct Endpoint {
   std::array<double, kStyle> style{};
 };
 
+/// The root of the in-world card node `i` is drawn on, or -1 for a node drawn on the screen
+/// (scene.cpp's Preparer::node: the nearest node, from `i` up, that sets its embedding).
+std::int32_t card_of(const S::Composition& comp, std::uint32_t i) {
+  const auto* nodes = comp.nodes();
+  while (nodes->Get(i)->embedding() == S::Embedding::Inherit && nodes->Get(i)->parent() >= 0)
+    i = std::uint32_t(nodes->Get(i)->parent());
+  return nodes->Get(i)->embedding() == S::Embedding::PlanarInWorld ? std::int32_t(i) : -1;
+}
+
+/// The 2D affine the renderer draws node `i`'s points through (frame_snapshot.cpp): the 2D
+/// part of its world transform on the screen; on a card, of the local transforms from just
+/// below the card's root `card` down to `i`. The identity for `i` < 0 and for the card's root.
+std::array<double, 6> drawn_affine(const S::Composition& comp, const EvaluatedScene& scene, std::int32_t i,
+                                   std::int32_t card) {
+  if (i < 0) return {1, 0, 0, 1, 0, 0};
+  if (card < 0) return affine2(scene.nodes[std::size_t(i)].world);
+  Mat4 m = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  for (std::int32_t j = i; j != card; j = comp.nodes()->Get(std::uint32_t(j))->parent())
+    m = multiply(scene.nodes[std::size_t(j)].local, m);
+  return affine2(m);
+}
+
 /// Node `x` of `scene` as an endpoint of the morph `node`.
 bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const EvaluatedScene& scene,
                    std::uint32_t node, std::uint32_t x, const char* which, Endpoint& out, ir::Diagnostics& d) {
@@ -626,20 +648,30 @@ bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const Ev
     }
     default: return invalid(d, comp, node, what + " has no control points to morph");
   }
-  // Into the morph's parent space: the endpoint's world, then the inverse of the parent's.
+  // Into the morph's parent space, in the two dimensions the renderer draws in: the endpoint
+  // through the affine it is drawn with, then back through the affine the morph's parent
+  // gives the morph (on a card whose root is the morph, none). Not through the inverse of a
+  // 4x4: a parent turned out of the plane, or flattened along z, still draws by its 2D part.
   const std::int32_t parent = comp.nodes()->Get(node)->parent();
-  const Mat4 m = parent < 0 ? n.world : multiply(inverse(scene.nodes[std::size_t(parent)].world), n.world);
-  const std::array<double, 6> a = affine2(m);
+  const std::int32_t card = card_of(comp, node);
+  const std::array<double, 6> a = drawn_affine(comp, scene, std::int32_t(x), card_of(comp, x));
+  const std::array<double, 6> b = drawn_affine(comp, scene, card == std::int32_t(node) ? -1 : parent, card);
+  const double det = b[0] * b[3] - b[1] * b[2];
+  if (det == 0 || !std::isfinite(det))
+    return invalid(d, comp, node,
+                   what + " has no place in the morph's parent space at the morph's instant: the 2D transform " +
+                       name_of(comp, std::uint32_t(parent)) + " draws its content with cannot be inverted there");
   for (std::size_t k = 0; k + 1 < path.points.size(); k += 2) {
     const double px = path.points[k], py = path.points[k + 1];
-    path.points[k] = a[0] * px + a[2] * py + a[4];
-    path.points[k + 1] = a[1] * px + a[3] * py + a[5];
+    const double qx = a[0] * px + a[2] * py + a[4] - b[4], qy = a[1] * px + a[3] * py + a[5] - b[5];
+    path.points[k] = (b[3] * qx - b[2] * qy) / det;
+    path.points[k + 1] = (b[0] * qy - b[1] * qx) / det;
   }
   for (double v : path.points)
     if (!std::isfinite(v))
       return invalid(d, comp, node,
                      what + " has no finite place in the morph's parent space at the morph's instant: a point or "
-                            "its transform is not finite, or the parent's transform cannot be inverted there");
+                            "a transform it is drawn through is not finite");
   out.points = curve::manim_points(path);
   const std::array<double, 4>& fill = n[S::PropertyId::FillColor];
   const std::array<double, 4>& stroke = n[S::PropertyId::StrokeColor];

@@ -411,6 +411,68 @@ TEST(Morph, TheEndpointsAreTakenIntoTheMorphsParentSpace) {
   EXPECT_LE(max_diff(through(at1.nodes[m].world, geometry(at1, m).points), world.target), 1e-12);
 }
 
+// That space is the one the renderer draws in, which has two dimensions: a node on the screen
+// is drawn through the 2D part of its world transform, so the endpoints go back through the
+// 2D part of the parent's. A parent turned 60 degrees about X draws its content at half
+// height: the morph still draws the source where the source is drawn. A parent flattened
+// along z has no inverse in 3D and the identity in 2D.
+TEST(Morph, TheParentSpaceIsTheOneTheRendererDrawsIn) {
+  const curve::Aligned want = aligned(kSquare, moved(kTriangle, 1, 1, 0, 2));
+  struct Case {
+    const char* what;
+    P property;
+    std::vector<double> value;
+  };
+  for (const Case& c : {Case{"turned about X", P::Rotation, {0.5, 0, 0, std::sqrt(0.75)}},
+                        Case{"flattened along z", P::Scale, {1, 1, 0}}}) {
+    SCOPED_TRACE(c.what);
+    Package s;
+    const auto iv = s.frames(10);
+    s.t().root = s.seq({iv, s.frames(2)});
+    const auto g = s.group();
+    s.base(g, c.property, constant(c.value));
+    const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kTriangle));
+    s.base(z, P::Translation, constant({0, 2, 0}));
+    const auto m = morph(s, g, a, z, iv);
+    s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+    ir::Diagnostics d;
+    auto built = build_staged(s, Stages{}, d);
+    ASSERT_TRUE(built) << messages(d);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    // `through` is the 2D part of the world transform, as the frame's draws take it.
+    const EvaluatedScene at0 = e->evaluate(0), at1 = e->evaluate(10 * s.frame);
+    EXPECT_LE(max_diff(through(at0.nodes[m].world, geometry(at0, m).points), want.source), 1e-12);
+    EXPECT_LE(max_diff(through(at1.nodes[m].world, geometry(at1, m).points), want.target), 1e-12);
+  }
+}
+
+// On an in-world card the content is drawn through its transform within the card, the local
+// transforms below the card's root, whatever places the card in the world: here a card that is
+// turned and flattened. The morph, under a group scaled by 2, holds the source at half size.
+TEST(Morph, OnACardTheParentSpaceIsWithinTheCard) {
+  Package s;
+  s.camera();
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv, s.frames(2)});
+  const auto card = s.group(0, S::Embedding::PlanarInWorld);
+  s.base(card, P::Rotation, constant({0.5, 0, 0, std::sqrt(0.75)}));
+  s.base(card, P::Scale, constant({1, 1, 0}));
+  const auto a = s.path(card, data_of(kSquare)), z = s.path(card, data_of(kTriangle));
+  s.base(a, P::Translation, constant({1, 0, 0}));
+  const auto g = s.group(card);
+  s.base(g, P::Scale, constant({2, 2, 1}));
+  const auto m = morph(s, g, a, z, iv);
+  ir::Diagnostics d;
+  auto built = build_staged(s, Stages{}, d);
+  ASSERT_TRUE(built) << messages(d);
+  const auto bake = bake_of(*built, m);
+  ASSERT_TRUE(bake);
+  const curve::Aligned want = aligned(moved(kSquare, 0.5, 0.5, 0.5, 0), moved(kTriangle, 0.5, 0.5, 0, 0));
+  EXPECT_LE(max_diff(bake->source, want.source), 1e-12);
+  EXPECT_LE(max_diff(bake->target, want.target), 1e-12);
+}
+
 // The source is evaluated at the interval's solved start before activation (state 2: the
 // instant's zero-length steps applied, the clips that start there left out), the target in the
 // left limit of its end (state 1: clips ending there at their ends, nothing of that instant

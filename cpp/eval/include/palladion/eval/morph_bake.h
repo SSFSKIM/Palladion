@@ -5,8 +5,10 @@
 // stage (after layout and the spring bakes) evaluates the source at the interval's solved
 // start, before activation (state 2 of that instant, C3 AD7), and the target in the left limit
 // of its end (state 1); takes each one's geometry as evaluated (its trim, dash and warps
-// applied) into the morph node's parent space, through the endpoint's world transform and the
-// inverse of the morph parent's at the same instant; aligns the two by the morph's rule
+// applied) into the morph node's parent space, in the two dimensions the renderer draws in:
+// through the 2D affine the endpoint is drawn with (of its world transform on the screen, of
+// its transform within its card on an in-world card), then back through the 2D affine the
+// morph's parent gives the morph at the same instant; aligns the two by the morph's rule
 // (curve/morph.h); and writes the aligned arrays with both styles as a MorphData resource,
 // named by Baked.morphs. The morph node's own transform then applies to those points as to
 // any path's.
