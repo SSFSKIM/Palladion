@@ -298,22 +298,22 @@ struct MtlCPass final : ComputePass {
     void end() override;
 };
 
-// The distinct labels of a submission's passes, as far as they fit, for its GPU errors: a fixed buffer, so naming
-// them allocates nothing on the submission's path.
+// The labels of a submission's passes, in order, as many as fit, for its GPU errors: a fixed buffer, so naming them
+// allocates nothing on the submission's path (one bounded copy a pass).
 struct PassNames {
     std::array<char, 160> text{};  // "a, b, c", NUL-terminated
-    bool more = false;             // a label did not fit
+    uint32_t used = 0;             // characters before the NUL
+    bool more = false;             // a label did not fit; none after it is added
     void add(const char* label) {
-        if (!label || !*label) return;
-        const size_t n = std::strlen(label), used = std::strlen(text.data());
-        for (const char* p = text.data(); (p = std::strstr(p, label)); p += n)
-            if ((p == text.data() || p[-1] == ' ') && (p[n] == ',' || p[n] == 0)) return;  // already there
-        if (used + (used ? 2 : 0) + n + 1 > text.size()) {
+        if (!label || !*label || more) return;
+        const size_t n = std::strlen(label), at = used + (used ? 2 : 0);
+        if (at + n + 1 > text.size()) {
             more = true;
             return;
         }
         if (used) std::memcpy(text.data() + used, ", ", 2);
-        std::memcpy(text.data() + used + (used ? 2 : 0), label, n + 1);
+        std::memcpy(text.data() + at, label, n + 1);
+        used = uint32_t(at + n);
     }
 };
 
@@ -1500,6 +1500,7 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
         [uc beginCommandBufferWithAllocator:uploadAllocator];
         id<MTL4ComputeCommandEncoder> be = [uc computeCommandEncoder];
         be.label = @"rhi uploads";
+        tally([](SyncCounters& k) { ++k.stagedSubmissions; });
         if (oracle()) {
             [be barrierAfterQueueStages:kWriterStages beforeStages:MTLStageBlit visibilityOptions:MTL4VisibilityOptionDevice];
             tally([](SyncCounters& k) { ++k.barriers, ++k.fullBarriers; });

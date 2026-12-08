@@ -2004,6 +2004,7 @@ void fullBarrier(VkCommandBuffer cmd, VkPipelineStageFlags2 src, VkAccessFlags2 
 
 bool VkDev::recordUploads(CmdPool& pool) {
     if (uploads.empty()) return false;
+    tally([](SyncCounters& k) { ++k.stagedSubmissions; });
     pool = takePool(0);
     const VkCommandBuffer cmd = pool.cmd;
     const VkPipelineStageFlags2 copy = VK_PIPELINE_STAGE_2_COPY_BIT;
