@@ -4,5 +4,7 @@ from .animation import Animation, Change, Hold, Item, Parallel, Sequential, Time
 from .composition import AnimationGroup, LaggedStart, LaggedStartMap, Succession
 from .scene import Scene
 
-__all__ = ["Scene", "Item", "Animation", "Change", "TimePoint", "Wait", "Hold", "Sequential", "Parallel",
-           "AnimationGroup", "LaggedStart", "LaggedStartMap", "Succession"]
+# What `from palladion import *` gives authors: `Animation`, `Change`, `Item` and
+# `TimePoint` are imported by name (an animation class is written on `Animation`).
+__all__ = ["Scene", "Wait", "Hold", "Sequential", "Parallel", "AnimationGroup", "LaggedStart", "LaggedStartMap",
+           "Succession"]

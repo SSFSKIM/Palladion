@@ -30,9 +30,11 @@ removed, so a removal at that instant comes first), events that the tree places 
 instant merged in Manim's order (what ends, then what begins).
 
 **Paint order** (AD5): the scene's root children are its slots: what `scene.add` put
-there first, in its order, then each introduced node at its last introduction, in the
-order of the timeline, a morph's target in its source's slot. `z_index` sorts before
-slots in the engine.
+there and nothing introduces, in its order, then each introduced node at its last
+introduction, in the order of the timeline, a morph's target in its source's slot.
+`z_index` sorts before slots in the engine. A named difference: the engine's order is
+one for the whole scene, so a node introduced again (after a removal, or while on
+screen, which Manim's `add` moves to the top) is in that last slot from the start.
 """
 
 from __future__ import annotations
@@ -142,6 +144,10 @@ class Compiler:
             self._index(c, item, k)
         if isinstance(item, AnimationGroup):
             for k, c in enumerate(item.animations):
+                if (c._at is not None or c._until is not None) and not isinstance(item, Succession):
+                    raise ValueError(f"{type(c).__name__} is a member of a {type(item).__name__}, which places it by "
+                                     "its lag inside one interval: anchor the group, or write the members in a "
+                                     "Sequential or Parallel to anchor them")
                 self._index(c, item, k)
 
     # -- the compile ---------------------------------------------------------------------
@@ -221,11 +227,6 @@ class Compiler:
     def item(self, item: Item) -> T.Interval:
         from palladion.narration.narration import Narration
 
-        place = self.places[id(item)]
-        if isinstance(place.parent, AnimationGroup) and (item._at is not None or item._until is not None):
-            raise ValueError(f"{type(item).__name__} is a member of a {type(place.parent).__name__}, which places it "
-                             "by its lag inside one interval: anchor the group, or write the members in a Sequential "
-                             "or Parallel to anchor them")
         site = item.site
         if isinstance(item, Sequential):
             parts = []
@@ -515,7 +516,11 @@ class Compiler:
         return clip
 
     def never_on_screen(self) -> None:
+        from palladion.core import Tracker
+
         for node, item in self.touched.values():
+            if isinstance(node, Tracker):
+                continue  # no presence: put on the scene with what reads it (`trackers`)
             top = node
             while top.parent is not None:
                 top = top.parent
@@ -651,8 +656,9 @@ class Compiler:
 
     def paint_order(self, slots: dict, after: dict) -> None:
         root = self.core.root
-        first = [c for c in root.children if id(c) in self.present]
-        late = [c for c in root.children if id(c) not in self.present]
+        first = [c for c in root.children if id(c) in self.present and id(c) not in slots]
+        kept = {id(c) for c in first}
+        late = [c for c in root.children if id(c) not in kept]
         late.sort(key=lambda c: slots.get(id(c), (self.order + 1, 0)))
         order = list(first)
         for c in late:
@@ -670,7 +676,7 @@ class Compiler:
         from palladion.core import Tracker
 
         reads = _reads_in_scene(self.core.root, self.extra_exprs)
-        stack = [r.node for r in reads]
+        stack = [r.node for r in reads] + [n for n, _ in self.touched.values()]
         seen = set()
         while stack:
             n = stack.pop()

@@ -46,8 +46,6 @@ from .values import Lin, as_point, fold, lin_mid, lin_reduce, point, split_const
 # Manim's methods that change a collection's members or their order.
 FAMILY_METHODS = ("add", "insert", "remove", "add_to_back", "sort", "invert", "shuffle", "submobjects")
 ANIMATION_ARGS = ("run_time", "rate_func", "lag_ratio", "key")
-_PROPS = {"fill_color": ("fill_color", 3), "stroke_color": ("stroke_color", 3), "fill_opacity": ("fill_opacity", 1),
-          "stroke_opacity": ("stroke_opacity", 1), "stroke_width": ("stroke_width", 1)}
 _TOL = 1e-12
 
 
@@ -56,12 +54,11 @@ class AnimationBuilder(Animation):
 
     def __init__(self, mobject):
         super().__init__(mobject)
-        self._views: dict[int, object] = {}
+        self._views = _Views(captured=True, builder=self)
         self._calls: list[tuple] = []  # every method of the chain, (name, args, kwargs)
         self._layout_calls: list[tuple] = []  # those a layout container makes a key pose of
         self._sealed = False  # animation arguments come once, before the first method
         self._adopted = False
-        self._turning: list = []  # the angle and axis of a rotate being recorded
 
     # -- Manim's builder -----------------------------------------------------------------
     def __call__(self, **kwargs) -> AnimationBuilder:
@@ -99,35 +96,17 @@ class AnimationBuilder(Animation):
             raise _membership(real, name)
         if "_order" not in self.__dict__:  # the family as Manim's target copy has it, for lag_ratio
             self._order = real.family_members_with_points()
-        method = getattr(self.view(real), name)  # AttributeError, as Manim's getattr on the target
+        method = getattr(self._views.view(real), name)  # AttributeError, as Manim's getattr on the target
         if not callable(method):
             raise TypeError(f"`.animate.{name}`: {name} of {type(real).__name__} is not a method")
 
         def update(*args, **kwargs):
-            method(*[self._viewed(a) for a in args], **{k: self._viewed(v) for k, v in kwargs.items()})
+            method(*[self._views.viewed(a) for a in args], **{k: self._views.viewed(v) for k, v in kwargs.items()})
             self._calls.append((name, args, kwargs))
             return self
 
         self._sealed = True
         return update
-
-    # -- views -----------------------------------------------------------------------------
-    def view(self, handle):
-        """The view of `handle` in this chain (one per handle, so edits accumulate)."""
-        v = self._views.get(id(handle))
-        if v is None:
-            v = _make_view(self, handle)
-            self._views[id(handle)] = v
-        return v
-
-    def _viewed(self, arg):
-        from .handle import Mobject
-
-        if isinstance(arg, Mobject):
-            return self.view(arg)
-        if isinstance(arg, (list, tuple)) and any(isinstance(a, Mobject) for a in arg):
-            return type(arg)(self._viewed(a) for a in arg)
-        return arg
 
     # -- presence and the layout seam (V8) ---------------------------------------------------
     def _presence(self) -> tuple[list, list]:
@@ -177,7 +156,7 @@ class AnimationBuilder(Animation):
         count = len(ordered)
         out: list[Change] = []
         for h in self._chain_order():
-            v = self._views[id(h)]
+            v = self._views.views[id(h)]
             index = next((i for i, m in enumerate(ordered) if m is h), 0)
             out.extend(v._changes(self, index, count))
         return out
@@ -187,8 +166,9 @@ class AnimationBuilder(Animation):
         real = self.mobjects[0]
         family = real.get_family()
         seen = {id(h) for h in family}
-        rest = [v._real for k, v in self._views.items() if k not in seen]
-        return [h for h in family if id(h) in self._views] + rest
+        views = self._views.views
+        rest = [v._real for k, v in views.items() if k not in seen]
+        return [h for h in family if id(h) in views] + rest
 
     def __repr__(self) -> str:
         chain = ".".join(f"{n}(...)" for n, _, _ in self._calls) or "(nothing)"
@@ -208,24 +188,52 @@ def _membership(real, name: str) -> Exception:
 
 
 # -- views --------------------------------------------------------------------------------------
-_VIEW_CLASSES: dict[type, type] = {}
+class _Views:
+    """The views of one `.animate` chain (reads captured when it starts, edits recorded)
+    or of `mob.live` (reads of the engine's state at each instant, no edits): one view
+    per handle, so a chain's edits accumulate and a family's views are each other's."""
 
+    _CLASSES: dict[tuple, type] = {}
 
-def _make_view(builder: AnimationBuilder, real):
-    cls = _VIEW_CLASSES.get(type(real))
-    if cls is None:
-        cls = type(f"{type(real).__name__}View", (_View, type(real)), {})
-        _VIEW_CLASSES[type(real)] = cls
-    v = object.__new__(cls)
-    d = dict(real.__dict__)
-    d.pop("_taken_by", None)
-    for k in ("_style", "_background"):
-        if k in d:
-            d[k] = dict(d[k])
-    v.__dict__.update(d)
-    v.__dict__.update(_builder=builder, _real=real, _ops=[], _paint={}, _turned=False)
-    v.__dict__["_submobjects"] = [builder.view(m) for m in real.submobjects]
-    return v
+    def __init__(self, *, captured: bool, builder: AnimationBuilder | None = None):
+        self.captured, self.builder = captured, builder
+        self.views: dict[int, object] = {}
+        self.turning: list = []  # the signed angle of a rotate being recorded
+
+    def view(self, handle):
+        v = self.views.get(id(handle))
+        if v is None:
+            v = self._make(handle)
+        return v
+
+    def viewed(self, arg):
+        """An argument as a method of a view takes it: a handle (or a list of them) as its view."""
+        from .handle import Mobject
+
+        if isinstance(arg, Mobject) and not isinstance(arg, _View):
+            return self.view(arg)
+        if isinstance(arg, (list, tuple)) and any(isinstance(a, Mobject) for a in arg):
+            return type(arg)(self.viewed(a) for a in arg)
+        return arg
+
+    def _make(self, real):
+        key = (type(real), self.builder is None)
+        cls = self._CLASSES.get(key)
+        if cls is None:
+            base = _View if self.builder is not None else _LiveView
+            cls = type(f"{type(real).__name__}{base.__name__}", (base, type(real)), {})
+            self._CLASSES[key] = cls
+        v = object.__new__(cls)
+        d = dict(real.__dict__)
+        d.pop("_taken_by", None)
+        for k in ("_style", "_background"):
+            if k in d:
+                d[k] = dict(d[k])
+        v.__dict__.update(d)
+        v.__dict__.update(_vs=self, _real=real, _ops=[], _paint={}, _values={}, _turned=False)
+        self.views[id(real)] = v
+        v.__dict__["_submobjects"] = [self.view(m) for m in real.submobjects]
+        return v
 
 
 class _View:
@@ -233,7 +241,7 @@ class _View:
 
     # -- what reads see ----------------------------------------------------------------------
     def _carriers(self) -> list:
-        return [self._builder.view(m) for m in self._real._carriers()]
+        return [self._vs.view(m) for m in self._real._carriers()]
 
     def _carries(self) -> bool:
         return self._real._carries()
@@ -242,7 +250,7 @@ class _View:
         return self._real._has_own_points()
 
     def _geometry_children(self) -> list:
-        return [self._builder.view(m) for m in self._real._geometry_children()]
+        return [self._vs.view(m) for m in self._real._geometry_children()]
 
     def get_num_points(self) -> int:
         return self._real.get_num_points()
@@ -265,8 +273,9 @@ class _View:
                                       "turned shape, which is not the turn of its box: write the turn as an "
                                       "animation of its own before this one (a Succession)")
         node = self._real.node
-        lo = [Lin.of(node.read_box(which, d, captured=True)) for d in range(3)]
-        hi = [Lin.of(node.read_box(which, d + 3, captured=True)) for d in range(3)]
+        c = self._vs.captured
+        lo = [Lin.of(node.read_box(which, d, captured=c)) for d in range(3)]
+        hi = [Lin.of(node.read_box(which, d + 3, captured=c)) for d in range(3)]
         for op in self._ops:
             if op[0] == "shift":
                 v = op[1]
@@ -312,7 +321,7 @@ class _View:
         if L is None:
             raise NotImplementedError(f"{_caller_name()} under `.animate` maps the points of {self._real!r} by a "
                                       "function that is not linear: that is a warp (C3 AD8, V5's vocabulary)")
-        turn = self._builder._turning[-1] if self._builder._turning else None
+        turn = self._vs.turning[-1] if self._vs.turning else None
         L = np.asarray(L, dtype=float)
         if turn is None and np.any(np.abs(L - np.diag(np.diag(L))) > _TOL):
             raise NotImplementedError(f"{_caller_name()} under `.animate` is a linear map that is neither a turn nor "
@@ -336,11 +345,11 @@ class _View:
             raise NotImplementedError(f"`.animate.{_caller_name()}` of {self._real!r} about an axis other than OUT turns "
                                       "it out of the plane, which Manim interpolates along chords: write Rotate "
                                       "(V5's vocabulary)")
-        self._builder._turning.append(a if axis_[2] > 0 else -a)
+        self._vs.turning.append(a if axis_[2] > 0 else -a)
         try:
             return super().rotate(angle, axis, about_point=about_point, about_edge=about_edge)
         finally:
-            self._builder._turning.pop()
+            self._vs.turning.pop()
 
     def _set_members(self, members) -> None:
         raise _membership(self._real, _caller_name())
@@ -358,7 +367,7 @@ class _View:
             raise NotImplementedError(f"{_caller_name()} under `.animate` reads the colour {self._real!r} has when "
                                       "the animation starts, which a colour of the SDK cannot hold: set the colour "
                                       "outright")
-        v = self._real.node.read(name, 0, captured=True)
+        v = self._real.node.read(name, 0, captured=self._vs.captured)
         return v * (1 / STROKE_WIDTH_UNIT) if name == "stroke_width" else v
 
     def _set_paint(self, name: str, value) -> None:
@@ -377,25 +386,63 @@ class _View:
         raise NotImplementedError("`.animate.set_z_index(...)`: z_index is not interpolated (Manim sets it at once); "
                                   "set it before the timeline names the object")
 
+    # A tracker's value (tracker.py): read when the animation starts, a target recorded.
+    def _get_tracked(self) -> tuple:
+        if "value" in self._values:
+            return self._values["value"]
+        node = self._real.node
+        return tuple(node.read("value", i, captured=self._vs.captured) for i in range(2))
+
+    def _set_tracked(self, components: tuple) -> None:
+        self._values["value"] = tuple(fold(c) for c in components)
+
     # -- the clips ----------------------------------------------------------------------------
     def _changes(self, builder: AnimationBuilder, index: int, count: int) -> list[Change]:
         out = []
         node = self._real.node
-        rate = builder.rate_func
 
         def r_of(p):
             return builder.alpha(p, index, count)
 
         if self._ops:
             out.extend(_placement_changes(self, node, r_of))
-        for name, value in self._paint.items():
-            prop, n = _PROPS[name]
-            target = tuple(float(c) for c in value) if n == 3 else (value,)
-            out.append(Change(node, prop, _toward(target, r_of),
-                              tween=(_from_current(), target if n == 3 else value, rate)
-                              if (count <= 1 or builder.lag_ratio == 0) and all(isinstance(c, float) for c in target)
-                              else None))
+        targets = [(name, tuple(float(c) for c in v) if name.endswith("color") else (fold(v),))
+                   for name, v in self._paint.items()]
+        for prop, target in [*targets, *self._values.items()]:
+            numbers = all(isinstance(c, float) for c in target)
+            tween = None
+            if numbers and (count <= 1 or builder.lag_ratio == 0):
+                tween = (_from_current(), target if len(target) > 1 else target[0], builder.rate_func)
+            out.append(Change(node, prop, _toward(target, r_of), tween=tween))
         return out
+
+
+class _LiveView(_View):
+    """`mob.live`: the handle read through the engine at each instant (AD6); its reads
+    are expressions, never numbers, and it is not edited."""
+
+    def _refuse(self, *_args, **_kwargs):
+        raise TypeError(f"{_caller_name()} edits {self._real!r}.live, which is a read of the engine's state: edit "
+                        f"{self._real!r} itself (before the timeline), or write its `.animate` form on the timeline")
+
+    _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _refuse
+
+    def _set_paint(self, name: str, value) -> None:
+        self._refuse()
+
+    def rotate(self, angle, axis=C.OUT, *, about_point=None, about_edge=None):
+        self._refuse()
+
+    @property
+    def z_index(self):
+        return self._z_index
+
+    @z_index.setter
+    def z_index(self, value) -> None:
+        self._refuse()
+
+    def __repr__(self) -> str:
+        return f"{self._real!r}.live"
 
 
 def _from_current():
@@ -563,4 +610,32 @@ def _caller_name() -> str:
     return _authored_method()
 
 
-__all__ = ["AnimationBuilder", "FAMILY_METHODS"]
+def live(handle):
+    """`handle.live`: its view through the engine (`_LiveView`)."""
+    return _Views(captured=False).view(handle)
+
+
+class Always:
+    """`a.always.next_to(b, UP)`, Manim's name for continuous anchoring: the method runs
+    once, now, on `a` as a base edit, with each handle among its arguments read live
+    (`b.live`), so `a` follows `b` at every instant. `a`'s own reads are its base: it
+    keeps the offset from `b` that the method gives its base shape (Manim's updater
+    re-reads `a` each frame, which differs only if something else also changes `a`)."""
+
+    def __init__(self, handle):
+        self._handle = handle
+
+    def __getattr__(self, name: str):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        method = getattr(self._handle, name)
+        views = _Views(captured=False)
+
+        def update(*args, **kwargs):
+            method(*[views.viewed(a) for a in args], **{k: views.viewed(v) for k, v in kwargs.items()})
+            return self
+
+        return update
+
+
+__all__ = ["AnimationBuilder", "Always", "FAMILY_METHODS", "live"]

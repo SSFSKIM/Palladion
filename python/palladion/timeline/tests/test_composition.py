@@ -1,0 +1,144 @@
+"""Manim's groups beyond the goldens (C3 AD5): two members of a lagged group on one
+property, what a member may not be anchored to, paint slots and `.until`, as the wire
+says them (`wiremodel.py`; spans from `pld-ir` where the solve decides them)."""
+
+from __future__ import annotations
+
+import pytest
+
+from palladion import mobject as M
+from palladion import timeline as TL
+from palladion.core import Path as CorePath
+from palladion.core import Tracker
+from palladion.ir import schema_fb as fb
+from palladion.rate import linear
+from palladion.timeline.animation import Animation, Change
+
+from .test_animate import Played
+from .wiremodel import Model
+
+P = fb.PropertyId
+
+
+class Write(Animation):
+    """A member that writes `10 · tag + p` to its subjects' opacity (p before its rate function)."""
+
+    def __init__(self, mob, tag: int, prop: str = "opacity", **kw):
+        super().__init__(mob, rate_func=linear, **kw)
+        self.tag, self.prop = tag, prop
+
+    def changes(self):
+        return [Change(n, self.prop, lambda p, cur, t=self.tag: (10 * t + p,)) for n in self.subjects()]
+
+
+def subject(key: str) -> M.Mobject:
+    return M.Mobject(Tracker(key=key))
+
+
+def group_values(g, subject_handle, frames: int, prop=P.Opacity) -> list:
+    s = TL.Scene(fps=30)
+    s.add(subject_handle)
+    g.key = "g"
+    s.timeline = g
+    pl = Played(s, "g")
+    return [pl.model.value(pl.index(subject_handle), prop, k, pl.spans, unset=(1.0,))[0] for k in range(frames + 1)]
+
+
+def test_two_members_on_one_property_show_the_last_listed_inside_its_window() -> None:
+    x = subject("x")
+    got = group_values(TL.LaggedStart(Write(x, 1), Write(x, 2), lag_ratio=0.5), x, 45)
+    # A over [0, 30], B over [15, 45]: A alone, then B (last listed) where both are open
+    assert got[0] == pytest.approx(10.0) and got[10] == pytest.approx(10 + 10 / 30)
+    assert got[15] == pytest.approx(20.0) and got[30] == pytest.approx(20.5)
+    assert got[45] == pytest.approx(21.0)
+
+
+def test_between_windows_the_value_last_written_holds() -> None:
+    x = subject("x")
+    got = group_values(TL.LaggedStart(Write(x, 1), Write(x, 2), lag_ratio=1.5), x, 75)
+    assert got[30] == pytest.approx(11.0) and got[40] == pytest.approx(11.0)  # A ended, B not begun
+    assert got[45] == pytest.approx(20.0) and got[75] == pytest.approx(21.0)
+
+
+def test_members_on_different_properties_of_one_object_both_apply() -> None:
+    x = M.Mobject(CorePath([0, 1, 1, 4], [(0, 0), (1, 0), (1, 1)], key="x"))
+    s = TL.Scene(fps=30)
+    s.add(x)
+    g = TL.AnimationGroup(Write(x, 1), Write(x, 2, prop="fill_opacity"), key="g")
+    s.timeline = g
+    pl = Played(s, "g")
+    assert pl.model.value(pl.index(x), P.Opacity, 30, pl.spans, unset=(1.0,))[0] == pytest.approx(11.0)
+    assert pl.model.value(pl.index(x), P.FillOpacity, 30, pl.spans, unset=(1.0,))[0] == pytest.approx(21.0)
+
+
+def test_a_member_of_a_lagged_group_has_no_start_or_end_to_anchor_to() -> None:
+    x, y = subject("x"), subject("y")
+    a = Write(x, 1)
+    s = TL.Scene(fps=30)
+    s.add(x, y)
+    s.timeline = TL.Sequential(TL.LaggedStart(a, Write(x, 2)), Write(y, 3).at(a.end))
+    with pytest.raises(ValueError, match="Sequential or Parallel"):
+        s.to_wire()
+    s.timeline = TL.Sequential(TL.LaggedStart(Write(x, 1).at(1.0), Write(x, 2)))
+    with pytest.raises(ValueError, match="anchor the group"):
+        s.to_wire()
+
+
+# -- paint slots (AD5) ------------------------------------------------------------------------
+class Morphish(Animation):
+    """Stands for a morph: `target` takes `source`'s slot at its end, `source` leaves."""
+
+    def __init__(self, source, target, **kw):
+        super().__init__(source, target, **kw)
+        self.source, self.target = source, target
+
+    def introduces_at_end(self):
+        return [(self.target, self.source)]
+
+    def removes(self):
+        return [self.source]
+
+
+class Show(Animation):
+    def introduces(self):
+        return list(self.mobjects)
+
+
+class Hide(Animation):
+    def removes(self):
+        return list(self.mobjects)
+
+
+def root_order(s: TL.Scene) -> list:
+    model = Model(s.to_wire())
+    return [model.keys[i] for i in range(model.comp.NodesLength()) if model.parents[i] == 0]
+
+
+def test_a_morphs_target_takes_its_sources_slot() -> None:
+    a, src, b, tgt = (subject(k) for k in ("a", "src", "b", "tgt"))
+    s = TL.Scene(fps=30)
+    s.add(a, src, b)
+    s.timeline = TL.Sequential(Morphish(src, tgt))
+    assert root_order(s) == ["a", "src", "tgt", "b"]
+
+
+def test_a_node_introduced_again_takes_a_new_last_slot() -> None:
+    x, y, z = subject("x"), subject("y"), subject("z")
+    s = TL.Scene(fps=30)
+    s.add(x, y)
+    s.timeline = TL.Sequential(Show(z), Hide(x), Show(x))
+    assert root_order(s) == ["y", "z", "x"]
+
+
+def test_until_stretches_elastic_content_to_its_point(pld_ir) -> None:
+    from palladion.animation import SpringTo
+
+    a = M.Mobject(CorePath([0, 1, 1, 1, 4], [(0, 0), (1, 0), (1, 1), (0, 1)], key="a"))
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Sequential(SpringTo(a, (1, 0), stiffness=100, damping=20, run_time=(1.0, None),
+                                        key="S").until(2.5))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    spans = {label: (x, y) for label, x, y in pld_ir.spans()}
+    assert spans["S"] == (0, 75)

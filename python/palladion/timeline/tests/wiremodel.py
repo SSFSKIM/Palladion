@@ -6,7 +6,9 @@ what the compile wrote, not what it meant to write.
 way AD7 states it, from solved spans the test gives (whole frames): a clip covers
 [start, end); before every clip the base holds; after a clip its end value holds; a clip's
 current value is the latest writer that ends at or before its start, else the base; a
-captured read is taken at the clip's start from a callback the test gives. It models the
+captured read is taken at the clip's start, a live one at the frame (in a held end value,
+at the clip's end), from a callback the test gives: `reads(frame, node, channel,
+property, component, captured, left=)`, `left` asking for the left limit there. It models the
 engine for these tests only and is checked against `pld-ir` where the engine evaluates
 the clip (`test_timeline_engine`).
 """
@@ -131,6 +133,8 @@ class Model:
         that starts there applied)."""
         clips = sorted(self.clips(node, prop), key=lambda c: spans[c.interval])
         base = self.base.get((node, prop), unset)
+        if base is not None and any(isinstance(x, tuple) for x in base):  # live reads, at this instant
+            base = tuple(self._num(x, (lambda *a: reads(frame, *a, left=left)) if reads else None) for x in base)
         cur = base
         for c in clips:
             s, e = spans[c.interval]
@@ -140,7 +144,7 @@ class Model:
                 p = 1.0
             else:
                 p = min((frame - s) / (e - s), 1.0)
-            cur = self.clip_value(c, p, cur, (lambda s: lambda *a: reads(s, *a))(s) if reads else None)
+            cur = self.clip_value(c, p, cur, _reads_of(reads, s, frame if frame < e else e, frame >= e))
             if frame < e:
                 return cur
         return cur
@@ -157,6 +161,21 @@ class Model:
 
     def _num(self, x, reads):
         return self.eval(x[1], (), reads) if isinstance(x, tuple) else x
+
+
+def _reads_of(reads, start, at, ended: bool):
+    """The reads of a clip's expression: a captured one at the clip's start (its left
+    limit), a live one at `at` (the frame, or the clip's end for its held end value,
+    taken in the end instant's left limit)."""
+    if reads is None:
+        return None
+
+    def read(node, channel, prop, comp, captured):
+        if captured:
+            return reads(start, node, channel, prop, comp, captured, left=True)
+        return reads(at, node, channel, prop, comp, captured, left=ended)
+
+    return read
 
 
 def _s(b) -> str | None:

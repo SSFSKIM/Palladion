@@ -241,6 +241,22 @@ class Mobject(Placement, StyleMixin):
 
         return AnimationBuilder(self)
 
+    @property
+    def live(self):
+        """This handle read through the engine (C3 AD6): `mob.live.get_center()` is an
+        expression of its evaluated state at each instant, tracks included, never a
+        number in Python. Its edits are refused."""
+        from .animate import live
+
+        return live(self)
+
+    @property
+    def always(self):
+        """Manim's continuous anchoring: `a.always.next_to(b, UP)` is `a.next_to(b.live, UP)`."""
+        from .animate import Always
+
+        return Always(self)
+
     # -- copy ----------------------------------------------------------------------------
     def copy(self) -> Mobject:
         """A new handle, and a new node with the same values, for this one and each of its

@@ -46,7 +46,11 @@ class Played:
         self.order = _preorder(scene)
 
     def index(self, handle) -> int:
-        return self.order.index(handle.node)
+        """The node's index in the wire: the emitter writes the tree in preorder; a node the
+        compile put on the scene (a tracker) is found by its key."""
+        if handle.node in self.order:
+            return self.order.index(handle.node)
+        return self.model.node(handle.key)
 
     def prop(self, handle, prop: int, frame, *, left: bool = False) -> tuple:
         from palladion.core.nodes import UNSET
@@ -64,17 +68,21 @@ class Played:
         R = np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1]])
         return t + (local * s) @ R.T
 
-    def _reads(self, frame, node, channel, prop, comp, captured):
-        assert captured and channel in (fb.ReadChannel.AnchorBox, fb.ReadChannel.PointsBox)
+    def _reads(self, frame, node, channel, prop, comp, captured, left=False):
         h = self.by_node[node]
-        p = self.points(h, frame, left=True)
+        if channel == fb.ReadChannel.Property:
+            return self.prop(h, prop, frame, left=left)[comp]
+        assert channel in (fb.ReadChannel.AnchorBox, fb.ReadChannel.PointsBox)
+        p = self.points(h, frame, left=left)
         return (p.min(axis=0) if comp < 3 else p.max(axis=0))[comp % 3]
 
     def watch(self, *handles) -> Played:
-        self.local = {id(h): np.array(h.points, dtype=float) for h in handles}
+        """`handles`' paths have their base points local (a translation of numbers folded
+        into them; one of expressions is the base translation the model evaluates)."""
+        self.local = {id(h): h._pts.copy() for h in handles if hasattr(h, "_pts")}
         self.by_node = {self.index(h): h for h in handles}
         for h in handles:
-            assert tuple(h.node.translation) == (0.0, 0.0, 0.0) and tuple(h.node.scale) == (1.0, 1.0, 1.0)
+            assert tuple(h.node.scale) == (1.0, 1.0, 1.0)
         return self
 
 
@@ -274,3 +282,58 @@ def test_the_builder_hands_a_containers_posed_calls_to_it() -> None:
     assert names == ["add", "layout"] and rate_func is linear and site == line
     assert interval is not None
     assert any(m is new for m in box.submobjects)  # a member for the whole scene from the hand-over
+
+
+# -- trackers, live reads, always ----------------------------------------------------------------
+def test_a_tracker_moves_from_its_value_when_the_animation_starts() -> None:
+    t = M.ValueTracker(1)
+    sq = square()
+    sq.shift(C.RIGHT * t.get_value())  # the base reads the tracker: x follows it
+    assert t.base == 1.0
+    pl = played([sq, t], t.animate(rate_func=linear).set_value(3), t.animate(rate_func=linear).increment_value(2))
+    tx = [pl.prop(t, P.Value, k)[0] for k in (0, 15, 30, 45, 60)]
+    assert tx == pytest.approx([1.0, 2.0, 3.0, 4.0, 5.0])
+    np.testing.assert_allclose(pl.points(sq, 45), pl.local[id(sq)] + 4.0 * C.RIGHT, atol=1e-12)
+
+
+def test_a_trackers_value_is_never_a_number_in_python() -> None:
+    t = M.ValueTracker(2)
+    with pytest.raises(DiagnosticError) as e:
+        float(t.get_value())
+    assert e.value.code == "TIME_VARYING_READ"
+    t += 3
+    assert t.base == 5.0
+    z = M.ComplexValueTracker(1 + 2j)
+    assert z.base == 1 + 2j
+    assert (z.get_value() * 1j).real is not None
+
+
+def test_a_tracker_only_animated_is_put_on_the_scene() -> None:
+    t = M.ValueTracker(0, key="t")
+    s = TL.Scene(fps=30)
+    anim = t.animate.set_value(1)
+    anim.key = "a"
+    s.timeline = TL.Sequential(anim)
+    pl = Played(s, "a").watch(t)
+    assert pl.prop(t, P.Value, 30)[0] == pytest.approx(1.0)
+
+
+def test_always_anchors_one_object_to_another_at_every_instant() -> None:
+    a, b = square(), square(at=(3.0, 0.0))
+    a.always.next_to(b, C.UP)
+    pl = played([a, b], b.animate(rate_func=linear).shift(2 * C.RIGHT))
+    for k in (0, 10, 30):
+        pb = pl.points(b, k)
+        pa = pl.points(a, k)
+        assert pa[:, 1].min() == pytest.approx(pb[:, 1].max() + C.DEFAULT_MOBJECT_TO_MOBJECT_BUFFER)
+        assert (pa[:, 0].min() + pa[:, 0].max()) / 2 == pytest.approx((pb[:, 0].min() + pb[:, 0].max()) / 2)
+
+
+def test_live_reads_are_expressions_and_live_edits_are_refused() -> None:
+    sq = square()
+    c = sq.live.get_center()
+    assert all(hasattr(x, "op") for x in c[:2])
+    with pytest.raises(TypeError, match="live"):
+        sq.live.shift(C.UP)
+    with pytest.raises(TypeError, match="live"):
+        sq.live.set_color(RED)
