@@ -305,11 +305,13 @@ struct Tier1Pass::Impl {
   ComputePipeline* tile_depth = nullptr;
   Texture* tile_resolved_depth = nullptr;
   Buffer* stripes = nullptr;
-  // Limits::test_counter_seed: the counters' words as a seeded recording starts them (kTileStripes
-  // stripes of kTileStripeStride bytes, word 0 of each the seed; abuf_px_cs copies the first 16 bytes),
-  // and the seed the next slot to begin takes (one frame's recordings, the first; null and 0 without).
+  // Limits::test_counter_seed and test_refused_seed: the counters' words as a seeded recording starts
+  // them (kTileStripes stripes of kTileStripeStride bytes, words 0 and 1 of each the seeds; abuf_px_cs
+  // copies the first 16 bytes), and whether the next slot to begin takes them (one frame's
+  // recordings, the first; null and false without seeds).
   Buffer* seed_words = nullptr;
-  uint32_t seed_pending = 0;
+  bool seed_pending = false;
+  uint32_t counter_seed = 0;
 
   Texture *opaque_color = nullptr, *opaque_draw = nullptr, *depth = nullptr;
   Buffer *heads = nullptr, *build_counter = nullptr, *resolve_counters = nullptr, *nodes = nullptr, *store = nullptr;
@@ -357,7 +359,7 @@ struct Tier1Pass::Impl {
     uint64_t draws_step_bytes = 0;
     uint32_t bands = 1;  // the bands and capacities the slot's records were uploaded for
     uint64_t node_cap = 0, store_cap = 0;
-    uint32_t seed = 0;   // where its node counters start (Limits::test_counter_seed; 0 but in a test)
+    bool seeded = false;  // its node counters start at the seeds (Limits::test_counter_seed; only in a test)
     std::vector<BindGroup*> groups;
     Readback rb;
   };
@@ -383,19 +385,30 @@ struct Tier1Pass::Impl {
     limit = caps.maxStorageBufferBindingSize;
     if (lim.binding_limit) limit = std::min(limit, lim.binding_limit);
     if (uint64_t(w) * h * 4 > limit) throw std::runtime_error("Tier1Pass: the list heads exceed one storage binding");
-    node_cap = std::max<uint64_t>(std::min<uint64_t>(lim.initial_nodes ? lim.initial_nodes : uint64_t(w) * h, most_nodes()), 2);
-    if (tile) node_cap = std::max<uint64_t>(node_cap / detail::kTileStripes * detail::kTileStripes, 2 * detail::kTileStripes);
+    // At least the sentinel, node 0, which is never issued (and one per tile stripe): a pool of only
+    // that refuses every allocation, and check() then refuses the frame. A binding that holds not even
+    // that is refused here, before anything is recorded.
+    const uint64_t most = most_nodes();
+    if (most == 0)
+      refuse(ir::code("TIER1_POOL_EXHAUSTED"), "a storage binding of " + std::to_string(limit) + " bytes holds no node of the " +
+                                                   std::string(variant) + " pool (" + std::to_string(node_bytes) + " bytes each)");
+    node_cap = std::clamp<uint64_t>(lim.initial_nodes ? lim.initial_nodes : uint64_t(w) * h, tile ? detail::kTileStripes : 1, most);
+    if (tile) node_cap = node_cap / detail::kTileStripes * detail::kTileStripes;
     store_cap = std::min<uint64_t>(lim.initial_store ? lim.initial_store : std::max<uint64_t>(uint64_t(w) * h / 16, 64),
                                    limit / kStoreBytesPerPixel);
     try {
       create_pipelines();
       create_targets();
-      if (lim.test_counter_seed) {
+      if (lim.test_counter_seed || lim.test_refused_seed) {
         std::vector<uint32_t> words(detail::kTileStripes * detail::kTileStripeStride / 4, 0);
-        for (uint32_t s = 0; s < detail::kTileStripes; ++s) words[s * detail::kTileStripeStride / 4] = lim.test_counter_seed;
+        for (uint32_t s = 0; s < detail::kTileStripes; ++s) {
+          words[s * detail::kTileStripeStride / 4] = lim.test_counter_seed;
+          words[s * detail::kTileStripeStride / 4 + 1] = lim.test_refused_seed;
+        }
         seed_words = buffer(words.size() * 4, kBufCopySrc | kBufCopyDst, "tier1.counter.seed");
         dev.writeBuffer(seed_words, 0, words.data(), words.size() * 4);
-        seed_pending = lim.test_counter_seed;
+        seed_pending = true;
+        counter_seed = lim.test_counter_seed;
       }
     } catch (...) {
       destroy_all();
@@ -752,7 +765,7 @@ void Tier1Pass::Impl::record_tile(CommandEncoder& enc, Slot& S, const Prepared& 
   const uint64_t stripe_bytes = detail::kTileStripes * detail::kTileStripeStride;
   for (uint32_t b = 0; b < S.bands; ++b) {
     const uint32_t y0 = uint32_t(uint64_t(height) * b / S.bands), y1 = uint32_t(uint64_t(height) * (b + 1) / S.bands);
-    if (S.seed)
+    if (S.seeded)
       enc.copyBufferToBuffer(seed_words, 0, stripes, 0, stripe_bytes);
     else
       enc.clearBuffer(stripes, 0, stripe_bytes);
@@ -1008,8 +1021,8 @@ void Tier1Pass::begin(uint32_t s, const Prepared& p) {
   S.bands = I.bands;
   S.node_cap = I.node_cap;
   S.store_cap = I.store_cap;
-  S.seed = I.seed_pending;
-  I.seed_pending = 0;
+  S.seeded = I.seed_pending;
+  I.seed_pending = false;
   const uint64_t entries = uint64_t(p.steps3d) * I.bands;
   I.ensure(S.uniforms, entries * kUniformStride, kBufUniform | kBufCopyDst, "tier1.uniforms");
   std::vector<uint8_t> u(entries * kUniformStride, 0);
@@ -1116,7 +1129,7 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
     if (!p.translucent.empty() || !p.cards.empty()) {
       BindGroup* scene = scene_group(b, I.build_layouts[0]);
       BindGroup* card_scene = p.cards.empty() ? nullptr : scene_group(b, I.card_layouts[0]);
-      if (S.seed)
+      if (S.seeded)
         enc.copyBufferToBuffer(I.seed_words, 0, I.build_counter, 0, 16);
       else
         enc.clearBuffer(I.build_counter, 0, 16);
@@ -1173,9 +1186,12 @@ Usage Tier1Pass::check(uint32_t s) {
     if (S.rb.words[i] == Impl::Readback::Nodes) {
       // A counter's demand: the nodes it issued and the allocations it refused. A tile stripe holds
       // 1/kTileStripes of the pool, so the pool it asks for is its demand that many times.
+      const uint64_t issued = uint32_t(w[i] - (S.seeded ? I.counter_seed : 0u));
       const uint64_t refused = uint64_t(w[i + 1]) | uint64_t(w[i + 2]) << 32;
-      const uint64_t demand = uint32_t(w[i] - S.seed) + refused;
+      const uint64_t demand = issued + refused;
       u.nodes = std::max<uint64_t>(u.nodes, I.tile ? demand * detail::kTileStripes : demand);
+      u.issued = std::max(u.issued, issued);
+      u.refused += refused;
       nodes_over = nodes_over || refused != 0;
     }
     if (S.rb.words[i] == Impl::Readback::Unresolved) u.unresolved = std::max<uint64_t>(u.unresolved, w[i]);

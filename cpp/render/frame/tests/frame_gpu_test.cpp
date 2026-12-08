@@ -878,36 +878,110 @@ TEST_P(FrameGpuTest, PoolsTooSmallEndInTheExactFrameOrAnError) {
 }
 
 // K6.e: a node allocation counter is 32 bits, and at any fragment count no node index is issued twice
-// and a pass that ran out of nodes says so. The counters start 2^17 below 2^32
-// (Limits::test_counter_seed), as if 2^32 - 2^17 nodes had been asked for already, and the frame asks
-// each counter for more than 2^17 nodes (abuf_px_cs: one counter; tile: each of its kTileStripes
-// stripes). A counter that counts every allocation asked for wraps there on every run: it issues node
-// 0 and indices from 1 again, ends below its capacity, and the frame comes back once with fragments
-// dropped. Fixed, an allocation past the capacity is refused and counted, so the frame is recorded
-// again and is exact. The fixed counter rises above where it started only by the allocations in
-// flight at once, which a GPU's resident invocations bound far below the 2^17 of margin.
+// and a pass that ran out of nodes says so. The frame asks each counter for more than 2^17 nodes
+// (abuf_px_cs: one counter; tile: each of its kTileStripes stripes, all asked for the same), and the
+// counters start 2^17 below 2^32 (Limits::test_counter_seed), as if 2^32 - 2^17 nodes had been asked
+// for already, so every allocation finds its pool exhausted:
+//  * the first recording issues no node: each counter ends where it started (an allocation that took
+//    its increment and kept it would carry the counter past 2^32, where it issues node 0 and indices
+//    from 1 again), and its refusals are the frame's whole demand;
+//  * with the low word of each refusal count started where those refusals end it at 2^32
+//    (Limits::test_refused_seed), the count carries into its high word and the recording still says
+//    the pool ran out;
+//  * through the frame entry point the frame is recorded again and is exact.
+// A counter rises above its start only by the allocations in flight at once, which a GPU's resident
+// invocations bound far below the 2^17 of margin.
 TEST_P(FrameGpuTest, ANodeCounterPastTwoToThe32IssuesNoNodeTwiceAndReportsTheOverflow) {
-  const bool tile = GetParam().variant == palladion::render::tier1::kTile;
+  namespace t1 = palladion::render::tier1;
+  const bool tile = GetParam().variant == t1::kTile;
   constexpr uint32_t W = 1024, H = 512, kMargin = 1u << 17;
   // A tile stripe holds 1/64 of the pixels (16 x 16 screen tiles, W a multiple of 64 tiles: every
   // stripe the same share) and allocates every layer of a sample after its first: 8192 x 4 x 7.
-  const uint32_t layers = tile ? 8 : 4;
+  const uint32_t layers = tile ? 8 : 4, counters = tile ? 64 : 1;
   kit::Scene s(W, H, 1);
   for (uint32_t i = 0; i < layers; ++i)
     s.draw(s.quad_mesh({0, 0, double(W), double(H)}, 5.0 + i), i + 1, S::RadiometricDomain::DisplayReferred, true,
            {0.1 + 0.1 * i, 0.9 - 0.1 * i, 0.5}, 0.2, {0, 0, 0});
   cf::Built b;
   s.finish(b, "test:reinhard-w4", 4);
+  t1::Limits lim;
+  lim.initial_nodes = tile ? uint64_t(64) << 18 : uint64_t(1) << 22;  // every node fits: one recording
+  lim.binding_limit = 512ull << 20;  // the most a recording that asks for 2^32 nodes grows the pool to
+  // The first recording of a pass made with `l`: what it asked of the pools.
+  auto first_recording = [&](const t1::Limits& l) {
+    t1::Tier1Pass pass(*dev_, W, H, 1, l, GetParam().variant);
+    t1::PreparedPtr p = pass.prepare(*flatbuffers::GetRoot<S::FrameSnapshot>(b.snapshot.data()), 1, input(b).resources);
+    pass.begin(0, *p);
+    rhi::CommandEncoder* e = dev_->beginCommands();
+    pass.record(*e, 0, *p, 0);
+    dev_->wait(dev_->submit(e));
+    return pass.check(0);
+  };
+  const t1::Usage clean = first_recording(lim);
+  ASSERT_FALSE(clean.overflow);
+  ASSERT_EQ(clean.refused, 0u);
+  // The frame's demand: a tile sample takes every layer after its first; abuf_px_cs's one counter
+  // also counts the fragments of the quads' diagonals, so it is read from the clean recording.
+  const uint64_t demand = tile ? uint64_t(W) * H * 4 * (layers - 1) : clean.issued;
+  if (tile) ASSERT_EQ(clean.issued * counters, demand) << "the stripes are not asked for the same";
+  ASSERT_GT(demand / counters, kMargin) << "a counter is asked for too few nodes to wrap";
+
+  lim.test_counter_seed = 0u - kMargin;
+  const t1::Usage seeded = first_recording(lim);
+  EXPECT_TRUE(seeded.overflow) << "the recording that ran out of nodes did not say so";
+  EXPECT_EQ(seeded.issued, 0u) << "a counter past its capacity issued nodes (it moved from where it started)";
+  EXPECT_EQ(seeded.refused, demand) << "the refusals are not the frame's demand";
+
+  lim.test_refused_seed = uint32_t(0u - uint32_t(demand / counters));  // the refusals end each low word at 2^32
+  const t1::Usage carried = first_recording(lim);
+  EXPECT_TRUE(carried.overflow) << "2^32 refusals read as none";
+  EXPECT_EQ(carried.refused, uint64_t(counters) << 32) << "a refusal count did not carry into its high word";
+
   fr::FrameOptions o = options();
-  o.limits.initial_nodes = tile ? uint64_t(64) << 18 : uint64_t(1) << 22;  // every node fits: one recording
+  o.limits.initial_nodes = lim.initial_nodes;
   fr::FrameStats base_stats;
   const fr::CpuFrame base = render(*dev_, b, o, &base_stats);
   ASSERT_EQ(base_stats.renders, 1u);
-  ASSERT_GT(tile ? base_stats.nodes / 64 : base_stats.nodes, kMargin) << "a counter is asked for too few nodes to wrap";
   o.limits.test_counter_seed = 0u - kMargin;
   fr::FrameStats stats;
   expect_same(render(*dev_, b, o, &stats), base, "counters started 2^17 below 2^32");
-  EXPECT_GT(stats.renders, 1u) << "the recording that ran out of nodes did not say so";
+  EXPECT_GT(stats.renders, 1u) << "the frame that ran out of nodes was not recorded again";
+}
+
+// A node binding that holds only the sentinel (node 0, never issued; for tile one per stripe) is
+// kept at that, within the caller's binding limit, and a frame that needs a node is refused; one
+// that holds not even the sentinel is refused before anything is recorded.
+TEST_P(FrameGpuTest, ANodeBindingThatHoldsOnlyTheSentinelIsKeptWithinTheLimitAndRefused) {
+  namespace t1 = palladion::render::tier1;
+  const bool tile = GetParam().variant == t1::kTile;
+  const uint64_t sentinel = tile ? 64 * 20 : 32;  // the smallest pool's bytes
+  kit::Scene s(1, 1, 1);
+  for (uint32_t i = 0; i < 2; ++i)  // two layers: one at a tile sample stays in tile memory
+    s.draw(s.quad_mesh({0, 0, 1, 1}, 5.0 + i), i + 1, S::RadiometricDomain::DisplayReferred, true, {0.5, 0.5, 0.5}, 0.5, {0, 0, 0});
+  cf::Built b;
+  s.finish(b, "test:reinhard-w4", 4);
+  fr::FrameOptions o = options();
+  o.limits.binding_limit = sentinel;
+  {
+    t1::Tier1Pass pass(*dev_, 1, 1, 1, o.limits, GetParam().variant);
+    EXPECT_EQ(pass.node_capacity(), tile ? 64u : 1u);
+  }
+  try {
+    fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), o);
+    r.render(input(b));
+    ADD_FAILURE() << "a frame whose nodes do not fit was rendered";
+  } catch (const fr::Refused& e) {
+    EXPECT_TRUE(e.diagnostics.contains("TIER1_POOL_EXHAUSTED")) << e.what();
+  }
+  o.limits.binding_limit = sentinel - 1;
+  EXPECT_THROW(t1::Tier1Pass(*dev_, 1, 1, 1, o.limits, GetParam().variant), t1::Refused);
+  fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), o);
+  try {
+    r.render(input(b));
+    ADD_FAILURE() << "a frame was rendered with no node binding";
+  } catch (const fr::Refused& e) {
+    EXPECT_TRUE(e.diagnostics.contains("TIER1_POOL_EXHAUSTED")) << e.what();
+  }
 }
 
 TEST_P(FrameGpuTest, EntityFieldsNeverReachColour) {
