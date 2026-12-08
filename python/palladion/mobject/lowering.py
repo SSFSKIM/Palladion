@@ -112,7 +112,8 @@ def _unturned(node, v, angle_ok: bool = False) -> None:
     turned = not angle_ok and (not isinstance(a, float) or abs(a) > _TOL)
     if turned or any(not isinstance(c, float) or abs(c) > _TOL for c in q[:3]):
         raise NotImplementedError(f"`.animate` stretches {v._real!r}, whose node is turned: in the scene's "
-                                  "coordinates that is a shear, which a node's transform cannot hold")
+                                  "coordinates that is a shear, which a node's transform cannot hold: stretch it "
+                                  "before it is turned, or write the shear as a warp (ApplyMatrix, V5)")
 
 
 def _translation_lines(d, b, r_of):

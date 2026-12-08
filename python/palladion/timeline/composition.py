@@ -123,7 +123,8 @@ class AnimationGroup(Animation):
                 if inner and (not a._linear() or _exact(a.run_time) != a.max_end_time):
                     raise NotImplementedError(f"a Succession inside a {type(a).__name__} whose rate function is not "
                                               "linear, or whose run time is not its members', is left to Manim's "
-                                              "frame sampling, which V5 registers")
+                                              "frame sampling, which V5 registers: give that group a linear rate and "
+                                              "its members' run time")
                 out.extend((x, start + o) for x, o in inner)
         return out
 

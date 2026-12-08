@@ -20,7 +20,10 @@ are in the order of first placement; where a node is placed twice, ranks are wri
 a group keeps its tree place (Manim sets it up when it becomes active, above the group's
 other introductions); inside an owner (the glyphs of a typeset node) `z_index` orders
 among that owner's children only; and an item introduced while its owner is on screen
-stays in its owner's order (Manim adds it to the scene again, drawn on top).
+stays in its owner's order. Manim's counterpart: `Scene.add` of the member makes it a
+top-level object placed at that moment, drawn above everything on screen, so something
+introduced between two of an owner's members can paint between them; here the members
+paint together, in their owner's place.
 """
 
 from __future__ import annotations

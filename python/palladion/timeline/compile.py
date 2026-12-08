@@ -77,7 +77,7 @@ class Compiler(PresenceMixin):
         self.root_item = scene.timeline
         if self.root_item is not None and not isinstance(self.root_item, Item):
             raise TypeError(f"scene.timeline is a Sequential, Parallel or animation, not "
-                            f"{type(self.root_item).__name__}")
+                            f"{type(self.root_item).__name__}: wrap it in one")
         self.places: dict[int, _Place] = {}
         self.items: list[Item] = []
         if self.root_item is not None:
@@ -109,7 +109,8 @@ class Compiler(PresenceMixin):
 
     def _index(self, item: Item, parent: Item | None, index: int) -> None:
         if id(item) in self.places:
-            raise ValueError(f"a {type(item).__name__} appears twice in the timeline")
+            raise ValueError(f"a {type(item).__name__} appears twice in the timeline: write a second animation "
+                             "for the second time")
         self.places[id(item)] = _Place(parent, index)
         self.items.append(item)
         for k, c in enumerate(getattr(item, "items", ())):
@@ -185,7 +186,8 @@ class Compiler(PresenceMixin):
         elif isinstance(item, Animation):
             iv = self.leaf(item)
         else:
-            raise TypeError(f"{type(item).__name__} is not a timeline item")
+            raise TypeError(f"{type(item).__name__} is not a timeline item: give the timeline animations, "
+                            "Sequentials, Parallels or narrations")
         self.intervals[id(item)] = iv
         self.item_of[id(iv)] = item
         return iv
@@ -243,13 +245,15 @@ class Compiler(PresenceMixin):
                 if not own:
                     raise NotImplementedError("a group with intervals of its own inside a Succession that rescales "
                                               "or remaps time, or whose members are not whole frames, is left to "
-                                              "Manim's frame sampling, which V5 registers")
+                                              "Manim's frame sampling, which V5 registers: write the Succession as "
+                                              "a Sequential, or give it a linear rate and its members' run time")
                 parts.append(self.item(a))
                 continue
             if not own and not a._groupable():
                 raise TypeError(f"{type(a).__name__} in a Succession that maps its members' time (a rate function "
                                 "other than linear, a run time of its own, or members that are not whole frames): "
-                                "its motion is not a value of its progress, so the group's clock cannot be applied")
+                                "its motion is not a value of its progress, so the group's clock cannot be applied: "
+                                "write the members in a Sequential")
             ivk = self.beat(a, length=("fixed", T.Flicks(frames * f)))
             self.intervals[id(a)] = ivk
             self.item_of[id(ivk)] = a
@@ -266,7 +270,8 @@ class Compiler(PresenceMixin):
         if not g._linear() or Fraction(g.run_time) != Fraction(g.max_end_time):
             raise NotImplementedError(f"{type(g).__name__} with a Succession among its members and a rate function "
                                       "other than linear, or a run time other than its members', is left to Manim's "
-                                      "frame sampling, which V5 registers")
+                                      "frame sampling, which V5 registers: give the group a linear rate and its "
+                                      "members' run time, or write it as a Parallel of Sequentials")
         iv = self.beat(g)
         self.leaves.append((g, iv))
         branches = [iv]
@@ -313,7 +318,8 @@ class Compiler(PresenceMixin):
                     raise ValueError(f"{p!r}: a member of a {type(place.parent).__name__} has no start or end of its "
                                      "own (the solve cannot name a time inside an interval): anchor to the group, or "
                                      "write the members in a Sequential or Parallel")
-                raise ValueError(f"{p!r}: anchored to an item that is not in this scene's timeline")
+                raise ValueError(f"{p!r}: anchored to an item that is not in this scene's timeline: put the item in "
+                                 "the timeline, or anchor to one that is")
             return (iv.start if p.which == "start" else iv.end), T.Flicks(0)
         if isinstance(p, NarrationCue):
             n = self.own(p.narration)

@@ -71,7 +71,7 @@ class AnimationBuilder(Animation):
         for k in kwargs:
             if k not in ANIMATION_ARGS:
                 raise TypeError(f".animate({k}=...): `.animate(...)` takes {', '.join(ANIMATION_ARGS)}; {k} belongs to "
-                                "another animation (V5's vocabulary)")
+                                "another animation (V5's vocabulary): write that animation instead")
         if "run_time" in kwargs:
             self.length = _length(kwargs["run_time"], ".animate.run_time")
         if "rate_func" in kwargs:
@@ -101,7 +101,8 @@ class AnimationBuilder(Animation):
             self._order = real.family_members_with_points()
         method = getattr(self._views.view(real), name)  # AttributeError, as Manim's getattr on the target
         if not callable(method):
-            raise TypeError(f"`.animate.{name}`: {name} of {type(real).__name__} is not a method")
+            raise TypeError(f"`.animate.{name}`: {name} of {type(real).__name__} is not a method: call one of its "
+                            "methods")
 
         def update(*args, **kwargs):
             method(*[self._views.viewed(a) for a in args], **{k: self._views.viewed(v) for k, v in kwargs.items()})
@@ -284,7 +285,8 @@ class _View:
 
     def _view(self):
         raise NotImplementedError(f"{_caller_name()} under `.animate` reads or edits the control points of "
-                                  f"{self._real!r}: a change of the points is a warp (C3 AD8, V5's vocabulary)")
+                                  f"{self._real!r}: a change of the points is a warp (C3 AD8): write it with V5's "
+                                  "warp animations")
 
     def _box(self, which: str) -> tuple[list, list]:
         """The box (`"anchor"` or `"points"`) of this carrier's node and descendants as the
@@ -368,12 +370,13 @@ class _View:
     def _affine_own(self, func, L, about) -> None:
         if L is None:
             raise NotImplementedError(f"{_caller_name()} under `.animate` maps the points of {self._real!r} by a "
-                                      "function that is not linear: that is a warp (C3 AD8, V5's vocabulary)")
+                                      "function that is not linear: that is a warp (C3 AD8): write it with V5's "
+                                      "ApplyPointwiseFunction")
         turn = self._vs.turning[-1] if self._vs.turning else None
         L = np.asarray(L, dtype=float)
         if turn is None and np.any(np.abs(L - np.diag(np.diag(L))) > _TOL):
             raise NotImplementedError(f"{_caller_name()} under `.animate` is a linear map that is neither a turn nor "
-                                      "a scale along the axes (a shear): that is a warp (ApplyMatrix, C3 AD8)")
+                                      "a scale along the axes (a shear): write it as ApplyMatrix (a warp, C3 AD8)")
         self._ops.append(("affine", L, about, turn))
         if turn is not None:
             self._turned = True
