@@ -18,14 +18,20 @@ glyph index, so editing the source does not shift what a selection means.
 
 Where the library's items end decides what a selection can take (as the K3.f library
 reports, measured on its tool). An item whose source range the library does not know
-goes with the part of the item before it, and no selection by TeX or by node reaches
-it: the parentheses and "mod" of two `\\pmod` at the top level (no node but the root
-holds both uses; one `\\pmod` gives them its range), and a `\\mathscr` letter. A
-ligature is one item over its characters (`ffi` in `\\text{office}`), taken by a
-selection only when the selection holds the whole cluster. An extensible is the
-typesetter's pieces, each an item carrying its command's or delimiter's range:
-`\\overrightarrow{AB}` is 40 pieces and its two letters, a parenthesis around five rows
-9 pieces.
+goes with the part of the item before it, so a lookup of exactly that part
+(`get_part_by_tex(r"\\mathscr{A}")` in `MathTex(r"\\mathscr{A}", "+x")`) returns it,
+and no selection by TeX reaches it. Whether a selection by node does turns on its node.
+With no node either, no selection reaches it: the parentheses and "mod" of two `\\pmod` at
+the top level (one `\\pmod` gives them its range), a `\\mathscr` letter. With a node, a
+term whose node holds it reaches it: the frame of `\\bx{x}` after
+`\\newcommand{\\bx}[1]{\\boxed{#1}}` is under the root alone, so `select_term` of the whole
+source takes it and `select_tex` of the same string does not. A ligature is one item
+over its characters (`ffi` in `\\text{office}`), taken by a selection only when the
+selection holds the whole cluster. An extensible is the typesetter's pieces, each an
+item carrying its command's or delimiter's range: with the library as of this branch's
+base, `\\overrightarrow{AB}` is 40 pieces and its two letters, a parenthesis around five
+rows 9 pieces; each drops to one item when the library merges an assembly (a later
+library change).
 
 **Glyph nodes only where used** (AD10: a glyph node costs what any node costs). An
 equation is one path until something needs its glyphs: the members of a part or a
@@ -74,6 +80,16 @@ the map's keys) equal to the string; where none is, Manim finds nothing and chan
 nothing, and here they act on the string's occurrences (`MathTex("x^2 + x")
 .set_color_by_tex("x", RED)` colours both x here, neither in Manim).
 `select_tex` always selects by substring.
+A part that begins with a script mark: Manim puts its group marker between the parts,
+so the script attaches to that empty group and not to the part before
+(`MathTex("x", "_i", "^2", arg_separator="")` sets the 2 after the i, starting at x =
+0.152 right of the i's right edge at 0.086; `MathTex("x", "_W", "^i",
+arg_separator="")` has part centres -0.299, 0.065, 0.370). Here the joined source is
+typeset, so both scripts stack on the nucleus as the unsplit string does in either
+system (centres -0.215, 0.149, 0.0 for x, `_W`, `^i`), since splitting a string into
+arguments addresses parts and does not change how the mathematics is set; so with
+`organize_left_to_right=True` such an equation's parts sort by their centres as set
+here (x, `^i`, `_W`), where Manim's sort x, `_W`, `^i`.
 `opacity=`, `svg_default`, `path_string_config` and `use_svg_cache` change nothing,
 as in Manim for the first and since nothing is imported from SVG here for the rest.
 `should_center=False` leaves the equation's typesetting origin (the left end of its

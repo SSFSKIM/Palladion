@@ -64,15 +64,17 @@ class SyntaxNode:
 class Structure:
     items: tuple[Item, ...]
     syntax: tuple[SyntaxNode, ...] = ()
-    ink: tuple[float, float, float, float] | None = None
+    ink: tuple[float, float, float, float] | None = None  # None: the items' union
     _children: dict = field(default=None, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         if self.ink is None:
+            # The union of the items' boxes (a box of zero area too); four zeros when no item
+            # draws, as the library reports an equation that draws nothing.
             inks = [it.ink for it in self.items if it.ink is not None]
-            if inks:
-                object.__setattr__(self, "ink", (min(b[0] for b in inks), min(b[1] for b in inks),
-                                                 max(b[2] for b in inks), max(b[3] for b in inks)))
+            ink = ((min(b[0] for b in inks), min(b[1] for b in inks), max(b[2] for b in inks),
+                    max(b[3] for b in inks)) if inks else (0.0, 0.0, 0.0, 0.0))
+            object.__setattr__(self, "ink", ink)
         children: dict[int | None, list[int]] = {}
         for i, n in enumerate(self.syntax):
             children.setdefault(n.parent, []).append(i)
@@ -129,8 +131,7 @@ class RecordedStructure(MeasureProvider):
             raise KeyError(f"no recorded structure for {request.source!r}") from None
 
     def ink_box(self, request: TypesetRequest):
-        ink = self.structure(request).ink
-        return ink if ink is not None else (0.0, 0.0, 0.0, 0.0)
+        return self.structure(request).ink
 
 
 TOOL_ENV = "PALLADION_TYPESET_TOOL"
@@ -153,8 +154,7 @@ class TypesetToolProvider(MeasureProvider):
         self._cache: dict[str, Structure] = {}
 
     def ink_box(self, request: TypesetRequest):
-        ink = self.structure(request).ink
-        return ink if ink is not None else (0.0, 0.0, 0.0, 0.0)
+        return self.structure(request).ink
 
     def structure(self, request: TypesetRequest) -> Structure:
         if request.kind != "math":

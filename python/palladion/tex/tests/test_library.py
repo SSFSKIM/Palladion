@@ -29,6 +29,7 @@ def test_the_tools_structure_keys_every_item_of_the_source(tool) -> None:
     inks = [it.ink for it in st.items if it.ink is not None]
     union = (min(b[0] for b in inks), min(b[1] for b in inks), max(b[2] for b in inks), max(b[3] for b in inks))
     assert st.ink == pytest.approx(union, abs=1e-6)
+    assert tool.structure(TypesetRequest("math", "{}")).ink == (0.0, 0.0, 0.0, 0.0)  # draws nothing
 
 
 def test_an_equation_reads_the_same_before_and_after_its_glyphs_are_declared(tool) -> None:
@@ -111,8 +112,37 @@ def test_unknown_items_ligatures_and_extensibles_on_the_library(tool) -> None:
     assert len(unknown) == 10 and not any(g is h for h in two.select_tex(r"\pmod{a}") for g in unknown)
     script = MathTex(r"\mathscr{A}", "+x")  # an unknown item, in the part of the glyph before it
     assert [len(p) for p in script] == [1, 2] and script[0][0].item.source is None
+    assert list(script.get_part_by_tex(r"\mathscr{A}"))[0] is script[0][0]  # through its part
     office = Tex("office")  # one item over its three characters: taken only whole
     assert [texts(office, office.select_tex(s)) for s in ("ffi", "ff")] == [["ffi"], []]
     arrow = MathTex(r"\overrightarrow{AB}")
     assert len(arrow[0]) == 42 and len(arrow.select_tex("A")) == 1
-    assert MathTex("typst:x").declare_glyphs()  # the source is TeX, whatever it starts with
+    typst = MathTex("typst:x")  # the source is TeX, whatever it starts with
+    assert "".join(texts(typst, typst.select_tex("typst:x"))) == "typst:x" and len(typst[0]) == 7
+
+
+def test_an_item_with_a_node_and_no_range_on_the_library(tool) -> None:
+    """Asserts item counts of the library (as K3.f gives them, measured on its tool)."""
+    eq = MathTex(r"\newcommand{\ov}[1]{\overline{#1}} a", r"+ b\ov{c}")
+    bar = next(g for g in eq.declare_glyphs() if g.item.rule)  # built by the macro: its node, no range
+    assert bar.item.source is None and bar.item.node is not None
+    assert [texts(eq, p) for p in eq] == [["a"], ["+", "b", "c", ""]]  # with the glyph before it
+    assert (bar.node.source_range, bar.node.ordinal) == ((0xFFFFFFFF, 0xFFFFFFFF), 0)
+    assert any(g is bar for g in eq.select_term(eq.node.source))
+    assert not any(g is bar for g in eq.select_tex(eq.node.source))
+    boxed = MathTex(r"\newcommand{\bx}[1]{\boxed{#1}}\bx{x}")
+    frame = boxed.declare_glyphs()[0]
+    assert frame.item.rule and frame.item.source is None
+    assert any(g is frame for g in boxed.select_term(boxed.node.source))
+    assert not any(g is frame for g in boxed.select_tex(boxed.node.source))
+
+
+def test_a_part_that_begins_with_a_script_on_the_library(tool) -> None:
+    # Manim 0.20.1 attaches each script to the empty group between parts: part centres
+    # -0.299, 0.065, 0.370, the ^i after the _W. Here both stack on the nucleus.
+    eq = MathTex("x", "_W", "^i", arg_separator="")
+    assert [len(p) for p in eq] == [1, 1, 1]
+    (x,), (w,), (i,) = (list(p) for p in eq)
+    right = x.get_right()[0]
+    assert all(0 <= g.get_left()[0] - right < 0.1 for g in (w, i))
+    assert max(w.get_left()[0], i.get_left()[0]) < min(w.get_right()[0], i.get_right()[0])

@@ -199,6 +199,12 @@ def test_a_mobject_added_to_an_equation_stays_where_it_is(fake) -> None:
     assert tick.node.parent is None and np.allclose(tick.points, drawn + UP)
 
 
+def test_a_structure_that_draws_nothing_has_a_zero_ink_box() -> None:
+    assert Structure(()).ink == Structure((Item((0, 1), 1, None),)).ink == (0.0, 0.0, 0.0, 0.0)
+    flat = Item((0, 1), 1, (2.0, 1.0, 2.0, 1.0))  # a box of zero area still takes part
+    assert Structure((flat, Item((1, 2), 2, (0.0, 0.0, 1.0, 0.5)))).ink == (0.0, 0.0, 2.0, 1.0)
+
+
 def test_an_added_mobject_and_the_own_glyphs_keep_their_rules_through_a_pickle(fake) -> None:
     import pickle
 
