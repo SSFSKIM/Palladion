@@ -517,14 +517,17 @@ public:
     // all the work before it, as it would not otherwise (on Metal it also ends the encoder's command buffer, and the
     // next one waits on a queue event for the sample to be written). On Metal a device takes up to 4 counter heaps, as
     // its timestamps need them, of the process's 32: 8 devices can each hold all of theirs.
-    // Measured cost, against the same work without timestamps (pld-frame-measure --frame-pair, against the same with
-    // --no-timestamps, whose control makes the same submissions and so takes the same upload path):
-    //   whole frame (a pair around each frame, one in flight): on palladion-l4 (Vulkan) +0.3% (f12) and -0.3%
-    //     (tm-mean), each inside +-1.6% round to round; a frame pair via the tool's own submissions, which overstates a
-    //     pair inside the frame's encoder by two small submissions a frame; on Metal owed (from the mini);
+    // Measured cost:
+    //   whole frame, a pair around each frame (pld-frame-measure --pipelined N --frame-pair, against the same with
+    //     --no-timestamps: both arms make the same two submissions around each frame and wait for the second in the
+    //     same place, so the difference is the two timestamps, what they order, and reading them): on palladion-l4
+    //     (Vulkan, which stages the frame's uploads in both arms) one frame in flight +0.1% (f12) and +1.0%
+    //     (tm-mean), three in flight +0.1% and -0.1%, each inside -4.4..+3.5% round to round. On Metal owed (from
+    //     the mini), three in flight only: with one in flight the arms' upload paths differ (the frame writes its
+    //     uniforms in place when nothing is in flight, else stages them, and the timestamp arm's first submission is
+    //     more often still running), so that difference is not the timestamps alone;
     //   a pair around each short pass (0.08 to 0.24 ms each): on Metal (an Apple M1 Max under other load) 14 to 21 us
-    //     of GPU time a timestamp, +17 to +40% over 9 or 30 such passes;
-    //   frames in flight (three, a pair around each frame, as above): on palladion-l4 +0.2% and +0.1%.
+    //     of GPU time a timestamp, +17 to +40% over 9 or 30 such passes.
     virtual uint32_t writeTimestamp() = 0;
 
     // The native seam: a pass recorded with the backend's own API, which declares what it touches (null and an error
@@ -624,6 +627,8 @@ struct SyncCounters {
     uint64_t hostBarriers = 0;           // GPU writes made visible to mapRead at the end of a submission
     uint64_t queueWaits = 0;             // submissions that wait for the other queue
     uint64_t stagingChunks = 0;          // upload staging chunks allocated (pooled: flat once frames repeat)
+    uint64_t stagedSubmissions = 0;      // submissions whose uploads were staged and copied ahead of the encoder's
+                                         // work (on Metal, writes with nothing in flight go in place instead)
 };
 
 struct DeviceOptions {

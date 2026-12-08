@@ -27,10 +27,13 @@
 // without timestamps there shows what writing them costs a frame. FrameOptions::profile writes a pair around each
 // composite pass too, on Vulkan; --frame-pair leaves it off and brackets each pipelined frame with a pair of the tool's
 // own instead: a submission of one timestamp before the frame and one after (each orders its queue, rhi.h). With
-// --no-timestamps as well, the two submissions are made and write nothing: the control, which keeps everything but
-// the timestamps the same (the frame's uploads included: on Metal a submission in flight makes the frame stage its
-// uniforms instead of writing them in place), so the difference between the two is the timestamps alone. The line
-// then adds frame_pair_med, the median over the measured frames of the interval from the first timestamp's write to
+// --no-timestamps as well, the two submissions are made and write nothing: the control. Both arms make the same
+// submissions and wait for the second after each frame in the same place, so their difference is the timestamps (the
+// markers' encoders, ordering and command-buffer splits) and reading them. The upload path is not held the same: on
+// Metal a write with nothing in flight goes in place, and otherwise is staged and copied, so an arm whose submission
+// before the frame is still running stages more. --pipelined lines therefore add staged_per_frame (submissions whose
+// uploads were staged, per measured frame: SyncCounters::stagedSubmissions), to show whether the arms matched. With
+// timestamps the line also adds frame_pair_med, the median over the measured frames of the interval from the first timestamp's write to
 // the second's (ns): the frame's GPU work, and any time the GPU waited for the CPU to submit the frame after the first
 // was written; a frame that finish() re-rendered after a pool overflow (FrameStats::renders > 1) re-renders outside
 // the pair, so its interval is dropped, and frame_pair_dropped counts them.
@@ -61,6 +64,15 @@ template <class K>
 std::string layoutBarriersPerFrame(const K& k0, const K& k1, double frames) {
     if constexpr (requires { k0.layoutBarriers; })
         return std::to_string(double(k1.layoutBarriers - k0.layoutBarriers) / frames);
+    else
+        return "na";
+}
+
+// SyncCounters::stagedSubmissions where the tree has it.
+template <class K>
+std::string stagedSubmissionsPerFrame(const K& k0, const K& k1, double frames) {
+    if constexpr (requires { k0.stagedSubmissions; })
+        return std::to_string(double(k1.stagedSubmissions - k0.stagedSubmissions) / frames);
     else
         return "na";
 }
@@ -146,6 +158,7 @@ int main(int argc, char** argv) {
             fr::FrameOutput out;
             for (int w = 0; w < warm; ++w) out = r.render(fi);
             double wallMs = 0;
+            std::string stagedPerFrame = "na";  // --pipelined: submissions whose uploads were staged, per frame
             fr::CpuFrame judged;  // with --pipelined, the last pipelined frame, read back outside the timed interval
             std::vector<unsigned long long> pairNs;  // --frame-pair
             int pairDropped = 0;
@@ -162,10 +175,10 @@ int main(int argc, char** argv) {
                 };
                 auto finishOne = [&](std::deque<InFlight>& q) {
                     out = r.finish(q.front().t);
+                    if (framePair) dev.wait(q.front().after);  // both arms, in the same place
                     if (framePair && stamp && out.stats.renders > 1) {
                         ++pairDropped;
                     } else if (framePair && stamp) {
-                        dev.wait(q.front().after);
                         uint64_t a = 0, b = 0;
                         if (dev.readTimestamps(q.front().before, {&a, 1}) &&
                             dev.readTimestamps(q.front().after, {&b, 1}) && b >= a)
@@ -174,6 +187,7 @@ int main(int argc, char** argv) {
                     q.pop_front();
                 };
                 std::deque<InFlight> inFlight;
+                const rhi::SyncCounters u0 = dev.syncCounters();
                 const auto t0 = std::chrono::steady_clock::now();
                 for (int i = 0; i < reps; ++i) {
                     if (int(inFlight.size()) == pipelined) finishOne(inFlight);
@@ -186,6 +200,7 @@ int main(int argc, char** argv) {
                 while (!inFlight.empty()) finishOne(inFlight);
                 wallMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() /
                          reps;
+                stagedPerFrame = stagedSubmissionsPerFrame(u0, dev.syncCounters(), double(reps));
                 judged = r.read(out);  // before a sequential render reuses its slot
             }
             std::vector<unsigned long long> ns;
@@ -215,7 +230,9 @@ int main(int argc, char** argv) {
                         layoutBarriersPerFrame(k0, k1, n).c_str(), (k1.queueWaits - k0.queueWaits) / n,
                         (k1.hostBarriers - k0.hostBarriers) / n);
             for (size_t i = 0; i < ns.size(); ++i) std::printf("%s%s", i ? "," : "", ts(ns[i]).c_str());
-            if (pipelined) std::printf(" slots=%d wall_ms_per_frame=%.3f", pipelined, wallMs);
+            if (pipelined)
+                std::printf(" slots=%d wall_ms_per_frame=%.3f staged_per_frame=%s", pipelined, wallMs,
+                            stagedPerFrame.c_str());
             if (framePair && stamp) {
                 std::sort(pairNs.begin(), pairNs.end());
                 std::printf(" frame_pair_med=%s frame_pair_dropped=%d",
