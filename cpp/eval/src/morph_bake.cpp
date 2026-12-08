@@ -1,16 +1,734 @@
 #include "palladion/eval/morph_bake.h"
 
-#include "palladion/eval/validate.h"
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <stdexcept>
+#include <tuple>
+#include <unordered_map>
+#include <vector>
+
+#include "palladion/curve/morph.h"
+#include "palladion/curve/shape_key.h"
+#include "palladion/eval/expr_graph.h"
+#include "palladion/eval/path_ops.h"
+#include "palladion/eval/reads.h"
+#include "scene_impl.h"
 
 namespace palladion::eval {
 
-bool check_morphs(const schema::ScenePackage& package, ir::Diagnostics& diagnostics) {
-  return refuse_morph_members(package, diagnostics);
+namespace {
+
+// curve::align's verbs are written as a MorphData's, and read back as a path's.
+static_assert(std::uint8_t(curve::Verb::Move) == std::uint8_t(S::PathVerb::MoveTo) &&
+              std::uint8_t(curve::Verb::Line) == std::uint8_t(S::PathVerb::LineTo) &&
+              std::uint8_t(curve::Verb::Quad) == std::uint8_t(S::PathVerb::QuadTo) &&
+              std::uint8_t(curve::Verb::Cubic) == std::uint8_t(S::PathVerb::CubicTo) &&
+              std::uint8_t(curve::Verb::Close) == std::uint8_t(S::PathVerb::Close));
+
+constexpr std::size_t kStyle = 9;  // fill rgb, fill opacity, stroke rgb, stroke opacity, stroke width
+
+// Separate calls, so that sin and cos of one angle are never fused into a sincos whose last bit
+// differs (expr_ops.cpp).
+[[gnu::noinline]] double lsin(double x) { return std::sin(x); }
+[[gnu::noinline]] double lcos(double x) { return std::cos(x); }
+
+std::string name_of(const S::Composition& comp, std::uint32_t i) {
+  const S::Node& n = *comp.nodes()->Get(i);
+  std::string s = n.type_name() ? n.type_name()->str() : "node";
+  if (n.key()) s += "[" + n.key()->str() + "]";
+  return s + " (node " + std::to_string(i) + ")";
 }
-bool prepare_morph(const ir::Container&, std::uint32_t, const schema::Morph&, MorphPrep&,
-                   const std::string& node_name, ir::Diagnostics& diagnostics) {
-  return unimplemented(diagnostics, node_name + ": a morph is not evaluated yet");
+
+/// A diagnostic at node `i`: its id and where it was written.
+bool report(ir::Diagnostics& d, const ir::DiagnosticCode& code, const S::Composition& comp, std::uint32_t i,
+            std::string message) {
+  ir::Diagnostic& diag = d.add(code, std::move(message));
+  const S::Node& n = *comp.nodes()->Get(i);
+  diag.node_id = n.id();
+  if (const auto* p = n.provenance()) {
+    if (p->file()) diag.file = p->file()->str();
+    diag.line = p->line();
+  }
+  return false;
 }
-std::shared_ptr<const EvaluatedPath> morph_at(const MorphPrep&, EvaluatedNode&) { return nullptr; }
+bool invalid(ir::Diagnostics& d, const S::Composition& comp, std::uint32_t i, std::string message) {
+  return report(d, ir::code("PACKAGE_INVALID"), comp, i, std::move(message));
+}
+
+const S::Morph* morph_of(const S::Node& n) {
+  const S::Path2D* path = n.kind_as_Path2D();
+  return path ? path->source_as_Morph() : nullptr;
+}
+
+/// The Morph nodes of a composition, ascending.
+std::vector<std::uint32_t> morph_nodes(const S::Composition& comp) {
+  std::vector<std::uint32_t> out;
+  if (const auto* nodes = comp.nodes())
+    for (std::uint32_t i = 0; i < nodes->size(); ++i)
+      if (morph_of(*nodes->Get(i))) out.push_back(i);
+  return out;
+}
+
+/// The nodes a morph's bake reads from: its source, its target, and its parent (whose world
+/// transform at each instant places the endpoint in the morph's space), or -1 for a root.
+std::array<std::int64_t, 3> bake_roots(const S::Composition& comp, std::uint32_t node) {
+  const S::Node& n = *comp.nodes()->Get(node);
+  const S::Morph& m = *morph_of(n);
+  return {m.source(), m.target(), n.parent()};
+}
+constexpr const char* kRootNames[3] = {"source", "target", "parent"};
+
+/// Calls `visit(node, expression)` for every ExprGraph node a value of a node names: a
+/// property's base value, a clip on one of its tracks (a warp's map among them), an
+/// expression of its geometry.
+template <class F>
+void each_value_root(const S::Composition& comp, F&& visit) {
+  const auto* nodes = comp.nodes();
+  auto ref = [&](std::uint32_t i, const S::ExprRef* r) {
+    if (r && r->outputs())
+      for (std::uint32_t o : *r->outputs()) visit(i, o);
+  };
+  auto value = [&](std::uint32_t i, S::Value type, const void* v) {
+    if (type == S::Value::ExprRef) ref(i, static_cast<const S::ExprRef*>(v));
+  };
+  for (std::uint32_t i = 0; i < nodes->size(); ++i) {
+    const S::Node& n = *nodes->Get(i);
+    if (const auto* props = n.properties())
+      for (const S::Property* p : *props) value(i, p->value_type(), p->value());
+    if (const S::Path2D* path = n.kind_as_Path2D()) {
+      if (const S::ParametricCurve* c = path->source_as_ParametricCurve()) {
+        for (std::uint32_t o : {c->x(), c->y(), c->z()}) visit(i, o);
+      } else if (const S::ExprPath* e = path->source_as_ExprPath()) {
+        ref(i, e->points());
+      }
+    } else if (const S::Surface* s = n.kind_as_Surface()) {
+      if (const S::ParametricSurface* ps = s->source_as_ParametricSurface())
+        for (std::uint32_t o : {ps->x(), ps->y(), ps->z()}) visit(i, o);
+    }
+  }
+  if (const auto* tracks = comp.tracks())
+    for (const S::Track* tr : *tracks) {
+      const std::uint32_t i = tr->node();
+      if (i >= nodes->size() || !tr->clips()) continue;
+      for (const S::Clip* clip : *tr->clips()) {
+        if (const S::Tween* tw = clip->content_as_Tween()) {
+          value(i, tw->from_type(), tw->from());
+          value(i, tw->to_type(), tw->to());
+          visit(i, tw->rate());
+        } else if (const S::ExprClip* ec = clip->content_as_ExprClip()) {
+          ref(i, ec->value());
+        } else if (const S::Spring* sp = clip->content_as_Spring()) {
+          value(i, sp->target_type(), sp->target());
+        } else if (const S::ProgressClip* pc = clip->content_as_ProgressClip()) {
+          ref(i, pc->value());
+        } else if (const S::WarpClip* wc = clip->content_as_WarpClip()) {
+          ref(i, wc->map());
+        }
+      }
+    }
+}
+
+/// Per node, whether a runtime input reaches a value it holds, through what the value reads
+/// too. Nothing when the expression graph or a read is malformed: validate_expressions
+/// reports that.
+std::optional<std::vector<char>> holds_runtime_input(const S::ScenePackage& pkg, const S::Composition& comp) {
+  const Graph graph = from_schema(comp.expr());
+  std::string error;
+  const std::vector<NodeFacts> own =
+      validate(graph, pkg.runtime_inputs() ? pkg.runtime_inputs()->size() : 0, error);
+  if (own.empty() && !graph.nodes.empty()) return std::nullopt;
+  ir::Diagnostics unreported;
+  const auto facts = facts_through_reads(pkg, graph, own, unreported);
+  if (!facts) return std::nullopt;
+  std::vector<char> out(comp.nodes()->size(), 0);
+  each_value_root(comp, [&](std::uint32_t node, std::uint32_t o) {
+    // Not kNone, and in range (validate_expressions' to report otherwise).
+    if (o < facts->size() && (*facts)[o].has_runtime_input) out[node] = 1;
+  });
+  return out;
+}
+
+/// What each node reaches (reads.h NodeReach), each asked once: morphs share parents and
+/// endpoints.
+class Reach {
+ public:
+  explicit Reach(const NodeReach& reach) : reach_(reach) {}
+  /// Sorted, without `node`.
+  const std::vector<std::uint32_t>& of(std::uint32_t node) {
+    auto it = cache_.find(node);
+    if (it == cache_.end()) it = cache_.emplace(node, reach_.reached(node)).first;
+    return it->second;
+  }
+  /// Whether `x` is `node` or a node it reaches.
+  bool holds(std::uint32_t node, std::uint32_t x) {
+    const auto& r = of(node);
+    return x == node || std::binary_search(r.begin(), r.end(), x);
+  }
+
+ private:
+  const NodeReach& reach_;
+  std::map<std::uint32_t, std::vector<std::uint32_t>> cache_;
+};
+
+/// RUNTIME_INPUT_IN_BAKED_SINK for each morph whose bake a runtime input reaches (root I1):
+/// one held by a value of its source, its target or its parent, or of a node one of them
+/// reaches.
+bool check_binding_times(const S::ScenePackage& pkg, const S::Composition& comp,
+                         std::span<const std::uint32_t> morphs, ir::Diagnostics& d) {
+  if (!pkg.runtime_inputs() || pkg.runtime_inputs()->size() == 0 || morphs.empty()) return true;
+  // A package whose expressions or reads do not validate is validate_expressions' to refuse,
+  // after this stage: nothing is said of it here.
+  const std::optional<std::vector<char>> input = holds_runtime_input(pkg, comp);
+  if (!input) return true;
+  ir::Diagnostics unreported;
+  const std::optional<NodeReach> node_reach = NodeReach::of(pkg, unreported);
+  if (!node_reach) return true;
+  Reach reach(*node_reach);
+  bool ok = true;
+  for (std::uint32_t node : morphs) {
+    const auto roots = bake_roots(comp, node);
+    for (std::size_t k = 0; k < roots.size(); ++k) {
+      if (roots[k] < 0) continue;
+      const std::uint32_t root = std::uint32_t(roots[k]);
+      std::string through;
+      if (!(*input)[root]) {
+        const auto& reached = reach.of(root);
+        const auto hit = std::find_if(reached.begin(), reached.end(), [&](std::uint32_t x) { return (*input)[x] != 0; });
+        if (hit == reached.end()) continue;
+        through = ", through " + name_of(comp, *hit) + ", which it reaches";
+      }
+      ok = report(d, ir::code("RUNTIME_INPUT_IN_BAKED_SINK"), comp, node,
+                  name_of(comp, node) + ": a Morph is baked at build, but its " + kRootNames[k] + " " +
+                      name_of(comp, root) + " depends on a runtime input" + through +
+                      ". Make the points, style and transform it morphs " + (k == 0 ? "from" : k == 1 ? "to" : "in") +
+                      " independent of the runtime input.");
+      break;  // one diagnostic per morph
+    }
+  }
+  return ok;
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------- validation
+
+bool check_morphs(const S::ScenePackage& pkg, ir::Diagnostics& d) {
+  const S::Composition* comp = pkg.composition();
+  const auto* nodes = comp ? comp->nodes() : nullptr;
+  const auto* bakes = pkg.baked() ? pkg.baked()->morphs() : nullptr;
+  if (nodes == nullptr) {
+    if (bakes && bakes->size()) d.add(ir::code("PACKAGE_INVALID"), "Baked.morphs names nodes of a package that has none");
+    return !(bakes && bakes->size());
+  }
+  const std::uint32_t count = nodes->size();
+  const std::uint32_t intervals =
+      comp->timing() && comp->timing()->intervals() ? comp->timing()->intervals()->size() : 0;
+  std::optional<std::vector<char>> glyph_parents;  // C3 AD9: nodes their Glyph children draw
+  auto glyph_parent = [&](std::uint32_t node) {
+    if (!glyph_parents) {
+      glyph_parents.emplace(count, 0);
+      for (std::uint32_t i = 0; i < count; ++i) {
+        const S::Node& n = *nodes->Get(i);
+        if (n.kind_type() == S::NodeKind::Glyph && n.parent() >= 0 && std::uint32_t(n.parent()) < count)
+          (*glyph_parents)[std::uint32_t(n.parent())] = 1;
+      }
+    }
+    return (*glyph_parents)[node] != 0;
+  };
+  bool ok = true;
+  const std::vector<std::uint32_t> morphs = morph_nodes(*comp);
+  for (std::uint32_t i : morphs) {
+    const S::Morph& m = *morph_of(*nodes->Get(i));
+    // Messages are built only for what is refused: this runs at every evaluator's creation.
+    auto bad = [&](const std::string& why) { return invalid(d, *comp, i, name_of(*comp, i) + ": its morph's " + why); };
+    if (m.rule() != S::MorphRule::Manim && m.rule() != S::MorphRule::Topology)
+      ok = bad("rule is not one the schema declares") && ok;
+    if (!std::isfinite(m.path_arc())) ok = bad("path arc is not finite") && ok;
+    if (m.interval() >= intervals) ok = bad("interval " + std::to_string(m.interval()) + " does not exist") && ok;
+    const std::uint32_t ends[2] = {m.source(), m.target()};
+    for (std::size_t k = 0; k < 2; ++k) {
+      if (ends[k] >= count) {
+        ok = bad(std::string(kRootNames[k]) + ", node " + std::to_string(ends[k]) + ", does not exist") && ok;
+        continue;
+      }
+      const S::Node& e = *nodes->Get(ends[k]);
+      const S::NodeKind kind = e.kind_type();
+      auto what = [&] { return std::string(kRootNames[k]) + " " + name_of(*comp, ends[k]) + " is "; };
+      if (morph_of(e))
+        ok = report(d, ir::code("MORPH_ENDPOINT"), *comp, i,
+                    name_of(*comp, i) + ": its morph's " + what() +
+                        "itself a Morph. A morph runs between two shapes that have points of their own: name the "
+                        "shape that morph ends at (its target), or the one it starts from.") &&
+             ok;
+      else if (kind != S::NodeKind::Path2D && kind != S::NodeKind::Text && kind != S::NodeKind::Equation &&
+               kind != S::NodeKind::Glyph)
+        ok = bad(what() + "a " + std::string(S::EnumNameNodeKind(kind)) + ", which has no control points to morph") &&
+             ok;
+      else if ((kind == S::NodeKind::Text || kind == S::NodeKind::Equation) && glyph_parent(ends[k]))
+        ok = bad(what() + "a " + std::string(S::EnumNameNodeKind(kind)) +
+                 " drawn by its Glyph children, which has no control points of its own; morph the glyphs") &&
+             ok;
+    }
+  }
+  // Baked.morphs (absent in the wire form): one bake per Morph node, sorted by node, which is
+  // how prepare_morph finds a node's.
+  if (bakes)
+    for (std::uint32_t k = 0; k < bakes->size(); ++k) {
+      const S::MorphBake& b = *bakes->Get(k);
+      const std::string at = "Baked.morphs[" + std::to_string(k) + "]";
+      if (b.node() >= count || !morph_of(*nodes->Get(b.node()))) {
+        d.add(ir::code("PACKAGE_INVALID"), at + ": node " + std::to_string(b.node()) + " is not a Morph");
+        ok = false;
+      } else if (k > 0 && bakes->Get(k - 1)->node() >= b.node()) {
+        ok = invalid(d, *comp, b.node(), at + " is out of order or repeated; morph bakes are sorted by node, one each") && ok;
+      } else if (b.data() == nullptr) {
+        ok = invalid(d, *comp, b.node(), at + " names no resource") && ok;
+      }
+    }
+  if (!ok) return false;
+  return check_binding_times(pkg, *comp, morphs, d);
+}
+
+// ---------------------------------------------------------------- the bake order
+
+std::optional<std::vector<std::vector<std::uint32_t>>> plan_morphs(const S::ScenePackage& pkg, ir::Diagnostics& d) {
+  std::vector<std::vector<std::uint32_t>> levels;
+  const S::Composition* comp = pkg.composition();
+  if (comp == nullptr || comp->nodes() == nullptr) return levels;
+  const auto* nodes = comp->nodes();
+  const std::uint32_t count = nodes->size();
+  const std::vector<std::uint32_t> morphs = morph_nodes(*comp);
+  if (morphs.empty()) return levels;
+  std::vector<std::int32_t> slot(count, -1);  // a Morph node's index in `morphs`
+  for (std::size_t k = 0; k < morphs.size(); ++k) slot[morphs[k]] = std::int32_t(k);
+
+  const std::optional<NodeReach> node_reach = NodeReach::of(pkg, d);
+  if (!node_reach) return std::nullopt;
+  Reach reach(*node_reach);
+
+  // Springs bake before morphs: nothing a spring's node reaches may be a morph.
+  bool ok = true;
+  if (const auto* tracks = comp->tracks())
+    for (std::uint32_t t = 0; t < tracks->size(); ++t) {
+      const S::Track& tr = *tracks->Get(t);
+      if (tr.node() >= count || !tr.clips()) continue;
+      std::int64_t spring = -1;
+      for (std::uint32_t c = 0; c < tr.clips()->size() && spring < 0; ++c)
+        if (tr.clips()->Get(c)->content_type() == S::ClipContent::Spring) spring = c;
+      if (spring < 0) continue;
+      for (std::uint32_t x : reach.of(tr.node())) {
+        if (slot[x] < 0) continue;
+        const PropertyInfo* info = property_info(tr.property());
+        ir::Diagnostic& diag = d.add(
+            ir::code("BAKE_INPUT_UNAVAILABLE"),
+            "track " + std::to_string(t) + ", clip " + std::to_string(spring) + ": the Spring on " +
+                name_of(*comp, tr.node()) + "'s " + std::string(info ? info->name : "property") + " reaches " +
+                name_of(*comp, x) + ", a Morph, through its ancestors and what their values and its own read; " +
+                "springs are baked before morphs, so the spring cannot read it");
+        diag.node_id = nodes->Get(tr.node())->id();
+        if (const auto* p = tr.clips()->Get(std::uint32_t(spring))->provenance()) {
+          if (p->file()) diag.file = p->file()->str();
+          diag.line = p->line();
+        }
+        ok = false;
+        break;
+      }
+    }
+  if (!ok) return std::nullopt;
+
+  // What each morph waits for: the morphs among its endpoints, its parent and what they reach.
+  std::vector<std::vector<std::uint32_t>> waits(morphs.size()), users(morphs.size());
+  for (std::size_t k = 0; k < morphs.size(); ++k) {
+    for (std::int64_t root : bake_roots(*comp, morphs[k])) {
+      if (root < 0 || root >= count) continue;  // an endpoint out of range is check_morphs' to refuse
+      if (slot[std::size_t(root)] >= 0) waits[k].push_back(std::uint32_t(slot[std::size_t(root)]));
+      for (std::uint32_t x : reach.of(std::uint32_t(root)))
+        if (slot[x] >= 0) waits[k].push_back(std::uint32_t(slot[x]));
+    }
+    std::sort(waits[k].begin(), waits[k].end());
+    waits[k].erase(std::unique(waits[k].begin(), waits[k].end()), waits[k].end());
+    for (std::uint32_t w : waits[k]) users[w].push_back(std::uint32_t(k));
+  }
+  std::vector<std::uint32_t> pending(morphs.size());
+  std::vector<std::uint32_t> ready;
+  for (std::size_t k = 0; k < morphs.size(); ++k) {
+    pending[k] = std::uint32_t(waits[k].size());
+    if (pending[k] == 0) ready.push_back(std::uint32_t(k));
+  }
+  std::size_t placed = 0;
+  while (!ready.empty()) {
+    std::vector<std::uint32_t> next;
+    levels.emplace_back();
+    for (std::uint32_t k : ready) {  // ascending: `ready` is filled in order of k
+      levels.back().push_back(morphs[k]);
+      ++placed;
+      for (std::uint32_t u : users[k])
+        if (--pending[u] == 0) next.push_back(u);
+    }
+    std::sort(next.begin(), next.end());
+    ready = std::move(next);
+  }
+  if (placed == morphs.size()) return levels;
+
+  // A cycle: follow waiting morphs from one that was not placed until one repeats.
+  std::uint32_t k = 0;
+  while (pending[k] == 0) ++k;
+  std::vector<std::uint32_t> walk;
+  std::vector<std::int64_t> seen_at(morphs.size(), -1);
+  while (seen_at[k] < 0) {
+    seen_at[k] = std::int64_t(walk.size());
+    walk.push_back(k);
+    for (std::uint32_t w : waits[k])
+      if (pending[w] != 0) {
+        k = w;
+        break;
+      }
+  }
+  std::vector<std::uint32_t> cycle;
+  for (std::size_t j = std::size_t(seen_at[k]); j < walk.size(); ++j) cycle.push_back(morphs[walk[j]]);
+  std::sort(cycle.begin(), cycle.end());
+  std::string names;
+  for (std::uint32_t n : cycle) names += (names.empty() ? "" : ", ") + name_of(*comp, n);
+  report(d, ir::code("EXPR_READ_CYCLE"), *comp, cycle.front(),
+         cycle.size() == 1
+             ? names + ": its morph's source, target or parent reaches the morph itself, whose geometry is baked "
+                       "from them"
+             : "these morphs wait for one another in a cycle, each one's source, target or parent reaching "
+               "another's geometry: " + names);
+  return std::nullopt;
+}
+
+// ---------------------------------------------------------------- the bake
+
+namespace {
+
+struct Endpoint {
+  std::vector<double> points;  // Manim's layout, in the morph's parent space
+  std::array<double, kStyle> style{};
+};
+
+/// Node `x` of `scene` as an endpoint of the morph `node`.
+bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const EvaluatedScene& scene,
+                   std::uint32_t node, std::uint32_t x, const char* which, Endpoint& out, ir::Diagnostics& d) {
+  const EvaluatedNode& n = scene.nodes[x];
+  const std::string what = name_of(comp, node) + ": its morph's " + which + " " + name_of(comp, x);
+  curve::PathD path;
+  switch (n.geometry.kind) {
+    case NodeGeometry::Kind::Path:
+      if (n.geometry.path) {
+        if (!n.geometry.path->complete)
+          return report(d, ir::code("PLOT_UNRESOLVED"), comp, node,
+                        what + " is a curve whose sampling did not resolve at the morph's instant");
+        path = {n.geometry.path->verbs, n.geometry.path->points};
+      }
+      break;
+    case NodeGeometry::Kind::PathResource: {
+      const auto bytes = e.resource(n.geometry.resource);
+      if (!bytes) return invalid(d, comp, node, what + " names a path resource the package does not hold");
+      const EvaluatedPath p = evaluated_path(*flatbuffers::GetRoot<S::PathData>(bytes->data()));
+      path = {p.verbs, p.points};
+      break;
+    }
+    default: return invalid(d, comp, node, what + " has no control points to morph");
+  }
+  // Into the morph's parent space: the endpoint's world, then the inverse of the parent's.
+  const std::int32_t parent = comp.nodes()->Get(node)->parent();
+  const Mat4 m = parent < 0 ? n.world : multiply(inverse(scene.nodes[std::size_t(parent)].world), n.world);
+  const std::array<double, 6> a = affine2(m);
+  for (std::size_t k = 0; k + 1 < path.points.size(); k += 2) {
+    const double px = path.points[k], py = path.points[k + 1];
+    path.points[k] = a[0] * px + a[2] * py + a[4];
+    path.points[k + 1] = a[1] * px + a[3] * py + a[5];
+  }
+  for (double v : path.points)
+    if (!std::isfinite(v))
+      return invalid(d, comp, node,
+                     what + " has no finite place in the morph's parent space at the morph's instant: a point or "
+                            "its transform is not finite, or the parent's transform cannot be inverted there");
+  out.points = curve::manim_points(path);
+  const std::array<double, 4>& fill = n[S::PropertyId::FillColor];
+  const std::array<double, 4>& stroke = n[S::PropertyId::StrokeColor];
+  out.style = {fill[0], fill[1], fill[2], n[S::PropertyId::FillOpacity][0], stroke[0], stroke[1], stroke[2],
+               n[S::PropertyId::StrokeOpacity][0], n[S::PropertyId::StrokeWidth][0]};
+  for (double v : out.style)
+    if (!std::isfinite(v))
+      return invalid(d, comp, node, what + " has a fill or stroke value that is not finite at the morph's instant");
+  return true;
+}
+
+}  // namespace
+
+std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package, std::span<const std::uint32_t> level,
+                                                   ir::Diagnostics& d) {
+  std::vector<MorphBaked> out;
+  if (level.empty()) return out;
+  // No runtime input reaches what is sampled (check_morphs, which creating the evaluator runs
+  // again), so the slots' defaults stand for any values.
+  const auto e = SceneEvaluator::create(package, d);
+  if (!e) return std::nullopt;
+  const S::ScenePackage& pkg = *package.package();
+  const S::Composition& comp = *pkg.composition();
+  const auto* nodes = comp.nodes();
+  const auto* solved = pkg.baked() ? pkg.baked()->solved() : nullptr;
+
+  struct Sample {
+    std::int64_t t = 0;
+    InstantState state = InstantState::LeftLimit;
+    std::uint32_t k = 0, end = 0;  // the morph (index in `level`) and which endpoint
+    std::uint32_t node = 0;        // the endpoint
+  };
+  std::vector<Sample> samples;
+  for (std::uint32_t k = 0; k < level.size(); ++k) {
+    const S::Morph* m = level[k] < nodes->size() ? morph_of(*nodes->Get(level[k])) : nullptr;
+    if (m == nullptr || solved == nullptr || m->interval() >= solved->size()) {
+      d.add(ir::code("PACKAGE_INVALID"), "node " + std::to_string(level[k]) + " is not a Morph on a solved interval");
+      return std::nullopt;
+    }
+    const S::SolvedInterval& span = *solved->Get(m->interval());
+    // The source before activation at the start, the target in the left limit of the end.
+    samples.push_back({e->grid().frame_start(span.start()), InstantState::StepsApplied, k, 0, m->source()});
+    samples.push_back({e->grid().frame_start(span.end()), InstantState::LeftLimit, k, 1, m->target()});
+  }
+  // One evaluation per instant and state, shared by every morph that samples it.
+  std::stable_sort(samples.begin(), samples.end(), [](const Sample& a, const Sample& b) {
+    return std::tuple(a.t, a.state) < std::tuple(b.t, b.state);
+  });
+  std::vector<std::array<Endpoint, 2>> ends(level.size());
+  // For the ties a state holds (below): what reaches what, and nodes by id. Made at the first.
+  std::optional<NodeReach> node_reach;
+  std::optional<Reach> reach;
+  std::unordered_map<std::uint64_t, std::uint32_t> by_id;
+  bool ok = true;
+  for (std::size_t i = 0; i < samples.size();) {
+    // A state before activation may hold a property through two writers neither of which
+    // comes before the other (scene.h evaluate_in): its value is then one of the two, and a
+    // morph whose sample depends on it is refused. A tie nothing sampled depends on is not
+    // this stage's to judge.
+    ir::Diagnostics held;
+    const EvaluatedScene scene = e->evaluate_in(samples[i].t, samples[i].state, held);
+    std::vector<std::pair<std::uint32_t, const ir::Diagnostic*>> ties;  // the node tied, by index
+    for (const ir::Diagnostic& x : held.items()) {
+      if (by_id.empty())
+        for (std::uint32_t n = 0; n < nodes->size(); ++n) by_id.emplace(nodes->Get(n)->id(), n);
+      const auto at = by_id.find(x.node_id);
+      if (x.code->code != "AMBIGUOUS_PREDECESSOR" || at == by_id.end()) {  // not a tie of a node: as it is
+        d.add(*x.code, x.message) = x;
+        ok = false;
+        continue;
+      }
+      ties.emplace_back(at->second, &x);
+    }
+    if (!ties.empty() && !reach) {
+      node_reach = NodeReach::of(pkg, d);
+      if (!node_reach) return std::nullopt;
+      reach.emplace(*node_reach);
+    }
+    std::size_t j = i;
+    for (; j < samples.size() && samples[j].t == samples[i].t && samples[j].state == samples[i].state; ++j) {
+      const Sample& s = samples[j];
+      const std::uint32_t node = level[s.k];
+      const std::int32_t parent = nodes->Get(node)->parent();
+      // What this sample takes: the endpoint and the morph's parent, with all they reach; and
+      // the morph's own node.
+      const ir::Diagnostic* tie = nullptr;
+      for (const auto& [x, diagnostic] : ties)
+        if (x == node || reach->holds(s.node, x) || (parent >= 0 && reach->holds(std::uint32_t(parent), x))) {
+          tie = diagnostic;
+          break;
+        }
+      if (tie) {
+        ir::Diagnostic& out = d.add(*tie->code, name_of(comp, node) + ": its morph's " + kRootNames[s.end] + " " +
+                                                    name_of(comp, s.node) + " is taken at frame " +
+                                                    std::to_string(e->grid().frame_at(s.t)) +
+                                                    (s.state == InstantState::StepsApplied
+                                                         ? ", before what starts there"
+                                                         : ", in the left limit of that instant") +
+                                                    ", where a value it depends on is not decided: " + tie->message);
+        out.node_id = tie->node_id;
+        out.file = tie->file;
+        out.line = tie->line;
+        ok = false;
+        continue;
+      }
+      ok = take_endpoint(*e, comp, scene, node, s.node, kRootNames[s.end], ends[s.k][s.end], d) && ok;
+    }
+    i = j;
+  }
+  if (!ok) return std::nullopt;
+
+  for (std::uint32_t k = 0; k < level.size(); ++k) {
+    const S::Morph& m = *morph_of(*nodes->Get(level[k]));
+    curve::Aligned aligned;
+    try {
+      aligned = curve::align(ends[k][0].points, ends[k][1].points,
+                             m.rule() == S::MorphRule::Topology ? curve::MorphRule::Topology : curve::MorphRule::Manim);
+    } catch (const std::invalid_argument& error) {
+      invalid(d, comp, level[k], name_of(comp, level[k]) + ": its endpoints do not align (" + error.what() + ")");
+      return std::nullopt;
+    }
+    const std::vector<double> source_style(ends[k][0].style.begin(), ends[k][0].style.end());
+    const std::vector<double> target_style(ends[k][1].style.begin(), ends[k][1].style.end());
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.ForceDefaults(true);
+    fbb.Finish(S::CreateMorphDataDirect(fbb, &aligned.verbs, &aligned.source, &aligned.target, &source_style,
+                                        &target_style));
+    out.push_back({level[k], {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()}});
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- evaluation
+
+struct MorphPrep::Data {
+  curve::Aligned aligned;
+  std::array<double, kStyle> source_style{}, target_style{};
+  bool arc = false;     // along an arc of `path_arc`, else Manim's straight path
+  double path_arc = 0;
+  double tan_half = 0;  // tan(path_arc / 2)
+  // The last path drawn: a morph rests at its source and at its target for most of a scene.
+  struct Last {
+    std::mutex mutex;
+    bool set = false;
+    double p = 0;
+    std::shared_ptr<const EvaluatedPath> path;
+  };
+  mutable Last last;
+};
+
+namespace {
+
+// Manim's STRAIGHT_PATH_THRESHOLD: below it path_along_arc is the straight path.
+constexpr double kStraightPathThreshold = 0.01;
+constexpr double kPi = 3.141592653589793;  // numpy.pi
+
+// Ported from Manim Community 0.20.1, manim/utils/paths.py path_along_arc with the axis OUT
+// (MANIM_LICENSE beside this file): each point moves on a circular arc of `path_arc` radians
+// from its source to its target.
+//   vects = end - start;  centers = start + 0.5 * vects
+//   if arc_angle != pi: centers += cross(OUT, vects / 2.0) / tan(arc_angle / 2)
+//   result = centers + dot(start - centers, rotation_matrix(alpha * arc_angle, OUT).T)
+// In the plane cross(OUT, v) is (0 - v.y, v.x) and the rotation's rows are (cos, -sin) and
+// (sin, cos). Changed: the tangent is sin / cos of the half angle and the rotation's entries
+// are cos and sin of the angle themselves, where Manim calls numpy.tan and builds the matrix
+// through SciPy's quaternion; the products of the dot are summed left to right.
+std::vector<double> along_arc(const MorphPrep::Data& data, double alpha) {
+  const std::vector<double>& start = data.aligned.source;
+  const std::vector<double>& end = data.aligned.target;
+  const double angle = alpha * data.path_arc;
+  const double c = lcos(angle), s = lsin(angle);
+  std::vector<double> out(start.size());
+  for (std::size_t k = 0; k + 1 < start.size(); k += 2) {
+    const double vx = end[k] - start[k], vy = end[k + 1] - start[k + 1];
+    double cx = start[k] + 0.5 * vx, cy = start[k + 1] + 0.5 * vy;
+    if (data.path_arc != kPi) {
+      cx = cx + (0.0 - vy / 2.0) / data.tan_half;
+      cy = cy + (vx / 2.0) / data.tan_half;
+    }
+    const double dx = start[k] - cx, dy = start[k + 1] - cy;
+    out[k] = cx + (dx * c + dy * (0.0 - s));
+    out[k + 1] = cy + (dx * s + dy * c);
+  }
+  return out;
+}
+
+}  // namespace
+
+bool prepare_morph(const ir::Container& package, std::uint32_t node, const S::Morph& morph, MorphPrep& out,
+                   const std::string& name, ir::Diagnostics& diagnostics) {
+  out = {};
+  const S::ScenePackage& pkg = *package.package();
+  const S::Composition& comp = *pkg.composition();
+  // The node's bake, by node (check_morphs holds Baked.morphs sorted). None: the build's own
+  // evaluator, before this morph's level is baked.
+  const auto* bakes = pkg.baked() ? pkg.baked()->morphs() : nullptr;
+  const S::MorphBake* bake = nullptr;
+  for (std::uint32_t lo = 0, hi = bakes ? bakes->size() : 0; lo < hi;) {
+    const std::uint32_t mid = lo + (hi - lo) / 2;
+    const S::MorphBake* b = bakes->Get(mid);
+    if (b->node() == node) {
+      bake = b;
+      break;
+    }
+    if (b->node() < node)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  if (bake == nullptr) return true;
+  auto bad = [&](const std::string& why) { return invalid(diagnostics, comp, node, name + ": its morph bake " + why); };
+  if (bake->data() == nullptr || bake->data()->index() >= package.resources.size())
+    return bad("names a resource that is missing or out of range");
+  const auto bytes = package.resource(bake->data()->index());
+  flatbuffers::Verifier verifier(bytes.data(), bytes.size());
+  if (!verifier.VerifyBuffer<S::MorphData>(nullptr)) return bad("is not a MorphData buffer");
+  const auto* data = flatbuffers::GetRoot<S::MorphData>(bytes.data());
+  auto size = [](const auto* v) { return v ? std::size_t(v->size()) : std::size_t(0); };
+  std::size_t used = 0;
+  if (data->verbs())
+    for (std::uint8_t v : *data->verbs()) {
+      switch (S::PathVerb(v)) {
+        case S::PathVerb::MoveTo:
+        case S::PathVerb::LineTo: used += 1; break;
+        case S::PathVerb::QuadTo: used += 2; break;
+        case S::PathVerb::CubicTo: used += 3; break;
+        case S::PathVerb::Close: break;
+        default: return bad("holds a verb no path has");
+      }
+    }
+  if (size(data->verbs()) && S::PathVerb(data->verbs()->Get(0)) != S::PathVerb::MoveTo)
+    return bad("does not begin with a MoveTo");
+  if (size(data->source_points()) != 2 * used || size(data->target_points()) != 2 * used)
+    return bad("has verbs and points that disagree");
+  if (size(data->source_style()) != kStyle || size(data->target_style()) != kStyle)
+    return bad("does not hold 9 style values for each end");
+  auto prep = std::make_shared<MorphPrep::Data>();
+  if (data->verbs()) prep->aligned.verbs.assign(data->verbs()->begin(), data->verbs()->end());
+  if (data->source_points()) prep->aligned.source.assign(data->source_points()->begin(), data->source_points()->end());
+  if (data->target_points()) prep->aligned.target.assign(data->target_points()->begin(), data->target_points()->end());
+  std::copy(data->source_style()->begin(), data->source_style()->end(), prep->source_style.begin());
+  std::copy(data->target_style()->begin(), data->target_style()->end(), prep->target_style.begin());
+  prep->path_arc = morph.path_arc();
+  prep->arc = std::fabs(prep->path_arc) >= kStraightPathThreshold;  // finite: check_morphs
+  if (prep->arc) {
+    const double half = prep->path_arc / 2;
+    prep->tan_half = lsin(half) / lcos(half);
+  }
+  out.data = std::move(prep);
+  return true;
+}
+
+std::shared_ptr<const EvaluatedPath> morph_at(const MorphPrep& prep, EvaluatedNode& node) {
+  static const std::shared_ptr<const EvaluatedPath> nothing = std::make_shared<const EvaluatedPath>();
+  const double p = node[S::PropertyId::MorphProgress][0];
+  if (!prep.data || !std::isfinite(p)) return nothing;
+  const MorphPrep::Data& data = *prep.data;
+  // The style, interpolated as the straight path interpolates points: the source's at 0 and
+  // the target's at 1 exactly.
+  std::array<double, kStyle> style;
+  for (std::size_t k = 0; k < kStyle; ++k) style[k] = (1 - p) * data.source_style[k] + p * data.target_style[k];
+  auto& props = node.properties;
+  std::copy_n(style.begin(), 3, props[std::size_t(S::PropertyId::FillColor)].begin());
+  props[std::size_t(S::PropertyId::FillOpacity)][0] = style[3];
+  std::copy_n(style.begin() + 4, 3, props[std::size_t(S::PropertyId::StrokeColor)].begin());
+  props[std::size_t(S::PropertyId::StrokeOpacity)][0] = style[7];
+  props[std::size_t(S::PropertyId::StrokeWidth)][0] = style[8];
+  {
+    std::lock_guard lock(data.last.mutex);
+    if (data.last.set && std::bit_cast<std::uint64_t>(data.last.p) == std::bit_cast<std::uint64_t>(p))
+      return data.last.path;
+  }
+  auto path = std::make_shared<EvaluatedPath>();
+  path->verbs = data.aligned.verbs;
+  path->points = data.arc ? along_arc(data, p) : curve::morph_points(data.aligned, p);
+  std::lock_guard lock(data.last.mutex);
+  data.last.set = true;
+  data.last.p = p;
+  data.last.path = path;
+  return path;
+}
 
 }  // namespace palladion::eval

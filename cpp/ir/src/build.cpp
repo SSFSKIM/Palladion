@@ -6,6 +6,7 @@
 #include <numeric>
 
 #include "palladion/eval/bake.h"
+#include "palladion/eval/morph_bake.h"
 #include "palladion/eval/resources.h"
 #include "palladion/eval/time.h"
 #include "palladion/eval/timing.h"
@@ -111,7 +112,7 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
     const schema::Baked* baked = pkg.baked();
     if (count(pkg.entities()) ||
         (baked && (count(baked->solved()) || count(baked->resolved_from()) || count(baked->tracks()) ||
-                   count(baked->typeset()) || count(baked->layout())))) {
+                   count(baked->typeset()) || count(baked->layout()) || count(baked->morphs())))) {
       invalid(diagnostics, "the wire carries baked results or an entity table, which only the build writes (FD4)");
       return std::nullopt;
     }
@@ -273,6 +274,79 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads)
   return true;
 }
 
+namespace {
+
+/// The package as built so far, closed as finish() closes it (resources hashed, sorted by
+/// hash and merged, every reference rewritten), for a stage that evaluates the scene.
+/// `build` keeps its resource indices.
+std::optional<std::vector<std::uint8_t>> closed_so_far(PackageBuild& build, Diagnostics& diagnostics) {
+  const std::size_t count = build.resource_count();
+  std::vector<Hash> hashes(count);
+  for (std::size_t i = 0; i < count; ++i) hashes[i] = blake3(build.resource(std::uint32_t(i)));
+  std::vector<std::uint32_t> order(count);
+  std::iota(order.begin(), order.end(), 0u);
+  std::stable_sort(order.begin(), order.end(), [&](auto a, auto b) { return hashes[a] < hashes[b]; });
+  std::vector<std::uint32_t> remap(count);
+  std::unique_ptr<schema::ScenePackageT> copy(build.view().UnPack());
+  copy->resources.clear();
+  std::vector<std::span<const std::uint8_t>> resources;
+  std::vector<Hash> sorted_hashes;
+  for (std::uint32_t old : order) {
+    if (sorted_hashes.empty() || sorted_hashes.back() != hashes[old]) {
+      auto entry = std::make_unique<schema::ResourceEntryT>();
+      entry->hash = std::make_unique<schema::Hash256>(flatbuffers::span<const std::uint8_t, 32>(hashes[old].bytes));
+      entry->size = build.resource(old).size();
+      copy->resources.push_back(std::move(entry));
+      resources.push_back(build.resource(old));
+      sorted_hashes.push_back(hashes[old]);
+    }
+    remap[old] = std::uint32_t(sorted_hashes.size() - 1);
+  }
+  std::vector<std::uint8_t> ir = pack(*copy, 0);
+  bool refs_ok = true;
+  each_resource_ref(ir, [&](std::uint32_t& index) {
+    if (index >= count) {
+      refs_ok = false;
+      return;
+    }
+    index = remap[index];
+  });
+  if (!refs_ok) {
+    invalid(diagnostics, "a resource reference is out of range");
+    return std::nullopt;
+  }
+  const Hash hash = package_hash(canonical_hash(*schema::GetScenePackage(ir.data())));
+  return serialize_container(ir, resources, sorted_hashes, kFlagBuilt, hash);
+}
+
+}  // namespace
+
+bool morph_stage(PackageBuild& build, Diagnostics& diagnostics) {
+  // Level by level (morph_bake.h): each level's endpoints are sampled on an evaluator of the
+  // package with every earlier level baked.
+  const auto levels = eval::plan_morphs(build.view(), diagnostics);
+  if (!levels) return false;
+  if (!levels->empty()) baked(build).morphs.clear();
+  for (const std::vector<std::uint32_t>& level : *levels) {
+    const auto file = closed_so_far(build, diagnostics);
+    if (!file) return false;
+    std::optional<Container> package = parse_container(*file, Verify::Structure, diagnostics);
+    if (!package) return false;
+    package->verified = Verify::Full;  // its hashes were computed from these bytes just now
+    auto bakes = eval::bake_morphs(*package, level, diagnostics);
+    if (!bakes) return false;
+    auto& out = baked(build).morphs;
+    for (eval::MorphBaked& b : *bakes) {
+      auto m = std::make_unique<schema::MorphBakeT>();
+      m->node = b.node;
+      m->data = std::make_unique<schema::ResourceRef>(build.add_resource(std::move(b.data)));
+      out.push_back(std::move(m));
+    }
+    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a->node < b->node; });
+  }
+  return true;
+}
+
 bool entity_stage(PackageBuild& build, Diagnostics& diagnostics) {
   schema::ScenePackageT& pkg = build.object();
   pkg.entities.clear();
@@ -307,6 +381,7 @@ std::optional<BuiltPackage> build_package(std::span<const std::uint8_t> wire, Di
   if (!solve_stage(*build, diagnostics)) return std::nullopt;
   if (!resolve_stage(*build, diagnostics)) return std::nullopt;
   if (!bake_stage(*build, diagnostics, options.threads)) return std::nullopt;
+  if (!morph_stage(*build, diagnostics)) return std::nullopt;
   if (!entity_stage(*build, diagnostics)) return std::nullopt;
   return build->finish(diagnostics);
 }

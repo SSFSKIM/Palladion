@@ -1,0 +1,884 @@
+// C3 V2's morph on built packages (composite AD8): the build's morph stage bakes each Morph's
+// endpoints, aligned by curve::align, in the order of what they reach; the evaluator
+// interpolates points (straight, or along Manim's arc) and style by MorphProgress; and the
+// refusals, each by its code.
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <cmath>
+#include <functional>
+#include <limits>
+#include <map>
+#include <string>
+
+#include "palladion/curve/morph.h"
+#include "palladion/curve/shape_key.h"
+#include "palladion/eval/morph_bake.h"
+#include "scene_build.h"
+
+namespace palladion::eval::test {
+namespace {
+
+using P = S::PropertyId;
+using C = S::ReadChannel;
+using V = S::PathVerb;
+
+E read(Package& s, std::uint32_t node, C channel, std::uint32_t component, P property = P::Translation) {
+  auto r = std::make_unique<S::ReadT>();
+  r->node = node;
+  r->channel = channel;
+  r->property = property;
+  r->component = component;
+  s.pkg->composition->reads.push_back(std::move(r));
+  return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+}
+
+std::uint32_t tracker(Package& s) {
+  S::NodeKindUnion k;
+  k.Set(S::TrackerT{});
+  return s.add(std::move(k), 0, "Tracker");
+}
+
+/// A Morph path from `source` to `target` over `interval`.
+std::uint32_t morph(Package& s, std::uint32_t parent, std::uint32_t source, std::uint32_t target,
+                    std::uint32_t interval, double path_arc = 0, S::MorphRule rule = S::MorphRule::Manim) {
+  S::MorphT m;
+  m.source = source;
+  m.target = target;
+  m.interval = interval;
+  m.path_arc = path_arc;
+  m.rule = rule;
+  S::Path2DT p;
+  p.source.Set(std::move(m));
+  S::NodeKindUnion k;
+  k.Set(std::move(p));
+  return s.add(std::move(k), parent, "Morph");
+}
+
+void style(Package& s, std::uint32_t node, std::array<double, 3> fill, double fill_opacity,
+           std::array<double, 3> stroke, double stroke_opacity, double width) {
+  s.base(node, P::FillColor, constant({fill[0], fill[1], fill[2]}));
+  s.base(node, P::FillOpacity, constant({fill_opacity}));
+  s.base(node, P::StrokeColor, constant({stroke[0], stroke[1], stroke[2]}));
+  s.base(node, P::StrokeOpacity, constant({stroke_opacity}));
+  s.base(node, P::StrokeWidth, constant({width}));
+}
+
+// The shapes, as paths and as the resources that hold them.
+const curve::PathD kSquare{{0, 1, 1, 1, 4}, {-1, -1, 1, -1, 1, 1, -1, 1}};
+const curve::PathD kTriangle{{0, 1, 1, 4}, {0, 0, 2, 0, 1, 2}};
+// A square ring: the outer contour and a hole wound the other way.
+const curve::PathD kRing{{0, 1, 1, 1, 4, 0, 1, 1, 1, 4},
+                         {-2, -2, 2, -2, 2, 2, -2, 2, -1, -1, -1, 1, 1, 1, 1, -1}};
+
+std::vector<std::uint8_t> data_of(const curve::PathD& p) {
+  std::vector<V> verbs;
+  for (std::uint8_t v : p.verbs) verbs.push_back(V(v));
+  return path_data(verbs, p.points);
+}
+curve::PathD moved(curve::PathD p, double sx, double sy, double tx, double ty) {
+  for (std::size_t k = 0; k + 1 < p.points.size(); k += 2) {
+    p.points[k] = sx * p.points[k] + tx;
+    p.points[k + 1] = sy * p.points[k + 1] + ty;
+  }
+  return p;
+}
+curve::Aligned aligned(const curve::PathD& source, const curve::PathD& target,
+                       curve::MorphRule rule = curve::MorphRule::Manim) {
+  return curve::align(curve::manim_points(source), curve::manim_points(target), rule);
+}
+
+double max_diff(const std::vector<double>& a, const std::vector<double>& b) {
+  if (a.size() != b.size()) return INFINITY;
+  double m = 0;
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    if (!std::isfinite(a[i]) || !std::isfinite(b[i])) return INFINITY;
+    m = std::max(m, std::fabs(a[i] - b[i]));
+  }
+  return m;
+}
+
+std::vector<double> through(const Mat4& m, std::vector<double> points) {
+  for (std::size_t k = 0; k + 1 < points.size(); k += 2) {
+    const double x = points[k], y = points[k + 1];
+    points[k] = m[0] * x + m[4] * y + m[12];
+    points[k + 1] = m[1] * x + m[5] * y + m[13];
+  }
+  return points;
+}
+
+const EvaluatedPath& geometry(const EvaluatedScene& s, std::uint32_t node) {
+  static const EvaluatedPath none;
+  const auto& g = s.nodes[node].geometry;
+  EXPECT_EQ(g.kind, NodeGeometry::Kind::Path);
+  EXPECT_TRUE(g.path);
+  return g.path ? *g.path : none;
+}
+
+/// A Morph node's bake as the built package holds it.
+struct Bake {
+  std::vector<std::uint8_t> verbs;
+  std::vector<double> source, target, source_style, target_style;
+};
+std::optional<Bake> bake_of(const Built& b, std::uint32_t node) {
+  const S::Baked* baked = b.container->package()->baked();
+  if (!baked || !baked->morphs()) return std::nullopt;
+  for (const S::MorphBake* m : *baked->morphs()) {
+    if (m->node() != node) continue;
+    const auto* d = flatbuffers::GetRoot<S::MorphData>(b.container->resource(m->data()->index()).data());
+    Bake out;
+    out.verbs.assign(d->verbs()->begin(), d->verbs()->end());
+    out.source.assign(d->source_points()->begin(), d->source_points()->end());
+    out.target.assign(d->target_points()->begin(), d->target_points()->end());
+    out.source_style.assign(d->source_style()->begin(), d->source_style()->end());
+    out.target_style.assign(d->target_style()->begin(), d->target_style()->end());
+    return out;
+  }
+  return std::nullopt;
+}
+
+ir::Diagnostics refused(Package& s) {
+  ir::Diagnostics d;
+  EXPECT_FALSE(ir::build_package(s.wire(), d));
+  return d;
+}
+
+/// K1's stages by hand, with the places other stages take: `layout` after the tracks are
+/// resolved (K9's), the morph stage unless `morphs` is off, and `last` before the package is
+/// closed. Nothing on a failed stage, with its diagnostics in `d`.
+struct Stages {
+  std::function<void(ir::PackageBuild&)> layout;
+  bool morphs = true;
+  std::function<void(ir::PackageBuild&)> last;
+};
+std::unique_ptr<Built> build_staged(Package& p, const Stages& stages, ir::Diagnostics& d) {
+  const std::vector<std::uint8_t> wire = p.wire();
+  auto pb = ir::PackageBuild::from_wire(wire, d);
+  if (!pb || !ir::validate_stage(*pb, d) || !ir::solve_stage(*pb, d) || !ir::resolve_stage(*pb, d)) return nullptr;
+  if (stages.layout) stages.layout(*pb);
+  if (!ir::bake_stage(*pb, d) || (stages.morphs && !ir::morph_stage(*pb, d)) || !ir::entity_stage(*pb, d))
+    return nullptr;
+  if (stages.last) stages.last(*pb);
+  auto built = pb->finish(d);
+  if (!built) return nullptr;
+  auto out = std::make_unique<Built>();
+  out->file = std::move(built->file);
+  out->container = ir::parse_container(out->file, ir::Verify::Full, d);
+  return out->container ? std::move(out) : nullptr;
+}
+
+/// A square that morphs into a ring over frames 5 to 25, both with a style, progress 0 to 1.
+struct SquareToRing {
+  Package s;
+  std::uint32_t a = 0, z = 0, m = 0, iv = 0;
+  explicit SquareToRing(S::MorphRule rule = S::MorphRule::Manim, double path_arc = 0) {
+    iv = s.frames(20);
+    s.t().root = s.seq({s.frames(5), iv, s.frames(5)});
+    a = s.path(0, data_of(kSquare));
+    z = s.path(0, data_of(kRing));
+    style(s, a, {1, 0, 0}, 1, {0, 0, 1}, 1, 0.04);
+    style(s, z, {0, 1, 0}, 0.5, {1, 1, 0}, 0.5, 0.12);
+    m = morph(s, 0, a, z, iv, path_arc, rule);
+    s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+  }
+};
+
+// The aligned arrays the build bakes are curve::align's on the same endpoints, bit for bit,
+// under both rules, with each endpoint's nine style values.
+TEST(Morph, TheBuildBakesCurveAlignOnItsEndpoints) {
+  for (const S::MorphRule rule : {S::MorphRule::Manim, S::MorphRule::Topology}) {
+    SCOPED_TRACE(S::EnumNameMorphRule(rule));
+    SquareToRing f(rule);
+    auto built = build(f.s);
+    ASSERT_TRUE(built);
+    const auto bake = bake_of(*built, f.m);
+    ASSERT_TRUE(bake);
+    const curve::Aligned want = aligned(
+        kSquare, kRing, rule == S::MorphRule::Topology ? curve::MorphRule::Topology : curve::MorphRule::Manim);
+    EXPECT_EQ(bake->verbs, want.verbs);
+    EXPECT_EQ(bake->source, want.source);
+    EXPECT_EQ(bake->target, want.target);
+    EXPECT_GT(bake->source.size(), kSquare.points.size());  // the square's curves were subdivided or paired
+    EXPECT_EQ(bake->source_style, (std::vector<double>{1, 0, 0, 1, 0, 0, 1, 1, 0.04}));
+    EXPECT_EQ(bake->target_style, (std::vector<double>{0, 1, 0, 0.5, 1, 1, 0, 0.5, 0.12}));
+    EXPECT_EQ(built->container->package()->baked()->morphs()->size(), 1u);
+  }
+}
+
+TEST(Morph, InterpolatesPointsAndStyleAndRenders) {
+  SquareToRing f;
+  auto built = build(f.s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const curve::Aligned want = aligned(kSquare, kRing);
+  // Before the interval and at its start: the aligned source, one-point subpaths included.
+  for (const std::int64_t frame : {0, 5}) {
+    const EvaluatedScene scene = e->evaluate(frame * f.s.frame);
+    EXPECT_EQ(geometry(scene, f.m).verbs, want.verbs);
+    EXPECT_EQ(geometry(scene, f.m).points, want.source);
+    EXPECT_EQ(scene.nodes[f.m][P::FillColor][0], 1);
+    EXPECT_EQ(scene.nodes[f.m][P::StrokeWidth][0], 0.04);
+  }
+  // Halfway: Manim's straight path, and the style halfway in encoded sRGB.
+  const EvaluatedScene half = e->evaluate(15 * f.s.frame);
+  EXPECT_EQ(geometry(half, f.m).verbs, want.verbs);
+  EXPECT_EQ(geometry(half, f.m).points, curve::morph_points(want, 0.5));
+  const EvaluatedNode& n = half.nodes[f.m];
+  EXPECT_EQ((std::array<double, 3>{n[P::FillColor][0], n[P::FillColor][1], n[P::FillColor][2]}),
+            (std::array<double, 3>{0.5, 0.5, 0}));
+  EXPECT_EQ(n[P::FillOpacity][0], 0.75);
+  EXPECT_EQ((std::array<double, 3>{n[P::StrokeColor][0], n[P::StrokeColor][1], n[P::StrokeColor][2]}),
+            (std::array<double, 3>{0.5, 0.5, 0.5}));
+  EXPECT_EQ(n[P::StrokeOpacity][0], 0.75);
+  EXPECT_DOUBLE_EQ(n[P::StrokeWidth][0], 0.08);
+  double right = -INFINITY;  // the bounds are those of the morphed points
+  for (std::size_t k = 0; k < geometry(half, f.m).points.size(); k += 2) right = std::max(right, geometry(half, f.m).points[k]);
+  EXPECT_EQ(n.bounds.max[0], right);
+  EXPECT_GT(right, 1);
+  EXPECT_LT(right, 2);
+  // At the end and held after it: the aligned target, the one path while nothing changes.
+  const EvaluatedScene end = e->evaluate(25 * f.s.frame), later = e->evaluate(28 * f.s.frame);
+  EXPECT_EQ(geometry(end, f.m).points, want.target);
+  EXPECT_EQ(end.nodes[f.m].geometry.path, later.nodes[f.m].geometry.path);
+  EXPECT_EQ(end.nodes[f.m][P::FillOpacity][0], 0.5);
+  // It renders: the frame draws the morph inline under the aligned verbs, as a fill and a
+  // stroke in the interpolated style.
+  const auto bytes = snapshot_of(*e, 15, 2);
+  ASSERT_FALSE(bytes.empty());
+  int fills = 0, strokes = 0;
+  for (const S::Draw2D* draw : *root(bytes).overlay()->steps()->Get(0)->draws()) {
+    const S::InlinePath* inline_path = draw->geometry_as_InlinePath();
+    if (!inline_path) continue;
+    EXPECT_EQ(std::vector<std::uint8_t>(inline_path->verbs()->begin(), inline_path->verbs()->end()), want.verbs);
+    const S::Vec4f& c = *draw->paint_as_SolidPaint()->color();
+    if (draw->stroke()) {
+      ++strokes;
+      EXPECT_FLOAT_EQ(draw->stroke()->width(), 0.08f);
+      EXPECT_FLOAT_EQ(c.x(), 0.5f);
+      EXPECT_FLOAT_EQ(c.z(), 0.5f);
+    } else {
+      ++fills;
+      EXPECT_FLOAT_EQ(c.x(), 0.5f);
+      EXPECT_FLOAT_EQ(c.y(), 0.5f);
+      EXPECT_FLOAT_EQ(c.z(), 0.0f);
+    }
+  }
+  EXPECT_EQ(fills, 1);
+  EXPECT_EQ(strokes, 1);
+}
+
+TEST(Morph, AProgressThatIsNotFiniteDrawsNothing) {
+  SquareToRing f;
+  f.s.pkg->composition->tracks.clear();
+  f.s.base(f.m, P::MorphProgress, constant({std::numeric_limits<double>::quiet_NaN()}));
+  auto built = build(f.s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene scene = e->evaluate(0);
+  EXPECT_TRUE(geometry(scene, f.m).verbs.empty());
+  EXPECT_TRUE(scene.nodes[f.m].bounds.empty());
+  EXPECT_FALSE(snapshot_of(*e, 0).empty());
+}
+
+// The endpoints are expressed in the morph node's parent space: under whatever transforms the
+// source, the target and the morph's parent carry, the morph draws where the source is drawn
+// at progress 0 and where the target is drawn at progress 1.
+TEST(Morph, TheEndpointsAreTakenIntoTheMorphsParentSpace) {
+  Package s;
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv, s.frames(2)});
+  const auto g1 = s.group(), g2 = s.group();
+  s.base(g1, P::Translation, constant({3, 1, 0}));
+  s.base(g1, P::Scale, constant({2, 2, 1}));
+  s.base(g2, P::Translation, constant({-1, 0.5, 0}));
+  s.base(g2, P::Scale, constant({0.5, 0.25, 1}));
+  s.base(g2, P::Angle, constant({0.3}));
+  const auto a = s.path(g1, data_of(kSquare));
+  const auto z = s.path(0, data_of(kTriangle));
+  s.base(z, P::Translation, constant({0, 2, 0}));
+  const auto m = morph(s, g2, a, z, iv);
+  s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const curve::Aligned world = aligned(moved(kSquare, 2, 2, 3, 1), moved(kTriangle, 1, 1, 0, 2));
+  const EvaluatedScene at0 = e->evaluate(0), at1 = e->evaluate(10 * s.frame);
+  EXPECT_EQ(geometry(at0, m).verbs, world.verbs);
+  EXPECT_LE(max_diff(through(at0.nodes[m].world, geometry(at0, m).points), world.source), 1e-12);
+  EXPECT_LE(max_diff(through(at1.nodes[m].world, geometry(at1, m).points), world.target), 1e-12);
+}
+
+// The source is evaluated at the interval's solved start before activation (state 2: the
+// instant's zero-length steps applied, the clips that start there left out), the target in the
+// left limit of its end (state 1: clips ending there at their ends, nothing of that instant
+// applied).
+TEST(Morph, TheSourceIsTakenAtItsStartAndTheTargetAtItsEnd) {
+  Package s;
+  const auto z1 = s.elastic(0), iv = s.frames(20), z2 = s.elastic(0);
+  s.t().root = s.seq({s.frames(5), z1, iv, z2, s.frames(5)});
+  const auto a = s.path(0, data_of(kSquare));
+  const auto z = s.path(0, data_of(kTriangle));
+  // The source: a step at the start moves it to x = 2 (applied); a scale that starts there is
+  // not; where it goes later is not either.
+  s.tween(a, P::Translation, z1, constant({2, 0, 0}), constant({2, 0, 0}));
+  s.tween(a, P::Scale, iv, constant({3, 3, 1}), constant({5, 5, 1}));
+  // The target: a scale that ends at the end is at its end value, 2; a step there is not applied.
+  s.tween(z, P::Scale, iv, constant({1, 1, 1}), constant({2, 2, 1}));
+  s.tween(z, P::Translation, z2, constant({9, 0, 0}), constant({9, 0, 0}));
+  const auto m = morph(s, 0, a, z, iv);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto bake = bake_of(*built, m);
+  ASSERT_TRUE(bake);
+  const curve::Aligned want = aligned(moved(kSquare, 1, 1, 2, 0), moved(kTriangle, 2, 2, 0, 0));
+  EXPECT_EQ(bake->source, want.source);
+  EXPECT_EQ(bake->target, want.target);
+  // What a frame at the start shows of the source is something else: the scale is active.
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  EXPECT_EQ(e->evaluate(5 * s.frame).nodes[a][P::Scale][0], 3);
+}
+
+// Along an arc: the pinned Manim's path_along_arc(arc)(start, end, alpha) on four points, run
+// with Manim Community 0.20.1 (numpy 2.5.5, scipy 1.18.1) and written out with repr. Two
+// cubics of four points each hold as many points, so Manim's alignment takes them as they are.
+// The port takes its sines and cosines from this host's libm and sums in its own order, so it
+// agrees to rounding, not to the bit; below Manim's threshold of 0.01 the path is straight.
+TEST(Morph, AlongAnArcEqualsManimsPathAlongArc) {
+  struct Golden {
+    double arc, alpha;
+    std::vector<double> points;
+  };
+  const std::vector<Golden> goldens = {
+      {1.5, 0.0, {0.0, 0.0, 1.0, 0.0, -1.4999999999999998, 2.25, 0.3, 0.3}},
+      {1.5, 0.25, {0.6084976849648845, -0.06034814916986542, 1.437516389982769, 0.6939883324559422, -1.4748575016788077, 1.2643340742222118, 0.3, 0.3}},
+      {1.5, 0.5, {1.1968132879628166, 0.10637342407436745, 1.590439863888449, 1.5000000000000004, -1.0904398638884485, 0.356373424074367, 0.3, 0.3}},
+      {1.5, 1.0, {2.0, 1.0, 0.9999999999999998, 3.0, 0.5000000000000001, -0.7499999999999998, 0.3, 0.3}},
+      {3.141592653589793, 0.0, {0.0, 0.0, 1.0, 0.0, -1.5, 2.25, 0.3, 0.3}},
+      {3.141592653589793, 0.25, {0.6464466094067263, -0.5606601717798214, 2.0606601717798214, 0.4393398282201788, -2.267766952966369, 1.1035533905932735, 0.3, 0.3}},
+      {3.141592653589793, 0.5, {1.4999999999999998, -0.5, 2.5, 1.4999999999999996, -2.0, -0.24999999999999967, 0.3, 0.3}},
+      {3.141592653589793, 1.0, {2.0, 0.9999999999999999, 1.0000000000000002, 3.0, 0.4999999999999998, -0.7500000000000002, 0.3, 0.3}},
+      {-2.0943951023931953, 0.0, {0.0, 0.0, 1.0, 0.0, -1.5, 2.25, 0.3, 0.3}},
+      {-2.0943951023931953, 0.25, {0.21132486540518713, 0.6339745962155613, 0.3660254037844386, 0.6339745962155613, -0.4433756729740643, 2.038675134594813, 0.3, 0.3}},
+      {-2.0943951023931953, 0.5, {0.711324865405187, 1.077350269189626, 0.1339745962155614, 1.4999999999999998, 0.3660254037844388, 1.3273502691896262, 0.3, 0.3}},
+      {-2.0943951023931953, 1.0, {2.0, 1.0000000000000002, 0.9999999999999998, 3.0, 0.5000000000000004, -0.75, 0.3, 0.3}},
+      {0.009, 0.0, {0.0, 0.0, 1.0, 0.0, -1.5, 2.25, 0.3, 0.3}},
+      {0.009, 0.25, {0.5, 0.25, 1.0, 0.75, -1.0, 1.5, 0.3, 0.3}},
+      {0.009, 0.5, {1.0, 0.5, 1.0, 1.5, -0.5, 0.75, 0.3, 0.3}},
+      {0.009, 1.0, {2.0, 1.0, 1.0, 3.0, 0.5, -0.75, 0.3, 0.3}},
+  };
+  const curve::PathD start{{0, 3}, {0, 0, 1, 0, -1.5, 2.25, 0.3, 0.3}};
+  const curve::PathD end{{0, 3}, {2, 1, 1, 3, 0.5, -0.75, 0.3, 0.3}};
+  Package s;
+  const auto iv = s.frames(20);
+  s.t().root = s.seq({iv, s.frames(2)});
+  const auto a = s.path(0, data_of(start));
+  const auto z = s.path(0, data_of(end));
+  std::map<double, std::uint32_t> by_arc;
+  for (const Golden& g : goldens)
+    if (!by_arc.count(g.arc)) {
+      by_arc[g.arc] = morph(s, 0, a, z, iv, g.arc);
+      s.tween(by_arc[g.arc], P::MorphProgress, iv, constant({0}), constant({1}));
+    }
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const auto bake = bake_of(*built, by_arc.begin()->second);
+  ASSERT_TRUE(bake);
+  ASSERT_EQ(bake->source, start.points);  // taken curve for curve
+  ASSERT_EQ(bake->target, end.points);
+  double worst = 0;
+  for (const Golden& g : goldens) {
+    SCOPED_TRACE("arc " + std::to_string(g.arc) + " alpha " + std::to_string(g.alpha));
+    const EvaluatedScene scene = e->evaluate(std::int64_t(std::llround(g.alpha * 20)) * s.frame);
+    const std::vector<double>& got = geometry(scene, by_arc[g.arc]).points;
+    const double d = max_diff(got, g.points);
+    EXPECT_LE(d, 1e-12);
+    if (std::isfinite(d)) worst = std::max(worst, d);
+    if (g.arc == 0.009) EXPECT_EQ(got, g.points);  // the straight path: the same operations
+  }
+  std::printf("largest deviation from Manim's path_along_arc: %.3g units\n", worst);
+}
+
+// The build's own evaluator holds morphs not baked yet: such a node has no geometry and the
+// package still evaluates. A bake that is there and malformed is refused when the evaluator
+// prepares it.
+TEST(Morph, AMorphNotBakedHasNoGeometryAndAMalformedBakeIsInvalid) {
+  {
+    SquareToRing f;
+    ir::Diagnostics d;
+    auto built = build_staged(f.s, {.morphs = false}, d);
+    ASSERT_TRUE(built) << messages(d);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const EvaluatedScene scene = e->evaluate(15 * f.s.frame);
+    EXPECT_TRUE(geometry(scene, f.m).verbs.empty());
+    EXPECT_TRUE(scene.nodes[f.m].bounds.empty());
+    EXPECT_EQ(scene.nodes[f.m][P::FillOpacity][0], 0);  // and no style of an endpoint: its own, unset
+    EXPECT_FALSE(snapshot_of(*e, 15).empty());
+  }
+  const curve::Aligned good = aligned(kSquare, kRing);
+  const std::vector<double> nine(9, 0.5);
+  struct Case {
+    const char* what;
+    std::function<std::vector<std::uint8_t>()> data;
+  };
+  auto morph_data = [](const std::vector<std::uint8_t>& verbs, const std::vector<double>& source,
+                       const std::vector<double>& target, const std::vector<double>& s0,
+                       const std::vector<double>& s1) {
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.ForceDefaults(true);
+    return finish(fbb, S::CreateMorphDataDirect(fbb, &verbs, &source, &target, &s0, &s1));
+  };
+  const std::vector<Case> cases = {
+      {"points that disagree with the verbs",
+       [&] { return morph_data(good.verbs, good.source, {good.target.begin(), good.target.end() - 2}, nine, nine); }},
+      {"a source shorter than the verbs need",
+       [&] { return morph_data(good.verbs, {good.source.begin(), good.source.end() - 2}, good.target, nine, nine); }},
+      {"eight style values", [&] { return morph_data(good.verbs, good.source, good.target, {nine.begin(), nine.end() - 1}, nine); }},
+      {"a verb no path has",
+       [&] {
+         auto verbs = good.verbs;
+         verbs.back() = 9;
+         return morph_data(verbs, good.source, good.target, nine, nine);
+       }},
+      {"no first move",
+       [&] {
+         auto verbs = good.verbs;
+         verbs[0] = std::uint8_t(V::LineTo);
+         return morph_data(verbs, good.source, good.target, nine, nine);
+       }},
+      {"another resource's bytes", [&] { return data_of(kSquare); }},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.what);
+    SquareToRing f;
+    ir::Diagnostics d;
+    auto built = build_staged(f.s, {.last = [&](ir::PackageBuild& pb) {
+                                 pb.object().baked->morphs[0]->data =
+                                     std::make_unique<S::ResourceRef>(pb.add_resource(c.data()));
+                               }},
+                              d);
+    ASSERT_TRUE(built) << messages(d);
+    ir::Diagnostics at_creation;
+    EXPECT_FALSE(SceneEvaluator::create(*built->container, at_creation));
+    EXPECT_TRUE(at_creation.contains("PACKAGE_INVALID")) << messages(at_creation);
+    EXPECT_NE(messages(at_creation).find("morph bake"), std::string::npos) << messages(at_creation);
+  }
+  // Bakes out of order, repeated, or of a node that is not a Morph.
+  for (const int what : {0, 1}) {
+    SCOPED_TRACE(what);
+    SquareToRing f;
+    ir::Diagnostics d;
+    auto built = build_staged(f.s, {.last = [&](ir::PackageBuild& pb) {
+                                 auto& morphs = pb.object().baked->morphs;
+                                 auto again = std::make_unique<S::MorphBakeT>();
+                                 again->node = what == 1 ? f.a : morphs[0]->node;
+                                 again->data = std::make_unique<S::ResourceRef>(*morphs[0]->data);
+                                 morphs.push_back(std::move(again));
+                               }},
+                              d);
+    ASSERT_TRUE(built) << messages(d);
+    ir::Diagnostics at_creation;
+    EXPECT_FALSE(SceneEvaluator::create(*built->container, at_creation));
+    EXPECT_TRUE(at_creation.contains("PACKAGE_INVALID")) << messages(at_creation);
+  }
+}
+
+TEST(Morph, TheWireCarriesNoMorphBakes) {
+  SquareToRing f;
+  f.s.pkg->baked = std::make_unique<S::BakedT>();
+  auto bake = std::make_unique<S::MorphBakeT>();
+  bake->node = f.m;
+  bake->data = std::make_unique<S::ResourceRef>(0);
+  f.s.pkg->baked->morphs.push_back(std::move(bake));
+  const ir::Diagnostics d = refused(f.s);
+  EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+  EXPECT_NE(messages(d).find("only the build writes"), std::string::npos) << messages(d);
+}
+
+TEST(Morph, AnEndpointThatIsAMorphIsRefused) {
+  for (const bool as_source : {true, false}) {
+    SquareToRing f;
+    const auto other = f.s.path(0, data_of(kTriangle));
+    as_source ? morph(f.s, 0, f.m, other, f.iv) : morph(f.s, 0, other, f.m, f.iv);
+    const ir::Diagnostics d = refused(f.s);
+    EXPECT_TRUE(d.contains("MORPH_ENDPOINT")) << as_source << messages(d);
+    EXPECT_NE(messages(d).find(as_source ? "source" : "target"), std::string::npos) << messages(d);
+  }
+  // A morph of itself is one too.
+  Package s;
+  s.t().root = s.frames(10);
+  const auto a = s.path(0, data_of(kSquare));
+  const auto m = morph(s, 0, a, a, 0);
+  s.pkg->composition->nodes[m]->kind.AsPath2D()->source.AsMorph()->target = m;
+  EXPECT_TRUE(refused(s).contains("MORPH_ENDPOINT"));
+}
+
+TEST(Morph, EndpointsAndTheIntervalAreChecked) {
+  struct Case {
+    const char* what;
+    const char* names;
+    std::function<void(Package&, std::uint32_t a, std::uint32_t z)> morph_it;
+  };
+  const std::vector<Case> cases = {
+      {"a group", "Group, which has no control points", [](Package& s, std::uint32_t, std::uint32_t z) { morph(s, 0, s.group(), z, 0); }},
+      {"a surface", "Surface, which has no control points",
+       [](Package& s, std::uint32_t a, std::uint32_t) {
+         s.camera();
+         morph(s, 0, a, s.mesh(0), 0);
+       }},
+      {"a node that is not there", "does not exist", [](Package& s, std::uint32_t a, std::uint32_t) { morph(s, 0, a, 99, 0); }},
+      {"an interval that is not there", "interval 7 does not exist",
+       [](Package& s, std::uint32_t a, std::uint32_t z) { morph(s, 0, a, z, 7); }},
+      {"an arc that is not finite", "path arc is not finite",
+       [](Package& s, std::uint32_t a, std::uint32_t z) { morph(s, 0, a, z, 0, std::numeric_limits<double>::infinity()); }},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.what);
+    Package s;
+    s.t().root = s.frames(10);
+    const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kTriangle));
+    c.morph_it(s, a, z);
+    const ir::Diagnostics d = refused(s);
+    EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+    EXPECT_FALSE(d.contains("SCHEMA_MEMBER_UNIMPLEMENTED")) << messages(d);
+    EXPECT_NE(messages(d).find(c.names), std::string::npos) << messages(d);
+  }
+}
+
+// A runtime input anywhere in what is baked: an endpoint's points, style or transform, an
+// ancestor's, the morph's parent's, or a node any of them reads (root I1).
+TEST(Morph, ARuntimeInputInAnythingBakedIsRefused) {
+  struct Case {
+    const char* what;
+    bool refused;
+    // Builds the endpoints (source, target) and what they hang under; returns the morph's parent.
+    std::function<std::uint32_t(Package&, std::uint32_t& a, std::uint32_t& z)> make;
+  };
+  auto shapes = [](Package& s, std::uint32_t& a, std::uint32_t& z, std::uint32_t under = 0) {
+    a = s.path(under, data_of(kSquare));
+    z = s.path(0, data_of(kTriangle));
+  };
+  const std::vector<Case> cases = {
+      {"no runtime input reaches it", false,
+       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
+         shapes(s, a, z);
+         const auto lone = s.group();  // the slider drives something else, and the morph's own progress
+         s.base(lone, P::Opacity, expr({s.slider("k").id}));
+         return 0u;
+       }},
+      {"the source's transform", true,
+       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
+         shapes(s, a, z);
+         s.base(a, P::Translation, expr({s.slider("k").id, s.b.constant(0).id, s.b.constant(0).id}));
+         return 0u;
+       }},
+      {"the target's style", true,
+       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
+         shapes(s, a, z);
+         s.base(z, P::FillColor, expr({s.slider("k").id, s.b.constant(0).id, s.b.constant(0).id}));
+         return 0u;
+       }},
+      {"a clip on the target", true,
+       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
+         shapes(s, a, z);
+         s.tween(z, P::StrokeWidth, 0, constant({0.1}), expr({s.slider("k").id}));
+         return 0u;
+       }},
+      {"the source's points", true,
+       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
+         shapes(s, a, z);
+         a = s.curve(0, s.b.param(0), s.slider("k") * s.b.param(0), 0, 1);
+         return 0u;
+       }},
+      {"an ancestor of the source", true,
+       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
+         const auto g = s.group();
+         s.base(g, P::Scale, expr({s.slider("k").id, s.b.constant(1).id, s.b.constant(1).id}));
+         shapes(s, a, z, s.group(g));
+         return 0u;
+       }},
+      {"the morph's parent", true,
+       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
+         shapes(s, a, z);
+         const auto g = s.group();
+         s.base(g, P::Angle, expr({s.slider("k").id}));
+         return g;
+       }},
+      {"a node the target reads", true,
+       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
+         shapes(s, a, z);
+         const auto t = tracker(s);
+         s.base(t, P::Value, expr({s.slider("k").id, s.b.constant(0).id}));
+         s.base(z, P::Translation,
+                expr({read(s, t, C::Property, 0, P::Value).id, s.b.constant(0).id, s.b.constant(0).id}));
+         return 0u;
+       }},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.what);
+    Package s;
+    s.t().root = s.frames(10);
+    std::uint32_t a = 0, z = 0;
+    const std::uint32_t parent = c.make(s, a, z);
+    const auto m = morph(s, parent, a, z, 0);
+    s.base(m, P::MorphProgress, expr({s.b.runtime_input(0).id}));  // the progress itself may follow one
+    ir::Diagnostics d;
+    const bool built = ir::build_package(s.wire(), d).has_value();
+    EXPECT_EQ(built, !c.refused) << messages(d);
+    EXPECT_EQ(d.contains("RUNTIME_INPUT_IN_BAKED_SINK"), c.refused) << messages(d);
+  }
+}
+
+// An ExprPath endpoint carries runtime inputs itself (nothing of an ExprPath is baked, but a
+// morph of one is): refused by the same code. V1 does not evaluate an ExprPath yet, so the
+// build names that too.
+TEST(Morph, ARuntimeInputInAnExprPathEndpointIsRefused) {
+  Package s;
+  s.t().root = s.frames(10);
+  const auto z = s.path(0, data_of(kTriangle));
+  S::ExprPathT ep;
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  const std::vector<std::uint8_t> verbs{0, 1};
+  ep.verbs = std::make_unique<S::ResourceRef>(s.ref(finish(fbb, S::CreatePathVerbsDirect(fbb, &verbs))));
+  ep.points = std::make_unique<S::ExprRefT>();
+  ep.points->outputs = {s.b.constant(0).id, s.b.constant(0).id, s.slider("k").id, s.b.constant(1).id};
+  S::Path2DT p;
+  p.source.Set(std::move(ep));
+  S::NodeKindUnion k;
+  k.Set(std::move(p));
+  const auto a = s.add(std::move(k), 0, "ExprPath");
+  morph(s, 0, a, z, 0);
+  const ir::Diagnostics d = refused(s);
+  EXPECT_TRUE(d.contains("RUNTIME_INPUT_IN_BAKED_SINK")) << messages(d);
+}
+
+/// A shape that follows `of`'s box: its x is the box's largest x over every control point.
+std::uint32_t follower(Package& s, std::uint32_t of, const curve::PathD& shape = kTriangle) {
+  const auto n = s.path(0, data_of(shape));
+  s.base(n, P::Translation, expr({read(s, of, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+  return n;
+}
+
+// Morphs bake in the order of what their endpoints reach. A label follows the first morph's
+// box and is the second morph's source: the second bakes it as it stands at its own start,
+// with the first morph's geometry in place (at its target then), not the empty shape a morph
+// not baked yet has.
+TEST(Morph, ASourceThatFollowsAnEarlierMorphsBoxIsBakedAsItStands) {
+  Package s;
+  const auto one = s.frames(10), two = s.frames(10);
+  s.t().root = s.seq({one, two, s.frames(2)});
+  // Declared second-morph first, so node order is not what orders them.
+  const auto target2 = s.path(0, data_of(kSquare));
+  const std::uint32_t second = morph(s, 0, 0, target2, two);  // its source is set below
+  const auto a = s.path(0, data_of(kSquare));
+  const auto z = s.path(0, data_of(moved(kSquare, 2, 2, 0, 0)));  // reaches x = 2
+  const auto first = morph(s, 0, a, z, one);
+  s.tween(first, P::MorphProgress, one, constant({0}), constant({1}));
+  const auto label = follower(s, first);
+  s.pkg->composition->nodes[second]->kind.AsPath2D()->source.AsMorph()->source = label;
+
+  ir::Diagnostics d;
+  const auto levels = plan_morphs(s.pack(), d);
+  ASSERT_TRUE(levels) << messages(d);
+  EXPECT_EQ(*levels, (std::vector<std::vector<std::uint32_t>>{{first}, {second}}));
+
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto bake = bake_of(*built, second);
+  ASSERT_TRUE(bake);
+  // At frame 10 the first morph is at progress 1: the label stands at x = 2.
+  const curve::Aligned want = aligned(moved(kTriangle, 1, 1, 2, 0), kSquare);
+  EXPECT_EQ(bake->source, want.source);
+  EXPECT_EQ(bake->target, want.target);
+}
+
+// A cycle among morphs: each one's source follows the other's box, so neither can be baked
+// first. And a morph whose own source follows its box waits for itself.
+TEST(Morph, ACycleAmongMorphsIsRefused) {
+  {
+    Package s;
+    s.t().root = s.frames(10);
+    const auto z = s.path(0, data_of(kSquare));
+    const auto one = morph(s, 0, 0, z, 0), two = morph(s, 0, 0, z, 0);
+    const auto follows_two = follower(s, two), follows_one = follower(s, one);
+    s.pkg->composition->nodes[one]->kind.AsPath2D()->source.AsMorph()->source = follows_two;
+    s.pkg->composition->nodes[two]->kind.AsPath2D()->source.AsMorph()->source = follows_one;
+    const ir::Diagnostics d = refused(s);
+    EXPECT_TRUE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+    EXPECT_NE(messages(d).find("node " + std::to_string(one)), std::string::npos) << messages(d);
+    EXPECT_NE(messages(d).find("node " + std::to_string(two)), std::string::npos) << messages(d);
+  }
+  {
+    Package s;
+    s.t().root = s.frames(10);
+    const auto z = s.path(0, data_of(kSquare));
+    const auto m = morph(s, 0, 0, z, 0);
+    s.pkg->composition->nodes[m]->kind.AsPath2D()->source.AsMorph()->source = follower(s, m);
+    const ir::Diagnostics d = refused(s);
+    EXPECT_TRUE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+    EXPECT_NE(messages(d).find("the morph itself"), std::string::npos) << messages(d);
+  }
+}
+
+// A state before activation may hold a value through two steps at one instant that nothing
+// orders, where no frame shows it (a tween starts there too). The source is taken in that
+// state: when what it reaches is tied, the morph is refused; the same tie on a node the morph
+// does not reach is no concern of it.
+TEST(Morph, ATieInWhatASampleReachesIsRefused) {
+  for (const bool reached : {true, false}) {
+    SCOPED_TRACE(reached);
+    Package s;
+    const auto z1 = s.elastic(0), z2 = s.elastic(0), iv = s.frames(10);
+    s.t().root = s.seq({s.frames(10), s.par({z1, z2, iv}), s.frames(5)});
+    const auto t = tracker(s);
+    s.tween(t, P::Value, z1, constant({2, 0}), constant({2, 0}));
+    s.tween(t, P::Value, z2, constant({6, 0}), constant({6, 0}));
+    s.tween(t, P::Value, iv, constant({1, 0}), constant({0, 0}));
+    const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kTriangle));
+    const auto follows = s.group();  // reads the tracker: the morph's source, or a node apart
+    s.base(reached ? a : follows, P::Translation,
+           expr({read(s, t, C::Property, 0, P::Value).id, s.b.constant(0).id, s.b.constant(0).id}));
+    const auto m = morph(s, 0, a, z, iv);
+    ir::Diagnostics d;
+    const auto built = ir::build_package(s.wire(), d);
+    EXPECT_EQ(built.has_value(), !reached) << messages(d);
+    EXPECT_EQ(d.contains("AMBIGUOUS_PREDECESSOR"), reached) << messages(d);
+    if (reached) {
+      EXPECT_NE(messages(d).find("node " + std::to_string(m)), std::string::npos) << messages(d);
+      EXPECT_NE(messages(d).find("node " + std::to_string(t)), std::string::npos) << messages(d);
+    }
+  }
+}
+
+// Springs are baked before morphs: a spring whose node reaches a morph, here through a
+// parent that follows the morph's box, is refused.
+TEST(Morph, ASpringWhoseNodeReachesAMorphIsRefused) {
+  SquareToRing f;
+  const auto parent = f.s.group();
+  f.s.base(parent, P::Translation,
+           expr({read(f.s, f.m, C::PointsBox, 3).id, f.s.b.constant(0).id, f.s.b.constant(0).id}));
+  const auto child = f.s.path(parent, data_of(kTriangle));
+  f.s.spring(child, P::Translation, f.iv, constant({0, 3, 0}), 120, 22);
+  const ir::Diagnostics d = refused(f.s);
+  EXPECT_TRUE(d.contains("BAKE_INPUT_UNAVAILABLE")) << messages(d);
+  EXPECT_NE(messages(d).find("Spring"), std::string::npos) << messages(d);
+  EXPECT_NE(messages(d).find("node " + std::to_string(f.m)), std::string::npos) << messages(d);
+  // A spring on the morph's own progress reaches no morph: it reads nothing of its geometry.
+  SquareToRing g;
+  g.s.pkg->composition->tracks.clear();
+  g.s.spring(g.m, P::MorphProgress, g.iv, constant({1}), 120, 22);
+  auto built = build(g.s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const double p = e->evaluate(15 * g.s.frame).nodes[g.m][P::MorphProgress][0];
+  EXPECT_GT(p, 0);
+  EXPECT_LT(p, 1.5);
+  EXPECT_EQ(geometry(e->evaluate(15 * g.s.frame), g.m).points, curve::morph_points(aligned(kSquare, kRing), p));
+}
+
+// Waits for V1's spring bakes that read the scene (its M4): until then a spring whose target
+// reads another node is refused at validation as not evaluated yet, before the morph stage
+// sees it. With them, this is the acceptance's case: a spring target that reads a morph's box.
+TEST(Morph, DISABLED_ASpringTargetThatReadsAMorphsBoxIsRefused) {
+  SquareToRing f;
+  const auto n = f.s.path(0, data_of(kTriangle));
+  f.s.spring(n, P::Translation, f.iv,
+             expr({read(f.s, f.m, C::PointsBox, 3).id, f.s.b.constant(0).id, f.s.b.constant(0).id}), 120, 22);
+  const ir::Diagnostics d = refused(f.s);
+  EXPECT_TRUE(d.contains("BAKE_INPUT_UNAVAILABLE")) << messages(d);
+  EXPECT_FALSE(d.contains("SCHEMA_MEMBER_UNIMPLEMENTED")) << messages(d);
+}
+
+// A spring-driven source under a laid-out parent: the morph takes it where the layout's pose
+// in force and the spring's bake put it at the morph's solved start.
+TEST(Morph, ASpringDrivenSourceUnderALaidOutParentIsTakenAtItsSolvedStart) {
+  Package s;
+  S::NodeKindUnion flex;
+  flex.Set(S::FlexContainerT{});
+  const auto row = s.add(std::move(flex), 0, "Row");
+  const auto a = s.path(row, data_of(kSquare));
+  const auto z = s.path(0, data_of(kTriangle));
+  const auto spring_span = s.frames(30), before = s.frames(10), iv = s.frames(10);
+  s.t().root = s.par({spring_span, s.seq({before, iv})});
+  s.spring(a, P::Translation, spring_span, constant({0, 3, 0}), 120, 22);
+  const auto m = morph(s, 0, a, z, iv);
+  ir::Diagnostics d;
+  auto built = build_staged(s, {.layout = [&](ir::PackageBuild& pb) {
+                              // The pose changes at the morph's start: the source is taken in the new one.
+                              for (auto [frame, x] : {std::pair<std::int64_t, double>{0, 1}, {10, 7}}) {
+                                auto box = std::make_unique<S::LayoutBoxT>();
+                                box->node = a;
+                                box->frame = frame;
+                                box->origin = std::make_unique<S::Vec2>(x, 0);
+                                box->min = std::make_unique<S::Vec2>(x - 1, -1);
+                                box->max = std::make_unique<S::Vec2>(x + 1, 1);
+                                pb.object().baked->layout.push_back(std::move(box));
+                              }
+                            }},
+                            d);
+  ASSERT_TRUE(built) << messages(d);
+  const auto bake = bake_of(*built, m);
+  ASSERT_TRUE(bake);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  ir::Diagnostics none;
+  const EvaluatedScene at_start = e->evaluate_in(10 * s.frame, InstantState::StepsApplied, none);
+  EXPECT_TRUE(none.items().empty()) << messages(none);
+  const double y = at_start.nodes[a][P::Translation][1];
+  EXPECT_GT(y, 0.1);  // the spring is under way
+  EXPECT_NE(y, 3);
+  EXPECT_EQ(at_start.nodes[a].world[12], 7);
+  const curve::Aligned want = aligned(moved(kSquare, 1, 1, 7, y), kTriangle);
+  EXPECT_EQ(bake->source, want.source);
+}
+
+// What the morph stage costs: N morphs between N pairs of shapes under one parent, each
+// endpoint a node of its own. Prints the stage's time and the time to create an evaluator.
+TEST(MorphCost, DISABLED_ManyMorphs) {
+  for (const std::uint32_t n : {100u, 1000u}) {
+    Package s;
+    const auto iv = s.frames(20);
+    s.t().root = s.seq({iv});
+    const auto t = tracker(s);
+    s.base(t, P::Value, expr({s.slider("k").id, s.b.constant(0).id}));  // a runtime input, so binding times are checked
+    for (std::uint32_t k = 0; k < n; ++k) {
+      const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kRing));
+      s.base(a, P::Translation, constant({double(k), 0, 0}));
+      s.tween(morph(s, 0, a, z, iv), P::MorphProgress, iv, constant({0}), constant({1}));
+    }
+    const std::vector<std::uint8_t> wire = s.wire();
+    ir::Diagnostics d;
+    auto pb = ir::PackageBuild::from_wire(wire, d);
+    using clock = std::chrono::steady_clock;
+    auto ms = [](clock::duration x) { return std::chrono::duration<double, std::milli>(x).count(); };
+    const auto t0 = clock::now();
+    ASSERT_TRUE(pb && ir::validate_stage(*pb, d)) << messages(d);
+    const auto t1 = clock::now();
+    ASSERT_TRUE(ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) && ir::bake_stage(*pb, d)) << messages(d);
+    const auto t2 = clock::now();
+    ASSERT_TRUE(ir::morph_stage(*pb, d)) << messages(d);
+    const auto t3 = clock::now();
+    ASSERT_TRUE(ir::entity_stage(*pb, d));
+    const auto built = pb->finish(d);
+    ASSERT_TRUE(built);
+    const auto container = ir::parse_container(built->file, ir::Verify::Full, d);
+    ASSERT_TRUE(container);
+    const auto t4 = clock::now();
+    ASSERT_TRUE(SceneEvaluator::create(*container, d)) << messages(d);
+    const auto t5 = clock::now();
+    std::printf("%u morphs, %u nodes: validate %.1f ms, solve to spring bakes %.1f ms, morph stage %.1f ms, "
+                "evaluator creation %.1f ms\n",
+                n, 3 * n + 2, ms(t1 - t0), ms(t2 - t1), ms(t3 - t2), ms(t5 - t4));
+  }
+}
+
+}  // namespace
+}  // namespace palladion::eval::test

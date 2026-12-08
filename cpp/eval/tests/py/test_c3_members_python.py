@@ -275,8 +275,8 @@ def one(member: str) -> Scene:
 
 @pytest.mark.parametrize("member,named", [
     ("stroke_scale", "stroke_scale"),
-    ("ExprPath", "ExprPath"), ("join", "join"), ("WarpClip", "WarpClip"), ("Morph", "Morph"),
-    ("Glyph", "Glyph"), ("glyph_warp", "WarpClip"),
+    ("ExprPath", "ExprPath"), ("join", "join"),
+    ("Glyph", "Glyph"), ("glyph_warp", "Glyph"),  # a warp is evaluated; the glyph it maps waits for its binding
 ])
 def test_the_build_refuses_each_member_not_evaluated_yet(tmp_path: FsPath, member: str, named: str) -> None:
     out = build_fails(tmp_path, one(member))
@@ -287,7 +287,8 @@ def test_the_build_refuses_each_member_not_evaluated_yet(tmp_path: FsPath, membe
 
 
 
-@pytest.mark.parametrize("member", ["Read", "Tracker", "value", "ProgressClip", "dash", "trim_start"])
+@pytest.mark.parametrize("member", ["Read", "Tracker", "value", "ProgressClip", "dash", "trim_start", "WarpClip",
+                                    "Morph"])
 def test_each_member_the_engine_evaluates_builds(tmp_path: FsPath, member: str) -> None:
     wire = tmp_path / "s.wire"
     one(member).write_wire(wire)

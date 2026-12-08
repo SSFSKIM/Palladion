@@ -1,21 +1,84 @@
-// Morph paths: the baked aligned endpoints and their evaluation (C3 V2, AD8).
-// Owner: C3's V2. Stubs that refuse until V2 fills them.
+// Morph paths (C3 V2, composite AD8): validation, the build's bake of the aligned endpoints,
+// and their evaluation. Owner: C3's V2.
+//
+// A Morph path names a source node, a target node and a timing interval. The build's morph
+// stage (after layout and the spring bakes) evaluates the source at the interval's solved
+// start, before activation (state 2 of that instant, C3 AD7), and the target in the left limit
+// of its end (state 1); takes each one's geometry as evaluated (its trim, dash and warps
+// applied) into the morph node's parent space, through the endpoint's world transform and the
+// inverse of the morph parent's at the same instant; aligns the two by the morph's rule
+// (curve/morph.h); and writes the aligned arrays with both styles as a MorphData resource,
+// named by Baked.morphs. The morph node's own transform then applies to those points as to
+// any path's.
+//
+// Evaluation interpolates by the node's MorphProgress p: the points along Manim's straight
+// path, or along an arc of `path_arc` radians when |path_arc| >= 0.01 (Manim's
+// path_along_arc about the z axis, ported in morph_bake.cpp), under the aligned verbs at every
+// p, the one-point subpaths at either end included, as Manim's renderer keeps them; and the
+// style as (1 - p) * source + p * target in sRGB-encoded values, written over the node's
+// FillColor, FillOpacity, StrokeColor, StrokeOpacity and StrokeWidth. A progress that is not
+// finite draws nothing. Trim, dash and warps of the morph node apply to the result.
+//
+// Baked, so no runtime input may reach it (root I1): check_morphs refuses one anywhere in what
+// the endpoints' points, styles and transforms reach, and in what places the morph's parent.
+// Morphs bake in the order of what their endpoints reach (plan_morphs), each level on an
+// evaluator of the package with the earlier levels baked; a morph not baked yet has no
+// geometry there, and the order guarantees nothing sampled reads one.
 #pragma once
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
+#include <vector>
 
 #include "palladion/eval/scene.h"
 
 namespace palladion::eval {
 
-/// The validation stage: refuses each morph member not evaluated yet.
+/// The validation stage, on a wire package and again on a built one. PACKAGE_INVALID: a
+/// morph whose source, target or interval does not exist, whose rule is unknown or whose
+/// path arc is not finite, an endpoint without control points of its own (named by kind),
+/// and a Baked.morphs that is not sorted by node, one bake per Morph node. MORPH_ENDPOINT: an
+/// endpoint that is itself a Morph. RUNTIME_INPUT_IN_BAKED_SINK: a runtime input in a value
+/// of an endpoint, of the morph's parent, or of a node either reaches (reads.h NodeReach).
 bool check_morphs(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
-struct MorphPrep {};
+/// The order morphs bake in: `levels[k]` holds the Morph nodes (ascending) whose endpoints
+/// and parent reach (reads.h NodeReach) only morphs of earlier levels. A morph A waits for
+/// morph B when B is an endpoint of A or the parent of A, or is reached by one of them.
+/// EXPR_READ_CYCLE when morphs wait for one another, or one for itself: NodeReach allows a
+/// loop of nodes, and a morph whose source, target or parent reaches the morph is refused
+/// here. BAKE_INPUT_UNAVAILABLE when the node of a track that holds a Spring reaches a morph
+/// (springs bake before morphs). Empty levels for a package without morphs.
+std::optional<std::vector<std::vector<std::uint32_t>>> plan_morphs(const schema::ScenePackage& package,
+                                                                   ir::Diagnostics& diagnostics);
+
+struct MorphBaked {
+  std::uint32_t node = 0;
+  std::vector<std::uint8_t> data;  // a MorphData FlatBuffer
+};
+/// Bakes the morphs `nodes` (one level of plan_morphs) on `package`, the package built so
+/// far and closed (solved, resolved, spring bakes, and the morphs of earlier levels). In the
+/// order of `nodes`. Nothing, with the diagnostics, when the package does not evaluate, an
+/// endpoint's curve is not resolved (PLOT_UNRESOLVED), an endpoint has no finite place in
+/// the morph's parent space at its instant (PACKAGE_INVALID), or the state a sample is
+/// taken in holds, through two writers that nothing orders, a value of the morph's node, of
+/// the sampled endpoint, of the morph's parent or of a node the last two reach
+/// (AMBIGUOUS_PREDECESSOR, as SceneEvaluator::evaluate_in reports the tie).
+std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package, std::span<const std::uint32_t> nodes,
+                                                   ir::Diagnostics& diagnostics);
+
+/// A Morph node's bake, read once. `data` is null when the package holds no bake for the
+/// node (the build's own evaluator, before the node's level): it then has no geometry.
+struct MorphPrep {
+  struct Data;
+  std::shared_ptr<const Data> data;
+};
 bool prepare_morph(const ir::Container& package, std::uint32_t node, const schema::Morph& morph, MorphPrep& out,
                    const std::string& node_name, ir::Diagnostics& diagnostics);
 /// The geometry at the node's MorphProgress; writes the interpolated style into `node`.
+/// Never null; the same path object for the same progress as the call before.
 std::shared_ptr<const EvaluatedPath> morph_at(const MorphPrep& prep, EvaluatedNode& node);
 
 }  // namespace palladion::eval

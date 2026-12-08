@@ -215,7 +215,7 @@ inline std::unique_ptr<Built> build(Package& p, const std::function<void(ir::Pac
     built = ir::build_package(wire, d);
   } else if (auto pb = ir::PackageBuild::from_wire(wire, d);
              pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) &&
-             ir::bake_stage(*pb, d) && ir::entity_stage(*pb, d)) {
+             ir::bake_stage(*pb, d) && ir::morph_stage(*pb, d) && ir::entity_stage(*pb, d)) {
     later(*pb);
     built = pb->finish(d);
   }

@@ -26,3 +26,8 @@ fix = "Declare the glyphs from the structure of the same source and engine the b
 severity = "error"
 summary = "Text the build re-wrapped at its solved width typesets items whose keys differ from its declared glyphs (a hyphen inserted, a ligature split), so its glyph nodes cannot be kept."
 fix = "Give the text an authored width, so it wraps where its glyphs were declared."
+
+[MORPH_ENDPOINT]
+severity = "error"
+summary = "A morph's source or target is itself a morph, which has no points of its own to align: its geometry is what the build bakes from two other shapes."
+fix = "Name a shape with points of its own: the shape the other morph ends at, or the one it starts from."
