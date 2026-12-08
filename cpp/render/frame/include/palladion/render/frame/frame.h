@@ -84,16 +84,20 @@
 // above; a device failure, std::runtime_error, a pre-pass job the device fails included) consumes
 // the slot the same way, with the frame's encoder submitted.
 //
-// Device failures (C1 K2.g). A frame whose submission the GPU reports failed (rhi.h: Device::wait
-// throws rhi::SubmissionFailed) is a device failure: finish throws FrameFailed, a std::runtime_error
-// carrying FRAME_SUBMISSION_FAILED (never a Refused: the input was not wrong), the ticket ends and
-// the slot is consumed, and nothing of the frame is returned. The caller may submit the same input
-// again: a failure such as a watchdog timeout is transient, and the device renders later frames as a
-// fresh one would. Only that ticket fails: the other frames in flight finish as they would have.
-// read() throws FrameFailed too, for an output whose slot's last frame failed and for a copy of its
-// own that fails. A capture's results come from the frame's submission: what it copied into a
-// readback buffer is refused by that buffer's mapRead (the same serial's failure), and anything it
-// recorded is valid only once finish has returned normally.
+// Device failures (C1 K2.g). A renderer returns a frame only if no submission on its device failed
+// with a serial after the renderer was made and at or before the frame's last serial (rhi.h:
+// SubmitOutcome, Device::failedBetween). Uploads cached across frames ride the next submission on the
+// device, whoever made it (Tier 1's meshes and Slug cards, the view tables, the pre-pass's buffers), so
+// a failure anywhere in that window may have left what later frames read wrong. Otherwise finish
+// throws FrameFailed, a std::runtime_error carrying FRAME_SUBMISSION_FAILED (never a Refused: the input
+// was not wrong; the device's rhi::SubmissionFailed nested when the frame's own submission failed); the
+// ticket ends, the slot is consumed, and nothing of the frame is returned. So the failed frame and
+// every frame after it in serial order throw, frames before it finish normally, and a renderer whose
+// window holds a failure is spent: make a new FrameRenderer on the same device and submit the input
+// again (a failure such as a watchdog timeout is transient). read() throws FrameFailed when its copy
+// fails, or when the window up to the last frame submitted on the output's slot holds a failure. A capture's results come from the frame's
+// submission: valid only once finish has returned normally (a readback buffer the failed submission
+// wrote is also refused by its mapRead).
 // Construction throws std::runtime_error when the device cannot run the passes.
 #pragma once
 #include <cstdint>
@@ -117,8 +121,9 @@ using Refused = tier1::Refused;
 struct FrameLost : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
-// A frame whose submission failed on the GPU (header: Device failures), with FRAME_SUBMISSION_FAILED;
-// the device's rhi::SubmissionFailed is nested in it when finish throws it. Never a Refused.
+// A frame refused for a failed submission on its device (header: Device failures), with
+// FRAME_SUBMISSION_FAILED; the device's rhi::SubmissionFailed nested when it was the frame's own. Never a
+// Refused.
 struct FrameFailed : std::runtime_error {
   explicit FrameFailed(ir::Diagnostics d) : std::runtime_error(d.items().empty() ? std::string() : d.items().front().message), diagnostics(std::move(d)) {}
   ir::Diagnostics diagnostics;
