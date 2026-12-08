@@ -2223,10 +2223,12 @@ pub(crate) enum ConvertFailure {
 }
 
 /// Drop the whitespace that ends the output, keeping the space that ends an escape such
-/// as Typst's `\ ` linebreak, and clip the records that reached into it.
+/// as Typst's `\ ` linebreak (an odd run of backslashes: `\\` is an escaped backslash),
+/// and clip the records that reached into it.
 fn trim_end(f: &mut Out) {
     let mut keep = f.buf.trim_end().len();
-    if f.buf[..keep].ends_with('\\') && keep < f.buf.len() {
+    let slashes = f.buf[..keep].bytes().rev().take_while(|&b| b == b'\\').count();
+    if slashes % 2 == 1 && keep < f.buf.len() {
         keep += 1;
     }
     f.buf.truncate(keep);

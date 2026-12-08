@@ -75,8 +75,10 @@ impl Tree {
         let node = chars.iter().fold(first, |at, &c| self.common_ancestor(at, c));
         let ordered = chars.iter().all(|&c| self.nodes[c as usize].start != NONE)
             && chars.windows(2).all(|w| self.nodes[w[0] as usize].end <= self.nodes[w[1] as usize].start);
+        // an item on a node whose range is unknown has an unknown range, however its own
+        // characters lie (trunk's rule for a macro's reordering)
         let n = &self.nodes[node as usize];
-        Some((node, if ordered { (self.nodes[first as usize].start, self.nodes[last as usize].end) } else { (n.start, n.end) }))
+        Some((node, if ordered && n.start != NONE { (self.nodes[first as usize].start, self.nodes[last as usize].end) } else { (n.start, n.end) }))
     }
 }
 

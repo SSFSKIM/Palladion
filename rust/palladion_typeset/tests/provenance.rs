@@ -333,6 +333,10 @@ fn a_ligature_names_a_node_that_holds_it() {
     assert_eq!(c.items.len(), 1);
     assert_eq!(c.items[0].source, (NONE, NONE));
     assert_eq!(c.syntax[c.items[0].node as usize].kind, "ItemText");
+    // in order themselves, but on a run the macro reordered: the run's unknown range
+    let c = math(r"\newcommand{\cat}[3]{\text{#2#3#1}}\cat{x}{f}{i}");
+    let fi = c.items.iter().find(|i| i.node != NONE && c.syntax[i.node as usize].kind == "ItemText").expect("the fi ligature");
+    assert_eq!(fi.source, (NONE, NONE));
 }
 
 #[test]
