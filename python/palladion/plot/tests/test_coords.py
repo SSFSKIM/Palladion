@@ -103,6 +103,14 @@ def test_axes_moved_by_an_expression_convert_both_ways() -> None:
     np.testing.assert_allclose(at(xy, 1.5), still.p2c([-1.0, 0.0, 0.0]), rtol=0, atol=1e-12)
     back = axes.p2c(axes.c2p(1.5, -1.0))
     np.testing.assert_allclose(at(back, -2.0), (1.5, -1.0), rtol=0, atol=1e-12)
+    still.y_axis.shift(point([0.0, R, 0.0]))  # one axis alone, as Manim composes it
+    np.testing.assert_allclose(at(still.c2p(1.0, 2.0), 0.5), axes_c2p_moved_y(), rtol=0, atol=1e-12)
+
+
+def axes_c2p_moved_y():
+    a = Axes(x_range=(-1, 5, 1), y_range=(-2, 3, 1), x_length=6, y_length=4)
+    a.y_axis.shift((0.0, 0.5, 0.0))
+    return a.c2p(1.0, 2.0)
 
 
 def _keys(mob) -> list:

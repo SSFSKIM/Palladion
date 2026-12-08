@@ -249,7 +249,7 @@ class Axes(Owner, CoordinateSystem):
         """The scene point of axis coordinates, wherever the axes now are; also a column
         of points for lists of coordinates, as Manim's. An expression among the
         coordinates gives a point that follows it."""
-        if _contains_expr(coords) or has_expr(self.x_axis.get_start()):
+        if _contains_expr(coords) or any(has_expr(axis.get_start()) for axis in self.axes):
             return self._coords_to_point_expr(coords)
         coords = np.asarray(coords)
         origin = self.x_axis.number_to_point(self._origin_shift([self.x_axis.x_min, self.x_axis.x_max]))
