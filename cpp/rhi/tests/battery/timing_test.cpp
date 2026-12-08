@@ -270,8 +270,9 @@ TEST_F(Timing, ATimestampPairBracketsIndependentWorkAfterIt) {
 // after it started before it in 75 to 100% of submissions, by up to 2 ms.
 TEST_F(Timing, ATimestampPrecedesTheWorkAfterIt) {
 #ifdef __APPLE__
+    if (dev().caps().backend != Backend::Metal) GTEST_SKIP() << "Metal only (a native pass's own timestamp)";
     PassStart starts(dev());
-    if (!starts.ok()) GTEST_SKIP() << "Metal only (a native pass's own timestamp)";
+    ASSERT_TRUE(starts.ok()) << "the pass-start observer: " << starts.error();
     const uint32_t n = calibrate();
     ASSERT_NE(n, 0u);
     groupFor(n / 4);
