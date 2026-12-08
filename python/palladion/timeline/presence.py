@@ -85,8 +85,8 @@ class PresenceMixin:
             for a in item.animations:
                 self._walk_presence(a, end_iv)
             return
-        if isinstance(item, AnimationGroup) and item._successions():
-            self._group_presence(item, iv, cleanup or iv)
+        if isinstance(item, AnimationGroup) and (item._successions() or _members_own_presence(item)):
+            self._group_presence(item, iv, cleanup or iv)  # each member's cleanup in its order, as Manim's
             return
         self._presence_of(item, iv, cleanup or iv)
 
@@ -96,7 +96,7 @@ class PresenceMixin:
         for a in g.animations:
             if isinstance(a, Succession):
                 self._walk_presence(a, end_iv)
-            elif isinstance(a, AnimationGroup) and a._successions():
+            elif isinstance(a, AnimationGroup) and (a._successions() or _members_own_presence(a)):
                 self._group_presence(a, iv, end_iv)
             else:
                 self._presence_of(a, iv, end_iv)
@@ -507,6 +507,13 @@ class PresenceMixin:
                                      "value from the other's before the timeline)")
                 self.core.root.add(top)
                 stack.extend(r.node for r in _reads_in_scene(top, ()))
+
+
+def _members_own_presence(g: AnimationGroup) -> bool:
+    """Whether a group's presence is its members' (it adds none of its own): then each
+    member is walked with the group's intervals, its cleanup in member order."""
+    return all(getattr(type(g), k) is getattr(AnimationGroup, k)
+               for k in ("introduces", "introduces_at_end", "removes", "places"))
 
 
 def _is_group(item: Item) -> bool:

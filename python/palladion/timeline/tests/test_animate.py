@@ -1236,3 +1236,18 @@ def test_a_copied_builder_records_its_own_edits() -> None:
     pl = played([sq], a, b).watch(sq)
     np.testing.assert_allclose(pl.points(sq, 30), pl.local[id(sq)] + C.RIGHT, atol=1e-12)
     np.testing.assert_allclose(pl.points(sq, 60), pl.local[id(sq)] + 2 * C.RIGHT + C.UP, atol=1e-12)
+
+
+class _AtEnd(TL.Animation):
+    def introduces_at_end(self):
+        return [(m, None) for m in self.mobjects]
+
+
+def test_an_animation_groups_members_clean_up_in_their_order() -> None:
+    x = square()
+    x.node.key = "x"
+    s = TL.Scene(fps=30)
+    s.add(x)
+    s.timeline = TL.AnimationGroup(_Remove(x), _AtEnd(x))
+    model = Model(s.to_wire())
+    assert all(c.end == (1.0,) for c in model.clips(model.node("x"), P.Visible))  # Manim: removed, then back
