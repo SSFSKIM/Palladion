@@ -86,7 +86,10 @@ requirements and never relaxes a plan.
     run's first node on the mini to its last, the gate keeps one line in
     `~/.local/state/ci-quiet.d/palladion` (`announce_file` in `ci/hosts.toml`,
     `tools/lib/gate_announce.py`). The line is in force for 25 minutes and is refreshed every
-    5 while a node runs, up to that node's timeout. The gate never reads `ci-quiet.d`.
+    5 while a node runs, up to that node's timeout. The file is removed when the run has no
+    more nodes on the mini, or when the gate's own process on a node dies of an exception or a
+    signal; a job that fails or times out leaves it. A killed run's line expires on its own.
+    The gate never reads `ci-quiet.d`.
   - A by-hand run on the mini (`tools/on mini …`) waits for no quiet line either. It is not
     announced, so the other projects' CI may run beside it. Run anything longer than a few
     minutes, and anything timed, as a gate job.
