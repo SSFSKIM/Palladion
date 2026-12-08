@@ -18,13 +18,18 @@ pub(crate) enum Script {
 
 /// A character Text and `\text{}` set from its decomposition: its form and its base
 /// (for a fraction, numerator, U+2044 and denominator). The vulgar fractions ¼ ½ ¾ keep
-/// the face's own glyphs.
+/// the face's own glyphs, and so does a letter or symbol in its own right (category Lo or
+/// So: ª º ™ ℠) that a linked face covers.
 pub(crate) fn script_char(c: char) -> Option<(Script, &'static str)> {
     if matches!(c, '¼' | '½' | '¾') {
         return None;
     }
     let t = crate::script_chars_table::SCRIPT_CHARS;
-    t.binary_search_by_key(&c, |e| e.0).ok().map(|i| (t[i].1, t[i].2))
+    let (_, kind, base, keep) = t[t.binary_search_by_key(&c, |e| e.0).ok()?];
+    if keep && world::covered(c) {
+        return None;
+    }
+    Some((kind, base))
 }
 
 /// The pieces that set a script character: `(markup before, base characters, markup

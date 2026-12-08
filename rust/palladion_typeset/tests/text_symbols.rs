@@ -174,3 +174,54 @@ fn a_script_character_inside_a_script_scales_with_the_text_around_it() {
     assert!(close(two.3, 0.7 * a.3), "{p:?}");
     assert!(close(two.2 - a.2, 0.413 * a.3), "{p:?}");
 }
+
+/// The ranges a text argument starting at byte `at` of a request should set: one per
+/// non-space character, TeX's dash ligatures (`--`, `---`) one over their characters.
+fn written(body: &str, at: usize) -> Vec<(u32, u32)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < body.len() {
+        let rest = &body[i..];
+        let n = if rest.starts_with("---") { 3 } else if rest.starts_with("--") { 2 } else { rest.chars().next().unwrap().len_utf8() };
+        if !rest.starts_with(char::is_whitespace) {
+            out.push(((at + i) as u32, (at + i + n) as u32));
+        }
+        i += n;
+    }
+    out
+}
+
+#[test]
+fn a_text_run_sets_the_authors_characters_as_written() {
+    // Every printable ASCII character that is literal in LaTeX's text mode (not one of
+    // \ { } $ & # ^ _ ~ % and not a quote, which TeX ligatures), alone, before a space,
+    // before a letter, after a line break and mid-run; then the multi-character openings
+    // Typst's markup knows. One item per non-space character, each with its own range.
+    let literal: Vec<char> = (0x21u8..0x7f).map(char::from).filter(|c| !"\\{}$&#^_~%`'".contains(*c)).collect();
+    let mut cases: Vec<String> = Vec::new();
+    for ch in &literal {
+        for body in [format!("{ch}"), format!("{ch} a"), format!("{ch}a"), format!("x\n{ch} a"), format!("a {ch} b"), format!("a{ch}b")] {
+            cases.push(body);
+        }
+    }
+    for open in ["- a", "+ a", "/ a: b", "= a", "== a", "1. a", "12. a", "-- a", "--- a", "... a", "-? a", "a-?b", "// a", "a // b",
+                 "/* a */ b", "<a> b", "@a b", "*a* b", "a *b* c", "http://a.b c", "a] b", "[a b", "\"a\" b", "a\nb", "-1", "a -1"] {
+        cases.push(open.to_string());
+    }
+    let mut bad = Vec::new();
+    for body in &cases {
+        let tex = format!(r"\text{{{body}}}");
+        let got = match &typeset_batch(&[Request::Math(&tex)]).results[0] {
+            Ok(Output::Content(c)) => c.items.iter().map(|i| i.source).collect::<Vec<_>>(),
+            other => {
+                bad.push(format!("{tex:?}: {other:?}"));
+                continue;
+            }
+        };
+        let want = written(body, 6);
+        if got != want {
+            bad.push(format!("{tex:?}: items {got:?}, want {want:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{} of {} cases:\n{}", bad.len(), cases.len(), bad.join("\n"));
+}

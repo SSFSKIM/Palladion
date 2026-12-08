@@ -35,24 +35,32 @@
  * lowered, at the math face's script size and shifts (0.7 of the text, 0.413 em up,
  * 0.150 em down, read from Palladion Math's MATH table); a <fraction> character other
  * than ¼ ½ ¾ is set as its numerator raised, U+2044 and its denominator lowered; ¼ ½ ¾
- * are the face's own glyphs. The middle dot U+00B7 is 0.278 em wide with its ink centred,
- * in every style.
+ * are the face's own glyphs. A <super> or <sub> character that is a letter or symbol in
+ * its own right (general category Lo or So: ª º ™ ℠, and CJK's U+3196-U+319F) keeps a
+ * linked face's glyph, and is decomposed only where no linked face has one; the others
+ * (categories No, Sm, Ps, Pe, Lm) are always decomposed. The middle dot U+00B7 is
+ * 0.278 em wide with its ink centred, in every style.
  *
  * Provenance (math). An item names the node of the request's LaTeX syntax tree it came
  * from, and carries that node's byte range in the request's source. Synthesized marks
  * (fraction bars, radicals, stretched delimiters) name the command or environment that
  * made them; a \left, \middle or \right delimiter names the delimiter token after the
- * command. Pieces a command's definition adds with no token of its own (the
- * parentheses and "mod" of \pmod, the stroke of \not, the frame of \boxed) take the
- * range and node of their command.
+ * command. The stroke of \not and the frame of \boxed name their own command, however
+ * many uses the equation holds. Other pieces a command's definition adds with no token
+ * of its own (the parentheses and "mod" of \pmod) follow the rule for unknown items
+ * below: their command's range and node when it occurs once.
  *
  * An item set from a text run carries the byte range of the source characters it sets:
  * one character, or the cluster a ligature covers (a ligature's item names the word that
  * holds the cluster; a selection that cuts a cluster decides for itself whether it takes
  * the ligature). A character set from its decomposition (Fonts) is one source character
  * however many glyphs it makes: each of them carries that character's range, so the
- * source is unchanged and a selection by substring matches the author's text. This holds
- * in \text{} and in text requests alike; text items name no node.
+ * source is unchanged and a selection by substring matches the author's text. A text run
+ * sets the author's characters as written: the only rewritings are TeX's ligatures and
+ * quotes (`` ` ' '' -- --- in \text{}, and the face's own ligatures such as ffi) and
+ * the decompositions above; no character is read as markup. This holds in \text{} and
+ * in text requests alike. Items of a text request name no node (it has no syntax tree);
+ * items of a text run in an equation name their Char node.
  *
  * Unknown items. An item with no range of its own takes the range and node of its
  * innermost ancestor that has one, unless that ancestor is the root: then the item stays
@@ -111,8 +119,9 @@ extern "C" {
  *        argument (\overset{A}{\le}) carry their command's range and node (they were
  *        unknown);
  *      - text: script characters and fractions set from their decompositions; the middle
- *        dot 0.278 em wide; a text argument opening a line with -, +, =, == or a number
- *        and a full stop is set as written (it was set as a list or a heading).
+ *        dot 0.278 em wide; a text argument opening a line with -, +, one or more =, or a
+ *        number and a full stop is set as written (it was set as a list or a heading),
+ *        and so are < (read as a label), ... (an ellipsis) and -? (a soft hyphen).
  *   5: PldTsLayoutNode gained flags, scale and baseline: PLD_TS_NODE_SCALE sets a leaf at
  *      its own size, and PLD_TS_NODE_BASELINE lets a sized box state its first baseline.
  *      A node whose flags are 0 means what a version-4 node meant, and a request that

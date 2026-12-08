@@ -77,6 +77,14 @@ pub(crate) fn script_shift() -> &'static ScriptShift {
     })
 }
 
+/// Whether a linked face (the text face, or the math face text falls back to) has a
+/// glyph for `c`; the text face's four styles cover the same characters.
+pub(crate) fn covered(c: char) -> bool {
+    static FACES_PARSED: OnceLock<Vec<ttf_parser::Face<'static>>> = OnceLock::new();
+    let faces = FACES_PARSED.get_or_init(|| FACES[..2].iter().map(|f| ttf_parser::Face::parse(f.bytes, 0).expect("a linked face parses")).collect());
+    faces.iter().any(|f| f.glyph_index(c).is_some())
+}
+
 macro_rules! spec_file {
     ($p:literal) => {
         ($p, include_str!(concat!("../mitex-specs/", $p)))
