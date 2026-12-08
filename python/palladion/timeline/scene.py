@@ -284,12 +284,26 @@ class Scene:
         unbound = [n for n in self.narrations if not n.bound]
         if unbound:
             raise UnboundSpeech(unbound)
-        self._hand_over()
         from .compile import wire
 
-        return wire(self)
+        adopted: list = []
+        try:
+            self._hand_over(adopted)
+            return wire(self)
+        except BaseException:  # a failed compile changes nothing: what this hand-over adopted is let go
+            self._let_go(adopted)
+            raise
 
-    def _hand_over(self) -> None:
+    def _let_go(self, adopted: list) -> None:
+        from palladion.mobject.handle import settling
+
+        with settling():
+            for item in reversed(adopted):
+                item._unadopt()
+            if adopted:
+                self._sync_root()
+
+    def _hand_over(self, adopted: list | None = None) -> None:
         """Settles the scene's tree (every owner's members and the root's children, from
         the handles as they stand now), then what a handle leaves until it is needed (a
         typeset node's centring on its ink box), for every handle the scene was given
@@ -302,7 +316,10 @@ class Scene:
             for item in self._timeline_items():
                 adopt = getattr(item, "_adopt", None)
                 if adopt is not None:
+                    fresh = item._adopted is None
                     adopt(on_scene)
+                    if fresh and item._adopted is not None and adopted is not None:
+                        adopted.append(item)
             self._sync_root()
             for m in reachable(list(self._handles) + self._timeline_handles()):
                 m._hand_over()

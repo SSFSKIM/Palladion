@@ -332,7 +332,7 @@ def test_the_builder_hands_a_containers_posed_calls_to_it() -> None:
     (_, names, interval, rate_func, site, scene), = pose
     assert names == ["add", "layout"] and rate_func is linear and site == line
     assert interval is not None and scene is s.core  # the pose is declared on the core scene
-    assert any(m is new for m in box.submobjects)  # a member for the whole scene from the hand-over
+    assert not any(m is new for m in box.submobjects)  # the compile failed: the adoption is undone
 
 
 class LayoutStub(PosedContainer, M.LayoutOwner):
@@ -691,6 +691,45 @@ def test_a_failing_adoption_leaves_the_members_as_they_were_and_fails_again() ->
         with pytest.raises(RuntimeError, match="refuses"):
             s.to_wire()
         assert box.submobjects == [old]
+
+
+def test_a_later_call_of_the_chain_reaches_what_an_earlier_call_adopted() -> None:
+    x, y = square(), square(at=(2.0, 0.0))
+    x.node.key, y.node.key = "x", "y"
+    row = PosedContainer(y)
+    s = TL.Scene(fps=30)
+    s.add(row)
+    s.timeline = TL.Sequential(row.animate.add(x).set_opacity(0.6).remove(y).set_opacity(0.2))
+    model = Model(s.to_wire())
+    # Manim's target copy holds x from the add on, and no longer y after the remove
+    assert [c.end for c in model.clips(model.node("x"), P.FillOpacity)] == [(0.2,)]
+    assert [c.end for c in model.clips(model.node("y"), P.FillOpacity)] == [(0.6,)]
+
+
+def test_the_engine_builds_a_style_change_of_an_adopted_item(pld_ir) -> None:
+    x, y = square(), square(at=(2.0, 0.0))
+    row = PosedContainer(y)
+    s = TL.Scene(fps=30)
+    s.add(row)
+    s.timeline = TL.Sequential(TL.Wait(1), row.animate.add(x).set_opacity(0.6))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    assert len(_draws(pld_ir, 15)) < len(_draws(pld_ir, 60))  # x is drawn from the pose on
+
+
+def test_a_failed_compile_undoes_the_adoption() -> None:
+    old, new = square(), square(at=(2.0, 0.0))
+    box = StubContainer(old)  # its pose is not written: the compile fails after the hand-over
+    s = TL.Scene(fps=30)
+    s.add(box)
+    s.timeline = TL.Sequential(box.animate.add(new))
+    for _ in range(2):
+        with pytest.raises(NotImplementedError, match="layout poses"):
+            s.to_wire()
+        assert box.submobjects == [old] and new.node.parent is None
+    box.posed = True
+    s.to_wire()
+    assert box.submobjects == [old, new] and new.node.parent is box.node  # Manim's row holds it after the play
 
 
 def test_a_turn_and_a_negative_scale_keep_the_sign() -> None:

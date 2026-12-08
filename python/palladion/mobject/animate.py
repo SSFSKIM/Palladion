@@ -94,6 +94,7 @@ class AnimationBuilder(Animation):
             def pose(*args, **kwargs):
                 self._layout_calls.append((name, args, kwargs))
                 self._calls.append((name, args, kwargs))
+                self._pose_members(name, args, kwargs)
                 return self
 
             self._sealed = True
@@ -101,7 +102,7 @@ class AnimationBuilder(Animation):
         if name in FAMILY_METHODS:
             raise _membership(real, name)
         if "_order" not in self.__dict__:  # the family as Manim's target copy has it, for lag_ratio
-            self._order = real.family_members_with_points()
+            self._order = [m._real for m in self._views.view(real).family_members_with_points()]
         method = getattr(self._views.view(real), name)  # AttributeError, as Manim's getattr on the target
         if not callable(method):
             raise TypeError(f"`.animate.{name}`: {name} of {type(real).__name__} is not a method: call one of its "
@@ -114,6 +115,15 @@ class AnimationBuilder(Animation):
 
         self._sealed = True
         return update
+
+    def _pose_members(self, name: str, args, kwargs) -> None:
+        """The container's view takes the members a posed call brings in or takes out, so
+        a later call of the chain reaches them, as Manim's target copy holds them."""
+        ins, outs = self.mobjects[0]._layout_presence(name, args, kwargs)
+        v = self._views.view(self.mobjects[0])
+        members = [m for m in v.__dict__["_submobjects"] if not any(m._real is o for o in outs)]
+        members += [self._views.view(h) for h in ins if not any(m._real is h for m in members)]
+        v.__dict__["_submobjects"] = members
 
     # -- presence and the layout seam (V8) ---------------------------------------------------
     def _presence(self) -> tuple[list, list]:
@@ -161,6 +171,15 @@ class AnimationBuilder(Animation):
             raise
         seen = {id(h) for h in before}
         self._adopted = [h for h in reachable([real]) if id(h) not in seen and id(h) not in on_scene]
+        self._members_before = members
+
+    def _unadopt(self) -> None:
+        """Undoes this hand-over's adoption (the compile after it failed): the container's
+        members as they were, to be adopted again next time."""
+        if self._adopted is None:
+            return
+        self.mobjects[0]._set_members(self.__dict__.pop("_members_before"))
+        self._adopted = None
 
     def _structural(self) -> list:
         """The handles the hand-over attached as structure, not as authored presence."""
@@ -510,8 +529,8 @@ class _View:
             blend = tuple(add(c, alpha * add(t, -c)) for c, t in zip(cur, target, strict=True))
             self._paint["fill_color"] = self._paint["stroke_color"] = blend
         if family:
-            for m in self._real.submobjects:
-                self._vs.view(m).fade_to(color, alpha)
+            for m in self.submobjects:
+                m.fade_to(color, alpha)
         return self
 
     def _set_paint(self, name: str, value) -> None:
