@@ -181,3 +181,12 @@ def test_the_nodes_transform_is_the_state_reads_observe_and_edits_start_from() -
     other.get_center()
     other.shift(UP)
     assert np.array_equal(twin.points, other.points)
+
+
+def test_no_public_read_aliases_the_paths_own_points() -> None:
+    p = VMobject().set_points_as_corners([ORIGIN, RIGHT])
+    for read in ("get_start_anchors", "get_end_anchors", "get_anchors", "get_start_anchors_local"):
+        if hasattr(p, read):
+            getattr(p, read)()[0] = [5, 5, 0]  # a copy, never the path's own array
+            assert np.allclose(p.get_start(), ORIGIN), read
+    assert np.allclose(p.node.points[:2], [0, 0])

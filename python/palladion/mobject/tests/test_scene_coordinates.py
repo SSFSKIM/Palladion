@@ -350,3 +350,44 @@ def test_a_path_edit_keeps_a_container_items_offset(edit_id, edit) -> None:
     edit(item)
     assert item.node.translation == (4.0, 0.0, 0.0) and item.node.scale == (2.0, 2.0, 2.0), edit_id
     assert np.allclose(item.points, free.points), edit_id
+
+
+def _drawn(handle, xy) -> np.ndarray:
+    """Where the package draws a node's 2D point: through its node's transform and its owners'."""
+    from palladion.mobject.frame import linear_of
+
+    p, n = np.array([xy[0], xy[1], 0.0]), handle.node
+    while n is not None and n.type_name != "Scene":
+        p = linear_of(n) @ p + np.array([float(c) for c in n.translation])
+        n = n.parent
+    return p
+
+
+def test_a_paths_depth_in_an_in_world_plane_is_drawn_where_it_reads() -> None:
+    from palladion.timeline import Scene
+
+    p = VMobject().set_points_as_corners([ORIGIN, RIGHT]).shift(OUT)
+    w = InWorld(p)
+    w.rotate(PI / 2, UP, about_point=ORIGIN)
+    s = Scene()
+    s.add(w)
+    s._hand_over()
+    assert np.allclose(w.get_center(), (1, 0, -0.5))
+    xy = p.node.points.reshape(-1, 2)
+    assert np.allclose((_drawn(p, xy[0]) + _drawn(p, xy[-1])) / 2, w.get_center())
+    s._hand_over()  # again: nothing moves
+    assert np.allclose((_drawn(p, xy[0]) + _drawn(p, xy[-1])) / 2, w.get_center())
+
+
+def test_a_path_that_leaves_its_in_world_plane_is_refused_at_the_hand_over() -> None:
+    from palladion.timeline import Scene
+
+    def turned():
+        return VMobject().set_points_as_corners([ORIGIN, RIGHT]).rotate(0.3, UP)
+
+    s = Scene()
+    s.add(turned())
+    s._hand_over()  # on screen the depth is not drawn, as Manim's camera drops it
+    s.add(InWorld(turned()))
+    with pytest.raises(ValueError, match="leave the plane"):
+        s._hand_over()

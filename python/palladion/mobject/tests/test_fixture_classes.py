@@ -88,3 +88,17 @@ def test_the_core_imports_without_the_materializer() -> None:
             "s = Scene(fps=30); t = Text('x', key='t'); s.add(t, MathTex('y'))\n"
             "s.timeline = Sequential(FadeIn(Text('z')), Wait(1)); assert s.to_wire()[:4] == b'PLDN'")
     subprocess.run([sys.executable, "-c", code], env=env, check=True)
+
+
+def test_constructor_paint_reaches_the_members_generate_points_made() -> None:
+    # Manim's init_colors runs after generate_points, with family=True.
+    from palladion.mobject import VMobject
+    from palladion.theme import ORIGIN, RIGHT
+
+    class Shape(VMobject):
+        def generate_points(self) -> None:
+            self.add(VMobject().set_points_as_corners([ORIGIN, RIGHT]))
+
+    s = Shape(color="#FC6255", fill_opacity=0.75, stroke_width=8)
+    child = s.submobjects[0]
+    assert (child.get_color().hex, child.get_fill_opacity(), child.get_stroke_width()) == ("#FC6255", 0.75, 8)
