@@ -28,6 +28,7 @@ import numpy as np
 from palladion.ir import schema_fb as fb
 
 from .frame import frame_of
+from .membership import scene_linear
 from .handle import Mobject
 from .vector import VectorFamily
 
@@ -127,15 +128,12 @@ class Typeset(VectorFamily, Mobject):
         p = self.node.parent
         return p is not None and p.KIND in _CONTAINERS
 
-    def _typeset_frame(self, reading: bool = False):
+    def _typeset_frame(self):
         """The node's transform, centred on the ink box at first need, as Manim centres.
-        An item of a layout container is placed by the layout: not centred, not read."""
-        if self._in_container():
-            if reading:
-                raise TypeError(f"{type(self).__name__} {self.node.source!r} is an item of a layout container, "
-                                "which places it at build: read its box from the finished container (V8)")
-            return frame_of(self)
-        self._center_on_ink()
+        An item of a layout container is placed by the layout, so not centred; reading
+        where it is goes through the container's `_member_groups`, as every member's does."""
+        if not self._in_container():
+            self._center_on_ink()
         return frame_of(self)
 
     def _center_on_ink(self) -> None:
@@ -160,7 +158,7 @@ class Typeset(VectorFamily, Mobject):
     def _point_groups(self, anchors: bool) -> list:
         x0, y0, x1, y1 = self.ink_box()
         corners = np.array([[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]])
-        return self._typeset_frame(reading=True).map_groups([(corners, (None, None, None))])
+        return self._typeset_frame().map_groups([(corners, (None, None, None))])
 
     def _shift_own(self, v) -> None:
         self._typeset_frame().edit(np.identity(3), None, v)
@@ -177,7 +175,9 @@ class Typeset(VectorFamily, Mobject):
     def font_size(self) -> float:
         """The size it was made at times the scale base edits have given it (Manim reads it
         off the height); setting it scales about the centre, as Manim's setter does."""
-        return self._font_size * float(np.linalg.norm(frame_of(self).M[:, 1]))
+        M = frame_of(self).M
+        A = scene_linear(self)  # the owners above scale it too, on screen
+        return self._font_size * float(np.linalg.norm((M if A is None else A @ M)[:, 1]))
 
     @font_size.setter
     def font_size(self, value) -> None:

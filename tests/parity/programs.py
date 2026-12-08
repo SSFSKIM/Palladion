@@ -10,10 +10,18 @@ A program is a list of steps:
     ["get", name, method_or_attribute, [args], {kwargs}]   # result recorded
     ["let", new_name, name, method, [args], {kwargs}]  # new_name = name.method(...)
 
-An argument `"$x"` is the object named x; a list of three numbers is a point (a numpy
-array) and a list of lists an array; `{"color": "#RRGGBB"}` is a colour,
-`{"function": name}` one of `FUNCTIONS` (a map of points) and `{"complex": name}` one
-of `COMPLEX_FUNCTIONS`; a `buff` keyword given as a list is a tuple.
+An argument `"$x"` is the object named x. A dict of one key is a tagged value:
+`{"point": [x, y, z]}` a point and `{"array": [[...], ...]}` an array of points (numpy,
+float64), `{"list": [...]}` a list whose items are arguments, `{"color": "#RRGGBB"}` a
+colour, `{"function": name}` one of `FUNCTIONS` (a map of points) and
+`{"complex": name}` one of `COMPLEX_FUNCTIONS`. An untagged list keeps the reading the
+programs already written rely on: three numbers are a point, a list of lists an array,
+anything else a list; write `{"list": [...]}` for three numbers that are not a point.
+
+A step's keywords are a dict of names, decoded value by value, so a keyword dict is
+never read as a tag (`{"color": ...}` there is the keyword `color`). In a `new` step a
+trailing dict is the keywords: end the step with `{}` to pass a tagged value last. A
+`buff` keyword given as a list is a tuple.
 """
 
 from __future__ import annotations
@@ -31,12 +39,18 @@ COMPLEX_FUNCTIONS = {
 def arg(v, objs: dict, color):
     if isinstance(v, str) and v.startswith("$"):
         return objs[v[1:]]
-    if isinstance(v, dict) and set(v) == {"color"}:
-        return color(v["color"])
-    if isinstance(v, dict) and set(v) == {"function"}:
-        return FUNCTIONS[v["function"]]
-    if isinstance(v, dict) and set(v) == {"complex"}:
-        return COMPLEX_FUNCTIONS[v["complex"]]
+    if isinstance(v, dict) and len(v) == 1:
+        (tag, x), = v.items()
+        if tag == "color":
+            return color(x)
+        if tag == "function":
+            return FUNCTIONS[x]
+        if tag == "complex":
+            return COMPLEX_FUNCTIONS[x]
+        if tag in ("point", "array"):
+            return np.array(x, dtype=float)
+        if tag == "list":
+            return [arg(e, objs, color) for e in x]
     if isinstance(v, list):
         if v and all(isinstance(x, (int, float)) for x in v) and len(v) == 3:
             return np.array(v, dtype=float)
@@ -44,8 +58,13 @@ def arg(v, objs: dict, color):
             return np.array(v, dtype=float)
         return [arg(x, objs, color) for x in v]
     if isinstance(v, dict):
-        return {k: tuple(x) if k == "buff" and isinstance(x, list) else arg(x, objs, color) for k, x in v.items()}
+        return keywords(v, objs, color)
     return v
+
+
+def keywords(kwargs: dict, objs: dict, color) -> dict:
+    """A step's keywords, decoded value by value (their names are never a tag)."""
+    return {k: tuple(x) if k == "buff" and isinstance(x, list) else arg(x, objs, color) for k, x in kwargs.items()}
 
 
 def run(steps: list, classes, color, on_get) -> dict:
@@ -58,17 +77,18 @@ def run(steps: list, classes, color, on_get) -> dict:
         if op == "new":
             name, cls, *rest = step[1:]
             kwargs = rest.pop() if rest and isinstance(rest[-1], dict) else {}
-            objs[name] = getattr(classes, cls)(*[arg(r, objs, color) for r in rest], **arg(kwargs, objs, color))
+            objs[name] = getattr(classes, cls)(*[arg(r, objs, color) for r in rest], **keywords(kwargs, objs, color))
             continue
         if op == "let":
             new, name, method, args, *kw = step[1:]
-            objs[new] = getattr(objs[name], method)(*arg(args, objs, color), **arg(kw[0] if kw else {}, objs, color))
+            kwargs = keywords(kw[0] if kw else {}, objs, color)
+            objs[new] = getattr(objs[name], method)(*arg(args, objs, color), **kwargs)
             continue
         name, method, *rest = step[1:]
         args = rest[0] if rest else None
         kwargs = rest[1] if len(rest) > 1 else {}
         target = getattr(objs[name], method)
-        value = target(*arg(args or [], objs, color), **arg(kwargs, objs, color)) if callable(target) else target
+        value = target(*arg(args or [], objs, color), **keywords(kwargs, objs, color)) if callable(target) else target
         if op == "get":
             on_get(step, value)
     return objs
