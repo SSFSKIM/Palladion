@@ -297,6 +297,15 @@ def out_of_flow(node: Node, subject: str) -> TypeError:
                      "`item.live`, which the layout places from the pose that puts it in the flow")
 
 
+def check_flow(node: Node, subject: str) -> None:
+    """Refuses a read of `node` when it, or a container it is inside, is out of the flow."""
+    n = node
+    while n.parent is not None and n.parent.KIND in _CONTAINERS:
+        if not flowing(n):
+            raise out_of_flow(node, subject)
+        n = n.parent
+
+
 def in_tree(container, root) -> bool:
     """Whether `container` is in the layout tree whose root container is `root`: `root`
     itself, or reached from it through containers alone."""

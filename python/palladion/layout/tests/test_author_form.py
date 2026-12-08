@@ -74,8 +74,25 @@ def test_scene_1_the_same_table_growing(narration) -> None:
     assert one.sets["row model"]["in_flow"] is True and two.sets["row output"]["in_flow"] is True
     assert [p.flow("table", k) for k in (0, 1, 2)] == [["row inputs"], ["row inputs", "row model"],
                                                        ["row inputs", "row model", "row output"]]
-    # The FadeIn shows each row from its start, at the slot it is about to take.
-    assert model.clips(model.node("row model"), P.Visible)
+    # The FadeIn shows each row from its start, at the slot it is about to take; the pose
+    # introduces it again at its end, which changes nothing then.
+    for row in ("row model", "row output"):
+        steps = model.clips(model.node(row), P.Visible)
+        assert model.base[(model.node(row), P.Visible)] == (0.0,) and {c.end for c in steps} == {(1.0,)}
+        assert sorted(p.anchor(c.interval)[0] for c in steps) == ["end", "start"]
+
+
+def test_scene_1_growing_without_a_fade_shows_a_row_once_room_is_made() -> None:
+    """Without the FadeIn beside it, an added row appears at the pose's end only."""
+    rows = [Flex(rect(key=f"x{i}"), key=f"row {i}") for i in range(2)]
+    table = Flex(rows[0], direction="column", gap=0.4, key="table")
+    scene = TL.Scene(fps=30)
+    scene.add(table)
+    scene.timeline = TL.Sequential(TL.Wait(1), table.animate(run_time=0.5, key="grow").add(rows[1]))
+    w = scene.to_wire()
+    p, model = Package(w), Model(w)
+    (step,) = model.clips(model.node("row 1"), P.Visible)
+    assert p.anchor(step.interval) == ("end", "grow") and step.end == (1.0,)
 
 
 def scene_2(*, shift: bool):

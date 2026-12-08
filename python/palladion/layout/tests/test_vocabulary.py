@@ -66,12 +66,13 @@ def test_a_track_that_is_none_of_the_forms_is_refused_naming_them(bad) -> None:
 
 
 def test_a_column_count_or_tracks_is_one_keyword() -> None:
-    with pytest.raises(TypeError, match="a count of tracks, or a sequence of tracks"):
+    with pytest.raises(TypeError, match="a count of tracks, or the tracks as a list or tuple"):
         Grid(columns="auto 1fr")
     with pytest.raises(TypeError, match="whole number"):
         Grid(columns=True)
-    with pytest.raises(TypeError, match="a count of tracks, or a sequence"):
-        Grid(columns=2.0)  # a count is whole; a length alone is no track list
+    for bad in (2.0, "2"):
+        with pytest.raises(TypeError, match="a count of tracks, or the tracks as a list or tuple"):
+            Grid(columns=bad)  # a count is whole; a length alone is no track list
 
 
 def test_a_refused_constructor_owns_nothing() -> None:
@@ -159,3 +160,20 @@ def test_layout_after_the_timeline_names_the_animate_form() -> None:
     with pytest.raises(DiagnosticError, match=r"mob\.animate\.layout\(\.\.\.\)") as e:
         row.layout(gap=1.0)
     assert e.value.code == "BASE_EDIT_AFTER_TIMELINE"
+
+
+@pytest.mark.parametrize("bad", [iter(["auto", "1fr"]), {"auto"}, (t for t in ["auto"])])
+def test_tracks_and_areas_are_a_list_or_tuple(bad) -> None:
+    with pytest.raises(TypeError, match="a list or tuple"):
+        Grid(columns=bad)
+    with pytest.raises(TypeError, match="a list or tuple"):
+        Grid(columns=1, areas=bad)
+
+
+def test_tracks_and_areas_are_taken_once_as_a_tuple() -> None:
+    columns, areas = ["auto", "1fr"], ["a b"]
+    grid = Grid(rect(key="a"), columns=columns, areas=areas, key="grid")
+    columns.append("min")
+    areas.append("c d")
+    g = emitted(grid).container("grid")
+    assert (g["columns"], len(g["column_tracks"]), g["areas"]) == (2, 2, ("a b",))
