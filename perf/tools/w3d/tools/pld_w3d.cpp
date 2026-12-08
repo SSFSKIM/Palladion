@@ -10,6 +10,9 @@
 //                                               display-referred (no view runs). A view's cost: the composite's
 //                                               time on `--flat scene` under it, less under test:reinhard-w4
 //
+// On Metal the GPU columns are not trustworthy, which gpu_ms_note says: the RHI's timestamps there do
+// not bracket work (K2's defect against Caps::timestamps).
+//
 // One JSON line a run: the pipelined rate over every frame (K frames in flight), the GPU time of a
 // frame from the frame pipeline's own timestamps (median and 90th percentile) and of its composite
 // passes alone (FrameStats::composite_gpu_ns, median and minimum; null where it is unavailable, on
@@ -265,7 +268,7 @@ int main(int argc, char** argv) try {
   std::printf(
       "{\"workload\": \"%s\", \"backend\": \"%s\", \"view\": \"%s\", \"transparency\": \"%s\", \"sync\": \"%s\", \"slots\": %u, \"width\": %u, "
       "\"height\": %u, \"frames\": %u, \"steps\": %u, \"entity\": %s, \"validation\": %s, \"fps\": %.2f, \"ms_per_frame\": %.3f, "
-      "\"gpu_ms_median\": %.3f, \"gpu_ms_p90\": %.3f, \"gpu_ms_min\": %.3f, \"gpu_ms_max\": %.3f, "
+      "\"gpu_ms_median\": %.3f, \"gpu_ms_p90\": %.3f, \"gpu_ms_min\": %.3f, \"gpu_ms_max\": %.3f, \"gpu_ms_note\": %s, "
       "\"composite_ms_median\": %s, \"composite_ms_min\": %s, "
       "\"barriers_per_frame\": %.1f, \"layout_changes_per_frame\": %.1f, \"cpu_submit_ms_median\": %.3f, \"renders\": %llu, \"nodes_max\": %llu, "
       "\"unresolved_max\": %llu, \"layers_max\": %u, \"bands_max\": %u, \"tier1_mib\": %.1f, \"draws\": %u, \"cards\": %u, \"glyphs\": %u, "
@@ -274,7 +277,8 @@ int main(int argc, char** argv) try {
       a.sync.c_str(), a.slots, ps.output_width(), ps.output_height(), a.frames, ps.shutter_steps(),
       a.entity ? "true" : "false", a.validation ? "true" : "false", double(a.frames) / run_s, run_s * 1e3 / a.frames, median(gpu),
       percentile(gpu, 0.9), gpu.empty() ? 0.0 : *std::min_element(gpu.begin(), gpu.end()),
-      gpu.empty() ? 0.0 : *std::max_element(gpu.begin(), gpu.end()), ms_or_null(comp, median(comp)).c_str(),
+      gpu.empty() ? 0.0 : *std::max_element(gpu.begin(), gpu.end()),
+      backend == rhi::Backend::Metal ? "\"not trustworthy: Metal RHI timestamps do not bracket work (K2)\"" : "null", ms_or_null(comp, median(comp)).c_str(),
       ms_or_null(comp, comp.empty() ? 0.0 : *std::min_element(comp.begin(), comp.end())).c_str(), per_frame(sync1.barriers, sync0.barriers),
       per_frame(sync1.layoutTransitions, sync0.layoutTransitions), median(cpu), (unsigned long long)renders, (unsigned long long)nodes, (unsigned long long)unresolved, layers,
       bands, double(tier1_bytes) / (1024.0 * 1024.0), sm.draws, sm.cards, sm.glyphs, (unsigned long long)(sm.triangles_opaque + sm.triangles_translucent), build_s, warm_s,
