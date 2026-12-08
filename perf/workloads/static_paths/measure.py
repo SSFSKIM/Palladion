@@ -10,7 +10,7 @@ The timed part holds the machine's measurement lock and the load average is
 recorded beside it. With --profile (Linux), each build is also sampled at 1 and 8
 steps by perf/tools/profile's SIGPROF sampler and the time split by category: over
 the whole process (split_pct), and over the frame loop alone (loop_pct, with
-loop_ms its share of per_frame_ms), the package's load excluded.
+loop_ms its share of per_frame_ms): the samples under the per-frame calls only.
 
     The lock is taken inside. From a checkout root, inside tools/env:
     python3 perf/workloads/static_paths/measure.py \\
@@ -82,8 +82,8 @@ def profile(pld_ir: str, pldn: Path, steps: int, frames: int, tmp: Path) -> dict
         elif section is not None and "%" in line:
             pct, name = line.strip().split("%", 1)
             section[name.strip()] = float(pct)
-    # split_pct: the whole process; loop_pct: the frame loop alone (package load and
-    # evaluator creation excluded), the shares of per_frame_ms.
+    # split_pct: the whole process; loop_pct: the frame loop alone (samples under the
+    # per-frame calls, report.py's in_frame_loop), the shares of per_frame_ms.
     return {"split_pct": split, "loop_pct": loop, "top_self": top}
 
 

@@ -48,18 +48,30 @@ CATS = [
 ]
 
 
-PACKING = ("::Pack(", "FlatBufferBuilder", "::Create", "plan_encode", "Encoder::")
+PACKING = ("::Pack(", "FlatBufferBuilder", "::Create", "plan_encode", "Encoder::", "canonical_encoding")
 
 
 def overlay_comparison(names):
-    if any("same_step" in n or "same_draw" in n or "canonical_encoding" in n for n in names):
+    if any("same_step" in n or "same_draw" in n for n in names):
         return True
-    # Packing inside Realizer::overlay, inlined or not (the frame itself is packed
-    # after the realizer returns, by snapshot() or realize()).
+    # Packing or encoding only under Realizer::overlay, inlined or not: the frame is
+    # packed after the realizer returns, and the package is hashed at its load.
     return any("Realizer::overlay" in n for n in names) and any(any(k in n for k in PACKING) for n in names)
 
 
-incl = collections.Counter(); selfc = collections.Counter()
+# The frame loop: what `pld-ir keys` does per frame (the snapshot, its section hashes
+# and key, the BLAKE3 of its bytes), not the package's load and verification.
+FRAME = ("SceneEvaluator::snapshot", "section_hashes", "frame_key")
+STARTUP = ("parse_container", "SceneEvaluator::create", "read_file", "istreambuf")
+
+
+def in_frame_loop(names):
+    if any(any(k in n for k in FRAME) for n in names):
+        return True
+    return any("blake3" in n for n in names) and not any(any(k in n for k in STARTUP) for n in names)
+
+
+incl = collections.Counter(); loop = collections.Counter(); selfc = collections.Counter()
 for st in stacks:
     names = [fn.get(rel(pc), "?") if rel(pc) is not None else "<lib>" for pc in st]
     selfc[names[0] if names[0] != "<lib>" else "<lib> (under " + next((n for n in names if n != "<lib>"), "?")[:60] + ")"] += 1
@@ -72,17 +84,18 @@ for st in stacks:
     if cat is None:
         cat = "snapshot() itself and other" if any("SceneEvaluator::snapshot" in n for n in names) else "other"
     incl[cat] += 1
+    if in_frame_loop(names):
+        loop[cat] += 1
 T = len(stacks)
 print(f"samples {T}")
 print("inclusive, by category (first match from the leaf up):")
 for c, k in incl.most_common():
     print(f"  {100*k/T:6.2f}%  {c}")
-# The frame loop alone: what a frame costs, without loading the package once.
-L = T - incl[LOAD]
-print(f"frame loop, {LOAD} excluded ({L} samples):")
-for c, k in incl.most_common():
-    if c != LOAD and L:
-        print(f"  {100*k/L:6.2f}%  {c}")
+# The frame loop alone, selected by phase (in_frame_loop): what a frame costs.
+L = sum(loop.values())
+print(f"frame loop, samples under the per-frame calls only ({L} samples):")
+for c, k in loop.most_common():
+    print(f"  {100*k/L:6.2f}%  {c}")
 print("self, top functions:")
 for f, k in selfc.most_common(int(sys.argv[3]) if len(sys.argv) > 3 else 25):
     print(f"  {100*k/T:6.2f}%  {f[:140]}")
