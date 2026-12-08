@@ -15,10 +15,12 @@ source, an item whose range spans parts going to the part that holds its start.
 occurrence of the substring; a selection by syntax node (`select_term`) takes the
 items under the node whose source text, spaces aside, is the term. Neither holds a
 glyph index, so editing the source does not shift what a selection means.
-Every walk of an equation's glyphs (a part's or selection's members, `eq[0][k]`,
-`declare_glyphs`, the glyph nodes under the equation's) goes in TeX's output order,
-Manim's (`Structure.order`); what identifies an item (its key, its part, a range or
-node it lies in) stays on the typesetter's items and their order.
+A part's or selection's members (`eq[0][k]`) are built in TeX's output order, Manim's
+(`Structure.order`). The equation-wide sequence (`declare_glyphs`, the family walk,
+the glyph nodes under the equation's, a gradient) is the family's: the parts in their
+current order, each part's glyphs as built, or as an author has since reordered or
+moved them (the author's edit wins, as in Manim's family). What identifies an item (its key, its part,
+a range or node it lies in) stays on the typesetter's items and their order.
 
 **Glyph nodes only where used** (AD10: a glyph node costs what any node costs). An
 equation is one path until something needs its glyphs: the members of a part or a
@@ -715,17 +717,25 @@ class SingleStringMathTex(Typeset):
         return [self._glyphs[i] for i in self._structure.in_order(selection._find(self))]
 
     def _in_order(self) -> list[TexGlyph]:
-        st = self._structure
-        if not self._PARTS:
-            return [self._glyphs[i] for i in st.order]
-        return [self._glyphs[i] for part in self._parts for i in st.in_order(part.__dict__["_part_items"])]
+        """Its glyphs in its family's order (the members in their current order, a part's
+        glyphs in TeX's order), then any glyph the family does not reach in TeX's order."""
+        seen: set[int] = set()
+        out = []
+        for m in self.get_family()[1:]:
+            if isinstance(m, TexGlyph) and m._equation is self and id(m) not in seen:
+                seen.add(id(m))
+                out.append(m)
+        return out + [self._glyphs[i] for i in self._structure.order if id(self._glyphs[i]) not in seen]
 
     def declare_glyphs(self) -> list[TexGlyph]:
         """Declares the glyph nodes (once) and returns every glyph in the equation's one
-        sequence, Manim's family order: for a single string, TeX's output order
-        (`Structure.order`); for a `MathTex` of several parts, the parts in order, each
-        part's glyphs in TeX's output order (measured on the pinned release:
-        `MathTex("x", "_i", "^2", arg_separator="")` walks x, i, 2). The family walk, the
+        sequence, its family's order, as Manim's: its members in their current order (a
+        sort, `invert` or `organize_left_to_right` reorders them), each part's glyphs as
+        built in TeX's output order (`Structure.order`); a single string's glyphs are
+        built in TeX's output order. After an author reorders a part's members or adds a
+        glyph to another part, the sequence is the family's, as Manim's: the author's
+        edit wins. Measured on the pinned release: `MathTex("x", "_i", "^2",
+        arg_separator="")` walks x, i, 2, and inverted, 2, i, x. The family walk, the
         glyph nodes under the equation's and a gradient go in the same sequence. It is
         what a per-glyph animation (`Write`, V5) asks of an equation at the hand-over."""
         self._declare()

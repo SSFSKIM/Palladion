@@ -59,6 +59,11 @@ def manim_order(manim: np.ndarray, ours: np.ndarray) -> list[int]:
     (`AMBIGUOUS`)."""
     a, b = normalised(manim), normalised(ours)
     cost = ((a[:, None, :] - b[None, :, :]) ** 2).sum(axis=-1)
+    if len(manim) > 1:
+        apart = np.sqrt(((a[:, None, :] - a[None, :, :]) ** 2).sum(axis=-1)) + np.eye(len(manim)) * 1e9
+        j, k = np.unravel_index(int(np.argmin(apart)), apart.shape)
+        assert apart[j, k] >= AMBIGUOUS, (f"Manim's glyphs {j} and {k} are {apart[j, k]:.4f} apart: matching by "
+                                          "position cannot tell their order")
     if len(ours) > 1:
         near = np.sort(np.sqrt(cost), axis=1)
         r = int(np.argmin(near[:, 1] - near[:, 0]))
@@ -74,6 +79,9 @@ def test_an_ambiguous_match_is_refused() -> None:
     assert manim_order(manim, manim[::-1].copy()) == [1, 0]
     with pytest.raises(AssertionError, match="cannot tell their order"):  # two of ours at one place
         manim_order(manim, np.array([[1.0, 0.0, 2.0, 1.0], [1.0, 0.0, 2.0, 1.0]]))
+    coinciding = np.array([[0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0], [2.0, 0.0, 3.0, 1.0]])
+    with pytest.raises(AssertionError, match="cannot tell their order"):  # two of Manim's at one place
+        manim_order(coinciding, np.array([[0.0, 0.0, 1.0, 1.0], [1.0, 0.0, 2.0, 1.0], [2.0, 0.0, 3.0, 1.0]]))
 
 
 @pytest.mark.parametrize("case", CASES, ids=[f"{k}-{c['family']}" for k, c in enumerate(CASES)])

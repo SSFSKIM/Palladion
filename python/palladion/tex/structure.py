@@ -138,9 +138,10 @@ class Structure:
     items: tuple[Item, ...]
     syntax: tuple[SyntaxNode, ...] = ()
     ink: tuple[float, float, float, float] | None = None
-    _children: dict = field(default=None, compare=False, repr=False)
-    _order: tuple = field(default=None, compare=False, repr=False)
-    _rank: tuple = field(default=None, compare=False, repr=False)
+    # Derived caches: not initializer fields, so `dataclasses.replace` does not copy them.
+    _children: dict = field(default=None, init=False, compare=False, repr=False)
+    _order: tuple = field(default=None, init=False, compare=False, repr=False)
+    _rank: tuple = field(default=None, init=False, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         if self.ink is None:
@@ -197,6 +198,12 @@ class Structure:
         return out
 
 
+def _stacked(a, b) -> bool:
+    """Whether two pieces' ink boxes overlap horizontally enough to stack them."""
+    overlap, narrower = min(a[2], b[2]) - max(a[0], b[0]), min(a[2] - a[0], b[2] - b[0])
+    return overlap > _OVERLAP * narrower if narrower > 0 else overlap >= 0
+
+
 def _tex_order(st: Structure) -> list[int]:
     n = len(st.syntax)
     kids: dict[int | None, list[int]] = {}
@@ -214,11 +221,6 @@ def _tex_order(st: Structure) -> list[int]:
             inks = [(x, y, x, y) for x, y in (st.items[i].origin for i in seq)]
         return (min(b[0] for b in inks), min(b[1] for b in inks), max(b[2] for b in inks), max(b[3] for b in inks))
 
-    def stacked(a, b) -> bool:
-        """Whether two pieces' ink overlaps horizontally enough to stack them."""
-        overlap, narrower = min(a[2], b[2]) - max(a[0], b[0]), min(a[2] - a[0], b[2] - b[0])
-        return overlap > _OVERLAP * narrower if narrower > 0 else overlap >= 0
-
     def arrange(seqs: list[list[int]]) -> list[int]:
         """Pieces in columns left to right, top to bottom inside one. A column is a
         connected component of the pieces that stack pairwise, placed by its leftmost
@@ -232,10 +234,15 @@ def _tex_order(st: Structure) -> list[int]:
                 k = group[k]
             return k
 
-        for j in range(len(seqs)):
-            for k in range(j):
-                if stacked(boxes[j], boxes[k]):
+        # Sweep by left edge: a piece can stack only with one whose right edge still
+        # reaches its left edge, so a flat run compares each piece with few others.
+        reaching: list[int] = []
+        for j in sorted(range(len(seqs)), key=lambda k: (boxes[k][0], k)):
+            reaching = [k for k in reaching if boxes[k][2] >= boxes[j][0]]
+            for k in reaching:
+                if _stacked(boxes[j], boxes[k]):
                     group[find(j)] = find(k)
+            reaching.append(j)
         columns: dict[int, list[int]] = {}
         for k in range(len(seqs)):
             columns.setdefault(find(k), []).append(k)

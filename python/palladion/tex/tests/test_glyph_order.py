@@ -242,3 +242,63 @@ def test_an_equation_of_parts_hands_out_its_parts_in_order_each_in_the_order() -
         assert colours[0] == pytest.approx(tuple(Color(RED)[:3]))
         assert colours[2] == pytest.approx(tuple(Color(BLUE)[:3]))
         assert [g.item.source for g in SingleStringMathTex("x_i^2").declare_glyphs()] == [(0, 1), (4, 5), (2, 3)]
+
+
+def test_the_sequence_follows_the_parts_in_their_current_order() -> None:
+    # Reordering the parts (organize_left_to_right, sort, invert) reorders the family;
+    # declare_glyphs, the family walk and the node children follow it, each part's
+    # glyphs in TeX's order (Manim's family walks its parts in their current order).
+    with using_measure_provider(RecordedStructure({"x_i^2": stacked_scripts()})):
+        eq = MathTex("x", "_i", "^2", arg_separator="")
+        eq.invert()
+        seq = [(4, 5), (2, 3), (0, 1)]
+        assert [g.item.source for g in eq.declare_glyphs()] == seq
+        assert [g.item.source for g in eq.family_members_with_points()] == seq
+        assert [c.source_range for c in eq.node.children if isinstance(c, Glyph)] == seq
+        by_x = MathTex("x", "_i", "^2", arg_separator="")
+        by_x.sort(submob_func=lambda m: -m.get_center()[1])  # highest part first
+        assert [g.item.source for g in by_x.declare_glyphs()] == [(4, 5), (0, 1), (2, 3)]
+        assert by_x.declare_glyphs() == by_x.family_members_with_points()
+
+
+def test_a_replaced_structure_does_not_carry_the_caches() -> None:
+    import dataclasses
+
+    st = fraction()
+    assert st.rank == (0, 2, 1)
+    swapped = dataclasses.replace(st, items=(st.items[2], st.items[1], st.items[0]))
+    assert swapped.order == (2, 0, 1) and swapped.rank == (1, 2, 0)  # recomputed, not copied
+    assert [swapped.items[i].rule for i in swapped.order] == [False, True, False]
+
+
+def test_a_long_flat_run_compares_each_piece_with_few_others(monkeypatch) -> None:
+    from palladion.tex import structure
+
+    calls = []
+    real = structure._stacked
+    monkeypatch.setattr(structure, "_stacked", lambda a, b: calls.append(1) or real(a, b))
+    n = 2000  # each piece touches the next, so the sweep compares neighbours only
+    syntax = tree((None, "ScopeRoot"), *[(0, "Char")] * n)
+    items = tuple(item(k + 1, (0.5 * k, 0.0, 0.5 * k + 0.5, 0.5)) for k in range(n))
+    assert Structure(items, syntax).order == tuple(range(n))
+    assert 0 < len(calls) <= 2 * n  # every pair would be n(n-1)/2
+
+
+def test_an_authors_edit_of_the_parts_wins_over_texs_order() -> None:
+    # TeX's order is the order an equation is built with; after an author reorders a
+    # part's members or adds a glyph to another part, the sequence is the family's, as
+    # Manim's. Measured on the pinned release for MathTex("ab", "c"): after
+    # eq[1].add(eq[0][0]) its family walks b, c, a; after invert(recursive=True), c, b, a.
+    src = "ab c"
+    syntax = tree((None, "ScopeRoot", 0, 4), (0, "Char", 0, 1), (0, "Char", 1, 2), (0, "Char", 3, 4))
+    st = Structure((item(1, (0.0, 0.0, 0.4, 0.5), (0, 1)), item(2, (0.5, 0.0, 0.9, 0.5), (1, 2)),
+                    item(3, (1.2, 0.0, 1.6, 0.5), (3, 4))), syntax)
+    for change, expected in [(lambda eq: eq[1].add(eq[0][0]), ["b", "c", "a"]),
+                             (lambda eq: eq.invert(recursive=True), ["c", "b", "a"])]:
+        with using_measure_provider(RecordedStructure({src: st})):
+            eq = MathTex("ab", "c")
+            change(eq)
+            text = lambda r: src[r[0]:r[1]]
+            assert [text(g.item.source) for g in eq.declare_glyphs()] == expected
+            assert [text(g.item.source) for g in eq.family_members_with_points()] == expected
+            assert [text(c.source_range) for c in eq.node.children if isinstance(c, Glyph)] == expected
