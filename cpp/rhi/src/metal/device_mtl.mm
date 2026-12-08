@@ -446,7 +446,9 @@ public:
     // each pass gets a fresh one with every binding unset: Metal would otherwise run a pass on a binding an earlier
     // pass left in the shared table, and the debug layer, which reports a slot the pass's functions read but nothing
     // set, could never see a pass that leaves one unset (about 0.2-0.7 us a pass, measured; none outside the layer).
-    id<MTL4ArgumentTable> passTable(bool render);
+    // Null, with an error, when the debug layer's fresh table cannot be made: the pass is then refused.
+    id<MTL4ArgumentTable> passTable(bool render, const char* pass);
+    uint32_t failTables = 0;  // test::failArgumentTables
     id<MTL4ArgumentTable> newTable(bool render, NSError** err);
     bool init(const DeviceOptions&);
     bool checkManifest();
@@ -705,12 +707,14 @@ id<MTL4ArgumentTable> MtlDev::newTable(bool render, NSError** err) {
     return [device newArgumentTableWithDescriptor:ad error:err];
 }
 
-id<MTL4ArgumentTable> MtlDev::passTable(bool render) {
+id<MTL4ArgumentTable> MtlDev::passTable(bool render, const char* pass) {
     if (!apiValidation) return render ? renderTable : computeTable;
     NSError* err = nil;
-    id<MTL4ArgumentTable> t = newTable(render, &err);
-    if (!t) std::fprintf(stderr, "[rhi][metal] argument table: %s\n", err ? err.localizedDescription.UTF8String : "failed");
-    return t ? t : render ? renderTable : computeTable;
+    id<MTL4ArgumentTable> t = failTables > 0 ? (--failTables, nil) : newTable(render, &err);
+    if (!t)  // the shared table would hide a slot the pass leaves unset, which the debug layer is there to catch
+        errors.report("pass '%s': no argument table of its own under the debug layer (%s)", pass ? pass : "",
+                      err ? err.localizedDescription.UTF8String : "allocation failed");
+    return t;
 }
 
 bool MtlDev::init(const DeviceOptions& opt) {
@@ -1553,7 +1557,8 @@ RenderPass* MtlEnc::beginRenderPass(const RenderPassDesc& d) {
     if (!outsidePass("beginRenderPass") || !passAllowed("beginRenderPass")) return nullptr;
     const uint32_t before = errors().count();
     rules.beginRender(errors(), d);
-    if (errors().count() != before) {
+    id<MTL4ArgumentTable> table = errors().count() == before ? dev->passTable(true, d.label) : nil;
+    if (!table) {
         rules.end();
         return nullptr;
     }
@@ -1593,7 +1598,7 @@ RenderPass* MtlEnc::beginRenderPass(const RenderPassDesc& d) {
     rp.pipe = nullptr;
     rp.indexAddress = 0;
     barrier(rp.re, uses, MTLStageVertex | MTLStageFragment);
-    rp.table = dev->passTable(true);
+    rp.table = table;
     [rp.re setArgumentTable:rp.table atStages:MTLRenderStageVertex | MTLRenderStageFragment];
     return &rp;
 }
@@ -1603,7 +1608,8 @@ ComputePass* MtlEnc::beginComputePass(const ComputePassDesc& d) {
     if (!outsidePass("beginComputePass") || !passAllowed("beginComputePass")) return nullptr;
     const uint32_t before = errors().count();
     rules.beginCompute(errors(), d);
-    if (errors().count() != before) {
+    id<MTL4ArgumentTable> table = errors().count() == before ? dev->passTable(false, d.label) : nil;
+    if (!table) {
         rules.end();
         return nullptr;
     }
@@ -1619,7 +1625,7 @@ ComputePass* MtlEnc::beginComputePass(const ComputePassDesc& d) {
     cp.ce.label = str(d.label);
     cp.pipe = nullptr;
     barrier(cp.ce, uses, MTLStageDispatch);
-    cp.table = dev->passTable(false);
+    cp.table = table;
     [cp.ce setArgumentTable:cp.table];
     return &cp;
 }
@@ -1868,6 +1874,8 @@ void waitOnQueue(Device& d, id<MTLSharedEvent> event, uint64_t value) {
         [static_cast<detail::MtlDev&>(d).queue waitForEvent:event value:value];
     }
 }
+
+void failArgumentTables(Device& d, uint32_t n) { static_cast<detail::MtlDev&>(d).failTables = n; }
 
 }  // namespace palladion::rhi::metal::test
 
