@@ -178,8 +178,10 @@ TEST(BakedSinks, EveryMarkedFieldIsCoveredAndWalkable) {
   // it today, so a new one gets a fixture here (and needs no validator code).
   const std::vector<std::string> fields = baked_sink_fields();
   EXPECT_EQ(std::set<std::string>(fields.begin(), fields.end()),
-            (std::set<std::string>{"FlexContainer.gap", "FlexContainer.padding", "GridContainer.column_gap",
-                                   "GridContainer.row_gap", "Spring.target"}));
+            (std::set<std::string>{"FlexContainer.gap", "FlexContainer.padding", "FlexContainer.width",
+                                   "FlexContainer.height", "GridContainer.column_gap", "GridContainer.row_gap",
+                                   "GridContainer.width", "GridContainer.height", "GridContainer.padding",
+                                   "LayoutItem.basis", "LayoutItem.width", "LayoutItem.height", "Spring.target"}));
   // A sink names expressions in a form the walk reads: a table or union field
   // (holding ExprRefs), or a field naming ExprGraph nodes directly.
   const std::vector<std::string> direct = direct_expression_fields();
