@@ -136,6 +136,9 @@ class VMobject(VectorFamily, Mobject):
 
     def _fold(self) -> None:
         """Before an edit: the node's constant transform goes into the points."""
+        from .handle import _guard_edit
+
+        _guard_edit(self)  # every edit folds first: refused before anything changes
         A, _ = self._view()
         if A is not self._pts:
             self._pts = A
@@ -149,6 +152,9 @@ class VMobject(VectorFamily, Mobject):
     @_points.setter
     def _points(self, value) -> None:
         """Points as they read (the node's constant transform applied) become the path's own."""
+        from .handle import _guard_edit
+
+        _guard_edit(self)
         self._clear_transform()
         self._pts = value
 
@@ -159,6 +165,9 @@ class VMobject(VectorFamily, Mobject):
 
     @_T.setter
     def _T(self, T) -> None:
+        from .handle import _guard_edit
+
+        _guard_edit(self)
         T = tuple(T)
         if T != _NONE3 or tuple(self.node.translation) != (0.0, 0.0, 0.0):
             self.node.translation = tuple(0.0 if c is None else c for c in T)
@@ -285,6 +294,9 @@ class VMobject(VectorFamily, Mobject):
 
     def _move_translation(self, t) -> None:
         """Sets the translation, folding its constant components into the points."""
+        from .handle import _guard_edit
+
+        _guard_edit(self)
         T = []
         for i, v in enumerate(t):
             e, c = split_constant(v)

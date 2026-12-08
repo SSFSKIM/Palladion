@@ -118,7 +118,10 @@ class Mobject(Placement, StyleMixin):
 
     def _set_members(self, members: list) -> None:
         """Every change of membership or order comes here: an owner's node follows it,
-        and a change the owner refuses leaves the members as they were."""
+        and a change the owner refuses leaves the members as they were. Once the timeline
+        has taken the handle, its members are the timeline's too (the hand-over settles
+        them, as the SDK's own)."""
+        _guard_edit(self)
         old, self._submobjects = self._submobjects, members
         try:
             self._members_changed()
@@ -307,15 +310,32 @@ def _guard_edit(handle) -> None:
     from palladion.expr import call_site
     from palladion.ir.diagnostics import DiagnosticError
 
+    from .animate import FAMILY_METHODS
+
     file, line = call_site()
     method = _authored_method()
     where = f" at {item.site[0]}:{item.site[1]}" if item.site[1] > 0 else ""
+    if method in FAMILY_METHODS or method in ("set_members", "members_changed"):
+        how = ("change its members before the timeline names it; to bring a member on screen at a point of the "
+               "timeline, add it to the collection before then and introduce it there with `Add(x)` or `FadeIn(x)`")
+    else:
+        how = (f"to change it at that point of the timeline, write `mob.animate.{method}(...)` there, or "
+               f"`mob.animate(run_time=0).{method}(...)` to change it at once; to change it from the start, edit "
+               "it before the timeline names it")
     raise DiagnosticError(
         "BASE_EDIT_AFTER_TIMELINE",
         f"{method}(...) edits the base of {handle!r} after the timeline took it (the {type(item).__name__}{where}): "
-        f"it would change the object from the first frame. To change it at that point of the timeline, write "
-        f"`mob.animate.{method}(...)` there, or `mob.animate(run_time=0).{method}(...)` to change it at once; to "
-        "change it from the start, edit it before the timeline names it.", file, line)
+        f"it would change the object from the first frame. {how[0].upper()}{how[1:]}.", file, line)
+
+
+def guard_family(handle) -> None:
+    """Raises BASE_EDIT_AFTER_TIMELINE before an edit of `handle`'s family changes any of
+    it, when the timeline has taken one of its members."""
+    if _QUIET[0]:
+        return
+    for m in handle.get_family():
+        if "_taken_by" in m.__dict__:
+            _guard_edit(m)
 
 
 def _authored_method() -> str:

@@ -153,13 +153,14 @@ class Compiler:
     # -- the compile ---------------------------------------------------------------------
     def compile(self) -> None:
         root = self.root_item
-        if root is None:
+        self.touched: dict[int, tuple] = {}  # node id -> (node, the animation that writes it)
+        self.extra_exprs: list = []  # expressions of the clips written, for the trackers they read
+        if root is None:  # a still scene: what it reads must still be on it
+            self.trackers()
             return
         self.present = self._present_now()
         self.leaves: list = []  # (animation, interval) whose emit writes its clips
         self.remapped: list = []  # a Succession's members under a rate function other than linear
-        self.touched: dict[int, tuple] = {}  # node id -> (node, the animation that writes it)
-        self.extra_exprs: list = []  # expressions of the clips written, for the trackers they read
         self.item_of: dict[int, Item] = {}  # core interval id -> the item it is
         iv = self.item(root)
         if root._at is not None:
