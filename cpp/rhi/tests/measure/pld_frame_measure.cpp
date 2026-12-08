@@ -13,7 +13,7 @@
 // K6's runner judges it (a failure exits 1).
 //
 //   pld-frame-measure [--backend vulkan|metal] [--reps N] [--warm W] [--validation] [--no-timestamps]
-//                     [--pipelined SLOTS] [NAME...]
+//                     [--pipelined SLOTS [--frame-pair]] [NAME...]
 //
 // One line per fixture, `MEAS <name> key=value ...`: steps, 3D steps, overlay steps, renders, nodes, bands;
 // gpu_submit_med, gpu_submit_min, gpu_submit_max (ns over the measured frames, "na" without usable timestamps, as on
@@ -24,7 +24,11 @@
 // --no-timestamps writes none (the gpu_submit fields read "na"). --pipelined SLOTS times the wall clock instead: the
 // frames run SLOTS in flight (FrameOptions::slots), each submitted before the oldest is finished, and the line adds
 // wall_ms_per_frame over the measured frames; the frame judged is then the last pipelined one. Rendering with and
-// without timestamps there shows what writing them costs a frame.
+// without timestamps there shows what writing them costs a frame. FrameOptions::profile writes a pair around each
+// composite pass too, on Vulkan; --frame-pair leaves it off and brackets each pipelined frame with a pair of the tool's
+// own instead, a submission of one timestamp before the frame and one after (each orders its queue, rhi.h), so the
+// cost is that of one pair a frame (plus two small submissions); the line adds frame_pair_med, the median over the
+// measured frames of the interval between them (ns).
 //
 // To compare rules, build it in each tree and alternate runs under the measurement lock at a quiet moment (`flock
 // ~/locks/measure build/release/bin/pld-frame-measure f12` on the L4), recording the load beside each run; compare the
@@ -58,7 +62,7 @@ std::string layoutBarriersPerFrame(const K& k0, const K& k1, double frames) {
 
 int usage() {
     std::fprintf(stderr, "usage: pld-frame-measure [--backend vulkan|metal] [--reps N] [--warm W] [--validation] "
-                         "[--no-timestamps] [--pipelined SLOTS] [NAME...]\n");
+                         "[--no-timestamps] [--pipelined SLOTS [--frame-pair]] [NAME...]\n");
     return 2;
 }
 
@@ -66,7 +70,7 @@ int usage() {
 
 int main(int argc, char** argv) {
     int reps = 20, warm = 3, pipelined = 0;
-    bool validation = false, stamp = true;
+    bool validation = false, stamp = true, framePair = false;
 #ifdef __APPLE__
     rhi::Backend backend = rhi::Backend::Metal;
 #else
@@ -83,6 +87,8 @@ int main(int argc, char** argv) {
             validation = true;
         } else if (a == "--no-timestamps") {
             stamp = false;
+        } else if (a == "--frame-pair") {
+            framePair = true;
         } else if (a == "--pipelined" && i + 1 < argc) {
             pipelined = std::atoi(argv[++i]);
             if (pipelined < 1) return usage();
@@ -97,7 +103,7 @@ int main(int argc, char** argv) {
             names.push_back(a);
         }
     }
-    if (reps < 1 || warm < 0) return usage();
+    if (reps < 1 || warm < 0 || (framePair && (!pipelined || !stamp))) return usage();
     rhi::DeviceOptions o;
     o.validation = validation;
     uint32_t errors = 0;
@@ -121,7 +127,7 @@ int main(int argc, char** argv) {
             fr::FrameOptions fo;
             fo.worker_threads = 4;  // as K6's runner renders them (closedform_render.cpp)
             if (pipelined) fo.slots = uint32_t(pipelined);
-            fo.profile = stamp;
+            fo.profile = stamp && !framePair;
             fr::FrameRenderer r(dev, fr::testing::resolve(in.preset, dev.caps()), fo);
             const auto& resources = in.resources;
             fr::FrameInput fi;
@@ -136,20 +142,40 @@ int main(int argc, char** argv) {
             for (int w = 0; w < warm; ++w) out = r.render(fi);
             double wallMs = 0;
             fr::CpuFrame judged;  // with --pipelined, the last pipelined frame, read back outside the timed interval
+            std::vector<unsigned long long> pairNs;  // --frame-pair
             if (pipelined) {
-                std::deque<fr::Ticket> inFlight;
+                struct InFlight {
+                    fr::Ticket t;
+                    rhi::SubmitSerial before = 0, after = 0;
+                };
+                auto stampAlone = [&]() -> rhi::SubmitSerial {
+                    if (!framePair) return 0;
+                    rhi::CommandEncoder* e = dev.beginCommands();
+                    e->writeTimestamp();
+                    return dev.submit(e);
+                };
+                auto finishOne = [&](std::deque<InFlight>& q) {
+                    out = r.finish(q.front().t);
+                    if (framePair) {
+                        dev.wait(q.front().after);
+                        uint64_t a = 0, b = 0;
+                        if (dev.readTimestamps(q.front().before, {&a, 1}) &&
+                            dev.readTimestamps(q.front().after, {&b, 1}) && b >= a)
+                            pairNs.push_back(b - a);
+                    }
+                    q.pop_front();
+                };
+                std::deque<InFlight> inFlight;
                 const auto t0 = std::chrono::steady_clock::now();
                 for (int i = 0; i < reps; ++i) {
-                    if (int(inFlight.size()) == pipelined) {
-                        out = r.finish(inFlight.front());
-                        inFlight.pop_front();
-                    }
-                    inFlight.push_back(r.submit(fi));
+                    if (int(inFlight.size()) == pipelined) finishOne(inFlight);
+                    InFlight f;
+                    f.before = stampAlone();
+                    f.t = r.submit(fi);
+                    f.after = stampAlone();
+                    inFlight.push_back(f);
                 }
-                while (!inFlight.empty()) {
-                    out = r.finish(inFlight.front());
-                    inFlight.pop_front();
-                }
+                while (!inFlight.empty()) finishOne(inFlight);
                 wallMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() /
                          reps;
                 judged = r.read(out);  // before a sequential render reuses its slot
@@ -182,6 +208,10 @@ int main(int argc, char** argv) {
                         (k1.hostBarriers - k0.hostBarriers) / n);
             for (size_t i = 0; i < ns.size(); ++i) std::printf("%s%s", i ? "," : "", ts(ns[i]).c_str());
             if (pipelined) std::printf(" slots=%d wall_ms_per_frame=%.3f", pipelined, wallMs);
+            if (framePair) {
+                std::sort(pairNs.begin(), pairNs.end());
+                std::printf(" frame_pair_med=%s", pairNs.empty() ? "na" : std::to_string(pairNs[pairNs.size() / 2]).c_str());
+            }
             std::printf("\n");
             fr::CpuFrame f = pipelined ? std::move(judged) : r.read(out);
             cf::Rendered rendered;
