@@ -353,9 +353,11 @@ def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path,
     (status, reason). Artifacts over the cap fail the node, whatever its job did."""
     status, reason = run_entries(root, job, host, entries, d, log, run_id)
     size = artifacts_bytes(d / "artifacts")
-    log(f"{ARTIFACTS}{size}\n")
+    log(f"\n{ARTIFACTS}{size}\n")  # on a line of its own, whatever the job's last output was
     if why := over_cap(size):
         status, reason = "fail", f"{reason}; {why}" if reason else why
+        shutil.rmtree(d / "artifacts", ignore_errors=True)  # nothing uploads them (CI) or copies them
+        (d / "artifacts").mkdir()
     return status, reason
 
 
@@ -654,7 +656,7 @@ class Machine:
         if self.commit:
             cmd += ["--expect-commit", self.commit]
         cmd = [*on, "--no-sync", " ".join(shlex.quote(x) for x in cmd[len(on) + 1:])]
-        size = 0
+        size = None  # the machine's measure of the node's artifacts, once it has printed it
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
         # Reaching the machine is bounded; the job's deadline runs from its start, so other
         # runs' slots do not count against it.
@@ -680,16 +682,22 @@ class Machine:
         art = d / "artifacts"
         shutil.rmtree(art, ignore_errors=True)
         art.mkdir(parents=True)
+        if size is None:  # the node ended before its machine measured them: nothing to fetch
+            return ("fail", f"remote exit {rc}") if rc else ("fail", "the machine did not report the artifacts' size")
         if why := over_cap(size):  # the machine failed the node for it too
             return "fail", why
-        r = bounded(["rsync", "-a", "-e", " ".join(SSH), f"{self.ssh}:{remote}/artifacts/", f"{art}/"],
-                    TRANSFER_TIMEOUT + size / 1e6)  # as the blob sends: 1 s per MB on top
+        try:
+            r = bounded(["rsync", "-a", "-e", " ".join(SSH), f"{self.ssh}:{remote}/artifacts/", f"{art}/"],
+                        TRANSFER_TIMEOUT + size / 1e6)  # as the blob sends: 1 s per MB on top
+            err = r.stderr.strip() if r.returncode else ""
+        except OSError as e:
+            err = str(e)
         if rc != 0:
             return "fail", f"remote exit {rc}"
-        if r.returncode:
-            log(f"(fetching artifacts from {self.ssh} failed: {r.stderr.strip()})\n")
+        if err:
+            log(f"(fetching artifacts from {self.ssh} failed: {err})\n")
             return "unfetched", f"its job passed; its artifacts ({size / 2**20:.1f} MiB) could not be fetched " \
-                                f"from {self.ssh}: {r.stderr.strip()[-200:]}"
+                                f"from {self.ssh}: {err[-200:]}"
         return "pass", ""
 
     @staticmethod
@@ -748,10 +756,24 @@ def preflight_command(lock_hash: str) -> str:
             '[ -f "$d/env.sh" ] && echo install-ok; done; true')
 
 
+IN_FLIGHT: set[int] = set()  # process groups of this run's transfers and remote nodes
+
+
+def stop_in_flight() -> None:
+    """Kill them: a stopped run must not let a sync of its go on writing after it lets
+    the worktree's checkouts go."""
+    for pgid in list(IN_FLIGHT):
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
 def bounded(cmd: list[str], timeout: float, stdin=None) -> subprocess.CompletedProcess:
     """Run with a deadline; at the deadline the whole process group (ssh, rsync) dies."""
     p = subprocess.Popen(cmd, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                          start_new_session=True)
+    IN_FLIGHT.add(p.pid)
     try:
         out, err = p.communicate(timeout=timeout)
         return subprocess.CompletedProcess(cmd, p.returncode, out, err)
@@ -759,6 +781,8 @@ def bounded(cmd: list[str], timeout: float, stdin=None) -> subprocess.CompletedP
         os.killpg(p.pid, signal.SIGKILL)
         p.communicate()
         return subprocess.CompletedProcess(cmd, 124, "", f"timed out after {timeout:.0f} s: {cmd[0]}\n")
+    finally:
+        IN_FLIGHT.discard(p.pid)
 
 
 # ------------------------------------------------------------------ run
@@ -931,19 +955,23 @@ def cmd_run(a) -> int:
     if remote:  # its syncs own ~/c1/<worktree> on those machines until it ends
         holder_text = " ".join(["run", run_id, *remote])
         live = on.take_live(holder_text, wait=False)
-        while live is None:
+        while live is None:  # a by-hand sync holds it for seconds; a run, for the whole run
             holder = on.live_holder()
             if holder[:1] == ["run"]:
                 raise GateError(f"run {holder[1]} is using this worktree's checkouts (~/{on.remote_dir()}); "
                                 "wait for it to end")
-            live = on.take_live(holder_text, wait=True)  # a by-hand sync: seconds
+            time.sleep(1)
+            live = on.take_live(holder_text, wait=False)
         os.environ[on.LIVE_ENV] = run_id
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    if live is not None:
-        os.close(live)
+    try:
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    finally:
+        if live is not None:
+            stop_in_flight()  # stopped by a signal: nothing of this run writes there after this
+            os.close(live)
 
     summary = {"run_id": run_id, "commit": head, "dirty": dirty, "requested": a.names, "hosts": hosts, "as": here,
                "nodes": [{"job": n.job, "host": n.host, "status": n.status, "reason": n.reason,

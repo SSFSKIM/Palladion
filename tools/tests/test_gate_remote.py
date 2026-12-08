@@ -88,12 +88,13 @@ def test_artifacts_over_the_cap_fail_the_node_before_any_copy(remote, tmp_path):
         [[job]]
         name = "big"
         hosts = ["r", "c"]
-        run = 'truncate -s 65M "$PALLADION_ARTIFACTS/frames.raw"'
+        run = 'truncate -s 65M "$PALLADION_ARTIFACTS/frames.raw"; printf "a last line without its newline"'
     """)
     r, status, rd = run(checkout, tmp_path, env, "big")
     why = "its artifacts are 65.0 MiB, over the cap of 64 MiB, so none are copied"
     assert status == {("big", "r"): ("fail", why), ("big", "c"): ("fail", why)}, r.stdout + r.stderr
     assert "/artifacts/" not in (home / "rsync.log").read_text()
+    assert list((rd / "c/big/artifacts").iterdir()) == []  # nothing left for CI to upload
 
 
 def test_a_machine_without_the_install_for_the_lock_runs_nothing(remote, tmp_path):

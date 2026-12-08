@@ -426,3 +426,20 @@ def test_an_unfetched_job_counts_as_passed_on_its_hosts_status(monkeypatch):
            for c in posted}
     assert got == {"premerge (l4)": ("success", "2 job(s) passed; artifacts of replay not fetched"),
                    "premerge (cross)": ("failure", "failed: compare")}
+
+
+def test_a_stopped_run_kills_its_transfers_in_flight():
+    import sys
+    import threading
+    import time
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+    out = {}
+    t = threading.Thread(target=lambda: out.setdefault("r", gate_mod.bounded(["sh", "-c", "sleep 60 & wait"], 120)))
+    t0 = time.time()
+    t.start()
+    while not gate_mod.IN_FLIGHT and time.time() - t0 < 10:
+        time.sleep(0.01)
+    gate_mod.stop_in_flight()
+    t.join(10)
+    assert not t.is_alive() and out["r"].returncode != 0 and time.time() - t0 < 10
