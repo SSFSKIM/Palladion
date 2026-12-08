@@ -184,6 +184,23 @@ std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uin
   return out;
 }
 
+bool progress_clip_varies(const Graph& graph, std::span<const NodeFacts> facts,
+                          std::span<const std::uint32_t> outputs, std::uint32_t components) {
+  std::vector<std::uint32_t> stack(outputs.begin(), outputs.end());
+  std::vector<char> seen(graph.nodes.size(), 0);
+  while (!stack.empty()) {
+    const std::uint32_t x = stack.back();
+    stack.pop_back();
+    if (x >= graph.nodes.size() || seen[x]) continue;
+    seen[x] = 1;
+    if (x < facts.size() && facts[x].has_time) return true;
+    const ExprNode& n = graph.nodes[x];
+    if (n.op == ExprOp::Param && (n.index == 0 || n.index == components + 1)) return true;
+    for (std::uint32_t o : n.operands()) stack.push_back(o);
+  }
+  return false;
+}
+
 std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage& pkg, const Graph& graph,
                                                           std::span<const NodeFacts> base, ir::Diagnostics& d) {
   std::vector<NodeFacts> facts(base.begin(), base.end());

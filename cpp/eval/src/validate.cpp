@@ -118,7 +118,7 @@ class Walker {
       if (&o == expr_clip_ && f->name()->string_view() == "value") c.params = 1;  // clip-local time
       // Progress, then the current value's components (C3 AD7).
       if (&o == progress_clip_ && f->name()->string_view() == "value") {
-        c.params = 1 + ctx.components;
+        c.params = 2 + ctx.components;  // and elapsed seconds (C3 AD13)
         c.captures = true;
       }
       if (&o == warp_clip_ && f->name()->string_view() == "map") {

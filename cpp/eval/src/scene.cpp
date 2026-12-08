@@ -1016,7 +1016,8 @@ bool Preparer::tracks() {
               o ? std::vector<std::uint32_t>(o->begin(), o->end()) : std::vector<std::uint32_t>{};
           if (outputs.size() != (warp ? 2u : out.components))
             return invalid(what + ": component count", std::int32_t(tr.node()));
-          ce.expr = compile(outputs, warp ? 3 : 1 + out.components, what, std::int32_t(tr.node()));
+          // A ProgressClip: progress, the current value, elapsed seconds (C3 AD13).
+          ce.expr = compile(outputs, warp ? 3 : 2 + out.components, what, std::int32_t(tr.node()));
           if (!ce.expr) return false;
           ce.reads = reads(outputs);
           if (warp) {
@@ -1089,10 +1090,11 @@ void end_value_of(const TrackEval& tr, const ClipEval& ce, const Vec4& start_val
                         std::span<double>(out.data(), dims));
       return;
     }
-    case S::ClipContent::ProgressClip: {  // at progress 1, from its start (C3 AD7)
-      double params[5] = {1.0};
+    case S::ClipContent::ProgressClip: {  // at progress 1 and its length, from its start (C3 AD7, AD13)
+      double params[6] = {1.0};
       for (std::uint32_t j = 0; j < dims; ++j) params[1 + j] = start_value[j];
-      ce.expr->evaluate(Point{FrameGrid::seconds(ce.end), inputs, std::span<const double>(params, 1 + dims), reads},
+      params[1 + dims] = FrameGrid::seconds(ce.end - ce.start);
+      ce.expr->evaluate(Point{FrameGrid::seconds(ce.end), inputs, std::span<const double>(params, 2 + dims), reads},
                         std::span<double>(out.data(), dims));
       return;
     }
@@ -1197,14 +1199,15 @@ void clip_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const ClipEv
       c.expr->evaluate(Point{FrameGrid::seconds(t), inputs, p, reads}, std::span<double>(out.data(), dims));
       return;
     }
-    case S::ClipContent::ProgressClip: {  // C3 AD7: progress, the current value, captures
+    case S::ClipContent::ProgressClip: {  // C3 AD7, AD13: progress, the current value, elapsed; captures
       const Vec4& current = e.start_of(tr, c);
-      double params[5] = {double(local) / double(c.end - c.start)};
+      double params[6] = {double(local) / double(c.end - c.start)};
       for (std::uint32_t j = 0; j < dims; ++j) params[1 + j] = current[j];
+      params[1 + dims] = FrameGrid::seconds(local);
       // Its captures in place of their reads while it evaluates (no live read takes
       // them), then the scene's values back.
       const CapturesIn in(e, tr, c, reads);
-      c.expr->evaluate(Point{FrameGrid::seconds(t), inputs, std::span<const double>(params, 1 + dims), reads},
+      c.expr->evaluate(Point{FrameGrid::seconds(t), inputs, std::span<const double>(params, 2 + dims), reads},
                        std::span<double>(out.data(), dims));
       return;
     }

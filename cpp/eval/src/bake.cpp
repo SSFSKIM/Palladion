@@ -119,8 +119,9 @@ class TrackBaker {
         if (!from) return std::nullopt;
         const auto* o = cl.content_as_ProgressClip()->value()->outputs();
         const std::vector<std::uint32_t> outputs(o->begin(), o->end());
-        Vec params{1.0};
+        Vec params{1.0};  // progress 1, the current value, the clip's length in seconds (C3 AD13)
         params.insert(params.end(), from->begin(), from->end());
+        params.push_back(FrameGrid::seconds(at - start_flicks(std::uint32_t(c))));
         out = evaluate(outputs, at, params);
         break;
       }

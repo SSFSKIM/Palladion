@@ -21,7 +21,10 @@
 // Time (FD6, binding). Absolute time enters only through an explicit Time leaf. A
 // clip is evaluated at clip-local time, t - t_start in integer Flicks, converted to
 // seconds or to progress only after the subtraction; a bake is sampled at
-// domain-local Flicks. Every frame is a whole number of Flicks (the build refuses
+// domain-local Flicks. A ProgressClip's Param n+1 (n the property's components) is
+// that elapsed time, (t - start) Flicks / 705,600,000 seconds, at each shutter step's
+// own t; its end value takes it at the clip's length in seconds; and an expression
+// reading it is time-varying, never static (C3 AD13). Every frame is a whole number of Flicks (the build refuses
 // any other rate), so a beat shifted by whole frames sees the same clip-local times
 // and keeps its keys.
 //
@@ -33,7 +36,8 @@
 // clip's end value is the one the build used (bake.h): a Tween's from + (to - from) *
 // rate(1) with its values read at the end's time, an ExprClip at its clip-local
 // length, a ProgressClip at progress 1 with the captures it took at its start
-// (captures.h), a Spring's bake at its length; a from_current() Tween and a
+// (captures.h) and its elapsed parameter at the clip's length in seconds, a Spring's
+// bake at its length; a from_current() Tween and a
 // ProgressClip start from their predecessor's end value, or from the base value at
 // their own start. An end value takes its live reads in the left limit of its end
 // instant (state 1: clips ending there at their ends, nothing starting there

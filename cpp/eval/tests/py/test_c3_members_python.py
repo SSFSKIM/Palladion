@@ -351,3 +351,38 @@ def test_a_relative_clip_renders_as_the_tween_it_equals(tmp_path: FsPath) -> Non
     relative, direct = keys_of(tmp_path, make(True), "relative"), keys_of(tmp_path, make(False), "direct")
     assert relative == direct
     assert len(set(relative)) > 20  # it moves
+
+
+def test_a_progress_function_takes_elapsed_seconds_when_it_takes_one_more_argument(tmp_path: FsPath) -> None:
+    # fn(p, *current) keeps its arity; fn(p, *current, elapsed) gets Param n + 1 (C3 AD13).
+    s = Scene(fps=30)
+    b = s.beat(1)
+    s.timeline = b
+    a, c = Path(*SQUARE, key="a"), Path(*SQUARE, key="c")
+    s.add(a, c)
+    a.progress("opacity", lambda p, o: (o * p,), during=b)
+    c.progress("opacity", lambda p, o, elapsed: (o + elapsed,), during=b)
+    pkg, _ = package(s)
+    comp, graph = pkg.Composition(), pkg.Composition().Expr()
+    at = nodes_by_key(comp)
+
+    def params_of(node):
+        for t in range(comp.TracksLength()):
+            tr = comp.Tracks(t)
+            if tr.Node() == node:
+                pc = fb.ProgressClip()
+                pc.Init(tr.Clips(0).Content().Bytes, tr.Clips(0).Content().Pos)
+                out, stack = set(), [pc.Value().Outputs(0)]
+                while stack:
+                    n = graph.Nodes(stack.pop())
+                    if n.Op() == fb.ExprOp.Param:
+                        out.add(n.Index())
+                    stack += [o for o in (n.A(), n.B(), n.C()) if o != 0xFFFFFFFF]
+                return out
+
+    assert params_of(at["a"]) == {0, 1}
+    assert params_of(at["c"]) == {1, 2}  # opacity has one component: elapsed is Param 2
+    wire = tmp_path / "s.wire"
+    s.write_wire(wire)
+    p = subprocess.run([PLD_IR, "build", str(wire), "-o", str(tmp_path / "s.pldn")], capture_output=True, text=True)
+    assert p.returncode == 0, p.stdout + p.stderr

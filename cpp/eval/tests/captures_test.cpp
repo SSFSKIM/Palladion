@@ -15,6 +15,7 @@
 
 #include <pthread.h>
 
+#include "palladion/eval/reads.h"
 #include "palladion/eval/timing.h"
 #include "palladion/eval/tracks.h"
 #include "palladion/ir/snapshot.h"
@@ -402,6 +403,94 @@ TEST(Captures, APredecessorEndingAfterItsClipStartsIsInvalid) {
   EXPECT_FALSE(SceneEvaluator::create(*built->container, d));
   EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
   EXPECT_NE(messages(d).find("predecessor"), std::string::npos) << messages(d);
+}
+
+/// A tracker advanced by `current + elapsed` (C3 AD13) over an elastic beat that
+/// prefers 12 frames and is solved to `length` by a cue on the beat after it, after
+/// `lead` frames.
+struct Elapsed {
+  Package s;
+  std::uint32_t y = 0, run = 0;
+  Elapsed(std::int64_t lead, std::int64_t length) {
+    y = tracker(s);
+    s.base(y, P::Value, constant({2, 0}));
+    run = s.elastic(12 * s.frame);
+    const auto after = s.frames(10);
+    s.t().root = s.seq({s.frames(lead), run, after});
+    s.constrain(cue_at(s.cue("after", (lead + length) * s.frame)), start(after), 0, 0);
+    // Value has two components: Param 3 is the elapsed seconds.
+    progress(s, y, P::Value, run, {s.b.param(1) + s.b.param(3), s.b.param(2)});
+  }
+};
+
+TEST(Captures, AProgressClipReadsTheSecondsSinceItsStart) {
+  for (std::int64_t length : {7, 20}) {
+    Elapsed x(3, length);
+    auto built = build(x.s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    // k/fps more at frame k of the clip, whatever length the solve gave it.
+    for (std::int64_t k = 0; k < length; ++k)
+      EXPECT_DOUBLE_EQ(e->evaluate((3 + k) * x.s.frame).nodes[x.y][P::Value][0], 2 + double(k) / 60) << length << k;
+    // Then its end value, held: the expression at p = 1 with elapsed the solved length.
+    for (std::int64_t k : {length, length + 5})
+      EXPECT_DOUBLE_EQ(e->evaluate((3 + k) * x.s.frame).nodes[x.y][P::Value][0], 2 + double(length) / 60) << length;
+  }
+  // A whole-frame shift keeps every frame's key.
+  Elapsed early(3, 20), late(9, 20);
+  auto be = build(early.s), bl = build(late.s);
+  ASSERT_TRUE(be && bl);
+  auto ee = evaluator(*be), el = evaluator(*bl);
+  ASSERT_TRUE(ee && el);
+  for (std::int64_t f = 0; f < 30; ++f) EXPECT_EQ(key_of(*ee, 3 + f), key_of(*el, 9 + f)) << f;
+  EXPECT_NE(key_of(*ee, 3), key_of(*ee, 13));
+}
+
+TEST(Captures, EachShutterStepReadsItsOwnElapsedTime) {
+  // A square moved by `current x + elapsed`: each of 4 shutter steps at its own
+  // elapsed time, so the steps differ; moved by its current value alone (no
+  // progress, no elapsed), every per-step vector collapses.
+  for (bool elapsed : {true, false}) {
+    Package s;
+    const auto a = s.path(0, unit_square());
+    s.base(a, P::FillOpacity, constant({1}));
+    const auto run = s.frames(20);
+    s.t().root = s.seq({s.frames(2), run, s.frames(3)});
+    // Translation has three components: Param 4 is the elapsed seconds.
+    progress(s, a, P::Translation, run,
+             {elapsed ? s.b.param(1) + s.b.param(4) * 6.0 : s.b.param(1) + 1.0, s.b.param(2), s.b.param(3)});
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const std::int64_t frame = 7;
+    const auto bytes = snapshot_of(*e, frame, 4);
+    EXPECT_EQ(root(bytes).overlay()->steps()->size(), elapsed ? 4u : 1u) << elapsed;
+    if (!elapsed) continue;
+    const std::int64_t start = 2 * s.frame;
+    for (std::int64_t t : e->step_times(frame, 4))
+      EXPECT_DOUBLE_EQ(e->evaluate(t).nodes[a][P::Translation][0], FrameGrid::seconds(t - start) * 6.0) << t;
+  }
+}
+
+TEST(Captures, AProgressClipReadingElapsedTimeVaries) {
+  // The binding time of a clip's value over its span (for the static path): its
+  // elapsed seconds and its progress vary; its current value does not.
+  Package s;
+  const E p = s.b.param(0), cur = s.b.param(1), elapsed = s.b.param(2), twice = s.b.param(1) * 2.0;
+  std::string error;
+  const auto facts = validate(s.b.graph, 0, error);
+  ASSERT_FALSE(facts.empty()) << error;
+  auto varies = [&](E e) {
+    const std::uint32_t out[1] = {e.id};
+    return progress_clip_varies(s.b.graph, facts, out, 1);
+  };
+  EXPECT_TRUE(varies(elapsed));
+  EXPECT_TRUE(varies(p));
+  EXPECT_FALSE(varies(cur));
+  EXPECT_FALSE(varies(twice));
+  EXPECT_TRUE(varies(cur + elapsed));
 }
 
 TEST(Captures, AClipEndingBeforeItStartsIsInvalid) {

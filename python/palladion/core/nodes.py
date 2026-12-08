@@ -13,6 +13,7 @@ Python callable is never stored: trace it into an Expr, or sample it at build ti
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -159,6 +160,18 @@ READ_CHANNELS = {"property": fb.ReadChannel.Property, "world": fb.ReadChannel.Wo
 
 
 @dataclass(eq=False)
+def _positional_arity(fn: Callable) -> int:
+    """How many positional arguments `fn` takes; -1 when any number (*args) or
+    unknown, so that such a function keeps the arguments it was given before."""
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return -1
+    if any(q.kind == q.VAR_POSITIONAL for q in params):
+        return -1
+    return sum(q.kind in (q.POSITIONAL_ONLY, q.POSITIONAL_OR_KEYWORD) for q in params)
+
+
 class Clip:
     prop: Prop
     interval: object  # timing.Interval
@@ -292,12 +305,15 @@ class Node:
 
     # -- clips of progress and of the state at the start (C3 AD7) ---------------
     def progress(self, prop: str, fn: Callable, *, during, site=None) -> Clip:
-        """Drives `prop` over `during` by `fn(p, *current)`: p the clip's linear
-        progress in [0, 1], `current` the components of the property's current value
-        on the absolute layer (what FROM_CURRENT gives). Reads in it marked
-        captured are taken at the clip's start. Traced, never stored."""
+        """Drives `prop` over `during` by `fn(p, *current)`, or `fn(p, *current,
+        elapsed)` when fn takes one more argument: p the clip's linear progress in
+        [0, 1], `current` the components of the property's current value on the
+        absolute layer (what FROM_CURRENT gives), `elapsed` the seconds since the
+        clip's start (C3 AD13: `current + elapsed` is Manim's `increment_value(dt)`).
+        Reads in it marked captured are taken at the clip's start. Traced, never
+        stored."""
         p = self._prop(prop)
-        out = trace(fn, 1 + p.components)
+        out = trace(fn, 1 + p.components + (1 if _positional_arity(fn) >= 2 + p.components else 0))
         if len(out) != p.components:
             raise ValueError(f"{prop}: expected {p.components} component(s), got {len(out)}")
         clip = Clip(p, during, "progress", expr=out, site=site_of(site))

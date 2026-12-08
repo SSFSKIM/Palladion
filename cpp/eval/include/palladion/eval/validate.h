@@ -6,7 +6,8 @@
 //   not depend on a loop variable outside its loop, reading only the domain
 //   parameters the consumer defines (a ParametricCurve's t, a ParametricSurface's u
 //   and v, a rate function's progress, an ExprClip's clip-local time, a
-//   ProgressClip's progress and current value, a WarpClip's progress and point;
+//   ProgressClip's progress, current value and elapsed seconds, a WarpClip's
+//   progress and point;
 //   none elsewhere), and holding a captured read only in a ProgressClip's value or
 //   a WarpClip's map, which have a start to take it at (C3 AD7).
 // - Binding times are computed transitively, and every field marked `baked_sink` in
