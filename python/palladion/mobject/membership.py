@@ -247,7 +247,10 @@ def _first(reach_by_node: dict, n: Node, owner):
     """The handle standing for `n`: the first one the settlement reached, else the one
     `owner` recorded at the last settlement that placed it."""
     h = reach_by_node.get(id(n))  # never a handle's truth: it is its length, which may declare it
-    return h if h is not None else getattr(owner, "_held_handles", {}).get(id(n))
+    if h is not None:
+        return h
+    held = getattr(owner, "_held_handles", {}).get(id(n))
+    return None if held is None else held[1]
 
 
 def _tell_owners(owners: dict, new_children: dict, proposed: dict, reach_by_node: dict) -> None:
@@ -372,7 +375,9 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
         h.node.children[:] = new_children[oid]
         for n in new_children[oid]:
             n.parent = h.node
-        h._held_handles = {id(n): _first(reach_by_node, n, h) for n in new_children[oid]}
+        # (node, handle) by the node's id: the node itself rides along, so a copy or a load
+        # re-keys the record by the nodes it now holds.
+        h._held_handles = {id(n): (n, _first(reach_by_node, n, h)) for n in new_children[oid]}
     if root is None:
         return set()
     keep = {id(n) for n in on_root}
