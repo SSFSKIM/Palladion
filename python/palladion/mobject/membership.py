@@ -223,6 +223,13 @@ def held(owner) -> list:
     return [by_node[id(n)] for n in family_nodes(owner._submobjects, type(owner).__name__) if id(n) in by_node]
 
 
+def last_held(owner) -> list:
+    """The handles `owner`'s node held directly at its last settlement, in its children's
+    order (no walk of the members as they stand now): what an owner's `_members_moving`
+    compares against."""
+    return [h for _, h in getattr(owner, "_held_handles", {}).values() if h is not None]
+
+
 def drawn_through(owner) -> frozenset:
     """The ids of the handles reachable from `owner` whose nodes a rigid owner below it
     holds, by the rule `settle` places them with: geometry a walk of `owner`'s family
@@ -392,5 +399,5 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
     return keep
 
 
-__all__ = ["settle", "reachable", "held", "drawn_through", "register_owner", "owner_of", "member_read", "to_scene", "scene_affine",
+__all__ = ["settle", "reachable", "held", "last_held", "drawn_through", "register_owner", "owner_of", "member_read", "to_scene", "scene_affine",
            "scene_linear", "link", "follow"]

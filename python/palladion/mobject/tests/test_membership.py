@@ -439,3 +439,16 @@ def test_a_member_of_an_owner_round_trips_through_pickle_alone() -> None:
     assert loaded.submobjects[0].node.key == "a" and loaded.submobjects[0].node.parent is loaded.node
     pair = pickle.loads(pickle.dumps((a, inner)))
     assert pair[0] is pair[1].submobjects[0]
+
+
+def test_last_held_is_what_the_last_settlement_placed_not_the_pending_members() -> None:
+    from palladion.mobject.membership import last_held
+
+    a, b = tri("a"), tri("b")
+    g = VGroup(a)
+    w = InWorld(g, key="w")
+    assert last_held(w) == [a]
+    g._submobjects.append(b)  # not settled: the record stays as the last settlement left it
+    assert last_held(w) == [a]
+    g.add()  # a membership change settles
+    assert last_held(w) == [a, b]
