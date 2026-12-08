@@ -232,7 +232,10 @@ class Mobject(Placement, StyleMixin):
         return grid
 
     def split(self) -> list:
-        return ([self] if self._has_own_points() else []) + list(self._submobjects)
+        """Manim's: itself when it has points of its own, then its members. An owner's
+        points are its members' (a group's), so an owner lists only its members."""
+        own = self._has_own_points() and not self._owns_members()
+        return ([self] if own else []) + list(self._submobjects)
 
     def __getitem__(self, value):
         parts = self.split()

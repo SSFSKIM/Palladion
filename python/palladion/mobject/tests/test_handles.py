@@ -280,3 +280,16 @@ def test_copies_leave_the_originals_parent_links_as_they_were() -> None:
     for _ in range(5):
         g.copy()
     assert a._parents == before
+
+
+def test_indexing_an_owner_reaches_its_members_as_a_groups_does() -> None:
+    """Manim's `__getitem__`, `__iter__` and `__len__` read `split()` (mobject.py:2433),
+    which lists the mobject itself only when it has points of its own: an owner's points
+    are its members', so it indexes as a group does; a path with members keeps itself first."""
+    a, b = tri("a"), tri("b")
+    w = InWorld(a, b)
+    assert w[0] is a and list(w) == [a, b] and len(w) == 2 and list(w[0:1]) == [a]
+    row = Flex(tri("c"), tri("d"))
+    assert len(row) == 2 and row[1] is row.submobjects[1]
+    p = tri("p").add(b)
+    assert list(p) == [p, b] and len(VGroup(a, b)) == 2
