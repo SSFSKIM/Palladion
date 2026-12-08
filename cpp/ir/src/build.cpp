@@ -257,7 +257,10 @@ bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics) {
   return true;
 }
 
-bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads) {
+namespace {
+
+/// The stateful domains (bake.h), on the resolved tracks: writes `baked.tracks`.
+bool spring_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads) {
   const schema::ScenePackage& pkg = build.view();
   std::vector<eval::Predecessor> from;
   if (pkg.baked() && pkg.baked()->resolved_from())
@@ -275,8 +278,6 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads)
   baked(build).tracks = std::move(tracks);
   return true;
 }
-
-namespace {
 
 /// The package as built so far, closed as finish() closes it (resources hashed, sorted by
 /// hash and merged, every reference rewritten), for a stage that evaluates the scene.
@@ -321,9 +322,9 @@ std::optional<std::vector<std::uint8_t>> closed_so_far(PackageBuild& build, Diag
   return serialize_container(ir, resources, sorted_hashes, kFlagBuilt, hash);
 }
 
-}  // namespace
-
-bool morph_stage(PackageBuild& build, Diagnostics& diagnostics) {
+/// The morphs (C3 AD8; morph_bake.h), on the package with the bakes before them: writes
+/// `baked.morphs`.
+bool morph_bakes(PackageBuild& build, Diagnostics& diagnostics) {
   // Level by level (morph_bake.h): each level's endpoints are sampled on an evaluator of the
   // package with every earlier level baked.
   const auto levels = eval::plan_morphs(build.view(), diagnostics);
@@ -346,6 +347,17 @@ bool morph_stage(PackageBuild& build, Diagnostics& diagnostics) {
     }
     std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a->node < b->node; });
   }
+  return true;
+}
+
+}  // namespace
+
+bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads) {
+  // In the order build.h states: each bake evaluates the package with the earlier ones written.
+  if (!spring_bakes(build, diagnostics, threads)) return false;
+
+  if (!morph_bakes(build, diagnostics)) return false;
+
   return true;
 }
 
@@ -383,7 +395,6 @@ std::optional<BuiltPackage> build_package(std::span<const std::uint8_t> wire, Di
   if (!solve_stage(*build, diagnostics)) return std::nullopt;
   if (!resolve_stage(*build, diagnostics)) return std::nullopt;
   if (!bake_stage(*build, diagnostics, options.threads)) return std::nullopt;
-  if (!morph_stage(*build, diagnostics)) return std::nullopt;
   if (!entity_stage(*build, diagnostics)) return std::nullopt;
   return build->finish(diagnostics);
 }

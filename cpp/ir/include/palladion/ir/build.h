@@ -8,8 +8,8 @@
 //   solve_stage(*build, d);                         // 4. the timing solve
 //   resolve_stage(*build, d);                       // 5. tracks on solved times
 //   //   K3/K9: lay out key poses
-//   bake_stage(*build, d, threads);                 // 7. stateful domains
-//   morph_stage(*build, d);                         //    morphs, on the scene so far (C3 AD8)
+//   bake_stage(*build, d, threads);                 // 7. the bakes: stateful domains, then
+//                                                   //    morphs on the scene so far (C3 AD8)
 //   //   K9: check every named blob
 //   entity_stage(*build, d);                        //    the entity table (FD5)
 //   build->finish(d);                               // 8. the .pldn bytes
@@ -77,15 +77,16 @@ bool validate_stage(PackageBuild& build, Diagnostics& diagnostics);
 bool solve_stage(PackageBuild& build, Diagnostics& diagnostics);
 /// Stage 5: resolves tracks on `baked.solved` (tracks.h); writes `baked.resolved_from`.
 bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics);
-/// Stage 7: bakes every stateful domain (bake.h); writes `baked.tracks` and their
-/// resources. `threads` 0 uses the hardware's concurrency; the bytes never depend on it.
+/// Stage 7: every bake made on the laid-out scene, in this order, each on the package with the
+/// ones before it written:
+///   1. the stateful domains (cpp/eval's bake.h); writes `baked.tracks` and their resources.
+///   2. the morphs (C3 AD8; cpp/eval's morph_bake.h): in the order of what their endpoints
+///      reach, evaluates each Morph's source at its interval's solved start and its target at
+///      its end on the package built so far, aligns them and writes `baked.morphs` with their
+///      MorphData resources. Nothing to do without a Morph.
+/// A build that sequences the stages itself gets every bake by this one call. `threads` 0 uses
+/// the hardware's concurrency; the bytes never depend on it.
 bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads = 0);
-
-/// The morph stage (C3 AD8; cpp/eval's morph_bake.h), after layout and the spring bakes: in the
-/// order of what their endpoints reach, evaluates each Morph's source at its interval's solved
-/// start and its target at its end on the package built so far, aligns them and writes
-/// `baked.morphs` with their MorphData resources. Nothing to do without a Morph.
-bool morph_stage(PackageBuild& build, Diagnostics& diagnostics);
 
 /// The entity table (FD5) as far as evaluation needs it: entry 0 the null entity,
 /// then one entry per node in node order (entry i + 1 names node i, sub-element -1,

@@ -1,8 +1,8 @@
 // Morph paths (C3 V2, composite AD8): validation, the build's bake of the aligned endpoints,
 // and their evaluation. Owner: C3's V2.
 //
-// A Morph path names a source node, a target node and a timing interval. The build's morph
-// stage (after layout and the spring bakes) evaluates the source at the interval's solved
+// A Morph path names a source node, a target node and a timing interval. The build's bake
+// stage (ir/build.h; after layout and the spring bakes) evaluates the source at the interval's solved
 // start, before activation (state 2 of that instant, C3 AD7), and the target in the left limit
 // of its end (state 1); takes each one's geometry as evaluated (its trim, dash and warps
 // applied) into the morph node's parent space, in the two dimensions the renderer draws in:

@@ -1,4 +1,4 @@
-// C3 V2's morph on built packages (composite AD8): the build's morph stage bakes each Morph's
+// C3 V2's morph on built packages (composite AD8): the build's bake stage bakes each Morph's
 // endpoints, aligned by curve::align, in the order of what they reach; the evaluator
 // interpolates points (straight, or along Manim's arc) and style by MorphProgress; and the
 // refusals, each by its code.
@@ -160,20 +160,18 @@ ir::Diagnostics refused(Package& s) {
 }
 
 /// K1's stages by hand, with the places other stages take: `layout` after the tracks are
-/// resolved (K9's), the morph stage unless `morphs` is off, and `last` before the package is
-/// closed. Nothing on a failed stage, with its diagnostics in `d`.
+/// resolved (K9's) and `last` before the package is closed. Nothing on a failed stage, with
+/// its diagnostics in `d`.
 struct Stages {
-  std::function<void(ir::PackageBuild&)> layout;
-  bool morphs = true;
-  std::function<void(ir::PackageBuild&)> last;
+  std::function<void(ir::PackageBuild&)> layout = {};
+  std::function<void(ir::PackageBuild&)> last = {};
 };
 std::unique_ptr<Built> build_staged(Package& p, const Stages& stages, ir::Diagnostics& d) {
   const std::vector<std::uint8_t> wire = p.wire();
   auto pb = ir::PackageBuild::from_wire(wire, d);
   if (!pb || !ir::validate_stage(*pb, d) || !ir::solve_stage(*pb, d) || !ir::resolve_stage(*pb, d)) return nullptr;
   if (stages.layout) stages.layout(*pb);
-  if (!ir::bake_stage(*pb, d) || (stages.morphs && !ir::morph_stage(*pb, d)) || !ir::entity_stage(*pb, d))
-    return nullptr;
+  if (!ir::bake_stage(*pb, d) || !ir::entity_stage(*pb, d)) return nullptr;
   if (stages.last) stages.last(*pb);
   auto built = pb->finish(d);
   if (!built) return nullptr;
@@ -674,7 +672,7 @@ TEST(Morph, AMorphNotBakedHasNoGeometryAndAMalformedBakeIsInvalid) {
   {
     SquareToRing f;
     ir::Diagnostics d;
-    auto built = build_staged(f.s, {.morphs = false}, d);
+    auto built = build_staged(f.s, {.last = [](ir::PackageBuild& pb) { pb.object().baked->morphs.clear(); }}, d);
     ASSERT_TRUE(built) << messages(d);
     auto e = evaluator(*built);
     ASSERT_TRUE(e);
@@ -1370,7 +1368,7 @@ TEST(Morph, ASpringDrivenSourceUnderALaidOutParentIsTakenAtItsSolvedStart) {
   EXPECT_EQ(bake->source, want.source);
 }
 
-// What the morph stage costs: N morphs between N pairs of shapes under one parent, each
+// What the morph bakes cost: N morphs between N pairs of shapes under one parent, each
 // endpoint a node of its own. Prints the stage's time and the time to create an evaluator.
 TEST(MorphCost, DISABLED_ManyMorphs) {
   struct Size {
@@ -1398,11 +1396,11 @@ TEST(MorphCost, DISABLED_ManyMorphs) {
     const auto t0 = clock::now();
     ASSERT_TRUE(pb && ir::validate_stage(*pb, d)) << messages(d);
     const auto t1 = clock::now();
-    ASSERT_TRUE(ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) && ir::bake_stage(*pb, d)) << messages(d);
+    ASSERT_TRUE(ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d)) << messages(d);
     const auto t2 = clock::now();
     ASSERT_TRUE(plan_morphs(pb->view(), d)) << messages(d);
     const auto planned = clock::now();
-    ASSERT_TRUE(ir::morph_stage(*pb, d)) << messages(d);
+    ASSERT_TRUE(ir::bake_stage(*pb, d)) << messages(d);  // no spring here: the morph bakes, their order included
     const auto t3 = clock::now();
     ASSERT_TRUE(ir::entity_stage(*pb, d));
     const auto built = pb->finish(d);
@@ -1412,7 +1410,7 @@ TEST(MorphCost, DISABLED_ManyMorphs) {
     const auto t4 = clock::now();
     ASSERT_TRUE(SceneEvaluator::create(*container, d)) << messages(d);
     const auto t5 = clock::now();
-    std::printf("%u morphs%s: validate %.1f ms, solve to spring bakes %.1f ms, the bake order %.1f ms, morph stage "
+    std::printf("%u morphs%s: validate %.1f ms, solve and resolve %.1f ms, the bake order %.1f ms, bake stage "
                 "%.1f ms, evaluator creation %.1f ms\n",
                 n, size.live_read ? " and a live read" : "", ms(t1 - t0), ms(t2 - t1), ms(planned - t2),
                 ms(t3 - planned), ms(t5 - t4));
