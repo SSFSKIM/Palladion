@@ -22,6 +22,18 @@ every build gives the same order where Manim draws a new one each run; and `sort
 runs once, in Python, on base values (the default reads each item's centre from the
 finished layout), on the base and on `.animate` alike.
 
+**On `.animate`** the same methods, `layout` and `reorder` are a key pose of the
+container whose span is the animation's interval and whose rate is its rate function
+(`run_time=0`: a pose that steps); chained methods are one pose, and a chain may mix them
+with property changes, which are clips as ever. The items travel from their slots to the
+new ones; nothing is a tween. The tree does not change in time: `.animate.add(x)` (and
+`insert`, `add_to_back`) makes `x` an item for the whole scene, out of the flow until the
+pose, and introduces it at the animation's end; `.animate.remove(x)` takes it out of the
+flow there and removes it from the screen, and it stays an item. `in_flow` changes the
+flow without presence. `insert`'s index counts the flow at the pose. Order in a pose is
+absolute (`relayout.py`), and poses apply in the order written, save two in different
+branches of a `Parallel`, which the build applies in the order their spans end.
+
 **Open and finished.** A container is open inside `with Flex(...) as row:` (and
 `Grid`), where the author adds its items, and finished when that block ends; built
 without `with`, it is finished when the constructor returns. While a container is open,
@@ -36,7 +48,10 @@ nothing: a slot is a translation (`LayoutOwner._member_linear`).
 item's whole layout tree (`measure.py`), once per state of the tree: an item's point
 groups are its own plus its slot's origin, and the container's own points are the
 corners of its solved box; the walk up the owners (`membership.to_scene`) carries them
-on through the container's transform and the owners above.
+on through the container's transform and the owners above. A read is of the base state:
+a pose on the timeline changes what the engine draws from its time on, never what
+`row[1].get_center()` returns (the timed value is `row[1].live`'s). An item out of the
+flow has no slot, and its read is refused.
 """
 
 from __future__ import annotations
@@ -52,9 +67,11 @@ from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import Mobject, _guard_edit
 from palladion.mobject.membership import held
 from palladion.mobject.owner import LayoutOwner
+from palladion.rate import linear
 
 from . import measure
 from . import members as _members
+from . import relayout as _relayout
 
 _CASE = guards.register(guards.Case(
     "UNFINISHED_LAYOUT_READ", lambda component: False,  # held by the SDK: the container raises it itself
@@ -163,11 +180,11 @@ class _Container(LayoutOwner):
                              f"(`{_members.var(self)}.add(item)`), or call `layout` on the container it is an item of")
 
     # -- the flow: the family methods edit it (M2) -----------------------------------------
-    def _flowing(self, m) -> bool:
+    @staticmethod
+    def _flowing(m) -> bool:
         """Whether member `m` is in the flow on the base (a member with no node of its own
         flows with its members)."""
-        item = None if m.node is None else m.node.layout_item
-        return item is None or item.get("in_flow", True)
+        return m.node is None or measure.flowing(m.node)
 
     def reorder(self, *members) -> _Container:
         """Puts the items of the flow in the order given: every item in the flow named once
@@ -175,7 +192,7 @@ class _Container(LayoutOwner):
         On `.animate` it is a key pose: the items travel to their new slots."""
         _guard_edit(self)
         flow = [m for m in self.submobjects if self._flowing(m)]
-        _check_reorder(self, flow, members, f"{_members.var(self)}.reorder(...)")
+        _relayout.check_reorder(self, flow, members, f"{_members.var(self)}.reorder(...)")
         rest = iter(members)
         self.submobjects = [next(rest) if self._flowing(m) else m for m in self.submobjects]
         return self
@@ -184,6 +201,7 @@ class _Container(LayoutOwner):
         """Manim's `shuffle`, with a seed (default 0): the same order in every build, where
         Manim draws a new one each run. `recursive` shuffles each member's members too
         (a container among them with the same seed)."""
+        rng = _relayout.seeded(seed)
         if recursive:
             for m in self.submobjects:
                 if isinstance(m, _Container):
@@ -191,11 +209,41 @@ class _Container(LayoutOwner):
                 else:
                     m.shuffle(recursive=True)
         members = list(self.submobjects)
-        _random(seed).shuffle(members)
+        rng.shuffle(members)
         self.submobjects = members
+
+    # -- on `.animate`: one key pose per animation (M3; V3's seam) ---------------------------
+    def _layout_method(self, name: str) -> bool:
+        return name in _relayout.METHODS
+
+    def _layout_presence(self, name: str, args, kwargs) -> tuple[list, list]:
+        return _relayout.presence(self, name, args, kwargs)
+
+    def _layout_adopt(self, calls) -> None:
+        _relayout.adopt(self, calls)
+
+    def _layout_pose(self, calls, *, interval, rate_func, site, scene=None) -> None:
+        if scene is None:
+            names = ".".join(f"{name}(...)" for name, _, _ in calls)
+            raise NotImplementedError(
+                f"{_members.var(self)}.animate.{names}: a layout pose is declared on the scene being compiled, and "
+                "the `.animate` builder does not hand it to the container yet (V3's seam: "
+                "`_layout_pose(..., scene=compiler.core)`); until it does, make the change before the timeline")
+        sets = _relayout.plan(self, calls, scene, site)
+        still = interval.max == 0  # a pose that steps: no span, no rate
+        _relayout.declare(self, scene, sets, during=interval,
+                          rate=None if still or rate_func is linear else rate_func, site=site)
 
 
 class Flex(_Container):
+    """A row or column of items, laid out at build (CSS flexbox): `direction`, `wrap`,
+    `align`, `justify`, `gap`, `padding`, and its own `width` and `height` (absent: sized
+    to its items). Its flow is its family (the module's documentation): Manim's family
+    methods edit it, with `reorder`, and on `.animate` each is a key pose. Named
+    differences from Manim: `shuffle(seed=0)` is seeded, so every build gives one order;
+    `sort`'s key runs once in Python on base values; and a read is the base layout's,
+    whatever poses the timeline declares (the timed place is `item.live`'s)."""
+
     def __init__(self, *children: Mobject, direction: str = "row", wrap: bool = False, align: str = "start",
                  justify: str = "start", gap=0.0, padding=0.0, width=None, height=None, key: str | None = None):
         members = _members.container_members("FlexContainer", dict(
@@ -205,6 +253,13 @@ class Flex(_Container):
 
 
 class Grid(_Container):
+    """Items in cells, laid out at build (CSS grid): `columns=` and `rows=` a count or the
+    tracks (`"auto"`, a length, `"1fr"`, `"min"`, `"max"`), `column_gap`, `row_gap`,
+    `areas` (one string per row, CSS's grid-template-areas), `padding`, `align` and
+    `justify` (the items in their cells), and its own `width` and `height`. An item is
+    placed by `layout(item, area=...)` or by its lines (`column`, `row`, spans). Its flow
+    and the named differences from Manim are `Flex`'s."""
+
     def __init__(self, *children: Mobject, columns, rows=0, column_gap=0.0, row_gap=0.0, width=None, height=None,
                  padding=None, areas=None, align=None, justify=None, key: str | None = None):
         given = dict(columns=columns, rows=rows, column_gap=column_gap, row_gap=row_gap, width=width, height=height,
@@ -214,23 +269,3 @@ class Grid(_Container):
         super().__init__(_CoreGrid(columns=0, key=key).set_layout(**members), *children)
 
 
-
-def _random(seed):
-    import random
-
-    if isinstance(seed, bool) or not isinstance(seed, int):
-        raise TypeError(f"shuffle(seed=...): a seed is a whole number, not {seed!r}")
-    return random.Random(seed)
-
-
-def _check_reorder(container, flow: list, members, call: str) -> None:
-    """Refuses a reorder that does not name every item of `flow` once, naming them."""
-    names = ", ".join(_members.label(m) for m in flow)
-    for m in members:
-        if not any(m is f for f in flow):
-            what = "not an item of" if not any(m is x for x in container.submobjects) else "out of the flow of"
-            raise ValueError(f"{call}: {m!r} is {what} {_members.label(container)}; reorder names every item of "
-                             f"its flow once, in the new order: {names}")
-    if len(members) != len(flow) or len({id(m) for m in members}) != len(members):
-        raise ValueError(f"{call} names {len(members)} item(s) of a flow of {len(flow)}; reorder names every "
-                         f"item of the flow of {_members.label(container)} once, in the new order: {names}")

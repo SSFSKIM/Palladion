@@ -111,3 +111,17 @@ class Package:
                 sets[self.keys[s.Node()]] = members(_as(cls, s.State()), cls_name, [by_id[f] for f in ids])
             out.append(Pose(self.keys[p.Container()], p.Interval(), p.Rate(), sets, p.Provenance().Line()))
         return out
+
+    def flow(self, key: str, poses: int | None = None) -> list[str]:
+        """The flow of container `key` as Z6's state rule gives it: the base, then the first
+        `poses` of its poses (all when None) applied in declaration order; items in the flow
+        by `order`, then node order."""
+        items = self.children(key)
+        state = {k: dict(self.item(k) or {}) for k in items}
+        mine = [q for q in self.poses() if q.container == key]
+        for q in mine[:poses]:
+            for k, m in q.sets.items():
+                if k in state:
+                    state[k].update(m)
+        on = [k for k in items if state[k].get("in_flow", True)]
+        return sorted(on, key=lambda k: (state[k].get("order", 0), items.index(k)))
