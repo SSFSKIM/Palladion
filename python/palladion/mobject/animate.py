@@ -52,6 +52,15 @@ from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, sp
 # Manim's methods that change a collection's members or their order.
 FAMILY_METHODS = ("add", "insert", "remove", "add_to_back", "sort", "invert", "shuffle", "submobjects")
 ANIMATION_ARGS = ("run_time", "rate_func", "lag_ratio", "key")
+# Manim's methods that place or transform the handle as a whole: on a container, its own node,
+# which carries its members (every other call of a chain is taken to edit the family).
+NODE_ONLY = frozenset((
+    "shift", "move_to", "next_to", "to_edge", "to_corner", "center", "align_on_border", "align_to", "set_coord",
+    "set_x", "set_y", "set_z", "match_coord", "match_x", "match_y", "match_z", "scale", "rotate",
+    "rotate_about_origin", "flip", "stretch", "stretch_about_point", "apply_matrix", "rescale_to_fit",
+    "scale_to_fit_width", "scale_to_fit_height", "scale_to_fit_depth", "stretch_to_fit_width",
+    "stretch_to_fit_height", "stretch_to_fit_depth", "set_width", "set_height", "set_depth", "match_dim_size",
+    "match_width", "match_height", "match_depth", "replace", "surround"))
 _TOL = 1e-12
 
 
@@ -65,7 +74,7 @@ class AnimationBuilder(Animation):
         self._layout_calls: list[tuple] = []  # those a layout container makes a key pose of
         self._sealed = False  # animation arguments come once, before the first method
         self._adopted: list | None = None  # the handles the container's adoption brought in
-        self._family_styled: set[int] = set()  # ids of handles a call's style edit reached with their families
+        self._edits_family = False  # a call of the chain edits its handle's family (not NODE_ONLY)
 
     # -- Manim's builder -----------------------------------------------------------------
     def __call__(self, **kwargs) -> AnimationBuilder:
@@ -110,11 +119,12 @@ class AnimationBuilder(Animation):
                             "methods")
 
         def update(*args, **kwargs):
-            mark = len(self._views.styled)
+            # The call's intent, before the method enumerates the members it has now: an edit
+            # of the family unless it is known to act on the handle's own node.
+            if name not in NODE_ONLY and kwargs.get("family", True):
+                self._edits_family = True
             method(*[self._views.viewed(a) for a in args], **{k: self._views.viewed(v) for k, v in kwargs.items()})
             self._calls.append((name, args, kwargs))
-            if kwargs.get("family", True):  # a style edit of these views' families, members or none
-                self._family_styled.update(id(v._real) for v in self._views.styled[mark:])
             return self
 
         self._sealed = True
@@ -146,12 +156,14 @@ class AnimationBuilder(Animation):
         return bool(ins or outs)
 
     def _edits_members_of(self, container) -> bool:
-        """Whether this chain, on `container` or a family holding it, records an edit of a
-        member of `container` (at any depth): what Manim's target copy would make of the
-        members the container has when the chain's statement runs."""
+        """Whether this chain, on `container` or a family holding it, edits a member of
+        `container` (at any depth): a call meant for the family (any but NODE_ONLY's and
+        `family=False`'s, whatever members it reached), or an edit recorded on a member.
+        Manim's target copy would apply it to the members the container has when the
+        chain's statement runs."""
         if not any(h is container for h in self.mobjects[0].get_family()):
             return False
-        if id(container) in self._family_styled:  # an edit meant for its family, which it reached as it was
+        if self._edits_family:  # an edit meant for the family, whatever members it reached as it was
             return True
         below = {id(h) for h in container.get_family() if h is not container}
         return any(id(v._real) in below and (v._ops or v._paint or v._values) for v in self._views.views.values())
@@ -264,7 +276,6 @@ class _Views:
         self.captured, self.builder = captured, builder
         self.views: dict[int, object] = {}
         self.turning: list = []  # the signed angle of a rotate being recorded
-        self.styled: list = []  # the views a style edit reached, in order (members or not)
 
     def view(self, handle):
         v = self.views.get(id(handle))
@@ -551,14 +562,12 @@ class _View:
             blend = tuple(add(c, alpha * add(t, -c)) for c, t in zip(cur, target, strict=True))
             self._paint["fill_color"] = self._paint["stroke_color"] = blend
         if family:
-            self._vs.styled.append(self)  # it reaches the family, whatever members it has now
             for m in self.submobjects:
                 m.fade_to(color, alpha)
         return self
 
     def _set_paint(self, name: str, value) -> None:
         value = _paint_color(value) if name.endswith("color") else _one_value(value, name)
-        self._vs.styled.append(self)
         if self._paints():
             self._paint[name] = value * STROKE_WIDTH_UNIT if name == "stroke_width" else value
         else:

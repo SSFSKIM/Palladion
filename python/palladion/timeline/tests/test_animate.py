@@ -805,8 +805,13 @@ def test_a_chain_whose_targets_an_earlier_adoption_does_not_change_builds(group,
     s.to_wire()
 
 
-@pytest.mark.parametrize("call", [lambda row: row.animate.set_opacity(0.5), lambda row: row.animate.fade_to(RED, 0.5)],
-                         ids=["set_opacity", "fade_to"])
+@pytest.mark.parametrize("call", [
+    lambda row: row.animate.set_opacity(0.5),
+    lambda row: row.animate.fade_to(RED, 0.5),
+    lambda row: row.animate.set_color_by_gradient(RED, BLUE),
+    lambda row: row.animate.set_submobject_colors_by_gradient(RED, BLUE),
+    lambda row: row.animate.arrange(C.RIGHT),
+], ids=["set_opacity", "fade_to", "gradient", "submobject_gradient", "arrange"])
 @pytest.mark.parametrize("nested", [False, True], ids=["sequential", "parallel-branches"])
 def test_an_edit_of_an_empty_containers_family_after_an_adoption_is_refused(call, nested) -> None:
     x = square()
@@ -819,12 +824,17 @@ def test_an_edit_of_an_empty_containers_family_after_an_adoption_is_refused(call
         s.to_wire()
 
 
-def test_an_edit_of_the_container_alone_after_an_adoption_builds() -> None:
-    x = square()
-    row = PosedContainer()
+@pytest.mark.parametrize("call", [
+    lambda row: row.animate.set_opacity(0.5, family=False),
+    lambda row: row.animate.shift(C.RIGHT).scale(2.0, about_point=C.ORIGIN),
+    lambda row: row.animate.to_edge(C.LEFT),
+], ids=["family=False", "shift-scale", "to_edge"])
+def test_an_edit_of_the_container_alone_after_an_adoption_builds(call) -> None:
+    x, y = square(), square(at=(2.0, 0.0))
+    row = PosedContainer(y)
     s = TL.Scene(fps=30)
     s.add(row)
-    s.timeline = TL.Sequential(row.animate.add(x), row.animate.set_opacity(0.5, family=False))
+    s.timeline = TL.Sequential(row.animate.add(x), call(row))
     s.to_wire()
 
 
