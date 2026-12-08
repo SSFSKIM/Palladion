@@ -345,8 +345,8 @@ TEST_F(MetalPoolNesting, AnErrorSinkEndsThePassInsideACall) {
     EXPECT_EQ(d->errorCount(), 1u);
 }
 
-// A pass begun and never ended or submitted when its device is destroyed.
-TEST_F(MetalPoolNesting, RecordingAbandonedAtDestruction) {
+// A device destroyed with a pass open on a recording it never submitted.
+TEST_F(MetalPoolNesting, AnOpenPassIsAbandonedAtDestruction) {
     std::unique_ptr<Device> d = device();
     if (!d) GTEST_SKIP() << "no Metal device here";
     Texture* texture = d->createTexture({Format::RGBA8Unorm, kSize, kSize, 1, kTexRenderAttachment, "target"});
@@ -358,6 +358,24 @@ TEST_F(MetalPoolNesting, RecordingAbandonedAtDestruction) {
     rp.label = "abandoned";
     ASSERT_TRUE(enc->beginRenderPass(rp));
     d->destroy(texture);
+    d.reset();
+}
+
+// The same after a submission has completed, so the abandoned recording runs on that submission's command buffer and
+// allocator, recycled; then the thread goes on recording on another device.
+TEST_F(MetalPoolNesting, RecordingAbandonedAtDestruction) {
+    std::unique_ptr<Device> d = device();
+    if (!d) GTEST_SKIP() << "no Metal device here";
+    {
+        Target t(*d);
+        CommandEncoder* e = d->beginCommands();
+        RenderPass* p = t.begin(e);
+        ASSERT_TRUE(p);
+        p->end();
+        d->wait(d->submit(e));
+        CommandEncoder* enc = d->beginCommands();
+        ASSERT_TRUE(t.begin(enc));
+    }
     d.reset();
     // Then the thread goes on recording on another device.
     std::unique_ptr<Device> next = device();
@@ -418,17 +436,16 @@ std::string runChild(std::vector<std::string> metalEnv, std::string filter, int&
 
 TEST_F(MetalPools, NoThreadMissesAPool) {
     dev_.reset();  // each child makes its own
-    // Any report fails. As the renderer runs the check is exact: the one source of Metal's own, a device destroyed just
-    // after its last submission completes, whose queue, allocator and residency set Metal's completion and submission
-    // blocks released last on their threads, is gone since the device waits for those releases
-    // (MtlDev::awaitMetalsReleases).
+    // Any report fails. As the renderer runs the check is exact: the one source of Metal's own, a device destroyed while
+    // Metal's completion and submission blocks still hold its queue, allocators or residency set and so release them
+    // last on their threads, is gone since the device waits for those releases (MtlDev::awaitMetalsReleases).
     // Under the debug layer the device holds the tools wrappers, and that wait cannot see Metal's holds behind them, so
-    // RecordingAbandonedAtDestruction still reports there under load: com.Metal4.CompletionQueue disposing a completion
-    // block that frees a command allocator (IOGPUMetalResourcePool purge -> IOGPUMetalResource dealloc), and the
-    // completion or submission queue freeing the command queue, whose residency set frees its buffers and textures.
-    // Those are Metal disposing objects behind the wrappers, not the backend's pools, so that case is left out of the
-    // debug-layer run rather than retried: at load two reporting runs in a row are common, and a retry would be a
-    // flake in the gate.
+    // the two teardowns that leave Metal the most to release still report there under load: com.Metal4.CompletionQueue
+    // disposing a completion block that frees a command allocator (IOGPUMetalResourcePool purge -> IOGPUMetalResource
+    // dealloc), and the completion or submission queue freeing the command queue, whose residency set frees its buffers
+    // and textures. Those are Metal disposing objects behind the wrappers, not the backend's pools, so the two cases
+    // that abandon a recording are left out of the debug-layer run rather than retried (at load two reporting runs in a
+    // row are common, and a retry would be a flake in the gate).
     struct Run {
         const char* name;
         std::vector<std::string> metalEnv;
@@ -436,9 +453,11 @@ TEST_F(MetalPools, NoThreadMissesAPool) {
         uint32_t tests;
     };
     const Run runs[] = {
-        {"as the renderer runs", {}, "MetalPools.FramesDoNotGrow:MetalPoolNesting.*", 4},
+        {"as the renderer runs", {}, "MetalPools.FramesDoNotGrow:MetalPoolNesting.*", 5},
         {"under the debug layer", {"MTL_DEBUG_LAYER=1"},
-         "MetalPools.FramesDoNotGrow:MetalPoolNesting.*:-MetalPoolNesting.RecordingAbandonedAtDestruction", 3},
+         "MetalPools.FramesDoNotGrow:MetalPoolNesting.*:-MetalPoolNesting.RecordingAbandonedAtDestruction:"
+         "MetalPoolNesting.AnOpenPassIsAbandonedAtDestruction",
+         3},
     };
     auto reports = [](const std::string& output) {
         return output.find("MISSING POOLS") != std::string::npos ||

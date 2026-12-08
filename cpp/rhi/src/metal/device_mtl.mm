@@ -458,16 +458,24 @@ public:
         ::operator delete(d);
     }
     ~MtlDev() override {
-        if (open) {  // recording abandoned: nothing of it is submitted
+        // A recording abandoned: nothing of it is submitted. Its command buffer and allocator may be a completed
+        // submission's, recycled, so they are kept until Metal's releases have been awaited, and released last here.
+        id<MTL4CommandBuffer> abandonedCmd;
+        id<MTL4CommandAllocator> abandonedAllocator;
+        if (open) {
             open->closePass();
             [open->cmd endCommandBuffer];
+            abandonedCmd = open->cmd;
+            abandonedAllocator = open->allocator;
             delete open;
             open = nullptr;
         }
         if (lastSerial) wait(lastSerial);
         drainFeedback(lastSerial);  // the GPU errors of every submission
         collect();
-        awaitMetalsReleases();
+        // A device that never submitted is awaited too: Metal's submission queue can still hold its command queue (an
+        // open pass's device, measured at load). Its counts settle within a few microseconds, 0.7 ms with a pass open.
+        if (!apiValidation) awaitMetalsReleases(abandonedCmd, abandonedAllocator);
         if (serializer && !cachePath.empty()) {
             // Written beside, then moved over the old archive: a reader never sees half of one.
             NSString* tmp = [NSString stringWithFormat:@"%s.%d.tmp", cachePath.c_str(), getpid()];
@@ -484,23 +492,27 @@ public:
         }
     }
 
-    // Metal's completion and submission queues drop their holds on the queue, the command allocators and buffers and
-    // the residency set in blocks that can run after the completion `wait` saw. A block holding the last reference
-    // would deallocate the object on Metal's thread with no pool in place, where its dealloc autoreleases (the pools
-    // test caught it under load). So the destructor waits, up to 2 s, until only the device's own references remain:
-    // one on each object, and the queue's on the residency set (retain counts measured idle on macOS 27). Its release
-    // is then the last, inside the destroying delete's pool. The counts are a hint only: past the bound the device goes
-    // on, and a count that drops early releases as before. Under the debug layer the device holds the layer's wrappers,
-    // whose counts do not show Metal's holds on the objects inside them, so there the race remains.
-    void awaitMetalsReleases() {
+    // Metal's completion and submission queues drop their holds on the queue, the command allocators and the residency
+    // set in blocks that can run after the completion `wait` saw. A block holding the last reference would deallocate
+    // the object on Metal's thread with no pool in place, where its dealloc autoreleases (the pools test caught it under
+    // load, on those three kinds of object only). So the destructor waits, up to 2 s, until only the device's own
+    // references remain: one on each object, the queue's on the residency set, and an ended, never committed command
+    // buffer's on its allocator (retain counts measured idle on macOS 27). Its release is then the last, inside the
+    // destroying delete's pool. Command buffers are not polled: none was seen freed on Metal's threads, and a native
+    // caller's pool may hold one (palladion/rhi/metal/native.h returns them autoreleased). The counts are a hint only:
+    // past the bound the device goes on, and a count that drops early releases as before. Under the debug layer the
+    // device holds the layer's wrappers, whose counts do not show Metal's holds on the objects inside them (and with
+    // shader validation the layer's own holds on the allocators, which never drop, would spend the whole bound), so
+    // there it is not awaited and the race remains.
+    void awaitMetalsReleases(__unsafe_unretained id<MTL4CommandBuffer> abandonedCmd,
+                             __unsafe_unretained id<MTL4CommandAllocator> abandonedAllocator) {
         auto count = [](__unsafe_unretained id o) { return o ? CFGetRetainCount((__bridge CFTypeRef)o) : CFIndex(0); };
         auto held = [&] {
             if (count(queue) > 1 || count(residency) > (queue ? 2 : 1)) return true;
             for (size_t i = 0; i < freeAllocators.size(); ++i)
                 if (count(freeAllocators[i]) > 1) return true;
-            for (size_t i = 0; i < freeCommandBuffers.size(); ++i)
-                if (count(freeCommandBuffers[i]) > 1) return true;
-            return false;
+            // The destructor's reference, and the abandoned command buffer's.
+            return count(abandonedAllocator) > (abandonedCmd ? 2 : 1);
         };
         const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
         while (held() && std::chrono::steady_clock::now() < until)
