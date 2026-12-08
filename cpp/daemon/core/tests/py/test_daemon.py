@@ -1277,18 +1277,23 @@ def test_a_start_lock_opened_where_stdin_was_still_passes_to_the_daemon(rt):
     # only when the test ends it, far past the client's wait); the daemon must hold the
     # lock, so that a next client waits for it instead of starting a second daemon.
     said = client_with_closed(rt, "0", 5.0, "--test-delay-listen", "600")
-    starting = [int(p) for p in subprocess.run(["pgrep", "-f", str(rt.socket)], capture_output=True,
-                                               text=True).stdout.split()]
+    assert said.startswith("gave up: "), said
+    waiting = re.compile(r"palladiond\[(\d+)\]: waiting 600 s before it listens")
+    # The daemon names itself in its log before its wait; the client may have given up
+    # before the daemon was spawned at all.
+    wait_for(lambda: rt.log.exists() and waiting.search(rt.log.read_text(errors="replace")), "the daemon's pid")
+    daemons = waiting.findall(rt.log.read_text(errors="replace"))
+    assert len(daemons) == 1, daemons
+    pid = int(daemons[0])
+    lock = rt.socket.with_name(rt.socket.name + ".lock")
     try:
-        assert said.startswith("gave up: "), said
-        assert len(starting) == 1, starting
-        lock = rt.socket.with_name(rt.socket.name + ".lock")
         assert not lock_is_free(lock), "the client gave up and the starting daemon does not hold the start lock"
     finally:
-        for pid in starting:
-            os.kill(pid, signal.SIGKILL)
-            wait_dead(pid)
-    assert lock_is_free(lock)  # the daemon was what held it
+        os.kill(pid, signal.SIGKILL)
+        wait_dead(pid)
+    # The daemon was what held it (its starter, which held the same lock, exits on its own
+    # once the daemon is spawned).
+    wait_for(lambda: lock_is_free(lock), "the start lock to be free once the daemon is gone")
 
 
 def test_a_client_with_its_standard_descriptors_closed_starts_its_daemon(rt):
