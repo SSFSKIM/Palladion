@@ -356,3 +356,22 @@ def test_a_closed_stroke_width_of_zero_on_a_surface_is_zero() -> None:
     assert s.get_stroke_width() == 0
     with pytest.raises(NotImplementedError, match="mesh lines"):
         s.set_stroke(width=X.time())  # a width that varies may not be 0
+
+
+class _Keyed(VGroup):
+    def __init__(self, *members, key=None):
+        super().__init__(*members)
+        self._key = key
+
+    def _copied(self) -> None:
+        super()._copied()
+        self._key = None  # a copy is unkeyed, as a node's copy is
+
+
+def test_a_copy_lets_its_class_reset_what_a_copy_must_not_keep() -> None:
+    import pickle
+
+    k = _Keyed(tri(), key="T")
+    outer = VGroup(k)
+    assert k.copy()._key is None and outer.copy()[0]._key is None  # inside a copied group too
+    assert k._key == "T" and pickle.loads(pickle.dumps(k))._key == "T"  # a load is the same object, keyed

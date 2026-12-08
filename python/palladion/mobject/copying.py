@@ -96,6 +96,7 @@ def copy_handle(handle, memo: dict):
         from .membership import register_owner
 
         register_owner(new)
+    new._copied()
     return new
 
 

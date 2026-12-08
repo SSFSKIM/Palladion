@@ -335,6 +335,11 @@ class Mobject(Placement, StyleMixin):
             m._parents[id(self)] = weakref.ref(self)
 
     # -- copy ----------------------------------------------------------------------------
+    def _copied(self) -> None:
+        """Called on a copy once its attributes are copied (not on an unpickled handle,
+        which is the same object): a subclass resets what a copy must not keep, as a node's
+        copy is unkeyed, and calls `super()._copied()`."""
+
     def copy(self) -> Mobject:
         """A new handle, and a new node with the same values, for this one and each of its
         family; identities are new (a copy is unkeyed) and the family's sharing is kept.
