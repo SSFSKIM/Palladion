@@ -353,3 +353,14 @@ def test_every_decision_is_logged_and_the_summary_counts_episodes_and_reasons(bo
     assert s["outcomes"] == {"busy": 3, "idle; would pause (observing)": 2}
     assert s["reasons_by_ticks"] == {"N ssh session(s)": 2, "hold: timed block": 2}
     assert hid not in json.dumps(s)
+
+
+def test_the_pause_relay_worker():
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("no node on this machine")
+    r = subprocess.run([node, "--test", str(REPO / "tools/l4agent/pause-worker/worker.test.mjs")],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
