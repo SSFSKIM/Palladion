@@ -30,11 +30,12 @@ from palladion.core import Flex as _CoreFlex
 from palladion.core import Grid as _CoreGrid
 from palladion.mobject import guards
 from palladion.mobject.frame import frame_of
-from palladion.mobject.handle import Mobject
+from palladion.mobject.handle import Mobject, _guard_edit
 from palladion.mobject.membership import held
 from palladion.mobject.owner import LayoutOwner
 
 from . import measure
+from . import members as _members
 
 _CASE = guards.register(guards.Case(
     "UNFINISHED_LAYOUT_READ", lambda component: False,  # held by the SDK: the container raises it itself
@@ -109,16 +110,52 @@ class _Container(LayoutOwner):
         corners = np.array([[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]])
         return frame_of(self).map_groups([(corners, (None, None, None))])
 
+    # -- the author's members (M2) ---------------------------------------------------------
+    def layout(self, item=None, /, **members) -> _Container:
+        """`layout(**members)` sets this container's own members, the constructor's names;
+        `layout(item, **members)` sets what `item`, one of its items, states: `grow`,
+        `shrink`, `basis`, `align`, `justify` (its own alignment across and along the
+        flow), `area`, `column`, `row`, `column_span`, `row_span`, `width`, `height` (its
+        own border box; a text wraps at its width) and `in_flow`. None makes a member that
+        may be absent absent again (`width=None`: sized to the items). Returns the
+        container, so calls chain. On `.animate` the same call is a key pose."""
+        _guard_edit(self)
+        call = f"{_members.var(self)}.layout(...)"
+        if item is None:
+            self.node.set_layout(**_members.container_members(self.node.TABLE, members, call, _members.var(self)))
+        else:
+            self._item(item, call)
+            item.node.set_layout_item(**_members.item_members(self, item, members, call))
+        return self
+
+    def _item(self, item, call: str) -> None:
+        """Refuses, naming the form to write, what is not one of this container's items."""
+        if not isinstance(item, Mobject):
+            raise TypeError(f"{call}: an item is a handle of this container, not {type(item).__name__}; "
+                            f"its own members are given without one, `{_members.var(self)}.layout(gap=...)`")
+        if item.node is None:
+            raise TypeError(f"{call}: {item!r} has no node of its own, so it is no one item: name each of its "
+                            "members, or put them in a container of their own")
+        if item.node.parent is not self.node:
+            raise ValueError(f"{call}: {_members.label(item)} is not an item of {_members.label(self)}: add it first "
+                             f"(`{_members.var(self)}.add(item)`), or call `layout` on the container it is an item of")
+
 
 class Flex(_Container):
     def __init__(self, *children: Mobject, direction: str = "row", wrap: bool = False, align: str = "start",
-                 justify: str = "start", gap=0.0, padding=0.0, key: str | None = None):
-        super().__init__(_CoreFlex(direction=direction, wrap=wrap, align=align,
-                                   justify=justify, gap=gap, padding=padding, key=key), *children)
+                 justify: str = "start", gap=0.0, padding=0.0, width=None, height=None, key: str | None = None):
+        members = _members.container_members("FlexContainer", dict(
+            direction=direction, wrap=wrap, align=align, justify=justify, gap=gap, padding=padding, width=width,
+            height=height), "Flex(...)", key or "flex")
+        super().__init__(_CoreFlex(key=key).set_layout(**members), *children)  # refused before it owns anything
 
 
 class Grid(_Container):
-    def __init__(self, *children: Mobject, columns: int, rows: int = 0, column_gap=0.0, row_gap=0.0,
-                 key: str | None = None):
-        super().__init__(_CoreGrid(columns=columns, rows=rows, column_gap=column_gap,
-                                   row_gap=row_gap, key=key), *children)
+    def __init__(self, *children: Mobject, columns, rows=0, column_gap=0.0, row_gap=0.0, width=None, height=None,
+                 padding=None, areas=None, align=None, justify=None, key: str | None = None):
+        given = dict(columns=columns, rows=rows, column_gap=column_gap, row_gap=row_gap, width=width, height=height,
+                     padding=padding, areas=areas)
+        given.update({k: v for k, v in (("align", align), ("justify", justify)) if v is not None})
+        members = _members.container_members("GridContainer", given, "Grid(...)", key or "grid")
+        super().__init__(_CoreGrid(columns=0, key=key).set_layout(**members), *children)
+
