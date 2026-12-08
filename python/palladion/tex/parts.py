@@ -151,6 +151,8 @@ class TexSelection(VGroup):
     def _submobjects(self) -> list:
         eq = self._equation
         if self.__dict__.get("_revision", eq._revision) != eq._revision:
+            if eq.__dict__.get("_replaced", {}).get(id(self)) is self:
+                return self.__dict__.get("_members", [])  # an old part, read by the rebuild's settlement
             if self._requery is None:
                 raise ValueError(f"{self._what} of {type(eq).__name__} was taken when it showed {self._made_of}; it "
                                  f"shows {eq._describe()} now: take it again from the new value")

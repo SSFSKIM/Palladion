@@ -568,8 +568,15 @@ class SingleStringMathTex(Typeset):
             if isinstance(h, TexGlyph) and not own(h):
                 raise TypeError(f"{what}: {h!r} is a glyph of another equation, and an equation draws only its own "
                                 "(C3 AD9)")
-        replaced = self.__dict__.get("_replaced", {})  # its own rebuild's old glyphs (`_rebuilding`)
-        leaving = [(h, dst) for h, dst in leaving if replaced.get(id(h)) is not h]
+        replaced = self.__dict__.get("_replaced", {})  # its own rebuild's old glyphs and parts (`_rebuilding`)
+        for h, dst in leaving:
+            if replaced.get(id(h)) is h and dst is not None:
+                was, names = self.__dict__["_replaced_as"]  # named as it was before the rebuild began
+                raise ValueError(f"{was}: {names[id(h)]} would go to the {type(dst).__name__}, which holds it (or "
+                                 f"a part or group holding it), when its glyphs are replaced; an equation's glyph "
+                                 f"stays in it (C3 AD9): take it out of the {type(dst).__name__} first, then set the "
+                                 "value")
+        leaving = [(h, dst) for h, dst in leaving if replaced.get(id(h)) is not h]  # discarded
         for h, _ in leaving:
             if own(h):
                 raise ValueError(f"{what}: {h!r} would leave it, " + _KEEP_ALL)
@@ -620,13 +627,17 @@ class SingleStringMathTex(Typeset):
     def _rebuilding(self):
         """Its own rebuild (a number's `set_value`), the one route by which its own glyphs
         leave it: the glyphs it has on entry are replaced as a set by those it declares
-        inside, and leave its node unconverted, since nothing draws them again. Every other
-        caller's removal of an own glyph or part is refused as before."""
-        self.__dict__["_replaced"] = {id(g): g for g in self._glyphs or ()}
+        inside, and a glyph that goes nowhere leaves its node unconverted, since nothing
+        draws it again. One that another owner would keep (holding it, or a part or group
+        holding it) is refused, as is every other caller's removal of an own glyph or
+        part. Its old parts answer the rebuild's own settlement with the glyphs they held."""
+        self.__dict__["_replaced"] = {id(h): h for h in [*(self._glyphs or ()), *self._parts]}
+        self.__dict__["_replaced_as"] = (f"{type(self).__name__} {self.tex_string!r}",
+                                         {id(g): repr(g) for g in self._glyphs or ()})
         try:
             yield
         finally:
-            del self.__dict__["_replaced"]
+            del self.__dict__["_replaced"], self.__dict__["_replaced_as"]
 
     def _foreign(self) -> list:
         """What was added to it that its node holds directly (the kernel's record of the
@@ -640,8 +651,11 @@ class SingleStringMathTex(Typeset):
                              f"behind its handle (to {self.node.source!r}); a handle does not follow edits of its "
                              f"core node: make a new {type(self).__name__}")
 
-    def _declare(self) -> None:
-        """Asks for the structure and declares a glyph node per item (AD9: all or none)."""
+    def _declare(self, *, foreign: bool = True, before_members=None) -> None:
+        """Asks for the structure and declares a glyph node per item (AD9: all or none).
+        `foreign=False` drops what was added to it in the same settlement;
+        `before_members` runs once the glyphs and parts exist, before they are placed in
+        the tree (what can fail there fails before anything is settled)."""
         if self._glyphs is not None:
             return
         self._check_source()
@@ -658,7 +672,9 @@ class SingleStringMathTex(Typeset):
                 members = list(self._parts)
             else:
                 members = [glyphs[i] for i in structure.order]
-            self._set_members(members + [m for m in self._submobjects if not self._is_own(m)])
+            if before_members is not None:
+                before_members()
+            self._set_members(members + ([m for m in self._submobjects if not self._is_own(m)] if foreign else []))
         except BaseException:
             # The glyphs are discarded: every part and selection resolved on them goes back
             # to lazy, with nothing cached.

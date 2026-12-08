@@ -34,8 +34,6 @@ Recorded and not fixed (review of M2):
 - after a character is moved (`d[2].shift(UP)`), Manim's `set_value` reads a larger
   font size off the enlarged family and sets the new value larger; here the new value
   keeps the size the number has;
-- a provider that fails inside `set_value` leaves the number half updated (as M1's
-  `declare_glyphs()`: a build that raises ends);
 - an `np.float32` value has its sign decided in binary64, where Manim rounds in
   float32 (`np.float32(-0.05)` at one place: "0.1" there, "-0.1" here);
 - an expression-valued offset given to a character is lost by `set_value`, which reads
@@ -45,7 +43,14 @@ Recorded and not fixed (review of M2):
 - a selection that is not one of an equation's parts, copied or unpickled alongside its
   equation, does not take the copy's later whole-equation paint on its own reported
   record, as the original's selections take the original's (the copied glyphs it
-  selects are painted).
+  selects are painted);
+- a pickled number is not one the kernel settles correctly after loading, in two ways
+  owned by the kernel's pickle hooks: its record of held handles keeps the original
+  node ids (a mobject dropped by `set_value` is not converted on leaving, and a part's
+  glyph removed from it is not refused), and loading a number held in a cycle with an
+  owner (`InWorld(d)`, or `(d[0], d)` together) raises before the members are restored;
+- a `set_value` reached again from inside its own rebuild (a subclass's `_place`
+  calling it) breaks the rebuild's guard; no author's code reaches it.
 """
 
 from __future__ import annotations
@@ -63,7 +68,7 @@ from palladion.theme.constants import DEFAULT_FONT_SIZE, LEFT, RIGHT
 from .arrangement import GLYPHS, lay_out
 from .digits import MAX_DIGITS, NUMBERS, NumberFormat, check_range, digits_needed, slots_for_range
 from .following import CHOICE, TEXT, group
-from .mathtex import MathTex, SingleStringMathTex, _part_finder
+from .mathtex import MathTex, SingleStringMathTex, _part_finder, _restore, _snapshot
 from .parts import TexSelection
 from .source import Source
 
@@ -170,19 +175,31 @@ class DecimalNumber(SingleStringMathTex):
         layout = lay_out(NUMBERS, value, self._constant_format(value), dict.fromkeys(GLYPHS, (0.0, 0.0)), buff=0.0)
         return [(p.role, self.unit if p.role == "unit" else _text(p)) for p in layout.placed if p.shown]
 
-    def _place(self, value: float, shown: list[tuple[str, str]], anchor) -> None:
+    def _place(self, value: float, shown: list[tuple[str, str]], anchor, *, foreign: bool = True) -> None:
         """Declares the glyphs and moves each character's ink box to where Manim's
         arrangement puts it: at the origin (`anchor` None) or with the critical point
         of `edge_to_fix` at `anchor`, in the number's own coordinates. A unit with no ink
-        (`unit=""`, a space) takes no place, as in Manim, where it has no points."""
-        self._declare()
-        em = self.node.style.font_size
-        inks = []
-        for part, (role, text) in zip(self._parts, shown, strict=True):
+        (`unit=""`, a space) takes no place, as in Manim, where it has no points. What
+        can fail (the provider, a character drawn with no ink) fails before the glyphs
+        are settled into the tree; `foreign=False` drops what was added (`set_value`)."""
+        plans: list = []
+        self._declare(foreign=foreign, before_members=lambda: plans.append(self._arrange(value, shown, anchor)))
+        for part, (_, text) in zip(self._parts, shown, strict=True):
             part.tex_string = text
             # Manim's characters are mobjects its init_colors paints (unlike an equation's parts): a
             # character's own paint is the number's, after the constructor and after set_value.
             part.match_style(self, family=False)
+        for part, offset in plans[0]:
+            for g in part.submobjects:
+                frame_of(g).edit(np.identity(3), None, offset)
+        self.unit_sign = self._parts[-1] if self.unit is not None else None
+
+    def _arrange(self, value: float, shown: list[tuple[str, str]], anchor) -> list:
+        """Each drawn character and the offset that moves its ink box where Manim's
+        arrangement puts it; reads the glyphs, changes nothing."""
+        em = self.node.style.font_size
+        inks = []
+        for part, (role, text) in zip(self._parts, shown, strict=True):
             boxes = [g.item.ink for g in part.submobjects if g.item.ink is not None]
             if not boxes and role != "unit":
                 raise ValueError(f"{type(self).__name__}: the typesetter drew nothing for {text!r}")
@@ -199,10 +216,7 @@ class DecimalNumber(SingleStringMathTex):
         fmt = self._constant_format(value, unit=self.unit is not None and inks[-1] is not None)
         layout = lay_out(NUMBERS, value, fmt, measured, buff=buff, unit_gap=gap, anchor=anchor, edge=self.edge_to_fix)
         placed = [p for p in layout.placed if p.shown]
-        for (part, _, ink), p in zip(drawn, placed, strict=True):
-            for g in part.submobjects:
-                frame_of(g).edit(np.identity(3), None, [p.x - ink[0], p.y - ink[1], 0.0])
-        self.unit_sign = self._parts[-1] if self.unit is not None else None
+        return [(part, [p.x - ink[0], p.y - ink[1], 0.0]) for (part, _, ink), p in zip(drawn, placed, strict=True)]
 
     def _own_box(self) -> tuple[float, float, float, float]:
         """The box of its family as it stands, in its own coordinates: its glyphs and what
@@ -231,23 +245,27 @@ class DecimalNumber(SingleStringMathTex):
         self._check_source()
         shown = self._shown(value)
         parts = [group(t) for _, t in shown]
-        # What Manim drops goes first, while the old value's parts still stand (a group
-        # added to the number may hold one), then the source moves on.
-        if any(not self._is_own(m) for m in self._submobjects):
-            self._set_members([m for m in self._submobjects if self._is_own(m)])
-        with self._rebuilding():  # its glyphs are replaced as a set, the one route by which they leave
-            self._revision += 1
-            self.number = number
-            self._source = Source(parts, "")
-            self.node.source = self._source.source
-            self.__dict__.pop("_ink", None)
-            self._structure, self._glyphs = None, None
-            self._parts = [TexSelection(self, _part_finder(i), tex_string=s, what=f"part {i} {s!r}")
-                           for i, s in enumerate(parts)]
-            self.tex_strings = parts
-            self.tex_string = self._source.author
-            self._place(value, shown, anchor)
-            self._set_members(list(self._parts))  # as Manim rebuilds its family
+        # It completes or leaves the number as it was: every refusal (its own hook, an
+        # owner above it, the provider) comes before or inside the one settlement, which
+        # changes nothing when it raises, and the state set before it is put back.
+        saved = _snapshot(self)  # the handle and its node (source, transform, props)
+        try:
+            with self._rebuilding():  # its glyphs are replaced as a set, the one route by which they leave
+                self._revision += 1
+                self.number = number
+                self._source = Source(parts, "")
+                self.node.source = self._source.source
+                self.__dict__.pop("_ink", None)
+                self._structure, self._glyphs = None, None
+                self._parts = [TexSelection(self, _part_finder(i), tex_string=s, what=f"part {i} {s!r}")
+                               for i, s in enumerate(parts)]
+                self.tex_strings = parts
+                self.tex_string = self._source.author
+                # What was added is dropped in the same settlement, as Manim rebuilds its family.
+                self._place(value, shown, anchor, foreign=False)
+        except BaseException:
+            _restore(saved)
+            raise
         if self.include_background_rectangle:
             self.add_background_rectangle()
         return self

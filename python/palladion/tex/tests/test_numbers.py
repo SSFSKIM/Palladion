@@ -146,6 +146,58 @@ def test_a_digit_is_not_removed_by_anyone_else(fake) -> None:
     assert texts(d) == ["7"]
 
 
+def _state(d) -> tuple:
+    return (d.get_value(), d.node.source, [p.tex_string for p in d._parts], [id(c) for c in d.node.children],
+            d.get_left().tolist())
+
+
+def test_a_refused_set_value_leaves_the_number_as_it_was(fake) -> None:
+    from palladion.mobject import InWorld
+    d = Integer(12).shift(3 * RIGHT)
+    part = d[0]
+    world = InWorld(d, part)
+    before = _state(d)
+    with pytest.raises(ValueError, match="take it out of the InWorld first"):
+        d.set_value(345)
+    assert _state(d) == before and part.resolved
+    world.remove(part)
+    d.set_value(345)
+    assert texts(d) == ["3", "4", "5"]
+
+
+def test_a_glyph_another_owner_holds_is_not_moved_by_set_value(fake) -> None:
+    from palladion.mobject import InWorld
+    d = Integer(12).shift(3 * RIGHT)
+    g = d[0][0]
+    world = InWorld(d, g)
+    x, before = g.get_center()[0], _state(d)
+    with pytest.raises(ValueError, match="take it out of the InWorld first"):
+        d.set_value(345)
+    assert _state(d) == before and g.node.parent is d.node and g.get_center()[0] == x
+    world.remove(g)
+    d.set_value(345)
+    assert texts(d) == ["3", "4", "5"]
+
+
+def test_a_provider_failing_inside_set_value_leaves_the_number_as_it_was(fake, monkeypatch) -> None:
+    from palladion.mobject import VMobject
+    d = Integer(12)
+    tick = VMobject().set_points_as_corners([(0, 2, 0), (1, 2, 0)])
+    d.add(tick)
+    before, drawn = _state(d), tick.points.copy()
+
+    def down(request):
+        raise RuntimeError("provider down")
+
+    monkeypatch.setattr(fake, "structure", down)
+    with pytest.raises(RuntimeError, match="provider down"):
+        d.set_value(34)
+    assert _state(d) == before and any(m is tick for m in d.submobjects) and np.allclose(tick.points, drawn)
+    monkeypatch.undo()
+    d.set_value(34)
+    assert texts(d) == ["3", "4"] and all(m is not tick for m in d.submobjects)
+
+
 def test_integer_and_the_value_methods(fake) -> None:
     i = Integer(2.5)
     assert texts(i) == ["2"] and i.get_value() == 2 and isinstance(i.get_value(), int)

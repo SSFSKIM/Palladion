@@ -217,6 +217,10 @@ def test_an_equation_with_a_held_selection_pickles(fake) -> None:
 
 
 def test_an_unpickled_equation_reads_what_was_added_to_it(fake) -> None:
+    """Covers the read only. Not covered, and owned by the kernel's pickle hooks: the
+    held-handles record keeps the original node ids after loading (a departure is then
+    not found: a dropped mobject is not converted, a glyph's removal is not refused), and
+    loading an equation held in a cycle with an owner raises."""
     import math
     import pickle
     from palladion.theme import RIGHT
