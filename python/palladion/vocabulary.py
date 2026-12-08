@@ -9,7 +9,8 @@ from palladion.geometry import *  # noqa: F401,F403
 from palladion.geometry import __all__ as _geometry
 from palladion.layout import Flex, Grid
 from palladion.mobject import Group, InWorld, Mobject, VGroup, VMobject
-from palladion.plot import Axes
+from palladion.plot import *  # noqa: F401,F403
+from palladion.plot import __all__ as _plot
 from palladion.rate import *  # noqa: F401,F403
 from palladion.rate import __all__ as _rate
 from palladion.tex import MathTex
@@ -20,5 +21,5 @@ from palladion.three_d import ParametricSurface
 from palladion.timeline import Hold, Parallel, Scene, Sequential, Wait
 
 __all__ = ["Scene", "Sequential", "Parallel", "Wait", "Hold", "FadeIn", "SpringTo", "Mobject", "VMobject", "Group",
-           "VGroup", "InWorld", "MathTex", "Text", "Flex", "Grid", "Axes", "ParametricSurface", *_rate, *_theme,
-           *_geometry]
+           "VGroup", "InWorld", "MathTex", "Text", "Flex", "Grid", "ParametricSurface", *_rate, *_theme,
+           *_geometry, *_plot]
