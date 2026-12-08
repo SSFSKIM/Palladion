@@ -37,7 +37,7 @@ rule:
   narrower one's width (`_OVERLAP`), joined transitively while sweeping by left edge:
   ink that only touches (a radical sign meeting its bar, a kerned neighbour) is not
   stacked. A piece's ink is its items' ink box; an item with no ink stands at its
-  origin, and a piece of such items only is a point, which joins a column it lies in.
+  origin, and a piece of such items only is a point, which joins the column it lies in.
 - *Top to bottom* is by the middle of a piece's ink, highest first (`\\sqrt[3]{x}`'s
   index before the sign that reaches above it); pieces whose middles agree to 1e-4 em
   go by left edge, then children before the node's own items, in tree order, then the
@@ -60,7 +60,9 @@ against the golden `tests/parity/goldens/tex_glyph_order.json`):
   overlaps the subscript horizontally (`x_i^2`) it comes first, else (an integral's
   limits, the subscript tucked under the slanted sign) it comes last. Written
   superscript first (`x^2_i`, `\\int^b_a`) the order agrees, as it does for limits set
-  above and below (`\\sum_{i=1}^{n}`).
+  above and below (`\\sum_{i=1}^{n}`). Were the tree to hold a base and its scripts
+  as siblings, `x_i^2` would agree and an integral's limits still not (the subscript
+  shares the sign's column, the superscript stands right of both).
 - Overlaid pieces at one height (`\\not`, `\\cancel`): the slash and what it crosses
   share their middle, so they go by left edge. TeX outputs the slash first; the rule
   agrees for `\\cancel{x}`, whose stroke starts left of the letter, and not for
