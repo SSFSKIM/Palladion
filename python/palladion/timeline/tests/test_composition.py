@@ -413,11 +413,24 @@ def test_a_succession_member_of_a_tenth_of_a_second_is_its_own_leaf() -> None:
     assert [c.kind for c in model.clips(model.node("a"), P.Opacity)] == ["tween"]
 
 
+def test_succession_boundaries_are_found_in_the_emitters_flicks() -> None:
+    from palladion.animation import SpringTo
+
+    a = M.Mobject(CorePath([0, 1, 1, 1, 4], [(0, 0), (1, 0), (1, 1), (0, 1)], key="a"))
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Succession(SpringTo(a, (1, 0), stiffness=100, damping=20, run_time=0.1, key="sp"),
+                               TL.Wait(1, key="w"))
+    model = Model(s.to_wire())  # a spring is its own leaf only where the boundary is its run time
+    t = model.comp.Timing()
+    assert [t.Intervals(model.labels.index(k)).Preferred() * 30 // 705_600_000 for k in ("sp", "w")] == [3, 30]
+
+
 def test_a_succession_too_long_for_the_engine_is_refused_before_it_is_sampled() -> None:
     import time
 
     s = TL.Scene(fps=30)
-    s.timeline = TL.Succession(TL.Wait(1), TL.Wait(1), run_time=1e12)
+    s.timeline = TL.Succession(TL.Wait(1), TL.Wait(1), run_time=5e5)  # past the engine's 2^48 Flicks
     t0 = time.perf_counter()
     with pytest.raises(ValueError, match="longer than"):
         s.to_wire()
@@ -428,11 +441,11 @@ def test_a_long_succession_finds_its_hand_offs_without_a_table_of_its_frames() -
     import tracemalloc
 
     s = TL.Scene(fps=60)
-    s.timeline = TL.Succession(TL.Wait(1, key="w0"), TL.Wait(2, key="w1"), run_time=3e6)  # 1.8e8 frames
+    s.timeline = TL.Succession(TL.Wait(1, key="w0"), TL.Wait(2, key="w1"), run_time=3e5)  # 1.8e7 frames
     tracemalloc.start()
     model = Model(s.to_wire())
     peak = tracemalloc.get_traced_memory()[1]
     tracemalloc.stop()
     assert peak < 50e6
     t = model.comp.Timing()
-    assert t.Intervals(model.labels.index("w0")).Preferred() == 60_000_000 * 705_600_000 // 60
+    assert t.Intervals(model.labels.index("w0")).Preferred() == 6_000_000 * 705_600_000 // 60

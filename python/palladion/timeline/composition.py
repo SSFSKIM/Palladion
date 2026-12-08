@@ -241,6 +241,11 @@ class AnimationGroup(Animation):
         return value
 
 
+# The engine's timing limit (cpp/eval timing.h): bounds and the solved timeline within
+# +-2^48 Flicks.
+ENGINE_FLICKS = 2**48
+
+
 class LaggedStart(AnimationGroup):
     """An `AnimationGroup` whose members start `lag_ratio` of a member's run time apart
     (0.05 by default)."""
@@ -286,45 +291,46 @@ class Succession(AnimationGroup):
     def _groupable(self) -> bool:
         return False
 
-    def clock(self, fps, frame_flicks: int | None = None) -> tuple[int, list[int]]:
-        """The group on the frame grid: `N`, its run time in whole frames, and the frame at
-        which each member begins, `bounds[k]` (`bounds[-1] == N`): the first frame `i`
-        whose group time, `rate_func(i / N) · max_end_time`, reaches the end of the
-        member before (Manim moves on when the time is at or past it). A run longer than
-        the engine's timing holds is refused before anything is sampled; under a linear
-        rate function the hand-offs are computed from the members' cumulative times,
-        under another by bisection over the frames (never a table of them)."""
+    def clock(self, frame_flicks: int) -> tuple[int, list[int]]:
+        """The group on the frame grid of `frame_flicks`: `N`, its run time in whole frames,
+        and the frame at which each member begins, `bounds[k]` (`bounds[-1] == N`): the
+        first frame `i` whose group time, `rate_func(i / N) · max_end_time`, reaches the
+        end of the member before (Manim moves on when the time is at or past it). Times
+        are the emitter's Flicks. A run longer than the engine's timing holds (2^48 Flicks)
+        is refused before anything is sampled; under a linear rate function the hand-offs
+        are exact from the members' cumulative times, under another found by bisection
+        over the frames (never a table of them)."""
         from palladion.core import timing as T
 
-        R = Fraction(_exact(self.run_time))
-        N = int(R * Fraction(fps) + Fraction(1, 2))
-        if frame_flicks is not None and N * frame_flicks > T.INT64_MAX:
-            raise ValueError(f"{type(self).__name__}: a run of {float(R)} s is longer than the engine's timing holds "
-                             f"(about {T.INT64_MAX / 705_600_000 / 3.15576e7:.0f} years)")
-        M = Fraction(self.max_end_time)
-        ends = [Fraction(e) for _, e in self.timings[:-1]]
+        R = T.to_flicks(_exact(self.run_time))
+        N = (2 * R + frame_flicks) // (2 * frame_flicks)
+        if N * frame_flicks > ENGINE_FLICKS:
+            raise ValueError(f"{type(self).__name__}: a run of {R / T.FLICKS_PER_SECOND:g} s is longer than the "
+                             f"engine's timing holds (2^48 Flicks, about {ENGINE_FLICKS / T.FLICKS_PER_SECOND / 86400:.1f} "
+                             "days): split it into several Successions")
+        M = T.to_flicks(_exact(self.max_end_time))
+        ends = [T.to_flicks(_exact(e)) for _, e in self.timings[:-1]]
         bounds = [0]
         if N == 0 or M == 0:
             return N, [0] * len(self.timings) + [N]
-        if self._linear():  # i / N · M >= e  <=>  i >= e · N / M
+        if self._linear():  # i / N · M >= e  <=>  i >= e · N / M, in integers
             for e in ends:
-                k = -((-e * N) // M)
-                bounds.append(max(int(k), bounds[-1]))
+                bounds.append(max(-((-e * N) // M), bounds[-1]))
             return N, bounds + [N]
-        rate, Mf = self.rate_func, float(M)
+        rate = self.rate_func
         samples = [float(rate(i / 1024)) for i in range(1025)]
         if any(b < a for a, b in zip(samples, samples[1:])):
             raise NotImplementedError(f"{type(self).__name__}: a rate function that decreases leaves the members' "
-                                      "hand-offs to Manim's frame sampling, which V5 registers")
+                                      "hand-offs to Manim's frame sampling, which V5 registers; write the members "
+                                      "in a Sequential, each with its own rate function")
         for e in ends:
-            e = float(e)
             lo, hi = bounds[-1], N
-            if float(rate(hi / N)) * Mf < e:
+            if float(rate(hi / N)) * M < e:
                 raise NotImplementedError(f"{type(self).__name__}: its rate function stops short of a member, which "
-                                          "Manim leaves unplayed: V5 registers it")
+                                          "Manim leaves unplayed (V5 registers it); drop the members it never reaches")
             while lo < hi:  # the first frame at or past the member's end
                 mid = (lo + hi) // 2
-                if float(rate(mid / N)) * Mf >= e:
+                if float(rate(mid / N)) * M >= e:
                     hi = mid
                 else:
                     lo = mid + 1

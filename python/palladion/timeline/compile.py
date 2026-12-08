@@ -224,7 +224,7 @@ class Compiler(PresenceMixin):
                 raise ValueError(f"{type(a).__name__} is a member of a Succession, which places it after the one "
                                  "before it: anchor the Succession, or write the members in a Sequential")
         f = self.core.frame
-        N, bounds = g.clock(self.core.frame_rate, f)
+        N, bounds = g.clock(f)
         exact = g._linear() and T.to_flicks(g.run_time) == T.to_flicks(g.max_end_time)
         parts = []
         for k, a in enumerate(g.animations):
