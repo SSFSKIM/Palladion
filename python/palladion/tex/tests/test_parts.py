@@ -10,10 +10,10 @@ import pytest
 from palladion.animation import FadeIn
 from palladion.core import Glyph
 from palladion.mobject import VGroup, VMobject, point, set_measure_provider, using_measure_provider
-from palladion.mobject.frame import frame_of
-from palladion.tex import MathTex, SingleStringMathTex, TexGlyph
+from palladion.mobject.embed import InWorld
+from palladion.tex import MathTex, SingleStringMathTex, TexGlyph, Title
 from palladion.tex.structure import Item, RecordedStructure, Structure, SyntaxNode
-from palladion.theme import BLUE, DOWN, LEFT, PI, RED, RIGHT, UP, WHITE, Color
+from palladion.theme import BLUE, DOWN, LEFT, MED_SMALL_BUFF, ORIGIN, PI, RED, RIGHT, UP, WHITE, Color
 from palladion.timeline import Scene, Sequential
 from palladion.timeline.animation import Animation
 
@@ -190,8 +190,7 @@ def test_a_mobject_added_to_an_equation_stays_where_it_is(fake) -> None:
     top = eq.get_top()[1]
     eq.add(tick)
     assert tick.node.parent is eq.node
-    E = frame_of(eq)  # the equation's frame: drawn = M · local + t
-    assert np.allclose(tick.points @ E.M.T + np.array(E.t, dtype=float), drawn)
+    assert np.allclose(tick.points, drawn)  # read in scene coordinates, where it was drawn
     assert top < 3 and eq.get_top()[1] == pytest.approx(3)  # the equation reads what it now draws
     eq.shift(UP)
     eq.remove(tick)
@@ -250,8 +249,8 @@ def test_declared_glyphs_reach_the_build(fake, pld_ir) -> None:
     assert p2.returncode == 0, p2.stderr
 
 
-@pytest.mark.xfail(strict=False, reason="waits for V3's compat/ (not on trunk): slicing a part by glyph index is "
-                   "MANIM_IDIOM, naming selection by TeX (`select_tex`)")
+@pytest.mark.xfail(strict=False, reason="waits for a row of the coverage table (palladion.compat.table) for slicing "
+                   "a part by glyph index: MANIM_IDIOM, naming selection by TeX (`select_tex`)")
 def test_slicing_a_part_by_glyph_index_names_selection_by_tex(fake) -> None:
     from palladion.ir.diagnostics import DiagnosticError
 
@@ -302,21 +301,16 @@ def test_a_foreign_member_is_converted_once_whatever_holds_it(fake) -> None:
     eq = MathTex("a+b").scale(2).shift(RIGHT)
     tick = VMobject().set_points_as_corners([(0, 3, 0), (1, 3, 0)])
     drawn = tick.points.copy()
-    E = frame_of(eq)
-
-    def world(m):
-        return m.points @ E.M.T + np.array(E.t, dtype=float)
-
     eq.add(VGroup(tick))
     eq.add(tick)  # held twice by the equation: still converted once
-    assert np.allclose(world(tick), drawn)
+    assert np.allclose(tick.points, drawn)
     late = VMobject().set_points_as_corners([(0, -3, 0), (1, -3, 0)])
     late_drawn = late.points.copy()
     group = VGroup()
     eq.add(group)
     group.add(late)  # enters through a group already attached
     assert eq.get_bottom()[1] == pytest.approx(-3)
-    assert np.allclose(world(late), late_drawn)
+    assert np.allclose(late.points, late_drawn)
 
 
 def test_a_failed_attachment_changes_nothing() -> None:
@@ -383,3 +377,33 @@ def test_match_style_of_parts_painted_apart_is_matched_part_by_part(fake) -> Non
     target.match_style(source)
     assert [g.get_fill_color() for g in target[0]] == [Color(WHITE)]
     assert [g.get_fill_color() for g in target[1]] == [Color(RED)]
+
+
+def test_parts_glyphs_and_added_mobjects_read_in_scene_coordinates_inside_an_owner(fake) -> None:
+    eq = MathTex("a", "+b")
+    tick = VMobject().set_points_as_corners([(0, 2, 0), (1, 2, 0)])
+    eq.add(tick)
+    b, glyph = eq[1], eq.select_tex("b")[0]
+    before = (b.get_center(), glyph.get_center(), tick.points.copy(), eq.get_center())
+    world = InWorld(eq).scale(2, about_point=ORIGIN).shift(RIGHT)  # a rigid owner above the equation
+
+    def moved(p):
+        return 2 * np.asarray(p, dtype=float) + RIGHT
+
+    assert np.allclose(b.get_center(), moved(before[0])) and np.allclose(glyph.get_center(), moved(before[1]))
+    assert np.allclose(tick.points, moved(before[2])) and np.allclose(eq.get_center(), moved(before[3]))
+    b.shift(UP)  # an edit through a member is in scene coordinates too
+    assert np.allclose(b.get_center(), moved(before[0]) + UP)
+    assert np.allclose(VGroup(eq).shift(LEFT).get_center(), world.get_center())
+    title = Title("A title")
+    bottom = title.select_tex("A title").get_bottom()[1]
+    VGroup(title).scale(0.5, about_point=ORIGIN)  # a Title's underline, held by the title
+    assert np.allclose(title.underline.points[:, 1], 0.5 * (bottom - MED_SMALL_BUFF))
+
+
+def test_a_collection_holding_an_equation_and_its_part_moves_the_part_once(fake) -> None:
+    eq = MathTex("a", "+b")
+    a0, b0 = eq[0].get_center(), eq[1].get_center()
+    VGroup(eq, eq[0]).shift(RIGHT)
+    assert np.allclose(eq[0].get_center(), a0 + RIGHT) and np.allclose(eq[1].get_center(), b0 + RIGHT)
+

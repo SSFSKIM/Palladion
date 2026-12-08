@@ -32,8 +32,8 @@ its node's source: resolving a selection refuses an equation whose source change
 frame, as a rigid owner's member is (Z4); so that it stays where it is, it is moved
 into the equation's coordinates once when it comes to be held by the equation, however
 it comes (added to the equation or to a group the equation holds), and back when it
-no longer is; an attachment that fails changes nothing. It then reads in those
-coordinates, as any rigid owner's member does. Another equation's glyph is refused,
+no longer is; an attachment that fails changes nothing. Like every handle it reads
+and takes edits in scene coordinates, through the equation and the owners above it. Another equation's glyph is refused,
 and a part or selection holds only its equation's glyphs (a part with another
 mobject is `VGroup(part, mobject)`).
 
@@ -63,7 +63,10 @@ import numpy as np
 from palladion.core import Equation, Glyph, TextStyle
 from palladion.expr import call_site
 from palladion.mobject.collection import VGroup
-from palladion.mobject.membership import held, reachable, settle
+from palladion.mobject.frame import add
+from palladion.mobject.membership import (_PROBE, follow, held, owner_of, reachable, register_owner, scene_affine,
+                                          to_scene)
+from palladion.mobject.owner import Owner
 from palladion.mobject.style import apply_style
 from palladion.mobject.typeset import Typeset
 from palladion.mobject.values import as_point
@@ -78,6 +81,13 @@ EM_PER_FONT_SIZE = 72 / (96 * 72.27)
 
 def _norm(s: str) -> str:
     return "".join(s.split())
+
+
+def _apply(h, A, b) -> None:
+    """`x -> A x + b` on a handle's own points."""
+    if not np.allclose(A, np.identity(3)):
+        h._affine_own(lambda p, L=A: p @ L.T, A, np.zeros(3))
+    h._shift_own(as_point(b))
 
 
 def _copied(d: dict) -> dict:
@@ -135,6 +145,7 @@ class SingleStringMathTex(Typeset):
         node = Equation(self._source.source, style=TextStyle(font_size=font_size * EM_PER_FONT_SIZE), engine=engine,
                         key=key, type_name=type(self).__name__)
         super().__init__(apply_style(node, color=color, fill_opacity=1.0, stroke_width=0.0))
+        register_owner(self)  # its node holds its glyphs and what is added: their reads go through it
         self._structure: Structure | None = None
         self._glyphs: list[TexGlyph] | None = None
         self._foreign: dict[int, object] = {}
@@ -275,7 +286,25 @@ class SingleStringMathTex(Typeset):
     def get_group_class(self):
         return VGroup
 
-    # -- what is added to it, kept in its frame -----------------------------------------------
+    # -- an owner of its glyphs and of what is added (Z4: reads and edits in scene coordinates) --
+    def _member_groups(self, member, groups: list) -> list:
+        """A member's groups, in the equation's coordinates, mapped through its transform
+        (centred on its ink first): a rigid owner's rule."""
+        return self._typeset_frame().map_groups(groups)
+
+    def _member_read(self, member) -> None:
+        """Any member may be read at any time."""
+
+    _member_linear = Owner._member_linear
+    _read_member = Owner._read_member
+
+    def _local_to_scene(self):
+        """`(A, b)`: `x_scene = A x + b` for a point in the equation's coordinates (`b` may
+        hold expressions), through its transform and the owners above it."""
+        (a, off), = to_scene(self, self._member_groups(None, [(_PROBE.copy(), (None, None, None))]))
+        return (a[1:] - a[0]).T, [a[0][i] if off[i] is None else add(off[i], a[0][i]) for i in range(3)]
+
+    # -- what is added to it, kept where it was drawn -----------------------------------------
     def _members_changed(self) -> None:
         self._sync_foreign()
 
@@ -299,30 +328,30 @@ class SingleStringMathTex(Typeset):
                    for h in reachable([self]))
 
     def _sync_foreign(self) -> None:
-        """Settles the node's children and keeps each node entering its direct ownership
-        where it was drawn, moving it into the equation's coordinates (M⁻¹ (x - t)), and
-        each leaving one back: once per node, whichever collection brought it. Nothing
-        changes if any step fails."""
+        """Settles the node's children (and the owners above) and keeps each node entering
+        its direct ownership where it was drawn, moving it from where it was drawn into the
+        equation's coordinates (`A⁻¹ (x - b)` for the equation's `_local_to_scene`), and
+        each leaving one back to scene coordinates: once per node, whichever collection
+        brought it. Nothing changes if any step fails."""
         now = self._foreign_now()
         entering = [h for k, h in now.items() if k not in self._foreign]
         leaving = [h for k, h in self._foreign.items() if k not in now]
         saved = []
         try:
             if entering or leaving:
-                E = self._typeset_frame()
-                M, t = E.M, list(E.t)
-                Minv = np.linalg.inv(M)
+                A, b = self._local_to_scene()
+                Ai = np.linalg.inv(A)
                 for h in entering:
                     saved.append(_snapshot(h))
-                    h._shift_own(as_point([-c for c in t]))
-                    if not np.allclose(Minv, np.identity(3)):
-                        h._affine_own(lambda p, A=Minv: p @ A.T, Minv, np.zeros(3))
+                    o = owner_of(h)
+                    if o is not None and o is not self:  # drawn in another owner's coordinates
+                        _apply(h, *scene_affine(h))
+                    _apply(h, np.identity(3), [add(0, -x) for x in b])
+                    _apply(h, Ai, [0.0, 0.0, 0.0])
                 for h in leaving:
                     saved.append(_snapshot(h))
-                    if not np.allclose(M, np.identity(3)):
-                        h._affine_own(lambda p, A=M: p @ A.T, M, np.zeros(3))
-                    h._shift_own(as_point(t))
-            settle([self], what=type(self).__name__)
+                    _apply(h, A, b)
+            follow(self)
         except BaseException:
             for snap in reversed(saved):
                 _restore(snap)
@@ -401,20 +430,17 @@ class SingleStringMathTex(Typeset):
 
     # -- reads --------------------------------------------------------------------------------
     def _point_groups(self, anchors: bool) -> list:
+        """What it draws, in the coordinates it is drawn in: its ink box until its glyphs
+        are declared, else its glyphs; then what was added, each through `_read_member`."""
         if self._glyphs is None:
             groups = super()._point_groups(anchors)
         else:
-            groups = [g for gl in self._glyphs for g in gl._point_groups(anchors)]
+            groups = [g for gl in self._glyphs for g in self._member_groups(gl, gl._point_groups(anchors))]
         if self._may_hold_foreign():
             self._sync_foreign()
-        foreign = []
         for h in self._foreign.values():
-            if h._owns_members() and not h.RIGID:
-                foreign.extend(h._held_groups(anchors))
-            elif h._carries():
-                foreign.extend(h._point_groups(anchors))
-        if foreign:
-            groups = groups + self._typeset_frame(reading=True).map_groups(foreign)
+            if (h._owns_members() and not h.RIGID) or h._carries():
+                groups = groups + self._read_member(h, anchors)
         return groups
 
     def _shift_own(self, v) -> None:

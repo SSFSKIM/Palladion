@@ -39,12 +39,31 @@ PENDING = {"C2+C5", "V3-M3", "V3-helpers", "V4", "V5", "V6", "V7", "V8", "V9"}
 SAMPLES = {
     "FadeIn": lambda cls: cls(VMobject()),
     "MathTex": lambda cls: cls("x"),
+    "SingleStringMathTex": lambda cls: cls("x"),
+    "Tex": lambda cls: cls("x"),
+    "Title": lambda cls: _measured(lambda: cls("x")),
+    "BulletedList": lambda cls: _measured(lambda: cls("x")),
     "CurvesAsSubmobjects": lambda cls: cls(VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0), (1, 1, 0)])),
     "squish_rate_func": lambda f: f(palladion.smooth)(0.5),
     "not_quite_there": lambda f: f(palladion.smooth)(0.5),
 }
 
 _MISSING = object()
+
+
+def _measured(build):
+    """Builds under a provider that sets a source as one inked item: this file sets no
+    provider, and a class placed (`Title`) or split into items (`BulletedList`) at
+    construction asks one."""
+    from palladion.mobject import using_measure_provider
+    from palladion.tex.structure import Item, RecordedStructure, Structure
+
+    class OneItem(RecordedStructure):
+        def structure(self, request):
+            return Structure((Item((0, len(request.source.encode())), None, (0.0, 0.0, 1.0, 1.0)),))
+
+    with using_measure_provider(OneItem({})):
+        return build()
 
 
 def _path() -> VMobject:
@@ -76,6 +95,9 @@ ARGUMENTS = {
     "angle": lambda: 0.3, "dim": lambda: 0, "alpha": lambda: 0.5, "a": lambda: 0.2, "b": lambda: 0.7,
     "opacity": lambda: 0.5, "color": lambda: palladion.RED, "index": lambda: 0, "cap_style": lambda: "round",
     "function": lambda: (lambda p: p), "matrix": lambda: np.identity(3),
+    # A TeX string the sample equation does not hold: the call finds nothing, as Manim's
+    # does, and asks no measure provider for structure (this file sets none).
+    "tex": lambda: "y", "texs_to_color_map": lambda: {"y": palladion.RED},
 }
 # A method whose samples by parameter name do not fit it, by receiver and name.
 CALLS = {
@@ -85,6 +107,7 @@ CALLS = {
     "Mobject.set_submobject_colors_by_gradient": lambda m: m(palladion.RED, palladion.BLUE),
     "Mobject.proportion_from_point": lambda m: m(np.array((1.0, 0.5, 0.0))),
     "Scene.replace": _scene_replace,
+    "class:MathTex.index_of_part": lambda m: m(m.__self__[0]),
 }
 
 
