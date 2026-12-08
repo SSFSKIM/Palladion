@@ -970,6 +970,7 @@ bool Preparer::tracks() {
       ce.start = e_.grid.frame_start(span.start());
       ce.end = e_.grid.frame_start(span.end());
       ce.absolute = clip.mode() == S::ClipMode::Absolute;
+      ce.released = clip.release();
       ce.kind = clip.content_type();
       const std::string what = where + " clip " + std::to_string(c);
       switch (ce.kind) {
@@ -1049,6 +1050,16 @@ bool Preparer::tracks() {
       out.clips.push_back(std::move(ce));
     }
     out.index = ClipIndex::of(out.clips);
+    // Absolute clips of positive length on one track do not overlap (the build's
+    // PROPERTY_CONFLICT): the selection rule (ClipIndex) holds by it.
+    for (std::size_t k = 1; k < out.index.by_start.size(); ++k) {
+      const ClipEval& a = out.clips[out.index.by_start[k - 1]];
+      const ClipEval& b = out.clips[out.index.by_start[k]];
+      if (b.start < a.end)
+        return invalid(where + ": absolute clips " + std::to_string(out.index.by_start[k - 1]) + " and " +
+                           std::to_string(out.index.by_start[k]) + " overlap",
+                       std::int32_t(tr.node()));
+    }
     if (!clip_ends(out, preds, tr.node(), tr.property())) return false;
   }
   return true;
@@ -1146,6 +1157,10 @@ bool Preparer::clip_ends(TrackEval& tr, const std::map<std::uint32_t, std::int32
           return invalid("clip " + std::to_string(c) + "'s predecessor, clip " + std::to_string(ce.pred) +
                              ", does not end at or before its start",
                          std::int32_t(node));
+        if (pe.released)
+          return invalid("clip " + std::to_string(c) + "'s predecessor, clip " + std::to_string(ce.pred) +
+                             ", is released: it holds nothing to start from",
+                         std::int32_t(node));
         if (!end(std::uint32_t(ce.pred))) return false;
         if (tr.clips[std::uint32_t(ce.pred)].memo) ce.memo = std::make_shared<ClipMemo>();
       } else if (base.reads) {
@@ -1241,7 +1256,7 @@ void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const Value
   }
   for (std::uint32_t k : tr.index.additive) {
     const ClipEval& c = tr.clips[k];
-    if (t < c.start || activation.leaves_out(c)) continue;
+    if (t < c.start || (c.released && t >= c.end) || activation.leaves_out(c)) continue;
     Vec4 add{};
     if (t < c.end) {
       e.take_in_force(tr, &c, scene);
@@ -1437,14 +1452,10 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
     // C3 AD8: the warp in force, after the source (a morph's included), before trim
     // and dash: the active one at its progress, else the latest that ended, held.
     const TrackEval& tr = tracks[std::size_t(w)];
-    const ClipEval *active = nullptr, *held = nullptr;
-    for (const ClipEval& c : tr.clips) {
-      if (activation.leaves_out(c)) continue;
-      if (c.start <= t && t < c.end)
-        active = &c;
-      else if (c.end <= t && (!held || c.end > held->end || (c.end == held->end && c.start >= held->start)))
-        held = &c;
-    }
+    const ClipIndex::Selection sel =
+        tr.index.select(tr.clips, t, [&](std::uint32_t k) { return activation.leaves_out(tr.clips[k]); });
+    const ClipEval* active = sel.active >= 0 ? &tr.clips[std::size_t(sel.active)] : nullptr;
+    const ClipEval* held = sel.held >= 0 ? &tr.clips[std::size_t(sel.held)] : nullptr;
     if (active || held) {
       n.geometry.kind = NodeGeometry::Kind::Path;
       n.geometry.path = active ? warp_at(tr, *active, t, scene) : warp_end(tr, *held);

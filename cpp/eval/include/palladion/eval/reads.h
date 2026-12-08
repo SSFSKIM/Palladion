@@ -66,10 +66,11 @@ std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uin
 
 /// The binding time of a ProgressClip's value over its span, for the static path
 /// (K1.e): Time when its expression (`outputs`, on a property of `components`)
-/// depends on time by `facts` (facts_through_reads'), or reads a parameter that
-/// runs with the clip: its progress (Param 0) or its elapsed seconds (Param
-/// components + 1, C3 AD13). Its current value and captures are fixed over it.
-bool progress_clip_varies(const Graph& graph, std::span<const NodeFacts> facts,
+/// reads Time, a live read that `facts` (facts_through_reads') mark time-varying,
+/// or a parameter that runs with the clip: its progress (Param 0) or its elapsed
+/// seconds (Param components + 1, C3 AD13). Its current value and its captured
+/// reads are fixed over it, however the node they read moves.
+bool progress_clip_varies(const schema::ScenePackage& package, const Graph& graph, std::span<const NodeFacts> facts,
                           std::span<const std::uint32_t> outputs, std::uint32_t components);
 
 /// A step of evaluation at an instant (the header).
