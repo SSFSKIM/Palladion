@@ -1,0 +1,19 @@
+# K9's jobs (C1 FD2): integration — cpp/render/delegate, cpp/daemon/{jobs,lint,cli}, the run
+# entry point, examples/. Its CPU tests (the build job's stages, the delegate's package side, the
+# command line's parsing, the runner with a build through a real daemon) run in K0's `unit` and
+# `unit-sanitize`; the delegate's GPU test (replay, shuffled order, 1/2/3 frames in flight,
+# derived synchronisation against oracle mode, a hold rendered once) carries the label `gpu` and
+# runs in K0's `gpu-smoke`.
+
+[[job]]
+# FD15's same-host rows for the path an agent uses (G4, G6): a scene run through a daemon its
+# client starts, under the backend's validation, then rendered again from its .pldn by the native
+# `palladion` binary with no Python on its path; raw frames bit-identical, every replayed frame
+# rendered, no typesetting call while rendering (FD3), zero backend errors. Metal on the mini,
+# Vulkan on the L4.
+name = "replay"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'cmake --build --preset release --target palladion palladiond > /dev/null && python3 examples/tools/replay_check.py --out "$PALLADION_ARTIFACTS/replay"'
+groups = ["premerge"]
+timeout = 20
