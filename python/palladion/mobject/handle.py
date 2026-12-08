@@ -327,9 +327,9 @@ class Mobject(Placement, StyleMixin):
         return self.copy()
 
     def __deepcopy__(self, memo):
-        from .copying import copy_handle
+        from .copying import copy_placed
 
-        return copy_handle(self, memo)
+        return copy_placed(self, memo)
 
 
 # Manim's methods and attributes that rest on mutable state or per-frame Python: each

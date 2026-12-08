@@ -76,17 +76,19 @@ def copy_handle(handle, memo: dict):
     return new
 
 
-def copy_placed(handle):
-    """`handle.copy()`: a copy of the family that sits where the original is drawn. A
-    copied handle whose owner is not copied leaves that owner, so the owners' mapping
-    above it is baked into its own state (points, or its node's transform); a copied
-    owner keeps its members, which it still maps."""
+def copy_placed(handle, memo: dict | None = None):
+    """`handle.copy()`, `handle.deepcopy()` and `copy.deepcopy(handle)`: a copy of the
+    family that sits where the original is drawn. A copied handle whose owner is not
+    copied leaves that owner, so the owners' mapping above it is baked into its own
+    state (points, or its node's transform); a copied owner keeps its members, which it
+    still maps. `memo` is `copy.deepcopy`'s, shared across one deep copy."""
     from .membership import held, owner_of, scene_affine
     from .values import point
 
-    memo: dict = {}
+    memo = {} if memo is None else memo
+    before = set(memo)
     new = copy_handle(handle, memo)
-    for orig in [h for h in _handles(handle) if h.node is not None]:
+    for orig in [h for h in _handles(handle) if h.node is not None and id(h) not in before]:
         o = owner_of(orig)
         if o is None or id(o) in memo:
             continue
@@ -104,7 +106,14 @@ def _handles(handle) -> list:
 def _bake(orig, memo: dict, A: np.ndarray, b, held) -> None:
     new = memo[id(orig)]
     if new._carries():
-        new._affine_own(lambda points: points @ A.T, A, np.zeros(3))
+        try:
+            new._affine_own(lambda points: points @ A.T, A, np.zeros(3))
+        except TypeError as e:
+            if "shear" not in str(e):
+                raise
+            raise TypeError(f"{type(orig).__name__}.copy(): the composed transform of the owners above it and its "
+                            "own node has a shear, which a node's transform cannot hold: copy the outer owner "
+                            "instead") from e
         new._shift_own(b)
     elif new._owns_members():  # a grouping owner holds no transform: its members take the mapping
         for h in held(orig):

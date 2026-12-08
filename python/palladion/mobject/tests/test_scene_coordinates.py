@@ -204,3 +204,22 @@ def test_a_copy_of_an_open_containers_item_waits_for_its_slot() -> None:
     with pytest.raises(TypeError, match="finished container"):
         a.copy()  # where it is drawn is the slot V8 measures
     assert len(row.copy().submobjects) == 2  # the container itself copies whole
+
+
+def test_copy_deepcopy_follows_the_scene_placed_contract() -> None:
+    import copy
+
+    p = tri("p")
+    _placed(p)
+    for c in (copy.deepcopy(p), p.deepcopy(), p.copy()):
+        assert c.node.parent is None and np.allclose(c.get_center(), p.get_center())
+    both = copy.deepcopy([p, p])
+    assert both[0] is both[1] and np.allclose(both[0].get_center(), p.get_center())
+
+
+def test_a_copy_whose_composed_transform_shears_says_so() -> None:
+    p = tri("p")
+    inner = InWorld(p).rotate(0.5)
+    InWorld(inner).stretch(3, 0, about_point=ORIGIN)
+    with pytest.raises(TypeError, match="composed transform.*shear.*copy the outer owner"):
+        inner.copy()
