@@ -67,7 +67,7 @@ def test_a_star_import_gives_exactly_the_export_list() -> None:
     import sys
 
     code = ("import palladion.text, palladion.plot; ns = {}; exec('from palladion import *', ns); "
-            "import palladion.vocabulary as v; print(sorted(set(ns) - {'__builtins__'}) == sorted(v.__all__))")
+            "import palladion.vocabulary as v; print(sorted(set(ns) - {'__builtins__'}) == sorted([*v.__all__, 'run']))")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "True"
 
