@@ -621,6 +621,8 @@ TEST(Layout, TravelsArePerNodeSortedDisjointSpansBetweenFinitePoints) {
   }
 }
 
+/// A track's value is bounded only in the modes that read it (Fixed, Fraction): a content-sized track's is
+/// unread, so any value, NaN included, is fine there.
 TEST(Layout, TracksHaveLengthsAndFractionsAndSpansAreWholeAndAContainerHasItsOwnSize) {
   {
     LayoutPkg p;
@@ -629,16 +631,19 @@ TEST(Layout, TracksHaveLengthsAndFractionsAndSpansAreWholeAndAContainerHasItsOwn
     add_track(cols, S::TrackSizing::Auto, -5);       // unread
     add_track(cols, S::TrackSizing::Fixed, -1);      // refused
     add_track(cols, S::TrackSizing::Fraction, 0);    // refused
-    add_track(p.grid().row_tracks, S::TrackSizing::MinContent, std::nan(""));
+    add_track(cols, S::TrackSizing::MaxContent, std::numeric_limits<double>::infinity());  // unread
+    add_track(p.grid().row_tracks, S::TrackSizing::MinContent, std::nan(""));             // unread
+    add_track(p.grid().row_tracks, S::TrackSizing::Fixed, std::numeric_limits<double>::infinity());
     p.item(5).column_span = 0;
     p.item(5).row_span = 0;
     p.item(3).width = constant(1);  // node 3 is a flex container
     p.item(3).height = constant(1);
     const std::vector<std::string> m = messages(p.validate(), "PACKAGE_INVALID");
     EXPECT_EQ(m.size(), 7u);
-    EXPECT_TRUE(has(m, "node 4: GridContainer.column_tracks[2]: a Fixed track's value is a length, >= 0"));
-    EXPECT_TRUE(has(m, "node 4: GridContainer.column_tracks[3]: a Fraction track's value is > 0"));
-    EXPECT_TRUE(has(m, "node 4: GridContainer.row_tracks[0]: a track's value is finite"));
+    EXPECT_TRUE(has(m, "node 4: GridContainer.column_tracks[2]: a Fixed track's value is a length, finite and >= 0"));
+    EXPECT_TRUE(has(m, "node 4: GridContainer.column_tracks[3]: a Fraction track's value is finite and > 0"));
+    EXPECT_TRUE(has(m, "node 4: GridContainer.row_tracks[1]: a Fixed track's value is a length, finite and >= 0, "
+                       "not inf"));
     EXPECT_TRUE(has(m, "node 5: LayoutItem.column_span: a span is >= 1"));
     EXPECT_TRUE(has(m, "node 5: LayoutItem.row_span: a span is >= 1"));
     EXPECT_TRUE(has(m, "node 3: LayoutItem.width: the node is a container"));
@@ -660,7 +665,7 @@ TEST(Layout, TracksHaveLengthsAndFractionsAndSpansAreWholeAndAContainerHasItsOwn
     EXPECT_EQ(m.size(), 3u);
     EXPECT_TRUE(has(m, "layout_poses[0].sets[0]: LayoutItem.column_span: a span is >= 1"));
     EXPECT_TRUE(has(m, "layout_poses[0].sets[1]: LayoutItem.width: the node is a container"));
-    EXPECT_TRUE(has(m, "layout_poses[1].sets[0]: GridContainer.column_tracks[0]: a Fraction track's value is > 0"));
+    EXPECT_TRUE(has(m, "layout_poses[1].sets[0]: GridContainer.column_tracks[0]: a Fraction track's value is finite and > 0"));
   }
 }
 
@@ -786,6 +791,86 @@ TEST(Layout, FromCurrentIsNoLayoutValue) {
   EXPECT_TRUE(has(m, "node 4: GridContainer.padding is from_current()"));
   EXPECT_TRUE(has(m, "node 2: LayoutItem.basis is from_current()"));
   EXPECT_TRUE(has(m, "layout_poses[0].sets[0]: FlexContainer.gap is from_current()"));
+}
+
+/// A present layout length is one component, on a node and in a set's named members: a Constant of one value
+/// or an ExprRef of one output. An absent one is legal (a set naming it makes the member absent).
+TEST(Layout, ALayoutLengthIsOneComponent) {
+  LayoutPkg p;
+  auto constants = [](std::vector<double> values) {
+    S::ValueUnion u;
+    S::ConstantT c;
+    c.values = std::move(values);
+    u.Set(std::move(c));
+    return u;
+  };
+  auto outputs = [](std::vector<std::uint32_t> outputs) {
+    S::ValueUnion u;
+    S::ExprRefT r;
+    r.outputs = std::move(outputs);
+    u.Set(std::move(r));
+    return u;
+  };
+  const std::uint32_t t = p.b.time().id;
+  p.flex(1).width = constants({});
+  p.flex(1).height = constants({1, 2});
+  p.grid().padding = outputs({});
+  p.item(2).basis = outputs({t, t});
+  p.item(5).width = constants({1});  // fine
+  p.item(5).height = outputs({t});   // fine
+  S::FlexContainerT state;
+  state.gap = constants({0.5, 0.5});
+  p.set(p.pose(1), 1, std::move(state), {5, 9});  // width named with no value: absent, fine
+  const std::vector<std::string> m = messages(p.validate(), "PACKAGE_INVALID");
+  EXPECT_EQ(m.size(), 5u);
+  EXPECT_TRUE(has(m, "node 1: FlexContainer.width is a length of one component, not 0 (a Constant's values)"));
+  EXPECT_TRUE(has(m, "node 1: FlexContainer.height is a length of one component, not 2 (a Constant's values)"));
+  EXPECT_TRUE(has(m, "node 4: GridContainer.padding is a length of one component, not 0 (an ExprRef's outputs)"));
+  EXPECT_TRUE(has(m, "node 2: LayoutItem.basis is a length of one component, not 2 (an ExprRef's outputs)"));
+  EXPECT_TRUE(has(m, "layout_poses[0].sets[0]: FlexContainer.gap is a length of one component, not 2"));
+}
+
+/// An enum member holds one of its enum's declared values, on a node and in a set's named members: the
+/// verifier checks only the storage.
+TEST(Layout, AnEnumMemberIsADeclaredValue) {
+  LayoutPkg p;
+  p.item(2).align_self = S::ItemAlign(9);
+  p.item(5).justify_self = S::ItemAlign(6);
+  p.item(3).align_self = S::ItemAlign::Baseline;  // fine: the last declared
+  p.grid().align = S::FlexAlign(5);
+  p.grid().justify_items = S::FlexAlign(200);
+  p.flex(1).direction = S::FlexDirection(2);
+  add_track(p.grid().column_tracks, S::TrackSizing(5), 1);
+  add_track(p.grid().column_tracks, S::TrackSizing::MaxContent, 0);  // fine
+  S::LayoutItemT state;
+  state.justify_self = S::ItemAlign(7);
+  p.set(p.pose(4), 5, std::move(state), {7});
+  const std::vector<std::string> m = messages(p.validate(), "PACKAGE_INVALID");
+  EXPECT_EQ(m.size(), 7u);
+  EXPECT_TRUE(has(m, "node 2: LayoutItem.align_self: 9 is not a value of ItemAlign"));
+  EXPECT_TRUE(has(m, "node 5: LayoutItem.justify_self: 6 is not a value of ItemAlign"));
+  EXPECT_TRUE(has(m, "node 4: GridContainer.align: 5 is not a value of FlexAlign"));
+  EXPECT_TRUE(has(m, "node 4: GridContainer.justify_items: 200 is not a value of FlexAlign"));
+  EXPECT_TRUE(has(m, "node 1: FlexContainer.direction: 2 is not a value of FlexDirection"));
+  EXPECT_TRUE(has(m, "node 4: GridContainer.column_tracks[0]: sizing 5 is not a TrackSizing"));
+  EXPECT_TRUE(has(m, "layout_poses[0].sets[0]: LayoutItem.justify_self: 7 is not a value of ItemAlign"));
+}
+
+/// An item's area is a name (a letter or _, then letters, digits, _ and -, ASCII), on a node and in a set. An
+/// empty one never reaches here: intake refuses it on the wire, before it repacks as absent (build.cpp).
+TEST(Layout, AnItemsAreaIsAName) {
+  LayoutPkg p;
+  p.item(5).area = "_title-2";  // fine
+  p.item(2).area = "2col";
+  p.item(3).area = "a b";
+  S::LayoutItemT state;
+  state.area = "\xc3\xa9t\xc3\xa9";
+  p.set(p.pose(4), 5, std::move(state), {8});
+  const std::vector<std::string> m = messages(p.validate(), "PACKAGE_INVALID");
+  EXPECT_EQ(m.size(), 3u);
+  EXPECT_TRUE(has(m, "node 2: LayoutItem.area \"2col\" is not a name"));
+  EXPECT_TRUE(has(m, "node 3: LayoutItem.area \"a b\" is not a name"));
+  EXPECT_TRUE(has(m, "layout_poses[0].sets[0]: LayoutItem.area"));
 }
 
 }  // namespace

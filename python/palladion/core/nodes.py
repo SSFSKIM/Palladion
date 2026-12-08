@@ -16,6 +16,7 @@ from __future__ import annotations
 import functools
 import inspect
 import math
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -632,12 +633,12 @@ class Flex(_Container):
 
     def __init__(self, *children: Node, direction: str = "row", wrap: bool = False, align: str = "start",
                  justify: str = "start", gap=0.0, padding=0.0, width=None, height=None, **kw):
+        # Checked before the children are adopted, so a refused keyword leaves them free.
+        members = layout_members(self.TABLE, dict(direction=direction, wrap=wrap, align=align, justify=justify,
+                                                  gap=gap, padding=padding, width=width, height=height), self)
         super().__init__(*children, **kw)
-        self.direction, self.wrap = self.DIRECTIONS[direction], bool(wrap)
-        self.align, self.justify = self.ALIGN[align], self.JUSTIFY[justify]
-        self.gap = _length(gap, "Flex.gap")
-        self.padding = _length(padding, "Flex.padding")
-        self.set_layout(width=width, height=height)
+        for name, v in members.items():
+            setattr(self, name, v)
 
 
 TRACK_SIZING = {"auto": 0, "fixed": 1, "fraction": 2, "min_content": 3, "max_content": 4}
@@ -654,13 +655,11 @@ class GridTrack:
     def __post_init__(self):
         if self.sizing not in TRACK_SIZING:
             raise ValueError(f"GridTrack.sizing is one of {', '.join(TRACK_SIZING)}, not {self.sizing!r}")
-        v = float(self.value)
-        if not math.isfinite(v):
-            raise ValueError(f"GridTrack.value is finite, not {v}")
-        if self.sizing == "fixed" and v < 0:
-            raise ValueError(f"GridTrack.value of a fixed track is a length, >= 0, not {v}")
-        if self.sizing == "fraction" and not v > 0:
-            raise ValueError(f"GridTrack.value of a fraction track is > 0, not {v}")
+        v = float(self.value)  # bounded only where the sizing reads it
+        if self.sizing == "fixed" and not (math.isfinite(v) and v >= 0):
+            raise ValueError(f"GridTrack.value of a fixed track is a length, finite and >= 0, not {v}")
+        if self.sizing == "fraction" and not (math.isfinite(v) and v > 0):
+            raise ValueError(f"GridTrack.value of a fraction track is finite and > 0, not {v}")
         object.__setattr__(self, "value", v)
 
 
@@ -677,14 +676,16 @@ class Grid(_Container):
     def __init__(self, *children: Node, columns: int, rows: int = 0, column_gap=0.0, row_gap=0.0, width=None,
                  height=None, padding=None, column_tracks=None, row_tracks=None, areas=None, align=None,
                  justify_items=None, **kw):
-        super().__init__(*children, **kw)
-        self.columns, self.rows = int(columns), int(rows)
-        self.column_gap = _length(column_gap, "Grid.column_gap")
-        self.row_gap = _length(row_gap, "Grid.row_gap")
-        self.align = self.justify_items = None  # unwritten: the schema's default, start
+        # Checked before the children are adopted, so a refused keyword leaves them free.
         aligned = {k: v for k, v in (("align", align), ("justify_items", justify_items)) if v is not None}
-        self.set_layout(width=width, height=height, padding=padding, column_tracks=column_tracks,
-                        row_tracks=row_tracks, areas=areas, **aligned)
+        members = layout_members(self.TABLE, dict(columns=columns, rows=rows, column_gap=column_gap,
+                                                  row_gap=row_gap, width=width, height=height, padding=padding,
+                                                  column_tracks=column_tracks, row_tracks=row_tracks, areas=areas,
+                                                  **aligned), self)
+        super().__init__(*children, **kw)
+        self.align = self.justify_items = None  # unwritten: the schema's default, start
+        for name, v in members.items():
+            setattr(self, name, v)
 
 
 ITEM_ALIGN = {"auto": 0, "start": 1, "center": 2, "end": 3, "stretch": 4, "baseline": 5}
@@ -742,7 +743,21 @@ _U32, _I32 = (0, 2**32 - 1), (-(2**31), 2**31 - 1)
 
 
 def _BOOL(v, what):
+    if not isinstance(v, (bool, np.bool_)):
+        raise TypeError(f"{what} is a bool, not {type(v).__name__}")
     return bool(v)
+
+
+_AREA_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
+
+
+def _area(v, what):
+    """A grid area's name (package.fbs LayoutItem.area): a letter or `_`, then letters, digits,
+    `_` and `-` (ASCII). Never empty, which the package could not tell from absent."""
+    v = _string(v, what)
+    if not _AREA_NAME.fullmatch(v):
+        raise ValueError(f"{what} is a name: a letter or _, then letters, digits, _ and - (ASCII), not {v!r}")
+    return v
 
 
 def _share(v, what):
@@ -775,7 +790,7 @@ LAYOUT_TABLES: dict[str, dict[str, tuple]] = {
         "in_flow": ("scalar", _BOOL, False), "order": ("scalar", _integer(*_I32), False),
         "grow": ("scalar", _share, False), "shrink": ("scalar", _share, False), "basis": ("value", _length, True),
         "align_self": ("scalar", _named(ITEM_ALIGN), False), "justify_self": ("scalar", _named(ITEM_ALIGN), False),
-        "area": ("string", _string, True), "column": ("scalar", _integer(*_U32), False),
+        "area": ("string", _area, True), "column": ("scalar", _integer(*_U32), False),
         "row": ("scalar", _integer(*_U32), False), "column_span": ("scalar", _integer(1, _U32[1]), False),
         "row_span": ("scalar", _integer(1, _U32[1]), False),
         "width": ("value", _length, True), "height": ("value", _length, True),

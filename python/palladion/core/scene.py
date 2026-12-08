@@ -206,9 +206,18 @@ class Scene:
             else:
                 raise ValueError(f"a layout pose of {container.type_name} sets members of the container or of its "
                                  f"children, and {getattr(node, 'type_name', node)!r} is neither")
+            if not isinstance(members, Mapping):
+                raise TypeError(f"a layout pose's members of {node.type_name} map a member to its value, not a "
+                                f"{type(members).__name__}")
             named = N.layout_members(table, members, node, pose=True)
             out.append((node, table, tuple(sorted(named.items(), key=lambda m: N.field_id(table, m[0])))))
-        pose = N.LayoutPose(container, during, None if rate is None else trace(rate)[0], tuple(out), site)
+        traced = None
+        if rate is not None:
+            outputs = trace(rate)
+            if len(outputs) != 1:
+                raise ValueError(f"a layout pose's rate returns one value, the shaped progress, not {len(outputs)}")
+            traced = outputs[0]
+        pose = N.LayoutPose(container, during, traced, tuple(out), site)
         self._layout_poses.append(pose)
         return pose
 

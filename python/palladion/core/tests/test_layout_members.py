@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 
+import numpy as np
 import pytest
 
 from palladion import expr as E
@@ -195,12 +196,16 @@ def test_wrong_container_members_are_refused() -> None:
         Grid(columns=1, align="middle")
     with pytest.raises(TypeError, match="callable"):
         Flex(width=lambda t: t)
-    # A track's value is bounded where it is written, as the build bounds it.
-    for sizing, v in [("fraction", 0), ("fraction", -1), ("fixed", -0.5), ("fixed", float("inf")),
-                      ("auto", float("nan"))]:
+    # A track's value is bounded where it is written, as the build bounds it, in the modes that read it; a
+    # content-sized track's is unread, so any value is its own.
+    for sizing, v in [("fraction", 0), ("fraction", -1), ("fraction", float("nan")), ("fixed", -0.5),
+                      ("fixed", float("inf"))]:
         with pytest.raises(ValueError, match="GridTrack"):
             GridTrack(sizing, v)
     assert GridTrack("fixed", 0).value == 0.0 and GridTrack("min_content").value == 0.0
+    for sizing in ("auto", "min_content", "max_content"):
+        for v in (float("nan"), float("-inf"), -3):
+            assert GridTrack(sizing, v).sizing == sizing
     # FROM_CURRENT is a clip's start, never a layout value: the members containers had before (gap, padding,
     # the grid's gaps) refuse it in their constructor keywords too.
     for make in (lambda: Flex(width=FROM_CURRENT), lambda: Grid(columns=1, padding=FROM_CURRENT),
@@ -209,6 +214,42 @@ def test_wrong_container_members_are_refused() -> None:
                  lambda: Grid(columns=1, column_gap=FROM_CURRENT), lambda: Grid(columns=1, row_gap=FROM_CURRENT)):
         with pytest.raises(TypeError, match="FROM_CURRENT"):
             make()
+
+
+def test_a_refused_constructor_keyword_leaves_the_children_free() -> None:
+    # The keywords are checked before the children are adopted: the author's retry is not "already has a parent".
+    a, b = Path(*SQUARE), Text("b")
+    for refused in (lambda: Flex(a, b, direction="diagonal"), lambda: Flex(a, b, wrap="yes"),
+                    lambda: Flex(a, b, width=FROM_CURRENT), lambda: Flex(a, b, gap=None),
+                    lambda: Grid(a, b, columns=1, align="middle"), lambda: Grid(a, b, columns=1.5),
+                    lambda: Grid(a, b, columns=1, column_tracks=GridTrack())):
+        with pytest.raises((TypeError, ValueError)):
+            refused()
+        assert a.parent is None and b.parent is None
+    row = Flex(a, width=2)
+    grid = Grid(b, columns=1, align="center")
+    assert (a.parent, b.parent, row.width, grid.align) == (row, grid, (2.0,), fb.FlexAlign.Center)
+
+
+def test_a_flag_is_a_bool() -> None:
+    # Only a bool (NumPy's too) is a flag: a string, FROM_CURRENT or a callable is refused, naming the member.
+    s = Scene()
+    a = Path(*SQUARE)
+    row = Flex(a)
+    s.add(row)
+    iv = s.beat(1)
+    for v in ("false", FROM_CURRENT, lambda t: t, 0, None):
+        with pytest.raises((TypeError, ValueError), match="wrap"):
+            Flex(wrap=v)
+        with pytest.raises((TypeError, ValueError), match="in_flow"):
+            a.set_layout_item(in_flow=v)
+        with pytest.raises((TypeError, ValueError), match="in_flow"):
+            s.layout_pose(row, {a: {"in_flow": v}}, during=iv)
+    with pytest.raises(TypeError, match="Flex FlexContainer.wrap is a bool, not str"):
+        row.set_layout(wrap="false")
+    assert a.layout_item is None and row.wrap is False and s._layout_poses == []
+    assert Flex(wrap=np.bool_(True)).wrap is True
+    assert a.set_layout_item(in_flow=np.False_).layout_item == {"in_flow": False}
 
 
 # -- items ------------------------------------------------------------------------------
@@ -251,6 +292,23 @@ def test_wrong_item_members_are_refused() -> None:
         with pytest.raises(ValueError, match=f"LayoutItem.{member} is finite and >= 0"):
             g.set_layout_item(**{member: v})
     assert g.layout_item is None  # nothing set by a refused call
+
+
+def test_an_area_is_a_name() -> None:
+    # A letter or _, then letters, digits, _ and - (ASCII); empty is refused, since the package cannot tell it
+    # from absent (automatic placement).
+    s = Scene()
+    cell = Text("x")
+    grid = Grid(cell, columns=1)
+    s.add(grid)
+    iv = s.beat(1)
+    for v in ("", "1a", "a b", "-a", "\u00e9t\u00e9", "a.b"):
+        with pytest.raises(ValueError, match="LayoutItem.area is a name"):
+            cell.set_layout_item(area=v)
+        with pytest.raises(ValueError, match="LayoutItem.area is a name"):
+            s.layout_pose(grid, {cell: {"area": v}}, during=iv)
+    assert cell.layout_item is None and s._layout_poses == []
+    assert cell.set_layout_item(area="_title-2").layout_item == {"area": "_title-2"}
 
 
 # -- poses ------------------------------------------------------------------------------
@@ -351,6 +409,12 @@ def test_wrong_poses_are_refused_at_the_authors_line() -> None:
         s.layout_pose(row, {a: {"grow": 1}}, during=Scene().beat(1))
     with pytest.raises(TypeError, match="map a node to its members"):
         s.layout_pose(row, [(a, {"grow": 1})], during=iv)
+    with pytest.raises(TypeError, match="members of Path map a member to its value, not a list"):
+        s.layout_pose(row, {a: [("grow", 1)]}, during=iv)
+    # A rate is one value, the shaped progress.
+    for rate in (lambda p: (p, p * p), lambda p: []):
+        with pytest.raises(ValueError, match="a layout pose's rate returns one value"):
+            s.layout_pose(row, {a: {"grow": 1}}, during=iv, rate=rate)
     assert s._layout_poses == []
     # A child moved away after its pose was declared: refused when the package is written, naming the pose.
     s.layout_pose(row, {a: {"grow": 1}}, during=iv, site=("author.py", 9))

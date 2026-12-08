@@ -19,7 +19,8 @@ namespace palladion::eval {
 
 namespace {
 
-std::string_view short_name(const reflection::Object& o) {
+template <class Named>  // a reflection::Object or Enum
+std::string_view short_name(const Named& o) {
   const std::string_view n = o.name()->string_view();
   const auto dot = n.rfind('.');
   return dot == std::string_view::npos ? n : n.substr(dot + 1);
@@ -463,18 +464,47 @@ bool is_container(const schema::Node& n) {
 
 std::uint16_t field_id(const reflection::Object& o, std::string_view name) { return field_named(o, name)->id(); }
 
-/// FromCurrent, valid only as a Tween's from (package.fbs), in a Value member of a layout table that `named`
-/// says. The members a container had before V8 (gap, padding, the grid's gaps) are refused too: a package
-/// that built with one there before is refused now.
+/// A layout table's members that `named` says, where they are present. A Value member is a length of one
+/// component: a Constant of one value or an ExprRef of one output, never FromCurrent (valid only as a Tween's
+/// from, package.fbs). An enum member is one of its enum's values (the verifier checks only its storage). The
+/// members a container had before V8 (gap, padding, the grid's gaps, the flex enums) are checked too: a package
+/// that built with a malformed one there before is refused now.
 template <class Named, class Fail>
-void check_from_current(const reflection::Object& o, const flatbuffers::Table& t, Named&& named, Fail&& fail) {
+void check_members(const reflection::Object& o, const flatbuffers::Table& t, Named&& named, Fail&& fail) {
+  const reflection::Schema& s = ir::schema();
   for (const reflection::Field* f : ir::fields_by_id(o)) {
-    if (!named(f->id()) || value_type(o, *f, t) != schema::Value::FromCurrent) continue;
-    fail(std::string(short_name(o)) + "." + f->name()->str() + " is from_current(), valid only as an absolute Tween's from");
+    if (!named(f->id())) continue;
+    const std::string what = std::string(short_name(o)) + "." + f->name()->str();
+    const reflection::BaseType bt = f->type()->base_type();
+    if (bt != reflection::UType && flatbuffers::IsInteger(bt) && f->type()->index() >= 0) {
+      const reflection::Enum& e = *s.enums()->Get(f->type()->index());
+      const std::int64_t v = flatbuffers::GetAnyFieldI(t, *f);
+      if (e.values()->LookupByKey(v) == nullptr)
+        fail(what + ": " + std::to_string(v) + " is not a value of " + std::string(short_name(e)));
+      continue;
+    }
+    const schema::Value type = value_type(o, *f, t);
+    if (type == schema::Value::NONE) continue;  // absent
+    const void* v = t.GetPointer<const void*>(f->offset());
+    if (type == schema::Value::FromCurrent) {
+      fail(what + " is from_current(), valid only as an absolute Tween's from");
+    } else if (type == schema::Value::Constant || type == schema::Value::ExprRef) {
+      const auto* values = v && type == schema::Value::Constant ? static_cast<const schema::Constant*>(v)->values()
+                                                                 : nullptr;
+      const auto* outputs = v && type == schema::Value::ExprRef ? static_cast<const schema::ExprRef*>(v)->outputs()
+                                                                 : nullptr;
+      const std::uint32_t n = values ? values->size() : outputs ? outputs->size() : 0;
+      if (n != 1)
+        fail(what + " is a length of one component, not " + std::to_string(n) +
+             (type == schema::Value::Constant ? " (a Constant's values)" : " (an ExprRef's outputs)"));
+    } else {
+      fail(what + ": Value type " + std::to_string(int(type)) + " is not a Constant or an ExprRef");
+    }
   }
 }
 
-/// A grid's tracks (GridTrack: finite; Fixed >= 0, Fraction > 0), those of each vector `named` says.
+/// A grid's tracks, those of each vector `named` says: a sizing of TrackSizing, and the value a mode reads
+/// bounded (Fixed: finite, >= 0; Fraction: finite, > 0); the other modes read none, so any value is theirs.
 template <class Named, class Fail>
 void check_grid(const schema::GridContainer& g, Named&& named, Fail&& fail) {
   const reflection::Object& o = ir::object_of<schema::GridContainer>();
@@ -484,18 +514,27 @@ void check_grid(const schema::GridContainer& g, Named&& named, Fail&& fail) {
       const schema::GridTrack& t = *tracks->Get(i);
       const std::string which = std::string("GridContainer.") + field + "[" + std::to_string(i) + "]";
       const double v = t.value();
-      if (!std::isfinite(v))
-        fail(which + ": a track's value is finite");
-      else if (t.sizing() == schema::TrackSizing::Fixed && v < 0)
-        fail(which + ": a Fixed track's value is a length, >= 0, not " + std::to_string(v));
-      else if (t.sizing() == schema::TrackSizing::Fraction && !(v > 0))
-        fail(which + ": a Fraction track's value is > 0, not " + std::to_string(v));
+      if (t.sizing() > schema::TrackSizing::MAX)
+        fail(which + ": sizing " + std::to_string(int(t.sizing())) + " is not a TrackSizing");
+      else if (t.sizing() == schema::TrackSizing::Fixed && !(std::isfinite(v) && v >= 0))
+        fail(which + ": a Fixed track's value is a length, finite and >= 0, not " + std::to_string(v));
+      else if (t.sizing() == schema::TrackSizing::Fraction && !(std::isfinite(v) && v > 0))
+        fail(which + ": a Fraction track's value is finite and > 0, not " + std::to_string(v));
     }
   }
 }
 
-/// An item's members (LayoutItem), those `named` says: growth and shrink finite and >= 0, no span of 0, and
-/// no width or height on a container, which has its own.
+/// Whether `name` is a grid area's name (package.fbs LayoutItem.area): a letter or `_`, then letters, digits,
+/// `_` and `-` (ASCII).
+bool area_name(std::string_view name) {
+  const auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; };
+  if (name.empty() || !letter(name[0])) return false;
+  return std::all_of(name.begin() + 1, name.end(),
+                     [&](char c) { return letter(c) || (c >= '0' && c <= '9') || c == '-'; });
+}
+
+/// An item's members (LayoutItem), those `named` says: growth and shrink finite and >= 0, no span of 0, an
+/// area that is a name, and no width or height on a container, which has its own.
 template <class Named, class Fail>
 void check_item(const schema::LayoutItem& item, bool container, Named&& named, Fail&& fail) {
   const reflection::Object& o = ir::object_of<schema::LayoutItem>();
@@ -504,6 +543,9 @@ void check_item(const schema::LayoutItem& item, bool container, Named&& named, F
       fail(std::string("LayoutItem.") + f + " is finite and >= 0, not " + std::to_string(v));
   if (named(field_id(o, "column_span")) && item.column_span() == 0) fail("LayoutItem.column_span: a span is >= 1");
   if (named(field_id(o, "row_span")) && item.row_span() == 0) fail("LayoutItem.row_span: a span is >= 1");
+  if (named(field_id(o, "area")) && item.area() && !area_name(item.area()->string_view()))
+    fail("LayoutItem.area \"" + item.area()->str() +
+         "\" is not a name: a letter or _, then letters, digits, _ and - (ASCII)");
   if (container)
     for (const char* f : {"width", "height"})
       if (named(field_id(o, f)) && (std::string_view(f) == "width" ? item.width() : item.height()))
@@ -558,7 +600,7 @@ void check_set(const schema::ScenePackage& pkg, const schema::LayoutPose& pose, 
   for (const reflection::Field* f : ir::fields_by_id(o))
     if (f->type()->base_type() != reflection::UType && !named(f->id()) && holds(o, *f, state))
       fail("its state holds " + kind(expected) + "." + f->name()->str() + ", which its fields do not name");
-  check_from_current(o, state, named, fail);
+  check_members(o, state, named, fail);
   if (const auto* g = set.state_as_GridContainer()) check_grid(*g, named, fail);
   if (const auto* item = set.state_as_LayoutItem()) check_item(*item, is_container(n), named, fail);
 }
@@ -589,15 +631,15 @@ bool check_layout(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     const schema::Node& n = *nodes->Get(i);
     const auto fail = [&](const std::string& why) { at(i, nullptr, "node " + std::to_string(i) + ": " + why); };
     if (const auto* f = n.kind_as_FlexContainer())
-      check_from_current(ir::object_of<schema::FlexContainer>(), *reinterpret_cast<const flatbuffers::Table*>(f),
+      check_members(ir::object_of<schema::FlexContainer>(), *reinterpret_cast<const flatbuffers::Table*>(f),
                          all, fail);
     if (const auto* g = n.kind_as_GridContainer()) {
-      check_from_current(ir::object_of<schema::GridContainer>(), *reinterpret_cast<const flatbuffers::Table*>(g),
+      check_members(ir::object_of<schema::GridContainer>(), *reinterpret_cast<const flatbuffers::Table*>(g),
                          all, fail);
       check_grid(*g, all, fail);
     }
     if (const auto* item = n.layout_item()) {
-      check_from_current(ir::object_of<schema::LayoutItem>(), *reinterpret_cast<const flatbuffers::Table*>(item),
+      check_members(ir::object_of<schema::LayoutItem>(), *reinterpret_cast<const flatbuffers::Table*>(item),
                          all, fail);
       check_item(*item, is_container(n), all, fail);
     }

@@ -78,6 +78,10 @@ TEST(BuildStages, AWireCarryingBakedResultsIsRefused) {
     p.baked->typeset.push_back(std::make_unique<S::TypesetResultT>());
   }));
   EXPECT_TRUE(with([](S::ScenePackageT& p) { p.entities.push_back(std::make_unique<S::EntityT>()); }));
+  EXPECT_TRUE(with([](S::ScenePackageT& p) {
+    p.baked = std::make_unique<S::BakedT>();
+    p.baked->layout_travel.push_back(std::make_unique<S::LayoutTravelT>());
+  }));
   // A built package's own IR, rewrapped.
   auto pkg = test::minimal_package();
   pkg->composition->nodes.push_back(test::node(-1, "Scene"));
@@ -95,6 +99,70 @@ TEST(BuildStages, AWireCarryingBakedResultsIsRefused) {
   fresh->object().baked = std::make_unique<S::BakedT>();
   fresh->object().baked->layout.push_back(std::make_unique<S::LayoutBoxT>());
   EXPECT_EQ(fresh->view().baked()->layout()->size(), 1u);
+}
+
+/// A wire of a flex container (node 0) with an item (node 1) whose LayoutItem.area is `area`, stated on the
+/// node or, with `in_pose`, named by a pose's set. Built by hand: the object API packs an empty string as
+/// absent, which is the repacking the intake guards against.
+std::vector<std::uint8_t> wire_with_area(const char* area, bool in_pose) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  auto item = [&] {
+    auto a = fbb.CreateString(area);
+    S::LayoutItemBuilder ib(fbb);
+    ib.add_area(a);
+    return ib.Finish();
+  };
+  std::vector<flatbuffers::Offset<S::Node>> nodes;
+  for (int i = 0; i < 2; ++i) {
+    auto stated = i == 1 && !in_pose ? item() : flatbuffers::Offset<S::LayoutItem>();
+    auto type = fbb.CreateString(i == 0 ? "Flex" : "Circle");
+    auto kind = i == 0 ? S::CreateFlexContainer(fbb).Union() : S::CreateGroup(fbb).Union();
+    S::NodeBuilder n(fbb);
+    n.add_parent(i - 1);
+    n.add_type_name(type);
+    n.add_kind_type(i == 0 ? S::NodeKind::FlexContainer : S::NodeKind::Group);
+    n.add_kind(kind);
+    if (!stated.IsNull()) n.add_layout_item(stated);
+    nodes.push_back(n.Finish());
+  }
+  auto nodes_vec = fbb.CreateVector(nodes);
+  flatbuffers::Offset<flatbuffers::Vector<flatbuffers::Offset<S::LayoutPose>>> poses;
+  if (in_pose) {
+    auto state = item();
+    auto fields = fbb.CreateVector(std::vector<std::uint16_t>{8});
+    auto set = S::CreateLayoutSet(fbb, 1, S::LayoutState::LayoutItem, state.Union(), fields);
+    auto sets = fbb.CreateVector(std::vector{set});
+    poses = fbb.CreateVector(std::vector{S::CreateLayoutPose(fbb, 0, 0, 0xFFFFFFFFu, sets)});
+  }
+  S::CompositionBuilder cb(fbb);
+  cb.add_nodes(nodes_vec);
+  if (in_pose) cb.add_layout_poses(poses);
+  auto comp = cb.Finish();
+  S::Rational fps(60, 1);
+  S::ScenePackageBuilder p(fbb);
+  p.add_schema_version(kSchemaVersion);
+  p.add_frame_rate(&fps);
+  p.add_composition(comp);
+  fbb.Finish(p.Finish(), S::ScenePackageIdentifier());
+  std::span<const std::uint8_t> ir(fbb.GetBufferPointer(), fbb.GetSize());
+  return serialize_container(ir, {}, {}, 0, Hash{});
+}
+
+TEST(BuildStages, AnEmptyAreaIsRefusedBeforeItRepacksAsAutomaticPlacement) {
+  // An empty LayoutItem.area would repack as absent (automatic placement): intake refuses it on the wire as
+  // it is, on a node and in a pose's set, as it does an empty key. A name passes intake.
+  for (bool in_pose : {false, true}) {
+    Diagnostics ok;
+    EXPECT_TRUE(PackageBuild::from_wire(wire_with_area("title", in_pose), ok)) << in_pose;
+    Diagnostics d;
+    EXPECT_FALSE(PackageBuild::from_wire(wire_with_area("", in_pose), d)) << in_pose;
+    ASSERT_TRUE(d.contains("PACKAGE_INVALID")) << in_pose;
+    EXPECT_NE(d.items()[0].message.find(in_pose ? "Composition.layout_poses[0].sets[0]: LayoutItem.area is empty"
+                                                 : "node 1: LayoutItem.area is empty"),
+              std::string::npos)
+        << d.items()[0].message;
+  }
 }
 
 TEST(BuildStages, TheEntityTableNamesEveryNode) {
