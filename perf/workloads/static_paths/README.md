@@ -28,10 +28,11 @@ node runs its `MorphProgress`, its five style steps and its points again at each
 step, with whatever reads them; outside the span it holds like any other node, and every other
 node keeps the static path throughout. The rows are under "One `Transform`" below.
 
-**Limit: a live read of a tracked property re-runs on every frame.** Whether a step can vary is
-decided by binding time. A node that reads a tracked property live, a morph's style or box
-included, is therefore time-varying on every frame, not only during the span in which that
-property changes. A captured read in a `ProgressClip` holds.
+**Limit: a live read of a tracked property in a base value re-runs on every frame.** Whether a
+step can vary is decided by binding time. A node whose base value reads a tracked property live,
+a morph's style or box included, is therefore time-varying on every frame, not only during the
+span in which that property changes. The same read inside a clip re-runs only while that clip
+runs (the clips on the reader's own track decide); a captured read in a `ProgressClip` holds.
 
 On `palladion-l4`, release, `measure.py` under the measurement lock. "Before" is
 `c8a0e13` (the evaluator before `K1.e`), "after" is `19a331d` (the static path with
