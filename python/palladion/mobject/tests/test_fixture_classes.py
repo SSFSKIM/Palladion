@@ -79,5 +79,12 @@ def test_the_core_imports_without_the_materializer() -> None:
     from pathlib import Path
 
     env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[3])}
-    code = "import sys; sys.modules['palladion_materializer'] = None; import palladion.core; import palladion"
+    # python/ alone on the path, and the materializer unimportable: a scene with no narration
+    # builds to its wire form without it (the engine's Python tests run this way).
+    code = ("import sys; sys.modules['palladion_materializer'] = None; import palladion.core; import palladion\n"
+            "from palladion import *\n"
+            "from palladion.mobject import RecordedBoxes, set_measure_provider\n"
+            "set_measure_provider(RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75)))\n"
+            "s = Scene(fps=30); t = Text('x', key='t'); s.add(t, MathTex('y'))\n"
+            "s.timeline = Sequential(FadeIn(Text('z')), Wait(1)); assert s.to_wire()[:4] == b'PLDN'")
     subprocess.run([sys.executable, "-c", code], env=env, check=True)

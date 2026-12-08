@@ -102,8 +102,10 @@ class Animation(Item):
         return ()
 
     def subjects(self):
-        """The nodes this animation acts on."""
-        return [m.node for m in self.mobjects]
+        """The nodes this animation acts on: its subjects' families' (a collection's members')."""
+        from palladion.mobject.handle import family_nodes
+
+        return family_nodes(self.mobjects, type(self).__name__)
 
     def emit(self, compiler, interval) -> None:
         """Writes this animation's clips over `interval` (a core interval)."""
