@@ -1190,6 +1190,50 @@ TEST(Release, FramesBeforeItsEndAreUnchanged) {
   }
 }
 
+TEST(Release, AReleasedPlayHoldsInsideItsSpanAndNotAfter) {
+  // The shape V3 writes under frame_clock="manim": one released ProgressClip over a
+  // whole play, [10, 40), moving x by 2 from where it stood over the first fifth and
+  // constant after that. The base x follows the clock (an updater), or is fixed.
+  // Inside the span the clip holds; at its end instant and after, the base. A frame
+  // whose shutter the clip holds constant is the same at 1 and 8 shutter steps, the
+  // last frame of the span among them: its steps stop short of the end.
+  for (bool clock : {true, false}) {
+    Package s;
+    const auto a = s.path(0, unit_square());
+    s.base(a, P::FillOpacity, constant({1}));
+    s.base(a, P::Translation, clock ? expr({s.b.time().id, s.b.constant(0).id, s.b.constant(0).id})
+                                    : constant({0.5, 0, 0}));
+    const auto play = s.frames(30);
+    s.t().root = s.seq({s.frames(10), play, s.frames(10)});
+    progress(s, a, P::Translation, play,
+             {s.b.param(1) + 2.0 * min(s.b.param(0) * 5.0, s.b.constant(1)), s.b.param(2), s.b.param(3)});
+    release(s, a, P::Translation, 0);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    auto base = [&](std::int64_t t) { return clock ? FrameGrid::seconds(t) : 0.5; };
+    const double held = base(10 * s.frame) + 2.0;
+    EXPECT_NEAR(e->evaluate(13 * s.frame).nodes[a][P::Translation][0], base(10 * s.frame) + 1.0, 1e-15);
+    for (std::int64_t f : {16, 25, 39}) {
+      EXPECT_DOUBLE_EQ(e->evaluate(f * s.frame).nodes[a][P::Translation][0], held) << clock << f;
+      EXPECT_DOUBLE_EQ(e->evaluate((f + 1) * s.frame - 1).nodes[a][P::Translation][0], held) << clock << f;
+    }
+    for (std::int64_t t : {40 * s.frame, 40 * s.frame + 1, 45 * s.frame, 49 * s.frame})
+      EXPECT_DOUBLE_EQ(e->evaluate(t).nodes[a][P::Translation][0], base(t)) << clock << t;
+    for (std::int64_t f = 0; f < e->duration(); ++f) {
+      const bool constant_shutter = (f >= 16 && f < 40) || !clock;
+      const bool ramp = f >= 10 && f < 16;
+      if (ramp) continue;
+      const auto one = snapshot_of(*e, f, 1), eight = snapshot_of(*e, f, 8);
+      if (constant_shutter)
+        EXPECT_EQ(one, eight) << clock << f;
+      else
+        EXPECT_NE(one, eight) << clock << f;
+    }
+  }
+}
+
 TEST(Release, EqualBytesInAnyFrameOrderAndOnThreads) {
   ReleasedEnd r(true, true);
   auto built = build(r.s);
