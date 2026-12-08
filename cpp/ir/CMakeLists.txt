@@ -57,7 +57,7 @@ add_custom_target(pld_ir_generated DEPENDS
   "${_gen}/palladion/schema/palladion_generated.h" "${_gen}/palladion/ir/diagnostic_table.h")
 
 pld_library(pld_ir
-  SOURCES src/hash.cpp src/reflect.cpp src/container.cpp src/node_id.cpp src/diagnostics.cpp
+  SOURCES src/hash.cpp src/encode_plan.cpp src/reflect.cpp src/container.cpp src/node_id.cpp src/diagnostics.cpp
           src/snapshot.cpp src/keys.cpp "${_gen}/binary_schema.cpp"
   DEPS BLAKE3::blake3
   PUBLIC_DEPS flatbuffers::flatbuffers)
@@ -77,14 +77,17 @@ target_link_libraries(pld-ir PRIVATE pld_ir_build)
 pld_test(pld_ir_test
   SOURCES tests/hash_test.cpp tests/sensitivity_test.cpp tests/container_test.cpp
           tests/node_id_test.cpp tests/diagnostics_test.cpp tests/snapshot_test.cpp tests/keys_test.cpp tests/build_test.cpp
-          tests/test_support.cpp
+          tests/encode_plan_test.cpp tests/test_support.cpp
   DEPS pld_ir_build)
 target_compile_definitions(pld_ir_test PRIVATE
   PALLADION_SCHEMA_FINGERPRINT="${PALLADION_SCHEMA_FINGERPRINT}")
+# Tests run under the self-check (self_check.h) in every build: each canonical
+# encoding the plan serves is compared with the reflective encoder's.
+set_tests_properties(pld_ir_test PROPERTIES ENVIRONMENT "PALLADION_SELF_CHECK=1")
 
 # The Python half of G2's round trip: the SDK writes the wire form, pld-ir builds
 # it, and both sides read the package back bit for bit (tests/py).
 add_test(NAME pld_ir_python
   COMMAND "${PALLADION_PYTHON3}" -m pytest -q -p no:cacheprovider "${CMAKE_CURRENT_SOURCE_DIR}/tests/py")
 set_tests_properties(pld_ir_python PROPERTIES
-  ENVIRONMENT "PALLADION_PLD_IR=$<TARGET_FILE:pld-ir>;PYTHONPATH=${CMAKE_SOURCE_DIR}/python")
+  ENVIRONMENT "PALLADION_PLD_IR=$<TARGET_FILE:pld-ir>;PYTHONPATH=${CMAKE_SOURCE_DIR}/python;PALLADION_SELF_CHECK=1")

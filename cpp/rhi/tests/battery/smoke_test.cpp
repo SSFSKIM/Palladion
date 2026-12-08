@@ -86,7 +86,7 @@ TEST_F(Smoke, FrameMatchesClosedForm) {
     const VertexAttribute iattrs[] = {{2, VertexFormat::Uint, 0}};
     const VertexBufferLayout vlayouts[] = {{sizeof(V), StepMode::Vertex, vattrs}, {4, StepMode::Instance, iattrs}};
     const ColorTargetState sceneTargets[] = {colorTarget(Format::RGBA16Float), colorTarget(Format::RG16Uint)};
-    BindGroupLayout* sceneLayouts[] = {frameLayout};
+    BindGroupLayout* sceneLayouts[] = {frameLayout, resolveLayout};  // the scene's Metal code declares both groups
     RenderPipelineDesc sp;
     sp.vertex = {mod, "vsScene"};
     sp.fragment = {mod, "fsScene"};

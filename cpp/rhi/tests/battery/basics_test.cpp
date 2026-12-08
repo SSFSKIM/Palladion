@@ -22,15 +22,18 @@ namespace sh = palladion::rhi::battery;
 class Basics : public Case {
 protected:
     struct Compute {
+        std::vector<BindGroupLayout*> layouts;  // the group the compute entry points use is group 0
         BindGroupLayout* layout;
         ShaderModule* mod;
     };
-    Compute compute() { return {layout(sh::basics(), 0), module(sh::basics())}; }
+    Compute compute() {
+        std::vector<BindGroupLayout*> ls = layouts(sh::basics());
+        return {ls, ls[0], module(sh::basics())};
+    }
     ComputePipeline* computePipeline(const Compute& c, const char* entry) {
-        BindGroupLayout* layouts[] = {c.layout};
         ComputePipelineDesc d;
         d.compute = {c.mod, entry};
-        d.bindGroupLayouts = layouts;
+        d.bindGroupLayouts = c.layouts;
         d.label = entry;
         return pipeline(d);
     }
@@ -236,8 +239,10 @@ TEST_F(Basics, ApiResolveAveragesCoveredSamples) {
     const VertexBufferLayout vl[] = {{sizeof(V), StepMode::Vertex, attrs}};
     const ColorTargetState targets[] = {colorTarget(Format::RGBA8Unorm)};
     RenderPipelineDesc pd;
+    const std::vector<BindGroupLayout*> ls = layouts(sh::basics());  // declared by the entry points' Metal code
     pd.vertex = {mod, "vsColor"};
     pd.fragment = {mod, "fsColor"};
+    pd.bindGroupLayouts = ls;
     pd.vertexBuffers = vl;
     pd.colorTargets = targets;
     pd.sampleCount = 4;

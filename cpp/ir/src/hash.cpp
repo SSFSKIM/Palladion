@@ -1,6 +1,7 @@
 #include "palladion/ir/hash.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cstdio>
 #include <cstdlib>
@@ -9,6 +10,8 @@
 
 #include <blake3.h>
 
+#include "encode_plan.h"
+#include "palladion/ir/self_check.h"
 #include "walk.h"
 
 static_assert(std::endian::native == std::endian::little, "the canonical encoding reads buffers in place");
@@ -100,10 +103,26 @@ Hash blake3(std::span<const std::uint8_t> bytes) {
   return out;
 }
 
+namespace detail {
+
+bool skipped_by_canonical_encoding(const reflection::Object& o, const reflection::Field& f) {
+  if (f.deprecated() || has_attribute(f, "non_semantic")) return true;
+  if (f.type()->base_type() == reflection::UType) {  // follows its union value field
+    for (const reflection::Field* v : *o.fields())
+      if (v->id() == f.id() + 1) return has_attribute(*v, "non_semantic");
+  }
+  return false;
+}
+
+}  // namespace detail
+
 namespace {
 
 using detail::is_scalar;
 
+/// The reflective encoder: walks the binary schema at every table it meets. The
+/// oracle the encoding plan (encode_plan.cpp) is checked against, and the encoder of
+/// every table the plan does not cover.
 class Encoder {
  public:
   explicit Encoder(std::vector<std::uint8_t>& out) : s_(schema()), out_(out) {}
@@ -121,12 +140,7 @@ class Encoder {
 
  private:
   bool skipped(const reflection::Object& o, const reflection::Field& f) const {
-    if (f.deprecated() || has_attribute(f, "non_semantic")) return true;
-    if (f.type()->base_type() == reflection::UType) {  // follows its union value field
-      for (const reflection::Field* v : *o.fields())
-        if (v->id() == f.id() + 1) return has_attribute(*v, "non_semantic");
-    }
-    return false;
+    return detail::skipped_by_canonical_encoding(o, f);
   }
 
   void field(const reflection::Object& o, const reflection::Field& f, const flatbuffers::Table& t) {
@@ -250,22 +264,85 @@ class Encoder {
 
 }  // namespace
 
-std::vector<std::uint8_t> canonical_encoding(const reflection::Object& type, const flatbuffers::Table& table) {
+std::vector<std::uint8_t> reflective_canonical_encoding(const reflection::Object& type,
+                                                        const flatbuffers::Table& table) {
   std::vector<std::uint8_t> out;
   Encoder(out).table(type, table);
   return out;
 }
 
+namespace {
+
+// The domain string with its terminating NUL, as the hash has always taken it.
+constexpr std::string_view kDomain{"palladion.canonical.v1", sizeof("palladion.canonical.v1")};
+
+/// Under self_check(): the plan's bytes must be the reflective encoder's.
+void check_plan(const reflection::Object& type, const flatbuffers::Table& table,
+                const std::vector<std::uint8_t>& planned) {
+  if (planned == reflective_canonical_encoding(type, table)) return;
+  std::fprintf(stderr, "palladion: the canonical encoding plan of %s differs from the reflective encoder's\n",
+               type.name()->c_str());
+  std::abort();
+}
+
+}  // namespace
+
+std::vector<std::uint8_t> canonical_encoding(const reflection::Object& type, const flatbuffers::Table& table) {
+  const detail::TablePlan* plan = detail::table_plan(type);
+  if (plan == nullptr) return reflective_canonical_encoding(type, table);
+  std::vector<std::uint8_t> out;
+  detail::plan_encode(*plan, table, out);
+  if (self_check()) check_plan(type, table, out);
+  return out;
+}
+
 Hash canonical_hash(const reflection::Object& type, const flatbuffers::Table& table) {
-  static constexpr std::string_view kDomain{"palladion.canonical.v1", sizeof("palladion.canonical.v1")};
-  std::vector<std::uint8_t> enc = canonical_encoding(type, table);
+  const auto domain = std::span(reinterpret_cast<const std::uint8_t*>(kDomain.data()), kDomain.size());
+  const detail::TablePlan* plan = detail::table_plan(type);
+  if (plan != nullptr && !self_check()) return detail::plan_hash(*plan, table, domain);
+  const std::vector<std::uint8_t> enc = reflective_canonical_encoding(type, table);
   blake3_hasher h;
   blake3_hasher_init(&h);
-  blake3_hasher_update(&h, kDomain.data(), kDomain.size());
+  blake3_hasher_update(&h, domain.data(), domain.size());
   blake3_hasher_update(&h, enc.data(), enc.size());
   Hash out;
   blake3_hasher_finalize(&h, out.bytes.data(), out.bytes.size());
+  if (plan != nullptr && detail::plan_hash(*plan, table, domain) != out) {  // under self_check()
+    std::fprintf(stderr, "palladion: the canonical hash by plan of %s differs from the reflective encoder's\n",
+                 type.name()->c_str());
+    std::abort();
+  }
   return out;
 }
+
+std::optional<std::vector<std::uint16_t>> planned_field_ids(const reflection::Object& type) {
+  const detail::TablePlan* plan = detail::table_plan(type);
+  if (plan == nullptr) return std::nullopt;
+  return detail::plan_field_ids(*plan);
+}
+
+namespace {
+
+/// 1 on, 0 off, -1 not yet read from the build and the environment.
+std::atomic<int> g_self_check{-1};
+
+}  // namespace
+
+bool self_check() {
+  int v = g_self_check.load(std::memory_order_relaxed);
+  if (v < 0) {
+#ifdef NDEBUG
+    const char* env = std::getenv("PALLADION_SELF_CHECK");
+    v = env != nullptr && std::string_view(env) == "1";
+#else
+    v = 1;
+#endif
+    int expected = -1;
+    if (!g_self_check.compare_exchange_strong(expected, v)) v = expected;
+  }
+  return v == 1;
+}
+
+void set_self_check(bool on) { g_self_check.store(on ? 1 : 0, std::memory_order_relaxed); }
 
 }  // namespace palladion::ir

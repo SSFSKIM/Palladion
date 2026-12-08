@@ -34,7 +34,7 @@ protected:
     }
     RenderPipeline* fullscreen(const char* vs, const char* fs, std::span<const ColorTargetState> targets,
                                uint32_t samples) {
-        BindGroupLayout* layouts[] = {l0};
+        BindGroupLayout* layouts[] = {l0, l1};  // the entry points' Metal code declares both groups
         RenderPipelineDesc d;
         d.vertex = {mod, vs};
         d.fragment = {mod, fs};
@@ -236,8 +236,10 @@ TEST_F(PostDepthCoverage, CoverageLeavesOutSamplesThatFailTheDepthTest) {
     BindGroup* gPatched = group(l0, {bindTexture(0, patched), bindBuffer(1, samples)}, "gather");
     BindGroup* gRaw = group(l0, {bindTexture(0, raw), bindBuffer(1, samples)}, "gather-raw");
 
+    BindGroupLayout* layouts[] = {l0};  // every entry point's Metal code declares it; only csGather touches it
     RenderPipelineDesc occ;
     occ.vertex = {mod, "vsOccluder"};
+    occ.bindGroupLayouts = layouts;
     occ.depth = {Format::Depth32Float, CompareOp::Greater, true};
     occ.sampleCount = 4;
     occ.label = "occluder";
@@ -245,6 +247,7 @@ TEST_F(PostDepthCoverage, CoverageLeavesOutSamplesThatFailTheDepthTest) {
     RenderPipelineDesc cov;
     cov.vertex = {mod, "vsQuad"};
     cov.fragment = {mod, "fsCoverage"};
+    cov.bindGroupLayouts = layouts;
     cov.colorTargets = targets;
     cov.depth = {Format::Depth32Float, CompareOp::Greater, false};
     cov.sampleCount = 4;
@@ -252,7 +255,6 @@ TEST_F(PostDepthCoverage, CoverageLeavesOutSamplesThatFailTheDepthTest) {
     RenderPipelineDesc covRaw = cov;
     covRaw.fragment = {mod, "fsCoverageRaw"};
     covRaw.label = "coverage-raw";
-    BindGroupLayout* layouts[] = {l0};
     ComputePipelineDesc gd;
     gd.compute = {mod, "csGather"};
     gd.bindGroupLayouts = layouts;

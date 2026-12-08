@@ -117,7 +117,8 @@ bool spirvDeclaresCapability(std::span<const uint8_t> spirv, uint32_t capability
 std::vector<LayoutRef> layoutRefs(std::span<BindGroupLayout* const>);
 uint32_t usedGroups(const ShaderEntryPoint&);
 // The pipeline's layouts cover what the entry point touches: each used binding is in the layout at its group, of its
-// kind (a writable layout entry covers a read-only use), and visible to the entry point's stage.
+// kind (a writable layout entry covers a read-only use), and visible to the entry point's stage; and they include every
+// group its Metal code declares.
 bool checkEntryBindings(Errors&, const char* pipeline, const ShaderEntryPoint&, std::span<BindGroupLayout* const>);
 
 // Checks of the descriptions, reported to `errors`. Each returns false when the description is unusable.

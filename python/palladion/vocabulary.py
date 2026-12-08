@@ -6,7 +6,7 @@ names here as they land; V3's M4 generates the coverage test against it.
 
 from palladion.animation import FadeIn, SpringTo
 from palladion.layout import Flex, Grid
-from palladion.mobject import InWorld, Mobject
+from palladion.mobject import Group, InWorld, Mobject, VGroup, VMobject
 from palladion.plot import Axes
 from palladion.rate import *  # noqa: F401,F403
 from palladion.rate import __all__ as _rate
@@ -17,5 +17,5 @@ from palladion.theme import __all__ as _theme
 from palladion.three_d import ParametricSurface
 from palladion.timeline import Hold, Parallel, Scene, Sequential, Wait
 
-__all__ = ["Scene", "Sequential", "Parallel", "Wait", "Hold", "FadeIn", "SpringTo", "Mobject", "InWorld", "MathTex",
-           "Text", "Flex", "Grid", "Axes", "ParametricSurface", *_rate, *_theme]
+__all__ = ["Scene", "Sequential", "Parallel", "Wait", "Hold", "FadeIn", "SpringTo", "Mobject", "VMobject", "Group",
+           "VGroup", "InWorld", "MathTex", "Text", "Flex", "Grid", "Axes", "ParametricSurface", *_rate, *_theme]

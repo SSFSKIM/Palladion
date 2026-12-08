@@ -100,7 +100,7 @@ uint32_t renderFrames(Device& d, size_t& afterWarmup, size_t& atEnd) {
     BindGroupLayout* stepLayout = keep(createBindGroupLayout(d, src, 0));
     BindGroupLayout* shadeLayout = keep(createBindGroupLayout(d, src, 1));
     ShaderModule* mod = keep(createShaderModule(d, src));
-    BindGroupLayout* stepLayouts[] = {stepLayout};
+    BindGroupLayout* stepLayouts[] = {stepLayout, shadeLayout};  // csStep's Metal code declares both groups
     ComputePipelineDesc cd;
     cd.compute = {mod, "csStep"};
     cd.bindGroupLayouts = stepLayouts;

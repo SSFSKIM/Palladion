@@ -20,7 +20,8 @@ Terms used below. **Asset id:** the stable name of one request slot in a scene (
 - [x] (2026-12-07T03:20Z) M1 — Formats on trunk; interface-ledger entries recorded; speech fixture published for `C1`. Reviewed clean at `642ae78` (commits `87fd648`, fixes `49e27ad`, `642ae78`); fixture `python/palladion_materializer/fixtures/s4-narration/riemann.lock/`, audio `sha256:ab18e2ffcfa04134dbc7d56ff095403ae2bab2b58cccbb5a8e5583c2216e3a0c` local and in `palladion-blobs`. Merge to trunk is the design session's.
 - [x] (2026-12-07T05:30Z) M2 — Core against the mock: blob store, ledger, tiers and records, conditioning, plates, closure. Reviewed clean at `e59aa2d` (build `28549c9`..`d4c1f32`, four fix rounds to `e59aa2d`); `A4` transport passed on the second Mac; real-R2 round trip, fresh-clone restore and presigned fetch pass under `-m real`.
 - [x] (2026-12-07T10:13Z) M3 — Real providers, relay, R2, forced alignment. Reviewed clean at `ec30b7b` (first half `d1f4824`..`d036dd1`, speech `4e4a11b`..`ee7b458`, fix rounds to `ec30b7b`); CI job `ci/jobs.d/c6.toml` green on mac and linux; C6's codes in `cpp/ir/diagnostics/c6.toml`. Real spend: OpenRouter $0.49826, ElevenLabs 370 credits.
-- [ ] M4 — Orchestration on `C1`'s trunk; CI job; whole-branch review at `high`.
+- [x] (2026-12-07) The project rule of `C6-D6` (`formats.find_project`, `PROJECT_NOT_FOUND`, `PROJECT_MISMATCH`) on trunk at `3847863`: pull request #35, reviewed in two rounds, carried at `bfb2b48` in the landing of #37.
+- [ ] M4 — Orchestration on `C1`'s trunk; the materializer's own project checks; whole-branch review at `high`. Waits for `C1`'s K9.b on trunk.
 
 ## Design
 
@@ -306,6 +307,8 @@ A Cloudflare Worker `palladion-relay` in the owner's account with its own R2 buc
 
 `SPEECH_REQUEST_DRIFT`, `STALE_CONDITIONING`, `UNKNOWN_PENDING_RECONCILE`, `ATTEMPT_CAP_EXCEEDED`, `ATTEMPT_IN_FLIGHT`, `GO_AHEAD_REQUIRED`, `APPROVAL_HASH_MISMATCH`, `LOCK_BLOB_MISSING`, `LOCK_BLOB_MISMATCH`, `ASSET_NOT_IMPORTED`, `RELAY_UNAVAILABLE`, `LOCK_WRITE_PENDING`, `UNTRUSTED_WORD_TIMESTAMPS`, `DRAFT_ASSET_BOUND`, `CONDITIONING_UNSUPPORTED`, `MANIFEST_INVALID`, `LOCK_INVALID`, `PROJECT_NOT_FOUND`, `PROJECT_MISMATCH`.
 
+`LOCK_BLOB_MISSING` and `LOCK_BLOB_MISMATCH` have a second producer, the blob stage of `C1`'s build (K9): a change to the meaning or the fix line of either goes through the composite's session to K9.
+
 ### Architectural notes and pitfalls (advisory, provisional)
 
 - **CLI surface** as currently imagined: `plan` (statuses and what a run would spend, with no side effect), `materialize [--kind] [ids]`, `go-ahead`, `candidates` (list, and export a candidate for viewing), `approve`, `reject`, `accept`, `reconcile`, `resolve`, `ledger report`, `blob put|get|verify|push|hydrate`, `closure export|push`, `import`, `lock verify|prune`, `align`.
@@ -351,7 +354,7 @@ Four milestones, because the formats must reach `C1` before anything else exists
 ### M4 — Orchestration
 
 - **Goal:** on `C1`'s trunk, the eight-step order of root `I2` for a real scene in `examples/`, with real speech, `SPEECH_REQUEST_DRIFT` end to end, closure from a `.pldn`, and this package's CI job as its own file.
-- **Consumes from `C1`:** every build first writes `<out>/requests.json` through `palladion_materializer.formats`; a build that needs an unbound speech asset stops with an exit status of its own; the SDK schedules cues only from `trust: "cue"` words and calls this library for the drift check; `palladion blobs <package>` lists a package's blob references with their roles; the frame descriptor; the daemon job that returns the render keys of given frames of a package at a preset without rendering (the fast path of `C6-D10`; `C1` is adding it, and its ledger entry is requested from the composite's session when this milestone is planned, not designed here); the daemon call that renders a conditioning frame; the package's list of blob references. Each is in the interface ledger before it is coded against.
+- **Consumes from `C1`:** every build first writes `<out>/requests.json` through `palladion_materializer.formats`; a build that needs an unbound speech asset stops with an exit status of its own; the SDK schedules cues only from `trust: "cue"` words and calls this library for the drift check; `palladion blobs <package>` lists a package's blob references with their roles; the frame descriptor; the daemon job that returns the render keys of given frames of a package at a preset without rendering (the fast path of `C6-D10`; `C1` is adding it, and its ledger entry is requested from the composite's session when this milestone is planned, not designed here); the daemon call that renders a conditioning frame; the package's list of blob references. A daemon job carries its roots, the blob store among them (`Roots(project, cache, blobs, output)` in `palladion.client`), which is how a build this child drives gets its blob root. Each is in the interface ledger before it is coded against.
 - **Boundary:** nothing in `python/palladion/` or `cpp/` is edited here; a needed change goes to its owner through the composite's session.
 
 ## Acceptance & Verification

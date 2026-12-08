@@ -28,10 +28,32 @@ namespace palladion::ir {
 ///
 /// Returns one SNAPSHOT_INVALID error per offending field, its message starting
 /// with the field's path ("tier1.draws[2].model: ..."); empty when the form is valid.
-Diagnostics validate_snapshot(const schema::FrameSnapshot& snapshot, std::uint32_t shutter_steps);
+/// A message is built only for a check that fails.
+///
+/// `Producer` is what a snapshot's producer checks of its own output: every check
+/// but two costly ones that guard only the form a correct producer builds by
+/// construction. It compares no two per-step tables by canonical encoding (it
+/// still checks their count), and verifies the buffer
+/// only when it is large enough (4 MB) to exceed the verifier's table limit. Every
+/// check it runs gives the code and message the full check gives. The 4 MB bound
+/// holds for a tree packed without shared offsets (FrameSnapshot::Pack of an object
+/// tree, as the evaluator packs it): the verifier counts every visit to a shared
+/// table, so a producer that reuses offsets runs `Full`. The renderer,
+/// which takes snapshots from anywhere, runs `Full`; the evaluator runs
+/// producer_snapshot_checks().
+enum class SnapshotChecks { Full, Producer };
 
-/// The same over a serialized snapshot (root FrameSnapshot), which is verified as a
-/// FlatBuffer first: a buffer that does not verify is one SNAPSHOT_INVALID error.
-Diagnostics validate_snapshot(std::span<const std::uint8_t> buffer, std::uint32_t shutter_steps);
+Diagnostics validate_snapshot(const schema::FrameSnapshot& snapshot, std::uint32_t shutter_steps,
+                              SnapshotChecks checks = SnapshotChecks::Full);
+
+/// The same over a serialized snapshot (root FrameSnapshot), which `Full` verifies
+/// as a FlatBuffer first: a buffer that does not verify is one SNAPSHOT_INVALID
+/// error; `Producer` only a buffer large enough to exceed the verifier's table limit.
+Diagnostics validate_snapshot(std::span<const std::uint8_t> buffer, std::uint32_t shutter_steps,
+                              SnapshotChecks checks = SnapshotChecks::Full);
+
+/// What a snapshot's producer checks of its own output: `Full` under self_check()
+/// (self_check.h: debug and sanitizer builds, tests), `Producer` otherwise.
+SnapshotChecks producer_snapshot_checks();
 
 }  // namespace palladion::ir

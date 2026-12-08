@@ -890,8 +890,9 @@ class Client:
         end of stream means the daemon exited, and is reported. If the budget runs out
         with the connection still open, it kills the process at the other end of it, as
         the kernel names it, at once. A daemon of another build refuses, and is reported,
-        not killed; nor is a process the kernel does not name. It starts nothing. An
-        explicit act of whoever runs it, so FD14's deadline rule does not bind it;
+        not killed; so is a peer that welcomes the stop as another build, protocol or pid,
+        and a process the kernel does not name is not killed either. It starts nothing.
+        An explicit act of whoever runs it, so FD14's deadline rule does not bind it;
         whatever it interrupts loses its daemon (contract Y8)."""
         self.close()
         self._check_runtime_dir(create=False)
@@ -931,8 +932,9 @@ class Client:
 
     def _stop_answers(self, pid: int, end: float) -> bool:
         """Takes the daemon's answers to stop until `end`: True at its drained end of
-        stream (it exited), False when the time is up. A refusal raises BuildMismatch, a
-        protocol error or a broken connection DaemonError; either way nothing is killed."""
+        stream (it exited), False when the time is up. A refusal, or a Welcome of another
+        build or protocol, raises BuildMismatch; a Welcome whose pid is not the attested
+        `pid`, a protocol error or a broken connection DaemonError; nothing is killed."""
         while True:
             try:
                 msg = self._recv_message(end)
@@ -951,6 +953,18 @@ class Client:
             if isinstance(msg, protocol.ErrorMessage):
                 raise DaemonError(f"palladiond pid {pid} at {self.socket} refused the stop: {msg.message}; nothing "
                                   "was killed")
+            if isinstance(msg, protocol.Welcome):  # checked as _handshake checks it
+                if msg.build_id != self.build_id or msg.protocol != protocol.protocol_id():
+                    self.report(f"palladiond pid {pid} at {self.socket} is build {msg.build_id}, protocol "
+                                f"{msg.protocol}; nothing was killed")
+                    raise BuildMismatch(f"palladiond at {self.socket} is build {msg.build_id}, protocol "
+                                        f"{msg.protocol}; this client wants build {self.build_id}, protocol "
+                                        f"{protocol.protocol_id()}; it was not stopped")
+                if msg.pid != pid:
+                    self.report(f"the process at {self.socket} (pid {pid}) says it is pid {msg.pid}; nothing was "
+                                "killed")
+                    raise DaemonError(f"the daemon at {self.socket} says it is pid {msg.pid}, but the socket's peer "
+                                      f"is pid {pid}; nothing was killed")
 
     def _stop_at_expiry(self, pid: int, wait: float) -> None:
         """The budget is spent and the connection is open. What arrived last is taken

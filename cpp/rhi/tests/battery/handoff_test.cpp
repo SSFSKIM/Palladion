@@ -66,9 +66,9 @@ struct Producer {
     explicit Producer(Device& dev) : d(dev) {
         mod = keep(createShaderModule(d, sh::handoff()));
         for (uint32_t g = 0; g < 3; ++g) layouts[g] = keep(createBindGroupLayout(d, sh::handoff(), g));
-        spin = keep(pipeline("csSpin", 1));
-        writeSurface = keep(pipeline("csWriteSurface", 2));
-        writeBuffer = keep(pipeline("csWriteBuffer", 3));
+        spin = keep(pipeline("csSpin"));
+        writeSurface = keep(pipeline("csWriteSurface"));
+        writeBuffer = keep(pipeline("csWriteBuffer"));
         u = keep(d.createBuffer({16, kBufUniform | kBufCopyDst, "handoff u"}));
         acc = keep(d.createBuffer({16, kBufStorage, "handoff acc"}));
         const BindGroupEntry se[] = {bindBuffer(0, u), bindBuffer(1, acc)};
@@ -91,10 +91,11 @@ struct Producer {
                 return;
             }
     }
-    ComputePipeline* pipeline(const char* entry, uint32_t groups) {
+    // Every pipeline takes all three groups: every entry point's Metal code declares them.
+    ComputePipeline* pipeline(const char* entry) {
         ComputePipelineDesc cd;
         cd.compute = {mod, entry};
-        cd.bindGroupLayouts = std::span<BindGroupLayout* const>(layouts, groups);
+        cd.bindGroupLayouts = layouts;
         cd.label = entry;
         return d.createComputePipeline(cd);
     }

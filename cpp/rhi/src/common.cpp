@@ -1173,6 +1173,13 @@ bool checkEntryBindings(Errors& err, const char* pipeline, const ShaderEntryPoin
             return false;
         }
     }
+    for (uint32_t g = 0; g < 32; ++g)
+        if ((e.declaredGroups >> g & 1) && (g >= layouts.size() || !layouts[g])) {
+            err.report("pipeline '%s': entry point %s declares group %u in its Metal code, which the pipeline's layouts "
+                       "leave out (Metal needs every group its code declares bound, used or not)",
+                       pipeline, e.name, g);
+            return false;
+        }
     return true;
 }
 

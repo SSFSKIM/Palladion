@@ -115,11 +115,15 @@ def test_caption_grade_timestamps_are_not_cues(tmp_path: Path, store) -> None:
     assert e.value.code == "UNTRUSTED_WORD_TIMESTAMPS" and "caption-grade" in str(e.value)
 
 
-def test_a_narration_starts_at_a_stated_time(store) -> None:
-    n = scene(store).narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
-    with pytest.raises(ValueError, match="solved"):
-        n.at(n.cue("curve"))
-    assert n.at(2.0) is n
+def test_a_narration_is_placed_like_any_leaf(store) -> None:
+    from palladion.timeline import Sequential, Wait
+
+    s = scene(store)
+    n = s.narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
+    w = Wait(1)
+    assert n.at(w.end) is n and n.at(2.0) is n
+    s.timeline = Sequential(Wait(1.5), n)
+    s.to_wire()
 
 
 def test_a_cue_needs_its_narration_in_the_timeline(store) -> None:

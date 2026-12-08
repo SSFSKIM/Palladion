@@ -51,6 +51,9 @@ protected:
     Buffer* buffer(uint64_t size, uint32_t usage, const char* label, const void* init = nullptr);
     Texture* texture(const TextureDesc&);
     BindGroupLayout* layout(const ShaderSource&, uint32_t group);
+    // A layout for every group of the module: what a pipeline over any of its entry points takes, since an entry
+    // point's Metal code declares every group of its module (ShaderEntryPoint::declaredGroups).
+    std::vector<BindGroupLayout*> layouts(const ShaderSource&);
     BindGroup* group(BindGroupLayout*, std::initializer_list<BindGroupEntry>, const char* label);
     BindGroup* group(BindGroupLayout*, std::span<const BindGroupEntry>, const char* label);
     Texture* view(Texture*, const TextureViewDesc&);  // destroyed before its texture
