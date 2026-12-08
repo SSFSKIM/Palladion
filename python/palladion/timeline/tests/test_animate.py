@@ -1308,3 +1308,31 @@ def test_a_copied_builder_copies_what_was_recorded_not_the_arguments_later_value
     b = a.copy()
     pl = played([sq], a, b).watch(sq)
     np.testing.assert_allclose(pl.points(sq, 60), pl.local[id(sq)] + 2 * C.RIGHT, atol=1e-12)
+
+
+class _PrivateWidget(M.VGroup):
+    def __init__(self, icon, frame):
+        super().__init__(icon, frame)
+        self._icon = icon
+        self.rows = [[icon], {"frame": frame}]
+
+    def move_private(self):
+        self._icon.shift(C.RIGHT)
+        return self
+
+    def move_nested(self):
+        self.rows[0][0].shift(C.UP)
+        self.rows[1]["frame"].shift(C.UP)
+        return self
+
+
+@pytest.mark.parametrize("method, moved, by", [("move_private", "icon", C.RIGHT), ("move_nested", "both", C.UP)])
+def test_private_and_nested_member_references_are_the_chains_views(method, moved, by) -> None:
+    icon, box = square(), square(side=3.0)
+    w = _PrivateWidget(icon, box)
+    before = np.array(icon.points), np.array(box.points)
+    pl = played([icon, box], getattr(w.animate(rate_func=linear), method)()).watch(icon, box)
+    np.testing.assert_array_equal(icon.points, before[0])
+    np.testing.assert_array_equal(box.points, before[1])
+    np.testing.assert_allclose(pl.points(icon, 30), pl.local[id(icon)] + by, atol=1e-12)
+    np.testing.assert_allclose(pl.points(box, 30), pl.local[id(box)] + (by if moved == "both" else 0), atol=1e-12)

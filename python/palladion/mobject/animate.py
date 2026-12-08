@@ -52,6 +52,11 @@ from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, sp
 # Manim's methods that change a collection's members or their order.
 FAMILY_METHODS = ("add", "insert", "remove", "add_to_back", "sort", "invert", "shuffle", "submobjects")
 ANIMATION_ARGS = ("run_time", "rate_func", "lag_ratio", "key")
+# A handle's own bookkeeping, which a view sets itself or shares as it is (every other attribute
+# has its handles rebound to the chain's views, `_Views._make`).
+VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_style", "_background", "_pts", "_points",
+                              "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
+                              "_turned"))
 # Manim's methods that place or transform the handle as a whole: on a container, its own node,
 # which carries its members (every other call of a chain is taken to edit the family).
 NODE_ONLY = frozenset((
@@ -352,22 +357,24 @@ class _Views:
         v.__dict__.update(_vs=self, _real=real, _ops=[], _paint={}, _values={}, _turned=False)
         self.views[id(real)] = v
         v.__dict__["_submobjects"] = [self.view(m) for m in real.submobjects]
-        for k, val in d.items():  # named and keyed members (`self.icon`, VDict's): the same views
-            if not k.startswith("_"):
-                v.__dict__[k] = self._rebound(val)
+        family = {id(h) for h in real.get_family()}
+        for k, val in d.items():  # named, nested and keyed members (`self.icon`, VDict's): the same views
+            if k not in VIEW_BOOKKEEPING:
+                v.__dict__[k] = self._rebound(val, None if not k.startswith("_") else family)
         return v
 
-    def _rebound(self, val):
-        """A public attribute's value with each handle in it as its view (in a list, tuple
-        or dict too), so a method of the view never reaches a real member."""
+    def _rebound(self, val, only):
+        """An attribute's value with each handle in it as its view, through lists, tuples
+        and dicts at any depth, so a method of the view never reaches a real member: every
+        handle in a public attribute, a family member's (`only`, ids) in a private one."""
         from .handle import Mobject
 
-        if isinstance(val, Mobject) and not isinstance(val, _View):
-            return self.view(val)
-        if isinstance(val, dict) and any(isinstance(x, Mobject) for x in val.values()):
-            return {key: self._rebound(x) for key, x in val.items()}
-        if isinstance(val, (list, tuple)) and any(isinstance(x, Mobject) for x in val):
-            return type(val)(self._rebound(x) for x in val)
+        if isinstance(val, Mobject):
+            return val if isinstance(val, _View) or (only is not None and id(val) not in only) else self.view(val)
+        if type(val) is dict:
+            return {key: self._rebound(x, only) for key, x in val.items()}
+        if type(val) in (list, tuple):
+            return type(val)(self._rebound(x, only) for x in val)
         return val
 
 
