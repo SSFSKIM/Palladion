@@ -2,18 +2,21 @@
 
 A case is a value the SDK hands out that has no number in Python yet, with the code a
 concrete read of it raises; a control is a value that must read as a number. Every
-operation below is a concrete read an author writes (`float()`, `int()`, `bool()`, an
-index, a `range`, numpy as numbers), and each must raise at the author's line, here
-the operation's own line, with the reactive form in the message.
+operation below is a concrete read an author writes (`float()`, `int()`, `bool()`,
+`round()`, a format spec, an index, a `range`, numpy as numbers), and each must raise at
+the author's line, here the operation's own line, with the reactive form in the message.
+A read the SDK holds (a narration's length with no bound asset) raises at the read.
 
-V3 builds the mechanism (`palladion.mobject.guards`) with K1's two cases and the first
-two controls. The other cases join as one row each, with their case registered in
-`guards`: the container read and a child's box in a finished container (V8), the
-speech duration (the narration vocabulary), the external-TeX width and a constant
-`MathTex`'s size (V6). V10 runs the whole matrix in the production SDK as A5's evidence.
+V3 builds the mechanism (`palladion.mobject.guards`) with K1's two cases, the speech
+duration and the first two controls. The others join as one row each, with their case
+registered in `guards`: the container read and a child's box in a finished container
+(V8), the external-TeX width and a constant `MathTex`'s size (V6). V10 runs the whole
+matrix in the production SDK as A5's evidence.
 """
 
 from __future__ import annotations
+
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -21,7 +24,8 @@ import pytest
 from palladion import expr as X
 from palladion.core import Scene as CoreScene
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.mobject import VGroup, VMobject
+from palladion.mobject import VGroup, VMobject, guards
+from palladion.timeline import Scene
 
 SQUARE = [(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0), (-1, -1, 0)]
 
@@ -39,18 +43,31 @@ def _slider():
     return CoreScene(30).runtime_input("x")
 
 
-# A case: (id, code, the value, what the message names as the reactive form).
+def _unbound_narration():
+    s = Scene(fps=30)
+    s.lock_dir = Path("absent.lock")
+    return s.narrate("narr/absent", "Nothing is bound here.", voice="v")
+
+
+T = "TIME_VARYING_READ"
+R = "RUNTIME_INPUT_READ"
+# A case: (id, code, the value). Each value is one the SDK hands out.
 CASES = [
-    ("time: a coordinate read", "TIME_VARYING_READ", lambda: _moved(X.time()).get_x(), "where()/select()"),
-    ("time: a point read", "TIME_VARYING_READ", lambda: _moved(X.time()).get_center(), "where()/select()"),
-    ("time: control points", "TIME_VARYING_READ", lambda: _moved(X.time()).points, "where()/select()"),
-    ("time: an edge of a group", "TIME_VARYING_READ", lambda: VGroup(_square(), _moved(X.time())).get_right(),
-     "where()/select()"),
-    ("runtime input: a coordinate read", "RUNTIME_INPUT_READ", lambda: _moved(_slider()).get_x(),
-     "where()/select()"),
-    ("runtime input: a point read", "RUNTIME_INPUT_READ", lambda: _moved(_slider()).get_center(), "where()/select()"),
-    ("runtime input: the width of a group", "RUNTIME_INPUT_READ", lambda: VGroup(_square(), _moved(_slider())).width,
-     "where()/select()"),
+    ("time: a coordinate", T, lambda: _moved(X.time()).get_x()),
+    ("time: a point", T, lambda: _moved(X.time()).get_center()),
+    ("time: control points", T, lambda: _moved(X.time()).points),
+    ("time: a group's edge", T, lambda: VGroup(_square(), _moved(X.time())).get_right()),
+    ("time: Bezier tuples", T, lambda: _moved(X.time()).get_cubic_bezier_tuples()),
+    ("time: anchors", T, lambda: _moved(X.time()).get_anchors()),
+    ("time: a subpath", T, lambda: _moved(X.time()).get_subpaths()[0]),
+    ("time: all points of a group", T, lambda: VGroup(_moved(X.time())).get_all_points()),
+    ("time: a reduction of control points", T, lambda: np.add.reduce(_moved(X.time()).points, axis=0)),
+    ("time: a ufunc into an out array", T,
+     lambda: np.add(_moved(X.time()).get_center(), 1, out=_moved(X.time()).get_center().copy())),
+    ("time: a ufunc of object dtype", T, lambda: np.add(_moved(X.time()).get_center(), 0, dtype=object)),
+    ("runtime input: a coordinate", R, lambda: _moved(_slider()).get_x()),
+    ("runtime input: a point", R, lambda: _moved(_slider()).get_center()),
+    ("runtime input: a group's width", R, lambda: VGroup(_square(), _moved(_slider())).width),
 ]
 
 # A concrete read: (id, the read). Each is written on one line, which is the line the
@@ -60,10 +77,28 @@ OPERATIONS = [
     ("int()", lambda v: int(v)),
     ("bool()", lambda v: bool(v)),
     ("an if", lambda v: 1 if v else 0),
+    ("round()", lambda v: round(v)),
+    ("a format spec", lambda v: f"{v:.2f}"),
     ("a list index", lambda v: [0, 1, 2, 3][v]),
     ("a member by index", lambda v: VGroup(_square(), _square())[v]),
     ("a range", lambda v: range(v)),
     ("numpy as numbers", lambda v: np.asarray(v, dtype=float)),
+]
+# The reads Python gives no hook for on the core's scalar Expr until C1's (`__format__`,
+# `__round__`): a scalar case's refusal there awaits the core.
+_CORE_PENDING = {"round()", "a format spec"}
+
+# A read the SDK holds, raising where it is read: (id, code, the read on one line).
+READS = [
+    ("speech: a narration's length", "UNMATERIALIZED_SPEECH_DURATION", lambda n: n.duration),
+    ("speech: a narration's length in flicks", "UNMATERIALIZED_SPEECH_DURATION", lambda n: n.duration_flicks),
+]
+
+# An index that varies, into an array the SDK hands out: (id, the array, the indexing).
+INDEXED = [
+    ("control points by a moving index", lambda: _moved(X.time()).points, lambda a: a[X.time()]),
+    ("a point by a moving index", lambda: _moved(X.time()).get_center(), lambda a: a[X.time() * 0 + 1]),
+    ("a row and a moving column", lambda: _moved(X.time()).points, lambda a: a[0, X.time()]),
 ]
 
 # A control: (id, the value, the number it reads as).
@@ -72,20 +107,42 @@ CONTROLS = [
     ("a static shape's width", lambda: _square().width, 2.0),
     ("a static shape's centre", lambda: _square().shift([3, 0, 0]).get_center()[0], 3.0),
     ("a static shape's control point", lambda: _square().points[0][1], -1.0),
+    ("a static shape's Bezier tuple", lambda: _square().get_cubic_bezier_tuples()[0, 0, 0], -1.0),
     ("the width of a shape an expression moves", lambda: _moved(X.time()).width, 2.0),
 ]
 
 
-@pytest.mark.parametrize("op_id, op", OPERATIONS, ids=[o[0] for o in OPERATIONS])
-@pytest.mark.parametrize("case_id, code, make, reactive", CASES, ids=[c[0] for c in CASES])
-def test_a_concrete_read_of_a_case_raises_its_code_at_the_authors_line(case_id, code, make, reactive, op_id, op):
-    value = make()
+def _assert_raises_at(op, code, *args):
     with pytest.raises(DiagnosticError) as info:
-        op(value)
+        op(*args)
     e = info.value
     assert e.code == code, str(e)
     assert (e.file, e.line) == (__file__, op.__code__.co_firstlineno), str(e)
+    return e
+
+
+@pytest.mark.parametrize("op_id, op", OPERATIONS, ids=[o[0] for o in OPERATIONS])
+@pytest.mark.parametrize("case_id, code, make", CASES, ids=[c[0] for c in CASES])
+def test_a_concrete_read_of_a_case_raises_its_code_at_the_authors_line(case_id, code, make, op_id, op):
+    value = make()
+    if op_id in _CORE_PENDING and isinstance(value, X.Expr):
+        pytest.xfail("round() and a format spec of a scalar Expr: the core's __round__/__format__ (C1)")
+    e = _assert_raises_at(op, code, value)
+    reactive = "DecimalNumber" if op_id in ("round()", "a format spec") and not isinstance(value, X.Expr) \
+        else "where()/select()"
     assert reactive in str(e), str(e)
+
+
+@pytest.mark.parametrize("read_id, code, read", READS, ids=[r[0] for r in READS])
+def test_a_read_the_sdk_holds_raises_at_the_read(read_id, code, read):
+    n = _unbound_narration()
+    e = _assert_raises_at(read, code, n)
+    assert "narr/absent" in str(e) and "palladion-materializer materialize" in str(e) and "narration.cue(" in str(e)
+
+
+@pytest.mark.parametrize("index_id, make, index", INDEXED, ids=[i[0] for i in INDEXED])
+def test_a_moving_index_raises_before_numpy_reads_it(index_id, make, index):
+    _assert_raises_at(index, "TIME_VARYING_READ", make())
 
 
 @pytest.mark.parametrize("control_id, make, number", CONTROLS, ids=[c[0] for c in CONTROLS])
@@ -112,3 +169,46 @@ def test_a_point_of_expressions_still_computes():
     assert isinstance(x, X.Expr) and (y, z) == (0.0, 0.0)
     assert isinstance((c * 2 + 1)[0], X.Expr) and isinstance(np.sin(c)[0], X.Expr)
     assert len(c) == 3
+    out = c.copy()
+    assert np.add(c, 1, out=out) is out and isinstance(out[0], X.Expr) and out[1] == 1.0
+    assert isinstance(np.add.reduce(_moved(X.time()).points, axis=0)[0], X.Expr)
+
+
+def test_numpy_keywords_without_a_form_are_refused_by_name():
+    c = _moved(X.time()).get_center()
+    with pytest.raises(TypeError, match="dtype"):
+        np.add(c, 1, dtype=float)
+    with pytest.raises(TypeError, match="where"):
+        np.add(c, 1, where=[True, False, True])
+
+
+def test_the_speech_duration_and_the_wire_carry_one_code():
+    from palladion.narration import UnboundSpeech
+    from palladion.timeline import Parallel
+
+    n = _unbound_narration()
+    n.scene.timeline = Parallel(n)
+    with pytest.raises(UnboundSpeech) as info:
+        n.scene.to_wire()
+    assert info.value.code == "UNMATERIALIZED_SPEECH_DURATION" and info.value.ids == ("narr/absent",)
+    assert guards.CASES["UNMATERIALIZED_SPEECH_DURATION"].applies(n)
+
+
+_SENTINEL = object()
+
+
+@pytest.mark.xfail(strict=True, reason="a scalar case reaches the core through C1's palladion.expr.add_escape_case")
+def test_a_registered_scalar_case_reaches_float_of_an_expr():
+    """A case registered with `scalar=True` refines the core's own refusal of an
+    expression it applies to (here a runtime input of a sentinel owner, so no other test
+    meets it)."""
+    guards.register(guards.Case(
+        "UNFINISHED_LAYOUT_READ",
+        lambda e: any(leaf.op == X.Op.RuntimeInput and getattr(leaf, "owner", None) is _SENTINEL
+                      for leaf in X.leaves(e)),
+        "is a bound placed by a container still open", "read it once the container is built", scalar=True))
+    try:
+        v = X.runtime_input(0, _SENTINEL) + 1
+        _assert_raises_at(lambda e: float(e), "UNFINISHED_LAYOUT_READ", v)
+    finally:
+        guards.CASES.pop("UNFINISHED_LAYOUT_READ", None)

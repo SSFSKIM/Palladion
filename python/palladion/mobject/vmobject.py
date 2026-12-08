@@ -45,7 +45,7 @@ from .frame import add, affine_vector, linear_of
 from .handle import Mobject
 from .placement import _stack
 from .vector import VectorFamily
-from .values import as_point, fold, point, split_constant
+from .values import as_point, fold, pack, point, split_constant
 
 V = fb.PathVerb
 _NONE3 = (None, None, None)
@@ -461,7 +461,7 @@ class VMobject(VectorFamily, Mobject):
         return tuple(points[i:i + 4] for i in range(0, len(points), 4))
 
     def get_cubic_bezier_tuples_from_points(self, points) -> np.ndarray:
-        return np.array(self.gen_cubic_bezier_tuples_from_points(points))
+        return pack(np.array(self.gen_cubic_bezier_tuples_from_points(points)))
 
     def get_cubic_bezier_tuples(self) -> np.ndarray:
         return self.get_cubic_bezier_tuples_from_points(self.points)

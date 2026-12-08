@@ -1,74 +1,97 @@
 """Root I1's guards on the values the SDK hands out (C3 AD3).
 
 A quantity is a number or an `Expr`, and a point is three of them (`values.py`).
-Reading one as a number, by `float()`, `int()`, `bool()`, an index or a `range`,
-succeeds on a constant and raises on a value that has no number in Python yet, at the
-author's line and with the reactive form in the message, before the script can branch
-on it. A scalar `Expr` guards itself (the core's escape rule: `TIME_VARYING_READ`,
-`RUNTIME_INPUT_READ`); a value of the SDK made of several components, a point or an
-array of control points (`Vector`), asks `check` here.
+Reading one as a number (`float()`, `int()`, `bool()`, `round()`, a format spec, an
+index, a `range`) succeeds on a constant and raises on a value that has no number in
+Python yet, at the author's line and with the reactive form in the message, before the
+script can branch on it.
 
-A **case** is one reason a component has no number yet, with its code and the form to
-write. K1's two are here. A later case joins with one `register` call beside the value
-that carries it, and one row of the guard matrix (`mobject/tests/test_guard_matrix.py`):
-the container read (`UNFINISHED_LAYOUT_READ`, V8), the speech duration
-(`UNMATERIALIZED_SPEECH_DURATION`, the narration vocabulary), the external-TeX width
-(`UNMATERIALIZED_EXTERNAL_TEX`, V6). A component that is an object of the SDK's own
-(not an `Expr`) guards its own `float()` the same way, by calling `check(self, ...)`.
+A **case** is one reason a value has no number yet: its registry code, how the message
+names it, and the form to write. `register(case)` is the one entry point, and a value
+reaches its case in one of two ways (binding on every case):
+
+- **held by the SDK**: an object of the SDK raises the case's code itself where a number
+  is asked of it (a narration's duration with no bound speech asset, a point or an
+  array of control points with an expression among its components: `Vector` asks
+  `check` here);
+- **an `Expr` with a Read leaf** (`scalar=True`): a scalar reaches the core, whose
+  escape rule raises. `register` forwards such a case to the core's
+  `palladion.expr.add_escape_case` (C1), consulted only where the core refuses anyway;
+  until that hook is on trunk a scalar case reaches only the SDK's own values (the
+  scalar-reach test in the guard matrix is a strict xfail that flips when it lands).
+
+A guarded value never reaches the core as a constant or an estimate. K1's two cases are
+the core's own (time, runtime input) and are listed here for the SDK's points. Later
+cases join with one `register` call beside the value that carries them and one row of
+the guard matrix (`mobject/tests/test_guard_matrix.py`): the container read
+(`UNFINISHED_LAYOUT_READ`, V8), the external-TeX width (`UNMATERIALIZED_EXTERNAL_TEX`, V6).
 """
 
 from __future__ import annotations
 
+import operator
 from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
 
+from palladion import expr as X
 from palladion.expr import Expr, call_site
-from palladion.ir.diagnostics import DiagnosticError
+from palladion.ir.diagnostics import DiagnosticError, registry
 
 
 @dataclass(frozen=True)
 class Case:
-    """A component without a number yet: `applies(component)` says whether it is one;
-    `code` is its registry code (`cpp/ir/diagnostics/`); `reads` how the message names
-    it; `reactive` the form to write, which the message names."""
+    """A value without a number yet: `applies(component)` says whether a component is
+    one (for a scalar case, a walk of `palladion.expr.leaves(e)` that neither raises
+    nor reads a number); `code` is its registry code (`cpp/ir/diagnostics/`); `reads`
+    how the message names it; `reactive` the form to write, which the message names;
+    `scalar` whether it reaches the core as an `Expr` with a Read leaf."""
 
     code: str
     applies: Callable[[object], bool]
     reads: str
     reactive: str
+    scalar: bool = False
 
 
 _POINT = ("pass the point itself where a point is expected (placement and every constructor take "
           "expressions), and choose per component with where()/select() instead of a Python if")
+# What `format()` and `round()` were reached for: a number on screen.
+_SHOWN = ("to show it as a number, use a `DecimalNumber` following the value (V6), whose digits follow it on "
+          "every frame; to compute with it, pass it where a value is expected")
 
-CASES: list[Case] = [
-    Case("TIME_VARYING_READ", lambda c: isinstance(c, Expr) and c.has_time, "varies with time", _POINT),
-    Case("RUNTIME_INPUT_READ", lambda c: isinstance(c, Expr) and c.has_runtime_input,
-         "depends on a runtime input", _POINT),
-]
+CASES: dict[str, Case] = {
+    "TIME_VARYING_READ": Case("TIME_VARYING_READ", lambda c: isinstance(c, Expr) and c.has_time,
+                              "varies with time", _POINT),
+    "RUNTIME_INPUT_READ": Case("RUNTIME_INPUT_READ", lambda c: isinstance(c, Expr) and c.has_runtime_input,
+                               "depends on a runtime input", _POINT),
+}
 
 
 def register(case: Case) -> Case:
-    """Adds a case; the first case that applies to a component is the one raised."""
-    CASES.append(case)
+    """Adds `case`, or replaces the case of its code. A scalar case is also given to the
+    core's escape rule, when the core has the hook (C1's `add_escape_case`)."""
+    registry()[case.code]  # the code is in the registry (KeyError otherwise)
+    CASES[case.code] = case
+    if case.scalar and hasattr(X, "add_escape_case"):
+        X.add_escape_case(case.code, case.applies, case.reads, case.reactive)
     return case
+
+
+def case_of(value) -> tuple[Case, object] | None:
+    """The first case met by a component of `value`, with that component."""
+    for c in _components(value):
+        for case in CASES.values():
+            if case.applies(c):
+                return case, c
+    return None
 
 
 def _components(value):
     if isinstance(value, np.ndarray):
         return value.reshape(-1)
     return (value,)
-
-
-def case_of(value) -> tuple[Case, object] | None:
-    """The first case met by a component of `value`, with that component."""
-    for c in _components(value):
-        for case in CASES:
-            if case.applies(c):
-                return case, c
-    return None
 
 
 def check(value, what: str, kind: str = "a point") -> None:
@@ -78,9 +101,21 @@ def check(value, what: str, kind: str = "a point") -> None:
     if found is None:
         return
     case, component = found
+    reactive = _SHOWN if what in ("format()", "round()") else case.reactive
+    raise_case(case, f"{what} of {kind} with a component that {case.reads} ({component!r}): {reactive}.")
+
+
+def check_index(index) -> None:
+    """A reactive index (or a reactive component of a tuple index) raises its guard
+    before numpy reads it, where numpy would turn the refusal into an IndexError."""
+    for i in index if isinstance(index, tuple) else (index,):
+        if isinstance(i, Expr):
+            operator.index(i)  # the core's escape rule, at the author's line
+
+
+def raise_case(case: Case, message: str) -> None:
     file, line = call_site()
-    raise DiagnosticError(case.code, f"{what} of {kind} with a component that {case.reads} ({component!r}): "
-                          f"{case.reactive}.", file, line)
+    raise DiagnosticError(case.code, message, file, line)
 
 
-__all__ = ["Case", "CASES", "register", "case_of", "check"]
+__all__ = ["Case", "CASES", "register", "case_of", "check", "check_index", "raise_case"]

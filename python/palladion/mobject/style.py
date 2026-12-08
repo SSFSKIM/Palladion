@@ -28,6 +28,7 @@ from palladion.theme.colors import BLACK, Color
 from palladion.theme.colors import color as _color
 
 from . import manim_math as mm
+from .values import pack
 
 STROKE_WIDTH_UNIT = 0.01
 
@@ -301,7 +302,7 @@ class StyleMixin:
         return [_or_none(self._get_paint("fill_color"), self.get_fill_opacity())]
 
     def get_fill_opacities(self) -> np.ndarray:
-        return np.array([self.get_fill_opacity()])
+        return pack([self.get_fill_opacity()])
 
     def get_stroke_color(self, background: bool = False) -> Color:
         return self.get_stroke_colors(background)[0]
@@ -320,7 +321,7 @@ class StyleMixin:
         return [_or_none(color, self.get_stroke_opacity(background))]
 
     def get_stroke_opacities(self, background: bool = False) -> np.ndarray:
-        return np.array([self.get_stroke_opacity(background)])
+        return pack([self.get_stroke_opacity(background)])
 
     def get_color(self) -> Color:
         if np.all(np.array([float(self.get_fill_opacity())]) == 0):
