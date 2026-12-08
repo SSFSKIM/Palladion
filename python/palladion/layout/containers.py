@@ -1,7 +1,26 @@
 """Flex and grid containers, laid out at build (C3 AD3, AD11, AD12; V8 owns layout).
 
 A container owns its items (a layout owner): its node is the core container and
-theirs are its children. Gaps and padding are in units.
+theirs are its children. Gaps, padding and sizes are in units.
+
+**Members.** The constructor's keywords are the container's own members:
+`Flex(direction, wrap, align, justify, gap, padding, width, height)`;
+`Grid(columns, rows, column_gap, row_gap, width, height, padding, areas, align,
+justify)`, where `columns=` and `rows=` take a count or the tracks (`"auto"`, a length,
+`"1fr"`, `"min"`, `"max"`), `areas` one string per row as CSS's grid-template-areas,
+and `justify` aligns the items in their cells (CSS justify-items). `width` and `height`
+absent size the container to its items. `layout(**members)` sets them later;
+`layout(item, **members)` sets an item's (`grow`, `shrink`, `basis`, `align`, `justify`,
+`area`, `column`, `row`, `column_span`, `row_span`, `width`, `height`, `in_flow`).
+
+**The flow is the family.** The items are laid out in the order of the members; Manim's
+family methods edit it (`add`, `insert`, `remove`, `add_to_back`, `sort`, `invert`,
+`shuffle`), with `reorder(*items)`, which names every item of the flow once in its new
+order. `layout(item, in_flow=False)` takes an item out of the flow (it has no slot, and
+stays a member). Named differences from Manim: `shuffle` takes a seed, default 0, so
+every build gives the same order where Manim draws a new one each run; and `sort`'s key
+runs once, in Python, on base values (the default reads each item's centre from the
+finished layout), on the base and on `.animate` alike.
 
 **Open and finished.** A container is open inside `with Flex(...) as row:` (and
 `Grid`), where the author adds its items, and finished when that block ends; built
@@ -140,6 +159,38 @@ class _Container(LayoutOwner):
             raise ValueError(f"{call}: {_members.label(item)} is not an item of {_members.label(self)}: add it first "
                              f"(`{_members.var(self)}.add(item)`), or call `layout` on the container it is an item of")
 
+    # -- the flow: the family methods edit it (M2) -----------------------------------------
+    def _flowing(self, m) -> bool:
+        """Whether member `m` is in the flow on the base (a member with no node of its own
+        flows with its members)."""
+        item = None if m.node is None else m.node.layout_item
+        return item is None or item.get("in_flow", True)
+
+    def reorder(self, *members) -> _Container:
+        """Puts the items of the flow in the order given: every item in the flow named once
+        (an item out of the flow keeps its place among the members). Returns the container.
+        On `.animate` it is a key pose: the items travel to their new slots."""
+        _guard_edit(self)
+        flow = [m for m in self.submobjects if self._flowing(m)]
+        _check_reorder(self, flow, members, f"{_members.var(self)}.reorder(...)")
+        rest = iter(members)
+        self.submobjects = [next(rest) if self._flowing(m) else m for m in self.submobjects]
+        return self
+
+    def shuffle(self, recursive: bool = False, *, seed: int = 0) -> None:
+        """Manim's `shuffle`, with a seed (default 0): the same order in every build, where
+        Manim draws a new one each run. `recursive` shuffles each member's members too
+        (a container among them with the same seed)."""
+        if recursive:
+            for m in self.submobjects:
+                if isinstance(m, _Container):
+                    m.shuffle(recursive=True, seed=seed)
+                else:
+                    m.shuffle(recursive=True)
+        members = list(self.submobjects)
+        _random(seed).shuffle(members)
+        self.submobjects = members
+
 
 class Flex(_Container):
     def __init__(self, *children: Mobject, direction: str = "row", wrap: bool = False, align: str = "start",
@@ -159,3 +210,24 @@ class Grid(_Container):
         members = _members.container_members("GridContainer", given, "Grid(...)", key or "grid")
         super().__init__(_CoreGrid(columns=0, key=key).set_layout(**members), *children)
 
+
+
+def _random(seed):
+    import random
+
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise TypeError(f"shuffle(seed=...): a seed is a whole number, not {seed!r}")
+    return random.Random(seed)
+
+
+def _check_reorder(container, flow: list, members, call: str) -> None:
+    """Refuses a reorder that does not name every item of `flow` once, naming them."""
+    names = ", ".join(_members.label(m) for m in flow)
+    for m in members:
+        if not any(m is f for f in flow):
+            what = "not an item of" if not any(m is x for x in container.submobjects) else "out of the flow of"
+            raise ValueError(f"{call}: {m!r} is {what} {_members.label(container)}; reorder names every item of "
+                             f"its flow once, in the new order: {names}")
+    if len(members) != len(flow) or len({id(m) for m in members}) != len(members):
+        raise ValueError(f"{call} names {len(members)} item(s) of a flow of {len(flow)}; reorder names every "
+                         f"item of the flow of {_members.label(container)} once, in the new order: {names}")
