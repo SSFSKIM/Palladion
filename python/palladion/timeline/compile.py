@@ -84,6 +84,9 @@ class Compiler(PresenceMixin):
             self._index(self.root_item, None, 0)
         self.intervals: dict[int, T.Interval] = {}
         self.cues: dict[tuple, T.Cue] = {}
+        self.brief: set[int] = set()  # intervals of a fixed length under a frame, which may solve to none
+        self.writers: dict[tuple, list] = {}  # (node id, property) -> the items that write it
+        self.freezes: list = []  # (item, node, property, interval): a followed property its animation holds
         self.order = 0  # the timeline's order of events, for paint slots
         self.current: Item | None = None
 
@@ -139,6 +142,7 @@ class Compiler(PresenceMixin):
         self.core.timeline = iv
         self.pins()
         self.emit_leaves()
+        self.freeze_unwritten()
         self._check_stretches()
         self.presence_items: list = []
         self.presence_trackers: list = []
@@ -190,7 +194,10 @@ class Compiler(PresenceMixin):
         label = label or a.key or type(a).__name__
         kind = a.length if length is None else length
         if kind[0] == "fixed":
-            return self.core.beat(kind[1], label=label, site=a.site)
+            iv = self.core.beat(kind[1], label=label, site=a.site)
+            if T.to_flicks(kind[1]) < self.core.frame:  # may solve to no frames
+                self.brief.add(id(iv))
+            return iv
         _, lo, hi = kind
         return self.core.beat(lo, min=lo, max=T.Flicks(INT64_MAX) if hi is None else hi, weight=a.weight,
                               label=label, site=a.site)
@@ -420,16 +427,63 @@ class Compiler(PresenceMixin):
         return any(self._moved_within(c) for c in getattr(item, "items", ()))
 
     # -- clips ---------------------------------------------------------------------------
+    # -- updater suspension (AD7): Manim's `suspend_mobject_updating` ---------------------
+    def frozen(self, item: Item) -> list[Node]:
+        """The nodes whose followed properties `item` suspends while it plays: its subjects'
+        families' when it suspends updating; a group's, the whole group's (Manim's
+        `AnimationGroup.begin` suspends its group), less its Succession members' (their own
+        leaves, each suspending from its start to its hand-off)."""
+        if isinstance(item, AnimationGroup) and not isinstance(item, Succession):
+            if not item.suspend_mobject_updating:
+                return [n for a in item.animations if not isinstance(a, Succession) for n in self.frozen(a)]
+            from palladion.mobject.handle import family_nodes
+
+            return family_nodes([m for a in item.animations if not isinstance(a, Succession)
+                                 for m in a.mobjects], type(item).__name__)
+        return list(item.subjects()) if item.suspend_mobject_updating else []
+
+    def released(self, node: Node, prop: str, interval) -> bool | None:
+        """Whether the animation being compiled writes `node.prop` as a released clip: the
+        property follows an expression and the animation suspends it, so the expression
+        resumes at the clip's end (V1's `Clip.release`). None where the clip is not
+        written at all: an interval that may solve to no frames, whose write the
+        expression overrides at once (Manim's `finish` resumes updating with `update(0)`)."""
+        if self.current is None or not _follows(node, prop) or not any(n is node for n in self.frozen(self.current)):
+            return False
+        return None if id(interval) in self.brief else True
+
+    def freeze_unwritten(self) -> None:
+        """Holds, over each suspending leaf's interval, the followed properties of its frozen
+        nodes that it does not write: one released clip of the value at its start. Left out
+        where another item writes the property and the tree does not order the two (the
+        clips could overlap): there the property follows its expression meanwhile."""
+        for item, iv in self.suspending:
+            if id(iv) in self.brief:
+                continue
+            for n in self.frozen(item):
+                for prop in _followed(n):
+                    others = [w for w in self.writers.get((id(n), prop), ()) if w is not item]
+                    if any(w is item for w in self.writers.get((id(n), prop), ())) or any(
+                            not (self._before(w, item) or self._before(item, w)) for w in others):
+                        continue
+                    self.current = item
+                    self._exprs(n.progress(prop, lambda p, *cur: cur, during=iv, release=True, site=item.site))
+        self.current = None
+
     def change(self, c: Change, interval) -> None:
         """Writes `c` over `interval`: a tween where it is one, else a clip of progress and
-        of the value at the start (AD7), at the author's line of the animation."""
+        of the value at the start (AD7), at the author's line of the animation; released
+        where it suspends a followed property."""
         node = c.node
         self._touch(node)
         self._wrote(node, c.prop, c.stretches)
+        release = self.released(node, c.prop, interval)
+        if release is None:
+            return
         site = self.current.site if self.current is not None else None
         if c.tween is not None:
             start, end, rate = c.tween
-            clip = node.tween(c.prop, start=start, to=end, during=interval, rate=rate, site=site)
+            clip = node.tween(c.prop, start=start, to=end, during=interval, rate=rate, release=release, site=site)
             self._exprs(clip)
             return
         prop = getattr(type(node), c.prop)
@@ -446,18 +500,24 @@ class Compiler(PresenceMixin):
                                  f"{len(out)}")
             return out
 
-        self._exprs(node.progress(c.prop, fn, during=interval, site=site))
+        self._exprs(node.progress(c.prop, fn, during=interval, release=release, site=site))
 
     def tween(self, node: Node, prop: str, **kw):
         """A tween on `node` for the animation being compiled, at its author's line."""
         self._touch(node)
         self._wrote(node, prop)
-        return self._exprs(node.tween(prop, site=self.current.site, **kw))
+        release = self.released(node, prop, kw["during"])
+        if release is None:
+            return None
+        return self._exprs(node.tween(prop, site=self.current.site, release=release, **kw))
 
     def spring(self, node: Node, prop: str, **kw):
         self._touch(node)
         self._wrote(node, prop)
-        return self._exprs(node.spring(prop, site=self.current.site, **kw))
+        release = self.released(node, prop, kw["during"])
+        if release is None:
+            return None
+        return self._exprs(node.spring(prop, site=self.current.site, release=release, **kw))
 
     def _touch(self, node: Node) -> None:
         self.touched.setdefault(id(node), (node, self.current))
@@ -465,6 +525,7 @@ class Compiler(PresenceMixin):
     def _wrote(self, node: Node, prop: str, stretches: bool = False) -> None:
         """Who turns a node and who stretches it: a stretch along the scene's axes of a node
         another animation turns is a shear, which its transform cannot hold."""
+        self.writers.setdefault((id(node), prop), []).append(self.current)
         if prop in ("angle", "rotation"):
             self.turners.setdefault(id(node), []).append(self.current)
         if stretches:
@@ -520,6 +581,7 @@ class Compiler(PresenceMixin):
         for g, _, _, a, _ in self.remapped:
             _rate_traces(g)
             _rate_traces(a)
+        self.suspending = [(a, iv) for a, iv in self.leaves] + [(a, iv) for *_, a, iv in self.remapped]
         for a, iv in self.leaves:
             self.current = a
             a.emit(self, iv)
@@ -530,6 +592,28 @@ class Compiler(PresenceMixin):
                 self.change(Change(c.node, c.prop, g.member_value(k, span, c), finish=_finish_of(c),
                                    stretches=c.stretches), iv)
         self.current = None
+
+
+def _follows(node: Node, prop: str) -> bool:
+    """Whether `node.prop`'s authored value follows an expression of live state (`always`,
+    a `live` read, the scene's time): what Manim keeps by an updater."""
+    from palladion.expr import Expr
+
+    from .composition import _reads_live
+
+    v = node.base(prop)
+    return any(isinstance(x, Expr) for x in (v if isinstance(v, tuple) else (v,))) and \
+        _reads_live([x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr)])
+
+
+def _followed(node: Node) -> list[str]:
+    """The animatable properties of `node` that follow an expression, by name. A path's
+    points that follow one are not among them (a named difference: they would need their
+    geometry held)."""
+    from palladion.core.nodes import Prop
+
+    names = [k for cls in type(node).__mro__ for k, v in vars(cls).items() if isinstance(v, Prop)]
+    return [k for k in dict.fromkeys(names) if _follows(node, k)]
 
 
 def _select_end(p, at_end, inside):

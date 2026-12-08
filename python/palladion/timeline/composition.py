@@ -410,11 +410,17 @@ def _inside(rate) -> bool:
 def _live(c: Change) -> bool:
     """Whether a change's value reads state live: a read not captured at the start, or the
     scene's time."""
-    from palladion.ir.schema_fb import ExprOp
-
     n = getattr(type(c.node), c.prop).components
     out = c.value(X.param(0), tuple(X.param(i + 1) for i in range(n)))
-    stack, seen = [x for x in out if isinstance(x, X.Expr)], set()
+    return _reads_live([x for x in out if isinstance(x, X.Expr)])
+
+
+def _reads_live(exprs) -> bool:
+    """Whether any of `exprs` reads live state: a read not captured at a clip's start, or
+    the scene's time."""
+    from palladion.ir.schema_fb import ExprOp
+
+    stack, seen = list(exprs), set()
     while stack:
         e = stack.pop()
         if id(e) in seen:

@@ -3,9 +3,9 @@ subjects' families that follow an expression (`always`, a `live` read) stop foll
 it, and follow it again from the animation's end. The lowering is V1's `Clip.release`:
 the animation's clip of such a property is released (it holds nothing from its end), and
 a property it does not write is held at its current value by a released clip over the
-play. Until V1 lands `release`, the clip holds its end; these tests are strict xfails
-naming it. Not covered: a path whose points follow an expression (its geometry would
-need holding), a named difference."""
+play (under the default frame clock, the animation's own interval: a direct member of a
+Parallel is frozen over its own run, not the Parallel's). Not covered: a path whose
+points follow an expression (its geometry would need holding), a named difference."""
 
 from __future__ import annotations
 
@@ -23,8 +23,6 @@ from .test_animate import Played, _affine, _draws, square
 from .wiremodel import Model
 
 P = fb.PropertyId
-RELEASE = pytest.mark.xfail(strict=True, reason="Clip.release (V1, schema id 6): until it lands, a clip on a property "
-                                                "that follows an expression holds its end")
 
 
 def pair():
@@ -67,8 +65,15 @@ def centres(pld_ir, scene, a, b, frames, *leaves, spans=None) -> dict:
     for f in frames:
         ea = engine(f)[0]
         pa = np.c_[ea, np.ones(len(ea))] @ V
-        out[f] = tuple(np.round((pa.min(axis=0) + pa.max(axis=0)) / 2, 4))
+        out[f] = tuple((pa.min(axis=0) + pa.max(axis=0)) / 2)
     return out
+
+
+def near(got: dict, want: dict) -> None:
+    """The engine's centres against exact ones, within f32's reach in frame units."""
+    assert got.keys() == want.keys()
+    for f in want:
+        np.testing.assert_allclose(got[f], want[f], atol=1e-4, err_msg=f"frame {f}")
 
 
 def three_steps(second):
@@ -81,30 +86,26 @@ def three_steps(second):
     return s, a, b
 
 
-@RELEASE
 def test_the_clip_of_a_property_that_follows_an_expression_is_released() -> None:
     s, a, _ = three_steps(lambda a, b: b.animate(rate_func=linear).shift(C.DOWN))
     assert releases(s, a, P.Translation) == [True]
 
 
-@RELEASE
 def test_a_released_property_follows_its_expression_again_from_the_clips_end(pld_ir) -> None:
     s, a, b = three_steps(lambda a, b: b.animate(rate_func=linear).shift(C.DOWN))
     got = centres(pld_ir, s, a, b, (15, 45, 60, 75), "b1", "a1", "x2")
     # before: above b; during: from where it was, a metre left over the play; from its end,
     # above b again (b at (4.5, 0.5) at 60, (4.5, 0) at 75)
-    assert got == {15: (4.0, 1.75), 45: (4.0, 1.75), 60: (4.5, 1.75), 75: (4.5, 1.25)}
+    near(got, {15: (4.0, 1.75), 45: (4.0, 1.75), 60: (4.5, 1.75), 75: (4.5, 1.25)})
 
 
-@RELEASE
 def test_a_second_released_clip_starts_from_the_expression_not_the_first_clips_end(pld_ir) -> None:
     s, a, b = three_steps(lambda a, b: a.animate(rate_func=linear).shift(C.DOWN))
     assert releases(s, a, P.Translation) == [True, True]
     got = centres(pld_ir, s, a, b, (75, 90), "b1", "a1", "x2")
-    assert got == {75: (4.5, 1.25), 90: (4.5, 1.75)}
+    near(got, {75: (4.5, 1.25), 90: (4.5, 1.75)})
 
 
-@RELEASE
 def test_a_chain_releases_only_the_property_that_follows_an_expression() -> None:
     a, b = pair()
     s = TL.Scene(fps=30)
@@ -113,7 +114,6 @@ def test_a_chain_releases_only_the_property_that_follows_an_expression() -> None
     assert releases(s, a, P.Translation) == [True] and releases(s, a, P.FillOpacity) == [False]
 
 
-@RELEASE
 @pytest.mark.parametrize("group", [TL.Parallel, TL.AnimationGroup])
 def test_a_property_the_animation_does_not_write_is_held_over_the_play(pld_ir, group) -> None:
     # Manim suspends the subject's updaters for the play (an AnimationGroup: for the group's)
@@ -125,11 +125,8 @@ def test_a_property_the_animation_does_not_write_is_held_over_the_play(pld_ir, g
     assert releases(s, a, P.Translation) == [True]
     got = centres(pld_ir, s, a, b, (10, 20, 30), spans={group.__name__: (0, 30)} if group is TL.AnimationGroup
                   else {"a0": (0, 15), "b0": (0, 30)})
-    held = (3.5, 1.75)
-    follows = {20: (3.5 + 20 / 30, 1.75), 30: (4.5, 1.75)}
-    assert got[10] == held
-    assert got[20] == (follows[20] if group is TL.Parallel else held)
-    assert got[30] == follows[30]
+    held, follows = (3.5, 1.75), {20: (3.5 + 20 / 30, 1.75), 30: (4.5, 1.75)}
+    near(got, {10: held, 20: follows[20] if group is TL.Parallel else held, 30: follows[30]})
 
 
 def test_an_animation_that_does_not_suspend_updating_writes_no_release() -> None:
