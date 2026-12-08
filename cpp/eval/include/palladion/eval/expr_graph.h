@@ -24,6 +24,7 @@ struct ExprNode {
   double value = 0;
   std::uint32_t index = 0;
   std::vector<std::uint32_t> args{};  // Loop: m initial values, then m updates
+  std::uint32_t resource = kNone;     // Sampled: its SampledFunction's resource index
 
   /// The operands in order: a, b, c (those set), or `args`.
   std::vector<std::uint32_t> operands() const;
@@ -31,10 +32,28 @@ struct ExprNode {
 
 struct Graph {
   std::vector<ExprNode> nodes;
+  /// The tables Sampled nodes read, by resource index (package_graph binds them from a
+  /// package's resources; Builder::sampled from its caller). A program refuses a
+  /// Sampled node whose table is not here.
+  std::map<std::uint32_t, std::shared_ptr<const SampledTable>> tables;
 };
 
-/// The graph of a schema table (an absent table is an empty graph).
+/// The graph of a schema table (an absent table is an empty graph) with no tables
+/// bound: a kernel resource's, or one whose caller binds them (`pld-ir eval
+/// --resource`); a program refuses a Sampled node left unbound. A package's graph is
+/// package_graph's.
 Graph from_schema(const schema::ExprGraph* graph);
+
+/// A package's resources as its expressions read them: resource i's bytes, i below `count`.
+struct PackageResources {
+  std::function<std::span<const std::uint8_t>(std::uint32_t)> bytes;
+  std::uint32_t count = 0;
+};
+/// The graph of a package's Composition.expr, every Sampled node's table bound from the
+/// package's resources where they are a valid sampled function (resources.h; a node
+/// whose resource is not stays unbound, and a program refuses it). Every evaluator of
+/// a package builds its graph here, so none meets a Sampled node without its table.
+Graph package_graph(const schema::ScenePackage& package, const PackageResources& resources);
 /// The schema object of a graph, for packing into a package or a kernel resource.
 std::unique_ptr<schema::ExprGraphT> to_schema(const Graph& graph);
 /// A graph as a FlatBuffers buffer whose root is ExprGraph (the kernel-resource form).
@@ -80,6 +99,8 @@ class Builder {
   E runtime_input(std::uint32_t slot);
   /// A read of another node (C3 AD6): entry `index` of Composition.reads.
   E read(std::uint32_t index);
+  /// Component `component` of `table` at `x`, the table bound as resource `resource`.
+  E sampled(std::shared_ptr<const SampledTable> table, std::uint32_t resource, E x, std::uint32_t component = 0);
   E op(ExprOp op, E a);
   E op(ExprOp op, E a, E b);
   E op(ExprOp op, E a, E b, E c);
@@ -93,7 +114,7 @@ class Builder {
   E add(ExprNode n);
   ExprType type_of(std::uint32_t id) const { return graph.nodes[id].type; }
   std::map<std::tuple<int, int, std::uint32_t, std::uint32_t, std::uint32_t, std::uint64_t, std::uint32_t,
-                      std::vector<std::uint32_t>>,
+                      std::vector<std::uint32_t>, std::uint32_t>,
            std::uint32_t>
       memo_;
 };

@@ -1045,6 +1045,69 @@ Err b_mod(const Dual* x, const Err* e, const Dual& r, const OpContext& n) {
   return o;
 }
 
+// ------------------------------------------------------------------ sampled functions
+
+double sample_at(const SampledTable& t, std::uint32_t k, std::uint32_t c) { return t.values[std::size_t(k) * t.dims + c]; }
+/// The segment (0 .. n - 2) whose rule a point of the domain's interior takes, and that
+/// of the nearest end outside it.
+std::uint32_t segment_of(const SampledTable& t, double x) {
+  const double n1 = double(t.count() - 1);
+  if (!(x > t.domain_min)) return 0;
+  if (x >= t.domain_max) return t.count() - 2;
+  const double s = (x - t.domain_min) / (t.domain_max - t.domain_min) * n1;
+  return static_cast<std::uint32_t>(std::min(std::floor(s), n1 - 1));
+}
+/// The value rule (expr_ops.h states it); Python's constant evaluator mirrors it op for op.
+double sampled_value(const SampledTable& t, std::uint32_t c, double x) {
+  if (std::isnan(x)) return x;
+  const std::uint32_t n = t.count();
+  if (x <= t.domain_min) return sample_at(t, 0, c);
+  if (x >= t.domain_max) return sample_at(t, n - 1, c);
+  const double n1 = double(n - 1);
+  const double s = (x - t.domain_min) / (t.domain_max - t.domain_min) * n1;
+  const double fi = std::min(std::floor(s), n1 - 1);
+  const double f = s - fi;
+  const std::uint32_t i = static_cast<std::uint32_t>(fi);
+  const double a = sample_at(t, i, c), b = sample_at(t, i + 1, c);
+  const double r = a + f * (b - a);
+  // The sum and the difference each round: clamped, a value stays within its segment's
+  // samples and monotone in x, which the interval rule relies on.
+  return std::min(std::max(r, std::min(a, b)), std::max(a, b));
+}
+/// The slope of segment i.
+double segment_slope(const SampledTable& t, std::uint32_t i, std::uint32_t c) {
+  return (sample_at(t, i + 1, c) - sample_at(t, i, c)) * double(t.count() - 1) / (t.domain_max - t.domain_min);
+}
+bool bound_table(const OpContext& n) { return n.table != nullptr && n.index < n.table->dims && n.table->count() >= 2; }
+
+double v_sampled(const double* x, const OpContext& n) {
+  return bound_table(n) ? sampled_value(*n.table, n.index, x[0]) : Interval::kNaN;
+}
+Dual d_sampled(const Dual* x, const OpContext& n) {
+  const double v = v_sampled(&x[0].v, n);
+  if (!bound_table(n)) return Dual{v, {}};
+  const SampledTable& t = *n.table;
+  const double a = x[0].v;
+  const double slope = a >= t.domain_min && a < t.domain_max ? segment_slope(t, segment_of(t, a), n.index) : 0.0;
+  return chain(x[0], v, slope);
+}
+/// Within a segment the computed values lie between its two samples and are monotone
+/// in x, so over a box they lie between the values at its ends and the samples of
+/// the segments it reaches between them.
+Interval i_sampled(const Interval* x, const OpContext& n) {
+  const Interval& a = x[0];
+  if (a.empty() || !bound_table(n)) return inherit(Interval::nan(), {a});
+  const SampledTable& t = *n.table;
+  Interval r = hull({sampled_value(t, n.index, a.lo), sampled_value(t, n.index, a.hi)});
+  for (std::uint32_t k = segment_of(t, a.lo) + 1; k <= segment_of(t, a.hi); ++k) {
+    const double v = sample_at(t, k, n.index);
+    r.lo = std::min(r.lo, v);
+    r.hi = std::max(r.hi, v);
+  }
+  return inherit(r, {a});
+}
+Err b_sampled(const Dual*, const Err*, const Dual&, const OpContext&) { return unbounded(); }
+
 // NumPy's minimum and maximum: NaN propagates; at equal values -0 is the smaller
 // (fixed here; NumPy's own choice for zeros differs by host).
 bool min_picks_first(double a, double b) { return a < b || (a == b && std::signbit(a)); }
@@ -1358,6 +1421,23 @@ Interval di_select(const IntervalDual* x, const Interval&, const OpContext&) {
   if (c.hi == 0) return x[2].d;
   return join(x[1].d, x[2].d);
 }
+/// Sampled: the slopes of the segments the box reaches, 0 where it reaches outside
+/// [min, max), times the argument's derivative.
+Interval di_sampled(const IntervalDual* x, const Interval&, const OpContext& n) {
+  const IntervalDual& a = x[0];
+  if (zero(a.d)) return kZero;
+  if (a.v.empty() || !bound_table(n)) return Interval::nan();
+  const SampledTable& t = *n.table;
+  Interval s{kInf, -kInf, false, false};
+  if (a.v.lo < t.domain_min || a.v.hi >= t.domain_max) s.lo = s.hi = 0;
+  for (std::uint32_t k = segment_of(t, a.v.lo); k <= segment_of(t, a.v.hi); ++k) {
+    if (a.v.hi < t.domain_min || a.v.lo >= t.domain_max) break;  // wholly outside: 0 only
+    const double v = segment_slope(t, k, n.index);
+    s.lo = std::min(s.lo, v);
+    s.hi = std::max(s.hi, v);
+  }
+  return ichain(s, a.d);
+}
 /// Mod: a' - k b', k the floors of the quotients over the box. Also 0 where the box may
 /// hold a multiple of the divisor or the value is one point: a period far below a sum's
 /// ulp leaves the sum constant over the box in f64 (mod(x, 1e-300) - 0.5), and a dividend
@@ -1441,6 +1521,8 @@ constexpr std::array kTable = {
     // A read of another node's evaluated state (C3 AD6): a supplied leaf, as Time is.
     LEAF(Read, b_input),
     OpRow{ExprOp::Mod, "Mod", 2, kF1, O::F64, kDecision | kMayJump, v_mod, d_mod, i_mod, b_mod, c_mod, di_mod},
+    OpRow{ExprOp::Sampled, "Sampled", 1, kF1, O::F64, kResource, v_sampled, d_sampled, i_sampled, b_sampled, nullptr,
+          di_sampled},
 };
 
 #undef LEAF

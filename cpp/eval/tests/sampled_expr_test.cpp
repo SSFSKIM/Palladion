@@ -1,0 +1,219 @@
+// The Sampled op (C3 B2): a sampled function as an expression, CPU only. Its value
+// held at the ends and between its segment's samples (clamped), monotone inside a
+// segment; its right-continuous slope; its interval and interval-derivative rules
+// enclosing what the evaluator computes; a program refusing an unbound table.
+#include <gtest/gtest.h>
+
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <memory>
+#include <random>
+
+#include "palladion/eval/expr_program.h"
+
+namespace palladion::eval {
+namespace {
+
+std::shared_ptr<SampledTable> table(double lo, double hi, std::uint32_t dims, std::vector<double> v) {
+  auto t = std::make_shared<SampledTable>();
+  t->domain_min = lo;
+  t->domain_max = hi;
+  t->dims = dims;
+  t->values = std::move(v);
+  return t;
+}
+
+struct One {
+  Builder b;
+  Program p;
+};
+
+/// Component `c` of `t` at Param 0, compiled.
+One program(const std::shared_ptr<SampledTable>& t, std::uint32_t c = 0) {
+  Builder b;
+  const E y = b.sampled(t, 0, b.param(0), c);
+  std::string error;
+  const std::uint32_t out[1] = {y.id};
+  auto p = Program::compile(b.graph, out, 1, 0, error);
+  EXPECT_TRUE(p) << error;
+  return {std::move(b), std::move(*p)};
+}
+
+double at(const Program& p, double x) {
+  double v[1];
+  const double params[1] = {x};
+  p.evaluate(Point{0, {}, params}, v);
+  return v[0];
+}
+Dual dual_at(const Program& p, double x) {
+  std::vector<Dual> v(1);
+  const double params[1] = {x};
+  p.evaluate(Point{0, {}, params}, v);
+  return v[0];
+}
+
+double up(double x) { return std::nextafter(x, INFINITY); }
+double down(double x) { return std::nextafter(x, -INFINITY); }
+
+TEST(SampledExpr, HeldAtTheEndsAndExactThere) {
+  const auto t = table(-1, 2, 2, {5, -1, 0.3, 7, -2.5, 9, 4, 0.1});  // 4 samples of 2 components
+  for (std::uint32_t c = 0; c < 2; ++c) {
+    const One o = program(t, c);
+    const double first = t->values[c], last = t->values[6 + c];
+    for (double x : {-1.0, down(-1.0), -1e300, -double(INFINITY)}) EXPECT_EQ(at(o.p, x), first) << x;
+    for (double x : {2.0, up(2.0), 1e300, double(INFINITY)}) EXPECT_EQ(at(o.p, x), last) << x;
+    // One ulp inside each end: between the end's segment's samples.
+    const double in_lo = at(o.p, up(-1.0)), in_hi = at(o.p, down(2.0));
+    EXPECT_TRUE(in_lo >= std::min(first, t->values[2 + c]) && in_lo <= std::max(first, t->values[2 + c]));
+    EXPECT_TRUE(in_hi >= std::min(last, t->values[4 + c]) && in_hi <= std::max(last, t->values[4 + c]));
+    EXPECT_NEAR(in_lo, first, 1e-14);
+    EXPECT_NEAR(in_hi, last, 1e-14);
+    EXPECT_TRUE(std::isnan(at(o.p, NAN)));
+  }
+}
+
+/// Inside a segment the computed value lies between its two samples, ends included,
+/// and is monotone in x; at and one ulp around every knot too. Random tables and
+/// domains make the unclamped sum overshoot a sample now and then; the clamp holds.
+TEST(SampledExpr, ValuesStayBetweenTheirSegmentsSamples) {
+  std::mt19937_64 rng(20261207);
+  std::uniform_real_distribution<double> u(-1, 1);
+  int overshoots = 0;
+  for (int trial = 0; trial < 200; ++trial) {
+    const std::uint32_t n = 2 + std::uint32_t(rng() % 40);
+    std::vector<double> v(n);
+    for (double& x : v) x = u(rng) * std::pow(10.0, double(rng() % 6));
+    const double lo = u(rng) * 10, hi = lo + 0.1 + std::fabs(u(rng)) * 100;
+    const auto t = table(lo, hi, 1, v);
+    const One o = program(t);
+    for (std::uint32_t k = 0; k + 1 < n; ++k) {
+      const double x0 = lo + (hi - lo) * k / (n - 1), x1 = lo + (hi - lo) * (k + 1) / (n - 1);
+      const double a = v[k], b = v[k + 1];
+      double prev = at(o.p, x0);
+      for (int i = 0; i <= 64; ++i) {
+        for (double x : {x0 + (x1 - x0) * i / 64, up(x0 + (x1 - x0) * i / 64), down(x0 + (x1 - x0) * i / 64)}) {
+          if (x < x0 || x > x1) continue;
+          const double y = at(o.p, x);
+          // At a knot either neighbouring segment's rule may apply: within the samples around it.
+          const double lo_s = std::min({a, b, k ? v[k - 1] : a, k + 2 < n ? v[k + 2] : b});
+          const double hi_s = std::max({a, b, k ? v[k - 1] : a, k + 2 < n ? v[k + 2] : b});
+          EXPECT_TRUE(y >= lo_s && y <= hi_s) << y << " at " << x;
+          const double s = (x - lo) / (hi - lo) * (n - 1);
+          const std::uint32_t seg = std::uint32_t(std::min(std::floor(s), double(n - 2)));
+          if (seg == k) {
+            EXPECT_TRUE(y >= std::min(a, b) && y <= std::max(a, b)) << y << " at " << x << " in segment " << k;
+            const double raw = a + (s - seg) * (b - a);
+            overshoots += raw > std::max(a, b) || raw < std::min(a, b);
+          }
+        }
+        const double x = x0 + (x1 - x0) * i / 64;
+        const double y = at(o.p, x);
+        if (x < x1) EXPECT_TRUE(b >= a ? y >= prev : y <= prev) << "not monotone at " << x;
+        prev = y;
+      }
+    }
+  }
+  std::printf("unclamped sums past a sample: %d\n", overshoots);
+}
+
+TEST(SampledExpr, SlopeIsTheSegmentsAndRightContinuous) {
+  // Knots at 0, 1, 2, 3, 4, where s = x / 4 * 4 is exact; slopes 2, -1, 4, 1.
+  const auto t = table(0, 4, 1, {0, 2, 1, 5, 6});
+  const One o = program(t);
+  EXPECT_EQ(dual_at(o.p, -0.5).d[0], 0);
+  EXPECT_EQ(dual_at(o.p, 0).d[0], 2);  // the segment starting at the argument
+  EXPECT_EQ(dual_at(o.p, 0.5).d[0], 2);
+  EXPECT_EQ(dual_at(o.p, 1).d[0], -1);
+  EXPECT_EQ(dual_at(o.p, down(1.0)).d[0], 2);
+  EXPECT_EQ(dual_at(o.p, 2).d[0], 4);
+  EXPECT_EQ(dual_at(o.p, down(4.0)).d[0], 1);
+  EXPECT_EQ(dual_at(o.p, 4).d[0], 0);  // the upper end
+  EXPECT_EQ(dual_at(o.p, 7).d[0], 0);
+  EXPECT_EQ(dual_at(o.p, 1.5).v, 1.5);
+}
+
+/// Every computed value and derivative over random boxes lies in the enclosures.
+TEST(SampledExpr, EnclosuresHoldWhatTheEvaluatorComputes) {
+  std::mt19937_64 rng(7);
+  std::uniform_real_distribution<double> u(-1, 1);
+  int failures = 0;
+  for (int trial = 0; trial < 300 && failures < 5; ++trial) {
+    const std::uint32_t n = 2 + std::uint32_t(rng() % 20);
+    std::vector<double> v(n);
+    for (double& x : v) x = u(rng) * 10;
+    const auto t = table(-1, 1 + std::fabs(u(rng)), 1, v);
+    Builder b;
+    const E x = b.param(0);
+    const E y = b.sampled(t, 3, 2.0 * x + 0.25);
+    std::string error;
+    const std::uint32_t out[1] = {y.id};
+    auto p = Program::compile(b.graph, out, 1, 0, error);
+    ASSERT_TRUE(p) << error;
+    for (int box_trial = 0; box_trial < 20; ++box_trial) {
+      const double c = u(rng) * 1.5, w = std::fabs(u(rng)) * std::pow(10.0, -double(rng() % 5));
+      const Interval box[1] = {Interval::of(c - w, c + w)};
+      std::vector<IntervalDual> iv(1);
+      p->evaluate(Box{Interval::point(0), {}, box}, iv);
+      for (int i = 0; i <= 50; ++i) {
+        const double xi = i == 50 ? c + w : c - w + 2 * w * i / 50;
+        const Dual d = dual_at(*p, xi);
+        if (!iv[0].v.contains(d.v) || !iv[0].d.contains(d.d[0])) {
+          if (++failures <= 5)
+            ADD_FAILURE() << "at " << xi << ": " << d.v << " (d " << d.d[0] << ") outside [" << iv[0].v.lo << ", "
+                          << iv[0].v.hi << "] (d [" << iv[0].d.lo << ", " << iv[0].d.hi << "])";
+        }
+      }
+      EXPECT_FALSE(iv[0].v.may_jump);
+    }
+  }
+  EXPECT_EQ(failures, 0);
+}
+
+TEST(SampledExpr, AProgramRefusesAnUnboundOrNarrowTable) {
+  Builder b;
+  const E x = b.param(0);
+  const E y = b.sampled(table(0, 1, 2, {0, 1, 2, 3}), 0, x, 1);
+  Graph bare;
+  bare.nodes = b.graph.nodes;  // no tables: a bare graph
+  std::string error;
+  const std::uint32_t out[1] = {y.id};
+  EXPECT_FALSE(Program::compile(bare, out, 1, 0, error));
+  EXPECT_NE(error.find("not bound"), std::string::npos) << error;
+  EXPECT_TRUE(Program::compile(b.graph, out, 1, 0, error)) << error;
+  const E z = b.sampled(table(0, 1, 2, {0, 1, 2, 3}), 0, x, 2);  // component 2 of 2
+  const std::uint32_t out2[1] = {z.id};
+  EXPECT_FALSE(Program::compile(b.graph, out2, 1, 0, error));
+  EXPECT_NE(error.find("component 2"), std::string::npos) << error;
+}
+
+/// The cost of one evaluation beside Add's (reported, not asserted): the value
+/// evaluator over a node of each, 10^6 points.
+TEST(SampledExpr, CostBesideAdd) {
+  std::vector<double> v(4096);
+  for (std::size_t i = 0; i < v.size(); ++i) v[i] = std::sin(double(i) * 0.01);
+  const auto t = table(0, 1, 1, v);
+  Builder b;
+  const E x = b.param(0);
+  const E s = b.sampled(t, 0, x), a = x + b.constant(0.5);
+  std::string error;
+  for (const auto& [name, e] : {std::pair{"Add", a}, std::pair{"Sampled", s}}) {
+    const std::uint32_t out[1] = {e.id};
+    auto p = Program::compile(b.graph, out, 1, 0, error);
+    ASSERT_TRUE(p) << error;
+    double sink = 0, value[1];
+    const int n = 1000000;
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < n; ++i) {
+      const double params[1] = {double(i % 1000) / 999.0};
+      p->evaluate(Point{0, {}, params}, value);
+      sink += value[0];
+    }
+    const double ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count() / n;
+    std::printf("%s: %.1f ns per evaluation (a program of 2 nodes; checksum %g)\n", name, ns, sink);
+  }
+}
+
+}  // namespace
+}  // namespace palladion::eval

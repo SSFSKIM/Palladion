@@ -1,5 +1,7 @@
 #include "palladion/eval/expr_graph.h"
 
+#include "palladion/eval/resources.h"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -32,7 +34,18 @@ Graph from_schema(const schema::ExprGraph* graph) {
     e.value = n->value();
     e.index = n->index();
     if (n->args()) e.args.assign(n->args()->begin(), n->args()->end());
+    if (n->resource()) e.resource = n->resource()->index();
     g.nodes.push_back(std::move(e));
+  }
+  return g;
+}
+
+Graph package_graph(const schema::ScenePackage& package, const PackageResources& resources) {
+  Graph g = from_schema(package.composition() ? package.composition()->expr() : nullptr);
+  for (const ExprNode& n : g.nodes) {
+    if (n.op != ExprOp::Sampled || n.resource >= resources.count || g.tables.count(n.resource)) continue;
+    if (auto t = sampled_table(resources.bytes(n.resource)))
+      g.tables.emplace(n.resource, std::make_shared<const SampledTable>(std::move(*t)));
   }
   return g;
 }
@@ -49,6 +62,7 @@ std::unique_ptr<schema::ExprGraphT> to_schema(const Graph& graph) {
     t->value = n.value;
     t->index = n.index;
     t->args = n.args;
+    if (n.resource != kNone) t->resource = std::make_unique<schema::ResourceRef>(n.resource);
     out->nodes.push_back(std::move(t));
   }
   return out;
@@ -102,6 +116,8 @@ std::string shape_error(const ExprNode& n, std::uint32_t i) {
   // NodeFacts::params counts Param indices from 1.
   if (n.op == ExprOp::Param && n.index == std::numeric_limits<std::uint32_t>::max())
     return fail("Param index " + std::to_string(n.index) + " is not representable");
+  if ((n.op == ExprOp::Sampled) != (n.resource != kNone))
+    return fail(n.op == ExprOp::Sampled ? "a sampled function names no resource" : "only a Sampled node names a resource");
   return {};
 }
 
@@ -162,6 +178,10 @@ std::vector<NodeFacts> validate(const Graph& graph, std::uint32_t input_count, s
     }
     if (n.op == ExprOp::RuntimeInput && n.index >= input_count)
       return fail(i, "runtime-input slot " + std::to_string(n.index) + " is not declared");
+    if (n.op == ExprOp::Sampled)
+      if (auto t = graph.tables.find(n.resource); t != graph.tables.end() && n.index >= t->second->dims)
+        return fail(i, "reads component " + std::to_string(n.index) + " of a sampled function of " +
+                           std::to_string(t->second->dims));
 
     // Facts.
     f.has_time = n.op == ExprOp::Time;
@@ -212,7 +232,7 @@ std::vector<NodeFacts> validate(const Graph& graph, std::uint32_t input_count, s
 
 Builder::E Builder::add(ExprNode n) {
   const std::uint64_t bits = n.op == ExprOp::Const ? std::bit_cast<std::uint64_t>(n.value) : 0;
-  auto key = std::make_tuple(int(n.op), int(n.type), n.a, n.b, n.c, bits, n.index, n.args);
+  auto key = std::make_tuple(int(n.op), int(n.type), n.a, n.b, n.c, bits, n.index, n.args, n.resource);
   auto it = memo_.find(key);
   if (it != memo_.end()) return {this, it->second};
   graph.nodes.push_back(std::move(n));
@@ -229,6 +249,10 @@ Builder::E Builder::time() { return add({.op = ExprOp::Time}); }
 Builder::E Builder::param(std::uint32_t i) { return add({.op = ExprOp::Param, .index = i}); }
 Builder::E Builder::runtime_input(std::uint32_t slot) { return add({.op = ExprOp::RuntimeInput, .index = slot}); }
 Builder::E Builder::read(std::uint32_t index) { return add({.op = ExprOp::Read, .index = index}); }
+Builder::E Builder::sampled(std::shared_ptr<const SampledTable> table, std::uint32_t resource, E x, std::uint32_t component) {
+  graph.tables[resource] = std::move(table);
+  return add({.op = ExprOp::Sampled, .a = x.id, .index = component, .resource = resource});
+}
 
 Builder::E Builder::op(ExprOp op, E a) {
   const OpRow& row = op_row(op);

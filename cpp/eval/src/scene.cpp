@@ -515,7 +515,8 @@ bool Preparer::run(std::span<const double> inputs) {
 
   // Expressions and track shapes: what the build's validation stage checked.
   if (!validate_expressions(pkg, d_) || !check_tracks(pkg, d_)) return false;
-  e_.graph = from_schema(comp_->expr());
+  e_.graph = package_graph(pkg, {[&](std::uint32_t r) { return e_.container->resource(r); },
+                                 std::uint32_t(e_.container->resources.size())});
   std::string error;
   facts_ = validate(e_.graph, std::uint32_t(slots), error);
   if (facts_.empty() && !e_.graph.nodes.empty()) return invalid(error);

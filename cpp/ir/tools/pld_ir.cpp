@@ -8,13 +8,17 @@
 //   pld-ir codes                        the diagnostics registry
 //   pld-ir ops                          the ExprIR operation table, one JSON object per op
 //   pld-ir properties                   the property table (component counts, unset values)
-//   pld-ir eval <graph>                 evaluates an ExprGraph buffer (the kernel-resource
+//   pld-ir eval <graph> [--resource i=<file>]...
+//                                       evaluates an ExprGraph buffer (the kernel-resource
 //                                       form) at the points read from stdin, one per line:
 //                                       `t=<v> i=<v>,... p=<v>,...` (any part may be left out,
 //                                       values as strtod reads them, hex floats included);
 //                                       prints every node's value per line as a hex float,
 //                                       `-` for a node a point cannot evaluate (a loop, or
 //                                       inside one). For tests and for checking an expression.
+//                                       A Sampled node's table is a package resource, which a
+//                                       bare graph lacks: give resource i as a SampledFunction
+//                                       buffer with --resource i=<file>.
 //   pld-ir keys <file.pldn> [--steps n] [--frames a:b] [--reverse] [--input v]...
 //                                       evaluates frames a..b-1 (default: the scene) under n
 //                                       shutter steps (default 1), in reverse order if asked,
@@ -33,6 +37,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -41,6 +46,7 @@
 
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/properties.h"
+#include "palladion/eval/resources.h"
 #include "palladion/eval/scene.h"
 #include "palladion/ir/build.h"
 #include "palladion/ir/container.h"
@@ -55,7 +61,7 @@ namespace {
 int usage() {
   std::fputs(
       "usage: pld-ir build <wire> -o <out.pldn> | verify <file.pldn> | hash <file> | dump <file> | codes | ops"
-      " | properties | eval <graph> | keys <file.pldn> [--steps n] [--frames a:b] [--reverse] [--input v]..."
+      " | properties | eval <graph> [--resource i=<file>]... | keys <file.pldn> [--steps n] [--frames a:b] [--reverse] [--input v]..."
       " | snapshot <file.pldn> --frame f [--steps n] [-o <out>] [--input v]...\n",
       stderr);
   return 2;
@@ -98,7 +104,7 @@ std::vector<double> numbers(std::string_view list) {
   return out;
 }
 
-int eval(const char* path) {
+int eval(const char* path, const std::vector<std::pair<std::uint32_t, std::string>>& resources) {
   std::string error;
   auto bytes = ir::read_file(path, error);
   if (!bytes) {
@@ -110,17 +116,36 @@ int eval(const char* path) {
     std::fputs("pld-ir: not an ExprGraph buffer\n", stderr);
     return 1;
   }
-  const ev::Graph graph = ev::from_schema(flatbuffers::GetRoot<palladion::schema::ExprGraph>(bytes->data()));
+  ev::Graph graph = ev::from_schema(flatbuffers::GetRoot<palladion::schema::ExprGraph>(bytes->data()));
+  // A bare graph has no package: a Sampled node's table is given as `--resource i=<file>`
+  // (a SampledFunction buffer standing for resource i).
+  for (const auto& [index, file] : resources) {
+    auto data = ir::read_file(file.c_str(), error);
+    auto table = data ? ev::sampled_table(*data) : std::nullopt;
+    if (!table) {
+      std::fprintf(stderr, "pld-ir: %s is not a sampled function a Sampled node can read%s%s\n", file.c_str(),
+                   error.empty() ? "" : ": ", error.c_str());
+      return 1;
+    }
+    graph.tables[index] = std::make_shared<const ev::SampledTable>(std::move(*table));
+  }
   const std::vector<ev::NodeFacts> facts = ev::validate(graph, 0xFFFFFFFFu, error);
   if (facts.empty() && !graph.nodes.empty()) {
     std::fprintf(stderr, "pld-ir: %s\n", error.c_str());
     return 1;
   }
-  for (const ev::ExprNode& n : graph.nodes)
+  for (const ev::ExprNode& n : graph.nodes) {
     if (n.op == ev::ExprOp::Read) {  // a read's value comes from a scene, which eval has none of
       std::fprintf(stderr, "pld-ir: a Read leaf reads a scene's evaluated state; evaluate it with keys or snapshot\n");
       return 1;
     }
+    if (n.op == ev::ExprOp::Sampled && !graph.tables.count(n.resource)) {  // a package's resource
+      std::fprintf(stderr, "pld-ir: a Sampled node reads resource %u of a package, which a bare graph has none of; "
+                           "give it with --resource %u=<file>, or evaluate the package with keys or snapshot\n",
+                   n.resource, n.resource);
+      return 1;
+    }
+  }
   std::vector<std::uint32_t> outputs;
   std::uint32_t params = 0, inputs = 0;
   for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
@@ -303,7 +328,19 @@ int main(int argc, char** argv) {
     }
     return 0;
   }
-  if (cmd == "eval" && argc == 3) return eval(argv[2]);
+  if (cmd == "eval" && argc >= 3) {
+    std::vector<std::pair<std::uint32_t, std::string>> resources;
+    for (int k = 3; k < argc; ++k) {
+      const std::string_view a = argv[k];
+      const std::size_t eq = k + 1 < argc ? std::string_view(argv[k + 1]).find('=') : std::string_view::npos;
+      if (a != "--resource" || eq == std::string_view::npos) return usage();
+      const std::string_view spec = argv[++k];
+      const auto index = integer<std::uint32_t>(std::string(spec.substr(0, eq)).c_str());
+      if (!index) return usage();
+      resources.emplace_back(*index, std::string(spec.substr(eq + 1)));
+    }
+    return eval(argv[2], resources);
+  }
   if ((cmd == "keys" || cmd == "snapshot") && argc >= 3) return frames(cmd, argc, argv);
   if (cmd == "build" && argc == 5 && std::string_view(argv[3]) == "-o") {
     auto wire = read(argv[2]);

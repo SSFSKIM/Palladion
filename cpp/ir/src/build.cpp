@@ -259,7 +259,9 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads)
   std::vector<eval::Predecessor> from;
   if (pkg.baked() && pkg.baked()->resolved_from())
     for (const schema::ResolvedFrom* r : *pkg.baked()->resolved_from()) from.push_back({r->track(), r->clip(), r->predecessor()});
-  auto bakes = eval::bake_stateful(pkg, solved_of(pkg), from, threads, diagnostics);
+  const eval::PackageResources resources{[&](std::uint32_t i) { return build.resource(i); },
+                                         std::uint32_t(build.resource_count())};
+  auto bakes = eval::bake_stateful(pkg, resources, solved_of(pkg), from, threads, diagnostics);
   if (!bakes) return false;
   std::vector<std::unique_ptr<schema::BakedTrackT>> tracks;
   for (eval::Bake& b : *bakes) {

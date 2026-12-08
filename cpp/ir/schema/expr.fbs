@@ -58,6 +58,9 @@ enum ExprOp : ushort {
   Mod = 40,          // a mod b, Python's % on floats (np.mod): fmod(a, b), exact where a and b share a sign;
                      // where fmod is nonzero with b's opposite sign, plus b, rounded once (so it can equal b);
                      // a zero result takes b's sign; NaN for b = 0 or an infinite a. A threshold op like Floor.
+  // A sampled function (C3 B2), evaluated on the CPU only.
+  Sampled = 41,      // component `index` of the SampledFunction `resource` at `a`: linear between samples,
+                     // held at the nearest end outside the domain, NaN at a NaN argument
 }
 
 /// Tuple is a Loop's type: several values that only LoopResult reads.
@@ -74,6 +77,7 @@ table ExprNode {
   value:double (id: 5);   // Const only
   index:uint (id: 6);     // RuntimeInput, Param, LoopState, Loop, LoopResult
   args:[uint] (id: 7);    // Loop only
+  resource:ResourceRef (id: 8);  // Sampled only: a SampledFunction resource
 }
 
 /// Also the root of an expression-kernel resource named by a FrameSnapshot.

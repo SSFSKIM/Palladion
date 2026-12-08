@@ -4,9 +4,11 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 
+#include "palladion/eval/expr_ops.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/schema.h"
 
@@ -18,9 +20,19 @@ namespace palladion::eval {
 std::string path_data_problem(std::span<const std::uint8_t> bytes);
 std::string sampled_function_problem(std::span<const std::uint8_t> bytes);
 std::string mesh_data_problem(std::span<const std::uint8_t> bytes);
+/// A sampled function as a Sampled expression reads it (C3 B2), stricter than a
+/// SampledCurve's: any dims >= 1, at least 2 samples, a finite domain with min < max,
+/// every sample finite.
+std::string sampled_expression_problem(std::span<const std::uint8_t> bytes);
+/// The table of bytes that pass sampled_expression_problem, or nothing.
+std::optional<SampledTable> sampled_table(std::span<const std::uint8_t> bytes);
 
 /// Every resource a Path2D or Surface source of `package` names, by those rules;
-/// adds PACKAGE_INVALID naming the node for each one that fails. `resource(i)` is
+/// adds PACKAGE_INVALID naming the node for each one that fails. Also every Sampled
+/// expression node: its resource by sampled_expression_problem and its component
+/// below the table's dims (PACKAGE_INVALID naming the expression node), and none
+/// reached from a ParametricSurface's x, y or z, which K8's pre-pass evaluates on the
+/// GPU (EXPR_SAMPLED_IN_KERNEL naming the surface and the expression node). `resource(i)` is
 /// resource i's bytes, for i below `count`.
 bool check_geometry_resources(const schema::ScenePackage& package, std::uint32_t count,
                               const std::function<std::span<const std::uint8_t>(std::uint32_t)>& resource,

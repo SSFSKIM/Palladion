@@ -255,7 +255,7 @@ void sample_baked(const schema::BakedTrackData& data, std::int64_t local, std::s
   }
 }
 
-std::optional<std::vector<Bake>> bake_stateful(const schema::ScenePackage& package,
+std::optional<std::vector<Bake>> bake_stateful(const schema::ScenePackage& package, const PackageResources& resources,
                                                std::span<const schema::SolvedInterval> solved,
                                                std::span<const Predecessor> predecessors, unsigned threads,
                                                ir::Diagnostics& diagnostics) {
@@ -274,7 +274,7 @@ std::optional<std::vector<Bake>> bake_stateful(const schema::ScenePackage& packa
   }
   if (work.empty()) return out;
 
-  const Graph graph = from_schema(comp->expr());
+  const Graph graph = package_graph(package, resources);
   std::vector<double> inputs;
   if (package.runtime_inputs())
     for (const S::RuntimeInputSlot* s : *package.runtime_inputs()) inputs.push_back(s->default_value());
