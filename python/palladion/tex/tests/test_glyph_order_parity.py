@@ -34,6 +34,7 @@ COUNT_DIFFERS = {
 # Cases whose counts agree and whose order differs (the docstring's named differences).
 ORDER_DIFFERS = {  # Manim's glyphs as indices into ours, in Manim's order
     r"x \not\in A": [0, 2, 1, 3], r"x \not= y": [0, 2, 1, 3],  # the overlaid slash and its relation exchanged
+    r"a\hspace{-.18em}B\hspace{-.76em}i": [2, 0, 1],  # ours B, i, a: the run pulled together read as a column
 }
 # Matching by position is refused where two of our glyphs lie within this distance (in
 # normalised box coordinates) of being equally near one of Manim's: the assignment could

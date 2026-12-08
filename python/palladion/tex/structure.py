@@ -74,10 +74,12 @@ rule and two exceptions:
 **Named differences from Manim's order** (`test_glyph_order_parity.py` measures them
 against the golden `tests/parity/goldens/tex_glyph_order.json`):
 
-- Overlaid pieces at one height (`\\not`, `\\cancel`): the slash and what it crosses
-  share their middle, so they go by left edge. TeX outputs the slash first; the rule
-  agrees for `\\cancel{x}`, whose stroke starts left of the letter, and not for
-  `x \\not= y`, whose slash starts inside the relation.
+- Neighbours in a run that overlap horizontally by more than the threshold are
+  ordered as a column, top to bottom, where TeX outputs them as written: a `\\not`
+  slash and its relation (`x \\not= y`, `x \\not\\in A`: their middles tie, so the
+  left edge decides and the slash, starting inside the relation, comes after it), and
+  letters pulled over each other by negative space (`a\\hspace{-.18em}B\\hspace{-.76em}i`
+  reads B, i, a). `\\cancel{x}` falls in the class and agrees by its left edge.
 - Constructs whose glyph counts differ from Manim's can agree only up to their pieces:
   brace and arrow assemblies (`\\underbrace`, `\\overbrace`, `\\xrightarrow`,
   `\\overrightarrow`), `\\boxed`, `\\neq`, `\\iint`, `\\vdots`, `vmatrix`'s bars.

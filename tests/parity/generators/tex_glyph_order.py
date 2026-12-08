@@ -92,6 +92,7 @@ CASES = [
     ("radical", r"\sqrt{x^2 + y^2}"), ("radical", r"\sqrt[n]{x}"), ("radical", r"\sqrt{\pi}"),
     # Relations overlaid by a stroke, and other overlays.
     ("overlay", r"a \neq b"), ("overlay", r"x \not\in A"), ("overlay", r"x \not= y"), ("overlay", r"\boxed{x}"),
+    ("overlay", r"a\hspace{-.18em}B\hspace{-.76em}i"),
     # Text and names in math.
     ("text", r"\text{if } x > 0"), ("text", r"\text{mass} = \rho V^3"), ("text", r"\sin \theta"),
     ("text", r"\sin^2 \theta + \cos^2 \theta = 1"), ("text", r"\ln x"), ("text", r"\mathbf{v}"),
