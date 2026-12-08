@@ -109,46 +109,66 @@ void each_clip_root(const S::Clip& clip, F&& visit) {
   }
 }
 
-/// Calls `visit(node, expression)` for every ExprGraph node a value of a node names: a
-/// property's base value, a clip on one of its tracks (a warp's map among them), an
-/// expression of its geometry.
+/// The parts of a node's evaluated state a morph's bake holds: an endpoint's points and style,
+/// and the transform that places it or the morph's parent.
+enum : std::uint8_t { kPartTransform = 1, kPartPoints = 2, kPartStyle = 4 };
+/// The part a property's value goes into; 0 for a property no bake holds (opacity, visibility,
+/// paint order, a tracker's value, an inherited stroke scale, the 3D material).
+std::uint8_t part_of(S::PropertyId p) {
+  switch (p) {
+    case S::PropertyId::Translation:
+    case S::PropertyId::Rotation:
+    case S::PropertyId::Angle:
+    case S::PropertyId::Scale: return kPartTransform;
+    case S::PropertyId::TrimStart:
+    case S::PropertyId::TrimEnd:
+    case S::PropertyId::DashOffset:
+    case S::PropertyId::Geometry: return kPartPoints;  // Geometry: a warp's map
+    case S::PropertyId::FillColor:
+    case S::PropertyId::FillOpacity:
+    case S::PropertyId::StrokeColor:
+    case S::PropertyId::StrokeOpacity:
+    case S::PropertyId::StrokeWidth: return kPartStyle;
+    default: return 0;
+  }
+}
+
+/// Calls `visit(node, part, expression)` for every ExprGraph node named by a value that goes
+/// into a part of a node (part_of): a property's base value, a clip on its track, and for the
+/// points an expression of the node's geometry.
 template <class F>
-void each_value_root(const S::Composition& comp, F&& visit) {
+void each_part_root(const S::Composition& comp, F&& visit) {
   const auto* nodes = comp.nodes();
-  auto ref = [&](std::uint32_t i, const S::ExprRef* r) {
-    if (r && r->outputs())
-      for (std::uint32_t o : *r->outputs()) visit(i, o);
-  };
-  auto value = [&](std::uint32_t i, S::Value type, const void* v) {
-    if (type == S::Value::ExprRef) ref(i, static_cast<const S::ExprRef*>(v));
-  };
   for (std::uint32_t i = 0; i < nodes->size(); ++i) {
     const S::Node& n = *nodes->Get(i);
     if (const auto* props = n.properties())
-      for (const S::Property* p : *props) value(i, p->value_type(), p->value());
+      for (const S::Property* p : *props)
+        if (const std::uint8_t part = part_of(p->id()); part && p->value_type() == S::Value::ExprRef)
+          if (const auto* outputs = static_cast<const S::ExprRef*>(p->value())->outputs())
+            for (std::uint32_t o : *outputs) visit(i, part, o);
     if (const S::Path2D* path = n.kind_as_Path2D()) {
       if (const S::ParametricCurve* c = path->source_as_ParametricCurve()) {
-        for (std::uint32_t o : {c->x(), c->y(), c->z()}) visit(i, o);
-      } else if (const S::ExprPath* e = path->source_as_ExprPath()) {
-        ref(i, e->points());
+        for (std::uint32_t o : {c->x(), c->y(), c->z()}) visit(i, kPartPoints, o);
+      } else if (const S::ExprPath* e = path->source_as_ExprPath(); e && e->points() && e->points()->outputs()) {
+        for (std::uint32_t o : *e->points()->outputs()) visit(i, kPartPoints, o);
       }
-    } else if (const S::Surface* s = n.kind_as_Surface()) {
-      if (const S::ParametricSurface* ps = s->source_as_ParametricSurface())
-        for (std::uint32_t o : {ps->x(), ps->y(), ps->z()}) visit(i, o);
     }
   }
   if (const auto* tracks = comp.tracks())
     for (const S::Track* tr : *tracks) {
       const std::uint32_t i = tr->node();
-      if (i >= nodes->size() || !tr->clips()) continue;
-      for (const S::Clip* clip : *tr->clips()) each_clip_root(*clip, [&](std::uint32_t o) { visit(i, o); });
+      const std::uint8_t part = part_of(tr->property());
+      if (i >= nodes->size() || !tr->clips() || !part) continue;
+      for (const S::Clip* clip : *tr->clips()) each_clip_root(*clip, [&](std::uint32_t o) { visit(i, part, o); });
     }
 }
 
-/// Per node, whether a runtime input reaches a value it holds, through what the value reads
-/// too. Nothing when the expression graph or a read is malformed: validate_expressions
-/// reports that.
-std::optional<std::vector<char>> holds_runtime_input(const S::ScenePackage& pkg, const S::Composition& comp) {
+/// Per node, the parts (a mask) a runtime input reaches: through a value that goes into the
+/// part, or through what that value reads, since a read carries the binding times of what it
+/// reads, by channel (reads.h). Nothing when the expression graph or a read is malformed:
+/// validate_expressions reports that.
+std::optional<std::vector<std::uint8_t>> parts_with_runtime_input(const S::ScenePackage& pkg,
+                                                                 const S::Composition& comp) {
   const Graph graph = from_schema(comp.expr());
   std::string error;
   const std::vector<NodeFacts> own =
@@ -157,32 +177,13 @@ std::optional<std::vector<char>> holds_runtime_input(const S::ScenePackage& pkg,
   ir::Diagnostics unreported;
   const auto facts = facts_through_reads(pkg, graph, own, unreported);
   if (!facts) return std::nullopt;
-  std::vector<char> out(comp.nodes()->size(), 0);
-  each_value_root(comp, [&](std::uint32_t node, std::uint32_t o) {
+  std::vector<std::uint8_t> out(comp.nodes()->size(), 0);
+  each_part_root(comp, [&](std::uint32_t node, std::uint8_t part, std::uint32_t o) {
     // Not kNone, and in range (validate_expressions' to report otherwise).
-    if (o < facts->size() && (*facts)[o].has_runtime_input) out[node] = 1;
+    if (o < facts->size() && (*facts)[o].has_runtime_input) out[node] |= part;
   });
   return out;
 }
-
-/// What each node reaches (reads.h NodeReach), each asked once: morphs share parents and
-/// endpoints.
-class Reach {
- public:
-  Reach(const NodeReach& reach, ir::Diagnostics& d) : reach_(reach), d_(d) {}
-  /// Sorted, without `node`. Null, with NodeReach's PACKAGE_INVALID, for a node the package
-  /// does not hold: what asked is refused.
-  const std::vector<std::uint32_t>* of(std::uint32_t node) {
-    auto it = cache_.find(node);
-    if (it == cache_.end()) it = cache_.emplace(node, reach_.reached(node, d_)).first;
-    return it->second ? &*it->second : nullptr;
-  }
-
- private:
-  const NodeReach& reach_;
-  ir::Diagnostics& d_;
-  std::map<std::uint32_t, std::optional<std::vector<std::uint32_t>>> cache_;
-};
 
 /// Each node's children. Parents precede children (facts_through_reads checks it).
 std::vector<std::vector<std::uint32_t>> children_of(const S::Composition& comp) {
@@ -322,41 +323,40 @@ class SampleReach {
   std::map<std::tuple<std::uint32_t, std::int64_t, bool>, std::vector<std::uint32_t>> cache_;
 };
 
-/// RUNTIME_INPUT_IN_BAKED_SINK for each morph whose bake a runtime input reaches (root I1):
-/// one held by a value of its source, its target or its parent, or of a node one of them
-/// reaches.
+/// RUNTIME_INPUT_IN_BAKED_SINK for each morph whose bake holds a value a runtime input reaches
+/// (root I1): the points or the style of its source or target, or a transform that places
+/// one of them or the morph's parent (the node's own and its ancestors'). A runtime input
+/// elsewhere on those nodes is not baked.
 bool check_binding_times(const S::ScenePackage& pkg, const S::Composition& comp,
                          std::span<const std::uint32_t> morphs, ir::Diagnostics& d) {
   if (!pkg.runtime_inputs() || pkg.runtime_inputs()->size() == 0 || morphs.empty()) return true;
   // A package whose expressions or reads do not validate is validate_expressions' to refuse,
   // after this stage: nothing is said of it here.
-  const std::optional<std::vector<char>> input = holds_runtime_input(pkg, comp);
-  if (!input) return true;
-  ir::Diagnostics unreported;
-  const std::optional<NodeReach> node_reach = NodeReach::of(pkg, unreported);
-  if (!node_reach) return true;
-  Reach reach(*node_reach, d);
+  const std::optional<std::vector<std::uint8_t>> parts = parts_with_runtime_input(pkg, comp);
+  if (!parts) return true;
   bool ok = true;
   for (std::uint32_t node : morphs) {
     const auto roots = bake_roots(comp, node);
-    for (std::size_t k = 0; k < roots.size(); ++k) {
-      if (roots[k] < 0) continue;
-      const std::uint32_t root = std::uint32_t(roots[k]);
-      const auto* reached = reach.of(root);
-      if (!reached) return false;
-      std::string through;
-      if (!(*input)[root]) {
-        const auto hit =
-            std::find_if(reached->begin(), reached->end(), [&](std::uint32_t x) { return (*input)[x] != 0; });
-        if (hit == reached->end()) continue;
-        through = ", through " + name_of(comp, *hit) + ", which it reaches";
+    bool found = false;
+    for (std::size_t k = 0; k < roots.size() && !found; ++k) {
+      // An endpoint's points, style and transform; of every node above it, and of the
+      // morph's parent, the transform.
+      std::uint8_t held = k < 2 ? kPartPoints | kPartStyle | kPartTransform : kPartTransform;
+      for (std::int64_t x = roots[k]; x >= 0 && !found; x = comp.nodes()->Get(std::uint32_t(x))->parent()) {
+        const std::uint8_t hit = (*parts)[std::size_t(x)] & held;
+        held = kPartTransform;
+        if (!hit) continue;
+        const char* what = hit & kPartPoints ? "points" : hit & kPartStyle ? "style" : "transform";
+        const std::string where =
+            x == roots[k] ? std::string("'s ") + what + " depend"
+                          : ", under " + name_of(comp, std::uint32_t(x)) + " whose transform depends,";
+        ok = report(d, ir::code("RUNTIME_INPUT_IN_BAKED_SINK"), comp, node,
+                    name_of(comp, node) + ": a Morph is baked at build, but its " + kRootNames[k] + " " +
+                        name_of(comp, std::uint32_t(roots[k])) + where + " on a runtime input. Make the points, " +
+                        "style and transform it morphs " + (k == 0 ? "from" : k == 1 ? "to" : "in") +
+                        " independent of the runtime input.");
+        found = true;  // one diagnostic per morph
       }
-      ok = report(d, ir::code("RUNTIME_INPUT_IN_BAKED_SINK"), comp, node,
-                  name_of(comp, node) + ": a Morph is baked at build, but its " + kRootNames[k] + " " +
-                      name_of(comp, root) + " depends on a runtime input" + through +
-                      ". Make the points, style and transform it morphs " + (k == 0 ? "from" : k == 1 ? "to" : "in") +
-                      " independent of the runtime input.");
-      break;  // one diagnostic per morph
     }
   }
   return ok;

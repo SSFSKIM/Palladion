@@ -22,8 +22,9 @@
 // draws nothing, and leaves the five the node's own values. Trim, dash and warps of the morph
 // node apply to the result.
 //
-// Baked, so no runtime input may reach it (root I1): check_morphs refuses one anywhere in what
-// the endpoints' points, styles and transforms reach, and in what places the morph's parent.
+// Baked, so no runtime input may reach it (root I1): check_morphs refuses one in what the
+// endpoints' points, styles and transforms are computed from, and in what places the morph's
+// parent.
 // Morphs bake in the order of what their endpoints reach (plan_morphs), each level on an
 // evaluator of the package with the earlier levels baked; a morph not baked yet has no
 // geometry there, and the order guarantees nothing sampled reads one.
@@ -44,8 +45,13 @@ namespace palladion::eval {
 /// morph whose source, target or interval does not exist, whose rule is unknown or whose
 /// path arc is not finite, an endpoint without control points of its own (named by kind),
 /// and a Baked.morphs that is not sorted by node, one bake per Morph node. MORPH_ENDPOINT: an
-/// endpoint that is itself a Morph. RUNTIME_INPUT_IN_BAKED_SINK: a runtime input in a value
-/// of an endpoint, of the morph's parent, or of a node either reaches (reads.h NodeReach).
+/// endpoint that is itself a Morph. RUNTIME_INPUT_IN_BAKED_SINK: a runtime input that
+/// reaches a value the bake holds: an endpoint's points (its geometry's expressions, trim,
+/// dash offset, warps), its fill and stroke, or a transform property of an endpoint, of the
+/// morph's parent or of a node above either; directly, or through what such a value reads
+/// (reads.h: a read carries the binding times of what it reads, a captured one at every
+/// instant, since this runs before the solve). A runtime input in a value the bake does not
+/// hold (opacity, visibility, a tracker nothing baked reads) is no refusal.
 bool check_morphs(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
 /// The order morphs bake in: `levels[k]` holds the Morph nodes (ascending) that wait only for

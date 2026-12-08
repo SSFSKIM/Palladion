@@ -710,6 +710,61 @@ TEST(Morph, ARuntimeInputInAnythingBakedIsRefused) {
          s.base(g, P::Angle, expr({s.slider("k").id}));
          return g;
        }},
+      // What the bake does not hold may follow a runtime input: opacity and visibility, on the
+      // endpoints, on the morph's parent and above them, and a tracker nothing baked reads.
+      {"the opacity of the morph's parent", false,
+       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
+         shapes(s, a, z);
+         const auto g = s.group();
+         s.base(g, P::Opacity, expr({s.slider("k").id}));
+         return g;
+       }},
+      {"the translation of the morph's parent", true,
+       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
+         shapes(s, a, z);
+         const auto g = s.group();
+         s.base(g, P::Translation, expr({s.slider("k").id, s.b.constant(0).id, s.b.constant(0).id}));
+         return g;
+       }},
+      {"the endpoints' opacity and visibility, and an ancestor's", false,
+       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
+         const auto g = s.group();
+         s.base(g, P::Opacity, expr({s.slider("k").id}));
+         shapes(s, a, z, g);
+         s.base(a, P::Visible, expr({s.slider("k").id}));
+         s.tween(z, P::Opacity, 0, constant({0}), expr({s.slider("k").id}));
+         return 0u;
+       }},
+      {"a tracker the target's opacity reads", false,
+       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
+         shapes(s, a, z);
+         const auto t = tracker(s);
+         s.base(t, P::Value, expr({s.slider("k").id, s.b.constant(0).id}));
+         s.base(z, P::Opacity, expr({read(s, t, C::Property, 0, P::Value).id}));
+         return 0u;
+       }},
+      {"a node read for its place, whose opacity is driven", false,
+       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
+         shapes(s, a, z);
+         const auto g = s.group();
+         s.base(g, P::Opacity, expr({s.slider("k").id}));
+         s.base(z, P::Translation, expr({read(s, g, C::World, 12).id, s.b.constant(0).id, s.b.constant(0).id}));
+         return 0u;
+       }},
+      {"a node read for its place, whose place is driven", true,
+       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
+         shapes(s, a, z);
+         const auto g = s.group();
+         s.base(g, P::Translation, expr({s.slider("k").id, s.b.constant(0).id, s.b.constant(0).id}));
+         s.base(z, P::Translation, expr({read(s, g, C::World, 12).id, s.b.constant(0).id, s.b.constant(0).id}));
+         return 0u;
+       }},
+      {"the source's trim", true,
+       [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
+         shapes(s, a, z);
+         s.base(a, P::TrimEnd, expr({s.slider("k").id}));
+         return 0u;
+       }},
       {"a node the target reads", true,
        [&](Package& s, std::uint32_t& a, std::uint32_t& z) {
          shapes(s, a, z);
