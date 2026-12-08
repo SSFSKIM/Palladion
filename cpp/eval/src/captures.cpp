@@ -114,6 +114,7 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
       split(roots_of(sc), &clip.live, &clip.captured);
       tr.clips.push_back(std::move(clip));
     }
+    tr.index = ClipIndex::of(tr.clips);
     tracks_.push_back(std::move(tr));
   }
 }
@@ -135,36 +136,19 @@ void ClipGraph::in_force(std::uint32_t t, const Leave& leave, const Memo* reader
     if (c.from_current) needs->push_back({Memo::Kind::Start, t, k});
     if (c.captures()) needs->push_back({Memo::Kind::Capture, t, k});
   };
-  std::int32_t active = -1, held = -1;
-  for (std::uint32_t k = 0; k < tr.clips.size(); ++k) {
-    const Clip& c = tr.clips[k];
-    if (!c.absolute || left_out(k)) continue;
-    if (c.start <= at && at < c.end) {
-      active = std::int32_t(k);
-    } else if (c.end <= at) {
-      const Clip* h = held >= 0 ? &tr.clips[std::size_t(held)] : nullptr;
-      if (!h || c.end > h->end || (c.end == h->end && c.start >= h->start)) held = std::int32_t(k);
-    }
-  }
-  if (active < 0 && held >= 0 && ties) {  // another ended clip as late as the one held: no order between them
-    const Clip& h = tr.clips[std::size_t(held)];
-    for (std::uint32_t k = 0; k < tr.clips.size(); ++k) {
-      const Clip& c = tr.clips[k];
-      if (std::int32_t(k) != held && c.absolute && !left_out(k) && c.end == h.end && c.start == h.start) {
-        ties->push_back({t, k, std::uint32_t(held)});
-        break;
-      }
-    }
-  }
+  const ClipIndex::Selection sel = tr.index.select(tr.clips, at, left_out);
+  const std::int32_t active = sel.active, held = sel.held;
+  if (active < 0 && sel.tie >= 0 && ties)  // another ended clip as late as the one held: no order between them
+    ties->push_back({t, std::uint32_t(sel.tie), std::uint32_t(held)});
   if (active >= 0)
     active_clip(std::uint32_t(active));
   else if (held >= 0 && needs)
     needs->push_back({Memo::Kind::End, t, std::uint32_t(held)});
   else if (held < 0)
     reads.insert(reads.end(), tr.base_live.begin(), tr.base_live.end());
-  for (std::uint32_t k = 0; k < tr.clips.size(); ++k) {
+  for (std::uint32_t k : tr.index.additive) {
     const Clip& c = tr.clips[k];
-    if (c.absolute || at < c.start || left_out(k)) continue;
+    if (at < c.start || left_out(k)) continue;
     if (at < c.end)
       active_clip(k);
     else if (needs)

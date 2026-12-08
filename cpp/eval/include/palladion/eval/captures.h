@@ -32,6 +32,7 @@
 // instant, among its steps: steps that capture or read one another. The build
 // refuses one as EXPR_READ_CYCLE (check_captures), naming its nodes and frame.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -57,6 +58,66 @@ struct Memo {
   std::uint32_t track = 0, clip = 0;
 };
 
+/// A track's clips sorted for selection at an instant, the rule of track_value
+/// (scene.cpp): the absolute clip that spans t, else the latest absolute clip that
+/// ended by t (by end, then start, then index), skipping the clips `left_out` names;
+/// and the additive clips. Absolute clips of positive length on one track do not
+/// overlap (PROPERTY_CONFLICT), so each lookup is a binary search.
+struct ClipIndex {
+  std::vector<std::uint32_t> by_start;  // absolute, positive length: by start
+  std::vector<std::uint32_t> by_end;    // absolute: by (end, start, index)
+  std::vector<std::uint32_t> additive;  // by index
+
+  template <class Clips>
+  static ClipIndex of(const Clips& clips) {
+    ClipIndex out;
+    for (std::uint32_t k = 0; k < clips.size(); ++k) {
+      if (!clips[k].absolute) {
+        out.additive.push_back(k);
+        continue;
+      }
+      out.by_end.push_back(k);
+      if (clips[k].end > clips[k].start) out.by_start.push_back(k);
+    }
+    std::sort(out.by_start.begin(), out.by_start.end(),
+              [&](std::uint32_t a, std::uint32_t b) { return clips[a].start < clips[b].start; });
+    std::sort(out.by_end.begin(), out.by_end.end(), [&](std::uint32_t a, std::uint32_t b) {
+      return std::tuple(clips[a].end, clips[a].start, a) < std::tuple(clips[b].end, clips[b].start, b);
+    });
+    return out;
+  }
+
+  struct Selection {
+    std::int32_t active = -1, held = -1;
+    std::int32_t tie = -1;  // with no active clip, another clip held as late as `held`
+  };
+  template <class Clips, class LeftOut>
+  Selection select(const Clips& clips, std::int64_t t, LeftOut&& left_out) const {
+    Selection out;
+    auto s = std::upper_bound(by_start.begin(), by_start.end(), t,
+                              [&](std::int64_t x, std::uint32_t k) { return x < clips[k].start; });
+    if (s != by_start.begin()) {
+      const std::uint32_t k = *std::prev(s);
+      if (t < clips[k].end && !left_out(k)) out.active = std::int32_t(k);
+    }
+    auto e = std::upper_bound(by_end.begin(), by_end.end(), t,
+                              [&](std::int64_t x, std::uint32_t k) { return x < clips[k].end; });
+    while (e != by_end.begin()) {
+      const std::uint32_t k = *--e;
+      if (left_out(k)) continue;
+      if (out.held < 0) {
+        out.held = std::int32_t(k);
+        continue;
+      }
+      const auto& h = clips[std::size_t(out.held)];
+      if (clips[k].end != h.end || clips[k].start != h.start) break;
+      out.tie = std::int32_t(k);
+      break;
+    }
+    return out;
+  }
+};
+
 /// The clips of a package as captures see them: spans, predecessors, and the reads
 /// of each clip's expressions, with the order of evaluation's steps.
 class ClipGraph {
@@ -76,6 +137,7 @@ class ClipGraph {
     schema::PropertyId property = schema::PropertyId::Translation;
     std::vector<Clip> clips;
     std::vector<std::uint32_t> base_live;  // the live reads of the property's base value
+    ClipIndex index;
   };
 
   /// From a package whose expressions validated (`graph` its expressions, `steps`

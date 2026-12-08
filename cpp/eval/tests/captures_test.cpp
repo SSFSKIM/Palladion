@@ -757,14 +757,14 @@ TEST(Captures, EndValuesAgreeEverywhere) {
 // fresh evaluator's first frame inside the last clip against a later frame. Run by
 // hand: --gtest_also_run_disabled_tests --gtest_filter='*ShardCost*'.
 TEST(Captures, DISABLED_ShardCost) {
-  for (std::uint32_t n : {50u, 200u, 800u}) {
+  for (std::uint32_t n : {50u, 200u, 800u, 3000u, 20000u}) {
     auto s = chain(n, 4);
     auto built = build(*s);
     ASSERT_TRUE(built);
     const std::int64_t last = std::int64_t(n - 1) * 4 + 2;
     using clock = std::chrono::steady_clock;
     double first = 0, later = 0;
-    const int reps = 5;
+    const int reps = n > 1000 ? 1 : 5;
     for (int r = 0; r < reps; ++r) {
       auto e = evaluator(*built);
       ASSERT_TRUE(e);

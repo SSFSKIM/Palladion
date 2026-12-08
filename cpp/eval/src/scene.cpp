@@ -1048,6 +1048,7 @@ bool Preparer::tracks() {
       }
       out.clips.push_back(std::move(ce));
     }
+    out.index = ClipIndex::of(out.clips);
     if (!clip_ends(out, preds, tr.node(), tr.property())) return false;
   }
   return true;
@@ -1226,17 +1227,9 @@ void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const Value
                  EvaluatedScene& scene, const Activation& activation, Vec4& out) {
   const std::span<double> reads = scene.reads;
   const std::uint32_t dims = tr.components;
-  std::int32_t active = -1, held = -1;
-  for (std::uint32_t k = 0; k < tr.clips.size(); ++k) {
-    const ClipEval& c = tr.clips[k];
-    if (!c.absolute || activation.leaves_out(c)) continue;
-    if (c.start <= t && t < c.end)
-      active = std::int32_t(k);
-    else if (c.end <= t) {
-      const ClipEval* h = held >= 0 ? &tr.clips[std::size_t(held)] : nullptr;
-      if (!h || c.end > h->end || (c.end == h->end && c.start >= h->start)) held = std::int32_t(k);
-    }
-  }
+  const ClipIndex::Selection sel =
+      tr.index.select(tr.clips, t, [&](std::uint32_t k) { return activation.leaves_out(tr.clips[k]); });
+  const std::int32_t active = sel.active, held = sel.held;
   if (active >= 0) {
     e.take_in_force(tr, &tr.clips[std::size_t(active)], scene);
     clip_value(e, tr, tr.clips[std::size_t(active)], t, reads, out);
@@ -1246,8 +1239,9 @@ void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const Value
     e.take_in_force(tr, nullptr, scene);
     read(base, t, e.inputs, reads, dims, out);
   }
-  for (const ClipEval& c : tr.clips) {
-    if (c.absolute || t < c.start || activation.leaves_out(c)) continue;
+  for (std::uint32_t k : tr.index.additive) {
+    const ClipEval& c = tr.clips[k];
+    if (t < c.start || activation.leaves_out(c)) continue;
     Vec4 add{};
     if (t < c.end) {
       e.take_in_force(tr, &c, scene);

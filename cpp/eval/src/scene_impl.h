@@ -100,6 +100,7 @@ struct TrackEval {
   S::PropertyId property = S::PropertyId::Translation;
   std::uint32_t components = 0;
   std::vector<ClipEval> clips;
+  ClipIndex index;  // of `clips`
 };
 
 /// An ExprIR surface as a kernel resource (snapshot.fbs KernelGeometry).
