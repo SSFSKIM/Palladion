@@ -155,19 +155,34 @@ class AnimationBuilder(Animation):
         return [h for h, joins in last.values() if joins], [h for h, joins in last.values() if not joins]
 
     def _copy_tree(self, made: dict):
-        """A copy with the same values and its own recorded edits: the chain's calls made
-        again on a builder of the same handle, so an edit of the copy leaves this one."""
+        """A copy with the same values and its own recorded edits: each view copied with
+        what it recorded (operations, paints, values), its references to the chain's other
+        views mapped to their copies, so an edit of the copy leaves this one, and a later
+        change of an argument the author passed reaches neither."""
         new = super()._copy_tree(made)
-        fresh = type(self)(self.mobjects[0])
-        for name, args, kwargs in self._calls:
-            getattr(fresh, name)(*args, **kwargs)
-        for k in ("_views", "_calls", "_layout_calls", "_edits_family"):
-            new.__dict__[k] = fresh.__dict__[k]
-        new.__dict__.pop("_order", None)
-        if "_order" in fresh.__dict__:
-            new.__dict__["_order"] = fresh.__dict__["_order"]
-        new._views.builder = new
-        new._adopted = None
+        old = self._views
+        vs = _Views(captured=old.captured, builder=new)
+        fresh = {id(v): object.__new__(type(v)) for v in old.views.values()}
+
+        def remap(x):
+            if isinstance(x, _View) and id(x) in fresh:
+                return fresh[id(x)]
+            if type(x) is list:
+                return [remap(y) for y in x]
+            if type(x) is tuple:
+                return tuple(remap(y) for y in x)
+            if type(x) is dict:
+                return {k: remap(y) for k, y in x.items()}
+            return x
+
+        for key, v in old.views.items():
+            nv = fresh[id(v)]
+            nv.__dict__.update({k: vs if k == "_vs" else remap(val) for k, val in v.__dict__.items()})
+            vs.views[key] = nv
+        new.__dict__.update(_views=vs, _calls=list(self._calls), _layout_calls=list(self._layout_calls),
+                            _adopted=None)
+        if "_order" in self.__dict__:
+            new.__dict__["_order"] = list(self._order)
         new.__dict__.pop("_members_before", None)
         return new
 
@@ -594,7 +609,7 @@ class _View:
     def _get_paint(self, name: str):
         if name in self._paint:
             v = self._paint[name]
-            return v / STROKE_WIDTH_UNIT if name == "stroke_width" and isinstance(v, float) else v
+            return v * (1 / STROKE_WIDTH_UNIT) if name == "stroke_width" else v  # recorded in engine units
         if not self._paints():
             return self._style[name]
         if name.endswith("color"):

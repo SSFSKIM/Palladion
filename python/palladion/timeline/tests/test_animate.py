@@ -1290,3 +1290,21 @@ def test_a_scale_of_the_strokes_counts_as_an_edit_of_the_family() -> None:
     assert not square().animate.scale(2.0)._edits_family
     with pytest.raises(TypeError, match="scale_stroke"):
         PosedContainer().animate.scale(2.0, scale_stroke=True)  # not a vector handle, as in Manim
+
+
+# -- review-code high, second round (3df0d125) ----------------------------------------------------
+def test_chained_stroke_scales_keep_the_widths_units() -> None:
+    sq = square().set_stroke(BLUE, width=4)
+    pl = played([sq], sq.animate(rate_func=linear).scale(2.0, scale_stroke=True).scale(2.0, scale_stroke=True))
+    w0, w30 = (pl.prop(sq, P.StrokeWidth, f)[0] for f in (0, 30))
+    assert w30 / w0 == pytest.approx(4.0)
+
+
+def test_a_copied_builder_copies_what_was_recorded_not_the_arguments_later_values() -> None:
+    sq = square()
+    v = np.array([1.0, 0.0, 0.0])
+    a = sq.animate(rate_func=linear).shift(v)
+    v[:] = [0.0, 1.0, 0.0]
+    b = a.copy()
+    pl = played([sq], a, b).watch(sq)
+    np.testing.assert_allclose(pl.points(sq, 60), pl.local[id(sq)] + 2 * C.RIGHT, atol=1e-12)
