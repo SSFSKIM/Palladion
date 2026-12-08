@@ -613,6 +613,13 @@ def test_a_move_through_a_layouts_slots_is_refused(fake) -> None:
     Flex(InWorld(held_eq, line))  # both in one slot, under the transform they share
     held_eq.add(line)
     assert line.node.parent is held_eq.node
+    placed, tick = MathTex("c"), _tick()
+    placed.add(tick)
+    Flex(placed)
+    before = tick._points.copy()
+    with pytest.raises(ValueError, match="slots of a layout.*remove it from the equation before the equation goes"):
+        placed.remove(tick)  # the advice names the removal, not an add that was already made
+    assert tick.node.parent is placed.node and np.array_equal(tick._points, before)
 
 
 def test_the_plane_test_reads_only_what_couples_the_plane_with_z(fake) -> None:

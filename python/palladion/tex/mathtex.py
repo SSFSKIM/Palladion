@@ -48,7 +48,7 @@ mobject)`); a part or glyph of another equation (`VGroup(recipient, donor[0])`);
 equation's own glyph or part removed or left out of an assignment (hide it with
 `set_opacity(0)`, or leave it out of a later animation with a `VGroup` of the parts
 wanted or a selection); a move through a layout's slots (add the mobject to the
-equation before the equation goes into the layout) or out of the picture plane (keep
+equation, or remove it, before the equation goes into the layout) or out of the picture plane (keep
 the mobject beside the equation in a `VGroup`, or add it before the equation is placed
 under that owner).
 
@@ -499,9 +499,10 @@ class SingleStringMathTex(Typeset):
             below = (up_src[:_index(up_src, shared)] + up_dst[:_index(up_dst, shared)]
                      + ([shared] if isinstance(shared, LayoutOwner) else []))
             if any(isinstance(o, LayoutOwner) for o in below):
+                change = "add the mobject to the equation" if dst is self else "remove it from the equation"
                 raise ValueError(f"{what}: {h!r} would move between the slots of a layout, or through one, and a "
-                                 "layout places its items only at build: add the mobject to the equation before the "
-                                 "equation goes into the layout")
+                                 f"layout places its items only at build: {change} before the equation goes into "
+                                 "the layout")
             plans.append((h, src, dst, shared))
         saved = []
         try:
@@ -608,18 +609,6 @@ class SingleStringMathTex(Typeset):
         if len(colors) > 1:
             self._declare()  # Manim grades the colours across the glyphs
         return super().set_submobject_colors_by_gradient(*colors)
-
-    def __bool__(self) -> bool:
-        """Whether it has members, as `len` says, without declaring its glyphs to count
-        them: a `SingleStringMathTex` not yet declared counts as having them when its
-        source has any non-space byte. (The kernel truth-tests a handle in the middle of
-        a settlement, `membership._first`; a declaration there would change what that
-        settlement already computed.)"""
-        if self._glyphs is not None:
-            return bool(self.split())
-        if self._PARTS:
-            return bool(self._parts) or bool(self._submobjects)
-        return bool(self._submobjects) or any(not c.isspace() for c in self._source.source)
 
     def split(self) -> list:
         if self._glyphs is None:
