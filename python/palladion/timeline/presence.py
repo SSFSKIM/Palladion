@@ -14,7 +14,8 @@ instant merged in Manim's order (what ends, then what begins).
 node's latest placement at or before the frame. A placement is what `scene.add` put on
 screen (in its order), an introduction (again, or of what is on screen: Manim's `add`
 moves it to the top), a bring to front or back (`Item.places`); a morph's target takes its
-source's rank. Ranks never depend on a pin's value or on solved times. The root's children
+source's rank. The scene's foreground mobjects paint above the rest of their `z_index`.
+Ranks never depend on a pin's value or on solved times. The root's children
 are in the order of first placement; where a node is placed twice, ranks are written into
 `z_index` (`placement_ranks`). Named differences: a later member of a `Succession` inside
 a group keeps its tree place (Manim sets it up when it becomes active, above the group's
@@ -297,11 +298,13 @@ class PresenceMixin:
                     "of equal z_index is written into z_index, which an expression's value would cross. Give it a "
                     "number, or introduce each node once")
             z[nid] = float(v.value if isinstance(v, X.Expr) else v)
-        index = {v: k for k, v in enumerate(sorted(set(z.values())))}
+        fg = self.foreground()  # above the rest of their z_index: a band of their own
+        band = {nid: (z[nid], nid in fg) for nid in z}
+        index = {v: k for k, v in enumerate(sorted(set(band.values())))}
         width = len(placements) + 1
 
         def offset(nid):
-            return index[z[nid]] * width
+            return index[band[nid]] * width
 
         for nid, writes in ranks.items():
             n = nodes[nid]
@@ -435,7 +438,20 @@ class PresenceMixin:
                 src = after[id(t)]
                 order.insert(next(i for i, x in enumerate(order) if x is src) + 1, t)
             targets = [t for t in targets if not any(t is r for r in ready)]
-        root.children[:] = order
+        fg = self.foreground()
+        root.children[:] = [c for c in order if id(c) not in fg] + [c for c in order if id(c) in fg]
+
+    def foreground(self) -> set[int]:
+        """Ids of the top nodes of the scene's foreground mobjects (Manim's: painted above
+        the rest of their z_index, whatever is added or introduced later)."""
+        from palladion.mobject.handle import family_nodes
+
+        out = set()
+        for n in family_nodes(self.s.foreground_mobjects, "Scene.add_foreground_mobjects"):
+            while n.parent is not None and n.parent is not self.core.root:
+                n = n.parent
+            out.add(id(n))
+        return out
 
     def never_on_screen(self) -> None:
         from palladion.core import Tracker

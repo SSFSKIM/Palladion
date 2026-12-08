@@ -411,3 +411,55 @@ def test_a_rate_func_of_plain_arithmetic_traces(pld_ir) -> None:
     assert pld_ir.build(s).returncode == 0
     assert _opacity(pld_ir, 15) == pytest.approx(0.5, abs=1e-6)
     assert _opacity(pld_ir, 6) == pytest.approx(0.2 * 0.2 * 2.6, abs=1e-6)
+
+
+def test_a_copy_of_an_item_is_a_new_item_on_the_same_mobjects() -> None:
+    """Manim's `Animation.copy`: the same values with an identity of its own, so a copy
+    is placed on the timeline as a second leaf; it animates the same handles."""
+    a = square("a")
+    fade = FadeIn(a, run_time=2).at(1.0)
+    twin = fade.copy()
+    assert twin is not fade and twin.mobjects == fade.mobjects and twin.mobjects[0] is a
+    assert (twin.length, twin._at) == (fade.length, fade._at)
+    seq = Sequential(fade, Wait(1))
+    other = seq.copy()
+    assert other.items[0] is not fade and other.items[0].mobjects[0] is a and len(other.items) == 2
+    seq.add(Wait(2))
+    assert len(other.items) == 2
+
+
+def test_a_copied_groups_anchors_point_inside_the_copy_and_outside_stay() -> None:
+    outside = Wait(3)
+    a = Wait(1)
+    g = Sequential(a, Wait(2).at(a.end), Wait(1).at(outside.start))
+    c = g.copy()
+    assert c.items[1]._at.item is c.items[0] and c.items[1]._at.which == "end"
+    assert c.items[2]._at.item is outside
+    s = Scene()
+    s.timeline = Sequential(outside, c)
+    s.to_wire()
+
+
+def test_manims_animation_settings_keep_their_names() -> None:
+    from palladion.rate import linear
+
+    a = square("a")
+    fade = FadeIn(a).set_rate_func(linear)
+    assert fade.rate_func is linear and fade.mobject is a and Wait(1).mobject is None
+    FadeIn.set_default(run_time=3)
+    try:
+        assert FadeIn(a).run_time == 3 and FadeIn(a, run_time=1).run_time == 1
+    finally:
+        FadeIn.set_default()
+    assert FadeIn(a).run_time == 1
+
+
+def test_a_mobject_class_default_is_set_and_restored() -> None:
+    from palladion.mobject import VMobject
+
+    VMobject.set_default(stroke_width=9)
+    try:
+        assert VMobject().get_stroke_width() == 9
+    finally:
+        VMobject.set_default()
+    assert VMobject().get_stroke_width() != 9

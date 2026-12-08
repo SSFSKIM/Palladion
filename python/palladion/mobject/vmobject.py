@@ -1,10 +1,11 @@
 """`VMobject`: a path that holds Manim's cubic control points (C3 AD2, AD4; the `path` family).
 
-Ported from `manim/mobject/types/vectorized_mobject.py` of Manim CE 0.20.1 (MIT,
-licence in MANIM-LICENSE.txt beside this file): the point-building methods, their
-curve segmentation (four points per cubic curve, subpaths split where a curve does
-not start where the last ended), the reads of curves, anchors and subpaths, and how
-Cairo draws the points (`Camera.set_cairo_context_path`), operation for operation.
+Ported from `manim/mobject/types/vectorized_mobject.py` of Manim CE 0.20.1 (MIT: the
+licences of 3Blue1Brown and of the Manim Community developers, MANIM-LICENSE.txt and
+MANIM-LICENSE.community.txt beside this file): the point-building methods, their curve
+segmentation (four points per cubic curve, subpaths split where a curve does not start
+where the last ended), the reads of curves, anchors and subpaths, and how Cairo draws
+the points (`Camera.set_cairo_context_path`), operation for operation.
 
 The base state (Z4, settled before M2) is Manim's control points as a constant n×3
 array plus a translation, the node's, which may be an `Expr`. While the translation
@@ -17,7 +18,7 @@ which lands with V1's schema.
 The node is a core `Path` whose verbs and 2D points are written from the control
 points on every edit: a move to each subpath's start, a cubic per curve, and a close
 where a subpath ends where it began, as Cairo is told. Reading `points` gives the
-constant array; assigning it is a Manim idiom (M4's diagnostic).
+constant array; assigning it is a Manim idiom (`MANIM_IDIOM`, compat/).
 
 **How a class declares itself (Z4).** A shape class subclasses `VMobject`, passes its
 style defaults to `super().__init__` as Manim's classes do, and builds its points
@@ -32,6 +33,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from palladion.compat import idioms
 from palladion.core import Path
 from palladion.ir import schema_fb as fb
 from palladion.theme import constants as C
@@ -41,9 +43,10 @@ from palladion.theme.default import current_theme
 from . import manim_math as mm
 from .frame import add, affine_vector, linear_of
 from .handle import Mobject
+from .membership import member_read, owner_of, scene_affine, to_scene
 from .placement import _stack
 from .vector import VectorFamily
-from .values import as_point, fold, point, split_constant
+from .values import as_point, fold, is_expr, pack, point, split_constant, static
 
 V = fb.PathVerb
 _NONE3 = (None, None, None)
@@ -99,6 +102,23 @@ class VMobject(VectorFamily, Mobject):
     def n_points_per_curve(self) -> int:
         return self.n_points_per_cubic_curve
 
+    def get_unit_normal(self):
+        """OpenGL VMobject's: the unit normal of the polygon of the curves' end anchors,
+        by the right-hand rule; OUT for fewer than three points, and for a polygon with
+        no area the normal of its first two edges (Manim's fallbacks)."""
+        p = self.points
+        if len(p) < 3:
+            return mm.OUT.copy()
+        n = self.n_points_per_curve
+        p0, p1 = p[0::n], p[n - 1::n]
+        area = 0.5 * pack([sum((p0[:, 1] + p1[:, 1]) * (p1[:, 2] - p0[:, 2])),
+                           sum((p0[:, 2] + p1[:, 2]) * (p1[:, 0] - p0[:, 0])),
+                           sum((p0[:, 0] + p1[:, 0]) * (p1[:, 1] - p0[:, 1]))])
+        length = sum(c * c for c in area) ** 0.5
+        if length > 0:
+            return area / length
+        return mm.get_unit_normal(p[1] - p[0], p[2] - p[1])
+
     # -- the base state ----------------------------------------------------------------
     # The node's properties are the state at every moment: an author may set its
     # translation, turn or scale directly. A read maps the control points through them
@@ -135,10 +155,14 @@ class VMobject(VectorFamily, Mobject):
             node.translation = tuple(0.0 if e is None else e for e in T)
 
     def _fold(self) -> None:
-        """Before an edit: the node's constant transform goes into the points."""
+        """Before an edit: the node's constant transform goes into the points (not for a
+        layout container's item, whose node keeps its offset and turn: `_points` writes
+        through them)."""
         from .handle import _guard_edit
 
         _guard_edit(self)  # every edit folds first: refused before anything changes
+        if self._in_layout():
+            return
         A, _ = self._view()
         if A is not self._pts:
             self._pts = A
@@ -151,10 +175,18 @@ class VMobject(VectorFamily, Mobject):
 
     @_points.setter
     def _points(self, value) -> None:
-        """Points as they read (the node's constant transform applied) become the path's own."""
+        """Points as they read (the node's constant transform applied) become the path's
+        own. A layout container's item keeps its node's transform (its offset from the
+        slot): the points are written back through it."""
         from .handle import _guard_edit
 
         _guard_edit(self)
+        if self._in_layout():
+            node = self.node
+            c = np.array([split_constant(v)[1] for v in node.translation])
+            p = np.asarray(value, dtype=float) - c
+            self._pts = p if _identity(node) else p @ np.linalg.inv(linear_of(node)).T
+            return
         self._clear_transform()
         self._pts = value
 
@@ -183,18 +215,24 @@ class VMobject(VectorFamily, Mobject):
 
     @points.setter
     def points(self, value) -> None:
-        raise TypeError("a path's points are not assigned: build them with the path methods "
-                        "(set_points_as_corners, add_line_to, ...), or morph to another shape")
+        idioms.idiom("Mobject", "points")
 
     def _world(self, a: np.ndarray):
-        """Points in scene coordinates, detached from the path's own array."""
+        """Points in scene coordinates (the translation and the owners above applied),
+        detached from the path's own array."""
+        member_read(self)
         T = self._T
-        return np.array(a) if T == _NONE3 else _stack([(a, T)])
+        if T == _NONE3 and owner_of(self) is None:
+            return static(np.array(a))
+        return _stack(to_scene(self, [(a, T)]))
 
     def _world_point(self, p: np.ndarray):
         """One point in scene coordinates: a float64 array, or a `Vector` (AD3)."""
+        member_read(self)
         T = self._T
-        return np.array(p, dtype=float) if T == _NONE3 else point(list(_stack([(p.reshape(1, 3), T)])[0]))
+        if T == _NONE3 and owner_of(self) is None:
+            return static(np.array(p, dtype=float))
+        return point(list(_stack(to_scene(self, [(p.reshape(1, 3), T)]))[0]))
 
     def _set_points(self, points) -> VMobject:
         p = np.array(points, dtype=float)
@@ -217,6 +255,10 @@ class VMobject(VectorFamily, Mobject):
         """A point an author gives, in the frame of the constant points (the expression
         translation taken off); a control point is a number."""
         p = as_point(p)
+        chain = scene_affine(self)
+        if chain is not None:  # a point on screen, in the owner's coordinates
+            A, b = chain
+            p = point(affine_vector(np.linalg.inv(A), [add(p[i], -b[i]) for i in range(3)], np.zeros(3)))
         if self._T != _NONE3:
             p = point([fold(p[i] - self._T[i]) if self._T[i] is not None else p[i] for i in range(3)])
         if p.dtype == object:
@@ -227,7 +269,7 @@ class VMobject(VectorFamily, Mobject):
 
     def _local_array(self, points) -> np.ndarray:
         a = np.asarray(points)
-        if a.dtype != object and self._T == _NONE3:
+        if a.dtype != object and self._T == _NONE3 and owner_of(self) is None:
             return a.astype(float).reshape(-1, 3)
         return np.array([self._local(p) for p in a.reshape(-1, 3)]).reshape(-1, 3)
 
@@ -269,7 +311,26 @@ class VMobject(VectorFamily, Mobject):
             return []
         return [(self._anchor_array() if anchors else self._points, self._T)]
 
+    # An item of a layout container (AD11): a shift offsets it from its slot, so it goes to
+    # the node's translation and leaves the shape alone; a linear edit changes the room it
+    # takes, so it goes into the points (the offset moving with it). A shift made before the
+    # item joins the container is in its points already: what an item carries in is its
+    # shape, and the layout absorbs it.
+    def _in_layout(self) -> bool:
+        p = self.node.parent
+        return p is not None and p.KIND in (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
+
+    def _fold_linear(self) -> None:
+        """The node's constant linear part goes into the points; its translation stays."""
+        if not _identity(self.node):
+            self._pts = self._pts @ linear_of(self.node).T
+            self.node.rotation, self.node.angle, self.node.scale = (0.0, 0.0, 0.0, 1.0), 0.0, (1.0, 1.0, 1.0)
+
     def _shift_own(self, v) -> None:
+        if self._in_layout():
+            self.node.translation = tuple(add(t, v[i]) for i, t in enumerate(self.node.translation))
+            self._lower_to_node()
+            return
         self._fold()
         if v.dtype != object and self._T == _NONE3:
             self._points = self._points.astype("float")
@@ -279,6 +340,12 @@ class VMobject(VectorFamily, Mobject):
         self._move_translation([add(self._T[i] if self._T[i] is not None else 0.0, v[i]) for i in range(3)])
 
     def _affine_own(self, func, L, about) -> None:
+        if self._in_layout() and L is not None:
+            self._fold_linear()
+            self._pts = func(self._pts.astype(float))  # about the shape's own origin
+            self.node.translation = tuple(affine_vector(L, list(self.node.translation), about))
+            self._lower_to_node()
+            return
         self._fold()
         if about.dtype != object and self._T == _NONE3:
             points = self._points - about
@@ -458,7 +525,10 @@ class VMobject(VectorFamily, Mobject):
             raise TypeError("append_vectorized_mobject: the two paths are placed by different expressions")
         if self.has_new_path_started():
             self._points = self._points[:-1]
-        self._append_points(vectorized_mobject._points)
+        if owner_of(self) is None and owner_of(vectorized_mobject) is None:
+            self._append_points(vectorized_mobject._points)
+        else:  # the other path where it is drawn, in this one's coordinates
+            self._append_points(self._local_array(vectorized_mobject.points))
 
     def _scale_handles_own(self, factor: float) -> None:
         if len(self._points) < 4:
@@ -483,7 +553,7 @@ class VMobject(VectorFamily, Mobject):
         return tuple(points[i:i + 4] for i in range(0, len(points), 4))
 
     def get_cubic_bezier_tuples_from_points(self, points) -> np.ndarray:
-        return np.array(self.gen_cubic_bezier_tuples_from_points(points))
+        return pack(np.array(self.gen_cubic_bezier_tuples_from_points(points)))
 
     def get_cubic_bezier_tuples(self) -> np.ndarray:
         return self.get_cubic_bezier_tuples_from_points(self.points)
@@ -514,36 +584,61 @@ class VMobject(VectorFamily, Mobject):
     def get_nth_curve_function(self, n: int):
         return self._curve_function(n)
 
-    def _curve_function(self, n: int):
-        f = mm.bezier(self._points[4 * n:4 * (n + 1)])
-        if self._T == _NONE3:
+    def _scene_curves(self) -> tuple[np.ndarray, tuple]:
+        """The control points on screen, as one representation every curve read shares:
+        a constant n×3 array mapped through the owners above, and the translation whose
+        components are expressions (`None` where they are not), which a length drops."""
+        member_read(self)
+        P = self._points
+        if owner_of(self) is None:
+            return P, self._T
+        (a, off), = to_scene(self, [(P, self._T)])
+        return a, off
+
+    def _shown(self, p: np.ndarray, off: tuple):
+        """A point of the constant scene curve, with the expression translation added."""
+        return static(np.array(p, dtype=float)) if off == _NONE3 else point(list(_stack([(p.reshape(1, 3), off)])[0]))
+
+    def _curve_function(self, n: int, curves=None):
+        a, off = curves if curves is not None else self._scene_curves()
+        f = mm.bezier(a[4 * n:4 * (n + 1)])
+        if off == _NONE3:
             return f
-        return lambda t: self._world_point(np.asarray(f(t)))
+        return lambda t: self._shown(np.asarray(f(t)), off)
+
+    @staticmethod
+    def _length_pieces(control_points: np.ndarray, sample_points: int | None) -> np.ndarray:
+        curve = mm.bezier(control_points)
+        points = np.array([curve(a) for a in np.linspace(0, 1, 10 if sample_points is None else sample_points)])
+        return np.linalg.norm(points[1:] - points[:-1], axis=1)
 
     def get_nth_curve_length_pieces(self, n: int, sample_points: int | None = None) -> np.ndarray:
-        if sample_points is None:
-            sample_points = 10
-        curve = mm.bezier(self._points[4 * n:4 * (n + 1)])
-        points = np.array([curve(a) for a in np.linspace(0, 1, sample_points)])
-        diffs = points[1:] - points[:-1]
-        return np.linalg.norm(diffs, axis=1)
+        return self._length_pieces(self._scene_curves()[0][4 * n:4 * (n + 1)], sample_points)
 
     def get_nth_curve_length(self, n: int, sample_points: int | None = None) -> float:
         return np.sum(self.get_nth_curve_length_pieces(n, sample_points=sample_points))
 
     def get_nth_curve_function_with_length(self, n: int, sample_points: int | None = None):
-        return self._curve_function(n), self.get_nth_curve_length(n, sample_points)
+        curves = self._scene_curves()
+        return (self._curve_function(n, curves),
+                np.sum(self._length_pieces(curves[0][4 * n:4 * (n + 1)], sample_points)))
 
     def get_num_curves(self) -> int:
         return len(self._points) // 4
 
     def get_curve_functions(self):
+        curves = self._scene_curves()
         for n in range(self.get_num_curves()):
-            yield self._curve_function(n)
+            yield self._curve_function(n, curves)
 
-    def get_curve_functions_with_lengths(self, **kwargs):
+    def get_curve_functions_with_lengths(self, sample_points: int | None = None):
+        curves = self._scene_curves()
         for n in range(self.get_num_curves()):
-            yield self.get_nth_curve_function_with_length(n, **kwargs)
+            yield (self._curve_function(n, curves),
+                   np.sum(self._length_pieces(curves[0][4 * n:4 * (n + 1)], sample_points)))
+
+    def _curve_lengths(self, a: np.ndarray, sample_points: int | None = None) -> list:
+        return [np.sum(self._length_pieces(a[4 * n:4 * (n + 1)], sample_points)) for n in range(len(a) // 4)]
 
     def point_from_proportion(self, alpha: float):
         if alpha < 0 or alpha > 1:
@@ -551,34 +646,37 @@ class VMobject(VectorFamily, Mobject):
         self.throw_error_if_no_points()
         if alpha == 1:
             return self.get_last_point()
-        curves_and_lengths = tuple((mm.bezier(self._points[4 * n:4 * (n + 1)]), self.get_nth_curve_length(n))
-                                   for n in range(self.get_num_curves()))
-        target_length = alpha * sum(length for _, length in curves_and_lengths)
+        a, off = self._scene_curves()
+        lengths = self._curve_lengths(a)
+        target_length = alpha * sum(lengths)
         current_length = 0
-        for curve, length in curves_and_lengths:
+        for n, length in enumerate(lengths):
             if current_length + length >= target_length:
                 residue = (target_length - current_length) / length if length != 0 else 0
-                return self._world_point(np.asarray(curve(residue)))
+                return self._shown(np.asarray(mm.bezier(a[4 * n:4 * (n + 1)])(residue)), off)
             current_length += length
         raise Exception("point_from_proportion found no curve")
 
     def proportion_from_point(self, point) -> float:
         self.throw_error_if_no_points()
-        p = self._local(point)
-        num_curves = self.get_num_curves()
-        total_length = self.get_arc_length()
+        a, off = self._scene_curves()
+        p = as_point(point, "proportion_from_point")
+        p = np.array([fold(p[i] - off[i]) if off[i] is not None else p[i] for i in range(3)], dtype=object)
+        if any(is_expr(c) for c in p):
+            raise TypeError(f"{type(self).__name__}.proportion_from_point: the path or the point moves with an "
+                            "expression, so where along it the point lies has no number in Python")
+        p = p.astype(float)
+        lengths = self._curve_lengths(a)
         target_length = 0
-        for n in range(num_curves):
-            control_points = self._points[4 * n:4 * (n + 1)]
-            length = self.get_nth_curve_length(n)
-            proportions = mm.proportions_along_bezier_curve_for_point(p, control_points)
+        for n, length in enumerate(lengths):
+            proportions = mm.proportions_along_bezier_curve_for_point(p, a[4 * n:4 * (n + 1)])
             if len(proportions) > 0:
                 target_length += length * max(proportions)
                 break
             target_length += length
         else:
             raise ValueError(f"Point {point} does not lie on this curve.")
-        return target_length / total_length
+        return target_length / sum(lengths)
 
     def get_anchors_and_handles(self) -> list:
         return [self._world(self._points[i::4]) for i in range(4)]
@@ -596,7 +694,7 @@ class VMobject(VectorFamily, Mobject):
         return self._world(self._anchor_array())
 
     def get_arc_length(self, sample_points_per_curve: int | None = None) -> float:
-        return sum(self.get_nth_curve_length(n, sample_points_per_curve) for n in range(self.get_num_curves()))
+        return sum(self._curve_lengths(self._scene_curves()[0], sample_points_per_curve))
 
     def get_num_points(self) -> int:
         return len(self._points)
@@ -617,7 +715,7 @@ class VMobject(VectorFamily, Mobject):
 
     def _become_partial(self, vmobject: VMobject, a: float, b: float) -> VMobject:
         """Manim's `pointwise_become_partial`: the part of `vmobject` from proportion `a`
-        to `b` of its curves. Internal: the public name is a Manim idiom (M4)."""
+        to `b` of its curves. Internal: the public name is a Manim idiom (compat/)."""
         if a <= 0 and b >= 1:
             self._T = vmobject._T
             return self._set_points(vmobject._points)

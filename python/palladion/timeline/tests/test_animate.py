@@ -15,7 +15,7 @@ from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import linear, smooth
 from palladion.theme import constants as C
-from palladion.theme.colors import RED
+from palladion.theme.colors import BLUE, RED
 
 from .wiremodel import Model
 
@@ -609,3 +609,71 @@ def test_a_stretch_before_the_turn_in_a_remapped_succession_is_kept() -> None:
     s.add(sq)
     s.timeline = TL.Succession(sq.animate.stretch(2, 0), sq.animate.rotate(0.5), rate_func=smooth)
     s.to_wire()
+
+
+# -- sizes read at the start, flips and fades under `.animate` (M3's coverage rows) -------------
+def _box(pts):
+    return pts.min(axis=0), pts.max(axis=0)
+
+
+def test_animate_scale_to_fit_width_reads_the_width_at_the_start() -> None:
+    sq, other = square(side=2.0, at=(1.0, 1.0)), square(side=1.0, at=(4.0, 0.0))
+    pl = played([sq, other], sq.animate(rate_func=linear).scale(1.5),
+                sq.animate(rate_func=linear).scale_to_fit_width(1.0),
+                other.animate(rate_func=linear).match_height(sq)).watch(sq, other)
+    lo, hi = _box(pl.points(sq, 60))
+    assert hi[0] - lo[0] == pytest.approx(1.0) and hi[1] - lo[1] == pytest.approx(1.0)
+    lo, hi = _box(pl.points(sq, 45))  # halfway from 3 to 1 wide, about the centre
+    assert hi[0] - lo[0] == pytest.approx(2.0) and (lo + hi)[0] / 2 == pytest.approx(2.0)
+    lo, hi = _box(pl.points(other, 90))
+    assert hi[1] - lo[1] == pytest.approx(1.0)
+
+
+def test_animate_stretch_to_fit_height_and_set_width() -> None:
+    sq = square(side=2.0)
+    pl = played([sq], sq.animate(rate_func=linear).stretch_to_fit_height(1.0),
+                sq.animate(rate_func=linear).set_width(4.0)).watch(sq)
+    lo, hi = _box(pl.points(sq, 30))
+    assert (hi - lo)[:2] == pytest.approx([2.0, 1.0])
+    lo, hi = _box(pl.points(sq, 60))
+    assert (hi - lo)[:2] == pytest.approx([4.0, 2.0])  # set_width scales: the height follows
+
+
+def test_animate_flip_moves_the_points_along_chords_as_manim_does() -> None:
+    sq = M.VMobject().set_points_as_corners([[0, 0, 0], [2, 0, 0], [2, 1, 0], [0, 0, 0]])
+    pl = played([sq], sq.animate(rate_func=linear).flip()).watch(sq)
+    local = pl.local[id(sq)]
+    c = (local.min(axis=0) + local.max(axis=0)) / 2
+    mirrored = local.copy()
+    mirrored[:, 0] = 2 * c[0] - local[:, 0]
+    np.testing.assert_allclose(pl.points(sq, 30), mirrored, atol=1e-12)
+    np.testing.assert_allclose(pl.points(sq, 15), (local + mirrored) / 2, atol=1e-12)  # chords: x squashed
+
+
+def test_animate_fade_to_moves_the_colour_part_of_the_way() -> None:
+    sq = square().set_fill(RED, opacity=1.0)
+    pl = played([sq], sq.animate(rate_func=linear).fade_to(BLUE, 0.5)).watch(sq)
+    want = 0.5 * (np.array(list(RED)) + np.array(list(BLUE)))
+    np.testing.assert_allclose(pl.prop(sq, P.FillColor, 30), want, atol=1e-12)
+
+
+def test_animate_become_raises_naming_its_form() -> None:
+    from palladion.ir.diagnostics import DiagnosticError
+
+    with pytest.raises(DiagnosticError, match="MANIM_IDIOM.*morph"):
+        square().animate.become(square())
+
+
+def test_the_engine_draws_a_size_read_at_the_start(pld_ir) -> None:
+    sq = square(side=2.0, at=(1.0, 1.0)).set_fill(RED, opacity=1.0).set_stroke(width=0)
+    anims = [sq.animate(rate_func=linear).scale(1.5), sq.animate(rate_func=linear).scale_to_fit_width(1.0),
+             sq.animate(rate_func=linear).flip()]
+    s = TL.Scene(fps=30)
+    s.add(sq)
+    for k, a in enumerate(anims):
+        a.key = f"a{k}"
+    s.timeline = TL.Sequential(*anims)
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    pl = Played(s, "a0", "a1", "a2").watch(sq)
+    engine_agrees(pld_ir, pl, [sq], (15, 30, 45, 60, 75, 90))

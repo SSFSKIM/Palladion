@@ -21,14 +21,20 @@ handle after `scene.add` is drawn, and one removed is not.
 Placement and reads are `placement.py`, style `style.py`; each kind of handle supplies
 four primitives (Z4):
 
-- `_point_groups(anchors)`: its own points in scene coordinates, as a list of
-  `(array, offset)`: a constant n×3 array plus a translation whose components are
-  `None` or expressions. `anchors=True` gives the points Manim's placement reduces
-  (a path's anchors), `False` every point (widths, heights).
+- `_point_groups(anchors)`: its own points in the coordinates its node is drawn in
+  (its owner's; the scene's when no owner holds it), as a list of `(array, offset)`:
+  a constant n×3 array plus a translation whose components are `None` or
+  expressions. `anchors=True` gives the points Manim's placement reduces (a path's
+  anchors), `False` every point (widths, heights).
 - `_shift_own(v)` and `_affine_own(func, L, about)`: a base edit of its own geometry,
-  `func` being Manim's function of the points and `L` its constant linear part.
+  in those coordinates, `func` being Manim's function of the points and `L` its
+  constant linear part.
 - `_geometry_children()`: the members a base edit reaches through their own geometry
   (an owner whose node's transform carries its members has none).
+
+Every read and edit through a handle is in scene coordinates: placement maps the
+primitives' groups up the chain of owners above the handle, and an edit's vector and
+about-point down it (`membership.to_scene`, `Owner._member_groups`).
 """
 
 from __future__ import annotations
@@ -36,9 +42,11 @@ from __future__ import annotations
 import contextlib
 import random
 import sys
+import weakref
 
 import numpy as np
 
+from palladion.compat import idioms
 from palladion.core import Node
 
 from . import manim_math as mm
@@ -57,15 +65,29 @@ class Mobject(Placement, StyleMixin):
     _VECTOR = False  # a VMobject in Manim's sense: a VGroup may hold it
     _VECTOR_MEMBERS = False  # a VGroup: its submobjects are VMobjects
 
-    def __init__(self, node: Node | None):
+    def __init__(self, node: Node | None = None, **manim_kwargs):
+        """`Mobject(node)` wraps a core node. Manim's bare `Mobject()`, a container, is
+        `Group` here (MANIM_IDIOM)."""
+        if node is None:
+            idioms.idiom("top", "Mobject")
         if not isinstance(node, Node):
             raise TypeError(f"a handle stands for a core node, not {type(node).__name__}")
+        if manim_kwargs:
+            raise TypeError(f"Mobject(node) wraps a core node and takes nothing else, not {sorted(manim_kwargs)}")
         self.node = node
         self._init_family()
 
     def _init_family(self) -> None:
         self._submobjects: list[Mobject] = []
+        self._parents: dict[int, weakref.ref] = {}  # the handles whose member this is (membership.follow)
         self._style_init()
+
+    def _assign_points(self, value) -> None:
+        idioms.idiom("Mobject", "points")
+
+    # Manim's `.points =` is diagnosed here; reading `points` is a path's (VMobject), and on
+    # any other handle it is the idiom too (compat's `__getattr__`).
+    points = property(None, _assign_points)
 
     @property
     def key(self) -> str | None:
@@ -74,6 +96,32 @@ class Mobject(Placement, StyleMixin):
     def __repr__(self) -> str:
         k = f" key={self.key!r}" if self.key is not None else ""
         return f"<{type(self).__name__}{k}>"
+
+    # -- visibility (AD3, "A branch on a value") ---------------------------------------
+    @property
+    def visible(self):
+        """What was authored: `True` unless set; a bool or a boolean expression."""
+        return self.__dict__.get("_visible", True)
+
+    @visible.setter
+    def visible(self, value) -> None:
+        """Sets the node's authored Visible base (0 hides its subtree, which keeps its
+        box); a collection sets each member's. A node is drawn where it is present and
+        its `visible` holds: combining the two is the compile's (M3's live presence)."""
+        from palladion.expr import Expr, Type, where
+
+        if isinstance(value, Expr) and value.type == Type.Bool:
+            base = where(value, 1.0, 0.0)
+        elif isinstance(value, (bool, np.bool_)):
+            value = bool(value)
+            base = 1.0 if value else 0.0
+        else:
+            raise TypeError(f"visible is a bool or a boolean expression, not {type(value).__name__}")
+        if self.node is not None:
+            self.node.visible = base
+        for m in self._submobjects if self.node is None else ():
+            m.visible = value
+        self._visible = value
 
     # -- the four primitives (Z4) ------------------------------------------------------
     def _point_groups(self, anchors: bool) -> list:
@@ -122,15 +170,23 @@ class Mobject(Placement, StyleMixin):
         has taken the handle, its members are the timeline's too (the hand-over settles
         them, as the SDK's own)."""
         _guard_edit(self)
+        from .membership import link
+
         old, self._submobjects = self._submobjects, members
+        link(self, old, members)
         try:
             self._members_changed()
         except BaseException:
             self._submobjects = old
+            link(self, members, old)
             raise
 
     def _members_changed(self) -> None:
-        """What follows a change of the members (an owner re-attaches its members' nodes)."""
+        """What follows a change of the members: the owners at or above this handle settle
+        (`membership.follow`), so a member's node is under its owner at once."""
+        from .membership import follow
+
+        follow(self)
 
     def _assert_valid_submobjects(self, mobjects) -> None:
         for i, m in enumerate(mobjects):
@@ -164,8 +220,28 @@ class Mobject(Placement, StyleMixin):
         self._set_members(_without(self._submobjects, mobjects))
         return self
 
+    def replace_submobject(self, index: int, new_submob) -> Mobject:
+        """OpenGL Mobject's: `new_submob` takes the member's place at `index`."""
+        self._assert_valid_submobjects([new_submob])
+        members = list(self._submobjects)
+        members[index] = new_submob
+        self._set_members(members)
+        return self
+
+    def get_grid(self, n_rows: int, n_cols: int, height=None, **kwargs):
+        """OpenGL Mobject's: a group of `n_rows * n_cols` copies, arranged in a grid
+        (`arrange_in_grid`'s keywords), scaled to `height` when given."""
+        grid = self.get_group_class()(*(self.copy() for _ in range(n_rows * n_cols)))
+        grid.arrange_in_grid(n_rows, n_cols, **kwargs)
+        if height is not None:
+            grid.set_height(height)
+        return grid
+
     def split(self) -> list:
-        return ([self] if self._has_own_points() else []) + list(self._submobjects)
+        """Manim's: itself when it has points of its own, then its members. An owner's
+        points are its members' (a group's), so an owner lists only its members."""
+        own = self._has_own_points() and not self._owns_members()
+        return ([self] if own else []) + list(self._submobjects)
 
     def __getitem__(self, value):
         parts = self.split()
@@ -260,21 +336,57 @@ class Mobject(Placement, StyleMixin):
 
         return Always(self)
 
+    # -- Manim's `Mobject.set_default` (ported from Manim CE 0.20.1, `mobject/mobject.py`;
+    # licences beside this file): changes the defaults of a class's constructor; called
+    # with nothing, restores them.
+    def __init_subclass__(cls, **kwargs) -> None:
+        super().__init_subclass__(**kwargs)
+        cls._original__init__ = cls.__init__
+
+    @classmethod
+    def set_default(cls, **kwargs) -> None:
+        import functools
+
+        if kwargs:
+            cls.__init__ = functools.partialmethod(cls.__init__, **kwargs)
+        else:
+            cls.__init__ = cls._original__init__
+
+    # -- pickling: the links to parents are weak, and are made again from the members -----
+    def __getstate__(self):
+        state = dict(self.__dict__)
+        state.pop("_parents", None)
+        return state
+
+    def __setstate__(self, state) -> None:
+        self.__dict__.update(state)
+        self._parents = {}
+        for m in self.__dict__.get("_submobjects", ()):
+            m._parents[id(self)] = weakref.ref(self)
+
     # -- copy ----------------------------------------------------------------------------
     def copy(self) -> Mobject:
         """A new handle, and a new node with the same values, for this one and each of its
-        family; identities are new (a copy is unkeyed) and the family's sharing is kept."""
-        from .copying import copy_handle
+        family; identities are new (a copy is unkeyed) and the family's sharing is kept.
+        It sits where the original is drawn: a copy that leaves an owner carries the
+        owners' mapping in its own state."""
+        from .copying import copy_placed
 
-        return copy_handle(self, {})
+        return copy_placed(self)
 
     def deepcopy(self) -> Mobject:
         return self.copy()
 
     def __deepcopy__(self, memo):
-        from .copying import copy_handle
+        from .copying import copy_placed
 
-        return copy_handle(self, memo)
+        return copy_placed(self, memo)
+
+
+# Manim's methods and attributes that rest on mutable state or per-frame Python: each
+# raises MANIM_IDIOM on every handle, naming the form to write (compat/).
+Mobject._original__init__ = Mobject.__init__
+idioms.install(Mobject, "Mobject")
 
 
 # -- the timeline takes a handle's base (AD2, BASE_EDIT_AFTER_TIMELINE) ---------------------

@@ -15,7 +15,7 @@ import numpy as np
 from palladion.timeline.animation import Change
 
 from .frame import add, affine_vector
-from .values import fold
+from .values import fold, is_expr
 
 _TOL = 1e-12
 
@@ -50,9 +50,12 @@ def _composed(v):
             theta += turn
             if centre is None:
                 centre = [fold(c) for c in about]
-        A = L @ A
+        A = _matmul(L, A)
         b = affine_vector(L, b, about)
     k = None
+    if centre is not None and A.dtype == object:
+        raise NotImplementedError(f"`.animate` on {v._real!r} sizes it by a length read at the start and turns it in "
+                                  "one chain: write the turn as an animation of its own")
     if centre is not None:  # A's plane part must be k · R(theta), k of either sign
         A2 = A[:2, :2]
         Rt = np.array([[math.cos(theta), -math.sin(theta)], [math.sin(theta), math.cos(theta)]])
@@ -79,8 +82,8 @@ def _placement_changes(v, node, r_of) -> list[Change]:
     if centre is None:  # no turn: Manim's straight lines (a stretch of an unturned node)
         d = np.diag(A).copy()
         out.append(Change(node, "translation", _translation_lines(d, b, r_of)))
-        if np.any(np.abs(d - 1) > _TOL):
-            stretch = abs(d[0] - d[1]) > _TOL
+        if any(_not_one(x) for x in d):
+            stretch = _differs(d[0], d[1])
             if stretch:
                 _unturned(node, v)
             out.append(Change(node, "scale", _scale_lines(d, r_of), stretches=stretch))
@@ -121,7 +124,7 @@ def _translation_lines(d, b, r_of):
         r = r_of(p)
         out = []
         for i in range(3):
-            delta = add((d[i] - 1) * cur[i] if d[i] != 1 else 0.0, b[i])
+            delta = add(add(d[i], -1.0) * cur[i] if _not_one(d[i]) else 0.0, b[i])
             out.append(add(cur[i], r * delta) if _nonzero(delta) else cur[i])
         return tuple(out)
 
@@ -131,7 +134,7 @@ def _translation_lines(d, b, r_of):
 def _scale_lines(d, r_of):
     def value(p, cur):
         r = r_of(p)
-        return tuple(cur[i] * add(1.0, r * (d[i] - 1)) if d[i] != 1 else cur[i] for i in range(3))
+        return tuple(cur[i] * add(1.0, r * add(d[i], -1.0)) if _not_one(d[i]) else cur[i] for i in range(3))
 
     return value
 
@@ -152,6 +155,46 @@ def _translation_turn(theta, k, kz, c, e, bz, r_of):
         return (x, y, z)
 
     return value
+
+
+def _matmul(L, A) -> np.ndarray:
+    """`L @ A`, where either may hold expressions (a size read at the start): a product by
+    0 or 1 adds no node, so a uniform scale keeps one expression on the diagonal."""
+    if L.dtype != object and A.dtype != object:
+        return L @ A
+
+    def mul(x, y):
+        x, y = fold(x), fold(y)
+        if not is_expr(x) and x == 0 or not is_expr(y) and y == 0:
+            return 0.0
+        if not is_expr(x) and x == 1:
+            return y
+        if not is_expr(y) and y == 1:
+            return x
+        return x * y
+
+    out = np.empty((3, 3), dtype=object)
+    for i in range(3):
+        for j in range(3):
+            acc = 0.0
+            for k in range(3):
+                acc = add(acc, mul(L[i, k], A[k, j]))
+            out[i, j] = acc
+    return out
+
+
+def _not_one(v) -> bool:
+    """Whether a factor may differ from 1 (an expression may)."""
+    v = fold(v)
+    return is_expr(v) or abs(v - 1) > _TOL
+
+
+def _differs(a, b) -> bool:
+    """Whether two factors may differ (one expression object is equal to itself)."""
+    a, b = fold(a), fold(b)
+    if is_expr(a) or is_expr(b):
+        return a is not b
+    return abs(a - b) > _TOL
 
 
 def _nonzero(v) -> bool:

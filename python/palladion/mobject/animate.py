@@ -38,13 +38,14 @@ from __future__ import annotations
 
 import numpy as np
 
+from palladion.compat import idioms
 from palladion.theme import constants as C
 from palladion.timeline.animation import Animation, Change, _length
 
 from .frame import add, affine_vector
 from .lowering import _composed, _from_current, _placement_changes, _toward
 from .style import STROKE_WIDTH_UNIT, _one_value, _paint_color
-from .values import Lin, as_point, fold, lin_mid, lin_reduce, point, split_constant
+from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
 
 # Manim's methods that change a collection's members or their order.
 FAMILY_METHODS = ("add", "insert", "remove", "add_to_back", "sort", "invert", "shuffle", "submobjects")
@@ -373,7 +374,17 @@ class _View:
                                       "function that is not linear: that is a warp (C3 AD8): write it with V5's "
                                       "ApplyPointwiseFunction")
         turn = self._vs.turning[-1] if self._vs.turning else None
-        L = np.asarray(L, dtype=float)
+        L = np.asarray(L)
+        if L.dtype == object:  # a size read at the start: along the axes only (`_sized`)
+            if turn is not None or any(is_expr(L[i, j]) or abs(L[i, j]) > _TOL
+                                       for i in range(3) for j in range(3) if i != j):
+                raise NotImplementedError(f"{_caller_name()} under `.animate` maps {self._real!r} by a length read "
+                                          "at the start, other than along the axes: write it as an animation of its "
+                                          "own")
+            self._ops.append(("affine", L, about, None))
+            _composed(self)
+            return
+        L = L.astype(float)
         if turn is None and np.any(np.abs(L - np.diag(np.diag(L))) > _TOL):
             raise NotImplementedError(f"{_caller_name()} under `.animate` is a linear map that is neither a turn nor "
                                       "a scale along the axes (a shear): write it as ApplyMatrix (a warp, C3 AD8)")
@@ -402,6 +413,44 @@ class _View:
         finally:
             self._vs.turning.pop()
 
+    def scale(self, scale_factor, *, about_point=None, about_edge=None):
+        k = fold(scale_factor)
+        if not is_expr(k):
+            return super().scale(k, about_point=about_point, about_edge=about_edge)
+        return self._sized(np.diag(np.array([k, k, k], dtype=object)), about_point, about_edge)
+
+    def stretch(self, factor, dim: int, *, about_point=None, about_edge=None):
+        f = fold(factor)
+        if not is_expr(f):
+            return super().stretch(f, dim, about_point=about_point, about_edge=about_edge)
+        L = np.identity(3).astype(object)
+        L[dim, dim] = f
+        return self._sized(L, about_point, about_edge)
+
+    def _sized(self, L, about_point, about_edge):
+        """A scale or stretch by a factor read from the state at the start (`scale_to_fit_width`,
+        `match_height`, ...): an expression of the captured box, along the axes."""
+        if self._vs.turning or self._turned:
+            raise NotImplementedError(f"`.animate.{_caller_name()}` of {self._real!r} sizes it by a length read at "
+                                      "the start after a turn in the same chain: write the turn as an animation of "
+                                      "its own after this one")
+        if about_point is None:
+            about_point = self.get_critical_point(C.ORIGIN if about_edge is None else about_edge)
+        about = as_point(about_point, "about_point")
+        for m in self._carriers():
+            m._affine_own(*m._affine_in(lambda points: points, L, about))
+        return self
+
+    def flip(self, axis=C.UP, *, about_point=None, about_edge=None):
+        """Manim's flip under `.animate` interpolates the points along chords: a flip about an
+        axis in the plane along x or y is a stretch by -1 across it, which is that motion."""
+        from .placement import _direction
+
+        a = _direction(axis)
+        if abs(a[2]) < _TOL and (abs(a[0]) < _TOL) != (abs(a[1]) < _TOL):
+            return self.stretch(-1.0, 0 if abs(a[0]) < _TOL else 1, about_point=about_point, about_edge=about_edge)
+        return super().flip(axis, about_point=about_point, about_edge=about_edge)
+
     def _set_members(self, members) -> None:
         raise _membership(self._real, _caller_name())
 
@@ -420,6 +469,21 @@ class _View:
                                       "outright")
         v = self._real.node.read(name, 0, captured=self._vs.captured)
         return v * (1 / STROKE_WIDTH_UNIT) if name == "stroke_width" else v
+
+    def fade_to(self, color, alpha, family: bool = True):
+        """Manim's `fade_to`: each colour moves `alpha` of the way to `color` from the colour
+        it has when the animation starts (read there, as an expression)."""
+        if self._has_own_points() and self._paints():
+            target = [float(c) for c in _paint_color(color)]
+            node = self._real.node
+            for name in ("fill_color", "stroke_color"):
+                cur = [self._paint[name][i] if name in self._paint else
+                       node.read(name, i, captured=self._vs.captured) for i in range(3)]
+                self._paint[name] = tuple(add(c, alpha * add(t, -c)) for c, t in zip(cur, target, strict=True))
+        if family:
+            for m in self._real.submobjects:
+                self._vs.view(m).fade_to(color, alpha)
+        return self
 
     def _set_paint(self, name: str, value) -> None:
         value = _paint_color(value) if name.endswith("color") else _one_value(value, name)
@@ -457,7 +521,7 @@ class _View:
 
         if self._ops:
             out.extend(_placement_changes(self, node, r_of))
-        targets = [(name, tuple(float(c) for c in v) if name.endswith("color") else (fold(v),))
+        targets = [(name, tuple(fold(c) for c in v) if name.endswith("color") else (fold(v),))
                    for name, v in self._paint.items()]
         for prop, target in [*targets, *self._values.items()]:
             numbers = all(isinstance(c, float) for c in target)
@@ -553,5 +617,9 @@ class Always:
 
         return update
 
+
+# Manim's `.animate` names whose meaning is hidden state (`become`, `restore`, ...): each
+# raises MANIM_IDIOM, naming the form (compat/).
+idioms.install(AnimationBuilder, "animate")
 
 __all__ = ["AnimationBuilder", "Always", "FAMILY_METHODS", "live"]

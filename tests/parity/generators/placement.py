@@ -212,6 +212,28 @@ CASES = [
         ["do", "vg", "insert", [1, "$p"]], ["get", "vg", "get_center"], ["do", "p", "add", ["$b"]],
         ["get", "p", "get_center"], ["get", "p", "width"], ["do", "vg", "shift", [[1.0, 0.0, 0.0]]]]
         + reads("vg") + reads("p")),
+    ("a member reads where its groups put it", penta() + bowed() + [
+        ["new", "vg", "VGroup", "$p", "$b"], ["new", "outer", "VGroup", "$vg"],
+        ["do", "vg", "shift", [[1.0, -0.5, 0.0]]], ["do", "vg", "rotate", [0.6]], ["do", "outer", "scale", [1.7]],
+        ["do", "b", "next_to", ["$p", RIGHT]], ["do", "p", "shift", [[0.0, 0.25, 0.0]]]]
+        + reads("p") + reads("b") + reads("vg")),
+    ("VDict: members by key", penta() + bowed() + wave() + [
+        ["new", "d", "VDict", {"list": [{"list": ["a", "$p"]}, {"list": ["b", "$b"]}]}, {}],
+        ["get", "d", "__len__"], ["get", "d", "__contains__", ["a"]], ["get", "d", "__contains__", ["c"]],
+        ["do", "d", "__setitem__", ["c", "$w"]], ["do", "d", "shift", [[0.5, -1.0, 0.0]]],
+        ["get", "d", "get_center"], ["do", "d", "remove", ["b"]], ["get", "d", "__len__"],
+        ["let", "pa", "d", "__getitem__", ["a"]], ["do", "pa", "rotate", [0.3]],
+        ["do", "d", "add", [{"list": [{"list": ["b", "$b"]}]}]], ["do", "d", "arrange", [RIGHT]]]
+        + reads("d") + reads("pa")),
+    ("CurvesAsSubmobjects: a part per curve", wave() + bowed() + [
+        ["do", "w", "set_stroke", [{"color": "#83C167"}, 7, 0.5]],
+        ["new", "c", "CurvesAsSubmobjects", "$w"], ["get", "c", "__len__"],
+        ["let", "c0", "c", "__getitem__", [0]], ["let", "c2", "c", "__getitem__", [2]], ["get", "c0", "get_style"],
+        ["get", "c", "point_from_proportion", [0.0]], ["get", "c", "point_from_proportion", [0.3]],
+        ["get", "c", "point_from_proportion", [1.0]],
+        ["do", "c", "set_color_by_gradient", [{"color": "#FC6255"}, {"color": "#58C4DD"}]], ["get", "c2", "get_color"],
+        ["new", "cb", "CurvesAsSubmobjects", "$b"], ["do", "cb", "shift", [[1.0, 1.0, 0.0]]]]
+        + reads("c") + reads("cb")),
     ("style", penta() + bowed() + wave() + ring() + [
         ["get", "p", "get_color"], ["get", "p", "get_fill_color"], ["get", "p", "get_fill_opacity"],
         ["get", "p", "get_stroke_color"], ["get", "p", "get_stroke_width"], ["get", "p", "get_stroke_opacity"],

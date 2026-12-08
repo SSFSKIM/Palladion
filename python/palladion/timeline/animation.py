@@ -35,11 +35,14 @@ animation whose motion is not a value of progress (a spring, baked at build) ove
 
 from __future__ import annotations
 
+import copy as _copy
+import functools
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
 
+from palladion.compat import idioms
 from palladion.expr import call_site
 from palladion.rate import linear, smooth
 
@@ -105,6 +108,24 @@ class Item:
         self._until = _point(point, self, f"{type(self).__name__}.until")
         return self
 
+    def copy(self):
+        """Manim's `copy`: an item with the same values and an identity of its own (so it
+        is a second place on the timeline), acting on the same handles. A group's items
+        are copied with it; an anchor to an item inside the copied tree points to that
+        item's copy, and one to an item outside stays."""
+        made: dict[int, Item] = {}
+        new = self._copy_tree(made)
+        for it in made.values():
+            at = it._at
+            if isinstance(at, TimePoint) and id(at.item) in made:
+                it._at = TimePoint(made[id(at.item)], at.which)
+        return new
+
+    def _copy_tree(self, made: dict):
+        new = _copy.copy(self)
+        made[id(self)] = new
+        return new
+
     @property
     def start(self) -> TimePoint:
         return TimePoint(self, "start")
@@ -167,6 +188,9 @@ class Animation(Item):
 
     def __init__(self, *mobjects, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
                  key: str | None = None):
+        # An author's subclass whose behaviour is a Manim per-frame hook (`interpolate_mobject`,
+        # ...) and that writes no clips of its own: a function of progress here (MANIM_IDIOM).
+        idioms.hook_in_use(self, "Animation", unless=lambda cls: cls.emit is not Animation.emit)
         super().__init__()
         _handles_only(mobjects, type(self).__name__)
         self.mobjects = mobjects
@@ -182,6 +206,29 @@ class Animation(Item):
     def run_time(self):
         """The preferred length in seconds (an elastic length's lower bound)."""
         return self.length[1]
+
+    @property
+    def mobject(self):
+        """Manim's one subject: the first of `mobjects` (None for a wait)."""
+        return self.mobjects[0] if self.mobjects else None
+
+    def set_rate_func(self, rate_func) -> Animation:
+        self.rate_func = rate_func
+        return self
+
+    # Manim's `Animation.set_default` (ported from Manim CE 0.20.1, `animation/animation.py`;
+    # licences beside this file): changes the defaults of a class's constructor; called
+    # with nothing, restores them.
+    def __init_subclass__(cls, **kwargs) -> None:
+        super().__init_subclass__(**kwargs)
+        cls._original__init__ = cls.__init__
+
+    @classmethod
+    def set_default(cls, **kwargs) -> None:
+        if kwargs:
+            cls.__init__ = functools.partialmethod(cls.__init__, **kwargs)
+        else:
+            cls.__init__ = cls._original__init__
 
     # -- presence (AD5) --------------------------------------------------------------
     def introduces(self):
@@ -240,6 +287,9 @@ class Animation(Item):
         return type(self).emit is Animation.emit
 
 
+Animation._original__init__ = Animation.__init__
+
+
 def _handles_only(mobjects, what: str) -> None:
     from palladion.core import Node
     from palladion.mobject.handle import Mobject
@@ -249,6 +299,10 @@ def _handles_only(mobjects, what: str) -> None:
             if isinstance(m, Node):
                 raise TypeError(f"{what} takes handles, not core nodes: wrap it as Mobject(node)")
             raise TypeError(f"{what}: {type(m).__name__} is not a mobject")
+
+
+# Manim's per-frame and lifecycle methods of an animation raise MANIM_IDIOM (compat/).
+idioms.install(Animation, "Animation")
 
 
 class Wait(Animation):
@@ -273,6 +327,11 @@ class _Group(Item):
         super().__init__()
         self.items: list[Item] = []
         self.add(*items)
+
+    def _copy_tree(self, made: dict):
+        new = super()._copy_tree(made)
+        new.items = [it._copy_tree(made) for it in self.items]
+        return new
 
     def add(self, *items):
         """Appends `items`; returns the group."""

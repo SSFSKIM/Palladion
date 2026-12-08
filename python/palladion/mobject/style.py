@@ -1,12 +1,12 @@
 """Style: Manim's setters and getters of paint, on a handle's node (C3 AD1, AD4; the `style` family).
 
 Ported from `manim/mobject/mobject.py` and `manim/mobject/types/vectorized_mobject.py`
-of Manim CE 0.20.1 (MIT, licence in MANIM-LICENSE.txt beside this file): which
+of Manim CE 0.20.1 (MIT: the licences of 3Blue1Brown and of the Manim Community
+developers, MANIM-LICENSE.txt and MANIM-LICENSE.community.txt beside this file): which
 members a setter reaches (`family=True` reaches the submobjects first), the defaults
 (the current theme's paint: in the default theme Manim's white, no fill, strokes of
-width 4), `get_color` (the stroke's colour while
-the fill is transparent), `fade`, `fade_to` and the gradient across a family, with
-colour arithmetic in encoded sRGB.
+width 4), `get_color` (the stroke's colour while the fill is transparent), `fade`,
+`fade_to` and the gradient across a family, with colour arithmetic in encoded sRGB.
 
 A handle whose node is a 2D shape (a path, a typeset node) keeps its paint on the
 node: `color`, `fill_color`, `fill_opacity`, `stroke_color`, `stroke_width` and
@@ -28,6 +28,7 @@ from palladion.theme.colors import BLACK, Color
 from palladion.theme.colors import color as _color
 
 from . import manim_math as mm
+from .values import pack
 
 STROKE_WIDTH_UNIT = 0.01
 
@@ -316,7 +317,7 @@ class StyleMixin:
         return [_or_none(self._get_paint("fill_color"), self.get_fill_opacity())]
 
     def get_fill_opacities(self) -> np.ndarray:
-        return np.array([self.get_fill_opacity()])
+        return pack([self.get_fill_opacity()])
 
     def get_stroke_color(self, background: bool = False) -> Color:
         return self.get_stroke_colors(background)[0]
@@ -335,7 +336,21 @@ class StyleMixin:
         return [_or_none(color, self.get_stroke_opacity(background))]
 
     def get_stroke_opacities(self, background: bool = False) -> np.ndarray:
-        return np.array([self.get_stroke_opacity(background)])
+        return pack([self.get_stroke_opacity(background)])
+
+    def get_opacity(self):
+        """OpenGL VMobject's: the fill opacity where there is a fill, else the stroke's."""
+        return self.get_fill_opacity() if self._has_fill() else self.get_stroke_opacity()
+
+    def get_colors(self) -> list:
+        """OpenGL VMobject's: the stroke colours where there is a stroke, else the fill's."""
+        return self.get_stroke_colors() if self._has_stroke() else self.get_fill_colors()
+
+    def _has_fill(self) -> bool:
+        return any(self.get_fill_opacities())
+
+    def _has_stroke(self) -> bool:
+        return bool(self.get_stroke_width()) and any(self.get_stroke_opacities())
 
     def get_color(self) -> Color:
         if np.all(np.array([float(self.get_fill_opacity())]) == 0):

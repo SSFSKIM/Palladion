@@ -4,7 +4,7 @@ from .animation import Animation, Change, Hold, Item, Parallel, Sequential, Time
 from .composition import AnimationGroup, LaggedStart, LaggedStartMap, Succession
 from .scene import Scene
 
-# What `from palladion import *` gives authors: `Animation`, `Change`, `Item` and
-# `TimePoint` are imported by name (an animation class is written on `Animation`).
+# What `from palladion import *` gives authors (vocabulary.py): `Animation`, `Change`, `Item`
+# and `TimePoint` are imported by name, and Manim's `Animation` is an idiom there (compat/).
 __all__ = ["Scene", "Wait", "Hold", "Sequential", "Parallel", "AnimationGroup", "LaggedStart", "LaggedStartMap",
            "Succession"]

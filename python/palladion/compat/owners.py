@@ -1,0 +1,246 @@
+"""What the classification files leave to the SDK, as a committed mapping `regen.py`
+joins with them (C3 AD3; the coverage table, `docs/doperpowers/ledgers/p1-c3-coverage/`).
+
+The classification says what each Manim name is. This file says, for C3's rows, which
+child of C3 makes each one true (the design session's assignment of 2026-12-07 and its
+rulings since), where in the SDK a name is written (its receiver), which `general`
+names the SDK keeps rather than raises, and the form to write where a row's note names
+a mechanism only. Every in-scope row ends with a check, a pending child or an exclusion
+the classification makes; `regen.py` fails on a row this file cannot place. A row of the
+classification changes only through the design session; a change here is the SDK's own.
+"""
+
+from __future__ import annotations
+
+# -- who builds what ----------------------------------------------------------------------
+# A family of the classification files (a class family's '# -- <family>' line, up to a
+# parenthesis; a vocabulary family's id) to the child of C3 that builds its rows.
+FAMILY_CHILD = {
+    ("mobjects", "base types and grouping"): "V3",
+    ("mobjects", "frame"): "V4",
+    ("mobjects", "arcs"): "V4",
+    ("mobjects", "labelled shapes"): "V4",
+    ("mobjects", "lines"): "V4",
+    ("mobjects", "polygons"): "V4",
+    ("mobjects", "shape matchers"): "V4",
+    ("mobjects", "arrow tips"): "V4",
+    ("mobjects", "graphs"): "V9",
+    ("mobjects", "coordinate systems and plots"): "V7",
+    ("mobjects", "logo"): "V3",
+    ("mobjects", "matrices and tables"): "V6",
+    ("mobjects", "braces"): "V6",
+    ("mobjects", "LaTeX"): "V6",
+    ("mobjects", "numbers"): "V6",
+    ("mobjects", "vector fields"): "V7",
+    ("mobjects", "things that change with time"): "V7",
+    ("mobjects", "3D"): "V7",  # the coordinate logic of ThreeDAxes and ParametricSurface; C5 draws them
+    ("mobjects", "OpenGL renderer: classes with no Cairo twin"): "V3",
+    ("animations", "base and timing"): "V5",
+    ("animations", "creation"): "V5",
+    ("animations", "fading"): "V5",
+    ("animations", "growing"): "V5",
+    ("animations", "indication"): "V5",
+    ("animations", "movement"): "V5",
+    ("animations", "numbers"): "V5",
+    ("animations", "rotation"): "V5",
+    ("animations", "specialized"): "V5",
+    ("animations", "transforms"): "V5",
+    ("animations", "updaters as animations"): "V5",
+    ("rate_functions", ""): "V3",
+    ("methods", "place"): "V3",
+    ("methods", "read"): "V3",
+    ("methods", "coords"): "V7",
+    ("methods", "style"): "V3",
+    ("methods", "tex"): "V6",
+    ("methods", "tables"): "V6",
+    ("methods", "graphs"): "V9",
+    ("methods", "group"): "V3",
+    ("methods", "copy"): "V3",
+    ("methods", "path"): "V3",
+    ("methods", "animate"): "V3-M3",
+    ("methods", "tracker"): "V3-M3",
+    ("methods", "layers"): "V3-M3",  # paint order by z_index, then by introduction: M3's paint slots
+    ("methods", "scene-tree"): "V3",
+    ("methods", "sections"): "V3-marks",
+    ("methods", "anim"): "V3-M3",
+    ("methods", "camera2d"): "V7",
+    ("methods", "background"): "V7",
+    ("methods", "linear"): "V7",
+    ("cameras", "Camera: background"): "V7",
+    ("cameras", "MovingCamera: auto-zoom"): "V7",
+    ("scenes", "Scene: tree"): "V3",
+    ("scenes", "Scene: layers"): "V3-M3",
+    ("scenes", "Scene: marks"): "V3-marks",  # sections, sounds, subcaptions: marks and assets M3 did not build
+    ("scenes", "VectorScene: vectors"): "V7",
+    ("scenes", "LinearTransformationScene: transforms"): "V7",
+    ("animate", "animate-place"): "V3-M3",
+    ("animate", "animate-style"): "V3-M3",
+    ("animate", "animate-tracker"): "V3-M3",
+    ("animate", "animate-data"): "V9",
+    ("names", "directions"): "V3",
+    ("names", "angles"): "V3",
+    ("names", "buffers"): "V3",
+    ("names", "colours"): "V3",
+    ("names", "colour-type"): "V3-helpers",
+    ("names", "stroke-enums"): "V3-helpers",
+    ("names", "scales"): "V7",
+    ("names", "numpy"): "V3",
+    ("names", "rate-module"): "V3",
+    ("names", "units"): "V3-helpers",
+    ("names", "vectors"): "V3-helpers",
+    ("names", "paths"): "V5",
+    ("names", "labels-debug"): "V6",
+    ("names", "det-text"): "V6",
+    ("names", "sections-types"): "V3-marks",
+}
+
+# A name whose child is not its family's (or its receiver class's).
+NAME_CHILD = {
+    "Brace": "V4", "BraceBetweenPoints": "V4", "ArcBrace": "V4",
+    "BarChart": "V9", "SampleSpace": "V9",
+    "DashedVMobject": "V4",  # what DashedLine stands on (ruling of 2026-12-07)
+    # Animations that stand on V6's numbers and syntax trees (composite 1ee59b2).
+    "ChangingDecimal": "V6", "ChangeDecimalToValue": "V6", "TransformMatchingTex": "V6",
+    # V3's own rows that need the timeline compile (M3): trackers, Manim's groups, anchoring.
+    "ValueTracker": "V3-M3", "ComplexValueTracker": "V3-M3",
+    "AnimationGroup": "V3-M3", "LaggedStart": "V3-M3", "LaggedStartMap": "V3-M3", "Succession": "V3-M3",
+    "always": "V3-M3",
+    # Graph layouts are V8's (the layout functions under V9's rows).
+    "change_layout": "V8",
+}
+
+# A row whose child is not its name's or its receiver's: (receiver, name) -> (child, reason).
+ROW_CHILD = {
+    # `.animate`'s rows that M3's lowering does not build (review of M3, 2026-12-07).
+    ("animate", "apply_function"): ("V5", "a pointwise map under `.animate` is a warp (AD8), V5's"),
+    ("animate", "apply_complex_function"): ("V5", "a pointwise map under `.animate` is a warp (AD8), V5's"),
+    ("animate", "put_start_and_end_on"): ("V5", "it reads a path's start and end points at the start, which the "
+                                                "engine does not capture: V5's animation of a line's ends"),
+    ("animate", "set_angle"): ("V4", "a method of Line, V4's"),
+    ("animate", "set_color_by_tex"): ("V6", "a method of MathTex's parts, V6's"),
+    ("animate", "set_opacity_by_tex"): ("V6", "a method of MathTex's parts, V6's"),
+    ("animate", "set_stroke_width"): ("C2+C5", "the method's own row is C2+C5's (OpenGL's stroke)"),
+    ("animate", "change_bar_values"): ("V9", "a method of BarChart, V9's"),
+    ("animate", "add_edges"): ("V9", "a method of Graph, V9's"),
+    ("Animation", "path_arc"): ("V5", "a Transform's path, V5's"),
+    ("Animation", "path_func"): ("V5", "a Transform's path, V5's"),
+    ("Animation", "starting_mobject"): ("V5", "the copy a Transform interpolates from, V5's"),
+}
+
+# Camera and scene classes, which have no families: their child, and where their own
+# methods (the cameras file's families) are written.
+CAMERA_CHILD = {"Camera": "V7", "MovingCamera": "V7", "MovingCameraScene": "V7", "MappingCamera": "V3",
+                "VectorScene": "V7", "LinearTransformationScene": "V7", "Scene": "V3"}
+CAMERA_RECEIVER = {"Camera": "camera", "MovingCamera": "camera", "Scene": "Scene", "ZoomedScene": "subclass:Scene",
+                   "VectorScene": "class:LinearTransformation", "LinearTransformationScene": "class:LinearTransformation"}
+
+# -- where a name is written ---------------------------------------------------------------
+# The SDK's receivers today: "top" (a name of `from palladion import *`), "Mobject" (every
+# handle), "Scene", "Animation" (every timeline leaf), "config", and "subclass:<base>" (a
+# hook a subclass defines). Receivers not built yet: "animate" (`.animate`'s builder, M3),
+# "tracker" (M3), "camera" (the camera node, V7) and "class:<Name>" (a vocabulary class).
+#
+# A method's receivers come from the release (usage.json's method_owners, and the cameras
+# file for Scene's own methods): Manim's Mobject and VMobject give "Mobject", Scene
+# "Scene", Animation "Animation", and a name only a vocabulary class defines goes to the
+# first such class by name (an OpenGL class read as its Cairo twin, a base read as below).
+CLASS_ALIAS = {"TipableVMobject": "Line", "GenericGraph": "Graph", "ArrowTip": "ArrowTriangleTip",
+               "VectorField": "ArrowVectorField"}
+# A name the release defines on no class (an instance attribute), or only on classes that
+# are not C3's, to its receiver.
+ATTRIBUTE_RECEIVER = {
+    "radius": "class:Circle", "start": "class:Line", "end": "class:Line", "tip": "class:Arrow",
+    "label": "class:LabeledLine", "brace": "class:BraceLabel", "number": "class:DecimalNumber",
+    "value": "class:ValueTracker", "x_axis": "class:Axes", "y_axis": "class:Axes", "z_axis": "class:ThreeDAxes",
+    "axes": "class:Axes", "x_range": "class:Axes", "y_range": "class:Axes", "x_length": "class:Axes",
+    "y_length": "class:Axes", "coordinate_labels": "class:NumberPlane", "background_lines": "class:NumberPlane",
+    "faded_lines": "class:NumberPlane", "plane": "class:LinearTransformation",
+    "underlying_function": "class:FunctionGraph", "t_min": "class:ParametricFunction",
+    "t_max": "class:ParametricFunction", "func": "class:Surface",
+    "z_index": "Mobject", "fill_opacity": "Mobject", "stroke_opacity": "Mobject", "stroke_width": "Mobject",
+    "font_size": "class:MathTex",
+    "tex_string": "class:SingleStringMathTex", "tex_strings": "class:MathTex", "text": "class:Tex",
+    "original_text": "class:Tex", "chars": "class:Tex", "lines": "class:Tex",
+    "brackets": "class:Matrix", "elements": "class:Matrix", "bars": "class:BarChart", "code": "class:Table",
+    "line_numbers": "class:Table", "vertices": "class:Graph", "edges": "class:Graph", "get_edges": "class:Graph",
+    "foreground_mobjects": "Scene", "sections": "Scene",
+    "run_time": "Animation", "rate_func": "Animation", "lag_ratio": "Animation", "path_arc": "Animation",
+    "path_func": "Animation", "mobject": "Animation", "starting_mobject": "Animation",
+}
+# The access a name's row checks where the release's method owners do not say it: Manim's
+# `.points` is read freely on a static path (classification-vocabulary.txt:18), so its
+# row is the write.
+ACCESS = {
+    "points": "set",
+    # Properties of the pinned release's classes (read from its classes once; usage.json
+    # lists them among methods), and `submobjects`, an attribute: read, not called.
+    **dict.fromkeys(["always", "animate", "aspect_ratio", "background_color", "background_opacity", "base",
+                     "camera", "color", "depth", "fill_color", "font_size", "frame_center", "frame_height",
+                     "frame_width", "hash_seed", "height", "length", "n_points_per_curve", "path_arc",
+                     "path_func", "run_time", "side_length", "stroke_color", "time", "tip_angle", "tip_point",
+                     "vector", "width", "submobjects"], "get"),
+}
+# Where a family's names are written when the release gives no class.
+FAMILY_RECEIVER = {
+    "points": "Mobject", "state": "Mobject", "updaters": "Mobject",
+    "timeline": "Scene", "scene": "Scene", "camera2d": "camera", "background": "camera",
+    "linear": "class:LinearTransformation",
+}
+# Receivers that are not classes of the classification, to their child.
+RECEIVER_CHILD = {"class:LinearTransformation": "V7", "camera": "V7", "animate": "V3-M3", "tracker": "V3-M3"}
+
+# -- general rows the SDK keeps ------------------------------------------------------------
+# (section, family or class row, name or None for every name of it) -> (child, reason).
+# A kept row is checked to be at its receiver and not to raise.
+KEPT = {
+    ("scenes", "Scene", None): ("V3", "AD12's Scene: a scene is a value, and the Manim name stands for it"),
+    ("scenes", "Scene: camera", None): ("V7", "`scene.camera` is the camera node, under Manim's name"),
+    ("cameras", "Camera: frame", None): ("V7", "the camera node's frame keeps Manim's names"),
+    ("cameras", "MovingCamera: frame", None): ("V7", "the camera node's frame keeps Manim's names"),
+    ("methods", "camera2d", None): ("V7", "the 2D camera node keeps Manim's names: `camera.frame.animate...`"),
+    ("names", "tex-templates", None): ("V6", "a template is honoured as written by `engine=\"tex\"` (V6)"),
+    ("config", "frame-size", None): ("V3", "the frame's sizes read as the theme's constants"),
+    ("hooks", "mobject-points", None): (
+        "V3", "a shape class builds its points in `generate_points` (Z4), as Manim's do, and a class may define "
+              "`init_points` and `add_tip` as Manim's Line and TipableVMobject do"),
+    ("hooks", "scene-construct", "scene.setup"): ("V3", "set-up code is ordinary script code"),
+    ("hooks", "scene-construct", "scene.tear_down"): ("V3", "ordinary script code"),
+    ("hooks", "scene-construct", "scene.begin"): ("V3", "ordinary script code"),
+    ("hooks", "scene-construct", "scene.finish"): ("V3", "ordinary script code"),
+    ("scenes", "ZoomedScene: body", None): ("V3", "set-up code is ordinary script code"),
+    ("scenes", "LinearTransformationScene: body", None): ("V7", "the plane node's set-up"),
+}
+
+# -- forms ---------------------------------------------------------------------------------
+# A form to write, added to (or, for an empty note, standing for) a raising row's note.
+# Keyed by (section, family), or by (section, family, name) for one name.
+EXAMPLES = {
+    ("methods", "timeline"): "scene.timeline = Sequential(FadeIn(a), Wait(1), Parallel(FadeIn(b), FadeIn(c)))",
+    ("scenes", "Scene: timeline"): "scene.timeline = Sequential(FadeIn(a), Wait(1), Parallel(FadeIn(b), FadeIn(c)))",
+    ("hooks", "scene-construct"): "scene = Scene(); scene.add(...); scene.timeline = Sequential(...); run(scene)",
+    ("scenes", "Scene: body"): "scene = Scene(); scene.add(...); scene.timeline = Sequential(...); run(scene)",
+    ("animations", "base and timing", "Animation"): (
+        "a change of state is `mob.animate.<method>(...)`; a custom animation as a traced function of "
+        "progress comes with V5's vocabulary"),
+    ("config", "tex-key"): (
+        "a LaTeX template belongs to one equation here: `MathTex(..., engine=\"tex\")` with its template (V6); "
+        "in-process typesetting takes its fonts and macros from the theme"),
+}
+
+# A Manim name the SDK has as a class of its own under another name: the decoy that
+# raises answers isinstance and issubclass for that class.
+DECOYS = {"Animation": "palladion.timeline.animation:Animation"}
+
+# Hooks diagnosed where the subclass is used (an animation constructed, a scene handed
+# over), the rest of their family being kept.
+HOOKS_AT_USE = {"scene.construct", "animation.interpolate_mobject", "animation.interpolate_submobject",
+                "animation.interpolate", "animation.begin", "animation.finish", "animation.clean_up_from_scene",
+                "animation.create_target", "animation.create_starting_mobject"}
+
+# -- rows AD3 diagnoses outside a general family --------------------------------------
+# (section, family, name, receiver, child, form).
+EXTRA = [
+    ("methods", "tracker", "get_value()", "tracker", "V3-M3",
+     "AD3: `get_value()` returns the expression `tracker.value`, so what is built from it follows the tracker; "
+     "using it as a number raises, naming that form"),
+]

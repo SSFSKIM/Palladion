@@ -130,6 +130,31 @@ def test_a_morph_listed_before_its_source_takes_its_sources_slot() -> None:
     assert root_order(s) == ["d", "c", "a", "b"]
 
 
+def test_the_scenes_layer_methods_order_the_root_as_manims() -> None:
+    a, b, c, d = (subject(k) for k in ("a", "b", "c", "d"))
+    s = TL.Scene(fps=30)
+    s.add(a, b, c)
+    s.bring_to_back(c, b)
+    assert root_order(s) == ["c", "b", "a"]
+    s.bring_to_front(c)
+    assert root_order(s) == ["b", "a", "c"]
+    s.add_foreground_mobject(b)
+    s.add(d)  # a later add stays under the foreground
+    assert root_order(s) == ["a", "c", "d", "b"] and s.foreground_mobjects == [b]
+    s.remove_foreground_mobject(b)
+    s.add(a)
+    assert root_order(s) == ["c", "d", "b", "a"] and s.foreground_mobjects == []
+
+
+def test_a_foreground_object_stays_above_what_the_timeline_introduces() -> None:
+    a, b, c = (subject(k) for k in ("a", "b", "c"))
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.add_foreground_mobjects(b)
+    s.timeline = TL.Sequential(Show(c))
+    assert root_order(s) == ["a", "c", "b"]
+
+
 def test_paint_order_is_the_order_of_first_introduction_in_the_tree() -> None:
     x, y, z, w = subject("x"), subject("y"), subject("z"), subject("w")
     s = TL.Scene(fps=30)
@@ -212,7 +237,7 @@ def test_placing_again_a_node_whose_z_index_is_an_expression_is_refused() -> Non
 
 @pytest.mark.parametrize("case", ["again", "after removal", "z_index", "to back", "tree order", "batch to back",
                                   "timed placements", "morph hand-off", "morph before its source",
-                                  "morph before its source, placed once"])
+                                  "morph before its source, placed once", "foreground"])
 def test_the_engine_paints_in_the_order_of_latest_placement(pld_ir, case) -> None:
     from palladion.theme.colors import BLUE, GREEN, RED
 
@@ -255,6 +280,11 @@ def test_the_engine_paints_in_the_order_of_latest_placement(pld_ir, case) -> Non
         s.add(b)
         s.timeline = TL.Parallel(Morphish(r, g).at(3.0), Show(r).at(1.0))
         want = {15: "b", 45: "br", 135: "bg"}
+    elif case == "foreground":  # r stays above g placed again, and above b introduced
+        s.add(g)
+        s.add_foreground_mobjects(r)
+        s.timeline = TL.Sequential(TL.Wait(1), Show(g), Show(b), TL.Wait(1))
+        want = {15: "gr", 45: "gr", 75: "gbr"}
     else:  # g takes r's rank at the hand-off (2 s), not the rank r takes later in the tree (at 5 s)
         s.add(r, b)
         s.timeline = TL.Parallel(Show(r).at(5.0), Morphish(r, g).at(1.0))

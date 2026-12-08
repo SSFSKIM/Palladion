@@ -6,6 +6,14 @@ when not given) lowers to the core scene (`scene.core`). `scene.add(*mobjects)` 
 handles' nodes on screen from frame 0; `scene.timeline` is the root of the timeline tree. `to_wire()` compiles the tree into
 the core's intervals, groups, constraints, cues and clips, emits the wire, and leaves
 the scene as it was, so it can be emitted again. The solve stays the build's.
+
+`Scene.remove` and `Scene.replace` are ported from `manim/scene/scene.py` of Manim CE
+0.20.1 (MIT: the licences of 3Blue1Brown and of the Manim Community developers,
+MANIM-LICENSE.txt and MANIM-LICENSE.community.txt beside this file). Changed from
+Manim's code: they edit the handles the scene was given and settle its root, as one
+edit that changes nothing when it fails; one renderer, so no OpenGL branch or
+foreground list; and `remove` keeps an owner, taking what is removed out of its
+family, where Manim dissolves a group.
 """
 
 from __future__ import annotations
@@ -15,6 +23,7 @@ import tempfile
 from fractions import Fraction
 from pathlib import Path
 
+from palladion.compat import idioms
 from palladion.core import Node
 from palladion.core import Scene as CoreScene
 from palladion.expr import call_site
@@ -50,6 +59,7 @@ class Scene:
         self._timeline: Item | None = None
         self.narrations: list = []
         self._handles: list = []  # what `add` was given, in Manim's order of `scene.mobjects`
+        self._foreground: list = []  # Manim's foreground mobjects: painted above the rest of their z_index
         self._placed: set[int] = set()  # the root's children those handles put there
         file, _ = call_site()
         # The scene's lock directory, read when a narration is declared (C6: `<stem>.lock/`
@@ -104,20 +114,148 @@ class Scene:
         from palladion.mobject.handle import family_nodes
 
         family_nodes(mobjects, "Scene.add")  # handles only, at the author's line
-        old = self._handles
-        self._handles = [h for h in old if not any(h is m for m in mobjects)] + list(mobjects)
+        return self._edit(self._front([h for h in self._handles if not any(h is m for m in mobjects)]
+                                      + list(mobjects)), "Scene.add")
+
+    def _front(self, handles: list) -> list:
+        """`handles` with the foreground mobjects last, as Manim's `add` keeps them."""
+        fg = [h for h in handles if any(h is f for f in self._foreground)]
+        return [h for h in handles if not any(h is f for f in fg)] + fg
+
+    # -- layers (Manim's `Scene` methods, ported from Manim CE 0.20.1, `scene/scene.py`) ----
+    def bring_to_front(self, *mobjects) -> Scene:
+        """Puts `mobjects` on top of the paint order (below the foreground mobjects), as
+        Manim's: an `add` again."""
+        return self.add(*mobjects)
+
+    def bring_to_back(self, *mobjects) -> Scene:
+        """Puts `mobjects`, in their order, at the bottom of the paint order."""
+        from palladion.mobject.handle import family_nodes
+
+        family_nodes(mobjects, "Scene.bring_to_back")
+        rest = [h for h in self._handles if not any(h is m for m in mobjects)]
+        return self._edit(self._front(list(mobjects) + rest), "Scene.bring_to_back")
+
+    def add_foreground_mobjects(self, *mobjects) -> Scene:
+        """Adds `mobjects` above everything of their `z_index`, staying there whatever is
+        added or introduced later (Manim's foreground mobjects)."""
+        old = list(self._foreground)
+        self._foreground = [f for f in self._foreground if not any(f is m for m in mobjects)] + list(mobjects)
         try:
-            self._sync_root()
+            return self.add(*mobjects)
         except BaseException:
-            self._handles = old
+            self._foreground = old
+            raise
+
+    def add_foreground_mobject(self, mobject) -> Scene:
+        return self.add_foreground_mobjects(mobject)
+
+    def remove_foreground_mobjects(self, *to_remove) -> Scene:
+        """Takes `to_remove` out of the foreground: they stay on screen where they are, as
+        in Manim, which removes them from its foreground list only."""
+        self._foreground = [f for f in self._foreground if not any(f is m for m in to_remove)]
+        return self
+
+    def remove_foreground_mobject(self, mobject) -> Scene:
+        return self.remove_foreground_mobjects(mobject)
+
+    @property
+    def foreground_mobjects(self) -> list:
+        return list(self._foreground)
+
+    def remove(self, *mobjects) -> Scene:
+        """Takes `mobjects` and their families off, as Manim's `restructure_mobjects`
+        does: a collection whose family holds one of them is dissolved into its other
+        members, in its place. An owner is not dissolved (its node draws its members):
+        it stays, and what is removed leaves its family (ported from Manim CE 0.20.1,
+        `scene/scene.py`; licences and notice beside this file)."""
+        gone = {id(f) for m in mobjects for f in m.get_family()}
+        edits: list = []
+
+        def take_out(owner) -> None:
+            """Prunes the surviving graph's links to what is removed, following only links
+            that survive, so a removed branch (reached through any alias) stays whole and
+            reusable."""
+            seen, stack = set(), [owner]
+            while stack:
+                h = stack.pop()
+                if id(h) in seen:
+                    continue
+                seen.add(id(h))
+                if any(id(m) in gone for m in h.submobjects):
+                    edits.append((h, h.submobjects))
+                stack.extend(m for m in h.submobjects if id(m) not in gone)
+
+        def keep(handles) -> list:
+            out = []
+            for h in handles:
+                if id(h) in gone:
+                    continue
+                if not any(id(f) in gone for f in h.get_family()):
+                    out.append(h)
+                elif h._owns_members():
+                    take_out(h)
+                    out.append(h)
+                else:
+                    out.extend(keep(h.submobjects))
+            return out
+
+        handles = keep(self._handles)
+        new_members = [(h, [m for m in old if id(m) not in gone]) for h, old in edits]
+        return self._edit(handles, "Scene.remove", new_members)
+
+    def replace(self, old_mobject, new_mobject) -> None:
+        """Puts `new_mobject` where `old_mobject` is: in the scene's order, or inside
+        the first handle (breadth first) whose members hold it, which changes that
+        handle's members as in Manim (ported from Manim CE 0.20.1, `scene/scene.py`;
+        licences and notice beside this file). Nothing changes when it fails."""
+        if old_mobject is None or new_mobject is None:
+            raise ValueError("Specified mobjects cannot be None")
+        if old_mobject is new_mobject:
+            return
+        handles = [h for h in self._handles if h is not new_mobject]
+        for i, h in enumerate(handles):
+            if h is old_mobject:
+                handles[i] = new_mobject
+                self._edit(handles, "Scene.replace")
+                return
+        layer = handles
+        while layer:
+            for h in layer:
+                members = h.submobjects
+                for i, m in enumerate(members):
+                    if m is old_mobject:
+                        self._edit(handles, "Scene.replace", [(h, members[:i] + [new_mobject] + members[i + 1:])])
+                        return
+            layer = [m for h in layer for m in h.submobjects]
+        raise ValueError(f"Could not find {old_mobject} in scene")
+
+    def clear(self) -> Scene:
+        """Takes everything off the scene."""
+        return self._edit([], "Scene.clear")
+
+    def _edit(self, handles: list, what: str, members=()) -> Scene:
+        """One edit of the scene: the handles' members (`members`, pairs of a handle and
+        its new members) and the scene's own handles, applied together or not at all."""
+        old_handles, done = self._handles, []
+        try:
+            for h, new in members:
+                done.append((h, h.submobjects))
+                h.submobjects = new
+            self._handles = handles
+            self._sync_root(what)
+        except BaseException:
+            self._handles = old_handles
+            for h, old in reversed(done):
+                h.submobjects = old
             raise
         return self
 
-    def _sync_root(self) -> None:
+    def _sync_root(self, what: str = "Scene.add") -> None:
         from palladion.mobject.membership import settle
 
         self._placed = settle(self._handles, root=self.core.root, placed=self._placed, also=self._timeline_handles(),
-                              what="Scene.add")
+                              what=what)
 
     def _timeline_handles(self) -> list:
         return [m for it in self._timeline_items() for m in it._handles()]
@@ -148,6 +286,10 @@ class Scene:
     def to_wire(self) -> bytes:
         from palladion.narration.narration import UnboundSpeech
 
+        # A Manim scene class handed over with its body in `construct`, empty: nothing added
+        # and no timeline (a scene whose own code ran `construct` and added content is content).
+        idioms.hook_in_use(self, "Scene", unless=lambda cls: (self.timeline is not None or bool(self._handles)
+                                                              or bool(self.core.root.children)))
         unbound = [n for n in self.narrations if not n.bound]
         if unbound:
             raise UnboundSpeech(unbound)
@@ -194,5 +336,9 @@ class Scene:
             Path(tmp).unlink(missing_ok=True)
             raise
 
+
+# Manim's `play`, `wait`, scene updaters and the rest of its stateful scene: each raises
+# MANIM_IDIOM, naming the timeline form (compat/).
+idioms.install(Scene, "Scene")
 
 __all__ = ["Scene"]
