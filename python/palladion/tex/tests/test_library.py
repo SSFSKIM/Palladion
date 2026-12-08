@@ -57,6 +57,9 @@ def test_measured_cases_on_the_library(tool) -> None:
     # A part seam is a token boundary (Manim compiles each of these to parts [1, 1]).
     for eq in (MathTex(r"\pi", "x", arg_separator=""), Tex(r"$\pi", "x$"), Tex(r"$\pi$", "$x$")):
         assert [len(p) for p in eq] == [1, 1] and eq.node.source == r"\pi x"
+    quad = MathTex("a", "b", arg_separator=r"\quad")  # the boundary follows the separator
+    assert [len(p) for p in quad] == [1, 1] and quad.node.source == r"a\quad b"
+    assert MathTex(r"\sin", "x", arg_separator="h ").node.source == r"\sinh x"
     bullet = BulletedList("One", "Two", color=RED, height=2)[0][0]
     assert bullet.width == pytest.approx(0.105604, abs=1e-5) and bullet.get_fill_color() == Color(WHITE)
 

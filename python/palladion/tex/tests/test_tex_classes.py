@@ -44,6 +44,10 @@ def test_tex_keeps_adjacent_math_runs_and_escaped_dollars_apart(fake) -> None:
     assert [sources(p) for p in MathTex(r"\pi", "x", arg_separator="")] == [[(0, 3)], [(4, 5)]]
     assert [sources(p) for p in Tex(r"$\pi", "x$")] == [[(0, 3)], [(4, 5)]]
     assert MathTex("a", "b", arg_separator="").node.source == "ab"
+    # The boundary is after the separator, which Manim appends inside the part before it.
+    assert MathTex("a", "b", arg_separator=r"\quad").node.source == r"a\quad b"
+    sinh = MathTex(r"\sin", "x", arg_separator="h ")
+    assert sinh.node.source == r"\sinh x" and sinh.tex_string == r"\sinh x"
 
 
 def test_single_string_mathtex_members_are_its_glyphs(fake) -> None:

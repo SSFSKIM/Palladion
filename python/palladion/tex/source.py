@@ -1,16 +1,20 @@
 """An equation's source: its parts, the string the build typesets, and the map between them (C3 AD10; V6).
 
 `MathTex` typesets the author's strings joined by `arg_separator` (AD12), with one
-exception: where a part ends in a control word and the next byte is a letter
-(`MathTex(r"\\pi", "x", arg_separator="")`), a space no author byte maps to separates
-them. Manim puts a group marker between parts, so a control word never runs into the
-next part: measured on the pinned release, that case compiles to two parts, and
-`MathTex(r"\\sq", "rt{x}", arg_separator="")` fails as `\\sq` undefined (here `\\sq rt{x}`
-reaches the typesetter, which fails alike). `Tex` is text mode, which the
-in-process engine sets as mathematics with each text run in `\\text{...}`: its typeset
-source differs from the author's string, and `Source` maps the author's byte ranges
-(a part's, a TeX substring's) to the typeset source's, which is where the structure's
-ranges are. An escaped `\\$` is a character in either mode; where `Tex` drops a
+exception: where a part with its separator appended ends in a control word and the
+next part begins with a letter (`MathTex(r"\\pi", "x", arg_separator="")`,
+`MathTex("a", "b", arg_separator=r"\\quad")`), a space no author byte maps to goes
+between the separator and the next part. Manim appends the separator inside the
+preceding part and then its group marker, so a control word never runs into the next
+part, while the separator itself joins the part as written: measured on the pinned
+release, both cases above compile to two parts, `r"\\sin"`, `"x"` with separator
+`"h "` typesets `\\sinh x`, and `MathTex(r"\\sq", "rt{x}", arg_separator="")` fails as
+`\\sq` undefined (here `\\sq rt{x}` reaches the typesetter, which fails alike).
+
+`Tex` is text mode, which the in-process engine sets as mathematics with each text
+run in `\\text{...}`: its typeset source differs from the author's string, and `Source`
+maps the author's byte ranges (a part's, a TeX substring's) to the typeset source's,
+which is where the structure's ranges are. An escaped `\\$` is a character in either mode; where `Tex` drops a
 mathematics delimiter (`Tex(r"$\\pi$\\(x\\)")`) the same space keeps a control word from
 the letter after it, as at a part seam (`Tex(r"$\\pi", "x$")`).
 
@@ -195,11 +199,11 @@ class Source:
             self.inserted.append(Span(*w.raw(pre.encode())) if pre else None)
             start = len(w.pos)
             w.feed(p.encode())
-            w.seam = True  # Manim's group marker: the part's last control word ends here
             self.author_spans.append((start, len(w.pos)))
             w.raw(b"")  # a part's text is its own run, so its glyphs carry its range
             if i < len(self.parts) - 1:
-                w.feed(sep)
+                w.feed(sep)  # Manim appends the separator inside the part, before its group marker
+                w.seam = True  # the marker: a control word ending here never takes the next part's letters
         self.source = w.finish().decode()
         self._pos = w.pos
         starts = [a for a, _ in self.author_spans]
