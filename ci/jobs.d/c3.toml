@@ -1,13 +1,28 @@
 # C3's jobs (docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md, AD1).
 #
 # The authoring SDK's tests also run in `unit`; this job runs C3's packages with
-# pld-ir required, so the tests that build packages can never skip for want of it.
+# pld-ir required, so the tests that build packages can never skip for want of it. A child
+# adds its subpackage's directory to the list, one line.
 
 [[job]]
 name = "c3-sdk"
 hosts = ["mac", "linux"]
 needs = ["build"]
-run = "PALLADION_REQUIRE_PLD_IR=1 PALLADION_REQUIRE_TYPESET_TOOL=1 python3 -m pytest -q python/palladion/theme python/palladion/rate python/palladion/mobject python/palladion/timeline python/palladion/tex python/palladion/text python/palladion/layout python/palladion/plot python/palladion/narration python/palladion/animation python/palladion/three_d"
+run = """\
+PALLADION_REQUIRE_PLD_IR=1 PALLADION_REQUIRE_TYPESET_TOOL=1 python3 -m pytest -q \
+  python/palladion/theme \
+  python/palladion/rate \
+  python/palladion/mobject \
+  python/palladion/timeline \
+  python/palladion/compat \
+  python/palladion/tex \
+  python/palladion/text \
+  python/palladion/layout \
+  python/palladion/plot \
+  python/palladion/narration \
+  python/palladion/animation \
+  python/palladion/three_d \
+"""
 groups = ["premerge"]
 timeout = 10
 
