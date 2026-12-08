@@ -4,6 +4,7 @@
 #include "palladion/rhi/testing.h"
 
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -1230,9 +1231,14 @@ void stallAbort(const char* format, ...) {
     va_start(args, format);
     const int n = std::vsnprintf(text, sizeof text, format, args);
     va_end(args);
-    const int flags = fcntl(STDERR_FILENO, F_GETFL);
-    if (flags != -1) fcntl(STDERR_FILENO, F_SETFL, flags | O_NONBLOCK);
-    if (n > 0) (void)!write(STDERR_FILENO, text, std::min<size_t>(size_t(n), sizeof text - 1));
+    // Written only where the write cannot wait on a reader: a regular file (a log, a test's capture: O_NONBLOCK does
+    // not apply, and no reader holds it back), or anything else once fd 2 is made non-blocking. A destination that
+    // cannot be made so (fcntl failed) gets no diagnostic; the abort happens regardless.
+    struct stat st{};
+    const bool regular = fstat(STDERR_FILENO, &st) == 0 && S_ISREG(st.st_mode);
+    const int flags = regular ? -1 : fcntl(STDERR_FILENO, F_GETFL);
+    const bool nonBlocking = flags != -1 && fcntl(STDERR_FILENO, F_SETFL, flags | O_NONBLOCK) != -1;
+    if (n > 0 && (regular || nonBlocking)) (void)!write(STDERR_FILENO, text, std::min<size_t>(size_t(n), sizeof text - 1));
     std::abort();
 }
 
