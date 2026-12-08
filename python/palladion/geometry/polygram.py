@@ -235,7 +235,7 @@ class ConvexHull(Polygram):
     def __init__(self, *points, tolerance: float = 1e-05, **kwargs) -> None:
         from ._qhull import QuickHull, canonical_cycle
 
-        array = np.array(points)[:, :2]
+        array = np.array(points, dtype=float)[:, :2]  # integer points too
         hull = QuickHull(tolerance)
         hull.build(array)
         # Manim's walk: from one facet's two points, on through each next facet's other point.

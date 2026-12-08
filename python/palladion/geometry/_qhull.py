@@ -102,26 +102,32 @@ class Horizon:
 
 def initial_simplex(points: np.ndarray) -> np.ndarray:
     """The indices of `dim + 1` extreme points: the lexicographically smallest point, then
-    each time the point farthest from the affine span of those chosen (the first of
-    equals). Points that span less than the space give a flat simplex, as a draw of
-    Manim's can."""
+    each time the point farthest from the affine span of those chosen. Of points equally
+    far (within rounding), the lexicographically smallest is taken: they lie on a
+    supporting hyperplane, where that one is extreme, so the pick is a hull vertex whatever
+    the input order. Points that span less than the space give a flat simplex, as a draw
+    of Manim's can."""
+    points = np.asarray(points, dtype=float)
     _, dim = points.shape
-    chosen = [int(np.lexsort(points.T[::-1])[0])]
-    base = points[chosen[0]]
-    rel = points - base
-    # What is left of a point in the span after projecting is rounding: it is taken as
-    # zero, so that a flat set picks the first point rather than the platform's rounding.
-    flat = 1e-12 * float(np.max(np.einsum("ij,ij->i", rel, rel)))
+    order = np.lexsort(points.T[::-1])
+    rank = np.empty(len(points), dtype=int)
+    rank[order] = np.arange(len(points))
+    chosen = [int(order[0])]
+    rel = points - points[chosen[0]]
+    # Distances below `eps` of the diameter are rounding: what is left of a point in the
+    # span after projecting is taken as zero, and distances that close count as equal.
+    eps = 1e-12 * float(np.sqrt(np.max(np.einsum("ij,ij->i", rel, rel))))
     for _ in range(dim):
         span = rel[chosen[1:]]
         off = rel
         if span.size:
             q, _ = np.linalg.qr(span.T)
             off = rel - (rel @ q) @ q.T
-        dist = np.einsum("ij,ij->i", off, off)
-        dist[dist <= flat] = 0.0
+        dist = np.sqrt(np.einsum("ij,ij->i", off, off))
+        dist[dist <= eps] = 0.0
         dist[chosen] = -np.inf
-        chosen.append(int(np.argmax(dist)))
+        tied = np.flatnonzero(dist >= np.max(dist) - eps)
+        chosen.append(int(tied[np.argmin(rank[tied])]))
     return np.array(chosen)
 
 

@@ -24,3 +24,21 @@ def test_the_cycle_is_counter_clockwise_from_the_smallest_vertex_on_every_build(
     assert signed_area > 0
     assert all(np.array_equal(v, ConvexHull(*POINTS).get_vertices()[:, :2]) for _ in range(5))
     assert np.array_equal(v, ConvexHull(*reversed(POINTS)).get_vertices()[:, :2])
+
+
+def test_integer_points_are_taken() -> None:
+    v = ConvexHull((0, 0), (2, 0), (0, 1)).get_vertices()
+    np.testing.assert_array_equal(v, [[0, 0, 0], [2, 0, 0], [0, 1, 0]])
+
+
+def test_a_thin_hull_keeps_the_points_just_off_its_long_axis() -> None:
+    """A millionth of the diameter off the line is off it: only rounding counts as on."""
+    v = ConvexHull((0.0, 0.0), (1e6, 0.0), (3.0, 0.0), (1.0, 0.01), (3.0, -0.01)).get_vertices()[:, :2]
+    np.testing.assert_array_equal(v, [[0, 0], [3, -0.01], [1e6, 0], [1, 0.01]])
+
+
+def test_points_equally_far_from_the_first_edge_give_no_collinear_vertex_in_either_order() -> None:
+    points = [(0, 0), (4, 0), (2, 1), (1, 1), (3, 1)]
+    expected = [[0, 0], [4, 0], [3, 1], [1, 1]]
+    np.testing.assert_array_equal(ConvexHull(*points).get_vertices()[:, :2], expected)
+    np.testing.assert_array_equal(ConvexHull(*reversed(points)).get_vertices()[:, :2], expected)
