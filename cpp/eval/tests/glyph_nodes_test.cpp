@@ -325,6 +325,34 @@ TEST(GlyphNodes, ReWrappedTextKeepsItsGlyphsAtTheirNewPlaces) {
 }
 
 // An item rebuilt with another outline or ordinal (TypesetItem is a struct without mutators).
+TEST(GlyphNodes, AWarpOfAnEquationItsGlyphsDrawIsInvalid) {
+  // Its glyphs carry its points: a warp of the parent has none to map, refused at
+  // build naming the kind. An empty Geometry track on it is harmless.
+  Typeset ts(kTex);
+  Package s;
+  const auto e = equation(s, kTex, ts, true, "eq");
+  s.t().root = s.seq({s.frames(10)});
+  S::WarpClipT w;
+  w.map = std::make_unique<S::ExprRefT>();
+  w.map->outputs = {s.b.param(1).id, s.b.param(2).id};
+  S::ClipContentUnion u;
+  u.Set(std::move(w));
+  s.clip(e, P::Geometry, 0, std::move(u));
+  ir::Diagnostics d;
+  EXPECT_FALSE(build_typeset(s, {e}, ts, d));
+  EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+  EXPECT_NE(messages(d).find("Equation drawn by its Glyph children"), std::string::npos) << messages(d);
+
+  Package t;
+  const auto f = equation(t, kTex, ts, true, "eq");
+  t.t().root = t.seq({t.frames(10)});
+  t.track(f, P::Geometry);
+  ir::Diagnostics d2;
+  auto b = build_typeset(t, {f}, ts, d2);
+  ASSERT_TRUE(b) << messages(d2);
+  EXPECT_TRUE(evaluator(*b));
+}
+
 S::TypesetItem remade(const S::TypesetItem& it, std::uint32_t outline, std::uint32_t ordinal) {
   std::array<double, 6> m;
   for (int k = 0; k < 6; ++k) m[std::size_t(k)] = it.transform()->Get(k);

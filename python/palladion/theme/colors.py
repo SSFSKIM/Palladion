@@ -1,9 +1,10 @@
 """Manim CE 0.20.1's colour constants, by value (C3 AD12; the full theme is V3's M2).
 
-Ported from `manim/utils/color/manim_colors.py` of Manim CE 0.20.1 (MIT, licence in
-MANIM-LICENSE.txt beside this file): the names and hex values only. A `Color` is
-sRGB-encoded red, green and blue in [0, 1], a tuple, so it is a property value as it
-stands: 2D paint blends in sRGB-encoded values (root I4, Manim parity).
+Ported from `manim/utils/color/manim_colors.py` of Manim CE 0.20.1 (MIT: the licences of
+3Blue1Brown and of the Manim Community developers, MANIM-LICENSE.txt and
+MANIM-LICENSE.community.txt beside this file): the names and hex values only. A `Color`
+is sRGB-encoded red, green and blue in [0, 1], a tuple where Manim's is a `ManimColor`
+object, so it is a property value as it stands: 2D paint blends in sRGB-encoded values (root I4, Manim parity).
 """
 
 from __future__ import annotations
