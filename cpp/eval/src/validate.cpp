@@ -308,7 +308,12 @@ bool refuse_v1_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
             if (p->id() == tr.property()) add(p->value_type(), p->value());
       roots.erase(std::remove_if(roots.begin(), roots.end(), [&](std::uint32_t o) { return o >= graph.nodes.size(); }),
                   roots.end());
-      if (spring && !reads_of(graph, roots).empty())
+      // Live reads only: a captured one outside a ProgressClip or WarpClip is invalid
+      // (validate's walk says so).
+      bool live = false;
+      for (std::uint32_t r : reads_of(graph, roots))
+        live = live || (r < comp->reads()->size() && !comp->reads()->Get(r)->captured());
+      if (spring && live)
         ok = unimplemented(d, "track " + std::to_string(t) +
                                   ": a spring on a track whose values read another node is not baked yet (C3 V1, M4)") &&
              ok;

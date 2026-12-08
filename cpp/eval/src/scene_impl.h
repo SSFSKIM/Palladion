@@ -194,6 +194,7 @@ struct SceneEvaluator::Impl {
     S::ReadChannel channel = S::ReadChannel::Property;
     S::PropertyId property = S::PropertyId::Translation;
     std::uint32_t component = 0;
+    bool captured = false;  // read only by captures, at clip starts: never taken in a frame
   };
   std::vector<EvalStep> order;
   std::vector<ReadEntry> read_entries;
@@ -212,17 +213,20 @@ struct SceneEvaluator::Impl {
     std::vector<std::unique_ptr<EvaluatedScene>> free;
   };
   mutable Scratch scratch;
-  // An instant's state (1 or 2: `steps`) that two or more computations read, by
-  // (Flicks, steps): evaluated once for them, each running the steps it needs that
-  // no earlier one ran, and freed after the last (share_states).
+  // An instant's state (1 or 2: `steps`) that computations independent of their
+  // reader read, by (Flicks, steps): evaluated once for them, each running the steps
+  // it needs that no earlier one ran. The few latest used are kept (in_state).
   struct SharedState {
     std::mutex mutex;
     std::unique_ptr<EvaluatedScene> scene;
-    std::vector<char> done;  // by position in `order`
-    std::set<const void*> complete;  // closures (ClipGraph::Plan::steps) already run whole
-    std::uint32_t remaining = 0;
+    std::vector<char> done;  // by index in `order`
+    std::set<std::shared_ptr<const ClipGraph::Walk>> complete;  // walks already run whole
   };
-  std::map<std::pair<std::int64_t, bool>, std::unique_ptr<SharedState>> shared;
+  struct SharedStates {
+    std::mutex mutex;
+    std::vector<std::pair<std::pair<std::int64_t, bool>, std::shared_ptr<SharedState>>> kept;  // latest first
+  };
+  mutable SharedStates states;
 
   EvaluatedScene evaluate(std::int64_t t) const;
   /// A scene with every node blank and no read taken, for `run_step`.
@@ -244,21 +248,34 @@ struct SceneEvaluator::Impl {
   const ClipMemo& captures_of(const TrackEval& tr, const ClipEval& c) const;
   /// A clip's captured reads (Composition.reads indices), empty when it has none.
   const std::vector<std::uint32_t>& captured_reads(const TrackEval& tr, const ClipEval& c) const;
-  /// `reads` with a clip's captured reads in place, in `buffer` when it has any.
-  std::span<const double> with_captures(const TrackEval& tr, const ClipEval& c, std::span<const double> reads,
-                                        std::vector<double>& buffer) const;
-  /// A WarpClip's geometry at `t` inside its span, given the live reads then; and after it.
+  /// Takes into `scene` the live reads of clip `c` of `tr`, or of its base when `c`
+  /// is null: the reads of the value in force (ClipGraph::in_force).
+  void take_in_force(const TrackEval& tr, const ClipEval* c, EvaluatedScene& scene) const;
+  /// A WarpClip's geometry at `t` inside its span, its live reads taken into `scene`; and after it.
   std::shared_ptr<const EvaluatedPath> warp_at(const TrackEval& tr, const ClipEval& c, std::int64_t t,
-                                               std::span<const double> reads) const;
+                                               EvaluatedScene& scene) const;
   std::shared_ptr<const EvaluatedPath> warp_end(const TrackEval& tr, const ClipEval& c) const;
   void ensure(const Memo& m) const;
-  /// Counts the computations that read each instant's state (`shared`).
-  void share_states();
   /// Runs computation `kind` of clip `c`: what it needs first, then its steps in
   /// its state (a shared one when `share` allows), and `take` on that scene.
   void in_state(const TrackEval& tr, const ClipEval& c, Memo::Kind kind, bool share,
                 const std::function<void(EvaluatedScene&, const Activation&)>& take) const;
   Memo memo_of(const TrackEval& tr, const ClipEval& c, Memo::Kind kind) const;
+};
+
+/// A clip's captured values written over its captured reads in `reads` for the
+/// lifetime of this object, then the values there before restored.
+class CapturesIn {
+ public:
+  CapturesIn(const SceneEvaluator::Impl& e, const TrackEval& tr, const ClipEval& c, std::span<double> reads);
+  ~CapturesIn();
+  CapturesIn(const CapturesIn&) = delete;
+  CapturesIn& operator=(const CapturesIn&) = delete;
+
+ private:
+  std::span<double> reads_;
+  const std::vector<std::uint32_t>* captured_;
+  std::vector<double> saved_;
 };
 
 /// A clip's end value (bake.h's rule) from the value it starts from, with `reads`

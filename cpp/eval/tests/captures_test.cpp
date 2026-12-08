@@ -9,9 +9,12 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <numbers>
 #include <thread>
 
+#include "palladion/eval/timing.h"
+#include "palladion/eval/tracks.h"
 #include "palladion/ir/snapshot.h"
 #include "scene_build.h"
 
@@ -120,14 +123,14 @@ TEST(Captures, ATurnAboutAPointKeepsItsDistance) {
   auto e = evaluator(*built);
   ASSERT_TRUE(e);
   for (std::int64_t f = 20; f <= 55; ++f) {
-    const auto& t = e->evaluate(f * s.frame).nodes[dot][P::Translation];
+    const auto t = e->evaluate(f * s.frame).nodes[dot][P::Translation];
     EXPECT_NEAR(std::hypot(t[0] - 1, t[1] - 1), 2.0, 1e-12) << f;
   }
   // On the arc, not the chord: halfway, 45 degrees round.
-  const auto& mid = e->evaluate(35 * s.frame).nodes[dot][P::Translation];
+  const auto mid = e->evaluate(35 * s.frame).nodes[dot][P::Translation];
   EXPECT_NEAR(mid[0], 1 + std::sqrt(2.0), 1e-12);
   EXPECT_NEAR(mid[1], 1 + std::sqrt(2.0), 1e-12);
-  const auto& end = e->evaluate(50 * s.frame).nodes[dot][P::Translation];
+  const auto end = e->evaluate(50 * s.frame).nodes[dot][P::Translation];
   EXPECT_NEAR(end[0], 1, 1e-12);
   EXPECT_NEAR(end[1], 3, 1e-12);
 }
@@ -316,33 +319,195 @@ TEST(Captures, EndsThatReadEachOtherAtOneInstantAreACycle) {
 TEST(Captures, ClipsStartingTogetherShareTheirInstant) {
   // Three members move away from the group's centre, captured together at 10 with a
   // step at 10 that lifts one of them applied (state 2): box x [-1, 5], y [-1, 5].
-  Package s;
-  const auto g = s.group();
-  const std::uint32_t m[3] = {s.path(g, unit_square()), s.path(g, unit_square()), s.path(g, unit_square())};
-  s.base(m[1], P::Translation, constant({4, 0, 0}));
-  s.base(m[2], P::Translation, constant({0, 2, 0}));
-  const auto lift = s.elastic(0), grow = s.frames(10);
-  s.t().root = s.seq({s.frames(10), lift, grow, s.frames(3)});
-  s.tween(m[2], P::Translation, lift, constant({0, 4, 0}), constant({0, 4, 0}));
-  const E cx = (captured(s, g, C::AnchorBox, 0) + captured(s, g, C::AnchorBox, 3)) * 0.5;
-  const E cy = (captured(s, g, C::AnchorBox, 1) + captured(s, g, C::AnchorBox, 4)) * 0.5;
-  for (std::uint32_t k : m)
-    progress(s, k, P::Translation, grow,
-             {cx + (s.b.param(1) - cx) * (1.0 + s.b.param(0)), cy + (s.b.param(2) - cy) * (1.0 + s.b.param(0)),
-              s.b.param(3)});
-  auto built = build(s);
-  ASSERT_TRUE(built);
-  const double expect[3][2] = {{-2, -2}, {6, -2}, {-2, 6}};
-  for (int order = 0; order < 2; ++order) {  // whichever member asks first
-    auto e = evaluator(*built);
-    ASSERT_TRUE(e);
-    if (order == 1) (void)e->evaluate(15 * s.frame);
-    const EvaluatedScene end = e->evaluate(21 * s.frame);
-    for (int k = 0; k < 3; ++k) {
-      EXPECT_DOUBLE_EQ(end.nodes[m[k]][P::Translation][0], expect[k][0]) << k;
-      EXPECT_DOUBLE_EQ(end.nodes[m[k]][P::Translation][1], expect[k][1]) << k;
+  // Built with the members in either order, and asked first through either frame,
+  // so that each end of the order reaches the shared state first.
+  for (bool reversed : {false, true}) {
+    Package s;
+    const auto g = s.group();
+    std::uint32_t m[3];  // by role: at the origin, at x = 4, lifted
+    for (int k = 0; k < 3; ++k) m[reversed ? 2 - k : k] = s.path(g, unit_square());
+    s.base(m[1], P::Translation, constant({4, 0, 0}));
+    s.base(m[2], P::Translation, constant({0, 2, 0}));
+    const auto lift = s.elastic(0), grow = s.frames(10);
+    s.t().root = s.seq({s.frames(10), lift, grow, s.frames(3)});
+    s.tween(m[2], P::Translation, lift, constant({0, 4, 0}), constant({0, 4, 0}));
+    const E cx = (captured(s, g, C::AnchorBox, 0) + captured(s, g, C::AnchorBox, 3)) * 0.5;
+    const E cy = (captured(s, g, C::AnchorBox, 1) + captured(s, g, C::AnchorBox, 4)) * 0.5;
+    for (int k = 0; k < 3; ++k)
+      progress(s, m[reversed ? 2 - k : k], P::Translation, grow,
+               {cx + (s.b.param(1) - cx) * (1.0 + s.b.param(0)), cy + (s.b.param(2) - cy) * (1.0 + s.b.param(0)),
+                s.b.param(3)});
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    const double expect[3][2] = {{-2, -2}, {6, -2}, {-2, 6}};
+    for (int order = 0; order < 2; ++order) {  // whichever frame asks first
+      auto e = evaluator(*built);
+      ASSERT_TRUE(e);
+      if (order == 1) (void)e->evaluate(15 * s.frame);
+      const EvaluatedScene end = e->evaluate(21 * s.frame);
+      for (int k = 0; k < 3; ++k) {
+        EXPECT_DOUBLE_EQ(end.nodes[m[k]][P::Translation][0], expect[k][0]) << reversed << k;
+        EXPECT_DOUBLE_EQ(end.nodes[m[k]][P::Translation][1], expect[k][1]) << reversed << k;
+      }
     }
   }
+}
+
+TEST(Captures, AClipLaterOnAReadNodeIsNotInAnEarlierCapture) {
+  // At 10, step A captures B's opacity and step C captures A's; at 20 a clip on B
+  // reads C live. At 10 B holds its base: what B does at 20 is not in force there,
+  // so no capture at 10 needs C.
+  Package s;
+  const auto a = s.group(), b = s.group(), c = s.group();
+  s.base(b, P::Opacity, constant({0.8}));
+  const auto z1 = s.elastic(0), z2 = s.elastic(0), late = s.frames(10);
+  s.t().root = s.seq({s.frames(10), s.par({z1, z2}), s.frames(10), late, s.frames(5)});
+  progress(s, a, P::Opacity, z1, {captured(s, b, C::Property, 0, P::Opacity) * 0.5});
+  progress(s, c, P::Opacity, z2, {captured(s, a, C::Property, 0, P::Opacity) * 0.5});
+  s.tween(b, P::Opacity, late, constant({0}), expr({read(s, c, C::Property, 0, P::Opacity).id}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene at = e->evaluate(12 * s.frame);
+  EXPECT_DOUBLE_EQ(at.nodes[a][P::Opacity][0], 0.4);
+  EXPECT_DOUBLE_EQ(at.nodes[c][P::Opacity][0], 0.2);
+  EXPECT_DOUBLE_EQ(e->evaluate(31 * s.frame).nodes[b][P::Opacity][0], 0.2);
+}
+
+TEST(Captures, APredecessorEndingAfterItsClipStartsIsInvalid) {
+  // A package whose resolved_from names a later clip as a from_current clip's
+  // predecessor: refused when the evaluator is made, not followed.
+  Package s;
+  const auto a = s.group();
+  const auto one = s.frames(10), two = s.frames(10);
+  s.t().root = s.seq({one, two});
+  s.tween(a, P::Translation, one, from_current(), constant({1, 0, 0}));
+  s.tween(a, P::Translation, two, constant({2, 0, 0}), constant({3, 0, 0}));
+  auto built = build(s, [&](ir::PackageBuild& pb) {
+    auto& from = pb.object().baked->resolved_from;
+    std::erase_if(from, [](const auto& r) { return r->track == 0 && r->clip == 0; });
+    auto r = std::make_unique<S::ResolvedFromT>();
+    r->track = 0;
+    r->clip = 0;
+    r->predecessor = 1;
+    from.push_back(std::move(r));
+    std::sort(from.begin(), from.end(),
+              [](const auto& x, const auto& y) { return std::pair(x->track, x->clip) < std::pair(y->track, y->clip); });
+  });
+  ASSERT_TRUE(built);
+  ir::Diagnostics d;
+  EXPECT_FALSE(SceneEvaluator::create(*built->container, d));
+  EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+  EXPECT_NE(messages(d).find("predecessor"), std::string::npos) << messages(d);
+}
+
+TEST(Captures, ACaptureOfTiedStepsIsAmbiguous) {
+  // Two steps set A's opacity at 10 and a tween with its own start starts there:
+  // frames show the tween, but B's capture at 10 sees the steps (state 2), and
+  // neither comes first.
+  auto make = [](bool capture) {
+    auto s = std::make_unique<Package>();
+    const auto a = s->group(), b = s->group();
+    const auto z1 = s->elastic(0), z2 = s->elastic(0), run = s->frames(10);
+    s->t().root = s->seq({s->frames(10), s->par({z1, z2, run}), s->frames(5)});
+    s->tween(a, P::Opacity, z1, constant({0.2}), constant({0.2}));
+    s->tween(a, P::Opacity, z2, constant({0.6}), constant({0.6}));
+    s->tween(a, P::Opacity, run, constant({1}), constant({0}));
+    if (capture) progress(*s, b, P::Opacity, run, {captured(*s, a, C::Property, 0, P::Opacity) * s->b.param(0)});
+    return s;
+  };
+  auto plain = make(false);
+  EXPECT_TRUE(build(*plain));
+  auto read_there = make(true);
+  const ir::Diagnostics d = refused(*read_there);
+  EXPECT_TRUE(d.contains("AMBIGUOUS_PREDECESSOR")) << messages(d);
+}
+
+TEST(Captures, AnEndAtALayoutChangeReadsThePoseBefore) {
+  // A laid-out square's origin goes from x = 1 to x = 7 at frame 10. A tween ending
+  // at 10 reads its world x live (state 1: the pose before, 1); a clip starting at
+  // 10 captures it (state 2: the new pose, 7), as the frame there shows.
+  Package s;
+  S::NodeKindUnion flex;
+  flex.Set(S::FlexContainerT{});
+  const auto row = s.add(std::move(flex), 0, "Row");
+  const auto sq = s.path(row, unit_square());
+  const auto a = s.group(), b = s.group();
+  const auto one = s.frames(10), two = s.frames(10);
+  s.t().root = s.seq({one, two, s.frames(5)});
+  s.tween(a, P::Translation, one, constant({0, 0, 0}),
+          expr({read(s, sq, C::World, 12).id, s.b.constant(0).id, s.b.constant(0).id}));
+  progress(s, b, P::Translation, two, {captured(s, sq, C::World, 12), s.b.param(2), s.b.param(3)});
+  auto built = build(s, [&](ir::PackageBuild& pb) {
+    for (auto [frame, x] : {std::pair<std::int64_t, double>{0, 1}, {10, 7}}) {
+      auto box = std::make_unique<S::LayoutBoxT>();
+      box->node = sq;
+      box->frame = frame;
+      box->origin = std::make_unique<S::Vec2>(x, 0);
+      box->min = std::make_unique<S::Vec2>(x - 0.5, -0.5);
+      box->max = std::make_unique<S::Vec2>(x + 0.5, 0.5);
+      pb.object().baked->layout.push_back(std::move(box));
+    }
+  });
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene at = e->evaluate(10 * s.frame);
+  EXPECT_DOUBLE_EQ(at.nodes[sq].world[12], 7);
+  EXPECT_DOUBLE_EQ(at.nodes[a][P::Translation][0], 1);
+  EXPECT_DOUBLE_EQ(at.nodes[b][P::Translation][0], 7);
+  EXPECT_DOUBLE_EQ(e->evaluate(5 * s.frame).nodes[a][P::Translation][0], 0.5);
+}
+
+TEST(Captures, AFrameTakesNoCaptureOfABoxItReads) {
+  // A live and a captured read of one box: the frame takes the live one only; the
+  // captured entry stays unset there.
+  Package s;
+  const auto g = s.group();
+  s.path(g, unit_square());
+  const auto a = s.group(), b = s.group();
+  s.t().root = s.frames(10);
+  s.base(a, P::Translation, expr({read(s, g, C::AnchorBox, 0).id, s.b.constant(0).id, s.b.constant(0).id}));
+  const std::uint32_t live = 0, capture = 1;
+  progress(s, b, P::Translation, 0, {captured(s, g, C::AnchorBox, 3), s.b.param(2), s.b.param(3)});
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene sc = e->evaluate(5 * s.frame);
+  EXPECT_EQ(sc.has_read[live], 1);
+  EXPECT_DOUBLE_EQ(sc.reads[live], -1);
+  EXPECT_EQ(sc.has_read[capture], 0);
+  EXPECT_DOUBLE_EQ(sc.reads[capture], 0);
+  EXPECT_DOUBLE_EQ(sc.nodes[b][P::Translation][0], 1);  // the capture, in the clip's value
+}
+
+TEST(Captures, AReadOfAMissingNodeIsInvalidWhenResolving) {
+  // resolve_tracks called directly, without the validation stage before it.
+  Package s;
+  const auto a = s.group();
+  s.t().root = s.frames(10);
+  s.tween(a, P::Translation, 0, constant({0, 0, 0}),
+          expr({read(s, 99, C::Property, 0).id, s.b.constant(0).id, s.b.constant(0).id}));
+  const S::ScenePackage& pkg = s.pack();
+  ir::Diagnostics d;
+  const auto timing = solve_timing(pkg, d);
+  ASSERT_TRUE(timing) << messages(d);
+  EXPECT_FALSE(resolve_tracks(pkg, timing->intervals, d));
+  EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+}
+
+TEST(Captures, ASpringTargetWithACaptureIsInvalid) {
+  // Invalid (a capture outside a clip with a start), not a member not built yet.
+  Package s;
+  const auto a = s.group(), b = s.group();
+  s.t().root = s.frames(30);
+  s.spring(a, P::Translation, 0,
+           expr({captured(s, b, C::Property, 0).id, s.b.constant(0).id, s.b.constant(0).id}), 120, 22);
+  const ir::Diagnostics d = refused(s);
+  EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+  EXPECT_FALSE(d.contains("SCHEMA_MEMBER_UNIMPLEMENTED")) << messages(d);
 }
 
 TEST(Captures, AWarpOfANodeWithoutPointsIsInvalid) {
@@ -492,13 +657,15 @@ TEST(Captures, DISABLED_ShardCost) {
   // n clips of a group's members: "sequential", one frame apart, each turning about
   // the group's centre captured at its own start (a capture per instant, each
   // walking the whole box); "own", all starting at one instant, each about its own
-  // centre; "pivot", all starting at one instant about the group's centre (one
-  // state 2 shared by every capture).
+  // centre (and the frames at and after their common end); "pivot", all starting at
+  // one instant about the group's centre (one state 2 shared by every capture);
+  // "after-move", pivot after a move of every member (each capture's state holds
+  // every member's held end).
   using clock = std::chrono::steady_clock;
   auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
-  for (const char* mode : {"sequential", "own", "pivot"})
+  for (const char* mode : {"sequential", "own", "pivot", "after-move"})
     for (std::uint32_t n : {100u, 400u, 1600u}) {
-      const bool sequential = mode[0] == 's', own = mode[0] == 'o';
+      const bool sequential = mode[0] == 's', own = mode[0] == 'o', moved = mode[0] == 'a';
       Package s;
       const auto g = s.group();
       std::vector<std::uint32_t> members;
@@ -509,8 +676,9 @@ TEST(Captures, DISABLED_ShardCost) {
       // One read entry per box component, as the SDK writes them (a read target once).
       const E gx = (captured(s, g, C::AnchorBox, 0) + captured(s, g, C::AnchorBox, 3)) * 0.5;
       std::vector<std::uint32_t> lanes;
-      const auto together = s.frames(10);
+      const auto move = s.frames(10), together = s.frames(10);
       for (std::uint32_t k = 0; k < n; ++k) {
+        if (moved) s.tween(members[k], P::Translation, move, from_current(), constant({double(k) * 0.02, 1, 0}));
         std::uint32_t run = together;
         if (sequential) {
           run = s.frames(10);
@@ -521,8 +689,8 @@ TEST(Captures, DISABLED_ShardCost) {
         progress(s, members[k], P::Translation, run,
                  {cx + (s.b.param(1) - cx) * (1.0 - s.b.param(0) * 0.5), s.b.param(2), s.b.param(3)});
       }
-      s.t().root = sequential ? s.par(lanes) : s.seq({together, s.frames(5)});
-      const std::int64_t first = sequential ? std::int64_t(n) + 5 : 5;
+      s.t().root = sequential ? s.par(lanes) : s.seq({move, together, s.frames(5)});
+      const std::int64_t first = sequential ? std::int64_t(n) + 5 : 15;
       const auto t0 = clock::now();
       auto built = build(s);
       const auto t1 = clock::now();
@@ -534,9 +702,34 @@ TEST(Captures, DISABLED_ShardCost) {
       const auto t3 = clock::now();
       (void)e->evaluate((first + 1) * s.frame);
       const auto t4 = clock::now();
-      std::printf("%s, %u clips: build %.1f ms, evaluator %.1f ms, first frame %.1f ms, next frame %.2f ms\n", mode,
+      std::printf("%s, %u clips: build %.1f ms, evaluator %.1f ms, first frame %.1f ms, next frame %.2f ms", mode,
                   n, ms(t0, t1), ms(t1, t2), ms(t2, t3), ms(t3, t4));
+      if (own) {  // the common end (every end held) and the frame after
+        const auto t5 = clock::now();
+        (void)e->evaluate(20 * s.frame);
+        const auto t6 = clock::now();
+        (void)e->evaluate(21 * s.frame);
+        const auto t7 = clock::now();
+        std::printf(", end frame %.2f ms, after %.2f ms", ms(t5, t6), ms(t6, t7));
+      }
+      std::printf("\n");
     }
+}
+
+// How deep a chain of computations the stack holds: a fresh evaluator's frame late
+// in a chain of PALLADION_CHAIN clips per node (default 800), each needing the one
+// before. Run by hand under a smaller `ulimit -s` to find the stack per link:
+// --gtest_also_run_disabled_tests --gtest_filter='*ChainDepth*'.
+TEST(Captures, DISABLED_ChainDepth) {
+  const char* env = std::getenv("PALLADION_CHAIN");
+  const std::uint32_t n = env ? std::uint32_t(std::strtoul(env, nullptr, 10)) : 800u;
+  auto s = chain(n, 2);
+  auto built = build(*s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  (void)e->evaluate((std::int64_t(n - 1) * 2 + 1) * s->frame);
+  std::printf("chain of %u clips per node: evaluated\n", n);
 }
 
 }  // namespace

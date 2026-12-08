@@ -32,6 +32,8 @@
 // instant, among its steps: steps that capture or read one another. The build
 // refuses one as EXPR_READ_CYCLE (check_captures), naming its nodes and frame.
 #pragma once
+#include <array>
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -90,52 +92,60 @@ class ClipGraph {
     bool steps = false;
     bool self = false;
   };
-  /// What computing `m` takes: the steps to run (positions in `order()`,
-  /// ascending), at which frame and state, and the computations those steps and
-  /// `m` itself need first.
+  /// The part of one state a set of reads takes: the steps to run (positions in
+  /// `steps().order`, ascending), found through what is in force in that state (a
+  /// step's live reads are its active clip's, or its base value's when no clip
+  /// holds it); the computations of the clips in force there; and the ties in
+  /// force (two zero-length writers of one property at the instant, unordered).
+  /// Shared by every computation with the same reads in a state no reader changes
+  /// (a lagged group's members, capturing one box at its start).
+  struct Walk {
+    std::vector<std::uint32_t> steps;
+    std::vector<Memo> needs;
+    std::vector<std::array<std::uint32_t, 3>> ties;  // track, clip, clip
+    mutable std::atomic<bool> ensured{false};        // the evaluator made every need
+    mutable bool checked = false;                    // check() explored every need
+  };
+  /// What computing `m` takes: its own needs (its start, its captures, its
+  /// predecessor's end), then the walk's, run at `leave`.
   struct Plan {
-    std::shared_ptr<const std::vector<std::uint32_t>> steps;
+    std::shared_ptr<const Walk> walk;  // null when it runs no step
     Leave leave;
     std::vector<Memo> needs;
   };
   Plan plan(const Memo& m) const;
 
-  /// EXPR_READ_CYCLE for computations that need one another (the header); true
-  /// when there is none.
+  /// EXPR_READ_CYCLE for computations that need one another, AMBIGUOUS_PREDECESSOR
+  /// for a tie a state exposes (the header); true when there is neither.
   bool check(const schema::ScenePackage& package, ir::Diagnostics& diagnostics) const;
 
   const std::vector<Track>& tracks() const { return tracks_; }
   const Clip& clip(std::uint32_t track, std::uint32_t clip) const { return tracks_[track].clips[clip]; }
   const ReadGraph& steps() const { return steps_; }
-  /// Whether any clip captures: only then can computations form a cycle that the
-  /// read graph does not show.
-  bool any_capture() const { return any_capture_; }
+  /// The track of a property step (node, property), or -1.
+  std::int32_t track_of(std::uint32_t node, schema::PropertyId property) const {
+    return property == schema::PropertyId::Geometry
+               ? geometry_track_[node]
+               : property_track_[step_index(node, EvalStep::Kind::Property, property)];
+  }
+  /// The live reads in force on track `t` at `at` under `leave` for `reader`.
+  void in_force(std::uint32_t t, const Leave& leave, const Memo* reader, std::vector<Memo>* needs,
+                std::vector<std::uint32_t>& reads, std::vector<std::array<std::uint32_t, 3>>* ties) const;
 
  private:
-  /// The steps `reads` wait for, and those node `geometry_of`'s geometry step waits
-  /// for (when not -1), transitively, with the steps they wait for directly:
-  /// ascending. Shared by every plan with the same reads (the clips of a lagged
-  /// group that capture one box).
-  std::shared_ptr<const std::vector<std::uint32_t>> closure(std::vector<std::uint32_t> reads,
-                                                            std::int64_t geometry_of) const;
-  /// The computations the clips of track `t` selected at `at` need.
-  void select(std::uint32_t t, const Leave& leave, const Memo& reader, std::vector<Memo>& out) const;
-  void needs_of(std::span<const std::uint32_t> steps, const Leave& leave, const Memo& reader,
-                std::vector<Memo>& out) const;
+  std::shared_ptr<const Walk> walk(std::vector<std::uint32_t> reads, std::int64_t geometry_of, const Leave& leave,
+                                   const Memo& reader) const;
 
   ReadGraph steps_;
   std::vector<Track> tracks_;
   std::vector<std::int32_t> property_track_;  // by step_index: the track of a property step, or -1
   std::vector<std::int32_t> geometry_track_;  // by node: its Geometry track, or -1
-  bool any_capture_ = false;
-  struct Closures {
+  struct Walks {
     std::mutex mutex;
-    std::map<std::vector<std::uint32_t>, std::shared_ptr<const std::vector<std::uint32_t>>> by_seeds;
-    // What a closure needs in a state no reader changes, by (closure, instant, steps):
-    // the same for every clip starting at that instant (a lagged group's members).
-    std::map<std::tuple<const void*, std::int64_t, bool>, std::vector<Memo>> needs;
+    std::map<std::vector<std::int64_t>, std::shared_ptr<const Walk>> by_key;
+    std::size_t size = 0;  // steps held: past a bound the cache starts again
   };
-  std::shared_ptr<Closures> closures_ = std::make_shared<Closures>();
+  std::shared_ptr<Walks> walks_ = std::make_shared<Walks>();
 };
 
 /// The build's check (resolve_tracks): EXPR_READ_CYCLE when clips need one

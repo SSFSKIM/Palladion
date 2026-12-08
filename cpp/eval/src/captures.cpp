@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <functional>
 #include <map>
 #include <queue>
@@ -109,64 +110,28 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
       clip.from_current = (tw && tw->from_type() == S::Value::FromCurrent) || clip.kind == S::ClipContent::ProgressClip;
       if (auto it = preds.find({t, c}); it != preds.end() && clip.from_current) clip.pred = it->second;
       split(roots_of(sc), &clip.live, &clip.captured);
-      any_capture_ = any_capture_ || clip.captures();
       tr.clips.push_back(std::move(clip));
     }
     tracks_.push_back(std::move(tr));
   }
 }
 
-std::shared_ptr<const std::vector<std::uint32_t>> ClipGraph::closure(std::vector<std::uint32_t> reads,
-                                                                   std::int64_t geometry_of) const {
-  // Keyed by what the seeds are made of, not by the seeds: a box read's seeds are its
-  // whole subtree, and a lagged group's every member names the same few reads.
-  std::sort(reads.begin(), reads.end());
-  reads.erase(std::unique(reads.begin(), reads.end()), reads.end());
-  std::vector<std::uint32_t> key = reads;
-  if (geometry_of >= 0) {
-    key.push_back(~0u);
-    key.push_back(std::uint32_t(geometry_of));
-  }
-  {
-    std::lock_guard lock(closures_->mutex);
-    if (auto it = closures_->by_seeds.find(key); it != closures_->by_seeds.end()) return it->second;
-  }
-  std::vector<std::uint32_t> seeds;
-  for (std::uint32_t r : reads) seeds.insert(seeds.end(), steps_.read_steps[r].begin(), steps_.read_steps[r].end());
-  if (geometry_of >= 0) {  // what the node's geometry step waits for
-    const std::uint32_t g = steps_.position[step_index(std::uint32_t(geometry_of), EvalStep::Kind::Geometry)];
-    seeds.insert(seeds.end(), steps_.waits[g].begin(), steps_.waits[g].end());
-  }
-  // A step waits only for earlier positions: taken latest first, each position
-  // comes out once, after every step that waits for it.
-  std::priority_queue<std::uint32_t> queue(std::less<std::uint32_t>{}, seeds);
-  std::vector<std::uint32_t> out;
-  while (!queue.empty()) {
-    const std::uint32_t s = queue.top();
-    queue.pop();
-    if (!out.empty() && out.back() == s) continue;
-    out.push_back(s);
-    for (std::uint32_t w : steps_.waits[s]) queue.push(w);
-  }
-  std::reverse(out.begin(), out.end());
-  auto shared = std::make_shared<const std::vector<std::uint32_t>>(std::move(out));
-  std::lock_guard lock(closures_->mutex);
-  return closures_->by_seeds.emplace(std::move(key), std::move(shared)).first->second;
-}
-
-void ClipGraph::select(std::uint32_t t, const Leave& leave, const Memo& reader, std::vector<Memo>& out) const {
+void ClipGraph::in_force(std::uint32_t t, const Leave& leave, const Memo* reader, std::vector<Memo>* needs,
+                         std::vector<std::uint32_t>& reads, std::vector<std::array<std::uint32_t, 3>>* ties) const {
   // As track_value and run_geometry select (scene.cpp), with Activation's rule.
   const Track& tr = tracks_[t];
   const std::int64_t at = leave.at;
   auto left_out = [&](std::uint32_t k) {
     const Clip& c = tr.clips[k];
-    return (leave.self && reader.track == t && reader.clip == k) ||
+    return (leave.self && reader && reader->track == t && reader->clip == k) ||
            (c.start == at && (leave.steps || c.end > c.start));
   };
-  auto in_force = [&](std::uint32_t k) {
+  auto active_clip = [&](std::uint32_t k) {
     const Clip& c = tr.clips[k];
-    if (c.from_current) out.push_back({Memo::Kind::Start, t, k});
-    if (c.captures()) out.push_back({Memo::Kind::Capture, t, k});
+    reads.insert(reads.end(), c.live.begin(), c.live.end());
+    if (!needs) return;
+    if (c.from_current) needs->push_back({Memo::Kind::Start, t, k});
+    if (c.captures()) needs->push_back({Memo::Kind::Capture, t, k});
   };
   std::int32_t active = -1, held = -1;
   for (std::uint32_t k = 0; k < tr.clips.size(); ++k) {
@@ -179,62 +144,89 @@ void ClipGraph::select(std::uint32_t t, const Leave& leave, const Memo& reader, 
       if (!h || c.end > h->end || (c.end == h->end && c.start >= h->start)) held = std::int32_t(k);
     }
   }
+  if (active < 0 && held >= 0 && ties) {  // another ended clip as late as the one held: no order between them
+    const Clip& h = tr.clips[std::size_t(held)];
+    for (std::uint32_t k = 0; k < tr.clips.size(); ++k) {
+      const Clip& c = tr.clips[k];
+      if (std::int32_t(k) != held && c.absolute && !left_out(k) && c.end == h.end && c.start == h.start) {
+        ties->push_back({t, k, std::uint32_t(held)});
+        break;
+      }
+    }
+  }
   if (active >= 0)
-    in_force(std::uint32_t(active));
-  else if (held >= 0)
-    out.push_back({Memo::Kind::End, t, std::uint32_t(held)});
+    active_clip(std::uint32_t(active));
+  else if (held >= 0 && needs)
+    needs->push_back({Memo::Kind::End, t, std::uint32_t(held)});
+  else if (held < 0)
+    reads.insert(reads.end(), tr.base_live.begin(), tr.base_live.end());
   for (std::uint32_t k = 0; k < tr.clips.size(); ++k) {
     const Clip& c = tr.clips[k];
     if (c.absolute || at < c.start || left_out(k)) continue;
     if (at < c.end)
-      in_force(k);
-    else
-      out.push_back({Memo::Kind::End, t, k});
+      active_clip(k);
+    else if (needs)
+      needs->push_back({Memo::Kind::End, t, k});
   }
 }
 
-void ClipGraph::needs_of(std::span<const std::uint32_t> steps, const Leave& leave, const Memo& reader,
-                         std::vector<Memo>& out) const {
-  for (std::uint32_t s : steps) {
-    const EvalStep& step = steps_.order[s];
-    std::int32_t t = -1;
-    if (step.kind == EvalStep::Kind::Property && step.property != S::PropertyId::Geometry)
-      t = property_track_[step_index(step.node, EvalStep::Kind::Property, step.property)];
-    else if (step.kind == EvalStep::Kind::Geometry)
-      t = geometry_track_[step.node];
-    if (t >= 0) select(std::uint32_t(t), leave, reader, out);
+std::shared_ptr<const ClipGraph::Walk> ClipGraph::walk(std::vector<std::uint32_t> reads, std::int64_t geometry_of,
+                                                       const Leave& leave, const Memo& reader) const {
+  std::sort(reads.begin(), reads.end());
+  reads.erase(std::unique(reads.begin(), reads.end()), reads.end());
+  if (reads.empty() && geometry_of < 0) return nullptr;
+  // Keyed by the reads (a box read's steps are its whole subtree), the node, the
+  // state and, where it changes the state, the reader.
+  const Clip& rc = clip(reader.track, reader.clip);
+  const bool by_reader = leave.self && !(rc.end > rc.start && rc.start == leave.at);
+  std::vector<std::int64_t> key(reads.begin(), reads.end());
+  key.insert(key.end(), {-1, geometry_of, leave.at, leave.steps ? 1 : 0, by_reader ? std::int64_t(reader.track) : -1,
+                         by_reader ? std::int64_t(reader.clip) : -1});
+  {
+    std::lock_guard lock(walks_->mutex);
+    if (auto it = walks_->by_key.find(key); it != walks_->by_key.end()) return it->second;
   }
+  auto out = std::make_shared<Walk>();
+  std::vector<std::uint32_t> seeds, in;
+  for (std::uint32_t r : reads) seeds.insert(seeds.end(), steps_.read_steps[r].begin(), steps_.read_steps[r].end());
+  if (geometry_of >= 0) {  // what the node's geometry step waits for
+    const std::uint32_t g = steps_.position[step_index(std::uint32_t(geometry_of), EvalStep::Kind::Geometry)];
+    seeds.insert(seeds.end(), steps_.waits[g].begin(), steps_.waits[g].end());
+  }
+  // A step waits only for earlier positions: taken latest first, each position
+  // comes out once, after every step that waits for it. A tracked property waits
+  // only for the reads in force; every other step for all it waits for.
+  std::priority_queue<std::uint32_t> queue(std::less<std::uint32_t>{}, seeds);
+  while (!queue.empty()) {
+    const std::uint32_t s = queue.top();
+    queue.pop();
+    if (!out->steps.empty() && out->steps.back() == s) continue;
+    out->steps.push_back(s);
+    const EvalStep& step = steps_.order[s];
+    const std::int32_t t = step.kind == EvalStep::Kind::Property ? track_of(step.node, step.property) : -1;
+    if (t < 0) {
+      for (std::uint32_t w : steps_.waits[s]) queue.push(w);
+      continue;
+    }
+    in.clear();
+    in_force(std::uint32_t(t), leave, &reader, &out->needs, in, &out->ties);
+    for (std::uint32_t r : in)
+      for (std::uint32_t w : steps_.read_steps[r]) queue.push(w);
+  }
+  std::reverse(out->steps.begin(), out->steps.end());
+  std::lock_guard lock(walks_->mutex);
+  if (walks_->size > (std::size_t(1) << 22)) {  // a bound on what the cache holds
+    walks_->by_key.clear();
+    walks_->size = 0;
+  }
+  walks_->size += out->steps.size() + out->needs.size();
+  return walks_->by_key.emplace(std::move(key), std::move(out)).first->second;
 }
 
 ClipGraph::Plan ClipGraph::plan(const Memo& m) const {
   const Track& tr = tracks_[m.track];
   const Clip& c = tr.clips[m.clip];
   Plan out;
-  std::vector<std::uint32_t> seeds;  // the reads whose steps it runs
-  std::int64_t geometry_of = -1;     // and a node whose geometry step's waits it runs
-  auto seed = [&](const std::vector<std::uint32_t>& reads) { seeds.insert(seeds.end(), reads.begin(), reads.end()); };
-  auto run = [&]() {
-    out.steps = closure(std::move(seeds), geometry_of);
-    // A state the reader does not change (it leaves no reader out, or its reader,
-    // of positive length, starts then and is left out anyway): its needs are shared.
-    if (out.leave.self && !(c.end > c.start && c.start == out.leave.at)) {
-      needs_of(*out.steps, out.leave, m, out.needs);
-      return;
-    }
-    const auto key = std::make_tuple(static_cast<const void*>(out.steps.get()), out.leave.at, out.leave.steps);
-    {
-      std::lock_guard lock(closures_->mutex);
-      if (auto it = closures_->needs.find(key); it != closures_->needs.end()) {
-        out.needs.insert(out.needs.end(), it->second.begin(), it->second.end());
-        return;
-      }
-    }
-    std::vector<Memo> found;
-    needs_of(*out.steps, out.leave, m, found);
-    out.needs.insert(out.needs.end(), found.begin(), found.end());
-    std::lock_guard lock(closures_->mutex);
-    closures_->needs.emplace(key, std::move(found));
-  };
   switch (m.kind) {
     case Memo::Kind::Start:  // state 2 at its start
       out.leave = {c.start, false, true};
@@ -242,23 +234,17 @@ ClipGraph::Plan ClipGraph::plan(const Memo& m) const {
         out.needs.push_back({Memo::Kind::End, m.track, std::uint32_t(c.pred)});
         return out;
       }
-      seed(tr.base_live);
-      run();
+      out.walk = walk(tr.base_live, -1, out.leave, m);
       return out;
     case Memo::Kind::End:  // state 1 at its end; a step's, state 2
       out.leave = c.end > c.start ? Leave{c.end, true, false} : Leave{c.end, false, true};
       if (c.from_current) out.needs.push_back({Memo::Kind::Start, m.track, m.clip});
       if (c.captures()) out.needs.push_back({Memo::Kind::Capture, m.track, m.clip});
-      if (c.kind == S::ClipContent::Spring) return out;  // baked
-      seed(c.live);
-      run();
+      if (c.kind != S::ClipContent::Spring) out.walk = walk(c.live, -1, out.leave, m);  // a spring's is baked
       return out;
-    case Memo::Kind::Capture:  // state 2 at its start
+    case Memo::Kind::Capture:  // state 2 at its start; a warp's, with its node's geometry then
       out.leave = {c.start, false, true};
-      seed(c.captured);
-      if (c.kind == S::ClipContent::WarpClip) geometry_of = tr.node;  // the node's geometry then
-      run();
-      if (c.kind == S::ClipContent::WarpClip) select(m.track, out.leave, m, out.needs);
+      out.walk = walk(c.captured, c.kind == S::ClipContent::WarpClip ? std::int64_t(tr.node) : -1, out.leave, m);
       return out;
   }
   return out;
@@ -266,13 +252,39 @@ ClipGraph::Plan ClipGraph::plan(const Memo& m) const {
 
 bool ClipGraph::check(const S::ScenePackage& pkg, ir::Diagnostics& d) const {
   // Every need leads to the same instant or an earlier one, so a cycle lies at one
-  // instant; and it holds a Capture, since without one each need between clips of
-  // different tracks follows the read graph (acyclic) and each within a track a
-  // predecessor (acyclic too). So: depth first from every Capture, along needs at
+  // instant; and it holds a computation that reads state 2 (a start, a capture, a
+  // step's end), since without one each need between clips of different tracks
+  // follows the read graph (acyclic) and each within a track a predecessor (acyclic
+  // too). Those are also where a tie shows: depth first from each, along needs at
   // the same instant; one on the path found again is a cycle.
+  const S::Composition& comp = *pkg.composition();
   auto instant = [&](const Memo& m) {
     const Clip& c = clip(m.track, m.clip);
     return m.kind == Memo::Kind::End ? c.end : c.start;
+  };
+  auto name = [&](std::uint32_t node) {
+    const S::Node& nd = *comp.nodes()->Get(node);
+    std::string s = nd.type_name() ? nd.type_name()->str() : "node";
+    if (nd.key()) s += "[" + nd.key()->str() + "]";
+    return s + " (node " + std::to_string(node) + ")";
+  };
+  auto describe = [&](const Memo& m) {
+    const Track& tr = tracks_[m.track];
+    const Clip& c = tr.clips[m.clip];
+    return name(tr.node) + "'s " + std::string(property_info(tr.property) ? property_info(tr.property)->name : "?") +
+           " clip " + std::to_string(m.clip) + " [" + std::to_string(c.start) + ", " + std::to_string(c.end) + ")";
+  };
+  auto locate = [&](ir::Diagnostic& diag, const Memo& m, std::int64_t at) {
+    const S::Node& nd = *comp.nodes()->Get(tracks_[m.track].node);
+    diag.node_id = nd.id();
+    const S::Clip& sc = *comp.tracks()->Get(m.track)->clips()->Get(m.clip);
+    const auto* prov = sc.provenance() ? sc.provenance() : nd.provenance();
+    if (prov) {
+      if (prov->file()) diag.file = prov->file()->str();
+      diag.line = prov->line();
+    }
+    if (pkg.frame_rate() && pkg.frame_rate()->num() > 0 && pkg.frame_rate()->den() > 0)
+      diag.time_start = FrameGrid(pkg.frame_rate()->num(), pkg.frame_rate()->den()).frame_start(at);
   };
   std::vector<std::uint32_t> first(tracks_.size() + 1, 0);
   for (std::size_t t = 0; t < tracks_.size(); ++t) first[t + 1] = first[t] + std::uint32_t(tracks_[t].clips.size());
@@ -280,87 +292,94 @@ bool ClipGraph::check(const S::ScenePackage& pkg, ir::Diagnostics& d) const {
   std::vector<char> state(std::size_t(first.back()) * 3, 0);  // 0 new, 1 on the path, 2 done
   struct Frame {
     Memo memo;
-    std::vector<Memo> needs;
-    std::size_t next = 0;
-  };
-  for (std::uint32_t t = 0; t < tracks_.size(); ++t)
-    for (std::uint32_t k = 0; k < tracks_[t].clips.size(); ++k) {
-      const Memo root{Memo::Kind::Capture, t, k};
-      if (!tracks_[t].clips[k].captures() || state[id(root)]) continue;
-      std::vector<Frame> path;
-      path.push_back({root, plan(root).needs});
-      state[id(root)] = 1;
-      while (!path.empty()) {
-        Frame& f = path.back();
-        if (f.next == f.needs.size()) {
-          state[id(f.memo)] = 2;
-          path.pop_back();
-          continue;
-        }
-        const Memo n = f.needs[f.next++];
-        if (state[id(n)] == 2 || instant(n) != instant(f.memo)) continue;
-        if (state[id(n)] == 0) {
-          state[id(n)] = 1;
-          path.push_back({n, plan(n).needs});
-          continue;
-        }
-        // A cycle: from n's frame on the path to the top.
-        std::size_t from = 0;
-        while (!(path[from].memo.track == n.track && path[from].memo.clip == n.clip &&
-                 path[from].memo.kind == n.kind))
-          ++from;
-        const S::Composition& comp = *pkg.composition();
-        auto name = [&](std::uint32_t node) {
-          const S::Node& nd = *comp.nodes()->Get(node);
-          std::string s = nd.type_name() ? nd.type_name()->str() : "node";
-          if (nd.key()) s += "[" + nd.key()->str() + "]";
-          return s + " (node " + std::to_string(node) + ")";
-        };
-        std::string what;
-        for (std::size_t q = from; q < path.size(); ++q) {
-          const Memo& m = path[q].memo;
-          const Track& tr = tracks_[m.track];
-          const Clip& c = tr.clips[m.clip];
-          what += (what.empty() ? "" : "; ") + name(tr.node) + "'s " +
-                  std::string(property_info(tr.property) ? property_info(tr.property)->name : "?") + " clip " +
-                  std::to_string(m.clip) + " [" + std::to_string(c.start) + ", " + std::to_string(c.end) +
-                  "), " + kind_name(m.kind);
-        }
-        const Memo& m0 = path[from].memo;
-        const Clip& c0 = clip(m0.track, m0.clip);
-        const std::int64_t at = m0.kind == Memo::Kind::End ? c0.end : c0.start;
-        ir::Diagnostic& diag = d.add(
-            ir::code("EXPR_READ_CYCLE"),
-            "at frame " + std::to_string(at) + " these clips need one another's values: " + what +
-                ". A clip's start reads its instant with that instant's steps applied, and a step's end "
-                "too, so steps at one instant that capture or read one another have no order.");
-        const S::Node& nd = *comp.nodes()->Get(tracks_[m0.track].node);
-        diag.node_id = nd.id();
-        const S::Clip& sc = *comp.tracks()->Get(m0.track)->clips()->Get(m0.clip);
-        const auto* prov = sc.provenance() ? sc.provenance() : nd.provenance();
-        if (prov) {
-          if (prov->file()) diag.file = prov->file()->str();
-          diag.line = prov->line();
-        }
-        if (pkg.frame_rate() && pkg.frame_rate()->num() > 0 && pkg.frame_rate()->den() > 0)
-          diag.time_start = FrameGrid(pkg.frame_rate()->num(), pkg.frame_rate()->den()).frame_start(at);
-        return false;
-      }
+    Plan plan;
+    std::size_t next = 0;  // into plan.needs, then the walk's needs
+    std::size_t count() const { return plan.needs.size() + (plan.walk && !plan.walk->checked ? plan.walk->needs.size() : 0); }
+    const Memo& at(std::size_t k) const {
+      return k < plan.needs.size() ? plan.needs[k] : plan.walk->needs[k - plan.needs.size()];
     }
-  return true;
+  };
+  bool ok = true;
+  auto enter = [&](std::vector<Frame>& path, const Memo& m) {
+    state[id(m)] = 1;
+    Frame f{m, plan(m)};
+    if (f.plan.walk && !f.plan.walk->checked)
+      for (const auto& tie : f.plan.walk->ties) {
+        const Memo a{Memo::Kind::End, tie[0], tie[1]}, b{Memo::Kind::End, tie[0], tie[2]};
+        ir::Diagnostic& diag = d.add(
+            ir::code("AMBIGUOUS_PREDECESSOR"),
+            describe(a) + " and " + describe(b) + " set the property at the same instant, and " + describe(m) +
+                " reads it there with the instant's steps applied (its start or its captures), where nothing "
+                "covers them: neither comes first.");
+        locate(diag, b, f.plan.leave.at);
+        ok = false;
+      }
+    path.push_back(std::move(f));
+  };
+  for (std::uint32_t t = 0; t < tracks_.size() && ok; ++t)
+    for (std::uint32_t k = 0; k < tracks_[t].clips.size() && ok; ++k)
+      for (Memo::Kind kind : {Memo::Kind::Start, Memo::Kind::End, Memo::Kind::Capture}) {
+        const Clip& c = tracks_[t].clips[k];
+        const bool root = (kind == Memo::Kind::Start && c.from_current && c.pred < 0) ||
+                          (kind == Memo::Kind::Capture && c.captures()) ||
+                          (kind == Memo::Kind::End && c.end == c.start && c.kind != S::ClipContent::Spring);
+        const Memo m{kind, t, k};
+        if (!root || state[id(m)] || !ok) continue;
+        std::vector<Frame> path;
+        enter(path, m);
+        while (!path.empty() && ok) {
+          Frame& f = path.back();
+          if (f.next == f.count()) {
+            state[id(f.memo)] = 2;
+            if (f.plan.walk) f.plan.walk->checked = true;
+            path.pop_back();
+            continue;
+          }
+          const Memo n = f.at(f.next++);
+          if (state[id(n)] == 2 || instant(n) != instant(f.memo)) continue;
+          if (state[id(n)] == 0) {
+            enter(path, n);
+            continue;
+          }
+          // A cycle: from n's frame on the path to the top.
+          std::size_t from = 0;
+          while (!(path[from].memo.track == n.track && path[from].memo.clip == n.clip &&
+                   path[from].memo.kind == n.kind))
+            ++from;
+          std::string what;
+          for (std::size_t q = from; q < path.size(); ++q)
+            what += (what.empty() ? "" : "; ") + describe(path[q].memo) + ", " + kind_name(path[q].memo.kind);
+          const std::int64_t at = instant(n);
+          ir::Diagnostic& diag = d.add(
+              ir::code("EXPR_READ_CYCLE"),
+              "at frame " + std::to_string(at) + " these clips need one another's values: " + what +
+                  ". A clip's start reads its instant with that instant's steps applied, and a step's end "
+                  "too, so steps at one instant that capture or read one another have no order.");
+          locate(diag, n, at);
+          ok = false;
+        }
+      }
+  return ok;
 }
 
 bool check_captures(const S::ScenePackage& pkg, std::span<const S::SolvedInterval> solved,
                     std::span<const Predecessor> predecessors, ir::Diagnostics& diagnostics) {
   const S::Composition* comp = pkg.composition();
   if (comp == nullptr) return true;
-  bool any = false;
-  if (const auto* reads = comp->reads())
-    for (const S::Read* r : *reads) any = any || r->captured();
+  bool any = comp->reads() && comp->reads()->size();
   if (const auto* tracks = comp->tracks())
     for (const S::Track* t : *tracks) any = any || t->property() == S::PropertyId::Geometry;
   if (!any) return true;
+  // The reads as the validation stage checks them (a direct caller may not have run it).
   const Graph graph = from_schema(comp->expr());
+  std::string error;
+  const std::vector<NodeFacts> facts =
+      validate(graph, pkg.runtime_inputs() ? pkg.runtime_inputs()->size() : 0, error);
+  if (facts.empty() && !graph.nodes.empty()) {
+    diagnostics.add(ir::code("PACKAGE_INVALID"), error);
+    return false;
+  }
+  if (!facts_through_reads(pkg, graph, facts, diagnostics)) return false;
   auto steps = read_graph(pkg, graph, diagnostics);
   if (!steps) return false;
   const ClipGraph clips(pkg, graph, std::move(*steps), solved, predecessors);
@@ -408,19 +427,6 @@ class Lease {
   std::vector<std::uint32_t> touched_;
 };
 
-/// Runs a plan's steps at `t`. Its caller has made every computation they need
-/// first, so none runs inside another's scene (one scratch scene at a time).
-void run_plan(const SceneEvaluator::Impl& e, const ClipGraph::Plan& plan, std::int64_t t,
-              const Activation& activation, Lease& lease) {
-  if (!plan.steps) return;
-  for (std::uint32_t pos : *plan.steps) {
-    const std::int32_t s = e.order_of[pos];
-    if (s < 0) continue;  // a property evaluation drops: blank
-    e.run_step(lease.scene(), std::size_t(s), t, activation);
-    lease.touch(e.order[std::size_t(s)].node);
-  }
-}
-
 /// A node's geometry as it stands, before trim and dash: an inline path, or its
 /// path resource's; nothing for geometry without points (a surface, a group).
 std::shared_ptr<const EvaluatedPath> points_of(const SceneEvaluator::Impl& e, const EvaluatedNode& n,
@@ -446,24 +452,47 @@ Mat4 embedding_frame(const SceneEvaluator::Impl& e, const EvaluatedScene& sc, st
   return m;
 }
 
-/// A warp's points at `t` with progress `progress`, from its captures.
+/// A warp's points at `t` with progress `progress`, from its captures, its live
+/// reads in `reads`.
 std::shared_ptr<const EvaluatedPath> warp(const SceneEvaluator::Impl& e, const TrackEval& tr, const ClipEval& c,
                                           const ClipMemo& memo, double progress, std::int64_t t,
-                                          std::span<const double> reads) {
+                                          std::span<double> reads) {
   if (!memo.warp_start) return nullptr;
-  std::vector<double> buffer;
-  const std::span<const double> rs = e.with_captures(tr, c, reads, buffer);
+  const CapturesIn in(e, tr, c, reads);
   const double seconds = FrameGrid::seconds(t);
   const WarpMap map = [&](double x, double y) -> std::array<double, 2> {
     const double params[3] = {progress, x, y};
     double xy[2];
-    c.expr->evaluate(Point{seconds, e.inputs, params, rs}, std::span<double>(xy, 2));
+    c.expr->evaluate(Point{seconds, e.inputs, params, reads}, std::span<double>(xy, 2));
     return {xy[0], xy[1]};
   };
   return std::make_shared<const EvaluatedPath>(apply_warp(*memo.warp_start, memo.warp_frame, map, c.smooth_handles));
 }
 
+/// Whether a computation's state is the same for every clip that reads it: it does
+/// not leave its reader out, or its reader, of positive length, starts at the
+/// instant and is left out anyway (state 2 at the start of such clips).
+bool shared_state(const ClipGraph::Plan& plan, const ClipEval& c) { return !plan.leave.self || c.end > c.start; }
+
+constexpr std::size_t kSharedStates = 8;  // the instants' states kept, latest used first
+
 }  // namespace
+
+CapturesIn::CapturesIn(const SceneEvaluator::Impl& e, const TrackEval& tr, const ClipEval& c,
+                       std::span<double> reads)
+    : reads_(reads), captured_(&e.captured_reads(tr, c)) {
+  if (captured_->empty()) return;
+  const ClipMemo& memo = e.captures_of(tr, c);
+  saved_.reserve(captured_->size());
+  for (std::size_t k = 0; k < captured_->size(); ++k) {
+    saved_.push_back(reads_[(*captured_)[k]]);
+    reads_[(*captured_)[k]] = memo.captured[k];
+  }
+}
+
+CapturesIn::~CapturesIn() {
+  for (std::size_t k = 0; k < saved_.size(); ++k) reads_[(*captured_)[k]] = saved_[k];
+}
 
 Memo SceneEvaluator::Impl::memo_of(const TrackEval& tr, const ClipEval& c, Memo::Kind kind) const {
   return {kind, std::uint32_t(&tr - tracks.data()), std::uint32_t(&c - tr.clips.data())};
@@ -484,36 +513,13 @@ void SceneEvaluator::Impl::ensure(const Memo& m) const {
   }
 }
 
-namespace {
-
-/// Whether a computation's state is the same for every clip that reads it: it does
-/// not leave its reader out, or its reader, of positive length, starts at the
-/// instant and is left out anyway (state 2 at the start of such clips).
-bool shared_state(const ClipGraph::Plan& plan, const ClipEval& c) { return !plan.leave.self || c.end > c.start; }
-
-}  // namespace
-
-void SceneEvaluator::Impl::share_states() {
-  if (!clip_graph) return;
-  // Each computation that will run its state at an instant, counted: an instant's
-  // state that two or more share is evaluated once for them, and freed after the last.
-  std::map<std::pair<std::int64_t, bool>, std::uint32_t> users;
-  for (std::uint32_t t = 0; t < tracks.size(); ++t)
-    for (std::uint32_t k = 0; k < tracks[t].clips.size(); ++k) {
-      const ClipEval& c = tracks[t].clips[k];
-      if (!c.memo) continue;
-      const ClipGraph::Clip& g = clip_graph->clip(t, k);
-      const bool positive = c.end > c.start;
-      if (c.starts_current && c.pred < 0 && positive) ++users[{c.start, false}];
-      if (!g.captured.empty() && c.kind != S::ClipContent::WarpClip && positive) ++users[{c.start, false}];
-      if (c.kind != S::ClipContent::Spring && positive) ++users[{c.end, true}];
-    }
-  for (const auto& [key, n] : users)
-    if (n >= 2) {
-      auto state = std::make_unique<SharedState>();
-      state->remaining = n;
-      shared.emplace(key, std::move(state));
-    }
+void SceneEvaluator::Impl::take_in_force(const TrackEval& tr, const ClipEval* c, EvaluatedScene& scene) const {
+  if (!clip_graph) return;  // no read at all
+  const std::uint32_t t = std::uint32_t(&tr - tracks.data());
+  if (c)
+    take_reads(clip_graph->clip(t, std::uint32_t(c - tr.clips.data())).live, scene);
+  else
+    take_reads(clip_graph->tracks()[t].base_live, scene);
 }
 
 void SceneEvaluator::Impl::in_state(const TrackEval& tr, const ClipEval& c, Memo::Kind kind, bool share,
@@ -521,36 +527,55 @@ void SceneEvaluator::Impl::in_state(const TrackEval& tr, const ClipEval& c, Memo
   const Memo m = memo_of(tr, c, kind);
   const ClipGraph::Plan plan = clip_graph->plan(m);
   for (const Memo& n : plan.needs) ensure(n);
+  const ClipGraph::Walk* walk = plan.walk.get();
+  if (walk && !walk->ensured.load(std::memory_order_acquire)) {  // a shared walk's needs, made once
+    for (const Memo& n : walk->needs) ensure(n);
+    walk->ensured.store(true, std::memory_order_release);
+  }
   const std::int64_t t = plan.leave.at == clip_graph->clip(m.track, m.clip).start ? c.start : c.end;
   const Activation activation{t, plan.leave.self ? &c : nullptr, plan.leave.steps};
-  if (share && shared_state(plan, c))
-    if (auto it = shared.find({t, plan.leave.steps}); it != shared.end()) {
-      // The instant's state, evaluated once for every computation that reads it:
-      // each runs the steps it needs that no earlier one ran.
-      SharedState& st = *it->second;
-      std::lock_guard lock(st.mutex);
-      if (!st.scene) {
-        st.scene = std::make_unique<EvaluatedScene>(blank_scene(t));
-        st.done.assign(order.size(), 0);
+  if (share && shared_state(plan, c)) {
+    // The instant's state, evaluated once for every computation that reads it while
+    // it is kept: each runs the steps it needs that no earlier one ran. A few states
+    // are kept, the latest used; one dropped is evaluated again when asked.
+    std::shared_ptr<SharedState> st;
+    {
+      std::lock_guard lock(states.mutex);
+      const std::pair<std::int64_t, bool> key{t, plan.leave.steps};
+      auto it = std::find_if(states.kept.begin(), states.kept.end(), [&](const auto& k) { return k.first == key; });
+      if (it != states.kept.end()) {
+        st = it->second;
+        states.kept.erase(it);
+      } else {
+        st = std::make_shared<SharedState>();
       }
-      const Activation independent{t, nullptr, plan.leave.steps};
-      if (plan.steps && st.complete.insert(plan.steps.get()).second)
-        for (std::uint32_t pos : *plan.steps) {
-          const std::int32_t s = order_of[pos];
-          if (s < 0 || st.done[std::size_t(s)]) continue;
-          run_step(*st.scene, std::size_t(s), t, independent);
-          st.done[std::size_t(s)] = 1;
-        }
-      take(*st.scene, independent);
-      if (--st.remaining == 0) {
-        st.scene.reset();
-        st.done = {};
-        st.complete.clear();
-      }
-      return;
+      states.kept.insert(states.kept.begin(), {key, st});
+      if (states.kept.size() > kSharedStates) states.kept.pop_back();
     }
+    const Activation independent{t, nullptr, plan.leave.steps};
+    std::lock_guard lock(st->mutex);
+    if (!st->scene) {
+      st->scene = std::make_unique<EvaluatedScene>(blank_scene(t));
+      st->done.assign(order.size(), 0);
+    }
+    if (plan.walk && st->complete.insert(plan.walk).second)
+      for (std::uint32_t pos : plan.walk->steps) {
+        const std::int32_t s = order_of[pos];
+        if (s < 0 || st->done[std::size_t(s)]) continue;
+        run_step(*st->scene, std::size_t(s), t, independent);
+        st->done[std::size_t(s)] = 1;
+      }
+    take(*st->scene, independent);
+    return;
+  }
   Lease lease(*this, t);
-  run_plan(*this, plan, t, activation, lease);
+  if (plan.walk)
+    for (std::uint32_t pos : plan.walk->steps) {
+      const std::int32_t s = order_of[pos];
+      if (s < 0) continue;  // a property evaluation drops: blank
+      run_step(lease.scene(), std::size_t(s), t, activation);
+      lease.touch(order[std::size_t(s)].node);
+    }
   take(lease.scene(), activation);
   // A warp's capture runs its node's geometry step itself.
   if (kind == Memo::Kind::Capture && c.kind == S::ClipContent::WarpClip) lease.touch(tr.node);
@@ -565,7 +590,7 @@ const Vec4& SceneEvaluator::Impl::start_of(const TrackEval& tr, const ClipEval& 
     }
     // The base value at the clip's start, its live reads taken in state 2.
     in_state(tr, c, Memo::Kind::Start, true, [&](EvaluatedScene& sc, const Activation&) {
-      take_reads(clip_graph->tracks()[memo_of(tr, c, Memo::Kind::Start).track].base_live, sc);
+      take_in_force(tr, nullptr, sc);
       read(nodes[tr.node].base[std::size_t(tr.property)], c.start, inputs, sc.reads, tr.components, c.memo->start);
     });
   });
@@ -579,10 +604,9 @@ const Vec4& SceneEvaluator::Impl::end_of(const TrackEval& tr, const ClipEval& c)
     // state 1 there (a step's in state 2).
     const Vec4 start = c.starts_current ? start_of(tr, c) : Vec4{};
     in_state(tr, c, Memo::Kind::End, true, [&](EvaluatedScene& sc, const Activation&) {
-      const Memo m = memo_of(tr, c, Memo::Kind::End);
-      take_reads(clip_graph->clip(m.track, m.clip).live, sc);
-      std::vector<double> buffer;
-      end_value_of(tr, c, start, inputs, with_captures(tr, c, sc.reads, buffer), c.memo->end);
+      take_in_force(tr, &c, sc);
+      const CapturesIn in(*this, tr, c, sc.reads);
+      end_value_of(tr, c, start, inputs, sc.reads, c.memo->end);
     });
   });
   return c.memo->end;
@@ -594,12 +618,13 @@ const ClipMemo& SceneEvaluator::Impl::captures_of(const TrackEval& tr, const Cli
     // which no other computation then shares.
     const bool warp = c.kind == S::ClipContent::WarpClip;
     in_state(tr, c, Memo::Kind::Capture, !warp, [&](EvaluatedScene& sc, const Activation& activation) {
-      const Memo m = memo_of(tr, c, Memo::Kind::Capture);
-      const std::vector<std::uint32_t>& captured = clip_graph->clip(m.track, m.clip).captured;
+      const std::vector<std::uint32_t>& captured = captured_reads(tr, c);
       take_reads(captured, sc);
       c.memo->captured.clear();
       for (std::uint32_t r : captured) c.memo->captured.push_back(sc.reads[r]);
-      if (warp) {  // its node's points then, and their frame
+      if (warp) {  // its node's points then (its source's live reads taken), and their frame
+        const std::size_t g = clip_graph->steps().position[step_index(tr.node, EvalStep::Kind::Geometry)];
+        take_reads(order[std::size_t(order_of[g])], sc);
         run_geometry(sc, tr.node, c.start, activation, false);
         c.memo->warp_start = points_of(*this, sc.nodes[tr.node], tr.node);
         c.memo->warp_frame = embedding_frame(*this, sc, tr.node);
@@ -616,25 +641,11 @@ const std::vector<std::uint32_t>& SceneEvaluator::Impl::captured_reads(const Tra
   return clip_graph->clip(m.track, m.clip).captured;
 }
 
-std::span<const double> SceneEvaluator::Impl::with_captures(const TrackEval& tr, const ClipEval& c,
-                                                            std::span<const double> reads,
-                                                            std::vector<double>& buffer) const {
-  if (!c.memo || !clip_graph) return reads;
-  const Memo m = memo_of(tr, c, Memo::Kind::Capture);
-  const std::vector<std::uint32_t>& captured = clip_graph->clip(m.track, m.clip).captured;
-  if (captured.empty()) return reads;
-  const ClipMemo& memo = captures_of(tr, c);
-  buffer.assign(read_entries.size(), 0.0);
-  std::copy(reads.begin(), reads.begin() + std::ptrdiff_t(std::min(reads.size(), buffer.size())), buffer.begin());
-  for (std::size_t k = 0; k < captured.size(); ++k) buffer[captured[k]] = memo.captured[k];
-  return buffer;
-}
-
 std::shared_ptr<const EvaluatedPath> SceneEvaluator::Impl::warp_at(const TrackEval& tr, const ClipEval& c,
-                                                                   std::int64_t t,
-                                                                   std::span<const double> reads) const {
+                                                                   std::int64_t t, EvaluatedScene& scene) const {
   const ClipMemo& memo = captures_of(tr, c);
-  return warp(*this, tr, c, memo, double(t - c.start) / double(c.end - c.start), t, reads);
+  take_in_force(tr, &c, scene);
+  return warp(*this, tr, c, memo, double(t - c.start) / double(c.end - c.start), t, scene.reads);
 }
 
 std::shared_ptr<const EvaluatedPath> SceneEvaluator::Impl::warp_end(const TrackEval& tr, const ClipEval& c) const {
@@ -642,8 +653,7 @@ std::shared_ptr<const EvaluatedPath> SceneEvaluator::Impl::warp_end(const TrackE
     // The map at progress 1, its live reads taken in state 1 at the clip's end.
     const ClipMemo& captures = captures_of(tr, c);
     in_state(tr, c, Memo::Kind::End, true, [&](EvaluatedScene& sc, const Activation&) {
-      const Memo m = memo_of(tr, c, Memo::Kind::End);
-      take_reads(clip_graph->clip(m.track, m.clip).live, sc);
+      take_in_force(tr, &c, sc);
       c.memo->warp_end = warp(*this, tr, c, captures, 1.0, c.end, sc.reads);
     });
   });

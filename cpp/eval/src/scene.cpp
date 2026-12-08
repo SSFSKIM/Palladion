@@ -470,6 +470,7 @@ class Preparer {
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> resolved_;  // (track, clip) -> predecessor
   std::map<std::pair<std::uint32_t, std::uint32_t>, const S::BakedTrackData*> bakes_;
   std::set<std::uint32_t> path_ops_tracked_;  // nodes with a TrimStart, TrimEnd or DashOffset track
+  std::set<std::uint32_t> warped_;            // nodes with a Geometry track (WarpClips)
   std::set<std::int32_t> glyph_parents_;      // nodes with a Glyph child
   std::optional<TypesetIndex> typeset_;       // the typeset results by node
 };
@@ -567,6 +568,8 @@ bool Preparer::run(std::span<const double> inputs) {
       if (tr->property() == S::PropertyId::TrimStart || tr->property() == S::PropertyId::TrimEnd ||
           tr->property() == S::PropertyId::DashOffset)
         path_ops_tracked_.insert(tr->node());
+      else if (tr->property() == S::PropertyId::Geometry)
+        warped_.insert(tr->node());
   typeset_.emplace(pkg);
   for (std::uint32_t i = 0; i < count; ++i)
     if (comp_->nodes()->Get(i)->kind_type() == S::NodeKind::Glyph) glyph_parents_.insert(comp_->nodes()->Get(i)->parent());
@@ -621,15 +624,14 @@ bool Preparer::run(std::span<const double> inputs) {
     const auto solved_span = sv && sv->size() ? std::span<const S::SolvedInterval>(sv->Get(0), sv->size())
                                               : std::span<const S::SolvedInterval>{};
     e_.clip_graph.emplace(pkg, e_.graph, std::move(*graph), solved_span, preds);
-    if (e_.clip_graph->any_capture() && !e_.clip_graph->check(pkg, d_)) return false;
-    e_.share_states();
+    if (!e_.clip_graph->check(pkg, d_)) return false;
   }
   e_.children.resize(count);
   for (std::uint32_t i = 0; i < count; ++i) e_.children[i] = e_.nodes[i].children;
   if (const auto* reads = comp_->reads())
     for (std::uint32_t r = 0; r < reads->size(); ++r) {
       const S::Read& e = *reads->Get(r);
-      e_.read_entries.push_back({e.node(), e.channel(), e.property(), e.component()});
+      e_.read_entries.push_back({e.node(), e.channel(), e.property(), e.component(), e.captured()});
       if (e.channel() == S::ReadChannel::AnchorBox || e.channel() == S::ReadChannel::PointsBox)
         e_.read_boxes[{e.node(), e.channel()}].push_back(r);
     }
@@ -777,7 +779,11 @@ bool Preparer::geometry(std::uint32_t i) {
     case S::NodeKind::Text:
     case S::NodeKind::Equation: {
       // A typeset node that declares Glyph children draws through them (C3 AD9).
-      if (glyph_parents_.count(i) && declares_glyphs(*typeset_, i)) return true;
+      if (glyph_parents_.count(i) && declares_glyphs(*typeset_, i)) {
+        if (warped_.count(i))  // its own geometry draws nothing to warp
+          return invalid(name + ": a warp of a text whose glyphs draw it; warp its glyphs instead", std::int32_t(i));
+        return true;
+      }
       const S::TypesetResult* typeset = typeset_->of(i);
       if (typeset == nullptr)
         return invalid(name + ": no typeset result; the package was built without typesetting its text",
@@ -1127,6 +1133,12 @@ bool Preparer::clip_ends(TrackEval& tr, const std::map<std::uint32_t, std::int32
       if (ce.pred >= 0) {
         if (std::uint32_t(ce.pred) >= tr.clips.size())
           return invalid("a predecessor is out of range", std::int32_t(node));
+        // A clip starts from a value already reached: the end of a clip ending by its start.
+        const ClipEval& pe = tr.clips[std::uint32_t(ce.pred)];
+        if (std::uint32_t(ce.pred) == c || pe.end > ce.start)
+          return invalid("clip " + std::to_string(c) + "'s predecessor, clip " + std::to_string(ce.pred) +
+                             ", does not end at or before its start",
+                         std::int32_t(node));
         if (!end(std::uint32_t(ce.pred))) return false;
         if (tr.clips[std::uint32_t(ce.pred)].memo) ce.memo = std::make_shared<ClipMemo>();
       } else if (base.reads) {
@@ -1187,18 +1199,9 @@ void clip_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const ClipEv
       for (std::uint32_t j = 0; j < dims; ++j) params[1 + j] = current[j];
       // Its captures in place of their reads while it evaluates (no live read takes
       // them), then the scene's values back.
-      const std::vector<std::uint32_t>& captured = e.captured_reads(tr, c);
-      std::vector<double> saved;
-      if (!captured.empty()) {
-        const ClipMemo& memo = e.captures_of(tr, c);
-        for (std::size_t k = 0; k < captured.size(); ++k) {
-          saved.push_back(reads[captured[k]]);
-          reads[captured[k]] = memo.captured[k];
-        }
-      }
+      const CapturesIn in(e, tr, c, reads);
       c.expr->evaluate(Point{FrameGrid::seconds(t), inputs, std::span<const double>(params, 1 + dims), reads},
                        std::span<double>(out.data(), dims));
-      for (std::size_t k = 0; k < saved.size(); ++k) reads[captured[k]] = saved[k];
       return;
     }
     case S::ClipContent::Spring:
@@ -1210,9 +1213,11 @@ void clip_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const ClipEv
 }
 
 /// A tracked property's value at `t` over its base value, the clips `activation`
-/// leaves out left out.
+/// leaves out left out; it takes the reads of the values in force (only those: in a
+/// computation's scene, the steps other reads wait for may not have run).
 void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const ValueSource& base, std::int64_t t,
-                 std::span<double> reads, const Activation& activation, Vec4& out) {
+                 EvaluatedScene& scene, const Activation& activation, Vec4& out) {
+  const std::span<double> reads = scene.reads;
   const std::uint32_t dims = tr.components;
   std::int32_t active = -1, held = -1;
   for (std::uint32_t k = 0; k < tr.clips.size(); ++k) {
@@ -1225,19 +1230,24 @@ void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const Value
       if (!h || c.end > h->end || (c.end == h->end && c.start >= h->start)) held = std::int32_t(k);
     }
   }
-  if (active >= 0)
+  if (active >= 0) {
+    e.take_in_force(tr, &tr.clips[std::size_t(active)], scene);
     clip_value(e, tr, tr.clips[std::size_t(active)], t, reads, out);
-  else if (held >= 0)
+  } else if (held >= 0) {
     out = e.end_of(tr, tr.clips[std::size_t(held)]);
-  else
+  } else {
+    e.take_in_force(tr, nullptr, scene);
     read(base, t, e.inputs, reads, dims, out);
+  }
   for (const ClipEval& c : tr.clips) {
     if (c.absolute || t < c.start || activation.leaves_out(c)) continue;
     Vec4 add{};
-    if (t < c.end)
+    if (t < c.end) {
+      e.take_in_force(tr, &c, scene);
       clip_value(e, tr, c, t, reads, add);
-    else
+    } else
       add = e.end_of(tr, c);
+    }
     if (tr.property == S::PropertyId::Rotation)
       out = compose_rotations(out, add);
     else
@@ -1277,8 +1287,10 @@ void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, Eval
               }
               return std::nullopt;
             });
-        // Every read of this box takes its component now.
+        // Every read of this box takes its component now, a live one for a live read,
+        // a capture for a capture (a frame takes no capture).
         for (std::uint32_t q : read_boxes.at({e.node, e.channel})) {
+          if (read_entries[q].captured != e.captured) continue;
           scene.reads[q] = box[read_entries[q].component];
           scene.has_read[q] = 1;
         }
@@ -1308,16 +1320,19 @@ EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t) const {
 void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::int64_t t,
                                     const Activation& activation) const {
   const EvalStep& step = order[s];
-  if (!step.reads.empty()) take_reads(step, scene);
   const std::size_t i = step.node;
   const NodePrep& p = nodes[i];
+  // A tracked property takes the reads of its values in force (track_value), a
+  // warp's when it applies (run_geometry); every other step all it waits for.
+  if (!step.reads.empty() && !(step.kind == EvalStep::Kind::Property && p.track[std::size_t(step.property)] >= 0))
+    take_reads(step, scene);
   EvaluatedNode& n = scene.nodes[i];
   switch (step.kind) {
     case EvalStep::Kind::Property: {
       const std::size_t k = std::size_t(step.property);
       if (step.property == S::PropertyId::Geometry) break;  // no value: run_geometry applies its warps
       if (p.track[k] >= 0)
-        track_value(*this, tracks[std::size_t(p.track[k])], p.base[k], t, scene.reads, activation, n.properties[k]);
+        track_value(*this, tracks[std::size_t(p.track[k])], p.base[k], t, scene, activation, n.properties[k]);
       else
         read(p.base[k], t, inputs, scene.reads, property_info(step.property)->components, n.properties[k]);
       // A rotation is a unit quaternion whatever its source (an expression, a
@@ -1343,8 +1358,10 @@ void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::i
       }
       if (!p.layout.empty()) {
         // The pose in force (the first before it), as a translation before the
-        // authored transform: T(origin) * local.
-        const std::int64_t frame = grid.frame_at(t);
+        // authored transform: T(origin) * local. State 1 at a frame's start is the
+        // left limit there: the previous frame's pose.
+        std::int64_t frame = grid.frame_at(t);
+        if (activation.steps && t == activation.before && grid.frame_start(frame) == t) --frame;
         auto pose = std::upper_bound(p.layout.begin(), p.layout.end(), frame,
                                      [](std::int64_t f, const auto& box) { return f < box.first; });
         const auto& origin = (pose == p.layout.begin() ? pose : std::prev(pose))->second;
@@ -1429,7 +1446,7 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
     }
     if (active || held) {
       n.geometry.kind = NodeGeometry::Kind::Path;
-      n.geometry.path = active ? warp_at(tr, *active, t, scene.reads) : warp_end(tr, *held);
+      n.geometry.path = active ? warp_at(tr, *active, t, scene) : warp_end(tr, *held);
       local_bounds = n.geometry.path ? path_bounds(*n.geometry.path) : Bounds{};
     }
   }
