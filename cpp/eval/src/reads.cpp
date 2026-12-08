@@ -7,6 +7,7 @@
 #include <queue>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "palladion/eval/properties.h"
 #include "palladion/eval/scene.h"
@@ -464,12 +465,10 @@ std::optional<NodeReach> NodeReach::of(const S::ScenePackage& pkg, ir::Diagnosti
   NodeReach out;
   const S::Composition* comp = pkg.composition();
   if (comp == nullptr) return out;
-  const std::uint32_t count = comp && comp->nodes() ? comp->nodes()->size() : 0;
+  const std::uint32_t count = comp->nodes() ? comp->nodes()->size() : 0;
   for (std::uint32_t i = 0; i < count; ++i) out.parent_.push_back(comp->nodes()->Get(i)->parent());
-  out.targets_.resize(count);
-  const auto* reads = comp ? comp->reads() : nullptr;
-  // The checks the build runs before read_graph (check_captures). Without reads
-  // nothing targets anything, and a query walks parent links.
+  // The checks the build runs before read_graph (check_captures): the expressions,
+  // the read entries and Read leaves, and parent order.
   const Graph graph = from_schema(comp->expr());
   std::string error;
   const std::vector<NodeFacts> facts = validate(graph, pkg.runtime_inputs() ? pkg.runtime_inputs()->size() : 0, error);
@@ -477,22 +476,38 @@ std::optional<NodeReach> NodeReach::of(const S::ScenePackage& pkg, ir::Diagnosti
     d.add(ir::code("PACKAGE_INVALID"), error);
     return std::nullopt;
   }
-  if (!facts_through_reads(pkg, graph, facts, d) || !read_graph(pkg, graph, d)) return std::nullopt;
+  if (!facts_through_reads(pkg, graph, facts, d)) return std::nullopt;
+  const auto* reads = comp->reads();
+  if (!reads || reads->size() == 0) return out;  // nothing targets anything: queries follow parents
+  if (!read_graph(pkg, graph, d)) return std::nullopt;
+  // Each node's read targets, its expressions walked with one stamp array for the
+  // whole pass (a node stamped for this node is seen), so nothing is cleared per node.
   const Roots roots(*comp);
   const auto children = children_of(*comp);
+  out.targets_.resize(count);
+  std::vector<std::uint32_t> stamp(graph.nodes.size(), 0), stack;
   for (std::uint32_t m = 0; m < count; ++m) {
-    std::vector<std::uint32_t> exprs = roots.of_geometry(m);
+    const std::uint32_t mark = m + 1;
+    stack = roots.of_geometry(m);
     for (std::uint32_t k = 0; k < kProps; ++k) {
       const auto& rs = roots.of(m, S::PropertyId(k));
-      exprs.insert(exprs.end(), rs.begin(), rs.end());
+      stack.insert(stack.end(), rs.begin(), rs.end());
     }
     auto& t = out.targets_[m];
-    for (std::uint32_t r : reads_of(graph, exprs)) {  // in range: facts_through_reads
-      const S::Read& e = *reads->Get(r);
-      if (e.channel() == S::ReadChannel::AnchorBox || e.channel() == S::ReadChannel::PointsBox)
-        subtree(e.node(), children, t);
-      else
-        t.push_back(e.node());
+    while (!stack.empty()) {
+      const std::uint32_t x = stack.back();
+      stack.pop_back();
+      if (x >= graph.nodes.size() || stamp[x] == mark) continue;
+      stamp[x] = mark;
+      const ExprNode& n = graph.nodes[x];
+      if (n.op == ExprOp::Read) {  // in range: facts_through_reads
+        const S::Read& e = *reads->Get(n.index);
+        if (e.channel() == S::ReadChannel::AnchorBox || e.channel() == S::ReadChannel::PointsBox)
+          subtree(e.node(), children, t);
+        else
+          t.push_back(e.node());
+      }
+      for (std::uint32_t o : n.operands()) stack.push_back(o);
     }
     std::sort(t.begin(), t.end());
     t.erase(std::unique(t.begin(), t.end()), t.end());
@@ -500,14 +515,24 @@ std::optional<NodeReach> NodeReach::of(const S::ScenePackage& pkg, ir::Diagnosti
   return out;
 }
 
-std::vector<std::uint32_t> NodeReach::reached(std::uint32_t node) const {
-  std::vector<char> seen(parent_.size(), 0);
+std::optional<std::vector<std::uint32_t>> NodeReach::reached(std::uint32_t node, ir::Diagnostics& d) const {
+  if (node >= parent_.size()) {
+    d.add(ir::code("PACKAGE_INVALID"),
+          "node " + std::to_string(node) + " does not exist (" + std::to_string(parent_.size()) + " nodes)");
+    return std::nullopt;
+  }
+  std::vector<std::uint32_t> out;
+  if (targets_.empty()) {  // no reads: the ancestors
+    for (std::int32_t p = parent_[node]; p >= 0; p = parent_[std::uint32_t(p)]) out.push_back(std::uint32_t(p));
+    std::sort(out.begin(), out.end());
+    return out;
+  }
+  std::unordered_set<std::uint32_t> seen{node};  // what this query visits, no more
   std::vector<std::uint32_t> queue{node};
-  seen[node] = 1;
   auto visit = [&](std::uint32_t m) {
-    if (!seen[m]) {
-      seen[m] = 1;
+    if (seen.insert(m).second) {
       queue.push_back(m);
+      out.push_back(m);
     }
   };
   while (!queue.empty()) {
@@ -516,9 +541,7 @@ std::vector<std::uint32_t> NodeReach::reached(std::uint32_t node) const {
     if (parent_[m] >= 0) visit(std::uint32_t(parent_[m]));
     for (std::uint32_t x : targets_[m]) visit(x);
   }
-  std::vector<std::uint32_t> out;
-  for (std::uint32_t m = 0; m < parent_.size(); ++m)
-    if (seen[m] && m != node) out.push_back(m);
+  std::sort(out.begin(), out.end());
   return out;
 }
 

@@ -156,22 +156,19 @@ std::optional<std::vector<char>> holds_runtime_input(const S::ScenePackage& pkg,
 /// endpoints.
 class Reach {
  public:
-  explicit Reach(const NodeReach& reach) : reach_(reach) {}
-  /// Sorted, without `node`.
-  const std::vector<std::uint32_t>& of(std::uint32_t node) {
+  Reach(const NodeReach& reach, ir::Diagnostics& d) : reach_(reach), d_(d) {}
+  /// Sorted, without `node`. Null, with NodeReach's PACKAGE_INVALID, for a node the package
+  /// does not hold: what asked is refused.
+  const std::vector<std::uint32_t>* of(std::uint32_t node) {
     auto it = cache_.find(node);
-    if (it == cache_.end()) it = cache_.emplace(node, reach_.reached(node)).first;
-    return it->second;
-  }
-  /// Whether `x` is `node` or a node it reaches.
-  bool holds(std::uint32_t node, std::uint32_t x) {
-    const auto& r = of(node);
-    return x == node || std::binary_search(r.begin(), r.end(), x);
+    if (it == cache_.end()) it = cache_.emplace(node, reach_.reached(node, d_)).first;
+    return it->second ? &*it->second : nullptr;
   }
 
  private:
   const NodeReach& reach_;
-  std::map<std::uint32_t, std::vector<std::uint32_t>> cache_;
+  ir::Diagnostics& d_;
+  std::map<std::uint32_t, std::optional<std::vector<std::uint32_t>>> cache_;
 };
 
 /// RUNTIME_INPUT_IN_BAKED_SINK for each morph whose bake a runtime input reaches (root I1):
@@ -187,18 +184,20 @@ bool check_binding_times(const S::ScenePackage& pkg, const S::Composition& comp,
   ir::Diagnostics unreported;
   const std::optional<NodeReach> node_reach = NodeReach::of(pkg, unreported);
   if (!node_reach) return true;
-  Reach reach(*node_reach);
+  Reach reach(*node_reach, d);
   bool ok = true;
   for (std::uint32_t node : morphs) {
     const auto roots = bake_roots(comp, node);
     for (std::size_t k = 0; k < roots.size(); ++k) {
       if (roots[k] < 0) continue;
       const std::uint32_t root = std::uint32_t(roots[k]);
+      const auto* reached = reach.of(root);
+      if (!reached) return false;
       std::string through;
       if (!(*input)[root]) {
-        const auto& reached = reach.of(root);
-        const auto hit = std::find_if(reached.begin(), reached.end(), [&](std::uint32_t x) { return (*input)[x] != 0; });
-        if (hit == reached.end()) continue;
+        const auto hit =
+            std::find_if(reached->begin(), reached->end(), [&](std::uint32_t x) { return (*input)[x] != 0; });
+        if (hit == reached->end()) continue;
         through = ", through " + name_of(comp, *hit) + ", which it reaches";
       }
       ok = report(d, ir::code("RUNTIME_INPUT_IN_BAKED_SINK"), comp, node,
@@ -308,19 +307,21 @@ std::optional<std::vector<std::vector<std::uint32_t>>> plan_morphs(const S::Scen
 
   const std::optional<NodeReach> node_reach = NodeReach::of(pkg, d);
   if (!node_reach) return std::nullopt;
-  Reach reach(*node_reach);
+  Reach reach(*node_reach, d);
 
   // Springs bake before morphs: nothing a spring's node reaches may be a morph.
   bool ok = true;
   if (const auto* tracks = comp->tracks())
     for (std::uint32_t t = 0; t < tracks->size(); ++t) {
       const S::Track& tr = *tracks->Get(t);
-      if (tr.node() >= count || !tr.clips()) continue;
+      if (!tr.clips()) continue;
       std::int64_t spring = -1;
       for (std::uint32_t c = 0; c < tr.clips()->size() && spring < 0; ++c)
         if (tr.clips()->Get(c)->content_type() == S::ClipContent::Spring) spring = c;
       if (spring < 0) continue;
-      for (std::uint32_t x : reach.of(tr.node())) {
+      const auto* reached = reach.of(tr.node());
+      if (!reached) return std::nullopt;
+      for (std::uint32_t x : *reached) {
         if (slot[x] < 0) continue;
         const PropertyInfo* info = property_info(tr.property());
         ir::Diagnostic& diag = d.add(
@@ -344,9 +345,11 @@ std::optional<std::vector<std::vector<std::uint32_t>>> plan_morphs(const S::Scen
   std::vector<std::vector<std::uint32_t>> waits(morphs.size()), users(morphs.size());
   for (std::size_t k = 0; k < morphs.size(); ++k) {
     for (std::int64_t root : bake_roots(*comp, morphs[k])) {
-      if (root < 0 || root >= count) continue;  // an endpoint out of range is check_morphs' to refuse
+      if (root < 0) continue;  // a root node has no parent
+      const auto* reached = reach.of(std::uint32_t(root));
+      if (!reached) return std::nullopt;  // an endpoint the package does not hold
       if (slot[std::size_t(root)] >= 0) waits[k].push_back(std::uint32_t(slot[std::size_t(root)]));
-      for (std::uint32_t x : reach.of(std::uint32_t(root)))
+      for (std::uint32_t x : *reached)
         if (slot[x] >= 0) waits[k].push_back(std::uint32_t(slot[x]));
     }
     std::sort(waits[k].begin(), waits[k].end());
@@ -525,7 +528,7 @@ std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package,
     if (!ties.empty() && !reach) {
       node_reach = NodeReach::of(pkg, d);
       if (!node_reach) return std::nullopt;
-      reach.emplace(*node_reach);
+      reach.emplace(*node_reach, d);
     }
     std::size_t j = i;
     for (; j < samples.size() && samples[j].t == samples[i].t && samples[j].state == samples[i].state; ++j) {
@@ -535,11 +538,20 @@ std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package,
       // What this sample takes: the endpoint and the morph's parent, with all they reach; and
       // the morph's own node.
       const ir::Diagnostic* tie = nullptr;
-      for (const auto& [x, diagnostic] : ties)
-        if (x == node || reach->holds(s.node, x) || (parent >= 0 && reach->holds(std::uint32_t(parent), x))) {
-          tie = diagnostic;
-          break;
-        }
+      if (!ties.empty()) {
+        const auto* from_end = reach->of(s.node);
+        const auto* from_parent = parent >= 0 ? reach->of(std::uint32_t(parent)) : nullptr;
+        if (!from_end || (parent >= 0 && !from_parent)) return std::nullopt;
+        auto in = [](const std::vector<std::uint32_t>* reached, std::uint32_t x) {
+          return reached && std::binary_search(reached->begin(), reached->end(), x);
+        };
+        for (const auto& [x, diagnostic] : ties)
+          if (x == node || x == s.node || in(from_end, x) || (parent >= 0 && x == std::uint32_t(parent)) ||
+              in(from_parent, x)) {
+            tie = diagnostic;
+            break;
+          }
+      }
       if (tie) {
         ir::Diagnostic& out = d.add(*tie->code, name_of(comp, node) + ": its morph's " + kRootNames[s.end] + " " +
                                                     name_of(comp, s.node) + " is taken at frame " +

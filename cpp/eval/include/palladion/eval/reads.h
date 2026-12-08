@@ -121,13 +121,14 @@ class NodeReach {
   /// read itself).
   static std::optional<NodeReach> of(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
-  /// What `node` (an index below the package's node count) reaches: sorted, unique,
-  /// without `node`.
-  std::vector<std::uint32_t> reached(std::uint32_t node) const;
+  /// What `node` reaches: sorted, unique, without `node`. Costs what it visits: a
+  /// package without reads follows the parent chain. PACKAGE_INVALID, and nothing,
+  /// for a node past the package's node count.
+  std::optional<std::vector<std::uint32_t>> reached(std::uint32_t node, ir::Diagnostics& diagnostics) const;
 
  private:
   std::vector<std::int32_t> parent_;
-  std::vector<std::vector<std::uint32_t>> targets_;  // per node: what its values' reads target
+  std::vector<std::vector<std::uint32_t>> targets_;  // per node: what its values' reads target; empty without reads
 };
 
 /// A node's path geometry in local units, for box reads: verbs and x, y per point.
