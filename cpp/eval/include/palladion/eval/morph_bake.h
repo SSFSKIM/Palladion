@@ -58,8 +58,10 @@ bool check_morphs(const schema::ScenePackage& package, ir::Diagnostics& diagnost
 /// when the steps are applied: a capture a later clip takes is no dependency. On a package
 /// not solved yet every capture counts. EXPR_READ_CYCLE when morphs wait for one another, or
 /// one for itself: a morph whose source, target or parent depends on the morph is refused
-/// here. BAKE_INPUT_UNAVAILABLE when the node of a track that holds a Spring reaches a morph
-/// (springs bake before morphs). Empty levels for a package without morphs.
+/// here. BAKE_INPUT_UNAVAILABLE when an expression of a track that holds a Spring (a clip's,
+/// or the property's base value) reads a morph, or a node that depends on one at any
+/// instant: springs bake before morphs, from their own track. Empty levels for a package
+/// without morphs.
 std::optional<std::vector<std::vector<std::uint32_t>>> plan_morphs(const schema::ScenePackage& package,
                                                                    ir::Diagnostics& diagnostics);
 

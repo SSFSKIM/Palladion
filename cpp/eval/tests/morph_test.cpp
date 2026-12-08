@@ -932,31 +932,95 @@ TEST(Morph, ATieInWhatASampleReachesIsRefused) {
   }
 }
 
-// Springs are baked before morphs: a spring whose node reaches a morph, here through a
-// parent that follows the morph's box, is refused.
-TEST(Morph, ASpringWhoseNodeReachesAMorphIsRefused) {
+// Springs are baked before morphs, each from its own track: a spring whose track reads
+// nothing of the scene is baked whatever its node hangs under or sits beside. Here one is on
+// a child of a group that follows a morph's box, one on a child of the morph, and one on the
+// morph's own progress.
+TEST(Morph, ASpringWhoseTrackReadsNoMorphIsBaked) {
   SquareToRing f;
   const auto parent = f.s.group();
   f.s.base(parent, P::Translation,
            expr({read(f.s, f.m, C::PointsBox, 3).id, f.s.b.constant(0).id, f.s.b.constant(0).id}));
-  const auto child = f.s.path(parent, data_of(kTriangle));
-  f.s.spring(child, P::Translation, f.iv, constant({0, 3, 0}), 120, 22);
-  const ir::Diagnostics d = refused(f.s);
-  EXPECT_TRUE(d.contains("BAKE_INPUT_UNAVAILABLE")) << messages(d);
-  EXPECT_NE(messages(d).find("Spring"), std::string::npos) << messages(d);
-  EXPECT_NE(messages(d).find("node " + std::to_string(f.m)), std::string::npos) << messages(d);
-  // A spring on the morph's own progress reaches no morph: it reads nothing of its geometry.
+  const auto under_follower = f.s.path(parent, data_of(kTriangle));
+  f.s.spring(under_follower, P::Translation, f.iv, constant({0, 3, 0}), 120, 22);
+  const auto under_morph = f.s.path(f.m, data_of(moved(kTriangle, 0.5, 0.5, 0, 0)));  // inside the morph's box in x
+  f.s.spring(under_morph, P::Translation, f.iv, constant({0, 3, 0}), 120, 22);
+  auto built = build(f.s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene half = e->evaluate(15 * f.s.frame);
+  for (const std::uint32_t n : {under_follower, under_morph}) {
+    EXPECT_GT(half.nodes[n][P::Translation][1], 0);
+    EXPECT_LT(half.nodes[n][P::Translation][1], 4.5);
+  }
+  // The follower's group stands at the right of the morph's box, and carries its child.
+  double right = -INFINITY;
+  for (std::size_t k = 0; k < geometry(half, f.m).points.size(); k += 2) right = std::max(right, geometry(half, f.m).points[k]);
+  EXPECT_EQ(half.nodes[parent][P::Translation][0], right);
+  EXPECT_EQ(half.nodes[under_follower].world[12], right);
+
   SquareToRing g;
   g.s.pkg->composition->tracks.clear();
   g.s.spring(g.m, P::MorphProgress, g.iv, constant({1}), 120, 22);
-  auto built = build(g.s);
+  built = build(g.s);
   ASSERT_TRUE(built);
-  auto e = evaluator(*built);
+  e = evaluator(*built);
   ASSERT_TRUE(e);
   const double p = e->evaluate(15 * g.s.frame).nodes[g.m][P::MorphProgress][0];
   EXPECT_GT(p, 0);
   EXPECT_LT(p, 1.5);
   EXPECT_EQ(geometry(e->evaluate(15 * g.s.frame), g.m).points, curve::morph_points(aligned(kSquare, kRing), p));
+}
+
+// The rule itself, on the bake order alone (the build refuses these scenes earlier today:
+// the test below): a spring whose track reads a morph, or a node that depends on one, cannot
+// be baked before it. What its track reads elsewhere does not matter.
+TEST(Morph, TheBakeOrderRefusesASpringWhoseTrackReadsAMorph) {
+  struct Case {
+    const char* what;
+    bool refused;
+    std::function<E(SquareToRing&)> x;  // the x of the spring's target
+  };
+  const std::vector<Case> cases = {
+      {"the morph's box", true, [](SquareToRing& f) { return read(f.s, f.m, C::PointsBox, 3); }},
+      {"the morph's style", true, [](SquareToRing& f) { return read(f.s, f.m, C::Property, 0, P::FillOpacity); }},
+      {"the box of a group whose member follows the morph", true,
+       [](SquareToRing& f) {
+         const auto g = f.s.group();
+         const auto member = f.s.path(g, data_of(kTriangle));
+         f.s.base(member, P::Translation,
+                  expr({read(f.s, f.m, C::PointsBox, 3).id, f.s.b.constant(0).id, f.s.b.constant(0).id}));
+         return read(f.s, g, C::AnchorBox, 3);
+       }},
+      {"a tracker that follows the morph", true,
+       [](SquareToRing& f) {
+         const auto t = tracker(f.s);
+         f.s.base(t, P::Value, expr({read(f.s, f.m, C::PointsBox, 3).id, f.s.b.constant(0).id}));
+         return read(f.s, t, C::Property, 0, P::Value);
+       }},
+      {"the morph's source", false, [](SquareToRing& f) { return read(f.s, f.a, C::PointsBox, 3); }},
+      {"a tracker apart", false,
+       [](SquareToRing& f) {
+         const auto t = tracker(f.s);
+         f.s.base(t, P::Value, constant({2, 0}));
+         return read(f.s, t, C::Property, 0, P::Value);
+       }},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.what);
+    SquareToRing f;
+    const auto n = f.s.path(0, data_of(kTriangle));
+    f.s.spring(n, P::Translation, f.iv, expr({c.x(f).id, f.s.b.constant(0).id, f.s.b.constant(0).id}), 120, 22);
+    ir::Diagnostics d;
+    const auto levels = plan_morphs(f.s.pack(), d);
+    EXPECT_EQ(levels.has_value(), !c.refused) << messages(d);
+    EXPECT_EQ(d.contains("BAKE_INPUT_UNAVAILABLE"), c.refused) << messages(d);
+    if (c.refused) {
+      EXPECT_NE(messages(d).find("Spring"), std::string::npos) << messages(d);
+      EXPECT_NE(messages(d).find("node " + std::to_string(f.m)), std::string::npos) << messages(d);
+    }
+  }
 }
 
 // Waits for V1's spring bakes that read the scene (its M4): until then a spring whose target
