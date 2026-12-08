@@ -62,6 +62,7 @@ FAMILY_CHILD = {
     ("methods", "layers"): "V3-M3",  # paint order by z_index, then by introduction: M3's paint slots
     ("methods", "scene-tree"): "V3",
     ("methods", "sections"): "V3-marks",
+    ("methods", "sound"): "V3-marks",
     ("methods", "anim"): "V3-M3",
     ("methods", "camera2d"): "V7",
     ("methods", "background"): "V7",
@@ -71,6 +72,7 @@ FAMILY_CHILD = {
     ("scenes", "Scene: tree"): "V3",
     ("scenes", "Scene: layers"): "V3-M3",
     ("scenes", "Scene: marks"): "V3-marks",  # sections, sounds, subcaptions: marks and assets M3 did not build
+    ("scenes", "Scene: sound"): "V3-marks",
     ("scenes", "VectorScene: vectors"): "V7",
     ("scenes", "LinearTransformationScene: transforms"): "V7",
     ("animate", "animate-place"): "V3-M3",

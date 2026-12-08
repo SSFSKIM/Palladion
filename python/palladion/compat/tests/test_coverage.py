@@ -29,11 +29,29 @@ import pytest
 import palladion
 from palladion.compat.table import ROWS
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.mobject import VMobject
+from palladion.mobject import RecordedBoxes, VMobject, using_measure_provider
 from palladion.timeline import Animation, Scene, Wait
 
 # The children whose rows are not all built: a row of theirs whose place is missing is pending.
 PENDING = {"C2+C5", "V3-helpers", "V3-marks", "V4", "V5", "V6", "V7", "V8", "V9"}
+
+
+def _measured(make):
+    """`make` run with recorded ink boxes: a typeset label measures at construction, nothing else should."""
+    def run(*args):
+        with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))):
+            return make(*args)
+    return run
+
+
+def _arrow_tip(cls):
+    """Manim's ArrowTip is an abstract base: it refuses construction, and its concrete tip constructs."""
+    tip = palladion.ArrowTriangleTip
+    assert cls is not tip and issubclass(tip, cls), cls
+    with pytest.raises(NotImplementedError):
+        cls()
+    return tip()
+
 
 # How a counterpart constructs (or a function is called), where it needs arguments.
 SAMPLES = {
@@ -41,6 +59,29 @@ SAMPLES = {
     "LaggedStartMap": lambda cls: cls(palladion.FadeIn, palladion.VGroup(_path(), _path())),
     "MathTex": lambda cls: cls("x"),
     "CurvesAsSubmobjects": lambda cls: cls(VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0), (1, 1, 0)])),
+    # V4's geometry
+    "ArcBetweenPoints": lambda cls: cls((0, 0, 0), (1, 0, 0)),
+    "TangentialArc": lambda cls: cls(palladion.Line((0, 0, 0), (2, 0, 0)), palladion.Line((0, 0, 0), (0, 2, 0)),
+                                     radius=0.5),
+    "LabeledDot": _measured(lambda cls: cls("x")),
+    "CubicBezier": lambda cls: cls((0, 0, 0), (0, 1, 0), (1, 1, 0), (1, 0, 0)),
+    "CurvedArrow": lambda cls: cls((0, 0, 0), (2, 0, 0)),
+    "CurvedDoubleArrow": lambda cls: cls((0, 0, 0), (2, 0, 0)),
+    "Label": _measured(lambda cls: cls("x")),
+    "LabeledLine": _measured(lambda cls: cls("x")),
+    "LabeledArrow": _measured(lambda cls: cls("x")),
+    "LabeledPolygram": _measured(lambda cls: cls([(0, 0, 0), (2, 0, 0), (2, 2, 0), (0, 2, 0)], label="x")),
+    "TangentLine": lambda cls: cls(palladion.Circle(), 0.25),
+    "Angle": lambda cls: cls(palladion.Line((0, 0, 0), (2, 0, 0)), palladion.Line((0, 0, 0), (0, 2, 0))),
+    "RightAngle": lambda cls: cls(palladion.Line((0, 0, 0), (2, 0, 0)), palladion.Line((0, 0, 0), (0, 2, 0))),
+    "Polygon": lambda cls: cls((0, 0, 0), (1, 0, 0), (0, 1, 0)),
+    "RegularPolygram": lambda cls: cls(5),
+    "Cutout": lambda cls: cls(palladion.Square(2), palladion.Circle(radius=0.5)),
+    "ConvexHull": lambda cls: cls((0, 0, 0), (1, 0, 0), (0, 1, 0), (0.2, 0.2, 0), (1, 1, 0)),
+    "Underline": lambda cls: cls(_path()),
+    "Brace": lambda cls: cls(_path()),
+    "ArrowTip": _arrow_tip,
+    "BraceBetweenPoints": lambda cls: cls((0, 0, 0), (2, 0, 0)),
     "squish_rate_func": lambda f: f(palladion.smooth)(0.5),
     "not_quite_there": lambda f: f(palladion.smooth)(0.5),
 }
@@ -77,6 +118,10 @@ ARGUMENTS = {
     "d_value": lambda: 1.0, "rate_func": lambda: palladion.linear, "angle": lambda: 0.3, "dim": lambda: 0, "alpha": lambda: 0.5, "a": lambda: 0.2, "b": lambda: 0.7,
     "opacity": lambda: 0.5, "color": lambda: palladion.RED, "index": lambda: 0, "cap_style": lambda: "round",
     "function": lambda: (lambda p: p), "matrix": lambda: np.identity(3),
+    "length": lambda: 2.0, "mob": _path,
+    **dict.fromkeys(["A", "p1"], lambda: np.array((1.0, 0.0, 0.0))),
+    **dict.fromkeys(["B", "p2"], lambda: np.array((0.0, 0.0, 0.0))),
+    **dict.fromkeys(["C", "p3"], lambda: np.array((0.0, 1.0, 0.0))),
 }
 # A method whose samples by parameter name do not fit it, by receiver and name.
 CALLS = {
@@ -86,6 +131,9 @@ CALLS = {
     "Mobject.set_submobject_colors_by_gradient": lambda m: m(palladion.RED, palladion.BLUE),
     "Mobject.proportion_from_point": lambda m: m(np.array((1.0, 0.5, 0.0))),
     "Scene.replace": _scene_replace,
+    "class:Line.position_tip": lambda m: m(palladion.ArrowTriangleTip()),
+    "class:Brace.get_tex": _measured(lambda m: m("x")),
+    "class:Line.get_tip": lambda m: (m.__self__.add_tip(), m()),  # Manim's: a line without a tip has none
 }
 
 
@@ -177,6 +225,7 @@ def _op(row):
 # built one passes the gate only once it leaves this list).
 DEFERRED = {("Mobject", "set_sheen"): "C2", ("Mobject", "set_cap_style"): "V1",
             ("Mobject", "add_background_rectangle"): "V4",
+            ("class:Vector", "coordinate_label"): "V6", ("class:Brace", "get_text"): "V6",
             # `.animate` refuses these, naming V5's animation (owners.ROW_CHILD)
             ("animate", "apply_function"): "V5", ("animate", "apply_complex_function"): "V5",
             ("animate", "put_start_and_end_on"): "V5"}
