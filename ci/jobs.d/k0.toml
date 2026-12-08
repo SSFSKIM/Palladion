@@ -40,7 +40,7 @@ groups = ["premerge"]
 name = "gpu-smoke"
 hosts = ["mac", "l4"]
 needs = ["build"]
-run = "PALLADION_REQUIRE_GPU=1 ctest --preset release -L gpu"
+run = "PALLADION_REQUIRE_GPU=1 PALLADION_REQUIRE_METAL_TOOLCHAIN=1 ctest --preset release -L gpu"
 groups = ["premerge"]
 
 [[job]]

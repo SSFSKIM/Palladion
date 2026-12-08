@@ -8,7 +8,8 @@ reads its sample id:
    function of the module): Slang's [ForceInline] did its part;
 2. where the Metal toolchain is installed (`xcrun metal`), its AIR, compiled with the pass's options,
    calls no function of the module: the Metal compiler did its part. Without the toolchain (or with
-   PLD_TILE_PIXEL_RATE_NO_AIR=1, as a host without it) this step says so and is not run.
+   PLD_TILE_PIXEL_RATE_NO_AIR=1, as a host without it) this step says so and is not run, and under
+   PALLADION_REQUIRE_METAL_TOOLCHAIN=1 (the gate's mac GPU job) that is a failure.
 
     tile_pixel_rate.py <tile_mtl.mm> <tier1_tile.metal, Slang's output> <scratch dir>
 """
@@ -92,7 +93,11 @@ def main():
             else:
                 print(f"{name}: AIR calls no function of the module")
     else:
-        print("AIR step not run: no Metal toolchain (xcodebuild -downloadComponent MetalToolchain), or PLD_TILE_PIXEL_RATE_NO_AIR=1")
+        skipped = "AIR step not run: no Metal toolchain (xcodebuild -downloadComponent MetalToolchain), or PLD_TILE_PIXEL_RATE_NO_AIR=1"
+        if os.environ.get("PALLADION_REQUIRE_METAL_TOOLCHAIN") == "1":
+            errors.append(skipped + ", under PALLADION_REQUIRE_METAL_TOOLCHAIN=1")
+        else:
+            print(skipped)
     for e in errors:
         print("FAIL:", e)
     return 1 if errors else 0

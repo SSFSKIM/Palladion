@@ -11,9 +11,12 @@ endif()
 pld_library(pld_render_tier1 SOURCES ${_tier1_sources} DEPS pld_tier1_shaders PUBLIC_DEPS pld_render_expr_gpu pld_rhi_preset pld_rhi pld_ir)
 
 # The tile variant's pixel-rate shading: nothing its per-sample fragments compute is left a call
-# (shaders/tier1/tier1_tile.slang, "Inlining"). The AIR step runs where the Metal toolchain is installed.
+# (shaders/tier1/tier1_tile.slang, "Inlining"). The AIR step runs where the Metal toolchain is installed;
+# labelled gpu so that it runs in the gate's mac GPU job, whose PALLADION_REQUIRE_METAL_TOOLCHAIN=1
+# makes a missing toolchain a failure there (ci/jobs.d/k0.toml, gpu-smoke).
 if(APPLE)
   add_test(NAME pld_render_tier1_tile_pixel_rate
     COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tile_pixel_rate.py" "${CMAKE_CURRENT_SOURCE_DIR}/src/tile_mtl.mm"
             "${CMAKE_BINARY_DIR}/shaders/tier1/pld_tier1_shaders/tier1_tile.metal" "${CMAKE_CURRENT_BINARY_DIR}/tile_pixel_rate")
+  set_tests_properties(pld_render_tier1_tile_pixel_rate PROPERTIES LABELS gpu)
 endif()
