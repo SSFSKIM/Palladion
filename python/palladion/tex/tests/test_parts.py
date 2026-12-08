@@ -8,9 +8,10 @@ import numpy as np
 import pytest
 
 from palladion.animation import FadeIn
-from palladion.core import Glyph
+from palladion.core import Glyph, Group
 from palladion.mobject import VGroup, VMobject, point, set_measure_provider, using_measure_provider
 from palladion.mobject.embed import InWorld
+from palladion.mobject.owner import Owner
 from palladion.tex import MathTex, SingleStringMathTex, TexGlyph, Title
 from palladion.tex.structure import Item, RecordedStructure, Structure, SyntaxNode
 from palladion.theme import BLUE, DOWN, LEFT, MED_SMALL_BUFF, ORIGIN, PI, RED, RIGHT, UP, WHITE, Color
@@ -290,11 +291,9 @@ def test_a_glyph_of_another_equation_is_refused(fake) -> None:
     assert stray.node.parent is None and not eq.glyphs_declared
     group = VGroup()
     eq.add(group)
-    group.add(stray)  # reaches the equation through a group it already holds
-    s = Scene()
-    s.add(eq)
     with pytest.raises(TypeError, match="another equation"):
-        s.to_wire()
+        group.add(stray)  # through a group it already holds: refused as it enters
+    assert stray.node.parent is None and list(group) == []
 
 
 def test_a_foreign_member_is_converted_once_whatever_holds_it(fake) -> None:
@@ -322,7 +321,7 @@ def test_a_failed_attachment_changes_nothing() -> None:
         with pytest.raises(RuntimeError, match="provider"):
             eq.add(tick)  # converting into the equation's frame needs its ink box: no provider
         assert tick.node.parent is None and np.allclose(tick.points, drawn)
-        assert not any(m is tick for m in eq._submobjects) and eq._foreign == {}
+        assert not any(m is tick for m in eq._submobjects) and eq._foreign() == []
     finally:
         set_measure_provider(previous)
 
@@ -435,3 +434,72 @@ def test_an_attachment_that_fails_leaves_the_tree_as_it_was(fake) -> None:
     with pytest.raises(TypeError, match="shear"):
         outer.add(inner, turned)
     assert outer.node.children == [] and inner.node.parent is None and turned.node.parent is None
+
+
+def _tick(y: float = 3):
+    return VMobject().set_points_as_corners([(0, y, 0), (1, y, 0)])
+
+
+TICK = np.array([[0, 3, 0], [1 / 3, 3, 0], [2 / 3, 3, 0], [1, 3, 0]], dtype=float)
+
+
+def test_a_mobject_entering_through_a_held_group_is_converted_as_it_enters(fake) -> None:
+    eq = MathTex("a+b").scale(2).shift(RIGHT)
+    group = VGroup()
+    eq.add(group)
+    path = _tick()
+    group.add(path)
+    assert np.allclose(path.points, TICK)  # its first direct read, the equation unread
+    path.shift(UP)
+    assert np.allclose(path.points, TICK + UP)
+    group.remove(path)
+    assert path.node.parent is None and np.allclose(path.points, TICK + UP)  # given back where it was drawn
+    other = MathTex("c")
+    other_group = VGroup()
+    other.add(other_group)
+    world_path = _tick()
+    InWorld(other, world_path).scale(2, about_point=ORIGIN).shift(RIGHT)  # an owner that does not convert
+    drawn = world_path.points.copy()
+    other_group.add(world_path)  # from the InWorld into the equation, in one settlement
+    assert world_path.node.parent is other.node and np.allclose(world_path.points, drawn)
+
+
+def test_a_mobject_leaving_an_inner_equation_for_the_outer_stays_where_it_is(fake) -> None:
+    outer, inner, path = MathTex("a+b").scale(2).shift(RIGHT), MathTex("c"), _tick()
+    inner.add(path)
+    outer.add(inner, path)
+    assert path.node.parent is inner.node
+    inner.remove(path)
+    assert path.node.parent is outer.node and np.allclose(path.points, TICK)
+    s = Scene()
+    s.add(outer)
+    s.to_wire()
+    assert np.allclose(path.points, TICK)
+
+
+@pytest.mark.parametrize("direction", ["inner to outer", "outer to inner"])
+def test_a_mobject_moving_between_equations_is_converted_once(fake, direction) -> None:
+    # The kernel asks the outer equation first: either the one it leaves or the one it enters.
+    outer, inner, path = MathTex("a+b").scale(2).shift(RIGHT), MathTex("c").scale(3), _tick()
+    outer.add(inner)
+    if direction == "inner to outer":
+        inner.add(path)
+        outer.add(path)
+        inner.remove(path)
+        assert path.node.parent is outer.node
+    else:
+        outer.add(path)
+        inner.add(path)
+        assert path.node.parent is inner.node
+    assert np.allclose(path.points, TICK)
+
+
+def test_a_grouping_owner_added_to_a_moved_equation_reads_where_it_was_drawn(fake) -> None:
+    class Grouping(Owner):  # as Axes: its node holds no transform
+        RIGID = False
+
+    eq = MathTex("a+b").scale(2).shift(3 * RIGHT)
+    tick = _tick()
+    eq.add(Grouping(Group(), tick))
+    assert np.allclose(tick.points, TICK)
+    assert eq.get_top()[1] == pytest.approx(3) and eq.get_left()[0] == pytest.approx(0)

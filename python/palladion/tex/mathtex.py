@@ -29,13 +29,16 @@ of the whole equation never asks for structure. A handle does not follow an edit
 its node's source: resolving a selection refuses an equation whose source changed.
 
 **A mobject added to an equation** (Title's underline) is drawn in the equation's
-frame, as a rigid owner's member is (Z4); so that it stays where it is, it is moved
-into the equation's coordinates once when it comes to be held by the equation, however
-it comes (added to the equation or to a group the equation holds), and back when it
-no longer is; an attachment that fails changes nothing. Like every handle it reads
-and takes edits in scene coordinates, through the equation and the owners above it. Another equation's glyph is refused,
-and a part or selection holds only its equation's glyphs (a part with another
-mobject is `VGroup(part, mobject)`).
+frame, as a rigid owner's member is (Z4). So that it stays where it is, the equation
+converts it as the kernel settles, before the links change (`_members_moving`): by one
+edit from the coordinates of the owner it was drawn in to those of the owner it goes
+to, however it comes and goes (added to the equation, to a group the equation holds,
+or moving between an equation and an owner around it); a grouping owner's members are
+converted, as an edit of it reaches them. An attachment that fails changes nothing.
+Like every handle it reads and takes edits in scene coordinates, through the equation
+and the owners above it. Another equation's glyph is refused as it enters, and a part
+or selection holds only its equation's glyphs (a part with another mobject is
+`VGroup(part, mobject)`).
 
 Differences from Manim 0.20.1, named. Manim hands a part the glyphs dvisvgm emits
 between the part's group markers (`tex_mobject.py:_break_up_by_substrings`); here a
@@ -64,7 +67,7 @@ from palladion.core import Equation, Glyph, TextStyle
 from palladion.expr import call_site
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import add, affine_vector
-from palladion.mobject.membership import _PROBE, follow, held, owner_of, reachable, register_owner, to_scene
+from palladion.mobject.membership import _PROBE, register_owner, to_scene
 from palladion.mobject.owner import Owner
 from palladion.mobject.style import apply_style
 from palladion.mobject.typeset import Typeset
@@ -96,6 +99,17 @@ def _between(source, dest):
     D, d = dest if dest is not None else (np.identity(3), [0.0, 0.0, 0.0])
     Di = np.linalg.inv(D)
     return Di @ S, affine_vector(Di, [add(s[i], -d[i]) for i in range(3)], [0.0, 0.0, 0.0])
+
+
+def _converted(h) -> list:
+    """The handles whose own geometry carries `h` where it is drawn: a grouping owner's
+    (whose node holds no transform) are its members', as an edit of it reaches them."""
+    return h._carriers() if h._owns_members() and not h.RIGID else [h]
+
+
+def _undo(saved: list) -> None:
+    for snap in reversed(saved):
+        _restore(snap)
 
 
 def _apply(h, A, b) -> None:
@@ -163,7 +177,6 @@ class SingleStringMathTex(Typeset):
         register_owner(self)  # its node holds its glyphs and what is added: their reads go through it
         self._structure: Structure | None = None
         self._glyphs: list[TexGlyph] | None = None
-        self._foreign: dict[int, object] = {}
         self._parts = [TexSelection(self, _part_finder(i), tex_string=s, what=f"part {i} {s!r}")
                        for i, s in enumerate(strings)] if self._PARTS else []
         self.tex_strings = strings
@@ -313,78 +326,47 @@ class SingleStringMathTex(Typeset):
     _member_linear = Owner._member_linear
     _read_member = Owner._read_member
 
-    def _owners_above(self) -> list:
-        """The owners whose members this equation is, directly or through collections, up
-        the chain (the handles `membership.follow` would settle above it)."""
-        found, seen, stack = [], set(), [self]
-        while stack:
-            h = stack.pop()
-            if id(h) in seen:
-                continue
-            seen.add(id(h))
-            if h is not self and h._owns_members():
-                found.append(h)
-            for ref in list(h._parents.values()):
-                p = ref()
-                if p is not None and any(m is h for m in p._submobjects):
-                    stack.append(p)
-        return found
-
     # -- what is added to it, kept where it was drawn -----------------------------------------
-    def _members_changed(self) -> None:
-        self._sync_foreign(settle=True)
+    # Its members' points are in its coordinates, and a mobject added to it stays where it
+    # was drawn (Manim's points are absolute): it converts what enters and leaves its node
+    # when the kernel settles, before the links change (`Owner._members_moving`).
+    KEEPS_MEMBERS_PLACED = True
 
-    def _foreign_now(self) -> dict:
-        """The handles of the nodes the equation's node holds directly by the membership
-        rule, its own glyphs aside, by node; a glyph of another equation is refused."""
-        now = {}
-        for h in held(self):
-            if isinstance(h, TexGlyph):
-                if h._equation is self:
-                    continue
+    def _members_moving(self, entering: list, leaving: list):
+        """Converts each node entering or leaving this equation's node by one edit from
+        the coordinates of the owner it is drawn in (scene coordinates for none) to those
+        of the owner it goes to. Its own glyphs are not converted (they are drawn in its
+        coordinates from the start); a glyph of another equation is refused. Between two
+        owners that keep members placed, the one left converts. Returns the undo."""
+        def own(h) -> bool:
+            return isinstance(h, TexGlyph) and h._equation is self
+
+        for h, _ in entering:
+            if isinstance(h, TexGlyph) and not own(h):
                 raise TypeError(f"{type(self).__name__} {self.tex_string!r}: {h!r} is a glyph of another equation, "
                                 "and an equation draws only its own (C3 AD9)")
-            now[id(h.node)] = h
-        return now
-
-    def _may_hold_foreign(self) -> bool:
-        if self._foreign:
-            return True
-        return any(h is not self and h.node is not None and not (isinstance(h, TexGlyph) and h._equation is self)
-                   for h in reachable([self]))
-
-    def _sync_foreign(self, settle: bool = False) -> None:
-        """Keeps each node entering the equation's direct ownership where it was drawn and
-        each leaving one where it is: one edit per node, from the coordinates of the owner
-        it was drawn in (scene coordinates when none) to those of the owner it goes to,
-        once per node, whichever collection brought it. With `settle` (its own members
-        changed), the tree is settled once, after every conversion has succeeded (the
-        owners above included); nothing changes if any step fails. A read or edit syncs
-        without settling: the kernel settled what a nested collection changed."""
-        now = self._foreign_now()
-        entering = [h for k, h in now.items() if k not in self._foreign]
-        leaving = [h for k, h in self._foreign.items() if k not in now]
+        moves = [(h, src, self) for h, src in entering
+                 if not own(h) and not (src is not None and getattr(src, "KEEPS_MEMBERS_PLACED", False))]
+        moves += [(h, self, dst) for h, dst in leaving if not own(h)]
+        if not moves:
+            return None
         saved = []
         try:
-            if entering or leaving:
-                here = _chain(self, None)
-                above = self._owners_above() if leaving else []
-                for h in entering:
-                    o = owner_of(h)
-                    old = _chain(o, h) if o is not None and o is not self else None
-                    saved.append(_snapshot(h))
-                    _apply(h, *_between(old, here))
-                for h in leaving:
-                    dest = next((d for d in above if any(x is h for x in held(d))), None)
-                    saved.append(_snapshot(h))
-                    _apply(h, *_between(here, None if dest is None else _chain(dest, h)))
-            if settle:
-                follow(self)
+            for h, src, dst in moves:
+                L, t = _between(None if src is None else _chain(src, h), None if dst is None else _chain(dst, h))
+                for c in _converted(h):
+                    saved.append(_snapshot(c))
+                    _apply(c, L, t)
         except BaseException:
-            for snap in reversed(saved):
-                _restore(snap)
+            _undo(saved)
             raise
-        self._foreign = now
+        return lambda: _undo(saved)
+
+    def _foreign(self) -> list:
+        """What was added to it that its node holds directly (the kernel's record of the
+        last settlement), its own glyphs aside."""
+        return [h for h in getattr(self, "_held_handles", {}).values()
+                if h is not None and not (isinstance(h, TexGlyph) and h._equation is self)]
 
     def _check_source(self) -> None:
         if self.node.source != self._source.source:
@@ -464,31 +446,17 @@ class SingleStringMathTex(Typeset):
             groups = super()._point_groups(anchors)
         else:
             groups = [g for gl in self._glyphs for g in self._member_groups(gl, gl._point_groups(anchors))]
-        if self._may_hold_foreign():
-            self._sync_foreign()
-        for h in self._foreign.values():
+        for h in self._foreign():
             if (h._owns_members() and not h.RIGID) or h._carries():
                 groups = groups + self._read_member(h, anchors)
         return groups
 
-    def _shift_own(self, v) -> None:
-        if self._may_hold_foreign():
-            self._sync_foreign()  # what a nested collection brought moves with it
-        super()._shift_own(v)
-
-    def _affine_own(self, func, L, about) -> None:
-        if self._may_hold_foreign():
-            self._sync_foreign()
-        super()._affine_own(func, L, about)
-
     def get_num_points(self) -> int:
         own = 4 if self._glyphs is None else sum(g.get_num_points() for g in self._glyphs)
-        return own + sum(m.get_num_points() for m in self._foreign.values())
+        return own + sum(m.get_num_points() for m in self._foreign())
 
     def _hand_over(self) -> None:
         super()._hand_over()
-        if self._may_hold_foreign():
-            self._sync_foreign()
         self._check_source()
         children = {id(c) for c in self.node.children if isinstance(c, Glyph)}
         expected = {id(g.node) for g in self._glyphs or ()}
