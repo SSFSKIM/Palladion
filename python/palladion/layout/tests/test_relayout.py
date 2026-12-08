@@ -3,8 +3,8 @@ declared through `Scene.layout_pose` with the animation's interval and rate; the
 not change in time; order in a pose is absolute; presence follows the method.
 
 V3's builder hands the container its calls without the scene the pose is declared on;
-`seam` stands for the one-line change that passes it (`scene=compiler.core`), so these
-tests show what the container emits once the seam has it. Without it the pose says what it
+`seam` (conftest.py) stands for the one-line change that passes it (`scene=compiler.core`),
+so these tests show what the container emits once the seam has it. Without it the pose says what it
 needs (`test_without_the_seam_a_pose_says_what_it_needs`)."""
 
 from __future__ import annotations
@@ -16,14 +16,11 @@ import pytest
 
 from palladion import expr as X
 from palladion import timeline as TL
-from palladion.animation import FadeIn
 from palladion.ir import schema_fb as fb
 from palladion.layout import Flex, Grid
 from palladion.layout.measure import RecordedLayout, layout_request
 from palladion.mobject import using_measure_provider
 from palladion.rate import ease_out_back, linear
-from palladion.theme.colors import BLUE, GREEN, RED, YELLOW
-from palladion.theme.constants import RIGHT
 from palladion.timeline.tests.wiremodel import Model
 
 from .test_vocabulary import rect
@@ -34,19 +31,7 @@ T = fb.TrackSizing
 FLICKS = 705_600_000
 
 
-@pytest.fixture(autouse=True)
-def seam(monkeypatch):
-    """V3's `AnimationBuilder.emit` with the scene handed to the container's pose."""
-    from palladion.mobject.animate import AnimationBuilder
-    from palladion.timeline.animation import Animation
-
-    def emit(self, compiler, interval):
-        if self._layout_calls:
-            self.mobjects[0]._layout_pose(list(self._layout_calls), interval=interval, rate_func=self.rate_func,
-                                          site=self.site, scene=compiler.core)
-        Animation.emit(self, compiler, interval)
-
-    monkeypatch.setattr(AnimationBuilder, "emit", emit)
+pytestmark = pytest.mark.usefixtures("seam")
 
 
 class FadeOut(TL.Animation):
@@ -345,161 +330,3 @@ def test_without_the_seam_a_pose_says_what_it_needs(monkeypatch) -> None:
     s.timeline = TL.Sequential(row.animate.layout(gap=1.0))
     with pytest.raises(NotImplementedError, match=r"row\.animate\.layout\(\.\.\.\).*scene=compiler\.core"):
         s.to_wire()
-
-
-# -- the ruled author's form, as written -------------------------------------------------------------
-
-@pytest.fixture
-def narration(tmp_path):
-    """A bound narration (C6's speech fixture), for the scenes that cue on one."""
-    from palladion.narration.tests.test_narration import FIXTURE, REQUEST, SPEC, fake_store
-
-    def make(scene):
-        scene.lock_dir, scene.blob_store = FIXTURE / "riemann.lock", fake_store(tmp_path / "blobs")
-        return scene.narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
-
-    return make
-
-
-def test_scene_1_a_table_that_fills_row_by_row_needs_no_pose(narration) -> None:
-    from palladion.tex import MathTex
-    from palladion.text import Text
-
-    scene = TL.Scene(fps=30)
-    say = narration(scene)
-    rows = [Flex(Text(name, key=name), MathTex(formula), gap=0.6, align="baseline", key=f"row {name}")
-            for name, formula in [("inputs", "x_1, \\dots, x_n"), ("model", "f_\\theta"), ("output", "\\hat y")]]
-    table = Flex(*rows, direction="column", gap=0.4, key="table")
-    scene.timeline = TL.Parallel(
-        say,
-        FadeIn(rows[0]).at(say.cue("curve")),
-        FadeIn(rows[1]).at(say.cue("area")),
-        FadeIn(rows[2]).at(say.cue("strips")),
-    )
-    p = Package(scene.to_wire())
-    assert p.poses() == [] and p.children("table") == ["row inputs", "row model", "row output"]
-    assert all(p.item(f"row {k}") is None for k in ("inputs", "model", "output"))
-    assert table.submobjects == rows
-
-
-def test_scene_1_the_same_table_growing(narration) -> None:
-    from palladion.tex import MathTex
-    from palladion.text import Text
-
-    scene = TL.Scene(fps=30)
-    say = narration(scene)
-    rows = [Flex(Text(name, key=name), MathTex(formula), gap=0.6, align="baseline", key=f"row {name}")
-            for name, formula in [("inputs", "x_1, \\dots, x_n"), ("model", "f_\\theta"), ("output", "\\hat y")]]
-    table = Flex(rows[0], direction="column", gap=0.4, key="table")  # one row in the flow
-    scene.timeline = TL.Parallel(
-        say,
-        FadeIn(rows[0]).at(say.cue("curve")),
-        TL.Parallel(table.animate(run_time=0.5).add(rows[1]), FadeIn(rows[1])).at(say.cue("area")),
-        TL.Parallel(table.animate(run_time=0.5).add(rows[2]), FadeIn(rows[2])).at(say.cue("strips")),
-    )
-    w = scene.to_wire()
-    p, model = Package(w), Model(w)
-    # Every row is an item of the table for the whole scene; the two added are out of the flow on the base.
-    assert sorted(p.children("table")) == ["row inputs", "row model", "row output"]
-    assert (p.item("row model"), p.item("row output")) == ({"in_flow": False},) * 2
-    one, two = p.poses()
-    assert (one.container, seconds(p, one.interval), two.container, seconds(p, two.interval)) == (
-        "table", 0.5, "table", 0.5)
-    assert one.sets["row model"]["in_flow"] is True and two.sets["row output"]["in_flow"] is True
-    assert [p.flow("table", k) for k in (0, 1, 2)] == [["row inputs"], ["row inputs", "row model"],
-                                                       ["row inputs", "row model", "row output"]]
-    # The FadeIn shows each row from its start, at the slot it is about to take.
-    assert model.clips(model.node("row model"), P.Visible)
-
-
-def scene_2(*, shift: bool):
-    a, b, c, d = (rect(key=k).set_color(col) for k, col in zip("abcd", (RED, GREEN, BLUE, YELLOW), strict=True))
-    row = Flex(a, b, c, d, gap=0.3, width=6.0, wrap=True, key="row")
-
-    scene = TL.Scene(fps=30)
-    scene.add(row)
-    scene.timeline = TL.Sequential(
-        row.animate.layout(gap=0.8),                                            # 1 s, smooth: the items spread
-        row.animate(run_time=1.5, rate_func=ease_out_back).layout(width=3.0),  # the row narrows; c and d wrap
-        TL.Parallel(FadeOut(b), row.animate.remove(b)),                         # b fades where it was; the others close up
-        row.animate(run_time=0.5).reorder(d, a, c),
-        TL.Parallel(                                                            # the two motions add
-            row.animate(run_time=1).layout(direction="column"),
-            *([a.animate(run_time=2).shift(0.5 * RIGHT)] if shift else []),   # runs through the pose at 1 s
-        ),
-        row.animate(run_time=0).layout(gap=0.3),                                # a pose that steps
-        row.animate.remove(c).layout(gap=0.2),                                  # chained methods are one pose
-    )
-    return scene
-
-
-def test_scene_2_a_row_that_re_flows() -> None:
-    w = scene_2(shift=False).to_wire()
-    p = Package(w)
-    poses = p.poses()
-    assert [seconds(p, q.interval) for q in poses] == [1.0, 1.5, 1.0, 0.5, 1.0, 0.0, 1.0]
-    assert [q.sets for q in poses] == [
-        {"row": {"gap": 0.8}},
-        {"row": {"width": 3.0}},
-        {"b": {"in_flow": False}},
-        {"d": {"order": 0}, "a": {"order": 1}, "c": {"order": 2}},
-        {"row": {"direction": fb.FlexDirection.Column}},
-        {"row": {"gap": 0.3}},
-        {"row": {"gap": 0.2}, "c": {"in_flow": False}},
-    ]
-    assert poses[1].rate != NONE and poses[5].rate == NONE
-    assert p.children("row") == ["a", "b", "c", "d"]
-    model = Model(w)
-    assert {c.end for c in model.clips(model.node("b"), P.Visible)} == {(0.0,)}  # off from the removal's end
-
-
-@pytest.mark.xfail(strict=True, raises=NotImplementedError,
-                   reason="V3: `.animate` of an item of a layout container (a move through its owner's transform) "
-                          "is not available yet")
-def test_scene_2_as_written_with_an_authored_shift_through_a_pose() -> None:
-    w = scene_2(shift=True).to_wire()
-    model = Model(w)
-    assert model.clips(model.node("a"), P.Translation)  # a's own clip, beside the pose, never folded into it
-    assert len(Package(w).poses()) == 7
-
-
-def test_scene_3_a_grid_with_named_areas_item_members_and_a_nested_container() -> None:
-    from palladion.tex import MathTex
-    from palladion.text import Text
-
-    title, eq, note, caption = Text("Gradient descent", key="title"), \
-        MathTex("\\theta \\leftarrow \\theta - \\eta \\nabla L", key="eq"), \
-        Text("the step is against the gradient", key="note"), Text("eta is the learning rate", key="caption")
-    card = Grid(title, eq, note, caption,
-                columns=("auto", "1fr"),
-                areas=["title title", "eq note", "eq caption"],
-                column_gap=0.4, row_gap=0.2, width=7.0, padding=0.3, key="card")
-    card.layout(title, area="title").layout(eq, area="eq", align="center")
-    card.layout(note, area="note", width=3.0).layout(caption, area="caption")
-
-    legend = Flex(rect(0.16, 0.16, "dot").set_color(RED), Text("loss", key="loss"), gap=0.15, align="center",
-                  key="legend")
-    page = Flex(card, legend, direction="column", gap=0.5, align="center", key="page")
-
-    scene = TL.Scene(fps=30)
-    scene.add(page)
-    scene.timeline = TL.Sequential(
-        TL.Wait(1),
-        card.animate.layout(width=5.0),
-        page.animate.layout(legend, align="end"),
-    )
-    provider = RecordedLayout(ink_default=(0.0, -0.25, 2.0, 0.75))
-    with using_measure_provider(provider):
-        request = layout_request(page)
-        provider.record(request, [(-3.5, -2.0, 3.5, 2.0, 0.0, 0.0, -2.0)] * len(request.nodes))
-        assert np.all(np.isfinite(eq.get_center())) and provider.asked == [request]  # AD3's control: numbers
-    p = Package(scene.to_wire())
-    g = p.container("card")
-    assert g["column_tracks"] == ((T.Auto, 0.0), (T.Fraction, 1.0)) and g["areas"][0] == "title title"
-    assert (g["width"], g["padding"]) == (7.0, 0.3)
-    assert p.item("note") == {"area": "note", "width": 3.0}
-    assert p.item("eq") == {"area": "eq", "align_self": fb.ItemAlign.Center}
-    assert [(q.container, q.sets) for q in p.poses()] == [
-        ("card", {"card": {"width": 5.0}}),
-        ("page", {"legend": {"align_self": fb.ItemAlign.End}}),
-    ]
