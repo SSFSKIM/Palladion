@@ -25,6 +25,16 @@ requirements and never relaxes a plan.
   It puts the install, the venv's `python3`/`pytest`, the pinned `cmake`/`ninja` (Linux),
   `slangc`, `flatc`, `ffmpeg` and `$VULKAN_SDK` on the paths, and puts `python/` and
   `python/palladion_materializer/src` on `PYTHONPATH`.
+- Last, it reads the machine's own file, `~/.config/palladion/machine.env` (`NAME=value`
+  lines, outside the repository). A machine without the file is uncapped.
+  - This Mac's file caps builds at 4 jobs (`CMAKE_BUILD_PARALLEL_LEVEL`, `CARGO_BUILD_JOBS`).
+  - It also sets the load limits that GPU test binaries obey (`cmake/gpu_test_guard.cpp`):
+    such a binary does not start while the one-minute load is above `PALLADION_LOAD_CEILING`
+    (30), and stops itself if the load rises above `PALLADION_LOAD_STOP` (60). Either one is a
+    failure that names the load; rerun when the machine is quieter.
+  - The guard is in every test labelled `gpu` and in the RHI battery. The shell and Python GPU
+    programs (`run_gpu.sh`, `perf/tools/pdl/gpu_check.py`) do not carry it: on this Mac start
+    them only under a load of 30, and stop them above 60.
 - Release `ctest` runs with `PALLADION_SELF_CHECK=1` (the test preset sets it; debug and
   sanitizer builds have it always): every snapshot is checked in full where it is produced,
   and every canonical encoding the frame key's plan writes is compared with the reflective
@@ -71,6 +81,15 @@ requirements and never relaxes a plan.
 
 - `tools/gate list` shows the jobs. `tools/gate run <job|group>... [--host h1,h2]` runs them.
   Logs and artifacts go to `~/.local/share/palladion-gate/runs/<id>/`, never into the repository.
+- A node's artifacts are capped at 64 MiB. Over the cap the node fails, naming the size, and
+  nothing is copied back. Keep raw frames and scratch output out of `$PALLADION_ARTIFACTS`.
+- A job that passed and whose artifacts could not be copied back is `unfetched`, not failed.
+  The run exits non-zero, and a consumer of those artifacts on another host is skipped. The
+  host's commit status counts the job as passed on that commit and names it in the
+  description.
+- While a gate run uses other machines, `tools/on` from a worktree of the same name refuses
+  to sync (`--no-sync` still works), and a second gate run from it is refused. Look at the
+  machines with plain `ssh` meanwhile.
 - Hosts (`ci/hosts.toml`):
   - `mac`: the mini over ssh.
   - `mini`: the same machine, for runs that must happen there.
@@ -100,7 +119,9 @@ requirements and never relaxes a plan.
   - `cross`: comparisons over other hosts' artifacts, on the L4.
   - Before a run starts jobs on a machine, the gate checks its free disk against
     `min_free_gb`. A machine below it fails at once with `host <h> has N GB free, needs M`.
-    Free space there before running again.
+    Free space there before running again. In the same check, a machine without the
+    dependency install for the run's lock fails at once. The message names the
+    `tools/on <h> tools/bootstrap` to run.
 - Jobs are `[[job]]` entries in your own `ci/jobs.d/<child>.toml`. Several files may add
   entries to one job name. Group membership is set with `groups = ["premerge"]` or
   `["xbackend"]`. A cross-host comparison is a job on `cross` with
