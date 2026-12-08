@@ -159,7 +159,6 @@ READ_CHANNELS = {"property": fb.ReadChannel.Property, "world": fb.ReadChannel.Wo
                  "anchor_box": fb.ReadChannel.AnchorBox, "points_box": fb.ReadChannel.PointsBox}
 
 
-@dataclass(eq=False)
 def _positional_arity(fn: Callable) -> int:
     """How many positional arguments `fn` takes; -1 when any number (*args) or
     unknown, so that such a function keeps the arguments it was given before."""
@@ -172,6 +171,7 @@ def _positional_arity(fn: Callable) -> int:
     return sum(q.kind in (q.POSITIONAL_ONLY, q.POSITIONAL_OR_KEYWORD) for q in params)
 
 
+@dataclass(eq=False)
 class Clip:
     prop: Prop
     interval: object  # timing.Interval
