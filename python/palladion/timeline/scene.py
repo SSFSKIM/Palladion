@@ -504,8 +504,9 @@ class _Compiler:
                              "add its container to the scene")
         self.node(node)
         self.core.root.add(node)
+        authored = node.visible  # the author's Visible (1 when unset) holds from the introduction
         node.visible = 0.0
-        self.tween(node, "visible", start=1.0, to=1.0, during=interval)
+        self.tween(node, "visible", start=authored, to=authored, during=interval)
         stack = [node]
         while stack:
             n = stack.pop()

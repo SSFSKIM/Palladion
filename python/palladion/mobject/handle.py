@@ -95,6 +95,32 @@ class Mobject(Placement, StyleMixin):
         k = f" key={self.key!r}" if self.key is not None else ""
         return f"<{type(self).__name__}{k}>"
 
+    # -- visibility (AD3, "A branch on a value") ---------------------------------------
+    @property
+    def visible(self):
+        """What was authored: `True` unless set; a bool or a boolean expression."""
+        return self.__dict__.get("_visible", True)
+
+    @visible.setter
+    def visible(self, value) -> None:
+        """Sets the node's authored Visible base (0 hides its subtree, which keeps its
+        box); a collection sets each member's. A node is drawn where it is present and
+        its `visible` holds."""
+        from palladion.expr import Expr, Type, where
+
+        if isinstance(value, Expr) and value.type == Type.Bool:
+            base = where(value, 1.0, 0.0)
+        elif isinstance(value, (bool, np.bool_)):
+            value = bool(value)
+            base = 1.0 if value else 0.0
+        else:
+            raise TypeError(f"visible is a bool or a boolean expression, not {type(value).__name__}")
+        if self.node is not None:
+            self.node.visible = base
+        for m in self._submobjects if self.node is None else ():
+            m.visible = value
+        self._visible = value
+
     # -- the four primitives (Z4) ------------------------------------------------------
     def _point_groups(self, anchors: bool) -> list:
         raise TypeError(f"{type(self).__name__} wraps a {self.node.type_name} node whose extent is the build's: "

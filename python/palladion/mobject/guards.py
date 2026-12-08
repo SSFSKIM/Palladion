@@ -19,8 +19,8 @@ reaches its case in one of two ways (binding on every case):
   `palladion.expr.add_escape_case` (C1), consulted only where the core refuses anyway;
   until that hook is on trunk a scalar case reaches only the SDK's own values (the
   scalar-reach test in the guard matrix is a strict xfail that flips when it lands).
-  The sentence the core's own refusal of `format()` and `round()` ends with is given
-  to it the same way (`set_reactive_form`).
+  The sentence the core's own refusal of `format()`, `round()` and `bool()` ends with
+  is given to it the same way (`set_reactive_form`).
 
 A guarded value never reaches the core as a constant or an estimate. K1's two cases are
 the core's own (time, runtime input) and are listed here for the SDK's points. Later
@@ -63,6 +63,12 @@ _POINT = ("pass the point itself where a point is expected (placement and every 
 _SHOWN = ("to show it as a number, use a `DecimalNumber` following the value (V6), whose digits follow it on "
           "every frame; to compute with it, pass it where a value is expected")
 
+# What `bool()` (an `if`, builtin `max()`/`min()` through a comparison) was reached for:
+# a choice (AD3, "A branch on a value"), in the order authors meet them.
+_BRANCH = ("for the larger or smaller of two values use `maximum(a, b)` / `minimum(a, b)`; for a value chosen by "
+           "a condition, `where(condition, a, b)`; for a branch that chooses objects, build every alternative once "
+           "and make each one's `visible` an expression of the condition")
+
 CASES: dict[str, Case] = {
     "TIME_VARYING_READ": Case("TIME_VARYING_READ", lambda c: isinstance(c, Expr) and c.has_time,
                               "varies with time", _POINT),
@@ -76,6 +82,7 @@ CASES: dict[str, Case] = {
 if hasattr(X, "set_reactive_form"):
     for _what in ("format()", "round()"):
         X.set_reactive_form(_what, _SHOWN)
+    X.set_reactive_form("bool()", _BRANCH)
 
 
 def register(case: Case) -> Case:
@@ -117,7 +124,7 @@ def check(value, what: str, kind: str = "a point") -> None:
     if found is None:
         return
     case, component = found
-    reactive = _SHOWN if what in ("format()", "round()") else case.reactive
+    reactive = _SHOWN if what in ("format()", "round()") else _BRANCH if what == "bool()" else case.reactive
     raise_case(case, f"{what} of {kind} with a component that {case.reads} ({component!r}): {reactive}.")
 
 

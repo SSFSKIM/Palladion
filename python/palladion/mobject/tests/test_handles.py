@@ -223,3 +223,47 @@ def test_a_grouped_path_and_an_owner_pickle() -> None:
     g.add(tri("c"))  # its members know it again
     w = pickle.loads(pickle.dumps(InWorld(tri("p")).shift(RIGHT)))
     assert w.submobjects[0].node.parent is w.node and np.allclose(w.submobjects[0].get_center(), (1.5, 0.5, 0))
+
+
+def test_visible_is_authored_on_a_node_and_distributed_by_a_collection() -> None:
+    from palladion import expr as X
+
+    a, b = tri("a"), tri("b")
+    assert a.visible is True
+    a.visible = False
+    assert a.visible is False and a.node.visible == 0.0
+    shown = X.time() > 1
+    g = VGroup(a, b)
+    g.visible = shown
+    assert g.visible is shown and a.visible is shown and b.visible is shown
+    assert isinstance(b.node.visible, X.Expr)
+    with pytest.raises(TypeError, match="bool or a boolean expression"):
+        a.visible = 0.5
+
+
+def test_an_authored_visible_survives_the_hand_over(monkeypatch) -> None:
+    """A node the timeline introduces is hidden until its introduction; from then on
+    its visibility is the authored one, not a constant 1."""
+    from palladion import expr as X
+    from palladion.core import Node
+    from palladion.timeline import Sequential
+
+    a, b = tri("a"), tri("b")
+    a.visible = False
+    shown = X.time() > 1
+    b.visible = shown
+    seen = []
+    tween = Node.tween
+
+    def record(node, prop, **kw):
+        if prop == "visible":
+            seen.append((node, kw["to"]))
+        return tween(node, prop, **kw)
+
+    monkeypatch.setattr(Node, "tween", record)
+    s = Scene()
+    s.add(a)
+    s.timeline = Sequential(FadeIn(b))
+    s.to_wire()
+    assert [(n, isinstance(to, X.Expr)) for n, to in seen] == [(b.node, True)]
+    assert a.node.visible == 0.0 and isinstance(b.node.visible, X.Expr)

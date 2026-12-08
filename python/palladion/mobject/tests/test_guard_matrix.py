@@ -269,3 +269,28 @@ def test_a_moving_result_is_not_written_into_a_plain_array():
     import pickle
 
     assert np.array_equal(pickle.loads(pickle.dumps(_square().points)), _square().points)
+
+
+def test_bool_of_a_moving_point_names_the_three_branch_forms_in_order():
+    with pytest.raises(DiagnosticError) as info:
+        bool(_moved(X.time()).get_center())
+    m = str(info.value)
+    i, j, k = m.find("maximum(a, b)"), m.find("where(condition, a, b)"), m.find("`visible`")
+    assert 0 <= i < j < k, m
+
+
+@pytest.mark.xfail(strict=True, reason="the core's refusal of bool() ends with the SDK's sentence through C1's "
+                                       "palladion.expr.set_reactive_form")
+def test_bool_of_a_scalar_names_the_branch_forms():
+    with pytest.raises(DiagnosticError) as info:
+        max(X.time(), 1.0)
+    assert "maximum(a, b)" in str(info.value) and "`visible`" in str(info.value), str(info.value)
+
+
+def test_the_branch_forms_are_in_the_vocabulary():
+    import palladion
+
+    for name in ("where", "select", "maximum", "minimum", "floor", "ceil", "logical_and", "logical_or",
+                 "logical_not"):
+        assert getattr(palladion, name) is getattr(X, name), name
+    assert float(palladion.maximum(2.0, 3.0)) == 3.0
