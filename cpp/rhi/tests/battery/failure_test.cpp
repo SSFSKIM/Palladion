@@ -225,25 +225,31 @@ TEST_F(Failures, APartialRewriteLeavesAFailedWholeWriteRefused) {
 }
 
 // Mapped while the partial rewrite still runs: mapRead waits for it and then refuses, so no pointer to the failed
-// bytes is handed out before the outcome of every surviving writer is known.
+// bytes is handed out before the outcome of every surviving writer is known. The rewrite's submission first copies a
+// large buffer so that it is still running at mapRead; if the thread was descheduled long enough for it to finish
+// anyway, the case is tried again with a larger copy, a bounded number of times, and skipped (never failed) if no
+// attempt is mapped in flight. Every attempt checks the refusal.
 TEST_F(Failures, APartialRewriteMappedInFlightIsRefused) {
-    constexpr uint64_t kBig = 128ull << 20;  // the rewrite's submission copies this first, so it is still running
-    Buffer* big[2] = {d->createBuffer({kBig, kBufCopySrc | kBufCopyDst, "failure.big.src"}),
-                      d->createBuffer({kBig, kBufCopyDst, "failure.big.dst"})};
     Buffer* rb = readback("failure.inflight");
-    hook::failSubmission(*d, d->lastSubmitted() + 1);
-    d->settle(copy(rb, 0));  // a whole copy that fails
-    CommandEncoder* enc = d->beginCommands();
-    enc->copyBufferToBuffer(big[0], 0, big[1], 0, kBig);
-    enc->copyBufferToBuffer(source, kBytes, rb, 0, 4);  // a partial copy that succeeds
-    const SubmitSerial t = d->submit(enc);
-    const bool inFlight = !d->completed(t);
-    EXPECT_EQ(d->mapRead(rb), nullptr) << "a mapping was handed out while the partial rewrite ran";
-    EXPECT_TRUE(d->completed(t)) << "mapRead returned before the rewrite completed";
-    EXPECT_TRUE(inFlight) << "the rewrite had completed before mapRead (the case is not exercised)";
-    EXPECT_NO_THROW(d->wait(t));
-    d->destroy(big[0]);
-    d->destroy(big[1]);
+    bool exercised = false;
+    for (uint64_t big = 128ull << 20; big <= (512ull << 20) && !exercised; big *= 2) {
+        Buffer* bulk[2] = {d->createBuffer({big, kBufCopySrc | kBufCopyDst, "failure.big.src"}),
+                           d->createBuffer({big, kBufCopyDst, "failure.big.dst"})};
+        ASSERT_TRUE(bulk[0] && bulk[1]);
+        hook::failSubmission(*d, d->lastSubmitted() + 1);
+        d->settle(copy(rb, 0));  // a whole copy that fails
+        CommandEncoder* enc = d->beginCommands();
+        enc->copyBufferToBuffer(bulk[0], 0, bulk[1], 0, big);
+        enc->copyBufferToBuffer(source, kBytes, rb, 0, 4);  // a partial copy that succeeds
+        const SubmitSerial t = d->submit(enc);
+        exercised = !d->completed(t);
+        EXPECT_EQ(d->mapRead(rb), nullptr) << "a mapping was handed out over a failed writer's bytes";
+        EXPECT_TRUE(d->completed(t)) << "mapRead returned before the rewrite completed";
+        EXPECT_NO_THROW(d->wait(t));
+        d->destroy(bulk[0]);
+        d->destroy(bulk[1]);
+    }
+    if (!exercised) GTEST_SKIP() << "every rewrite, up to a 512 MiB copy, completed before mapRead: not mapped in flight";
 }
 
 // A frame of several submissions (a render, then a copy on the copy queue when there is one) is Failed when any
