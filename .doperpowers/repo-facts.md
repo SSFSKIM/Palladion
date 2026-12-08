@@ -5,6 +5,9 @@ requirements and never relaxes a plan.
 
 ## Bootstrap (once per machine and lock)
 
+- Prerequisites, which `tools/bootstrap` checks before anything else and does not install:
+  a C toolchain (`cc`: Xcode's command line tools on macOS, `build-essential` on Ubuntu) and
+  rustup with the Rust that `rust-toolchain.toml` pins (`rustup toolchain install <version>`).
 - `tools/bootstrap` builds the dependency install for this checkout's lock
   (`deps.lock` plus `deps.d/*.lock`) at `~/.local/share/palladion-deps/<platform>/<lock hash>/`
   (root overridable with `$PALLADION_DEPS`). A second run prints the versions and does
