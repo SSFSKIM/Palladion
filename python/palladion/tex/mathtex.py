@@ -15,6 +15,10 @@ source, an item whose range spans parts going to the part that holds its start.
 occurrence of the substring; a selection by syntax node (`select_term`) takes the
 items under the node whose source text, spaces aside, is the term. Neither holds a
 glyph index, so editing the source does not shift what a selection means.
+Every walk of an equation's glyphs (a part's or selection's members, `eq[0][k]`,
+`declare_glyphs`, the glyph nodes under the equation's) goes in TeX's output order,
+Manim's (`Structure.order`); what identifies an item (its key, its part, a range or
+node it lies in) stays on the typesetter's items and their order.
 
 **Glyph nodes only where used** (AD10: a glyph node costs what any node costs). An
 equation is one path until something needs its glyphs: the members of a part or a
@@ -449,7 +453,7 @@ class SingleStringMathTex(Typeset):
                     part.__dict__["_part_items"] = idx
                 members = list(self._parts)
             else:
-                members = list(glyphs)
+                members = [glyphs[i] for i in structure.order]
             self._set_members(members + [m for m in self._submobjects if not self._is_own(m)])
         except BaseException:
             self._structure, self._glyphs = None, None
@@ -476,15 +480,20 @@ class SingleStringMathTex(Typeset):
         return [a + b for a, b in zip(lead, out, strict=True)]
 
     def _select(self, selection: TexSelection) -> list:
+        """A selection's members, in TeX's output order (`Structure.order`)."""
         self._declare()
         self._check_source()
-        return [self._glyphs[i] for i in selection._find(self)]
+        return [self._glyphs[i] for i in self._structure.in_order(selection._find(self))]
+
+    def _in_order(self) -> list[TexGlyph]:
+        return [self._glyphs[i] for i in self._structure.order]
 
     def declare_glyphs(self) -> list[TexGlyph]:
-        """Declares the glyph nodes (once) and returns the glyphs in the typesetter's order:
-        what a per-glyph animation (`Write`, V5) asks of an equation at the hand-over."""
+        """Declares the glyph nodes (once) and returns the glyphs in TeX's output order
+        (`Structure.order`, Manim's order): what a per-glyph animation (`Write`, V5) asks
+        of an equation at the hand-over."""
         self._declare()
-        return list(self._glyphs)
+        return self._in_order()
 
     def set_submobject_colors_by_gradient(self, *colors):
         if len(colors) > 1:
@@ -506,7 +515,7 @@ class SingleStringMathTex(Typeset):
         if self._glyphs is None:
             groups = super()._point_groups(anchors)
         else:
-            groups = [g for gl in self._glyphs for g in self._member_groups(gl, gl._point_groups(anchors))]
+            groups = [g for gl in self._in_order() for g in self._member_groups(gl, gl._point_groups(anchors))]
         for h in self._foreign():
             if (h._owns_members() and not h.RIGID) or h._carries():
                 groups = groups + self._read_member(h, anchors)

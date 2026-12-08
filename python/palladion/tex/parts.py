@@ -40,7 +40,8 @@ _PAINT = (P.FillColor, P.FillOpacity, P.StrokeColor, P.StrokeOpacity, P.StrokeWi
 
 
 class TexGlyph(VectorFamily, Mobject):
-    """One typeset item of an equation, as a node (AD9)."""
+    """One typeset item of an equation, as a node (AD9). `index` is the item's index
+    in the structure (the typesetter's order, not the order it is handed out in)."""
 
     _BOUNDARY_ANCHORS = True
     _VECTOR = True
