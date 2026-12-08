@@ -1,0 +1,2540 @@
+{
+ "cases": [
+  {
+   "name": "merge",
+   "options": {},
+   "outcomes": [
+    {
+     "fade_in": [
+      [
+       0,
+       0
+      ]
+     ],
+     "fade_out": [
+      [
+       1,
+       0
+      ]
+     ],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        2,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": true
+      }
+     ]
+    }
+   ],
+   "source": [
+    "x",
+    "+",
+    "x"
+   ],
+   "source_glyphs": [
+    1,
+    1,
+    1
+   ],
+   "source_keys": [
+    "x",
+    "+",
+    "x"
+   ],
+   "target": [
+    "2",
+    "x"
+   ],
+   "target_glyphs": [
+    1,
+    1
+   ],
+   "target_keys": [
+    "2",
+    "x"
+   ]
+  },
+  {
+   "name": "reorder",
+   "options": {},
+   "outcomes": [
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        4,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        2,
+        0
+       ],
+       "t": [
+        2,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        3,
+        0
+       ],
+       "t": [
+        3,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        4,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    }
+   ],
+   "source": [
+    "a",
+    "+",
+    "b",
+    "+",
+    "c"
+   ],
+   "source_glyphs": [
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "source_keys": [
+    "a",
+    "+",
+    "b",
+    "+",
+    "c"
+   ],
+   "target": [
+    "c",
+    "+",
+    "b",
+    "+",
+    "a"
+   ],
+   "target_glyphs": [
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "target_keys": [
+    "c",
+    "+",
+    "b",
+    "+",
+    "a"
+   ]
+  },
+  {
+   "name": "split",
+   "options": {},
+   "outcomes": [
+    {
+     "fade_in": [],
+     "fade_out": [
+      [
+       2,
+       0
+      ]
+     ],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": true,
+       "fade": false,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        2,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": true,
+       "fade": false,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        4,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": true,
+       "fade": false,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        3,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    }
+   ],
+   "source": [
+    "x",
+    "+",
+    "y"
+   ],
+   "source_glyphs": [
+    1,
+    1,
+    1
+   ],
+   "source_keys": [
+    "x",
+    "+",
+    "y"
+   ],
+   "target": [
+    "x",
+    "+",
+    "x",
+    "+",
+    "x"
+   ],
+   "target_glyphs": [
+    1,
+    1,
+    1,
+    1,
+    1
+   ],
+   "target_keys": [
+    "x",
+    "+",
+    "x",
+    "+",
+    "x"
+   ]
+  },
+  {
+   "name": "split_parts",
+   "options": {},
+   "outcomes": [
+    {
+     "fade_in": [
+      [
+       3,
+       0
+      ],
+      [
+       5,
+       0
+      ],
+      [
+       6,
+       0
+      ]
+     ],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        2,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": true,
+       "fade": false,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        4,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        0,
+        1
+       ],
+       "t": [
+        2,
+        1
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": true,
+       "fade": false,
+       "s": [
+        0,
+        1
+       ],
+       "t": [
+        4,
+        1
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        2,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    }
+   ],
+   "source": [
+    "ab",
+    "=",
+    "c"
+   ],
+   "source_glyphs": [
+    2,
+    1,
+    1
+   ],
+   "source_keys": [
+    "ab",
+    "=",
+    "c"
+   ],
+   "target": [
+    "c",
+    "=",
+    "ab",
+    "+",
+    "ab",
+    "+",
+    "d"
+   ],
+   "target_glyphs": [
+    1,
+    1,
+    2,
+    1,
+    2,
+    1,
+    1
+   ],
+   "target_keys": [
+    "c",
+    "=",
+    "ab",
+    "+",
+    "ab",
+    "+",
+    "d"
+   ]
+  },
+  {
+   "name": "merge_parts",
+   "options": {},
+   "outcomes": [
+    {
+     "fade_in": [
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ]
+     ],
+     "fade_out": [
+      [
+       1,
+       0
+      ],
+      [
+       3,
+       0
+      ]
+     ],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        0,
+        1
+       ],
+       "t": [
+        0,
+        1
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        2,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": true
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        2,
+        1
+       ],
+       "t": [
+        0,
+        1
+       ],
+       "vanishes": true
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        4,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": true
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        4,
+        1
+       ],
+       "t": [
+        0,
+        1
+       ],
+       "vanishes": true
+      }
+     ]
+    }
+   ],
+   "source": [
+    "x^2",
+    "+",
+    "x^2",
+    "+",
+    "x^2"
+   ],
+   "source_glyphs": [
+    2,
+    1,
+    2,
+    1,
+    2
+   ],
+   "source_keys": [
+    "x^2",
+    "+",
+    "x^2",
+    "+",
+    "x^2"
+   ],
+   "target": [
+    "x^2",
+    "=",
+    "y"
+   ],
+   "target_glyphs": [
+    2,
+    1,
+    1
+   ],
+   "target_keys": [
+    "x^2",
+    "=",
+    "y"
+   ]
+  },
+  {
+   "name": "two_to_three",
+   "options": {},
+   "outcomes": [
+    {
+     "fade_in": [],
+     "fade_out": [
+      [
+       2,
+       0
+      ]
+     ],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": true,
+       "fade": false,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        2,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    }
+   ],
+   "source": [
+    "u",
+    "u",
+    "v"
+   ],
+   "source_glyphs": [
+    1,
+    1,
+    1
+   ],
+   "source_keys": [
+    "u",
+    "u",
+    "v"
+   ],
+   "target": [
+    "u",
+    "u",
+    "u"
+   ],
+   "target_glyphs": [
+    1,
+    1,
+    1
+   ],
+   "target_keys": [
+    "u",
+    "u",
+    "u"
+   ]
+  },
+  {
+   "name": "double_braces",
+   "options": {},
+   "outcomes": [
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        2,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        1,
+        1
+       ],
+       "t": [
+        1,
+        1
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        2,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        3,
+        0
+       ],
+       "t": [
+        3,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    }
+   ],
+   "source": [
+    "{{x}}^2 + {{y}}^2"
+   ],
+   "source_glyphs": [
+    1,
+    2,
+    1,
+    1
+   ],
+   "source_keys": [
+    "x",
+    "^2 + ",
+    "y",
+    "^2"
+   ],
+   "target": [
+    "{{y}}^2 + {{x}}^2"
+   ],
+   "target_glyphs": [
+    1,
+    2,
+    1,
+    1
+   ],
+   "target_keys": [
+    "y",
+    "^2 + ",
+    "x",
+    "^2"
+   ]
+  },
+  {
+   "name": "isolation_is_not_a_part",
+   "options": {},
+   "outcomes": [
+    {
+     "fade_in": [
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "fade_out": [
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "pairs": []
+    }
+   ],
+   "source": [
+    "x + y"
+   ],
+   "source_glyphs": [
+    3
+   ],
+   "source_keys": [
+    "x + y"
+   ],
+   "target": [
+    "y + x"
+   ],
+   "target_glyphs": [
+    3
+   ],
+   "target_keys": [
+    "y + x"
+   ]
+  },
+  {
+   "name": "color_map_is_not_a_part",
+   "options": {},
+   "outcomes": [
+    {
+     "fade_in": [
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "fade_out": [
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "pairs": []
+    }
+   ],
+   "source": [
+    "a = b"
+   ],
+   "source_glyphs": [
+    3
+   ],
+   "source_keys": [
+    "a = b"
+   ],
+   "target": [
+    "b = a"
+   ],
+   "target_glyphs": [
+    3
+   ],
+   "target_keys": [
+    "b = a"
+   ]
+  },
+  {
+   "name": "key_map",
+   "options": {
+    "key_map": {
+     "a": "c"
+    }
+   },
+   "outcomes": [
+    {
+     "fade_in": [
+      [
+       1,
+       0
+      ]
+     ],
+     "fade_out": [
+      [
+       1,
+       0
+      ]
+     ],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    }
+   ],
+   "source": [
+    "a",
+    "b"
+   ],
+   "source_glyphs": [
+    1,
+    1
+   ],
+   "source_keys": [
+    "a",
+    "b"
+   ],
+   "target": [
+    "c",
+    "d"
+   ],
+   "target_glyphs": [
+    1,
+    1
+   ],
+   "target_keys": [
+    "c",
+    "d"
+   ]
+  },
+  {
+   "name": "key_map_two",
+   "options": {
+    "key_map": {
+     "a": "c",
+     "b": "d"
+    }
+   },
+   "outcomes": [
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        2,
+        0
+       ],
+       "t": [
+        2,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    }
+   ],
+   "source": [
+    "a",
+    "+",
+    "b"
+   ],
+   "source_glyphs": [
+    1,
+    1,
+    1
+   ],
+   "source_keys": [
+    "a",
+    "+",
+    "b"
+   ],
+   "target": [
+    "c",
+    "+",
+    "d"
+   ],
+   "target_glyphs": [
+    1,
+    1,
+    1
+   ],
+   "target_keys": [
+    "c",
+    "+",
+    "d"
+   ]
+  },
+  {
+   "name": "key_map_over_common",
+   "options": {
+    "key_map": {
+     "a": "b"
+    }
+   },
+   "outcomes": [
+    {
+     "fade_in": [
+      [
+       0,
+       0
+      ]
+     ],
+     "fade_out": [
+      [
+       1,
+       0
+      ]
+     ],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    }
+   ],
+   "source": [
+    "a",
+    "b"
+   ],
+   "source_glyphs": [
+    1,
+    1
+   ],
+   "source_keys": [
+    "a",
+    "b"
+   ],
+   "target": [
+    "a",
+    "b"
+   ],
+   "target_glyphs": [
+    1,
+    1
+   ],
+   "target_keys": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "name": "key_map_into_common",
+   "options": {
+    "key_map": {
+     "c": "b"
+    }
+   },
+   "outcomes": [
+    {
+     "fade_in": [
+      [
+       0,
+       0
+      ]
+     ],
+     "fade_out": [
+      [
+       1,
+       0
+      ]
+     ],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    }
+   ],
+   "source": [
+    "c",
+    "b"
+   ],
+   "source_glyphs": [
+    1,
+    1
+   ],
+   "source_keys": [
+    "c",
+    "b"
+   ],
+   "target": [
+    "a",
+    "b"
+   ],
+   "target_glyphs": [
+    1,
+    1
+   ],
+   "target_keys": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "name": "key_map_counts_differ",
+   "options": {
+    "key_map": {
+     "ab": "d"
+    }
+   },
+   "outcomes": [
+    {
+     "error": "ValueError: zip() argument 2 is longer than argument 1"
+    }
+   ],
+   "source": [
+    "ab",
+    "c"
+   ],
+   "source_glyphs": [
+    2,
+    1
+   ],
+   "source_keys": [
+    "ab",
+    "c"
+   ],
+   "target": [
+    "d",
+    "e"
+   ],
+   "target_glyphs": [
+    1,
+    1
+   ],
+   "target_keys": [
+    "d",
+    "e"
+   ]
+  },
+  {
+   "name": "key_map_missing_key",
+   "options": {
+    "key_map": {
+     "z": "c"
+    }
+   },
+   "outcomes": [
+    {
+     "fade_in": [
+      [
+       0,
+       0
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "fade_out": [
+      [
+       0,
+       0
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "pairs": []
+    }
+   ],
+   "source": [
+    "a",
+    "b"
+   ],
+   "source_glyphs": [
+    1,
+    1
+   ],
+   "source_keys": [
+    "a",
+    "b"
+   ],
+   "target": [
+    "c",
+    "d"
+   ],
+   "target_glyphs": [
+    1,
+    1
+   ],
+   "target_keys": [
+    "c",
+    "d"
+   ]
+  },
+  {
+   "name": "mismatch_one_each",
+   "options": {
+    "transform_mismatches": true
+   },
+   "outcomes": [
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": true,
+       "fade": false,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        0,
+        1
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        0,
+        1
+       ],
+       "t": [
+        0,
+        2
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    }
+   ],
+   "source": [
+    "ab",
+    "="
+   ],
+   "source_glyphs": [
+    2,
+    1
+   ],
+   "source_keys": [
+    "ab",
+    "="
+   ],
+   "target": [
+    "efg",
+    "="
+   ],
+   "target_glyphs": [
+    3,
+    1
+   ],
+   "target_keys": [
+    "efg",
+    "="
+   ]
+  },
+  {
+   "name": "mismatch_two_each",
+   "options": {
+    "transform_mismatches": true
+   },
+   "outcomes": [
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        0,
+        1
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": true
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        2,
+        0
+       ],
+       "t": [
+        2,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": true,
+       "fade": false,
+       "s": [
+        2,
+        0
+       ],
+       "t": [
+        2,
+        1
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": true,
+       "fade": false,
+       "s": [
+        2,
+        0
+       ],
+       "t": [
+        2,
+        2
+       ],
+       "vanishes": false
+      }
+     ]
+    },
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        2,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": true,
+       "fade": false,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        2,
+        1
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        0,
+        1
+       ],
+       "t": [
+        2,
+        2
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        2,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    }
+   ],
+   "source": [
+    "ab",
+    "=",
+    "c"
+   ],
+   "source_glyphs": [
+    2,
+    1,
+    1
+   ],
+   "source_keys": [
+    "ab",
+    "=",
+    "c"
+   ],
+   "target": [
+    "d",
+    "=",
+    "efg"
+   ],
+   "target_glyphs": [
+    1,
+    1,
+    3
+   ],
+   "target_keys": [
+    "d",
+    "=",
+    "efg"
+   ]
+  },
+  {
+   "name": "mismatch_three",
+   "options": {
+    "transform_mismatches": true
+   },
+   "outcomes": [
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        2,
+        0
+       ],
+       "t": [
+        2,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    },
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        2,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        2,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    },
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        2,
+        0
+       ],
+       "t": [
+        2,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    },
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        2,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        2,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    },
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        2,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        2,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    },
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        2,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        2,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    }
+   ],
+   "source": [
+    "a",
+    "b",
+    "c"
+   ],
+   "source_glyphs": [
+    1,
+    1,
+    1
+   ],
+   "source_keys": [
+    "a",
+    "b",
+    "c"
+   ],
+   "target": [
+    "d",
+    "e",
+    "f"
+   ],
+   "target_glyphs": [
+    1,
+    1,
+    1
+   ],
+   "target_keys": [
+    "d",
+    "e",
+    "f"
+   ]
+  },
+  {
+   "name": "mismatch_source_only",
+   "options": {
+    "transform_mismatches": true
+   },
+   "outcomes": [
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        1,
+        0
+       ],
+       "t": null,
+       "vanishes": true
+      }
+     ]
+    }
+   ],
+   "source": [
+    "a",
+    "b"
+   ],
+   "source_glyphs": [
+    1,
+    1
+   ],
+   "source_keys": [
+    "a",
+    "b"
+   ],
+   "target": [
+    "a"
+   ],
+   "target_glyphs": [
+    1
+   ],
+   "target_keys": [
+    "a"
+   ]
+  },
+  {
+   "name": "fade_mismatch_one_each",
+   "options": {
+    "fade_transform_mismatches": true
+   },
+   "outcomes": [
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    }
+   ],
+   "source": [
+    "a",
+    "="
+   ],
+   "source_glyphs": [
+    1,
+    1
+   ],
+   "source_keys": [
+    "a",
+    "="
+   ],
+   "target": [
+    "b",
+    "="
+   ],
+   "target_glyphs": [
+    1,
+    1
+   ],
+   "target_keys": [
+    "b",
+    "="
+   ]
+  },
+  {
+   "name": "fade_mismatch_three",
+   "options": {
+    "fade_transform_mismatches": true
+   },
+   "outcomes": [
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        2,
+        0
+       ],
+       "t": [
+        2,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    },
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        2,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        2,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    },
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        2,
+        0
+       ],
+       "t": [
+        2,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    },
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        2,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        2,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    },
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        2,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        2,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    },
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        2,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        2,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    }
+   ],
+   "source": [
+    "a",
+    "b",
+    "c"
+   ],
+   "source_glyphs": [
+    1,
+    1,
+    1
+   ],
+   "source_keys": [
+    "a",
+    "b",
+    "c"
+   ],
+   "target": [
+    "d",
+    "e",
+    "f"
+   ],
+   "target_glyphs": [
+    1,
+    1,
+    1
+   ],
+   "target_keys": [
+    "d",
+    "e",
+    "f"
+   ]
+  },
+  {
+   "name": "fade_mismatch_counts_differ",
+   "options": {
+    "fade_transform_mismatches": true
+   },
+   "outcomes": [
+    {
+     "error": "ValueError: zip() argument 2 is longer than argument 1"
+    }
+   ],
+   "source": [
+    "ab"
+   ],
+   "source_glyphs": [
+    2
+   ],
+   "source_keys": [
+    "ab"
+   ],
+   "target": [
+    "d",
+    "e"
+   ],
+   "target_glyphs": [
+    1,
+    1
+   ],
+   "target_keys": [
+    "d",
+    "e"
+   ]
+  },
+  {
+   "name": "fade_mismatch_shapes_differ",
+   "options": {
+    "fade_transform_mismatches": true
+   },
+   "outcomes": [
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "group_with_glyph": true,
+     "pairs": [
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        1,
+        1
+       ],
+       "vanishes": false
+      }
+     ]
+    },
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "group_with_glyph": true,
+     "pairs": [
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        1
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    },
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        1
+       ],
+       "t": [
+        1,
+        1
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    }
+   ],
+   "source": [
+    "ab",
+    "c"
+   ],
+   "source_glyphs": [
+    2,
+    1
+   ],
+   "source_keys": [
+    "ab",
+    "c"
+   ],
+   "target": [
+    "d",
+    "ef"
+   ],
+   "target_glyphs": [
+    1,
+    2
+   ],
+   "target_keys": [
+    "d",
+    "ef"
+   ]
+  },
+  {
+   "name": "both_mismatch_options",
+   "options": {
+    "fade_transform_mismatches": true,
+    "transform_mismatches": true
+   },
+   "outcomes": [
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    }
+   ],
+   "source": [
+    "a",
+    "="
+   ],
+   "source_glyphs": [
+    1,
+    1
+   ],
+   "source_keys": [
+    "a",
+    "="
+   ],
+   "target": [
+    "b",
+    "="
+   ],
+   "target_glyphs": [
+    1,
+    1
+   ],
+   "target_keys": [
+    "b",
+    "="
+   ]
+  }
+ ],
+ "generator": "tests/parity/generators/tex_matching.py",
+ "manim": "0.20.1"
+}

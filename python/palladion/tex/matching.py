@@ -1,0 +1,487 @@
+"""Which glyphs of one equation go to which glyphs of the next: `TransformMatchingTex`'s pairing (C3 AD8, AD10; V6 M4).
+
+`match_tex(source, target, ...)` is a value, not an animation: a pure function of the
+two equations' structures, their parts and isolated substrings (`MatchSide`), and
+the author's options. It says which source items morph into which target items
+(`Pair`), and which items of each side fade (`Matching.fade_out`, `fade_in`). The
+animation hands each pair to its morph; nothing here places or draws.
+
+**Stage 1, Manim's result where its string keys match.** The pinned release's
+`TransformMatchingTex` (`manim/animation/transform_matching_parts.py`) keys each part
+of an equation (a string argument or a `{{ }}` group) by its string. Isolated
+substrings and `tex_to_color_map` keys make no parts there (a part's glyphs are a flat
+list, measured), so they do not feed this stage. Measured on Manim CE 0.20.1
+(golden `tests/parity/goldens/tex_matching.json`), and ported here:
+
+- `key_map` first: each entry whose source key and target key both name parts pairs
+  those parts' glyphs as a fade-transform (`Pair.fade`), and takes both keys out of
+  what follows. In Manim the key's parts still join the common-key `Transform`, but a
+  later animation of the group drives the same glyphs, so what is drawn is this.
+- Then every key both sides still have: all parts of that key on one side go to all
+  parts of it on the other, aligned as Manim's `Transform` aligns families
+  (`Mobject.align_data`): parts in order, glyphs in order within a pair of parts, and
+  where one side has fewer, its members are repeated by `add_n_more_submobjects`'
+  distribution, each repeat a faded copy. A faded copy of a source glyph is a
+  `Pair.appears` (a split: the copy fades in as it moves); a faded copy of a target
+  glyph is a `Pair.vanishes` (a merge: the source fades out as it arrives). An empty
+  part aligns with points (`source` or `target` None).
+- What is left fades out and in, or with `transform_mismatches` is one `Transform`
+  of the leftover parts grouped by key, or with `fade_transform_mismatches` one
+  `FadeTransformPieces`.
+
+Named differences from the pinned release: (1) Manim pairs leftover keys under
+`transform_mismatches` and `fade_transform_mismatches` in the iteration order of a set
+of strings, which changes with `PYTHONHASHSEED` (measured); here they
+pair in the order their first part appears. (2) `FadeTransformPieces` aligns only the
+top level and then zips the two families strictly, so a `key_map` entry or a leftover
+whose glyph counts differ raises `ValueError` there, or pairs a group with a glyph;
+here the pieces are aligned as `Transform` aligns them. (3) Within a part, glyphs are
+in reading order (source position), where Manim has dvisvgm's order.
+
+**Stage 2, beyond it** (`trees=True`, the default), over the items stage 1 left to
+fade: the two syntax trees, normalised (below), matched with S2's tie-breaks:
+
+1. identical subtrees of two or more items, largest first, ties by source position,
+   then target position;
+2. isolated substrings (`substrings_to_isolate`, the keys of `tex_to_color_map`) equal
+   on both sides, the k-th occurrence with the k-th, their items matched as in 1 and 3
+   within the pair: an author who isolated a string addressed it as a term;
+3. the remaining atoms by key (the character, or the command for a synthesized mark
+   such as a fraction bar or a radical, with the item's rule flag and its ordinal on
+   its node), the k-th with the k-th in reading order. A key in `many` aligns all of
+   its atoms on one side with all on the other instead, by Manim's distribution:
+   `x + x -> 2x` merges both `x` into one, `a(b + c) -> ab + ac` splits `a` into two.
+
+The tree stage is deterministic: nothing in it depends on item order, node order or
+string hashing, only on source positions and item content.
+
+**Normalisation is here and only here**, on a view built from a `Structure`; the
+structure a selection reads is never changed. Wrappers (`ItemText`, `TokenWord`,
+`ClauseArgument`, a brace group with one member) are transparent. Nested attaches on
+one nucleus are one term with a superscript (its primes, then an explicit `^`, in
+source order) and a subscript, so `x_i^2`, `x^2_i`, `x_0'` and `x'_0` compare as TeX's
+noad does. Node ranges may include trailing spaces; labels are stripped.
+
+A structure without a syntax tree (an `engine="tex"` equation, V6's M5) takes stage 1
+only: `trees=True` refuses it, naming the in-process engine.
+
+`_distribute` and `_align` port `Mobject.add_n_more_submobjects` and the recursion of
+`Mobject.align_data` (`null_point_align`, `align_submobjects`), and `match_tex`'s first
+stage ports `TransformMatchingAbstractBase.__init__`, from Manim CE 0.20.1 (MIT,
+licence in MANIM-LICENSE.txt beside this file).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+
+from .structure import Structure
+
+# -- the value --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Pair:
+    """One morph: source item `source` (an index into the source structure's items)
+    becomes target item `target`. None is a point (an empty part, as Manim aligns it).
+
+    `appears`: the source end is a faded copy, so the glyph fades in as it moves (the
+    extra arms of a split). `vanishes`: the target end is a faded copy, so the source
+    fades out as it arrives (the extra arms of a merge). `fade`: a fade-transform
+    (Manim's `FadeTransformPieces`: the source moves onto the target while fading out,
+    the target in from the source) rather than a morph of outlines. `rule` says which
+    rule paired them: "part", "key_map", "mismatch" (stage 1), "subtree", "isolated",
+    "atom" (stage 2)."""
+
+    source: int | None
+    target: int | None
+    rule: str
+    appears: bool = False
+    vanishes: bool = False
+    fade: bool = False
+
+
+@dataclass(frozen=True)
+class Matching:
+    """`pairs` sorted by source then target; `fade_out` the source items in no pair and
+    `fade_in` the target items in no pair, ascending (Manim fades the first toward
+    the centre of the second, and the second in where it is)."""
+
+    pairs: tuple[Pair, ...]
+    fade_out: tuple[int, ...]
+    fade_in: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class MatchSide:
+    """One equation as matching reads it: its structure, the source its ranges index
+    (the typeset source), its parts in order as (key, items) where the key is the part's
+    string, and its isolated substrings as (string, items)."""
+
+    structure: Structure
+    source: str
+    parts: tuple[tuple[str, tuple[int, ...]], ...] = ()
+    isolated: tuple[tuple[str, tuple[int, ...]], ...] = ()
+
+    @classmethod
+    def of(cls, eq) -> MatchSide:
+        """The side of a `MathTex`, `Tex` or `SingleStringMathTex` (one part, its whole
+        string). Asks the structure without declaring glyph nodes."""
+        from .structure import ask_structure
+
+        eq._check_source()
+        st = eq._structure if eq._structure is not None else ask_structure(eq._request())
+        n = len(st.items)
+        if not eq._PARTS:
+            return cls(st, eq.node.source, ((eq.tex_string, tuple(range(n))),))
+        parts = tuple((s, tuple(items)) for s, items in zip(eq.tex_strings, eq._assign_parts(st), strict=True))
+        isolated = []
+        for per_part in eq._isolated:
+            for text, span in per_part:
+                got = tuple(k for k, it in enumerate(st.items) if it.source is not None and span.holds(it.source))
+                isolated.append((text, got))
+        return cls(st, eq.node.source, parts, tuple(isolated))
+
+
+# -- Manim's family alignment (ported) ----------------------------------------------------
+
+
+def _distribute(members: list, n: int) -> list[tuple[object, bool]]:
+    """`add_n_more_submobjects(n)` over (member, faded) pairs: an empty list becomes n
+    points (None); otherwise member i is followed by its faded copies so that there are
+    `len + n` in all, repeated as `(arange(target) * curr) // target` counts them."""
+    if n == 0:
+        return members
+    curr = len(members)
+    if curr == 0:
+        return [(None, True)] * n
+    target = curr + n
+    counts = [0] * curr
+    for k in range(target):
+        counts[k * curr // target] += 1
+    out = []
+    for (m, faded), c in zip(members, counts, strict=True):
+        out.append((m, faded))
+        out.extend((m, True) for _ in range(1, c))
+    return out
+
+
+def _align(a, b, out: list, rule: str, fade: bool, fa: bool = False, fb: bool = False) -> None:
+    """`align_data` of a and b, each an item (int), a point (None) or a group (list),
+    `fa`/`fb` whether it is a faded copy; appends the leaf pairs to `out`. A faded copy's
+    whole family is faded; a pair faded at both ends draws nothing and is dropped."""
+    if not isinstance(a, list) and not isinstance(b, list):
+        if not (fa and fb):
+            out.append(Pair(a, b, rule, appears=fa or a is None, vanishes=fb or b is None, fade=fade))
+        return
+    # null_point_align: a member with points facing a group is pushed into a group of itself.
+    a = a if isinstance(a, list) else [a]
+    b = b if isinstance(b, list) else [b]
+    xs = _distribute([(m, fa) for m in a], max(0, len(b) - len(a)))
+    ys = _distribute([(m, fb) for m in b], max(0, len(a) - len(b)))
+    for (x, gx), (y, gy) in zip(xs, ys, strict=True):
+        _align(x, y, out, rule, fade, gx, gy)
+
+
+# -- the normalised view of a structure ---------------------------------------------------
+
+_WRAPPERS = frozenset({"ItemText", "TokenWord", "ClauseArgument"})
+_ATTACH = "ItemAttachComponent"
+_PRIME = "TokenApostrophe"
+_MARKS = {"TokenCaret": "sup", "TokenUnderscore": "sub"}
+
+
+def _content(st: Structure, k: int) -> tuple:
+    """An item's content, which orders items that share a place."""
+    it = st.items[k]
+    return (it.rule, it.origin, -1 if it.glyph is None else it.glyph, it.source or (-1, -1), it.font or "")
+
+
+def _reading(st: Structure, k: int) -> tuple:
+    """Reading order: an item's source range (its node's when it has none), then its
+    content."""
+    it = st.items[k]
+    if it.source is not None:
+        at = it.source
+    elif it.node is not None and 0 <= it.node < len(st.syntax):
+        n = st.syntax[it.node]
+        at = (n.start, n.end)
+    else:
+        at = (-1, -1)
+    return (at, _content(st, k))
+
+
+@dataclass
+class _VNode:
+    kind: str
+    label: str
+    pos: int
+    atoms: list[int] = field(default_factory=list)
+    children: list[_VNode] = field(default_factory=list)
+    candidate: bool = True  # a synthetic part of an attach term is not matched on its own
+    primes: int = 0  # an attach term: how many of its superscripts are primes (they lead)
+    sig: tuple = ()
+    items: tuple[int, ...] = ()
+    path: tuple[int, ...] = ()
+
+
+class _View:
+    """The normalised tree of one structure, its atom keys and its reading order."""
+
+    def __init__(self, side: MatchSide):
+        st = side.structure
+        self.structure = st
+        self.src = side.source.encode()
+        syn = st.syntax
+        self._kids: dict[int | None, list[int]] = {}
+        for i, n in enumerate(syn):
+            self._kids.setdefault(n.parent, []).append(i)
+        for v in self._kids.values():
+            v.sort(key=lambda i: (syn[i].start, syn[i].end, syn[i].kind))
+        on: dict[int, list[int]] = {}
+        for k, it in enumerate(st.items):
+            if it.node is not None and 0 <= it.node < len(syn):
+                on.setdefault(it.node, []).append(k)
+        for v in on.values():
+            v.sort(key=lambda k: _content(st, k))
+        self._on = on
+        # An item's key: its node's label, its rule flag and its ordinal among the items
+        # of that node with the same flag (content order, so independent of item order).
+        self.key: dict[int, tuple[str, bool, int]] = {}
+        for n, ks in on.items():
+            seen: dict[bool, int] = {}
+            lab = self._label(n)
+            for k in ks:
+                r = st.items[k].rule
+                self.key[k] = (lab, r, seen.get(r, 0))
+                seen[r] = seen.get(r, 0) + 1
+        roots = []
+        for r in self._kids.get(None, []):
+            roots.extend(self._norm(r))
+        self.root = _VNode("root", "", 0, children=roots, candidate=False)
+        self.nodes: list[_VNode] = []
+        self._finish(self.root, ())
+
+    def reading(self, k: int) -> tuple:
+        return _reading(self.structure, k)
+
+    def _text(self, n: int) -> str:
+        s = self.structure.syntax[n]
+        return "".join(self.src[s.start:s.end].decode(errors="replace").split())
+
+    def _label(self, n: int) -> str:
+        """A command's name (an environment's `\\begin{...}`); else a node's text where it
+        is a leaf or carries items (a text run whose glyphs share its range); else
+        nothing: a composite is its parts."""
+        for c in self._kids.get(n, []):
+            if self.structure.syntax[c].kind in ("ClauseCommandName", "ItemBegin"):
+                return self._text(c)
+        if not self._kids.get(n) or n in self._on:
+            return self._text(n)
+        return ""
+
+    def _norm(self, n: int) -> list[_VNode]:
+        syn = self.structure.syntax[n]
+        if syn.kind == _ATTACH:
+            return [self._attach(n)]
+        kids: list[_VNode] = []
+        for c in self._kids.get(n, []):
+            kids.extend(self._norm(c))
+        atoms = list(self._on.get(n, []))
+        if not atoms and (syn.kind in _WRAPPERS or (syn.kind == "ItemCurly" and len(kids) == 1) or not kids):
+            return kids
+        return [_VNode(syn.kind, self._label(n), syn.start, atoms, kids)]
+
+    def _scripts(self, n: int):
+        """The base and the scripts of one attach node, in source order."""
+        kids = self._kids.get(n, [])
+        syn = self.structure.syntax
+        base, primes, sup, sub, mark = [], [], [], [], None
+        for c in kids:
+            kind = syn[c].kind
+            if mark is not None:
+                (sup if mark == "sup" else sub).extend(self._norm(c))
+                mark = None
+            elif kind in _MARKS:
+                mark = _MARKS[kind]
+            elif kind == _PRIME:
+                primes.extend(self._norm(c))
+            else:
+                base.extend(self._norm(c))
+        return base, primes, sup, sub
+
+    def _attach(self, n: int) -> _VNode:
+        base, primes, sup, sub = self._scripts(n)
+        if len(base) == 1 and base[0].kind == "attach":  # an earlier script on the same nucleus
+            inner = base[0]
+            nucleus = inner.children[0].children
+            primes = inner.children[1].children[:inner.primes] + primes
+            sup = inner.children[1].children[inner.primes:] + sup
+            sub = inner.children[2].children + sub
+        else:
+            nucleus = base
+        pos = self.structure.syntax[n].start
+        return _VNode("attach", "", pos, [], [
+            _VNode("nucleus", "", pos, [], nucleus, candidate=False),
+            _VNode("sup", "", pos, [], primes + sup, candidate=False),
+            _VNode("sub", "", pos, [], sub, candidate=False)], primes=len(primes))
+
+    def _finish(self, v: _VNode, path: tuple[int, ...]) -> None:
+        v.path = path
+        items = [*v.atoms]
+        for i, c in enumerate(v.children):
+            self._finish(c, path + (i,))
+            items.extend(c.items)
+        v.items = tuple(items)
+        v.sig = (v.kind, v.label, tuple(self.key[k] for k in v.atoms), tuple(c.sig for c in v.children))
+        if v.candidate and len(v.items) >= 2:
+            self.nodes.append(v)
+
+
+# -- stage 2 ------------------------------------------------------------------------------
+
+
+def _subtrees(vs: _View, vt: _View, fs: set[int], ft: set[int], rule: str, out: list) -> None:
+    """Identical subtrees whose items are all free, largest first, ties by source then
+    target position."""
+    by_sig: dict[tuple, list[_VNode]] = {}
+    for v in vt.nodes:
+        if ft.issuperset(v.items):
+            by_sig.setdefault(v.sig, []).append(v)
+    cands = []
+    for a in vs.nodes:
+        if fs.issuperset(a.items):
+            for b in by_sig.get(a.sig, ()):
+                cands.append((-len(a.items), a.pos, a.path, b.pos, b.path, a, b))
+    cands.sort(key=lambda c: c[:5])
+    for *_, a, b in cands:
+        if fs.issuperset(a.items) and ft.issuperset(b.items):
+            for x, y in zip(a.items, b.items, strict=True):
+                out.append(Pair(x, y, rule))
+            fs.difference_update(a.items)
+            ft.difference_update(b.items)
+
+
+def _atoms(vs: _View, vt: _View, fs: set[int], ft: set[int], many: frozenset[str], rule: str, out: list) -> None:
+    """Free atoms by key, the k-th with the k-th in reading order; a key in `many` by
+    Manim's distribution."""
+    groups: dict[tuple, tuple[list[int], list[int]]] = {}
+    for k in sorted((k for k in fs if k in vs.key), key=vs.reading):
+        groups.setdefault(vs.key[k], ([], []))[0].append(k)
+    for k in sorted((k for k in ft if k in vt.key), key=vt.reading):
+        if vt.key[k] in groups:
+            groups[vt.key[k]][1].append(k)
+    for key, (a, b) in groups.items():
+        if not b:
+            continue
+        if key[0] in many:
+            got: list[Pair] = []
+            _align(list(a), list(b), got, rule, False)
+            out.extend(got)
+            fs.difference_update(a)
+            ft.difference_update(b)
+        else:
+            for x, y in zip(a, b):
+                out.append(Pair(x, y, rule))
+                fs.discard(x)
+                ft.discard(y)
+
+
+def _units(s: MatchSide, t: MatchSide, vs: _View, vt: _View, fs: set[int], ft: set[int], many, out: list) -> None:
+    """Isolated substrings equal on both sides, the k-th with the k-th in reading
+    order, each pair matched within itself."""
+    def occurrences(side: MatchSide, view: _View, free: set[int]) -> dict[str, list[tuple[int, ...]]]:
+        got: dict[str, list[tuple]] = {}
+        for text, items in side.isolated:
+            if items and free.issuperset(items):
+                got.setdefault(text, []).append(tuple(items))
+        for v in got.values():
+            v.sort(key=lambda its: min(view.reading(k) for k in its))
+        return got
+
+    os_, ot = occurrences(s, vs, fs), occurrences(t, vt, ft)
+    for text, occ in os_.items():
+        for a, b in zip(occ, ot.get(text, ())):
+            if not (fs.issuperset(a) and ft.issuperset(b)):
+                continue
+            sa, sb = set(a), set(b)
+            _subtrees(vs, vt, sa, sb, "isolated", out)
+            _atoms(vs, vt, sa, sb, many, "isolated", out)
+            fs.difference_update(set(a) - sa)
+            ft.difference_update(set(b) - sb)
+
+
+# -- the function -------------------------------------------------------------------------
+
+
+def match_tex(source: MatchSide, target: MatchSide, *, key_map: Mapping[str, str] | None = None,
+              transform_mismatches: bool = False, fade_transform_mismatches: bool = False,
+              many: Iterable[str] = (), trees: bool = True) -> Matching:
+    """The pairing of `TransformMatchingTex(source, target, ...)`: Manim's by part keys,
+    then (`trees`) the syntax trees over what that leaves; see the module docstring.
+    `many`: atom keys (a character, or a command such as `\\alpha`) whose atoms align
+    many-to-one or one-to-many in the tree stage."""
+    if trees:
+        for name, side in (("source", source), ("target", target)):
+            if not side.structure.syntax:
+                raise ValueError(f"match_tex: the {name} equation has no syntax tree, so it cannot be matched by its "
+                                 "tree: only the in-process engine (engine='typst') reports one; an engine='tex' "
+                                 "equation matches by Manim's part keys only (trees=False)")
+    many = frozenset(many)
+    out: list[Pair] = []
+
+    def key_groups(side: MatchSide) -> dict[str, list[list[int]]]:
+        # Within a part, reading order where the structure has source positions (the
+        # in-process engine's); else the producer's order, which is Manim's for an
+        # equation Manim's own TeX run set (M5).
+        st = side.structure
+        groups: dict[str, list[list[int]]] = {}
+        for key, items in side.parts:
+            items = sorted(items, key=lambda k: _reading(st, k)) if st.syntax else list(items)
+            groups.setdefault(key, []).append(items)
+        return groups
+
+    smap, tmap = key_groups(source), key_groups(target)
+    # key_map first (what Manim draws: its later animation drives these glyphs).
+    for k1, k2 in (key_map or {}).items():
+        if k1 in smap and k2 in tmap:
+            _align(smap.pop(k1), tmap.pop(k2), out, "key_map", True)
+    for key in [k for k in smap if k in tmap]:
+        _align(smap.pop(key), tmap.pop(key), out, "part", False)
+
+    paired_s = {p.source for p in out}
+    paired_t = {p.target for p in out}
+    free_s = {k for k in range(len(source.structure.items)) if k not in paired_s}
+    free_t = {k for k in range(len(target.structure.items)) if k not in paired_t}
+
+    if trees and free_s and free_t:
+        vs, vt = _View(source), _View(target)
+        _subtrees(vs, vt, free_s, free_t, "subtree", out)
+        _units(source, target, vs, vt, free_s, free_t, many, out)
+        _atoms(vs, vt, free_s, free_t, many, "atom", out)
+
+    if transform_mismatches or fade_transform_mismatches:
+        def leftover(groups: dict[str, list[list[int]]], free: set[int]) -> list:
+            # Parts not keyed at all (a structure given without parts) are one group.
+            grouped = {k for parts in groups.values() for p in parts for k in p}
+            out_groups = [[[k for k in p if k in free] for p in parts] for parts in groups.values()]
+            loose = sorted(k for k in free if k not in grouped)
+            if loose:
+                out_groups.append([loose])
+            out_groups = [[p for p in g if p] for g in out_groups]
+            return [g for g in out_groups if g]
+
+        a, b = leftover(smap, free_s), leftover(tmap, free_t)
+        if a or b:
+            _align(a, b, out, "mismatch", not transform_mismatches)
+            free_s.clear()
+            free_t.clear()
+
+    pairs = tuple(sorted(out, key=lambda p: (-1 if p.source is None else p.source,
+                                             -1 if p.target is None else p.target,
+                                             p.rule, p.appears, p.vanishes, p.fade)))
+    return Matching(pairs, tuple(sorted(free_s)), tuple(sorted(free_t)))
+
+
+__all__ = ["Pair", "Matching", "MatchSide", "match_tex"]
