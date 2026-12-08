@@ -32,6 +32,11 @@ written here (upstream's inherit workspace keys). What changed, and why:
   lexer read, macro arguments, bodies of macros the input defines), its offset in the
   input, found from the slice's address. `parse_limited` returns these `TokenOrigin`s,
   from which the library maps tree offsets to source offsets without searching the text.
+- **mitex-parser: a script at the start of an alignment cell or row has no base.**
+  `item_list` kept the list's last attachable item across `&` and `\\`, so `a & ^2`
+  and `a \\ ^2` attached the script to `a` (after a row break, setting it on the previous
+  row); TeX gives it an empty base in the new cell. The last item is now forgotten after
+  either separator.
 - **mitex-spec: no rkyv.** The zero-copy archive format (`stream.rs`) is not used here;
   the specification is read from JSON (`../../mitex-specs/default-spec.json`).
 - **mitex-glob:** upstream's reference copy of the glob matcher (`src/origin`) is
