@@ -98,6 +98,9 @@ curve = axes.plot(lambda x: x * x, x_range=(0, 2), color=YELLOW, key="curve")  #
 # a number, so the function is sampled at build, never traced.
 stairs = axes.plot(lambda x: (math.ceil(2 * x) / 2) ** 2, x_range=(0, 2), samples=801, color=BLUE, key="stairs")
 
+# The table shows the true sums. The narration misstates two: it says "three point one eight" for
+# S_8 = 3.1875 (truncated) and "two point six eight" for S_100 = 2.7068 (2.68 is S_300). Its fix
+# is a new synthesis of the locked audio, a paid call that is C6's to ask for.
 # The table of sums, laid out by the build: a grid of equations, header row first. It fades
 # in whole: an item of a container on screen cannot yet be revealed on its own.
 cells = [MathTex("n", font_size=36, key="h_n"), MathTex("S_n", font_size=36, key="h_s")]
