@@ -153,6 +153,23 @@ class AnimationBuilder(Animation):
                 last[id(h)] = (h, True)
         return [h for h, joins in last.values() if joins], [h for h, joins in last.values() if not joins]
 
+    def _copy_tree(self, made: dict):
+        """A copy with the same values and its own recorded edits: the chain's calls made
+        again on a builder of the same handle, so an edit of the copy leaves this one."""
+        new = super()._copy_tree(made)
+        fresh = type(self)(self.mobjects[0])
+        for name, args, kwargs in self._calls:
+            getattr(fresh, name)(*args, **kwargs)
+        for k in ("_views", "_calls", "_layout_calls", "_edits_family"):
+            new.__dict__[k] = fresh.__dict__[k]
+        new.__dict__.pop("_order", None)
+        if "_order" in fresh.__dict__:
+            new.__dict__["_order"] = fresh.__dict__["_order"]
+        new._views.builder = new
+        new._adopted = None
+        new.__dict__.pop("_members_before", None)
+        return new
+
     def _changes_members(self) -> bool:
         """Whether a posed call of this chain brings members into its container or takes
         some out (V8's `_layout_presence`)."""

@@ -1227,3 +1227,12 @@ def test_a_released_member_stays_out_of_a_later_introduction_of_its_container() 
     s.timeline = TL.Sequential(row.animate.remove(y), TL.Wait(1), FadeIn(row))
     model = Model(s.to_wire())
     assert all(c.end == (0.0,) for c in model.clips(model.node("y"), P.Visible))
+
+
+def test_a_copied_builder_records_its_own_edits() -> None:
+    sq = square()
+    a = sq.animate(rate_func=linear).shift(C.RIGHT)
+    b = a.copy().shift(C.UP)
+    pl = played([sq], a, b).watch(sq)
+    np.testing.assert_allclose(pl.points(sq, 30), pl.local[id(sq)] + C.RIGHT, atol=1e-12)
+    np.testing.assert_allclose(pl.points(sq, 60), pl.local[id(sq)] + 2 * C.RIGHT + C.UP, atol=1e-12)
