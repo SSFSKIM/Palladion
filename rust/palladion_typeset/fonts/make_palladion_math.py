@@ -22,7 +22,9 @@ import re
 import subprocess
 import sys
 
+from fontTools.pens.areaPen import AreaPen
 from fontTools.pens.recordingPen import RecordingPen
+from fontTools.pens.reverseContourPen import ReverseContourPen
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.ttLib import TTFont
@@ -185,6 +187,13 @@ TFM_CHARS = {
 # than cmex10 (\sum 1.2004 em of its size against 1.0556). Their glyphs are extended
 # shapes, whose advance Typst takes to include the italic correction, so the advance is
 # CHARWD + CHARIC; the outline is centred (cmex10's design at script scale).
+# 8. Every part of a glyph assembly winds its contours one way, so that an assembly drawn as
+# one path, its parts overlapping where the layout joins them, fills the union of the parts
+# under the non-zero rule (the library draws an assembly as one outline). Five parts of New
+# Computer Modern wind the other way from its other 332; their contours are reversed (the
+# glyph alone fills the same region). The generator checks that no part is left.
+REWOUND = ("divides.ex", "parallel.ex", "parallel.tp", "uni2980.ex", "uni2980.tp")
+
 CMEX_OPS = {0o106: 0x2A06, 0o110: 0x222E, 0o112: 0x2A00, 0o114: 0x2A01, 0o116: 0x2A02,
             0o120: 0x2211, 0o121: 0x220F, 0o122: 0x222B, 0o123: 0x22C3, 0o124: 0x22C2,
             0o125: 0x2A04, 0o126: 0x22C0, 0o127: 0x22C1, 0o140: 0x2210}
@@ -445,6 +454,32 @@ def sort_math(font):
         setattr(tables, side + "GlyphCount", len(pairs))
 
 
+def assembly_parts(font):
+    """The glyphs that are parts of the MATH table's glyph assemblies, both directions."""
+    v = font["MATH"].table.MathVariants
+    parts = set()
+    for constructions in (v.VertGlyphConstruction, v.HorizGlyphConstruction):
+        for c in constructions:
+            if c.GlyphAssembly:
+                parts.update(p.glyph for p in c.GlyphAssembly.PartRecords)
+    return parts
+
+
+def rewind(font):
+    """Change 8: reverse the contours of REWOUND, and check every part winds one way."""
+    gs = font.getGlyphSet()
+    for name in REWOUND:
+        rec = RecordingPen()
+        gs[name].draw(rec)
+        set_glyph(font, name, font["hmtx"][name][0], lambda pen: rec.replay(ReverseContourPen(pen)))
+    gs = font.getGlyphSet()
+    for name in sorted(assembly_parts(font)):
+        area = AreaPen(gs)
+        gs[name].draw(area)
+        if area.value <= 0:
+            sys.exit(f"make_palladion_math.py: assembly part {name} winds the other way (area {area.value})")
+
+
 def set_glyph(font, name, width, draw):
     """Replace a CFF glyph's outline (drawn by `draw(pen)`) and advance."""
     cff = font["CFF "].cff
@@ -524,6 +559,7 @@ def main(src, dst, record_path, kerns_path):
         set_glyph(font, name, width, rec.replay)
     for name, metrics in RINGS.items():
         set_glyph(font, name, *ring(font, *metrics))
+    rewind(font)
 
     ssty = variants(font)
     italics = {}

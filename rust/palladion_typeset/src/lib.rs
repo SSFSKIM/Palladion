@@ -121,6 +121,8 @@ pub struct Item {
     /// Index into `Batch::outlines`.
     pub outline: u32,
     /// A shape Typst synthesized (a fraction bar, a radical's vinculum) rather than a glyph.
+    /// Clear on a glyph assembly (a stretched delimiter, arrow or brace drawn from its
+    /// parts), whose outline, like a rule's, has no glyph id.
     pub rule: bool,
     /// a b c d e f: outline (em, y up) -> content (em, y up): x' = a x + c y + e,
     /// y' = b x + d y + f.
@@ -131,7 +133,7 @@ pub struct Item {
     pub node: u32,
     /// Provenance: byte range in the request's source, or (`NONE`, `NONE`).
     pub source: (u32, u32),
-    /// A glyph's shaped advance in em (kerning included); 0 for a rule. Rust-side only,
+    /// A glyph's shaped advance in em (kerning included); 0 for a rule or an assembly. Rust-side only,
     /// for the layout measures: not part of the C interface.
     pub advance: f32,
 }
@@ -217,6 +219,7 @@ impl Typeset {
     }
 
     pub(crate) fn push(&mut self, item: frame::RawItem, node: u32, source: Option<(u32, u32)>) {
+        let rule = matches!(item.ink, frame::Ink::Shape(_));
         let (outline, path) = match item.ink {
             frame::Ink::Glyph(key, glyph) => {
                 let path = glyph.path.clone();
@@ -227,12 +230,11 @@ impl Typeset {
                 });
                 (idx, path)
             }
-            frame::Ink::Shape(path) => {
+            frame::Ink::Shape(path) | frame::Ink::Assembly(path) => {
                 self.refs.push(OutlineRef::Shape(path.clone()));
                 (self.refs.len() as u32 - 1, path)
             }
         };
-        let rule = matches!(self.refs[outline as usize], OutlineRef::Shape(_));
         if let Some(b) = frame::item_bounds(&path, &item.transform) {
             let ink = &mut self.content.ink;
             let b = b.map(|v| v as f32);

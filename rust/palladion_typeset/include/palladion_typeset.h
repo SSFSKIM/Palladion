@@ -21,6 +21,12 @@
  *   MOVE 0 (1 point), LINE 1 (1 point), QUAD 2 (2 points), CUBIC 3 (3 points),
  *   CLOSE 4 (no point).
  * Every path is filled with the non-zero rule; strokes arrive already converted to fills.
+ * A glyph assembly (a delimiter, radical, arrow, brace or bar the layout stretches by
+ * building it from the face's parts) is one item: one outline holding its parts' contours,
+ * each part's contours in the order the layout draws the parts, the overlaps of adjacent
+ * parts kept; every part winds the same way, so the fill is the union of the parts. Its
+ * outline has no glyph id, and its PLD_TS_ITEM_RULE flag is clear, which tells it apart
+ * from a rule.
  *
  * Fonts. Two families are linked: "Palladion Math" (equations) and "Palladion Text"
  * (Latin Modern Roman 10 with the kerns of Computer Modern's cmr10, cmbx10, cmti10 and
@@ -46,7 +52,8 @@
  * from, and carries that node's byte range in the request's source. Synthesized marks
  * (fraction bars, radicals, stretched delimiters) name the command or environment that
  * made them; a \left, \middle or \right delimiter names the delimiter token after the
- * command. The stroke of \not and the frame of \boxed name their own command, however
+ * command; a glyph assembly carries the range and node its parts share, never a wider
+ * one. The stroke of \not and the frame of \boxed name their own command, however
  * many uses the equation holds. Other pieces a command's definition adds with no token
  * of its own (the parentheses and "mod" of \pmod) follow the rule for unknown items
  * below: their command's range and node when it occurs once.
@@ -129,7 +136,10 @@ extern "C" {
  *        number and a full stop is set as written (it was set as a list or a heading),
  *        and so are < (read as a label), ... (an ellipsis), -? (a soft hyphen) and a -
  *        before a digit (\text{-1}, \text{a:-1}: a minus sign where Typst's markup began
- *        a token there, a hyphen in \text{x-1}; now always the hyphen, as in TeX).
+ *        a token there, a hyphen in \text{x-1}; now always the hyphen, as in TeX);
+ *      - a glyph assembly (Drawing) is one item with no glyph id and the rule flag clear
+ *        (it was one item per part, glyph ids set), and is built with no more extenders
+ *        than its length needs, so its fill region is the same.
  *   5: PldTsLayoutNode gained flags, scale and baseline: PLD_TS_NODE_SCALE sets a leaf at
  *      its own size, and PLD_TS_NODE_BASELINE lets a sized box state its first baseline.
  *      A node whose flags are 0 means what a version-4 node meant, and a request that
@@ -165,7 +175,10 @@ extern "C" {
 #define PLD_TS_NODE_BASELINE 2u /* a sized box that states its first baseline, `baseline` */
 
 /* PldTsItem.flags. */
-#define PLD_TS_ITEM_RULE 1u /* a shape the layout synthesized, not a glyph */
+#define PLD_TS_ITEM_RULE 1u /* a shape the layout draws itself, from no face: fraction
+                               bars, radical vincula, over- and underlines, the strokes
+                               of \not and \cancel, frames, backgrounds (\colorbox), an
+                               array's rules; clear on a glyph and on a glyph assembly */
 
 /* Outline verbs. */
 #define PLD_TS_MOVE 0u
@@ -358,8 +371,9 @@ typedef struct PldTsOutline {
   uint32_t first_point; /* into PldTsResults.points, in points (x, y pairs) */
   uint32_t point_count;
   float bounds[4];      /* x0, y0, x1, y1 */
-  uint32_t glyph;       /* glyph id, or PLD_TS_NONE for a shape */
-  PldTsStr font;        /* the glyph's font (PostScript name); empty for a shape */
+  uint32_t glyph;       /* glyph id, or PLD_TS_NONE for a shape or a glyph assembly */
+  PldTsStr font;        /* the glyph's font (PostScript name); empty for a shape or a
+                           glyph assembly */
 } PldTsOutline;
 
 typedef struct PldTsResults {

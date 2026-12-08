@@ -13,7 +13,10 @@ use crate::{ErrorKind, TsError};
 
 pub(crate) enum Ink {
     Glyph(GlyphKey, Arc<outline::Glyph>),
+    /// A shape the layout synthesized: a fraction bar, a radical's vinculum, a stroke.
     Shape(Arc<Path>),
+    /// A glyph assembly's parts as one outline.
+    Assembly(Arc<Path>),
 }
 
 pub(crate) struct RawItem {
@@ -84,6 +87,20 @@ fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, out: &mut Vec<RawItem>, 
     for (pos, item) in frame.items() {
         let at = ts * Affine::translate((pos.x.to_pt(), pos.y.to_pt()));
         match item {
+            // A glyph assembly (a stretched delimiter, arrow or brace, built from its
+            // parts) is one item: its parts' contours, each placed by its own transform,
+            // in one path, with the provenance its parts share.
+            FrameItem::Group(g) if g.label.is_some_and(|l| l.resolve().as_str() == typst_layout::ASSEMBLY_LABEL) => {
+                let mut parts = Vec::new();
+                walk(&g.frame, at * to_affine(&g.transform), out_affine, &mut parts, runs, missing);
+                let path = Path::concat(parts.iter().map(|p| match &p.ink {
+                    Ink::Glyph(_, g) => (&*g.path, p.transform),
+                    Ink::Shape(s) | Ink::Assembly(s) => (&**s, p.transform),
+                }));
+                if let Some(first) = parts.into_iter().next() {
+                    out.push(RawItem { ink: Ink::Assembly(Arc::new(path)), transform: Affine::IDENTITY.as_coeffs(), advance: 0.0, ..first });
+                }
+            }
             FrameItem::Group(g) => walk(&g.frame, at * to_affine(&g.transform), out_affine, out, runs, missing),
             FrameItem::Text(t) => {
                 let size = t.size.to_pt();
@@ -236,4 +253,176 @@ fn stroke_outline(path: &BezPath, stroke: &FixedStroke) -> BezPath {
 /// Ink bounds (em, y up) of an item: the exact extrema of its outline placed by `m`.
 pub(crate) fn item_bounds(path: &Path, m: &[f64; 6]) -> Option<[f64; 4]> {
     path.bounds_through(*m)
+}
+
+#[cfg(test)]
+mod tests {
+    use kurbo::{BezPath, Point as KPoint, Shape};
+
+    use super::*;
+    use crate::{emitter, math, world};
+
+    /// The kurbo path of `p` mapped through `m`.
+    fn bez(p: &Path, m: [f64; 6]) -> BezPath {
+        let [a, b, c, d, e, f] = m;
+        let pt = |i: usize| {
+            let (x, y) = (f64::from(p.points[2 * i]), f64::from(p.points[2 * i + 1]));
+            KPoint::new(a * x + c * y + e, b * x + d * y + f)
+        };
+        let (mut out, mut i) = (BezPath::new(), 0);
+        for &v in &p.verbs {
+            match v {
+                outline::MOVE => out.move_to(pt(i)),
+                outline::LINE => out.line_to(pt(i)),
+                outline::QUAD => out.quad_to(pt(i), pt(i + 1)),
+                outline::CUBIC => out.curve_to(pt(i), pt(i + 1), pt(i + 2)),
+                _ => out.close_path(),
+            }
+            i += match v {
+                outline::MOVE | outline::LINE => 1,
+                outline::QUAD => 2,
+                outline::CUBIC => 3,
+                _ => 0,
+            };
+        }
+        out
+    }
+
+    fn path(ink: &Ink) -> &Path {
+        match ink {
+            Ink::Glyph(_, g) => &g.path,
+            Ink::Shape(p) | Ink::Assembly(p) => p,
+        }
+    }
+
+    /// Each glyph assembly of `tex`: the item the library makes of it, and its parts as
+    /// the walk would have drawn them without the label (each part its own glyph item).
+    fn assemblies(tex: &str) -> Vec<(RawItem, Vec<RawItem>)> {
+        let conv = emitter::convert(tex).ok().expect(tex);
+        let (doc, _) = math::equation_doc(&conv.typst);
+        let w = world::shared().world(doc);
+        let doc = math::compile(&w).expect(tex);
+        let page = &doc.pages()[0].frame;
+        let to_out = Output { origin: Point::zero(), em: 10.0 }.affine();
+        let mut merged = Vec::new();
+        walk(page, Affine::IDENTITY, &to_out, &mut merged, &mut 0, &mut Vec::new());
+        let mut parts = Vec::new();
+        fn find(frame: &Frame, ts: Affine, to_out: &Affine, out: &mut Vec<Vec<RawItem>>) {
+            for (pos, item) in frame.items() {
+                let at = ts * Affine::translate((pos.x.to_pt(), pos.y.to_pt()));
+                if let FrameItem::Group(g) = item {
+                    let inner = at * to_affine(&g.transform);
+                    if g.label.is_some_and(|l| l.resolve().as_str() == typst_layout::ASSEMBLY_LABEL) {
+                        let mut p = Vec::new();
+                        walk(&g.frame, inner, to_out, &mut p, &mut 0, &mut Vec::new());
+                        out.push(p);
+                    } else {
+                        find(&g.frame, inner, to_out, out);
+                    }
+                }
+            }
+        }
+        find(page, Affine::IDENTITY, &to_out, &mut parts);
+        let merged: Vec<RawItem> = merged.into_iter().filter(|i| matches!(i.ink, Ink::Assembly(_))).collect();
+        assert_eq!(merged.len(), parts.len(), "{tex}");
+        merged.into_iter().zip(parts).collect()
+    }
+
+    /// The fourteen constructs the item-5 survey drew, and the stretched bars whose parts
+    /// Palladion Math rewinds (fonts/README-PalladionMath.txt, change 8).
+    const CONSTRUCTS: [&str; 18] = [
+        r"\overrightarrow{AB}",
+        r"\overleftrightarrow{AB}",
+        r"\overleftarrow{ABCDEF}",
+        r"\xrightarrow{\text{long label}}",
+        r"\xlongequal{abc}",
+        r"\xrightarrow{abcdef}",
+        r"\left\{ \begin{matrix} a \\ b \\ c \\ d \end{matrix} \right.",
+        r"\left| \frac{\frac{a}{b}}{c} \right|",
+        r"\begin{pmatrix} a \\ b \\ c \\ d \end{pmatrix}",
+        r"\begin{cases} a & b \\ c & d \\ e & f \end{cases}",
+        r"\overbrace{a+b+c+d+e+f+g+h+i+j+k+l+m+n+o+p}",
+        r"\sqrt{\frac{\frac{\frac{a}{b}}{\frac{c}{d}}}{\frac{\frac{a}{b}}{\frac{c}{d}}}}",
+        r"\left( \frac{\frac{\frac{a}{b}}{\frac{c}{d}}}{\frac{\frac{a}{b}}{\frac{c}{d}}} \right)",
+        r"\left\lfloor \frac{\frac{\frac{a}{b}}{\frac{c}{d}}}{\frac{\frac{a}{b}}{\frac{c}{d}}} \right\rfloor",
+        r"\left| \begin{matrix} a \\ b \\ c \\ d \\ e \end{matrix} \right|",
+        r"\left\| \begin{matrix} a \\ b \\ c \\ d \\ e \end{matrix} \right\|",
+        r"\left. \begin{matrix} a \\ b \\ c \\ d \\ e \end{matrix} \middle\mid x \right.",
+        r"\left⦀ \begin{matrix} a \\ b \\ c \\ d \\ e \end{matrix} \right⦀",
+    ];
+
+    /// Whether `p` is filled under the non-zero rule.
+    fn filled(p: &BezPath, at: KPoint) -> bool {
+        p.winding(at) != 0
+    }
+
+    #[test]
+    fn an_assembly_fills_the_union_of_its_parts() {
+        // the merged outline, sampled on a grid over its bounds (offset so that no sample
+        // lies on an edge the parts share), against the union of the parts' own fills
+        for tex in CONSTRUCTS {
+            let found = assemblies(tex);
+            assert!(!found.is_empty(), "{tex}: no assembly");
+            for (merged, parts) in found {
+                let one = bez(path(&merged.ink), merged.transform);
+                let each: Vec<BezPath> = parts.iter().map(|p| bez(path(&p.ink), p.transform)).collect();
+                for p in &each {
+                    assert!(p.area() > 0.0, "{tex}: a part winds the other way");
+                }
+                let [x0, y0, x1, y1] = path(&merged.ink).bounds.map(f64::from);
+                let step = ((x1 - x0) * (y1 - y0) / 20_000.0).sqrt().max(0.002);
+                let (nx, ny) = (((x1 - x0) / step) as usize + 2, ((y1 - y0) / step) as usize + 2);
+                let (mut inside, mut differ) = (0, 0);
+                for j in 0..ny {
+                    for i in 0..nx {
+                        let at = KPoint::new(x0 - step + (i as f64 + 0.618_034) * step, y0 - step + (j as f64 + 0.414_214) * step);
+                        let union = each.iter().any(|p| filled(p, at));
+                        inside += usize::from(union);
+                        differ += usize::from(union != filled(&one, at));
+                    }
+                }
+                assert!(inside > 100, "{tex}: {inside} samples inside");
+                assert_eq!(differ, 0, "{tex}: {differ} of {} samples differ ({inside} inside)", nx * ny);
+            }
+        }
+    }
+
+    #[test]
+    fn an_assembly_draws_its_parts_in_the_layouts_order() {
+        // the parts' contours in the order the layout placed the parts, every time
+        for tex in CONSTRUCTS {
+            let first = assemblies(tex);
+            let again = assemblies(tex);
+            for ((merged, parts), (merged2, _)) in first.iter().zip(&again) {
+                let want = Path::concat(parts.iter().map(|p| (path(&p.ink), p.transform)));
+                assert_eq!(path(&merged.ink), &want, "{tex}");
+                assert_eq!(path(&merged.ink), path(&merged2.ink), "{tex}");
+                assert_eq!(merged.transform, Affine::IDENTITY.as_coeffs(), "{tex}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_assembly_takes_the_provenance_its_parts_share() {
+        for tex in CONSTRUCTS {
+            for (merged, parts) in assemblies(tex) {
+                // what attribution reads (math.rs: `text_glyph`, `resolve`) is the same for
+                // every part and for the item
+                let key = |p: &RawItem| (p.span, p.span_off, p.text_range.clone());
+                for p in &parts {
+                    assert_eq!(key(p), key(&parts[0]), "{tex}: parts name different sources");
+                }
+                assert_eq!(key(&merged), key(&parts[0]), "{tex}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_extensible_takes_no_more_extenders_than_its_length_needs() {
+        // two letters under an arrow need a handful of extenders (Typst's loop, an ulp
+        // short of the target, added them up to its cap of 38)
+        let found = assemblies(r"\overrightarrow{AB}");
+        assert_eq!(found.len(), 1);
+        assert!(found[0].1.len() < 15, "{} parts", found[0].1.len());
+    }
 }
