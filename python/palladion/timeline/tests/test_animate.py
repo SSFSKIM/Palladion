@@ -1376,3 +1376,17 @@ def test_an_explicit_group_adds_to_the_members_own_suspension() -> None:
     model = Model(s.to_wire())
     clips = model.clips(model.node("a"), P.FillOpacity)
     assert clips and all(c.release for c in clips)
+
+
+def test_a_group_adding_its_own_placement_keeps_its_members_cleanup_order() -> None:
+    class _Front(TL.AnimationGroup):
+        def places(self):
+            return [(m, "front") for m in self.animations[0].mobjects]
+
+    x = square()
+    x.node.key = "x"
+    s = TL.Scene(fps=30)
+    s.add(x)
+    s.timeline = _Front(_Remove(x), _AtEnd(x))
+    model = Model(s.to_wire())
+    assert all(c.end == (1.0,) for c in model.clips(model.node("x"), P.Visible))

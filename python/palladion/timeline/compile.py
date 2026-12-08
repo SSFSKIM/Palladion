@@ -169,6 +169,7 @@ class Compiler(PresenceMixin):
         self.emit_leaves()
         self._check_stretches()
         self.presence_items: list = []
+        self.presence_methods: dict[int, frozenset] = {}  # a group's own presence methods, layered on its members
         self.presence_trackers: list = []
         self._walk_presence(root, None)
         self.presence()

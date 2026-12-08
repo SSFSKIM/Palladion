@@ -85,10 +85,20 @@ class PresenceMixin:
             for a in item.animations:
                 self._walk_presence(a, end_iv)
             return
-        if isinstance(item, AnimationGroup) and (item._successions() or _members_own_presence(item)):
-            self._group_presence(item, iv, cleanup or iv)  # each member's cleanup in its order, as Manim's
+        if isinstance(item, AnimationGroup):
+            self._group_walk(item, iv, cleanup or iv)
             return
         self._presence_of(item, iv, cleanup or iv)
+
+    def _group_walk(self, g: AnimationGroup, iv, end_iv) -> None:
+        """A group's members, each with its own cleanup in member order (as Manim's
+        `clean_up_from_scene`), then what the group adds of its own (an override of
+        `introduces`, `introduces_at_end`, `removes` or `places`), layered on top."""
+        self._group_presence(g, iv, end_iv)
+        extra = _own_presence(g)
+        if extra:
+            self._presence_of(g, iv, end_iv)
+            self.presence_methods[id(g)] = extra
 
     def _group_presence(self, g: AnimationGroup, iv, end_iv) -> None:
         """A lagged group's members begin with it (nested groups' too); a Succession among
@@ -96,8 +106,8 @@ class PresenceMixin:
         for a in g.animations:
             if isinstance(a, Succession):
                 self._walk_presence(a, end_iv)
-            elif isinstance(a, AnimationGroup) and (a._successions() or _members_own_presence(a)):
-                self._group_presence(a, iv, end_iv)
+            elif isinstance(a, AnimationGroup):
+                self._group_walk(a, iv, end_iv)
             else:
                 self._presence_of(a, iv, end_iv)
 
@@ -208,14 +218,18 @@ class PresenceMixin:
                     add(n, _Event(0.0, iv, "end", item, order))  # return of the owner brings none of it
                     removed.add(id(n))
 
+        def of(item, name: str) -> list:
+            only = self.presence_methods.get(id(item))
+            return getattr(item, name)() if only is None or name in only else []
+
         for item, start_iv, end_iv, start_order, end_order in self.presence_items:
-            for h in item.introduces():
+            for h in of(item, "introduces"):
                 introduce(h, item, start_iv, "start", start_order)
-            for h, source in item.introduces_at_end():
+            for h, source in of(item, "introduces_at_end"):
                 introduce(h, item, end_iv, "end", end_order, source)
-            for h in item.removes():
+            for h in of(item, "removes"):
                 remove(h, item, end_iv, end_order)
-            for h, how in item.places():
+            for h, how in of(item, "places"):
                 for n in family_nodes([h], type(item).__name__):
                     while n.parent is not None and n.parent is not self.core.root:
                         n = n.parent
@@ -509,11 +523,10 @@ class PresenceMixin:
                 stack.extend(r.node for r in _reads_in_scene(top, ()))
 
 
-def _members_own_presence(g: AnimationGroup) -> bool:
-    """Whether a group's presence is its members' (it adds none of its own): then each
-    member is walked with the group's intervals, its cleanup in member order."""
-    return all(getattr(type(g), k) is getattr(AnimationGroup, k)
-               for k in ("introduces", "introduces_at_end", "removes", "places"))
+def _own_presence(g: AnimationGroup) -> frozenset:
+    """The presence methods a group overrides: what it adds beyond its members'."""
+    return frozenset(k for k in ("introduces", "introduces_at_end", "removes", "places")
+                     if getattr(type(g), k) is not getattr(AnimationGroup, k))
 
 
 def _is_group(item: Item) -> bool:
