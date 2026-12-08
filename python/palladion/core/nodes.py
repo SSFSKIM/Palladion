@@ -227,7 +227,16 @@ class Node:
         mesh) copied, containers and arrays new and Exprs shared; its children copied the
         same way, in order. A copy is a new entity: it has no key (every node of it has
         `key=None`), no parent and no clips, and its site is where `copy()` was called.
-        Nodes it only names (a Morph's source and target) are shared, not copied."""
+        Nodes it only names (a Morph's source and target) are shared, not copied, and a
+        base that reads another node still reads that node.
+
+        Identity (FD5): with no key, each node of the copy takes its `NodeId` where it is
+        attached, from its parent's id, its `type_name` (kept from the original) and its
+        ordinal among unkeyed siblings of that type, like any unkeyed node; key it (or
+        its subtree's roots) when it must keep its identity across edits. A copy
+        registers nothing with a scene: it enters a package only once added, so a
+        `compiling()` block that raises detaches it with whatever else the block attached,
+        and a scene that copies nothing emits what it did before."""
         site = call_site()
         stack, out = [(self, None)], None
         while stack:  # iterative: a deep tree copies without a frame per level

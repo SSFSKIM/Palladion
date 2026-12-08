@@ -82,3 +82,35 @@ def test_a_deep_chain_copies_without_recursion() -> None:
         c = c.children[0]
         depth += 1
     assert depth == 5000
+
+
+def test_copying_changes_nothing_a_scene_emits_and_a_failed_block_leaves_no_copy() -> None:
+    import pytest
+
+    s = Scene(fps=30)
+    a = s.beat(1)
+    s.timeline = a
+    g = Group(Path(*SQUARE), key="g")
+    s.add(g)
+    g.opacity = 0.5
+    before = s.to_wire()
+    g.copy()  # made, never added
+    assert s.to_wire() == before
+
+    class Boom(Exception):
+        pass
+
+    with pytest.raises(Boom):
+        with s.compiling():
+            s.add(g.copy())
+            raise Boom()
+    assert s.to_wire() == before
+
+
+def test_a_copy_is_an_unkeyed_node_of_the_original_type() -> None:
+    # Its NodeId comes at build from where it is attached (FD5): the type name, kept,
+    # and its ordinal among unkeyed same-typed siblings; an earlier keyed or other-typed
+    # sibling does not move it.
+    p = Path(*SQUARE, key="p", type_name="Square")
+    c = p.copy()
+    assert c.key is None and c.type_name == "Square"
