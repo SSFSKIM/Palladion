@@ -21,18 +21,17 @@
  * in em of the request (a math or text request; within a layout tree, a leaf set with
  * PLD_TS_NODE_SCALE keeps its own em's outlines and carries the scale in its items'
  * transforms): size is part of the outline, and two shapes share an entry only where
- * their rounded outlines are equal. The item's
- * transform places the outline, and equal outlines are one entry of the table wherever
- * in the batch they stand (an assembly placed thousands of em out may round to an
- * outline of its own). The origin of a shape's outline, the point its transform's
- * translation (e, f) places, is the origin of the frame the layout drew the shape in:
- * for a rule (a fraction bar, a radical's vinculum, an over- or underline) the end the
- * layout drew it from, on its centre line, halfway between its ink box's top and bottom
- * (its left end, for a rule of positive length); for the stroke of
- * \not or \cancel the start of the stroked line; for a frame or a background (\boxed,
- * \colorbox) the nominal top-left corner of its rectangle, with a frame's stroke centred
- * on it. An assembly's origin is its first part's glyph origin. An outline is a path of
- * verbs over points (em, y up):
+ * their rounded outlines are equal. The item's transform places the outline, and equal
+ * outlines are one entry of the table wherever in the batch they stand (an assembly
+ * placed thousands of em out may round to an outline of its own). The origin of a
+ * shape's outline, the point its transform's translation (e, f) places, is the origin
+ * of the frame the layout drew the shape in: for a rule (a fraction bar, a radical's
+ * vinculum, an over- or underline) the end the layout drew it from, on its centre line,
+ * halfway between its ink box's top and bottom (its left end, for a rule of positive
+ * length); for the stroke of \not or \cancel the start of the stroked line; for a frame
+ * or a background (\boxed, \colorbox) the nominal top-left corner of its rectangle,
+ * with a frame's stroke centred on it. An assembly's origin is its first part's glyph
+ * origin. An outline is a path of verbs over points (em, y up):
  *   MOVE 0 (1 point), LINE 1 (1 point), QUAD 2 (2 points), CUBIC 3 (3 points),
  *   CLOSE 4 (no point).
  * Every path is filled with the non-zero rule; strokes arrive already converted to fills.
