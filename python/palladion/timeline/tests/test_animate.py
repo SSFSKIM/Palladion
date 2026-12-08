@@ -449,6 +449,55 @@ def test_a_move_through_an_unregistered_core_parent_stays_refused() -> None:
         s.to_wire()
 
 
+def test_a_layout_items_move_in_a_container_the_timeline_introduces_is_converted() -> None:
+    from palladion.animation import FadeIn
+
+    a, b = square(), square(at=(2.0, 0.0))
+    row = LayoutStub(a, b)
+    row.node.scale = (2.0, 2.0, 2.0)
+    a.node.key, b.node.key, row.node.key = "a", "b", "row"  # found by key: the timeline puts them on the scene
+    s = TL.Scene(fps=30)
+    fade, move = FadeIn(row, key="in"), a.animate(rate_func=linear, key="move").shift(C.RIGHT)
+    s.timeline = TL.Sequential(fade, move)
+    pl = _watching_container(Played(s, "in", "move").watch(a, b), row)
+    base = np.array(a.node.translation, dtype=float)
+    np.testing.assert_allclose(pl.prop(a, P.Translation, 60), base + 0.5 * C.RIGHT, atol=1e-12)
+
+
+def test_a_move_of_a_part_of_an_owner_the_timeline_introduces_stays_refused() -> None:
+    from palladion.animation import FadeIn
+
+    a = square()
+    w = M.InWorld(a)
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Sequential(FadeIn(w), a.animate.shift(C.RIGHT))
+    with pytest.raises(NotImplementedError, match="not available yet"):
+        s.to_wire()
+
+
+def test_a_move_inside_a_collapsed_container_is_refused() -> None:
+    a = square()
+    row = LayoutStub(a)
+    row.node.scale = (0.0, 1.0, 1.0)
+    s = TL.Scene(fps=30)
+    s.add(row)
+    s.timeline = a.animate.shift(C.RIGHT)
+    with pytest.raises(NotImplementedError, match="collapsed"):
+        s.to_wire()
+
+
+def test_a_move_inside_a_container_collapsed_by_a_clip_stays_finite() -> None:
+    a, b = square(), square(at=(2.0, 0.0))
+    row = LayoutStub(a, b)
+    s = TL.Scene(fps=30)
+    s.add(row)
+    squash = row.animate(rate_func=linear, key="squash").stretch(0.0, 0, about_point=C.ORIGIN)
+    move = a.animate(rate_func=linear, key="move").shift(C.RIGHT)
+    s.timeline = TL.Sequential(squash, move)
+    pl = _watching_container(Played(s, "squash", "move").watch(a, b), row)
+    assert np.all(np.isfinite(pl.prop(a, P.Translation, 60)))
+
+
 def test_a_turn_or_scale_of_a_layout_item_under_animate_stays_refused() -> None:
     a = square()
     row = LayoutStub(a)
@@ -753,6 +802,29 @@ def test_a_chain_after_one_that_changes_a_containers_members_and_edits_them_is_r
 ], ids=["parallel", "placement", "direct", "edit-first"])
 def test_a_chain_whose_targets_an_earlier_adoption_does_not_change_builds(group, first, second) -> None:
     s, _ = _two_chains(group, first, second)
+    s.to_wire()
+
+
+@pytest.mark.parametrize("call", [lambda row: row.animate.set_opacity(0.5), lambda row: row.animate.fade_to(RED, 0.5)],
+                         ids=["set_opacity", "fade_to"])
+@pytest.mark.parametrize("nested", [False, True], ids=["sequential", "parallel-branches"])
+def test_an_edit_of_an_empty_containers_family_after_an_adoption_is_refused(call, nested) -> None:
+    x = square()
+    row = PosedContainer()
+    s = TL.Scene(fps=30)
+    s.add(row)
+    a, b = row.animate.add(x), call(row)
+    s.timeline = TL.Sequential(TL.Parallel(a), TL.Parallel(b)) if nested else TL.Sequential(a, b)
+    with pytest.raises(NotImplementedError, match="the adopting chain"):
+        s.to_wire()
+
+
+def test_an_edit_of_the_container_alone_after_an_adoption_builds() -> None:
+    x = square()
+    row = PosedContainer()
+    s = TL.Scene(fps=30)
+    s.add(row)
+    s.timeline = TL.Sequential(row.animate.add(x), row.animate.set_opacity(0.5, family=False))
     s.to_wire()
 
 

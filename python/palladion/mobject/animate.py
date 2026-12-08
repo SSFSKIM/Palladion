@@ -65,6 +65,7 @@ class AnimationBuilder(Animation):
         self._layout_calls: list[tuple] = []  # those a layout container makes a key pose of
         self._sealed = False  # animation arguments come once, before the first method
         self._adopted: list | None = None  # the handles the container's adoption brought in
+        self._family_styled: set[int] = set()  # ids of handles a call's style edit reached with their families
 
     # -- Manim's builder -----------------------------------------------------------------
     def __call__(self, **kwargs) -> AnimationBuilder:
@@ -109,8 +110,11 @@ class AnimationBuilder(Animation):
                             "methods")
 
         def update(*args, **kwargs):
+            mark = len(self._views.styled)
             method(*[self._views.viewed(a) for a in args], **{k: self._views.viewed(v) for k, v in kwargs.items()})
             self._calls.append((name, args, kwargs))
+            if kwargs.get("family", True):  # a style edit of these views' families, members or none
+                self._family_styled.update(id(v._real) for v in self._views.styled[mark:])
             return self
 
         self._sealed = True
@@ -147,6 +151,8 @@ class AnimationBuilder(Animation):
         members the container has when the chain's statement runs."""
         if not any(h is container for h in self.mobjects[0].get_family()):
             return False
+        if id(container) in self._family_styled:  # an edit meant for its family, which it reached as it was
+            return True
         below = {id(h) for h in container.get_family() if h is not container}
         return any(id(v._real) in below and (v._ops or v._paint or v._values) for v in self._views.views.values())
 
@@ -258,6 +264,7 @@ class _Views:
         self.captured, self.builder = captured, builder
         self.views: dict[int, object] = {}
         self.turning: list = []  # the signed angle of a rotate being recorded
+        self.styled: list = []  # the views a style edit reached, in order (members or not)
 
     def view(self, handle):
         v = self.views.get(id(handle))
@@ -544,12 +551,14 @@ class _View:
             blend = tuple(add(c, alpha * add(t, -c)) for c, t in zip(cur, target, strict=True))
             self._paint["fill_color"] = self._paint["stroke_color"] = blend
         if family:
+            self._vs.styled.append(self)  # it reaches the family, whatever members it has now
             for m in self.submobjects:
                 m.fade_to(color, alpha)
         return self
 
     def _set_paint(self, name: str, value) -> None:
         value = _paint_color(value) if name.endswith("color") else _one_value(value, name)
+        self._vs.styled.append(self)
         if self._paints():
             self._paint[name] = value * STROKE_WIDTH_UNIT if name == "stroke_width" else value
         else:
