@@ -787,6 +787,9 @@ const std::vector<std::uint32_t>& SceneEvaluator::Impl::captured_reads(const Tra
 
 std::shared_ptr<const EvaluatedPath> SceneEvaluator::Impl::warp_at(const TrackEval& tr, const ClipEval& c,
                                                                    std::int64_t t, EvaluatedScene& scene) const {
+  // A map that is the same over the clip is realized once, not at every shutter step: the
+  // points the clip ends at and then holds are its points throughout.
+  if (c.warp_fixed) return warp_end(tr, c);
   const ClipMemo& memo = captures_of(tr, c);
   take_in_force(tr, &c, scene);
   return warp(*this, tr, c, memo, double(t - c.start) / double(c.end - c.start), t, scene.reads);

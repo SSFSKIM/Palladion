@@ -79,6 +79,9 @@ struct ClipEval {
   // the current value's components. WarpClip (its map): progress, x, y (C3 AD7, AD8).
   std::shared_ptr<const Program> expr;
   bool smooth_handles = false;  // WarpClip
+  // WarpClip: its map reads neither its progress, time nor a live read, so it gives the
+  // same points at every instant of the clip: realized once, as the clip's end (warp_at).
+  bool warp_fixed = false;
   // Spring
   const S::BakedTrackData* baked = nullptr;
   // Fixed for the evaluator: the start of a clip that starts from the current value,

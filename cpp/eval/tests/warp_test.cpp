@@ -333,6 +333,39 @@ TEST(Warp, InSequenceTheSecondStartsFromTheFirstsResult) {
   EXPECT_EQ(geometry(e->evaluate(15 * s.frame), node).points, second.points);
 }
 
+// A map that reads neither its progress, time nor a live read gives the same points at every
+// instant of its clip: the warp is realized once, and every step of every frame takes that
+// one path, the one the clip holds after its end. A map that reads its progress or time is
+// realized at each instant, as before.
+TEST(Warp, AMapThatIsFixedOverItsClipIsRealizedOnce) {
+  Package s;
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({s.frames(2), iv, s.frames(2)});
+  const auto fixed = s.path(0, unit_square()), by_progress = s.path(0, unit_square()), by_time = s.path(0, unit_square());
+  warp(s, fixed, iv, s.b.param(1) + s.b.param(2) * s.b.param(2), s.b.param(2));
+  warp(s, by_progress, iv, s.b.param(1) + s.b.param(0) * s.b.param(2) * s.b.param(2), s.b.param(2));
+  warp(s, by_time, iv, s.b.param(1) + s.b.time() * s.b.param(2) * s.b.param(2), s.b.param(2));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const curve::PathD square{{0, 1, 1, 1, 4}, {-1, -1, 1, -1, 1, 1, -1, 1}};
+  auto bent = [&](double k) {
+    return curve::warp(square, [k](double x, double y) -> std::array<double, 2> { return {x + k * y * y, y}; }, false).points;
+  };
+  const EvaluatedScene early = e->evaluate(4 * s.frame), mid = e->evaluate(7 * s.frame), held = e->evaluate(13 * s.frame);
+  // One path object while the clip runs and after it.
+  EXPECT_EQ(geometry(early, fixed).points, bent(1));
+  EXPECT_EQ(early.nodes[fixed].geometry.path, mid.nodes[fixed].geometry.path);
+  EXPECT_EQ(early.nodes[fixed].geometry.path, held.nodes[fixed].geometry.path);
+  // The others move: by the clip's progress (0.2, then 0.5), by the scene's seconds.
+  EXPECT_EQ(geometry(early, by_progress).points, bent(0.2));
+  EXPECT_EQ(geometry(mid, by_progress).points, bent(0.5));
+  EXPECT_NE(early.nodes[by_progress].geometry.path, mid.nodes[by_progress].geometry.path);
+  EXPECT_EQ(geometry(early, by_time).points, bent(FrameGrid::seconds(4 * s.frame)));
+  EXPECT_EQ(geometry(mid, by_time).points, bent(FrameGrid::seconds(7 * s.frame)));
+}
+
 TEST(Warp, OverlappingWarpsOfOneNodeConflict) {
   Package s;
   const auto one = s.frames(10), two = s.frames(10);
