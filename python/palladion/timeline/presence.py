@@ -246,9 +246,9 @@ class PresenceMixin:
         from palladion import expr as X
 
         placements.sort(key=lambda p: p[0])  # stable: in the tree's order
+        placed = {id(p[1]) for p in placements}  # whatever order the tree visits a morph and its source in
         backs = sum(1 for p in placements if p[2] == "back")
         ranks: dict[int, list] = {}  # node id -> (rank, event, source whose rank it takes at its instant)
-        latest: dict[int, int] = {}
         nodes: dict[int, Node] = {}
         tops, low = backs, backs
         k = 0
@@ -261,19 +261,30 @@ class PresenceMixin:
                     j += 1
                 low -= j - k
                 for i, (_, m, _, e) in enumerate(placements[k:j]):
-                    latest[id(m)] = low + i
                     nodes[id(m)] = m
                     ranks.setdefault(id(m), []).append((low + i, e, None))
                 k = j
                 continue
-            src = how if isinstance(how, Node) and id(how) in latest else None
-            r = latest[id(src)] if src is not None else tops
-            if src is None:
+            src = how if isinstance(how, Node) and id(how) in placed else None
+            if src is None:  # a placement at the top
+                r = tops
                 tops += 1
-            latest[id(n)] = r
+            else:  # a morph's target: its source's rank at the hand-off, resolved below
+                r = None
             nodes[id(n)] = n
             ranks.setdefault(id(n), []).append((r, ev, src))
             k += 1
+
+        def fixed(src, seen=()):
+            """The one rank a source ever has, or None where time decides it."""
+            if src is None or len(ranks[id(src)]) != 1 or id(src) in seen:
+                return None
+            r, _, s2 = ranks[id(src)][0]
+            return r if s2 is None else fixed(s2, (*seen, id(src)))
+
+        for nid, writes in ranks.items():  # a target whose source has one rank takes it
+            ranks[nid] = [(fixed(src), ev, None) if src is not None and fixed(src) is not None else (r, ev, src)
+                          for r, ev, src in writes]
         if all(len(v) == 1 for v in ranks.values()):
             return
         z = {}
@@ -299,7 +310,8 @@ class PresenceMixin:
                 key = ("before", None) if ev is None else self.canonical(ev)
                 by_instant.pop(key, None)
                 by_instant[key] = (r, ev, src)
-            n.z_index = float(offset(nid) + next(iter(by_instant.values()))[0])
+            first = next(iter(by_instant.values()))[0]
+            n.z_index = float(offset(nid) + (first if first is not None else 0))
             for r, ev, src in by_instant.values():  # every timed placement steps, its tree order whatever the time
                 if ev is None:
                     continue
@@ -307,7 +319,7 @@ class PresenceMixin:
                 point = ev.interval.start if ev.which == "start" else ev.interval.end
                 step = self.core.beat(0, label="placement", site=ev.item.site)
                 self.core.constrain(point, step.start, lo=0, hi=0, label="placement", site=ev.item.site)
-                if src is not None and len(ranks[id(src)]) > 1:
+                if src is not None:
                     # a morph's target takes the rank its source has at the hand-off, which time decides
                     shift = float(offset(nid) - offset(id(src)))
                     n.progress("z_index", lambda p, cur, src=src, shift=shift: (src.read("z_index", 0, captured=True)
@@ -336,9 +348,15 @@ class PresenceMixin:
         t = Tracker(label=f"presence of {_name(node)}")
         t.site = node.site  # its provenance is the node's, whichever line asked for the wire
         t.value = (1.0 if present else 0.0, 0.0)
-        self.presence_trackers.append(t)
+        # the author's predicate in a tracker of its own, so a suspension freezes it alone
+        # and presence stays live
         holds = authored if authored.type == X.Type.Bool else X.logical_not(X.eq(authored, 0.0))
-        node.visible = X.where(X.logical_and(holds, t.read("value", 0) > 0.5), 1.0, 0.0)
+        pred = Tracker(label=f"visibility of {_name(node)}")
+        pred.site = node.site
+        pred.value = (X.where(holds, 1.0, 0.0), 0.0)
+        self.predicates[id(node)] = pred
+        self.presence_trackers.extend([t, pred])
+        node.visible = X.where(X.logical_and(pred.read("value", 0) > 0.5, t.read("value", 0) > 0.5), 1.0, 0.0)
         return t, "value", (1.0, 0.0), (0.0, 0.0)
 
     def write_presence(self, target: tuple, evs: list, removed: bool) -> None:

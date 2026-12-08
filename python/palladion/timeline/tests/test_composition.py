@@ -203,7 +203,7 @@ def test_placing_again_a_node_whose_z_index_is_an_expression_is_refused() -> Non
 
 
 @pytest.mark.parametrize("case", ["again", "after removal", "z_index", "to back", "tree order", "batch to back",
-                                  "timed placements", "morph hand-off"])
+                                  "timed placements", "morph hand-off", "morph before its source"])
 def test_the_engine_paints_in_the_order_of_latest_placement(pld_ir, case) -> None:
     from palladion.theme.colors import BLUE, GREEN, RED
 
@@ -238,6 +238,10 @@ def test_the_engine_paints_in_the_order_of_latest_placement(pld_ir, case) -> Non
         s.add(g, b)
         s.timeline = TL.Parallel(Show(r).at(3.0), Show(g).at(2.0), Show(r).at(1.0))
         want = {15: "gb", 45: "gbr", 75: "bgr", 105: "brg"}
+    elif case == "morph before its source":  # g takes r's slot, whatever the order the tree visits them in
+        s.add(b)
+        s.timeline = TL.Parallel(Morphish(r, g).at(3.0), Show(b).at(2.0), Show(r).at(1.0))
+        want = {15: "b", 45: "br", 75: "br", 135: "bg"}
     else:  # g takes r's rank at the hand-off (2 s), not the rank r takes later in the tree (at 5 s)
         s.add(r, b)
         s.timeline = TL.Parallel(Show(r).at(5.0), Morphish(r, g).at(1.0))

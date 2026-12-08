@@ -37,7 +37,7 @@ from palladion.core import timing as T
 
 from .animation import Animation, Change, Hold, Item, Parallel, Sequential, TimePoint
 from .composition import AnimationGroup, Succession, _finish_of
-from .presence import PresenceMixin, _name
+from .presence import PresenceMixin, _Event, _name
 
 INT64_MAX = T.INT64_MAX
 
@@ -84,7 +84,8 @@ class Compiler(PresenceMixin):
             self._index(self.root_item, None, 0)
         self.intervals: dict[int, T.Interval] = {}
         self.cues: dict[tuple, T.Cue] = {}
-        self.brief: set[int] = set()  # intervals of a fixed length under a frame, which may solve to none
+        self.brief: set[int] = set()  # intervals of a fixed length that rounds to no frames
+        self.predicates: dict[int, Node] = {}  # node id -> the tracker of its authored visibility predicate
         self.writers: dict[tuple, list] = {}  # (node id, property) -> the items that write it
         self.freezes: list = []  # (item, node, property, interval): a followed property its animation holds
         self.order = 0  # the timeline's order of events, for paint slots
@@ -143,12 +144,12 @@ class Compiler(PresenceMixin):
         self.core.timeline = iv
         self.pins()
         self.emit_leaves()
-        self.freeze_unwritten()
         self._check_stretches()
         self.presence_items: list = []
         self.presence_trackers: list = []
         self._walk_presence(root, None)
         self.presence()
+        self.freeze_unwritten()  # after presence: a frozen visibility predicate is the author's, not presence
         self.never_on_screen()
         self.trackers()
 
@@ -197,7 +198,7 @@ class Compiler(PresenceMixin):
         kind = a.length if length is None else length
         if kind[0] == "fixed":
             iv = self.core.beat(kind[1], label=label, site=a.site)
-            if T.to_flicks(kind[1]) < self.core.frame:  # may solve to no frames
+            if int(self.core.frame_offset(T.to_flicks(kind[1]))) == 0:  # rounds to no frames
                 self.brief.add(id(iv))
             return iv
         _, lo, hi = kind
@@ -434,46 +435,78 @@ class Compiler(PresenceMixin):
 
     # -- clips ---------------------------------------------------------------------------
     # -- updater suspension (AD7): Manim's `suspend_mobject_updating` ---------------------
+    # While an animation that suspends updating plays, the properties of its frozen nodes
+    # whose authored value follows an expression stop following it: a clip the animation
+    # writes there is released (V1's `Clip.release`: from its end the expression is back,
+    # as Manim's `finish` resumes updating with `update(0)`), and a followed property it
+    # does not write is held at its start value by a released clip. Under the default
+    # frame clock ("exact") a freeze lasts the animation's own interval. An interval
+    # guaranteed to solve to no frames (a fixed length that rounds to 0) writes nothing on
+    # a followed property: the expression overrides it at once. Not frozen: `z_index`
+    # (paint ranks are written there), and of `visible` only the author's predicate, never
+    # presence.
     def frozen(self, item: Item) -> list[Node]:
         """The nodes whose followed properties `item` suspends while it plays: its subjects'
         families' when it suspends updating; a group's, the whole group's (Manim's
-        `AnimationGroup.begin` suspends its group), less its Succession members' (their own
-        leaves, each suspending from its start to its hand-off)."""
+        `AnimationGroup.begin` suspends its group), less every Succession's members at any
+        depth (their own leaves, each suspending from its start to its hand-off)."""
         if isinstance(item, AnimationGroup) and not isinstance(item, Succession):
             if not item.suspend_mobject_updating:
                 return [n for a in item.animations if not isinstance(a, Succession) for n in self.frozen(a)]
             from palladion.mobject.handle import family_nodes
 
-            return family_nodes([m for a in item.animations if not isinstance(a, Succession)
-                                 for m in a.mobjects], type(item).__name__)
+            return family_nodes(_unsequenced(item), type(item).__name__)
         return list(item.subjects()) if item.suspend_mobject_updating else []
 
     def released(self, node: Node, prop: str, interval) -> bool | None:
-        """Whether the animation being compiled writes `node.prop` as a released clip: the
-        property follows an expression and the animation suspends it, so the expression
-        resumes at the clip's end (V1's `Clip.release`). None where the clip is not
-        written at all: an interval that may solve to no frames, whose write the
-        expression overrides at once (Manim's `finish` resumes updating with `update(0)`)."""
-        if self.current is None or not _follows(node, prop) or not any(n is node for n in self.frozen(self.current)):
+        """Whether the animation being compiled writes `node.prop` as a released clip (see
+        above); None where it writes nothing there (an interval of no frames)."""
+        if self.current is None or prop == "z_index" or not _follows(node, prop) \
+                or not any(n is node for n in self.frozen(self.current)):
             return False
         return None if id(interval) in self.brief else True
 
     def freeze_unwritten(self) -> None:
-        """Holds, over each suspending leaf's interval, the followed properties of its frozen
-        nodes that it does not write: one released clip of the value at its start. Left out
-        where another item writes the property and the tree does not order the two (the
-        clips could overlap): there the property follows its expression meanwhile."""
+        """Holds the followed properties a suspending leaf's frozen nodes have and it does
+        not write, planned over all leaves together so each property has one writer at any
+        instant: leaves the tree does not order against one another, starting at one
+        instant, share one released hold over the union of their intervals (to the latest
+        end); a hold is left out where an author's clip of the property is not ordered
+        against it, or where unordered leaves do not provably start together (the property
+        follows its expression meanwhile, a named difference)."""
+        def ordered(x, y):
+            return self._before(x, y) or self._before(y, x)
+
+        plan: dict[tuple, tuple] = {}  # (target id, property) -> (target, property, [(item, interval)])
         for item, iv in self.suspending:
             if id(iv) in self.brief:
                 continue
             for n in self.frozen(item):
                 for prop in _followed(n):
-                    others = [w for w in self.writers.get((id(n), prop), ()) if w is not item]
-                    if any(w is item for w in self.writers.get((id(n), prop), ())) or any(
-                            not (self._before(w, item) or self._before(item, w)) for w in others):
+                    if prop == "z_index":
                         continue
-                    self.current = item
-                    self._exprs(n.progress(prop, lambda p, *cur: cur, during=iv, release=True, site=item.site))
+                    writers = self.writers.get((id(n), prop), ())
+                    if any(w is item for w in writers) or any(not ordered(w, item) for w in writers):
+                        continue
+                    target, tprop = (self.predicates[id(n)], "value") if prop == "visible" and \
+                        id(n) in self.predicates else (n, prop)
+                    plan.setdefault((id(target), tprop), (target, tprop, []))[2].append((item, iv))
+        for target, tprop, holds in plan.values():
+            for cluster in _clusters(holds, lambda x, y: not ordered(x[0], y[0])):
+                self.current = cluster[0][0]
+                site = cluster[0][0].site
+                if len(cluster) == 1:
+                    during = cluster[0][1]
+                else:
+                    starts = {self.canonical(_Event(1.0, iv, "start", item, 0)) for item, iv in cluster}
+                    if len(starts) > 1:
+                        continue
+                    during = self.core.beat(0, min=0, max=T.Flicks(INT64_MAX), weight=0, label="suspension",
+                                            site=site)
+                    self.core.constrain(cluster[0][1].start, during.start, lo=0, hi=0, label="suspension", site=site)
+                    for _, iv in cluster:  # the latest end: the earliest solve puts it there
+                        self.core.constrain(iv.end, during.end, lo=0, label="suspension", site=site)
+                self._exprs(target.progress(tprop, lambda p, *cur: cur, during=during, release=True, site=site))
         self.current = None
 
     def change(self, c: Change, interval) -> None:
@@ -598,6 +631,26 @@ class Compiler(PresenceMixin):
                 self.change(Change(c.node, c.prop, g.member_value(k, span, c), finish=_finish_of(c),
                                    stretches=c.stretches), iv)
         self.current = None
+
+
+def _unsequenced(g: AnimationGroup) -> list:
+    """The handles a group's members animate, less those of a Succession at any depth."""
+    out = []
+    for a in g.animations:
+        if isinstance(a, Succession):
+            continue
+        out.extend(_unsequenced(a) if isinstance(a, AnimationGroup) else a.mobjects)
+    return out
+
+
+def _clusters(xs: list, linked) -> list[list]:
+    """`xs` split into the connected groups of `linked`, each in the order of `xs`."""
+    groups: list[list] = []
+    for x in xs:
+        joined = [g for g in groups if any(linked(x, y) for y in g)]
+        merged = [y for g in joined for y in g] + [x]
+        groups = [g for g in groups if not any(g is j for j in joined)] + [merged]
+    return [sorted(g, key=lambda y: next(i for i, z in enumerate(xs) if z is y)) for g in groups]
 
 
 def _follows(node: Node, prop: str) -> bool:

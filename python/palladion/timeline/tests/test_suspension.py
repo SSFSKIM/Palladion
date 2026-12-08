@@ -142,3 +142,56 @@ def test_an_animation_that_does_not_suspend_updating_writes_no_release() -> None
     s.add(a, b)
     s.timeline = TL.Sequential(Follow(a))
     assert releases(s, a, P.Translation) == [] and releases(s, a, P.Opacity) == [False]
+
+
+# -- suspension spans planned together ------------------------------------------------------------
+def test_two_animations_of_a_followed_object_in_a_parallel_hold_it_once(pld_ir) -> None:
+    a, b = pair()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(TL.Parallel(keyed(a.animate(run_time=0.5).set_fill(opacity=0.5), "f"),
+                                           keyed(a.animate.set_stroke(opacity=0.5), "w")),
+                               keyed(b.animate(rate_func=linear).shift(C.RIGHT), "b1"))
+    assert releases(s, a, P.Translation) == [True]
+    got = centres(pld_ir, s, a, b, (10, 20, 29, 45), "w", "b1", spans={"suspension": (0, 30)})
+    # held over the union of the two (to 1 s), then above b again
+    near(got, {10: (3.5, 1.75), 20: (3.5, 1.75), 29: (3.5, 1.75), 45: (4.0, 1.75)})
+
+
+def test_a_succession_nested_two_groups_deep_is_left_to_its_own_leaves(pld_ir) -> None:
+    a, b = pair()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    inner = TL.AnimationGroup(TL.Succession(a.animate(run_time=0.5).set_fill(opacity=0.5)))
+    s.timeline = TL.AnimationGroup(inner, b.animate(rate_func=linear).shift(C.RIGHT), key="g")
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+
+
+def test_a_frozen_visibility_predicate_leaves_presence_live(pld_ir) -> None:
+    from palladion import mobject as M
+
+    t = M.ValueTracker(1)
+    a, b = pair()
+    a.node.visible = t.value > 0.5  # an authored predicate that follows the tracker
+
+    class Hide(Animation):
+        def removes(self):
+            return list(self.mobjects)
+
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Parallel(a.animate(run_time=2).set_fill(opacity=0.5), Hide(b, a, run_time=1))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    assert [len(pld_ir.entities(f)) for f in (15, 29, 30, 45)] == [2, 2, 0, 0]
+
+
+def test_a_brief_animation_that_may_take_a_frame_keeps_its_released_clip() -> None:
+    a, b = pair()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(a.animate(run_time=0.025).shift(C.LEFT))
+    assert releases(s, a, P.Translation) == [True]
+    s.timeline = TL.Sequential(a.animate(run_time=0.01).shift(C.LEFT))
+    assert releases(s, a, P.Translation) == []
