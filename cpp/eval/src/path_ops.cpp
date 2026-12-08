@@ -6,6 +6,7 @@
 #include <mutex>
 #include <stdexcept>
 
+#include "palladion/curve/warp.h"
 #include "palladion/eval/validate.h"
 
 namespace palladion::eval {
@@ -181,6 +182,31 @@ EvaluatedPath evaluated_path(const S::PathData& data) {
   return p;
 }
 
-EvaluatedPath apply_warp(const EvaluatedPath&, const Mat4&, const WarpMap&, bool) { return {}; }
+EvaluatedPath apply_warp(const EvaluatedPath& start, const Mat4& m, const WarpMap& map, bool smooth_handles) {
+  // The 2D affine of the node's transform into its embedding, the x and y rows of the matrix
+  // (scene_impl.h's affine2): X = a x + c y + e, Y = b x + d y + f.
+  const double a = m[0], b = m[1], c = m[4], d = m[5], e = m[12], f = m[13];
+  const double det = a * d - b * c;
+  EvaluatedPath out;
+  // A transform that cannot be inverted has no way back from the embedding: no geometry.
+  if (det == 0 || !std::isfinite(det)) return out;
+  out.complete = start.complete;
+  curve::PathD in{start.verbs, start.points};
+  for (std::size_t k = 0; k + 1 < in.points.size(); k += 2) {
+    const double x = in.points[k], y = in.points[k + 1];
+    in.points[k] = a * x + c * y + e;
+    in.points[k + 1] = b * x + d * y + f;
+  }
+  curve::PathD warped = curve::warp(in, map, smooth_handles);
+  // Back by the inverse of the same affine: with no transform, the warped points themselves.
+  for (std::size_t k = 0; k + 1 < warped.points.size(); k += 2) {
+    const double x = warped.points[k] - e, y = warped.points[k + 1] - f;
+    warped.points[k] = (d * x - c * y) / det;
+    warped.points[k + 1] = (a * y - b * x) / det;
+  }
+  out.verbs = std::move(warped.verbs);
+  out.points = std::move(warped.points);
+  return out;
+}
 
 }  // namespace palladion::eval
