@@ -398,22 +398,44 @@ def _affine(draw) -> np.ndarray:
     return np.array([[m[0], m[2], m[4]], [m[1], m[3], m[5]], [0.0, 0.0, 1.0]])
 
 
-def _engine_points(pld_ir, frame: int, local: np.ndarray) -> np.ndarray:
+def _draws(pld_ir, frame: int) -> list:
     import json
     import subprocess
 
     out = subprocess.run([pld_ir.exe, "snapshot", str(pld_ir.tmp / "scene.pldn"), "--frame", str(frame)],
                          capture_output=True, text=True, check=True)
-    (draw,) = json.loads(out.stdout)["overlay"]["steps"][0]["draws"]
-    h = np.c_[local[:, :2], np.ones(len(local))]
-    return (h @ _affine(draw).T)[:, :2]
+    return json.loads(out.stdout)["overlay"]["steps"][0]["draws"]
+
+
+def engine_agrees(pld_ir, pl: Played, drawn: list, frames) -> None:
+    """The engine's draws (in paint order, one per handle of `drawn`) map each path's
+    local points to frame units; one affine map V of the scene's, fitted at frame 0,
+    carries the model's points onto the engine's at every frame given (f32: 2e-4)."""
+    def engine(frame):
+        draws = _draws(pld_ir, frame)
+        assert len(draws) == len(drawn)
+        out = []
+        for d, h in zip(draws, drawn, strict=True):
+            loc = pl.local[id(h)]
+            out.append((np.c_[loc[:, :2], np.ones(len(loc))] @ _affine(d).T)[:, :2])
+        return np.concatenate(out)
+
+    def model(frame):
+        return np.concatenate([pl.points(h, frame)[:, :2] for h in drawn])
+
+    m0 = model(0)
+    V, *_ = np.linalg.lstsq(np.c_[m0, np.ones(len(m0))], engine(0), rcond=None)
+    for frame in frames:
+        want = model(frame)
+        np.testing.assert_allclose(engine(frame), np.c_[want, np.ones(len(want))] @ V, atol=2e-4,
+                                   err_msg=f"frame {frame}")
 
 
 def test_the_engine_evaluates_a_chain_of_changes_as_the_model_does(pld_ir) -> None:
     sq = square(at=(1.0, 0.5))
     sq.set_fill(RED, opacity=1.0).set_stroke(width=0)
     other = square(at=(-3.0, -2.0)).set_stroke(opacity=0.0)  # read, not drawn
-    anims = [sq.animate.scale(2), sq.animate(run_time=0.5).rotate(math.pi / 3).shift(C.LEFT),
+    anims = [sq.animate.scale(2), sq.animate(run_time=0.5).rotate(math.pi / 3).scale(1.5).shift(C.LEFT),
              sq.animate(rate_func=linear).next_to(other, C.UP)]
     s = TL.Scene(fps=30)
     s.add(other, sq)
@@ -421,21 +443,39 @@ def test_the_engine_evaluates_a_chain_of_changes_as_the_model_does(pld_ir) -> No
         a.key = f"a{k}"
     s.timeline = TL.Sequential(*anims)
     p = pld_ir.build(s)
-    if "SCHEMA_MEMBER_UNIMPLEMENTED" in p.stderr:
-        pytest.skip("this pld-ir predates V1 M3's progress clips and captured reads")
     assert p.returncode == 0, p.stderr
     pl = Played(s, "a0", "a1", "a2").watch(sq, other)
-    local = pl.local[id(sq)]
-    # the engine's draw maps path-local points to frame units: one affine map V of the
-    # scene's, found at frame 0, carries the model's points onto the engine's at every frame
-    model0 = pl.points(sq, 0)[:, :2]
-    eng0 = _engine_points(pld_ir, 0, local)
-    X = np.c_[model0, np.ones(len(model0))]
-    V, *_ = np.linalg.lstsq(X, eng0, rcond=None)
-    for frame in (7, 15, 30, 38, 45, 52, 60, 75):
-        got = _engine_points(pld_ir, frame, local)
-        want = np.c_[pl.points(sq, frame)[:, :2], np.ones(len(local))] @ V
-        np.testing.assert_allclose(got, want, atol=2e-4, err_msg=f"frame {frame}")
+    engine_agrees(pld_ir, pl, [sq], (7, 15, 30, 38, 45, 52, 60, 75))
+
+
+def test_the_engine_evaluates_a_lagged_group_as_the_model_does(pld_ir) -> None:
+    a, b = square(), square(at=(2.0, 0.0))
+    for h in (a, b):
+        h.set_fill(RED, opacity=1.0).set_stroke(width=0)
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    g = TL.LaggedStart(a.animate.shift(C.UP), b.animate.scale(0.5).rotate(0.4), lag_ratio=0.5, key="g")
+    s.timeline = g
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    pl = Played(s, "g").watch(a, b)
+    engine_agrees(pld_ir, pl, [a, b], (5, 15, 22, 30, 40, 45))
+
+
+def test_the_engine_evaluates_a_trackers_relative_changes_as_the_model_does(pld_ir) -> None:
+    t = M.ValueTracker(1, key="t")
+    sq = square()
+    sq.set_fill(RED, opacity=1.0).set_stroke(width=0)
+    sq.shift(C.RIGHT * t.get_value())
+    s = TL.Scene(fps=30)
+    s.add(sq)
+    s.timeline = TL.Sequential(t.animate(rate_func=linear, key="i0").increment_value(2),
+                               t.animate(key="i1").increment_value(-1))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    pl = Played(s, "i0", "i1").watch(sq, t)
+    engine_agrees(pld_ir, pl, [sq], (10, 30, 40, 60))
+    np.testing.assert_allclose(pl.points(sq, 60), pl.local[id(sq)] + 2.0 * C.RIGHT, atol=1e-12)
 
 
 def test_a_member_an_animated_add_adopts_is_on_screen_from_the_pose_not_from_frame_0() -> None:
