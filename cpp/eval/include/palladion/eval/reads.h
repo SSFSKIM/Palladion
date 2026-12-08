@@ -106,17 +106,29 @@ std::size_t step_index(std::uint32_t node, EvalStep::Kind kind, schema::Property
 std::optional<ReadGraph> read_graph(const schema::ScenePackage& package, const Graph& graph,
                                     ir::Diagnostics& diagnostics);
 
-/// The nodes whose evaluated state can change node `node`'s points, style or
-/// transform: its ancestors, and every node a read in its own or its ancestors'
-/// values targets (base values, every clip on its tracks, its geometry's
-/// expressions; captured reads included), a box read reaching its target's whole
-/// subtree; and so on from each node reached, transitively. Sorted, unique, without
-/// `node`. A closed loop of nodes is no error here (a capture looks only backwards,
-/// and a node may read itself); a cycle of live reads between evaluation steps is:
-/// EXPR_READ_CYCLE, as read_graph reports it, and nothing. PACKAGE_INVALID, and
-/// nothing, for a node or a read target out of range.
-std::optional<std::vector<std::uint32_t>> nodes_reached(const schema::ScenePackage& package, std::uint32_t node,
-                                                        ir::Diagnostics& diagnostics);
+/// The nodes whose evaluated state can change a node's points, style or transform,
+/// prepared once per package. From a node: its ancestors, and every node a read in
+/// its own or its ancestors' values targets (base values, every clip on its tracks,
+/// its geometry's expressions; captured reads included), a box read reaching its
+/// target's whole subtree; and so on from each node reached, transitively.
+class NodeReach {
+ public:
+  /// The package's reach, its expressions and reads checked as the build's
+  /// validation does (facts_through_reads: read entries, Read leaves and parent
+  /// order; PACKAGE_INVALID) and its live reads free of a cycle between evaluation
+  /// steps (read_graph: EXPR_READ_CYCLE); nothing, with the diagnostics, otherwise.
+  /// A loop of nodes is no error (a capture looks only backwards, and a node may
+  /// read itself).
+  static std::optional<NodeReach> of(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
+
+  /// What `node` (an index below the package's node count) reaches: sorted, unique,
+  /// without `node`.
+  std::vector<std::uint32_t> reached(std::uint32_t node) const;
+
+ private:
+  std::vector<std::int32_t> parent_;
+  std::vector<std::vector<std::uint32_t>> targets_;  // per node: what its values' reads target
+};
 
 /// A node's path geometry in local units, for box reads: verbs and x, y per point.
 struct LocalPath {

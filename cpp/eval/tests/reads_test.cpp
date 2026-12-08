@@ -1,7 +1,7 @@
 // Reads (C3 AD6, reads.h) on packages built through the build's stages: a tracker
 // driving another node through a read; both binding times carried through reads; the
 // cycle check; world and box reads, an ancestor's layout origin included; keys under
-// a whole-frame shift; the nodes a node's state can depend on (nodes_reached).
+// a whole-frame shift; the nodes a node's state can depend on (NodeReach).
 #include <gtest/gtest.h>
 
 #include <numbers>
@@ -328,7 +328,9 @@ void progress(Package& s, std::uint32_t node, P property, std::uint32_t interval
 }
 
 std::optional<std::vector<std::uint32_t>> reached(Package& s, std::uint32_t node, ir::Diagnostics& d) {
-  return nodes_reached(s.pack(), node, d);
+  const auto r = NodeReach::of(s.pack(), d);
+  if (!r) return std::nullopt;
+  return r->reached(node);
 }
 
 TEST(NodesReached, AncestorsAndWhatTheirValuesRead) {
@@ -387,9 +389,43 @@ TEST(NodesReached, ACycleOfLiveReadsIsRefused) {
   ir::Diagnostics d;
   EXPECT_FALSE(reached(s, c, d));
   EXPECT_TRUE(d.contains("EXPR_READ_CYCLE")) << messages(d);
-  ir::Diagnostics e;
-  EXPECT_FALSE(reached(s, 99, e));
-  EXPECT_TRUE(e.contains("PACKAGE_INVALID")) << messages(e);
+}
+
+TEST(NodesReached, AMalformedPackageIsInvalid) {
+  // An expression reading entry 1 of a table of one; a parent that does not precede
+  // its child (out of range). Refused as the build refuses them, never read.
+  {
+    Package s;
+    const auto a = s.group(), b = s.group();
+    s.t().root = s.frames(10);
+    (void)read(s, b, C::Property, 0, P::Opacity);
+    s.base(a, P::Opacity, expr({s.b.read(1).id}));
+    ir::Diagnostics d;
+    EXPECT_FALSE(NodeReach::of(s.pack(), d));
+    EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+  }
+  for (bool reads : {false, true}) {
+    Package s;
+    const auto a = s.group(), b = s.group();
+    s.t().root = s.frames(10);
+    if (reads) s.base(a, P::Opacity, expr({read(s, b, C::Property, 0, P::Opacity).id}));
+    s.pkg->composition->nodes[b]->parent = 7;
+    ir::Diagnostics d;
+    EXPECT_FALSE(NodeReach::of(s.pack(), d)) << reads;
+    EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+  }
+}
+
+TEST(NodesReached, WithoutReadsAncestorsOnly) {
+  Package s;
+  const auto g = s.group();
+  const auto m = s.group(g), other = s.group();
+  s.t().root = s.frames(10);
+  ir::Diagnostics d;
+  const auto r = NodeReach::of(s.pack(), d);
+  ASSERT_TRUE(r) << messages(d);
+  EXPECT_EQ(r->reached(m), (std::vector<std::uint32_t>{0, g}));
+  EXPECT_EQ(r->reached(other), std::vector<std::uint32_t>{0});
 }
 
 }  // namespace

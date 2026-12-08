@@ -44,8 +44,9 @@
 // their own start.
 //
 // An instant t has three states, in Manim's order (C3 AD7, captures.h). S1, the left
-// limit: every clip that ends at t at its end value, and every clip that starts at
-// t left out, zero-length steps included. S2, the steps applied: S1 with the
+// limit: every clip that ends at t at its end value (a released clip is already
+// absent there: the hold or base under it shows), and every clip that starts at t
+// left out, zero-length steps included. S2, the steps applied: S1 with the
 // zero-length steps at t applied, in the order of what they read. S3, what a frame
 // shows: S2 with the clips of positive length that start at t active. A clip left
 // out leaves an absolute property at its current value and adds nothing on the
@@ -179,7 +180,15 @@ class SceneEvaluator {
   /// instant before what starts there is active (the track-semantics paragraph
   /// above), for every node at once, no reading clip left out. Pure and thread-safe,
   /// as evaluate is, on the evaluator's own runtime inputs.
-  EvaluatedScene evaluate_in(std::int64_t t, InstantState state) const;
+  ///
+  /// A package may hold two writers of a property that neither comes before,
+  /// zero-length steps at one instant, where no frame and no reader the build knows
+  /// shows their hold; this state may. Each property whose value here is such a
+  /// hold is added to `diagnostics` as AMBIGUOUS_PREDECESSOR, naming the node (its
+  /// id, and its index in the message) and both clips; its value is then one of the
+  /// two. Nothing is added for a property this state does not hold that way. The
+  /// caller refuses what depends on a property reported.
+  EvaluatedScene evaluate_in(std::int64_t t, InstantState state, ir::Diagnostics& diagnostics) const;
 
   /// The times of a frame's shutter steps: step s of n opens at
   /// frame_start(frame) + floor(s * frame length / n), so the steps spread evenly

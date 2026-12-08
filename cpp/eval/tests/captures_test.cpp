@@ -1404,6 +1404,14 @@ struct Instant {
   }
 };
 
+/// evaluate_in, expecting no tie reported.
+EvaluatedScene in_state(const SceneEvaluator& e, std::int64_t t, InstantState st) {
+  ir::Diagnostics d;
+  EvaluatedScene out = e.evaluate_in(t, st, d);
+  EXPECT_TRUE(d.items().empty()) << t << messages(d);
+  return out;
+}
+
 TEST(Instant, TheStatesBeforeActivation) {
   Instant i;
   auto built = build(i.s);
@@ -1411,8 +1419,8 @@ TEST(Instant, TheStatesBeforeActivation) {
   auto e = evaluator(*built);
   ASSERT_TRUE(e);
   const std::int64_t t = Instant::at * i.s.frame;
-  const EvaluatedScene left = e->evaluate_in(t, InstantState::LeftLimit);
-  const EvaluatedScene steps = e->evaluate_in(t, InstantState::StepsApplied);
+  const EvaluatedScene left = in_state(*e, t, InstantState::LeftLimit);
+  const EvaluatedScene steps = in_state(*e, t, InstantState::StepsApplied);
   const EvaluatedScene frame = e->evaluate(t);
   // The step: out of the left limit, in from state 2; the tween starting with it, in
   // the frame only (from the step's value, at progress 0).
@@ -1436,7 +1444,7 @@ TEST(Instant, TheStatesBeforeActivation) {
   const std::int64_t mid = 15 * i.s.frame + 7;
   const EvaluatedScene m = e->evaluate(mid);
   for (InstantState st : {InstantState::LeftLimit, InstantState::StepsApplied}) {
-    const EvaluatedScene x = e->evaluate_in(mid, st);
+    const EvaluatedScene x = in_state(*e, mid, st);
     for (std::uint32_t n = 0; n < m.nodes.size(); ++n) {
       EXPECT_EQ(x.nodes[n].properties, m.nodes[n].properties) << n;
       EXPECT_EQ(x.nodes[n].world, m.nodes[n].world) << n;
@@ -1466,7 +1474,7 @@ TEST(Instant, TheSameInAnyOrderAndOnThreads) {
   auto first = evaluator(*built);
   ASSERT_TRUE(first);
   std::vector<EvaluatedScene> expect;
-  for (const auto& [t, st] : asks) expect.push_back(first->evaluate_in(t, st));
+  for (const auto& [t, st] : asks) expect.push_back(in_state(*first, t, st));
   // A fresh evaluator, asked in a shuffled order, frames between.
   std::vector<std::size_t> order(asks.size());
   for (std::size_t k = 0; k < order.size(); ++k) order[k] = k;
@@ -1476,7 +1484,7 @@ TEST(Instant, TheSameInAnyOrderAndOnThreads) {
   ASSERT_TRUE(shuffled);
   for (std::size_t k : order) {
     (void)shuffled->evaluate(asks[k].first);
-    EXPECT_TRUE(same_scene(shuffled->evaluate_in(asks[k].first, asks[k].second), expect[k])) << k;
+    EXPECT_TRUE(same_scene(in_state(*shuffled, asks[k].first, asks[k].second), expect[k])) << k;
   }
   // Four threads on one fresh evaluator, interleaved, from the end down.
   auto threaded = evaluator(*built);
@@ -1486,10 +1494,67 @@ TEST(Instant, TheSameInAnyOrderAndOnThreads) {
   for (std::size_t w = 0; w < 4; ++w)
     pool.emplace_back([&, w] {
       for (std::size_t k = asks.size() - 1 - w; k < asks.size(); k -= 4)
-        ok[k] = same_scene(threaded->evaluate_in(asks[k].first, asks[k].second), expect[k]);
+        ir::Diagnostics d;  // EXPECT is not used off the main thread
+        ok[k] = same_scene(threaded->evaluate_in(asks[k].first, asks[k].second, d), expect[k]) && d.items().empty();
     });
   for (std::thread& th : pool) th.join();
   for (std::size_t k = 0; k < asks.size(); ++k) EXPECT_TRUE(ok[k]) << k;
+}
+
+TEST(Instant, ATieTheStateHoldsIsReported) {
+  // Two steps set a's opacity at 10 (0.2, 0.6) under a tween starting there: frames
+  // show the tween, so the package builds; S2 at 10 holds the tie, S1 does not, nor
+  // does S2 at another instant. b, untied, is never reported.
+  Package s;
+  const auto a = s.group(), b = s.group();
+  const auto z1 = s.elastic(0), z2 = s.elastic(0), run = s.frames(10);
+  s.t().root = s.seq({s.frames(10), s.par({z1, z2, run}), s.frames(5)});
+  s.tween(a, P::Opacity, z1, constant({0.2}), constant({0.2}));
+  s.tween(a, P::Opacity, z2, constant({0.6}), constant({0.6}));
+  s.tween(a, P::Opacity, run, constant({1}), constant({0}));
+  s.tween(b, P::Opacity, run, constant({1}), constant({0}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const std::int64_t t = 10 * s.frame;
+  ir::Diagnostics d;
+  const EvaluatedScene x = e->evaluate_in(t, InstantState::StepsApplied, d);
+  ASSERT_EQ(d.items().size(), 1u) << messages(d);
+  EXPECT_TRUE(d.contains("AMBIGUOUS_PREDECESSOR"));
+  EXPECT_EQ(d.items()[0].node_id, built->container->package()->composition()->nodes()->Get(a)->id());
+  EXPECT_NE(messages(d).find("(node " + std::to_string(a) + ")"), std::string::npos) << messages(d);
+  const double v = x.nodes[a][P::Opacity][0];
+  EXPECT_TRUE(v == 0.2 || v == 0.6) << v;
+  (void)in_state(*e, t, InstantState::LeftLimit);
+  (void)in_state(*e, 5 * s.frame, InstantState::StepsApplied);
+  (void)in_state(*e, 20 * s.frame, InstantState::LeftLimit);
+}
+
+TEST(Instant, ATieAReleasedClipUncoversIsReported) {
+  // A released tween on a's opacity over [0, 10), two steps at 2 under it, a step at
+  // 10. Frames show the tie nowhere (the tween spans 2, the step supersedes at 10),
+  // and no end reads a there. S1 at 10: the tween has released and the step has not
+  // started, so the tie shows; S2 at 10 sees the step.
+  Package s;
+  const auto a = s.group();
+  const auto r = s.frames(10), z1 = s.elastic(0), z2 = s.elastic(0), z3 = s.elastic(0);
+  s.t().root = s.seq({s.par({r, s.seq({s.frames(2), s.par({z1, z2})})}), z3, s.frames(5)});
+  s.tween(a, P::Opacity, r, constant({1}), constant({0.5}));
+  release(s, a, P::Opacity, 0);
+  s.tween(a, P::Opacity, z1, constant({0.2}), constant({0.2}));
+  s.tween(a, P::Opacity, z2, constant({0.3}), constant({0.3}));
+  s.tween(a, P::Opacity, z3, constant({0.7}), constant({0.7}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  ir::Diagnostics d;
+  (void)e->evaluate_in(10 * s.frame, InstantState::LeftLimit, d);
+  EXPECT_EQ(d.items().size(), 1u) << messages(d);
+  EXPECT_NE(messages(d).find("left limit"), std::string::npos) << messages(d);
+  EXPECT_DOUBLE_EQ(in_state(*e, 10 * s.frame, InstantState::StepsApplied).nodes[a][P::Opacity][0], 0.7);
+  EXPECT_DOUBLE_EQ(in_state(*e, 5 * s.frame, InstantState::LeftLimit).nodes[a][P::Opacity][0], 0.75);
 }
 
 }  // namespace

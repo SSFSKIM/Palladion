@@ -1505,8 +1505,38 @@ const FrameGrid& SceneEvaluator::grid() const { return impl_->grid; }
 std::int64_t SceneEvaluator::duration() const { return impl_->duration; }
 std::span<const double> SceneEvaluator::inputs() const { return impl_->inputs; }
 EvaluatedScene SceneEvaluator::evaluate(std::int64_t flicks) const { return impl_->evaluate(flicks); }
-EvaluatedScene SceneEvaluator::evaluate_in(std::int64_t t, InstantState state) const {
-  return impl_->evaluate(t, Activation{t, nullptr, state == InstantState::LeftLimit});
+EvaluatedScene SceneEvaluator::evaluate_in(std::int64_t t, InstantState state,
+                                           ir::Diagnostics& diagnostics) const {
+  const Impl& e = *impl_;
+  const Activation activation{t, nullptr, state == InstantState::LeftLimit};
+  // A hold this state selects with a tie (ClipIndex::Selection::tie). K1.i's
+  // same-value relaxation, when it lands, applies here too.
+  const auto* nodes = e.pkg->composition()->nodes();
+  const auto* tracks = e.pkg->composition()->tracks();
+  for (std::size_t k = 0; k < e.tracks.size(); ++k) {
+    const TrackEval& tr = e.tracks[k];
+    const ClipIndex::Selection sel =
+        tr.index.select(tr.clips, t, [&](std::uint32_t c) { return activation.leaves_out(tr.clips[c]); });
+    if (sel.active >= 0 || sel.tie < 0) continue;
+    const S::Node& n = *nodes->Get(tr.node);
+    std::string name = n.type_name() ? n.type_name()->str() : "node";
+    if (n.key()) name += "[" + n.key()->str() + "]";
+    const PropertyInfo* info = property_info(tr.property);
+    ir::Diagnostic& diag = diagnostics.add(
+        ir::code("AMBIGUOUS_PREDECESSOR"),
+        name + " (node " + std::to_string(tr.node) + ")." + std::string(info ? info->name : "?") + ": clips " +
+            std::to_string(sel.held) + " and " + std::to_string(sel.tie) +
+            " set it at the same instant and neither comes first, and the " +
+            (state == InstantState::LeftLimit ? "left limit" : "state with the steps applied") + " at " +
+            std::to_string(t) + " Flicks holds their value.");
+    diag.node_id = n.id();
+    if (const auto* p = tracks->Get(std::uint32_t(k))->clips()->Get(std::uint32_t(sel.tie))->provenance()) {
+      if (p->file()) diag.file = p->file()->str();
+      diag.line = p->line();
+    }
+    diag.time_start = t;
+  }
+  return e.evaluate(t, activation);
 }
 
 std::vector<std::int64_t> SceneEvaluator::step_times(std::int64_t frame, std::uint32_t shutter_steps) const {
