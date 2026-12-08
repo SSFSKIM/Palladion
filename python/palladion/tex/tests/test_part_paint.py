@@ -217,10 +217,7 @@ def test_an_equation_with_a_held_selection_pickles(fake) -> None:
 
 
 def test_an_unpickled_equation_reads_what_was_added_to_it(fake) -> None:
-    """Covers the read only. Not covered, and owned by the kernel's pickle hooks: the
-    held-handles record keeps the original node ids after loading (a departure is then
-    not found: a dropped mobject is not converted, a glyph's removal is not refused), and
-    loading an equation held in a cycle with an owner raises."""
+    """The read; the departures and the cycle with an owner are the next two tests."""
     import math
     import pickle
     from palladion.theme import RIGHT
@@ -232,3 +229,36 @@ def test_an_unpickled_equation_reads_what_was_added_to_it(fake) -> None:
         eq.stretch(2, 0)
         eq.rotate(math.pi / 4)
     assert math.isclose(loaded.width, parent.width, rel_tol=1e-9) and parent.width > bare.width + 0.5
+
+
+def test_an_unpickled_number_finds_what_leaves_it(fake) -> None:
+    """The kernel's held record survives a pickle: a mobject set_value drops is converted
+    as it leaves, and a part's glyph removed from it is refused."""
+    import pickle
+    from palladion.theme import RIGHT
+    d = Integer(12)
+    d.add(VMobject().set_points_as_corners([(3, 0, 0), (4, 0, 0)]))
+    d.shift(RIGHT)
+    loaded = pickle.loads(pickle.dumps(d))
+    tick = loaded.submobjects[-1]
+    drawn = tick.get_center().copy()
+    loaded.set_value(34)
+    assert all(m is not tick for m in loaded.submobjects)
+    assert abs(tick.get_center()[0] - drawn[0]) < 1e-9
+    again = pickle.loads(pickle.dumps(Integer(12)))
+    import pytest
+    with pytest.raises((ValueError, TypeError)):
+        again[0].remove(again[0][0])
+
+
+def test_a_number_held_in_a_cycle_with_an_owner_pickles(fake) -> None:
+    import pickle
+    from palladion.mobject import InWorld
+    d = Integer(12)
+    world = InWorld(d)
+    loaded = pickle.loads(pickle.dumps(d))
+    assert loaded.get_value() == 12 and len(loaded) == 2
+    part, number = pickle.loads(pickle.dumps((d[0], d)))
+    assert part._equation is number and number.get_value() == 12
+    number.set_value(7)
+    assert number.get_value() == 7 and world is not None

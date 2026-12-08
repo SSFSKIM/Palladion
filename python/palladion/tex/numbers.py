@@ -44,11 +44,6 @@ Recorded and not fixed (review of M2):
   equation, does not take the copy's later whole-equation paint on its own reported
   record, as the original's selections take the original's (the copied glyphs it
   selects are painted);
-- a pickled number is not one the kernel settles correctly after loading, in two ways
-  owned by the kernel's pickle hooks: its record of held handles keeps the original
-  node ids (a mobject dropped by `set_value` is not converted on leaving, and a part's
-  glyph removed from it is not refused), and loading a number held in a cycle with an
-  owner (`InWorld(d)`, or `(d[0], d)` together) raises before the members are restored;
 - a `set_value` reached again from inside its own rebuild (a subclass's `_place`
   calling it) breaks the rebuild's guard; no author's code reaches it.
 """
@@ -253,6 +248,8 @@ class DecimalNumber(SingleStringMathTex):
         new parts while they are detached; the change of the tree is then made at once.
         Only that change can still refuse (an owner above it, or the conversion of what
         was added as it leaves), and then the number is put back as it was."""
+        # Refused first, as the kernel's add_background_rectangle still raises: this waits for
+        # V4's BackgroundRectangle and the kernel's method on a later branch.
         if self.include_background_rectangle:
             raise NotImplementedError(f"{type(self).__name__}.set_value with include_background_rectangle: "
                                       "BackgroundRectangle is built by V4; until then set the value without it")
