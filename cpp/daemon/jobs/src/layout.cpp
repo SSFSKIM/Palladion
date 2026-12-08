@@ -1,43 +1,82 @@
-// The build's layout stage (C1 FD3, gate K9.b): flex and grid containers solved by the
-// typesetting library's layout (Y6, PLD_TS_LAYOUT) at key poses, written to `baked.layout`.
+// The build's layout stage (C1 FD3, gate K9.b; extended by C3's layout child, V8): flex and
+// grid containers solved by the typesetting library's layout (Y6, PLD_TS_LAYOUT) at key poses,
+// written to `baked.layout`.
 //
-// What K9.b lays out, and what it leaves to C3's layout child (V8):
-// - An item is a box: its rest extent, before its own authored transform (package.fbs's
-//   LayoutBox), so the item's scale and rotation do not count. A Text or Equation's box is
-//   its typeset box (width by height + depth, the origin at its baseline's left end); a
-//   Path2D with a PathData source has the bounds of its control points, strokes not
-//   included, as the evaluator's bounds are; a nested flex or grid container is laid out in
-//   the same tree. Text is not re-set at a solved width (one tree has one em, and items
-//   carry their own font sizes), so a box carries no baseline: align "baseline", and any
-//   other kind of item, is LAYOUT_UNSUPPORTED.
-// - Coordinates: the request's em is one frame unit. A container's border box is centred
-//   on its local origin; an item's box (`min`, `max`) and `origin` (where its local origin
-//   falls) are in its container's local coordinates, y up. A root container (one whose
-//   parent is not a container) is placed by its own authored transform and has no box.
-// - Key poses: frame 0, then every frame at which a container's sized inputs (gap,
-//   padding, column_gap, row_gap) take a new value: they are Values that may depend on
-//   time (a runtime input cannot reach them: the validator refuses it at a baked sink), so
-//   the stage evaluates them at the start of every frame. Items' sizes do not change in
-//   K9.b. A flex container has no main-axis size in the IR, so it sizes to its items and
-//   `wrap` never wraps: the stage warns FLEX_WRAP_NO_WIDTH. Every pose is solved in one counted call to the library. A pose's boxes step at
-//   its frame; motion between poses is V8's declared span (C3 Z6), not this stage's. An
-//   item's box is written at a pose only where it differs from the item's previous one.
+// What an item is (layout_items.cpp). An item of a container takes the box of its extent under
+// its measured linear part, R * Rz(angle) * S in PropertyId's composition order, each of
+// Rotation, Angle and Scale at its base value where that value's binding time is Constant
+// (the validator's analysis of the expression graph, for an expression) and the identity
+// otherwise: a scale or turn that is an expression of time or of a runtime input acts on top of
+// the layout and takes no room. The extent is projected onto the container's plane (x and y).
+// Translation is never measured: a base translation offsets the item from its slot. `min` and
+// `max` are that box and `origin` is where the item's local origin falls in it, so the
+// evaluator's placement (the parent, a translation by `origin`, then the node's own transform
+// about its local origin) puts the measured extent exactly on the box. (A text's ink is not its
+// typeset box: glyphs reach past it, as past a CSS line box.)
+// - A Text or Equation whose measured linear part is a uniform, positive scale s within the
+//   typesetting interface's range (2^-16 to 2^16; the identity included) is set at its own
+//   scale: its typeset box (width by height + depth, the origin at the left end of its first
+//   baseline, in frame units: em times TextStyle.font_size) times s, with its first baseline.
+//   Under any other measured linear part (a turn, a stretch, a mirror, a scale out of range) it
+//   is a sized box: its typeset box as the typeset stage set it, through the linear part, and
+//   it has no baseline of its own. Either way the text is not set again: its TypesetResult is
+//   the typeset stage's.
+// - A Path2D with a PathData source: its control points through the linear part, strokes not
+//   included, as the evaluator's bounds are. Its own points only, as in K9's stage: a path
+//   item's children are drawn but not measured (a Group measures its subtree).
+// - A Group: one box over its subtree. Each node beneath it is taken under its own constant
+//   base transform, translation included (inside the group it is position), composed down the
+//   tree, then under the group's measured linear part. A Path2D with path data contributes its
+//   control points (and its children theirs), a Text or Equation its typeset box (its Glyph
+//   children draw inside it), a nested Group its own subtree; a Glyph, Tracker or audio stem
+//   contributes nothing. Anything else beneath a group (a container, a curve without path
+//   data, 3D content) is refused, naming the group and the node.
+// - A nested flex or grid container is laid out in the same tree, centred on its own origin.
+// - Anything else is LAYOUT_UNSUPPORTED, naming the node.
+// - Alignment: align "baseline" aligns typeset items on their first baselines (stated to the
+//   library as a sized box's first baseline, PLD_TS_NODE_BASELINE), and a box without one by
+//   its bottom edge, as CSS synthesizes one. `LayoutBox.baseline` is a typeset item's first
+//   baseline and `min.y` for any other item, a nested container included. The library aligns
+//   a nested container by its first baseline in a preliminary layout, which can differ from
+//   the one of its final layout (palladion_typeset.h, PldTsLayoutBox: an inner row that wraps,
+//   a stretched container whose content is justified away from its start). Nothing a package
+//   states today can make them differ: nothing has a width to wrap at, and a row aligned on
+//   baselines stretches none of its items. The limit's fixture comes with those members.
+//
+// What a typeset item is not yet. Every item is a sized box: the library sets no text in the
+// layout (one counted call per build for the stage, FD3), since nothing can wrap a text until a
+// container or an item has a width. A typeset leaf of the layout (version 5's leaf at its own
+// scale) would add nothing here and would move today's boxes: its content comes back rounded
+// at its scale in single precision, and CSS stretches a box with no size of its own in a
+// stretched column or a grid cell. The leaf is for the text that wraps at a solved width.
+//
+// Coordinates: the request's em is one frame unit. A container's border box is centred on its
+// local origin; an item's box (`min`, `max`) and `origin` are in its container's local
+// coordinates, y up. A root container (one whose parent is not a container) is placed by its
+// own authored transform and has no box.
+//
+// Key poses: frame 0, then every frame at which a container's sized inputs (gap, padding,
+// column_gap, row_gap) take a new value: they are Values that may depend on time (a runtime
+// input cannot reach them: the validator refuses it at a baked sink), so the stage evaluates
+// them at the start of every frame. Items' sizes do not change over time: only constant base
+// values are measured. A flex container has no main-axis size in the IR, so it sizes to its
+// items and `wrap` never wraps: the stage warns FLEX_WRAP_NO_WIDTH. Every pose of every root
+// container is solved in one counted call to the library. A pose's boxes step at its frame;
+// motion between poses is V8's declared span (C3 Z6), not this stage's. An item's box is
+// written at a pose only where it differs from the item's previous one.
 #include <algorithm>
-#include <cmath>
 #include <cstdio>
 #include <deque>
-#include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
-#include <flatbuffers/flatbuffers.h>
-
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/time.h"
+#include "layout_items.h"
 #include "typeset_call.h"
 
 namespace palladion::daemon::jobs {
@@ -46,12 +85,8 @@ namespace S = palladion::schema;
 
 namespace {
 
-// An item's box in em (= frame units), and where its local origin sits from the box's
-// top-left corner (x right, y down).
-struct Extent {
-  double w = 0, h = 0, ox = 0, oy = 0;
-  bool text = false;
-};
+using layout::at_node;
+using layout::Extent;
 
 // A sized input of a container: a constant, or output `slot` of the swept program.
 struct Input {
@@ -84,6 +119,7 @@ const char* align_css(S::FlexAlign a) {
     case S::FlexAlign::Center: return "center";
     case S::FlexAlign::End: return "flex-end";
     case S::FlexAlign::Stretch: return "stretch";
+    case S::FlexAlign::Baseline: return "baseline";
     default: return "flex-start";
   }
 }
@@ -118,18 +154,6 @@ std::string container_css(const Container& c, double a, double b) {
 
 std::string item_css(const Extent& e) {
   return "width: " + em(e.w) + "; height: " + em(e.h) + "; flex-shrink: 0";
-}
-
-ir::Diagnostic& at_node(ir::Diagnostics& d, const S::ScenePackage& pkg, std::uint32_t i, std::string message) {
-  const S::Node* n = pkg.composition()->nodes()->Get(i);
-  const std::string name = n->type_name() ? n->type_name()->str() : "node";
-  ir::Diagnostic& x = d.add(ir::code("LAYOUT_UNSUPPORTED"), name + " (node " + std::to_string(i) + "): " + message);
-  x.node_id = n->id();
-  if (const S::Provenance* p = n->provenance()) {
-    if (p->file()) x.file = p->file()->str();
-    x.line = p->line();
-  }
-  return x;
 }
 
 // One solved pose of one root container: the request's nodes and their package nodes.
@@ -178,12 +202,6 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       c.wrap = f->wrap();
       c.align = f->align();
       c.justify = f->justify();
-      if (c.align == S::FlexAlign::Baseline) {
-        at_node(d, pkg, i,
-                "align=\"baseline\" is not laid out yet: an item enters the layout as a box, which carries no "
-                "baseline; align the items \"end\" (or \"start\") instead");
-        ok = false;
-      }
       if (c.wrap)
         at_node(d, pkg, i, "wrap=True has no effect: the container has no width to wrap at, so it sizes to its items")
             .code = &ir::code("FLEX_WRAP_NO_WIDTH");
@@ -207,41 +225,24 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   for (std::uint32_t i = 1; i < count; ++i)
     if (const int p = nodes->Get(i)->parent(); p >= 0) children[std::uint32_t(p)].push_back(i);
 
+  // The package's expression graph, built here once for whatever the stage evaluates.
+  std::optional<eval::Graph> graph_store;
+  auto graph = [&]() -> const eval::Graph& {
+    if (!graph_store) graph_store = eval::from_schema(pkg.composition()->expr());
+    return *graph_store;
+  };
+
   // Items' extents.
-  std::map<std::uint32_t, const S::TypesetResult*> typeset;
-  if (pkg.baked() && pkg.baked()->typeset())
-    for (const S::TypesetResult* t : *pkg.baked()->typeset()) typeset[t->node()] = t;
+  layout::Items items(build, graph);
   std::vector<Extent> extent(count);
-  for (const Container& c : containers) {
+  for (const Container& c : containers)
     for (const std::uint32_t i : children[c.node]) {
-      const S::Node* n = nodes->Get(i);
-      Extent& e = extent[i];
       if (container_of[i] >= 0) continue;
-      if (auto t = typeset.find(i); t != typeset.end()) {
-        e.w = t->second->width();
-        e.h = t->second->height() + t->second->depth();
-        e.oy = t->second->height();
-        e.text = true;
-      } else if (const S::Path2D* p = n->kind_as_Path2D(); p && p->source_as_PathResource() &&
-                                                           p->source_as_PathResource()->data()) {
-        const std::uint32_t r = p->source_as_PathResource()->data()->index();
-        const auto* data = r < build.resource_count() ? flatbuffers::GetRoot<S::PathData>(build.resource(r).data())
-                                                      : nullptr;
-        double x0 = INFINITY, y0 = INFINITY, x1 = -INFINITY, y1 = -INFINITY;
-        if (data && data->points())
-          for (std::uint32_t k = 0; k + 1 < data->points()->size(); k += 2) {
-            x0 = std::min(x0, data->points()->Get(k)), x1 = std::max(x1, data->points()->Get(k));
-            y0 = std::min(y0, data->points()->Get(k + 1)), y1 = std::max(y1, data->points()->Get(k + 1));
-          }
-        if (x0 <= x1) e = {x1 - x0, y1 - y0, -x0, y1, false};
-      } else {
-        at_node(d, pkg, i,
-                "a layout item is a Text, an Equation, a Path with path data, or a flex or grid container; this "
-                "kind is not laid out yet: wrap it in one of those, or place it by its transform outside the container");
+      if (std::optional<Extent> e = items.measure(i, d))
+        extent[i] = *e;
+      else
         ok = false;
-      }
     }
-  }
   if (!ok) return false;
 
   // Key poses: frame 0 and every frame at which a swept input changes.
@@ -249,8 +250,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   std::vector<std::vector<double>> values(1);
   if (!outputs.empty()) {
     std::string error;
-    const eval::Graph graph = eval::from_schema(pkg.composition()->expr());
-    std::optional<eval::Program> program = eval::Program::compile(graph, outputs, 0, 0, error);
+    std::optional<eval::Program> program = eval::Program::compile(graph(), outputs, 0, 0, error);
     if (!program) {
       at_node(d, pkg, containers.front().node, "a container's gap or padding does not compile: " + error);
       return false;
@@ -262,7 +262,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       frames = std::max<std::int64_t>(1, solved->Get(pkg.composition()->timing()->root())->end());
     std::vector<double> v(outputs.size());
     for (std::int64_t f = 0; f < frames; ++f) {
-      program->evaluate(eval::Point{eval::FrameGrid::seconds(grid.frame_start(f)), {}, {}}, v);
+      program->evaluate(eval::Point{eval::FrameGrid::seconds(grid.frame_start(f)), {}, {}, {}}, v);
       if (f == 0) {
         values[0] = v;
       } else if (v != values.back()) {
@@ -290,7 +290,11 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
         const std::uint32_t me = std::uint32_t(t.nodes.size());
         t.nodes.push_back(node);
         t.parent.push_back(parent);
-        ln.push_back(PldTsLayoutNode{parent, PldTsStr{s.data(), s.size()}, nullptr});
+        PldTsLayoutNode& l = ln.emplace_back(PldTsLayoutNode{parent, PldTsStr{s.data(), s.size()}, nullptr, 0, 0, 0});
+        if (container_of[node] < 0 && extent[node].baseline) {
+          l.flags = PLD_TS_NODE_BASELINE;
+          l.baseline = float(extent[node].oy);
+        }
         if (const int c = container_of[node]; c >= 0) {
           for (const std::uint32_t k : children[node]) {
             if (container_of[k] >= 0) {
@@ -348,7 +352,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       } else {
         const Extent& e = extent[node];
         box->origin = std::make_unique<S::Vec2>(x0 + e.ox, top - e.oy);
-        box->baseline = e.text ? top - e.oy : y0;
+        box->baseline = e.baseline ? top - e.oy : y0;
       }
       if (const S::LayoutBoxT* prev = last[node];
           prev && prev->min->x() == box->min->x() && prev->min->y() == box->min->y() &&

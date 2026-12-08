@@ -1,0 +1,246 @@
+// What an item of a flex or grid container is: layout.cpp's header comment states the rule.
+#include "layout_items.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include <flatbuffers/flatbuffers.h>
+
+#include "palladion/eval/expr_program.h"
+#include "palladion/eval/properties.h"
+
+namespace palladion::daemon::jobs::layout {
+
+namespace S = palladion::schema;
+
+namespace {
+
+// The range of a typeset item's own scale: the typesetting interface's leaf scale (version 5,
+// PLD_TS_NODE_SCALE), 2^-16 to 2^16.
+constexpr double kMinScale = 1.0 / 65536, kMaxScale = 65536;
+
+}  // namespace
+
+ir::Diagnostic& at_node(ir::Diagnostics& d, const S::ScenePackage& pkg, std::uint32_t i, std::string message) {
+  const S::Node* n = pkg.composition()->nodes()->Get(i);
+  const std::string name = n->type_name() ? n->type_name()->str() : "node";
+  ir::Diagnostic& x = d.add(ir::code("LAYOUT_UNSUPPORTED"), name + " (node " + std::to_string(i) + "): " + message);
+  x.node_id = n->id();
+  if (const S::Provenance* p = n->provenance()) {
+    if (p->file()) x.file = p->file()->str();
+    x.line = p->line();
+  }
+  return x;
+}
+
+// x' = m[r][0] x + m[r][1] y + m[r][2] z + m[r][3] for rows x, y, z.
+struct Items::Affine {
+  double m[3][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};
+
+  // True when a point of the plane z = 0 lands on itself in x and y, which is all the layout
+  // reads: such a point is taken as it is, with no arithmetic that could touch its last bit.
+  bool planar_identity() const {
+    return m[0][0] == 1 && m[0][1] == 0 && m[0][3] == 0 && m[1][0] == 0 && m[1][1] == 1 && m[1][3] == 0;
+  }
+  Affine operator*(const Affine& b) const {
+    Affine r;
+    for (int i = 0; i < 3; ++i)
+      for (int j = 0; j < 4; ++j) {
+        double v = j == 3 ? m[i][3] : 0;
+        for (int k = 0; k < 3; ++k) v = v + m[i][k] * b.m[k][j];
+        r.m[i][j] = v;
+      }
+    return r;
+  }
+};
+
+struct Items::Bounds {
+  double x0 = INFINITY, y0 = INFINITY, x1 = -INFINITY, y1 = -INFINITY;
+  void add(const Affine& a, double x, double y) {
+    if (a.planar_identity()) return put(x, y);
+    put(a.m[0][0] * x + a.m[0][1] * y + a.m[0][3], a.m[1][0] * x + a.m[1][1] * y + a.m[1][3]);
+  }
+  void put(double x, double y) {
+    x0 = std::min(x0, x), x1 = std::max(x1, x);
+    y0 = std::min(y0, y), y1 = std::max(y1, y);
+  }
+  // The box, with the origin (the point the transform took the local origin to, here (0, 0))
+  // measured from its top-left corner. An empty extent is a point at the origin.
+  Extent extent() const {
+    Extent e;
+    if (x0 <= x1) e = {x1 - x0, y1 - y0, -x0, y1, false};
+    return e;
+  }
+};
+
+Items::Items(ir::PackageBuild& build, std::function<const eval::Graph&()> graph)
+    : build_(build), pkg_(build.view()), graph_(std::move(graph)) {
+  const auto* nodes = pkg_.composition()->nodes();
+  children_.resize(nodes->size());
+  typeset_.resize(nodes->size(), nullptr);
+  for (std::uint32_t i = 1; i < nodes->size(); ++i)
+    if (const int p = nodes->Get(i)->parent(); p >= 0) children_[std::uint32_t(p)].push_back(i);
+  if (pkg_.baked() && pkg_.baked()->typeset())
+    for (const S::TypesetResult* t : *pkg_.baked()->typeset())
+      if (t->node() < typeset_.size()) typeset_[t->node()] = t;
+}
+
+// A property's base value where its binding time is Constant, and the value it holds unset
+// otherwise (an expression of time, a runtime input or a read acts on top of the layout and
+// takes no room). An expression's binding time is the validator's analysis of the graph.
+std::array<double, 4> Items::base(std::uint32_t node, S::PropertyId id) {
+  const eval::PropertyInfo& info = *eval::property_info(id);
+  std::array<double, 4> v = info.unset;
+  const S::Node* n = pkg_.composition()->nodes()->Get(node);
+  const S::Property* prop = nullptr;
+  if (n->properties())
+    for (const S::Property* p : *n->properties())
+      if (p->id() == id) prop = p;
+  if (prop == nullptr) return v;
+  if (const S::Constant* c = prop->value_as_Constant()) {
+    if (c->values())
+      for (std::uint32_t k = 0; k < info.components && k < c->values()->size(); ++k) v[k] = c->values()->Get(k);
+  } else if (const S::ExprRef* r = prop->value_as_ExprRef(); r && r->outputs()) {
+    const eval::Graph& graph = graph_();
+    if (!facts_) {
+      std::string error;
+      const auto* inputs = pkg_.runtime_inputs();
+      facts_ = eval::validate(graph, inputs ? inputs->size() : 0, error);
+    }
+    std::vector<std::uint32_t> outputs;
+    for (const std::uint32_t o : *r->outputs()) {
+      if (o >= facts_->size()) return info.unset;  // an invalid graph has no facts
+      const eval::NodeFacts& f = (*facts_)[o];
+      if (f.has_time || f.has_runtime_input || f.has_read || f.free || f.params) return info.unset;
+      outputs.push_back(o);
+    }
+    std::string error;
+    const std::optional<eval::Program> program = eval::Program::compile(graph, outputs, 0, 0, error);
+    if (!program) return info.unset;
+    std::vector<double> out(outputs.size());
+    program->evaluate(eval::Point{}, out);
+    for (std::size_t k = 0; k < info.components && k < out.size(); ++k) v[k] = out[k];
+  }
+  return v;
+}
+
+// T * R * Rz(angle) * S of the node's constant base values (T only when asked for), with the
+// evaluator's arithmetic (cpp/eval/src/scene.cpp, local_transform).
+Items::Affine Items::transform(std::uint32_t node, bool translation) {
+  const auto q = eval::unit_quaternion(base(node, S::PropertyId::Rotation));
+  const double angle = base(node, S::PropertyId::Angle)[0];
+  const auto s = base(node, S::PropertyId::Scale);
+  const double x = q[0], y = q[1], z = q[2], w = q[3];
+  const double r[3][3] = {
+      {1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)},
+      {2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)},
+      {2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)},
+  };
+  const double c = std::cos(angle), sn = std::sin(angle);
+  const double rz[3][3] = {{c, -sn, 0}, {sn, c, 0}, {0, 0, 1}};
+  Affine a;
+  for (int row = 0; row < 3; ++row)
+    for (int col = 0; col < 3; ++col) {
+      double v = 0;
+      for (int k = 0; k < 3; ++k) v = v + (r[row][k] * rz[k][col]);
+      a.m[row][col] = v * s[std::size_t(col)];
+    }
+  if (translation) {
+    const auto t = base(node, S::PropertyId::Translation);
+    for (int row = 0; row < 3; ++row) a.m[row][3] = t[std::size_t(row)];
+  }
+  return a;
+}
+
+const S::PathData* Items::path_data(const S::Node& n) const {
+  const S::Path2D* p = n.kind_as_Path2D();
+  if (!p || !p->source_as_PathResource() || !p->source_as_PathResource()->data()) return nullptr;
+  const std::uint32_t r = p->source_as_PathResource()->data()->index();
+  if (r >= build_.resource_count()) return nullptr;
+  return flatbuffers::GetRoot<S::PathData>(build_.resource(r).data());
+}
+
+// Adds what `node`, under `to_item` (its transform into the item's measured frame), contributes
+// to the extent of Group item `item`; false, with the refusal added, for a node of a kind the
+// layout cannot measure.
+bool Items::contribute(std::uint32_t item, std::uint32_t node, const Affine& to_item, Bounds& b,
+                       ir::Diagnostics& d) {
+  const S::Node& n = *pkg_.composition()->nodes()->Get(node);
+  bool ok = true;
+  auto down = [&] {
+    for (const std::uint32_t k : children_[node]) ok = contribute(item, k, to_item * transform(k, true), b, d) && ok;
+  };
+  switch (n.kind_type()) {
+    case S::NodeKind::Group: down(); return ok;
+    case S::NodeKind::Text:
+    case S::NodeKind::Equation:
+      if (const S::TypesetResult* t = typeset_[node]) {  // its Glyph children draw inside this box
+        for (const double x : {0.0, t->width()})
+          for (const double y : {-t->depth(), t->height()}) b.add(to_item, x, y);
+        return true;
+      }
+      break;
+    case S::NodeKind::Path2D:
+      if (const S::PathData* data = path_data(n)) {
+        if (data->points())
+          for (std::uint32_t k = 0; k + 1 < data->points()->size(); k += 2)
+            b.add(to_item, data->points()->Get(k), data->points()->Get(k + 1));
+        down();
+        return ok;
+      }
+      break;
+    case S::NodeKind::Glyph:
+    case S::NodeKind::Tracker:
+    case S::NodeKind::AudioStemNode:
+      return true;  // nothing drawn of its own
+    default: break;
+  }
+  const bool container = n.kind_type() == S::NodeKind::FlexContainer || n.kind_type() == S::NodeKind::GridContainer;
+  at_node(d, pkg_, item,
+          "a Group is laid out as one box over the paths with path data, texts and groups beneath it, and node " +
+              std::to_string(node) + " beneath it is of kind " + S::EnumNameNodeKind(n.kind_type()) +
+              (container ? ", a container, whose size is the layout's to solve" : "") +
+              ": make that node an item of its own, or place the group by its transform outside the container");
+  return false;
+}
+
+std::optional<Extent> Items::measure(std::uint32_t node, ir::Diagnostics& d) {
+  const S::Node& n = *pkg_.composition()->nodes()->Get(node);
+  const Affine m = transform(node, false);  // the measured linear part
+  if (const S::TypesetResult* t = typeset_[node]) {
+    const double s = m.m[0][0];
+    if (m.m[0][1] == 0 && m.m[1][0] == 0 && m.m[1][1] == s && s >= kMinScale && s <= kMaxScale) {
+      // Set at its own scale: its typeset box, scaled, with its baseline.
+      Extent e;
+      e.w = t->width() * s;
+      e.h = (t->height() + t->depth()) * s;
+      e.oy = t->height() * s;
+      e.baseline = true;
+      return e;
+    }
+    Bounds b;  // a sized box: the box of its transformed extent, with no baseline
+    for (const double x : {0.0, t->width()})
+      for (const double y : {-t->depth(), t->height()}) b.add(m, x, y);
+    return b.extent();
+  }
+  if (const S::PathData* data = path_data(n)) {
+    Bounds b;
+    if (data->points())
+      for (std::uint32_t k = 0; k + 1 < data->points()->size(); k += 2)
+        b.add(m, data->points()->Get(k), data->points()->Get(k + 1));
+    return b.extent();
+  }
+  if (n.kind_type() == S::NodeKind::Group) {
+    Bounds b;
+    bool ok = true;
+    for (const std::uint32_t k : children_[node]) ok = contribute(node, k, m * transform(k, true), b, d) && ok;
+    if (!ok) return std::nullopt;
+    return b.extent();
+  }
+  at_node(d, pkg_, node,
+          "a layout item is a Text, an Equation, a Path with path data, a Group of those, or a flex or grid "
+          "container, and this kind is not laid out yet: place it by its transform outside the container");
+  return std::nullopt;
+}
+
+}  // namespace palladion::daemon::jobs::layout
