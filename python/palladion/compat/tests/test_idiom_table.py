@@ -120,6 +120,23 @@ def test_a_hook_is_diagnosed_where_its_class_is_used():
     type("Helper", (Scene,), {"setup": lambda self: None})().setup()
 
 
+def test_a_scene_that_builds_itself_in_construct_is_a_valid_static_scene():
+    """Only a scene defining `construct` that reaches the hand-over empty (no node
+    added, no timeline) is Manim's way in; one whose `__init__` builds it is content."""
+
+    class Built(Scene):
+        def __init__(self):
+            super().__init__()
+            self.construct()
+
+        def construct(self):
+            self.add(VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0), (1, 1, 0)]))
+
+    Built().to_wire()
+    empty = type("Empty", (Scene,), {"construct": lambda self: None})()
+    _raises(lambda: empty.to_wire(), "scene.timeline = Sequential(")
+
+
 def test_a_subclass_that_writes_its_own_clips_may_keep_a_hooks_name():
     """A port of Manim's code (V5's animations) may name what it computes as Manim does:
     an animation that writes its own clips (`emit`) is the SDK's, whatever else it defines."""

@@ -224,8 +224,10 @@ class Scene:
     def to_wire(self) -> bytes:
         from palladion.narration.narration import UnboundSpeech
 
-        # A Manim scene class handed over with its body in `construct` and no timeline.
-        idioms.hook_in_use(self, "Scene", unless=lambda cls: self.timeline is not None)
+        # A Manim scene class handed over with its body in `construct`, empty: nothing added
+        # and no timeline (a scene whose own code ran `construct` and added content is content).
+        idioms.hook_in_use(self, "Scene", unless=lambda cls: (self.timeline is not None or bool(self._handles)
+                                                              or bool(self.core.root.children)))
         unbound = [n for n in self.narrations if not n.bound]
         if unbound:
             raise UnboundSpeech(unbound)
