@@ -420,6 +420,10 @@ struct Elapsed {
     s.constrain(cue_at(s.cue("after", (lead + length) * s.frame)), start(after), 0, 0);
     // Value has two components: Param 3 is the elapsed seconds.
     progress(s, y, P::Value, run, {s.b.param(1) + s.b.param(3), s.b.param(2)});
+    // A square at the tracker's value, so that frames (and keys) show it.
+    const auto a = s.path(0, unit_square());
+    s.base(a, P::FillOpacity, constant({1}));
+    s.base(a, P::Translation, expr({read(s, y, C::Property, 0, P::Value).id, s.b.constant(0).id, s.b.constant(0).id}));
   }
 };
 
