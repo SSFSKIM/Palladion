@@ -72,3 +72,13 @@ def test_a_scene_with_no_timeline_puts_the_trackers_it_reads_on_it() -> None:
     s = TL.Scene(fps=30)
     s.add(square().shift(C.RIGHT * M.ValueTracker(2).value))
     s.to_wire()
+
+
+def test_an_edit_of_a_parent_alone_checks_only_the_parent() -> None:
+    a, b = square(), square(at=(2.0, 0.0))
+    taken(b)
+    a.add(b)  # a's member b is the timeline's; a is not
+    a.set_fill(RED, family=False)
+    assert a.get_fill_color() == RED
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
+        a.set_fill(RED)
