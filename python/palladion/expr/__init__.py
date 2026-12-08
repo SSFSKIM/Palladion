@@ -221,7 +221,7 @@ class Expr:
             raise TypeError(f"numpy.{ufunc.__name__} ({method}) has no ExprIR form; traced ufuncs: "
                             f"{', '.join(sorted(u.__name__ for u in UFUNCS))}")
         if any(isinstance(x, np.ndarray) and x.ndim > 0 for x in inputs):
-            return np.vectorize(fn, otypes=[object])(*inputs)
+            return np.vectorize(fn, otypes=[object] * ufunc.nout)(*inputs)
         return fn(*inputs)
 
     def __array_function__(self, func, types, args, kwargs):
@@ -365,7 +365,9 @@ def floor_divide(a, b) -> Expr:
     fl = floor(div)
     snapped = where(0.5 < div - fl, fl + 1.0, fl)
     far = where(eq(b, 0.0), q, where(eq(div, 0.0), signed_zero, snapped))
-    return where(logical_and(abs(q) < 2.0 ** 49, abs(b) < math.inf), near, far)
+    # b - b is 0 exactly where b is finite (no infinite constant: f32's error bound would
+    # have none, and the whole expression with it).
+    return where(logical_and(abs(q) < 2.0 ** 49, eq(b - b, 0.0)), near, far)
 
 
 def where(cond, if_true, if_false) -> Expr:
@@ -404,6 +406,7 @@ UFUNCS: dict[np.ufunc, Callable] = {
     np.square: _square,
     np.remainder: mod,  # np.mod is np.remainder; np.fmod (C's sign) is not traced
     np.floor_divide: floor_divide,
+    np.divmod: lambda a, b: (floor_divide(a, b), mod(a, b)),  # divmod(np.float64(5), x) dispatches here
     np.less: lambda a, b: _compare(Op.Lt, a, b),
     np.less_equal: lambda a, b: _compare(Op.Le, a, b),
     np.greater: lambda a, b: _compare(Op.Lt, b, a),

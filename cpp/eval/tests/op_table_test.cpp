@@ -187,6 +187,20 @@ TEST(OpTable, ModDerivativeTakesTheQuotientsFloor) {
   EXPECT_EQ(slope_in_b(-7, 3, -1), 3);
   EXPECT_EQ(slope_in_b(-1e-20, 1, -1), 1);  // r = 1, k = -1
   EXPECT_EQ(slope_in_b(-0x1p-1074, 1, -1), 1);  // the quotient underflows to -0; k is still -1
+  EXPECT_EQ(slope_in_b(0x3p52 + 2, 3, -1), -0x1p52);  // a / b rounds to 2^52 + 1; k is 2^52
+  // A quotient past f64's range: k b' without forming k (2^1010 mod 3 2^-30 is 2^-30).
+  {
+    Dual x[2];
+    x[0].v = 0x1p1010;
+    x[1].v = x[1].d[0] = 0x3p-30;  // b' = b: the tangent is -(a - r)
+    EXPECT_EQ(row.derivative(x, OpContext{}).d[0], -0x1p1010);
+  }
+  // The forced side from fmod: -1 mod 1e20 is 1e20 (rounded), its other side -1.
+  const double rounded[2] = {-1, 1e20};
+  EXPECT_EQ(row.value(rounded, OpContext{}), 1e20);
+  OpContext other;
+  other.side = 1 - row.decide(rounded).side;
+  EXPECT_EQ(row.value(rounded, other), -1);
   const double near[2] = {6.0000001, 3};  // past 2 periods; forced to the far side, k = 1
   const int natural = row.decide(near).side;
   EXPECT_EQ(slope_in_b(near[0], near[1], natural), -2);

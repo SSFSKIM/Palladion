@@ -147,6 +147,8 @@ def test_numpy_functions_trace_faithfully(tmp_path: Path) -> None:
     rng = np.random.default_rng(20261206)
     x, y = E.param(0), E.param(1)
     for ufunc, fn in E.UFUNCS.items():
+        if ufunc.nout > 1:
+            continue  # np.divmod: its outputs are np.floor_divide's and np.remainder's
         bool_in = ufunc in (np.logical_not, np.logical_and, np.logical_or)
         args = (x > 0, y > 0)[: ufunc.nin] if bool_in else (x, y)[: ufunc.nin]
         traced = fn(*args)

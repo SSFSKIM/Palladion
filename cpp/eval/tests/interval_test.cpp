@@ -454,7 +454,8 @@ TEST(Intervals, ModIsExactBetweenMultiples) {
   EXPECT_TRUE(over(mod(x, b.constant(1)), -0.5, -0.0).may_jump);         // reaches zero from below: 0.5 .. 1, then 0
   EXPECT_TRUE(exact(over(mod(x, b.constant(-1)), -0.5, 0.0), -0.5, 0));  // the other side, for b < 0
   EXPECT_TRUE(exact(over(mod(x, b.constant(1)), 0x1p48 + 0.25, 0x1p48 + 0.5), 0.25, 0.5));  // a large quotient
-  EXPECT_TRUE(over(mod(x, b.constant(1)), 0x1p50 + 0.25, 0x1p50 + 0.5).may_jump);  // past 2^50: a period
+  EXPECT_TRUE(exact(over(mod(x, b.constant(3)), 0x3p51 + 1, 0x3p51 + 2), 1, 2));  // near 2^53, exact
+  EXPECT_TRUE(over(mod(x, b.constant(0.5)), 0x1p52, 0x1p52 + 4).may_jump);  // past 2^53: a period
   // Opposite signs: fmod + b rounds to b itself, which the enclosure holds.
   EXPECT_TRUE(over(mod(x, b.constant(1)), -1e-20, -1e-21).contains(1.0));
   EXPECT_TRUE(over(mod(x, b.constant(1)), -1e-20, 0.5).contains(1.0));

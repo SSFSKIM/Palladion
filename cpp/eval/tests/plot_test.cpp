@@ -82,20 +82,34 @@ TEST(PlotBreaks, ModBreaksAtEveryMultiple) {
 }
 
 /// x // 3 as python/palladion/expr's floor_divide builds it from Mod (its near form,
-/// under the select that picks it where |a / b| < 2^49): a step at every multiple of 3,
-/// no other break.
+/// under the select that picks it where |a / b| < 2^49 and b is finite): a step at every
+/// multiple of 3, no other break, and a finite f32 bound away from the steps.
+E floor_divide_near(Builder& b, E x, E d) {
+  const E q = x / d, q0 = floor(q);
+  const E m = b.op(ExprOp::Mod, x, d);
+  const E up = b.op(ExprOp::And, eq(q, q0), lt(abs(d), 2.0 * abs(m)));
+  E near = select(up, q0 - 1.0, q0);
+  near = select(eq(near, b.constant(0)), select(lt(1.0 / q, b.constant(0)), b.constant(-0.0), b.constant(0)), near);
+  const E finite = eq(d - d, b.constant(0));
+  return select(b.op(ExprOp::And, lt(abs(q), b.constant(0x1p49)), finite), near, b.constant(NAN));
+}
+
 TEST(PlotBreaks, FloorDivisionFromModBreaksAtEveryMultiple) {
-  const auto r = breaks(
-      [](Builder& b, E x) {
-        const E d = b.constant(3), q = x / d, q0 = floor(q);
-        const E m = b.op(ExprOp::Mod, x, d);
-        const E up = b.op(ExprOp::And, eq(q, q0), lt(abs(d), 2.0 * abs(m)));
-        E near = select(up, q0 - 1.0, q0);
-        near = select(eq(near, b.constant(0)), select(lt(1.0 / q, b.constant(0)), b.constant(-0.0), b.constant(0)), near);
-        return select(lt(abs(q), b.constant(0x1p49)), near, b.constant(NAN));
-      },
-      -7, 7);
+  const auto r = breaks([](Builder& b, E x) { return floor_divide_near(b, x, b.constant(3)); }, -7, 7);
   expect_breaks_at(r, -7, 7, {-6, -3, 0, 3, 6}, [](double x) { return std::floor(x / 3); }, 1e-6);
+  Builder b;
+  const E x = b.param(0);
+  const E y = floor_divide_near(b, x, b.constant(3));
+  std::string error;
+  const std::uint32_t out[1] = {y.id};
+  auto p = Program::compile(b.graph, out, 1, 0, error);
+  ASSERT_TRUE(p) << error;
+  std::vector<Dual> v(1);
+  std::vector<Err> err(1);
+  const double at[1] = {7};
+  p->bound(Point{0, {}, at}, v, err);
+  EXPECT_EQ(v[0].v, 2);
+  EXPECT_FALSE(err[0].unbounded);
 }
 
 TEST(PlotBreaks, ContinuousFunctionsAreOnePiece) {

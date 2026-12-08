@@ -80,6 +80,10 @@ def test_operators_trace_to_mod() -> None:
     q, r = divmod(x, 3)
     assert r is x % 3 and q is x // 3 and q is np.floor_divide(x, 3)
     assert divmod(3, x)[1] is 3 % x
+    # A NumPy scalar on the left dispatches through np.divmod, np.remainder, np.floor_divide.
+    for left in (np.float64(5), np.int64(5)):
+        assert divmod(left, x) == (5 // x, 5 % x)
+        assert left % x is 5 % x and left // x is 5 // x
     # Reactive: a time-varying value stays a value, never a Python number.
     with pytest.raises(Exception, match="TIME_VARYING_READ|varies with time"):
         float((y * 7) % 3)

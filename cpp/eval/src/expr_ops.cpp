@@ -903,25 +903,40 @@ Decision c_mod(const double* x) {
   const double margin = std::min(near, far) / scale;
   return {near <= far ? 1 : 0, std::isnan(margin) ? kInf : margin};
 }
-// A forced side that is the natural one gives the natural value bit for bit.
+// A forced side that is the natural one gives the natural value bit for bit. The other
+// side is formed from fmod's exact value with one rounding, fmod + j b, j the natural
+// branch's moved by one (never by undoing the natural value's rounded sum: -1 mod 1e20
+// is 1e20, and its other side is -1).
 double v_mod(const double* x, const OpContext& n) {
-  const double r = mod_natural(x[0], x[1]);
+  const double a = x[0], b = x[1], r = mod_natural(a, b);
   if (n.side < 0 || n.side == c_mod(x).side) return r;
-  return n.side == 1 ? r - x[1] : r + x[1];
+  const double m = std::fmod(a, b);
+  const int j = (m != 0 && (b < 0) != (m < 0) ? 1 : 0) + (n.side == 1 ? -1 : 1);
+  return j == 0 ? m : m + (j == 2 ? 2 * b : j * b);
 }
 /// The floor Q of the real quotient a / b, for finite a and finite nonzero b whose rounded
-/// quotient is below 2^50 in magnitude (false otherwise). fl(a / b) is at least Q
-/// (rounding is monotone and Q is representable) and at most Q + 1, which it is only
-/// where a quotient just below an integer rounded up to it (or underflowed to -0): then
-/// fmod is nonzero and the remainder lies within the quotient's rounding (|q| 2^-52 of a
-/// period, below 2^-2 of one) of the divisor, more than half a period from zero.
+/// quotient is below 2^53 in magnitude (false otherwise), exactly. fl(a / b) is within
+/// one of the real quotient there, so Q is floor(fl(a / b)) or a neighbour, and the one
+/// whose remainder a - Q b, formed with one rounding by fma, lies in b's half-open period
+/// ([0, b) for b > 0): a wrong neighbour's exact remainder lies a period away and rounds
+/// no nearer, except that a remainder just inside the period may round onto b itself,
+/// which is a wrong neighbour's exactly when a is a multiple of b (fmod is zero).
 bool floor_quotient(double a, double b, double& q) {
   if (!std::isfinite(a) || !std::isfinite(b) || b == 0) return false;
   const double f = a / b;
-  if (!(std::fabs(f) < 0x1p50)) return false;
-  q = std::floor(f);
-  if (f == q && std::fmod(a, b) != 0 && 2 * std::fabs(mod_natural(a, b)) > std::fabs(b)) q -= 1;
-  return true;
+  if (!(std::fabs(f) < 0x1p53)) return false;
+  const double k0 = std::floor(f);
+  const bool multiple = std::fmod(a, b) == 0;
+  for (double k : {k0, k0 - 1, k0 + 1}) {
+    const double rem = std::fma(-k, b, a);
+    const bool inside = b > 0 ? rem >= 0 && (rem < b || (rem == b && !multiple))
+                              : rem <= 0 && (rem > b || (rem == b && !multiple));
+    if (inside) {
+      q = k;
+      return true;
+    }
+  }
+  return false;  // not reached: one neighbour's remainder is inside
 }
 /// The floors of the real quotients over a box, from its corners (a / b is monotone in
 /// each operand where b keeps one sign, and so is its floor), when each is known.
@@ -943,8 +958,15 @@ Dual d_mod(const Dual* x, const OpContext& n) {
   Dual o;
   o.v = v_mod(xv, n);
   double k;
-  if (std::isinf(b) && std::isfinite(a)) k = mod_natural(a, b) == a ? 0.0 : -1.0;
-  else if (!floor_quotient(a, b, k)) k = std::floor(a / b);  // past 2^50 its last unit is beside the point
+  if (std::isinf(b) && std::isfinite(a)) {
+    k = mod_natural(a, b) == a ? 0.0 : -1.0;
+  } else if (!floor_quotient(a, b, k)) {
+    // A quotient past 2^53 (or a NaN): k b' as (a - r) (b' / b), which neither forms k,
+    // whose last unit is beside the point there, nor overflows where k would.
+    for (int i = 0; i < kTangents; ++i)
+      o.d[i] = x[0].d[i] - (x[1].d[i] == 0 ? 0.0 : (a - o.v) * (x[1].d[i] / b));
+    return o;
+  }
   if (n.side >= 0 && n.side != c_mod(xv).side) k += n.side == 1 ? 1 : -1;
   for (int i = 0; i < kTangents; ++i) o.d[i] = x[0].d[i] - tmul(k, x[1].d[i]);
   return o;
