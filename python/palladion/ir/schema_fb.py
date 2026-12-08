@@ -3839,7 +3839,7 @@ class Clip(object):
     # When true, the clip does not hold: from its end the property takes what it would
     # take if the clip were absent (an earlier clip's hold or the base; on the additive
     # layer, nothing added), and a released clip is never a predecessor (a FromCurrent,
-    # a Spring's start, and a ProgressClip's or StepClip's state parameters resolve past
+    # a Spring's start, and a ProgressClip's state parameters resolve past
     # it). Spans are half-open, so at its end the clip is already absent, for evaluation,
     # captures and left-limit reads alike. A zero-length released clip is refused.
     # Clip
