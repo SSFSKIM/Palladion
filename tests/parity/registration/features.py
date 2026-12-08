@@ -987,8 +987,11 @@ def videos():
                         continue
                     f = Path(dp) / fn
                     real = os.path.realpath(f)
-                    if real in seen or root.resolve() not in Path(real).parents:
-                        continue  # a link out of the set is not of the set (the driver's copy omits it too)
+                    # A video's `source` may itself be a link to where its scripts lie. A file
+                    # is of the video when it resolves into that directory or into the set; a
+                    # link from there to anywhere else is not (the driver's copy omits it too).
+                    if real in seen or not ({root.resolve(), sd.resolve()} & set(Path(real).parents)):
+                        continue
                     seen.add(real)
                     src = f.read_text(errors="replace")
                     tree = census.parse(src)

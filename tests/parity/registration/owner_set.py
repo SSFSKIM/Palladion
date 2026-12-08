@@ -97,12 +97,14 @@ SECRET = ("secret", "credential", "token", "password", "apikey", "api_key", "api
 def shadow(source: Path, root: Path, reference: Path) -> tuple[Path, Path]:
     """A working copy of a video's scripts: the .py files copied, data files linked, no
     dotfile, nothing that looks like a credential, no `media`; and Manim's caches copied.
-    A link is followed only to a file that itself lies in the reference set."""
+    A video's `source` may itself be a link to where its scripts lie; a file is taken
+    when it resolves into that directory or into the reference set, and a link from
+    there to anywhere else is not followed."""
     work, media = root / "work", root / "media"
-    reference = reference.resolve()
+    homes = {reference.resolve(), source.resolve()}
 
     def inside(path) -> bool:
-        return reference in Path(os.path.realpath(path)).parents
+        return bool(homes & set(Path(os.path.realpath(path)).parents))
     for dp, dns, fns in os.walk(source, followlinks=True):
         rel = Path(dp).relative_to(source)
         dns[:] = sorted(d for d in dns if not d.startswith(".") and d not in ("media", "__pycache__", "node_modules"))
