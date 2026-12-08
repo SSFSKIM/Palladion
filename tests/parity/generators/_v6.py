@@ -21,8 +21,9 @@ and `Integer` arrange them with their own code. `Table`'s entries are stand-ins 
 Each case records the boxes it used (`boxes`: kind, strings, separator, each part's
 width and height at font size 48; `chars`: a number character's width and height at
 font size 48), which the tests (`palladion/tex/tests/golden_boxes.py`) hand the real
-classes through a measure provider. A recorded shape (`tests/parity/v4_record.py`) is
-the box and paint of a typeset label and the points of a path: Manim's `Matrix`,
+classes through a measure provider. A recorded shape (`tests/parity/v6_record.py`:
+`v4_record`'s, and what is attached to a typeset label, such as an entry's background
+rectangle) is the box and paint of a typeset label and the points of a path: Manim's `Matrix`,
 `BraceLabel` and `DecimalNumber` are recorded as the SDK's classes are (a group, a
 group and a label), everything else as `v4_record` does.
 """
@@ -44,7 +45,8 @@ import manim.mobject.text.numbers as manim_numbers  # noqa: E402
 from _golden import f64, write  # noqa: E402
 from _v4 import Namespace, do, get, let  # noqa: E402,F401 (do, get, let: the generators' steps)
 from programs import run as run_program  # noqa: E402
-from v4_record import record  # noqa: E402
+import v4_record  # noqa: E402
+import v6_record  # noqa: E402
 
 GAP = 0.1  # between the parts of a several-string stand-in, at font size 48
 REAL = {"math": manim.MathTex, "tex": manim.Tex, "text": manim.Text}
@@ -217,13 +219,23 @@ def is_label(m) -> bool:
     return isinstance(m, LABELS)
 
 
+def attached(label) -> list:
+    """What is attached to a typeset label: its members that are not themselves typeset
+    (a stand-in's parts are labels)."""
+    return v6_record.split(list(label.submobjects), is_label)
+
+
+def record(mob) -> list:
+    return v6_record.record(mob, v4_record, is_group, is_label, attached)
+
+
 def encode(v):
     if v is None:
         return {"none": True}
     if isinstance(v, manim.ManimColor):
         return {"rgb": f64(v.to_rgb())}
     if isinstance(v, manim.Mobject):
-        return {"shape": encode(record(v, is_group, is_label))}
+        return {"shape": encode(record(v))}
     if isinstance(v, (bool, np.bool_)):
         return bool(v)
     if isinstance(v, str):
@@ -280,7 +292,7 @@ def run_cases(cases: list, ns) -> list:
         try:
             objs = run_program(steps, ns, manim.ManimColor, lambda step, v: results.append(encode(v)))
             case = {"name": case_name, "steps": steps, "results": results,
-                    "shapes": {k: encode(record(o, is_group, is_label)) for k, o in objs.items()
+                    "shapes": {k: encode(record(o)) for k, o in objs.items()
                                if isinstance(o, manim.Mobject)}}
         except Exception as e:  # noqa: BLE001 -- the golden records which, and at which step
             used = set(USED)

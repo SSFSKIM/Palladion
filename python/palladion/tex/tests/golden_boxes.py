@@ -5,7 +5,8 @@ of `tex/` and `table/`.
 
 Each case's program (`tests/parity/programs.py`) runs here as the generator ran it on the
 pinned Manim, under a provider of the boxes the generator's stand-ins had (`GoldenBoxes`),
-and every read and every named shape (`tests/parity/v4_record.py`) equals Manim's within
+and every read and every named shape (`tests/parity/v6_record.py`: `v4_record`'s record
+and what is attached to a typeset label) equals Manim's within
 1e-9. A case where Manim raised runs cleanly up to the step that raised, and that step
 raises the same exception class.
 
@@ -32,7 +33,7 @@ import palladion.tex as TX
 from palladion.mobject import Group, Mobject, Typeset
 from palladion.mobject.typeset import MeasureProvider
 from palladion.tex.mathtex import EM_PER_FONT_SIZE as MATH_EM
-from palladion.tex.parts import TexSelection
+from palladion.tex.parts import TexGlyph, TexSelection
 from palladion.tex.source import Source
 from palladion.tex.structure import Item, Structure, SyntaxNode
 from palladion.text import Text
@@ -54,6 +55,7 @@ def _load(name: str):
 
 PROGRAMS = _load("programs")
 RECORD = _load("v4_record")
+RECORD6 = _load("v6_record")
 
 
 def golden(name: str) -> list:
@@ -164,11 +166,28 @@ def is_group(m) -> bool:
     return isinstance(m, Group) and not is_label(m)
 
 
+def _own(m) -> bool:
+    return is_label(m) or isinstance(m, TexGlyph)
+
+
+def attached(label) -> list:
+    """What is attached to a typeset label: its members other than its own glyphs and
+    parts. An equation with nothing added is not asked for its members (which would
+    declare its glyphs)."""
+    if hasattr(label, "_foreign") and not label._foreign():
+        return []
+    return RECORD6.split(list(label.submobjects), _own)
+
+
+def record(mob) -> list:
+    return RECORD6.record(mob, RECORD, is_group, is_label, attached)
+
+
 class Snapshot:
     """A mobject's record, taken when it was read."""
 
     def __init__(self, mob) -> None:
-        self.record = RECORD.record(mob, is_group, is_label)
+        self.record = record(mob)
 
 
 def snapshot(v):
@@ -239,4 +258,4 @@ def run_case(case: dict) -> None:
         shapes = {k: o for k, o in objs.items() if isinstance(o, Mobject)}
         assert sorted(shapes) == sorted(case["shapes"]), f"shapes {sorted(shapes)}, Manim's {sorted(case['shapes'])}"
         for name, o in shapes.items():
-            check(case["shapes"][name], RECORD.record(o, is_group, is_label), name)
+            check(case["shapes"][name], record(o), name)

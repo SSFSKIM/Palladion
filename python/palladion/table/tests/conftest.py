@@ -23,13 +23,23 @@ class PldIr:
         return subprocess.run([self.exe, "build", str(wire), "-o", str(self.tmp / "scene.pldn")],
                               capture_output=True, text=True)
 
-    def draws(self, frame: int) -> dict[int, str]:
-        """Each entity drawn in the overlay at `frame`, with its draw (geometry, transform,
-        paint) as canonical JSON less its opacity."""
+    def keys(self) -> dict[int, str | None]:
+        """Each entity's node's key, from the package."""
+        out = subprocess.run([self.exe, "dump", str(self.tmp / "scene.pldn")], capture_output=True, text=True,
+                             check=True)
+        d = json.loads(out.stdout)
+        nodes = d["composition"]["nodes"]
+        return {i: nodes[e["node"]].get("key") for i, e in enumerate(d["entities"])}
+
+    def draws(self, frame: int) -> dict[str, str]:
+        """Each node drawn in the overlay at `frame`, by its key, with its draw (geometry,
+        transform, paint) as canonical JSON less its opacity and entity."""
+        keys = self.keys()
         out = subprocess.run([self.exe, "snapshot", str(self.tmp / "scene.pldn"), "--frame", str(frame)],
                              capture_output=True, text=True, check=True)
         steps = json.loads(out.stdout)["overlay"]["steps"]
-        return {d["entity"]: json.dumps({k: v for k, v in d.items() if k != "opacity"}, sort_keys=True)
+        return {keys[d["entity"]]: json.dumps({k: v for k, v in d.items() if k not in ("opacity", "entity")},
+                                              sort_keys=True)
                 for st in steps for d in st.get("draws", [])}
 
 

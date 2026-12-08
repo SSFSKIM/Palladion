@@ -6,7 +6,11 @@ MANIM-LICENSE.txt beside this file), operation for operation: the brace is V4's 
 **brace_config)`, and the label (`label_constructor`, `MathTex` for `BraceLabel`, `Text`
 for `BraceText`) is put with the brace's `put_at_tip`. A brace label is a collection
 (AD2) of the brace and the label, keyed from its key (Z4): `child_key("brace")` and
-`child_key("label")`.
+`child_key("label")`, each later label `"label.<n>"` (the n-th it has had), so a replaced
+label can stay on screen beside the new one. Under an owner (Z4), `shift_brace` and
+`change_label` build in the frame the brace and label share, with Manim's arithmetic, and
+the kernel places the result (`members_frame.py`): the label goes where Manim's would
+relative to the brace label, and a target given to `shift_brace` is read where it is drawn.
 
 Kept as Manim 0.20.1 does it, since a translated scene shows it:
 - `shift_brace(obj)` makes a new brace for `obj`, which `brace` then names, and moves
@@ -24,12 +28,15 @@ built yet: it waits for the animation vocabulary (V5); meanwhile animate `brace`
 
 from __future__ import annotations
 
+import numpy as np
+
 from palladion.geometry.brace import Brace
 from palladion.text import Text
-from palladion.theme.constants import DEFAULT_FONT_SIZE, DOWN
+from palladion.theme.constants import DEFAULT_FONT_SIZE, DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, DOWN
 
 from .mathtex import MathTex
 from .matrix import KeyedGroup, keyed
+from .members_frame import MembersFrame
 
 
 class BraceLabel(KeyedGroup):
@@ -44,30 +51,49 @@ class BraceLabel(KeyedGroup):
         if brace_config is None:
             brace_config = {}
         self.brace = Brace(obj, brace_direction, buff, **{"key": self.child_key("brace"), **brace_config})
-        label_key = keyed(label_constructor, self.child_key("label"))
         if isinstance(text, (tuple, list)):
-            self.label = self.label_constructor(*text, font_size=font_size, **{**label_key, **kwargs})
+            self.label = self.label_constructor(*text, font_size=font_size, **kwargs)
         else:
-            self.label = self.label_constructor(str(text), font_size=font_size, **label_key)
+            self.label = self.label_constructor(str(text), font_size=font_size)
+        keyed(self.label, self.child_key("label"))
+        self._labels = 1  # how many labels it has had: a replacement is keyed `label.<n>`
         self.brace.put_at_tip(self.label)
         self.add(self.brace, self.label)
+
+    def _put_at_tip(self, frame: MembersFrame, brace, label) -> None:
+        """The brace's `put_at_tip(label)` (Manim's `next_to` the tip in the rounded
+        direction), with `brace` in `frame`'s coordinates: computed in the frame, so under
+        an owner the label goes where Manim's would relative to the brace label."""
+        frame.next_to(label, brace.get_tip(), np.round(brace.get_direction()), DEFAULT_MOBJECT_TO_MOBJECT_BUFFER)
 
     def shift_brace(self, obj, **kwargs):
         """A new `brace` for `obj` (a list is grouped), and the label at its tip; the brace
         drawn stays the old one, as in Manim."""
         if isinstance(obj, list):
             obj = self.get_group_class()(*obj)
-        self.brace = Brace(obj, self.brace_direction, **kwargs)
-        self.brace.put_at_tip(self.label)
+        frame = MembersFrame(self.submobjects)
+        if frame.scene:
+            self.brace = Brace(obj, self.brace_direction, **kwargs)
+            self.brace.put_at_tip(self.label)
+            return self
+        brace = Brace(frame.copy_in(obj), self.brace_direction, **kwargs)
+        self._put_at_tip(frame, brace, self.label)
+        self.brace = frame.to_scene(brace)
         return self
 
     def change_label(self, *text, **kwargs):
         """A new label of `text` (the constructor's keywords) in place of the old, at the tip."""
+        frame = MembersFrame(self.submobjects)
         self.remove(self.label)
-        self.label = self.label_constructor(*text, **{**keyed(self.label_constructor, self.child_key("label")),
-                                                      **kwargs})
-        self.brace.put_at_tip(self.label)
+        self._labels += 1
+        role = "label" if self._labels == 1 else f"label.{self._labels}"
+        self.label = keyed(self.label_constructor(*text, **kwargs), self.child_key(role))
+        if frame.scene:
+            self.brace.put_at_tip(self.label)
+        else:  # the new label is detached: its own coordinates are the frame's until it is added
+            self._put_at_tip(MembersFrame([]), frame.copy_in(self.brace), self.label)
         self.add(self.label)
+        frame.settle(self.label)
         return self
 
     def change_brace_label(self, obj, *text, **kwargs):

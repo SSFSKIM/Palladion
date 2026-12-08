@@ -5,6 +5,9 @@ against Manim is `test_matrix_goldens.py`."""
 
 from __future__ import annotations
 
+import importlib.util
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -13,6 +16,10 @@ from palladion.mobject import RecordedBoxes, using_measure_provider
 from palladion.tex import BraceLabel, BraceText, MathTex, Matrix, MobjectMatrix, get_det_text
 from palladion.theme.constants import UP
 from palladion.timeline import Scene
+
+_spec = importlib.util.spec_from_file_location("v6_owners", Path(__file__).with_name("owners.py"))
+OW = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(OW)
 
 
 @pytest.fixture
@@ -36,8 +43,9 @@ def test_a_matrix_keys_what_it_makes_and_keeps_the_authors_keys(boxes) -> None:
     assert [b.key for b in m.get_brackets()] == ["m.left_bracket", "m.right_bracket"]
     assert Matrix([["a"]]).get_entries()[0].key is None
     mine = Square(key="mine")
-    assert [e.key for e in MobjectMatrix([[mine, Square()]], key="mm").get_entries()] == ["mine", None]
-    assert [e.key for e in Matrix([["a"]], element_to_mobject=lambda s: MathTex(s), key="x").get_entries()] == [None]
+    assert [e.key for e in MobjectMatrix([[mine, Square()]], key="mm").get_entries()] == ["mine", "mm.entry.1.2"]
+    assert [e.key for e in Matrix([["a"]], element_to_mobject=lambda s: MathTex(s), key="x").get_entries()] == \
+        ["x.entry.1.1"]
 
 
 def test_a_brace_label_keys_its_brace_and_label_and_shift_brace_keeps_drawing_the_old_brace(boxes) -> None:
@@ -50,7 +58,7 @@ def test_a_brace_label_keys_its_brace_and_label_and_shift_brace_keeps_drawing_th
     assert isinstance(b.brace, Brace) and b.brace is not old and b.brace.key is None
     assert old in b.submobjects and b.brace not in b.submobjects  # Manim 0.20.1's, measured
     b.change_label("y")
-    assert b.label.key == "b.label" and b.submobjects[-1] is b.label and len(b.submobjects) == 2
+    assert b.label.key == "b.label.2" and b.submobjects[-1] is b.label and len(b.submobjects) == 2
 
 
 def test_get_det_text_is_new_unkeyed_equations_that_hand_over(boxes) -> None:
@@ -85,3 +93,63 @@ def test_a_vectors_coordinate_label_is_a_matrix_of_its_coordinates(tool) -> None
     assert label.get_left()[0] == pytest.approx(2 + 0.25)
     assert label.get_center()[1] == pytest.approx(-1)
     assert label.get_entries()[1].get_center()[1] < label.get_entries()[0].get_center()[1]
+
+
+def _target(affine) -> Circle:
+    """A circle of radius 2 at the origin, mapped by `affine`: where the reference's target
+    is, seen through the placement."""
+    A, b = affine
+    c = Circle(radius=2)
+    c.apply_matrix(A, about_point=(0, 0, 0))
+    return c.shift(b)
+
+
+@pytest.mark.parametrize("call", ["change_label", "shift_brace", "change_brace_label"])
+@pytest.mark.parametrize("place", OW.PLACEMENTS)
+def test_a_brace_labels_edits_are_where_manims_are_relative_to_it_under_any_placement(boxes, place, call) -> None:
+    """Z4: `change_label`, `shift_brace` and `change_brace_label` on a placed brace label
+    give the unowned one's result mapped by the placement (the target given in scene
+    coordinates, where the reference's would be seen)."""
+    ref, b = BraceLabel(Square(), "x"), BraceLabel(Square(), "x")
+    affine = OW.PLACEMENTS[place](b, b.brace)
+    if call == "change_label":
+        ref.change_label("yy")
+        b.change_label("yy")
+    elif call == "shift_brace":
+        ref.shift_brace(Circle(radius=2))
+        b.shift_brace(_target(affine))
+    else:
+        ref.change_brace_label(Circle(radius=2), "w")
+        b.change_brace_label(_target(affine), "w")
+    np.testing.assert_allclose(OW.box(b.label), OW.mapped(OW.box(ref.label), affine), rtol=0, atol=1e-9)
+    OW.assert_mapped(b.brace, ref.brace, affine, "brace")
+    assert b.label in b.submobjects
+
+
+def test_each_replaced_label_has_its_own_key(boxes) -> None:
+    b = BraceLabel(Square(), "x", key="B")
+    first = b.label
+    b.change_label("y")
+    second = b.label
+    b.change_label("z")
+    assert [first.key, second.key, b.label.key] == ["B.label", "B.label.2", "B.label.3"]
+    s = Scene()
+    s.add(first, second, b)
+    s.to_wire()
+
+
+def test_a_matrix_of_entries_under_a_scaled_owner_is_built_in_their_frame(boxes) -> None:
+    """Z4: entries already drawn under an owner are arranged, bracketed and centred in the
+    frame they share, so the matrix is the unowned one's mapped by the owner."""
+    def squares():
+        return [[Square(0.5), Circle(radius=0.3)], [Circle(radius=0.2), Square(0.8)]]
+
+    ref = MobjectMatrix(squares())
+    cells = squares()
+    w = OW.InWorld(*[m for row in cells for m in row]).scale(2).shift((1.0, 0.0, 2.0))
+    affine = OW._owner_affine(cells[0][0])
+    m = MobjectMatrix(cells)
+    for got, want in zip([*m.get_entries(), *m.get_brackets()], [*ref.get_entries(), *ref.get_brackets()],
+                         strict=True):
+        np.testing.assert_allclose(OW.box(got), OW.mapped(OW.box(want), affine), rtol=0, atol=1e-9)
+    assert w is not None

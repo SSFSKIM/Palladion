@@ -15,12 +15,21 @@ A table is a collection (AD2): it has no node, and its rows and columns
 a row and a column at once, and reading or editing through either is the entry's own, in
 scene coordinates. Presence is per node (AD5): introducing one row at its cue brings that
 row's entries on screen then, and every entry keeps the slot the table gave it from the
-start, whether it is on screen yet or not. Generated pieces are keyed from the table's key (Z4): entry `(i, j)` of the table
-without labels `child_key("entry.<i>.<j>")` (from 1, as `get_entries_without_labels`
-counts), the lines `"horizontal_line.<n>"` and `"vertical_line.<n>"` in the order they are
-drawn, a cell `add_highlighted_cell` adds `"highlight.<i>.<j>"` (then `.2`, `.3`, ... for
-another at the same place). A label, a top-left entry or an entry the author passes
-keeps its own key; `get_cell` and `get_highlighted_cell` return new, unkeyed mobjects.
+start, whether it is on screen yet or not. Generated pieces are keyed from the table's
+key (Z4): entry `(i, j)` of the table without labels `child_key("entry.<i>.<j>")` (from 1,
+as `get_entries_without_labels` counts), the lines `"horizontal_line.<n>"` and
+`"vertical_line.<n>"` in the order they are drawn, a cell `add_highlighted_cell` adds
+`"highlight.<i>.<j>"` (then `.2`, `.3`, ... for another at the same place).
+`element_to_mobject` is called as Manim calls it, and what it returns is keyed afterwards
+when it is a handle with a node and no key. A label or a top-left entry keeps its own key;
+`get_cell` and `get_highlighted_cell` return new, unkeyed mobjects.
+
+Under an owner (Z4): the lines, a cell and a highlighted cell are built from the entries
+in the frame they share, with Manim's arithmetic, and placed by the kernel
+(`palladion/tex/members_frame.py`): a detached cell reads where the table draws, and a
+highlighted cell the table takes draws there too. The arrangement at construction is the
+kernel's `arrange_in_grid`, in scene coordinates: a `MobjectTable` of entries already
+drawn under a scaled or turned owner is arranged with scene-unit buffs.
 
 Differences from Manim 0.20.1, named:
 - `Table`'s entries are `Text` by default, where Manim's are `Paragraph`, which this SDK
@@ -48,8 +57,10 @@ from palladion.geometry.shape_matchers import BackgroundRectangle
 from palladion.mobject import VGroup, VMobject
 from palladion.tex import DecimalNumber, Integer, MathTex
 from palladion.tex.matrix import KeyedGroup, keyed
+from palladion.tex.members_frame import MembersFrame
 from palladion.text import Text
 from palladion.theme.colors import BLACK, PURE_YELLOW, color as as_color
+from palladion.theme.constants import DOWN, LEFT, RIGHT, UP
 
 
 class Table(KeyedGroup):
@@ -102,9 +113,8 @@ class Table(KeyedGroup):
             self.add_background_rectangle(color=self.background_rectangle_color)
 
     def _table_to_mob_table(self, table) -> list:
-        return [[self.element_to_mobject(item, **{**keyed(self.element_to_mobject,
-                                                          self.child_key(f"entry.{i + 1}.{j + 1}")),
-                                                  **self.element_to_mobject_config})
+        return [[keyed(self.element_to_mobject(item, **self.element_to_mobject_config),
+                       self.child_key(f"entry.{i + 1}.{j + 1}"))
                  for j, item in enumerate(row)]
                 for i, row in enumerate(table)]
 
@@ -135,40 +145,46 @@ class Table(KeyedGroup):
                 mob_table.insert(0, self.col_labels)
         return mob_table
 
-    def _line(self, kind: str, group: VGroup, start, end) -> None:
+    def _line(self, kind: str, group: VGroup, frame: MembersFrame, start, end) -> None:
+        """A line from `start` to `end` in the entries' frame, taken by the table."""
         line = Line(start, end, **{"key": self.child_key(f"{kind}_line.{len(group)}"), **self.line_config})
         group.add(line)
         self.add(line)
+        frame.settle(line)
 
     def _add_horizontal_lines(self):
-        anchor_left = self.get_left()[0] - 0.5 * self.h_buff
-        anchor_right = self.get_right()[0] + 0.5 * self.h_buff
+        frame = MembersFrame([self.elements])
+        anchor_left = frame.critical(self, LEFT)[0] - 0.5 * self.h_buff
+        anchor_right = frame.critical(self, RIGHT)[0] + 0.5 * self.h_buff
+        rows = self.get_rows()
         line_group = VGroup()
         if self.include_outer_lines:
-            anchor = self.get_rows()[0].get_top()[1] + 0.5 * self.v_buff
-            self._line("horizontal", line_group, [anchor_left, anchor, 0], [anchor_right, anchor, 0])
-            anchor = self.get_rows()[-1].get_bottom()[1] - 0.5 * self.v_buff
-            self._line("horizontal", line_group, [anchor_left, anchor, 0], [anchor_right, anchor, 0])
+            anchor = frame.critical(rows[0], UP)[1] + 0.5 * self.v_buff
+            self._line("horizontal", line_group, frame, [anchor_left, anchor, 0], [anchor_right, anchor, 0])
+            anchor = frame.critical(rows[-1], DOWN)[1] - 0.5 * self.v_buff
+            self._line("horizontal", line_group, frame, [anchor_left, anchor, 0], [anchor_right, anchor, 0])
         for k in range(len(self.mob_table) - 1):
-            anchor = self.get_rows()[k + 1].get_top()[1] + 0.5 * (
-                self.get_rows()[k].get_bottom()[1] - self.get_rows()[k + 1].get_top()[1])
-            self._line("horizontal", line_group, [anchor_left, anchor, 0], [anchor_right, anchor, 0])
+            top_next, bottom = frame.critical(rows[k + 1], UP)[1], frame.critical(rows[k], DOWN)[1]
+            anchor = top_next + 0.5 * (bottom - top_next)
+            self._line("horizontal", line_group, frame, [anchor_left, anchor, 0], [anchor_right, anchor, 0])
         self.horizontal_lines = line_group
         return self
 
     def _add_vertical_lines(self):
-        anchor_top = self.get_rows().get_top()[1] + 0.5 * self.v_buff
-        anchor_bottom = self.get_rows().get_bottom()[1] - 0.5 * self.v_buff
+        frame = MembersFrame([self.elements])
+        rows, columns = self.get_rows(), self.get_columns()
+        anchor_top = frame.critical(rows, UP)[1] + 0.5 * self.v_buff
+        anchor_bottom = frame.critical(rows, DOWN)[1] - 0.5 * self.v_buff
         line_group = VGroup()
         if self.include_outer_lines:
-            anchor = self.get_columns()[0].get_left()[0] - 0.5 * self.h_buff
-            self._line("vertical", line_group, [anchor, anchor_top, 0], [anchor, anchor_bottom, 0])
-            anchor = self.get_columns()[-1].get_right()[0] + 0.5 * self.h_buff
-            self._line("vertical", line_group, [anchor, anchor_top, 0], [anchor, anchor_bottom, 0])
+            anchor = frame.critical(columns[0], LEFT)[0] - 0.5 * self.h_buff
+            self._line("vertical", line_group, frame, [anchor, anchor_top, 0], [anchor, anchor_bottom, 0])
+            anchor = frame.critical(columns[-1], RIGHT)[0] + 0.5 * self.h_buff
+            self._line("vertical", line_group, frame, [anchor, anchor_top, 0], [anchor, anchor_bottom, 0])
         for k in range(len(self.mob_table[0]) - 1):
-            anchor = self.get_columns()[k + 1].get_left()[0] + 0.5 * (
-                self.get_columns()[k].get_right()[0] - self.get_columns()[k + 1].get_left()[0])
-            self._line("vertical", line_group, [anchor, anchor_bottom, 0], [anchor, anchor_top, 0])
+            left_next, right = frame.critical(columns[k + 1], LEFT)[0], frame.critical(columns[k], RIGHT)[0]
+            anchor = left_next + 0.5 * (right - left_next)
+            self._line("vertical", line_group, frame, [anchor, anchor_bottom, 0], [anchor, anchor_top, 0])
         self.vertical_lines = line_group
         return self
 
@@ -233,19 +249,30 @@ class Table(KeyedGroup):
             mob.add_background_rectangle(color=as_color(color))
         return self
 
-    def get_cell(self, pos=(1, 1), **kwargs) -> Polygon:
-        """The cell at `pos` (row, column, from 1, counting labels): a new rectangle."""
+    def _cell(self, frame: MembersFrame, pos, **kwargs) -> Polygon:
+        """Manim's cell at `pos`, built in the entries' frame (`frame`), detached."""
         row = self.get_rows()[pos[0] - 1]
         col = self.get_columns()[pos[1] - 1]
-        edge_ul = [col.get_left()[0] - self.h_buff / 2, row.get_top()[1] + self.v_buff / 2, 0]
-        edge_ur = [col.get_right()[0] + self.h_buff / 2, row.get_top()[1] + self.v_buff / 2, 0]
-        edge_dl = [col.get_left()[0] - self.h_buff / 2, row.get_bottom()[1] - self.v_buff / 2, 0]
-        edge_dr = [col.get_right()[0] + self.h_buff / 2, row.get_bottom()[1] - self.v_buff / 2, 0]
+        left, right = frame.critical(col, LEFT)[0], frame.critical(col, RIGHT)[0]
+        top, bottom = frame.critical(row, UP)[1], frame.critical(row, DOWN)[1]
+        edge_ul = [left - self.h_buff / 2, top + self.v_buff / 2, 0]
+        edge_ur = [right + self.h_buff / 2, top + self.v_buff / 2, 0]
+        edge_dl = [left - self.h_buff / 2, bottom - self.v_buff / 2, 0]
+        edge_dr = [right + self.h_buff / 2, bottom - self.v_buff / 2, 0]
         return Polygon(edge_ul, edge_ur, edge_dr, edge_dl, **kwargs)
 
+    def get_cell(self, pos=(1, 1), **kwargs) -> Polygon:
+        """The cell at `pos` (row, column, from 1, counting labels): a new rectangle, where
+        the table draws its entries."""
+        frame = MembersFrame([self.elements])
+        return frame.to_scene(self._cell(frame, pos, **kwargs))
+
+    def _highlighted_cell(self, frame: MembersFrame, pos, color, **kwargs) -> BackgroundRectangle:
+        return BackgroundRectangle(self._cell(frame, pos), color=as_color(color), **kwargs)
+
     def get_highlighted_cell(self, pos=(1, 1), color=PURE_YELLOW, **kwargs) -> BackgroundRectangle:
-        cell = self.get_cell(pos)
-        return BackgroundRectangle(cell, color=as_color(color), **kwargs)
+        frame = MembersFrame([self.elements])
+        return frame.to_scene(self._highlighted_cell(frame, pos, color, **kwargs))
 
     def add_highlighted_cell(self, pos=(1, 1), color=PURE_YELLOW, **kwargs):
         """A highlighted cell behind the table at `pos`, which the entry there names as its
@@ -253,8 +280,10 @@ class Table(KeyedGroup):
         at = (pos[0], pos[1])
         n = self._highlights[at] = self._highlights.get(at, 0) + 1
         role = f"highlight.{at[0]}.{at[1]}" + (f".{n}" if n > 1 else "")
-        bg_cell = self.get_highlighted_cell(pos, color=as_color(color), **{"key": self.child_key(role), **kwargs})
+        frame = MembersFrame([self.elements])
+        bg_cell = self._highlighted_cell(frame, pos, color, **{"key": self.child_key(role), **kwargs})
         self.add_to_back(bg_cell)
+        frame.settle(bg_cell)
         entry = self.get_entries(pos)
         entry.background_rectangle = bg_cell
         return self

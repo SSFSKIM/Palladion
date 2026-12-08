@@ -16,9 +16,16 @@ A matrix, as every table, is a collection (AD2): it has no node, and `get_rows()
 column at once, and editing through either is editing the entry, in scene coordinates.
 Generated pieces are keyed from the matrix's key (Z4): entry `(i, j)` is
 `child_key("entry.<i>.<j>")` (from 1, as a table's positions count), the brackets
-`"left_bracket"` and `"right_bracket"`. An entry the author passes (`MobjectMatrix`, or an
-`element_to_mobject` that is not a class) keeps its own key. `get_det_text` returns new,
-unkeyed mobjects, as a copy is: they are the author's to place and key.
+`"left_bracket"` and `"right_bracket"`. `element_to_mobject` is called as Manim calls it
+(the item and `element_to_mobject_config`); what it returns is keyed afterwards when it is
+a handle with a node and no key (a collection, or an entry the author keyed, is left as
+it is). `get_det_text` returns new, unkeyed mobjects, as a copy is: they are the
+author's to place and key.
+
+Under an owner (Z4): geometry the matrix builds from its entries (their arrangement, the
+brackets, the centring) is computed in the frame the entries share, with Manim's
+arithmetic, and placed by the kernel (`members_frame.py`), so a matrix of entries drawn
+under an owner is the unowned one's, mapped by the owner.
 
 Differences from Manim 0.20.1, named: `get_det_text`'s parentheses are two equations,
 each scaled and stretched to the matrix's height, where Manim's are the two parts of
@@ -36,43 +43,41 @@ from __future__ import annotations
 
 import itertools as it
 
+import numpy as np
+
 from palladion.mobject import Mobject, VGroup
-from palladion.mobject.style import STYLE_KEYWORDS
 from palladion.theme.constants import DOWN, DR, LEFT, MED_SMALL_BUFF, RIGHT
 
 from .mathtex import MathTex, Tex
+from .members_frame import MembersFrame
 from .numbers import DecimalNumber, Integer
 
 # Manim's: the height per row of a LaTeX array with default settings.
 BRACKET_HEIGHT = 0.5977
 
 
-def keyed(constructor, key: str | None) -> dict:
-    """`{"key": key}` for a constructor that is one of the SDK's classes (every one takes
-    `key=`, Z4); nothing for any other callable, which may not take it."""
-    if key is not None and isinstance(constructor, type) and issubclass(constructor, Mobject):
-        return {"key": key}
-    return {}
+def keyed(mob, key: str | None):
+    """`mob`, given `key` when it is a handle with a node and no key of its own (Z4: what
+    a parent makes is keyed from its key); a collection, or a keyed handle, as it is."""
+    if key is not None and isinstance(mob, Mobject) and mob.node is not None and mob.node.key is None:
+        mob.node.key = key
+    return mob
 
 
 class KeyedGroup(VGroup):
-    """A collection that carries a key for the pieces it makes (`child_key`), and takes
-    the style keywords a Manim `VMobject` takes at construction, on itself only: it has
-    no members yet then, so they reach none, as in Manim."""
+    """A collection that carries a key for the pieces it makes (`child_key`). Its style
+    keywords go to the kernel's own setters on itself only (`set_style`, `set_color`,
+    `z_index`), which refuse what they do not take; it has no members yet then, so they
+    reach none, as Manim's `VMobject` keywords reach no submobject added later."""
 
-    def __init__(self, *, key: str | None = None, **style) -> None:
+    def __init__(self, *, key: str | None = None, color=None, z_index=None, **style) -> None:
         self._key = key
         super().__init__()
-        unknown = set(style) - set(STYLE_KEYWORDS) - {"z_index"}
-        if unknown:
-            raise TypeError(f"{type(self).__name__} got unexpected keyword arguments {sorted(unknown)}")
-        if "z_index" in style:
-            self.z_index = style.pop("z_index")
-        if style.get("color") is not None:
-            self.set_color(style["color"], family=False)
-        self.set_fill(style.get("fill_color"), style.get("fill_opacity"), family=False)
-        self.set_stroke(style.get("stroke_color"), style.get("stroke_width"), style.get("stroke_opacity"),
-                        family=False)
+        if z_index is not None:
+            self.z_index = z_index
+        if color is not None:
+            self.set_color(color, family=False)
+        self.set_style(**style, family=False)
 
     @property
     def key(self) -> str | None:
@@ -109,7 +114,7 @@ class Matrix(KeyedGroup):
         self.elements = VGroup(*it.chain(*mob_matrix))
         self.add(self.elements)
         self._add_brackets(self.left_bracket, self.right_bracket, **({} if bracket_config is None else bracket_config))
-        self.center()
+        self._center()
         self.mob_matrix = mob_matrix
         if self.add_background_rectangles_to_entries:
             for mob in self.elements:
@@ -118,23 +123,38 @@ class Matrix(KeyedGroup):
             self.add_background_rectangle()
 
     def _matrix_to_mob_matrix(self, matrix) -> list[list]:
-        return [[self.element_to_mobject(item, **{**keyed(self.element_to_mobject,
-                                                          self.child_key(f"entry.{i + 1}.{j + 1}")),
-                                                  **self.element_to_mobject_config})
+        return [[keyed(self.element_to_mobject(item, **self.element_to_mobject_config),
+                       self.child_key(f"entry.{i + 1}.{j + 1}"))
                  for j, item in enumerate(row)]
                 for i, row in enumerate(matrix)]
 
     def _organize_mob_matrix(self, matrix: list[list]):
+        frame = MembersFrame([m for row in matrix for m in row])
+        corner = np.asarray(self.element_alignment_corner, dtype=float)
         for i, row in enumerate(matrix):
             for j, _ in enumerate(row):
                 mob = matrix[i][j]
-                mob.move_to(i * self.v_buff * DOWN + j * self.h_buff * RIGHT, self.element_alignment_corner)
+                target = i * self.v_buff * DOWN + j * self.h_buff * RIGHT
+                if frame.scene:
+                    mob.move_to(target, corner)
+                else:  # Manim's move_to, in the frame the entries share
+                    mob.shift(frame.shift_in_scene(target - frame.critical(mob, corner)))
         return self
+
+    def _center(self) -> None:
+        """Manim's `center()`, in the frame the entries share."""
+        frame = MembersFrame([self.elements])
+        if frame.scene:
+            self.center()
+        else:
+            self.shift(frame.shift_in_scene(-frame.critical(self, np.zeros(3))))
 
     def _add_brackets(self, left: str = "[", right: str = "]", **kwargs):
         """Manim's brackets: an equation each, of an empty array as many rows tall as the
         entries need, stretched together to their height and put beside them."""
-        n = int(self.height / BRACKET_HEIGHT) + 1
+        frame = MembersFrame([self.elements])  # the scene's unless the entries share an owner
+        height = frame.length(self, 1)
+        n = int(height / BRACKET_HEIGHT) + 1
         empty_tex_array = "".join([r"\begin{array}{c}", *n * [r"\quad \\"], r"\end{array}"])
         tex_left = "".join([r"\left" + left, empty_tex_array, r"\right."])
         tex_right = "".join([r"\left.", empty_tex_array, r"\right" + right])
@@ -142,11 +162,17 @@ class Matrix(KeyedGroup):
         r_bracket = MathTex(tex_right, **{"key": self.child_key("right_bracket"), **kwargs})
         bracket_pair = VGroup(l_bracket, r_bracket)
         if self.stretch_brackets:
-            bracket_pair.stretch_to_fit_height(self.height + 2 * self.bracket_v_buff)
-        l_bracket.next_to(self, LEFT, self.bracket_h_buff)
-        r_bracket.next_to(self, RIGHT, self.bracket_h_buff)
+            bracket_pair.stretch_to_fit_height(height + 2 * self.bracket_v_buff)
+        if frame.scene:
+            l_bracket.next_to(self, LEFT, self.bracket_h_buff)
+            r_bracket.next_to(self, RIGHT, self.bracket_h_buff)
+        else:  # detached, the brackets' own coordinates are the frame's
+            l_bracket.next_to(frame.critical(self, LEFT), LEFT, self.bracket_h_buff)
+            r_bracket.next_to(frame.critical(self, RIGHT), RIGHT, self.bracket_h_buff)
         self.brackets = bracket_pair
         self.add(l_bracket, r_bracket)
+        frame.settle(l_bracket)
+        frame.settle(r_bracket)
         return self
 
     def get_columns(self) -> VGroup:
