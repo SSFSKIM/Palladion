@@ -664,6 +664,25 @@ TEST(Layout, TracksHaveLengthsAndFractionsAndSpansAreWholeAndAContainerHasItsOwn
   }
 }
 
+/// An item's growth and shrink are finite and >= 0 (CSS flex-grow, flex-shrink), on a node and in a set.
+TEST(Layout, AnItemsGrowAndShrinkAreFiniteAndNotNegative) {
+  LayoutPkg p;
+  p.item(2).grow = -1;
+  p.item(2).shrink = std::numeric_limits<double>::infinity();
+  p.item(5).grow = std::nan("");
+  p.item(5).shrink = 0.5;  // fine
+  S::LayoutItemT state;
+  state.grow = 2;  // fine
+  state.shrink = -0.25;
+  p.set(p.pose(1), 3, std::move(state), {2, 3});
+  const std::vector<std::string> m = messages(p.validate(), "PACKAGE_INVALID");
+  EXPECT_EQ(m.size(), 4u);
+  EXPECT_TRUE(has(m, "node 2: LayoutItem.grow is finite and >= 0, not -1"));
+  EXPECT_TRUE(has(m, "node 2: LayoutItem.shrink is finite and >= 0, not inf"));
+  EXPECT_TRUE(has(m, "node 5: LayoutItem.grow is finite and >= 0, not nan"));
+  EXPECT_TRUE(has(m, "layout_poses[0].sets[0]: LayoutItem.shrink is finite and >= 0, not -0.25"));
+}
+
 /// The new Value members are baked sinks by their schema attribute alone: the reflective walk refuses
 /// a runtime input in each, on a node and in a pose's state, with no code of its own.
 TEST(Layout, ARuntimeInputInAnyLayoutValueIsRefusedByTheWalk) {

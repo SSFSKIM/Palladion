@@ -494,11 +494,14 @@ void check_grid(const schema::GridContainer& g, Named&& named, Fail&& fail) {
   }
 }
 
-/// An item's members (LayoutItem), those `named` says: no span of 0, and no width or height on a container,
-/// which has its own.
+/// An item's members (LayoutItem), those `named` says: growth and shrink finite and >= 0, no span of 0, and
+/// no width or height on a container, which has its own.
 template <class Named, class Fail>
 void check_item(const schema::LayoutItem& item, bool container, Named&& named, Fail&& fail) {
   const reflection::Object& o = ir::object_of<schema::LayoutItem>();
+  for (const auto& [f, v] : {std::pair{"grow", item.grow()}, std::pair{"shrink", item.shrink()}})
+    if (named(field_id(o, f)) && !(std::isfinite(v) && v >= 0))
+      fail(std::string("LayoutItem.") + f + " is finite and >= 0, not " + std::to_string(v));
   if (named(field_id(o, "column_span")) && item.column_span() == 0) fail("LayoutItem.column_span: a span is >= 1");
   if (named(field_id(o, "row_span")) && item.row_span() == 0) fail("LayoutItem.row_span: a span is >= 1");
   if (container)
