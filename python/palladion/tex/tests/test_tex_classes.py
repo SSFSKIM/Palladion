@@ -134,3 +134,17 @@ def test_a_constant_equations_intrinsic_size_reads_as_a_number(fake) -> None:
     eq.shift(point([x, 0, 0]))  # placed by a runtime input: its size is still a number
     assert float(eq.width) == w and float(eq.height) == h and float(eq[1].width) > 0
     assert bool(eq.width > 0)
+
+
+def test_a_vdict_that_shows_its_keys_labels_each_value_with_tex(fake) -> None:
+    """Manim's `VDict(show_keys=True)`: a `Tex` of the key, left of the value and a member
+    of it (measured on 0.20.1: the label's right edge is at (-0.25, 0.5) beside this
+    triangle)."""
+    from palladion.mobject import VDict, VMobject
+    from palladion.theme import ORIGIN, RIGHT, UP
+
+    value = VMobject().set_points_as_corners([ORIGIN, RIGHT, UP, ORIGIN])
+    d = VDict({"a": value}, show_keys=True)
+    (label,) = value.submobjects
+    assert isinstance(label, Tex) and label.tex_string == "a" and list(d) == [value]
+    assert np.allclose(label.get_right(), (-0.25, 0.5, 0)) and value.get_left()[0] < -0.25
