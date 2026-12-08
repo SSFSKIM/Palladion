@@ -196,8 +196,8 @@ struct GpuResolve::Impl {
     drop_groups(s);
   }
 
-  GpuOutput record(rhi::CommandEncoder& enc, uint32_t slot, std::span<const StripBuffer* const> steps, bool entity) {
-    if (slot >= slots.size()) throw std::invalid_argument("tier0: slot out of range");
+  // Every refusal of a frame, thrown as record throws it; records nothing. False when no step draws.
+  bool check(std::span<const StripBuffer* const> steps, bool entity) const {
     if (steps.empty()) throw std::invalid_argument("tier0: no overlay steps");
     const StripBuffer& s0 = *steps[0];
     const uint32_t W = uint32_t(s0.width), H = uint32_t(s0.height), n = uint32_t(steps.size());
@@ -210,12 +210,35 @@ struct GpuResolve::Impl {
         throw std::invalid_argument("tier0: strips built for sample positions other than the standard 4x order (Y5's b_i)");
     bool drawn = false;
     for (const StripBuffer* sb : steps) drawn |= !sb->commands.empty();
-    if (!drawn) return {nullptr, nullptr, W, H, 0};  // an empty overlay: no buffer (Y5)
+    if (!drawn) return false;
     const uint64_t overlay_bytes = uint64_t(n) * W * H * kY5RecordBytes, entity_bytes = uint64_t(W) * H * 4;
     // Record indices are uint32 in the shader: at most 2^32 records whatever the device binds.
     const uint64_t overlay_limit = std::min(limit, uint64_t(kY5RecordBytes) << 32);
     if (overlay_bytes > overlay_limit) throw Y5TooLarge("overlay", overlay_bytes, overlay_limit);
     if (entity && entity_bytes > limit) throw Y5TooLarge("entity", entity_bytes, limit);
+    // The words and paints record packs, counted in its order.
+    uint64_t words = 0, paints = 0;
+    for (const StripBuffer* sb : steps) {
+      for (const std::vector<uint32_t>* v : {&sb->tiles, &sb->commands, &sb->data, &sb->simple, &sb->complex}) {
+        if (words + v->size() > UINT32_MAX) throw std::length_error("tier0: a frame's strips exceed 2^32 words");
+        words += v->size();
+      }
+      paints += sb->paints.size();
+    }
+    const uint64_t words_bytes = words * 4, paints_bytes = paints * sizeof(Paint);
+    if (words_bytes > limit) throw Y5TooLarge("strip words", words_bytes, limit);
+    if (paints_bytes > limit) throw Y5TooLarge("paints", paints_bytes, limit);
+    return true;
+  }
+
+  GpuOutput record(rhi::CommandEncoder& enc, uint32_t slot, std::span<const StripBuffer* const> steps, bool entity) {
+    if (slot >= slots.size()) throw std::invalid_argument("tier0: slot out of range");
+    // Every refusal of the frame is check's: add a new limit there. Nothing below throws but the
+    // device itself (a buffer it does not allocate).
+    const uint32_t W = steps.empty() ? 0 : uint32_t(steps[0]->width), H = steps.empty() ? 0 : uint32_t(steps[0]->height);
+    if (!check(steps, entity)) return {nullptr, nullptr, W, H, 0};  // an empty overlay: no buffer (Y5)
+    const uint32_t n = uint32_t(steps.size());
+    const uint64_t overlay_bytes = uint64_t(n) * W * H * kY5RecordBytes, entity_bytes = uint64_t(W) * H * 4;
     Slot& S = slots[slot];
 
     // Pack every step into the words and paints of the slot.
@@ -224,7 +247,6 @@ struct GpuResolve::Impl {
     S.uniforms_host.assign(size_t(kUniformStride) * n, 0);
     auto append = [&](const std::vector<uint32_t>& v) {
       uint64_t base = S.words_host.size();
-      if (base + v.size() > UINT32_MAX) throw std::length_error("tier0: a frame's strips exceed 2^32 words");
       S.words_host.insert(S.words_host.end(), v.begin(), v.end());
       return uint32_t(base);
     };
@@ -249,8 +271,6 @@ struct GpuResolve::Impl {
       std::memcpy(&S.uniforms_host[size_t(kUniformStride) * i], &u, sizeof u);
     }
     const uint64_t words_bytes = S.words_host.size() * 4, paints_bytes = S.paints_host.size() * sizeof(Paint);
-    if (words_bytes > limit) throw Y5TooLarge("strip words", words_bytes, limit);
-    if (paints_bytes > limit) throw Y5TooLarge("paints", paints_bytes, limit);
 
     using namespace rhi;
     ensure(S, S.words, words_bytes, limit, kBufStorage | kBufCopyDst, "tier0.words");
@@ -312,6 +332,8 @@ GpuResolve::GpuResolve(rhi::Device& device, uint32_t slots, uint64_t binding_lim
   impl_ = std::make_unique<Impl>(device, slots, binding_limit);
 }
 GpuResolve::~GpuResolve() = default;
+
+void GpuResolve::check(std::span<const StripBuffer* const> steps, bool entity) const { impl_->check(steps, entity); }
 
 GpuOutput GpuResolve::record(rhi::CommandEncoder& enc, uint32_t slot, std::span<const StripBuffer* const> steps,
                              bool entity) {

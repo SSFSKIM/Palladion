@@ -34,7 +34,8 @@ struct DrawRec {
     float4 base;        // straight base colour: scene-linear (lit) or display-linear (DisplayReferred); alpha
     float4 emission;    // rgb: emitted radiance, pre-exposed; w: roughness
     float4 params;      // x: metalness
-    uint4 meta;         // x: flags; y: 1 when the model mirrors (its front faces wind clockwise on screen)
+    uint4 meta;         // x: flags; y: 1 when the model mirrors (its front faces wind clockwise on screen);
+                        // z: the draw's first slot in the entity table (a card's sub-element k at z + k)
 };
 
 struct SceneParams {
@@ -42,3 +43,6 @@ struct SceneParams {
     StructuredBuffer<DrawRec> draws;
 };
 ParameterBlock<SceneParams> gScene;
+
+// The entity-table slot of a fragment key (draw << 16 | sub-element).
+uint entitySlot(uint key) { return gScene.draws[key >> 16].meta.z + (key & 0xFFFFu); }
