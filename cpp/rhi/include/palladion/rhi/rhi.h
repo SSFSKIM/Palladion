@@ -733,6 +733,14 @@ public:
     // reached the bound. Its cost, provisional (the Mac was loaded): a frame waited on alone pays the feedback's delay
     // (k6-grey-card with one frame in flight, +0.135 ms median on an M1 Max); with frames in flight, and on Vulkan
     // (nothing to wait for), within noise. C1 K2's report holds the figures.
+    // No wait, settle or notification blocks without bound. On Metal a device watchdog thread, whoever is waiting or
+    // not, applies the feedback bound to the serials the completion event proves finished, and aborts the process
+    // (crash-only) when work is outstanding and neither the completion event nor the feedback has moved for 20 s,
+    // naming the oldest outstanding serial. Why 20 s: honest work cannot go that long without completing a submission,
+    // since the GPU's own watchdog cuts off a command buffer that runs too long (MTL4CommandQueueErrorTimeout, seen on
+    // the M1 Max), and twice the feedback bound lets that bound decide a missing feedback first. What it ends: a fault
+    // that loses both a submission's completion signal and its feedback, and a failed submission whose later commits
+    // never run. On Vulkan a hang is a lost device, which the driver reports to the wait that sees it (an abort).
     virtual void wait(SubmitSerial) = 0;
     // Whether any submission with a serial in (after, through] failed: blocks until completed(through) and every such
     // outcome is known (as wait). For an owner of state written once and reused across submissions (SubmitOutcome),

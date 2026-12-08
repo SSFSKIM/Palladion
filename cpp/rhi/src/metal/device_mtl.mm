@@ -100,6 +100,10 @@ struct Pool {
 // (2026-12-08). Those are observed reader waits, not the signal-to-feedback latency; no run reached the bound, which
 // is 54 times the longest. A bound reached is a finding (its error names it), not a knob.
 constexpr std::chrono::seconds kFeedbackBound{10};
+// The device's watchdog (rhi.h, Device::wait): with a submission outstanding, neither the completion event nor the
+// feedback watermark moving for this long aborts the process, naming the oldest outstanding serial. Twice the feedback
+// bound, which the watchdog itself applies first to what the event proves finished (that moves the feedback watermark).
+constexpr std::chrono::seconds kStallBound{2 * kFeedbackBound};
 
 // The longest a reader has waited for feedback in this process, and how many waits there were, for measuring the
 // bound: printed when a device is destroyed under PALLADION_RHI_FEEDBACK_STATS=1.
@@ -457,6 +461,51 @@ public:
     double nsPerTick = 1.0;
 
     SubmitSerial lastSerial = 0;
+    // The watchdog's view of lastSerial, stored once a submission is committed and its event signal queued.
+    std::atomic<SubmitSerial> committed{0};
+    std::thread watchdog;
+    std::mutex watchMutex;
+    std::condition_variable watchCv;
+    bool watchStop = false;
+    // The device's watchdog thread (kStallBound), independent of any caller: it applies the feedback bound to the
+    // serials the completion event proves finished, and aborts when nothing moves with work outstanding.
+    void watch() {
+        using Clock = std::chrono::steady_clock;
+        SubmitSerial lastDone = 0, lastThrough = 0, proven = 0;
+        Clock::time_point moved = Clock::now(), provenAt{};
+        std::unique_lock lock(watchMutex);
+        while (!watchCv.wait_for(lock, std::chrono::milliseconds(250), [&] { return watchStop; })) {
+            Pool pool;
+            const SubmitSerial sub = committed.load();
+            const SubmitSerial done = std::min<SubmitSerial>(event.signaledValue, sub);
+            SubmitSerial through, raiseTo = 0;
+            const Clock::time_point now = Clock::now();
+            {
+                std::lock_guard fl(feedback->mutex);
+                through = feedback->through;
+                // The feedback bound for serials the event proved finished: their outcome is a failure once it passes.
+                if (proven && through >= proven) proven = 0;
+                if (!proven && done > through) proven = done, provenAt = now;
+                if (proven && now - provenAt >= kFeedbackBound) {
+                    feedback->close(proven);
+                    raiseTo = through = feedback->through;
+                    proven = 0;
+                }
+            }
+            if (raiseTo) {
+                feedback->raise(raiseTo);
+                feedback->cv.notify_all();
+            }
+            if (done != lastDone || through != lastThrough || std::min(done, through) >= sub) {
+                lastDone = done, lastThrough = through, moved = now;
+            } else if (now - moved > kStallBound) {
+                std::fprintf(stderr, "[rhi][metal] watchdog: submission %llu is outstanding and neither its completion "
+                                     "nor its commit feedback has moved in %lld s: aborting (crash-only)\n",
+                             (unsigned long long)(std::min(done, through) + 1), (long long)kStallBound.count());
+                std::abort();
+            }
+        }
+    }
     uint64_t encoderIds = 0;
     // One texture per IOSurface plane at a time, so one SyncState tracks its bytes. A destroyed import's state passes
     // to the next import of the plane until the work it knew of has completed.
@@ -566,6 +615,14 @@ public:
         }
         if (lastSerial) settle(lastSerial);
         drainFeedback(lastSerial);  // the GPU errors of every submission
+        if (watchdog.joinable()) {
+            {
+                std::lock_guard lock(watchMutex);
+                watchStop = true;
+            }
+            watchCv.notify_all();
+            watchdog.join();
+        }
         if (const char* v = std::getenv("PALLADION_RHI_FEEDBACK_STATS"); v && *v == '1')
             std::fprintf(stderr, "[rhi][metal] feedback waits %llu, longest %.3f ms\n",
                          (unsigned long long)gFeedbackWaits.load(), double(gFeedbackDelayMaxNs.load()) / 1e6);
@@ -848,29 +905,11 @@ public:
     void settle(SubmitSerial s) override {
         Pool pool;
         // The event reaches s by the queue's signal or, once every serial up to s has its outcome, from the CPU
-        // (Feedback::raise), so a lost signal does not strand this. One case cannot finish: a failed submission whose
-        // later commits wait behind a timestamp's queue event that the fault lost. That is the crash-only path.
-        std::chrono::steady_clock::time_point stuck{};
-        for (uint32_t waited = 1; ![event waitUntilSignaledValue:s timeoutMS:1000]; ++waited) {
-            bool failedPending = false;
-            {
-                std::lock_guard lock(feedback->mutex);
-                for (auto f = feedback->failed.upper_bound(feedback->through); f != feedback->failed.end() && f->first <= s;
-                     ++f)
-                    failedPending = failedPending || !feedback->reported(f->first);
-            }
-            const auto now = std::chrono::steady_clock::now();
-            if (!failedPending) stuck = {};
-            else if (stuck == std::chrono::steady_clock::time_point{}) stuck = now;
-            else if (now - stuck > kFeedbackBound) {
-                std::fprintf(stderr, "[rhi][metal] a submission up to %llu failed and its remaining commits did not "
-                                     "finish within %lld s: aborting (crash-only)\n",
-                             (unsigned long long)s, (long long)kFeedbackBound.count());
-                std::abort();
-            }
+        // (Feedback::raise), so a lost signal does not strand this. What can never reach it (a fault that loses both,
+        // or a failed submission's later commits stranded behind a lost timestamp event) the watchdog ends.
+        for (uint32_t waited = 1; ![event waitUntilSignaledValue:s timeoutMS:1000]; ++waited)
             if (waited % 60 == 0)
                 std::fprintf(stderr, "[rhi][metal] still waiting for submission %llu\n", (unsigned long long)s);
-        }
     }
     void notifyCompleted(SubmitSerial s, std::function<void(SubmitOutcome)> fn) override {
         Pool pool;
@@ -995,6 +1034,7 @@ bool MtlDev::init(const DeviceOptions& opt) {
     [queue addResidencySet:residency];
     event = [device newSharedEvent];
     feedback->event = event;
+    watchdog = std::thread([this] { watch(); });
     // Each notification drains a pool, whatever Metal runs on the queue around the block.
     listener = [[MTLSharedEventListener alloc]
         initWithDispatchQueue:dispatch_queue_create("palladion.rhi.metal.completion",
@@ -1714,6 +1754,7 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
         noteReadbackWrite(static_cast<MtlBuf*>(b)->sync, serial, std::ranges::find(e->readbackWholes, b) != e->readbackWholes.end());
     }
     if (!lostSignals.erase(serial)) [queue signalEvent:event value:serial];
+    committed.store(serial);
     pending.push_back({serial, e->allocator, uploadAllocator, std::move(e->timestamps)});
     for (MtlTex* t : e->handedOff) t->sync.heldFrom = serial;
     for (MtlTex* t : e->takenBack) t->sync.reacquiring = false;

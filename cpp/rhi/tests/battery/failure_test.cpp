@@ -299,5 +299,44 @@ TEST_F(Failures, FeedbackThatNeverArrivesFailsItsSubmissionOnce) {
     EXPECT_EQ(messagesNaming("did not arrive within"), 1u);
 }
 
+// A feedback missing for S, whose event signals, and then S + 1's event lost while its feedback reports a failure: no
+// reader's wait can pass S, and S + 1 has its outcome, so only the device's watchdog ends it. It closes S once the
+// feedback bound has passed (a failure), and the event rises to S + 1.
+TEST_F(Failures, AMissingFeedbackBeforeALostSignalIsClosedByTheWatchdog) {
+    if (d->caps().backend != Backend::Metal) GTEST_SKIP() << "Metal's commit feedback and completion event";
+    Buffer* rb[2] = {readback("failure.missing"), readback("failure.lostafter")};
+    const SubmitSerial s = d->lastSubmitted() + 1;
+    hook::dropFeedback(*d, s);
+    hook::loseCompletionSignal(*d, s + 1);
+    hook::failSubmission(*d, s + 1);
+    ASSERT_EQ(copy(rb[0], 0), s);
+    ASSERT_EQ(copy(rb[1], 1), s + 1);
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_THROW(d->wait(s + 1), SubmissionFailed);
+    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(15)) << "past the feedback bound";
+    EXPECT_THROW(d->wait(s), SubmissionFailed);
+    EXPECT_EQ(messagesNaming("did not arrive within"), 1u);
+    EXPECT_NO_THROW(d->wait(copy(rb[0], 2)));
+    EXPECT_TRUE(holds(rb[0], 3));
+}
+
+// A submission whose completion signal and feedback are both lost can never complete: the device's watchdog aborts
+// the process (crash-only) once nothing has moved for its bound, though a caller waits in settle and nothing else
+// runs. In a child process (gtest's threadsafe death test runs the test again in a new process, its device its own).
+TEST_F(Failures, AStalledDeviceIsAbortedByItsWatchdog) {
+    if (d->caps().backend != Backend::Metal) GTEST_SKIP() << "Metal's watchdog (Vulkan reports a hang as a lost device)";
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    Buffer* rb = readback("failure.stalled");
+    EXPECT_DEATH(
+        {
+            const SubmitSerial s = d->lastSubmitted() + 1;
+            hook::loseCompletionSignal(*d, s);
+            hook::dropFeedback(*d, s);
+            copy(rb, 0);
+            d->settle(s);
+        },
+        "watchdog: submission [0-9]+ is outstanding");
+}
+
 }  // namespace
 }  // namespace battery
