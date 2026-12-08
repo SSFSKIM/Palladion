@@ -786,8 +786,10 @@ def test_the_engine_draws_fade_to_with_one_colour(pld_ir, fill_opacity) -> None:
     p = pld_ir.build(s)
     assert p.returncode == 0, p.stderr
     pl = Played(s, "a0").watch(sq)
-    for frame in (15, 30):
-        want = pl.prop(sq, P.FillColor, frame)
-        assert len(_colours(pld_ir, frame)) >= 1
-        for c in _colours(pld_ir, frame):
-            np.testing.assert_allclose(c, want, atol=2e-6, err_msg=f"frame {frame}")
+    for frame in (15, 30):  # each paint moves from its own colour to the one blend, which both end on
+        fill, stroke = (np.array(pl.prop(sq, p, frame)) for p in (P.FillColor, P.StrokeColor))
+        drawn = _colours(pld_ir, frame)
+        assert any(np.allclose(c, stroke, atol=2e-6) for c in drawn), frame
+        for c in drawn:
+            assert np.allclose(c, fill, atol=2e-6) or np.allclose(c, stroke, atol=2e-6), (frame, c)
+    np.testing.assert_allclose(fill, stroke, atol=1e-12)
