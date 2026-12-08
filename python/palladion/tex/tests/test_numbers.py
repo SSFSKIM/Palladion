@@ -328,16 +328,103 @@ def test_set_value_keeps_the_edge_of_the_whole_family(fake) -> None:
     assert i.get_left()[0] == pytest.approx(left, abs=1e-12)
 
 
-def test_set_value_drops_a_group_holding_an_old_character(fake) -> None:
-    """As in Manim (measured): `d.add(VGroup(d[0]))` then `set_value(34)` drops the group
-    and shows the two new digits, the left edge where it was."""
+def test_a_group_holding_an_old_character_is_refused_before_anything_changes(fake) -> None:
+    """Manim (measured) drops `d.add(VGroup(d[0]))`'s group on `set_value(34)`; here a
+    group holding a character is refused first (nothing else holds what set_value
+    replaces), and once it holds none the group is dropped as in Manim."""
     from palladion.mobject import VGroup
     d = Integer(12)
     left = d.get_left()[0]
-    d.add(VGroup(d[0]))
+    holder = VGroup(d[0])
+    d.add(holder)
+    with pytest.raises(ValueError, match="take it out of the VGroup first"):
+        d.set_value(34)
+    assert [q.tex_string for q in d._parts] == ["1", "2"] and any(m is holder for m in d.submobjects)
+    holder.remove(d[0])
     d.set_value(34)
     assert texts(d) == ["3", "4"] and len(d.submobjects) == 2
     assert d.get_left()[0] == pytest.approx(left, abs=1e-12)
+
+
+def test_what_can_fail_fails_before_the_tree_changes(fake) -> None:
+    from palladion.expr import time
+    d = Integer(12)
+    d.node.fill_color = (time(), 0, 0)  # a character's paint cannot be read
+    before = _state_without_reads(d)
+    with pytest.raises(Exception, match="TIME_VARYING_READ"):
+        d.set_value(345)
+    assert _state_without_reads(d) == before
+    e = Integer(12)
+    e.include_background_rectangle = True
+    with pytest.raises(NotImplementedError, match="BackgroundRectangle"):
+        e.set_value(345)
+    assert e.get_value() == 12 and e.node.source == "{1}{2}"
+
+
+def _state_without_reads(d) -> tuple:
+    return (d.get_value(), d.node.source, [p.tex_string for p in d._parts], [id(c) for c in d.node.children])
+
+
+def test_any_other_holder_of_an_old_part_or_glyph_is_refused_first(fake) -> None:
+    from palladion.mobject import InWorld, VGroup
+    d = Integer(12, unit="")  # its unit part holds no glyph
+    w = InWorld(d, d.unit_sign)
+    with pytest.raises(ValueError, match="part 2 .* is held by the InWorld"):
+        d.set_value(345)
+    w.remove(d.unit_sign)
+    d.set_value(345)
+    assert np.isfinite(w.get_center()).all()
+    n = Integer(12)
+    outer = MathTex("x")
+    outer.add(n, VGroup(n[0][0]))
+    with pytest.raises(ValueError, match=r"Integer '\{1\}\{2\}': <TexGlyph 0 '1' of Integer> is held by the VGroup"):
+        n.set_value(345)
+    assert n.get_value() == 12
+
+
+def test_a_selection_held_elsewhere_follows_the_value(fake) -> None:
+    from palladion.mobject import InWorld
+    d = Integer(12)
+    s, p = d.select_tex("2"), d[0]
+    w = InWorld(d, s, p)
+    finder, revision = s._find, s._revision
+    with pytest.raises(ValueError, match="held by the InWorld"):
+        d.set_value(22)
+    assert s._find is finder and s._revision == revision and len(s) == 1 and s.resolved
+    w.remove(p, s)
+    d.set_value(31)
+    assert len(s) == 0 and s.resolved
+
+
+def test_a_refusal_of_the_tree_change_itself_puts_the_number_back(fake) -> None:
+    import math as m
+    from palladion.mobject import InWorld, VMobject
+    from palladion.theme import ORIGIN
+    d = Integer(12)
+    tick = VMobject().set_points_as_corners([(0, 2, 0), (1, 2, 0)])
+    d.add(tick)
+    InWorld(d).rotate(m.pi / 3, axis=RIGHT, about_point=ORIGIN)  # what was added cannot leave in the plane
+    before, drawn = _state_without_reads(d), tick.points.copy()
+    with pytest.raises(ValueError, match="picture plane"):
+        d.set_value(34)
+    assert _state_without_reads(d) == before and any(x is tick for x in d.submobjects)
+    assert np.allclose(tick.points, drawn)
+
+
+def test_a_scene_holding_an_old_glyph_refuses_it_at_hand_over(fake) -> None:
+    from palladion.timeline import Scene
+    d = Integer(12)
+    scene = Scene()
+    scene.add(d, d[0][0])  # the scene's own list: the number cannot see it
+    d.set_value(345)
+    with pytest.raises(ValueError, match=r"<TexGlyph 0 '1' of Integer> was replaced when its Integer's value was set"):
+        scene.to_wire()
+    e = Integer(12)
+    other = Scene()
+    other.add(e, e[1])
+    e.set_value(345)
+    with pytest.raises(ValueError, match=r"part 1 .* was replaced when its value was set \(set_value"):
+        other.to_wire()
 
 
 def test_a_failed_set_value_leaves_the_value(fake) -> None:

@@ -180,15 +180,19 @@ class DecimalNumber(SingleStringMathTex):
         arrangement puts it: at the origin (`anchor` None) or with the critical point
         of `edge_to_fix` at `anchor`, in the number's own coordinates. A unit with no ink
         (`unit=""`, a space) takes no place, as in Manim, where it has no points. What
-        can fail (the provider, a character drawn with no ink) fails before the glyphs
-        are settled into the tree; `foreign=False` drops what was added (`set_value`)."""
+        can fail (the provider, a character's paint, one drawn with no ink) fails before
+        the glyphs are settled into the tree; `foreign=False` drops what was added (`set_value`)."""
         plans: list = []
-        self._declare(foreign=foreign, before_members=lambda: plans.append(self._arrange(value, shown, anchor)))
-        for part, (_, text) in zip(self._parts, shown, strict=True):
-            part.tex_string = text
-            # Manim's characters are mobjects its init_colors paints (unlike an equation's parts): a
-            # character's own paint is the number's, after the constructor and after set_value.
-            part.match_style(self, family=False)
+
+        def prepare() -> None:  # on the new parts, before they are in the tree
+            for part, (_, text) in zip(self._parts, shown, strict=True):
+                part.tex_string = text
+                # Manim's characters are mobjects its init_colors paints (unlike an equation's parts): a
+                # character's own paint is the number's, after the constructor and after set_value.
+                part.match_style(self, family=False)
+            plans.append(self._arrange(value, shown, anchor))
+
+        self._declare(foreign=foreign, before_members=prepare)
         for part, offset in plans[0]:
             for g in part.submobjects:
                 frame_of(g).edit(np.identity(3), None, offset)
@@ -236,19 +240,31 @@ class DecimalNumber(SingleStringMathTex):
 
     def set_value(self, number):
         """Shows `number` from now on, keeping the critical point of `edge_to_fix`
-        where it is; the number keeps its size, turn and stretch. A selection made by
-        TeX or by term selects again in the new value; a part of the old value is gone."""
+        where it is; the number keeps its size, turn and stretch. What was added to it is
+        dropped, as in Manim.
+
+        Its glyphs and parts are replaced, so nothing else may hold one of them: a group,
+        an owner or another equation holding an old glyph or part (`VGroup(d[0])`,
+        `InWorld(d, d[0][0])`) is refused before anything changes; take it out first. A
+        selection by TeX or by term is not replaced: wherever it is held, it selects
+        again in the new value (and holds nothing where the new value has no match).
+
+        Everything that can fail is checked before its one change of the tree, on the
+        new parts while they are detached; the change of the tree is then made at once.
+        Only that change can still refuse (an owner above it, or the conversion of what
+        was added as it leaves), and then the number is put back as it was."""
+        if self.include_background_rectangle:
+            raise NotImplementedError(f"{type(self).__name__}.set_value with include_background_rectangle: "
+                                      "BackgroundRectangle is built by V4; until then set the value without it")
         number, value = self._value_of(number)
+        self._refuse_other_holders()
         l, r, b, t = self._own_box()
         e = self.edge_to_fix
         anchor = (l if e[0] < 0 else r if e[0] > 0 else (l + r) / 2, b if e[1] < 0 else t if e[1] > 0 else (b + t) / 2)
         self._check_source()
         shown = self._shown(value)
         parts = [group(t) for _, t in shown]
-        # It completes or leaves the number as it was: every refusal (its own hook, an
-        # owner above it, the provider) comes before or inside the one settlement, which
-        # changes nothing when it raises, and the state set before it is put back.
-        saved = _snapshot(self)  # the handle and its node (source, transform, props)
+        saved = _snapshot(self)  # the handle and its node, for a refusal of the change of the tree itself
         try:
             with self._rebuilding():  # its glyphs are replaced as a set, the one route by which they leave
                 self._revision += 1
@@ -266,9 +282,21 @@ class DecimalNumber(SingleStringMathTex):
         except BaseException:
             _restore(saved)
             raise
-        if self.include_background_rectangle:
-            self.add_background_rectangle()
         return self
+
+    def _refuse_other_holders(self) -> None:
+        """Refuses, before anything changes, a holder of one of its glyphs or parts other
+        than itself and its own selections: `set_value` replaces them all."""
+        what = f"{type(self).__name__} {self.tex_string!r}"
+        for h in [*(self._glyphs or ()), *self._parts]:
+            for ref in list(h._parents.values()):
+                p = ref()
+                if p is None or p is self or (isinstance(p, TexSelection) and p._equation is self):
+                    continue
+                if any(m is h for m in p._submobjects):
+                    raise ValueError(f"{what}: {h!r} is held by the {type(p).__name__}, and set_value replaces the "
+                                     f"number's glyphs and parts: take it out of the {type(p).__name__} first, then "
+                                     "set the value (a selection by TeX, select_tex, follows the new value)")
 
     def get_value(self):
         return self.number
