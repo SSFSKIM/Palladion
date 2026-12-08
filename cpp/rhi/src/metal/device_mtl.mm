@@ -1812,8 +1812,9 @@ uint32_t MtlDev::takeTimestamp() {
         hd.count = kHeapEntries;
         h.heap = [device newCounterHeapWithDescriptor:hd error:&err];
         if (!h.heap) {
-            errors.report("writeTimestamp: counter heap: %s (a process holds at most 32 counter heaps and a device takes"
-                          " up to %u as its timestamps need them, so %u devices can each hold all of theirs)",
+            errors.report("writeTimestamp: counter heap: %s (a process holds at most 32 counter heaps and a"
+                          " device takes up to %u as its timestamps need them, so %u devices can each hold all"
+                          " of theirs)",
                           err ? err.localizedDescription.UTF8String : "failed", kTimestampHeaps, 32 / kTimestampHeaps);
             return ~0u;
         }
