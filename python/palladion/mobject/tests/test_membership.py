@@ -327,3 +327,22 @@ def test_scene_remove_through_an_alias_leaves_the_removed_branch_whole() -> None
     assert list(g) == [p] and child.submobjects == [g] and keys(child.node) == ["p"]
     assert keys(outer.node) == ["c"]
     s.to_wire()
+
+
+def test_adding_a_family_restructures_what_the_scene_holds_as_manims_add() -> None:
+    a, b, c = (VMobject().set_points_as_corners([ORIGIN, RIGHT]) for _ in range(3))
+    s = Scene()
+    s.add(a)
+    g = VGroup(a, b)
+    s.add(g)
+    g.remove(a)  # Manim now draws only b: the earlier standalone a went with g's family
+    s._hand_over()
+    assert s.root.children == [b.node]
+    h = VGroup(b, c)
+    s.add(h, a)  # a collection on the scene holding a new handle is dissolved into its others
+    s._hand_over()
+    assert s.root.children == [b.node, c.node, a.node]
+    g.add(a)  # g was dissolved: its later members are not the scene's
+    h.remove(b)
+    s._hand_over()
+    assert s.root.children == [c.node, a.node]

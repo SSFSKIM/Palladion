@@ -130,6 +130,24 @@ class Animation(Item):
 
         return family_nodes(self.mobjects, type(self).__name__)
 
+    def outermost_subjects(self):
+        """The subjects no other subject holds (through settled node ancestry): what a clip
+        of a property a node's subtree inherits (opacity) goes on, so a child selected
+        beside its parent is not given the property twice. Placement walks geometry
+        apart from this."""
+        nodes = self.subjects()
+        ids = {id(n) for n in nodes}
+
+        def held(n) -> bool:
+            p = n.parent
+            while p is not None:
+                if id(p) in ids:
+                    return True
+                p = p.parent
+            return False
+
+        return [n for n in nodes if not held(n)]
+
     def emit(self, compiler, interval) -> None:
         """Writes this animation's clips over `interval` (a core interval)."""
 

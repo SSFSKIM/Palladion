@@ -94,14 +94,30 @@ class Scene:
 
     def add(self, *mobjects) -> Scene:
         """Puts `mobjects` (each with its family; a collection's members) on screen from
-        frame 0, painted in this order after what is there; a handle added again moves
-        to the top, as in Manim. The scene keeps the handles, so its root's children
-        follow their families (`expand`): now, and again at the hand-over."""
+        frame 0, painted in this order after what is there. As Manim's
+        `restructure_mobjects(to_remove=mobjects)` before it appends them, what the scene
+        holds loses the new families: a handle among them leaves (one added again moves
+        to the top), and a collection holding one of them is dissolved into its other
+        members, in its place; an owner is not dissolved (its node draws its members).
+        The scene keeps the handles, so its root's children follow their families: now,
+        and again at the hand-over."""
         from palladion.mobject.handle import family_nodes
 
         family_nodes(mobjects, "Scene.add")  # handles only, at the author's line
-        return self._edit([h for h in self._handles if not any(h is m for m in mobjects)] + list(mobjects),
-                          "Scene.add")
+        gone = {id(f) for m in mobjects for f in m.get_family()}
+
+        def keep(handles) -> list:
+            out = []
+            for h in handles:
+                if id(h) in gone:
+                    continue
+                if h._owns_members() or not any(id(f) in gone for f in h.get_family()):
+                    out.append(h)
+                else:
+                    out.extend(keep(h.submobjects))
+            return out
+
+        return self._edit(keep(self._handles) + list(mobjects), "Scene.add")
 
     def remove(self, *mobjects) -> Scene:
         """Takes `mobjects` and their families off, as Manim's `restructure_mobjects`
