@@ -31,6 +31,7 @@ from palladion.core import Grid as _CoreGrid
 from palladion.mobject import guards
 from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import Mobject
+from palladion.mobject.membership import held
 from palladion.mobject.owner import LayoutOwner
 
 from . import measure
@@ -100,6 +101,8 @@ class _Container(LayoutOwner):
         less its origin), through its transform."""
         subject = f"the extent of {measure.label(self.node)}"
         self._guard(subject)
+        for member in held(self):  # V3's hook is the one way in to a member, the extent's included
+            self._member_read(member)
         b = self._box(self.node, subject)
         x0, y0 = b.x0 - b.origin_x, b.y0 - b.origin_y
         x1, y1 = b.x1 - b.origin_x, b.y1 - b.origin_y
