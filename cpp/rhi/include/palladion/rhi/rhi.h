@@ -710,6 +710,11 @@ public:
 // The backends compiled into this build: Vulkan everywhere, Metal on macOS.
 std::span<const Backend> builtBackends();
 // Null (with the reason on stderr) when the backend is not built or no device supports it.
+// On NVIDIA's Linux driver (the L4), creating a Vulkan device while the process holds no other one reloads the driver,
+// which takes static TLS that glibc never returns: the 27th such device of a process fails ("libnvidia-tls.so: cannot
+// allocate memory in static TLS block", driver 615.71). A process that keeps one device alive while it creates others
+// (as the conformance battery does) reloads nothing: 400 more were created without failure. A test that makes a device
+// per case should hold one device for the whole process.
 std::unique_ptr<Device> createDevice(Backend, const DeviceOptions& = {});
 
 }  // namespace palladion::rhi
