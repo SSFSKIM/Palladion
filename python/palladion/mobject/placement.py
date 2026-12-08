@@ -153,8 +153,9 @@ class Placement:
         moved by different expressions the choice is an expression (`where`)."""
         direction = _direction(direction)
         groups = [g for g in self._boundary_groups() if len(g[0])]
-        if not groups:
-            return np.zeros(3)
+        if not groups:  # Manim's argmax over no points raises
+            raise ValueError(f"{type(self).__name__}.get_boundary_point: attempt to get argmax of an empty sequence "
+                             "(it has no points, so no point is farthest along the direction)")
         dirs: dict[tuple, object] = {}
         best = best_score = None
         for a, off in groups:

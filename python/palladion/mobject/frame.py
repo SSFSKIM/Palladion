@@ -21,8 +21,19 @@ from .values import fold, is_expr, split_constant
 _TOL = 1e-12
 
 
+def unit_quaternion(q) -> tuple[float, float, float, float]:
+    """The evaluator's `unit_quaternion`: an authored rotation divided by its length, the
+    identity when that length is zero or not finite."""
+    q = [float(c) for c in q]
+    length = math.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3])
+    if not (length > 0) or not math.isfinite(length):
+        return (0.0, 0.0, 0.0, 1.0)
+    return tuple(c / length for c in q)
+
+
 def quaternion_matrix(q) -> np.ndarray:
-    x, y, z, w = (float(c) for c in q)
+    """The rotation the evaluator draws for an authored quaternion (normalized first)."""
+    x, y, z, w = unit_quaternion(q)
     return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
                      [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
                      [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
