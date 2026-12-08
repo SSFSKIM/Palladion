@@ -316,6 +316,18 @@ class Compiler(PresenceMixin):
             return self.intervals[id(n)].start, self.core.frame_offset(p.offset)
         return self.cue(f"t={p}", T.to_flicks(p), site), T.Flicks(0)
 
+    def anchor_key(self, p, site=None) -> tuple:
+        """A point's instant as the tree names it, by what persists: an item's interval and
+        edge, a narration's interval and offset, or a time's cue (one per frame)."""
+        from palladion.narration.narration import NarrationCue
+
+        _, offset = self.point(p, site)  # checks the point as the pin does
+        if isinstance(p, TimePoint):
+            return ("item", id(self.intervals[id(p.item)]), p.which, int(offset))
+        if isinstance(p, NarrationCue):
+            return ("narration", id(self.intervals[id(self.own(p.narration))]), int(offset))
+        return ("time", int(self.core.frame_offset(T.to_flicks(p))))
+
     def cue(self, name: str, flicks: int, site) -> T.Cue:
         """The cue of a time on the frame grid (visual events are on it), one per frame
         whatever its spelling, named and placed by the first pin to it."""

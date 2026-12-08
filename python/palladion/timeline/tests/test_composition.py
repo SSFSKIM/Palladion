@@ -265,6 +265,15 @@ def test_introductions_at_one_frame_spelled_differently_write_one_step() -> None
     assert len(model.clips(model.node("a"), P.Visible)) == 1
 
 
+def test_introductions_pinned_to_two_items_ends_write_two_steps() -> None:
+    a = subject("a")
+    x, y = TL.Wait(0).at(1.0), TL.Wait(0).at(3.0)
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Parallel(x, y, Show(a).at(y.end), Show(a).at(x.end))
+    model = Model(s.to_wire())
+    assert len(model.clips(model.node("a"), P.Visible)) == 2
+
+
 def test_overlapping_introductions_of_a_node_that_is_removed_build(pld_ir) -> None:
     from .test_animate import square
 

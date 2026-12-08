@@ -367,8 +367,7 @@ class PresenceMixin:
                     continue
                 break
             if item is not None and item._at is not None:  # pinned: one instant per anchor and offset
-                anchor, offset = self.point(item._at, item.site)
-                return ("pin", id(anchor), int(offset))
+                return ("pin", *self.anchor_key(item._at, item.site))
         return (which, id(iv))
 
     def paint_order(self, slots: dict, after: dict) -> None:
