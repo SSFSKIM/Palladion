@@ -742,7 +742,11 @@ public:
     // since the GPU's own watchdog cuts off a command buffer that runs too long (MTL4CommandQueueErrorTimeout, seen on
     // the M1 Max), and twice the feedback bound lets that bound decide a missing feedback first. What it ends: a fault
     // that loses both a submission's completion signal and its feedback, and a failed submission whose later commits
-    // never run. On Vulkan a hang is a lost device, which the driver reports to the wait that sees it (an abort).
+    // never run. On Vulkan a hang is usually a lost device, which the driver reports to the wait that sees it (an
+    // abort); as the backstop, every wait and the notification thread observe the same stall clock, with the same
+    // 20 s, and abort the same way. So no call blocks without bound, by the code, on both backends. The Vulkan abort is
+    // not exercised by a test: holding a submission outstanding there needs a hook that does not exist, and a real
+    // GPU hang is not provoked.
     virtual void wait(SubmitSerial) = 0;
     // Whether any submission with a serial in (after, through] failed: blocks until completed(through) and every such
     // outcome is known (as wait). For an owner of state written once and reused across submissions (SubmitOutcome),

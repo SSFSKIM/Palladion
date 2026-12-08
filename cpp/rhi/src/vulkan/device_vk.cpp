@@ -711,9 +711,31 @@ public:
         }
         return r == VK_SUCCESS;
     }
+    // The stall clock (kStallBound, rhi.h: Device::wait), observed by every wait: with work outstanding and the
+    // timelines not moved for kStallBound, the process aborts, naming the oldest outstanding serial. The driver's
+    // device-lost report usually ends a hang first; this is the backstop. The clock runs only while work is
+    // outstanding, and restarts when work becomes outstanding after an idle stretch or after a gap between
+    // observations (no one was waiting, or the process was paused).
+    std::mutex stallMutex;
+    SubmitSerial stallDone = 0;
+    std::chrono::steady_clock::time_point stallMoved{}, stallSeen{};
+    void noteProgress(SubmitSerial done) {
+        const SubmitSerial last = lastSubmitted();
+        const auto now = std::chrono::steady_clock::now();
+        std::lock_guard lock(stallMutex);
+        if (done != stallDone || done >= last || now - stallSeen > std::chrono::seconds(2)) {
+            stallDone = done;
+            stallMoved = now;
+        } else if (now - stallMoved > kStallBound) {
+            stallAbort("[rhi][vulkan] watchdog: submission %llu is outstanding and the timelines have not moved in "
+                       "%lld s: aborting (crash-only)\n",
+                       (unsigned long long)(done + 1), (long long)kStallBound.count());
+        }
+        stallSeen = now;
+    }
     void settle(SubmitSerial s) override {
         if (completed(s)) return;
-        waitFor(s, UINT64_MAX);
+        while (!waitFor(s, 1'000'000'000)) noteProgress(refreshCompleted());  // a second at a time
         completed(s);
     }
     // Core Vulkan reports no error for one submission: a fault loses the device, and the wait that sees it aborts
@@ -1290,6 +1312,7 @@ void VkDev::notifyLoop() {
         // Wait a little at a time: a callback registered meanwhile for an earlier serial is served next round.
         if (!completed(s)) waitFor(s, 2'000'000);
         const SubmitSerial v = refreshCompleted();
+        noteProgress(v);  // a notification waited on alone is bounded too
         lock.lock();
         while (!callbacks.empty() && callbacks.begin()->first <= v) {
             const SubmitSerial done = callbacks.begin()->first;
