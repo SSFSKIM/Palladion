@@ -970,6 +970,7 @@ bool Preparer::tracks() {
       ce.start = e_.grid.frame_start(span.start());
       ce.end = e_.grid.frame_start(span.end());
       ce.absolute = clip.mode() == S::ClipMode::Absolute;
+      ce.released = clip.release();
       ce.kind = clip.content_type();
       const std::string what = where + " clip " + std::to_string(c);
       switch (ce.kind) {
@@ -1156,6 +1157,10 @@ bool Preparer::clip_ends(TrackEval& tr, const std::map<std::uint32_t, std::int32
           return invalid("clip " + std::to_string(c) + "'s predecessor, clip " + std::to_string(ce.pred) +
                              ", does not end at or before its start",
                          std::int32_t(node));
+        if (pe.released)
+          return invalid("clip " + std::to_string(c) + "'s predecessor, clip " + std::to_string(ce.pred) +
+                             ", is released: it holds nothing to start from",
+                         std::int32_t(node));
         if (!end(std::uint32_t(ce.pred))) return false;
         if (tr.clips[std::uint32_t(ce.pred)].memo) ce.memo = std::make_shared<ClipMemo>();
       } else if (base.reads) {
@@ -1251,7 +1256,7 @@ void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const Value
   }
   for (std::uint32_t k : tr.index.additive) {
     const ClipEval& c = tr.clips[k];
-    if (t < c.start || activation.leaves_out(c)) continue;
+    if (t < c.start || (c.released && t >= c.end) || activation.leaves_out(c)) continue;
     Vec4 add{};
     if (t < c.end) {
       e.take_in_force(tr, &c, scene);

@@ -107,6 +107,7 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
         clip.end = solved[sc.interval()].end();
       }
       clip.absolute = sc.mode() == S::ClipMode::Absolute;
+      clip.released = sc.release();
       clip.kind = sc.content_type();
       const S::Tween* tw = sc.content_as_Tween();
       clip.from_current = (tw && tw->from_type() == S::Value::FromCurrent) || clip.kind == S::ClipContent::ProgressClip;
@@ -148,7 +149,7 @@ void ClipGraph::in_force(std::uint32_t t, const Leave& leave, const Memo* reader
     reads.insert(reads.end(), tr.base_live.begin(), tr.base_live.end());
   for (std::uint32_t k : tr.index.additive) {
     const Clip& c = tr.clips[k];
-    if (at < c.start || left_out(k)) continue;
+    if (at < c.start || (c.released && at >= c.end) || left_out(k)) continue;
     if (at < c.end)
       active_clip(k);
     else if (needs)
