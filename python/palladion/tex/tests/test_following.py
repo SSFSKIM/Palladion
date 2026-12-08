@@ -166,3 +166,23 @@ def test_the_mark_and_nan_agree_in_both_forms() -> None:
         assert not any(bool(p.shown) for p in a.placed)
         assert not any(bool(float(p.shown)) if isinstance(p.shown, Expr) else p.shown for p in b.placed)
         assert [float(c) for c in b.box] == list(a.box)
+
+
+def test_an_inkless_unit_has_no_node_and_no_gap(fake) -> None:
+    fmt, plain = NumberFormat(unit=""), NumberFormat()
+    comp = compose(fmt)
+    st = fake.structure(TypesetRequest("math", comp.source))
+    nodes = CHOICE.nodes(fmt, comp, st)
+    assert not any(n.role == "unit" for n in nodes)
+    drawn = CHOICE.layout_format(fmt, comp, st)
+    a = lay_out(NUMBERS, 12.5, drawn, BOXES, buff=0.048, unit_gap=0.19)
+    b = lay_out(NUMBERS, 12.5, plain, BOXES, buff=0.048, unit_gap=0.19)
+    assert a == b
+
+
+def test_an_inkless_spacing_unit_on_the_library(tool) -> None:
+    fmt = NumberFormat(unit=r"\,")
+    comp = compose(fmt)
+    st = tool.structure(TypesetRequest("math", comp.source))
+    assert not any(n.role == "unit" for n in CHOICE.nodes(fmt, comp, st))
+    assert CHOICE.layout_format(fmt, comp, st).unit is None

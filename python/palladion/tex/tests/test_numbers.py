@@ -230,3 +230,54 @@ def test_set_value_keeps_the_edge_of_the_whole_family(fake) -> None:
     i.set_value(345)
     assert label not in i.submobjects
     assert i.get_left()[0] == pytest.approx(left, abs=1e-12)
+
+
+def test_set_value_drops_a_group_holding_an_old_character(fake) -> None:
+    """As in Manim (measured): `d.add(VGroup(d[0]))` then `set_value(34)` drops the group
+    and shows the two new digits, the left edge where it was."""
+    from palladion.mobject import VGroup
+    d = Integer(12)
+    left = d.get_left()[0]
+    d.add(VGroup(d[0]))
+    d.set_value(34)
+    assert texts(d) == ["3", "4"] and len(d.submobjects) == 2
+    assert d.get_left()[0] == pytest.approx(left, abs=1e-12)
+
+
+def test_a_failed_set_value_leaves_the_value(fake) -> None:
+    d = Integer(12)
+    with pytest.raises(ValueError, match="at most 15"):
+        d.set_value(1e20)
+    assert d.get_value() == 12 and texts(d) == ["1", "2"]
+
+
+def test_the_value_is_a_real_number_or_a_numeric_expression(fake) -> None:
+    from palladion.expr import const
+    with pytest.raises(TypeError, match="boolean"):
+        DecimalNumber(const(1) < const(0))
+    with pytest.raises(TypeError, match="str"):
+        DecimalNumber("2")
+    d = DecimalNumber(1)
+    with pytest.raises(TypeError, match="str"):
+        d.set_value("2")
+    assert d.get_value() == 1
+    import numpy as np
+    assert texts(DecimalNumber(np.int64(3), num_decimal_places=0)) == ["3"]
+    assert texts(DecimalNumber(np.float32(0.5), num_decimal_places=1)) == ["0", ".", "5"]
+    assert texts(Integer(True)) == ["1"]
+
+
+def test_a_range_is_checked_without_slot_arithmetic(fake) -> None:
+    assert DecimalNumber(1, value_range=(0, 1e308)).get_value() == 1
+    for bad in ((3, 2), (0, float("inf")), (float("nan"), 1)):
+        with pytest.raises(ValueError, match="value_range"):
+            DecimalNumber(1, value_range=bad)
+
+
+def test_resolved_follows_the_value(fake) -> None:
+    d = Integer(12)
+    s = d.select_tex("2")
+    assert len(s) == 1 and s.resolved
+    d.set_value(21)
+    assert not s.resolved
+    assert len(s) == 1 and s.resolved

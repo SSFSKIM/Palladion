@@ -19,6 +19,7 @@ raises at the author's line and never silently shows a constant.
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 
 from palladion.core import Tracker
@@ -85,7 +86,8 @@ def items_by_candidate(composition: Composition, structure: Structure) -> dict:
     """Which items of the typeset composition each candidate is: candidate key ->
     item indices, in the typesetter's order. Every item belongs to exactly one
     candidate (AD9: a node for every item or none), and a digit, a sign and a mark
-    are one item each, since a slot draws one item at a time."""
+    are one item each, since a slot draws one item at a time. Only the unit may be no
+    item (`unit=""`, a space)."""
     found: dict = {k: [] for k in composition.spans}
     for i, it in enumerate(structure.items):
         owners = [k for k, (a, b) in composition.spans.items() if it.source is not None and a <= it.source[0]
@@ -95,7 +97,7 @@ def items_by_candidate(composition: Composition, structure: Structure) -> dict:
                              f"{len(owners)} of its candidates, not one")
         found[owners[0]].append(i)
     for k, idx in found.items():
-        if not idx or (k[0] in ("digit", "sign", "mark") and len(idx) != 1):
+        if (not idx and k != ("unit",)) or (k[0] in ("digit", "sign", "mark") and len(idx) != 1):
             raise ValueError(f"{k} of the number's source {composition.source!r} is {len(idx)} items; a digit, a sign "
                              "and a mark are one each, and every candidate at least one")
     return found
@@ -166,6 +168,14 @@ class ChoiceEncoding:
         for role in ("dots", "unit"):
             out.extend(ChoiceNode(role, -1, ((None, k),)) for k in found.get((role,), ()))
         return out
+
+    def layout_format(self, fmt: NumberFormat, composition: Composition, structure: Structure) -> NumberFormat:
+        """The format the arrangement lays out: a unit with no ink takes no place (as in
+        Manim, where such a unit has no points), whatever nodes its items have."""
+        found = items_by_candidate(composition, structure)
+        if fmt.unit is not None and not any(structure.items[i].ink is not None for i in found["unit",]):
+            return dataclasses.replace(fmt, unit=None)
+        return fmt
 
     def emit(self, number, value, fmt: NumberFormat) -> None:
         """Declares `number`'s nodes for `value` and writes their `Choice` and

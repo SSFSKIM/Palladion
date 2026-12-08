@@ -13,7 +13,7 @@ so it reports the number's paint."""
 from __future__ import annotations
 
 from palladion.mobject import VMobject
-from palladion.tex import DecimalNumber, MathTex
+from palladion.tex import DecimalNumber, Integer, MathTex
 from palladion.theme import BLUE, GREEN, RED, WHITE
 
 
@@ -114,3 +114,24 @@ def test_a_copys_paint_never_reaches_the_original(fake) -> None:
     c.set_color(BLUE)
     assert paint(d[0]) == (WHITE, WHITE, 1.0, 0.0)
     assert paint(c[0])[0] == BLUE
+
+
+def test_a_selection_copied_with_its_equation_hears_the_copy(fake) -> None:
+    from palladion.mobject import VGroup
+    eq = MathTex("x + y")
+    eq2, sel2 = VGroup(eq, eq.select_tex("x")).copy()
+    assert sel2._equation is eq2
+    eq2.set_color(BLUE)
+    assert paint(sel2)[0] == BLUE
+    assert paint(eq.select_tex("x"))[0] == WHITE
+
+
+def test_paint_keeps_no_record_of_dead_selections(fake) -> None:
+    import gc
+    d = Integer(12)
+    for v in range(30):
+        d.set_value(v + 10)
+    d.set_color(BLUE)
+    gc.collect()
+    assert len(getattr(d, "_selections", ())) == 0  # no registry: selections catch up when read
+    assert paint(d[0])[0] == BLUE

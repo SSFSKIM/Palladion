@@ -39,23 +39,25 @@ Recorded and not fixed (review of M2, fix wave 1):
 - an `np.float32` value has its sign decided in binary64, where Manim rounds in
   float32 (`np.float32(-0.05)` at one place: "0.1" there, "-0.1" here);
 - an expression-valued offset given to a character is lost by `set_value`, which reads
-  the family's constant points.
+  the family's constant points;
+- the edge `set_value` keeps is kept in x and y, not in depth: with a member added
+  toward the camera, Manim keeps the edge at that depth, and here it is at 0.
 """
 
 from __future__ import annotations
 
 import math
+import numbers
 
 import numpy as np
 
-from palladion.expr import Expr, call_site
+from palladion.expr import Expr, Type, call_site
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import frame_of
-from palladion.mobject.values import fold
 from palladion.theme.constants import DEFAULT_FONT_SIZE, LEFT, RIGHT
 
 from .arrangement import GLYPHS, lay_out
-from .digits import MAX_DIGITS, NUMBERS, NumberFormat, digits_needed, slots_for_range
+from .digits import MAX_DIGITS, NUMBERS, NumberFormat, check_range, digits_needed, slots_for_range
 from .following import CHOICE, TEXT, group
 from .mathtex import MathTex, SingleStringMathTex, _part_finder
 from .parts import TexSelection
@@ -66,14 +68,21 @@ _NAN_BOX = (math.nan, math.nan)
 
 def _constant(value):
     """The number a value is, or None for an expression that varies (time, a runtime
-    input, a read, a parameter)."""
+    input, a read, a parameter). A value is a real number (Python's or NumPy's) or a
+    numeric expression; anything else is refused by name."""
     if isinstance(value, Expr):
+        if value.type != Type.F64:
+            raise TypeError(f"a number shows a numeric value, not a boolean expression ({value!r}): give "
+                            "where(condition, a, b)")
         if value.has_time or value.has_runtime_input or value.has_param or value.has_loop:
             return None
         return float(value)
     if isinstance(value, (complex, np.complexfloating)):
         raise NotImplementedError("a complex DecimalNumber (two digit fields and i) is not available yet")
-    return float(fold(value))
+    if not isinstance(value, (numbers.Real, np.integer, np.floating, np.bool_)):
+        raise TypeError(f"a number shows a real number or a numeric expression, not a {type(value).__name__} "
+                        f"({value!r})")
+    return float(value)
 
 
 def _text(p) -> str:
@@ -110,7 +119,7 @@ class DecimalNumber(SingleStringMathTex):
         self.edge_to_fix = edge_to_fix
         self.value_range = value_range
         self._font_size = font_size
-        self._range = slots_for_range(value_range, num_decimal_places)  # what a following value may show
+        check_range(value_range)  # its slots are computed only for a value that follows
         number, value = self._value_of(number)
         self.number = number
         shown = self._shown(value)
@@ -134,7 +143,7 @@ class DecimalNumber(SingleStringMathTex):
         it can be emitted."""
         value = _constant(number)
         if value is None:
-            CHOICE.emit(self, number, self._format(*self._range))
+            CHOICE.emit(self, number, self._format(*slots_for_range(self.value_range, self.num_decimal_places)))
         if not math.isfinite(value):
             raise ValueError(f"{type(self).__name__} shows a finite number, not {value!r}")
         return (value if isinstance(number, Expr) else number), value
@@ -213,6 +222,10 @@ class DecimalNumber(SingleStringMathTex):
         self._check_source()
         shown = self._shown(value)
         parts = [group(t) for _, t in shown]
+        # What Manim drops goes first, while the old value's parts still stand (a group
+        # added to the number may hold one), then the source moves on.
+        if any(not self._is_own(m) for m in self._submobjects):
+            self._set_members([m for m in self._submobjects if self._is_own(m)])
         self._revision += 1
         self.number = number
         self._source = Source(parts, "")

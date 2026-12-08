@@ -239,16 +239,31 @@ class NumberFormat:
         return out
 
 
+def check_range(value_range) -> tuple[float, float] | None:
+    """`value_range` as `(lo, hi)`, finite and ordered (None: the default)."""
+    if value_range is None:
+        return None
+    try:
+        lo, hi = (float(x) for x in value_range)
+    except (TypeError, ValueError):
+        raise ValueError(f"value_range is (lo, hi) with finite lo <= hi, not {value_range!r}") from None
+    if not (math.isfinite(lo) and math.isfinite(hi)) or lo > hi:
+        raise ValueError(f"value_range is (lo, hi) with finite lo <= hi, not {value_range!r}")
+    return lo, hi
+
+
 def slots_for_range(value_range, places: int) -> tuple[int, bool]:
     """Integer slots and whether negatives are declared, for `value_range=(lo, hi)`:
     enough slots for the larger magnitude as it shows at `places`; None is the
-    default, |v| < 10^6 with negatives."""
-    if value_range is None:
+    default, |v| < 10^6 with negatives. A range wider than any format can show asks
+    for more than `MAX_DIGITS`, which `NumberFormat` refuses."""
+    checked = check_range(value_range)
+    if checked is None:
         return 6, True
-    lo, hi = (float(x) for x in value_range)
-    if not (math.isfinite(lo) and math.isfinite(hi)) or lo > hi:
-        raise ValueError(f"value_range is (lo, hi) with finite lo <= hi, not {value_range!r}")
+    lo, hi = checked
     n, _ = rounded(NUMBERS, max(abs(lo), abs(hi)), places)
+    if not n < 10.0 ** (MAX_DIGITS + 1):
+        return MAX_DIGITS + 1, lo < 0
     return max(1, len(str(int(n))) - places), lo < 0
 
 
@@ -341,5 +356,5 @@ def digits_needed(value: float, places: int) -> int:
 
 
 __all__ = ["NumberOps", "ExprOps", "NUMBERS", "EXPRESSIONS", "remainder", "NumberFormat", "Slot", "View", "rounded",
-           "digit", "num_string", "slots_for_range", "digits_needed", "NONE", "MINUS", "PLUS", "ABOVE", "BELOW",
-           "MAX_DIGITS"]
+           "digit", "num_string", "slots_for_range", "check_range", "digits_needed", "NONE", "MINUS", "PLUS", "ABOVE",
+           "BELOW", "MAX_DIGITS"]

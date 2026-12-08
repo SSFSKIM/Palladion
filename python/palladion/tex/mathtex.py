@@ -57,7 +57,6 @@ first baseline) at the origin, where Manim leaves dvisvgm's page coordinates.
 from __future__ import annotations
 
 import contextlib
-import weakref
 
 import numpy as np
 
@@ -133,10 +132,9 @@ class SingleStringMathTex(Typeset):
             raise ValueError("tex_template: a LaTeX preamble is honoured as written only by engine='tex'; the "
                              "in-process engine takes its font and macro choices from the theme")
         self._source = Source(strings, separator, text_mode=self._TEXT_MODE, prefixes=prefixes)
-        # What a selection made now starts from (`TexSelection`), and weak references to
-        # every selection made; the constructor's own paint reaches neither, as in Manim.
-        self._selection_paint = VGroup()
-        self._selections: list = []
+        # Whole-equation paints after the constructor, which every selection's own record
+        # applies when it is read (`TexSelection._catch_up`), as in Manim.
+        self._paint_log: list = []
         self._selections_hear = False
         self._revision = 0  # raised when its source changes (a number's set_value)
         node = Equation(self._source.source, style=TextStyle(font_size=font_size * EM_PER_FONT_SIZE), engine=engine,
@@ -218,52 +216,35 @@ class SingleStringMathTex(Typeset):
             self.__dict__["_paint_walk"] = previous
 
     def set_fill(self, color=None, opacity=None, family: bool = True):
-        reached = self._reached(family)
         with self._whole():
             super().set_fill(color, opacity, family)
-        self._paint_selections(reached, "set_fill", color, opacity)
+        self._log_paint(family, "set_fill", color, opacity)
         return self
 
     def set_stroke(self, color=None, width=None, opacity=None, background: bool = False, family: bool = True):
-        reached = self._reached(family)
         with self._whole():
             super().set_stroke(color, width, opacity, background, family)
-        self._paint_selections(reached, "set_stroke", color, width, opacity, background)
+        self._log_paint(family, "set_stroke", color, width, opacity, background)
         return self
 
     def fade(self, darkness: float = 0.5, family: bool = True):
-        reached = self._reached(family)
         with self._whole():
             super().fade(darkness, family)
-        self._paint_selections(reached, "fade", darkness)
+        self._log_paint(family, "fade", darkness)
         return self
 
-    def _reached(self, family: bool):
-        """The handles a paint walk of the whole equation reaches as members (None when
-        it walks no family): its declared parts, and what was added to it."""
-        if not family:
-            return None
-        with self._whole():
-            return {id(m) for m in self.get_family()}
-
-    def _paint_selections(self, reached, method: str, *args) -> None:
+    def _log_paint(self, family: bool, method: str, *args) -> None:
         """Paint set on the whole equation reaches every selection's own record, as
-        Manim's family walk reaches its parts, without declaring the glyphs: each
-        selection the walk did not reach as a member takes it on its own record only."""
-        if reached is None or not self._selections_hear:
+        Manim's family walk reaches its parts, without declaring the glyphs: it is logged,
+        and each selection applies it when its record is next read or set. A part the
+        walk reached as a member has it already, and is marked so."""
+        if not family or not self._selections_hear:
             return
-        # Its own selections only: a copy's registry starts as the original's, and its own
-        # parts are the copies of the original's.
-        live = [s for s in (r() for r in self._selections) if s is not None and s._equation is self]
-        live += [p for p in self._parts if not any(p is s for s in live)]
-        self._selections = [weakref.ref(s) for s in live]
-        for s in [self._selection_paint, *live]:
-            if id(s) not in reached:
-                getattr(s, method)(*args, family=False)
-
-    def fade_to(self, *args, **kwargs):
+        self._paint_log.append((method, args))
         with self._whole():
-            return super().fade_to(*args, **kwargs)
+            for m in self.get_family():
+                if isinstance(m, TexSelection) and m._equation is self:
+                    m.__dict__["_applied"] = len(self._paint_log)
 
     def set_z_index(self, *args, **kwargs):
         with self._whole():
