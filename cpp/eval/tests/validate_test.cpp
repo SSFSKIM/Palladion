@@ -602,6 +602,16 @@ TEST(Layout, TravelsArePerNodeSortedDisjointSpansBetweenFinitePoints) {
     EXPECT_EQ(x->line, 12u);
   }
   {
+    LayoutPkg p;  // a travel's rate is a function of progress alone, naming a node of the graph
+    p.travel(2, 0, 10, 10).rate = p.b.param(1).id;
+    p.travel(3, 0, 10, 10).rate = 999;
+    const std::vector<std::string> m = messages(p.validate(), "PACKAGE_INVALID");
+    EXPECT_EQ(m.size(), 2u);
+    EXPECT_TRUE(has(m, "layout_travel[0].rate: expression node"));
+    EXPECT_TRUE(has(m, "reads Param 1, but this field defines 1 parameter(s)"));
+    EXPECT_TRUE(has(m, "layout_travel[1].rate: expression node 999 does not exist"));
+  }
+  {
     LayoutPkg p;  // a travel's rate: one parameter, no runtime input
     p.travel(2, 0, 10, 10).rate = p.b.runtime_input(0).id;
     const ir::Diagnostics d = p.validate();
@@ -635,23 +645,22 @@ TEST(Layout, TracksHaveLengthsAndFractionsAndSpansAreWholeAndAContainerHasItsOwn
     EXPECT_TRUE(has(m, "node 3: LayoutItem.height: the node is a container"));
   }
   {
-    LayoutPkg p;  // in a pose's set, what it names
+    LayoutPkg p;  // in a pose's set, as on a node
     S::LayoutPoseT& pose = p.pose(1);
-    S::LayoutItemT item;
-    item.width = constant(1);
-    item.column_span = 0;
-    p.set(pose, 3, item, {11});  // the span named, the width not
-    p.set(pose, 3, std::move(item), {14});
+    S::LayoutItemT span;
+    span.column_span = 0;
+    p.set(pose, 3, std::move(span), {11});
+    S::LayoutItemT size;
+    size.width = constant(1);
+    p.set(pose, 3, std::move(size), {14});
     S::GridContainerT grid;
     add_track(grid.column_tracks, S::TrackSizing::Fraction, -1);
-    p.set(p.pose(4), 4, std::move(grid), {0});  // tracks unnamed: unread
+    p.set(p.pose(4), 4, std::move(grid), {12});
     const std::vector<std::string> m = messages(p.validate(), "PACKAGE_INVALID");
-    EXPECT_EQ(m.size(), 2u);
+    EXPECT_EQ(m.size(), 3u);
     EXPECT_TRUE(has(m, "layout_poses[0].sets[0]: LayoutItem.column_span: a span is >= 1"));
     EXPECT_TRUE(has(m, "layout_poses[0].sets[1]: LayoutItem.width: the node is a container"));
-    p.pkg->composition->layout_poses[1]->sets[0]->fields = {12};
-    EXPECT_TRUE(has(messages(p.validate(), "PACKAGE_INVALID"),
-                    "layout_poses[1].sets[0]: GridContainer.column_tracks[0]: a Fraction track's value is > 0"));
+    EXPECT_TRUE(has(m, "layout_poses[1].sets[0]: GridContainer.column_tracks[0]: a Fraction track's value is > 0"));
   }
 }
 
@@ -678,6 +687,78 @@ TEST(Layout, ARuntimeInputInAnyLayoutValueIsRefusedByTheWalk) {
     EXPECT_TRUE(has(m, std::string(sink) + " is baked at build")) << sink;
   EXPECT_TRUE(has(m, "(composition.layout_poses[0].sets[0].state<FlexContainer>.gap<ExprRef>) depends on runtime input"));
   EXPECT_EQ(m.size(), 9u);
+}
+
+/// A set's state holds only what its fields name, wherever presence can be told: so every value the walk
+/// reaches in a set is one the set assigns, and an unnamed one is malformed, not a live baked value.
+TEST(Layout, ASetsStateHoldsOnlyTheMembersItNames) {
+  {
+    LayoutPkg p;  // named: a runtime input in a baked sink
+    S::FlexContainerT state;
+    state.width = p.ref(p.b.runtime_input(0));
+    p.set(p.pose(1), 1, std::move(state), {9});
+    const ir::Diagnostics d = p.validate();
+    EXPECT_TRUE(messages(d, "PACKAGE_INVALID").empty());
+    EXPECT_TRUE(has(messages(d, "RUNTIME_INPUT_IN_BAKED_SINK"), "FlexContainer.width is baked at build"));
+  }
+  {
+    LayoutPkg p;  // the same expression unnamed: refused as unnamed, and not walked
+    S::FlexContainerT state;
+    state.width = p.ref(p.b.runtime_input(0));
+    p.set(p.pose(1), 1, std::move(state), {0});
+    const ir::Diagnostics d = p.validate();
+    const ir::Diagnostic* x = find(d, "PACKAGE_INVALID");
+    ASSERT_NE(x, nullptr);
+    EXPECT_NE(x->message.find("Composition.layout_poses[0].sets[0]: its state holds FlexContainer.width, which its "
+                              "fields do not name"),
+              std::string::npos)
+        << x->message;
+    EXPECT_EQ(x->node_id, 0x1000u + 11);
+    EXPECT_EQ(x->line, 40u);
+    EXPECT_TRUE(messages(d, "RUNTIME_INPUT_IN_BAKED_SINK").empty());
+  }
+  {
+    LayoutPkg p;  // a vector, a string and a scalar off its default, unnamed; a scalar at its default is unread
+    S::GridContainerT grid;
+    add_track(grid.row_tracks, S::TrackSizing::Auto, 0);
+    grid.columns = 3;
+    p.set(p.pose(4), 4, std::move(grid), {14});
+    S::LayoutItemT item;
+    item.area = "a";
+    item.grow = 1;
+    item.order = 0;
+    p.set(p.pose(4), 5, std::move(item), {0});
+    const std::vector<std::string> m = messages(p.validate(), "PACKAGE_INVALID");
+    EXPECT_EQ(m.size(), 4u);
+    EXPECT_TRUE(has(m, "layout_poses[0].sets[0]: its state holds GridContainer.columns,"));
+    EXPECT_TRUE(has(m, "layout_poses[0].sets[0]: its state holds GridContainer.row_tracks,"));
+    EXPECT_TRUE(has(m, "layout_poses[1].sets[0]: its state holds LayoutItem.grow,"));
+    EXPECT_TRUE(has(m, "layout_poses[1].sets[0]: its state holds LayoutItem.area,"));
+  }
+}
+
+/// FromCurrent is valid only as a Tween's from: refused in V8's Value members on a node and in any Value a
+/// set's state holds. The base members on a node (gap, padding, the grid's gaps) are left as they were.
+TEST(Layout, FromCurrentIsNoLayoutValue) {
+  LayoutPkg p;
+  auto from_current = [] {
+    S::ValueUnion v;
+    v.Set(S::FromCurrentT{});
+    return v;
+  };
+  p.flex(1).width = from_current();
+  p.grid().padding = from_current();
+  p.item(2).basis = from_current();
+  p.flex(3).gap = from_current();  // a base member on a node: not this check's
+  S::FlexContainerT state;
+  state.gap = from_current();
+  p.set(p.pose(1), 1, std::move(state), {5});
+  const std::vector<std::string> m = messages(p.validate(), "PACKAGE_INVALID");
+  EXPECT_EQ(m.size(), 4u);
+  EXPECT_TRUE(has(m, "node 1: FlexContainer.width is from_current(), valid only as an absolute Tween's from"));
+  EXPECT_TRUE(has(m, "node 4: GridContainer.padding is from_current()"));
+  EXPECT_TRUE(has(m, "node 2: LayoutItem.basis is from_current()"));
+  EXPECT_TRUE(has(m, "layout_poses[0].sets[0]: FlexContainer.gap is from_current()"));
 }
 
 }  // namespace

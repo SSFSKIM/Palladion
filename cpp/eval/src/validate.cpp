@@ -60,10 +60,6 @@ const std::vector<DirectRef>& direct_refs() {
   return refs;
 }
 
-/// The direct fields evaluated at build, so baked sinks whatever the rule: a layout span's rate, from which
-/// the travels are baked (C3 Z6).
-bool baked_direct(std::string_view table) { return table == "LayoutPose" || table == "LayoutTravel"; }
-
 /// Where a value sits: for diagnostics and for its consumer's rules.
 struct Context {
   std::string path;
@@ -180,7 +176,7 @@ class Walker {
         Context c = ctx;
         c.path += std::string(".") + fname;
         c.params = r.params;
-        if (c.sink.empty() && (baked_direct(name) || is_sink_(o, *f))) c.sink = std::string(name) + "." + fname;
+        if (c.sink.empty() && is_sink_(o, *f)) c.sink = std::string(name) + "." + fname;
         const std::uint32_t one[1] = {v};
         visit_(one, c);
       }
@@ -389,6 +385,22 @@ bool member_used(const reflection::Field& f, const flatbuffers::Table& t) {
   return t.GetOptionalFieldOffset(f.offset()) != 0;
 }
 
+/// The Value union's type in table `t` when field `f` is a Value union (its type field is id - 1), else NONE.
+schema::Value value_type(const reflection::Object& o, const reflection::Field& f, const flatbuffers::Table& t) {
+  if (f.type()->base_type() != reflection::Union ||
+      ir::schema().enums()->Get(f.type()->index())->name()->string_view() != "palladion.schema.Value")
+    return schema::Value::NONE;
+  for (const reflection::Field* tf : *o.fields())
+    if (tf->id() + 1 == f.id()) return schema::Value(t.GetField<std::uint8_t>(tf->offset(), 0));
+  return schema::Value::NONE;
+}
+
+/// Whether a table holds member `f`: a union with a type or a value, else as member_used.
+bool holds(const reflection::Object& o, const reflection::Field& f, const flatbuffers::Table& t) {
+  if (f.type()->base_type() == reflection::Union && value_type(o, f, t) != schema::Value::NONE) return true;
+  return member_used(f, t);
+}
+
 bool refuse_layout_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   const auto& refused = layout_members_not_laid_out();
   std::vector<std::string_view> reported;  // each member once, where first used
@@ -450,6 +462,21 @@ bool is_container(const schema::Node& n) {
 }
 
 std::uint16_t field_id(const reflection::Object& o, std::string_view name) { return field_named(o, name)->id(); }
+
+/// FromCurrent, valid only as a Tween's from (package.fbs), in a Value member of a layout table that `named`
+/// says, except the members a container had before V8 (`base`: on a node they are left as they were).
+template <class Named, class Fail>
+void check_from_current(const reflection::Object& o, const flatbuffers::Table& t, bool base, Named&& named,
+                        Fail&& fail) {
+  static const std::vector<std::string_view> before_v8 = {"FlexContainer.gap", "FlexContainer.padding",
+                                                          "GridContainer.column_gap", "GridContainer.row_gap"};
+  for (const reflection::Field* f : ir::fields_by_id(o)) {
+    const std::string member = std::string(short_name(o)) + "." + f->name()->str();
+    if (!named(f->id()) || value_type(o, *f, t) != schema::Value::FromCurrent) continue;
+    if (base && std::find(before_v8.begin(), before_v8.end(), member) != before_v8.end()) continue;
+    fail(member + " is from_current(), valid only as an absolute Tween's from");
+  }
+}
 
 /// A grid's tracks (GridTrack: finite; Fixed >= 0, Fraction > 0), those of each vector `named` says.
 template <class Named, class Fail>
@@ -527,13 +554,18 @@ void check_set(const schema::ScenePackage& pkg, const schema::LayoutPose& pose, 
                   ": a union member is named by its value's id, " + std::to_string(id + 1));
   }
   const auto named = [&](std::uint16_t id) { return fields && std::find(fields->begin(), fields->end(), id) != fields->end(); };
+  // The state holds nothing unnamed (package.fbs LayoutSet), so every value the walk reaches in it is named.
+  const auto& state = *static_cast<const flatbuffers::Table*>(set.state());
+  for (const reflection::Field* f : ir::fields_by_id(o))
+    if (f->type()->base_type() != reflection::UType && !named(f->id()) && holds(o, *f, state))
+      fail("its state holds " + kind(expected) + "." + f->name()->str() + ", which its fields do not name");
+  check_from_current(o, state, false, named, fail);
   if (const auto* g = set.state_as_GridContainer()) check_grid(*g, named, fail);
   if (const auto* item = set.state_as_LayoutItem()) check_item(*item, is_container(n), named, fail);
 }
 
 /// V8's layout members (C3 Z6): their structure (PACKAGE_INVALID, naming the node, the pose with its
-/// provenance, or the travel), then refuse_layout_members. Neither stops the expression walk: a runtime input
-/// in their values is refused as in any baked sink.
+/// provenance, or the travel).
 bool check_layout(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   const schema::Composition* comp = pkg.composition();
   const auto* nodes = comp ? comp->nodes() : nullptr;
@@ -557,8 +589,19 @@ bool check_layout(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   for (std::uint32_t i = 0; i < count; ++i) {
     const schema::Node& n = *nodes->Get(i);
     const auto fail = [&](const std::string& why) { at(i, nullptr, "node " + std::to_string(i) + ": " + why); };
-    if (const auto* g = n.kind_as_GridContainer()) check_grid(*g, all, fail);
-    if (const auto* item = n.layout_item()) check_item(*item, is_container(n), all, fail);
+    if (const auto* f = n.kind_as_FlexContainer())
+      check_from_current(ir::object_of<schema::FlexContainer>(), *reinterpret_cast<const flatbuffers::Table*>(f), true,
+                         all, fail);
+    if (const auto* g = n.kind_as_GridContainer()) {
+      check_from_current(ir::object_of<schema::GridContainer>(), *reinterpret_cast<const flatbuffers::Table*>(g), true,
+                         all, fail);
+      check_grid(*g, all, fail);
+    }
+    if (const auto* item = n.layout_item()) {
+      check_from_current(ir::object_of<schema::LayoutItem>(), *reinterpret_cast<const flatbuffers::Table*>(item), true,
+                         all, fail);
+      check_item(*item, is_container(n), all, fail);
+    }
   }
   const auto* intervals = comp && comp->timing() ? comp->timing()->intervals() : nullptr;
   if (const auto* poses = comp ? comp->layout_poses() : nullptr)
@@ -605,8 +648,7 @@ bool check_layout(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
                "))");
       }
     }
-  const bool laid_out = refuse_layout_members(pkg, d);
-  return ok && laid_out;
+  return ok;
 }
 
 }  // namespace
@@ -676,9 +718,12 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_morphs(pkg, diagnostics) && members;
   members = check_glyph_nodes(pkg, diagnostics) && members;
   if (!members) return false;
-  // V8's (C3 Z6): checked and refused without stopping the walk below, which refuses a runtime input in
-  // their values as in any baked sink.
+  // V8's (C3 Z6). Malformed, the package stops here, so every value the walk below reaches in a pose's set is
+  // one the set names. Their refusal until the stage reads them does not stop the walk, which refuses a runtime
+  // input in their values as in any baked sink.
   const bool layout = check_layout(pkg, diagnostics);
+  const bool laid_out = refuse_layout_members(pkg, diagnostics);
+  if (!layout) return false;
   const Graph graph = from_schema(comp->expr());
   const std::uint32_t inputs = pkg.runtime_inputs() ? pkg.runtime_inputs()->size() : 0;
   std::string error;
@@ -750,7 +795,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
     }
   }, is_sink);
   walker.table(ir::object_of<schema::ScenePackage>(), reinterpret_cast<const flatbuffers::Table&>(pkg), Context{});
-  return ok && refuse_spring_reads(pkg, diagnostics) && layout;
+  return ok && refuse_spring_reads(pkg, diagnostics) && laid_out;
 }
 
 std::vector<BakedSink> baked_sinks(const schema::ScenePackage& pkg) {
