@@ -5,6 +5,8 @@
 
 #include <cmath>
 #include <cstdio>
+#include <functional>
+#include <utility>
 
 #include "check.h"
 #include "palladion/eval/testing/reference_exprs.h"
@@ -84,6 +86,36 @@ TEST(Tape, ToleranceRejectsAnOffsetPosition) {
     const auto c = palladion::render::expr::testing::check(e, pts, r.out);
     EXPECT_GE(c.fail, (c.pos_checked - c.widened_pos) * 9 / 10) << e.id << ": " << c.json();
     EXPECT_GT(c.fail, 0) << e.id;
+  }
+}
+
+/// Mod in the interpreter's f32 rules (the quotient's floor, then the table's sign step)
+/// against S5's tolerance, across many multiples of a constant, a negative and a varying
+/// divisor.
+TEST(Tape, ModWithinS5Tolerance) {
+  using E = pe::E;
+  const std::pair<const char*, std::function<E(pe::Builder&, E)>> cases[] = {
+      {"3x mod 0.7", [](pe::Builder& b, E x) { return b.op(pe::ExprOp::Mod, 3.0 * x, b.constant(0.7)) + 0.2 * x; }},
+      {"(2x + 0.1) mod -0.45", [](pe::Builder& b, E x) { return b.op(pe::ExprOp::Mod, 2.0 * x + 0.1, b.constant(-0.45)); }},
+      {"(x + 2) mod (0.6 + 0.3 sin 2x)",
+       [](pe::Builder& b, E x) { return b.op(pe::ExprOp::Mod, x + 2.0, 0.6 + 0.3 * pe::sin(2.0 * x)); }},
+  };
+  for (const auto& [what, f] : cases) {
+    pe::testing::ReferenceExpr e;
+    e.id = e.name = what;
+    e.kind = pe::testing::Kind::Plot;
+    e.u0 = -2, e.u1 = 2;
+    pe::Builder b;
+    const auto x = b.param(0);
+    e.outputs = {x.id, f(b, x).id, b.constant(0).id};
+    e.graph = std::move(b.graph);
+    e.lo = {-2, -1, -1};
+    e.hi = {2, 1, 1};
+    const auto pts = pe::testing::grid_points(e);
+    const TapeRun r = run(e, pts);
+    const auto c = palladion::render::expr::testing::check(e, pts, r.out);
+    EXPECT_TRUE(c.ok()) << what << ": " << c.json();
+    EXPECT_GT(c.pos_checked, 0) << what;
   }
 }
 
