@@ -18,16 +18,19 @@
  * Drawing. A content's items are outlines of the batch's outline table placed by an
  * affine transform. An item's outline is free of position: a glyph's is in the glyph's
  * own em, free of size as well; a shape's and a glyph assembly's are at their own size,
- * in em of the content, so the same shape at two sizes is two outlines. The item's
+ * in em of the request (a math or text request; within a layout tree, a leaf set with
+ * PLD_TS_NODE_SCALE keeps its own em's outlines and carries the scale in its items'
+ * transforms), so the same shape at two sizes in one request is two outlines. The item's
  * transform places the outline, and equal outlines are one entry of the table wherever
- * in the batch they stand. The origin of a shape's outline, the point its transform's
- * translation (e, f) places, is the start of the path the layout drew: for a rule (a
- * fraction bar, a radical's vinculum, an over- or underline, the stroke of \not or
- * \cancel) the start of the line it strokes, on the line's centre: a horizontal rule's
- * left end, halfway between its ink box's top and bottom; for a frame or a background
- * (\boxed, \colorbox) the rectangle's top-left corner, on the stroke's centre line for
- * a frame. An assembly's origin is its first part's glyph origin. An outline is a path
- * of verbs over points (em, y up):
+ * in the batch they stand (an assembly placed thousands of em out may round to an
+ * outline of its own). The origin of a shape's outline, the point its transform's
+ * translation (e, f) places, is the origin of the frame the layout drew the shape in:
+ * for a rule (a fraction bar, a radical's vinculum, an over- or underline) its left end
+ * on its centre line, halfway between its ink box's top and bottom; for the stroke of
+ * \not or \cancel the start of the stroked line; for a frame or a background (\boxed,
+ * \colorbox) the nominal top-left corner of its rectangle, with a frame's stroke centred
+ * on it. An assembly's origin is its first part's glyph origin. An outline is a path of
+ * verbs over points (em, y up):
  *   MOVE 0 (1 point), LINE 1 (1 point), QUAD 2 (2 points), CUBIC 3 (3 points),
  *   CLOSE 4 (no point).
  * Every path is filled with the non-zero rule; strokes arrive already converted to fills.
@@ -132,9 +135,10 @@ extern "C" {
  *      the union of the items' boxes). A shape's outline is in its own frame with its
  *      position in the item's transform (version 5 drew it in the content's frame with
  *      an identity transform), and equal shapes and assemblies share one outline entry,
- *      as equal glyphs did (Drawing). A rule's ink box moves by at most a few millionths
- *      of an em: its points are rounded to float in its own frame, then placed. Every
- *      other type is version 5's.
+ *      as equal glyphs did (Drawing). A shape's points are now rounded to float in its
+ *      own frame, then placed: over the public corpus a rule's ink box moved by at most
+ *      3.2e-6 em (one float step in the rule's frame, which a leaf's scale magnifies).
+ *      Every other type is version 5's.
  *   5, since K3.f: the types are unchanged, and the library reports differently for some
  *      requests that set before (the typeset cache keys on the engine build, so no older
  *      result is read):
@@ -311,8 +315,10 @@ typedef struct PldTsItem {
   uint32_t source_end;
   float ink[4];           /* x0, y0, x1, y1 of this item's ink in the content's frame (em,
                              y up from the first baseline), exact: the extrema of its
-                             placed outline, the values PldTsContent.ink is the union of;
-                             NaN, all four, for an item that draws nothing */
+                             outline under the unrounded placement, rounded once (the
+                             float transform above may place it a float step away), the
+                             values PldTsContent.ink is the union of; NaN, all four, for
+                             an item that draws nothing */
 } PldTsItem;
 
 /* A node of a math request's LaTeX syntax tree, in pre-order (parents first). kind is
