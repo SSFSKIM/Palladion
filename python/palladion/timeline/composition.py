@@ -175,16 +175,19 @@ class AnimationGroup(Animation):
         """Refuses a member whose value reads live state when the group would show it held:
         in Manim a member that has finished (or not begun) inside the group is not asked
         again, so it keeps what it last wrote, while a clip of the group evaluates its
-        reads at every instant. Only a member that ends with the group (under a rate
-        function that never turns back) is asked until the end."""
-        e = _exact(self.timings[k][1])
+        reads at every instant. Before its window it holds what its begin() wrote at the
+        group's start, likewise. Only a member that begins and ends with the group (under
+        a rate function that never turns back) is asked throughout. The scene's time is
+        live state too."""
+        s, e = (_exact(x) for x in self.timings[k])
         turns_back = not self._linear() and not _increasing(self.rate_func)
-        if (e == self.max_end_time and not turns_back) or not _live(c):
+        if (s == 0 and e == self.max_end_time and not turns_back) or not _live(c):
             return
         raise NotImplementedError(
             f"{type(self.animations[k]).__name__}, a member of {type(self).__name__}, writes {c.prop} from state it "
-            "reads live, and the group holds what it wrote once its window is over, which one clip of the group "
-            "cannot read back: put the member beside the group in a Parallel, or end it with the group")
+            "reads live, and the group holds what it wrote outside its window (before it begins, what it wrote at "
+            "the group's start; after, what it wrote last), which one clip of the group cannot read back: put the "
+            "member beside the group in a Parallel, or give it the group's whole window")
 
     def _composed(self, ws: list):
         """The value of one property under its writers `ws` ((member index, change), in
@@ -368,7 +371,8 @@ def _increasing(rate) -> bool:
 
 
 def _live(c: Change) -> bool:
-    """Whether a change's value reads state live (a read not captured at the start)."""
+    """Whether a change's value reads state live: a read not captured at the start, or the
+    scene's time."""
     from palladion.ir.schema_fb import ExprOp
 
     n = getattr(type(c.node), c.prop).components
@@ -379,7 +383,7 @@ def _live(c: Change) -> bool:
         if id(e) in seen:
             continue
         seen.add(id(e))
-        if e.op == ExprOp.Read and not e.owner.captured:
+        if e.op == ExprOp.Time or (e.op == ExprOp.Read and not e.owner.captured):
             return True
         stack.extend(e.args)
     return False

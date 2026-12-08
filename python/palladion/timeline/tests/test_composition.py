@@ -224,9 +224,39 @@ def test_a_member_that_reads_live_state_and_ends_before_its_group_is_refused() -
     sq, other = square(), square(at=(3.0, 0.0))
     s = TL.Scene(fps=30)
     s.add(sq, other)
-    live = sq.animate.set_fill(opacity=1)
-    live._views.view(sq)._paint["fill_opacity"] = t.get_value()  # a value read live
-    s.timeline = TL.AnimationGroup(live, other.animate(run_time=2).shift(C.UP))
+    s.timeline = TL.AnimationGroup(sq.animate.set_fill(opacity=t.value), other.animate(run_time=2).shift(C.UP))
+    with pytest.raises(NotImplementedError, match="reads live"):
+        s.to_wire()
+
+
+class Clock(Animation):
+    """A member that writes the scene's time to its subjects' opacity."""
+
+    def changes(self):
+        from palladion import expr as X
+
+        return [Change(n, "opacity", lambda p, cur: (X.time() + 0 * p,)) for n in self.subjects()]
+
+
+def test_a_member_that_reads_the_scene_time_and_ends_before_its_group_is_refused() -> None:
+    x, y = subject("x"), subject("y")
+    s = TL.Scene(fps=30)
+    s.add(x, y)
+    s.timeline = TL.AnimationGroup(Clock(x, run_time=1), Write(y, 1, run_time=2))
+    with pytest.raises(NotImplementedError, match="reads live"):
+        s.to_wire()
+
+
+def test_a_delayed_member_that_reads_live_state_is_refused() -> None:
+    # before its window Manim holds what its begin() wrote at the group's start; a clip
+    # of the group would follow the tracker there
+    from .test_animate import square
+
+    t = M.ValueTracker(0)
+    sq, y = square(), subject("y")
+    s = TL.Scene(fps=30)
+    s.add(sq, y)
+    s.timeline = TL.LaggedStart(Write(y, 1), sq.animate.set_fill(opacity=t.value), lag_ratio=0.5)
     with pytest.raises(NotImplementedError, match="reads live"):
         s.to_wire()
 
