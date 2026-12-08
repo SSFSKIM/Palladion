@@ -353,7 +353,9 @@ private:
                 } catch (const SubmissionFailed& e) {
                     ok = fail(std::string("a frame's submission failed, so it was not encoded: ") + e.what());
                 }
-            if (ok) {
+            // Once the stream has failed nothing more is written or counted: the output is the frames before it
+            // (the bitstream is still unlocked above, and the input unmapped below).
+            if (ok && error_.empty()) {
                 stats_.bitstreamBytes += bytes.size();
                 ++stats_.frames;
                 if (mux_ && !mux_->write(std::move(bytes))) ok = fail("the muxer stopped reading: " + mux_->diagnostics());

@@ -226,9 +226,10 @@ public:
                 break;
             default:
                 // VideoToolbox takes no GPU fence: the surface goes to it once the CPU has seen the writes complete.
+                // Once the stream has failed no later frame is encoded either: the output is the frames before it.
                 dev_.notifyCompleted(serial, [this, pb = f.pb, frame = f.frame](SubmitOutcome o) {
-                    if (o == SubmitOutcome::Completed) deliver(pb, frame);
-                    else drop(pb, frame);
+                    if (o == SubmitOutcome::Completed && ok()) deliver(pb, frame);
+                    else drop(pb, frame, o == SubmitOutcome::Failed);
                 });
         }
     }
@@ -376,9 +377,10 @@ private:
     // Hands a written surface to the encoder (on the device's notification thread, or the recording thread for the
     // controls). Never calls into the Device.
     // A frame whose submission failed (C1 K2.g): the surface never reaches the encoder, and the stream fails.
-    void drop(CVPixelBufferRef pb, uint64_t frame) {
+    // (`failed`: this frame's own submission failed; else the stream had failed already.)
+    void drop(CVPixelBufferRef pb, uint64_t frame, bool failed = true) {
         CVPixelBufferRelease(pb);
-        fail("frame " + std::to_string(frame) + ": its submission failed on the GPU, so it was not encoded");
+        if (failed) fail("frame " + std::to_string(frame) + ": its submission failed on the GPU, so it was not encoded");
         std::lock_guard lock(m_);
         ++delivered_;
         cv_.notify_all();

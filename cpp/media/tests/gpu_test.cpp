@@ -83,7 +83,7 @@ bool feed(Device& d, FrameSink& sink, uint32_t inFlight, uint32_t delay, std::st
         rhi::FrameSlots slots(d, inFlight);
         for (uint32_t f = 0; f < kFrames; ++f) {
             const uint32_t slot = slots.acquire();
-            if (int64_t(f) == failAt) rhi::testing::failSubmission(d, d.submit(d.beginCommands()) + 1);
+            if (int64_t(f) == failAt) rhi::testing::failSubmission(d, d.lastSubmitted() + 1);  // the frame's one submission
             rhi::CommandEncoder* enc = d.beginCommands();
             rhi::Texture* target = seq.record(*enc, f, delay);
             const bool ok = target && sink.record(*enc, *target);
@@ -361,7 +361,10 @@ TEST_F(Encode, AFrameWhoseSubmissionFailedIsNeverDelivered) {
         EXPECT_EQ(delivered.count(kFailAt), 0u) << "the failed frame reached the consumer";
         EXPECT_EQ(delivered.size(), size_t(kFailAt)) << "the frames before the failure are delivered, none after";
     }
-    {  // the readback sink, to ffmpeg
+    // What a sink's output file holds: the first frames of the sequence, in order, and nothing of the failed frame
+    // or any after it.
+    auto prefix = [&](size_t n) { return std::vector<ref::YuvFrame>(sources().begin(), sources().begin() + long(n)); };
+    {  // the readback sink, to ffmpeg: the frames it wrote (a later one may be refused once the failure is seen)
         ReadbackSinkOptions ro;
         ro.format = kLossless;
         ro.output = g.out + "/failed-readback.mkv";
@@ -370,8 +373,16 @@ TEST_F(Encode, AFrameWhoseSubmissionFailedIsNeverDelivered) {
         ASSERT_TRUE(sink) << why;
         EXPECT_FALSE(feed(*d, *sink, 3, 0, &why, kFailAt));
         EXPECT_NE(why.find("submission"), std::string::npos) << why;
-        EXPECT_LE(sink->stats().frames, uint64_t(kFailAt));
+        sink->finish();
+        const uint64_t written = sink->stats().frames;
+        EXPECT_LE(written, uint64_t(kFailAt));
         sink.reset();
+        const auto decoded = decode(ro.output);
+        EXPECT_EQ(decoded.size(), written) << "the file holds other than the frames the sink wrote";
+        if (written > 0) {
+            const Judged j = judge(prefix(decoded.size()), decoded, "lossless");
+            EXPECT_TRUE(j.pass) << "the readback file is not the frames before the failure:\n" << j.summary();
+        }
         std::filesystem::remove(ro.output);
     }
     const rhi::Caps& c = d->caps();
@@ -386,8 +397,14 @@ TEST_F(Encode, AFrameWhoseSubmissionFailedIsNeverDelivered) {
         if (fed) why = sink->error();
         EXPECT_FALSE(fed) << "the hardware sink finished a stream with a failed frame";
         EXPECT_NE(why.find("submission failed"), std::string::npos) << why;
-        EXPECT_LT(sink->stats().frames, uint64_t(kFrames)) << "every frame was encoded";
+        sink->finish();
+        // Every frame before the failure completed before it, so the encoder has each of them, and none after.
+        EXPECT_EQ(sink->stats().frames, uint64_t(kFailAt)) << "the stream is not the frames before the failure";
         sink.reset();
+        const auto decoded = decode(ho.output);
+        ASSERT_EQ(decoded.size(), size_t(kFailAt)) << "the file is not the frames before the failure";
+        const Judged j = judge(prefix(kFailAt), decoded, "decode");
+        EXPECT_TRUE(j.pass) << "the hardware file is not the frames before the failure:\n" << j.summary();
         std::filesystem::remove(ho.output);
         std::filesystem::remove(ho.output + ".pts");
     } else if (envIs("PALLADION_REQUIRE_HARDWARE_ENCODER")) {
