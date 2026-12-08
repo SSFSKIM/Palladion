@@ -272,3 +272,36 @@ def test_a_shift_before_joining_a_container_is_part_of_the_shape() -> None:
     sq = tri("sq").shift(UP)
     _Placed.make(sq)
     assert sq.node.translation == (0.0, 0.0, 0.0) and np.allclose(sq._pts[0], (0, 1, 0))
+
+
+class _Refused(Exception):
+    pass
+
+
+def _refusing(*items):
+    from palladion.layout import Flex
+
+    class Refusing(Flex):
+        def _member_read(self, member):
+            raise _Refused(f"{member!r} is not placed yet")
+
+    return Refusing(*items)
+
+
+def test_an_owner_refuses_a_members_read_before_the_member_is_measured() -> None:
+    from palladion.mobject import measure_provider, set_measure_provider
+    from palladion.tex import MathTex
+
+    previous = measure_provider()
+    set_measure_provider(None)
+    try:
+        eq, p = MathTex("a+b"), tri("p")
+        _refusing(eq, p)
+        for read in (eq.get_center, lambda: eq.width, p.get_center, lambda: p.points, p.get_arc_length):
+            with pytest.raises(_Refused):
+                read()
+        eq.shift(UP)  # a vector edit needs no read
+        p.shift(UP)
+        assert eq.node.translation == (0.0, 1.0, 0.0) and p.node.translation == (0.0, 1.0, 0.0)
+    finally:
+        set_measure_provider(previous)

@@ -43,7 +43,7 @@ from palladion.theme.default import current_theme
 from . import manim_math as mm
 from .frame import add, affine_vector, linear_of
 from .handle import Mobject
-from .membership import owner_of, scene_affine, to_scene
+from .membership import member_read, owner_of, scene_affine, to_scene
 from .placement import _stack
 from .vector import VectorFamily
 from .values import as_point, fold, is_expr, pack, point, split_constant, static
@@ -199,6 +199,7 @@ class VMobject(VectorFamily, Mobject):
     def _world(self, a: np.ndarray):
         """Points in scene coordinates (the translation and the owners above applied),
         detached from the path's own array."""
+        member_read(self)
         T = self._T
         if T == _NONE3 and owner_of(self) is None:
             return static(np.array(a))
@@ -206,6 +207,7 @@ class VMobject(VectorFamily, Mobject):
 
     def _world_point(self, p: np.ndarray):
         """One point in scene coordinates: a float64 array, or a `Vector` (AD3)."""
+        member_read(self)
         T = self._T
         if T == _NONE3 and owner_of(self) is None:
             return static(np.array(p, dtype=float))
@@ -549,6 +551,7 @@ class VMobject(VectorFamily, Mobject):
         """The control points on screen, as one representation every curve read shares:
         a constant n×3 array mapped through the owners above, and the translation whose
         components are expressions (`None` where they are not), which a length drops."""
+        member_read(self)
         P = self._points
         if owner_of(self) is None:
             return P, self._T

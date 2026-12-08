@@ -28,7 +28,7 @@ from palladion.theme.default import current_theme
 
 from . import manim_math as mm
 from .frame import add, affine_vector
-from .membership import owner_of, scene_affine, scene_linear, to_scene
+from .membership import member_read, owner_of, scene_affine, scene_linear, to_scene
 from .values import (Lin, Vector, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, pack, point,
                      split_constant, static)
 
@@ -74,7 +74,9 @@ class Placement:
         return [m for m in family if not drawn_by_selected(m)]
 
     def _scene_groups(self, anchors: bool) -> list:
-        """This handle's own point groups in scene coordinates."""
+        """This handle's own point groups in scene coordinates, once its owners allow the
+        read (`Owner._member_read`)."""
+        member_read(self)
         return to_scene(self, self._point_groups(anchors))
 
     def _boundary_groups(self) -> list:
