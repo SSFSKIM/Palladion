@@ -483,5 +483,21 @@ TEST(StallClock, AGapBetweenObservationsIsDiscountedNotAReset) {
     EXPECT_EQ(c.stalled(), StallClock::Clock::duration{});
 }
 
+// It accrues only while work is outstanding, and restarts at the transition from idle to outstanding: idle seen at 0,
+// work first seen at 1.5 s, nothing moving, aborts at 21.5 s (20 s of observed work), not at 20 s.
+TEST(StallClock, ItStartsWhenWorkBecomesOutstanding) {
+    using namespace std::chrono_literals;
+    StallClock c;
+    StallClock::Clock::time_point t{};
+    EXPECT_FALSE(c.observe(3, false, t, 20s));
+    EXPECT_FALSE(c.observe(3, true, t += 1500ms, 20s));  // the transition: the clock starts here
+    bool aborted = false;
+    while (!aborted) aborted = c.observe(3, true, t += 250ms, 20s);
+    EXPECT_EQ(t, StallClock::Clock::time_point{} + 21500ms);
+    // Idle again holds it at zero, whatever passes.
+    EXPECT_FALSE(c.observe(3, false, t += 60s, 20s));
+    EXPECT_EQ(c.stalled(), StallClock::Clock::duration{});
+}
+
 }  // namespace
 }  // namespace palladion::rhi::detail

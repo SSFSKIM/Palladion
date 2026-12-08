@@ -520,20 +520,27 @@ public:
     // observed stall has reached `bound`.
     bool observe(uint64_t progress, bool outstanding, Clock::time_point now, Clock::duration bound = kStallBound) {
         const Clock::duration gap = seen_ ? now - last_ : Clock::duration{};
+        const bool wasOutstanding = outstanding_;
         seen_ = true;
         last_ = now;
-        if (!outstanding || progress != progress_) {
+        outstanding_ = outstanding;
+        // Rule 1: it accrues only while work is outstanding (idle holds it at zero).
+        // Rule 2: it restarts at the transition from idle to outstanding: this observation is the first to see the
+        // work, so the time since the last idle observation is not counted.
+        // Progress (the value moved) restarts it too.
+        if (!outstanding || !wasOutstanding || progress != progress_) {
             progress_ = progress;
             stalled_ = {};
             return false;
         }
-        if (gap <= kObservedGap) stalled_ += gap;  // a gap in the observer's own schedule: frozen, not counted, not reset
+        // Rule 3: a gap in the observer's own schedule is discounted: it neither counts toward the stall nor resets it.
+        if (gap <= kObservedGap) stalled_ += gap;
         return stalled_ >= bound;
     }
     Clock::duration stalled() const { return stalled_; }
 
 private:
-    bool seen_ = false;
+    bool seen_ = false, outstanding_ = false;
     uint64_t progress_ = 0;
     Clock::time_point last_{};
     Clock::duration stalled_{};
