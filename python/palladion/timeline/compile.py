@@ -17,8 +17,12 @@ which the solve shortens first, so elastic content before it stretches, when the
 cannot move: its anchor is a time or a cue of a narration placed so, or an item's point
 fixed by such pins and fixed lengths, and nothing before the hold in its chain is
 placed by an anchor that can move. Otherwise it is a free wait, so the hold pulls on
-no anchor: a pin follows the item it names and never changes that item (the solve
-trades holds against lengths, and a hold an anchor could shorten would move it).
+no anchor (the solve trades holds against lengths, and a hold an anchor could shorten
+would move it). In a `Sequential` a pin then follows the item it names and never changes
+that item. In a `Parallel` it can: a pinned sibling that ends later than the group's
+named child (the child with the latest preferred end) holds the group's end, and an
+elastic named child stretches to it (C1 FD6's fill rule): the pin lengthens that child,
+even a pin to the child's own start.
 
 **Presence and paint order** are `presence.py`'s.
 """
