@@ -1055,17 +1055,19 @@ TEST(Release, AnAdditiveClipAddsNothingAfterItsEnd) {
   }
 }
 
-/// a's opacity goes from 0.8 to 0.2 over [0, 10), released. At 10: a's own
-/// ProgressClip halves its current value; b captures a's opacity; c's tween ending
-/// at 10 reads a live (its end, in state 1); a step at 10 sets d to a, read live
-/// (state 2). Each sees a without the released clip: 0.8.
+/// a's opacity, whose base reads src's (0.6) live, goes to 0.2 over [0, 10),
+/// released. At 10: a's own ProgressClip halves its current value; b captures a's
+/// opacity; c's tween ending at 10 reads a live (its end, in state 1); a step at 10
+/// sets d to a, read live (state 2). Each sees a without the released clip: its
+/// base, through src's opacity, 0.6.
 struct ReleasedEnd {
   Package s;
-  std::uint32_t a = 0, b = 0, c = 0, d = 0;
+  std::uint32_t a = 0, b = 0, c = 0, d = 0, src = 0;
   explicit ReleasedEnd(bool released, bool paths = false) {
     auto node = [&] { return paths ? s.path(0, unit_square()) : s.group(); };
-    a = node(), b = node(), c = node(), d = node();
-    s.base(a, P::Opacity, constant({0.8}));
+    a = node(), b = node(), c = node(), d = node(), src = node();
+    s.base(src, P::Opacity, constant({0.6}));
+    s.base(a, P::Opacity, expr({read(s, src, C::Property, 0, P::Opacity).id}));
     const auto one = s.frames(10), step = s.elastic(0), two = s.frames(10);
     s.t().root = s.seq({one, step, two, s.frames(5)});
     s.tween(a, P::Opacity, one, from_current(), constant({0.2}));
@@ -1085,7 +1087,7 @@ TEST(Release, ReadsAtTheEndInstantSeeTheClipAbsent) {
     ASSERT_TRUE(built);
     auto e = evaluator(*built);
     ASSERT_TRUE(e);
-    const double held = released ? 0.8 : 0.2;
+    const double held = released ? 0.6 : 0.2;
     for (std::int64_t f : {10, 15, 22}) {
       const EvaluatedScene at = e->evaluate(f * r.s.frame);
       EXPECT_DOUBLE_EQ(at.nodes[r.a][P::Opacity][0], held * 0.5) << released << f;
@@ -1159,6 +1161,116 @@ TEST(Release, ItSettlesNoTieOfStepsItSpans) {
   }
 }
 
+TEST(Release, ATieItHidesIsRefusedOnlyWhereItResurfaces) {
+  // A released tween on a's opacity over [0, 10); two steps set it at 2, and in one
+  // scene a third step sets it at 5. When the tween releases, the hold is the step
+  // at 5's, so nothing chooses between the two at 2; without it, theirs resurfaces.
+  for (bool superseded : {true, false}) {
+    Package s;
+    const auto a = s.group();
+    const auto r = s.frames(10), z1 = s.elastic(0), z2 = s.elastic(0), z3 = s.elastic(0);
+    const auto steps = superseded ? s.seq({s.frames(2), s.par({z1, z2}), s.frames(3), z3})
+                                  : s.seq({s.frames(2), s.par({z1, z2})});
+    s.t().root = s.seq({s.par({r, steps}), s.frames(10)});
+    s.tween(a, P::Opacity, r, constant({1}), constant({0.5}));
+    release(s, a, P::Opacity, 0);
+    s.tween(a, P::Opacity, z1, constant({0.2}), constant({0.2}));
+    s.tween(a, P::Opacity, z2, constant({0.3}), constant({0.3}));
+    if (!superseded) {
+      const ir::Diagnostics d = refused(s);
+      EXPECT_TRUE(d.contains("AMBIGUOUS_PREDECESSOR")) << messages(d);
+      EXPECT_NE(messages(d).find("held from frame 10"), std::string::npos) << messages(d);
+      continue;
+    }
+    s.tween(a, P::Opacity, z3, constant({0.7}), constant({0.7}));
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    EXPECT_DOUBLE_EQ(e->evaluate(5 * s.frame).nodes[a][P::Opacity][0], 0.75);
+    for (std::int64_t f : {10, 15}) EXPECT_DOUBLE_EQ(e->evaluate(f * s.frame).nodes[a][P::Opacity][0], 0.7) << f;
+  }
+}
+
+TEST(Release, ATieAnEndReadsInTheLeftLimitIsRefused) {
+  // a: a released tween over [0, 10); two steps at 2; at 10, a writer that holds (a
+  // step, or a tween of positive length). The frame at 10 shows either writer (state 2
+  // sees the step only; the tween first appears in state 3), but the left limit of 10
+  // sees neither: there the tween has released and the writer has not started, so the
+  // two steps are tied. b's tween ending at 10 reading a live takes that state;
+  // without the read, nothing does.
+  for (bool step : {true, false})
+    for (bool reads : {true, false}) {
+      Package s;
+      const auto a = s.group(), b = s.group();
+      const auto r = s.frames(10), z1 = s.elastic(0), z2 = s.elastic(0);
+      const auto later = step ? s.elastic(0) : s.frames(10);
+      s.t().root = s.seq({s.par({r, s.seq({s.frames(2), s.par({z1, z2})})}), later, s.frames(10)});
+      s.tween(a, P::Opacity, r, constant({1}), constant({0.5}));
+      release(s, a, P::Opacity, 0);
+      s.tween(a, P::Opacity, z1, constant({0.2}), constant({0.2}));
+      s.tween(a, P::Opacity, z2, constant({0.3}), constant({0.3}));
+      s.tween(a, P::Opacity, later, constant({0.7}), constant({0.7}));
+      s.tween(b, P::Opacity, r, constant({0}),
+              reads ? expr({read(s, a, C::Property, 0, P::Opacity).id}) : constant({0.9}));
+      if (reads) {
+        const ir::Diagnostics d = refused(s);
+        EXPECT_TRUE(d.contains("AMBIGUOUS_PREDECESSOR")) << step << messages(d);
+        EXPECT_NE(messages(d).find("reads it live at its end, frame 10"), std::string::npos) << messages(d);
+        continue;
+      }
+      auto built = build(s);
+      ASSERT_TRUE(built) << step;
+      auto e = evaluator(*built);
+      ASSERT_TRUE(e);
+      for (std::int64_t f : {10, 15}) EXPECT_DOUBLE_EQ(e->evaluate(f * s.frame).nodes[a][P::Opacity][0], 0.7) << f;
+    }
+}
+
+TEST(Release, AZeroLengthReleasedSpanInABuiltPackageIsInvalid) {
+  // A package whose solved span for a released clip is [5, 5): refused when the
+  // evaluator is made, not shown as absent.
+  Package s;
+  const auto a = s.group();
+  const auto one = s.frames(10);
+  s.t().root = s.seq({one, s.frames(10)});
+  s.tween(a, P::Opacity, one, constant({0}), constant({1}));
+  release(s, a, P::Opacity, 0);
+  auto built = build(s, [&](ir::PackageBuild& pb) { pb.object().baked->solved[one] = S::SolvedInterval(5, 5); });
+  ASSERT_TRUE(built);
+  ir::Diagnostics d;
+  EXPECT_FALSE(SceneEvaluator::create(*built->container, d));
+  EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+  EXPECT_NE(messages(d).find("is released and has zero length"), std::string::npos) << messages(d);
+}
+
+TEST(Release, AReleasedPredecessorInABuiltPackageIsInvalid) {
+  // A package whose resolved_from names a released clip as a clip's predecessor: a
+  // spring's, whose start is in its bake, and a from_current tween's. Refused when
+  // the evaluator is made.
+  for (bool spring : {true, false}) {
+    Package s;
+    const auto a = s.group();
+    const auto one = s.frames(10), two = s.frames(10);
+    s.t().root = s.seq({one, two});
+    s.tween(a, P::Opacity, one, constant({0}), constant({1}));
+    release(s, a, P::Opacity, 0);
+    if (spring)
+      s.spring(a, P::Opacity, two, constant({0.5}), 120, 22);
+    else
+      s.tween(a, P::Opacity, two, from_current(), constant({0.5}));
+    auto built = build(s, [&](ir::PackageBuild& pb) {
+      for (auto& r : pb.object().baked->resolved_from)
+        if (r->track == 0 && r->clip == 1) r->predecessor = 0;
+    });
+    ASSERT_TRUE(built);
+    ir::Diagnostics d;
+    EXPECT_FALSE(SceneEvaluator::create(*built->container, d)) << spring;
+    EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+    EXPECT_NE(messages(d).find("is released: it holds nothing to start from"), std::string::npos) << messages(d);
+  }
+}
+
 TEST(Release, FramesBeforeItsEndAreUnchanged) {
   // The same scene with and without the release: equal snapshots and keys before the
   // released clip's end, and from its end the property back at the earlier hold.
@@ -1186,6 +1298,50 @@ TEST(Release, FramesBeforeItsEndAreUnchanged) {
     } else {
       EXPECT_NE(p, r) << f;
       EXPECT_DOUBLE_EQ(er->evaluate(f * rel->frame).nodes[1][P::Translation][0], 2) << f;
+    }
+  }
+}
+
+TEST(Release, AReleasedPlayHoldsInsideItsSpanAndNotAfter) {
+  // The shape V3 writes under frame_clock="manim": one released ProgressClip over a
+  // whole play, [10, 40), moving x by 2 from where it stood over the first fifth and
+  // constant after that. The base x follows the clock (an updater), or is fixed.
+  // Inside the span the clip holds; at its end instant and after, the base. A frame
+  // whose shutter the clip holds constant is the same at 1 and 8 shutter steps, the
+  // last frame of the span among them: its steps stop short of the end.
+  for (bool clock : {true, false}) {
+    Package s;
+    const auto a = s.path(0, unit_square());
+    s.base(a, P::FillOpacity, constant({1}));
+    s.base(a, P::Translation, clock ? expr({s.b.time().id, s.b.constant(0).id, s.b.constant(0).id})
+                                    : constant({0.5, 0, 0}));
+    const auto play = s.frames(30);
+    s.t().root = s.seq({s.frames(10), play, s.frames(10)});
+    progress(s, a, P::Translation, play,
+             {s.b.param(1) + 2.0 * min(s.b.param(0) * 5.0, s.b.constant(1)), s.b.param(2), s.b.param(3)});
+    release(s, a, P::Translation, 0);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    auto base = [&](std::int64_t t) { return clock ? FrameGrid::seconds(t) : 0.5; };
+    const double held = base(10 * s.frame) + 2.0;
+    EXPECT_NEAR(e->evaluate(13 * s.frame).nodes[a][P::Translation][0], base(10 * s.frame) + 1.0, 1e-15);
+    for (std::int64_t f : {16, 25, 39}) {
+      EXPECT_DOUBLE_EQ(e->evaluate(f * s.frame).nodes[a][P::Translation][0], held) << clock << f;
+      EXPECT_DOUBLE_EQ(e->evaluate((f + 1) * s.frame - 1).nodes[a][P::Translation][0], held) << clock << f;
+    }
+    for (std::int64_t t : {40 * s.frame, 40 * s.frame + 1, 45 * s.frame, 49 * s.frame})
+      EXPECT_DOUBLE_EQ(e->evaluate(t).nodes[a][P::Translation][0], base(t)) << clock << t;
+    for (std::int64_t f = 0; f < e->duration(); ++f) {
+      const bool constant_shutter = (f >= 16 && f < 40) || !clock;
+      const bool ramp = f >= 10 && f < 16;
+      if (ramp) continue;
+      const auto one = snapshot_of(*e, f, 1), eight = snapshot_of(*e, f, 8);
+      if (constant_shutter)
+        EXPECT_EQ(one, eight) << clock << f;
+      else
+        EXPECT_NE(one, eight) << clock << f;
     }
   }
 }
