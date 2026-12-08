@@ -34,6 +34,11 @@ manifest and running again builds with the bound words, of which only `trust: cu
 anything (the narration vocabulary's rule). The SDK has no file reference yet: when it gains
 one, it joins `_scoped`.
 
+While the scene is handed over, typeset handles measure themselves through the daemon's
+`measure` job on this run's client (`measure.DaemonMeasure`), unless the script set a measure
+provider of its own. A script that reads or places a `MathTex` or `Text` before it calls
+`palladion.run` needs a provider before then.
+
 Exit status: 0 done; 1 the build or a job reported an error; 2 a usage error, or a project
 the run cannot decide (`PROJECT_NOT_FOUND`, `PROJECT_MISMATCH`, `LOCK_INVALID`, or a manifest
 C6's formats refuse); 3 the daemon could not be reached or lost the job (its message names the
@@ -59,6 +64,7 @@ from palladion.client import Client, DaemonError, JobFailed, Roots
 from palladion.client.verify import VerifyError, parse_schema, verify
 
 from . import jobs_fb as J
+from .measure import DaemonMeasure
 
 SCHEMA = Path(__file__).resolve().parents[3] / "cpp" / "daemon" / "jobs" / "schema" / "jobs.fbs"
 EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_DAEMON, EXIT_UNBOUND = 0, 1, 2, 3, 4
@@ -398,10 +404,15 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                     needs_blobs=bool(getattr(core, "_blobs", None)))
     runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size)})
     status = EXIT_OK
+    from palladion.mobject.typeset import measure_provider, set_measure_provider
+
+    provide = measure_provider() is None  # a provider the script set stays in place
     try:
         out.mkdir(parents=True, exist_ok=True)
         if not _requests(runner, scene, script_path, out):
             raise _Stop(EXIT_UNBOUND)
+        if provide:
+            set_measure_provider(DaemonMeasure(runner.connect))
         t0 = time.perf_counter()
         wire = scene.to_wire()
         runner.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
@@ -435,6 +446,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         print(f"palladion: the daemon's reply does not verify: {e}", file=sys.stderr)
         status = EXIT_DAEMON
     finally:
+        if provide:
+            set_measure_provider(None)
         if runner.client is not None:
             runner.client.close()
     runner.report["status"] = status
