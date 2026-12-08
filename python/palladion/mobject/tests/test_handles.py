@@ -335,3 +335,12 @@ def test_a_handles_z_index_is_its_nodes() -> None:
     assert m.z_index == 2
     g = Group(m).set_z_index(3)
     assert g.z_index == 3 and m.z_index == 3 and path.z_index == 3
+
+
+def test_a_copy_copies_arrays_nested_in_its_nodes_fields() -> None:
+    from palladion.core import Surface
+
+    m = Mobject(Surface(positions=[[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices=[[0, 1, 2]]))
+    c = m.copy()
+    c.node.mesh[0][0] = 7
+    assert m.node.mesh[0][0] == 0
