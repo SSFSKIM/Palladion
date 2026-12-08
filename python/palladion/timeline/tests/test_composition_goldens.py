@@ -53,6 +53,7 @@ def namespace():
         setattr(ns, k, getattr(TL, k))
     ns.Subject = lambda: M.Mobject(Tracker())
     ns.Wait = TL.Wait
+    ns.rate_eight_tenths = lambda: (lambda t: 0.8 * t)
     ns.Probe = Probe
     ns.ProbeMap = lambda group, **kw: TL.LaggedStartMap(Probe, group, **kw)
     for name in ("linear", "smooth", "there_and_back", "rush_into", "double_smooth", "ease_in_quad"):

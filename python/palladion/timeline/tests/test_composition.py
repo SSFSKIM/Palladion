@@ -229,3 +229,38 @@ def test_a_member_that_reads_live_state_and_ends_before_its_group_is_refused() -
     s.timeline = TL.AnimationGroup(live, other.animate(run_time=2).shift(C.UP))
     with pytest.raises(NotImplementedError, match="reads live"):
         s.to_wire()
+
+
+def test_a_succession_member_of_a_tenth_of_a_second_is_its_own_leaf() -> None:
+    from palladion.animation import FadeIn
+
+    a, b = subject("a"), subject("b")
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Succession(FadeIn(a, run_time=0.1), FadeIn(b, run_time=0.1))
+    model = Model(s.to_wire())
+    assert [c.kind for c in model.clips(model.node("a"), P.Opacity)] == ["tween"]
+
+
+def test_a_succession_too_long_for_the_engine_is_refused_before_it_is_sampled() -> None:
+    import time
+
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Succession(TL.Wait(1), TL.Wait(1), run_time=1e12)
+    t0 = time.perf_counter()
+    with pytest.raises(ValueError, match="longer than"):
+        s.to_wire()
+    assert time.perf_counter() - t0 < 1.0
+
+
+def test_a_long_succession_finds_its_hand_offs_without_a_table_of_its_frames() -> None:
+    import tracemalloc
+
+    s = TL.Scene(fps=60)
+    s.timeline = TL.Succession(TL.Wait(1, key="w0"), TL.Wait(2, key="w1"), run_time=3e6)  # 1.8e8 frames
+    tracemalloc.start()
+    model = Model(s.to_wire())
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert peak < 50e6
+    t = model.comp.Timing()
+    assert t.Intervals(model.labels.index("w0")).Preferred() == 60_000_000 * 705_600_000 // 60

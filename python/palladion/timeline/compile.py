@@ -32,7 +32,7 @@ from palladion.core import FROM_CURRENT, Node
 from palladion.core import timing as T
 
 from .animation import Animation, Change, Hold, Item, Parallel, Sequential, TimePoint
-from .composition import AnimationGroup, Succession
+from .composition import AnimationGroup, Succession, _finish_of
 from .presence import PresenceMixin, _name
 
 INT64_MAX = T.INT64_MAX
@@ -219,13 +219,15 @@ class Compiler(PresenceMixin):
             if a._at is not None or a._until is not None:
                 raise ValueError(f"{type(a).__name__} is a member of a Succession, which places it after the one "
                                  "before it: anchor the Succession, or write the members in a Sequential")
-        N, bounds = g.clock(self.core.frame_rate)
         f = self.core.frame
-        exact = g._linear() and Fraction(g.run_time) == Fraction(g.max_end_time)
+        N, bounds = g.clock(self.core.frame_rate, f)
+        exact = g._linear() and T.to_flicks(g.run_time) == T.to_flicks(g.max_end_time)
         parts = []
         for k, a in enumerate(g.animations):
             frames = bounds[k + 1] - bounds[k]
-            own = exact and Fraction(g.timings[k][1] - g.timings[k][0]) * self.core.frame_rate == frames
+            # its own leaf where its boundaries are its own run time, compared as the emitter writes it
+            own = exact and T.to_flicks(g.timings[k][1]) - T.to_flicks(g.timings[k][0]) == frames * f \
+                and T.to_flicks(g.timings[k][0]) == bounds[k] * f
             if isinstance(a, (Succession, AnimationGroup)) and (isinstance(a, Succession) or a._successions()):
                 if not own:
                     raise NotImplementedError("a group with intervals of its own inside a Succession that rescales "
@@ -482,7 +484,9 @@ class Compiler(PresenceMixin):
         for g, k, span, a, iv in self.remapped:
             self.current = a
             for c in a.changes():
-                self.change(Change(c.node, c.prop, g.member_value(k, span, c), finish=c.finish), iv)
+                # it ends on its finish, not on the last sample of the group's clock
+                self.change(Change(c.node, c.prop, g.member_value(k, span, c), finish=_finish_of(c),
+                                   stretches=c.stretches), iv)
         self.current = None
 
 

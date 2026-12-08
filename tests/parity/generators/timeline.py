@@ -63,8 +63,14 @@ def namespace():
     ns.ProbeMap = lambda group, **kw: manim.LaggedStartMap(Probe, group, **kw)
     for name in ("linear", "smooth", "there_and_back", "rush_into", "double_smooth", "ease_in_quad"):
         setattr(ns, f"rate_{name}", (lambda f: lambda: f)(getattr(manim.rate_functions, name)))
+    ns.rate_eight_tenths = lambda: eight_tenths
     ns.Change = lambda mob, method, *args, **kw: manim.ApplyMethod(getattr(mob, method), *args, **kw)
     return ns
+
+
+def eight_tenths(t):
+    """A rate function that stops at 0.8: the group's time never reaches its end."""
+    return 0.8 * t
 
 
 def subjects(n: int) -> list:
@@ -133,6 +139,11 @@ CASES = [
         ["new", "sq2", "rate_ease_in_quad"],
         ["new", "a0", "Change", "$sq", "shift", [2.0, 0.0, 0.0]], ["new", "a1", "Change", "$sq", "shift", [0.0, 1.0, 0.0]],
         ["new", "g", "Succession", "$a0", "$a1", {"rate_func": "$sq2"}]], "g", 60),
+    ("a Succession under a rate that stops at 0.8: it ends on its members' finish", "object", square() + [
+        ["new", "r8", "rate_eight_tenths"], ["new", "lin", "rate_linear"],
+        ["new", "a0", "Change", "$sq", "shift", [1.0, 0.0, 0.0], {"rate_func": "$lin"}],
+        ["new", "a1", "Change", "$sq", "shift", [1.0, 0.0, 0.0], {"rate_func": "$lin"}],
+        ["new", "g", "Succession", "$a0", "$a1", {"rate_func": "$r8"}]], "g", 60),
     ("a Succession of seven shifts in one second: one clock, whole frames", "object", square() + [
         st for i in range(7) for st in [["new", f"a{i}", "Change", "$sq", "shift", [0.25, 0.125 * (i % 3), 0.0]]]] + [
         ["new", "g", "Succession", "$a0", "$a1", "$a2", "$a3", "$a4", "$a5", "$a6", {"run_time": 1}]], "g", 30),
