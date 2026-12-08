@@ -30,7 +30,7 @@ Named differences from Manim 0.20.1:
 - `mob_class` other than `MathTex` (Manim's `Text` digits), complex values and NaN or
   infinite values are not available.
 
-Recorded and not fixed (review of M2, fix wave 1):
+Recorded and not fixed (review of M2):
 - after a character is moved (`d[2].shift(UP)`), Manim's `set_value` reads a larger
   font size off the enlarged family and sets the new value larger; here the new value
   keeps the size the number has;
@@ -41,7 +41,10 @@ Recorded and not fixed (review of M2, fix wave 1):
 - an expression-valued offset given to a character is lost by `set_value`, which reads
   the family's constant points;
 - the edge `set_value` keeps is kept in x and y, not in depth: with a member added
-  toward the camera, Manim keeps the edge at that depth, and here it is at 0.
+  toward the camera, Manim keeps the edge at that depth, and here it is at 0;
+- a selection that is not one of an equation's parts, copied with its equation, does
+  not take the copy's later whole-equation paint on its own reported record, as the
+  original's selections take the original's (the copied glyphs it selects are painted).
 """
 
 from __future__ import annotations
@@ -117,9 +120,8 @@ class DecimalNumber(SingleStringMathTex):
         self.unit_buff_per_font_unit = unit_buff_per_font_unit
         self.include_background_rectangle = include_background_rectangle
         self.edge_to_fix = edge_to_fix
-        self.value_range = value_range
+        self.value_range = check_range(value_range)  # its slots are computed only for a value that follows
         self._font_size = font_size
-        check_range(value_range)  # its slots are computed only for a value that follows
         number, value = self._value_of(number)
         self.number = number
         shown = self._shown(value)

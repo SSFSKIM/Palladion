@@ -118,13 +118,11 @@ class TexSelection(VGroup):
     structure. A part carries Manim's `tex_string`.
 
     **Its own paint** is a record of its own, as a Manim part's is (a group with no
-    points, made after the constructor painted the glyphs): an empty group's paint, then
-    every paint set on the whole equation since its constructor, whether or not its
-    glyphs are declared. The equation logs those paints (`_paint_log`) and the record
-    applies what it has not yet applied whenever it is read or set, so a selection made
-    later, or copied with its equation, hears its own equation's paints, and the
-    equation keeps no reference to its selections. Reading it never resolves the
-    members.
+    points, made after the constructor painted the glyphs): it starts as the
+    equation's record for its selections (`SingleStringMathTex._selection_paint`: an
+    empty group's paint, then whatever was set on the whole equation since) and hears
+    every later paint set on the whole equation, whether or not its glyphs are declared
+    (`SingleStringMathTex._paint_selections`). Reading it never resolves the members.
 
     **When the equation's source changes** (a number's `set_value`), a selection made by
     a query (`requery`: TeX, a term) selects again in the new source, and holds nothing
@@ -134,8 +132,10 @@ class TexSelection(VGroup):
     def __init__(self, equation, find, *, tex_string: str | None = None, what: str = "", requery=None):
         self.node = None
         self.__dict__["_lazy"] = False
-        self.__dict__["_applied"] = 0
         self._init_family()
+        record = equation._selection_paint
+        self._style, self._background = dict(record._style), dict(record._background)
+        equation._register(self)
         self._equation = equation
         self._find = find
         self._requery = requery
@@ -145,35 +145,6 @@ class TexSelection(VGroup):
         self._what = what or repr(tex_string)
         self._site = call_site()
         self.__dict__["_lazy"] = True
-
-    # -- its own paint: the equation's logged paints, applied when read or set ---------------
-    @property
-    def _style(self) -> dict:
-        self._catch_up()
-        return self.__dict__["_style_record"]
-
-    @_style.setter
-    def _style(self, value) -> None:
-        self.__dict__["_style_record"] = value
-
-    @property
-    def _background(self) -> dict:
-        self._catch_up()
-        return self.__dict__["_background_record"]
-
-    @_background.setter
-    def _background(self, value) -> None:
-        self.__dict__["_background_record"] = value
-
-    def _catch_up(self) -> None:
-        eq = self.__dict__.get("_equation")
-        if eq is None:
-            return
-        log = eq._paint_log
-        while self.__dict__["_applied"] < len(log):
-            method, args = log[self.__dict__["_applied"]]
-            self.__dict__["_applied"] += 1
-            getattr(self, method)(*args, family=False)
 
     @property
     def _submobjects(self) -> list:

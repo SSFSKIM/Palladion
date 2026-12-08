@@ -116,22 +116,75 @@ def test_a_copys_paint_never_reaches_the_original(fake) -> None:
     assert paint(c[0])[0] == BLUE
 
 
-def test_a_selection_copied_with_its_equation_hears_the_copy(fake) -> None:
+def test_a_selection_copied_with_its_equation_paints_the_copys_glyphs(fake) -> None:
     from palladion.mobject import VGroup
     eq = MathTex("x + y")
-    eq2, sel2 = VGroup(eq, eq.select_tex("x")).copy()
+    held = eq.select_tex("x")
+    eq2, sel2 = VGroup(eq, held).copy()
     assert sel2._equation is eq2
     eq2.set_color(BLUE)
-    assert paint(sel2)[0] == BLUE
-    assert paint(eq.select_tex("x"))[0] == WHITE
+    assert paint(sel2[0])[:2] == (BLUE, BLUE)  # what is drawn is the copy's
+    assert paint(held) == EMPTY and paint(held[0])[:2] == (WHITE, WHITE)  # nothing reaches the original
 
 
-def test_paint_keeps_no_record_of_dead_selections(fake) -> None:
+def test_the_registry_drops_dead_selections_without_a_paint(fake) -> None:
     import gc
     d = Integer(12)
     for v in range(30):
         d.set_value(v + 10)
-    d.set_color(BLUE)
+        d.select_tex(str(v + 10)[0])
     gc.collect()
-    assert len(getattr(d, "_selections", ())) == 0  # no registry: selections catch up when read
+    assert len(d._selections) == len(d._parts) == 2
+    d.set_color(BLUE)
     assert paint(d[0])[0] == BLUE
+
+
+def test_two_whole_paints_reach_an_unread_part_in_order(fake) -> None:
+    eq = MathTex("x", "y")
+    eq.set_color(RED)
+    eq.set_color(BLUE)
+    assert paint(eq[1])[:2] == (BLUE, BLUE)
+    assert paint(VMobject().match_style(eq[0]))[:2] == (BLUE, BLUE)
+
+
+def test_many_whole_paints_then_a_new_value(fake) -> None:
+    d = Integer(12)
+    for i in range(400):
+        d.set_color(BLUE if i % 2 else RED)
+    d.set_value(34)
+    assert paint(d[0])[0] == BLUE
+
+
+def test_fade_to_paints_the_equation_once_and_declares_nothing(fake) -> None:
+    eq = MathTex("x")
+    eq.fade_to(RED, 0.5)
+    assert fake.asked == [] and not eq.glyphs_declared
+    assert eq.get_color() == eq[0][0].get_color() != WHITE
+
+
+def test_a_style_set_after_declaring_keeps_the_parts_paint(fake) -> None:
+    eq = MathTex("x", "y")
+    eq.set_color(RED)
+    eq.declare_glyphs()
+    eq.set_style(stroke_width=2)
+    assert paint(eq[0])[:2] == (RED, RED)
+
+
+def test_a_paint_takes_its_values_when_set(fake) -> None:
+    import numpy as np
+    eq = MathTex("x", "y")
+    a = np.array([0.2])
+    eq.set_fill(opacity=a)
+    a[0] = 0.8
+    assert float(eq[1].get_fill_opacity()) == 0.2
+
+
+def test_a_selection_made_after_a_theme_change_starts_from_the_equations_record(fake) -> None:
+    from palladion.theme import Theme, set_theme
+    eq = MathTex("x + y")
+    previous = set_theme(Theme(color=RED, stroke_width=2.0))
+    try:
+        late = eq.select_tex("x")
+    finally:
+        set_theme(previous)
+    assert paint(late) == EMPTY

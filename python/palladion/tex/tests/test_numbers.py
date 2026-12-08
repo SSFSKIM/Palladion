@@ -274,6 +274,14 @@ def test_a_range_is_checked_without_slot_arithmetic(fake) -> None:
             DecimalNumber(1, value_range=bad)
 
 
+def test_a_range_is_kept_as_the_validated_pair(fake) -> None:
+    from palladion.expr import time
+    d = DecimalNumber(1, value_range=iter((0, 10)))
+    assert d.value_range == (0.0, 10.0)
+    with pytest.raises(NotImplementedError, match="AD9"):  # the following path reads the pair
+        DecimalNumber(time(), value_range=iter((0, 10)))
+
+
 def test_resolved_follows_the_value(fake) -> None:
     d = Integer(12)
     s = d.select_tex("2")
