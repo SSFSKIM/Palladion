@@ -1,15 +1,19 @@
 // palladiond's render-side K9 jobs in process, on this host's device: what a render leaves when
-// it stops part way, the sheet's size bounds against an output's aspect, and an output size the
-// device cannot allocate.
+// it stops part way, the sheet's size bounds against an output's aspect, an output size the
+// device cannot allocate, and a package with Tier-1 content rendered and picked.
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstdlib>
 #include <fstream>
+#include <map>
+#include <set>
 
 #include <flatbuffers/flatbuffers.h>
 
 #include "jobs_fixture.h"
 #include "palladion/rhi/rhi.h"
+#include "tier1_package.h"
 
 namespace {
 
@@ -102,6 +106,77 @@ TEST(JobsGpu, AnOutputLargerThanTheDeviceAllowsIsAJobError) {
   ok.Finish(W::CreateRenderRequestDirect(ok, schema_id(), pkg.c_str(), size(ok, 64, 36), out.c_str(), nullptr, true,
                                          false, hash.c_str()));
   EXPECT_TRUE(daemon.call<W::RenderReply>("render", ok)->outcome()->ok());
+}
+
+// K9.b's Tier-1 elements through the daemon's own jobs: the render job renders them under each
+// evaluator's preset, and the pick job maps known pixels to their nodes and source lines (the
+// surface, the in-world card's text, the screen label, a glyph of the screen equation).
+TEST(JobsGpu, ATier1PackageRendersAndKnownPixelsPickTheirNodes) {
+  if (!have_device()) GTEST_SKIP();
+  namespace dt = palladion::render::delegate::test;
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "tier1.pldn";
+  const std::string hash = write_package(pkg, dt::tier1_package());
+  constexpr std::uint32_t w = 320, h = 180;
+  for (const char* preset : {"preview", "master-1080p"}) {
+    SCOPED_TRACE(preset);
+    const fs::path out = daemon.dir / preset;
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateRenderRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, preset, w, h),
+                                          out.c_str(), nullptr, true, false, hash.c_str()));
+    const auto* r = daemon.call<W::RenderReply>("render", b);
+    ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+    EXPECT_EQ(r->frames(), 2u);
+    EXPECT_EQ(r->rendered(), 1u) << "the hold renders once";
+    EXPECT_EQ(r->typeset_calls(), 0u) << "rendering makes no typesetting call (FD3)";
+    EXPECT_EQ(r->backend_errors(), 0u);
+  }
+  auto px = [&](std::array<double, 2> at) {
+    return std::array<std::uint32_t, 2>{std::uint32_t(at[0] * w), std::uint32_t(at[1] * h)};
+  };
+  // The surface's centre first.
+  const auto centre = px(dt::kSurfaceCentre);
+  std::vector<std::uint32_t> flat = {centre[0], centre[1]};
+  // A sweep of each text element's box, so a glyph's stem is hit whatever the face's metrics.
+  const std::pair<std::array<double, 4>, const char*> boxes[] = {
+      {dt::kCardTextBox, dt::kCardText.key}, {dt::kLabelBox, dt::kLabel.key}, {dt::kEquationBox, dt::kEquation.key}};
+  for (const auto& [box, key] : boxes)
+    for (std::uint32_t y = std::uint32_t(box[1] * h); y < std::uint32_t(box[3] * h); y += 2)
+      for (std::uint32_t x = std::uint32_t(box[0] * w); x < std::uint32_t(box[2] * w); x += 2) flat.insert(flat.end(), {x, y});
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreatePickRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", w, h), 0,
+                                      &flat, hash.c_str()));
+  const auto* r = daemon.call<W::PickReply>("pick", b);
+  ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+  EXPECT_EQ(r->backend_errors(), 0u);
+  std::map<std::string, std::uint32_t> hits;  // key -> pixels picked
+  std::set<std::int32_t> glyph_items;
+  for (const W::Picked* p : *r->picked()) {
+    if (p->entity() == 0) continue;
+    const std::string key = p->key() ? p->key()->str() : "";
+    const std::string type = p->type() ? p->type()->str() : "";
+    if (type == "Glyph") {
+      // A glyph names its item and the equation's source line.
+      EXPECT_GE(p->sub_element(), 0);
+      EXPECT_EQ(p->line(), dt::kEquation.line);
+      glyph_items.insert(p->sub_element());
+      ++hits[dt::kEquation.key];
+      continue;
+    }
+    ++hits[key];
+    EXPECT_EQ(p->sub_element(), -1) << key;
+    for (const auto* id : {&dt::kSurface, &dt::kCardText, &dt::kLabel})
+      if (key == id->key) EXPECT_EQ(p->line(), id->line) << key;
+  }
+  EXPECT_GE(hits[dt::kSurface.key], 1u);
+  EXPECT_GT(hits[dt::kCardText.key], 5u);
+  EXPECT_GT(hits[dt::kLabel.key], 5u);
+  EXPECT_GT(hits[dt::kEquation.key], 5u);
+  EXPECT_EQ(hits.size(), 4u) << "nothing else was picked in the elements' boxes";
+  EXPECT_GE(glyph_items.size(), 3u) << "several glyphs, each its item";
+  // The surface's centre pixel.
+  EXPECT_EQ(r->picked()->Get(0)->key()->str(), dt::kSurface.key);
+  EXPECT_EQ(r->picked()->Get(0)->line(), dt::kSurface.line);
 }
 
 }  // namespace

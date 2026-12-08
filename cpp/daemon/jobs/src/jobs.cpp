@@ -44,7 +44,9 @@ struct Gpu {
   std::unique_ptr<rhi::Device> device;
   // Renderers by preset key, the most recently used first: each holds its compiled pipelines,
   // frame slots at the preset's output size and its own Tier-0 workers, so only the last few
-  // stay (a run alternates a preview and a master preset; each --size is another key).
+  // stay (a run alternates a preview and a master preset; each --size is another key). A
+  // renderer outlives its job: once K2.g makes FrameRenderer::finish and read throw
+  // frame::FrameFailed for a failed submission, the job that meets it drops that renderer.
   static constexpr std::size_t kDelegates = 2;
   std::vector<std::pair<std::string, std::unique_ptr<dl::RenderDelegate>>> delegates;
 };
