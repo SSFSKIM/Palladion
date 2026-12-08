@@ -1,0 +1,94 @@
+"""Sampled functions as expressions (C3 B2): the table's identity and validation, the
+graph's tables and their refusal in a bare graph, the constant evaluator at the ends of
+the domain, and the one resource builder that a SampledCurve shares."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from palladion import expr as E
+from palladion.expr import Op
+
+
+def table(values=((0.0,), (1.0,), (4.0,)), lo=0.0, hi=2.0) -> E.SampledTable:
+    return E.SampledTable(lo, hi, values)
+
+
+def test_a_table_is_immutable_and_its_identity_is_its_content() -> None:
+    a, b = table(), table([0.0, 1.0, 4.0])  # (n, 1) and (n,) store the same bytes
+    assert a == b and hash(a) == hash(b) and a.resource_bytes() == b.resource_bytes()
+    assert a != table([0.0, 1.0, 5.0]) and a != table(lo=-1.0)
+    x = E.param(0)
+    assert E.sampled(a, x) is E.sampled(b, x)  # interning merges equal tables
+    with pytest.raises(AttributeError):
+        a.dims = 2
+    with pytest.raises(ValueError):
+        a.values[0, 0] = 1.0
+
+
+@pytest.mark.parametrize("make", [
+    lambda: E.SampledTable(0.0, 1.0, [1.0]),               # one sample
+    lambda: E.SampledTable(1.0, 1.0, [1.0, 2.0]),          # an empty domain
+    lambda: E.SampledTable(0.0, math.inf, [1.0, 2.0]),     # an infinite one
+    lambda: E.SampledTable(0.0, 1.0, [1.0, math.nan]),     # a sample that is not finite
+    lambda: E.SampledTable(0.0, 1.0, np.zeros((2, 0))),    # no component
+])
+def test_malformed_tables_are_refused(make) -> None:
+    with pytest.raises(ValueError):
+        make()
+
+
+def test_sampled_traces_one_node_per_component() -> None:
+    t = E.SampledTable(0.0, 1.0, [[0.0, 1.0], [2.0, 3.0]])
+    x = E.time() * 2
+    e = E.sampled(t, x, 1)
+    assert e.op == Op.Sampled and e.args == (x,) and e.index == 1 and e.owner is t
+    assert e.has_time and not e.has_param  # the argument's binding time
+    with pytest.raises(ValueError):
+        E.sampled(t, x, 2)
+    with pytest.raises(TypeError):
+        E.sampled(np.zeros(3), x)
+
+
+def test_the_constant_evaluator_holds_the_ends() -> None:
+    t = table()
+    up, down = (lambda v: math.nextafter(v, math.inf)), (lambda v: math.nextafter(v, -math.inf))
+    assert float(E.sampled(t, 0.0)) == 0.0 and float(E.sampled(t, down(0.0))) == 0.0
+    assert float(E.sampled(t, 2.0)) == 4.0 and float(E.sampled(t, up(2.0))) == 4.0
+    assert 0.0 <= float(E.sampled(t, up(0.0))) < 1e-15
+    assert 4.0 - 1e-14 < float(E.sampled(t, down(2.0))) <= 4.0
+    assert float(E.sampled(t, 1.5)) == 2.5
+    assert math.isnan(float(E.sampled(t, math.nan)))
+
+
+def test_a_graph_keeps_its_tables_and_a_bare_graph_refuses_them() -> None:
+    t1, t2 = table(), table(lo=-1.0)
+    x = E.param(0)
+    g = E.Graph()
+    g.index(E.sampled(t2, x) + E.sampled(t1, x) + E.sampled(t2, x * 2))
+    assert g.tables == [t2, t1]
+    with pytest.raises(ValueError, match="bare graph"):
+        g.to_bytes()
+    assert g.to_bytes({t2: 0, t1: 1})
+
+
+def test_a_sampled_curve_stores_the_bytes_it_stored_before() -> None:
+    """The resource bytes of a SampledCurve are what scene.py's inline builder wrote
+    before it moved to sampled_function_bytes: no package's resources or hashes move."""
+    from palladion.core import SampledCurve
+    from palladion.core.scene import _Emitter
+    from palladion.ir import schema_fb as fb
+
+    def before(n) -> bytes:  # the emitter's code as it stood
+        vals = n.values.reshape(n.values.shape[0], -1)
+        return _Emitter._flat_resource(fb.SampledFunctionStart, [
+            (fb.SampledFunctionAddDomainMin, n.x_range[0]), (fb.SampledFunctionAddDomainMax, n.x_range[1]),
+            (fb.SampledFunctionAddDims, vals.shape[1]), (fb.SampledFunctionAddValues, vals.reshape(-1))],
+            fb.SampledFunctionEnd)
+
+    for n in (SampledCurve(lambda x: x * x, (-2.0, 2.0), 81), SampledCurve(lambda x: (x, -x), (0.0, 1.0), 2),
+              SampledCurve(math.sin, (0.0, 3.0), 1000)):
+        assert E.sampled_function_bytes(n.x_range[0], n.x_range[1], n.values) == before(n)
