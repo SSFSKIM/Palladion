@@ -70,20 +70,68 @@ class RecordedBoxes(MeasureProvider):
         raise KeyError(f"no recorded box for {request.kind} {request.source!r}")
 
 
+class MeasureProviderUnset(RuntimeError):
+    """A measurement needs a provider, and none is set nor registered as the default."""
+
+
+class MeasureProviderUnavailable(RuntimeError):
+    """The registered default provider cannot be made now (no daemon); its message says why."""
+
+
+class TypesetMeasureError(RuntimeError):
+    """A typeset node's measurement was refused: names the node's line and source, and
+    chains the provider's (or the slot's) own error."""
+
+
 _provider: MeasureProvider | None = None
+_factory = None  # makes the default provider at first need (the runner registers it)
+
+
+def _check(provider) -> None:
+    if not callable(getattr(provider, "ink_box", None)):
+        raise TypeError("a measure provider answers ink_box(request)")
 
 
 def set_measure_provider(provider: MeasureProvider | None) -> MeasureProvider | None:
-    """Sets the provider typeset handles ask for their ink boxes; returns the previous one."""
+    """Sets the provider typeset handles ask for their ink boxes; returns the previous one.
+    A provider set here always wins over the registered default."""
     global _provider
-    if provider is not None and not callable(getattr(provider, "ink_box", None)):
-        raise TypeError("a measure provider answers ink_box(request)")
+    if provider is not None:
+        _check(provider)
     previous, _provider = _provider, provider
     return previous
 
 
-def measure_provider() -> MeasureProvider | None:
+def register_default_measure_provider(factory):
+    """Registers `factory() -> MeasureProvider`, which makes the default provider at the
+    first measurement that needs one while none is set; returns the previous factory (None
+    clears it). Registering calls nothing. The factory raises MeasureProviderUnavailable
+    when it cannot make one; a failure is not kept, and the next need calls it again."""
+    global _factory
+    previous, _factory = _factory, factory
+    return previous
+
+
+def current_measure_provider() -> MeasureProvider | None:
+    """The provider set now, creating nothing (for code that must not connect)."""
     return _provider
+
+
+def measure_provider() -> MeasureProvider:
+    """The provider set, if any; else the default, made from the registered factory once it
+    succeeds and kept as the set provider from then on. Raises MeasureProviderUnset when
+    there is neither, and the factory's MeasureProviderUnavailable when it cannot make one."""
+    global _provider
+    if _provider is not None:
+        return _provider
+    if _factory is None:
+        raise MeasureProviderUnset(
+            "a typeset size is measured by a provider, and none is set: palladion.run(scene) provides the daemon's; "
+            "outside it, set one with palladion.mobject.set_measure_provider(provider) (RecordedBoxes in tests)")
+    provider = _factory()
+    _check(provider)
+    _provider = provider
+    return provider
 
 
 @contextlib.contextmanager
@@ -115,12 +163,14 @@ class Typeset(VectorFamily, Mobject):
         """The ink box in the node's own coordinates, in units (the provider's em box times the em)."""
         box = self.__dict__.get("_ink")
         if box is None:
-            if _provider is None:
-                raise RuntimeError(f"{type(self).__name__} {self.node.source!r}: its size is measured by a provider, "
-                                   "and none is set: set one with palladion.mobject.set_measure_provider(provider) "
-                                   "(the daemon's measure once K9 wires the client; RecordedBoxes in tests)")
             em = self.node.style.font_size
-            x0, y0, x1, y1 = _provider.ink_box(self._request())
+            try:
+                x0, y0, x1, y1 = measure_provider().ink_box(self._request())
+            except Exception as e:
+                site = getattr(self.node, "site", None)
+                where = f"{site[0]}:{site[1]}: " if site else ""
+                raise TypesetMeasureError(f"{where}{type(self).__name__} {self.node.source!r} could not be measured: "
+                                          f"{e}") from e
             box = self._ink = (x0 * em, y0 * em, x1 * em, y1 * em)
         return box
 
@@ -187,4 +237,5 @@ class Typeset(VectorFamily, Mobject):
 
 
 __all__ = ["TypesetRequest", "MeasureProvider", "RecordedBoxes", "set_measure_provider", "measure_provider",
-           "using_measure_provider", "Typeset"]
+           "using_measure_provider", "register_default_measure_provider", "current_measure_provider",
+           "MeasureProviderUnset", "MeasureProviderUnavailable", "TypesetMeasureError", "Typeset"]
