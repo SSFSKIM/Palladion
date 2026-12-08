@@ -1174,10 +1174,10 @@ TEST(Morph, ASpringWhoseTrackReadsNoMorphIsBaked) {
   EXPECT_EQ(geometry(e->evaluate(15 * g.s.frame), g.m).points, curve::morph_points(aligned(kSquare, kRing), p));
 }
 
-// The rule itself, on the bake order alone (the build refuses these scenes earlier today:
-// the test below): a spring whose track reads a morph, or a node that depends on one, cannot
-// be baked before it. What its track reads elsewhere does not matter.
-TEST(Morph, TheBakeOrderRefusesASpringWhoseTrackReadsAMorph) {
+// The rule itself: a spring whose track reads a morph, or a node that depends on one, cannot
+// be baked before it. What its track reads elsewhere does not matter (a read the build
+// refuses for another reason today: the test below).
+TEST(Morph, ASpringWhoseTrackReadsAMorphIsRefused) {
   struct Case {
     const char* what;
     bool refused;
@@ -1214,8 +1214,7 @@ TEST(Morph, TheBakeOrderRefusesASpringWhoseTrackReadsAMorph) {
     const auto n = f.s.path(0, data_of(kTriangle));
     f.s.spring(n, P::Translation, f.iv, expr({c.x(f).id, f.s.b.constant(0).id, f.s.b.constant(0).id}), 120, 22);
     ir::Diagnostics d;
-    const auto levels = plan_morphs(f.s.pack(), d);
-    EXPECT_EQ(levels.has_value(), !c.refused) << messages(d);
+    EXPECT_EQ(check_springs_before_morphs(f.s.pack(), d), !c.refused) << messages(d);
     EXPECT_EQ(d.contains("BAKE_INPUT_UNAVAILABLE"), c.refused) << messages(d);
     if (c.refused) {
       EXPECT_NE(messages(d).find("Spring"), std::string::npos) << messages(d);
@@ -1224,17 +1223,21 @@ TEST(Morph, TheBakeOrderRefusesASpringWhoseTrackReadsAMorph) {
   }
 }
 
-// Waits for V1's spring bakes that read the scene (its M4): until then a spring whose target
-// reads another node is refused at validation as not evaluated yet, before the morph stage
-// sees it. With them, this is the acceptance's case: a spring target that reads a morph's box.
-TEST(Morph, DISABLED_ASpringTargetThatReadsAMorphsBoxIsRefused) {
+// Through the build: the validation stage runs the check, before any bake, so the acceptance's
+// case, a spring target that reads a morph's box, is refused by its own code. Until V1's
+// spring bakes read the scene (its M4), validation also says that no spring's track reads
+// another node yet; with them, this is the one refusal left.
+TEST(Morph, ASpringTargetThatReadsAMorphsBoxIsRefusedBeforeAnyBake) {
   SquareToRing f;
   const auto n = f.s.path(0, data_of(kTriangle));
   f.s.spring(n, P::Translation, f.iv,
              expr({read(f.s, f.m, C::PointsBox, 3).id, f.s.b.constant(0).id, f.s.b.constant(0).id}), 120, 22);
-  const ir::Diagnostics d = refused(f.s);
+  ir::Diagnostics d;
+  auto pb = ir::PackageBuild::from_wire(f.s.wire(), d);
+  ASSERT_TRUE(pb) << messages(d);
+  EXPECT_FALSE(ir::validate_stage(*pb, d));
   EXPECT_TRUE(d.contains("BAKE_INPUT_UNAVAILABLE")) << messages(d);
-  EXPECT_FALSE(d.contains("SCHEMA_MEMBER_UNIMPLEMENTED")) << messages(d);
+  EXPECT_TRUE(refused(f.s).contains("BAKE_INPUT_UNAVAILABLE"));
 }
 
 // A spring-driven source under a laid-out parent: the morph takes it where the layout's pose

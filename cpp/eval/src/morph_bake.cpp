@@ -500,6 +500,85 @@ bool check_morphs(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   return check_binding_times(pkg, *comp, morphs, d);
 }
 
+// ---------------------------------------------------------------- springs and morphs
+
+bool check_springs_before_morphs(const S::ScenePackage& pkg, ir::Diagnostics& d) {
+  const S::Composition* comp = pkg.composition();
+  const auto* nodes = comp ? comp->nodes() : nullptr;
+  const auto* tracks = comp ? comp->tracks() : nullptr;
+  const auto* reads = comp ? comp->reads() : nullptr;
+  if (nodes == nullptr || tracks == nullptr || reads == nullptr || reads->size() == 0) return true;
+  const std::uint32_t count = nodes->size();
+  std::vector<char> is_morph(count, 0);
+  bool any = false;
+  for (std::uint32_t i = 0; i < count; ++i) any = (is_morph[i] = morph_of(*nodes->Get(i)) != nullptr) || any;
+  if (!any) return true;
+
+  // What reaches what at any instant, made for the first spring track that has an
+  // expression. A package whose expressions or reads do not validate is
+  // validate_expressions' to refuse: nothing is said of it here.
+  std::optional<NodeReach> reach;
+  std::optional<Graph> graph;
+  std::vector<std::vector<std::uint32_t>> children;
+  std::vector<std::uint32_t> roots, targets;
+  bool ok = true;
+  for (std::uint32_t t = 0; t < tracks->size(); ++t) {
+    const S::Track& tr = *tracks->Get(t);
+    if (!tr.clips() || tr.node() >= count) continue;
+    std::int64_t spring = -1;
+    for (std::uint32_t c = 0; c < tr.clips()->size() && spring < 0; ++c)
+      if (tr.clips()->Get(c)->content_type() == S::ClipContent::Spring) spring = c;
+    if (spring < 0) continue;
+    roots.clear();
+    for (const S::Clip* clip : *tr.clips()) each_clip_root(*clip, [&](std::uint32_t o) { roots.push_back(o); });
+    if (const auto* props = nodes->Get(tr.node())->properties())
+      for (const S::Property* p : *props)
+        if (p->id() == tr.property() && p->value_type() == S::Value::ExprRef)
+          if (const auto* outputs = static_cast<const S::ExprRef*>(p->value())->outputs())
+            roots.insert(roots.end(), outputs->begin(), outputs->end());
+    if (roots.empty()) continue;
+    if (!reach) {
+      ir::Diagnostics unreported;
+      reach = NodeReach::of(pkg, unreported);
+      if (!reach) return true;
+      graph = from_schema(comp->expr());
+      children = children_of(*comp);
+    }
+    targets.clear();
+    for (std::uint32_t r : reads_of(*graph, roots)) add_targets(*reads->Get(r), children, targets);
+    std::int64_t read = -1, morph = -1;  // the first node read that is a morph or depends on one
+    for (std::size_t k = 0; k < targets.size() && morph < 0; ++k) {
+      const std::uint32_t x = targets[k];
+      if (is_morph[x]) {
+        read = morph = x;
+        break;
+      }
+      const auto reached = reach->reached(x, d);
+      if (!reached) return false;
+      const auto hit = std::find_if(reached->begin(), reached->end(), [&](std::uint32_t y) { return is_morph[y] != 0; });
+      if (hit == reached->end()) continue;
+      read = x;
+      morph = *hit;
+    }
+    if (morph < 0) continue;
+    const PropertyInfo* info = property_info(tr.property());
+    ir::Diagnostic& diag = d.add(
+        ir::code("BAKE_INPUT_UNAVAILABLE"),
+        "track " + std::to_string(t) + ", clip " + std::to_string(spring) + ": the Spring on " +
+            name_of(*comp, tr.node()) + "'s " + std::string(info ? info->name : "property") + " reads " +
+            name_of(*comp, std::uint32_t(read)) +
+            (read == morph ? ", a Morph" : ", which depends on " + name_of(*comp, std::uint32_t(morph)) + ", a Morph") +
+            "; springs are baked before morphs, so the spring cannot read it");
+    diag.node_id = nodes->Get(tr.node())->id();
+    if (const auto* p = tr.clips()->Get(std::uint32_t(spring))->provenance()) {
+      if (p->file()) diag.file = p->file()->str();
+      diag.line = p->line();
+    }
+    ok = false;
+  }
+  return ok;
+}
+
 // ---------------------------------------------------------------- the bake order
 
 std::optional<std::vector<std::vector<std::uint32_t>>> plan_morphs(const S::ScenePackage& pkg, ir::Diagnostics& d) {
@@ -516,65 +595,6 @@ std::optional<std::vector<std::vector<std::uint32_t>>> plan_morphs(const S::Scen
   std::optional<SampleReach> reach = SampleReach::of(pkg, d);
   if (!reach) return std::nullopt;
   const auto* solved = pkg.baked() ? pkg.baked()->solved() : nullptr;
-
-  // Springs bake before morphs. A spring's bake computes its own track (the target, and the
-  // value its predecessor ends at), so what it can read of the scene is what the expressions
-  // of that track read: none of it may be a morph, or depend on one at any instant.
-  bool ok = true;
-  if (const auto* tracks = comp->tracks()) {
-    std::optional<Graph> graph;  // made for the first spring track that has an expression
-    std::vector<std::vector<std::uint32_t>> children;
-    std::vector<std::uint32_t> roots, targets;
-    for (std::uint32_t t = 0; t < tracks->size(); ++t) {
-      const S::Track& tr = *tracks->Get(t);
-      if (!tr.clips() || tr.node() >= count) continue;
-      std::int64_t spring = -1;
-      for (std::uint32_t c = 0; c < tr.clips()->size() && spring < 0; ++c)
-        if (tr.clips()->Get(c)->content_type() == S::ClipContent::Spring) spring = c;
-      if (spring < 0) continue;
-      roots.clear();
-      for (const S::Clip* clip : *tr.clips()) each_clip_root(*clip, [&](std::uint32_t o) { roots.push_back(o); });
-      if (const auto* props = nodes->Get(tr.node())->properties())
-        for (const S::Property* p : *props)
-          if (p->id() == tr.property() && p->value_type() == S::Value::ExprRef)
-            if (const auto* outputs = static_cast<const S::ExprRef*>(p->value())->outputs())
-              roots.insert(roots.end(), outputs->begin(), outputs->end());
-      if (roots.empty()) continue;
-      if (!graph) {  // validated, with the reads: SampleReach::of
-        graph = from_schema(comp->expr());
-        children = children_of(*comp);
-      }
-      targets.clear();
-      for (std::uint32_t r : reads_of(*graph, roots)) add_targets(*comp->reads()->Get(r), children, targets);
-      std::int64_t read = -1, morph = -1;  // the first node read that is a morph or depends on one
-      for (std::size_t k = 0; k < targets.size() && morph < 0; ++k) {
-        const std::uint32_t x = targets[k];
-        const auto* reached = reach->of(x, Instant{}, d);
-        if (!reached) return std::nullopt;
-        const auto hit = slot[x] >= 0 ? reached->end()
-                                      : std::find_if(reached->begin(), reached->end(), [&](std::uint32_t y) { return slot[y] >= 0; });
-        if (slot[x] < 0 && hit == reached->end()) continue;
-        read = x;
-        morph = slot[x] >= 0 ? x : *hit;
-      }
-      if (morph < 0) continue;
-      const PropertyInfo* info = property_info(tr.property());
-      ir::Diagnostic& diag = d.add(
-          ir::code("BAKE_INPUT_UNAVAILABLE"),
-          "track " + std::to_string(t) + ", clip " + std::to_string(spring) + ": the Spring on " +
-              name_of(*comp, tr.node()) + "'s " + std::string(info ? info->name : "property") + " reads " +
-              name_of(*comp, std::uint32_t(read)) +
-              (read == morph ? ", a Morph" : ", which depends on " + name_of(*comp, std::uint32_t(morph)) + ", a Morph") +
-              "; springs are baked before morphs, so the spring cannot read it");
-      diag.node_id = nodes->Get(tr.node())->id();
-      if (const auto* p = tr.clips()->Get(std::uint32_t(spring))->provenance()) {
-        if (p->file()) diag.file = p->file()->str();
-        diag.line = p->line();
-      }
-      ok = false;
-    }
-  }
-  if (!ok) return std::nullopt;
 
   // What each morph waits for: the morphs among its endpoints, its parent and what they
   // depend on where the bake samples them: the source at the interval's start with the steps

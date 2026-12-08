@@ -27,7 +27,9 @@
 // Baked, so no runtime input may reach it (root I1): check_morphs refuses one in what the
 // endpoints' points, styles and transforms are computed from, and in what places the morph's
 // parent.
-// Morphs bake in the order of what their endpoints reach (plan_morphs), each level on an
+// A spring is baked before any morph, so its track may not read one
+// (check_springs_before_morphs). Morphs bake in the order of what their endpoints reach
+// (plan_morphs), each level on an
 // evaluator of the package with the earlier levels baked; a morph not baked yet has no
 // geometry there, and the order guarantees nothing sampled reads one.
 #pragma once
@@ -56,6 +58,13 @@ namespace palladion::eval {
 /// hold (opacity, visibility, a tracker nothing baked reads) is no refusal.
 bool check_morphs(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
+/// Springs bake before morphs, each from its own track: BAKE_INPUT_UNAVAILABLE for each track
+/// that holds a Spring where an expression of the track (a clip's, or the property's base
+/// value) reads a morph, or a node that depends on one at any instant (reads.h NodeReach).
+/// Needs no solved times: the build's validation stage runs it, before any bake. Says nothing
+/// of a package whose expressions or reads do not validate.
+bool check_springs_before_morphs(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
+
 /// The order morphs bake in: `levels[k]` holds the Morph nodes (ascending) that wait only for
 /// morphs of earlier levels. A morph A waits for morph B when B is an endpoint of A or the
 /// parent of A, or one of them depends on B where the bake samples it: the source at the
@@ -68,10 +77,8 @@ bool check_morphs(const schema::ScenePackage& package, ir::Diagnostics& diagnost
 /// and what a captured node comes to depend on after the capture are no dependency. On a
 /// package not solved yet every read counts at every instant (reads.h NodeReach).
 /// EXPR_READ_CYCLE when morphs wait for one another, or one for itself: a morph whose source,
-/// target or parent depends on the morph is refused here. BAKE_INPUT_UNAVAILABLE when an
-/// expression of a track that holds a Spring (a clip's, or the property's base value) reads a
-/// morph, or a node that depends on one at any instant: springs bake before morphs, from
-/// their own track. Empty levels for a package without morphs.
+/// target or parent depends on the morph is refused here. Empty levels for a package without
+/// morphs.
 std::optional<std::vector<std::vector<std::uint32_t>>> plan_morphs(const schema::ScenePackage& package,
                                                                    ir::Diagnostics& diagnostics);
 
