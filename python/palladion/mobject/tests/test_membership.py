@@ -327,3 +327,78 @@ def test_scene_remove_through_an_alias_leaves_the_removed_branch_whole() -> None
     assert list(g) == [p] and child.submobjects == [g] and keys(child.node) == ["p"]
     assert keys(outer.node) == ["c"]
     s.to_wire()
+
+
+class Watching(InWorld):
+    """An owner that records what `settle` tells it before the links change."""
+
+    def __init__(self, *children, key=None, refuse=False):
+        self.calls, self.undone, self.refuse = [], 0, refuse
+        super().__init__(*children, key=key)
+
+    def _members_moving(self, entering, leaving):
+        # The links are still the old tree's while the owner is asked.
+        assert all(h.node.parent is not self.node for h, _ in entering)
+        assert all(h.node.parent is self.node for h, _ in leaving)
+        self.calls.append(([(h.node.key, None if o is None else o.node.key) for h, o in entering],
+                           [(h.node.key, None if o is None else o.node.key) for h, o in leaving]))
+        if self.refuse:
+            raise ValueError(f"{self.node.key} refuses")
+
+        def undo():
+            self.undone += 1
+        return undo
+
+
+def test_an_owner_is_told_what_enters_and_leaves_through_a_nested_collection() -> None:
+    p = tri("p")
+    g = VGroup()
+    w = Watching(g, key="w")
+    w.calls.clear()
+    g.add(p)
+    assert w.calls == [([("p", None)], [])] and p.node.parent is w.node
+    g.remove(p)
+    assert w.calls[1:] == [([], [("p", None)])] and p.node.parent is None
+
+
+def test_a_node_moving_between_owners_names_where_it_comes_from_and_goes() -> None:
+    a = tri("a")
+    inner = Watching(a, key="in")
+    outer = Watching(inner, VGroup(a), key="out")  # a's node is the inner owner's
+    assert a.node.parent is inner.node
+    inner.calls.clear(), outer.calls.clear()
+    inner.remove(a)
+    assert inner.calls == [([], [("a", "out")])] and outer.calls == [([("a", "in")], [])]
+    assert a.node.parent is outer.node
+
+
+def test_a_reorder_tells_no_owner() -> None:
+    a, b = tri("a"), tri("b")
+    w = Watching(a, b, key="w")
+    w.calls.clear()
+    w.invert()
+    assert w.calls == [] and keys(w.node) == ["b", "a"]
+
+
+def test_a_refusing_owner_aborts_the_settlement_and_the_others_undo() -> None:
+    a = tri("a")
+    inner = Watching(a, key="in", refuse=False)
+    outer = Watching(inner, VGroup(a), key="out")
+    inner.refuse = True  # a would leave the inner owner for the outer one
+    with pytest.raises(ValueError, match="in refuses"):
+        inner.remove(a)
+    assert a.node.parent is inner.node and inner.submobjects == [a] and keys(inner.node) == ["a"]
+    assert outer.calls[-1] == ([("a", "in")], []) and outer.undone == 1  # outermost first
+
+
+def test_a_copied_owner_is_told_what_leaves_it() -> None:
+    p = tri("p")
+    g = VGroup(p)
+    w = Watching(g, key="w")
+    w2 = w.copy()
+    g2 = w2.submobjects[0]
+    p2 = g2.submobjects[0]
+    w2.calls.clear()
+    g2.remove(p2)  # a copy has its own identity, so its nodes carry no key
+    assert w2.calls == [([], [(None, None)])] and w2.node.children == [] and p2.node.parent is None
+    assert keys(w.node) == ["p"]
