@@ -9,7 +9,8 @@
 // through the 2D affine the endpoint is drawn with (of its world transform on the screen, of
 // its transform within its card on an in-world card), onto the morph's card where the
 // endpoint is drawn on another card in the same plane, then back through the 2D affine the
-// morph's parent gives the morph at the same instant; aligns the two by the morph's rule
+// morph's parent gives the morph at the same instant (a morph that is its own card's root is
+// baked in the plane of its parent's frame, so that nothing of its own transform is baked); aligns the two by the morph's rule
 // (curve/morph.h); and writes the aligned arrays with both styles as a MorphData resource,
 // named by Baked.morphs. The morph node's own transform then applies to those points as to
 // any path's.

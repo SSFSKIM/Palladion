@@ -795,17 +795,31 @@ bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const Ev
                         ", and the morph " + (card < 0 ? "on the screen" : "on the in-world card " + name_of(comp, std::uint32_t(card))) +
                         ". A camera places a card on the screen, so the two have no fixed relation: put the morph "
                         "and its endpoints on the screen together, or on cards in one plane.");
+    // A morph that is its own card's root is placed in the world by its own transform, and
+    // nothing of the morph's own is baked (it applies on top of the baked points, when the
+    // morph is drawn, like any path's; and no check of the bake looks at it). Its points are
+    // baked in the plane its parent's frame gives it, the world's for a root: the card's
+    // placement without the morph's own transform.
+    const bool own = card == std::int32_t(node);
+    const Mat4 to = !own          ? scene.nodes[std::size_t(card)].world
+                    : parent >= 0 ? scene.nodes[std::size_t(parent)].world
+                                  : Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const std::string where =
+        !own          ? "on the in-world card " + name_of(comp, std::uint32_t(card))
+        : parent >= 0 ? "as an in-world card of its own, in the frame of " + name_of(comp, std::uint32_t(parent)) +
+                            " (its own transform applies after the bake)"
+                      : "as an in-world card of its own, in the world's frame (its own transform applies after the bake)";
     std::array<double, 6> c;
-    const Onto onto = onto_plane(Plane(scene.nodes[std::size_t(from)].world), Plane(scene.nodes[std::size_t(card)].world), c);
+    const Onto onto = onto_plane(Plane(scene.nodes[std::size_t(from)].world), Plane(to), c);
     if (onto != Onto::Same)
       return report(d, ir::code("MORPH_ENDPOINT"), comp, node,
                     what + " is drawn on the in-world card " + name_of(comp, std::uint32_t(from)) +
-                        ", and the morph on the in-world card " + name_of(comp, std::uint32_t(card)) +
+                        ", and the morph " + where +
                         (onto == Onto::Apart
-                             ? ": at the morph's instant the two cards do not lie in one plane. A morph is drawn "
-                               "in one plane: put its endpoints on cards that lie in it."
-                             : ": at the morph's instant the morph's card spans no plane (its X and Y axes are "
-                               "zero or parallel there), so nothing can be placed on it."));
+                             ? ": at the morph's instant the two do not lie in one plane. A morph is drawn in one "
+                               "plane: put its endpoints on cards that lie in it."
+                             : ": at the morph's instant that frame spans no plane (its X and Y axes are zero or "
+                               "parallel there), so nothing can be placed in it."));
     a = {c[0] * a[0] + c[2] * a[1], c[1] * a[0] + c[3] * a[1], c[0] * a[2] + c[2] * a[3],
          c[1] * a[2] + c[3] * a[3], c[0] * a[4] + c[2] * a[5] + c[4], c[1] * a[4] + c[3] * a[5] + c[5]};
   }

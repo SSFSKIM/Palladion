@@ -536,6 +536,44 @@ TEST(Morph, AnEndpointOnAnotherCardIsTakenOntoTheMorphsPlane) {
   }
 }
 
+// A Morph that sets its own embedding is a card of its own, placed in the world by its own
+// transform. Nothing of the morph's own is baked: its endpoints, on a sibling card, are baked
+// in the plane of its parent's frame, and its own transform applies when it is drawn. Here
+// that transform follows a runtime input: the bake is the same whatever the input's default,
+// and with the input at 5 the morph draws the source moved by 5.
+TEST(Morph, AMorphThatIsItsOwnCardBakesNothingOfItsOwnTransform) {
+  const curve::Aligned want = aligned(kSquare, kTriangle);
+  for (const double by_default : {4.0, 9.0}) {
+    SCOPED_TRACE(by_default);
+    Package s;
+    s.camera();
+    const auto iv = s.frames(10);
+    s.t().root = s.seq({iv, s.frames(2)});
+    const auto card = s.group(0, S::Embedding::PlanarInWorld);
+    const auto a = s.path(card, data_of(kSquare)), z = s.path(card, data_of(kTriangle));
+    const auto m = morph(s, 0, a, z, iv);
+    s.pkg->composition->nodes[m]->embedding = S::Embedding::PlanarInWorld;
+    const E k = s.slider("k");
+    s.pkg->runtime_inputs.back()->max = 10;
+    s.pkg->runtime_inputs.back()->default_value = by_default;
+    s.base(m, P::Translation, expr({k.id, s.b.constant(0).id, s.b.constant(0).id}));
+    ir::Diagnostics d;
+    auto built = build_staged(s, Stages{}, d);
+    ASSERT_TRUE(built) << messages(d);
+    const auto bake = bake_of(*built, m);
+    ASSERT_TRUE(bake);
+    EXPECT_LE(max_diff(bake->source, want.source), 1e-12);
+    EXPECT_LE(max_diff(bake->target, want.target), 1e-12);
+    const double input[1] = {5};
+    auto e = evaluator(*built, input);
+    ASSERT_TRUE(e);
+    const EvaluatedScene at0 = e->evaluate(0);
+    // The card's plane is the morph's world transform, and its content the baked points.
+    EXPECT_EQ(at0.nodes[m].world[12], 5);
+    EXPECT_LE(max_diff(geometry(at0, m).points, want.source), 1e-12);
+  }
+}
+
 // The source is evaluated at the interval's solved start before activation (state 2: the
 // instant's zero-length steps applied, the clips that start there left out), the target in the
 // left limit of its end (state 1: clips ending there at their ends, nothing of that instant
