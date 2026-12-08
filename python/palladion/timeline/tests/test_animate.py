@@ -1133,3 +1133,30 @@ def test_removing_an_owner_removes_its_members_too() -> None:
     model = Model(s.to_wire())
     assert [c.end for c in model.clips(model.node("b"), P.Visible)] == [(0.0,)]  # b stays off with its owner
     assert [c.end for c in model.clips(model.node("a"), P.Visible)] == [(0.0,), (1.0,)]
+
+
+def test_an_owners_animation_suspends_its_members_followed_properties() -> None:
+    t = M.ValueTracker(0.3, key="t")
+    a = square()
+    a.node.key = "a"
+    a.node.fill_opacity = t.value
+    w = M.InWorld(a)
+    s = TL.Scene(fps=30)
+    s.add(w, t)
+    s.timeline = TL.Sequential(w.animate.set_fill(opacity=0.5), t.animate.set_value(0.9))
+    model = Model(s.to_wire())
+    clips = model.clips(model.node("a"), P.FillOpacity)
+    assert clips and all(c.release for c in clips)  # the member resumes its tracker after the edit
+
+
+def test_a_read_of_a_tracker_on_another_scene_is_refused() -> None:
+    t = M.ValueTracker(1.0, key="t")
+    a, b = square(), square()
+    s1 = TL.Scene(fps=30)
+    s1.add(a, t)
+    b.shift(C.RIGHT * t.get_value())
+    s2 = TL.Scene(fps=30)
+    s2.add(b)
+    with pytest.raises(ValueError, match="another scene"):
+        s2.to_wire()
+    assert t.node.parent is s1.root

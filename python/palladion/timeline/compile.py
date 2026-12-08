@@ -459,11 +459,25 @@ class Compiler(PresenceMixin):
             return family_nodes(_unsequenced(item), type(item).__name__)
         return list(item.subjects()) if item.suspend_mobject_updating else []
 
+    def suspended(self, item: Item) -> list[Node]:
+        """Every node whose followed properties `item` suspends: the frozen nodes and what
+        they draw (an owner's members' nodes), where `frozen` gives the roots alone."""
+        from .presence import _subtree
+
+        cache = self.__dict__.setdefault("_suspended", {})
+        if id(item) not in cache:
+            out: dict[int, Node] = {}
+            for top in self.frozen(item):
+                for n in _subtree(top):
+                    out.setdefault(id(n), n)
+            cache[id(item)] = out
+        return list(cache[id(item)].values())
+
     def released(self, node: Node, prop: str, interval) -> bool | None:
         """Whether the animation being compiled writes `node.prop` as a released clip (see
         above); None where it writes nothing there (an interval of no frames)."""
         if self.current is None or prop == "z_index" or not _follows(node, prop) \
-                or not any(n is node for n in self.frozen(self.current)):
+                or id(node) not in {id(n) for n in self.suspended(self.current)}:
             return False
         return None if id(interval) in self.brief else True
 
@@ -482,7 +496,7 @@ class Compiler(PresenceMixin):
         for item, iv in self.suspending:
             if id(iv) in self.brief:
                 continue
-            for n in self.frozen(item):
+            for n in self.suspended(item):
                 for prop in _followed(n):
                     if prop == "z_index":
                         continue

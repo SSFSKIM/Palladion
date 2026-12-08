@@ -484,6 +484,10 @@ class PresenceMixin:
             while top.parent is not None:
                 top = top.parent
             if top is not self.core.root:
+                if top.parent is None and top.type_name == "Scene":
+                    raise ValueError(f"this scene reads tracker {n.key or n.type_name!r}, which is on another scene: "
+                                     "a scene reads only its own trackers; make one for this scene (or set its "
+                                     "value from the other's before the timeline)")
                 self.core.root.add(top)
                 stack.extend(r.node for r in _reads_in_scene(top, ()))
 
