@@ -22,8 +22,7 @@ repository or of any test.
   material. Keep a file under about 1 MB; a larger one is a gate blob
   (`tools/gate blobs add`, `.doperpowers/repo-facts.md`).
 
-Every `goldens/<stem>.json` is made by `generators/<stem>.py`, and its `generator`
-field names that script. A generator that writes several goldens says so in
-`SHARED` of `python/palladion/mobject/tests/test_parity_harness.py` (today `v2_paths`:
-`v2_dash`, `v2_partial`, `v2_shape_key`). That test (c3-sdk) enforces both, so adding
-a golden needs no edit here.
+Every `goldens/<name>.json` names, in its `generator` field, the committed script
+under `generators/` that made it, and that script exists; one generator may write several
+goldens. `python/palladion/mobject/tests/test_parity_harness.py` (c3-sdk) enforces this, so
+adding a golden needs no edit here.
