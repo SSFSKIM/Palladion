@@ -460,7 +460,9 @@ public:
     // each pass gets a fresh one with every binding unset: Metal would otherwise run a pass on a binding an earlier
     // pass left in the shared table, and the debug layer, which reports a slot the pass's functions read but nothing
     // set, could never see a pass that leaves one unset (about 0.2-0.7 us a pass, measured; none outside the layer).
-    id<MTL4ArgumentTable> passTable(bool render);
+    // Null, with an error, when the debug layer's fresh table cannot be made: the pass is then refused.
+    id<MTL4ArgumentTable> passTable(bool render, const char* pass);
+    uint32_t failTables = 0;  // test::failArgumentTables
     id<MTL4ArgumentTable> newTable(bool render, NSError** err);
     bool init(const DeviceOptions&);
     bool checkManifest();
@@ -472,16 +474,24 @@ public:
         ::operator delete(d);
     }
     ~MtlDev() override {
-        if (open) {  // recording abandoned: nothing of it is submitted
+        // A recording abandoned: nothing of it is submitted. Its command buffer and allocator may be a completed
+        // submission's, recycled, so they are kept until Metal's releases have been awaited, and released last here.
+        __attribute__((objc_precise_lifetime)) id<MTL4CommandBuffer> abandonedCmd;
+        __attribute__((objc_precise_lifetime)) id<MTL4CommandAllocator> abandonedAllocator;
+        if (open) {
             open->closePass();
             [open->cmd endCommandBuffer];
+            abandonedCmd = open->cmd;
+            abandonedAllocator = open->allocator;
             delete open;
             open = nullptr;
         }
         if (lastSerial) wait(lastSerial);
         drainFeedback(lastSerial);  // the GPU errors of every submission
         collect();
-        awaitMetalsReleases();
+        // A device that never submitted is awaited too: Metal's submission queue can still hold its command queue (an
+        // open pass's device, measured at load). Its counts settle within a few microseconds, 0.7 ms with a pass open.
+        if (!apiValidation) awaitMetalsReleases(abandonedCmd, abandonedAllocator);
         if (serializer && !cachePath.empty()) {
             // Written beside, then moved over the old archive: a reader never sees half of one.
             NSString* tmp = [NSString stringWithFormat:@"%s.%d.tmp", cachePath.c_str(), getpid()];
@@ -498,23 +508,27 @@ public:
         }
     }
 
-    // Metal's completion and submission queues drop their holds on the queue, the command allocators and buffers and
-    // the residency set in blocks that can run after the completion `wait` saw. A block holding the last reference
-    // would deallocate the object on Metal's thread with no pool in place, where its dealloc autoreleases (the pools
-    // test caught it under load). So the destructor waits, up to 2 s, until only the device's own references remain:
-    // one on each object, and the queue's on the residency set (retain counts measured idle on macOS 27). Its release
-    // is then the last, inside the destroying delete's pool. The counts are a hint only: past the bound the device goes
-    // on, and a count that drops early releases as before. Under the debug layer the device holds the layer's wrappers,
-    // whose counts do not show Metal's holds on the objects inside them, so there the race remains.
-    void awaitMetalsReleases() {
+    // Metal's completion and submission queues drop their holds on the queue, the command allocators and the residency
+    // set in blocks that can run after the completion `wait` saw. A block holding the last reference would deallocate
+    // the object on Metal's thread with no pool in place, where its dealloc autoreleases (the pools test caught it under
+    // load, on those three kinds of object only). So the destructor waits, up to 2 s, until only the device's own
+    // references remain: one on each object, the queue's on the residency set, and an ended, never committed command
+    // buffer's on its allocator (retain counts measured idle on macOS 27). Its release is then the last, inside the
+    // destroying delete's pool. Command buffers are not polled: none was seen freed on Metal's threads, and a native
+    // caller's pool may hold one (palladion/rhi/metal/native.h returns them autoreleased). The counts are a hint only:
+    // past the bound the device goes on, and a count that drops early releases as before. Under the debug layer the
+    // device holds the layer's wrappers, whose counts do not show Metal's holds on the objects inside them (and with
+    // shader validation the layer's own holds on the allocators, which never drop, would spend the whole bound), so
+    // there it is not awaited and the race remains.
+    void awaitMetalsReleases(__unsafe_unretained id<MTL4CommandBuffer> abandonedCmd,
+                             __unsafe_unretained id<MTL4CommandAllocator> abandonedAllocator) {
         auto count = [](__unsafe_unretained id o) { return o ? CFGetRetainCount((__bridge CFTypeRef)o) : CFIndex(0); };
         auto held = [&] {
             if (count(queue) > 1 || count(residency) > (queue ? 2 : 1)) return true;
             for (size_t i = 0; i < freeAllocators.size(); ++i)
                 if (count(freeAllocators[i]) > 1) return true;
-            for (size_t i = 0; i < freeCommandBuffers.size(); ++i)
-                if (count(freeCommandBuffers[i]) > 1) return true;
-            return false;
+            // The destructor's reference, and the abandoned command buffer's.
+            return count(abandonedAllocator) > (abandonedCmd ? 2 : 1);
         };
         const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
         while (held() && std::chrono::steady_clock::now() < until)
@@ -707,12 +721,14 @@ id<MTL4ArgumentTable> MtlDev::newTable(bool render, NSError** err) {
     return [device newArgumentTableWithDescriptor:ad error:err];
 }
 
-id<MTL4ArgumentTable> MtlDev::passTable(bool render) {
+id<MTL4ArgumentTable> MtlDev::passTable(bool render, const char* pass) {
     if (!apiValidation) return render ? renderTable : computeTable;
     NSError* err = nil;
-    id<MTL4ArgumentTable> t = newTable(render, &err);
-    if (!t) std::fprintf(stderr, "[rhi][metal] argument table: %s\n", err ? err.localizedDescription.UTF8String : "failed");
-    return t ? t : render ? renderTable : computeTable;
+    id<MTL4ArgumentTable> t = failTables > 0 ? (--failTables, nil) : newTable(render, &err);
+    if (!t)  // the shared table would hide a slot the pass leaves unset, which the debug layer is there to catch
+        errors.report("pass '%s': no argument table of its own under the debug layer (%s)", pass ? pass : "",
+                      err ? err.localizedDescription.UTF8String : "allocation failed");
+    return t;
 }
 
 bool MtlDev::init(const DeviceOptions& opt) {
@@ -1564,7 +1580,8 @@ RenderPass* MtlEnc::beginRenderPass(const RenderPassDesc& d) {
     if (!outsidePass("beginRenderPass") || !passAllowed("beginRenderPass")) return nullptr;
     const uint32_t before = errors().count();
     rules.beginRender(errors(), d);
-    if (errors().count() != before) {
+    id<MTL4ArgumentTable> table = errors().count() == before ? dev->passTable(true, d.label) : nil;
+    if (!table) {
         rules.end();
         return nullptr;
     }
@@ -1604,7 +1621,7 @@ RenderPass* MtlEnc::beginRenderPass(const RenderPassDesc& d) {
     rp.pipe = nullptr;
     rp.indexAddress = 0;
     barrier(rp.re, uses, MTLStageVertex | MTLStageFragment);
-    rp.table = dev->passTable(true);
+    rp.table = table;
     [rp.re setArgumentTable:rp.table atStages:MTLRenderStageVertex | MTLRenderStageFragment];
     return &rp;
 }
@@ -1614,7 +1631,8 @@ ComputePass* MtlEnc::beginComputePass(const ComputePassDesc& d) {
     if (!outsidePass("beginComputePass") || !passAllowed("beginComputePass")) return nullptr;
     const uint32_t before = errors().count();
     rules.beginCompute(errors(), d);
-    if (errors().count() != before) {
+    id<MTL4ArgumentTable> table = errors().count() == before ? dev->passTable(false, d.label) : nil;
+    if (!table) {
         rules.end();
         return nullptr;
     }
@@ -1630,7 +1648,7 @@ ComputePass* MtlEnc::beginComputePass(const ComputePassDesc& d) {
     cp.ce.label = str(d.label);
     cp.pipe = nullptr;
     barrier(cp.ce, uses, MTLStageDispatch);
-    cp.table = dev->passTable(false);
+    cp.table = table;
     [cp.ce setArgumentTable:cp.table];
     return &cp;
 }
@@ -1898,6 +1916,8 @@ void waitOnQueue(Device& d, id<MTLSharedEvent> event, uint64_t value) {
         [static_cast<detail::MtlDev&>(d).queue waitForEvent:event value:value];
     }
 }
+
+void failArgumentTables(Device& d, uint32_t n) { static_cast<detail::MtlDev&>(d).failTables = n; }
 
 }  // namespace palladion::rhi::metal::test
 

@@ -6,8 +6,14 @@
 // reads group 1 and leaves it bound; pass 2 runs csStale, whose Metal code reads group 1 too but whose entry point
 // records group 0 alone (a module made by hand: the toolchain would record group 1 and refuse a pipeline without it),
 // so the RHI lets the pass set group 0 alone. Without the layer csStale reads pass 1's binding; under it the process
-// aborts on the slot never set. With one table per device the layer saw pass 1's binding and said nothing.
+// aborts on the slot never set. With one table per device the layer saw pass 1's binding and said nothing. Both passes
+// are in one recording, so a table per recording would be caught too. The child prints a line once pass 1 has ended
+// and another just before pass 2's dispatch, so the abort is known to be that one.
+//
+// Under the layer a pass whose fresh table cannot be made is refused, with an error, rather than run on the shared
+// table (a test hook makes the allocation fail).
 #include "palladion/rhi/rhi.h"
+#include "../../src/metal/test_hooks.h"
 
 #include <gtest/gtest.h>
 #include <mach-o/dyld.h>
@@ -38,12 +44,13 @@ kernel void csCopy(constant Out& o [[buffer(0)]], constant In& i [[buffer(1)]]) 
 kernel void csStale(constant Out& o [[buffer(0)]], constant In& i [[buffer(1)]]) { o.p[1] = i.p[0] + 2u; }
 )";
 
-bool isChild() {
+// The child's scenario: "stale" or "refused"; empty in the parent.
+std::string childMode() {
     const char* c = std::getenv("PLD_DEBUG_TABLES_CHILD");
-    return c && std::strcmp(c, "1") == 0;
+    return c ? c : "";
 }
 
-// The scenario; prints "values a b" and returns 0 when every call succeeded.
+// The stale-binding scenario; prints "values a b" and returns 0 when every call succeeded.
 int scenario() {
     DeviceOptions o;
     o.validation = false;  // the debug layer comes from the environment; shader validation stays off
@@ -91,9 +98,14 @@ int scenario() {
     c->setBindGroup(1, gIn);
     c->dispatch(1);
     c->end();
+    std::printf("pass 1 ended\n");
+    std::fflush(stdout);
+    // In the same recording: a table per recording rather than per pass would hand pass 2 pass 1's binding.
     c = enc->beginComputePass({std::span<BindGroup* const>(pair, 1), "leaves group 1 unset"});
     c->setPipeline(stale);
     c->setBindGroup(0, gOut);
+    std::printf("pass 2 dispatches\n");
+    std::fflush(stdout);
     c->dispatch(1);
     c->end();
     enc->copyBufferToBuffer(out, 0, read, 0, 16);
@@ -112,14 +124,39 @@ int scenario() {
     return d->errorCount() == 0 ? 0 : 4;
 }
 
-// Runs the scenario in a child process with `metalEnv` in place of the caller's Metal switches; its output, and its
-// wait status in `status`.
-std::string runChild(std::vector<std::string> env, int& status) {
+// Under the debug layer: the first pass's table fails to allocate, so the pass is refused with one error; the next
+// pass gets its table. Prints "refused" and returns 0 when that is what happened.
+int refusal() {
+    std::vector<std::string> messages;
+    DeviceOptions o;
+    o.validation = false;
+    o.onError = [&](const char* m) { messages.emplace_back(m); };
+    std::unique_ptr<Device> d = createDevice(Backend::Metal, o);
+    if (!d) return 2;
+    metal::test::failArgumentTables(*d, 1);
+    CommandEncoder* enc = d->beginCommands();
+    const bool refused = enc->beginComputePass({{}, "no table"}) == nullptr;
+    ComputePass* next = enc->beginComputePass({{}, "with its table"});
+    if (next) next->end();
+    d->wait(d->submit(enc));
+    for (const std::string& m : messages) std::printf("error: %s\n", m.c_str());
+    std::fflush(stdout);
+    if (!refused || !next || d->errorCount() != 1 || messages.size() != 1 ||
+        messages[0].find("pass 'no table': no argument table of its own under the debug layer") == std::string::npos)
+        return 5;
+    std::printf("refused\n");
+    std::fflush(stdout);  // the child leaves by _Exit
+    return 0;
+}
+
+// Runs scenario `mode` in a child process with `env` in place of the caller's Metal switches; its output, and its wait
+// status in `status`.
+std::string runChild(const std::string& mode, std::vector<std::string> env, int& status) {
     char path[4096];
     uint32_t size = sizeof path;
     status = -1;
     if (_NSGetExecutablePath(path, &size) != 0) return "no executable path";
-    env.emplace_back("PLD_DEBUG_TABLES_CHILD=1");
+    env.emplace_back("PLD_DEBUG_TABLES_CHILD=" + mode);
     for (char** e = environ; *e; ++e) {
         const std::string_view v = *e;
         if (!v.starts_with("MTL_") && !v.starts_with("GTEST_") && !v.starts_with("PLD_DEBUG_TABLES_CHILD="))
@@ -155,12 +192,19 @@ std::string runChild(std::vector<std::string> env, int& status) {
 
 // The child's body: skipped in the parent.
 TEST(DebugTables, Scenario) {
-    if (!isChild()) GTEST_SKIP() << "run by APassSeesNoBindingAnEarlierPassSet in a child process";
-    std::_Exit(scenario());
+    const std::string mode = childMode();
+    if (mode.empty()) GTEST_SKIP() << "run by the cases below in a child process";
+    std::_Exit(mode == "refused" ? refusal() : scenario());
+}
+
+bool haveMetal() {
+    DeviceOptions o;
+    o.validation = false;
+    return createDevice(Backend::Metal, o) != nullptr;
 }
 
 TEST(DebugTables, APassSeesNoBindingAnEarlierPassSet) {
-    if (isChild()) GTEST_SKIP();
+    if (!childMode().empty()) GTEST_SKIP();
     {
         DeviceOptions o;
         o.validation = false;
@@ -172,14 +216,33 @@ TEST(DebugTables, APassSeesNoBindingAnEarlierPassSet) {
     }
     // Outside the layer the pass runs on pass 1's binding: csStale reads 40 through group 1 and writes 42.
     int status = 0;
-    std::string output = runChild({}, status);
+    std::string output = runChild("stale", {}, status);
     ASSERT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << output;
     EXPECT_NE(output.find("values 41 42"), std::string::npos) << output;
-    // Under the layer, in assert mode, the slot csStale reads and its pass never set aborts the process.
-    output = runChild({"MTL_DEBUG_LAYER=1", "MTL_DEBUG_LAYER_ERROR_MODE=assert"}, status);
+    // Under the layer, in assert mode, the slot csStale reads and its pass never set aborts the process at pass 2's
+    // dispatch, after pass 1 ended.
+    output = runChild("stale", {"MTL_DEBUG_LAYER=1", "MTL_DEBUG_LAYER_ERROR_MODE=assert"}, status);
     EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) << "status " << status << ":\n" << output;
+    const size_t ran = output.find("pass 1 ended"), dispatches = output.find("pass 2 dispatches"),
+                 report = output.find("Compute Function(csStale): Buffer binding at index 1 ");
+    EXPECT_TRUE(ran != std::string::npos && dispatches != std::string::npos && report != std::string::npos &&
+                ran < dispatches && dispatches < report)
+        << output;
     EXPECT_NE(output.find("was never set"), std::string::npos) << output;
     EXPECT_EQ(output.find("values"), std::string::npos) << output;
+}
+
+TEST(DebugTables, APassWithoutATableOfItsOwnIsRefused) {
+    if (!childMode().empty()) GTEST_SKIP();
+    if (!haveMetal()) {
+        const char* r = std::getenv("PALLADION_REQUIRE_GPU");
+        if (r && std::strcmp(r, "1") == 0) FAIL() << "no Metal device";
+        GTEST_SKIP() << "no Metal device here";
+    }
+    int status = 0;
+    const std::string output = runChild("refused", {"MTL_DEBUG_LAYER=1", "MTL_DEBUG_LAYER_ERROR_MODE=assert"}, status);
+    EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << "status " << status << ":\n" << output;
+    EXPECT_NE(output.find("refused"), std::string::npos) << output;
 }
 
 }  // namespace

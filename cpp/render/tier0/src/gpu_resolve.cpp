@@ -280,6 +280,7 @@ struct GpuResolve::Impl {
     std::vector<BindGroup*> declared(S.groups.begin(), S.groups.begin() + n);
     if (entity) declared.push_back(S.entity_group);
     ComputePass* pass = enc.beginComputePass({declared, "tier0.resolve"});
+    if (!pass) throw std::runtime_error("tier0: the device refused the resolve pass");
     for (uint32_t i = 0; i < n; ++i) {
       const StripBuffer& sb = *steps[i];
       const bool ent = entity && i == 0;

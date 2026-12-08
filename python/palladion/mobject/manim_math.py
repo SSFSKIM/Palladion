@@ -1,0 +1,364 @@
+"""Manim's point arithmetic, ported (C3 AD1, AD4: the same result needs the same arithmetic).
+
+Ported from Manim CE 0.20.1 (MIT, licence in MANIM-LICENSE.txt beside this file):
+`manim/utils/bezier.py` (`bezier`, `partial_bezier_points`, `subdivide_bezier`,
+`bezier_remap`, `interpolate`, `integer_interpolate`, the smooth-handle solvers,
+`is_closed`, `proportions_along_bezier_curve_for_point`), `manim/utils/space_ops.py`
+(`normalize`, `rotation_matrix`, `angle_between_vectors`, `rotate_vector`,
+`shoelace`), `manim/utils/iterables.py` (`make_even`, `remove_list_redundancies`,
+`list_update`) and `manim/utils/color/core.py` (`color_gradient`,
+`interpolate_color`), operation for operation. `rotation_matrix` goes through
+SciPy's `Rotation.from_rotvec(...).as_matrix()` in Manim; its quaternion arithmetic
+is written out here, so SciPy is not a dependency.
+"""
+
+from __future__ import annotations
+
+import math
+from functools import reduce
+
+import numpy as np
+
+OUT = np.array((0.0, 0.0, 1.0))
+
+
+# -- space_ops -------------------------------------------------------------------------
+
+def normalize(vect, fall_back=None) -> np.ndarray:
+    norm = np.linalg.norm(vect)
+    if norm > 0:
+        return np.array(vect) / norm
+    return fall_back or np.zeros(len(vect))
+
+
+def rotation_matrix(angle: float, axis) -> np.ndarray:
+    """SciPy's `Rotation.from_rotvec(angle * normalize(axis)).as_matrix()`."""
+    rv = angle * normalize(axis)
+    a = math.sqrt(rv[0] * rv[0] + rv[1] * rv[1] + rv[2] * rv[2])
+    if a <= 1e-3:
+        a2 = a * a
+        scale = 0.5 - a2 / 48 + a2 * a2 / 3840
+    else:
+        scale = math.sin(a / 2) / a
+    x, y, z, w = scale * rv[0], scale * rv[1], scale * rv[2], math.cos(a / 2)
+    x2, y2, z2, w2 = x * x, y * y, z * z, w * w
+    xy, zw, xz, yw, yz, xw = x * y, z * w, x * z, y * w, y * z, x * w
+    return np.array([[x2 - y2 - z2 + w2, 2 * (xy - zw), 2 * (xz + yw)],
+                     [2 * (xy + zw), -x2 + y2 - z2 + w2, 2 * (yz - xw)],
+                     [2 * (xz - yw), 2 * (yz + xw), -x2 - y2 + z2 + w2]])
+
+
+def angle_between_vectors(v1, v2) -> float:
+    return 2 * np.arctan2(np.linalg.norm(normalize(v1) - normalize(v2)),
+                          np.linalg.norm(normalize(v1) + normalize(v2)))
+
+
+def rotate_vector(vector, angle: float, axis=OUT) -> np.ndarray:
+    if len(vector) > 3:
+        raise ValueError("Vector must have the correct dimensions.")
+    if len(vector) == 2:
+        vector = np.append(vector, 0)
+    return rotation_matrix(angle, axis) @ vector
+
+
+def shoelace(x_y) -> float:
+    return np.trapezoid(x_y[:, 1], x_y[:, 0])
+
+
+def shoelace_direction(x_y) -> str:
+    return "CW" if shoelace(x_y) > 0 else "CCW"
+
+
+# -- bezier ------------------------------------------------------------------------------
+
+def interpolate(start, end, alpha):
+    return (1 - alpha) * start + alpha * end
+
+
+def integer_interpolate(start: float, end: float, alpha: float) -> tuple[int, float]:
+    if alpha >= 1:
+        return (int(end - 1), 1.0)
+    if alpha <= 0:
+        return (int(start), 0)
+    value = int(interpolate(start, end, alpha))
+    residue = ((end - start) * alpha) % 1
+    return (value, residue)
+
+
+def bezier(points):
+    """The cubic (or lower) Bezier curve through `points` as a function of t."""
+    P = np.asarray(points)
+    degree = P.shape[0] - 1
+    if degree == 0:
+        return lambda t: np.ones_like(t) * P[0]
+    if degree == 1:
+        return lambda t: P[0] + t * (P[1] - P[0])
+    if degree == 2:
+        def quadratic(t):
+            t2 = t * t
+            mt = 1 - t
+            return mt * mt * P[0] + 2 * t * mt * P[1] + t2 * P[2]
+        return quadratic
+    if degree == 3:
+        def cubic(t):
+            t2 = t * t
+            t3 = t2 * t
+            mt = 1 - t
+            mt2 = mt * mt
+            mt3 = mt2 * mt
+            return mt3 * P[0] + 3 * t * mt2 * P[1] + 3 * t2 * mt * P[2] + t3 * P[3]
+        return cubic
+    raise NotImplementedError("Bezier curves of degree above 3")
+
+
+def partial_bezier_points(points, a: float, b: float) -> np.ndarray:
+    if a == 1:
+        arr = np.array(points)
+        arr[:] = arr[-1]
+        return arr
+    if b == 0:
+        arr = np.array(points)
+        arr[:] = arr[0]
+        return arr
+    points = np.asarray(points)
+    if points.shape[0] != 4:
+        raise NotImplementedError("partial Bezier points of a cubic only")
+    ma, mb = 1 - a, 1 - b
+    a2, b2, ma2, mb2 = a * a, b * b, ma * ma, mb * mb
+    a3, b3, ma3, mb3 = a2 * a, b2 * b, ma2 * ma, mb2 * mb
+    portion_matrix = np.array([
+        [ma3, 3 * ma2 * a, 3 * ma * a2, a3],
+        [ma2 * mb, 2 * ma * a * mb + ma2 * b, a2 * mb + 2 * ma * a * b, a2 * b],
+        [ma * mb2, a * mb2 + 2 * ma * mb * b, 2 * a * mb * b + ma * b2, a * b2],
+        [mb3, 3 * mb2 * b, 3 * mb * b2, b3],
+    ])
+    return portion_matrix @ points
+
+
+_SUBDIVISION: dict[int, np.ndarray] = {}
+
+
+def _cubic_subdivision_matrix(n: int) -> np.ndarray:
+    m = _SUBDIVISION.get(n)
+    if m is not None:
+        return m
+    m = np.empty((4 * n, 4))
+    for i in range(n):
+        i2 = i * i
+        i3 = i2 * i
+        ip1 = i + 1
+        ip12 = ip1 * ip1
+        ip13 = ip12 * ip1
+        nmi = n - i
+        nmi2 = nmi * nmi
+        nmi3 = nmi2 * nmi
+        nmim1 = nmi - 1
+        nmim12 = nmim1 * nmim1
+        nmim13 = nmim12 * nmim1
+        m[4 * i:4 * (i + 1)] = np.array([
+            [nmi3, 3 * nmi2 * i, 3 * nmi * i2, i3],
+            [nmi2 * nmim1, 2 * nmi * nmim1 * i + nmi2 * ip1, nmim1 * i2 + 2 * nmi * i * ip1, i2 * ip1],
+            [nmi * nmim12, nmim12 * i + 2 * nmi * nmim1 * ip1, 2 * nmim1 * i * ip1 + nmi * ip12, i * ip12],
+            [nmim13, 3 * nmim12 * ip1, 3 * nmim1 * ip12, ip13],
+        ])
+    m /= n * n * n
+    _SUBDIVISION[n] = m
+    return m
+
+
+def subdivide_bezier(points, n_divisions: int) -> np.ndarray:
+    points = np.asarray(points)
+    if n_divisions == 1:
+        return points
+    if points.shape[0] != 4:
+        raise NotImplementedError("subdividing a cubic only")
+    return _cubic_subdivision_matrix(n_divisions) @ points
+
+
+def bezier_remap(bezier_tuples, new_number_of_curves: int) -> np.ndarray:
+    bezier_tuples = np.asarray(bezier_tuples)
+    current, nppc, dim = bezier_tuples.shape
+    repeat_indices = (np.arange(new_number_of_curves, dtype="i") * current) // new_number_of_curves
+    split_factors = np.zeros(current, dtype="i")
+    np.add.at(split_factors, repeat_indices, 1)
+    new_tuples = np.empty((new_number_of_curves, nppc, dim))
+    index = 0
+    for curve, sf in zip(bezier_tuples, split_factors, strict=True):
+        new_tuples[index:index + sf] = subdivide_bezier(curve, sf).reshape(sf, nppc, dim)
+        index += sf
+    return new_tuples
+
+
+def is_closed(points) -> bool:
+    start, end = points[0], points[-1]
+    tolerance = 1e-8 + 1e-5 * start
+    if abs(end[0] - start[0]) > tolerance[0]:
+        return False
+    if abs(end[1] - start[1]) > tolerance[1]:
+        return False
+    return bool(abs(end[2] - start[2]) <= tolerance[2])
+
+
+def get_smooth_cubic_bezier_handle_points(anchors):
+    anchors = np.asarray(anchors)
+    n_anchors = anchors.shape[0]
+    if n_anchors == 1:
+        dim = anchors.shape[1]
+        return np.zeros((0, dim)), np.zeros((0, dim))
+    if n_anchors == 2:
+        val = interpolate(anchors[0], anchors[1], np.array([[1 / 3], [2 / 3]]))
+        return (val[0], val[1])
+    if is_closed(anchors):
+        return _smooth_closed(anchors)
+    return _smooth_open(anchors)
+
+
+def _closed_memo(n: int):
+    cp = np.empty(n)
+    up = np.empty(n)
+    if n:
+        cp[0] = up[0] = 1 / 3
+    for i in range(1, n):
+        cp[i] = 1 / (4 - cp[i - 1])
+        up[i] = -cp[i] * up[i - 1]
+    return cp, up
+
+
+def _smooth_closed(anchors):
+    A = np.asarray(anchors)
+    N = A.shape[0] - 1
+    dim = A.shape[1]
+    cp, up = _closed_memo(max(N - 1, 1))
+    cp, up = cp[:N - 1], up[:N - 1]
+    cp_last_division = 1 / (3 - cp[N - 2])
+    up_last = cp_last_division * (1 - up[N - 2])
+    q = np.empty((N, dim))
+    q[N - 1] = up_last
+    for i in range(N - 2, -1, -1):
+        q[i] = up[i] - cp[i] * q[i + 1]
+    Dp = np.empty((N, dim))
+    AUX = 4 * A[:N] + 2 * A[1:]
+    Dp[0] = AUX[0] / 3
+    for i in range(1, N - 1):
+        Dp[i] = cp[i] * (AUX[i] - Dp[i - 1])
+    Dp[N - 1] = cp_last_division * (AUX[N - 1] - Dp[N - 2])
+    Y = Dp
+    for i in range(N - 2, -1, -1):
+        Y[i] = Dp[i] - cp[i] * Y[i + 1]
+    H1 = Y - 1 / (1 + q[0] + q[N - 1]) * q * (Y[0] + Y[N - 1])
+    H2 = np.empty((N, dim))
+    H2[0:N - 1] = 2 * A[1:N] - H1[1:N]
+    H2[N - 1] = 2 * A[N] - H1[0]
+    return H1, H2
+
+
+def _open_memo(n: int):
+    cp = np.empty(n)
+    if n:
+        cp[0] = 0.5
+    for i in range(1, n):
+        cp[i] = 1 / (4 - cp[i - 1])
+    return cp
+
+
+def _smooth_open(anchors):
+    A = np.asarray(anchors)
+    N = A.shape[0] - 1
+    dim = A.shape[1]
+    cp = _open_memo(max(N - 1, 1))[:N - 1]
+    Dp = np.empty((N, dim))
+    Dp[0] = 0.5 * A[0] + A[1]
+    AUX = 4 * A[1:N - 1] + 2 * A[2:N]
+    for i in range(1, N - 1):
+        Dp[i] = cp[i] * (AUX[i - 1] - Dp[i - 1])
+    Dp[N - 1] = (1 / (7 - 2 * cp[N - 2])) * (8 * A[N - 1] + A[N] - 2 * Dp[N - 2])
+    H1 = Dp
+    for i in range(N - 2, -1, -1):
+        H1[i] = Dp[i] - cp[i] * H1[i + 1]
+    H2 = np.empty((N, dim))
+    H2[0:N - 1] = 2 * A[1:N] - H1[1:N]
+    H2[N - 1] = 0.5 * (A[N] + H1[N - 1])
+    return H1, H2
+
+
+def proportions_along_bezier_curve_for_point(point, control_points, round_to: float = 1e-6) -> np.ndarray:
+    if not all(np.shape(point) == np.shape(c_p) for c_p in control_points):
+        raise ValueError(f"Point {point} and Control Points {control_points} have different shapes.")
+    control_points = np.array(control_points)
+    n = len(control_points) - 1
+    roots = []
+    for dim, coord in enumerate(point):
+        control_coords = control_points[:, dim]
+        terms = []
+        for term_power in range(n, -1, -1):
+            outercoeff = math.comb(n, term_power)
+            term = []
+            sign = 1
+            for subterm_num in range(term_power, -1, -1):
+                innercoeff = math.comb(term_power, subterm_num) * sign
+                subterm = innercoeff * control_coords[subterm_num]
+                if term_power == 0:
+                    subterm -= coord
+                term.append(subterm)
+                sign *= -1
+            terms.append(outercoeff * sum(np.array(term)))
+        if all(term == 0 for term in terms):
+            continue
+        polynom_roots = np.polynomial.Polynomial(terms[::-1]).roots()
+        if len(polynom_roots) > 0:
+            polynom_roots = np.around(polynom_roots, int(np.log10(1 / round_to)))
+        roots.append(polynom_roots)
+    roots = [[root for root in rootlist if root.imag == 0] for rootlist in roots]
+    roots = reduce(np.intersect1d, roots)
+    return np.asarray([r.real for r in roots if 0 <= r.real <= 1])
+
+
+# -- iterables ---------------------------------------------------------------------------
+
+def remove_list_redundancies(lst: list) -> list:
+    """`lst` with each item kept at its last occurrence (Manim's order)."""
+    used = set()
+    reversed_result = []
+    for x in reversed(lst):
+        if id(x) not in used:
+            reversed_result.append(x)
+            used.add(id(x))
+    reversed_result.reverse()
+    return reversed_result
+
+
+def list_update(l1: list, l2: list) -> list:
+    """`l1` without what `l2` holds, then `l2`."""
+    ids = {id(e) for e in l2}
+    return [e for e in l1 if id(e) not in ids] + list(l2)
+
+
+def make_even(iterable_1, iterable_2):
+    list_1, list_2 = list(iterable_1), list(iterable_2)
+    length = max(len(list_1), len(list_2))
+    return ([list_1[(n * len(list_1)) // length] for n in range(length)],
+            [list_2[(n * len(list_2)) // length] for n in range(length)])
+
+
+# -- colour ------------------------------------------------------------------------------
+
+def color_gradient(reference_colors, length_of_output: int) -> list[np.ndarray]:
+    """RGB triples (encoded sRGB, as Manim's) spread over `reference_colors`."""
+    if length_of_output == 0:
+        return []
+    rgbs = [np.array(c, dtype=float) for c in reference_colors]
+    num_colors = len(rgbs)
+    if num_colors == 0:
+        raise ValueError("Expected 1 or more reference colors. Got 0 colors.")
+    if num_colors == 1:
+        return rgbs * length_of_output
+    alphas = np.linspace(0, (num_colors - 1), length_of_output)
+    floors = alphas.astype("int")
+    alphas_mod1 = alphas % 1
+    alphas_mod1[-1] = 1
+    floors[-1] = num_colors - 2
+    return [(rgbs[i] * (1 - alpha)) + (rgbs[i + 1] * alpha) for i, alpha in zip(floors, alphas_mod1, strict=True)]
+
+
+def interpolate_color(c1, c2, alpha: float) -> np.ndarray:
+    return np.array(c1, dtype=float) * (1 - alpha) + np.array(c2, dtype=float) * alpha

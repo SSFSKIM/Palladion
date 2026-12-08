@@ -42,8 +42,10 @@ if(APPLE)
   target_compile_options(pld_rhi_pools_test PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
   target_link_libraries(pld_rhi_pools_test PRIVATE "-framework CoreFoundation")
   # Under the debug layer each pass binds through an argument table of its own (a GPU test; Metal only).
-  pld_test(pld_rhi_debug_tables_test SOURCES tests/tables/debug_tables_test.cpp DEPS pld_rhi LABELS gpu)
+  pld_test(pld_rhi_debug_tables_test SOURCES tests/tables/debug_tables_test.mm DEPS pld_rhi LABELS gpu)
   target_compile_options(pld_rhi_debug_tables_test PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+  set_source_files_properties(tests/tables/debug_tables_test.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_link_libraries(pld_rhi_debug_tables_test PRIVATE "-framework Metal")
 endif()
 
 # pld-frame-measure: a measurement tool, not a test (ctest does not run it): GPU time and synchronisation counts per
