@@ -312,6 +312,14 @@ class VMobject(VectorFamily, Mobject):
     def _reverse_points(self) -> None:
         self._set_points(self._points[::-1])
 
+    def _local_points(self, anchors: bool) -> np.ndarray:
+        """The path's points in its node's own coordinates (what the engine draws under the
+        node's world transform): its anchors, or every control point."""
+        P = self._pts
+        if not anchors or P.shape[0] <= 1:
+            return P
+        return np.array(list(zip(P[::4], P[3::4], strict=True))).reshape(-1, 3)
+
     def _anchor_array(self) -> np.ndarray:
         if self._points.shape[0] == 1:
             return self._points

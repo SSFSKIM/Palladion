@@ -135,6 +135,9 @@ class Change:
     prop: str
     value: Callable
     tween: tuple | None = None
+    # A scale that is uneven in the scene's plane: right only while the node is not turned,
+    # so the compile refuses it on a node another animation turns.
+    stretches: bool = False
 
 
 class Animation(Item):

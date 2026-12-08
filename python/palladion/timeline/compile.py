@@ -156,6 +156,8 @@ class Compiler:
     def compile(self) -> None:
         root = self.root_item
         self.touched: dict[int, tuple] = {}  # node id -> (node, the animation that writes it)
+        self.turners: dict[int, list] = {}  # node id -> the animations that turn it
+        self.stretchers: dict[int, list] = {}  # node id -> (node, animation) that stretch it unevenly
         self.extra_exprs: list = []  # expressions of the clips written, for the trackers they read
         if root is None:  # a still scene: what it reads must still be on it
             self.trackers()
@@ -170,6 +172,7 @@ class Compiler:
         self.core.timeline = iv
         self.pins()
         self.emit_leaves()
+        self._check_stretches()
         self.presence_items: list = []
         self.presence_trackers: list = []
         self._walk_presence(root, None)
@@ -496,6 +499,7 @@ class Compiler:
         of the value at the start (AD7), at the author's line of the animation."""
         node = c.node
         self._touch(node)
+        self._wrote(node, c.prop, c.stretches)
         site = self.current.site if self.current is not None else None
         if c.tween is not None:
             start, end, rate = c.tween
@@ -517,14 +521,35 @@ class Compiler:
     def tween(self, node: Node, prop: str, **kw):
         """A tween on `node` for the animation being compiled, at its author's line."""
         self._touch(node)
+        self._wrote(node, prop)
         return self._exprs(node.tween(prop, site=self.current.site, **kw))
 
     def spring(self, node: Node, prop: str, **kw):
         self._touch(node)
+        self._wrote(node, prop)
         return self._exprs(node.spring(prop, site=self.current.site, **kw))
 
     def _touch(self, node: Node) -> None:
         self.touched.setdefault(id(node), (node, self.current))
+
+    def _wrote(self, node: Node, prop: str, stretches: bool = False) -> None:
+        """Who turns a node and who stretches it: a stretch along the scene's axes of a node
+        another animation turns is a shear, which its transform cannot hold."""
+        if prop in ("angle", "rotation"):
+            self.turners.setdefault(id(node), []).append(self.current)
+        if stretches:
+            self.stretchers.setdefault(id(node), []).append((node, self.current))
+
+    def _check_stretches(self) -> None:
+        for nid, writers in self.stretchers.items():
+            for node, a in writers:
+                others = [t for t in self.turners.get(nid, ()) if t is not a]
+                if others:
+                    raise NotImplementedError(
+                        f"{type(a).__name__} stretches {_name(node)} unevenly, and {type(others[0]).__name__} turns "
+                        "it: along the scene's axes the stretch of a turned node is a shear, which a node's transform "
+                        "cannot hold. Stretch it before the timeline (a base edit), or write the shear as a warp "
+                        "(ApplyMatrix, V5)")
 
     def _exprs(self, clip):
         from palladion.expr import Expr

@@ -289,9 +289,7 @@ class _View:
         """The box (`"anchor"` or `"points"`) of this carrier's node and descendants as the
         chain has it so far: captured at the start, then the recorded edits."""
         if self._turned:
-            raise NotImplementedError(f"{_caller_name()} after a turn in one `.animate` chain reads the box of a "
-                                      "turned shape, which is not the turn of its box: write the turn as an "
-                                      "animation of its own before this one (a Succession)")
+            return self._turned_box(which)
         node = self._real.node
         c = self._vs.captured
         lo = [Lin.of(node.read_box(which, d, captured=c)) for d in range(3)]
@@ -307,6 +305,35 @@ class _View:
                 k = float(L[d, d])
                 a, b = _lin_affine(lo[d], k, about[d]), _lin_affine(hi[d], k, about[d])
                 lo[d], hi[d] = (a, b) if k >= 0 else (b, a)
+        return lo, hi
+
+    def _turned_box(self, which: str) -> tuple[list, list]:
+        """The box after a turn in the chain: the box of the turned points, never the turn
+        of the box. The points are the path's own, constant in its node's coordinates,
+        carried to the scene by the node's world transform captured at the start (any
+        clip before may have moved it), then through the chain's edits, and reduced."""
+        local = getattr(self._real, "_local_points", None)
+        if local is None:
+            raise NotImplementedError(
+                f"{_caller_name()} after a turn in one `.animate` chain reads the box of {self._real!r} turned, and "
+                "its geometry is the build's (not points Python holds): that needs the engine's read of a node's "
+                "bounds under an affine map at the capture, which is not in the package yet; write the turn as an "
+                "animation of its own before this one (a Succession)")
+        node = self._real.node
+        c = self._vs.captured
+        W = [[node.read_world(4 * col + row, captured=c) for col in range(4)] for row in range(3)]
+        pts = []
+        for p in np.asarray(local(which == "anchor"), dtype=float):
+            x = [add(add(add(W[i][0] * p[0] if p[0] else 0.0, W[i][1] * p[1] if p[1] else 0.0), 0.0), W[i][3])
+                 for i in range(3)]  # the path is planar in its node: z is the node's
+            for op in self._ops:
+                if op[0] == "shift":
+                    x = [add(x[d], op[1][d]) for d in range(3)]
+                else:
+                    x = affine_vector(op[1], x, op[2])
+            pts.append(x)
+        lo = [lin_reduce([Lin.of(q[d]) for q in pts], True) for d in range(3)]
+        hi = [lin_reduce([Lin.of(q[d]) for q in pts], False) for d in range(3)]
         return lo, hi
 
     def _boxes(self, which: str) -> list:
@@ -497,16 +524,19 @@ def _composed(v: _View):
                 centre = [fold(c) for c in about]
         A = L @ A
         b = affine_vector(L, b, about)
-    if centre is not None:
+    k = None
+    if centre is not None:  # A's plane part must be k · R(theta), k of either sign
         A2 = A[:2, :2]
+        Rt = np.array([[math.cos(theta), -math.sin(theta)], [math.sin(theta), math.cos(theta)]])
         k = math.sqrt(abs(np.linalg.det(A2)))
-        R = A2 / k if k else A2
-        if not k or np.max(np.abs(R.T @ R - np.identity(2))) > 1e-9 or np.linalg.det(R) < 0 \
+        if np.max(np.abs(A2 + k * Rt)) < 1e-9 * max(1.0, k):
+            k = -k  # a negative scale: the plane turned by a half turn more, kept as the scale's sign
+        if not k or np.max(np.abs(A2 - k * Rt)) > 1e-9 * max(1.0, abs(k)) \
                 or np.any(np.abs(A[2, :2]) > _TOL) or np.any(np.abs(A[:2, 2]) > _TOL):
             raise NotImplementedError(f"`.animate` on {v._real!r} turns it and stretches it unevenly, which a node's "
                                       "transform cannot hold (a shear): write the stretch as an animation of its "
                                       "own before the turn")
-    return A, b, theta, centre
+    return A, b, theta, centre, k
 
 
 def _placement_changes(v: _View, node, r_of) -> list[Change]:
@@ -516,19 +546,19 @@ def _placement_changes(v: _View, node, r_of) -> list[Change]:
                                   f"({node.parent.type_name}): a move in the scene's coordinates through its owner's "
                                   "transform is not available yet; animate the owner, or move the part before the "
                                   "timeline")
-    A, b, theta, centre = _composed(v)
+    A, b, theta, centre, k = _composed(v)
     out = []
     if centre is None:  # no turn: Manim's straight lines (a stretch of an unturned node)
         d = np.diag(A).copy()
         out.append(Change(node, "translation", _translation_lines(d, b, r_of)))
         if np.any(np.abs(d - 1) > _TOL):
-            if abs(d[0] - d[1]) > _TOL:
+            stretch = abs(d[0] - d[1]) > _TOL
+            if stretch:
                 _unturned(node, v)
-            out.append(Change(node, "scale", _scale_lines(d, r_of)))
+            out.append(Change(node, "scale", _scale_lines(d, r_of), stretches=stretch))
         return out
     _unturned(node, v, angle_ok=True)
     A2 = A[:2, :2]
-    k = math.sqrt(abs(np.linalg.det(A2)))
     kz = float(A[2, 2])
     M = np.identity(2) - A2
     if abs(np.linalg.det(M)) > 1e-9:  # the map's fixed point: the turn is about it

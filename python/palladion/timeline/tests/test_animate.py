@@ -72,6 +72,14 @@ class Played:
         h = self.by_node[node]
         if channel == fb.ReadChannel.Property:
             return self.prop(h, prop, frame, left=left)[comp]
+        if channel == fb.ReadChannel.World:  # T · Rz(angle) · S, column-major
+            t = self.prop(h, P.Translation, frame, left=left)
+            a = self.prop(h, P.Angle, frame, left=left)[0]
+            sc = self.prop(h, P.Scale, frame, left=left)
+            M = np.identity(4)
+            M[:3, :3] = np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1]]) * sc
+            M[:3, 3] = t
+            return M[comp % 4, comp // 4]
         assert channel in (fb.ReadChannel.AnchorBox, fb.ReadChannel.PointsBox)
         p = self.points(h, frame, left=left)
         return (p.min(axis=0) if comp < 3 else p.max(axis=0))[comp % 3]
@@ -197,20 +205,50 @@ def test_animation_arguments_come_once_before_the_methods() -> None:
     (lambda sq: sq.animate.rotate(1.0, C.UP), "about an axis other than OUT"),
     (lambda sq: sq.animate.set_z_index(2), "z_index"),
     (lambda sq: sq.animate.rotate(0.5).stretch(2, 0, about_point=C.ORIGIN), "shear"),
-    (lambda sq: sq.animate.rotate(0.5).scale(2), "after a turn"),
 ], ids=["a point read", "a function of the points", "a turn out of the plane",
-        "z_index", "a stretch after a turn", "a scale about the centre after a turn"])
+        "z_index", "a stretch after a turn"])
 def test_what_is_not_a_value_of_progress_is_refused_at_the_authors_line(write, match) -> None:
     sq = square()
     with pytest.raises((NotImplementedError, TypeError), match=match):
         write(sq)
 
 
-def test_a_read_after_a_turn_in_the_chain_is_refused() -> None:
-    sq = square()
-    b = sq.animate.rotate(1.0)
-    with pytest.raises(NotImplementedError, match="after a turn"):
-        b.next_to(square(), C.RIGHT)
+def _bounds_centre(p: np.ndarray) -> np.ndarray:
+    return (p.min(axis=0) + p.max(axis=0)) / 2
+
+
+def _turn(p, a, about):
+    R = np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1.0]])
+    return about + (p - about) @ R.T
+
+
+def lopsided() -> M.VMobject:
+    """An asymmetric path: the box of it turned is not the turn of its box."""
+    return M.VMobject().set_points_as_corners([[0, 0, 0], [3, 0, 0], [0.5, 1, 0], [0, 0, 0]])
+
+
+@pytest.mark.parametrize("make", [square, lopsided], ids=["a square", "an asymmetric path"])
+def test_a_scale_after_a_turn_is_about_the_centre_of_the_turned_anchors(make) -> None:
+    sq = make()
+    before = sq.animate(rate_func=linear).shift(C.RIGHT + 0.5 * C.UP).scale(1.5)  # a start state of a clip's
+    anim = sq.animate(rate_func=linear).rotate(0.7).scale(2).next_to(square(at=(-4.0, -3.0)), C.UP)
+    other = anim._handles()[1]
+    pl = played([sq, other], before, anim)
+    local = pl.local[id(sq)]
+    anchors = lambda p: np.array([q for i, q in enumerate(p) if i % 4 in (0, 3)])  # noqa: E731
+    ref = local + C.RIGHT + 0.5 * C.UP
+    c = _bounds_centre(anchors(ref))
+    ref = c + 1.5 * (ref - c)
+    np.testing.assert_allclose(pl.points(sq, 30), ref, atol=1e-12)
+    ref = _turn(ref, 0.7, _bounds_centre(anchors(ref)))
+    c = _bounds_centre(anchors(ref))
+    ref = c + 2 * (ref - c)
+    o = pl.local[id(other)]
+    target = np.array([(o[:, 0].min() + o[:, 0].max()) / 2, o[:, 1].max(), 0.0]) \
+        + C.UP * C.DEFAULT_MOBJECT_TO_MOBJECT_BUFFER
+    a = anchors(ref)
+    ref = ref + target - np.array([(a[:, 0].min() + a[:, 0].max()) / 2, a[:, 1].min(), 0.0])
+    np.testing.assert_allclose(pl.points(sq, 60), ref, atol=1e-12)
 
 
 def test_animated_membership_of_a_plain_collection_names_add_and_fadein() -> None:
@@ -426,3 +464,20 @@ def test_a_failing_adoption_leaves_the_members_as_they_were_and_fails_again() ->
         with pytest.raises(RuntimeError, match="refuses"):
             s.to_wire()
         assert box.submobjects == [old]
+
+
+def test_a_turn_and_a_negative_scale_keep_the_sign() -> None:
+    sq = square(at=(1.0, 0.0))
+    pl = played([sq], sq.animate(rate_func=linear).rotate(0.5, about_point=C.ORIGIN).scale(-2, about_point=C.ORIGIN))
+    local = pl.local[id(sq)]
+    R = np.array([[math.cos(0.5), -math.sin(0.5), 0], [math.sin(0.5), math.cos(0.5), 0], [0, 0, 1.0]])
+    np.testing.assert_allclose(pl.points(sq, 30)[:, :2], (-2 * (local @ R.T))[:, :2], atol=1e-12)
+
+
+def test_a_stretch_of_a_node_another_animation_turns_is_refused() -> None:
+    sq = square()
+    s = TL.Scene(fps=30)
+    s.add(sq)
+    s.timeline = TL.Sequential(sq.animate.rotate(0.5), sq.animate.stretch(2, 0))
+    with pytest.raises(NotImplementedError, match="shear"):
+        s.to_wire()
