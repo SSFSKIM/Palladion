@@ -1,3 +1,6 @@
 # Scenes the `examples` gate job runs (C1 FD2): one directory under examples/ per
 # line, run as `python3 examples/<dir>/scene.py --all --preset preview --out <dir>`.
 # Children add lines; K0 owns the job that walks this list.
+# foundation_seams (K9.b's fixture) runs end to end on both backends but is held out for now:
+# its 56.5 s at 30 fps make `--all --preset preview` write about 14 GB of raw frames per host
+# per run, kept 14 days in the gate's run directories.

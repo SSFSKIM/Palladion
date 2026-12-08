@@ -1,0 +1,13 @@
+{
+  "comment": "Entity-id checks for examples/tools/replay_check.py: at each output pixel (x right, y down, preview 1920x1080) of a frame, the node key that drew it, null for the background. Frame 0: the dot at the axes' origin. Frame 1695, the last: the dot sprung to the curve's end, s4 (the table's sum for four strips, placed by the layout), the lit surface (Tier 1), the in-world card's backing and its equation (Tier 1's cards), and the screen label. Checked on Metal and on Vulkan.",
+  "picks": [
+    {"frame": 0, "at": [96, 952], "key": "dot"},
+    {"frame": 0, "at": [5, 5], "key": null},
+    {"frame": 1695, "at": [772, 346], "key": "dot"},
+    {"frame": 1695, "at": [1262, 312], "key": "s4"},
+    {"frame": 1695, "at": [1561, 810], "key": "bowl"},
+    {"frame": 1695, "at": [1700, 505], "key": "backing"},
+    {"frame": 1695, "at": [1636, 502], "key": "card_eq"},
+    {"frame": 1695, "at": [1500, 1019], "key": "label"}
+  ]
+}
