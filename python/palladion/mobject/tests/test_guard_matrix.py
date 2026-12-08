@@ -214,7 +214,6 @@ def _case(case):
             guards.register(previous)
 
 
-@pytest.mark.xfail(strict=True, reason="a scalar case reaches the core through C1's palladion.expr.add_escape_case")
 def test_a_registered_scalar_case_reaches_float_of_an_expr():
     """A case registered with `scalar=True` refines the core's own refusal of an
     expression it applies to (here a runtime input of a sentinel owner, so no other test
@@ -228,8 +227,6 @@ def test_a_registered_scalar_case_reaches_float_of_an_expr():
         _assert_raises_at(lambda e: float(e), "UNFINISHED_LAYOUT_READ", v)
 
 
-@pytest.mark.xfail(strict=True, reason="the core's refusal of format() and round() appends the SDK's sentence "
-                                       "through C1's palladion.expr.set_reactive_form")
 def test_format_and_round_of_a_scalar_name_the_decimal_number_form():
     """The core cannot name an SDK class: `guards` gives it the sentence for `format()`
     and `round()` (a number on screen is a `DecimalNumber` following the value, V6)."""
@@ -289,8 +286,6 @@ def test_bool_of_a_moving_point_names_the_three_branch_forms_in_order():
     assert 0 <= i < j < k, m
 
 
-@pytest.mark.xfail(strict=True, reason="the core's refusal of bool() ends with the SDK's sentence through C1's "
-                                       "palladion.expr.set_reactive_form")
 def test_bool_of_a_scalar_names_the_branch_forms():
     with pytest.raises(DiagnosticError) as info:
         max(X.time(), 1.0)
