@@ -1406,3 +1406,30 @@ def test_a_box_read_of_a_member_adopted_in_the_chain_after_the_owners_move_is_re
     row = LayoutStub(a)
     with pytest.raises(NotImplementedError, match="owner"):
         row.animate.add(x).shift(C.RIGHT).next_to(C.ORIGIN, C.RIGHT, buff=0, index_of_submobject_to_align=1)
+
+
+def test_a_nested_release_is_scoped_to_its_membership_edge() -> None:
+    from palladion.animation import FadeIn
+
+    x = square()
+    x.node.key = "x"
+    inner = PosedContainer(x)
+    outer = PosedContainer(inner)
+    s = TL.Scene(fps=30)
+    s.add(outer)
+    s.timeline = TL.Sequential(outer.animate.remove(inner), TL.Wait(1), FadeIn(inner))
+    model = Model(s.to_wire())
+    clips = model.clips(model.node("x"), P.Visible)
+    assert not clips or clips[-1].end == (1.0,)  # back with the owner it never left
+
+
+def test_a_release_the_tree_does_not_order_against_an_introduction_is_refused() -> None:
+    from palladion.animation import FadeIn
+
+    a, b = square(), square(at=(2.0, 0.0))
+    row = PosedContainer(a, b)
+    s = TL.Scene(fps=30)
+    s.add(row)
+    s.timeline = TL.Parallel(row.animate.remove(b).at(0.0), FadeIn(row).at(3.0))
+    with pytest.raises(NotImplementedError, match="Sequential"):
+        s.to_wire()

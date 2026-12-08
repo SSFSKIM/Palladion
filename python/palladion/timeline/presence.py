@@ -165,13 +165,19 @@ class PresenceMixin:
             if getattr(item, "_layout_calls", None):
                 joins, leaves = item._presence()
                 for hs, into in ((joins, joined_by), (leaves, released_by)):
-                    for n in family_nodes(hs, type(item).__name__):
-                        for x in _subtree(n):
-                            into.setdefault(id(x), []).append(item)
+                    for n in family_nodes(hs, type(item).__name__):  # the membership edge: the top node
+                        into.setdefault(id(n), []).append(item)
 
         def released_before(nid: int, item: Item) -> bool:
             """Whether a pose the tree orders before `item` took the node out of its
-            container, and no pose between them put it back."""
+            container, and no pose between them put it back. A release the tree does not
+            order against the introduction is refused: which comes first is the solve's."""
+            for r in released_by.get(nid, ()):
+                if r is not item and not self._before(r, item) and not self._before(item, r):
+                    raise NotImplementedError(f"{r!r} takes a member out of its container, and {item!r} brings the "
+                                              "container on at a time the timeline's structure does not order against "
+                                              "it: write the two in a Sequential, so the introduction knows which "
+                                              "members the container has")
             return any(self._before(r, item) and not any(self._before(r, j) and self._before(j, item)
                                                          for j in joined_by.get(nid, ()))
                        for r in released_by.get(nid, ()))
@@ -189,11 +195,15 @@ class PresenceMixin:
                 if top.parent is None or top.parent is self.core.root:
                     src = family_nodes([source], type(item).__name__) if source is not None else []
                     place(top, src[0] if src else "top", item, iv, which, order)
+                skip: set[int] = set()
                 for n in _subtree(top):  # introducing a node introduces what it owns
+                    if id(n) in skip:
+                        continue
                     if n is not top and id(n) in posed_by and not any(self._before(pose, item)
                                                                          for pose in posed_by[id(n)]):
                         continue
-                    if n is not top and released_before(id(n), item):  # a member no longer
+                    if n is not top and released_before(id(n), item):  # a member no longer, with its family
+                        skip.update(id(x) for x in _subtree(n))
                         continue
                     add(n, _Event(1.0, iv, which, item, order, span=which == "start"))
                 slots.setdefault(id(top), (order, len(slots)))
