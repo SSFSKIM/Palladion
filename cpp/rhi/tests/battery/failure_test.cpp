@@ -224,6 +224,28 @@ TEST_F(Failures, APartialRewriteLeavesAFailedWholeWriteRefused) {
     d->destroy(tex);
 }
 
+// Mapped while the partial rewrite still runs: mapRead waits for it and then refuses, so no pointer to the failed
+// bytes is handed out before the outcome of every surviving writer is known.
+TEST_F(Failures, APartialRewriteMappedInFlightIsRefused) {
+    constexpr uint64_t kBig = 128ull << 20;  // the rewrite's submission copies this first, so it is still running
+    Buffer* big[2] = {d->createBuffer({kBig, kBufCopySrc | kBufCopyDst, "failure.big.src"}),
+                      d->createBuffer({kBig, kBufCopyDst, "failure.big.dst"})};
+    Buffer* rb = readback("failure.inflight");
+    hook::failSubmission(*d, d->lastSubmitted() + 1);
+    d->settle(copy(rb, 0));  // a whole copy that fails
+    CommandEncoder* enc = d->beginCommands();
+    enc->copyBufferToBuffer(big[0], 0, big[1], 0, kBig);
+    enc->copyBufferToBuffer(source, kBytes, rb, 0, 4);  // a partial copy that succeeds
+    const SubmitSerial t = d->submit(enc);
+    const bool inFlight = !d->completed(t);
+    EXPECT_EQ(d->mapRead(rb), nullptr) << "a mapping was handed out while the partial rewrite ran";
+    EXPECT_TRUE(d->completed(t)) << "mapRead returned before the rewrite completed";
+    EXPECT_TRUE(inFlight) << "the rewrite had completed before mapRead (the case is not exercised)";
+    EXPECT_NO_THROW(d->wait(t));
+    d->destroy(big[0]);
+    d->destroy(big[1]);
+}
+
 // A frame of several submissions (a render, then a copy on the copy queue when there is one) is Failed when any
 // failed, not only its last (FrameSlots::release over serials).
 TEST_F(Failures, AFrameOfSeveralSubmissionsFailsWhenAnyFailed) {

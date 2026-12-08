@@ -758,9 +758,13 @@ public:
     // run in that order.
     virtual void notifyCompleted(SubmitSerial, std::function<void(SubmitOutcome)> fn) = 0;
 
-    // A kBufReadback buffer's contents, valid once the submission that last wrote it has completed. Null, with an
-    // error, when that submission has completed and failed: its bytes never reach the caller. (A pointer taken before
-    // the writing submission completed is the buffer's mapping, read only after wait or a Completed outcome.)
+    // A kBufReadback buffer's contents. The invariant: a mapping exists only when every submission from the buffer's
+    // earliest surviving writer (the last that wrote all of it; byte ranges are not tracked) through its last writer
+    // has a known outcome and none failed. So mapRead first blocks until the last writer has completed (as settle) and
+    // its outcome and the earlier ones are known; it returns null, with an error, when any of them failed, and that
+    // submission's bytes never reach the caller. A pointer kept from an earlier call is the same mapping, but only a
+    // call made after the last write vouches for the bytes; a write recorded and not yet submitted is the caller's to
+    // wait for.
     virtual const void* mapRead(Buffer*) = 0;
     // The timestamps the submission's encoder wrote, in nanoseconds on one GPU clock, indexed as writeTimestamp
     // returned them. Only after completed(serial), and only for a submission that did not fail: otherwise false and an

@@ -1191,8 +1191,12 @@ bool checkEntryBindings(Errors& err, const char* pipeline, const ShaderEntryPoin
 }
 
 bool DeviceBase::refuseRead(const SyncState& st, const char* label) {
+    // No mapping is handed out before every writer whose bytes may survive has an outcome: a pointer taken while the
+    // last writer runs would read an earlier failed writer's bytes that it leaves in place.
+    const SubmitSerial last = std::max(st.writtenBy, st.uploadedBy);
+    if (last) settle(last);
     for (SubmitSerial by : {st.writtenBy, st.uploadedBy}) {
-        if (!by || !completed(by)) continue;
+        if (!by) continue;
         const std::optional<std::string> f = failure(by);
         if (!f) continue;
         errorSink().report("mapRead: buffer '%s' was last written by submission %llu, which failed (%s): nothing of it "
@@ -1200,8 +1204,7 @@ bool DeviceBase::refuseRead(const SyncState& st, const char* label) {
         return true;
     }
     // An earlier writer whose bytes a later partial write left in place.
-    const SubmitSerial last = std::max(st.writtenBy, st.uploadedBy);
-    if (!last || !completed(last) || !st.coveredFrom || st.coveredFrom >= last) return false;
+    if (!last || !st.coveredFrom || st.coveredFrom >= last) return false;
     if (!failedBetween(st.coveredFrom - 1, last - 1)) return false;
     for (SubmitSerial s = st.coveredFrom; s < last; ++s)
         if (const std::optional<std::string> f = failure(s)) {
