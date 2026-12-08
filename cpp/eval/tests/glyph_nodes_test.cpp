@@ -446,7 +446,9 @@ TEST(GlyphCost, DISABLED_ManyEquations) {
     const char* cand_env = std::getenv("PLD_GLYPH_CANDIDATES");
     const int candidates = cand_env ? std::atoi(cand_env) : 0;
     const char* steps_env = std::getenv("PLD_GLYPH_STEPS");
-    const std::uint32_t steps = steps_env ? std::uint32_t(std::atoi(steps_env)) : 1;
+    const int steps_read = steps_env ? std::atoi(steps_env) : 1;
+    ASSERT_GE(steps_read, 1) << "PLD_GLYPH_STEPS is a positive count of shutter steps";
+    const std::uint32_t steps = std::uint32_t(steps_read);
     if (glyphs && candidates > 0) {
       const std::uint32_t items = std::uint32_t(ts.ranges().size());
       for (auto e : eqs)

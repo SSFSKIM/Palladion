@@ -7,6 +7,7 @@
 #include <map>
 
 #include "palladion/curve/trim.h"
+#include "palladion/eval/path_ops.h"
 #include "palladion/ir/snapshot.h"
 #include "palladion/render/tier0/overlay.h"
 #include "palladion/render/tier0/resolve.h"
@@ -112,6 +113,42 @@ TEST(PathOps, ManimDashesWithAnAnimatedOffsetAndATrim) {
   const EvaluatedPath& p5 = geometry(e->evaluate(5 * s.frame), i);
   EXPECT_NEAR(p5.points[0], 0, 1e-12);
   EXPECT_NEAR(p5.points[1], -1, 1e-12);
+}
+
+TEST(PathOps, ATrimCutsThePatternLaidOnTheWholePath) {
+  // Four dashes on the square's perimeter of 8, from (-1, -1): [0, 1], [2, 3], [4, 5], [6, 7].
+  // A trim of [0.5, 2.5] cuts the first and second where they stand; a pattern restarted at the
+  // trim's start would instead begin a dash at (-0.5, -1) and end it at (0.5, -1).
+  Package s;
+  S::DashT dash;
+  dash.count = 4;
+  dash.ratio = 0.5;
+  const auto i = dashed_path(s, unit_square(), std::move(dash));
+  s.base(i, P::TrimStart, constant({0.0625}));
+  s.base(i, P::TrimEnd, constant({0.3125}));
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedPath& p = geometry(e->evaluate(0), i);
+  ASSERT_EQ(p.verbs, (std::vector<std::uint8_t>{0, 1, 0, 1}));
+  const std::vector<double> want{-0.5, -1, 0, -1, 1, -1, 1, -0.5};
+  ASSERT_EQ(p.points.size(), want.size());
+  for (std::size_t k = 0; k < want.size(); ++k) EXPECT_NEAR(p.points[k], want[k], 1e-12) << k;
+}
+
+TEST(PathOps, NoDashesIsACompleteEmptyPath) {
+  PathOpsPrep ops;
+  ops.any = ops.dash = true;
+  ops.manim_dash.count = 0;
+  EvaluatedPath source;
+  source.verbs = {0, 1};
+  source.points = {0, 0, 1, 0};
+  source.complete = false;  // a curve that ran out of samples: none of it is needed
+  EvaluatedNode node;
+  const auto p = apply_path_ops(ops, source, node);
+  EXPECT_TRUE(p->verbs.empty());
+  EXPECT_TRUE(p->complete);
 }
 
 // A trimmed path reaches the frame snapshot with its curves: drawn through Tier 0 it is

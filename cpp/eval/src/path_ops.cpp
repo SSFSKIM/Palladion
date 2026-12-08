@@ -105,6 +105,7 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
                                             double offset) {
   auto out = std::make_shared<EvaluatedPath>();
   if (std::isnan(a) || std::isnan(b) || b < a) return out;  // nothing visible, whatever the source
+  if (ops.dash && ops.manim && ops.manim_dash.count == 0) return out;  // no dashes: likewise
   out->complete = source.complete;
   curve::PathD path{source.verbs, source.points};
   if (!ops.dash) {
@@ -149,20 +150,29 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
 
 std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep& ops, const EvaluatedPath& source,
                                                     const EvaluatedNode& node) {
+  return apply_path_ops(ops, std::make_shared<const EvaluatedPath>(source), node);
+}
+
+std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep& ops,
+                                                    const std::shared_ptr<const EvaluatedPath>& shared,
+                                                    const EvaluatedNode& node) {
+  const EvaluatedPath& source = *shared;
   const double a = node[S::PropertyId::TrimStart][0], b = node[S::PropertyId::TrimEnd][0];
   const double offset = ops.dash ? node[S::PropertyId::DashOffset][0] : 0.0;
   if (ops.cache) {
     std::lock_guard lock(ops.cache->mutex);
     const auto& c = *ops.cache;
+    // The same source object (a resource's path, held across steps) is the same source; a
+    // source realized anew is compared by its bits.
     if (c.result && same_bits(c.a, a) && same_bits(c.b, b) && same_bits(c.offset, offset) &&
-        c.source->verbs == source.verbs && same_bits(c.source->points, source.points) &&
-        c.source->complete == source.complete)
+        (c.source == shared || (c.source->verbs == source.verbs && same_bits(c.source->points, source.points) &&
+                                c.source->complete == source.complete)))
       return c.result;
   }
   auto result = compute(ops, source, a, b, offset);
   if (ops.cache) {
     std::lock_guard lock(ops.cache->mutex);
-    ops.cache->source = std::make_shared<EvaluatedPath>(source);
+    ops.cache->source = shared;  // immutable: kept, not copied
     ops.cache->result = result;
     ops.cache->a = a, ops.cache->b = b, ops.cache->offset = offset;
   }
