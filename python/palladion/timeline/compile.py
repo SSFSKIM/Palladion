@@ -98,7 +98,7 @@ class Compiler(PresenceMixin):
         from palladion.mobject.membership import reachable
 
         out, seen = [], set()
-        handles = [m for it in self.items for m in it._handles()]
+        handles = [m for it in self.items for m in it._handles()] + self._explicit_groups()
         for h in reachable(handles):
             n = getattr(h, "node", None)
             while n is not None and n.parent is not None:
@@ -123,6 +123,28 @@ class Compiler(PresenceMixin):
                                      "its lag inside one interval: anchor the group, or write the members in a "
                                      "Sequential or Parallel to anchor them")
                 self._index(c, item, k)
+
+    def _explicit_groups(self) -> list:
+        """The groups given to animation groups (`AnimationGroup(group=...)`): what they
+        suspend, which the compile may write and the transaction restores. One on another
+        scene is refused here, before anything is written."""
+        from palladion.mobject.handle import family_nodes
+
+        out = []
+        for it in self.items:
+            g = getattr(it, "group", None) if isinstance(it, AnimationGroup) else None
+            if g is None:
+                continue
+            for n in family_nodes([g], type(it).__name__):
+                top = n
+                while top.parent is not None:
+                    top = top.parent
+                if top is not self.core.root and top.type_name == "Scene":
+                    raise ValueError(f"{type(it).__name__}(group=...) holds {n.key or n.type_name!r}, which is on "
+                                     "another scene: the group a scene's animation suspends is its own; give it "
+                                     "this scene's objects")
+            out.append(g)
+        return out
 
     # -- the compile ---------------------------------------------------------------------
     def compile(self) -> None:
@@ -461,8 +483,9 @@ class Compiler(PresenceMixin):
                 return [n for a in item.animations if not isinstance(a, Succession) for n in self.frozen(a)]
             from palladion.mobject.handle import family_nodes
 
-            if item.group is not None:  # the group given: Manim's `begin` suspends it, whatever it holds
-                return family_nodes(list(item.group.submobjects) or [item.group], type(item).__name__)
+            if item.group is not None:  # Manim's `begin` suspends the group given, and each member's own
+                own = [n for a in item.animations if not isinstance(a, Succession) for n in self.frozen(a)]
+                return own + family_nodes([item.group], type(item).__name__)
             return family_nodes(_unsequenced(item), type(item).__name__)
         return list(item.subjects()) if item.suspend_mobject_updating else []
 

@@ -1336,3 +1336,43 @@ def test_private_and_nested_member_references_are_the_chains_views(method, moved
     np.testing.assert_array_equal(box.points, before[1])
     np.testing.assert_allclose(pl.points(icon, 30), pl.local[id(icon)] + by, atol=1e-12)
     np.testing.assert_allclose(pl.points(box, 30), pl.local[id(box)] + (by if moved == "both" else 0), atol=1e-12)
+
+
+def test_an_explicit_group_on_another_scene_is_refused_before_anything_is_written() -> None:
+    t = M.ValueTracker(0.3, key="t")
+    a, b = square(), square(at=(2.0, 0.0))
+    a.node.key = "a"
+    a.node.fill_opacity = t.value
+    s1, s2 = TL.Scene(fps=30), TL.Scene(fps=30)
+    s1.add(a, t)
+    s2.add(b)
+    s2.timeline = TL.AnimationGroup(b.animate.shift(C.RIGHT), group=M.VGroup(a, b))
+    with pytest.raises(ValueError, match="another scene"):
+        s2.to_wire()
+    model = Model(s1.to_wire())
+    assert model.clips(model.node("a"), P.FillOpacity) == []
+
+
+def test_repeated_compiles_of_an_explicit_group_write_the_same_clips() -> None:
+    t = M.ValueTracker(0.3, key="t")
+    a, b = square(), square(at=(2.0, 0.0))
+    a.node.key = "a"
+    a.node.fill_opacity = t.value
+    s = TL.Scene(fps=30)
+    s.add(a, b, t)
+    s.timeline = TL.AnimationGroup(b.animate.shift(C.RIGHT), t.animate.set_value(0.2), group=M.VGroup(a, b))
+    first, second = (Model(s.to_wire()) for _ in range(2))
+    assert len(first.clips(first.node("a"), P.FillOpacity)) == len(second.clips(second.node("a"), P.FillOpacity)) == 1
+
+
+def test_an_explicit_group_adds_to_the_members_own_suspension() -> None:
+    t = M.ValueTracker(0.3, key="t")
+    a, b = square(), square(at=(2.0, 0.0))
+    a.node.key = "a"
+    a.node.fill_opacity = t.value
+    s = TL.Scene(fps=30)
+    s.add(a, b, t)
+    s.timeline = TL.AnimationGroup(a.animate.set_fill(opacity=0.5), group=M.VGroup(b))
+    model = Model(s.to_wire())
+    clips = model.clips(model.node("a"), P.FillOpacity)
+    assert clips and all(c.release for c in clips)
