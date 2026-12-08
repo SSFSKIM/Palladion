@@ -237,3 +237,38 @@ def test_deep_copying_an_owner_and_its_member_together_keeps_their_places(order)
         wc, q = copy.deepcopy([w, p])
     assert wc.submobjects == [q] and q.node.parent is wc.node
     assert np.allclose(q.get_center(), p.get_center()) and np.allclose(wc.get_center(), w.get_center())
+
+
+class _Placed:
+    """A stand-in for V8's finished container: its hook adds a fixed slot origin."""
+
+    SLOT = np.array([10.0, 0.0, 0.0])
+
+    @staticmethod
+    def make(*items):
+        from palladion.layout import Flex
+        from palladion.mobject.frame import frame_of
+
+        class Placed(Flex):
+            def _member_groups(self, member, groups):
+                return frame_of(self).map_groups([(a + _Placed.SLOT, off) for a, off in groups])
+
+        return Placed(*items)
+
+
+def test_a_shift_offsets_a_container_path_item_from_its_slot() -> None:
+    sq = tri("sq")
+    row = _Placed.make(tri("o"), sq)
+    pts = sq._pts.copy()
+    sq.shift(UP)
+    assert sq.node.translation == (0.0, 1.0, 0.0) and np.array_equal(sq._pts, pts)  # the shape is unchanged
+    assert np.allclose(row[1].get_center(), _Placed.SLOT + (0.5, 1.5, 0))  # slot plus offset, as drawn
+    sq.scale(2)  # a linear edit changes the room it takes
+    assert sq.width == pytest.approx(2) and np.allclose(sq.get_center(), _Placed.SLOT + (0.5, 1.5, 0))
+    assert np.allclose(np.ptp(sq._pts[:, 0]), 2) and sq.node.scale == (1.0, 1.0, 1.0)
+
+
+def test_a_shift_before_joining_a_container_is_part_of_the_shape() -> None:
+    sq = tri("sq").shift(UP)
+    _Placed.make(sq)
+    assert sq.node.translation == (0.0, 0.0, 0.0) and np.allclose(sq._pts[0], (0, 1, 0))

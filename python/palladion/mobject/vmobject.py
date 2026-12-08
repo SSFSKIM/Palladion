@@ -285,7 +285,27 @@ class VMobject(VectorFamily, Mobject):
             return []
         return [(self._anchor_array() if anchors else self._points, self._T)]
 
+    # An item of a layout container (AD11): a shift offsets it from its slot, so it goes to
+    # the node's translation and leaves the shape alone; a linear edit changes the room it
+    # takes, so it goes into the points (the offset moving with it). A shift made before the
+    # item joins the container is in its points already: what an item carries in is its
+    # shape, and the layout absorbs it.
+    def _in_layout(self) -> bool:
+        p = self.node.parent
+        return p is not None and p.KIND in (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
+
+    def _fold_linear(self) -> None:
+        """The node's constant linear part goes into the points; its translation stays."""
+        if not _identity(self.node):
+            self._pts = self._pts @ linear_of(self.node).T
+            self.node.rotation, self.node.angle, self.node.scale = (0.0, 0.0, 0.0, 1.0), 0.0, (1.0, 1.0, 1.0)
+
     def _shift_own(self, v) -> None:
+        if self._in_layout():
+            self._fold_linear()
+            self.node.translation = tuple(add(t, v[i]) for i, t in enumerate(self.node.translation))
+            self._lower_to_node()
+            return
         self._fold()
         if v.dtype != object and self._T == _NONE3:
             self._points = self._points.astype("float")
@@ -295,6 +315,12 @@ class VMobject(VectorFamily, Mobject):
         self._move_translation([add(self._T[i] if self._T[i] is not None else 0.0, v[i]) for i in range(3)])
 
     def _affine_own(self, func, L, about) -> None:
+        if self._in_layout() and L is not None:
+            self._fold_linear()
+            self._pts = func(self._pts.astype(float))  # about the shape's own origin
+            self.node.translation = tuple(affine_vector(L, list(self.node.translation), about))
+            self._lower_to_node()
+            return
         self._fold()
         if about.dtype != object and self._T == _NONE3:
             points = self._points - about
