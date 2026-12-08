@@ -1,5 +1,5 @@
-"""The SDK reaches the core only through its public names (C3 V3, M3): no code outside
-`python/palladion/core/` reads or writes an underscore attribute the core defines on its
+"""The SDK reaches the core only through its public names (C3 V3, M3): no code of C3's
+(outside the core and C1's packages beside it, `C1_OWNED`) reads or writes an underscore attribute the core defines on its
 objects (`node._props`, `scene._intervals`, ...). The core changes those freely; what the
 SDK needs from it is an accessor (`Scene.compiling`, `site=`, `Node.base`).
 
@@ -21,6 +21,8 @@ from pathlib import Path
 
 PY = Path(__file__).resolve().parents[1]  # python/palladion
 CORE = PY / "core"
+# C1's packages beside the core (FD2): the core's owner reads its own privates there.
+C1_OWNED = ("core/", "ir/", "expr/", "client/", "runner/")
 
 # file (relative to python/palladion), attribute -> the accessor it waits for.
 ALLOWED: dict[tuple[str, str], str] = {}
@@ -107,7 +109,7 @@ def test_the_sdk_uses_no_underscore_attribute_of_the_core() -> None:
     found, allowed_seen = [], set()
     for f in sorted(PY.rglob("*.py")):
         rel = f.relative_to(PY).as_posix()
-        if rel.startswith("core/"):
+        if rel.startswith(C1_OWNED):
             continue
         for line, attr in _hits(f, core):
             if (rel, attr) in ALLOWED:
