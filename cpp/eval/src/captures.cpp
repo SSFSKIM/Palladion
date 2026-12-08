@@ -641,11 +641,23 @@ void SceneEvaluator::Impl::in_state(const TrackEval& tr, const ClipEval& c, Memo
     if (dropped) recycle(std::move(dropped));
     const Activation independent{t, nullptr, plan.leave.steps};
     std::lock_guard lock(st->mutex);
-    if (!st->scene) st->scene = Lease::take(*this, t);
+    if (!st->scene) {
+      st->scene = Lease::take(*this, t);
+      {
+        std::lock_guard pool(scratch.mutex);
+        if (!scratch.free_done.empty()) {
+          st->done = std::move(scratch.free_done.back());
+          scratch.free_done.pop_back();
+        }
+      }
+      if (st->done.empty()) st->done.assign(order.size(), 0);
+    }
     if (plan.walk && st->complete.insert(plan.walk).second)
       for (std::uint32_t pos : *plan.walk->steps) {
         const std::int32_t s = order_of[pos];
-        if (s < 0 || !st->done.insert(std::uint32_t(s)).second) continue;
+        if (s < 0 || st->done[std::size_t(s)]) continue;
+        st->done[std::size_t(s)] = 1;
+        st->ran.push_back(std::uint32_t(s));
         run_step(*st->scene, std::size_t(s), t, independent);
       }
     take(*st->scene, independent);
@@ -672,9 +684,14 @@ void SceneEvaluator::Impl::recycle(std::shared_ptr<SharedState> st) const {
   std::lock_guard lock(st->mutex);
   if (st.use_count() != 1 || !st->scene) return;
   std::vector<std::uint32_t> touched;
-  touched.reserve(st->done.size());
-  for (std::uint32_t s : st->done) touched.push_back(order[s].node);
+  touched.reserve(st->ran.size());
+  for (std::uint32_t s : st->ran) {
+    touched.push_back(order[s].node);
+    st->done[s] = 0;
+  }
   Lease::give(*this, std::move(st->scene), touched);
+  std::lock_guard pool(scratch.mutex);
+  scratch.free_done.push_back(std::move(st->done));
 }
 
 const Vec4& SceneEvaluator::Impl::start_of(const TrackEval& tr, const ClipEval& c) const {

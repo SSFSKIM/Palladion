@@ -12,7 +12,6 @@
 #include <optional>
 #include <set>
 #include <span>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -215,6 +214,7 @@ struct SceneEvaluator::Impl {
   struct Scratch {
     std::mutex mutex;
     std::vector<std::unique_ptr<EvaluatedScene>> free;
+    std::vector<std::vector<char>> free_done;  // SharedState::done tables, all zero
   };
   mutable Scratch scratch;
   // An instant's state (1 or 2: `steps`) that computations independent of their
@@ -223,7 +223,10 @@ struct SceneEvaluator::Impl {
   struct SharedState {
     std::mutex mutex;
     std::unique_ptr<EvaluatedScene> scene;  // a scratch scene, back to `scratch` when dropped
-    std::unordered_set<std::uint32_t> done;  // indices in `order` run here (as few as a computation runs)
+    // By index in `order`, whether it ran here; and those that did, to clear it
+    // (as few as a computation runs) before it goes back to `scratch`.
+    std::vector<char> done;
+    std::vector<std::uint32_t> ran;
     std::set<std::shared_ptr<const ClipGraph::Walk>> complete;  // walks already run whole
   };
   struct SharedStates {
