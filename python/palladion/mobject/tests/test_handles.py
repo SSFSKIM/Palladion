@@ -241,29 +241,33 @@ def test_visible_is_authored_on_a_node_and_distributed_by_a_collection() -> None
         a.visible = 0.5
 
 
-def test_an_authored_visible_survives_the_hand_over(monkeypatch) -> None:
-    """A node the timeline introduces is hidden until its introduction; from then on
-    its visibility is the authored one, not a constant 1."""
+def test_the_compile_keeps_the_authored_visible_base(monkeypatch) -> None:
+    """`mob.visible` stores the authored base only. A node the timeline introduces is
+    hidden until its introduction by a constant presence step; a constant authored base
+    is ANDed into that step (exact), and an expression is left to M3's live presence,
+    which ANDs a presence tracker with it. The hand-over leaves every base as authored."""
     from palladion import expr as X
     from palladion.core import Node
     from palladion.timeline import Sequential
 
-    a, b = tri("a"), tri("b")
+    a, b, c = tri("a"), tri("b"), tri("c")
     a.visible = False
+    b.visible = False
     shown = X.time() > 1
-    b.visible = shown
-    seen = []
+    c.visible = shown
+    seen = {}
     tween = Node.tween
 
     def record(node, prop, **kw):
         if prop == "visible":
-            seen.append((node, kw["to"]))
+            seen[node.key] = (kw["start"], kw["to"])
         return tween(node, prop, **kw)
 
     monkeypatch.setattr(Node, "tween", record)
     s = Scene()
     s.add(a)
-    s.timeline = Sequential(FadeIn(b))
+    s.timeline = Sequential(FadeIn(b), FadeIn(c))
     s.to_wire()
-    assert [(n, isinstance(to, X.Expr)) for n, to in seen] == [(b.node, True)]
-    assert a.node.visible == 0.0 and isinstance(b.node.visible, X.Expr)
+    assert seen == {"b": (0.0, 0.0), "c": (1.0, 1.0)}
+    assert a.node.visible == 0.0 and b.node.visible == 0.0 and c.node.visible is not None
+    assert isinstance(c.node.visible, X.Expr)  # the authored base, as it was

@@ -105,7 +105,7 @@ class Mobject(Placement, StyleMixin):
     def visible(self, value) -> None:
         """Sets the node's authored Visible base (0 hides its subtree, which keeps its
         box); a collection sets each member's. A node is drawn where it is present and
-        its `visible` holds."""
+        its `visible` holds: combining the two is the compile's (M3's live presence)."""
         from palladion.expr import Expr, Type, where
 
         if isinstance(value, Expr) and value.type == Type.Bool:

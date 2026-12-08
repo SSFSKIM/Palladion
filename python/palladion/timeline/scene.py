@@ -504,9 +504,12 @@ class _Compiler:
                              "add its container to the scene")
         self.node(node)
         self.core.root.add(node)
-        authored = node.visible  # the author's Visible (1 when unset) holds from the introduction
+        # Presence is a constant step to 1 at the introduction. A constant authored base is
+        # ANDed into it (exact); an authored expression is M3's live presence's to combine.
+        authored = node.visible
+        step = authored if isinstance(authored, float) else 1.0
         node.visible = 0.0
-        self.tween(node, "visible", start=authored, to=authored, during=interval)
+        self.tween(node, "visible", start=step, to=step, during=interval)
         stack = [node]
         while stack:
             n = stack.pop()
