@@ -13,6 +13,8 @@
 #include <numbers>
 #include <thread>
 
+#include <pthread.h>
+
 #include "palladion/eval/timing.h"
 #include "palladion/eval/tracks.h"
 #include "palladion/ir/snapshot.h"
@@ -716,21 +718,47 @@ TEST(Captures, DISABLED_ShardCost) {
     }
 }
 
-// How deep a chain of computations the stack holds: a fresh evaluator's frame late
-// in a chain of PALLADION_CHAIN clips per node (default 800), each needing the one
-// before. Run by hand under a smaller `ulimit -s` to find the stack per link:
-// --gtest_also_run_disabled_tests --gtest_filter='*ChainDepth*'.
-TEST(Captures, DISABLED_ChainDepth) {
-  const char* env = std::getenv("PALLADION_CHAIN");
-  const std::uint32_t n = env ? std::uint32_t(std::strtoul(env, nullptr, 10)) : 800u;
+/// Runs `fn` on a thread with a stack of `bytes`.
+void on_stack(std::size_t bytes, const std::function<void()>& fn) {
+  pthread_attr_t attr;
+  pthread_attr_init(&attr);
+  pthread_attr_setstacksize(&attr, bytes);
+  pthread_t thread;
+  auto run = [](void* f) -> void* {
+    (*static_cast<const std::function<void()>*>(f))();
+    return nullptr;
+  };
+  ASSERT_EQ(pthread_create(&thread, &attr, run, const_cast<std::function<void()>*>(&fn)), 0);
+  pthread_join(thread, nullptr);
+  pthread_attr_destroy(&attr);
+}
+
+/// A fresh evaluator's frame late in a chain of `n` clips per node, on a 256 KB stack.
+void late_in_chain_on_a_small_stack(std::uint32_t n) {
   auto s = chain(n, 2);
   auto built = build(*s);
   ASSERT_TRUE(built);
   auto e = evaluator(*built);
   ASSERT_TRUE(e);
-  (void)e->evaluate((std::int64_t(n - 1) * 2 + 1) * s->frame);
-  std::printf("chain of %u clips per node: evaluated\n", n);
+  const std::int64_t last = std::int64_t(n - 1) * 2 + 1;
+  EvaluatedScene late;
+  on_stack(256 * 1024, [&] { late = e->evaluate(last * s->frame); });
+  // The same frame as an evaluator that went through the chain frame by frame.
+  auto stepped = evaluator(*built);
+  ASSERT_TRUE(stepped);
+  for (std::int64_t f = 0; f < last; f += 2) (void)stepped->evaluate(f * s->frame);
+  EXPECT_EQ(late.nodes[1][P::Translation], stepped->evaluate(last * s->frame).nodes[1][P::Translation]);
 }
+
+TEST(Captures, AChainOfClipsIsComputedWithoutAStackFramePerClip) {
+  // Each clip starts from the one before and captures the other node's clip before:
+  // a frame late in the chain needs every earlier clip, made from an explicit stack.
+  late_in_chain_on_a_small_stack(3000);
+}
+
+// The same at 20,000 clips per node (about 30 s on the L4). Run by hand:
+// --gtest_also_run_disabled_tests --gtest_filter='*ChainDepth*'.
+TEST(Captures, DISABLED_ChainDepth) { late_in_chain_on_a_small_stack(20000); }
 
 }  // namespace
 }  // namespace palladion::eval::test

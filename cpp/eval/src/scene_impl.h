@@ -2,6 +2,7 @@
 // evaluation (scene.cpp) and snapshot realization (frame_snapshot.cpp).
 #pragma once
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -44,6 +45,7 @@ struct ValueSource {
 /// at creation, as EXPR_READ_CYCLE, computations that need one another.
 struct ClipMemo {
   std::once_flag start_once, end_once, capture_once;
+  std::atomic<bool> made[3] = {false, false, false};  // by Memo::Kind: computed
   Vec4 start{}, end{};
   std::vector<double> captured;  // parallel to the clip's captured reads (ClipGraph::Clip)
   // A WarpClip: the geometry at its start (local units) and the node's transform
@@ -255,7 +257,14 @@ struct SceneEvaluator::Impl {
   std::shared_ptr<const EvaluatedPath> warp_at(const TrackEval& tr, const ClipEval& c, std::int64_t t,
                                                EvaluatedScene& scene) const;
   std::shared_ptr<const EvaluatedPath> warp_end(const TrackEval& tr, const ClipEval& c) const;
+  /// Computes `m` if it is not yet, and first everything it needs (not recursively).
   void ensure(const Memo& m) const;
+  bool made(const Memo& m) const;
+  void make(const Memo& m) const;  // `m`, its needs made
+  void make_start(const TrackEval& tr, const ClipEval& c) const;
+  void make_end(const TrackEval& tr, const ClipEval& c) const;
+  void make_captures(const TrackEval& tr, const ClipEval& c) const;
+  void make_warp_end(const TrackEval& tr, const ClipEval& c) const;
   /// A shared state dropped from `states`: its scene back to `scratch` when no
   /// computation still holds it.
   void recycle(std::shared_ptr<SharedState> st) const;
