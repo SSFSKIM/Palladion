@@ -460,6 +460,68 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   return std::nullopt;
 }
 
+std::optional<NodeReach> NodeReach::of(const S::ScenePackage& pkg, ir::Diagnostics& d) {
+  NodeReach out;
+  const S::Composition* comp = pkg.composition();
+  if (comp == nullptr) return out;
+  const std::uint32_t count = comp && comp->nodes() ? comp->nodes()->size() : 0;
+  for (std::uint32_t i = 0; i < count; ++i) out.parent_.push_back(comp->nodes()->Get(i)->parent());
+  out.targets_.resize(count);
+  const auto* reads = comp ? comp->reads() : nullptr;
+  // The checks the build runs before read_graph (check_captures). Without reads
+  // nothing targets anything, and a query walks parent links.
+  const Graph graph = from_schema(comp->expr());
+  std::string error;
+  const std::vector<NodeFacts> facts = validate(graph, pkg.runtime_inputs() ? pkg.runtime_inputs()->size() : 0, error);
+  if (facts.empty() && !graph.nodes.empty()) {
+    d.add(ir::code("PACKAGE_INVALID"), error);
+    return std::nullopt;
+  }
+  if (!facts_through_reads(pkg, graph, facts, d) || !read_graph(pkg, graph, d)) return std::nullopt;
+  const Roots roots(*comp);
+  const auto children = children_of(*comp);
+  for (std::uint32_t m = 0; m < count; ++m) {
+    std::vector<std::uint32_t> exprs = roots.of_geometry(m);
+    for (std::uint32_t k = 0; k < kProps; ++k) {
+      const auto& rs = roots.of(m, S::PropertyId(k));
+      exprs.insert(exprs.end(), rs.begin(), rs.end());
+    }
+    auto& t = out.targets_[m];
+    for (std::uint32_t r : reads_of(graph, exprs)) {  // in range: facts_through_reads
+      const S::Read& e = *reads->Get(r);
+      if (e.channel() == S::ReadChannel::AnchorBox || e.channel() == S::ReadChannel::PointsBox)
+        subtree(e.node(), children, t);
+      else
+        t.push_back(e.node());
+    }
+    std::sort(t.begin(), t.end());
+    t.erase(std::unique(t.begin(), t.end()), t.end());
+  }
+  return out;
+}
+
+std::vector<std::uint32_t> NodeReach::reached(std::uint32_t node) const {
+  std::vector<char> seen(parent_.size(), 0);
+  std::vector<std::uint32_t> queue{node};
+  seen[node] = 1;
+  auto visit = [&](std::uint32_t m) {
+    if (!seen[m]) {
+      seen[m] = 1;
+      queue.push_back(m);
+    }
+  };
+  while (!queue.empty()) {
+    const std::uint32_t m = queue.back();
+    queue.pop_back();
+    if (parent_[m] >= 0) visit(std::uint32_t(parent_[m]));
+    for (std::uint32_t x : targets_[m]) visit(x);
+  }
+  std::vector<std::uint32_t> out;
+  for (std::uint32_t m = 0; m < parent_.size(); ++m)
+    if (seen[m] && m != node) out.push_back(m);
+  return out;
+}
+
 std::array<double, 6> subtree_box(std::uint32_t node, bool anchors, const EvaluatedScene& scene,
                                   std::span<const std::vector<std::uint32_t>> children,
                                   const std::function<std::optional<LocalPath>(std::uint32_t)>& path) {
