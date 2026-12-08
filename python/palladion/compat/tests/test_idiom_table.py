@@ -42,6 +42,17 @@ def test_an_idiom_class_raises_when_called_or_subclassed_and_answers_isinstance(
     _raises(lambda: palladion.OpenGLCircle(), "`Circle` serves")
 
 
+def test_manims_animation_is_an_idiom_that_answers_for_the_sdks_base():
+    """`palladion.Animation` raises, naming `.animate` and V5's progress form; it answers
+    isinstance and issubclass for the timeline's base, so a check written against
+    Manim's name holds for every leaf."""
+    _raises(lambda: palladion.Animation(VMobject()), "mob.animate", "V5")
+    _raises(lambda: type("Mine", (palladion.Animation,), {}), "mob.animate")
+    assert isinstance(Wait(), palladion.Animation) and issubclass(Wait, palladion.Animation)
+    assert isinstance(palladion.FadeIn(VMobject()), palladion.Animation)
+    assert not isinstance(VMobject(), palladion.Animation) and not issubclass(Scene, palladion.Animation)
+
+
 def test_a_bare_mobject_is_a_group_and_a_wrapped_node_is_a_handle():
     _raises(lambda: palladion.Mobject(), "`Group`")
     _raises(lambda: palladion.Mobject(color="#FFFFFF"), "`Group`")
@@ -68,29 +79,66 @@ def test_points_read_on_a_path_and_raise_when_assigned():
     _raises(lambda: setattr(sq, "points", np.zeros((4, 3))), "path methods")
     _raises(lambda: sq.set_points(np.zeros((4, 3))), "path methods")
     _raises(lambda: setattr(VGroup(sq), "points", np.zeros((4, 3))), "path methods")
-    with pytest.raises(AttributeError, match="get_all_points"):
-        VGroup(sq).points
+    _raises(lambda: VGroup(sq).points, "path methods")  # a collection has no path of its own
 
 
-def test_a_hook_manim_scenes_and_animations_override_raises_where_the_class_is_written():
-    _raises(lambda: type("MyScene", (Scene,), {"construct": lambda self: None}), "run(scene)")
-    _raises(lambda: type("MyAnim", (Animation,), {"interpolate_mobject": lambda self, a: None}), "progress")
+def test_a_diagnosed_name_is_absent_to_a_probe():
+    """Diagnosis comes after normal lookup fails, as an AttributeError too: `hasattr`,
+    `getattr` with a default and `inspect` see the name as absent, the class and its
+    `dir` carry nothing of it, and a mixin's method of the same name is the mixin's."""
+    import inspect
+
+    sq = VMobject()
+    assert not hasattr(sq, "add_updater") and getattr(sq, "add_updater", 7) == 7
+    with pytest.raises(AttributeError):
+        sq.add_updater
+    assert not hasattr(VMobject, "add_updater") and "add_updater" not in dir(VMobject)
+    assert dict(inspect.getmembers(sq))["shift"] == sq.shift
+    with pytest.raises(AttributeError, match="no attribute 'nothing_of_manims'"):
+        sq.nothing_of_manims
+
+    class Updating:
+        def update(self):
+            return "mine"
+
+    assert type("M", (Updating, VMobject), {})().update() == "mine"
+    _raises(lambda: VMobject().update())
+
+
+def test_a_hook_is_diagnosed_where_its_class_is_used():
+    """A Scene subclass with `construct` and no timeline raises when it is handed over,
+    naming `scene.timeline = ...`; an animation subclass whose behaviour is Manim's
+    per-frame hook raises when constructed. Defining either raises nothing, and a helper
+    that shares a set-up hook's name is the author's own."""
+    my_scene = type("MyScene", (Scene,), {"construct": lambda self: None, "setup": lambda self: 3})
+    s = my_scene()
+    assert s.setup() == 3
+    _raises(lambda: s.to_wire(), "scene.timeline = Sequential(")
+    my_anim = type("MyAnim", (Animation,), {"interpolate_mobject": lambda self, a: None})
+    _raises(lambda: my_anim(VMobject()), "progress")
     type("MyShape", (VMobject,), {"generate_points": lambda self: None})()  # Z4's hook: kept
+    type("Helper", (Scene,), {"setup": lambda self: None})().setup()
 
 
-def test_the_sdks_own_classes_may_keep_a_hooks_name():
-    """A port of Manim's code (V5's animations) may name what it computes as Manim does;
-    only an author's subclass is checked. Tests count as authors."""
-    port = {"__module__": "palladion.timeline.animation", "interpolate_mobject": lambda self, alpha: None}
-    type("Port", (Animation,), port)
-    _raises(lambda: type("Mine", (Animation,), {"interpolate_mobject": lambda self, alpha: None}), "progress")
+def test_a_subclass_that_writes_its_own_clips_may_keep_a_hooks_name():
+    """A port of Manim's code (V5's animations) may name what it computes as Manim does:
+    an animation that writes its own clips (`emit`) is the SDK's, whatever else it defines."""
+    port = {"interpolate_mobject": lambda self, alpha: None, "emit": lambda self, compiler, interval: None}
+    type("Port", (Animation,), port)(VMobject())
 
 
-def test_an_idiom_attribute_is_quiet_on_the_class():
-    """Reading a raising name on the class (`dir`, `help`) does not raise; on an instance it does."""
-    assert "add_updater" in dir(VMobject) and VMobject.add_updater.__doc__.startswith("Manim's `add_updater`")
-    assert Wait.begin is not None
-    _raises(lambda: Wait().begin, "progress")
+def test_config_tex_template_names_the_per_equation_form():
+    _raises(lambda: palladion.config.tex_template, 'MathTex(..., engine="tex")')
+
+
+def test_the_generator_refuses_a_row_it_cannot_place_or_that_raises_with_no_form(monkeypatch):
+    monkeypatch.setattr(regen.O, "EXAMPLES", {})
+    with pytest.raises(regen.Unplaced, match="raises with no form"):
+        regen.generate()
+    monkeypatch.undo()
+    monkeypatch.setattr(regen.O, "FAMILY_RECEIVER", {})
+    with pytest.raises(regen.Unplaced, match="no receiver"):
+        regen.generate()
 
 
 def test_config_reads_the_frame_and_refuses_the_rest():

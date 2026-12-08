@@ -220,3 +220,36 @@ def test_a_grouping_owner_reads_a_shared_node_through_its_rigid_owner(alias) -> 
 def test_a_genuinely_empty_leaf_still_counts_as_manims_zero() -> None:
     a = tri().shift(3 * RIGHT)
     assert VGroup(a, VGroup()).width == 4.0  # Manim: the empty VGroup's extent is 0 at the origin
+
+
+def test_scene_remove_takes_handles_and_their_families_off_as_in_manim() -> None:
+    a, b, c, d = tri("a"), tri("b"), tri("c"), tri("d")
+    s = Scene()
+    s.add(a, VGroup(b, c), d)
+    s.remove(a)
+    assert keys(s.root) == ["b", "c", "d"] and a.node.parent is None
+    s.remove(c)  # a member of an added group: the group dissolves into the rest (Manim's restructure)
+    assert keys(s.root) == ["b", "d"] and c.node.parent is None
+    s.remove(tri("x"))  # not on the scene: nothing happens
+    assert keys(s.root) == ["b", "d"]
+
+
+def test_scene_replace_keeps_the_place_at_the_top_or_inside_a_group() -> None:
+    a, b, c, n, m = tri("a"), tri("b"), tri("c"), tri("n"), tri("m")
+    g = VGroup(b, c)
+    s = Scene()
+    s.add(a, g)
+    s.replace(a, n)
+    assert keys(s.root) == ["n", "b", "c"] and a.node.parent is None
+    s.replace(c, m)  # inside the group: the group itself changes, as in Manim
+    assert list(g) == [b, m] and keys(s.root) == ["n", "b", "m"]
+    with pytest.raises(ValueError, match="Could not find"):
+        s.replace(tri("x"), tri("y"))
+    with pytest.raises(ValueError, match="cannot be None"):
+        s.replace(n, None)
+
+
+def test_scene_clear_empties_the_root() -> None:
+    s = Scene()
+    s.add(tri("a"), VGroup(tri("b")))
+    assert s.clear() is s and keys(s.root) == []

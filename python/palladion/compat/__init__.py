@@ -10,7 +10,7 @@ This package's names are the top-level idioms (`Transform`, `always_redraw`, `co
 tells it what to write.
 """
 
-from .idioms import check_subclass, idiom, install, raise_idiom, row, rows_at, top_level
+from .idioms import IdiomError, hook_in_use, idiom, install, raise_idiom, row, rows_at, top_level
 
 _names = top_level()
 globals().update(_names)

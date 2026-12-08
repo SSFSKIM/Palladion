@@ -254,3 +254,18 @@ def test_a_word_half_a_frame_past_a_frame_pins_to_the_later_frame(pld_ir, tmp_pa
     assert p.returncode == 0, p.stderr
     got = by_label(pld_ir.spans())
     assert got[req["id"]][0] == 30 and got["A"][0] == 30 + 8
+
+
+def test_a_copy_of_an_item_is_a_new_item_on_the_same_mobjects() -> None:
+    """Manim's `Animation.copy`: the same values with an identity of its own, so a copy
+    is placed on the timeline as a second leaf; it animates the same handles."""
+    a = square("a")
+    fade = FadeIn(a, run_time=2).at(1.0)
+    twin = fade.copy()
+    assert twin is not fade and twin.mobjects == fade.mobjects and twin.mobjects[0] is a
+    assert (twin.length, twin._at) == (fade.length, fade._at)
+    seq = Sequential(fade, Wait(1))
+    other = seq.copy()
+    assert other.items[0] is not fade and other.items[0].mobjects[0] is a and len(other.items) == 2
+    seq.add(Wait(2))
+    assert len(other.items) == 2

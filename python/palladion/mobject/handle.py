@@ -72,14 +72,12 @@ class Mobject(Placement, StyleMixin):
         self._submobjects: list[Mobject] = []
         self._style_init()
 
-    @property
-    def points(self):
-        raise AttributeError(f"{type(self).__name__} has no control points of its own: get_all_points() reads "
-                             "its family's")
-
-    @points.setter
-    def points(self, value) -> None:
+    def _assign_points(self, value) -> None:
         idioms.idiom("Mobject", "points")
+
+    # Manim's `.points =` is diagnosed here; reading `points` is a path's (VMobject), and on
+    # any other handle it is the idiom too (compat's `__getattr__`).
+    points = property(None, _assign_points)
 
     @property
     def key(self) -> str | None:
@@ -173,6 +171,23 @@ class Mobject(Placement, StyleMixin):
     def remove(self, *mobjects) -> Mobject:
         self._set_members(_without(self._submobjects, mobjects))
         return self
+
+    def replace_submobject(self, index: int, new_submob) -> Mobject:
+        """OpenGL Mobject's: `new_submob` takes the member's place at `index`."""
+        self._assert_valid_submobjects([new_submob])
+        members = list(self._submobjects)
+        members[index] = new_submob
+        self._set_members(members)
+        return self
+
+    def get_grid(self, n_rows: int, n_cols: int, height=None, **kwargs):
+        """OpenGL Mobject's: a group of `n_rows * n_cols` copies, arranged in a grid
+        (`arrange_in_grid`'s keywords), scaled to `height` when given."""
+        grid = self.get_group_class()(*(self.copy() for _ in range(n_rows * n_cols)))
+        grid.arrange_in_grid(n_rows, n_cols, **kwargs)
+        if height is not None:
+            grid.set_height(height)
+        return grid
 
     def split(self) -> list:
         return ([self] if self._has_own_points() else []) + list(self._submobjects)

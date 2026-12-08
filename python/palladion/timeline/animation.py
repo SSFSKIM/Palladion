@@ -17,6 +17,7 @@ base class and Manim's composition on them without changing these constructors.
 
 from __future__ import annotations
 
+import copy as _copy
 import math
 from fractions import Fraction
 
@@ -75,6 +76,12 @@ class Item:
         self._at = point
         return self
 
+    def copy(self):
+        """Manim's `copy`: an item with the same values and an identity of its own (so it
+        is a second place on the timeline), acting on the same handles and anchored to
+        the same point; a group's items are copied with it."""
+        return _copy.copy(self)
+
     @property
     def start(self) -> TimePoint:
         return TimePoint(self, "start")
@@ -91,11 +98,10 @@ class Animation(Item):
     # solve, relative to other leaves.
     weight = 1.0
 
-    def __init_subclass__(cls, **kwargs):
-        super().__init_subclass__(**kwargs)
-        idioms.check_subclass(cls, "Animation")  # Manim's per-frame hooks: a function of progress here
-
     def __init__(self, *mobjects, run_time=1.0, rate_func=smooth, key: str | None = None):
+        # An author's subclass whose behaviour is a Manim per-frame hook (`interpolate_mobject`,
+        # ...) and that writes no clips of its own: a function of progress here (MANIM_IDIOM).
+        idioms.hook_in_use(self, "Animation", unless=lambda cls: cls.emit is not Animation.emit)
         super().__init__()
         self.mobjects = mobjects
         self.length = _length(run_time, f"{type(self).__name__}.run_time")
@@ -142,6 +148,11 @@ class _Group(Item):
         super().__init__()
         self.items: list[Item] = []
         self.add(*items)
+
+    def copy(self):
+        new = super().copy()
+        new.items = [it.copy() for it in self.items]
+        return new
 
     def add(self, *items):
         """Appends `items`; returns the group."""

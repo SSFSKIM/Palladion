@@ -1,25 +1,28 @@
 """Where the idiom table's rows raise `MANIM_IDIOM` (C3 AD3).
 
-A `raise` row names a Manim name and its receiver (`row.py`). This module turns each into
-the place an author writes it:
+A `raise` row names a Manim name and where it is written (`row.py`). This module turns
+each into that place:
 
 - a name of `from palladion import *` (`top`): a class that raises when called or
   subclassed, a function that raises when called, or `config`, whose keys outside the
   frame's sizes raise when read or assigned;
 - a method or attribute of every handle, of the scene, or of every timeline leaf: the
-  receiver module calls `install(cls, receiver)`, and reading the name on an instance
-  (or assigning it) raises;
-- a hook an author's subclass defines (`construct` on a scene, `interpolate_mobject`
-  on an animation): the base's `__init_subclass__` calls `check_subclass`.
+  receiver class calls `install(cls, receiver)`, which gives it a `__getattr__`. A name
+  is diagnosed only after normal lookup has failed, so a class or mixin that defines it
+  keeps it, and the error is an `AttributeError` too (`IdiomError`): `hasattr`,
+  `getattr(m, name, default)` and `inspect` see the name as absent, while a script's
+  `m.add_updater(...)` reports MANIM_IDIOM and its form at its line;
+- a hook an author's subclass defines with Manim's meaning: diagnosed where the subclass
+  is used, not where it is defined (`hook_in_use`), so a helper that happens to share
+  a hook's name is never refused.
 
-The diagnostic is raised at the author's line (`palladion.expr.call_site`) and names the
-row's form to write. Nothing here imports the receivers, so they can install at import.
+The diagnostic names the row's form to write, at the author's line
+(`palladion.expr.call_site`). Nothing here imports the receivers, so they install at import.
 """
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
+import importlib
 
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
@@ -28,6 +31,11 @@ from .row import Row
 from .table import ROWS
 
 _SPOKEN = {"Mobject": "mob", "Scene": "scene", "Animation": "animation", "config": "config"}
+
+
+class IdiomError(DiagnosticError, AttributeError):
+    """MANIM_IDIOM for a name read where Manim has it: an AttributeError as well, so a
+    probe of the name sees it absent."""
 
 
 def rows_at(receiver: str, check: str = "raise") -> dict[str, Row]:
@@ -50,12 +58,15 @@ def _written(r: Row) -> str:
     return f"`{spoken}.{r.name}`" if r.access != "call" else f"`{spoken}.{r.name}(...)`"
 
 
-def raise_idiom(r: Row) -> None:
+def _message(r: Row) -> str:
+    form = r.form if r.form.endswith(".") else r.form + "."
+    return f"{_written(r)} is Manim's, with no counterpart of that shape here ({r.counterpart}): {form}"
+
+
+def raise_idiom(r: Row, error: type = DiagnosticError) -> None:
     """Raises `MANIM_IDIOM` for row `r` at the author's line, naming its form."""
     file, line = call_site()
-    form = r.form if r.form.endswith(".") else r.form + "."
-    raise DiagnosticError("MANIM_IDIOM", f"{_written(r)} is Manim's, with no counterpart of that shape here "
-                          f"({r.counterpart}): {form}", file, line)
+    raise error("MANIM_IDIOM", _message(r), file, line)
 
 
 def idiom(receiver: str, name: str) -> None:
@@ -63,58 +74,40 @@ def idiom(receiver: str, name: str) -> None:
 
 
 # -- methods and attributes of a receiver ------------------------------------------------
-class _Idiom:
-    """A Manim method or attribute on a receiver class: reading it on an instance, or
-    assigning it, raises. On the class itself it stays quiet, for `dir` and `help`."""
-
-    def __init__(self, r: Row):
-        self.row = r
-        self.__doc__ = f"Manim's `{r.name}`: raises MANIM_IDIOM. {r.form}"
-
-    def __get__(self, obj, owner=None):
-        if obj is None:
-            return self
-        raise_idiom(self.row)
-
-    def __set__(self, obj, value) -> None:
-        raise_idiom(self.row)
-
-
 def install(cls: type, receiver: str) -> None:
-    """Puts every `raise` row of `receiver` on `cls`, leaving a name the class defines
-    itself (a class that answers the name has its own counterpart) as it is."""
-    for name, r in rows_at(receiver).items():
-        if name not in vars(cls):
-            setattr(cls, name, _Idiom(r))
+    """Gives `cls` a `__getattr__` that diagnoses `receiver`'s rows once normal lookup has
+    failed (a name the class or its bases define is theirs); any other missing name is
+    the AttributeError Python gives."""
+    rows = rows_at(receiver)
+    inherited = next((b.__dict__["__getattr__"] for b in cls.__mro__ if "__getattr__" in b.__dict__), None)
+
+    def __getattr__(self, name: str):
+        r = rows.get(name)
+        if r is not None:
+            raise_idiom(r, IdiomError)
+        if inherited is not None:
+            return inherited(self, name)
+        raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}", name=name, obj=self)
+
+    cls.__getattr__ = __getattr__
 
 
-def check_subclass(sub: type, base: str) -> None:
-    """Raises when an author's `sub` defines a hook of Manim's `base` that has no
-    counterpart here. The SDK's own classes are not checked: a port of Manim's code may
-    keep a hook's name for what it computes (its tests count as authors)."""
-    module = sys.modules.get(sub.__module__)
-    if module is not None and _in_sdk(getattr(module, "__file__", None)):
+def hook_in_use(obj, receiver: str, *, unless=None) -> None:
+    """Raises when `obj`'s class, an author's subclass of `receiver`, has a hook that is
+    Manim's way in and nothing of the SDK's: `unless(cls)` says the class has its own
+    (an animation that writes its clips, a scene with a timeline)."""
+    if unless is not None and unless(type(obj)):
         return
-    for name, r in rows_at(f"subclass:{base}").items():
-        if name in vars(sub):
+    for name, r in rows_at(f"subclass:{receiver}", "hook").items():
+        if hasattr(type(obj), name):
             raise_idiom(r)
-
-
-_SDK = Path(__file__).resolve().parents[1]
-
-
-def _in_sdk(file: str | None) -> bool:
-    """Whether `file` is the SDK's own code (the palladion package, its tests excluded)."""
-    if not file:
-        return False
-    path = Path(file).resolve()
-    return path.is_relative_to(_SDK) and "tests" not in path.relative_to(_SDK).parts
 
 
 # -- names of `from palladion import *` ---------------------------------------------------
 class _IdiomClass(type):
     """The metaclass of a Manim class that is an idiom here: calling it raises, and so
-    does subclassing it. `isinstance(x, Transform)` stays a question with an answer."""
+    does subclassing it. `isinstance` and `issubclass` answer for the SDK's class of the
+    same meaning, where there is one (`owners.DECOYS`), and are False otherwise."""
 
     def __new__(mcs, name, bases, ns, **kwargs):
         for b in bases:
@@ -125,12 +118,28 @@ class _IdiomClass(type):
     def __call__(cls, *args, **kwargs):
         raise_idiom(cls._row)
 
+    def _delegate(cls):
+        if not cls._decoy:
+            return None
+        module, _, name = cls._decoy.partition(":")
+        return getattr(importlib.import_module(module), name)
+
+    def __instancecheck__(cls, obj) -> bool:
+        real = cls._delegate()
+        return real is not None and isinstance(obj, real)
+
+    def __subclasscheck__(cls, sub) -> bool:
+        real = cls._delegate()
+        return real is not None and issubclass(sub, real)
+
     def __repr__(cls) -> str:
         return f"<Manim idiom {cls.__name__}>"
 
 
 def _class(r: Row) -> type:
-    return _IdiomClass(r.name, (), {"_row": r, "__module__": __name__,
+    from .owners import DECOYS
+
+    return _IdiomClass(r.name, (), {"_row": r, "_decoy": DECOYS.get(r.name), "__module__": __name__,
                                     "__doc__": f"Manim's `{r.name}`: raises MANIM_IDIOM. {r.form}"})
 
 
@@ -161,7 +170,7 @@ class _Config:
                 radius = th.frame_y_radius if name in ("top", "bottom") else th.frame_x_radius
                 return radius * {"top": C.UP, "bottom": C.DOWN, "left_side": C.LEFT, "right_side": C.RIGHT}[name]
             return getattr(th, name)
-        raise_idiom(rows_at("config").get(name) or row("top", "config"))
+        raise_idiom(rows_at("config").get(name) or row("top", "config"), IdiomError)
 
     def __getattr__(self, name: str):
         if name.startswith("__"):
@@ -186,11 +195,11 @@ def top_level() -> dict[str, object]:
     for name, r in rows_at("top").items():
         if name == "config":
             out[name] = _Config()
-        elif r.section in ("names",):
+        elif r.section == "names":
             out[name] = _function(r)
         else:
             out[name] = _class(r)
     return out
 
 
-__all__ = ["rows_at", "row", "raise_idiom", "idiom", "install", "check_subclass", "top_level"]
+__all__ = ["IdiomError", "rows_at", "row", "raise_idiom", "idiom", "install", "hook_in_use", "top_level"]

@@ -29,10 +29,6 @@ INT64_MAX = T.INT64_MAX
 
 
 class Scene:
-    def __init_subclass__(cls, **kwargs):
-        super().__init_subclass__(**kwargs)
-        idioms.check_subclass(cls, "Scene")  # `construct` and its kin: a scene is a value here
-
     def __init__(self, fps=60, *, background=None, frame_height: float | None = None, aspect=None,
                  key: str | None = None):
         """`background`, `frame_height` and `aspect` not given are the current theme's
@@ -96,20 +92,72 @@ class Scene:
         from palladion.mobject.handle import family_nodes
 
         family_nodes(mobjects, "Scene.add")  # handles only, at the author's line
-        old = self._handles
-        self._handles = [h for h in old if not any(h is m for m in mobjects)] + list(mobjects)
+        return self._edit([h for h in self._handles if not any(h is m for m in mobjects)] + list(mobjects),
+                          "Scene.add")
+
+    def remove(self, *mobjects) -> Scene:
+        """Takes `mobjects` and their families off, as Manim's `restructure_mobjects`
+        does: a handle whose family holds one of them is dissolved into its other
+        members, in its place (ported from Manim CE 0.20.1, `scene/scene.py`, MIT)."""
+        gone = {id(f) for m in mobjects for f in m.get_family()}
+
+        def keep(handles) -> list:
+            out = []
+            for h in handles:
+                if id(h) in gone:
+                    continue
+                if any(id(f) in gone for f in h.get_family()):
+                    out.extend(keep(h.submobjects))
+                else:
+                    out.append(h)
+            return out
+
+        return self._edit(keep(self._handles), "Scene.remove")
+
+    def replace(self, old_mobject, new_mobject) -> None:
+        """Puts `new_mobject` where `old_mobject` is: in the scene's order, or inside
+        the first handle (breadth first) whose members hold it, which changes that
+        handle's members as in Manim (ported from Manim CE 0.20.1, `scene/scene.py`, MIT)."""
+        if old_mobject is None or new_mobject is None:
+            raise ValueError("Specified mobjects cannot be None")
+        if old_mobject is new_mobject:
+            return
+        handles = [h for h in self._handles if h is not new_mobject]
+        for i, h in enumerate(handles):
+            if h is old_mobject:
+                handles[i] = new_mobject
+                self._edit(handles, "Scene.replace")
+                return
+        layer = handles
+        while layer:
+            for h in layer:
+                members = h.submobjects
+                for i, m in enumerate(members):
+                    if m is old_mobject:
+                        h.submobjects = members[:i] + [new_mobject] + members[i + 1:]
+                        self._edit(handles, "Scene.replace")
+                        return
+            layer = [m for h in layer for m in h.submobjects]
+        raise ValueError(f"Could not find {old_mobject} in scene")
+
+    def clear(self) -> Scene:
+        """Takes everything off the scene."""
+        return self._edit([], "Scene.clear")
+
+    def _edit(self, handles: list, what: str) -> Scene:
+        old, self._handles = self._handles, handles
         try:
-            self._sync_root()
+            self._sync_root(what)
         except BaseException:
             self._handles = old
             raise
         return self
 
-    def _sync_root(self) -> None:
+    def _sync_root(self, what: str = "Scene.add") -> None:
         from palladion.mobject.membership import settle
 
         self._placed = settle(self._handles, root=self.core.root, placed=self._placed, also=self._timeline_handles(),
-                              what="Scene.add")
+                              what=what)
 
     def _timeline_handles(self) -> list:
         out, items = [], [self.timeline] if self.timeline is not None else []
@@ -145,6 +193,8 @@ class Scene:
     def to_wire(self) -> bytes:
         from palladion.narration.narration import UnboundSpeech
 
+        # A Manim scene class handed over with its body in `construct` and no timeline.
+        idioms.hook_in_use(self, "Scene", unless=lambda cls: self.timeline is not None)
         unbound = [n for n in self.narrations if not n.bound]
         if unbound:
             raise UnboundSpeech(unbound)
