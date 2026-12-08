@@ -522,12 +522,15 @@ public:
     //     --no-timestamps: both arms make the same two submissions around each frame and wait for the second in the
     //     same place, so the difference is the two timestamps, what they order, and reading them): on palladion-l4
     //     (Vulkan, which stages the frame's uploads in both arms) one frame in flight +0.1% (f12) and +1.0%
-    //     (tm-mean), three in flight +0.1% and -0.1%, each inside -4.4..+3.5% round to round. On Metal owed (from
-    //     the mini), three in flight only: with one in flight the arms' upload paths differ (the frame writes its
-    //     uniforms in place when nothing is in flight, else stages them, and the timestamp arm's first submission is
-    //     more often still running), so that difference is not the timestamps alone;
-    //   a pair around each short pass (0.08 to 0.24 ms each): on Metal (an Apple M1 Max under other load) 14 to 21 us
-    //     of GPU time a timestamp, +17 to +40% over 9 or 30 such passes.
+    //     (tm-mean), three in flight +0.1% and -0.1%, each inside -4.4..+3.5% round to round. On Metal (the mini,
+    //     an Apple M2 Pro, load 3-5, 4 rounds) three in flight +0.2% (f12) and +0.7% (tm-mean), each inside
+    //     +0.0..+0.8%, the arms staging alike (0.97 and 1.00 a frame). With one in flight Metal has no figure: the
+    //     arms' upload paths differ (the frame writes its uniforms in place when nothing is in flight, else stages
+    //     them, and the timestamp arm's first submission is more often still running; 0.53-0.79 against 0.00 a
+    //     frame), so that difference is not the timestamps alone;
+    //   a pair around each short pass (0.08 to 0.24 ms each), on Metal: on the mini (an Apple M2 Pro, load 3) 1.8 to
+    //     5.6 us of GPU time a timestamp, +3.2 to +8.3% over 9 or 30 such passes; on an Apple M1 Max under other load
+    //     14 to 21 us, +17 to +40%.
     virtual uint32_t writeTimestamp() = 0;
 
     // The native seam: a pass recorded with the backend's own API, which declares what it touches (null and an error
