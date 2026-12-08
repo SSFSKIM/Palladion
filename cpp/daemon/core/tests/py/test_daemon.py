@@ -198,11 +198,23 @@ def test_the_build_id_names_the_bytes_beside_the_client_at_each_call(rt):
     exe = rt.dir / "palladiond-x"
     shutil.copy2(DAEMON, exe)
     assert build_id_of(exe) == build_id_of(DAEMON)
-    # Replaced in place by other bytes of the same size, with its mtime put back.
+    # Replaced by other bytes under the same name, with its mtime put back. The new bytes
+    # go to a new file renamed over the old: macOS may kill an exec of a signed image that
+    # was rewritten in place after it ran. It also runs an image only with a valid
+    # signature, so there the other bytes are a new ad hoc signature under another
+    # identifier; elsewhere one byte is appended.
     before = exe.stat()
-    with open(exe, "r+b") as f:
-        f.seek(0, os.SEEK_END)
-        f.write(b"B")
+    other = rt.dir / "palladiond-x.new"
+    shutil.copyfile(exe, other)
+    if sys.platform == "darwin":
+        subprocess.run(["codesign", "--force", "--sign", "-", "--identifier", "pld.test.other-bytes", str(other)],
+                       check=True, capture_output=True)
+    else:
+        with open(other, "ab") as f:
+            f.write(b"B")
+    assert other.read_bytes() != exe.read_bytes()
+    other.chmod(before.st_mode)
+    os.replace(other, exe)
     os.utime(exe, ns=(before.st_atime_ns, before.st_mtime_ns))
     assert build_id_of(exe) != build_id_of(DAEMON)
 

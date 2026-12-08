@@ -19,6 +19,7 @@ mod css;
 mod emitter;
 pub mod ffi;
 mod frame;
+mod boxtree;
 mod layout;
 mod math;
 pub mod outline;
@@ -91,13 +92,18 @@ pub enum Leaf<'a> {
 
 /// A node of a layout tree. Node 0 is the root; every other node names an earlier
 /// node as its parent, and children are ordered as they appear.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct LayoutNode<'a> {
     pub parent: Option<usize>,
     /// CSS declarations (`ffi`'s header lists the supported subset); lengths in em.
     pub style: &'a str,
     /// The content of a leaf; `None` for a container.
     pub leaf: Option<Leaf<'a>>,
+    /// A leaf's em in the tree's em (`None`: the tree's): Y6's `PLD_TS_NODE_SCALE`.
+    pub scale: Option<f32>,
+    /// A sized box's first baseline, in em below its border box's top: Y6's
+    /// `PLD_TS_NODE_BASELINE`.
+    pub baseline: Option<f32>,
 }
 
 #[derive(Debug, Clone)]
@@ -157,7 +163,9 @@ pub struct LayoutBox {
     /// Left edge of the content box (inside padding and border): a leaf's content origin
     /// sits at (`content_left`, `top + baseline`).
     pub content_left: f32,
-    /// The first baseline below `top`; NaN when the node contains no text.
+    /// The first baseline below `top`: a leaf's content's, a sized box's stated one, a
+    /// container's as its layout computed it (CSS's rule, Y6's `PldTsLayoutBox`); NaN
+    /// when there is none.
     pub baseline: f32,
     /// A leaf's content, typeset at the leaf's solved width.
     pub content: Option<Content>,
