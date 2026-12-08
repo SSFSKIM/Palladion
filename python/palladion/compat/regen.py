@@ -170,7 +170,7 @@ def generate() -> list[Row]:
             return [O.ATTRIBUTE_RECEIVER[n]]
         classes = sorted({c for o in owned if (c := C.receiver_class(o)) is not None})
         if classes:
-            return [f"class:{classes[0]}"]
+            return [f"class:{c}" for c in classes]
         if family in O.FAMILY_RECEIVER:
             return [O.FAMILY_RECEIVER[family]]
         idiom_owners = sorted((o for o in owned if o in C.idioms), key=lambda o: (o.startswith("OpenGL"), o))

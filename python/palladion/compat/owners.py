@@ -149,10 +149,19 @@ ATTRIBUTE_RECEIVER = {
     "run_time": "Animation", "rate_func": "Animation", "lag_ratio": "Animation", "path_arc": "Animation",
     "path_func": "Animation", "mobject": "Animation", "starting_mobject": "Animation",
 }
-# The access a name's row checks where the release's owners do not say it: Manim's
+# The access a name's row checks where the release's method owners do not say it: Manim's
 # `.points` is read freely on a static path (classification-vocabulary.txt:18), so its
 # row is the write.
-ACCESS = {"points": "set"}
+ACCESS = {
+    "points": "set",
+    # Properties of the pinned release's classes (read from its classes once; usage.json
+    # lists them among methods), and `submobjects`, an attribute: read, not called.
+    **dict.fromkeys(["always", "animate", "aspect_ratio", "background_color", "background_opacity", "base",
+                     "camera", "color", "depth", "fill_color", "font_size", "frame_center", "frame_height",
+                     "frame_width", "hash_seed", "height", "length", "n_points_per_curve", "path_arc",
+                     "path_func", "run_time", "side_length", "stroke_color", "time", "tip_angle", "tip_point",
+                     "vector", "width", "submobjects"], "get"),
+}
 # Where a family's names are written when the release gives no class.
 FAMILY_RECEIVER = {
     "points": "Mobject", "state": "Mobject", "updaters": "Mobject",

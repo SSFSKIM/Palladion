@@ -21,6 +21,9 @@ constructor needs arguments needs a `SAMPLES` entry. A child that lands leaves `
 
 from __future__ import annotations
 
+import inspect
+
+import numpy as np
 import pytest
 
 import palladion
@@ -44,6 +47,47 @@ SAMPLES = {
 _MISSING = object()
 
 
+def _path() -> VMobject:
+    return VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0), (1, 1, 0)])
+
+
+def _family() -> VMobject:
+    """A path with two member paths: what the `group` family's methods act on."""
+    return _path().add(_path().shift((0, 2, 0)), _path().shift((2, 0, 0)))
+
+
+def _scene_replace(method):
+    a = _path()
+    method.__self__.add(a)
+    method(a, _path())
+
+
+# A sample argument for a method's required parameter, by its name (a `call` row calls
+# its method with these; a parameter with a default is left out).
+_P, _Q = (2.0, 1.0, 0.0), (3.0, 2.0, 0.0)
+ARGUMENTS = {
+    **dict.fromkeys(["mobject", "old_mobject", "new_mobject", "point_or_mobject", "mobject_or_point", "vmobject",
+                     "vectorized_mobject", "new_submob"], _path),
+    **dict.fromkeys(["value", "width", "height", "depth", "x", "y", "z", "factor", "scale_factor"], lambda: 2.0),
+    **dict.fromkeys(["point", "anchor", "handle", "handle1", "start", "p0"], lambda: np.array(_P)),
+    **dict.fromkeys(["handle2", "end", "p1"], lambda: np.array(_Q)),
+    **dict.fromkeys(["count", "n", "n_rows", "n_cols", "z_index_value"], lambda: 2),
+    "direction": lambda: np.array((1.0, 0.0, 0.0)), "points": lambda: [(0, 0, 0), (1, 0, 0), (1, 1, 0)],
+    "angle": lambda: 0.3, "dim": lambda: 0, "alpha": lambda: 0.5, "a": lambda: 0.2, "b": lambda: 0.7,
+    "opacity": lambda: 0.5, "color": lambda: palladion.RED, "index": lambda: 0, "cap_style": lambda: "round",
+    "function": lambda: (lambda p: p), "matrix": lambda: np.identity(3),
+}
+# A method whose samples by parameter name do not fit it, by receiver and name.
+CALLS = {
+    "Mobject.apply_complex_function": lambda m: m(lambda z: z * (1 + 0.5j)),
+    "Mobject.shift": lambda m: m(np.array((1.0, 0.0, 0.0))),
+    "Mobject.set_color_by_gradient": lambda m: m(palladion.RED, palladion.BLUE),
+    "Mobject.set_submobject_colors_by_gradient": lambda m: m(palladion.RED, palladion.BLUE),
+    "Mobject.proportion_from_point": lambda m: m(np.array((1.0, 0.5, 0.0))),
+    "Scene.replace": _scene_replace,
+}
+
+
 def _construct(name: str):
     target = getattr(palladion, name)
     if name in SAMPLES:
@@ -54,7 +98,7 @@ def _construct(name: str):
 def _instance(receiver: str):
     """The object a receiver's names are read on, or _MISSING while it is not built."""
     if receiver == "Mobject":
-        return VMobject()
+        return _family()
     if receiver == "Scene":
         return Scene()
     if receiver == "Animation":
@@ -125,8 +169,12 @@ def test_row(row):
         _construct(row.counterpart)
     elif row.check == "call":
         _construct(row.counterpart)
-    elif row.check in ("name", "has"):
+    elif row.check == "name":
         pass  # the place exists (`_missing`)
+    elif row.check == "has" and row.access == "call":
+        _call(row)
+    elif row.check == "has":
+        getattr(_instance(row.receiver), row.name)
     elif row.check == "bare":
         _assert_raises(_op(row), row.form[:40])
         palladion.Mobject(VMobject().node)  # Mobject(node) stays the wrapper (design ruling D, M2)
@@ -143,6 +191,30 @@ def test_row(row):
         getattr(_instance(row.receiver), row.name)
 
 
+def _call(row) -> None:
+    """A `call` row: the name is a method at its receiver, and a call with samples runs.
+    A method the SDK has under the name but declares not built yet (NotImplementedError
+    naming a pending child) is reported xfailed with that message."""
+    method = getattr(_instance(row.receiver), row.name)
+    assert callable(method), f"{row.where}: {row.receiver}.{row.name} is not a method"
+    if f"{row.receiver}.{row.name}" in CALLS:
+        return CALLS[f"{row.receiver}.{row.name}"](method)
+    args = []
+    for p in inspect.signature(method).parameters.values():
+        if p.default is not p.empty or p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD, p.KEYWORD_ONLY):
+            continue
+        assert p.name in ARGUMENTS, f"{row.where}: no sample for {row.name}'s parameter {p.name!r} (ARGUMENTS)"
+        args.append(ARGUMENTS[p.name]())
+    try:
+        result = method(*args)
+    except NotImplementedError as e:
+        if "not in the package yet" in str(e) or any(child in str(e) for child in PENDING):
+            pytest.xfail(f"declared not built: {e}")
+        raise
+    if inspect.isgenerator(result):
+        list(result)
+
+
 def _assert_raises(op, form: str = "") -> None:
     with pytest.raises(DiagnosticError) as info:
         op()
@@ -156,3 +228,17 @@ def test_run_is_the_packages_own_name():
     """`run` (C1's entry point, which `palladion/__init__.py` exports beside the
     vocabulary) is no row of the table: Manim has no such name."""
     assert all(r.name != "run" for r in ROWS)
+
+
+def test_a_call_row_fails_when_its_method_is_not_a_method(monkeypatch):
+    row = next(r for r in ROWS if r.receiver == "Mobject" and r.name == "get_center")
+    assert row.check == "has" and row.access == "call"
+    test_row(row)
+    monkeypatch.setattr(VMobject, "get_center", 0)
+    with pytest.raises(AssertionError, match="is not a method"):
+        test_row(row)
+
+
+def test_a_name_on_several_classes_has_a_row_at_each():
+    rows = {(r.receiver, r.child) for r in ROWS if r.name == "get_mobject_parts"}
+    assert {("class:TransformMatchingShapes", "V5"), ("class:TransformMatchingTex", "V6")} <= rows
