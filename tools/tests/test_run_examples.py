@@ -65,3 +65,19 @@ def test_artifacts_over_the_cap_fail_the_job(tmp_path):
     p = run(script, tmp_path / "out", tmp_path, PLD_PLDN_BYTES=str(65 * 2**20))
     assert p.returncode == 1 and "exceed the cap" in p.stdout, p.stdout
     assert list((tmp_path / "scratch").iterdir()), "a failed job removed its scratch directory"
+
+
+def test_a_scene_with_picks_has_them_checked_and_their_outcome_kept(tmp_path):
+    # A stand-in for examples/tools/picks.py: writes the outcome into the run and exits PLD_PICKS_EXIT.
+    script = layout(tmp_path, "one\n")
+    (tmp_path / "examples" / "one" / "picks.json").write_text('{"picks": []}')
+    (tmp_path / "examples" / "tools").mkdir()
+    (tmp_path / "examples" / "tools" / "picks.py").write_text(
+        "import os, sys\nfrom pathlib import Path\n"
+        "(Path(sys.argv[1]) / 'picks.json').write_text('{\"checked\": true}')\n"
+        "sys.exit(int(os.environ.get('PLD_PICKS_EXIT', '0')))\n")
+    out = tmp_path / "out"
+    assert run(script, out, tmp_path).returncode == 0
+    assert (out / "one" / "picks.json").read_text() == '{"checked": true}'
+    p = run(script, tmp_path / "out2", tmp_path, PLD_PICKS_EXIT="1")
+    assert p.returncode == 1 and "FAILED one" in p.stdout, p.stdout

@@ -45,6 +45,7 @@ def test_an_output_inside_examples_is_refused_before_anything_is_emptied(tmp_pat
     tools = tmp_path / "examples" / "tools"
     tools.mkdir(parents=True)
     (tools / SCRIPT.name).write_text(SCRIPT.read_text())
+    (tools / "picks.py").write_text((SCRIPT.parent / "picks.py").read_text())  # which the script imports
     scene = tmp_path / "examples" / "walking_skeleton"
     scene.mkdir()
     (scene / "scene.py").write_text("")

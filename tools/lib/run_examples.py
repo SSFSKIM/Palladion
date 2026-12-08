@@ -7,7 +7,8 @@ script; the script runs as
 The run's output goes to a scratch directory on the host, never to `--out`: the gate fetches
 `--out` from every host, and raw frames (about 8 MiB each at 1080p) have no reader there.
 `--out/<dir>` keeps what a reader needs: the run's report, lint, layout dump, package, contact
-sheet and frame manifest. A scratch directory is removed once the whole job, size cap included,
+sheet and frame manifest. A scene whose directory holds picks.json has its entity-id checks run
+on the result (`examples/tools/picks.py`), their outcome kept as picks.json. A scratch directory is removed once the whole job, size cap included,
 has passed; on a failure it is kept, its path printed before the scene runs. An `--out` over
 ARTIFACT_CAP fails the job, so the artifacts cannot grow back unnoticed.
 """
@@ -22,7 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 ARTIFACT_CAP = 64 * 2**20  # bytes --out may hold when the job ends
-KEPT = ("report.json", "requests.json", "frames.json", "*.pldn", "*.lint.json", "*.layout.json", "*.sheet.png",
+KEPT = ("report.json", "requests.json", "frames.json", "picks.json", "*.pldn", "*.lint.json", "*.layout.json", "*.sheet.png",
         "*.sheet.png.json")  # of a run's output directory; never a raw frame
 
 
@@ -67,6 +68,11 @@ def main() -> int:
         print("examples: $ " + shlex.join(cmd), flush=True)
         if not script.is_file() or subprocess.run(cmd, cwd=ROOT).returncode != 0:
             failed.append(name)
+        elif (ROOT / "examples" / name / "picks.json").is_file():
+            picks = [sys.executable, str(ROOT / "examples/tools/picks.py"), str(run),
+                     str(ROOT / "examples" / name / "picks.json")]
+            if subprocess.run(picks, cwd=ROOT).returncode != 0:
+                failed.append(name)
         keep(run, out_root / name)
     size = artifact_bytes(out_root) if out_root.exists() else 0
     print(f"examples: {len(listed) - len(failed)} of {len(listed)} scenes passed; "
