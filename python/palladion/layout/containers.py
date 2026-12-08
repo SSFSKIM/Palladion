@@ -100,7 +100,10 @@ class _Container(LayoutOwner):
                                  f"that builds {measure.label(c.node)} ends: {_CASE.reactive}.")
 
     def _box(self, node, subject: str) -> measure.LayoutBox:
-        return measure.solve(self, subject)[id(node)]
+        b = measure.solve(self, subject).get(id(node))
+        if b is None:  # out of the flow, or inside a container that is
+            raise measure.out_of_flow(node, subject)
+        return b
 
     def _member_read(self, member: Mobject) -> None:
         """Before a read evaluates `member`'s own geometry (V3's hook, asked up the chain):

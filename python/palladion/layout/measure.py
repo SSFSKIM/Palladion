@@ -15,9 +15,12 @@ has them, in units. A leaf is either a typeset item (its `TypesetRequest` and it
 units per em: the provider typesets it) or a box `(width, height, origin_x, origin_y)`:
 its rest extent, before its own transform, and where its local origin falls from the
 box's top-left corner (x right, y down). A path item's box is the bounds of its control
-points, strokes not included, as the build's layout stage takes it. The members the
-schema adds in M2 (a container's size, tracks and areas; an item's growth, basis,
-alignment and placement) are fields added to these classes with absent defaults.
+points, strokes not included, as the build's layout stage takes it. The request carries
+every member that changes a box: a container's own (its size, a grid's tracks, areas,
+padding and alignment), and what an item states (`ItemLayout`: its growth, shrink,
+basis, alignment, placement and own size; None when it states nothing). An item out of
+the flow has no slot and is not in the request: a read of it, or of anything inside it,
+is refused.
 
 **The answer** is one `LayoutBox` per node, in the request's order: `(x0, y0, x1, y1,
 origin_x, origin_y, baseline)` in the parent container's local coordinates, units, y up,
@@ -25,17 +28,21 @@ where `origin` is where the node's local origin goes (the package's `LayoutBox`)
 root's box is centred on its own origin.
 
 What has no one answer is refused, naming the item: a kind of item the request cannot
-describe, and a container whose sized inputs are expressions (its layout differs from
-frame to frame, so the read is the engine's: `item.live`).
+describe, a container or item whose sized inputs are expressions (its layout differs from
+frame to frame, so the read is the engine's: `item.live`), and an item out of the flow.
+
+The request is the base state's: a key pose declared on the timeline (`.animate` on a
+container) changes what the engine draws from its time on, never what Python reads.
 """
 
 from __future__ import annotations
 
 import weakref
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from typing import NamedTuple
 
-from palladion.core import Equation, Flex, Grid, Node, Path, Text
+from palladion.core import Equation, Flex, Grid, GridTrack, Node, Path, Text
+from palladion.core.nodes import ITEM_ALIGN
 from palladion.expr import Expr
 from palladion.ir import schema_fb as fb
 from palladion.mobject.membership import owner_of, reachable
@@ -44,7 +51,7 @@ from palladion.mobject.values import fold
 
 _CONTAINERS = (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
 _NAMES = {k: {v: n for n, v in table.items()} for k, table in
-          (("direction", Flex.DIRECTIONS), ("align", Flex.ALIGN), ("justify", Flex.JUSTIFY))}
+          (("direction", Flex.DIRECTIONS), ("align", Flex.ALIGN), ("justify", Flex.JUSTIFY), ("item", ITEM_ALIGN))}
 
 
 @dataclass(frozen=True)
@@ -57,16 +64,47 @@ class FlexLayout:
     justify: str = "start"
     gap: float = 0.0
     padding: float = 0.0
+    width: float | None = None  # None: sized to its items
+    height: float | None = None
 
 
 @dataclass(frozen=True)
 class GridLayout:
-    """A grid container's members, as the core `Grid` has them (lengths in units)."""
+    """A grid container's members, as the core `Grid` has them (lengths in units). Tracks,
+    when given, are the tracks, and `columns`/`rows` are their count."""
 
     columns: int = 1
     rows: int = 0
     column_gap: float = 0.0
     row_gap: float = 0.0
+    width: float | None = None
+    height: float | None = None
+    padding: float | None = None
+    column_tracks: tuple[GridTrack, ...] | None = None
+    row_tracks: tuple[GridTrack, ...] | None = None
+    areas: tuple[str, ...] | None = None
+    align: str = "start"
+    justify_items: str = "start"
+
+
+@dataclass(frozen=True)
+class ItemLayout:
+    """What an item in the flow states (package.fbs LayoutItem), lengths in units; the
+    schema's defaults where it states nothing."""
+
+    order: int = 0
+    grow: float = 0.0
+    shrink: float = 0.0
+    basis: float | None = None  # None: auto
+    align_self: str = "auto"
+    justify_self: str = "auto"
+    area: str | None = None
+    column: int = 0
+    row: int = 0
+    column_span: int = 1
+    row_span: int = 1
+    width: float | None = None  # None: its content's size
+    height: float | None = None
 
 
 @dataclass(frozen=True)
@@ -79,6 +117,7 @@ class LayoutNode:
     typeset: TypesetRequest | None = None
     em: float | None = None
     box: tuple[float, float, float, float] | None = None
+    item: ItemLayout | None = None  # what it states as an item of its parent; None: nothing
 
     def __post_init__(self) -> None:
         if (self.container is not None) + (self.typeset is not None) + (self.box is not None) != 1:
@@ -94,19 +133,21 @@ class LayoutRequest:
     nodes: tuple[LayoutNode, ...]
 
     def __str__(self) -> str:
+        def stated(x) -> str:
+            """The members `x` states off its class's defaults."""
+            return "".join(f", {f.name} {getattr(x, f.name)!r}" for f in fields(x)
+                           if getattr(x, f.name) != f.default)
+
         def show(i: int) -> str:
             n = self.nodes[i]
+            item = "" if n.item is None else f" as item({stated(n.item)[2:]})"
             if n.box is not None:
-                return f"box {n.box[0]:g}x{n.box[1]:g}"
+                return f"box {n.box[0]:g}x{n.box[1]:g}{item}"
             if n.typeset is not None:
-                return f"{n.typeset.kind} {n.typeset.source!r}"
+                return f"{n.typeset.kind} {n.typeset.source!r}{item}"
             c = n.container
-            if isinstance(c, FlexLayout):
-                head = f"flex({c.direction}, gap {c.gap:g}, padding {c.padding:g})"
-            else:
-                head = f"grid({c.columns}x{c.rows}, gaps {c.column_gap:g} {c.row_gap:g})"
             kids = [show(k) for k, m in enumerate(self.nodes) if m.parent == i]
-            return f"{head}[{', '.join(kids)}]"
+            return f"{type(c).__name__.removesuffix('Layout').lower()}({stated(c)[2:]}){item}[{', '.join(kids)}]"
 
         return show(0)
 
@@ -141,14 +182,44 @@ def chain(container) -> list:
     return out
 
 
-def _length(node: Node, name: str) -> float:
-    v = fold(getattr(node, name)[0])
+def _length(node: Node, name: str, value=None, whose: str = "its") -> float | None:
+    """A length member of `node` (`value` when given: an item's) as a number; None when
+    absent; refused when it is an expression."""
+    v = getattr(node, name) if value is None else value
+    if v is None:
+        return None
+    v = fold(v[0])
     if isinstance(v, Expr):
-        raise TypeError(f"{label(node)}: its {name} is an expression, so its layout changes as the expression does "
-                        "and Python has no one layout to read: read the item through the engine instead, as "
+        raise TypeError(f"{label(node)}: {whose} {name} is an expression, so its layout changes as the expression "
+                        "does and Python has no one layout to read: read the item through the engine instead, as "
                         "`item.live` (and `a.always.next_to(item, ...)` to follow it), which the layout places on "
                         "every frame")
     return float(v)
+
+
+def flowing(n: Node) -> bool:
+    """Whether the node is in its container's flow on the base."""
+    return n.layout_item is None or n.layout_item.get("in_flow", True)
+
+
+_ITEM_LENGTHS = ("basis", "width", "height")
+
+
+def _item(n: Node) -> ItemLayout | None:
+    """What `n` states as an item, in the request's terms; None when it states nothing but
+    its place in the flow."""
+    stated = {k: v for k, v in (n.layout_item or {}).items() if k != "in_flow"}
+    if not stated:
+        return None
+    out = {}
+    for k, v in stated.items():
+        if k in _ITEM_LENGTHS:
+            out[k] = _length(n, k, v, "its item member")
+        elif k in ("align_self", "justify_self"):
+            out[k] = _NAMES["item"][v]
+        else:
+            out[k] = v
+    return ItemLayout(**out)
 
 
 def _node_request(n: Node) -> TypesetRequest:
@@ -178,17 +249,20 @@ def _describe(root) -> tuple[LayoutRequest, list[Node]]:
         me = len(out)
         nodes.append(n)
         out.append(None)  # its place, before its subtree
+        item = None if parent is None else _item(n)
         if isinstance(n, Flex):
             out[me] = LayoutNode(parent, container=FlexLayout(
                 _NAMES["direction"][n.direction], n.wrap, _NAMES["align"][n.align], _NAMES["justify"][n.justify],
-                _length(n, "gap"), _length(n, "padding")))
+                _length(n, "gap"), _length(n, "padding"), _length(n, "width"), _length(n, "height")), item=item)
         elif isinstance(n, Grid):
             out[me] = LayoutNode(parent, container=GridLayout(
-                n.columns, n.rows, _length(n, "column_gap"), _length(n, "row_gap")))
+                n.columns, n.rows, _length(n, "column_gap"), _length(n, "row_gap"), _length(n, "width"),
+                _length(n, "height"), _length(n, "padding"), n.column_tracks, n.row_tracks, n.areas,
+                _NAMES["align"][n.align or 0], _NAMES["align"][n.justify_items or 0]), item=item)
         elif isinstance(n, (Equation, Text)):
             h = typeset_handles().get(id(n))
             out[me] = LayoutNode(parent, typeset=_node_request(n) if h is None else h._request(),
-                                 em=float(n.style.font_size))
+                                 em=float(n.style.font_size), item=item)
         elif isinstance(n, Path):
             p = n.points.reshape(-1, 2)
             if len(p):
@@ -196,17 +270,31 @@ def _describe(root) -> tuple[LayoutRequest, list[Node]]:
                 box = (float(x1 - x0), float(y1 - y0), float(-x0), float(y1))
             else:
                 box = (0.0, 0.0, 0.0, 0.0)
-            out[me] = LayoutNode(parent, box=box)
+            out[me] = LayoutNode(parent, box=box, item=item)
         else:
             raise TypeError(f"{label(n)}, an item of {label(container)}, is not one the layout can measure: a layout "
                             "item is a text, an equation, a path, or a flex or grid container; put it in one of "
                             "those forms, or place it by its transform outside the container")
         if out[me].container is not None:
             for c in n.children:
-                visit(c, me, n)
+                if flowing(c):  # out of the flow: no slot, so not asked for
+                    visit(c, me, n)
 
     visit(root.node, None, None)
     return LayoutRequest(tuple(out)), nodes
+
+
+def out_of_flow(node: Node, subject: str) -> TypeError:
+    """The refusal of a read of `node` when it, or a container it is inside, is out of the
+    flow: it has no slot, so the layout gives no place for Python to read."""
+    n = node
+    while n.parent is not None and flowing(n):
+        n = n.parent
+    inside = "" if n is node else f", and {label(node)} is inside it"
+    return TypeError(f"reading {subject}: {label(n)} is out of the flow of {label(n.parent)}{inside}, so it has no "
+                     "slot in the layout and Python has no place to read: put it in the flow (`layout(item, "
+                     "in_flow=True)` on its container) and read it then, or read it through the engine, as "
+                     "`item.live`, which the layout places from the pose that puts it in the flow")
 
 
 def in_tree(container, root) -> bool:
@@ -290,5 +378,5 @@ class RecordedLayout(RecordedBoxes):
         return self.layouts[request]
 
 
-__all__ = ["FlexLayout", "GridLayout", "LayoutNode", "LayoutRequest", "LayoutBox", "RecordedLayout",
+__all__ = ["FlexLayout", "GridLayout", "ItemLayout", "LayoutNode", "LayoutRequest", "LayoutBox", "RecordedLayout",
            "layout_request"]
