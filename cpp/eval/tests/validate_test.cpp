@@ -431,6 +431,20 @@ TEST(Layout, EachMemberNotLaidOutYetIsRefusedByName) {
   }
 }
 
+/// A set naming only laid-out members is refused only for the pose itself: the walk of a set's members adds
+/// nothing once every member is laid out. Goes with the last two lines, when poses are laid out.
+TEST(Layout, ASetNamingOnlyLaidOutMembersIsRefusedOnlyForThePoseItself) {
+  LayoutPkg p;
+  S::FlexContainerT state;
+  state.width = constant(3);
+  state.gap = constant(1);
+  p.set(p.pose(1), 1, std::move(state), {5, 9});  // gap and width
+  const std::vector<std::string> m = messages(p.validate(), "SCHEMA_MEMBER_UNIMPLEMENTED");
+  ASSERT_EQ(m.size(), 1u);
+  EXPECT_TRUE(has(m, "Composition.layout_poses is not laid out yet")) << m[0];
+  EXPECT_FALSE(has(m, "FlexContainer.width"));
+}
+
 /// The structural checks run while the members are refused: each adds PACKAGE_INVALID beside the refusal.
 TEST(Layout, ASetNamesLiveMembersOfItsNodesKindInAscendingOrder) {
   auto invalid = [](LayoutPkg& p) { return messages(p.validate(), "PACKAGE_INVALID"); };
