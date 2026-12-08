@@ -40,9 +40,6 @@ def test_a_typeset_target_is_left_where_it_was() -> None:
         assert np.linalg.norm(brace.get_direction() - np.array([1.0, -1.0, 0.0]) / np.sqrt(2)) < 1e-9
 
 
-@pytest.mark.xfail(strict=True, reason="waits for V3's M4 (c3/v3-m4): a member of a rigid owner reads in "
-                                       "scene coordinates, and its copy keeps the place it was drawn at; "
-                                       "remove this mark when it is merged")
 def test_a_brace_on_a_member_of_a_shifted_owner_is_where_the_member_is_drawn() -> None:
     from palladion.mobject import InWorld
 

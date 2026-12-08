@@ -1,10 +1,11 @@
 """Manim CE 0.20.1's constants, by value (C3 AD1, AD4; owner V3).
 
-Ported from `manim/constants.py` of Manim CE 0.20.1 (MIT, licence in MANIM-LICENSE.txt
+Ported from `manim/constants.py` of Manim CE 0.20.1 (MIT: the licences of 3Blue1Brown
+and of the Manim Community developers, MANIM-LICENSE.txt and MANIM-LICENSE.community.txt
 beside this file): the names and values of the directions, buffers, angles and the
-default sizes a scene reads. Units are Manim's: the frame is 8 units high and 1 unit
-is 1 metre (root I3). Directions are numpy arrays, as in Manim, so `2 * UP + LEFT` is
-a point.
+default sizes a scene reads, unchanged; the module's other names are not taken. Units
+are Manim's: the frame is 8 units high and 1 unit is 1 metre (root I3). Directions are
+numpy arrays, as in Manim, so `2 * UP + LEFT` is a point.
 """
 
 from __future__ import annotations

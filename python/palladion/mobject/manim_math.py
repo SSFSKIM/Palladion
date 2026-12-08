@@ -1,15 +1,16 @@
 """Manim's point arithmetic, ported (C3 AD1, AD4: the same result needs the same arithmetic).
 
-Ported from Manim CE 0.20.1 (MIT, licence in MANIM-LICENSE.txt beside this file):
+Ported from Manim CE 0.20.1 (MIT: the licences of 3Blue1Brown and of the Manim Community
+developers, MANIM-LICENSE.txt and MANIM-LICENSE.community.txt beside this file):
 `manim/utils/bezier.py` (`bezier`, `partial_bezier_points`, `subdivide_bezier`,
 `bezier_remap`, `interpolate`, `integer_interpolate`, the smooth-handle solvers,
 `is_closed`, `proportions_along_bezier_curve_for_point`), `manim/utils/space_ops.py`
-(`normalize`, `rotation_matrix`, `angle_between_vectors`, `rotate_vector`,
-`shoelace`), `manim/utils/iterables.py` (`make_even`, `remove_list_redundancies`,
-`list_update`) and `manim/utils/color/core.py` (`color_gradient`,
-`interpolate_color`), operation for operation. `rotation_matrix` goes through
-SciPy's `Rotation.from_rotvec(...).as_matrix()` in Manim; its quaternion arithmetic
-is written out here, so SciPy is not a dependency.
+(`normalize`, `rotation_matrix`, `angle_between_vectors`, `rotate_vector`, `shoelace`),
+`manim/utils/iterables.py` (`make_even`, `remove_list_redundancies`, `list_update`) and
+`manim/utils/color/core.py` (`color_gradient`, `interpolate_color`), operation for
+operation. `rotation_matrix` goes through SciPy's
+`Rotation.from_rotvec(...).as_matrix()` in Manim; its quaternion arithmetic is written
+out here, so SciPy is not a dependency.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from functools import reduce
 import numpy as np
 
 OUT = np.array((0.0, 0.0, 1.0))
+DOWN = np.array((0.0, -1.0, 0.0))
 
 
 # -- space_ops -------------------------------------------------------------------------
@@ -59,6 +61,30 @@ def rotate_vector(vector, angle: float, axis=OUT) -> np.ndarray:
     if len(vector) == 2:
         vector = np.append(vector, 0)
     return rotation_matrix(angle, axis) @ vector
+
+
+def get_unit_normal(v1, v2, tol: float = 1e-6) -> np.ndarray:
+    """Manim's `space_ops.get_unit_normal`: the unit normal of two vectors, with its
+    fallbacks for null and aligned ones."""
+    v1, v2 = np.asarray(v1), np.asarray(v2)
+    div1, div2 = max(np.abs(v1)), max(np.abs(v2))
+    if div1 == 0.0:
+        if div2 == 0.0:
+            return DOWN.copy()
+        u = v2 / div2
+    elif div2 == 0.0:
+        u = v1 / div1
+    else:
+        u1, u2 = v1 / div1, v2 / div2
+        cp = np.cross(u1, u2)
+        cp_norm = np.sqrt(np.dot(cp, cp))
+        if cp_norm > tol:
+            return cp / cp_norm
+        u = u1
+    if abs(u[0]) < tol and abs(u[1]) < tol:
+        return DOWN.copy()
+    cp = np.array([-u[0] * u[2], -u[1] * u[2], u[0] * u[0] + u[1] * u[1]])
+    return cp / np.sqrt(np.dot(cp, cp))
 
 
 def shoelace(x_y) -> float:
