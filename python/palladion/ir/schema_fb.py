@@ -2106,8 +2106,8 @@ class LayoutItem(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
-    # CSS flex-shrink. The default is 0, where CSS has 1: an item keeps its size
-    # unless told.
+    # CSS flex-shrink; finite, >= 0. The default is 0, where CSS has 1: an item keeps
+    # its size unless told.
     # LayoutItem
     def Shrink(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
@@ -2567,8 +2567,11 @@ class GridContainer(object):
             return obj
         return None
 
-    # The tracks. Absent `column_tracks`: `columns` tracks of Auto. Absent
-    # `row_tracks`: `rows` tracks of Auto, further rows implicit.
+    # The tracks. Absent or empty `column_tracks`: `columns` tracks of Auto. Absent or
+    # empty `row_tracks`: `rows` tracks of Auto. Tracks that are present are the
+    # stated tracks of their axis, and its count (`columns`, `rows`) is unread. An item
+    # placed, or an area named, beyond the stated tracks of an axis adds tracks of Auto
+    # there (CSS's implicit tracks).
     # GridContainer
     def ColumnTracks(self, j):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
@@ -5685,34 +5688,17 @@ def TypesetResultEnd(builder):
 # a node has at most one box per frame. `origin`, `min`, `max` and `baseline` are in
 # the parent container's local coordinates, scene units, y up. `origin` is where
 # the node's local origin sits (a leaf's content origin, which `min` cannot give
-# when the leaf has padding). Evaluation reads `origin` and requires it.
-#
-# `min` and `max` are the border box of the node's extent under its measured linear
-# part, R * Rz(angle) * S in PropertyId's composition order. Each of Rotation, Angle
-# and Scale is taken at its base value where that value's binding time is Constant,
-# and as the identity otherwise. The extent is projected onto the container's plane
-# (its x and y), as Manim's `arrange` reads a 3D box. Translation is never measured:
-# a base translation offsets the node from its slot. So the drawn extent is
-# [min, max] moved by the node's translation while no clip acts on Rotation, Angle or
-# Scale and their base values are constant; otherwise the dump and lint take bounds
-# from the evaluated scene.
-#
-# A Text or Equation is a typeset leaf of the layout, set at its own scale and, a
-# Text, wrapped at its solved width, when Rotation and Angle measure as the identity
-# and Scale as x = y, positive and within the typesetting interface's range (2^-16
-# to 2^16). Under any other measured linear part (a turn, a stretch, a mirror, a
-# scale out of that range) it is a sized box: set alone, at its LayoutItem.width when
-# it states one and on one line otherwise, and placed by the box of its transformed
-# extent. `baseline` is the first baseline of a typeset leaf, and min.y, the bottom
-# edge, for a box with no baseline of its own.
+# when the leaf has padding); `min` and `max` are the border box at rest, before
+# the node's authored transform, so a rotated or scaled node's drawn extent is not
+# [min, max] (the dump and lint take bounds from the evaluated scene). Evaluation
+# reads `origin` and requires it.
 #
 # The box in force at a time is the node's box with the greatest `frame` at or
 # before the time's frame; before its first key pose the first applies, so
 # evaluation is defined at every time. Poses are not interpolated. A node's world
 # transform composes its parent's world transform, a translation by `origin`, then
 # the node's authored transform about its local origin. A node with no box is
-# placed by its authored transform alone. Where a LayoutTravel of the node covers the
-# time, the travel gives the translation in place of the box's `origin`.
+# placed by its authored transform alone.
 class LayoutBox(object):
     __slots__ = ['_tab']
 
