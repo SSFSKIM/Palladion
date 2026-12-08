@@ -83,7 +83,8 @@ constexpr LowerRow kRows[] = {
      "a mod b as the operation table's sign rule: q = floor(a / b), p = a - b q (a where b is infinite, NaN where "
      "a is too), b added where p is nonzero and its sign is not b's, a zero given b's sign; tangent a' - k b', k = q "
      "less 1 where b was added. Not GLSL's mod or Metal's fmod (x - y floor or trunc(x / y), no sign step); "
-     "inexact for large quotients, which the operation table's f32 bound covers"},
+     "the CPU value is fmod's (exact for operands of one sign) and this is not: within ea + k eb + u (2|a| + (3k + 1)|b|), a period "
+     "more near a multiple, unbounded past a quotient of 2^22 (the operation table's f32 rule)"},
 };
 
 }  // namespace

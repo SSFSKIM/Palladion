@@ -453,7 +453,22 @@ TEST(Intervals, ModIsExactBetweenMultiples) {
   EXPECT_TRUE(exact(over(mod(x, b.constant(1)), -0.0, 0.5), 0, 0.5));   // ends at a multiple, from its side
   EXPECT_TRUE(over(mod(x, b.constant(1)), -0.5, -0.0).may_jump);         // reaches zero from below: 0.5 .. 1, then 0
   EXPECT_TRUE(exact(over(mod(x, b.constant(-1)), -0.5, 0.0), -0.5, 0));  // the other side, for b < 0
-  EXPECT_TRUE(exact(over(mod(x, b.constant(1)), 0x1p50 + 0.25, 0x1p50 + 0.5), 0.25, 0.5));  // a large quotient
+  EXPECT_TRUE(exact(over(mod(x, b.constant(1)), 0x1p48 + 0.25, 0x1p48 + 0.5), 0.25, 0.5));  // a large quotient
+  EXPECT_TRUE(over(mod(x, b.constant(1)), 0x1p50 + 0.25, 0x1p50 + 0.5).may_jump);  // past 2^50: a period
+  // Opposite signs: fmod + b rounds to b itself, which the enclosure holds.
+  EXPECT_TRUE(over(mod(x, b.constant(1)), -1e-20, -1e-21).contains(1.0));
+  EXPECT_TRUE(over(mod(x, b.constant(1)), -1e-20, 0.5).contains(1.0));
+  EXPECT_TRUE(over(mod(x, b.constant(-1)), 1e-21, 1e-20).contains(-1.0));
+  // Across a multiple that ends the box on the dividend's negative side: Python's
+  // remainder jumps from near b to 0 at -2 (fmod's -0.25 .. -0 does not).
+  const Interval wrap = over(mod(x, b.constant(2)), -2.25, -2);
+  EXPECT_TRUE(wrap.may_jump && wrap.contains(1.75) && wrap.contains(0));
+  // An infinite divisor: the dividend where the signs agree, the divisor where not.
+  EXPECT_TRUE(exact(over(mod(x, b.constant(INFINITY)), 1, 2), 1, 2));
+  EXPECT_TRUE(over(mod(x, b.constant(INFINITY)), -2, -1).is_point());
+  EXPECT_TRUE(over(mod(x, b.constant(INFINITY)), -1, 1).may_jump);
+  // A zero dividend over a divisor that keeps one sign is zero.
+  EXPECT_TRUE(exact(over(mod(b.constant(0), x + 1.0), 1, 2), 0, 0));
   // A varying divisor: 3 mod x = 3 - x while x is in (1.5, 3].
   EXPECT_TRUE(exact(over(mod(b.constant(3), x), 1.6, 2.9), 3 - 2.9, 3 - 1.6));
   EXPECT_TRUE(over(mod(b.constant(3), x), 1.4, 1.6).may_jump);

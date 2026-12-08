@@ -690,6 +690,9 @@ TEST(F32Bound, ModCoversItsKernelForm) {
       {"-x mod x^2 + 0.5", mod(-x, x * x + 0.5), 0.25, false},
       {"cancelled mod 0.25", mod(c, b.constant(0.25)), 0.25, false},
       {"1e6 x mod 0.1: quotients past 2^22", mod(1e6 * x, b.constant(0.1)), 1e-7, true},
+      // In f32 the dividend cancels to 0 at x = 7 (7 in f64): the quotient moves by 7
+      // periods, the tangent by 7 b'; the divisor reaches zero at 6.
+      {"((2^27 + x) - 2^27) mod (x - 6)", mod((b.constant(0x1p27) + x) - 0x1p27, x - 6.0), 1.0, true},
   };
   for (const Case& k : cases) {
     std::string error;
@@ -706,6 +709,10 @@ TEST(F32Bound, ModCoversItsKernelForm) {
         const double at[1] = {j * k.multiple * (1 + nudge)};
         checked += check_bound(b.graph, out, *p, 0, at, 1, unbounded, k.what);
       }
+    for (double extra : {7.0, 7.5, 9.0}) {
+      const double at[1] = {extra};
+      checked += check_bound(b.graph, out, *p, 0, at, 1, unbounded, k.what);
+    }
     if (k.may_be_unbounded) {
       EXPECT_GT(unbounded, 0) << k.what;
     } else {
@@ -713,6 +720,19 @@ TEST(F32Bound, ModCoversItsKernelForm) {
     }
     EXPECT_GT(checked, 0) << k.what;
   }
+  // Operands f32 holds whose product b q does not: -3 2^126 mod 2^127 is 2^126, while
+  // the kernel's b floor(a / b) is -2^128, an f32 overflow. No finite bound.
+  const E big = mod(b.constant(-0x3p126) + 0.0 * x, b.constant(0x1p127));
+  std::string error;
+  const std::uint32_t out[1] = {big.id};
+  auto p = Program::compile(b.graph, out, 1, 0, error);
+  ASSERT_TRUE(p) << error;
+  std::vector<Dual> v(1);
+  std::vector<Err> err(1);
+  const double at[1] = {0.5};
+  p->bound(Point{0, {}, at}, v, err);
+  EXPECT_EQ(v[0].v, 0x1p126);
+  EXPECT_TRUE(err[0].unbounded);
 }
 
 }  // namespace

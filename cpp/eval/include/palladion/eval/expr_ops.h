@@ -100,6 +100,13 @@ struct OpContext {
 /// 1 = nearbyint(x) + 1; Min and Max 1 = the first operand; Lt, Le, Eq 1 = true;
 /// Mod 1 = the value nearer zero, past the nearest multiple of the divisor, 0 = the
 /// value a period from it.
+///
+/// Mod's CPU value is fmod(a, b), exact where a and b share a sign; where fmod is nonzero
+/// with b's opposite sign, fmod + b, rounded once (so it can equal b: -1e-20 mod 1 is 1);
+/// a zero result takes b's sign; NaN for b = 0 or an infinite a (expr_ops.cpp). K8's
+/// f32 forms are not exact: they compute b's multiple from floor(a / b), within
+/// ea + k eb + u (2|a| + (3k + 1)|b|) (k a bound on the quotient), one period more near a
+/// multiple, and with no finite bound past a quotient of 2^22 (the row's f32 rule).
 struct Decision {
   int side = 0;
   double margin = 0;

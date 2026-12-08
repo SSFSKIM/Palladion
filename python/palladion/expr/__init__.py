@@ -326,18 +326,37 @@ def maximum(a, b) -> Expr: return _binary(Op.Max, a, b)
 
 def mod(a, b) -> Expr:
     """`a % b` as Python computes it on floats, which is NumPy's np.mod: the result has
-    the sign of `b` (ExprIR's Mod). A zero divisor gives NaN, as NumPy's does."""
+    the sign of `b` (ExprIR's Mod): fmod, exact where a and b share a sign, plus b rounded
+    once where they differ (-1e-20 % 1.0 is 1.0). A zero divisor gives NaN, as
+    NumPy's does: `float(c % 0.0)` of a constant is NaN where Python's float raises
+    ZeroDivisionError, a deliberate difference (the renderer has no exception to raise)."""
     return _binary(Op.Mod, a, b)
 
 
 def floor_divide(a, b) -> Expr:
     """`a // b` as Python computes it on floats (CPython's float_floor_div, NumPy's
-    npy_divmod), built from Mod and existing ops step by step, so a constant gives
-    Python's answer bit for bit (`1.0 // 0.1` is 9.0, where floor(1.0 / 0.1) is 10.0): the
-    quotient (a - fmod(a, b)) / b, less 1 where fmod's sign is not b's, snapped to the
-    nearest integer (halves down), a zero signed as a / b. A zero divisor gives a / b, as
-    NumPy's does."""
+    npy_divmod), built from Mod and existing ops so a constant gives Python's answer bit
+    for bit (`1.0 // 0.1` is 9.0, where floor(1.0 / 0.1) is 10.0). A zero divisor gives
+    a / b (+-inf, or NaN), as NumPy's does, where Python's float raises
+    ZeroDivisionError; a NaN result's sign bit is not specified.
+
+    Where |a / b| < 2^49 and b is finite, Python's answer is the floor Q of the real
+    quotient (its roundings stay below half a unit there), a zero signed as a / b: Q is
+    floor(a / b), less 1 where a / b rounded up to that integer (then fmod is nonzero and
+    the remainder is more than half a period from zero). That form keeps an enclosure
+    exact between multiples, so a plot of `x // 3` has its steps. Elsewhere it is
+    CPython's own steps: the quotient (a - fmod(a, b)) / b, less 1 where fmod's sign is
+    not b's, snapped to the nearest integer (halves down)."""
     a, b = _f64(a), _f64(b)
+    q = a / b
+    signed_zero = where(1.0 / q < 0, -0.0, 0.0)  # copysign(0, a / b): 1 / q has q's sign
+    # Near: the floor of the real quotient.
+    q0 = floor(q)
+    m = mod(a, b)
+    rounded_up = logical_and(eq(q, q0), abs(b) < 2.0 * abs(m))
+    near = where(rounded_up, q0 - 1.0, q0)
+    near = where(eq(near, 0.0), signed_zero, near)
+    # Far: CPython's float_floor_div.
     f = mod(abs(a), abs(b))  # fmod(|a|, |b|): Mod with no sign step
     fm = where(a < 0, -f, f)  # fmod(a, b), exact (its zero's sign is not read)
     step = logical_and(logical_not(eq(fm, 0.0)), where(b < 0, logical_not(fm < 0), fm < 0))
@@ -345,9 +364,8 @@ def floor_divide(a, b) -> Expr:
     div = where(step, div - 1.0, div)
     fl = floor(div)
     snapped = where(0.5 < div - fl, fl + 1.0, fl)
-    q = a / b
-    signed_zero = where(1.0 / q < 0, -0.0, 0.0)  # copysign(0, a / b): 1 / q has q's sign
-    return where(eq(b, 0.0), q, where(eq(div, 0.0), signed_zero, snapped))
+    far = where(eq(b, 0.0), q, where(eq(div, 0.0), signed_zero, snapped))
+    return where(logical_and(abs(q) < 2.0 ** 49, abs(b) < math.inf), near, far)
 
 
 def where(cond, if_true, if_false) -> Expr:

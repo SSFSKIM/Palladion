@@ -55,7 +55,9 @@ enum ExprOp : ushort {
   // Reads (C3 AD6).
   Read = 39,         // `index`: an entry of Composition.reads, another node's evaluated state
   // Piecewise, appended.
-  Mod = 40,          // a mod b: Python's % on floats (NumPy's np.mod): the sign of b
+  Mod = 40,          // a mod b, Python's % on floats (np.mod): fmod(a, b), exact where a and b share a sign;
+                     // where fmod is nonzero with b's opposite sign, plus b, rounded once (so it can equal b);
+                     // a zero result takes b's sign; NaN for b = 0 or an infinite a. A threshold op like Floor.
 }
 
 /// Tuple is a Loop's type: several values that only LoopResult reads.

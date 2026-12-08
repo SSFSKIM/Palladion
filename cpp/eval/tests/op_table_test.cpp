@@ -84,7 +84,8 @@ double mod(double a, double b) {
   return op_row(ExprOp::Mod).value(x, OpContext{});
 }
 
-/// Mod is Python's % on floats (NumPy's np.mod): the divisor's sign, the exact remainder.
+/// Mod is Python's % on floats (NumPy's np.mod): the divisor's sign, fmod's remainder,
+/// plus b rounded once for opposite signs.
 /// The expected values are CPython's, in hex. A rewrite as a - b * floor(a / b) gives
 /// other answers on this grid; that form is computed here under K0's floating-point rule
 /// (-ffp-contract=off, cmake/Palladion.cmake), which keeps it from becoming an fma.
@@ -163,6 +164,33 @@ TEST(OpTable, ModOfIntegersBelowTwoToThe53IsExact) {
     if (!ok && ++failures <= 5) ADD_FAILURE() << a << " % " << b << ": " << r << ", exact " << a % b;
   }
   EXPECT_EQ(failures, 0);
+}
+
+/// Mod's derivative a' - k b' takes k, the quotient's floor, without losing it to
+/// overflow or to rounding: k = -2 for -1.5e308 mod 1e308, 3333333333333333 for
+/// 1e16 mod 3 (where (a - r) / b rounds to the even neighbour), and moved by one
+/// for a forced side.
+TEST(OpTable, ModDerivativeTakesTheQuotientsFloor) {
+  const OpRow& row = op_row(ExprOp::Mod);
+  auto slope_in_b = [&](double a, double b, int side) {
+    Dual x[2];
+    x[0].v = a;
+    x[1].v = b;
+    x[1].d[0] = 1;
+    OpContext n;
+    n.side = side;
+    return row.derivative(x, n).d[0];
+  };
+  EXPECT_EQ(slope_in_b(-1.5e308, 1e308, -1), 2);
+  EXPECT_EQ(slope_in_b(1e16, 3, -1), -3333333333333333.0);
+  EXPECT_EQ(slope_in_b(7, 3, -1), -2);
+  EXPECT_EQ(slope_in_b(-7, 3, -1), 3);
+  EXPECT_EQ(slope_in_b(-1e-20, 1, -1), 1);  // r = 1, k = -1
+  EXPECT_EQ(slope_in_b(-0x1p-1074, 1, -1), 1);  // the quotient underflows to -0; k is still -1
+  const double near[2] = {6.0000001, 3};  // past 2 periods; forced to the far side, k = 1
+  const int natural = row.decide(near).side;
+  EXPECT_EQ(slope_in_b(near[0], near[1], natural), -2);
+  EXPECT_EQ(slope_in_b(near[0], near[1], 1 - natural), -1);
 }
 
 TEST(OpTable, MinimumAndMaximumAreNumPys) {
