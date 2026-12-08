@@ -22,6 +22,7 @@ from palladion.mobject import (InWorld, Mobject, RecordedBoxes, TypesetRequest, 
                                using_measure_provider)
 from palladion.theme.constants import DOWN, ORIGIN, RIGHT, UP
 from palladion.tex import MathTex
+from palladion.text import Text
 
 
 def rect(w: float, h: float, key: str | None = None) -> VMobject:
@@ -134,6 +135,21 @@ def test_a_with_block_re_entered_on_the_same_container_stays_open_until_the_oute
     assert np.allclose(a.get_center(), (-0.75, 0, 0))
 
 
+@pytest.mark.parametrize("provider", [None, RecordedLayout()], ids=["no provider", "no ink recorded"])
+@pytest.mark.parametrize("make", [lambda: MathTex("a+b", key="eq"), lambda: Text("ab", key="eq")],
+                         ids=["MathTex", "Text"])
+def test_a_typeset_item_read_while_its_container_is_open_raises_before_its_ink_is_asked(provider, make) -> None:
+    previous = set_measure_provider(provider)
+    try:
+        eq = make()
+        with Flex(key="row") as row:
+            row.add(eq, rect(1, 1))
+            assert "'eq'" in _raises_here(lambda: eq.get_center())
+            _raises_here(lambda: eq.width)
+    finally:
+        set_measure_provider(previous)
+
+
 def test_a_container_built_without_with_is_finished_when_the_call_returns(layouts) -> None:
     a, b = rect(2, 1), rect(1, 1)
     row = Flex(a, b, gap=0.5)
@@ -162,6 +178,15 @@ def test_a_finished_read_returns_the_recorded_numbers_through_the_shifted_contai
     assert row[0] is a and row[1] is b and len(row) == 2  # a container's parts are its items
     row.scale(2)  # about its centre, through the layout
     assert np.allclose(a.get_center(), (0.5, 1, 0)) and a.width == pytest.approx(4)
+
+
+def test_a_path_items_shift_offsets_it_from_its_slot_and_leaves_its_box(layouts) -> None:
+    row = Flex(rect(2, 1), rect(1, 1), gap=0.5)
+    before = layout_request(row)
+    row[1].shift(0.5 * UP + RIGHT)  # drawn at its slot plus the shift
+    assert layout_request(row) == before == ROW
+    assert np.allclose(row[1].get_center(), (2.25, 0.5, 0)) and np.allclose(row[0].get_center(), (-0.75, 0, 0))
+    assert layouts.asked == [ROW]
 
 
 def test_next_to_an_item_after_the_container_moves(layouts) -> None:

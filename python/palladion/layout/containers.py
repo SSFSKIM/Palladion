@@ -18,8 +18,6 @@ item's whole layout tree (`measure.py`), once per state of the tree: an item's p
 groups are its own plus its slot's origin, and the container's own points are the
 corners of its solved box; the walk up the owners (`membership.to_scene`) carries them
 on through the container's transform and the owners above.
-
-A container's parts are its items: `row[1]` is the second item, as a `VGroup`'s.
 """
 
 from __future__ import annotations
@@ -83,6 +81,11 @@ class _Container(LayoutOwner):
     def _box(self, node, subject: str) -> measure.LayoutBox:
         return measure.solve(self, subject)[id(node)]
 
+    def _member_read(self, member: Mobject) -> None:
+        """Before a read evaluates `member`'s own geometry (V3's hook, asked up the chain):
+        the guard, so a typeset item in an open container raises it before asking for its ink."""
+        self._guard(f"where {member!r} is")
+
     def _member_groups(self, member: Mobject, groups: list) -> list:
         """A member is drawn at its slot: its groups plus the slot's origin, then through
         this container's transform."""
@@ -102,9 +105,6 @@ class _Container(LayoutOwner):
         x1, y1 = b.x1 - b.origin_x, b.y1 - b.origin_y
         corners = np.array([[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]])
         return frame_of(self).map_groups([(corners, (None, None, None))])
-
-    def split(self) -> list:
-        return list(self.submobjects)
 
 
 class Flex(_Container):
