@@ -71,8 +71,9 @@ marked `Palladion:` in the source.
 
 - **`src/math/fragment/glyph.rs`, `src/lib.rs`: a glyph assembly is labelled.** When
   `assemble` builds a glyph from its parts, `GlyphFragment::into_frame` places the text item
-  that holds the parts in a group labelled `ASSEMBLY_LABEL` (`palladion-assembly`, exported
-  from `src/lib.rs`), at the position the item had, so that the library draws the
+  that holds the parts in a group labelled `ASSEMBLY_LABEL` (`palladion assembly`, exported
+  from `src/lib.rs`; the space keeps it out of a label literal, so markup cannot label another
+  group so), at the position the item had, so that the library draws the
   assembly as one mark. Layout and geometry are unchanged.
 
 - **`src/math/fragment/glyph.rs`: the extender count of an assembly.** `assemble` stopped

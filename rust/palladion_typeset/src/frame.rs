@@ -88,18 +88,23 @@ fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, out: &mut Vec<RawItem>, 
         let at = ts * Affine::translate((pos.x.to_pt(), pos.y.to_pt()));
         match item {
             // A glyph assembly (a stretched delimiter, arrow or brace, built from its
-            // parts) is one item: its parts' contours, each placed by its own transform,
-            // in one path, with the provenance its parts share.
+            // parts) is one item: its parts' contours in one path, placed relative to the
+            // first part's origin (which the item's transform carries, as a glyph's does,
+            // so the f32 outline holds no large offset), with the provenance its parts share.
             FrameItem::Group(g) if g.label.is_some_and(|l| l.resolve().as_str() == typst_layout::ASSEMBLY_LABEL) => {
                 let mut parts = Vec::new();
                 walk(&g.frame, at * to_affine(&g.transform), out_affine, &mut parts, runs, missing);
-                let path = Path::concat(parts.iter().map(|p| match &p.ink {
-                    Ink::Glyph(_, g) => (&*g.path, p.transform),
-                    Ink::Shape(s) | Ink::Assembly(s) => (&**s, p.transform),
+                let Some((e0, f0)) = parts.first().map(|p| (p.transform[4], p.transform[5])) else { continue };
+                let path = Path::concat(parts.iter().map(|p| {
+                    let [a, b, c, d, e, f] = p.transform;
+                    let local = [a, b, c, d, e - e0, f - f0];
+                    match &p.ink {
+                        Ink::Glyph(_, g) => (&*g.path, local),
+                        Ink::Shape(s) | Ink::Assembly(s) => (&**s, local),
+                    }
                 }));
-                if let Some(first) = parts.into_iter().next() {
-                    out.push(RawItem { ink: Ink::Assembly(Arc::new(path)), transform: Affine::IDENTITY.as_coeffs(), advance: 0.0, ..first });
-                }
+                let first = parts.into_iter().next().expect("a part");
+                out.push(RawItem { ink: Ink::Assembly(Arc::new(path)), transform: [1.0, 0.0, 0.0, 1.0, e0, f0], advance: 0.0, ..first });
             }
             FrameItem::Group(g) => walk(&g.frame, at * to_affine(&g.transform), out_affine, out, runs, missing),
             FrameItem::Text(t) => {
@@ -369,7 +374,7 @@ mod tests {
                 for p in &each {
                     assert!(p.area() > 0.0, "{tex}: a part winds the other way");
                 }
-                let [x0, y0, x1, y1] = path(&merged.ink).bounds.map(f64::from);
+                let [x0, y0, x1, y1] = path(&merged.ink).bounds_through(merged.transform).expect(tex);
                 let step = ((x1 - x0) * (y1 - y0) / 20_000.0).sqrt().max(0.002);
                 let (nx, ny) = (((x1 - x0) / step) as usize + 2, ((y1 - y0) / step) as usize + 2);
                 let (mut inside, mut differ) = (0, 0);
@@ -394,10 +399,14 @@ mod tests {
             let first = assemblies(tex);
             let again = assemblies(tex);
             for ((merged, parts), (merged2, _)) in first.iter().zip(&again) {
-                let want = Path::concat(parts.iter().map(|p| (path(&p.ink), p.transform)));
+                let [_, _, _, _, e0, f0] = parts[0].transform;
+                let want = Path::concat(parts.iter().map(|p| {
+                    let [a, b, c, d, e, f] = p.transform;
+                    (path(&p.ink), [a, b, c, d, e - e0, f - f0])
+                }));
                 assert_eq!(path(&merged.ink), &want, "{tex}");
                 assert_eq!(path(&merged.ink), path(&merged2.ink), "{tex}");
-                assert_eq!(merged.transform, Affine::IDENTITY.as_coeffs(), "{tex}");
+                assert_eq!(merged.transform, [1.0, 0.0, 0.0, 1.0, e0, f0], "{tex}");
             }
         }
     }
@@ -424,5 +433,32 @@ mod tests {
         let found = assemblies(r"\overrightarrow{AB}");
         assert_eq!(found.len(), 1);
         assert!(found[0].1.len() < 15, "{} parts", found[0].1.len());
+    }
+
+    #[test]
+    fn an_assembly_far_from_the_origin_keeps_its_shape() {
+        // the outline is in the assembly's own coordinates; the offset rides on the item
+        let found = assemblies(r"\hspace{100000em} \left| \begin{matrix} a \\ b \\ c \\ d \\ e \end{matrix} \right|");
+        assert_eq!(found.len(), 2);
+        for (merged, _) in found {
+            let [x0, _, x1, _] = path(&merged.ink).bounds;
+            assert!((x1 - x0 - 0.043).abs() < 1e-3, "bar {} em wide", x1 - x0);
+            assert!(merged.transform[4] > 99_000.0);
+        }
+    }
+
+    #[test]
+    fn a_label_in_the_source_makes_no_assembly() {
+        // `\label` writes a label literal, which cannot hold the assembly label's space
+        let forged = r"\text{\colorbox{red}{AB}\label{palladion-assembly}}";
+        assert!(assemblies(forged).is_empty(), "{forged}");
+        // with the space it is no label literal at all: text, or an error, never a group
+        let spaced = r"\text{\colorbox{red}{AB}\label{palladion assembly}}";
+        if let Ok(conv) = emitter::convert(spaced) {
+            let (doc, _) = math::equation_doc(&conv.typst);
+            if math::compile(&world::shared().world(doc)).is_ok() {
+                assert!(assemblies(spaced).is_empty(), "{spaced}");
+            }
+        }
     }
 }

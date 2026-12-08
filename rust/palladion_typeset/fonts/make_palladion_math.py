@@ -468,10 +468,22 @@ def assembly_parts(font):
 def rewind(font):
     """Change 8: reverse the contours of REWOUND, and check every part winds one way."""
     gs = font.getGlyphSet()
+    cff = font["CFF "].cff
+    top = cff.topDictIndex[0]
     for name in REWOUND:
         rec = RecordingPen()
         gs[name].draw(rec)
-        set_glyph(font, name, font["hmtx"][name][0], lambda pen: rec.replay(ReverseContourPen(pen)))
+        # the advance as a Type 2 width operand is relative to nominalWidthX; hmtx and
+        # the left side bearing are unchanged (the same points, in reverse order)
+        width = font["hmtx"][name][0]
+        pen = T2CharStringPen(width - top.Private.nominalWidthX, gs)
+        rec.replay(ReverseContourPen(pen))
+        cs = pen.getCharString(private=top.Private, globalSubrs=cff.GlobalSubrs)
+        top.CharStrings[name] = cs
+        cs.decompile()
+        cs.draw(RecordingPen())
+        if cs.width != width:
+            sys.exit(f"make_palladion_math.py: {name} decodes to width {cs.width}, not {width}")
     gs = font.getGlyphSet()
     for name in sorted(assembly_parts(font)):
         area = AreaPen(gs)
