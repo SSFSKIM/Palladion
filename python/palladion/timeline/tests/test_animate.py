@@ -297,8 +297,8 @@ class StubContainer(M.Owner):
             if name == "add":
                 self.add(*args)
 
-    def _layout_pose(self, calls, *, interval, rate_func, site):
-        self.calls.append(("pose", [c[0] for c in calls], interval, rate_func, site))
+    def _layout_pose(self, calls, *, interval, rate_func, site, scene=None):
+        self.calls.append(("pose", [c[0] for c in calls], interval, rate_func, site, scene))
         if not getattr(self, "posed", False):
             raise NotImplementedError("layout poses land with V8's schema")
 
@@ -329,10 +329,76 @@ def test_the_builder_hands_a_containers_posed_calls_to_it() -> None:
     adopt = [c for c in box.calls if c[0] == "adopt"]
     pose = [c for c in box.calls if c[0] == "pose"]
     assert adopt == [("adopt", ["add", "layout"])]
-    (_, names, interval, rate_func, site), = pose
+    (_, names, interval, rate_func, site, scene), = pose
     assert names == ["add", "layout"] and rate_func is linear and site == line
-    assert interval is not None
+    assert interval is not None and scene is s.core  # the pose is declared on the core scene
     assert any(m is new for m in box.submobjects)  # a member for the whole scene from the hand-over
+
+
+class LayoutStub(PosedContainer, M.LayoutOwner):
+    """A layout container (its slots are translations) whose pose is written."""
+
+
+def _in_parallel(s, *spans) -> Played:
+    """`s`'s wire with each keyed leaf at its (start, end) frames, run side by side."""
+    pl = Played(s)
+    pl.spans = {pl.model.labels.index(k): span for k, span in spans}
+    return pl
+
+
+@pytest.mark.parametrize("container_scale", [1.0, 2.0])
+def test_an_item_of_a_layout_container_moves_by_animate_on_top_of_the_pose(container_scale) -> None:
+    a, b = square(), square(at=(2.0, 0.0))
+    row = LayoutStub(a, b)
+    row.node.scale = (container_scale,) * 3
+    s = TL.Scene(fps=30)
+    s.add(row)
+    pose = row.animate(run_time=1).layout(direction="column")
+    move = a.animate(run_time=2, rate_func=linear).shift(0.5 * C.RIGHT)
+    pose.key, move.key = "pose", "move"
+    s.timeline = TL.Parallel(pose, move)
+    pl = _in_parallel(s, ("pose", (0, 30)), ("move", (0, 60)))
+    base = np.array(a.node.translation, dtype=float)
+    for frame, r in ((0, 0.0), (30, 0.5), (60, 1.0)):  # the item's own translation, in the container's units
+        np.testing.assert_allclose(pl.prop(a, P.Translation, frame), base + r * 0.5 / container_scale * C.RIGHT,
+                                   atol=1e-12)
+    assert [c[0] for c in row.calls if c[0] == "pose"] == ["pose"]
+
+
+def test_the_engine_moves_a_layout_item_inside_its_scaled_container(pld_ir) -> None:
+    a, b = square(), square(at=(2.0, 0.0))
+    row = LayoutStub(a, b)
+    row.node.scale = (2.0, 2.0, 2.0)
+    s = TL.Scene(fps=30)
+    s.add(row)
+    pose = row.animate(run_time=1).layout(direction="column")
+    move = a.animate(run_time=2, rate_func=linear).shift(0.5 * C.RIGHT)
+    pose.key, move.key = "pose", "move"
+    s.timeline = TL.Parallel(pose, move)
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    pl = _in_parallel(s, ("pose", (0, 30)), ("move", (0, 60))).watch(a, b)
+    engine_agrees(pld_ir, pl, [a, b], (15, 30, 45, 60))  # one map V (the container's scale) at every frame
+
+
+def test_a_turn_or_scale_of_a_layout_item_under_animate_stays_refused() -> None:
+    a = square()
+    row = LayoutStub(a)
+    s = TL.Scene(fps=30)
+    s.add(row)
+    with pytest.raises((NotImplementedError, TypeError), match="layout"):
+        s.timeline = a.animate.scale(2.0)
+        s.to_wire()
+
+
+def test_a_move_of_a_part_inside_another_owner_stays_refused() -> None:
+    a = square()
+    w = M.InWorld(a)
+    s = TL.Scene(fps=30)
+    s.add(w)
+    s.timeline = a.animate.shift(C.RIGHT)
+    with pytest.raises(NotImplementedError, match="not available yet"):
+        s.to_wire()
 
 
 # -- trackers, live reads, always ----------------------------------------------------------------

@@ -27,7 +27,8 @@ equals for moves, scales and stretches. Differences, named:
 A layout container (V8) declares, by `_layout_method(name)`, the methods it turns into
 one key pose of its own: the builder keeps those calls, in chain order, and hands
 them to the container at the hand-over (`_layout_adopt`), for presence
-(`_layout_presence`) and at the compile (`_layout_pose`).
+(`_layout_presence`) and at the compile (`_layout_pose`, given the core scene the pose
+is declared on).
 
 The same views give `mob.live` (reads of the engine's state at each instant, AD6;
 edits refused) and `a.always.next_to(b, UP)`, which is `a.next_to(b.live, UP)`.
@@ -171,7 +172,7 @@ class AnimationBuilder(Animation):
     def emit(self, compiler, interval) -> None:
         if self._layout_calls:
             self.mobjects[0]._layout_pose(list(self._layout_calls), interval=interval, rate_func=self.rate_func,
-                                          site=self.site)
+                                          site=self.site, scene=compiler.core)
         super().emit(compiler, interval)
 
     # -- the changes (AD7) -------------------------------------------------------------------

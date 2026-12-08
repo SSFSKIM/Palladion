@@ -73,10 +73,12 @@ def _composed(v):
 def _placement_changes(v, node, r_of) -> list[Change]:
     """The node's translation, angle and scale under the composed map of the view's edits."""
     if node.parent is not None and node.parent.parent is not None:
-        raise NotImplementedError(f"`.animate` moves {v._real!r}, whose node is drawn inside another's "
-                                  f"({node.parent.type_name}): a move in the scene's coordinates through its owner's "
-                                  "transform is not available yet; animate the owner, or move the part before the "
-                                  "timeline")
+        if not _in_layouts(v._real):
+            raise NotImplementedError(f"`.animate` moves {v._real!r}, whose node is drawn inside another's "
+                                      f"({node.parent.type_name}): a move in the scene's coordinates through its "
+                                      "owner's transform is not available yet; animate the owner, or move the part "
+                                      "before the timeline")
+        return _item_move(v, node, r_of)
     A, b, theta, centre, k = _composed(v)
     out = []
     if centre is None:  # no turn: Manim's straight lines (a stretch of an unturned node)
@@ -105,6 +107,34 @@ def _placement_changes(v, node, r_of) -> list[Change]:
     if abs(k - 1) > _TOL or abs(kz - 1) > _TOL:
         out.append(Change(node, "scale", _scale_lines(np.array([k, k, kz]), r_of)))
     return out
+
+
+def _in_layouts(handle) -> bool:
+    """Whether every owner from `handle` up to the scene's root is a layout container."""
+    from .membership import owner_of
+    from .owner import LayoutOwner
+
+    h = handle
+    while (o := owner_of(h)) is not None:
+        if not isinstance(o, LayoutOwner):
+            return False
+        h = o
+    return True
+
+
+def _item_move(v, node, r_of) -> list[Change]:
+    """An item of layout containers: the layout owns its slot as a translation, so the
+    item's own move (its vector already in the item's coordinates, through each
+    container's `_member_linear`) is a tween of its node's translation, which adds to
+    the slot and to the container's pose."""
+    A, b, theta, centre, _ = _composed(v)
+    if centre is not None or any(_not_one(A[i, i]) or (i != j and _nonzero(A[i, j]))
+                                 for i in range(3) for j in range(3)):
+        raise NotImplementedError(f"`.animate` turns or sizes {v._real!r}, an item of a layout container: only a "
+                                  "move is available, as a turn or scale about the item's own centre needs its slot, "
+                                  "which the layout places at build; turn or size it before the timeline, or animate "
+                                  "the container")
+    return [Change(node, "translation", _translation_lines(np.ones(3), b, r_of))]
 
 
 def _unturned(node, v, angle_ok: bool = False) -> None:
