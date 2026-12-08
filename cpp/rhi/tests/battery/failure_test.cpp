@@ -265,7 +265,9 @@ TEST_F(Failures, FeedbackThatNeverArrivesFailsItsSubmissionOnce) {
     EXPECT_THROW(d->wait(s), SubmissionFailed);
     const SubmitSerial next = copy(rb, 1);
     EXPECT_NO_THROW(d->wait(next));
-    EXPECT_LT(std::chrono::steady_clock::now() - again, std::chrono::seconds(2)) << "the closed outcome was waited for again";
+    // The defect this catches is a closed outcome that waits out the 10 s bound again; half the bound separates it from
+    // a slow GPU or a loaded machine (a GPU restart once stretched this stretch to 2.2 s).
+    EXPECT_LT(std::chrono::steady_clock::now() - again, std::chrono::seconds(5)) << "the closed outcome was waited for again";
     EXPECT_TRUE(holds(rb, 2));
     EXPECT_EQ(messagesNaming("did not arrive within"), 1u);
 }
