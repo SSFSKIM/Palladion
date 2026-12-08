@@ -95,7 +95,11 @@ text is in no term's signature (`\\text{a,b}` and `\\text{a, b}` are equal subtr
 two expansions of a macro argument that tie in range, kind and every drawn field
 (`\\newcommand{\\sq}[1]{#1\\hspace{-.5em}#1}\\sq{1}`: one glyph twice at one place) are
 interchangeable, so which pairs with which follows the node table: nothing drawn differs,
-and telling them apart would need an occurrence ordinal from the typesetting library.
+and telling them apart would need an occurrence ordinal from the typesetting library. Also
+recorded: the grid is read as written, so two spellings of one array that draw alike are
+different terms (a last cell left out against written empty, `a&b\\\\c` and `a&b\\\\c&`; a
+last row holding only `{}`; a `\\\\` inside an ordinary group, where TeX draws no row).
+Such a pair is then matched glyph by glyph in reading order, not moved as one term.
 
 A structure without a syntax tree (an `engine="tex"` equation, V6's M5) takes stage 1
 only: `trees=True` refuses it, naming the in-process engine.
