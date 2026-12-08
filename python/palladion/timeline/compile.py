@@ -199,14 +199,20 @@ class Compiler:
                 self._walk_presence(a, end_iv)
             return
         if isinstance(item, AnimationGroup) and item._successions():
-            end_iv = cleanup or iv
-            for a in item.animations:
-                if isinstance(a, Succession):
-                    self._walk_presence(a, end_iv)
-                else:
-                    self._presence_of(a, iv, end_iv)
+            self._group_presence(item, iv, cleanup or iv)
             return
         self._presence_of(item, iv, cleanup or iv)
+
+    def _group_presence(self, g: AnimationGroup, iv, end_iv) -> None:
+        """A lagged group's members begin with it (nested groups' too); a Succession among
+        them makes its own intervals."""
+        for a in g.animations:
+            if isinstance(a, Succession):
+                self._walk_presence(a, end_iv)
+            elif isinstance(a, AnimationGroup) and a._successions():
+                self._group_presence(a, iv, end_iv)
+            else:
+                self._presence_of(a, iv, end_iv)
 
     def _presence_of(self, a: Item, start_iv, end_iv) -> None:
         self.order += 1
@@ -347,13 +353,11 @@ class Compiler:
         M = float(g.max_end_time)
         R = _seconds_of(g.run_time)
         f = self.core.frame
-        for k, a in enumerate(g.animations):
-            if not isinstance(a, Succession):
-                continue
-            offset = float(g.timings[k][0]) / M * R if M else 0.0
+        for a, start in g._successions():
+            offset = float(start) / M * R if M else 0.0
             flicks = T.to_flicks(offset)
             wait = self.core.beat(T.Flicks((2 * flicks + f) // (2 * f) * f), label="lag", site=a.site)
-            branches.append(self.core.seq(wait, self.item(a), label="lag", site=a.site))
+            branches.append(self.core.seq(wait, self.item(a), label="lagged Succession", site=a.site))
         return self.core.par(*branches, label=g.key or type(g).__name__, site=g.site)
 
     # -- anchors -------------------------------------------------------------------------

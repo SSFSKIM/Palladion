@@ -107,7 +107,21 @@ class AnimationGroup(Animation):
         return all(a._groupable() for a in self.animations if not isinstance(a, Succession))
 
     def _successions(self) -> list:
-        return [a for a in self.animations if isinstance(a, Succession)]
+        """Every `Succession` this group plays, through nested lagged groups, with its start
+        in this group's own time: `(succession, offset)`. A `Succession` makes intervals of
+        its own, which the compile places; nothing here may drop one."""
+        out = []
+        for (start, _), a in zip(self.timings, self.animations, strict=True):
+            if isinstance(a, Succession):
+                out.append((a, start))
+            elif isinstance(a, AnimationGroup):
+                inner = a._successions()
+                if inner and (not a._linear() or _exact(a.run_time) != a.max_end_time):
+                    raise NotImplementedError(f"a Succession inside a {type(a).__name__} whose rate function is not "
+                                              "linear, or whose run time is not its members', is left to Manim's "
+                                              "frame sampling, which V5 registers")
+                out.extend((x, start + o) for x, o in inner)
+        return out
 
     def _linear(self) -> bool:
         return self.rate_func is linear

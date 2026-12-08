@@ -172,3 +172,35 @@ def test_the_wire_is_the_same_whichever_line_asks_for_it() -> None:
     second = s.to_wire()  # another line
     assert first == second
     assert _scene_for_bytes().to_wire() == first
+
+
+def test_a_succession_nested_in_groups_is_placed_at_its_offset() -> None:
+    from palladion.theme import constants as C
+
+    from .test_animate import square
+
+    x, sq = subject("x"), square()
+    sq.node.key = "sq"
+    s = TL.Scene(fps=30)
+    s.add(x, sq)
+    inner = TL.AnimationGroup(TL.Wait(0.5), TL.Succession(sq.animate.shift(C.RIGHT), key="S"), lag_ratio=1)
+    s.timeline = TL.AnimationGroup(Write(x, 1), inner, lag_ratio=1)
+    model = Model(s.to_wire())
+    assert model.clips(model.node("sq"), P.Translation), "the nested Succession wrote nothing"
+    t = model.comp.Timing()
+    lags = [t.Intervals(i).Preferred() for i, lab in enumerate(model.labels) if lab == "lag"]
+    assert lags == [45 * 705_600_000 // 30]  # 1 s of x, then 0.5 s of the inner wait
+
+
+def test_a_succession_two_groups_deep_is_not_dropped() -> None:
+    from palladion.theme import constants as C
+
+    from .test_animate import square
+
+    sq = square()
+    sq.node.key = "sq"
+    s = TL.Scene(fps=30)
+    s.add(sq)
+    s.timeline = TL.AnimationGroup(TL.AnimationGroup(TL.Succession(sq.animate.shift(C.RIGHT))))
+    model = Model(s.to_wire())
+    assert model.clips(model.node("sq"), P.Translation)
