@@ -1,5 +1,16 @@
-"""palladion.tex — mathematics text (C3 AD1; V6). At V3's M1, the fixture's `MathTex`."""
+"""palladion.tex — mathematics text (C3 AD1, AD9, AD10; V6).
 
-from .mathtex import MathTex
+`MathTex`, `Tex` and `SingleStringMathTex` are one equation node each; parts and
+selections by TeX substring and by syntax node are collections of glyph nodes,
+declared only where used. Structure comes from the measure provider's `structure`
+question (`structure.py`): `TypesetToolProvider` over the typesetting library's tool
+until K9's `measure` returns it.
+"""
 
-__all__ = ["MathTex"]
+from .mathtex import MathTex, SingleStringMathTex, Tex
+from .parts import TexGlyph, TexSelection
+from .structure import Item, RecordedStructure, Structure, SyntaxNode, TypesetToolProvider, typeset_tool
+from .titles import BulletedList, Title
+
+__all__ = ["MathTex", "Tex", "SingleStringMathTex", "Title", "BulletedList", "TexGlyph", "TexSelection",
+           "Structure", "Item", "SyntaxNode", "RecordedStructure", "TypesetToolProvider", "typeset_tool"]

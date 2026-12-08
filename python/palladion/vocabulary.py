@@ -19,3 +19,8 @@ from palladion.timeline import Hold, Parallel, Scene, Sequential, Wait
 
 __all__ = ["Scene", "Sequential", "Parallel", "Wait", "Hold", "FadeIn", "SpringTo", "Mobject", "VMobject", "Group",
            "VGroup", "InWorld", "MathTex", "Text", "Flex", "Grid", "Axes", "ParametricSurface", *_rate, *_theme]
+
+# V6 (mathematics text).
+from palladion.tex import BulletedList, SingleStringMathTex, Tex, Title  # noqa: E402
+
+__all__ += ["Tex", "SingleStringMathTex", "Title", "BulletedList"]

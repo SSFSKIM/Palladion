@@ -1,0 +1,261 @@
+"""Parts and selections of an equation (C3 AD2, AD9, AD10; V6 M1): collections of glyph
+nodes found from the structure, declared only where used, resolved when first needed,
+reading and moving in the scene's coordinates."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from palladion.animation import FadeIn
+from palladion.core import Glyph
+from palladion.mobject import VGroup, VMobject, point, set_measure_provider, using_measure_provider
+from palladion.mobject.frame import frame_of
+from palladion.tex import MathTex, TexGlyph
+from palladion.tex.structure import Item, RecordedStructure, Structure, SyntaxNode
+from palladion.theme import BLUE, DOWN, LEFT, PI, RED, RIGHT, UP, Color
+from palladion.timeline import Scene, Sequential
+from palladion.timeline.animation import Animation
+
+
+def glyph_nodes(eq) -> list:
+    return [c for c in eq.node.children if isinstance(c, Glyph)]
+
+
+def sources(collection) -> list:
+    return [g.item.source for g in collection]
+
+
+def test_a_whole_equation_never_asks_for_structure(fake) -> None:
+    eq = MathTex("a^2", "+", "b^2", color=RED)
+    eq.set_color(BLUE).shift(UP).scale(2).rotate(PI / 4)
+    assert eq.width > 0 and len(eq) == 3
+    _ = eq[1]  # a part that is never used
+    s = Scene()
+    s.add(eq)
+    s.timeline = Sequential(FadeIn(eq))
+    s.to_wire()
+    assert fake.asked == [] and not eq.glyphs_declared and glyph_nodes(eq) == []
+
+
+def test_a_used_part_declares_a_glyph_node_for_every_item(fake) -> None:
+    eq = MathTex("a^2", "+", "b^2", color=RED)
+    part = eq[2]
+    assert not eq.glyphs_declared
+    assert sources(part) == [(6, 7), (8, 9)]
+    nodes = glyph_nodes(eq)
+    structure = fake.of(eq.node.source)
+    assert eq.glyphs_declared and len(nodes) == len(structure.items) == 5
+    assert sorted((*n.source_range, n.ordinal) for n in nodes) == sorted(structure.keys())
+    assert eq.submobjects == [eq[0], eq[1], eq[2]] and [len(p) for p in eq] == [2, 1, 2]
+    # Each glyph takes the paint the equation has when they are declared.
+    assert all(n.fill_color == pytest.approx(Color(RED)) and n.fill_opacity == 1.0 and n.stroke_width == 0.0
+               for n in nodes)
+
+
+def test_an_item_spanning_parts_belongs_to_the_part_holding_its_start() -> None:
+    # MathTex(r"\frac{a", r"}{b}"), joined r"\frac{a }{b}": a at 6, b at 10 and the
+    # fraction bar over the whole \frac. Manim 0.20.1 puts the bar in the second part
+    # (shipped after its group marker); here it goes with the part holding its start.
+    rule = Item(source=(0, 12), node=1, ink=(0.0, 0.2, 1.0, 0.24), rule=True)
+    a = Item(source=(6, 7), node=2, ink=(0.3, 0.5, 0.7, 1.0), origin=(0.3, 0.5))
+    b = Item(source=(10, 11), node=3, ink=(0.3, -0.6, 0.7, -0.1), origin=(0.3, -0.6))
+    st = Structure((a, rule, b), (SyntaxNode(None, 0, 12, "ScopeRoot"), SyntaxNode(0, 0, 12, "ItemCmd"),
+                                  SyntaxNode(1, 6, 7, "Char"), SyntaxNode(1, 10, 11, "Char")))
+    with using_measure_provider(RecordedStructure({r"\frac{a }{b}": st})):
+        eq = MathTex(r"\frac{a", r"}{b}")
+        assert [sources(p) for p in eq] == [[(6, 7), (0, 12)], [(10, 11)]]
+
+
+def test_an_item_with_no_range_goes_with_the_item_before_it() -> None:
+    x = Item(source=(0, 1), node=1, ink=(0.0, 0.0, 0.5, 0.5))
+    pieces = [Item(source=None, node=None, ink=(0.6 + k, 0.0, 0.9 + k, 0.5)) for k in range(3)]
+    n = Item(source=(8, 9), node=2, ink=(4.0, 0.0, 4.5, 0.5))
+    st = Structure((x, *pieces, n), (SyntaxNode(None, 0, 10, "ScopeRoot"), SyntaxNode(0, 0, 1, "Char"),
+                                     SyntaxNode(0, 8, 9, "Char")))
+    with using_measure_provider(RecordedStructure({r"x \pmod{n}": st})):
+        eq = MathTex("x", r"\pmod{n}")
+        assert [sources(p) for p in eq] == [[(0, 1), None, None, None], [(8, 9)]]
+        keys = sorted((*g.source_range, g.ordinal) for g in glyph_nodes(eq))
+        assert keys[-3:] == [(Glyph.UNKNOWN, Glyph.UNKNOWN, k) for k in range(3)]
+
+
+def test_a_tex_selection_takes_the_items_inside_each_occurrence(fake) -> None:
+    eq = MathTex("x^2 + 2x + x")
+    assert sources(eq.select_tex("x")) == [(0, 1), (7, 8), (11, 12)]
+    assert sources(eq.select_tex("x", occurrence=2)) == [(7, 8)]
+    assert sources(eq.select_tex("2x")) == [(6, 7), (7, 8)]
+    assert sources(eq.select_tex("x^2")) == [(0, 1), (2, 3)]
+    with pytest.raises(ValueError, match="does not occur"):
+        eq.select_tex("y")
+    with pytest.raises(ValueError, match="3 time"):
+        eq.select_tex("x", occurrence=4)
+
+
+def test_a_term_selection_takes_the_items_under_its_syntax_node() -> None:
+    # r"a + {b c}^2", with the wrapper chain the library writes (a script's base wrapped
+    # as ClauseArgument > ItemCurly) and node ranges holding trailing spaces.
+    src = "a + {b c}^2"
+    syntax = (SyntaxNode(None, 0, 11, "ScopeRoot"), SyntaxNode(0, 0, 2, "Char"), SyntaxNode(0, 2, 4, "Char"),
+              SyntaxNode(0, 4, 11, "ItemAttachComponent"), SyntaxNode(3, 4, 9, "ClauseArgument"),
+              SyntaxNode(4, 4, 9, "ItemCurly"), SyntaxNode(5, 5, 7, "Char"), SyntaxNode(5, 7, 8, "Char"),
+              SyntaxNode(3, 9, 10, "TokenCaret"), SyntaxNode(3, 10, 11, "TokenWord"), SyntaxNode(9, 10, 11, "Char"))
+    items = tuple(Item(source=(syntax[k].start, syntax[k].end), node=k, ink=(k, 0.0, k + 0.5, 0.5))
+                  for k in (1, 2, 6, 7, 10))
+    with using_measure_provider(RecordedStructure({src: Structure(items, syntax)})):
+        eq = MathTex(src)
+        assert sources(eq.select_term("bc")) == [(5, 7), (7, 8)]  # the braced group, by its content
+        assert sources(eq.select_term("{b c}^2")) == [(5, 7), (7, 8), (10, 11)]
+        assert sources(eq.select_term("b")) == [(5, 7)]
+        with pytest.raises(LookupError, match="select_tex"):
+            list(eq.select_term("+b"))
+
+
+def test_a_selection_resolves_at_the_hand_over_when_nothing_needs_it_before(fakes) -> None:
+    previous = set_measure_provider(None)
+    try:
+        eq = MathTex("a+b=c", key="eq")
+        sel = eq.select_tex("b")  # no provider yet: nothing is asked
+        s = Scene()
+        s.add(eq)
+        s.timeline = Sequential(Animation(sel))  # a stand-in for a per-glyph animation (V5)
+        assert not sel.resolved and not eq.glyphs_declared
+        set_measure_provider(fakes())
+        s.to_wire()
+        assert sel.resolved and eq.glyphs_declared and sources(sel) == [(2, 3)]
+        assert all(g.node.parent is eq.node for g in sel)
+    finally:
+        set_measure_provider(previous)
+
+
+def _corners(item: Item, em: float) -> np.ndarray:
+    x0, y0, x1, y1 = (v * em for v in item.ink)
+    return np.array([[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]])
+
+
+def _rot(a: float) -> np.ndarray:
+    return np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+
+
+def test_a_part_reads_and_moves_where_the_author_sees_it(fake) -> None:
+    # Manim's arithmetic on the glyphs' points, done here on their ink boxes' corners.
+    eq = MathTex("a", "+", "b^2")
+    em = eq.node.style.font_size
+    st = fake.of(eq.node.source)
+    pts = [_corners(it, em) for it in st.items]
+    allp = np.concatenate(pts)
+    centre = (allp.min(axis=0) + allp.max(axis=0)) / 2
+    pts = [p - centre for p in pts]
+
+    def box_centre(ps):
+        a = np.concatenate(ps)
+        return (a.min(axis=0) + a.max(axis=0)) / 2
+
+    eq.scale(2).rotate(PI / 3).shift(3 * RIGHT)
+    pts = [(2 * p) @ _rot(PI / 3).T + 3 * RIGHT for p in pts]
+    b = eq[2]
+    assert np.allclose(b.get_center(), box_centre(pts[2:]))
+    assert np.allclose(b.get_corner(UP + LEFT), np.concatenate(pts[2:]).min(axis=0) * [1, 0, 0]
+                       + np.concatenate(pts[2:]).max(axis=0) * [0, 1, 0])
+    b.shift(UP)
+    pts[2:] = [p + UP for p in pts[2:]]
+    c = box_centre(pts[2:])
+    b.scale(0.5)
+    pts[2:] = [(p - c) * 0.5 + c for p in pts[2:]]
+    b.rotate(PI / 2)
+    c = box_centre(pts[2:])
+    pts[2:] = [(p - c) @ _rot(PI / 2).T + c for p in pts[2:]]
+    assert np.allclose(b.get_center(), box_centre(pts[2:]))
+    assert np.allclose(b.width, np.ptp(np.concatenate(pts[2:])[:, 0]))
+    assert np.allclose(eq.get_center(), box_centre(pts))  # the equation reads its glyphs as they now are
+    eq.shift(DOWN)
+    assert np.allclose(eq[0].get_center(), box_centre(pts[:1]) + DOWN)
+
+
+def test_a_part_of_an_equation_moved_by_an_expression_reads_as_one(fake) -> None:
+    s = Scene()
+    x = s.core.runtime_input("x", 0.0, min=-2, max=2)
+    eq = MathTex("a", "b")
+    eq.shift(point([x, 0, 0]))
+    before = eq[1].get_center()
+    eq[1].shift(UP).scale(2)
+    after = eq[1].get_center()
+    assert not isinstance(before[0], float) and float(after[1] - before[1]) == pytest.approx(1.0)
+
+
+def test_a_mobject_added_to_an_equation_stays_where_it_is(fake) -> None:
+    eq = MathTex("a+b").scale(2).rotate(PI / 2).shift(RIGHT)
+    tick = VMobject().set_points_as_corners([(0, 3, 0), (1, 3, 0)])
+    drawn = tick.points.copy()
+    top = eq.get_top()[1]
+    eq.add(tick)
+    assert tick.node.parent is eq.node
+    E = frame_of(eq)  # the equation's frame: drawn = M · local + t
+    assert np.allclose(tick.points @ E.M.T + np.array(E.t, dtype=float), drawn)
+    assert top < 3 and eq.get_top()[1] == pytest.approx(3)  # the equation reads what it now draws
+    eq.shift(UP)
+    eq.remove(tick)
+    assert tick.node.parent is None and np.allclose(tick.points, drawn + UP)
+
+
+def test_an_equation_draws_all_of_its_glyphs_or_none(fake) -> None:
+    eq = MathTex("a+b")
+    plus = eq.select_tex("+").submobjects[0]
+    eq[0].remove(plus)
+    s = Scene()
+    s.add(eq)
+    with pytest.raises(ValueError, match="all of its glyphs or none"):
+        s.to_wire()
+
+
+def test_an_edit_to_one_equation_changes_no_node_outside_it(fake) -> None:
+    def build(b_source: str):
+        s = Scene()
+        a = MathTex("p", "+q", key="a")
+        b = MathTex(b_source, key="b")
+        a[1].set_color(RED)
+        b.select_tex("y").set_color(RED)
+        s.add(a, b)
+        s.to_wire()
+        return s, a
+
+    def shape(node) -> list:
+        return [(type(n).__name__, n.key, getattr(n, "source_range", None), getattr(n, "ordinal", None),
+                 tuple(c.type_name for c in n.children)) for n in [node, *node.children]]
+
+    (s1, a1), (s2, a2) = build("x+y"), build("z+x+y")
+    assert shape(a1.node) == shape(a2.node)
+    assert [(c.type_name, c.key) for c in s1.root.children] == [(c.type_name, c.key) for c in s2.root.children]
+
+
+def test_glyph_handles_are_vmobjects_a_vgroup_takes(fake) -> None:
+    eq = MathTex("a+b")
+    g = eq.select_tex("b").submobjects[0]
+    assert isinstance(g, TexGlyph) and len(VGroup(g, eq[0])) == 2
+
+
+def test_declared_glyphs_reach_the_build(fake, pld_ir) -> None:
+    s = Scene(fps=30)
+    whole = MathTex("c=d", key="whole")
+    eq = MathTex("a", "+b", key="eq")
+    eq[1].set_color(RED)
+    s.add(whole, eq)
+    p = pld_ir.build(s)
+    # Until K9.b binds typeset items to glyph nodes the build refuses an unbound glyph,
+    # naming that stage; then it builds.
+    assert p.returncode == 0 or ("SCHEMA_MEMBER_UNIMPLEMENTED" in p.stderr and "K9.b" in p.stderr), p.stderr
+    s2 = Scene(fps=30)
+    s2.add(MathTex("c=d", key="whole"))
+    p2 = pld_ir.build(s2, "whole")
+    assert p2.returncode == 0, p2.stderr
+
+
+@pytest.mark.xfail(strict=False, reason="waits for V3's compat/ (not on trunk): slicing a part by glyph index is "
+                   "MANIM_IDIOM, naming selection by TeX (`select_tex`)")
+def test_slicing_a_part_by_glyph_index_names_selection_by_tex(fake) -> None:
+    from palladion.ir.diagnostics import DiagnosticError
+
+    eq = MathTex("a^2 + b^2")
+    with pytest.raises(DiagnosticError) as e:
+        eq[0][3:5]
+    assert e.value.code == "MANIM_IDIOM" and "select_tex" in str(e.value)

@@ -1,0 +1,94 @@
+"""`Tex`, `SingleStringMathTex`, `Title`, `BulletedList` and the rest of Manim's
+keywords (C3 V6 M1), and the control of AD3: a constant equation's intrinsic size
+reads as a number."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from palladion.mobject import point
+from palladion.mobject.frame import frame_of
+from palladion.tex import BulletedList, MathTex, SingleStringMathTex, Tex, TexGlyph, Title
+from palladion.theme import MED_LARGE_BUFF, MED_SMALL_BUFF, RED, SMALL_BUFF, Color
+from palladion.theme.default import current_theme
+from palladion.timeline import Scene
+
+
+def test_tex_sets_text_runs_in_text_and_maps_selections_to_them(fake) -> None:
+    t = Tex("Hello ", r"world $x^2$")
+    assert t.tex_string == "Hello world $x^2$" and t.arg_separator == "" and t.tex_environment == "center"
+    assert t.node.source == r"\text{Hello }\text{world }x^2"  # each part's text is its own run
+    assert [len(p) for p in t] == [5, 7]
+    x2 = t.select_tex("x^2")
+    assert [t.node.source.encode()[a:b].decode() for a, b in (g.item.source for g in x2)] == ["x", "2"]
+    assert Tex(r"a\\b").node.source == r"\text{a}\\\text{b}"
+    assert Tex(r"cost \$5 and \(y\)").node.source == r"\text{cost \$5 and }y"
+
+
+def test_single_string_mathtex_members_are_its_glyphs(fake) -> None:
+    s = SingleStringMathTex("x+y")
+    assert not s.glyphs_declared
+    assert len(s) == 3 and all(isinstance(g, TexGlyph) for g in s) and s.submobjects == list(s)
+    assert isinstance(MathTex("a"), SingleStringMathTex) and s.get_tex_string() == "x+y"
+
+
+def test_title_is_at_the_top_edge_with_manims_underline(fake) -> None:
+    t = Title("A title")
+    text_top = t.select_tex("A title").get_top()[1]
+    text_bottom = t.select_tex("A title").get_bottom()[1]
+    assert text_top == pytest.approx(current_theme().frame_y_radius - MED_LARGE_BUFF)
+    E = frame_of(t)
+    drawn = t.underline.points @ E.M.T + np.array(E.t, dtype=float)  # drawn in the title's frame
+    assert np.allclose(drawn[:, 1], text_bottom - MED_SMALL_BUFF)
+    assert np.ptp(drawn[:, 0]) == pytest.approx(current_theme().frame_width - 2)
+    assert t.get_bottom()[1] == pytest.approx(text_bottom - MED_SMALL_BUFF) and len(t) == 2 and t[1] is t.underline
+    narrow = Title("A title", match_underline_width_to_text=True, include_underline=True)
+    assert np.ptp(narrow.underline.points[:, 0]) == pytest.approx(narrow.select_tex("A title").width)
+    assert not hasattr(Title("x", include_underline=False), "underline")
+
+
+def test_bulleted_list_places_bullets_and_items_as_manim(fake) -> None:
+    b = BulletedList("One", "Two", "Three", font_size=36)
+    assert [p.tex_string for p in b] == ["One\\\\", "Two\\\\", "Three\\\\"] and b.tex_environment is None
+    em = b.node.style.font_size
+    for part in b:
+        bullet, first = part[0], part[1]
+        assert bullet.width == pytest.approx(0.4 * em * 2 * 48 / 36)  # Manim's \cdot at its default size, x2
+        assert bullet.get_right()[0] == pytest.approx(first.get_left()[0] - SMALL_BUFF)
+        assert bullet.get_center()[1] == pytest.approx(first.get_center()[1])
+    for upper, lower in zip(b[:-1], b[1:]):
+        assert lower.get_top()[1] == pytest.approx(upper.get_bottom()[1] - MED_LARGE_BUFF)
+        assert lower.get_left()[0] == pytest.approx(upper.get_left()[0])
+    assert np.allclose(b.get_center(), 0.0)
+    b.fade_all_but("Two", opacity=0.25)
+    assert [p[1].get_fill_opacity() for p in b] == [0.25, 1, 0.25]
+
+
+def test_manims_keywords(fake) -> None:
+    assert MathTex("x+y", height=2).height == pytest.approx(2)
+    # The pinned release scales a given width by font_size / 960 afterwards.
+    assert MathTex("x+y", width=2).width == pytest.approx(0.1)
+    assert MathTex("x+y", height=1, width=2).width == pytest.approx(2)
+    off = MathTex("x+y", should_center=False)
+    assert off.get_left()[0] == pytest.approx(0.05 * off.node.style.font_size)  # the typesetting origin stays put
+    styled = MathTex("x", fill_color=RED, stroke_width=2, stroke_opacity=0.5, z_index=3, opacity=0.3)
+    n = styled.node
+    assert n.fill_color == pytest.approx(Color(RED)) and n.stroke_width == pytest.approx(0.02)
+    assert n.stroke_opacity == 0.5 and n.z_index == 3 and n.fill_opacity == 1.0
+    assert MathTex("x", tex_environment="gather*").tex_environment == "gather*"
+    with pytest.raises(ValueError, match="engine='tex'"):
+        MathTex("x", tex_template=object())
+    assert MathTex("x", engine="tex", tex_template="preamble").tex_template == "preamble"
+    with pytest.raises(TypeError):
+        MathTex("x", no_such_keyword=1)
+
+
+def test_a_constant_equations_intrinsic_size_reads_as_a_number(fake) -> None:
+    s = Scene()
+    x = s.core.runtime_input("x", 0.0, min=-2, max=2)
+    eq = MathTex("a", "+b")
+    w, h = float(eq.width), float(eq.height)
+    eq.shift(point([x, 0, 0]))  # placed by a runtime input: its size is still a number
+    assert float(eq.width) == w and float(eq.height) == h and float(eq[1].width) > 0
+    assert bool(eq.width > 0)

@@ -10,3 +10,13 @@ needs = ["build"]
 run = "PALLADION_REQUIRE_PLD_IR=1 python3 -m pytest -q python/palladion/theme python/palladion/rate python/palladion/mobject python/palladion/timeline python/palladion/tex python/palladion/text python/palladion/layout python/palladion/plot python/palladion/narration python/palladion/animation python/palladion/three_d"
 groups = ["premerge"]
 timeout = 10
+
+# V6's tests with the typesetting library's tool required: parts and selections on the
+# library's own structure, and its known defects as expected failures.
+[[job]]
+name = "c3-tex"
+hosts = ["mac", "linux"]
+needs = ["build"]
+run = "PALLADION_REQUIRE_TYPESET_TOOL=1 PALLADION_REQUIRE_PLD_IR=1 python3 -m pytest -q python/palladion/tex"
+groups = ["premerge"]
+timeout = 10
