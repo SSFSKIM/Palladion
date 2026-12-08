@@ -52,11 +52,19 @@ PACKING = ("::Pack(", "FlatBufferBuilder", "::Create", "plan_encode", "Encoder::
 
 
 def overlay_comparison(names):
-    if any("same_step" in n or "same_draw" in n for n in names):
+    """Packing, encoding or comparing done by Realizer::overlay to decide whether the
+    steps collapse, by its caller: the package's hash at load and the frame's own
+    Pack (under FrameSnapshot::Pack) are not. addr2line does not always report
+    Realizer::overlay where it was inlined into snapshot(); a step packed outside the
+    frame's Pack, or encoded under snapshot(), is then the overlay's."""
+    has = lambda k: any(k in n for n in names)
+    if has("same_step") or has("same_draw"):
         return True
-    # Packing or encoding only under Realizer::overlay, inlined or not: the frame is
-    # packed after the realizer returns, and the package is hashed at its load.
-    return any("Realizer::overlay" in n for n in names) and any(any(k in n for k in PACKING) for n in names)
+    if has("Realizer::overlay") and any(has(k) for k in PACKING):
+        return True
+    if has("canonical_encoding") and has("SceneEvaluator::snapshot"):
+        return True
+    return has("OverlayStep::Pack") and not has("FrameSnapshot::Pack") and not has("OverlaySection::Pack")
 
 
 # The frame loop: what `pld-ir keys` does per frame (the snapshot, its section hashes
