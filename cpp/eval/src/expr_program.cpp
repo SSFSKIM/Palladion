@@ -31,10 +31,6 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
       error = e;
       return std::nullopt;
     }
-    if (src[x].op == ExprOp::Read) {  // until C3 V1's second milestone binds read values
-      error = "expression node " + std::to_string(x) + " is a Read, which is not evaluated yet";
-      return std::nullopt;
-    }
     for (std::uint32_t o : src[x].operands()) stack.push_back(o);
   }
   std::vector<std::uint32_t> to_live(src.size(), kNone), from_live;
@@ -324,6 +320,7 @@ struct Run {
         case ExprOp::Const: b = Interval::point(n.value); break;
         case ExprOp::Time: b = box->time; break;
         case ExprOp::RuntimeInput: b = box->inputs[n.index]; break;
+        case ExprOp::Read: b = box->reads[n.index]; break;
         case ExprOp::Param: b = box->params[n.index]; break;
         default: b = Interval::point(f.k); break;  // LoopIndex
       }
@@ -339,6 +336,7 @@ struct Run {
         case ExprOp::Const: b.v = n.value; break;
         case ExprOp::Time: b.v = point->time; break;
         case ExprOp::RuntimeInput: b.v = point->inputs[n.index]; break;
+        case ExprOp::Read: b.v = point->reads[n.index]; break;
         case ExprOp::Param:
           b.v = point->params[n.index];
           if (n.index < kTangents) b.d[n.index] = 1;
