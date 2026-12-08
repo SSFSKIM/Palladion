@@ -1,0 +1,421 @@
+// C3 V2's warp on built packages (composite AD8): a WarpClip maps a node's geometry as it
+// stood at the clip's start, in the coordinates of its embedding, and the result rides the
+// node's transform. Against Manim's Homotopy goldens (tests/parity/goldens/v2_warp.json) and
+// against curve::warp on the geometry the clip captured.
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <limits>
+#include <string>
+
+#include "../../curve/tests/json_lite.h"
+#include "palladion/curve/morph.h"
+#include "palladion/curve/shape_key.h"
+#include "palladion/curve/warp.h"
+#include "palladion/eval/path_ops.h"
+#include "scene_build.h"
+
+namespace palladion::eval::test {
+namespace {
+
+using P = S::PropertyId;
+using C = S::ReadChannel;
+using V = S::PathVerb;
+
+constexpr Mat4 kIdentity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+
+E read(Package& s, std::uint32_t node, C channel, std::uint32_t component, P property = P::Translation) {
+  auto r = std::make_unique<S::ReadT>();
+  r->node = node;
+  r->channel = channel;
+  r->property = property;
+  r->component = component;
+  s.pkg->composition->reads.push_back(std::move(r));
+  return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+}
+
+std::uint32_t tracker(Package& s) {
+  S::NodeKindUnion k;
+  k.Set(S::TrackerT{});
+  return s.add(std::move(k), 0, "Tracker");
+}
+
+/// A WarpClip whose map is (x, y): expressions of Param 0 (progress) and Params 1, 2 (the point).
+std::uint32_t warp(Package& s, std::uint32_t node, std::uint32_t interval, E x, E y, bool smooth = false) {
+  S::WarpClipT w;
+  w.map = std::make_unique<S::ExprRefT>();
+  w.map->outputs = {x.id, y.id};
+  w.smooth_handles = smooth;
+  S::ClipContentUnion u;
+  u.Set(std::move(w));
+  return s.clip(node, P::Geometry, interval, std::move(u));
+}
+
+ir::Diagnostics refused(Package& s) {
+  ir::Diagnostics d;
+  EXPECT_FALSE(ir::build_package(s.wire(), d));
+  return d;
+}
+
+const EvaluatedPath& geometry(const EvaluatedScene& s, std::uint32_t node) {
+  static const EvaluatedPath none;
+  const auto& g = s.nodes[node].geometry;
+  EXPECT_EQ(g.kind, NodeGeometry::Kind::Path);
+  EXPECT_TRUE(g.path);
+  return g.path ? *g.path : none;
+}
+
+curve::PathD path_d(const EvaluatedPath& p) { return {p.verbs, p.points}; }
+
+std::vector<std::uint8_t> path_data(const curve::PathD& p) {
+  std::vector<V> verbs;
+  for (std::uint8_t v : p.verbs) verbs.push_back(V(v));
+  return test::path_data(verbs, p.points);
+}
+
+double max_diff(const std::vector<double>& a, const std::vector<double>& b) {
+  if (a.size() != b.size()) return INFINITY;
+  double m = 0;
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    if (!std::isfinite(a[i]) || !std::isfinite(b[i])) return INFINITY;
+    m = std::max(m, std::fabs(a[i] - b[i]));
+  }
+  return m;
+}
+
+/// `points` (x, y interleaved) through the x and y rows of `m`.
+std::vector<double> through(const Mat4& m, std::vector<double> points) {
+  for (std::size_t k = 0; k + 1 < points.size(); k += 2) {
+    const double x = points[k], y = points[k + 1];
+    points[k] = m[0] * x + m[4] * y + m[12];
+    points[k + 1] = m[1] * x + m[5] * y + m[13];
+  }
+  return points;
+}
+
+// The generator's WARP (tests/parity/generators/v2_morph.py), operation for operation, as a
+// WarpClip's map: (x + t * 0.25 * y * y, y + t * (0.3 * x * y - 0.1 * x * x)).
+void homotopy_clip(Package& s, std::uint32_t node, std::uint32_t interval, bool smooth) {
+  const E t = s.b.param(0), x = s.b.param(1), y = s.b.param(2);
+  warp(s, node, interval, x + t * 0.25 * y * y, y + t * (0.3 * x * y - 0.1 * x * x), smooth);
+}
+
+// A glyph's outline under Manim's Homotopy, through a WarpClip end to end: the clip runs 20
+// frames, so frames 0, 5, 10 and 16 are the goldens' progresses 0, 0.25, 0.5 and 0.8 exactly,
+// and the geometry held after the clip is progress 1. The map is polynomial, so the engine and
+// Manim do the same IEEE operations; 1e-12 leaves room only for the last bits of a handle pushed
+// back out a hundredfold.
+TEST(Warp, AGlyphOutlineEqualsManimsHomotopy) {
+  const auto g = json_lite::read_file(std::string(PALLADION_PARITY_GOLDENS) + "/v2_warp.json");
+  ASSERT_EQ(g["manim"].s, "0.20.1");
+  int cases = 0;
+  double worst = 0;
+  for (const std::string shape : {"letter_b", "letter_d_shifted"})
+    for (const bool smooth : {false, true}) {
+      Package s;
+      const auto iv = s.frames(20);
+      s.t().root = s.seq({iv, s.frames(4)});
+      std::uint32_t node = 0;
+      for (const auto& c : g["cases"].a) {
+        if (c["shape"].s != shape || (c["kind"].s == "smoothed") != smooth) continue;
+        if (node == 0) {
+          node = s.path(0, path_data(curve::path_of_manim_points(c["points"].numbers())));
+          homotopy_clip(s, node, iv, smooth);
+        }
+      }
+      ASSERT_NE(node, 0u);
+      auto built = build(s);
+      ASSERT_TRUE(built);
+      auto e = evaluator(*built);
+      ASSERT_TRUE(e);
+      for (const auto& c : g["cases"].a) {
+        if (c["shape"].s != shape || (c["kind"].s == "smoothed") != smooth) continue;
+        const double t = c["t"].n;
+        SCOPED_TRACE(shape + (smooth ? " smoothed" : " homotopy") + " t=" + std::to_string(t));
+        const std::int64_t frame = t == 1.0 ? 22 : std::int64_t(std::llround(t * 20));  // 22: held
+        const EvaluatedScene scene = e->evaluate(frame * s.frame);
+        const double d = max_diff(curve::manim_points(path_d(geometry(scene, node))), c["warped"].numbers());
+        EXPECT_LE(d, 1e-12);
+        if (std::isfinite(d)) worst = std::max(worst, d);
+        ++cases;
+      }
+    }
+  EXPECT_EQ(cases, 20);
+  std::printf("largest deviation from Manim's Homotopy through a WarpClip: %.3g units\n", worst);
+}
+
+// The same goldens on a node that is scaled and moved: the map sees the outline where the node
+// puts it, and the result, back in local units, draws Manim's points under the node's transform.
+TEST(Warp, TheMapSeesEmbeddingCoordinates) {
+  const auto g = json_lite::read_file(std::string(PALLADION_PARITY_GOLDENS) + "/v2_warp.json");
+  for (const auto& c : g["cases"].a) {
+    if (c["shape"].s != "letter_b" || c["kind"].s != "homotopy" || c["t"].n != 0.5) continue;
+    std::vector<double> local = c["points"].numbers();  // (golden - translation) / scale
+    for (std::size_t k = 0; k + 1 < local.size(); k += 2) {
+      local[k] = (local[k] - 0.5) / 2;
+      local[k + 1] = (local[k + 1] + 0.25) / 2;
+    }
+    Package s;
+    const auto iv = s.frames(20);
+    s.t().root = s.seq({iv});
+    const auto node = s.path(0, path_data(curve::path_of_manim_points(local)));
+    s.base(node, P::Translation, constant({0.5, -0.25, 0}));
+    s.base(node, P::Scale, constant({2, 2, 1}));
+    homotopy_clip(s, node, iv, false);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const EvaluatedScene scene = e->evaluate(10 * s.frame);
+    const auto drawn = through(scene.nodes[node].world, curve::manim_points(path_d(geometry(scene, node))));
+    EXPECT_LE(max_diff(drawn, c["warped"].numbers()), 1e-12);
+    return;
+  }
+  FAIL() << "the golden case is missing";
+}
+
+/// The two-tracker fixture (V2's acceptance): a curve whose points read tracker `a`, which
+/// keeps moving, and a runtime input; warped over `clip` by a map whose amplitude reads
+/// tracker `b`. `twin` is the same curve with no warp.
+struct TwoTrackers {
+  Package s;
+  std::uint32_t a = 0, b = 0, shape = 0, twin = 0;
+  std::int64_t start = 0, end = 0;  // the warp's span, Flicks
+
+  TwoTrackers() {
+    a = tracker(s);
+    b = tracker(s);
+    const E u = s.slider("u");
+    const auto pre = s.frames(10), clip = s.frames(20), post = s.frames(10), whole = s.frames(40);
+    s.t().root = s.par({s.seq({pre, clip, post}), whole});
+    s.tween(a, P::Value, whole, constant({1, 0}), constant({5, 0}));
+    s.tween(b, P::Value, clip, constant({1, 0}), constant({3, 0}));
+    const E t = s.b.param(0);
+    const E height = read(s, a, C::Property, 0, P::Value) + u;
+    shape = s.curve(0, t, height * t * t, 0, 1);
+    twin = s.curve(0, t, height * t * t, 0, 1);
+    const E amp = read(s, b, C::Property, 0, P::Value);
+    warp(s, shape, clip, s.b.param(1), s.b.param(2) + amp * s.b.param(0) * s.b.param(1));
+    start = 10 * s.frame;
+    end = 30 * s.frame;
+  }
+  /// What the warp gives at progress `p` with amplitude `amp`, from the geometry `from`.
+  static curve::PathD expected(const EvaluatedPath& from, double amp, double p) {
+    return curve::warp(path_d(from), [=](double x, double y) -> std::array<double, 2> { return {x, y + amp * p * x}; },
+                       false);
+  }
+};
+
+TEST(Warp, StartsFromTheShapeAtTheClipsStartAndFollowsTheMapsTracker) {
+  TwoTrackers f;
+  auto built = build(f.s);
+  ASSERT_TRUE(built);
+  for (const double u : {0.0, 0.5}) {
+    SCOPED_TRACE("u=" + std::to_string(u));
+    const double inputs[1] = {u};
+    auto e = evaluator(*built, inputs);
+    ASSERT_TRUE(e);
+    // The shape at the clip's start, for this runtime input: what the warp captured.
+    const EvaluatedScene at_start = e->evaluate(f.start);
+    const EvaluatedPath captured = geometry(at_start, f.twin);
+    ASSERT_GT(captured.points.size(), 4u);
+    // Before the clip the node draws its source, moving with the first tracker.
+    EXPECT_EQ(geometry(e->evaluate(5 * f.s.frame), f.shape).points, geometry(e->evaluate(5 * f.s.frame), f.twin).points);
+    // Inside the clip, at the four shutter steps of a frame: the captured shape under the map
+    // with the second tracker's value at that step, not the source as the first tracker has
+    // moved it since.
+    std::vector<std::vector<double>> seen;
+    for (const std::int64_t t : e->step_times(20, 4)) {
+      const EvaluatedScene scene = e->evaluate(t);
+      const double amp = scene.nodes[f.b][P::Value][0];
+      const double p = double(t - f.start) / double(f.end - f.start);
+      const curve::PathD want = TwoTrackers::expected(captured, amp, p);
+      const EvaluatedPath& got = geometry(scene, f.shape);
+      EXPECT_EQ(got.verbs, want.verbs);
+      EXPECT_EQ(got.points, want.points);
+      EXPECT_NE(geometry(scene, f.twin).points, captured.points);  // the first tracker moved on
+      for (const auto& earlier : seen) EXPECT_NE(earlier, got.points);  // each step has its own amplitude
+      seen.push_back(got.points);
+    }
+    // After the clip: the map at progress 1 with the second tracker at the clip's end, held.
+    const curve::PathD held = TwoTrackers::expected(captured, 3.0, 1.0);
+    for (const std::int64_t frame : {30, 35}) {
+      const EvaluatedPath& got = geometry(e->evaluate(frame * f.s.frame), f.shape);
+      EXPECT_EQ(got.verbs, held.verbs);
+      EXPECT_EQ(got.points, held.points);
+    }
+    // A frame inside the clip renders, at several shutter steps.
+    EXPECT_FALSE(snapshot_of(*e, 20, 4).empty());
+  }
+  // The runtime input in force chose the start: the two evaluators captured different shapes.
+  const double half[1] = {0.5};
+  auto e0 = evaluator(*built), e1 = evaluator(*built, half);
+  ASSERT_TRUE(e0 && e1);
+  EXPECT_NE(geometry(e0->evaluate(20 * f.s.frame), f.shape).points, geometry(e1->evaluate(20 * f.s.frame), f.shape).points);
+}
+
+TEST(Warp, AShardInsideTheClipCapturesTheSameStart) {
+  // A fresh evaluator asked first for a frame late in the clip gives what one that walked
+  // there gives: the capture is the clip's start, whatever was evaluated before.
+  TwoTrackers f;
+  auto built = build(f.s);
+  ASSERT_TRUE(built);
+  auto walked = evaluator(*built), fresh = evaluator(*built);
+  ASSERT_TRUE(walked && fresh);
+  for (std::int64_t frame = 0; frame < 25; ++frame) walked->evaluate(frame * f.s.frame);
+  EXPECT_EQ(geometry(walked->evaluate(25 * f.s.frame), f.shape).points,
+            geometry(fresh->evaluate(25 * f.s.frame), f.shape).points);
+}
+
+TEST(Warp, ANodeShiftedDuringAWarpCarriesTheWarpedShape) {
+  // A square scaled by 2 at (1, 2), sheared over the clip while the node moves 3 units right:
+  // the drawn points are the sheared embedding points of the start, moved with the node.
+  Package s;
+  const auto clip = s.frames(20);
+  s.t().root = s.seq({clip, s.frames(5)});
+  const auto node = s.path(0, unit_square());
+  s.base(node, P::Translation, constant({1, 2, 0}));
+  s.base(node, P::Scale, constant({2, 2, 1}));
+  s.tween(node, P::Translation, clip, constant({1, 2, 0}), constant({4, 2, 0}));
+  warp(s, node, clip, s.b.param(1) + s.b.param(0) * s.b.param(2), s.b.param(2));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  curve::PathD at_start{{0, 1, 1, 1, 4}, {-1, 0, 3, 0, 3, 4, -1, 4}};  // the square where the node stood
+  for (const std::int64_t frame : {0, 5, 10, 20, 24}) {
+    SCOPED_TRACE(frame);
+    const double p = frame >= 20 ? 1.0 : double(frame) / 20, shift = 3 * p;
+    curve::PathD want = curve::warp(at_start, [=](double x, double y) -> std::array<double, 2> { return {x + p * y, y}; },
+                                    false);
+    for (std::size_t k = 0; k < want.points.size(); k += 2) want.points[k] += shift;
+    const EvaluatedScene scene = e->evaluate(frame * s.frame);
+    const EvaluatedPath& got = geometry(scene, node);
+    EXPECT_EQ(got.verbs, want.verbs);
+    EXPECT_LE(max_diff(through(scene.nodes[node].world, got.points), want.points), 1e-12);
+  }
+}
+
+TEST(Warp, LinesAndQuadraticsComeOutAsCubics) {
+  Package s;
+  const auto clip = s.frames(10);
+  s.t().root = s.seq({clip});
+  const auto node = s.path(0, test::path_data({V::MoveTo, V::LineTo, V::QuadTo, V::Close}, {0, 0, 1, 0, 1, 1, 0, 1}));
+  warp(s, node, clip, s.b.param(1), s.b.param(2) + s.b.param(0));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  // Before any progress too: the clip's geometry is the map's, at progress 0. The line the
+  // close draws is a curve of its own, as it bends under a map that bends.
+  EXPECT_EQ(geometry(e->evaluate(0), node).verbs, (std::vector<std::uint8_t>{0, 3, 3, 3, 4}));
+}
+
+TEST(Warp, InSequenceTheSecondStartsFromTheFirstsResult) {
+  Package s;
+  const auto one = s.frames(10), two = s.frames(10);
+  s.t().root = s.seq({one, two, s.frames(2)});
+  const auto node = s.path(0, unit_square());
+  warp(s, node, one, s.b.param(1) + s.b.param(0) * s.b.param(2) * s.b.param(2), s.b.param(2));
+  warp(s, node, two, s.b.param(1), s.b.param(2) + s.b.param(0) * s.b.param(1) * s.b.param(1));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const curve::PathD square{{0, 1, 1, 1, 4}, {-1, -1, 1, -1, 1, 1, -1, 1}};
+  const curve::PathD first =
+      curve::warp(square, [](double x, double y) -> std::array<double, 2> { return {x + 1.0 * y * y, y}; }, false);
+  const curve::PathD second =
+      curve::warp(first, [](double x, double y) -> std::array<double, 2> { return {x, y + 0.5 * x * x}; }, false);
+  EXPECT_EQ(geometry(e->evaluate(10 * s.frame), node).points, curve::warp(first, [](double x, double y) {
+              return std::array<double, 2>{x, y + 0.0 * x * x};
+            }, false).points);
+  EXPECT_EQ(geometry(e->evaluate(15 * s.frame), node).points, second.points);
+}
+
+TEST(Warp, OverlappingWarpsOfOneNodeConflict) {
+  Package s;
+  const auto one = s.frames(10), two = s.frames(10);
+  s.t().root = s.par({one, two});
+  const auto node = s.path(0, unit_square());
+  warp(s, node, one, s.b.param(1), s.b.param(2) + s.b.param(0));
+  warp(s, node, two, s.b.param(1) + s.b.param(0), s.b.param(2));
+  const ir::Diagnostics d = refused(s);
+  EXPECT_TRUE(d.contains("PROPERTY_CONFLICT")) << messages(d);
+}
+
+TEST(Warp, ANodeWithoutControlPointsIsRefusedAtValidation) {
+  // By the kind's name, as malformed and not as a member waiting for its evaluator.
+  Package s;
+  const auto group = s.group();
+  s.t().root = s.frames(10);
+  warp(s, group, 0, s.b.param(1), s.b.param(2));
+  const ir::Diagnostics d = refused(s);
+  EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+  EXPECT_FALSE(d.contains("SCHEMA_MEMBER_UNIMPLEMENTED")) << messages(d);
+  EXPECT_NE(messages(d).find("Group, which has none"), std::string::npos) << messages(d);
+}
+
+// A start transform that cannot be inverted, a 2D determinant that is zero or not finite,
+// gives no geometry: during the clip and after it, whatever the transform becomes.
+TEST(Warp, AStartTransformThatCannotBeInvertedGivesNoGeometry) {
+  Package s;
+  const auto clip = s.frames(10);
+  s.t().root = s.seq({clip, s.frames(5)});
+  const auto node = s.path(0, unit_square());
+  s.base(node, P::Scale, constant({0, 1, 1}));
+  s.tween(node, P::Scale, clip, constant({0, 1, 1}), constant({1, 1, 1}));  // it opens up during the clip
+  warp(s, node, clip, s.b.param(1), s.b.param(2) + s.b.param(0));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (const std::int64_t frame : {0, 5, 10, 14}) {
+    SCOPED_TRACE(frame);
+    const EvaluatedScene scene = e->evaluate(frame * s.frame);
+    EXPECT_TRUE(geometry(scene, node).verbs.empty());
+    EXPECT_TRUE(geometry(scene, node).points.empty());
+    EXPECT_TRUE(scene.nodes[node].bounds.empty());
+    EXPECT_FALSE(snapshot_of(*e, frame).empty());  // the frame renders, drawing nothing of it
+  }
+}
+
+TEST(Warp, ApplyWarpOnATransform) {
+  const EvaluatedPath square{{0, 1, 1, 1, 4}, {-1, -1, 1, -1, 1, 1, -1, 1}, true};
+  const WarpMap map = [](double x, double y) -> std::array<double, 2> { return {x + 0.25 * y * y, y - 0.1 * x * x}; };
+  // No transform: curve::warp's points, bit for bit.
+  const EvaluatedPath plain = apply_warp(square, kIdentity, map, false);
+  const curve::PathD want = curve::warp(path_d(square), map, false);
+  EXPECT_EQ(plain.verbs, want.verbs);
+  EXPECT_EQ(plain.points, want.points);
+  // A turn, a stretch and a shift: the result under the transform is the warp of the
+  // transformed points.
+  Mat4 m = kIdentity;
+  m[0] = 1.2, m[1] = 0.5, m[4] = -0.7, m[5] = 2.0, m[12] = 3, m[13] = -1;
+  const EvaluatedPath back = apply_warp(square, m, map, true);
+  const curve::PathD there = curve::warp({square.verbs, through(m, square.points)}, map, true);
+  EXPECT_EQ(back.verbs, there.verbs);
+  EXPECT_LE(max_diff(through(m, back.points), there.points), 1e-12);
+  // Not invertible: a zero determinant (a zero column, parallel columns), and one that is
+  // not finite (an infinite scale, a NaN).
+  auto empty = [&](Mat4 t) {
+    const EvaluatedPath out = apply_warp(square, t, map, false);
+    return out.verbs.empty() && out.points.empty();
+  };
+  Mat4 zero = kIdentity, parallel = kIdentity, infinite = kIdentity, nan = kIdentity;
+  zero[0] = 0;
+  parallel[0] = 1, parallel[1] = 2, parallel[4] = 2, parallel[5] = 4;
+  infinite[0] = std::numeric_limits<double>::infinity();
+  nan[5] = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_TRUE(empty(zero));
+  EXPECT_TRUE(empty(parallel));
+  EXPECT_TRUE(empty(infinite));
+  EXPECT_TRUE(empty(nan));
+  // An incomplete start (a curve whose sampling ran out) stays incomplete: nothing draws it.
+  EvaluatedPath partial = square;
+  partial.complete = false;
+  EXPECT_FALSE(apply_warp(partial, kIdentity, map, false).complete);
+}
+
+}  // namespace
+}  // namespace palladion::eval::test
