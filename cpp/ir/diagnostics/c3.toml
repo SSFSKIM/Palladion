@@ -4,7 +4,7 @@
 
 [SCHEMA_MEMBER_UNIMPLEMENTED]
 severity = "error"
-summary = "The package uses a schema member whose evaluation has not landed yet (C3's reads, trackers, state-at-start clips, expression paths, stroke fields, trim, dash, warps, morphs or glyph nodes)."
+summary = "The package uses a schema member whose evaluation has not landed yet (C3's expression paths, stroke scale, stroke joins and caps, baked values and spring tracks that read another node, or glyph nodes no typeset item is bound to)."
 fix = "Use the form trunk evaluates today, or build with the engine milestone the message names."
 
 [EXPR_READ_CYCLE]
