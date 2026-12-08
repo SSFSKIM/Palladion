@@ -198,6 +198,12 @@ class Structure:
         return out
 
 
+def _stacked(a, b) -> bool:
+    """Whether two pieces' ink boxes overlap horizontally enough to stack them."""
+    overlap, narrower = min(a[2], b[2]) - max(a[0], b[0]), min(a[2] - a[0], b[2] - b[0])
+    return overlap > _OVERLAP * narrower if narrower > 0 else overlap >= 0
+
+
 def _tex_order(st: Structure) -> list[int]:
     n = len(st.syntax)
     kids: dict[int | None, list[int]] = {}
@@ -214,11 +220,6 @@ def _tex_order(st: Structure) -> list[int]:
         if not inks:
             inks = [(x, y, x, y) for x, y in (st.items[i].origin for i in seq)]
         return (min(b[0] for b in inks), min(b[1] for b in inks), max(b[2] for b in inks), max(b[3] for b in inks))
-
-    def stacked(a, b) -> bool:
-        """Whether two pieces' ink overlaps horizontally enough to stack them."""
-        overlap, narrower = min(a[2], b[2]) - max(a[0], b[0]), min(a[2] - a[0], b[2] - b[0])
-        return overlap > _OVERLAP * narrower if narrower > 0 else overlap >= 0
 
     def arrange(seqs: list[list[int]]) -> list[int]:
         """Pieces in columns left to right, top to bottom inside one. A column is a
@@ -239,7 +240,7 @@ def _tex_order(st: Structure) -> list[int]:
         for j in sorted(range(len(seqs)), key=lambda k: (boxes[k][0], k)):
             reaching = [k for k in reaching if boxes[k][2] >= boxes[j][0]]
             for k in reaching:
-                if stacked(boxes[j], boxes[k]):
+                if _stacked(boxes[j], boxes[k]):
                     group[find(j)] = find(k)
             reaching.append(j)
         columns: dict[int, list[int]] = {}

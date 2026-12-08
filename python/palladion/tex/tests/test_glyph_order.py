@@ -271,12 +271,34 @@ def test_a_replaced_structure_does_not_carry_the_caches() -> None:
     assert [swapped.items[i].rule for i in swapped.order] == [False, True, False]
 
 
-def test_a_long_flat_run_orders_in_near_linear_time() -> None:
-    import time
+def test_a_long_flat_run_compares_each_piece_with_few_others(monkeypatch) -> None:
+    from palladion.tex import structure
 
-    n = 4000
+    calls = []
+    real = structure._stacked
+    monkeypatch.setattr(structure, "_stacked", lambda a, b: calls.append(1) or real(a, b))
+    n = 2000  # each piece touches the next, so the sweep compares neighbours only
     syntax = tree((None, "ScopeRoot"), *[(0, "Char")] * n)
-    items = tuple(item(k + 1, (0.5 * k, 0.0, 0.5 * k + 0.4, 0.5)) for k in range(n))
-    t0 = time.perf_counter()
+    items = tuple(item(k + 1, (0.5 * k, 0.0, 0.5 * k + 0.5, 0.5)) for k in range(n))
     assert Structure(items, syntax).order == tuple(range(n))
-    assert time.perf_counter() - t0 < 0.5  # quadratic pairs take several seconds here
+    assert 0 < len(calls) <= 2 * n  # every pair would be n(n-1)/2
+
+
+def test_an_authors_edit_of_the_parts_wins_over_texs_order() -> None:
+    # TeX's order is the order an equation is built with; after an author reorders a
+    # part's members or adds a glyph to another part, the sequence is the family's, as
+    # Manim's. Measured on the pinned release for MathTex("ab", "c"): after
+    # eq[1].add(eq[0][0]) its family walks b, c, a; after invert(recursive=True), c, b, a.
+    src = "ab c"
+    syntax = tree((None, "ScopeRoot", 0, 4), (0, "Char", 0, 1), (0, "Char", 1, 2), (0, "Char", 3, 4))
+    st = Structure((item(1, (0.0, 0.0, 0.4, 0.5), (0, 1)), item(2, (0.5, 0.0, 0.9, 0.5), (1, 2)),
+                    item(3, (1.2, 0.0, 1.6, 0.5), (3, 4))), syntax)
+    for change, expected in [(lambda eq: eq[1].add(eq[0][0]), ["b", "c", "a"]),
+                             (lambda eq: eq.invert(recursive=True), ["c", "b", "a"])]:
+        with using_measure_provider(RecordedStructure({src: st})):
+            eq = MathTex("ab", "c")
+            change(eq)
+            text = lambda r: src[r[0]:r[1]]
+            assert [text(g.item.source) for g in eq.declare_glyphs()] == expected
+            assert [text(g.item.source) for g in eq.family_members_with_points()] == expected
+            assert [text(c.source_range) for c in eq.node.children if isinstance(c, Glyph)] == expected
