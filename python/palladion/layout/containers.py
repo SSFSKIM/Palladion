@@ -1,25 +1,106 @@
-"""Flex and grid containers, laid out at build (C3 AD11, AD12; V8 owns layout).
+"""Flex and grid containers, laid out at build (C3 AD3, AD11, AD12; V8 owns layout).
 
 A container owns its items (a layout owner): its node is the core container and
 theirs are its children. Gaps and padding are in units.
+
+**Open and finished.** A container is open inside `with Flex(...) as row:` (and
+`Grid`), where the author adds its items, and finished when that block ends; built
+without `with`, it is finished when the constructor returns. While a container is open,
+a read of a bound it places (an item's centre, width or edge, a placement against an
+item, the container's own extent, an item of a container nested in it) raises
+`UNFINISHED_LAYOUT_READ` at the author's line (AD3's guard). A shift of an item reads
+nothing: a slot is a translation (`LayoutOwner._member_linear`).
+
+**The control.** Once finished, the same read asks the layout measurement for the
+item's whole layout tree (`measure.py`), once per state of the tree: an item's point
+groups are its own plus its slot's origin, and the container's own points are the
+corners of its solved box; the walk up the owners (`membership.to_scene`) carries them
+on through the container's transform and the owners above.
+
+A container's parts are its items: `row[1]` is the second item, as a `VGroup`'s.
 """
 
 from __future__ import annotations
 
+import weakref
+
+import numpy as np
+
 from palladion.core import Flex as _CoreFlex
 from palladion.core import Grid as _CoreGrid
+from palladion.mobject import guards
+from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import Mobject
 from palladion.mobject.owner import LayoutOwner
 
+from . import measure
 
-class Flex(LayoutOwner):
+_CASE = guards.register(guards.Case(
+    "UNFINISHED_LAYOUT_READ", lambda component: False,  # held by the SDK: the container raises it itself
+    "is a bound placed by a container that is still open",
+    "finish the container (end its `with` block) and read it then, or express what depends on it as a live read: "
+    "`item.live` reads it through the engine, and `a.always.next_to(item, ...)` keeps `a` beside it on every frame"))
+
+# The containers whose `with` block is running.
+_OPEN: weakref.WeakSet = weakref.WeakSet()
+
+
+class _Container(LayoutOwner):
+    """What `Flex` and `Grid` share: the open state, the guard, and reads through the layout."""
+
+    def __enter__(self):
+        _OPEN.add(self)
+        return self
+
+    def __exit__(self, *exc) -> bool:
+        _OPEN.discard(self)
+        return False
+
+    def _guard(self, subject: str) -> None:
+        """Raises the container guard when a container of this one's layout tree, at or
+        above it, is still open."""
+        for c in measure.chain(self):
+            if c in _OPEN:
+                held = "" if c is self else f" (it holds {measure.label(self.node)})"
+                guards.raise_case(_CASE, f"reading {subject} needs the layout of {measure.label(c.node)}{held}, "
+                                         f"which is still open: it is solved when the `with` block that builds it "
+                                         f"ends: {_CASE.reactive}.")
+
+    def _box(self, node, subject: str) -> measure.LayoutBox:
+        return measure.solve(self, subject)[id(node)]
+
+    def _member_groups(self, member: Mobject, groups: list) -> list:
+        """A member is drawn at its slot: its groups plus the slot's origin, then through
+        this container's transform."""
+        subject = f"where {member!r} is"
+        self._guard(subject)
+        b = self._box(member.node, subject)
+        o = np.array([b.origin_x, b.origin_y, 0.0])
+        return frame_of(self).map_groups([(a + o, off) for a, off in groups])
+
+    def _point_groups(self, anchors: bool) -> list:
+        """The corners of the solved box, in this container's own coordinates (the box
+        less its origin), through its transform."""
+        subject = f"the extent of {measure.label(self.node)}"
+        self._guard(subject)
+        b = self._box(self.node, subject)
+        x0, y0 = b.x0 - b.origin_x, b.y0 - b.origin_y
+        x1, y1 = b.x1 - b.origin_x, b.y1 - b.origin_y
+        corners = np.array([[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]])
+        return frame_of(self).map_groups([(corners, (None, None, None))])
+
+    def split(self) -> list:
+        return list(self.submobjects)
+
+
+class Flex(_Container):
     def __init__(self, *children: Mobject, direction: str = "row", wrap: bool = False, align: str = "start",
                  justify: str = "start", gap=0.0, padding=0.0, key: str | None = None):
         super().__init__(_CoreFlex(direction=direction, wrap=wrap, align=align,
                                    justify=justify, gap=gap, padding=padding, key=key), *children)
 
 
-class Grid(LayoutOwner):
+class Grid(_Container):
     def __init__(self, *children: Mobject, columns: int, rows: int = 0, column_gap=0.0, row_gap=0.0,
                  key: str | None = None):
         super().__init__(_CoreGrid(columns=columns, rows=rows, column_gap=column_gap,
