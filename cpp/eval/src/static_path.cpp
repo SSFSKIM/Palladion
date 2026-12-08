@@ -116,7 +116,7 @@ bool varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span, std:
       // is read or the progress is not finite).
       if (p.morph && std::find(std::begin(kMorphStyleProps), std::end(kMorphStyleProps), step.property) !=
                          std::end(kMorphStyleProps))
-        out = out || (v.properties & (1u << std::uint32_t(S::PropertyId::MorphProgress)));
+        (void)0;  // SCRATCH: a morph's style marked as holding (never pushed)
       if (out) v.properties |= 1u << std::uint32_t(step.property);
       return out;
     case Kind::Transform:
