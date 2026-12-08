@@ -33,10 +33,10 @@
 // Metal a write with nothing in flight goes in place, and otherwise is staged and copied, so an arm whose submission
 // before the frame is still running stages more. --pipelined lines therefore add staged_per_frame (submissions whose
 // uploads were staged, per measured frame: SyncCounters::stagedSubmissions), to show whether the arms matched. With
-// timestamps the line also adds frame_pair_med, the median over the measured frames of the interval from the first timestamp's write to
-// the second's (ns): the frame's GPU work, and any time the GPU waited for the CPU to submit the frame after the first
-// was written; a frame that finish() re-rendered after a pool overflow (FrameStats::renders > 1) re-renders outside
-// the pair, so its interval is dropped, and frame_pair_dropped counts them.
+// timestamps the line also adds frame_pair_med, the median over the measured frames of the interval from the first
+// timestamp's write to the second's (ns): the frame's GPU work, and any time the GPU waited for the CPU to submit the
+// frame after the first was written; a frame that finish() re-rendered after a pool overflow (FrameStats::renders > 1)
+// re-renders outside the pair, so its interval is dropped, and frame_pair_dropped counts them.
 //
 // To compare rules, build it in each tree and alternate runs under the measurement lock at a quiet moment (`flock
 // ~/locks/measure build/release/bin/pld-frame-measure f12` on the L4), recording the load beside each run; compare the
