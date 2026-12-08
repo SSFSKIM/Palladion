@@ -13,6 +13,7 @@ Python callable is never stored: trace it into an Expr, or sample it at build ti
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -158,6 +159,18 @@ READ_CHANNELS = {"property": fb.ReadChannel.Property, "world": fb.ReadChannel.Wo
                  "anchor_box": fb.ReadChannel.AnchorBox, "points_box": fb.ReadChannel.PointsBox}
 
 
+def _positional_arity(fn: Callable) -> int:
+    """How many positional arguments `fn` takes; -1 when any number (*args) or
+    unknown, so that such a function keeps the arguments it was given before."""
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return -1
+    if any(q.kind == q.VAR_POSITIONAL for q in params):
+        return -1
+    return sum(q.kind in (q.POSITIONAL_ONLY, q.POSITIONAL_OR_KEYWORD) for q in params)
+
+
 @dataclass(eq=False)
 class Clip:
     prop: Prop
@@ -171,6 +184,22 @@ class Clip:
     smooth_handles: bool = False  # warp
     additive: bool = False
     site: tuple = ("<unknown>", 0)
+
+
+def _copied_value(v):
+    """`v` with its containers and arrays new, nested ones included; anything else
+    (an Expr, a number, a frozen style, a node it names) shared."""
+    if isinstance(v, np.ndarray):
+        return v.copy()
+    if isinstance(v, list):
+        return [_copied_value(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _copied_value(x) for k, x in v.items()}
+    if isinstance(v, set):
+        return set(v)
+    if isinstance(v, tuple) and type(v) is tuple:
+        return tuple(_copied_value(x) for x in v)
+    return v
 
 
 class Node:
@@ -204,6 +233,38 @@ class Node:
         self._props: dict[int, object] = {}
         self._clips: list[Clip] = []
         self.add(*children)
+
+    def copy(self) -> Node:
+        """A new, detached node of the same class (Manim's `mob.copy()`): every authored
+        property base and what the node owns (path verbs and points, a typeset request, a
+        mesh) copied, containers and arrays new and Exprs shared; its children copied the
+        same way, in order. A copy is a new entity: it has no key (every node of it has
+        `key=None`), no parent and no clips, and its site is where `copy()` was called.
+        Nodes it only names (a Morph's source and target) are shared, not copied, and a
+        base that reads another node still reads that node.
+
+        Identity (FD5): with no key, each node of the copy takes its `NodeId` where it is
+        attached, from its parent's id, its `type_name` (kept from the original) and its
+        ordinal among unkeyed siblings of that type, like any unkeyed node; key it (or
+        its subtree's roots) when it must keep its identity across edits. A copy
+        registers nothing with a scene: it enters a package only once added, so a
+        `compiling()` block that raises detaches it with whatever else the block attached,
+        and a scene that copies nothing emits what it did before."""
+        site = call_site()
+        stack, out = [(self, None)], None
+        while stack:  # iterative: a deep tree copies without a frame per level
+            n, parent = stack.pop()
+            c = object.__new__(type(n))
+            for k, v in vars(n).items():
+                if k not in ("parent", "children", "_clips"):
+                    setattr(c, k, _copied_value(v))
+            c.key, c.site, c.parent, c.children, c._clips = None, site, parent, [], []
+            if parent is None:
+                out = c
+            else:
+                parent.children.append(c)
+            stack.extend((ch, c) for ch in reversed(n.children))
+        return out
 
     def add(self, *children: Node) -> Node:
         """Appends children (in paint order); returns self."""
@@ -292,12 +353,15 @@ class Node:
 
     # -- clips of progress and of the state at the start (C3 AD7) ---------------
     def progress(self, prop: str, fn: Callable, *, during, site=None) -> Clip:
-        """Drives `prop` over `during` by `fn(p, *current)`: p the clip's linear
-        progress in [0, 1], `current` the components of the property's current value
-        on the absolute layer (what FROM_CURRENT gives). Reads in it marked
-        captured are taken at the clip's start. Traced, never stored."""
+        """Drives `prop` over `during` by `fn(p, *current)`, or `fn(p, *current,
+        elapsed)` when fn takes one more argument: p the clip's linear progress in
+        [0, 1], `current` the components of the property's current value on the
+        absolute layer (what FROM_CURRENT gives), `elapsed` the seconds since the
+        clip's start (C3 AD13: `current + elapsed` is Manim's `increment_value(dt)`).
+        Reads in it marked captured are taken at the clip's start. Traced, never
+        stored."""
         p = self._prop(prop)
-        out = trace(fn, 1 + p.components)
+        out = trace(fn, 1 + p.components + (1 if _positional_arity(fn) >= 2 + p.components else 0))
         if len(out) != p.components:
             raise ValueError(f"{prop}: expected {p.components} component(s), got {len(out)}")
         clip = Clip(p, during, "progress", expr=out, site=site_of(site))
@@ -356,6 +420,11 @@ class Dash:
     ratio: float = 0.5
     equal_lengths: bool = True
     pattern: tuple[float, ...] = ()
+
+    def __post_init__(self):
+        # Held as a tuple, so a Dash is immutable whatever sequence was given and a
+        # copied node (Node.copy) can share it.
+        object.__setattr__(self, "pattern", tuple(float(x) for x in self.pattern))
 
 
 class _Path2D(_Shape):
