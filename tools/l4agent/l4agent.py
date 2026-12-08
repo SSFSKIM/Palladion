@@ -15,6 +15,7 @@ Python >= 3.10 (the image's python3).
   l4agent.py verify [--json]      after a resume: is it the same machine for our purposes?
   l4agent.py accept-baseline --reason R   make the machine as it is now the identity resumes are checked against
   l4agent.py token                the uptime token (the kernel's boot id)
+  l4agent.py summary [--since EPOCH]   what the idle clock decided, and why it did not pause, counted
 
 "In use" is decided here, on the machine, at the moment of pausing:
   - a logged-in ssh session (an sshd process "sshd: <user>@<tty|notty>"; pre-auth
@@ -57,6 +58,7 @@ GRACE_S = 5               # firewall closed, waiting for a racing caller's SYN
 MAX_HOLD_S = 12 * 3600    # a hold may not reach further than this (config.json "max_hold_s")
 REQUEST_TTL_S = 5 * 60    # a pause request lapses after this
 PAUSE_SETTLE_S = 10 * 60  # a pause the provider accepted but that has not happened by then failed
+DECISIONS_MAX = 20_000_000  # bytes of decisions.jsonl before it rotates to decisions.jsonl.1
 BACKOFF_S = (5 * 60, 10 * 60, 20 * 60, 40 * 60, 60 * 60)
 RULE_COMMENT = "palladion-l4-pausing"
 ACTIVE_TICKS = 50         # CPU (1/100 s) a process outside any session uses between two checks to count as working
@@ -86,6 +88,7 @@ class Paths:
         self.fingerprint = self.state / "fingerprint.json"
         self.disk_token = self.state / "disk-token"
         self.events = self.state / "events.log"
+        self.decisions = self.state / "decisions.jsonl"
         self.pause_cmd = self.etc / "pause"      # executable; exit 0 = the provider accepted the pause
         self.expect = self.etc / "expect.json"   # pinned GPU, driver, Vulkan
 
@@ -450,9 +453,24 @@ def status(paths: Paths, now: float, gpu=gpu_busy) -> dict:
     }
 
 
-def tick(paths: Paths, now: float, *, fw=None, gpu=gpu_busy, sleep=time.sleep, clock_fn=time.time,
-         run=subprocess.run, procs_fn=None) -> str:
-    """One minute of the idle clock. Returns what it did (for the journal and the tests)."""
+def tick(paths: Paths, now: float, **kw) -> str:
+    """One minute of the idle clock. Returns what it did, and appends it with the reasons it saw to
+    decisions.jsonl (one JSON object a line: t, what, reasons), which `summary` counts."""
+    seen: list[str] = []
+    what = _tick(paths, now, seen=seen, **kw)
+    try:
+        paths.state.mkdir(parents=True, exist_ok=True)
+        if paths.decisions.exists() and paths.decisions.stat().st_size > DECISIONS_MAX:
+            os.replace(paths.decisions, paths.decisions.with_suffix(".jsonl.1"))
+        with open(paths.decisions, "a") as f:
+            f.write(json.dumps({"t": round(now), "what": what.split(":")[0], "reasons": seen}) + "\n")
+    except OSError:
+        pass
+    return what
+
+
+def _tick(paths: Paths, now: float, *, seen: list, fw=None, gpu=gpu_busy, sleep=time.sleep, clock_fn=time.time,
+          run=subprocess.run, procs_fn=None) -> str:
     fw = fw or Firewall(run)
     procs_fn = procs_fn or (lambda: processes(paths))
     clock = load_json(paths.clock, {})
@@ -475,6 +493,7 @@ def tick(paths: Paths, now: float, *, fw=None, gpu=gpu_busy, sleep=time.sleep, c
         return "pause did not happen"
 
     reasons = busy(paths, now, clock, procs=procs_fn(), gpu=gpu)
+    seen.extend(reasons)
     req = load_json(paths.request, None)
     if req and now - req.get("at", 0) > REQUEST_TTL_S:
         req = None
@@ -510,6 +529,7 @@ def tick(paths: Paths, now: float, *, fw=None, gpu=gpu_busy, sleep=time.sleep, c
     later = clock_fn()
     again = busy(paths, later, clock, procs=procs_fn(), gpu=gpu)
     knocks = fw.count()
+    seen.extend(again + ([f"{knocks} connection attempt(s) during the grace"] if knocks else []))
     if again or knocks:
         fw.open()
         clock["last_activity"] = later
@@ -561,6 +581,44 @@ def accept_baseline(paths: Paths, now: float, reason: str, by: str, gpu=gpu_iden
     return new
 
 
+def reason_kind(r: str) -> list[str]:
+    """A reason without its ids and counts, so reasons of one kind add up."""
+    if r.startswith("working outside a session: "):
+        return ["working outside a session: " + re.sub(r" x\d+$", "", n) for n in r.split(": ", 1)[1].split(", ")]
+    if r.startswith("hold "):
+        return ["hold: " + r.split(": ", 1)[1] if ": " in r else "hold"]
+    return [re.sub(r"\d+", "N", r)]
+
+
+def summary(paths: Paths, since: float = 0) -> dict:
+    """What the idle clock decided since `since`: ticks per outcome, would-pause episodes, and every
+    reason it saw for not pausing with the number of ticks it was seen in."""
+    whats: dict[str, int] = {}
+    kinds: dict[str, int] = {}
+    episodes, prev, first, last = 0, None, None, None
+    try:
+        lines = paths.decisions.read_text().splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if d.get("t", 0) < since:
+            continue
+        first, last = first or d["t"], d["t"]
+        whats[d["what"]] = whats.get(d["what"], 0) + 1
+        if d["what"] in ("idle; would pause (observing)", "paused") and prev not in (d["what"],):
+            episodes += 1
+        prev = d["what"]
+        for r in d.get("reasons", []):
+            for k in reason_kind(r):
+                kinds[k] = kinds.get(k, 0) + 1
+    return {"from": first, "to": last, "ticks": sum(whats.values()), "outcomes": whats,
+            "pause_episodes": episodes, "reasons_by_ticks": dict(sorted(kinds.items(), key=lambda kv: -kv[1]))}
+
+
 def fail(paths: Paths, clock: dict, now: float, msg: str) -> None:
     fl = clock.setdefault("failures", [])
     fl.append({"at": now, "error": msg})
@@ -597,6 +655,7 @@ def main(argv: list[str]) -> int:
     ab.add_argument("--reason", required=True)
     ab.add_argument("--by", default=os.environ.get("SUDO_USER") or os.environ.get("USER", "?"))
     sub.add_parser("token")
+    sub.add_parser("summary").add_argument("--since", type=float, default=0)
     a = ap.parse_args(argv)
     paths = Paths(a.home, a.state, proc=a.proc, etc=a.etc)
     now = time.time()
@@ -627,6 +686,8 @@ def main(argv: list[str]) -> int:
         print("the next tick pauses the machine if nothing is in use once this session ends")
     elif a.cmd == "fingerprint":
         print(json.dumps(fingerprint(paths, now)))
+    elif a.cmd == "summary":
+        print(json.dumps(summary(paths, a.since), indent=1))
     elif a.cmd == "accept-baseline":
         print(json.dumps(accept_baseline(paths, now, a.reason, a.by)))
     elif a.cmd == "token":

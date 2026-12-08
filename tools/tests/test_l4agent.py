@@ -334,3 +334,22 @@ def test_without_a_pause_command_it_only_observes(box):
     assert what == "idle; would pause (observing)" and fw.log == ["open"]  # never closed
     tick(box, T0 + l4agent.IDLE_S + 60)
     assert box.paths.events.read_text().count("would pause now") == 1
+
+
+def test_every_decision_is_logged_and_the_summary_counts_episodes_and_reasons(box):
+    box.paths.pause_cmd.unlink()  # observing
+    box.paths.state.mkdir()
+    box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
+    box.proc(70, "sshd", "sshd: dev@notty")
+    tick(box, T0 + 60)
+    hid = l4agent.add_hold(box.paths, T0, T0 + 200, "timed block", "k0")
+    tick(box, T0 + 120)
+    box.gone(70)
+    tick(box, T0 + 180)
+    tick(box, T0 + 200 + l4agent.IDLE_S)  # would pause
+    tick(box, T0 + 260 + l4agent.IDLE_S)  # same episode
+    s = l4agent.summary(box.paths)
+    assert s["ticks"] == 5 and s["pause_episodes"] == 1
+    assert s["outcomes"] == {"busy": 3, "idle; would pause (observing)": 2}
+    assert s["reasons_by_ticks"] == {"N ssh session(s)": 2, "hold: timed block": 2}
+    assert hid not in json.dumps(s)
