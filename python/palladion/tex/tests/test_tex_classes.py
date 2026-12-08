@@ -15,6 +15,10 @@ from palladion.theme.default import current_theme
 from palladion.timeline import Scene
 
 
+def sources(collection) -> list:
+    return [g.item.source for g in collection]
+
+
 def test_tex_sets_text_runs_in_text_and_maps_selections_to_them(fake) -> None:
     t = Tex("Hello ", r"world $x^2$")
     assert t.tex_string == "Hello world $x^2$" and t.arg_separator == "" and t.tex_environment == "center"
@@ -24,6 +28,15 @@ def test_tex_sets_text_runs_in_text_and_maps_selections_to_them(fake) -> None:
     assert [t.node.source.encode()[a:b].decode() for a, b in (g.item.source for g in x2)] == ["x", "2"]
     assert Tex(r"a\\b").node.source == r"\text{a}\\\text{b}"
     assert Tex(r"cost \$5 and \(y\)").node.source == r"\text{cost \$5 and }y"
+
+
+def test_tex_keeps_adjacent_math_runs_and_escaped_dollars_apart(fake) -> None:
+    t = Tex(r"$\pi$", "$x$")
+    assert t.node.source == r"\pi x"  # not \pix: the space between the runs is no author's byte
+    assert [sources(p) for p in t] == [[(0, 3)], [(4, 5)]]
+    cost = Tex(r"cost $5\$+x$ today")  # an escaped dollar neither opens nor closes math
+    assert cost.node.source == r"\text{cost }5\$+x\text{ today}"
+    assert Tex(r"a \$ b").node.source == r"\text{a \$ b}"
 
 
 def test_single_string_mathtex_members_are_its_glyphs(fake) -> None:
@@ -63,6 +76,26 @@ def test_bulleted_list_places_bullets_and_items_as_manim(fake) -> None:
     assert np.allclose(b.get_center(), 0.0)
     b.fade_all_but("Two", opacity=0.25)
     assert [p[1].get_fill_opacity() for p in b] == [0.25, 1, 0.25]
+
+
+def test_bulleted_list_bullet_is_manims_independent_dot(fake) -> None:
+    # Measured on the pinned release: the dot of BulletedList("One", "Two", color=RED,
+    # height=2) is as wide and as white as that of the plain list.
+    plain = BulletedList("One", "Two")
+    sized = BulletedList("One", "Two", color=RED, height=2)
+    for part in sized:
+        assert part[0].width == pytest.approx(plain[0][0].width)
+        assert part[0].get_fill_color() == Color("#FFFFFF") and part[0].get_fill_opacity() == 1
+        assert part[0].get_stroke_width() == 0
+        assert part[1].get_fill_color() == Color(RED)
+
+
+@pytest.mark.parametrize("source", ["", "{{}}"])
+def test_an_empty_equation_is_as_manims(fake, source) -> None:
+    # Measured on the pinned release: no parts, nothing wide or tall, centred at the origin.
+    eq = MathTex(source)
+    assert len(eq) == 0 and eq.submobjects == [] and eq.tex_string == ""
+    assert eq.width == 0 and eq.height == 0 and np.allclose(eq.get_center(), 0.0)
 
 
 def test_manims_keywords(fake) -> None:

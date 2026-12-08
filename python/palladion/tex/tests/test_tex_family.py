@@ -24,13 +24,28 @@ def test_get_part_by_tex_is_the_first_occurrence_holding_glyphs(fake) -> None:
     assert isinstance(part, TexSelection) and [g.item.source for g in part] == [(5, 6)]
 
 
-def test_set_color_by_tex_colours_every_occurrence(fake) -> None:
-    eq = MathTex("x", "+", "x^2")
-    eq.set_color_by_tex("x", RED)  # Manim 0.20.1 colours only the part equal to "x"
-    assert colours(eq[0]) == [Color(RED)] and colours(eq[1]) == [Color(WHITE)]
-    assert colours(eq[2]) == [Color(RED), Color(WHITE)]
+@pytest.mark.parametrize("args, isolate, expected", [
+    # Measured on the pinned release (colours per glyph per part), but for the second
+    # case, where Manim finds no key and colours nothing: here every occurrence.
+    (("a", "=", "ab"), None, [[RED], [WHITE], [WHITE, WHITE]]),
+    (("x^2 + x",), None, [[RED, WHITE, WHITE, RED]]),
+    (("x^2 + x",), ["x"], [[RED, WHITE, WHITE, RED]]),
+    (("a", "=", "ab"), ["a"], [[RED], [WHITE], [RED, WHITE]]),
+], ids=["equal-argument", "no-key", "isolated", "argument-and-isolated"])
+def test_set_color_by_tex_acts_on_manims_keys_else_on_occurrences(fake, args, isolate, expected) -> None:
+    eq = MathTex(*args, substrings_to_isolate=isolate)
+    eq.set_color_by_tex(args[0][0], RED)
+    assert [colours(p) for p in eq] == [[Color(c) for c in part] for part in expected]
     eq.set_color(BLUE)  # a later colour of the whole reaches every glyph, as in Manim
     assert all(c == Color(BLUE) for p in eq for c in colours(p))
+
+
+def test_get_part_by_tex_is_manims_group_where_a_key_matches(fake) -> None:
+    eq = MathTex("a", "=", "ab")
+    assert eq.get_part_by_tex("a") is eq[0]
+    iso = MathTex("x^2 + x", substrings_to_isolate=["x"])
+    assert [g.item.source for g in iso.get_part_by_tex("x")] == [(0, 1)]
+    assert [g.item.source for g in iso.get_part_by_tex("2")] == [(2, 3)]  # Manim: None, no key
 
 
 def test_set_color_by_tex_of_an_absent_string_changes_nothing(fake) -> None:

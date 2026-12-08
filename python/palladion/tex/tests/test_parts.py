@@ -11,7 +11,7 @@ from palladion.animation import FadeIn
 from palladion.core import Glyph
 from palladion.mobject import VGroup, VMobject, point, set_measure_provider, using_measure_provider
 from palladion.mobject.frame import frame_of
-from palladion.tex import MathTex, TexGlyph
+from palladion.tex import MathTex, SingleStringMathTex, TexGlyph
 from palladion.tex.structure import Item, RecordedStructure, Structure, SyntaxNode
 from palladion.theme import BLUE, DOWN, LEFT, PI, RED, RIGHT, UP, Color
 from palladion.timeline import Scene, Sequential
@@ -259,3 +259,94 @@ def test_slicing_a_part_by_glyph_index_names_selection_by_tex(fake) -> None:
     with pytest.raises(DiagnosticError) as e:
         eq[0][3:5]
     assert e.value.code == "MANIM_IDIOM" and "select_tex" in str(e.value)
+
+
+def test_member_operations_before_any_part_is_used_act_on_the_parts(fake) -> None:
+    eq = MathTex("a", "b").arrange(DOWN)
+    assert eq[1].get_top()[1] < eq[0].get_bottom()[1]  # stacked, not side by side
+    inv = MathTex("a", "b", "c")
+    first, last = inv[0], inv[2]
+    inv2 = MathTex("a", "b", "c")
+    inv2.invert()
+    assert [p.tex_string for p in inv2] == ["c", "b", "a"] and len(inv2.submobjects) == 3
+    rem = MathTex("a", "b", "c")
+    rem.remove(rem[0])
+    assert [p.tex_string for p in rem] == ["b", "c"] and first is inv[0] and last is inv[2]
+    sh = MathTex("a", "b", "c")
+    sh.shuffle()
+    assert sorted(p.tex_string for p in sh) == ["a", "b", "c"]
+    lazy = MathTex("a", "b").shift(UP).set_color(RED)  # a whole-equation edit declares nothing
+    assert not lazy.glyphs_declared
+
+
+def test_a_glyph_of_another_equation_is_refused(fake) -> None:
+    other = SingleStringMathTex("x")
+    stray = other[0]
+    other.remove(stray)
+    eq = MathTex("a+b")
+    with pytest.raises(TypeError, match="another equation"):
+        eq.add(stray)
+    with pytest.raises(TypeError, match="another equation"):
+        eq.add(VGroup(stray))
+    assert stray.node.parent is None and not eq.glyphs_declared
+    group = VGroup()
+    eq.add(group)
+    group.add(stray)  # reaches the equation through a group it already holds
+    s = Scene()
+    s.add(eq)
+    with pytest.raises(TypeError, match="another equation"):
+        s.to_wire()
+
+
+def test_a_foreign_member_is_converted_once_whatever_holds_it(fake) -> None:
+    eq = MathTex("a+b").scale(2).shift(RIGHT)
+    tick = VMobject().set_points_as_corners([(0, 3, 0), (1, 3, 0)])
+    drawn = tick.points.copy()
+    E = frame_of(eq)
+
+    def world(m):
+        return m.points @ E.M.T + np.array(E.t, dtype=float)
+
+    eq.add(VGroup(tick))
+    eq.add(tick)  # held twice by the equation: still converted once
+    assert np.allclose(world(tick), drawn)
+    late = VMobject().set_points_as_corners([(0, -3, 0), (1, -3, 0)])
+    late_drawn = late.points.copy()
+    group = VGroup()
+    eq.add(group)
+    group.add(late)  # enters through a group already attached
+    assert eq.get_bottom()[1] == pytest.approx(-3)
+    assert np.allclose(world(late), late_drawn)
+    path = VMobject().set_points_as_corners([(5, 0, 0), (6, 0, 0)])
+    eq[0].add(path)  # a part's member is the equation's to read
+    assert eq.get_right()[0] == pytest.approx(6)
+
+
+def test_a_failed_attachment_changes_nothing() -> None:
+    previous = set_measure_provider(None)
+    try:
+        eq = MathTex("a+b")
+        tick = VMobject().set_points_as_corners([(0, 3, 0), (1, 3, 0)])
+        drawn = tick.points.copy()
+        with pytest.raises(RuntimeError, match="provider"):
+            eq.add(tick)  # converting into the equation's frame needs its ink box: no provider
+        assert tick.node.parent is None and np.allclose(tick.points, drawn)
+        assert not any(m is tick for m in eq._submobjects) and eq._foreign == {}
+    finally:
+        set_measure_provider(previous)
+
+
+def test_slices_of_an_equation_are_vgroups(fake) -> None:
+    eq = MathTex("a", "b", "c")
+    assert isinstance(eq[:2], VGroup) and len(VGroup(eq[:2])) == 1 and list(eq[:2]) == [eq[0], eq[1]]
+
+
+def test_a_selection_refuses_a_source_changed_behind_its_handle(fake) -> None:
+    eq = MathTex("x+y")
+    y = eq.select_tex("y")  # resolved only when first needed
+    x = eq.get_part_by_tex("x")
+    eq.node.source = "z+x+y"
+    with pytest.raises(ValueError, match="changed behind its handle"):
+        list(y)
+    with pytest.raises(ValueError, match="changed behind its handle"):
+        x.get_center()

@@ -6,16 +6,21 @@ title's frame (`mathtex.py`, a mobject added to an equation). A bulleted list is
 `Tex` whose parts are its items, each led by a bullet and arranged down the left
 edge with Manim's arithmetic; the bullet is a `\\cdot` of the list's own source at the
 size of Manim's (a `MathTex("\\cdot")` at the default font size, scaled by
-`dot_scale_factor`), the first glyph of its item's part, as Manim adds it to the back
-of the part.
+`dot_scale_factor`, whatever the list's own size and transform), the first glyph of its
+item's part, as Manim adds it to the back of the part, painted as Manim's independent
+dot (white, opaque, no stroke) rather than in the list's colours.
 """
 
 from __future__ import annotations
 
+import numpy as np
+
 from palladion.mobject.collection import VGroup
+from palladion.mobject.frame import frame_of
 from palladion.mobject.vmobject import VMobject
 from palladion.theme.constants import (DEFAULT_FONT_SIZE, DOWN, LEFT, MED_LARGE_BUFF, MED_SMALL_BUFF, RIGHT, SMALL_BUFF,
                                        UP)
+from palladion.theme.colors import WHITE
 from palladion.theme.default import current_theme
 
 from .mathtex import Tex
@@ -30,13 +35,16 @@ class BulletedList(Tex):
         self.dot_scale_factor = dot_scale_factor
         super().__init__(*[s + "\\\\" for s in items], tex_environment=tex_environment, **kwargs)
         self._declare()
-        size = dot_scale_factor * DEFAULT_FONT_SIZE / self._font_size
+        # Manim's dot is made after the list is sized and transformed, so it keeps its own
+        # size: undo the list's font size and the scale its constructor applied.
+        frame_scale = float(np.linalg.norm(frame_of(self).M[:, 1]))
+        size = dot_scale_factor * DEFAULT_FONT_SIZE / self._font_size / frame_scale
         for i, part in enumerate(self._parts):
             span = self._source.inserted[i]
             dots = [g for g in part.submobjects if g.item.source is not None and span.holds(g.item.source)]
             rest = [g for g in part.submobjects if not any(g is d for d in dots)]
             if dots:
-                bullet = VGroup(*dots).scale(size)
+                bullet = VGroup(*dots).scale(size).set_fill(WHITE, opacity=1).set_stroke(width=0)
                 if rest:
                     bullet.next_to(rest[0], LEFT, SMALL_BUFF)
         self.arrange(DOWN, aligned_edge=LEFT, buff=self.buff)

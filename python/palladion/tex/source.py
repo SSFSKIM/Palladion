@@ -4,7 +4,9 @@
 in-process engine sets as mathematics with each text run in `\\text{...}`: its typeset
 source differs from the author's string, and `Source` maps the author's byte ranges
 (a part's, a TeX substring's) to the typeset source's, which is where the structure's
-ranges are.
+ranges are. An escaped `\\$` is a character in either mode; where two math runs meet
+(`Tex(r"$\\pi$", "$x$")`) a space no author wrote keeps a control word from running
+into the letter after it, and maps to no author byte.
 
 `prepare_tex_strings` and `split_double_braces` are ported from `MathTex` of
 `manim/mobject/text/tex_mobject.py` in Manim CE 0.20.1 (MIT, licence in
@@ -14,6 +16,7 @@ string into parts, and empty strings are dropped.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 
@@ -73,20 +76,26 @@ class Span:
         return self.start <= r[0] and r[1] <= self.end and r[0] < r[1]
 
 
+_CONTROL_WORD = re.compile(rb"\\[A-Za-z]+$")
+
+
 class _Writer:
     """Builds the typeset source from author bytes, recording where each copied author
-    byte went. Text mode wraps each run of text in `\\text{...}`; `$`, `$$`, `\\(`, `\\)`,
-    `\\[` and `\\]` switch to and from mathematics and are dropped; `\\\\` ends a run."""
+    byte went. Text mode wraps each run of text in `\\text{...}`; `$`, `$$`, `\\(` and
+    `\\[` open mathematics and the same delimiter closes it, all dropped; a backslash
+    and the byte after it are copied together in either mode (so `\\$` is a dollar, not a
+    delimiter); `\\\\` in text ends a run."""
 
     def __init__(self, text_mode: bool):
         self.text_mode = text_mode
         self.out = bytearray()
         self.pos: list[int] = []  # author byte -> source byte, or -1
-        self.math = not text_mode
+        self.closer: bytes | None = None  # what closes the open mathematics, in text mode
         self.run = False  # a \text{ run is open
+        self.seam = False  # bytes about to be joined that the author did not write together
 
     def _open(self) -> None:
-        if self.text_mode and not self.math and not self.run:
+        if not self.run:
             self.out += b"\\text{"
             self.run = True
 
@@ -98,37 +107,60 @@ class _Writer:
     def raw(self, b: bytes) -> tuple[int, int]:
         """Inserts source bytes no author byte maps to; returns their span."""
         self._close()
+        self.seam = True
+        self._join(b[:1])
         s = len(self.out)
         self.out += b
+        self.seam = True
         return s, len(self.out)
 
+    def _join(self, nxt: bytes) -> None:
+        """At a seam (a part, an inserted span, a mathematics delimiter dropped), a space no
+        author byte maps to where a trailing control word would otherwise take the next
+        letter (`\\pi` then `x`); mathematics ignores it."""
+        if self.seam and nxt.isalpha() and _CONTROL_WORD.search(self.out):
+            self.out += b" "
+        self.seam = False
+
     def feed(self, a: bytes) -> None:
+        self.seam = True
+        if not self.text_mode:
+            self._copy(a, 0, len(a))
+            return
         i = 0
         while i < len(a):
-            if self.text_mode:
-                two = a[i:i + 2]
-                if two in (b"\\$", b"\\{", b"\\}", b"\\%", b"\\&", b"\\#", b"\\_") and not self.math:
-                    self._open()
+            two = a[i:i + 2]
+            if self.closer is not None:  # mathematics
+                if a.startswith(self.closer, i):
+                    self.pos.extend([-1] * len(self.closer))
+                    i += len(self.closer)
+                    self.closer = None
+                elif two[:1] == b"\\" and len(two) == 2:
                     self._copy(a, i, 2)
                     i += 2
-                    continue
-                if two == b"\\\\" and not self.math:
-                    self._close()
-                    self._copy(a, i, 2)
-                    i += 2
-                    continue
-                switch = 2 if two in (b"$$", b"\\(", b"\\)", b"\\[", b"\\]") else 1 if a[i:i + 1] == b"$" else 0
-                if switch:
-                    self._close()
-                    self.math = not self.math
-                    self.pos.extend([-1] * switch)
-                    i += switch
-                    continue
+                else:
+                    self._copy(a, i, 1)
+                    i += 1
+                continue
+            opener = next((d for d in (b"$$", b"$", b"\\(", b"\\[") if a.startswith(d, i)), None)
+            if opener is not None:
+                self._close()
+                self.seam = True
+                self.closer = {b"$$": b"$$", b"$": b"$", b"\\(": b"\\)", b"\\[": b"\\]"}[opener]
+                self.pos.extend([-1] * len(opener))
+                i += len(opener)
+            elif two == b"\\\\":
+                self._close()
+                self._copy(a, i, 2)
+                i += 2
+            else:
                 self._open()
-            self._copy(a, i, 1)
-            i += 1
+                n = 2 if two[:1] == b"\\" and len(two) == 2 else 1
+                self._copy(a, i, n)
+                i += n
 
     def _copy(self, a: bytes, i: int, n: int) -> None:
+        self._join(a[i:i + 1])
         for k in range(n):
             self.pos.append(len(self.out))
             self.out.append(a[i + k])
@@ -140,8 +172,9 @@ class _Writer:
 
 class Source:
     """The author's parts joined by `separator` (Manim's `tex_string`), the source the
-    build typesets, each part's span there, and spans inserted before parts
-    (`prefixes[i]`, source no author byte maps to: a bulleted list's dot)."""
+    build typesets, each part's span there (`part_spans`) and in the author's bytes
+    (`author_spans`), and spans inserted before parts (`prefixes[i]`, source no author
+    byte maps to: a bulleted list's dot)."""
 
     def __init__(self, parts: list[str], separator: str, *, text_mode: bool = False, prefixes=None):
         self.parts = list(parts)
@@ -149,19 +182,21 @@ class Source:
         self.author = separator.join(self.parts)
         w = _Writer(text_mode)
         self.inserted: list[Span | None] = []
-        starts = []
+        self.author_spans: list[tuple[int, int]] = []
         sep = separator.encode()
         for i, p in enumerate(self.parts):
             pre = prefixes[i] if prefixes else None
             self.inserted.append(Span(*w.raw(pre.encode())) if pre else None)
-            starts.append(len(w.pos))
+            start = len(w.pos)
             w.feed(p.encode())
+            self.author_spans.append((start, len(w.pos)))
             w.raw(b"")  # a part's text is its own run, so its glyphs carry its range
             if i < len(self.parts) - 1:
                 w.feed(sep)
         self.source = w.finish().decode()
         self._pos = w.pos
-        ends = starts[1:] + [len(self._pos)]
+        starts = [a for a, _ in self.author_spans]
+        ends = starts[1:] + [len(self._pos)] if starts else []
         self.part_spans = [self.to_source(s, e) for s, e in zip(starts, ends, strict=True)]
         self.text_mode = text_mode
 
@@ -183,6 +218,31 @@ class Source:
         while (k := hay.find(needle, i)) >= 0:
             out.append(self.to_source(k, k + len(needle)))
             i = k + len(needle)
+        return out
+
+    def isolated(self, substrings) -> list[list[tuple[str, Span]]]:
+        """Manim's isolated substrings, per part: each part's string is cut at the first
+        match of any of `substrings` (the earliest; at one place the longest), then again
+        in the rest (`MathTex._locate_first_match`, `_handle_match`); each match as its
+        string and its source span."""
+        out = []
+        for p, (a0, _) in zip(self.parts, self.author_spans, strict=True):
+            found, rest, consumed = [], p, 0
+            while rest:
+                best = None
+                for sub in substrings:
+                    m = re.match(f"(.*?)({re.escape(sub)})(.*)", rest)
+                    if m and (best is None or len(m.group(1)) < len(best.group(1))
+                              or (len(m.group(1)) == len(best.group(1)) and len(m.group(2)) > len(best.group(2)))):
+                        best = m
+                if best is None:
+                    break
+                at = consumed + len(best.group(1))
+                b0 = a0 + len(p[:at].encode())
+                found.append((best.group(2), self.to_source(b0, b0 + len(best.group(2).encode()))))
+                consumed = at + len(best.group(2))
+                rest = best.group(3)
+            out.append(found)
         return out
 
     def part_of(self, start: int) -> int:

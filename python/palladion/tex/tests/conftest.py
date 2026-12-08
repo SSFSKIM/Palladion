@@ -67,7 +67,8 @@ class FakeStructures(RecordedStructure):
         return self._get(request)
 
     def ink_box(self, request):
-        return self._get(request).ink
+        ink = self._get(request).ink
+        return ink if ink is not None else (0.0, 0.0, 0.0, 0.0)  # as the recorded provider answers
 
 
 @pytest.fixture

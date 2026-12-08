@@ -12,7 +12,8 @@ from __future__ import annotations
 import pytest
 
 from palladion.mobject.typeset import TypesetRequest
-from palladion.tex import MathTex, Tex
+from palladion.tex import BulletedList, MathTex, Tex
+from palladion.theme import RED, WHITE, Color
 
 
 def texts(eq, collection) -> list[str]:
@@ -47,6 +48,15 @@ def test_parts_on_the_library(tool) -> None:
     # Manim 0.20.1 gives [1, 2] here: TeX ships the bar after the second part's marker.
     frac = MathTex(r"\frac{a", r"}{b}")
     assert [texts(frac, p) for p in frac] == [["a", r"\frac{a }{b}"], ["b"]]
+
+
+def test_measured_cases_on_the_library(tool) -> None:
+    # The pinned release: an empty equation has no parts and no size; a bullet is 0.105604
+    # wide and white, whatever the list's colour and size.
+    assert len(MathTex("")) == 0 and MathTex("{{}}").width == 0
+    assert [[g.item.source for g in p] for p in Tex(r"$\pi$", "$x$")] == [[(0, 3)], [(4, 5)]]
+    bullet = BulletedList("One", "Two", color=RED, height=2)[0][0]
+    assert bullet.width == pytest.approx(0.105604, abs=1e-5) and bullet.get_fill_color() == Color(WHITE)
 
 
 def test_a_term_is_found_whatever_wraps_it(tool) -> None:

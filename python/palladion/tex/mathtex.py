@@ -22,24 +22,31 @@ selection (a read, an edit, iteration, a family walk, an animation of them at th
 hand-over), or an operation on every glyph (a gradient across them, a per-glyph
 animation through `declare_glyphs`). Then it asks the provider for its structure,
 makes a glyph node for every item (all or none, AD9), each with the paint the
-equation has then, and its members become its parts. Until then its members are only what was added to it,
-so a style or placement of the whole equation never asks for structure.
+equation has then, and its members become its parts. An operation on the members
+(`submobjects`, `split`, `arrange`, `sort`, `shuffle`, `invert`, `remove` of a part)
+declares them first, so it acts on the parts as Manim's does; a style or placement
+of the whole equation never asks for structure. A handle does not follow an edit of
+its node's source: resolving a selection refuses an equation whose source changed.
 
 **A mobject added to an equation** (Title's underline) is drawn in the equation's
 frame, as a rigid owner's member is (Z4); so that it stays where it is, it is moved
-into the equation's coordinates when added and back when removed. It then reads in
-those coordinates, as any rigid owner's member does.
+into the equation's coordinates once when it comes to be held by the equation, however
+it comes (added to the equation, to a part, or to a group the equation holds), and
+back when it no longer is; an attachment that fails changes nothing. It then reads
+in those coordinates, as any rigid owner's member does. Another equation's glyph is
+refused.
 
 Differences from Manim 0.20.1, named. Manim hands a part the glyphs dvisvgm emits
 between the part's group markers (`tex_mobject.py:_break_up_by_substrings`); here a
 part is decided by source range, as above, so a construct split across arguments can
 differ (`MathTex(r"\\frac{a", r"}{b}")` and `MathTex("a", r"\\over b")`: the bar is in the
-second part there, the first here). Manim's `get_part_by_tex` and
-`set_color_by_tex` match whole part strings and isolated substrings exactly; here they
-select by substring, so `substrings_to_isolate` needs isolating nothing and is
-kept only as an attribute. `submobjects` lists the parts once the glyphs are
-declared, and before that only what was added (indexing, iteration and `len` give
-the parts at any time).
+second part there, the first here). `get_part_by_tex`,
+`set_color_by_tex`, `set_opacity_by_tex` and `tex_to_color_map` act, as Manim's, on
+exactly the arguments, `{{ }}` groups and isolated substrings (`substrings_to_isolate`,
+the map's keys) equal to the string; where none is, Manim finds nothing and changes
+nothing, and here they act on the string's occurrences (`MathTex("x^2 + x")
+.set_color_by_tex("x", RED)` colours both x here, neither in Manim).
+`select_tex` always selects by substring.
 `opacity=`, `svg_default`, `path_string_config` and `use_svg_cache` change nothing,
 as in Manim for the first and since nothing is imported from SVG here for the rest.
 `should_center=False` leaves the equation's typesetting origin (the left end of its
@@ -48,15 +55,18 @@ first baseline) at the origin, where Manim leaves dvisvgm's page coordinates.
 
 from __future__ import annotations
 
+import contextlib
+
 import numpy as np
 
-from palladion.core import Equation, TextStyle
+from palladion.core import Equation, Glyph, TextStyle
 from palladion.expr import call_site
-from palladion.mobject.membership import held, settle
+from palladion.mobject.collection import VGroup
+from palladion.mobject.membership import held, reachable, settle
 from palladion.mobject.style import apply_style
 from palladion.mobject.typeset import Typeset
+from palladion.mobject.values import as_point
 from palladion.theme.colors import WHITE
-from palladion.theme.constants import ORIGIN
 
 from .parts import TexGlyph, TexSelection
 from .source import Source, prepare_tex_strings
@@ -67,6 +77,25 @@ EM_PER_FONT_SIZE = 72 / (96 * 72.27)
 
 def _norm(s: str) -> str:
     return "".join(s.split())
+
+
+def _copied(d: dict) -> dict:
+    return {k: (v.copy() if isinstance(v, np.ndarray) else v) for k, v in d.items()}
+
+
+def _snapshot(h):
+    """A handle's state and its node's, to undo a conversion that cannot complete."""
+    node = h.node
+    return h, _copied(h.__dict__), node, _copied(node.__dict__), dict(node._props)
+
+
+def _restore(snap) -> None:
+    h, state, node, node_state, props = snap
+    h.__dict__.clear()
+    h.__dict__.update(state)
+    node.__dict__.clear()
+    node.__dict__.update(node_state)
+    node._props = props
 
 
 class SingleStringMathTex(Typeset):
@@ -155,29 +184,148 @@ class SingleStringMathTex(Typeset):
         return (isinstance(m, TexSelection) and m._equation is self) or (isinstance(m, TexGlyph)
                                                                         and m._equation is self)
 
+    # -- the logical members: parts (glyphs), then what was added ---------------------------
+    @property
+    def submobjects(self) -> list:
+        """The parts (a `SingleStringMathTex`'s glyphs) and what was added: reading them
+        declares the glyphs. A paint walk of the whole equation (`_whole`) reads only what
+        exists, so paint, like a transform of the whole, stays lazy."""
+        if not self.__dict__.get("_paint_walk"):
+            self._declare()
+        return self._submobjects
+
+    @submobjects.setter
+    def submobjects(self, value) -> None:
+        self._declare()
+        Typeset.submobjects.fset(self, value)
+
+    @contextlib.contextmanager
+    def _whole(self):
+        previous = self.__dict__.get("_paint_walk", False)
+        self.__dict__["_paint_walk"] = True
+        try:
+            yield
+        finally:
+            self.__dict__["_paint_walk"] = previous
+
+    def set_fill(self, *args, **kwargs):
+        with self._whole():
+            return super().set_fill(*args, **kwargs)
+
+    def set_stroke(self, *args, **kwargs):
+        with self._whole():
+            return super().set_stroke(*args, **kwargs)
+
+    def fade(self, *args, **kwargs):
+        with self._whole():
+            return super().fade(*args, **kwargs)
+
+    def fade_to(self, *args, **kwargs):
+        with self._whole():
+            return super().fade_to(*args, **kwargs)
+
+    def set_z_index(self, *args, **kwargs):
+        with self._whole():
+            return super().set_z_index(*args, **kwargs)
+
+    def match_style(self, *args, **kwargs):
+        with self._whole():
+            return super().match_style(*args, **kwargs)
+
+    # Operations on the members' order see the logical members.
+    def insert(self, index: int, mobject) -> None:
+        self._declare()
+        return super().insert(index, mobject)
+
+    def add_to_back(self, *mobjects):
+        self._declare()
+        return super().add_to_back(*mobjects)
+
+    def remove(self, *mobjects):
+        if any(self._is_own(m) for m in mobjects):
+            self._declare()
+        return super().remove(*mobjects)
+
+    def sort(self, *args, **kwargs):
+        self._declare()
+        return super().sort(*args, **kwargs)
+
+    def shuffle(self, recursive: bool = False) -> None:
+        self._declare()
+        return super().shuffle(recursive)
+
+    def invert(self, recursive: bool = False) -> None:
+        self._declare()
+        return super().invert(recursive)
+
+    def get_group_class(self):
+        return VGroup
+
+    # -- what is added to it, kept in its frame -----------------------------------------------
     def _members_changed(self) -> None:
-        settle([self], what=type(self).__name__)
-        now = {id(m): m for m in self._submobjects if not self._is_own(m)}
-        added = [m for k, m in now.items() if k not in self._foreign]
-        gone = [m for k, m in self._foreign.items() if k not in now]
+        self._sync_foreign()
+
+    def _foreign_now(self) -> dict:
+        """The handles of the nodes the equation's node holds directly by the membership
+        rule, its own glyphs aside, by node; a glyph of another equation is refused."""
+        now = {}
+        for h in held(self):
+            if isinstance(h, TexGlyph):
+                if h._equation is self:
+                    continue
+                raise TypeError(f"{type(self).__name__} {self.tex_string!r}: {h!r} is a glyph of another equation, "
+                                "and an equation draws only its own (C3 AD9)")
+            now[id(h.node)] = h
+        return now
+
+    def _may_hold_foreign(self) -> bool:
+        if self._foreign:
+            return True
+        return any(h is not self and h.node is not None and not (isinstance(h, TexGlyph) and h._equation is self)
+                   for h in reachable([self]))
+
+    def _sync_foreign(self) -> None:
+        """Settles the node's children and keeps each node entering its direct ownership
+        where it was drawn, moving it into the equation's coordinates (M⁻¹ (x - t)), and
+        each leaving one back: once per node, whichever collection brought it. Nothing
+        changes if any step fails."""
+        now = self._foreign_now()
+        entering = [h for k, h in now.items() if k not in self._foreign]
+        leaving = [h for k, h in self._foreign.items() if k not in now]
+        saved = []
+        try:
+            if entering or leaving:
+                E = self._typeset_frame()
+                M, t = E.M, list(E.t)
+                Minv = np.linalg.inv(M)
+                for h in entering:
+                    saved.append(_snapshot(h))
+                    h._shift_own(as_point([-c for c in t]))
+                    if not np.allclose(Minv, np.identity(3)):
+                        h._affine_own(lambda p, A=Minv: p @ A.T, Minv, np.zeros(3))
+                for h in leaving:
+                    saved.append(_snapshot(h))
+                    if not np.allclose(M, np.identity(3)):
+                        h._affine_own(lambda p, A=M: p @ A.T, M, np.zeros(3))
+                    h._shift_own(as_point(t))
+            settle([self], what=type(self).__name__)
+        except BaseException:
+            for snap in reversed(saved):
+                _restore(snap)
+            raise
         self._foreign = now
-        if added or gone:
-            E = self._typeset_frame()
-            M, t = E.M, list(E.t)
-            Minv = np.linalg.inv(M)
-            for m in added:  # into the equation's coordinates: M⁻¹ (x - t)
-                m.shift([-c for c in t])
-                if not np.allclose(Minv, np.identity(3)):
-                    m.apply_points_function_about_point(lambda p, A=Minv: p @ A.T, ORIGIN, linear=Minv)
-            for m in gone:
-                if not np.allclose(M, np.identity(3)):
-                    m.apply_points_function_about_point(lambda p, A=M: p @ A.T, ORIGIN, linear=M)
-                m.shift(t)
+
+    def _check_source(self) -> None:
+        if self.node.source != self._source.source:
+            raise ValueError(f"{type(self).__name__} {self.tex_string!r}: its equation node's source was changed "
+                             f"behind its handle (to {self.node.source!r}); a handle does not follow edits of its "
+                             f"core node: make a new {type(self).__name__}")
 
     def _declare(self) -> None:
         """Asks for the structure and declares a glyph node per item (AD9: all or none)."""
         if self._glyphs is not None:
             return
+        self._check_source()
         structure = ask_structure(self._request())
         keys = structure.keys()
         glyphs = [TexGlyph(self, i, it, keys[i]) for i, it in enumerate(structure.items)]
@@ -215,6 +363,7 @@ class SingleStringMathTex(Typeset):
 
     def _select(self, selection: TexSelection) -> list:
         self._declare()
+        self._check_source()
         return [self._glyphs[i] for i in selection._find(self)]
 
     def declare_glyphs(self) -> list[TexGlyph]:
@@ -242,10 +391,10 @@ class SingleStringMathTex(Typeset):
             groups = super()._point_groups(anchors)
         else:
             groups = [g for gl in self._glyphs for g in gl._point_groups(anchors)]
+        if self._may_hold_foreign():
+            self._sync_foreign()
         foreign = []
-        for h in held(self) if self._foreign else ():
-            if isinstance(h, TexGlyph):
-                continue
+        for h in self._foreign.values():
             if h._owns_members() and not h.RIGID:
                 foreign.extend(h._held_groups(anchors))
             elif h._carries():
@@ -254,18 +403,35 @@ class SingleStringMathTex(Typeset):
             groups = groups + self._typeset_frame(reading=True).map_groups(foreign)
         return groups
 
+    def _shift_own(self, v) -> None:
+        if self._may_hold_foreign():
+            self._sync_foreign()  # what a nested collection brought moves with it
+        super()._shift_own(v)
+
+    def _affine_own(self, func, L, about) -> None:
+        if self._may_hold_foreign():
+            self._sync_foreign()
+        super()._affine_own(func, L, about)
+
     def get_num_points(self) -> int:
         own = 4 if self._glyphs is None else sum(g.get_num_points() for g in self._glyphs)
         return own + sum(m.get_num_points() for m in self._foreign.values())
 
     def _hand_over(self) -> None:
         super()._hand_over()
-        if self._glyphs is not None:
-            missing = [g for g in self._glyphs if g.node.parent is not self.node]
-            if missing:
-                raise ValueError(f"{type(self).__name__} {self.tex_string!r}: {missing[0]!r} is no longer a member of "
-                                 "it, and an equation draws all of its glyphs or none (C3 AD9): hide a glyph with "
-                                 "set_opacity(0) instead of removing it")
+        if self._may_hold_foreign():
+            self._sync_foreign()
+        self._check_source()
+        children = [c for c in self.node.children if isinstance(c, Glyph)]
+        expected = [] if self._glyphs is None else [g.node for g in self._glyphs]
+        missing = [g for g in (self._glyphs or []) if not any(c is g.node for c in children)]
+        extra = [c for c in children if not any(c is n for n in expected)]
+        what = f"{type(self).__name__} {self.tex_string!r}"
+        if missing:
+            raise ValueError(f"{what}: {missing[0]!r} is no longer a member of it, and an equation draws all of its "
+                             "glyphs or none (C3 AD9): hide a glyph with set_opacity(0) instead of removing it")
+        if extra:
+            raise ValueError(f"{what}: its node holds a Glyph that is not one of its own items (C3 AD9)")
 
     # -- selection (AD10) ---------------------------------------------------------------------
     def select_tex(self, tex: str, occurrence: int | None = None) -> TexSelection:
@@ -310,6 +476,7 @@ class MathTex(SingleStringMathTex):
         self._setup(strings, arg_separator, self._prefixes(strings),
                     tex_environment=tex_environment, font_size=font_size, color=color, engine=engine, key=key,
                     organize_left_to_right=organize, **kwargs)
+        self._isolated = self._source.isolated(self.substrings_to_isolate)
         self.set_color_by_tex_to_color_map(self.tex_to_color_map)
         if organize:
             self._declare()
@@ -320,24 +487,52 @@ class MathTex(SingleStringMathTex):
         return None
 
     # -- Manim's `tex` family -------------------------------------------------------------------
+    def _manim_groups(self, tex: str) -> list:
+        """What the pinned release's string keys name, in its order: each argument (or
+        `{{ }}` group) equal to `tex` (its index), then the substrings of it isolated and
+        equal to `tex` (their spans)."""
+        out: list = []
+        for i, s in enumerate(self.tex_strings):
+            if s == tex:
+                out.append(i)
+            out.extend(sp for t, sp in self._isolated[i] if t == tex)
+        return out
+
+    def _by_tex(self, tex: str) -> TexSelection | None:
+        """Exactly what Manim's key names, where it names anything; else every occurrence
+        of the substring (where Manim finds nothing); None if it does not occur."""
+        groups = self._manim_groups(tex)
+        if groups:
+            return TexSelection(self, _group_finder(groups), tex_string=tex, what=f"tex {tex!r}")
+        return self.select_tex(tex) if self._source.occurrences(tex) else None
+
     def get_part_by_tex(self, tex: str, **kwargs) -> TexSelection | None:
-        """The glyphs of the first occurrence of `tex` that holds any; None if `tex` does
-        not occur (Manim)."""
+        """The first argument, `{{ }}` group or isolated substring equal to `tex`, as Manim;
+        else the first occurrence of the substring that holds glyphs; None if it does not
+        occur."""
+        groups = self._manim_groups(tex)
+        if groups:
+            g = groups[0]
+            if isinstance(g, int):
+                return self._parts[g]
+            return TexSelection(self, _group_finder([g]), tex_string=tex, what=f"tex {tex!r}")
         spans = self._source.occurrences(tex)
         if not spans:
             return None
         return TexSelection(self, _tex_finder(spans, first=True), tex_string=tex, what=f"tex {tex!r}")
 
     def set_color_by_tex(self, tex: str, color, **kwargs):
-        if self._source.occurrences(tex):
-            self.select_tex(tex).set_color(color)
+        sel = self._by_tex(tex)
+        if sel is not None:
+            sel.set_color(color)
         return self
 
     def set_opacity_by_tex(self, tex: str, opacity: float = 0.5, remaining_opacity: float | None = None, **kwargs):
         if remaining_opacity is not None:
             self.set_opacity(opacity=remaining_opacity)
-        if self._source.occurrences(tex):
-            self.select_tex(tex).set_opacity(opacity)
+        sel = self._by_tex(tex)
+        if sel is not None:
+            sel.set_opacity(opacity)
         return self
 
     def set_color_by_tex_to_color_map(self, texs_to_color_map: dict, **kwargs):
@@ -369,6 +564,19 @@ class Tex(MathTex):
 def _part_finder(i: int):
     def find(eq) -> list[int]:
         return eq._parts[i].__dict__["_part_items"]
+    return find
+
+
+def _group_finder(groups):
+    """Parts (indices) and isolated substrings (spans): the union of their items."""
+    def find(eq) -> list[int]:
+        items: set[int] = set()
+        for g in groups:
+            if isinstance(g, int):
+                items.update(eq._parts[g].__dict__["_part_items"])
+            else:
+                items.update(k for k, it in enumerate(eq._structure.items) if it.source is not None and g.holds(it.source))
+        return sorted(items)
     return find
 
 
