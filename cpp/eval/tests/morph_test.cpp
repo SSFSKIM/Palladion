@@ -14,6 +14,7 @@
 #include "palladion/curve/morph.h"
 #include "palladion/curve/shape_key.h"
 #include "palladion/eval/morph_bake.h"
+#include "palladion/eval/reads.h"
 #include "scene_build.h"
 
 namespace palladion::eval::test {
@@ -23,14 +24,30 @@ using P = S::PropertyId;
 using C = S::ReadChannel;
 using V = S::PathVerb;
 
-E read(Package& s, std::uint32_t node, C channel, std::uint32_t component, P property = P::Translation) {
+E read(Package& s, std::uint32_t node, C channel, std::uint32_t component, P property = P::Translation,
+       bool captured = false) {
   auto r = std::make_unique<S::ReadT>();
   r->node = node;
   r->channel = channel;
   r->property = property;
   r->component = component;
+  r->captured = captured;
   s.pkg->composition->reads.push_back(std::move(r));
   return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+}
+/// A read taken once, at the start of the clip whose expression holds it.
+E captured(Package& s, std::uint32_t node, C channel, std::uint32_t component, P property = P::Translation) {
+  return read(s, node, channel, component, property, true);
+}
+
+/// A ProgressClip: Param 0 is its progress, Params 1.. the property's current value.
+std::uint32_t progress(Package& s, std::uint32_t node, P property, std::uint32_t interval, const std::vector<E>& value) {
+  S::ProgressClipT pc;
+  pc.value = std::make_unique<S::ExprRefT>();
+  for (const E& e : value) pc.value->outputs.push_back(e.id);
+  S::ClipContentUnion u;
+  u.Set(std::move(pc));
+  return s.clip(node, property, interval, std::move(u), S::ClipMode::Absolute, 0);
 }
 
 std::uint32_t tracker(Package& s) {
@@ -327,18 +344,7 @@ TEST(Morph, TheMorphsStyleStandsOverWhatTheNodeSetsOrAnimates) {
   s.tween(m, P::StrokeWidth, iv, constant({3}), constant({4}));
   // A ProgressClip over frames 15 to 20 whose value is the width captured at its start.
   const auto capture = tracker(s);
-  auto r = std::make_unique<S::ReadT>();
-  r->node = m;
-  r->channel = C::Property;
-  r->property = P::StrokeWidth;
-  r->captured = true;
-  s.pkg->composition->reads.push_back(std::move(r));
-  S::ProgressClipT pc;
-  pc.value = std::make_unique<S::ExprRefT>();
-  pc.value->outputs = {s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1)).id, s.b.constant(0).id};
-  S::ClipContentUnion u;
-  u.Set(std::move(pc));
-  s.clip(capture, P::Value, held, std::move(u), S::ClipMode::Absolute, 0);
+  progress(s, capture, P::Value, held, {captured(s, m, C::Property, 0, P::StrokeWidth), s.b.constant(0)});
 
   auto built = build(s);
   ASSERT_TRUE(built);
@@ -791,6 +797,81 @@ TEST(Morph, ASourceThatFollowsAnEarlierMorphsBoxIsBakedAsItStands) {
   const curve::Aligned want = aligned(moved(kTriangle, 1, 1, 2, 0), kSquare);
   EXPECT_EQ(bake->source, want.source);
   EXPECT_EQ(bake->target, want.target);
+}
+
+// A member of a group morphs, then the group grows about its own centre: Manim's Transform
+// followed by a scale of the group. The later clip captures the group's box, the morph in
+// it, at its own start, which is the morph's end: after the source's sample, and not in the
+// left limit the target's is taken in. So the morph's parent does not depend on the morph,
+// and the scene builds.
+TEST(Morph, ACaptureALaterClipTakesIsNoDependency) {
+  Package s;
+  const auto iv = s.frames(10), grow = s.frames(10);
+  s.t().root = s.seq({iv, grow, s.frames(2)});
+  const auto g = s.group();
+  const curve::PathD from = moved(kSquare, 1, 1, 3, 0), to = moved(kSquare, 2, 2, 3, 0);  // about x = 3
+  const auto a = s.path(g, data_of(from)), z = s.path(g, data_of(to));
+  const auto m = morph(s, g, a, z, iv);
+  s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+  // The group doubles about the centre of its box as captured: x' = k x + c (1 - k).
+  const E k = s.b.param(0) + 1.0;
+  const E c = (captured(s, g, C::AnchorBox, 0) + captured(s, g, C::AnchorBox, 3)) * 0.5;
+  progress(s, g, P::Scale, grow, {k, k, s.b.constant(1)});
+  progress(s, g, P::Translation, grow, {c * (1.0 - k), s.b.constant(0), s.b.constant(0)});
+  // Elsewhere, a shape that follows another's box by a live read.
+  const auto other = s.path(0, data_of(kTriangle));
+  const auto live = follower(s, other);
+
+  // NodeReach without captures: the group no longer reaches its members through the clip,
+  // and what a live read reaches is the same.
+  ir::Diagnostics d;
+  const auto all = NodeReach::of(s.pack(), d), uncaptured = NodeReach::of(s.pack(), d, NodeReach::Captured::Exclude);
+  ASSERT_TRUE(all && uncaptured) << messages(d);
+  EXPECT_EQ(*all->reached(g, d), (std::vector<std::uint32_t>{0, a, z, m}));
+  EXPECT_EQ(*uncaptured->reached(g, d), (std::vector<std::uint32_t>{0}));
+  EXPECT_EQ(*all->reached(live, d), (std::vector<std::uint32_t>{0, other}));
+  EXPECT_EQ(*uncaptured->reached(live, d), *all->reached(live, d));
+
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto bake = bake_of(*built, m);
+  ASSERT_TRUE(bake);
+  EXPECT_EQ(bake->target, aligned(from, to).target);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene end = e->evaluate(20 * s.frame);
+  EXPECT_EQ(end.nodes[g][P::Scale][0], 2);
+  EXPECT_EQ(end.nodes[g][P::Translation][0], -3);  // the box was 1 to 5 when the clip began
+}
+
+// A capture taken by the instant a sample is taken at is a dependency. Here an endpoint's own
+// clip captures the morph's box, so the endpoint would depend on the morph it is baked into:
+// refused when the clip starts before the endpoint's sample, and at that instant where the
+// sample has the steps applied (the source, at the start), but not where the sample is the
+// left limit (the target, at the end), nor when the clip starts later.
+TEST(Morph, ACaptureTakenByTheSampleIsADependency) {
+  struct Case {
+    bool source;         // the endpoint whose clip captures
+    std::int64_t start;  // the clip's first frame; the morph runs from 10 to 20
+    bool refused;
+  };
+  for (const Case& c : {Case{true, 9, true}, Case{true, 10, true}, Case{true, 11, false}, Case{false, 19, true},
+                        Case{false, 20, false}}) {
+    SCOPED_TRACE(std::string(c.source ? "source" : "target") + ", a clip from frame " + std::to_string(c.start));
+    Package s;
+    const auto iv = s.frames(10), hold = s.frames(3);
+    s.t().root = s.par({s.seq({s.frames(10), iv, s.frames(10)}), s.seq({s.frames(c.start), hold, s.frames(27 - c.start)})});
+    const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kTriangle));
+    const auto m = morph(s, 0, a, z, iv);
+    s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+    progress(s, c.source ? a : z, P::Translation, hold,
+             {captured(s, m, C::PointsBox, 3), s.b.constant(0), s.b.constant(0)});
+    ir::Diagnostics d;
+    const auto built = ir::build_package(s.wire(), d);
+    EXPECT_EQ(built.has_value(), !c.refused) << messages(d);
+    EXPECT_EQ(d.contains("EXPR_READ_CYCLE"), c.refused) << messages(d);
+    if (c.refused) EXPECT_NE(messages(d).find("node " + std::to_string(m)), std::string::npos) << messages(d);
+  }
 }
 
 // A cycle among morphs: each one's source follows the other's box, so neither can be baked

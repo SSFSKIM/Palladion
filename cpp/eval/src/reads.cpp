@@ -491,7 +491,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   return std::nullopt;
 }
 
-std::optional<NodeReach> NodeReach::of(const S::ScenePackage& pkg, ir::Diagnostics& d) {
+std::optional<NodeReach> NodeReach::of(const S::ScenePackage& pkg, ir::Diagnostics& d, Captured captured) {
   NodeReach out;
   const S::Composition* comp = pkg.composition();
   if (comp == nullptr) return out;
@@ -532,10 +532,13 @@ std::optional<NodeReach> NodeReach::of(const S::ScenePackage& pkg, ir::Diagnosti
       const ExprNode& n = graph.nodes[x];
       if (n.op == ExprOp::Read) {  // in range: facts_through_reads
         const S::Read& e = *reads->Get(n.index);
-        if (e.channel() == S::ReadChannel::AnchorBox || e.channel() == S::ReadChannel::PointsBox)
+        if (e.captured() && captured == Captured::Exclude) {
+          // the caller's, by the instant it asks about
+        } else if (e.channel() == S::ReadChannel::AnchorBox || e.channel() == S::ReadChannel::PointsBox) {
           subtree(e.node(), children, t);
-        else
+        } else {
           t.push_back(e.node());
+        }
       }
       for (std::uint32_t o : n.operands()) stack.push_back(o);
     }

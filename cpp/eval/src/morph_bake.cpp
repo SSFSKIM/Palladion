@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -82,6 +83,32 @@ std::array<std::int64_t, 3> bake_roots(const S::Composition& comp, std::uint32_t
 }
 constexpr const char* kRootNames[3] = {"source", "target", "parent"};
 
+/// Calls `visit(expression)` for every ExprGraph node a clip's content names (kNone where a
+/// tween has no rate).
+template <class F>
+void each_clip_root(const S::Clip& clip, F&& visit) {
+  auto ref = [&](const S::ExprRef* r) {
+    if (r && r->outputs())
+      for (std::uint32_t o : *r->outputs()) visit(o);
+  };
+  auto value = [&](S::Value type, const void* v) {
+    if (type == S::Value::ExprRef) ref(static_cast<const S::ExprRef*>(v));
+  };
+  if (const S::Tween* tw = clip.content_as_Tween()) {
+    value(tw->from_type(), tw->from());
+    value(tw->to_type(), tw->to());
+    visit(tw->rate());
+  } else if (const S::ExprClip* ec = clip.content_as_ExprClip()) {
+    ref(ec->value());
+  } else if (const S::Spring* sp = clip.content_as_Spring()) {
+    value(sp->target_type(), sp->target());
+  } else if (const S::ProgressClip* pc = clip.content_as_ProgressClip()) {
+    ref(pc->value());
+  } else if (const S::WarpClip* wc = clip.content_as_WarpClip()) {
+    ref(wc->map());
+  }
+}
+
 /// Calls `visit(node, expression)` for every ExprGraph node a value of a node names: a
 /// property's base value, a clip on one of its tracks (a warp's map among them), an
 /// expression of its geometry.
@@ -114,21 +141,7 @@ void each_value_root(const S::Composition& comp, F&& visit) {
     for (const S::Track* tr : *tracks) {
       const std::uint32_t i = tr->node();
       if (i >= nodes->size() || !tr->clips()) continue;
-      for (const S::Clip* clip : *tr->clips()) {
-        if (const S::Tween* tw = clip->content_as_Tween()) {
-          value(i, tw->from_type(), tw->from());
-          value(i, tw->to_type(), tw->to());
-          visit(i, tw->rate());
-        } else if (const S::ExprClip* ec = clip->content_as_ExprClip()) {
-          ref(i, ec->value());
-        } else if (const S::Spring* sp = clip->content_as_Spring()) {
-          value(i, sp->target_type(), sp->target());
-        } else if (const S::ProgressClip* pc = clip->content_as_ProgressClip()) {
-          ref(i, pc->value());
-        } else if (const S::WarpClip* wc = clip->content_as_WarpClip()) {
-          ref(i, wc->map());
-        }
-      }
+      for (const S::Clip* clip : *tr->clips()) each_clip_root(*clip, [&](std::uint32_t o) { visit(i, o); });
     }
 }
 
@@ -169,6 +182,140 @@ class Reach {
   const NodeReach& reach_;
   ir::Diagnostics& d_;
   std::map<std::uint32_t, std::optional<std::vector<std::uint32_t>>> cache_;
+};
+
+/// The instant and state a sample is taken in, on the frame grid. The default is every
+/// instant: for a package not solved yet, and for a reader that has no instant of its own.
+struct Instant {
+  std::int64_t frame = std::numeric_limits<std::int64_t>::max();
+  bool steps = true;  // with the steps at `frame` applied (state 2); false, its left limit (state 1)
+};
+
+/// What a node's evaluated state depends on at an instant: what it reaches through the reads
+/// that are not captured (reads.h NodeReach), and through the captures taken by then. A clip
+/// takes its captured reads at its solved start, so the clip's node depends on what they
+/// target from that instant on: not in the left limit of the start, where the clip is absent,
+/// and with the steps there applied, where a clip that starts and ends there has run. A
+/// capture counted this way stands for all its target depended on when it was taken, which is
+/// no later.
+class SampleReach {
+ public:
+  static std::optional<SampleReach> of(const S::ScenePackage& pkg, ir::Diagnostics& d) {
+    SampleReach out;
+    auto live = NodeReach::of(pkg, d, NodeReach::Captured::Exclude);
+    if (!live) return std::nullopt;
+    out.live_ = std::move(*live);
+    const S::Composition* comp = pkg.composition();
+    const auto* reads = comp ? comp->reads() : nullptr;
+    const auto* tracks = comp ? comp->tracks() : nullptr;
+    bool captured = false;
+    for (std::uint32_t r = 0; reads && r < reads->size() && !captured; ++r) captured = reads->Get(r)->captured();
+    if (!captured || tracks == nullptr || comp->nodes() == nullptr) return out;
+
+    // The captures of each clip, by the node of its track. NodeReach::of validated the
+    // expressions and the reads.
+    const std::uint32_t count = comp->nodes()->size();
+    const auto* solved = pkg.baked() ? pkg.baked()->solved() : nullptr;
+    const Graph graph = from_schema(comp->expr());
+    std::vector<std::vector<std::uint32_t>> children(count);
+    for (std::uint32_t i = 0; i < count; ++i)
+      if (const std::int32_t parent = comp->nodes()->Get(i)->parent(); parent >= 0) children[std::size_t(parent)].push_back(i);
+    out.captures_.resize(count);
+    std::vector<std::uint32_t> stamp(graph.nodes.size(), 0), stack, subtree;
+    std::uint32_t mark = 0;
+    for (const S::Track* tr : *tracks) {
+      if (tr->node() >= count || !tr->clips()) continue;
+      for (const S::Clip* clip : *tr->clips()) {
+        ++mark;
+        each_clip_root(*clip, [&](std::uint32_t o) { stack.push_back(o); });
+        Capture c;
+        while (!stack.empty()) {
+          const std::uint32_t x = stack.back();
+          stack.pop_back();
+          if (x >= graph.nodes.size() || stamp[x] == mark) continue;
+          stamp[x] = mark;
+          const ExprNode& n = graph.nodes[x];
+          if (n.op == ExprOp::Read && reads->Get(n.index)->captured()) {
+            const S::Read& e = *reads->Get(n.index);
+            c.targets.push_back(e.node());
+            if (e.channel() == S::ReadChannel::AnchorBox || e.channel() == S::ReadChannel::PointsBox) {
+              subtree.assign(1, e.node());  // a box read: the target's whole subtree
+              while (!subtree.empty()) {
+                const std::uint32_t m = subtree.back();
+                subtree.pop_back();
+                for (std::uint32_t child : children[m]) {
+                  c.targets.push_back(child);
+                  subtree.push_back(child);
+                }
+              }
+            }
+          }
+          for (std::uint32_t o : n.operands()) stack.push_back(o);
+        }
+        if (c.targets.empty()) continue;
+        std::sort(c.targets.begin(), c.targets.end());
+        c.targets.erase(std::unique(c.targets.begin(), c.targets.end()), c.targets.end());
+        // Not solved (a wire form): at every instant.
+        c.start = solved && clip->interval() < solved->size() ? solved->Get(clip->interval())->start()
+                                                              : std::numeric_limits<std::int64_t>::min();
+        out.captures_[tr->node()].push_back(std::move(c));
+      }
+    }
+    return out;
+  }
+
+  /// What `node` depends on at `at`: sorted, without `node`. Null, with NodeReach's
+  /// PACKAGE_INVALID, for a node the package does not hold: what asked is refused.
+  const std::vector<std::uint32_t>* of(std::uint32_t node, Instant at, ir::Diagnostics& d) {
+    const std::vector<std::uint32_t>* live = live_of(node, d);
+    if (live == nullptr || captures_.empty()) return live;
+    const auto key = std::tuple(node, at.frame, at.steps);
+    if (auto it = cache_.find(key); it != cache_.end()) return &it->second;
+    // A node's live reach holds the live reach of everything in it, so only what a capture
+    // adds is asked for its own.
+    std::vector<std::uint32_t> out, pending{node};
+    std::vector<char> seen(captures_.size(), 0);
+    seen[node] = 1;
+    auto add = [&](std::uint32_t x) {
+      if (seen[x]) return false;
+      seen[x] = 1;
+      out.push_back(x);
+      pending.push_back(x);
+      return true;
+    };
+    for (std::uint32_t x : *live) add(x);
+    while (!pending.empty()) {
+      const std::uint32_t m = pending.back();
+      pending.pop_back();
+      for (const Capture& c : captures_[m]) {
+        if (!(c.start < at.frame || (c.start == at.frame && at.steps))) continue;
+        for (std::uint32_t x : c.targets) {
+          if (!add(x)) continue;
+          const std::vector<std::uint32_t>* more = live_of(x, d);
+          if (more == nullptr) return nullptr;
+          for (std::uint32_t y : *more) add(y);
+        }
+      }
+    }
+    std::sort(out.begin(), out.end());
+    return &cache_.emplace(key, std::move(out)).first->second;
+  }
+
+ private:
+  struct Capture {
+    std::int64_t start = 0;              // the clip's solved start, in frames
+    std::vector<std::uint32_t> targets;  // sorted, unique
+  };
+  const std::vector<std::uint32_t>* live_of(std::uint32_t node, ir::Diagnostics& d) {
+    auto it = live_cache_.find(node);
+    if (it == live_cache_.end()) it = live_cache_.emplace(node, live_.reached(node, d)).first;
+    return it->second ? &*it->second : nullptr;
+  }
+
+  NodeReach live_;
+  std::vector<std::vector<Capture>> captures_;  // by node; empty when the package captures nothing
+  std::map<std::uint32_t, std::optional<std::vector<std::uint32_t>>> live_cache_;
+  std::map<std::tuple<std::uint32_t, std::int64_t, bool>, std::vector<std::uint32_t>> cache_;
 };
 
 /// RUNTIME_INPUT_IN_BAKED_SINK for each morph whose bake a runtime input reaches (root I1):
@@ -305,9 +452,9 @@ std::optional<std::vector<std::vector<std::uint32_t>>> plan_morphs(const S::Scen
   std::vector<std::int32_t> slot(count, -1);  // a Morph node's index in `morphs`
   for (std::size_t k = 0; k < morphs.size(); ++k) slot[morphs[k]] = std::int32_t(k);
 
-  const std::optional<NodeReach> node_reach = NodeReach::of(pkg, d);
-  if (!node_reach) return std::nullopt;
-  Reach reach(*node_reach, d);
+  std::optional<SampleReach> reach = SampleReach::of(pkg, d);
+  if (!reach) return std::nullopt;
+  const auto* solved = pkg.baked() ? pkg.baked()->solved() : nullptr;
 
   // Springs bake before morphs: nothing a spring's node reaches may be a morph.
   bool ok = true;
@@ -319,7 +466,7 @@ std::optional<std::vector<std::vector<std::uint32_t>>> plan_morphs(const S::Scen
       for (std::uint32_t c = 0; c < tr.clips()->size() && spring < 0; ++c)
         if (tr.clips()->Get(c)->content_type() == S::ClipContent::Spring) spring = c;
       if (spring < 0) continue;
-      const auto* reached = reach.of(tr.node());
+      const auto* reached = reach->of(tr.node(), Instant{}, d);
       if (!reached) return std::nullopt;
       for (std::uint32_t x : *reached) {
         if (slot[x] < 0) continue;
@@ -341,12 +488,22 @@ std::optional<std::vector<std::vector<std::uint32_t>>> plan_morphs(const S::Scen
     }
   if (!ok) return std::nullopt;
 
-  // What each morph waits for: the morphs among its endpoints, its parent and what they reach.
+  // What each morph waits for: the morphs among its endpoints, its parent and what they
+  // depend on where the bake samples them: the source at the interval's start with the steps
+  // applied, the target in the left limit of its end, the parent at both.
   std::vector<std::vector<std::uint32_t>> waits(morphs.size()), users(morphs.size());
   for (std::size_t k = 0; k < morphs.size(); ++k) {
-    for (std::int64_t root : bake_roots(*comp, morphs[k])) {
+    const auto roots = bake_roots(*comp, morphs[k]);
+    const std::uint32_t interval = morph_of(*nodes->Get(morphs[k]))->interval();
+    Instant start, end;  // every instant where the package is not solved
+    if (solved && interval < solved->size()) {
+      start = {solved->Get(interval)->start(), true};
+      end = {solved->Get(interval)->end(), false};
+    }
+    const std::pair<std::int64_t, Instant> asks[] = {{roots[0], start}, {roots[1], end}, {roots[2], start}, {roots[2], end}};
+    for (const auto& [root, at] : asks) {
       if (root < 0) continue;  // a root node has no parent
-      const auto* reached = reach.of(std::uint32_t(root));
+      const auto* reached = reach->of(std::uint32_t(root), at, d);
       if (!reached) return std::nullopt;  // an endpoint the package does not hold
       if (slot[std::size_t(root)] >= 0) waits[k].push_back(std::uint32_t(slot[std::size_t(root)]));
       for (std::uint32_t x : *reached)
@@ -483,6 +640,7 @@ std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package,
     InstantState state = InstantState::LeftLimit;
     std::uint32_t k = 0, end = 0;  // the morph (index in `level`) and which endpoint
     std::uint32_t node = 0;        // the endpoint
+    Instant at;                    // `t` and `state` on the frame grid
   };
   std::vector<Sample> samples;
   for (std::uint32_t k = 0; k < level.size(); ++k) {
@@ -493,17 +651,19 @@ std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package,
     }
     const S::SolvedInterval& span = *solved->Get(m->interval());
     // The source before activation at the start, the target in the left limit of the end.
-    samples.push_back({e->grid().frame_start(span.start()), InstantState::StepsApplied, k, 0, m->source()});
-    samples.push_back({e->grid().frame_start(span.end()), InstantState::LeftLimit, k, 1, m->target()});
+    samples.push_back({e->grid().frame_start(span.start()), InstantState::StepsApplied, k, 0, m->source(),
+                       {span.start(), true}});
+    samples.push_back({e->grid().frame_start(span.end()), InstantState::LeftLimit, k, 1, m->target(),
+                       {span.end(), false}});
   }
   // One evaluation per instant and state, shared by every morph that samples it.
   std::stable_sort(samples.begin(), samples.end(), [](const Sample& a, const Sample& b) {
     return std::tuple(a.t, a.state) < std::tuple(b.t, b.state);
   });
   std::vector<std::array<Endpoint, 2>> ends(level.size());
-  // For the ties a state holds (below): what reaches what, and nodes by id. Made at the first.
-  std::optional<NodeReach> node_reach;
-  std::optional<Reach> reach;
+  // For the ties a state holds (below): what depends on what, and nodes by id. Made at the
+  // first.
+  std::optional<SampleReach> reach;
   std::unordered_map<std::uint64_t, std::uint32_t> by_id;
   bool ok = true;
   for (std::size_t i = 0; i < samples.size();) {
@@ -526,21 +686,20 @@ std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package,
       ties.emplace_back(at->second, &x);
     }
     if (!ties.empty() && !reach) {
-      node_reach = NodeReach::of(pkg, d);
-      if (!node_reach) return std::nullopt;
-      reach.emplace(*node_reach, d);
+      reach = SampleReach::of(pkg, d);
+      if (!reach) return std::nullopt;
     }
     std::size_t j = i;
     for (; j < samples.size() && samples[j].t == samples[i].t && samples[j].state == samples[i].state; ++j) {
       const Sample& s = samples[j];
       const std::uint32_t node = level[s.k];
       const std::int32_t parent = nodes->Get(node)->parent();
-      // What this sample takes: the endpoint and the morph's parent, with all they reach; and
-      // the morph's own node.
+      // What this sample takes: the endpoint and the morph's parent, with all they depend on
+      // in this state; and the morph's own node.
       const ir::Diagnostic* tie = nullptr;
       if (!ties.empty()) {
-        const auto* from_end = reach->of(s.node);
-        const auto* from_parent = parent >= 0 ? reach->of(std::uint32_t(parent)) : nullptr;
+        const auto* from_end = reach->of(s.node, s.at, d);
+        const auto* from_parent = parent >= 0 ? reach->of(std::uint32_t(parent), s.at, d) : nullptr;
         if (!from_end || (parent >= 0 && !from_parent)) return std::nullopt;
         auto in = [](const std::vector<std::uint32_t>* reached, std::uint32_t x) {
           return reached && std::binary_search(reached->begin(), reached->end(), x);

@@ -48,11 +48,16 @@ namespace palladion::eval {
 /// of an endpoint, of the morph's parent, or of a node either reaches (reads.h NodeReach).
 bool check_morphs(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
-/// The order morphs bake in: `levels[k]` holds the Morph nodes (ascending) whose endpoints
-/// and parent reach (reads.h NodeReach) only morphs of earlier levels. A morph A waits for
-/// morph B when B is an endpoint of A or the parent of A, or is reached by one of them.
-/// EXPR_READ_CYCLE when morphs wait for one another, or one for itself: NodeReach allows a
-/// loop of nodes, and a morph whose source, target or parent reaches the morph is refused
+/// The order morphs bake in: `levels[k]` holds the Morph nodes (ascending) that wait only for
+/// morphs of earlier levels. A morph A waits for morph B when B is an endpoint of A or the
+/// parent of A, or one of them depends on B where the bake samples it: the source at the
+/// interval's start with the steps there applied, the target in the left limit of its end,
+/// the parent at both. What a node depends on at an instant is what it reaches through the
+/// reads that are not captured (reads.h NodeReach), and through the captured reads of the
+/// clips, on the tracks of the nodes so reached, that start before that instant, or at it
+/// when the steps are applied: a capture a later clip takes is no dependency. On a package
+/// not solved yet every capture counts. EXPR_READ_CYCLE when morphs wait for one another, or
+/// one for itself: a morph whose source, target or parent depends on the morph is refused
 /// here. BAKE_INPUT_UNAVAILABLE when the node of a track that holds a Spring reaches a morph
 /// (springs bake before morphs). Empty levels for a package without morphs.
 std::optional<std::vector<std::vector<std::uint32_t>>> plan_morphs(const schema::ScenePackage& package,
@@ -68,7 +73,7 @@ struct MorphBaked {
 /// endpoint's curve is not resolved (PLOT_UNRESOLVED), an endpoint has no finite place in
 /// the morph's parent space at its instant (PACKAGE_INVALID), or the state a sample is
 /// taken in holds, through two writers that nothing orders, a value of the morph's node, of
-/// the sampled endpoint, of the morph's parent or of a node the last two reach
+/// the sampled endpoint, of the morph's parent or of a node the last two depend on there
 /// (AMBIGUOUS_PREDECESSOR, as SceneEvaluator::evaluate_in reports the tie).
 std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package, std::span<const std::uint32_t> nodes,
                                                    ir::Diagnostics& diagnostics);
