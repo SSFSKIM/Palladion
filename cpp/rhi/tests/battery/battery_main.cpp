@@ -274,6 +274,11 @@ BindGroupLayout* Case::layout(const ShaderSource& s, uint32_t g) {
     if (l) cleanup_.push_back([d = dev_, l] { d->destroy(l); });
     return l;
 }
+std::vector<BindGroupLayout*> Case::layouts(const ShaderSource& s) {
+    std::vector<BindGroupLayout*> out;
+    for (uint32_t g = 0; g < s.groups.size(); ++g) out.push_back(layout(s, g));
+    return out;
+}
 BindGroup* Case::group(BindGroupLayout* l, std::initializer_list<BindGroupEntry> entries, const char* label) {
     return group(l, std::span<const BindGroupEntry>(entries.begin(), entries.size()), label);
 }

@@ -29,6 +29,11 @@ inline void default_bytes(const reflection::Field& f, std::uint8_t* out) {
   }
 }
 
+/// Whether the canonical encoding skips a field: a deprecated or non_semantic one,
+/// and a union's type field when its value field (id + 1) is non_semantic. Both
+/// encoders (hash.cpp's reflective one and the plan of encode_plan.cpp) call this.
+bool skipped_by_canonical_encoding(const reflection::Object& o, const reflection::Field& f);
+
 /// The union field's hidden type field (id - 1).
 inline const reflection::Field* union_type_field(const reflection::Object& o, const reflection::Field& value) {
   for (const reflection::Field* f : *o.fields())

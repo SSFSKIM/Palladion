@@ -1,0 +1,1149 @@
+{
+ "cases": [
+  {
+   "constant": "ORIGIN",
+   "value": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "constant": "UP",
+   "value": {
+    "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAAAA",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "constant": "DOWN",
+   "value": {
+    "f64le": "AAAAAAAAAAAAAAAAAADwvwAAAAAAAAAA",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "constant": "RIGHT",
+   "value": {
+    "f64le": "AAAAAAAA8D8AAAAAAAAAAAAAAAAAAAAA",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "constant": "LEFT",
+   "value": {
+    "f64le": "AAAAAAAA8L8AAAAAAAAAAAAAAAAAAAAA",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "constant": "IN",
+   "value": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAPC/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "constant": "OUT",
+   "value": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAPA/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "constant": "X_AXIS",
+   "value": {
+    "f64le": "AAAAAAAA8D8AAAAAAAAAAAAAAAAAAAAA",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "constant": "Y_AXIS",
+   "value": {
+    "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAAAA",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "constant": "Z_AXIS",
+   "value": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAPA/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "constant": "UL",
+   "value": {
+    "f64le": "AAAAAAAA8L8AAAAAAADwPwAAAAAAAAAA",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "constant": "UR",
+   "value": {
+    "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAA",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "constant": "DL",
+   "value": {
+    "f64le": "AAAAAAAA8L8AAAAAAADwvwAAAAAAAAAA",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "constant": "DR",
+   "value": {
+    "f64le": "AAAAAAAA8D8AAAAAAADwvwAAAAAAAAAA",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "constant": "DEFAULT_DOT_RADIUS",
+   "value": {
+    "f64le": "exSuR+F6tD8=",
+    "shape": [
+     1
+    ]
+   }
+  },
+  {
+   "constant": "DEFAULT_SMALL_DOT_RADIUS",
+   "value": {
+    "f64le": "exSuR+F6pD8=",
+    "shape": [
+     1
+    ]
+   }
+  },
+  {
+   "constant": "DEFAULT_DASH_LENGTH",
+   "value": {
+    "f64le": "mpmZmZmZqT8=",
+    "shape": [
+     1
+    ]
+   }
+  },
+  {
+   "constant": "DEFAULT_ARROW_TIP_LENGTH",
+   "value": {
+    "f64le": "ZmZmZmZm1j8=",
+    "shape": [
+     1
+    ]
+   }
+  },
+  {
+   "constant": "SMALL_BUFF",
+   "value": {
+    "f64le": "mpmZmZmZuT8=",
+    "shape": [
+     1
+    ]
+   }
+  },
+  {
+   "constant": "MED_SMALL_BUFF",
+   "value": {
+    "f64le": "AAAAAAAA0D8=",
+    "shape": [
+     1
+    ]
+   }
+  },
+  {
+   "constant": "MED_LARGE_BUFF",
+   "value": {
+    "f64le": "AAAAAAAA4D8=",
+    "shape": [
+     1
+    ]
+   }
+  },
+  {
+   "constant": "LARGE_BUFF",
+   "value": {
+    "f64le": "AAAAAAAA8D8=",
+    "shape": [
+     1
+    ]
+   }
+  },
+  {
+   "constant": "DEFAULT_MOBJECT_TO_EDGE_BUFFER",
+   "value": {
+    "f64le": "AAAAAAAA4D8=",
+    "shape": [
+     1
+    ]
+   }
+  },
+  {
+   "constant": "DEFAULT_MOBJECT_TO_MOBJECT_BUFFER",
+   "value": {
+    "f64le": "AAAAAAAA0D8=",
+    "shape": [
+     1
+    ]
+   }
+  },
+  {
+   "constant": "DEFAULT_POINTWISE_FUNCTION_RUN_TIME",
+   "value": {
+    "f64le": "AAAAAAAACEA=",
+    "shape": [
+     1
+    ]
+   }
+  },
+  {
+   "constant": "DEFAULT_WAIT_TIME",
+   "value": {
+    "f64le": "AAAAAAAA8D8=",
+    "shape": [
+     1
+    ]
+   }
+  },
+  {
+   "constant": "DEFAULT_POINT_DENSITY_2D",
+   "value": {
+    "f64le": "AAAAAAAAOUA=",
+    "shape": [
+     1
+    ]
+   }
+  },
+  {
+   "constant": "DEFAULT_POINT_DENSITY_1D",
+   "value": {
+    "f64le": "AAAAAAAAJEA=",
+    "shape": [
+     1
+    ]
+   }
+  },
+  {
+   "constant": "DEFAULT_STROKE_WIDTH",
+   "value": {
+    "f64le": "AAAAAAAAEEA=",
+    "shape": [
+     1
+    ]
+   }
+  },
+  {
+   "constant": "DEFAULT_FONT_SIZE",
+   "value": {
+    "f64le": "AAAAAAAASEA=",
+    "shape": [
+     1
+    ]
+   }
+  },
+  {
+   "constant": "SCALE_FACTOR_PER_FONT_POINT",
+   "value": {
+    "f64le": "ERERERERUT8=",
+    "shape": [
+     1
+    ]
+   }
+  },
+  {
+   "constant": "PI",
+   "value": {
+    "f64le": "GC1EVPshCUA=",
+    "shape": [
+     1
+    ]
+   }
+  },
+  {
+   "constant": "TAU",
+   "value": {
+    "f64le": "GC1EVPshGUA=",
+    "shape": [
+     1
+    ]
+   }
+  },
+  {
+   "constant": "DEGREES",
+   "value": {
+    "f64le": "OZ1SokbfkT8=",
+    "shape": [
+     1
+    ]
+   }
+  },
+  {
+   "color": "BLACK",
+   "rgb": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "BLUE",
+   "rgb": {
+    "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "BLUE_A",
+   "rgb": {
+    "f64le": "+fj4+Pj46D89PT09PT3tPz4+Pj4+Pu4/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "BLUE_B",
+   "rgb": {
+    "f64le": "lJOTk5OT4z+cm5ubm5vrP319fX19fe0/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "BLUE_C",
+   "rgb": {
+    "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "BLUE_D",
+   "rgb": {
+    "f64le": "lZSUlJSUxD91dXV1dXXlP1lZWVlZWek/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "BLUE_E",
+   "rgb": {
+    "f64le": "kpGRkZGRwT/b2tra2traP9LR0dHR0eE/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "DARKER_GRAY",
+   "rgb": {
+    "f64le": "ERERERERwT8RERERERHBPxEREREREcE/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "DARKER_GREY",
+   "rgb": {
+    "f64le": "ERERERERwT8RERERERHBPxEREREREcE/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "DARK_BLUE",
+   "rgb": {
+    "f64le": "kpGRkZGRwT/b2tra2traP9LR0dHR0eE/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "DARK_BROWN",
+   "rgb": {
+    "f64le": "cXFxcXFx4T9RUVFRUVHRPxMTExMTE7M/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "DARK_GRAY",
+   "rgb": {
+    "f64le": "ERERERER0T8RERERERHRPxEREREREdE/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "DARK_GREY",
+   "rgb": {
+    "f64le": "ERERERER0T8RERERERHRPxEREREREdE/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "GOLD",
+   "rgb": {
+    "f64le": "Hh4eHh4e7j+WlZWVlZXlP9jX19fX19c/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "GOLD_A",
+   "rgb": {
+    "f64le": "//7+/v7+7j/5+Pj4+PjoP/Py8vLy8uI/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "GOLD_B",
+   "rgb": {
+    "f64le": "Pz8/Pz8/7z/39vb29vbmP11dXV1dXd0/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "GOLD_C",
+   "rgb": {
+    "f64le": "Hh4eHh4e7j+WlZWVlZXlP9jX19fX19c/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "GOLD_D",
+   "rgb": {
+    "f64le": "PDw8PDw87D80NDQ0NDTkPxYWFhYWFtY/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "GOLD_E",
+   "rgb": {
+    "f64le": "+fj4+Pj46D+ysbGxsbHhP5KRkZGRkdE/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "GRAY",
+   "rgb": {
+    "f64le": "ERERERER4T8RERERERHhPxEREREREeE/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "GRAY_A",
+   "rgb": {
+    "f64le": "vLu7u7u76z+8u7u7u7vrP7y7u7u7u+s/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "GRAY_B",
+   "rgb": {
+    "f64le": "d3d3d3d35z93d3d3d3fnP3d3d3d3d+c/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "GRAY_BROWN",
+   "rgb": {
+    "f64le": "3dzc3Nzc3D/Z2NjY2NjYP9bV1dXV1dU/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "GRAY_C",
+   "rgb": {
+    "f64le": "ERERERER4T8RERERERHhPxEREREREeE/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "GRAY_D",
+   "rgb": {
+    "f64le": "ERERERER0T8RERERERHRPxEREREREdE/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "GRAY_E",
+   "rgb": {
+    "f64le": "ERERERERwT8RERERERHBPxEREREREcE/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "GREEN",
+   "rgb": {
+    "f64le": "cHBwcHBw4D84ODg4ODjoP9rZ2dnZ2dk/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "GREEN_A",
+   "rgb": {
+    "f64le": "OTk5OTk56T9cXFxcXFzsP9bV1dXV1eU/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "GREEN_B",
+   "rgb": {
+    "f64le": "1dTU1NTU5D/6+fn5+fnpP5KRkZGRkeE/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "GREEN_C",
+   "rgb": {
+    "f64le": "cHBwcHBw4D84ODg4ODjoP9rZ2dnZ2dk/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "GREEN_D",
+   "rgb": {
+    "f64le": "3t3d3d3d3T8WFhYWFhbmP1dXV1dXV9c/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "GREEN_E",
+   "rgb": {
+    "f64le": "WlpaWlpa2j+Uk5OTk5PjP5WUlJSUlNQ/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "GREY",
+   "rgb": {
+    "f64le": "ERERERER4T8RERERERHhPxEREREREeE/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "GREY_A",
+   "rgb": {
+    "f64le": "vLu7u7u76z+8u7u7u7vrP7y7u7u7u+s/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "GREY_B",
+   "rgb": {
+    "f64le": "d3d3d3d35z93d3d3d3fnP3d3d3d3d+c/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "GREY_BROWN",
+   "rgb": {
+    "f64le": "3dzc3Nzc3D/Z2NjY2NjYP9bV1dXV1dU/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "GREY_C",
+   "rgb": {
+    "f64le": "ERERERER4T8RERERERHhPxEREREREeE/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "GREY_D",
+   "rgb": {
+    "f64le": "ERERERER0T8RERERERHRPxEREREREdE/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "GREY_E",
+   "rgb": {
+    "f64le": "ERERERERwT8RERERERHBPxEREREREcE/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "LIGHTER_GRAY",
+   "rgb": {
+    "f64le": "vLu7u7u76z+8u7u7u7vrP7y7u7u7u+s/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "LIGHTER_GREY",
+   "rgb": {
+    "f64le": "vLu7u7u76z+8u7u7u7vrP7y7u7u7u+s/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "LIGHT_BROWN",
+   "rgb": {
+    "f64le": "urm5ubm56T+xsLCwsLDgP6Cfn5+fn88/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "LIGHT_GRAY",
+   "rgb": {
+    "f64le": "d3d3d3d35z93d3d3d3fnP3d3d3d3d+c/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "LIGHT_GREY",
+   "rgb": {
+    "f64le": "d3d3d3d35z93d3d3d3fnP3d3d3d3d+c/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "LIGHT_PINK",
+   "rgb": {
+    "f64le": "nJubm5ub6z9dXV1dXV3dP7q5ubm5uek/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "LOGO_BLACK",
+   "rgb": {
+    "f64le": "GhoaGhoayj8aGhoaGhrKPxoaGhoaGso/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "LOGO_BLUE",
+   "rgb": {
+    "f64le": "lZSUlJSU1D8WFhYWFhbWP3JycnJycuI/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "LOGO_GREEN",
+   "rgb": {
+    "f64le": "8fDw8PDw4D9YWFhYWFjoP7W0tLS0tOQ/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "LOGO_RED",
+   "rgb": {
+    "f64le": "HBwcHBwc7D+fnp6enp7eP9jX19fX19c/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "LOGO_WHITE",
+   "rgb": {
+    "f64le": "np2dnZ2d7T/9/Pz8/PzsP1xcXFxcXOw/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "MAROON",
+   "rgb": {
+    "f64le": "ubi4uLi46D/Y19fX19fXP93c3Nzc3Nw/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "MAROON_A",
+   "rgb": {
+    "f64le": "np2dnZ2d7T91dXV1dXXlPzg4ODg4OOg/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "MAROON_B",
+   "rgb": {
+    "f64le": "np2dnZ2d7T9SUlJSUlLiP3V1dXV1deU/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "MAROON_C",
+   "rgb": {
+    "f64le": "ubi4uLi46D/Y19fX19fXP93c3Nzc3Nw/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "MAROON_D",
+   "rgb": {
+    "f64le": "VFRUVFRU5D9TU1NTU1PTP1hYWFhYWNg/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "MAROON_E",
+   "rgb": {
+    "f64le": "k5KSkpKS4j+RkJCQkJDQP9TT09PT09M/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "ORANGE",
+   "rgb": {
+    "f64le": "AAAAAAAA8D/R0NDQ0NDgP5iXl5eXl8c/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "PINK",
+   "rgb": {
+    "f64le": "Ojo6Ojo66j/S0dHR0dHRP7i3t7e3t+c/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "PURE_BLUE",
+   "rgb": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAPA/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "PURE_CYAN",
+   "rgb": {
+    "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "PURE_GREEN",
+   "rgb": {
+    "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAAAA",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "PURE_MAGENTA",
+   "rgb": {
+    "f64le": "AAAAAAAA8D8AAAAAAAAAAAAAAAAAAPA/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "PURE_RED",
+   "rgb": {
+    "f64le": "AAAAAAAA8D8AAAAAAAAAAAAAAAAAAAAA",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "PURE_YELLOW",
+   "rgb": {
+    "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAA",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "PURPLE",
+   "rgb": {
+    "f64le": "U1NTU1NT4z+dnJycnJzcP5aVlZWVleU/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "PURPLE_A",
+   "rgb": {
+    "f64le": "WVlZWVlZ6T90dHR0dHTkPx0dHR0dHe0/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "PURPLE_B",
+   "rgb": {
+    "f64le": "NjY2NjY25j8xMTExMTHhP9nY2NjY2Og/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "PURPLE_C",
+   "rgb": {
+    "f64le": "U1NTU1NT4z+dnJycnJzcP5aVlZWVleU/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "PURPLE_D",
+   "rgb": {
+    "f64le": "XFxcXFxc3D9VVVVVVVXVP1BQUFBQUOA/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "PURPLE_E",
+   "rgb": {
+    "f64le": "GRkZGRkZ2T9QUFBQUFDQP52cnJycnNw/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "RED",
+   "rgb": {
+    "f64le": "oJ+fn5+f7z+ZmJiYmJjYP1VVVVVVVdU/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "RED_A",
+   "rgb": {
+    "f64le": "//7+/v7+7j80NDQ0NDTkP3R0dHR0dOQ/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "RED_B",
+   "rgb": {
+    "f64le": "AAAAAAAA8D8QEBAQEBDgPxAQEBAQEOA/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "RED_C",
+   "rgb": {
+    "f64le": "oJ+fn5+f7z+ZmJiYmJjYP1VVVVVVVdU/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "RED_D",
+   "rgb": {
+    "f64le": "3dzc3Nzc7D+XlpaWlpbWPxMTExMTE9M/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "RED_E",
+   "rgb": {
+    "f64le": "+vn5+fn56T8UFBQUFBTUPxEREREREdE/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "TEAL",
+   "rgb": {
+    "f64le": "FxcXFxcX1z8aGhoaGhrqP3Z2dnZ2duY/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "TEAL_A",
+   "rgb": {
+    "f64le": "lpWVlZWV5T9dXV1dXV3tP/v6+vr6+uo/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "TEAL_B",
+   "rgb": {
+    "f64le": "np2dnZ2d3T+8u7u7u7vrPxgYGBgYGOg/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "TEAL_C",
+   "rgb": {
+    "f64le": "FxcXFxcX1z8aGhoaGhrqP3Z2dnZ2duY/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "TEAL_D",
+   "rgb": {
+    "f64le": "VVVVVVVV1T84ODg4ODjoP/X09PT09OQ/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "TEAL_E",
+   "rgb": {
+    "f64le": "UlJSUlJS0j8VFRUVFRXlP/Lx8fHx8eE/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "WHITE",
+   "rgb": {
+    "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "YELLOW",
+   "rgb": {
+    "f64le": "//7+/v7+7j87Ozs7OzvrP9zb29vb29s/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "YELLOW_A",
+   "rgb": {
+    "f64le": "AAAAAAAA8D8+Pj4+Pj7uP9fW1tbW1uY/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "YELLOW_B",
+   "rgb": {
+    "f64le": "AAAAAAAA8D9dXV1dXV3tP5OSkpKSkuI/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "YELLOW_C",
+   "rgb": {
+    "f64le": "//7+/v7+7j87Ozs7OzvrP9zb29vb29s/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "YELLOW_D",
+   "rgb": {
+    "f64le": "n56enp6e7j96enp6enrqP1FRUVFRUdE/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "color": "YELLOW_E",
+   "rgb": {
+    "f64le": "HR0dHR0d7T84ODg4ODjoPxwcHBwcHLw/",
+    "shape": [
+     3
+    ]
+   }
+  },
+  {
+   "config": "frame_height",
+   "value": {
+    "f64le": "AAAAAAAAIEA=",
+    "shape": [
+     1
+    ]
+   }
+  },
+  {
+   "config": "frame_width",
+   "value": {
+    "f64le": "HMdxHMdxLEA=",
+    "shape": [
+     1
+    ]
+   }
+  },
+  {
+   "config": "frame_x_radius",
+   "value": {
+    "f64le": "HMdxHMdxHEA=",
+    "shape": [
+     1
+    ]
+   }
+  },
+  {
+   "config": "frame_y_radius",
+   "value": {
+    "f64le": "AAAAAAAAEEA=",
+    "shape": [
+     1
+    ]
+   }
+  }
+ ],
+ "generator": "tests/parity/generators/theme.py",
+ "manim": "0.20.1"
+}
