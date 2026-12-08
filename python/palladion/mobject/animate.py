@@ -28,6 +28,9 @@ A layout container (V8) declares, by `_layout_method(name)`, the methods it turn
 one key pose of its own: the builder keeps those calls, in chain order, and hands
 them to the container at the hand-over (`_layout_adopt`), for presence
 (`_layout_presence`) and at the compile (`_layout_pose`).
+
+The same views give `mob.live` (reads of the engine's state at each instant, AD6;
+edits refused) and `a.always.next_to(b, UP)`, which is `a.next_to(b.live, UP)`.
 """
 
 from __future__ import annotations
