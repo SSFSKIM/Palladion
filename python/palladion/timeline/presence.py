@@ -243,22 +243,33 @@ class PresenceMixin:
 
         placements.sort(key=lambda p: p[0])  # stable: in the tree's order
         backs = sum(1 for p in placements if p[2] == "back")
-        ranks: dict[int, list] = {}
+        ranks: dict[int, list] = {}  # node id -> (rank, event, source whose rank it takes at its instant)
         latest: dict[int, int] = {}
         nodes: dict[int, Node] = {}
-        tops = back = 0
-        for _, n, how, ev in placements:
-            if how == "back":
-                back += 1
-                r = backs - back
-            elif isinstance(how, Node) and id(how) in latest:
-                r = latest[id(how)]
-            else:
-                r = backs + tops
+        tops, low = backs, backs
+        k = 0
+        while k < len(placements):
+            order, n, how, ev = placements[k]
+            if how == "back":  # a batch to the back keeps its authored order, below every rank so far
+                j = k
+                while j < len(placements) and placements[j][2] == "back" and placements[j][0] == order \
+                        and placements[j][3].item is ev.item:
+                    j += 1
+                low -= j - k
+                for i, (_, m, _, e) in enumerate(placements[k:j]):
+                    latest[id(m)] = low + i
+                    nodes[id(m)] = m
+                    ranks.setdefault(id(m), []).append((low + i, e, None))
+                k = j
+                continue
+            src = how if isinstance(how, Node) and id(how) in latest else None
+            r = latest[id(src)] if src is not None else tops
+            if src is None:
                 tops += 1
             latest[id(n)] = r
             nodes[id(n)] = n
-            ranks.setdefault(id(n), []).append((r, ev))
+            ranks.setdefault(id(n), []).append((r, ev, src))
+            k += 1
         if all(len(v) == 1 for v in ranks.values()):
             return
         z = {}
@@ -273,22 +284,34 @@ class PresenceMixin:
             z[nid] = float(v.value if isinstance(v, X.Expr) else v)
         index = {v: k for k, v in enumerate(sorted(set(z.values())))}
         width = len(placements) + 1
+
+        def offset(nid):
+            return index[z[nid]] * width
+
         for nid, writes in ranks.items():
             n = nodes[nid]
-            base = index[z[nid]] * width
             by_instant: dict = {}
-            for r, ev in writes:  # one write per instant the tree names: the latest in the tree
+            for r, ev, src in writes:  # one write per instant the tree names: the latest in the tree
                 key = ("before", None) if ev is None else self.canonical(ev)
                 by_instant.pop(key, None)
-                by_instant[key] = (r, ev)
-            (first, _), *later = by_instant.values()
-            n.z_index = float(base + first)
-            for r, ev in later:
+                by_instant[key] = (r, ev, src)
+            n.z_index = float(offset(nid) + next(iter(by_instant.values()))[0])
+            for r, ev, src in by_instant.values():  # every timed placement steps, its tree order whatever the time
+                if ev is None:
+                    continue
                 self.current = ev.item
                 point = ev.interval.start if ev.which == "start" else ev.interval.end
                 step = self.core.beat(0, label="placement", site=ev.item.site)
                 self.core.constrain(point, step.start, lo=0, hi=0, label="placement", site=ev.item.site)
-                n.tween("z_index", start=float(base + r), to=float(base + r), during=step, site=ev.item.site)
+                if src is not None and len(ranks[id(src)]) > 1:
+                    # a morph's target takes the rank its source has at the hand-off, which time decides
+                    shift = float(offset(nid) - offset(id(src)))
+                    n.progress("z_index", lambda p, cur, src=src, shift=shift: (src.read("z_index", 0, captured=True)
+                                                                                + shift,),
+                               during=step, site=ev.item.site)
+                else:
+                    v = float(offset(nid) + r)
+                    n.tween("z_index", start=v, to=v, during=step, site=ev.item.site)
             self.current = None
 
     def presence_target(self, node: Node, authored, present: bool) -> tuple:

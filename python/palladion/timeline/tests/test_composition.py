@@ -202,7 +202,8 @@ def test_placing_again_a_node_whose_z_index_is_an_expression_is_refused() -> Non
         s.to_wire()
 
 
-@pytest.mark.parametrize("case", ["again", "after removal", "z_index", "to back", "tree order"])
+@pytest.mark.parametrize("case", ["again", "after removal", "z_index", "to back", "tree order", "batch to back",
+                                  "timed placements", "morph hand-off"])
 def test_the_engine_paints_in_the_order_of_latest_placement(pld_ir, case) -> None:
     from palladion.theme.colors import BLUE, GREEN, RED
 
@@ -225,10 +226,22 @@ def test_the_engine_paints_in_the_order_of_latest_placement(pld_ir, case) -> Non
         s.add(r, g, b)
         s.timeline = TL.Sequential(TL.Wait(1), BringToBack(b), TL.Wait(1), Show(b), TL.Wait(1))
         want = {15: "rgb", 30: "brg", 45: "brg", 75: "rgb"}
-    else:  # ranks follow the tree, not the solved times
+    elif case == "tree order":  # ranks follow the tree, not the solved times
         s.add(g, r)
         s.timeline = TL.Sequential(TL.Parallel(Show(r).at(2.0), Show(g).at(1.0)), TL.Wait(1))
         want = {15: "gr", 45: "rg", 75: "rg"}
+    elif case == "batch to back":  # Manim prepends the batch in its order
+        s.add(r, g, b)
+        s.timeline = TL.Sequential(TL.Wait(1), BringToBack(g, b), TL.Wait(1))
+        want = {15: "rgb", 45: "gbr"}
+    elif case == "timed placements":  # r is placed at 1 s (tree rank 4) and at 3 s (tree rank 2)
+        s.add(g, b)
+        s.timeline = TL.Parallel(Show(r).at(3.0), Show(g).at(2.0), Show(r).at(1.0))
+        want = {15: "gb", 45: "gbr", 75: "bgr", 105: "brg"}
+    else:  # g takes r's rank at the hand-off (2 s), not the rank r takes later in the tree (at 5 s)
+        s.add(r, b)
+        s.timeline = TL.Parallel(Show(r).at(5.0), Morphish(r, g).at(1.0))
+        want = {15: "rb", 75: "gb", 165: "gbr"}
     p = pld_ir.build(s)
     assert p.returncode == 0, p.stderr
     assert {f: "".join(paint_order(pld_ir, f)) for f in want} == want
