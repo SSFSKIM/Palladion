@@ -12,7 +12,8 @@
 // SyncCounters are differenced over the measured frames and given per frame. The fixture's frame is then judged as
 // K6's runner judges it (a failure exits 1).
 //
-//   pld-frame-measure [--backend vulkan|metal] [--reps N] [--warm W] [--validation] [NAME...]
+//   pld-frame-measure [--backend vulkan|metal] [--reps N] [--warm W] [--validation] [--no-timestamps]
+//                     [--pipelined SLOTS] [NAME...]
 //
 // One line per fixture, `MEAS <name> key=value ...`: steps, 3D steps, overlay steps, renders, nodes, bands;
 // gpu_submit_med, gpu_submit_min, gpu_submit_max (ns over the measured frames, "na" without usable timestamps, as on
@@ -20,13 +21,20 @@
 // SyncCounters lacks it), waits, host; gpu_submit_all (every frame's ns, or "na"). Then
 // `DONE <fixtures>, <failed> failed, <errors> backend errors`.
 //
+// --no-timestamps writes none (the gpu_submit fields read "na"). --pipelined SLOTS times the wall clock instead: the
+// frames run SLOTS in flight (FrameOptions::slots), each submitted before the oldest is finished, and the line adds
+// wall_ms_per_frame over the measured frames. Rendering with and without timestamps there shows what writing them
+// costs a frame.
+//
 // To compare rules, build it in each tree and alternate runs under the measurement lock at a quiet moment (`flock
 // ~/locks/measure build/release/bin/pld-frame-measure f12` on the L4), recording the load beside each run; compare the
 // median of gpu_submit_med over runs against the spread between repeated runs of one rule. Frame times can be bimodal
 // (f12 on the L4: about 4.2 and 5.0 ms, independent of the rule), so judge within a mode or over enough frames.
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <memory>
 #include <string>
 #include <vector>
@@ -44,6 +52,7 @@ class Timed final : public rhi::Device {
 public:
     explicit Timed(std::unique_ptr<rhi::Device> d) : d_(std::move(d)) {}
     rhi::SubmitSerial last = 0;
+    bool stamp = true;  // brackets each encoder with timestamps
 
     const rhi::Caps& caps() const override { return d_->caps(); }
     rhi::Texture* createTexture(const rhi::TextureDesc& x) override { return d_->createTexture(x); }
@@ -84,11 +93,11 @@ public:
     }
     rhi::CommandEncoder* beginCommands(rhi::Queue q) override {
         rhi::CommandEncoder* e = d_->beginCommands(q);
-        if (e) e->writeTimestamp();  // none on a copy-queue encoder (rhi.h)
+        if (e && stamp) e->writeTimestamp();  // none on a copy-queue encoder (rhi.h)
         return e;
     }
     rhi::SubmitSerial submit(rhi::CommandEncoder* e) override {
-        if (e) e->writeTimestamp();
+        if (e && stamp) e->writeTimestamp();
         return last = d_->submit(e);
     }
     bool completed(rhi::SubmitSerial s) override { return d_->completed(s); }
@@ -117,15 +126,15 @@ std::string layoutBarriersPerFrame(const K& k0, const K& k1, double frames) {
 
 int usage() {
     std::fprintf(stderr, "usage: pld-frame-measure [--backend vulkan|metal] [--reps N] [--warm W] [--validation] "
-                         "[NAME...]\n");
+                         "[--no-timestamps] [--pipelined SLOTS] [NAME...]\n");
     return 2;
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-    int reps = 20, warm = 3;
-    bool validation = false;
+    int reps = 20, warm = 3, pipelined = 0;
+    bool validation = false, stamp = true;
 #ifdef __APPLE__
     rhi::Backend backend = rhi::Backend::Metal;
 #else
@@ -140,6 +149,11 @@ int main(int argc, char** argv) {
             warm = std::atoi(argv[++i]);
         } else if (a == "--validation") {
             validation = true;
+        } else if (a == "--no-timestamps") {
+            stamp = false;
+        } else if (a == "--pipelined" && i + 1 < argc) {
+            pipelined = std::atoi(argv[++i]);
+            if (pipelined < 1) return usage();
         } else if (a == "--backend" && i + 1 < argc) {
             const std::string b = argv[++i];
             if (b == "vulkan") backend = rhi::Backend::Vulkan;
@@ -168,12 +182,14 @@ int main(int argc, char** argv) {
         return 2;
     }
     Timed dev(std::move(real));
+    dev.stamp = stamp;
     std::printf("device %s, timestamps %d, copy queue %d, validation %d\n", dev.caps().adapter.c_str(),
                 int(dev.caps().timestamps), int(dev.caps().copyQueue), int(dev.caps().validation));
     const std::vector<cf::Result> results = cf::run(
         [&](const cf::RenderInput& in) {
             fr::FrameOptions fo;
             fo.worker_threads = 4;  // as K6's runner renders them (closedform_render.cpp)
+            if (pipelined) fo.slots = uint32_t(pipelined);
             fr::FrameRenderer r(dev, fr::testing::resolve(in.preset, dev.caps()), fo);
             const auto& resources = in.resources;
             fr::FrameInput fi;
@@ -186,8 +202,26 @@ int main(int argc, char** argv) {
             fi.entity = true;
             fr::FrameOutput out;
             for (int w = 0; w < warm; ++w) out = r.render(fi);
+            double wallMs = 0;
+            if (pipelined) {
+                std::deque<fr::Ticket> inFlight;
+                const auto t0 = std::chrono::steady_clock::now();
+                for (int i = 0; i < reps; ++i) {
+                    if (int(inFlight.size()) == pipelined) {
+                        out = r.finish(inFlight.front());
+                        inFlight.pop_front();
+                    }
+                    inFlight.push_back(r.submit(fi));
+                }
+                while (!inFlight.empty()) {
+                    out = r.finish(inFlight.front());
+                    inFlight.pop_front();
+                }
+                wallMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() /
+                         reps;
+            }
             std::vector<unsigned long long> ns;
-            bool timed = dev.caps().timestamps;
+            bool timed = dev.caps().timestamps && dev.stamp;
             const rhi::SyncCounters k0 = dev.syncCounters();
             for (int i = 0; i < reps; ++i) {
                 out = r.render(fi);
@@ -214,6 +248,7 @@ int main(int argc, char** argv) {
                         layoutBarriersPerFrame(k0, k1, n).c_str(), (k1.queueWaits - k0.queueWaits) / n,
                         (k1.hostBarriers - k0.hostBarriers) / n);
             for (size_t i = 0; i < ns.size(); ++i) std::printf("%s%s", i ? "," : "", ts(ns[i]).c_str());
+            if (pipelined) std::printf(" slots=%d wall_ms_per_frame=%.3f", pipelined, wallMs);
             std::printf("\n");
             fr::CpuFrame f = r.read(out);
             cf::Rendered rendered;
