@@ -60,16 +60,18 @@ bool check_morphs(const schema::ScenePackage& package, ir::Diagnostics& diagnost
 /// morphs of earlier levels. A morph A waits for morph B when B is an endpoint of A or the
 /// parent of A, or one of them depends on B where the bake samples it: the source at the
 /// interval's start with the steps there applied, the target in the left limit of its end,
-/// the parent at both. What a node depends on at an instant is what it reaches through the
-/// reads that are not captured (reads.h NodeReach), and through the captured reads of the
-/// clips, on the tracks of the nodes so reached, that start before that instant, or at it
-/// when the steps are applied: a capture a later clip takes is no dependency. On a package
-/// not solved yet every capture counts. EXPR_READ_CYCLE when morphs wait for one another, or
-/// one for itself: a morph whose source, target or parent depends on the morph is refused
-/// here. BAKE_INPUT_UNAVAILABLE when an expression of a track that holds a Spring (a clip's,
-/// or the property's base value) reads a morph, or a node that depends on one at any
-/// instant: springs bake before morphs, from their own track. Empty levels for a package
-/// without morphs.
+/// the parent at both. What a node depends on at an instant and state follows its parent, the
+/// reads of its base values and geometry, and the reads of the clips that can give a value
+/// there (started, and not released and over), a captured read at the start of its clip
+/// (morph_bake.cpp's SampleReach states the rules; they may count more than evaluation reads,
+/// never less). So a clip that starts after a sample, a released clip that ended before it,
+/// and what a captured node comes to depend on after the capture are no dependency. On a
+/// package not solved yet every read counts at every instant (reads.h NodeReach).
+/// EXPR_READ_CYCLE when morphs wait for one another, or one for itself: a morph whose source,
+/// target or parent depends on the morph is refused here. BAKE_INPUT_UNAVAILABLE when an
+/// expression of a track that holds a Spring (a clip's, or the property's base value) reads a
+/// morph, or a node that depends on one at any instant: springs bake before morphs, from
+/// their own track. Empty levels for a package without morphs.
 std::optional<std::vector<std::vector<std::uint32_t>>> plan_morphs(const schema::ScenePackage& package,
                                                                    ir::Diagnostics& diagnostics);
 

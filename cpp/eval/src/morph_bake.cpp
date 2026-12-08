@@ -7,6 +7,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <tuple>
 #include <unordered_map>
@@ -209,118 +210,174 @@ void add_targets(const S::Read& read, std::span<const std::vector<std::uint32_t>
 struct Instant {
   std::int64_t frame = std::numeric_limits<std::int64_t>::max();
   bool steps = true;  // with the steps at `frame` applied (state 2); false, its left limit (state 1)
+  bool every() const { return frame == std::numeric_limits<std::int64_t>::max(); }
 };
 
-/// What a node's evaluated state depends on at an instant: what it reaches through the reads
-/// that are not captured (reads.h NodeReach), and through the captures taken by then. A clip
-/// takes its captured reads at its solved start, so the clip's node depends on what they
-/// target from that instant on: not in the left limit of the start, where the clip is absent,
-/// and with the steps there applied, where a clip that starts and ends there has run. A
-/// capture counted this way stands for all its target depended on when it was taken, which is
-/// no later.
+/// What a node's evaluated state depends on at an instant and state: the nodes a walk over
+/// (node, instant, state) visits, by the rules below. They may count more than evaluation
+/// reads, never less.
+///
+/// - A node depends on its parent, and on what the reads in its base values and in its
+///   geometry's expressions target, in the same state.
+/// - A clip on one of its tracks counts when it can give the value there: it starts before
+///   the instant, or at it with the steps applied (in the left limit of its start a clip is
+///   absent); and it is not a released clip that ended before the instant, which holds
+///   nothing. A clip that starts later counts for nothing.
+/// - A clip that counts brings the targets of its reads that are not captured in the same
+///   state, and at its end where it has ended (its held end value was computed there);
+///   the targets of its captured reads at its start with the steps applied, which is when
+///   they are taken, so that what the target comes to depend on later is not followed; the
+///   base values' targets at its start (the value it may start from); and for a warp the node
+///   itself at its start (the points it captures).
+/// - A box read targets every node under its node.
+///
+/// Asked about every instant, a node depends on all it reaches (reads.h NodeReach).
 class SampleReach {
  public:
   static std::optional<SampleReach> of(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     SampleReach out;
-    auto live = NodeReach::of(pkg, d, NodeReach::Captured::Exclude);
-    if (!live) return std::nullopt;
-    out.live_ = std::move(*live);
+    // Every edge at every instant, and the checks that make the walks below safe: the
+    // expressions, the read entries and Read leaves, and parent order.
+    auto all = NodeReach::of(pkg, d);
+    if (!all) return std::nullopt;
+    out.all_ = std::move(*all);
     const S::Composition* comp = pkg.composition();
     const auto* reads = comp ? comp->reads() : nullptr;
-    const auto* tracks = comp ? comp->tracks() : nullptr;
-    bool captured = false;
-    for (std::uint32_t r = 0; reads && r < reads->size() && !captured; ++r) captured = reads->Get(r)->captured();
-    if (!captured || tracks == nullptr || comp->nodes() == nullptr) return out;
-
-    // The captures of each clip, by the node of its track. NodeReach::of validated the
-    // expressions and the reads.
-    const std::uint32_t count = comp->nodes()->size();
     const auto* solved = pkg.baked() ? pkg.baked()->solved() : nullptr;
+    // Without reads a node depends on its ancestors at every instant; not solved (a wire
+    // form), no clip has an instant.
+    if (reads == nullptr || reads->size() == 0 || solved == nullptr || comp->nodes() == nullptr) return out;
+
+    const auto* nodes = comp->nodes();
+    const std::uint32_t count = nodes->size();
     const Graph graph = from_schema(comp->expr());
     const auto children = children_of(*comp);
-    out.captures_.resize(count);
+    out.nodes_.resize(count);
     std::vector<std::uint32_t> stamp(graph.nodes.size(), 0), stack;
     std::uint32_t mark = 0;
-    for (const S::Track* tr : *tracks) {
-      if (tr->node() >= count || !tr->clips()) continue;
-      for (const S::Clip* clip : *tr->clips()) {
-        ++mark;
-        each_clip_root(*clip, [&](std::uint32_t o) { stack.push_back(o); });
-        Capture c;
-        while (!stack.empty()) {
-          const std::uint32_t x = stack.back();
-          stack.pop_back();
-          if (x >= graph.nodes.size() || stamp[x] == mark) continue;
-          stamp[x] = mark;
-          const ExprNode& n = graph.nodes[x];
-          if (n.op == ExprOp::Read && reads->Get(n.index)->captured())
-            add_targets(*reads->Get(n.index), children, c.targets);
-          for (std::uint32_t o : n.operands()) stack.push_back(o);
+    // The targets of the reads under the roots in `stack`: captured ones into `captured`.
+    auto targets = [&](std::vector<std::uint32_t>& live, std::vector<std::uint32_t>& captured) {
+      ++mark;
+      while (!stack.empty()) {
+        const std::uint32_t x = stack.back();
+        stack.pop_back();
+        if (x >= graph.nodes.size() || stamp[x] == mark) continue;
+        stamp[x] = mark;
+        const ExprNode& n = graph.nodes[x];
+        if (n.op == ExprOp::Read) {
+          const S::Read& e = *reads->Get(n.index);
+          add_targets(e, children, e.captured() ? captured : live);
         }
-        if (c.targets.empty()) continue;
-        std::sort(c.targets.begin(), c.targets.end());
-        c.targets.erase(std::unique(c.targets.begin(), c.targets.end()), c.targets.end());
-        // Not solved (a wire form): at every instant.
-        c.start = solved && clip->interval() < solved->size() ? solved->Get(clip->interval())->start()
-                                                              : std::numeric_limits<std::int64_t>::min();
-        out.captures_[tr->node()].push_back(std::move(c));
+        for (std::uint32_t o : n.operands()) stack.push_back(o);
       }
+      for (auto* v : {&live, &captured}) {
+        std::sort(v->begin(), v->end());
+        v->erase(std::unique(v->begin(), v->end()), v->end());
+      }
+    };
+    for (std::uint32_t i = 0; i < count; ++i) {
+      const S::Node& n = *nodes->Get(i);
+      Node& node = out.nodes_[i];
+      node.parent = n.parent();
+      if (const auto* props = n.properties())
+        for (const S::Property* p : *props)
+          if (p->value_type() == S::Value::ExprRef)
+            if (const auto* outputs = static_cast<const S::ExprRef*>(p->value())->outputs())
+              stack.insert(stack.end(), outputs->begin(), outputs->end());
+      if (const S::Path2D* path = n.kind_as_Path2D()) {
+        if (const S::ParametricCurve* c = path->source_as_ParametricCurve()) {
+          stack.insert(stack.end(), {c->x(), c->y(), c->z()});
+        } else if (const S::ExprPath* e = path->source_as_ExprPath(); e && e->points() && e->points()->outputs()) {
+          stack.insert(stack.end(), e->points()->outputs()->begin(), e->points()->outputs()->end());
+        }
+      } else if (const S::Surface* surface = n.kind_as_Surface()) {
+        if (const S::ParametricSurface* ps = surface->source_as_ParametricSurface())
+          stack.insert(stack.end(), {ps->x(), ps->y(), ps->z()});
+      }
+      // A captured read is valid in a clip only (validation refuses one here): as a live one.
+      targets(node.always, node.always);
     }
+    if (const auto* tracks = comp->tracks())
+      for (const S::Track* tr : *tracks) {
+        if (tr->node() >= count || !tr->clips()) continue;
+        for (const S::Clip* clip : *tr->clips()) {
+          Clip c;
+          each_clip_root(*clip, [&](std::uint32_t o) { stack.push_back(o); });
+          targets(c.live, c.captured);
+          c.warp = clip->content_type() == S::ClipContent::WarpClip;
+          if (c.live.empty() && c.captured.empty() && !c.warp && out.nodes_[tr->node()].always.empty()) continue;
+          if (clip->interval() < solved->size()) {
+            c.start = solved->Get(clip->interval())->start();
+            c.end = solved->Get(clip->interval())->end();
+            c.released = clip->release();
+          }  // otherwise at every instant: a span that covers them all, never released
+          out.nodes_[tr->node()].clips.push_back(std::move(c));
+        }
+      }
     return out;
   }
 
   /// What `node` depends on at `at`: sorted, without `node`. Null, with NodeReach's
   /// PACKAGE_INVALID, for a node the package does not hold: what asked is refused.
   const std::vector<std::uint32_t>* of(std::uint32_t node, Instant at, ir::Diagnostics& d) {
-    const std::vector<std::uint32_t>* live = live_of(node, d);
-    if (live == nullptr || captures_.empty()) return live;
-    const auto key = std::tuple(node, at.frame, at.steps);
-    if (auto it = cache_.find(key); it != cache_.end()) return &it->second;
-    // A node's live reach holds the live reach of everything in it, so only what a capture
-    // adds is asked for its own.
-    std::vector<std::uint32_t> out, pending{node};
-    std::vector<char> seen(captures_.size(), 0);
-    seen[node] = 1;
-    auto add = [&](std::uint32_t x) {
-      if (seen[x]) return false;
-      seen[x] = 1;
-      out.push_back(x);
-      pending.push_back(x);
-      return true;
+    if (nodes_.empty() || at.every() || node >= nodes_.size()) {
+      auto it = every_.find(node);
+      if (it == every_.end()) it = every_.emplace(node, all_.reached(node, d)).first;
+      return it->second ? &*it->second : nullptr;
+    }
+    const State from{node, at.frame, at.steps};
+    if (auto it = cache_.find(from); it != cache_.end()) return &it->second;
+    std::set<State> seen{from};  // each state once: the walk is bounded by the states there are
+    std::vector<State> pending{from};
+    std::vector<char> reached(nodes_.size(), 0);
+    auto visit = [&](std::uint32_t x, std::int64_t frame, bool steps) {
+      reached[x] = 1;
+      if (seen.insert({x, frame, steps}).second) pending.push_back({x, frame, steps});
     };
-    for (std::uint32_t x : *live) add(x);
     while (!pending.empty()) {
-      const std::uint32_t m = pending.back();
+      const auto [m, frame, steps] = pending.back();
       pending.pop_back();
-      for (const Capture& c : captures_[m]) {
-        if (!(c.start < at.frame || (c.start == at.frame && at.steps))) continue;
-        for (std::uint32_t x : c.targets) {
-          if (!add(x)) continue;
-          const std::vector<std::uint32_t>* more = live_of(x, d);
-          if (more == nullptr) return nullptr;
-          for (std::uint32_t y : *more) add(y);
+      const Node& n = nodes_[m];
+      if (n.parent >= 0) visit(std::uint32_t(n.parent), frame, steps);
+      for (std::uint32_t x : n.always) visit(x, frame, steps);
+      for (const Clip& c : n.clips) {
+        if (!(c.start < frame || (c.start == frame && steps))) continue;  // not started
+        if (c.released && c.end < frame) continue;                        // over, and holds nothing
+        for (std::uint32_t x : c.live) {
+          visit(x, frame, steps);
+          if (c.end < frame) visit(x, c.end, true);
         }
+        for (std::uint32_t x : c.captured) visit(x, c.start, true);
+        for (std::uint32_t x : n.always) visit(x, c.start, true);
+        if (c.warp) visit(m, c.start, true);
       }
     }
-    std::sort(out.begin(), out.end());
-    return &cache_.emplace(key, std::move(out)).first->second;
+    reached[node] = 0;
+    std::vector<std::uint32_t> out;
+    for (std::uint32_t x = 0; x < reached.size(); ++x)
+      if (reached[x]) out.push_back(x);
+    return &cache_.emplace(from, std::move(out)).first->second;
   }
 
  private:
-  struct Capture {
-    std::int64_t start = 0;              // the clip's solved start, in frames
-    std::vector<std::uint32_t> targets;  // sorted, unique
+  struct Clip {
+    // The solved span, in frames.
+    std::int64_t start = std::numeric_limits<std::int64_t>::min();
+    std::int64_t end = std::numeric_limits<std::int64_t>::max();
+    bool released = false, warp = false;
+    std::vector<std::uint32_t> live, captured;  // what its reads target: sorted, unique
   };
-  const std::vector<std::uint32_t>* live_of(std::uint32_t node, ir::Diagnostics& d) {
-    auto it = live_cache_.find(node);
-    if (it == live_cache_.end()) it = live_cache_.emplace(node, live_.reached(node, d)).first;
-    return it->second ? &*it->second : nullptr;
-  }
+  struct Node {
+    std::int32_t parent = -1;
+    std::vector<std::uint32_t> always;  // the targets of its base values' and geometry's reads
+    std::vector<Clip> clips;            // those that bring a dependency
+  };
+  using State = std::tuple<std::uint32_t, std::int64_t, bool>;  // node, frame, steps applied
 
-  NodeReach live_;
-  std::vector<std::vector<Capture>> captures_;  // by node; empty when the package captures nothing
-  std::map<std::uint32_t, std::optional<std::vector<std::uint32_t>>> live_cache_;
-  std::map<std::tuple<std::uint32_t, std::int64_t, bool>, std::vector<std::uint32_t>> cache_;
+  NodeReach all_;
+  std::vector<Node> nodes_;  // empty: every query is about every instant
+  std::map<std::uint32_t, std::optional<std::vector<std::uint32_t>>> every_;
+  std::map<State, std::vector<std::uint32_t>> cache_;
 };
 
 /// RUNTIME_INPUT_IN_BAKED_SINK for each morph whose bake holds a value a runtime input reaches

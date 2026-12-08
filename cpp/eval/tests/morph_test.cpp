@@ -991,6 +991,90 @@ TEST(Morph, ACaptureTakenByTheSampleIsADependency) {
   }
 }
 
+// Only a clip that can give a value at a sample is a dependency of it, and a captured node is
+// followed as it stood when captured. The morph runs over frames 10 to 20: its source is
+// sampled at 10 with the steps applied, its target in the left limit of 20.
+TEST(Morph, OnlyClipsThatGiveAValueAtASampleAreDependencies) {
+  struct Scene {
+    Package s;
+    std::uint32_t a = 0, z = 0, m = 0;
+    std::vector<std::uint32_t> branches;  // beside the morph's interval, each 30 frames
+    /// An interval over the frames `from` to `to`.
+    std::uint32_t span(std::int64_t from, std::int64_t to) {
+      const auto iv = s.frames(to - from);
+      branches.push_back(s.seq({s.frames(from), iv, s.frames(30 - to)}));
+      return iv;
+    }
+  };
+  struct Case {
+    const char* what;
+    bool refused;
+    std::function<void(Scene&)> make;
+  };
+  auto box = [](Scene& f, bool capture) {
+    return std::vector<E>{read(f.s, f.m, C::PointsBox, 3, P::Translation, capture), f.s.b.constant(0), f.s.b.constant(0)};
+  };
+  auto ids = [](const std::vector<E>& v) {
+    std::vector<std::uint32_t> out;
+    for (const E& e : v) out.push_back(e.id);
+    return out;
+  };
+  const std::vector<Case> cases = {
+      // (a) A released clip that ended before the sample holds nothing there.
+      {"the source's released clip, over by frame 5, captures the morph's box", false,
+       [&](Scene& f) {
+         const auto c = progress(f.s, f.a, P::Translation, f.span(2, 5), box(f, true));
+         f.s.track(f.a, P::Translation).clips[c]->release = true;
+       }},
+      {"the same clip, not released, holds what it captured", true,
+       [&](Scene& f) { progress(f.s, f.a, P::Translation, f.span(2, 5), box(f, true)); }},
+      // (b) A clip that starts after the sample gives nothing to it, whatever it reads.
+      {"the source's clip from frame 12 follows the morph's box", false,
+       [&](Scene& f) { f.s.expr_clip(f.a, P::Translation, f.span(12, 15), ids(box(f, false))); }},
+      {"the source's clip from frame 8 to 12 follows the morph's box", true,
+       [&](Scene& f) { f.s.expr_clip(f.a, P::Translation, f.span(8, 12), ids(box(f, false))); }},
+      {"the source's clip from frame 6 to 9 followed the morph's box, and holds its end", true,
+       [&](Scene& f) { f.s.expr_clip(f.a, P::Translation, f.span(6, 9), ids(box(f, false))); }},
+      {"the same clip, released", false,
+       [&](Scene& f) {
+         const auto c = f.s.expr_clip(f.a, P::Translation, f.span(6, 9), ids(box(f, false)));
+         f.s.track(f.a, P::Translation).clips[c]->release = true;
+       }},
+      // (c) A capture is of its instant: what the captured node comes to depend on later is
+      // not what was captured.
+      {"the target captured a tracker at frame 2; the tracker captures the morph's box at 10", false,
+       [&](Scene& f) {
+         const auto t = tracker(f.s);
+         progress(f.s, f.z, P::Translation, f.span(2, 5),
+                  {captured(f.s, t, C::Property, 0, P::Value), f.s.b.constant(0), f.s.b.constant(0)});
+         progress(f.s, t, P::Value, f.span(10, 13), {captured(f.s, f.m, C::PointsBox, 3), f.s.b.constant(0)});
+       }},
+      {"the target captured the tracker at frame 12, after the tracker captured the morph's box", true,
+       [&](Scene& f) {
+         const auto t = tracker(f.s);
+         progress(f.s, f.z, P::Translation, f.span(12, 15),
+                  {captured(f.s, t, C::Property, 0, P::Value), f.s.b.constant(0), f.s.b.constant(0)});
+         progress(f.s, t, P::Value, f.span(10, 13), {captured(f.s, f.m, C::PointsBox, 3), f.s.b.constant(0)});
+       }},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.what);
+    Scene f;
+    const auto iv = f.s.frames(10);
+    f.branches.push_back(f.s.seq({f.s.frames(10), iv, f.s.frames(10)}));
+    f.a = f.s.path(0, data_of(kSquare));
+    f.z = f.s.path(0, data_of(kTriangle));
+    f.m = morph(f.s, 0, f.a, f.z, iv);
+    f.s.tween(f.m, P::MorphProgress, iv, constant({0}), constant({1}));
+    c.make(f);
+    f.s.t().root = f.s.par(f.branches);
+    ir::Diagnostics d;
+    const auto built = ir::build_package(f.s.wire(), d);
+    EXPECT_EQ(built.has_value(), !c.refused) << messages(d);
+    EXPECT_EQ(d.contains("EXPR_READ_CYCLE"), c.refused) << messages(d);
+  }
+}
+
 // A cycle among morphs: each one's source follows the other's box, so neither can be baked
 // first. And a morph whose own source follows its box waits for itself.
 TEST(Morph, ACycleAmongMorphsIsRefused) {
