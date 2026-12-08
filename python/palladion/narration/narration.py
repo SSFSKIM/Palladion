@@ -4,16 +4,17 @@
 (`palladion.requests/1`: kind `speech`, spec `{"text": text, **spec}`) and returns a
 `Narration`. The scene's lock directory (`<script>.lock/` beside the file that made
 the scene, `scene.lock_dir`) is read through `palladion_materializer.formats`: when it
-binds the request, the narration has the asset's length, names its audio blob in the
-package, and `.cue(word_or_phrase)` is the time of a word, read only from timestamps
+binds the request, the narration is a leaf of the timeline that plays the audio (the
+package's narration clip), and `.cue(word_or_phrase)` is a word's time in it, read only from timestamps
 whose trust is `cue`. When it does not, the scene lists the request as unbound and
 `to_wire()` refuses, so the build stops before anything else and reports it. Bound is
 C6's binding status: the entry was made for this request, its approval names its blob,
 and the blob is in the local store (`scene.blob_store`) at its recorded size.
 
-At V3's M1 a narration starts at a stated constant time (`.at(seconds)`, the scene's
-start by default) and its cues are emitted as constants from it; a narration placed at
-a solved time waits for the package field that places a narration clip (K9).
+A narration is placed like any leaf (a parent, `.at`). Its leaf lasts the audio's length
+rounded up to the frame grid. A cue used as an anchor is a constraint from the leaf's
+start at the word's offset, rounded to the nearest whole frame, ties to the later
+(the core's `frame_offset`); no word becomes a constant-time cue.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ import os
 
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.timeline.animation import Item, TimePoint, _seconds
+from palladion.timeline.animation import Item
 
 FLICKS_PER_SECOND = 705_600_000
 
@@ -84,9 +85,6 @@ class Narration(Item):
         # the blob is in the local store at its size (C6's binding status).
         self.status = binding_status(self.request, entry, scene.blob_store)
         self.entry = entry if self.status.bound else None
-        if self.entry is not None:
-            scene.core.blob(entry["blob"].removeprefix("sha256:"), size=entry["size"], role="narration")
-        self._at = 0
 
     @property
     def bound(self) -> bool:
@@ -97,14 +95,6 @@ class Narration(Item):
         if self.entry is None:
             raise UnboundSpeech([self])
         return self.entry["media"]["duration_flicks"]
-
-    def at(self, point):
-        if isinstance(point, TimePoint) or isinstance(point, NarrationCue):
-            raise ValueError("a narration starts at a stated time in seconds for now; one placed at a solved "
-                             "time waits for the package field that places a narration clip (K9)")
-        _seconds(point, "Narration.at")
-        self._at = point
-        return self
 
     def cue(self, word_or_phrase: str, occurrence: int = 1) -> NarrationCue:
         """The time of the `occurrence`-th (from 1) appearance of a word or phrase in

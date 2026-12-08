@@ -1,0 +1,211 @@
+"""Typeset handles (C3 AD2, AD4; Z4): the em of `MathTex` and `Text` equals Manim's
+(golden `tests/parity/goldens/typeset_em.json`), the ink box comes from a measure
+provider asked at first need, and base edits compose onto the node's transform."""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from palladion.layout import Flex
+from palladion.mobject import RecordedBoxes, VGroup, VMobject, set_measure_provider, using_measure_provider
+from palladion.tex import MathTex
+from palladion.text import Text
+from palladion.theme import DOWN, LEFT, ORIGIN, PI, RIGHT, UP
+from palladion.timeline import Scene
+
+GOLDEN = json.loads((Path(__file__).resolve().parents[4] / "tests" / "parity" / "goldens"
+                     / "typeset_em.json").read_text())
+
+# A box per source, in em: x0, y0, x1, y1 (composed for these tests).
+BOXES = RecordedBoxes({"a+b": (0.0, -0.25, 2.0, 0.75), "label": (0.0, -0.2, 3.0, 0.7)})
+
+
+@pytest.fixture
+def boxes():
+    with using_measure_provider(BOXES) as p:
+        yield p
+
+
+@pytest.mark.parametrize("case", [c for c in GOLDEN["cases"] if c["class"] == "MathTex"],
+                         ids=lambda c: f"MathTex-{c['font_size']}")
+def test_mathtex_em_equals_manims(case) -> None:
+    # dvisvgm prints the rule's size to a few decimals: Manim's em carries ~1.5e-6 of it.
+    em = MathTex("x", font_size=case["font_size"]).node.style.font_size
+    assert em == pytest.approx(case["em"], rel=2e-6)
+
+
+@pytest.mark.parametrize("case", [c for c in GOLDEN["cases"] if c["class"] == "Text"],
+                         ids=lambda c: f"Text-{c['font_size']}")
+def test_text_em_equals_manims(case) -> None:
+    em = Text("x", font_size=case["font_size"]).node.style.font_size
+    assert em * case["advance_em"] == pytest.approx(case["advance"], rel=1e-7)
+
+
+def test_asking_without_a_provider_names_what_to_set() -> None:
+    previous = set_measure_provider(None)
+    try:
+        eq = MathTex("a+b")
+        with pytest.raises(RuntimeError, match="set_measure_provider"):
+            eq.get_center()
+        eq.set_color("#FC6255")  # style needs no measurement
+    finally:
+        set_measure_provider(previous)
+
+
+def test_an_equation_is_centred_on_its_ink_box_at_first_need(boxes) -> None:
+    eq = MathTex("a+b", font_size=48)
+    em = eq.node.style.font_size
+    assert eq.node.translation == (0.0, 0.0, 0.0)  # nothing asked yet
+    assert np.allclose(eq.get_center(), ORIGIN)
+    assert np.allclose(eq.node.translation, (-1.0 * em, -0.25 * em, 0.0))
+    assert eq.width == pytest.approx(2 * em) and eq.height == pytest.approx(em)
+
+
+def test_the_hand_over_centres_what_was_never_read(boxes) -> None:
+    s = Scene()
+    eq = MathTex("a+b")
+    s.add(VGroup(eq))
+    s.to_wire()
+    em = eq.node.style.font_size
+    assert np.allclose(eq.node.translation, (-1.0 * em, -0.25 * em, 0.0))
+
+
+def test_placement_composes_onto_the_node(boxes) -> None:
+    eq, label = MathTex("a+b"), Text("label")
+    dot = VMobject().set_points_as_corners([ORIGIN, RIGHT * 0.1, UP * 0.1, ORIGIN]).move_to((3, 1, 0))
+    label.next_to(dot, DOWN, buff=0.2)
+    assert label.get_top()[1] == pytest.approx(dot.get_bottom()[1] - 0.2)
+    eq.scale(2).rotate(PI / 2).move_to((1, 2, 0))
+    em = eq.node.style.font_size
+    assert np.allclose(eq.get_center(), (1, 2, 0))
+    assert eq.width == pytest.approx(2 * em) and eq.height == pytest.approx(4 * em)  # turned a quarter
+    assert eq.node.angle == pytest.approx(PI / 2) and np.allclose(eq.node.scale, (2, 2, 2))
+    VGroup(eq, label).arrange(DOWN, aligned_edge=LEFT)
+    assert eq.get_left()[0] == pytest.approx(label.get_left()[0])
+
+
+def test_a_stretch_of_a_turned_equation_is_refused(boxes) -> None:
+    eq = MathTex("a+b").rotate(0.3)
+    with pytest.raises(TypeError, match="shear"):
+        eq.stretch(2, 0)
+
+
+def test_an_item_of_a_container_is_placed_by_the_layout(boxes) -> None:
+    eq = MathTex("a+b")
+    Flex(eq, gap=0.1)
+    eq.shift(RIGHT)  # an authored offset from its slot
+    assert eq.node.translation == (1.0, 0.0, 0.0)
+    with pytest.raises(TypeError, match="layout container"):
+        eq.get_center()
+    eq._hand_over()
+    assert eq.node.translation == (1.0, 0.0, 0.0)
+
+
+def test_a_copy_keeps_its_measurement_and_placement(boxes) -> None:
+    eq = MathTex("a+b").shift(UP)
+    c = eq.copy().shift(RIGHT)
+    assert np.allclose(c.get_center() - eq.get_center(), RIGHT)
+    assert c.node is not eq.node and c.node.key is None and math.isclose(c.width, eq.width)
+
+
+def test_font_size_reads_the_scale_and_setting_it_scales(boxes) -> None:
+    eq = MathTex("a+b", font_size=48)
+    w = eq.width
+    eq.scale(1.5)
+    assert eq.font_size == pytest.approx(72)
+    eq.font_size = 24
+    assert eq.width == pytest.approx(w / 2) and np.allclose(eq.get_center(), ORIGIN)
+
+
+def test_a_refused_edit_changes_nothing(boxes) -> None:
+    eq = MathTex("a+b").rotate(0.3)
+    before = (eq.get_center().copy(), eq.width, eq.node.angle, eq.node.scale)
+    with pytest.raises(TypeError, match="shear"):
+        eq.stretch(2, 0)
+    assert np.allclose(eq.get_center(), before[0]) and eq.width == before[1]
+    assert (eq.node.angle, eq.node.scale) == before[2:]
+
+
+def test_a_failed_measurement_is_asked_again_and_then_centres() -> None:
+    previous = set_measure_provider(None)
+    try:
+        s = Scene()
+        eq = MathTex("a+b")
+        s.add(eq)
+        with pytest.raises(RuntimeError, match="set_measure_provider"):
+            s.to_wire()
+        assert eq.node.translation == (0.0, 0.0, 0.0)  # nothing changed
+        set_measure_provider(BOXES)
+        s.to_wire()
+        em = eq.node.style.font_size
+        assert np.allclose(eq.node.translation, (-1.0 * em, -0.25 * em, 0.0))
+    finally:
+        set_measure_provider(previous)
+
+
+def test_a_container_item_taken_out_is_centred_beneath_its_edits(boxes) -> None:
+    eq = MathTex("a+b")
+    row = Flex(eq)
+    eq.scale(2, about_point=ORIGIN).shift(RIGHT)  # edits while the layout places it: not centred
+    row.remove(eq)
+    assert np.allclose(eq.get_center(), RIGHT)  # as if centred when made, as Manim does
+    assert eq.width == pytest.approx(4 * eq.node.style.font_size)
+
+
+def test_a_provider_answers_one_method_per_question() -> None:
+    class Unit:
+        def ink_box(self, request):
+            return (0.0, 0.0, 1.0, 1.0)
+
+    with using_measure_provider(Unit()):
+        assert MathTex("x").height == pytest.approx(MathTex("x").node.style.font_size)
+    with pytest.raises(TypeError, match="ink_box"):
+        set_measure_provider(object())
+
+
+def test_the_nodes_transform_is_the_state_an_edit_starts_from(boxes) -> None:
+    eq = MathTex("a+b")
+    eq.shift(RIGHT)
+    t = eq.node.translation
+    eq.node.translation = (4.0, t[1], 0.0)  # written on the node directly
+    eq.shift(UP)
+    assert np.allclose(eq.node.translation, (4.0, t[1] + 1, 0.0))
+    eq.node.scale = (2.0, 2.0, 2.0)
+    eq.scale(3, about_point=eq.get_center())
+    assert np.allclose(eq.node.scale, (6, 6, 6))
+    assert eq.font_size == pytest.approx(48 * 6)
+
+
+def test_an_edit_of_control_points_that_would_reach_glyphs_is_refused_before_anything_changes(boxes) -> None:
+    path = VMobject().set_points_as_corners([ORIGIN, RIGHT, UP])
+    before = path.points.copy()
+    eq = MathTex("a+b")
+    for edit in (lambda: eq.make_smooth(), lambda: VGroup(path, eq).make_smooth(),
+                 lambda: VGroup(path, eq).apply_function(lambda p: p * 2)):
+        with pytest.raises(NotImplementedError, match="not available yet"):
+            edit()
+    assert np.array_equal(path.points, before)
+    VGroup(path, eq).scale(2, scale_stroke=True)  # what a VMobject does to its family reaches both
+    assert path.get_stroke_width() == 8 and eq.get_stroke_width() == 8
+
+
+@pytest.mark.parametrize("group", ["VGroup", "Group"])
+def test_every_family_edit_of_control_points_is_preflighted(boxes, group) -> None:
+    from palladion.mobject import Group
+
+    path = VMobject().set_points_as_corners([ORIGIN, RIGHT, UP])
+    before = path.points.copy()
+    g = (VGroup if group == "VGroup" else Group)(path, MathTex("x"))
+    edits = [lambda: g.reverse_points(), lambda: g.repeat(2)]
+    if group == "VGroup":
+        edits += [lambda: g.make_smooth(), lambda: g.make_jagged(), lambda: g.scale_handle_to_anchor_distances(0.5),
+                  lambda: g.apply_function(lambda p: p), lambda: g.apply_complex_function(lambda z: z)]
+    for edit in edits:
+        with pytest.raises(NotImplementedError, match="not available yet"):
+            edit()
+    assert np.array_equal(path.points, before)

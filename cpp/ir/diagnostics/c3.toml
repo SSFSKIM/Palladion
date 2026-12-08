@@ -16,3 +16,13 @@ fix = "Break the cycle the message names: read a base value, or a captured value
 severity = "error"
 summary = "A value baked at build reads the output of a stage or a bake that has not run when it is baked."
 fix = "Make the baked input independent of the named chain of reads: a constant, an expression of time, or a value the earlier stages fix."
+
+[GLYPH_STRUCTURE_STALE]
+severity = "error"
+summary = "A typeset node's declared glyph nodes do not match the items the build typesets for it: a glyph's key (its source byte range and ordinal) names no item, or an item has no glyph."
+fix = "Declare the glyphs from the structure of the same source and engine the build typesets (the producer's structure at hand-over), one per item."
+
+[GLYPH_REFLOW]
+severity = "error"
+summary = "Text the build re-wrapped at its solved width typesets items whose keys differ from its declared glyphs (a hyphen inserted, a ligature split), so its glyph nodes cannot be kept."
+fix = "Give the text an authored width, so it wraps where its glyphs were declared."

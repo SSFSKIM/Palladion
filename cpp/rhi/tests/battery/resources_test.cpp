@@ -31,10 +31,11 @@ protected:
     void storageLayer(std::vector<uint8_t>& bytes);
     void table(std::vector<uint8_t>& bytes);
     void depthBias(std::vector<uint8_t>& bytes);
-    ComputePipeline* computePipeline(const char* entry, uint32_t groups) {
+    // Every pipeline takes all four groups: every entry point's Metal code declares them.
+    ComputePipeline* computePipeline(const char* entry) {
         ComputePipelineDesc d;
         d.compute = {mod, entry};
-        d.bindGroupLayouts = std::span<BindGroupLayout* const>(layouts, groups);
+        d.bindGroupLayouts = layouts;
         d.label = entry;
         return pipeline(d);
     }
@@ -99,7 +100,7 @@ void Resources::mipChain(std::vector<uint8_t>& bytes) {
         EXPECT_EQ(mips[k]->desc.width, kSize >> k);
     }
     dev().writeTexture(mips[0], want[0].data(), kSize * 4);
-    ComputePipeline* down = computePipeline("csDownsample", 1);
+    ComputePipeline* down = computePipeline("csDownsample");
     ASSERT_TRUE(down);
     std::vector<BindGroup*> groups;
     for (uint32_t k = 1; k < kMips; ++k)
@@ -146,7 +147,7 @@ void Resources::mipChain(std::vector<uint8_t>& bytes) {
                               bindTexture(4, depth), bindSampler(5, nearest), bindSampler(6, clamped),
                               bindSampler(7, less), bindBuffer(8, out)},
                              "probe");
-    ComputePipeline* probePipe = computePipeline("csProbe", 2);
+    ComputePipeline* probePipe = computePipeline("csProbe");
     ASSERT_TRUE(probe && probePipe);
 
     // The depth the comparison reads: 0.25 on the left half, the clear value 0.75 on the right.
@@ -229,7 +230,7 @@ void Resources::storageLayer(std::vector<uint8_t>& bytes) {
         dev().writeTexture(layer[l], fill.data(), 16);
     }
     BindGroup* g = group(layouts[2], {bindTexture(0, arr)}, "layers");
-    ComputePipeline* p = computePipeline("csWriteLayer", 3);
+    ComputePipeline* p = computePipeline("csWriteLayer");
     ASSERT_TRUE(g && p);
     CommandEncoder* enc = dev().beginCommands();
     dispatch(enc, p, 2, g, 1);
@@ -283,7 +284,7 @@ void Resources::table(std::vector<uint8_t>& bytes) {
     Buffer* outRead = buffer(kN * 16, kBufReadback | kBufCopyDst, "table-read");
     entries.push_back(bindBuffer(3, out));
     BindGroup* g = group(layouts[3], entries, "table");
-    ComputePipeline* p = computePipeline("csTable", 4);
+    ComputePipeline* p = computePipeline("csTable");
     ASSERT_TRUE(g && p);
     CommandEncoder* enc = dev().beginCommands();
     const uint32_t t0 = enc->writeTimestamp();

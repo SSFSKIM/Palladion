@@ -10,8 +10,10 @@
  * contain (K3 M2).
  *
  * Units and axes. Every length is in em of the base size (10 pt): an equation set at
- * 10 pt has a 1-em quad. Content coordinates are y up with the origin at the left end
- * of the first baseline. Layout boxes are y down from the root's top-left corner.
+ * 10 pt has a 1-em quad. A layout tree has that one em; a leaf with PLD_TS_NODE_SCALE is
+ * set at a multiple of it, and its content is still reported in the tree's em. Content
+ * coordinates are y up with the origin at the left end of the first baseline. Layout
+ * boxes are y down from the root's top-left corner.
  *
  * Drawing. A content's items are outlines of the batch's outline table placed by an
  * affine transform; the same glyph used anywhere in the batch is one outline. An outline
@@ -58,6 +60,16 @@ extern "C" {
 #endif
 
 /* Bumped on any change to this file's types or semantics.
+ *   5: PldTsLayoutNode gained flags, scale and baseline: PLD_TS_NODE_SCALE sets a leaf at
+ *      its own size, and PLD_TS_NODE_BASELINE lets a sized box state its first baseline.
+ *      A node whose flags are 0 means what a version-4 node meant, and a request that
+ *      sets no flag returns what version 4 returned, byte for byte, with one exception:
+ *      a container's PldTsLayoutBox.baseline is now the first baseline the layout
+ *      computes for it (CSS's rule, stated at PldTsLayoutBox), where version 4 took
+ *      that of its first child with one. The two differ when CSS's rule picks another
+ *      item (a first item with no baseline, an absolutely positioned first child, the
+ *      startmost line of a wrap-reverse row) or finds none. Every other version-4 type
+ *      is unchanged.
  *   4: the text family is "Palladion Text", Latin Modern Roman 10 renamed with Computer
  *      Modern's kerns; "Latin Modern Roman" no longer names a family. Every version-3
  *      type is unchanged.
@@ -65,7 +77,7 @@ extern "C" {
  *      design, with its bold and italic) and text inside equations (\text and its kin)
  *      is set in it; PldTsContent.ink is exact (version 2 bounded control points, so its
  *      box could be larger than the ink). Every version-2 type is unchanged. */
-#define PLD_TS_ABI_VERSION 4u
+#define PLD_TS_ABI_VERSION 5u
 
 /* "No index": a root's parent, an unattributed item's node and source range. */
 #define PLD_TS_NONE 0xFFFFFFFFu
@@ -77,6 +89,10 @@ extern "C" {
 
 /* PldTsRequest.flags for PLD_TS_TEXT. */
 #define PLD_TS_TEXT_ITALIC 1u
+
+/* PldTsLayoutNode.flags. */
+#define PLD_TS_NODE_SCALE 1u    /* a leaf set at its own size, `scale` */
+#define PLD_TS_NODE_BASELINE 2u /* a sized box that states its first baseline, `baseline` */
 
 /* PldTsItem.flags. */
 #define PLD_TS_ITEM_RULE 1u /* a shape the layout synthesized, not a glyph */
@@ -131,11 +147,56 @@ typedef struct PldTsRequest {
  * flex-basis, align-items, align-self, align-content, justify-content, justify-items,
  * justify-self, grid-template-columns, grid-template-rows, grid-template-areas,
  * grid-auto-flow, grid-auto-rows, grid-auto-columns, grid-row, grid-column, grid-area.
- * An unknown property or a malformed value makes the request PLD_TS_ERR_INVALID. */
+ * An unknown property or a malformed value makes the request PLD_TS_ERR_INVALID.
+ * The tree is laid out by taffy (pinned at 0.16.1) through the library's copy of
+ * taffy's own tree dispatch (src/boxtree.rs), which moves with that pin.
+ *
+ * flags is 0 for a version-4 node; scale and baseline are read only under their flag,
+ * and a bit not defined here makes the request PLD_TS_ERR_INVALID.
+ *
+ * PLD_TS_NODE_SCALE, on a leaf: the leaf is set with an em of `scale` tree em.
+ *   - Everything set in em or font units scales with it: the glyphs, rule thicknesses,
+ *     math constants, kerns and leading. It is the base setting magnified, as Manim
+ *     scales a MathTex, not LaTeX's other design sizes.
+ *   - Its content (width, height, depth, ink, item transforms) and its box's baseline
+ *     are in tree em. They are exactly the content the same request returns set alone,
+ *     at the wrap width the leaf was given, with every length multiplied by scale in
+ *     float (one rounding each).
+ *   - A text leaf wraps at its solved content-box width divided by scale, which is that
+ *     width in its own em. The equality with a standalone request holds when that width
+ *     is positive and finite. At the two ends: a solved width of 0, or a positive one
+ *     that rounds to 0 in the leaf's em, wraps as a version-4 leaf at width 0 does (at
+ *     every break opportunity); one that overflows to infinity in the leaf's em sets the
+ *     leaf unwrapped.
+ *   - The node's style (padding, margin, width and the rest) stays in tree em.
+ *   - Scale changes no identity at the same effective wrap width: items keep their
+ *     outlines, order, source ranges and syntax nodes. A text leaf whose effective width
+ *     changes may break differently, as the same request alone would at that width.
+ *   - A scale outside 1/65536 to 65536 (2^-16 to 2^16; zero, negative and not finite
+ *     included), or the flag on a node without a leaf, is PLD_TS_ERR_INVALID. The range
+ *     bounds the factor a scale applies to a size, not the sums of sizes that are
+ *     already large.
+ *
+ * PLD_TS_NODE_BASELINE, on a sized box (no leaf and no children): its first baseline is
+ *   `baseline` tree em below the top of its border box, the reference
+ *   PldTsLayoutBox.baseline uses.
+ *   - Any finite value is accepted: a negative one lies above the box, one past its
+ *     height below it.
+ *   - Flex and grid baseline alignment (align-items, align-self: baseline) use it as
+ *     they use a leaf's; its box reports it; a container reports it when CSS's rule
+ *     (PldTsLayoutBox) picks this box.
+ *   - A non-finite value, or the flag on a leaf or on a node with children, is
+ *     PLD_TS_ERR_INVALID.
+ *   - Without the flag a sized box has no baseline and its box's is NaN, as in version
+ *     4. Baseline alignment then places it by the bottom edge of its border box, as CSS
+ *     synthesizes one; this too is version 4's behaviour. */
 struct PldTsLayoutNode {
   uint32_t parent;
   PldTsStr style;
   const PldTsRequest* leaf; /* NULL for a container */
+  uint32_t flags;           /* PLD_TS_NODE_SCALE, PLD_TS_NODE_BASELINE */
+  float scale;              /* PLD_TS_NODE_SCALE: the leaf's em, in tree em */
+  float baseline;           /* PLD_TS_NODE_BASELINE: tree em below the border box's top */
 };
 
 typedef struct PldTsItem {
@@ -175,8 +236,32 @@ typedef struct PldTsContent {
 } PldTsContent;
 
 /* A solved layout node, in the request's node order. A leaf's content origin sits at
- * (content_left, top + baseline). baseline is the first baseline below top, NaN when
- * the node holds no text; a container's is its first child's that has one. */
+ * (content_left, top + baseline).
+ *
+ * baseline is the node's first baseline, below top. A leaf's is its content's first
+ * baseline; a sized box's is the one it states (PLD_TS_NODE_BASELINE). A container's is
+ * the first baseline taffy computes for the container's final layout, by CSS's rule:
+ *   - a flex container reads its startmost line (the last under wrap-reverse); a row
+ *     takes that line's first item aligned on baselines, else its first item; a column
+ *     takes its first item (its last under column-reverse);
+ *   - a grid reads its first row that holds an in-flow item, and takes that row's first
+ *     item if it is aligned on baselines, else the row's first item that is, else its
+ *     first item;
+ *   - an item that a flex or grid container takes but that has no baseline gives the
+ *     bottom of its border box;
+ *   - a block takes the first baseline of its first in-flow child that has one, and
+ *     synthesizes none;
+ *   - absolutely positioned and hidden children take no part.
+ * baseline is NaN for a hidden node, for a leaf-less childless node that states none,
+ * and for a container whose layout computes none (a flex or grid container with no
+ * in-flow child, or a block none of whose in-flow children has a baseline).
+ * A flex or grid parent aligns an item by the item's first baseline in a preliminary
+ * layout of it: flex at the item's final main size and its hypothetical cross size,
+ * before a stretched cross size is applied; grid at min-content size, with no size
+ * given. That can differ from the final baseline reported here when the item's first
+ * baseline depends on its final width or height: an inner row that wraps (under grid),
+ * or a container stretched, or sized by percentage, whose content is justified toward
+ * its end. */
 typedef struct PldTsLayoutBox {
   float left;
   float top;
