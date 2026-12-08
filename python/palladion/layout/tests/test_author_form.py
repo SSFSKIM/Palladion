@@ -125,7 +125,7 @@ def test_scene_2_a_row_that_re_flows() -> None:
         {"row": {"gap": 0.8}},
         {"row": {"width": 3.0}},
         {"b": {"in_flow": False}},
-        {"d": {"order": 0}, "a": {"order": 1}, "c": {"order": 2}},
+        {"d": {"order": 0}, "b": {"order": 1}, "a": {"order": 2}, "c": {"order": 3}},  # b, out, keeps its place
         {"row": {"direction": fb.FlexDirection.Column}},
         {"row": {"gap": 0.3}},
         {"row": {"gap": 0.2}, "c": {"in_flow": False}},

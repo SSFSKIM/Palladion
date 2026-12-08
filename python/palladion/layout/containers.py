@@ -19,9 +19,14 @@ family methods edit it (`add`, `insert`, `remove`, `add_to_back`, `sort`, `inver
 order. `layout(item, in_flow=False)` takes an item out of the flow: it has no slot, stays
 a member and keeps its place among them, and `in_flow=True` puts it back there. The
 methods act on the flow (`relayout.Flow`, the one model a pose uses too): `insert`'s index
-counts the items in the flow; `sort`, `invert` and `shuffle` permute the items in the flow
-and leave one out of it where it is; `add`, `add_to_back` and `insert` put their items in
-the flow. Named differences from Manim: `shuffle` takes a seed, default 0, so every build
+counts the items in the flow; `reorder`, `sort`, `invert` and `shuffle` permute the items
+in the flow and leave one out of it at its index among the members, where `in_flow=True`
+finds it again; `add`, `add_to_back` and `insert` put their items in the flow. A named
+limit: while the container holds a member with no node of its own (a `VGroup`), each of
+whose members is an item, `insert`, `reorder`, `sort`, `invert` and `shuffle` are refused,
+on the base and on `.animate`, since an index or an order over the members is not one over
+the items: pass that member's members to the container directly, or put them in a nested
+`Flex` or `Grid`, which is one item. Named differences from Manim: `shuffle` takes a seed, default 0, so every build
 gives the same order where Manim draws a new one each run; and `sort`'s key runs once, in
 Python, on base values (the default reads each item's centre from the finished layout),
 on the base and on `.animate` alike.
@@ -35,9 +40,12 @@ new ones; nothing is a tween. The tree does not change in time: `.animate.add(x)
 `scene.to_wire()`), out of the flow until the pose, and introduces it at the animation's
 end; `.animate.remove(x)` takes it out of the
 flow there and removes it from the screen, and it stays an item. `in_flow` changes the
-flow without presence. A chain in which one item both joins and leaves the flow is
-refused (write `reorder` to move it), and a refused chain changes nothing. Order in a pose is
-absolute (`relayout.py`), and poses apply in the order written, save two in different
+flow without presence. One chain cannot both add and remove an item. A chain refused at
+the hand-over (its arguments, its values, presence, what a `reorder` must name given the
+chain before it) changes nothing; a refusal at the compile, which depends on the poses
+before it (an item that is not the container's at that pose, a `reorder` that is not the
+flow then), leaves an item the chain adopted adopted until V3's builder undoes the
+hand-over. Order in a pose is absolute (`relayout.py`), and poses apply in the order written, save two in different
 branches of a `Parallel`, which the build applies in the order their spans end.
 
 **Open and finished.** A container is open inside `with Flex(...) as row:` (and
@@ -221,8 +229,10 @@ class _Container(LayoutOwner):
     def insert(self, index: int, mobject) -> None:
         """Manim's `insert`, the index counting the items in the flow: `mobject` joins the
         flow at that place."""
-        _relayout.index(index, f"{_members.var(self)}.insert(...)")
+        call = f"{_members.var(self)}.insert(...)"
+        index = _relayout.index(index, call)
         self._assert_valid_submobjects([mobject])
+        _relayout.check_items(self, "insert", call, [mobject])
         flow = _relayout.Flow.base(self)
         flow.insert(index, mobject)
         self._set_flow(flow)
@@ -232,21 +242,26 @@ class _Container(LayoutOwner):
         (an item out of the flow keeps its place among the members). Returns the container.
         On `.animate` it is a key pose: the items travel to their new slots."""
         _guard_edit(self)
+        call = f"{_members.var(self)}.reorder(...)"
+        _relayout.check_items(self, "reorder", call)
         flow = _relayout.Flow.base(self)
-        flow.reorder(members, f"{_members.var(self)}.reorder(...)")
+        flow.reorder(members, call)
         self._set_flow(flow)
         return self
 
     def sort(self, point_to_num_func=lambda p: p[0], submob_func=None) -> _Container:
         """Manim's `sort`, of the items in the flow (an item out of it keeps its place and is
         not read): the key runs once, now, on base values."""
+        call = f"{_members.var(self)}.sort(...)"
+        _relayout.check_items(self, "sort", call)
         flow = _relayout.Flow.base(self)
-        flow.sort(_relayout.sort_key(point_to_num_func, submob_func, f"{_members.var(self)}.sort(...)"))
+        flow.sort(_relayout.sort_key(point_to_num_func, submob_func, call))
         self._set_flow(flow)
         return self
 
     def invert(self, recursive: bool = False) -> None:
         """Manim's `invert`, of the items in the flow."""
+        _relayout.check_items(self, "invert", f"{_members.var(self)}.invert(...)")
         if recursive:
             for m in self.submobjects:
                 m.invert(recursive=True)
@@ -259,6 +274,7 @@ class _Container(LayoutOwner):
         order in every build, where Manim draws a new one each run. `recursive` shuffles
         each member's members too (a container among them with the same seed)."""
         rng = _relayout.seeded(seed)
+        _relayout.check_items(self, "shuffle", f"{_members.var(self)}.shuffle(...)")
         if recursive:
             for m in self.submobjects:
                 if isinstance(m, _Container):

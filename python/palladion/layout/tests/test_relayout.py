@@ -418,10 +418,10 @@ def test_a_posed_sort_of_an_item_with_no_base_slot_names_submob_func() -> None:
 
 
 @pytest.mark.parametrize("chain, message", [
-    (lambda row, a, x: row.animate.remove(a).add(a), r"'a' both leaves and joins the flow.*reorder"),
-    (lambda row, a, x: row.animate.add(x).remove(x), r"'x' both joins and leaves the flow.*write neither"),
+    (lambda row, a, x: row.animate.remove(a).add(a), r"cannot both add and remove VMobject 'a'.*one change meant"),
+    (lambda row, a, x: row.animate.add(x).remove(x), r"cannot both add and remove VMobject 'x'.*one change meant"),
 ])
-def test_a_chain_in_which_an_item_joins_and_leaves_is_refused_naming_the_net_form(chain, message) -> None:
+def test_a_chain_in_which_an_item_joins_and_leaves_is_refused(chain, message) -> None:
     a, b, x = keyed("a", "b", "x")
     row = Flex(a, b, key="row")
     s = TL.Scene(fps=30)
@@ -479,8 +479,8 @@ def test_a_compile_nested_in_another_keeps_the_outer_ones_history() -> None:
 
     p, _, _ = wired(row, timeline=TL.Sequential(row.animate.remove(a), row.animate.sort(submob_func=key),
                                                 row.animate.reorder(c, b)))  # a is out of the flow by then
-    assert [q.sets for q in p.poses()][1:] == [{"b": {"order": 0}, "c": {"order": 1}},
-                                              {"c": {"order": 0}, "b": {"order": 1}}]
+    assert [q.sets for q in p.poses()][1:] == [{"a": {"order": 0}, "b": {"order": 1}, "c": {"order": 2}},
+                                              {"a": {"order": 0}, "c": {"order": 1}, "b": {"order": 2}}]
 
 
 # -- the wire, read raw --------------------------------------------------------------------------------
@@ -523,3 +523,108 @@ def test_tracks_given_as_an_iterator_are_refused_at_the_hand_over() -> None:
     s.timeline = TL.Sequential(grid.animate.layout(columns=iter(["auto", "1fr"])))
     with pytest.raises(TypeError, match="a list or tuple"):
         s.to_wire()
+
+
+# -- fix round 2 ----------------------------------------------------------------------------------------
+
+def test_an_item_out_of_the_flow_keeps_its_place_across_poses_as_in_one_chain() -> None:
+    """A pose that orders states every item's rank in the whole sequence, out of the flow
+    too, so an item that returns at a later pose returns to its place."""
+    def flow(chained: bool) -> list[str]:
+        a, b, c = keyed("a", "b", "c")
+        row = Flex(a, b, c, key="row")
+        if chained:
+            timeline = TL.Sequential(row.animate.layout(b, in_flow=False).reorder(c, a).layout(b, in_flow=True))
+        else:
+            timeline = TL.Sequential(row.animate.layout(b, in_flow=False), row.animate.reorder(c, a),
+                                     row.animate.layout(b, in_flow=True))
+        p = wired(row, timeline=timeline)[0]
+        if not chained:
+            assert p.poses()[1].sets == {"c": {"order": 0}, "b": {"order": 1}, "a": {"order": 2}}
+        return p.flow("row")
+
+    assert flow(True) == flow(False) == ["c", "b", "a"]
+
+
+def test_a_joining_call_with_no_items_assigns_nothing() -> None:
+    a, b = keyed("a", "b")
+    row = Flex(a, b, key="row")
+    p, _, _ = wired(row, timeline=TL.Parallel(row.animate(run_time=2).add().layout(gap=0.5),
+                                              row.animate(run_time=1).reorder(b, a)))
+    assert p.poses()[0].sets == {"row": {"gap": 0.5}}
+    assert p.flow("row", applied=[1, 0]) == ["b", "a"]  # by their ends: the add's pose leaves the order
+
+
+@pytest.mark.parametrize("edit", [
+    lambda row, d: row.insert(1, d), lambda row, d: row.reorder(*row.submobjects[::-1]),
+    lambda row, d: row.sort(submob_func=lambda m: 0), lambda row, d: row.invert(), lambda row, d: row.shuffle(),
+])
+def test_an_index_or_an_order_is_refused_while_a_member_has_no_node_of_its_own(edit) -> None:
+    from palladion.mobject import VGroup
+
+    a, b, c, d = keyed("a", "b", "c", "d")
+    group = VGroup(a, b)
+    row = Flex(group, c, key="row")
+    with pytest.raises(ValueError, match=r"VGroup.*no node of its own.*directly.*nested Flex or Grid"):
+        edit(row, d)
+    assert row.submobjects == [group, c]
+    row.add(d).add_to_back(d).remove(d)  # these take no index and restate no order
+    row.layout(c, grow=1)
+
+
+@pytest.mark.parametrize("make", [
+    lambda row, d: row.animate.insert(1, d), lambda row, d: row.animate.invert(),
+    lambda row, d: row.animate.add(d).shuffle(),
+])
+def test_a_posed_index_or_order_is_refused_while_a_member_has_no_node_of_its_own(make) -> None:
+    from palladion.mobject import VGroup
+
+    a, b, c, d = keyed("a", "b", "c", "d")
+    row = Flex(VGroup(a, b), c, key="row")
+    s = TL.Scene(fps=30)
+    s.add(row)
+    s.timeline = TL.Sequential(make(row, d))
+    with pytest.raises(ValueError, match="no node of its own"):
+        s.to_wire()
+    assert d.node.parent is None and d.node.layout_item is None
+
+
+def test_a_chains_arguments_are_read_once_at_the_hand_over() -> None:
+    """A list changed after the hand-over (here by an earlier pose's sort key, at the
+    compile, and by the author between two builds) changes nothing the pose writes."""
+    tracks = ["auto", "1fr"]
+    row = Flex(*keyed("a", "b"), key="row")
+    grid = Grid(rect(key="cell"), columns=1, key="grid")
+
+    def key(m):
+        tracks.append("bogus")
+        return m.node.key
+
+    s = TL.Scene(fps=30)
+    s.add(row, grid)
+    s.timeline = TL.Sequential(row.animate.sort(submob_func=key), grid.animate.layout(columns=tracks))
+    first = Package(s.to_wire()).poses()[1].sets
+    assert first == {"grid": {"columns": 2, "column_tracks": ((T.Auto, 0.0), (T.Fraction, 1.0))}}
+    tracks[:] = ["min"]
+    assert Package(s.to_wire()).poses()[1].sets == first
+
+
+def test_one_chain_cannot_add_and_remove_an_item_already_in_the_flow() -> None:
+    a, b = keyed("a", "b")
+    row = Flex(a, b, key="row")
+    s = TL.Scene(fps=30)
+    s.add(row)
+    s.timeline = TL.Sequential(row.animate.add(b).remove(b))
+    with pytest.raises(ValueError, match=r"one chain cannot both add and remove VMobject 'b'.*the one change meant"):
+        s.to_wire()
+
+
+def test_an_index_is_anything_python_takes_as_one() -> None:
+    a, b, c, d, e = keyed("a", "b", "c", "d", "e")
+    row = Flex(a, b, key="row")
+    row.insert(np.int64(1), c)
+    assert row.submobjects == [a, c, b]
+    with pytest.raises(TypeError, match="an index is a whole number"):
+        row.insert(True, d)
+    p, _, _ = wired(row, timeline=TL.Sequential(row.animate.insert(np.int64(0), d)))
+    assert p.flow("row") == ["d", "a", "c", "b"]
