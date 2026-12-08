@@ -32,13 +32,21 @@ its node's source: resolving a selection refuses an equation whose source change
 frame, as a rigid owner's member is (Z4). So that it stays where it is, the equation
 converts it as the kernel settles, before the links change (`_members_moving`): by one
 edit from the coordinates of the owner it was drawn in to those of the owner it goes
-to, however it comes and goes (added to the equation, to a group the equation holds,
-or moving between an equation and an owner around it); a grouping owner's members are
-converted, as an edit of it reaches them. An attachment that fails changes nothing.
-Like every handle it reads and takes edits in scene coordinates, through the equation
-and the owners above it. Another equation's glyph is refused as it enters, and a part
-or selection holds only its equation's glyphs (a part with another mobject is
-`VGroup(part, mobject)`).
+to, composed up to the owner the two share, however it comes and goes (added to the
+equation, to a group or a glyph the equation holds, or moving between an equation and
+an owner around it); a grouping owner's members are converted, as an edit of it reaches
+them. Like every handle it reads and takes edits in scene coordinates, through the
+equation and the owners above it.
+
+The bound, a design decision: adding a mobject to an equation (or to a group or glyph
+it holds) is supported when every owner between the mobject's place and the equation
+moves it in the picture plane. Outside that bound the `add` (or the `remove`) is
+refused with a ValueError naming the rewrite: keep the mobject beside the equation in a
+`VGroup`, or add it before the equation is placed under that owner. Where a layout has
+not placed an owner yet, the kernel's refusal stands (where the mobject goes is not
+known). A refusal leaves no trace: points, tree and the equation's own centring are as
+they were. Another equation's glyph is refused as it enters, and a part or selection
+holds only its equation's glyphs (a part with another mobject is `VGroup(part, mobject)`).
 
 Differences from Manim 0.20.1, named. Manim hands a part the glyphs dvisvgm emits
 between the part's group markers (`tex_mobject.py:_break_up_by_substrings`); here a
@@ -67,11 +75,11 @@ from palladion.core import Equation, Glyph, TextStyle
 from palladion.expr import call_site
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import add, affine_vector
-from palladion.mobject.membership import _PROBE, register_owner, to_scene
+from palladion.mobject.membership import _PROBE, owner_of, register_owner
 from palladion.mobject.owner import Owner
 from palladion.mobject.style import apply_style
 from palladion.mobject.typeset import Typeset
-from palladion.mobject.values import as_point
+from palladion.mobject.values import as_point, fold, is_expr
 from palladion.theme.colors import WHITE
 
 from .parts import TexGlyph, TexSelection
@@ -85,11 +93,34 @@ def _norm(s: str) -> str:
     return "".join(s.split())
 
 
-def _chain(owner, member):
-    """`(A, b)`: `x_scene = A x + b` for a point in the coordinates `owner` draws `member`
-    in (`b` may hold expressions), through `owner` and the owners above it."""
-    (a, off), = to_scene(owner, owner._member_groups(member, [(_PROBE.copy(), (None, None, None))]))
+def _owners_up(owner) -> list:
+    """`owner` and the owners above it, innermost first (none for None)."""
+    out, h = [], owner
+    while h is not None:
+        out.append(h)
+        h = owner_of(h)
+    return out
+
+
+def _chain(owner, member, stop=None):
+    """`(A, b)`: `x = A y + b` from the coordinates `owner` draws `member` in to those
+    `stop` (an owner above it) draws its members in, or the scene's for None; `b` may hold
+    expressions. Only the owners in between are read."""
+    if owner is stop:
+        return np.identity(3), [0.0, 0.0, 0.0]
+    groups, h = owner._member_groups(member, [(_PROBE.copy(), (None, None, None))]), owner
+    while (o := owner_of(h)) is not None and o is not stop:
+        groups, h = o._member_groups(h, groups), o
+    (a, off), = groups
     return (a[1:] - a[0]).T, [a[0][i] if off[i] is None else add(off[i], a[0][i]) for i in range(3)]
+
+
+def _in_plane(L, t) -> bool:
+    """Whether `x -> L x + t` keeps the picture plane (z = 0) in itself and its own
+    coordinates out of it: a path holds only its x and y."""
+    z = fold(t[2])
+    return (np.allclose(L[2, :2], 0.0) and np.allclose(L[:2, 2], 0.0) and not is_expr(z)
+            and abs(float(z)) < 1e-9)
 
 
 def _between(source, dest):
@@ -139,7 +170,9 @@ def _restore(snap) -> None:
 
 
 class SingleStringMathTex(Typeset):
-    """One TeX string as one equation node; its members, once declared, are its glyphs."""
+    """One TeX string as one equation node; its members, once declared, are its glyphs.
+    A mobject added to it stays where it was drawn, within the bound the module docstring
+    states (owners in the picture plane; otherwise the `add` is refused, naming the rewrite)."""
 
     _KIND = "math"
     RIGID = True
@@ -335,9 +368,20 @@ class SingleStringMathTex(Typeset):
     def _members_moving(self, entering: list, leaving: list):
         """Converts each node entering or leaving this equation's node by one edit from
         the coordinates of the owner it is drawn in (scene coordinates for none) to those
-        of the owner it goes to. Its own glyphs are not converted (they are drawn in its
-        coordinates from the start); a glyph of another equation is refused. Between two
-        owners that keep members placed, the one left converts. Returns the undo."""
+        of the owner it goes to, composed only up to the owner the two share (transforms
+        above it cancel). Between two owners that keep members placed, the one left
+        converts. Its own glyphs are not converted while it declares them (they are drawn
+        in its coordinates from the start), and are like any member afterwards; a glyph
+        of another equation is refused. A conversion that would take a member out of the
+        picture plane is refused (the bound in the module docstring). A refusal, here or in
+        a later owner's hook, leaves no trace: the undo restores the converted handles and
+        any equation the chains centred.
+
+        It reads the frames of the owners above as they stand: an owner above that a
+        hook of this same settlement moves would be read moved. Through the SDK's surface
+        that cannot happen, because every change of a handle's members settles at once
+        (`membership.follow`), so one settlement never both converts an equation that
+        enters an owner keeping members placed and changes what that equation holds."""
         def own(h) -> bool:
             return isinstance(h, TexGlyph) and h._equation is self
 
@@ -345,15 +389,29 @@ class SingleStringMathTex(Typeset):
             if isinstance(h, TexGlyph) and not own(h):
                 raise TypeError(f"{type(self).__name__} {self.tex_string!r}: {h!r} is a glyph of another equation, "
                                 "and an equation draws only its own (C3 AD9)")
-        moves = [(h, src, self) for h, src in entering
-                 if not own(h) and not (src is not None and getattr(src, "KEEPS_MEMBERS_PLACED", False))]
-        moves += [(h, self, dst) for h, dst in leaving if not own(h)]
+        declaring = self.__dict__.get("_declaring", False)
+        moves = [(h, src, self) for h, src in entering if not (declaring and own(h))
+                 and not (src is not None and getattr(src, "KEEPS_MEMBERS_PLACED", False))]
+        moves += [(h, self, dst) for h, dst in leaving if not (declaring and own(h))]
         if not moves:
             return None
         saved = []
         try:
+            for h, src, dst in moves:  # an equation a chain centres is put back by the undo
+                for o in {id(x): x for x in _owners_up(src) + _owners_up(dst)}.values():
+                    if isinstance(o, Typeset) and not o.__dict__.get("_centred"):
+                        saved.append(_snapshot(o))
             for h, src, dst in moves:
-                L, t = _between(None if src is None else _chain(src, h), None if dst is None else _chain(dst, h))
+                above = _owners_up(dst)
+                stop = next((o for o in _owners_up(src) if any(o is d for d in above)), None)
+                L, t = _between(None if src is None else _chain(src, h, stop),
+                                None if dst is None else _chain(dst, h, stop))
+                if not _in_plane(L, t):
+                    raise ValueError(f"{type(self).__name__} {self.tex_string!r}: {h!r} would leave the picture plane "
+                                     "on its way between this equation and the owner it comes from or goes to, which "
+                                     "is turned or moved out of that plane; an equation holds an added mobject only "
+                                     "under owners that move it in the picture plane: keep the mobject beside the "
+                                     "equation in a VGroup, or add it before the equation is placed under that owner")
                 for c in _converted(h):
                     saved.append(_snapshot(c))
                     _apply(c, L, t)
@@ -383,6 +441,7 @@ class SingleStringMathTex(Typeset):
         keys = structure.keys()
         glyphs = [TexGlyph(self, i, it, keys[i]) for i, it in enumerate(structure.items)]
         self._structure, self._glyphs = structure, glyphs
+        self.__dict__["_declaring"] = True  # its glyphs enter drawn in its coordinates: no conversion
         try:
             if self._PARTS:
                 assigned = self._assign_parts(structure)
@@ -395,6 +454,8 @@ class SingleStringMathTex(Typeset):
         except BaseException:
             self._structure, self._glyphs = None, None
             raise
+        finally:
+            self.__dict__["_declaring"] = False
 
     def _assign_parts(self, structure: Structure) -> list[list[int]]:
         """Each part's items: those whose range starts in its span (an inserted span's

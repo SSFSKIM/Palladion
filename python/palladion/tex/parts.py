@@ -29,6 +29,7 @@ from palladion.expr import call_site
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import Mobject
+from palladion.mobject.membership import link
 from palladion.mobject.values import fold
 from palladion.mobject.vector import VectorFamily
 
@@ -128,6 +129,7 @@ class TexSelection(VGroup):
             # walk resolves it in a nested call, and this call then stores the same members.
             members = self._equation._select(self)
             self.__dict__["_members"], self.__dict__["_lazy"] = members, False
+            link(self, [], members)  # as `_set_members` links: a change of a glyph's members reaches the equation
         return self.__dict__["_members"]
 
     @_submobjects.setter

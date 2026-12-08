@@ -10,6 +10,7 @@ import pytest
 from palladion.animation import FadeIn
 from palladion.core import Glyph, Group
 from palladion.mobject import VGroup, VMobject, point, set_measure_provider, using_measure_provider
+from palladion.layout.containers import Flex
 from palladion.mobject.embed import InWorld
 from palladion.mobject.owner import Owner
 from palladion.tex import MathTex, SingleStringMathTex, TexGlyph, Title
@@ -503,3 +504,79 @@ def test_a_grouping_owner_added_to_a_moved_equation_reads_where_it_was_drawn(fak
     eq.add(Grouping(Group(), tick))
     assert np.allclose(tick.points, TICK)
     assert eq.get_top()[1] == pytest.approx(3) and eq.get_left()[0] == pytest.approx(0)
+
+
+def test_a_conversion_out_of_the_picture_plane_is_refused_without_a_trace(fake) -> None:
+    eq = MathTex("a+b")
+    InWorld(eq).rotate(PI / 2, axis=RIGHT, about_point=ORIGIN)  # turned out of the picture plane
+    line = _tick()
+    with pytest.raises(ValueError, match="picture plane.*VGroup"):
+        eq.add(line)
+    assert line.node.parent is None and np.allclose(line.points, TICK)
+    assert not any(m is line for m in eq._submobjects) and tuple(eq.node.translation) == (0.0, 0.0, 0.0)
+
+
+def test_a_mobject_added_to_a_glyph_of_a_part_reaches_the_equation(fake) -> None:
+    eq = MathTex("a", "b").scale(2).shift(RIGHT)
+    path = _tick()
+    eq[0][0].add(path)
+    assert path.node.parent is eq.node and np.allclose(path.points, TICK)
+    eq.shift(UP)
+    assert np.allclose(path.points, TICK + UP)
+    # So an equation's own members are settled before it moves into another: the line
+    # added through a glyph stays put when its equation enters a second one.
+    first = MathTex("a", should_center=False).shift(4 * RIGHT)
+    second = MathTex("b", should_center=False).shift(8 * RIGHT)
+    line = _tick(0)
+    first[0][0].add(line)
+    second.add(first)
+    assert np.allclose(line.get_start(), ORIGIN)
+
+
+def test_a_move_between_owners_sharing_one_reads_only_below_it(fake) -> None:
+    s = Scene()
+    x = s.core.runtime_input("x", 0.0, min=-2, max=2)
+    eq, line = MathTex("a"), _tick()
+    world = InWorld(eq, line)
+    world.shift(point([x, 0, 0]))  # cancels between the two sides: no expression enters the line
+    eq.add(line)
+    eq.remove(line)
+    world.remove(line)
+    assert float(line.get_center()[0]) == pytest.approx(0.5)
+    line.add_line_to(np.array([2.0, 3.0, 0.0]))  # still a constant path
+    outer, inner, path = MathTex("a"), MathTex("b"), _tick()
+    inner.add(path)
+    outer.add(inner, path)
+    Flex(outer)  # placed by a layout: the slot is not read for a move inside it
+    inner.remove(path)
+    assert path.node.parent is outer.node
+
+
+def test_an_own_glyph_leaving_and_returning_is_converted(fake) -> None:
+    eq = SingleStringMathTex("xy").shift(5 * RIGHT)
+    glyph = eq[0]
+    centre = glyph.get_center()
+    eq.remove(glyph)
+    assert np.allclose(glyph.get_center(), centre)  # where it was drawn
+    glyph.move_to(ORIGIN)
+    eq.add(glyph)
+    assert np.allclose(glyph.get_center(), ORIGIN)
+    tex = MathTex("a", "b").shift(5 * RIGHT)
+    part = tex[0]
+    at = part.get_center()
+    tex.remove(part)
+    assert np.allclose(part.get_center(), at)
+    s = Scene()
+    s.add(tex)
+    with pytest.raises(ValueError, match="all of its glyphs or none"):
+        s.to_wire()
+    tex.add(part)
+    assert np.allclose(part.get_center(), at)
+
+
+def test_a_refused_add_leaves_the_equation_uncentred(fake) -> None:
+    eq, line = MathTex("a"), _tick()
+    Flex(InWorld(eq))
+    with pytest.raises(TypeError, match="layout container"):
+        eq.add(line)  # the layout has not placed the world: where the line goes is unknown
+    assert tuple(eq.node.translation) == (0.0, 0.0, 0.0) and line.node.parent is None
