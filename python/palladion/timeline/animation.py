@@ -78,9 +78,21 @@ class Item:
 
     def copy(self):
         """Manim's `copy`: an item with the same values and an identity of its own (so it
-        is a second place on the timeline), acting on the same handles and anchored to
-        the same point; a group's items are copied with it."""
-        return _copy.copy(self)
+        is a second place on the timeline), acting on the same handles. A group's items
+        are copied with it; an anchor to an item inside the copied tree points to that
+        item's copy, and one to an item outside stays."""
+        made: dict[int, Item] = {}
+        new = self._copy_tree(made)
+        for it in made.values():
+            at = it._at
+            if isinstance(at, TimePoint) and id(at.item) in made:
+                it._at = TimePoint(made[id(at.item)], at.which)
+        return new
+
+    def _copy_tree(self, made: dict):
+        new = _copy.copy(self)
+        made[id(self)] = new
+        return new
 
     @property
     def start(self) -> TimePoint:
@@ -149,9 +161,9 @@ class _Group(Item):
         self.items: list[Item] = []
         self.add(*items)
 
-    def copy(self):
-        new = super().copy()
-        new.items = [it.copy() for it in self.items]
+    def _copy_tree(self, made: dict):
+        new = super()._copy_tree(made)
+        new.items = [it._copy_tree(made) for it in self.items]
         return new
 
     def add(self, *items):
