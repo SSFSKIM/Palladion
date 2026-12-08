@@ -223,6 +223,13 @@ def held(owner) -> list:
     return [by_node[id(n)] for n in family_nodes(owner._submobjects, type(owner).__name__) if id(n) in by_node]
 
 
+def last_held(owner) -> list:
+    """The handles `owner`'s node held directly at its last settlement, in its children's
+    order (no walk of the members as they stand now): what an owner's `_members_moving`
+    compares against."""
+    return [h for _, h in getattr(owner, "_held_handles", {}).values() if h is not None]
+
+
 def drawn_through(owner) -> frozenset:
     """The ids of the handles reachable from `owner` whose nodes a rigid owner below it
     holds, by the rule `settle` places them with: geometry a walk of `owner`'s family
@@ -247,7 +254,10 @@ def _first(reach_by_node: dict, n: Node, owner):
     """The handle standing for `n`: the first one the settlement reached, else the one
     `owner` recorded at the last settlement that placed it."""
     h = reach_by_node.get(id(n))  # never a handle's truth: it is its length, which may declare it
-    return h if h is not None else getattr(owner, "_held_handles", {}).get(id(n))
+    if h is not None:
+        return h
+    held = getattr(owner, "_held_handles", {}).get(id(n))
+    return None if held is None else held[1]
 
 
 def _tell_owners(owners: dict, new_children: dict, proposed: dict, reach_by_node: dict) -> None:
@@ -372,7 +382,9 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
         h.node.children[:] = new_children[oid]
         for n in new_children[oid]:
             n.parent = h.node
-        h._held_handles = {id(n): _first(reach_by_node, n, h) for n in new_children[oid]}
+        # (node, handle) by the node's id: the node itself rides along, so a copy or a load
+        # re-keys the record by the nodes it now holds.
+        h._held_handles = {id(n): (n, _first(reach_by_node, n, h)) for n in new_children[oid]}
     if root is None:
         return set()
     keep = {id(n) for n in on_root}
@@ -387,5 +399,5 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
     return keep
 
 
-__all__ = ["settle", "reachable", "held", "drawn_through", "register_owner", "owner_of", "member_read", "to_scene", "scene_affine",
+__all__ = ["settle", "reachable", "held", "last_held", "drawn_through", "register_owner", "owner_of", "member_read", "to_scene", "scene_affine",
            "scene_linear", "link", "follow"]

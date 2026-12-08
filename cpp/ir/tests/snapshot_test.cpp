@@ -144,19 +144,31 @@ std::vector<std::uint8_t> pack(const S::FrameSnapshotT& f) {
 
 std::vector<std::uint8_t> build(const Shape& s) { return pack(snapshot(s)); }
 
-/// The messages of the errors, each starting with its field path.
-std::vector<std::string> errors(const Shape& s, std::uint32_t n) {
-  std::vector<std::string> out;
-  for (const Diagnostic& d : validate_snapshot(build(s), n).items()) {
+/// The full check's messages for a buffer, after checking that the producer's own
+/// check (SnapshotChecks::Producer) gives the same ones but the comparison of
+/// per-step tables by canonical encoding, which it leaves out.
+std::vector<std::string> checked(const std::vector<std::uint8_t>& buffer, std::uint32_t n) {
+  std::vector<std::string> full, expected, producer;
+  for (const Diagnostic& d : validate_snapshot(buffer, n).items()) {
     EXPECT_EQ(d.code->code, "SNAPSHOT_INVALID");
-    out.push_back(d.message);
+    full.push_back(d.message);
+    const bool compared = (d.message.starts_with("view.steps:") || d.message.starts_with("overlay.steps:")) &&
+                          d.message.find("bit-identical entries") != std::string::npos;
+    if (!compared) expected.push_back(d.message);
   }
-  return out;
+  if (!full.empty() && full[0].starts_with("buffer:")) return full;  // Producer reads only its own builds
+  for (const Diagnostic& d : validate_snapshot(buffer, n, SnapshotChecks::Producer).items())
+    producer.push_back(d.message);
+  EXPECT_EQ(producer, expected);
+  return full;
 }
+
+/// The messages of the errors, each starting with its field path.
+std::vector<std::string> errors(const Shape& s, std::uint32_t n) { return checked(build(s), n); }
 
 std::vector<std::string> paths(const std::vector<std::uint8_t>& buffer, std::uint32_t n) {
   std::vector<std::string> out;
-  for (const Diagnostic& d : validate_snapshot(buffer, n).items()) out.push_back(d.message.substr(0, d.message.find(':')));
+  for (const std::string& m : checked(buffer, n)) out.push_back(m.substr(0, m.find(':')));
   return out;
 }
 

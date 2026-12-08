@@ -144,6 +144,16 @@ std::string node_name(const S::Composition& comp, std::uint32_t i) {
 
 }  // namespace
 
+std::size_t step_index(std::uint32_t node, EvalStep::Kind kind, S::PropertyId property) {
+  const std::size_t base = std::size_t(node) * kStepsPerNode;
+  switch (kind) {
+    case EvalStep::Kind::Property: return base + std::size_t(property);
+    case EvalStep::Kind::Transform: return base + kProps;
+    case EvalStep::Kind::Paint: return base + kProps + 1;
+    default: return base + kProps + 2;
+  }
+}
+
 std::uint32_t read_components(S::ReadChannel channel, S::PropertyId property) {
   switch (channel) {
     case S::ReadChannel::Property: {
@@ -172,6 +182,31 @@ std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uin
   std::sort(out.begin(), out.end());
   out.erase(std::unique(out.begin(), out.end()), out.end());
   return out;
+}
+
+bool progress_clip_varies(const S::ScenePackage& package, const Graph& graph, std::span<const NodeFacts> facts,
+                          std::span<const std::uint32_t> outputs, std::uint32_t components) {
+  // By the leaves that bring time in (expr_graph.cpp: Time; reads.cpp: a Read's
+  // taint), not by the transitive facts, which a captured read taints too.
+  const auto* reads = package.composition() ? package.composition()->reads() : nullptr;
+  std::vector<std::uint32_t> stack(outputs.begin(), outputs.end());
+  std::vector<char> seen(graph.nodes.size(), 0);
+  while (!stack.empty()) {
+    const std::uint32_t x = stack.back();
+    stack.pop_back();
+    if (x >= graph.nodes.size() || seen[x]) continue;
+    seen[x] = 1;
+    const ExprNode& n = graph.nodes[x];
+    if (n.op == ExprOp::Time) return true;
+    if (n.op == ExprOp::Read) {  // a capture is fixed over the clip; a live read as what it reads
+      const bool captured = reads && n.index < reads->size() && reads->Get(n.index)->captured();
+      if (!captured && x < facts.size() && facts[x].has_time) return true;
+      continue;
+    }
+    if (n.op == ExprOp::Param && (n.index == 0 || n.index == components + 1)) return true;
+    for (std::uint32_t o : n.operands()) stack.push_back(o);
+  }
+  return false;
 }
 
 std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage& pkg, const Graph& graph,
@@ -296,10 +331,14 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
                                                             {}};
   }
   const auto* reads = comp ? comp->reads() : nullptr;
-  if (reads == nullptr || reads->size() == 0) {  // node by node, as without reads
+  bool warps = false;  // a Geometry track: its warps capture a part of the scene (captures.h)
+  if (const auto* tracks = comp ? comp->tracks() : nullptr)
+    for (const S::Track* tr : *tracks) warps = warps || tr->property() == S::PropertyId::Geometry;
+  if ((reads == nullptr || reads->size() == 0) && !warps) {  // node by node, as without reads
     out.order = std::move(natural);
     return out;
   }
+  const std::uint32_t read_count = reads ? reads->size() : 0;
 
   // The live reads of each step's expressions.
   const Roots roots(*comp);
@@ -322,8 +361,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   auto paint = [](std::uint32_t node) { return std::size_t(node) * kStepsPerNode + kProps + 1; };
   auto geometry = [](std::uint32_t node) { return std::size_t(node) * kStepsPerNode + kProps + 2; };
   std::vector<std::vector<std::uint32_t>> deps(steps);
-  std::vector<std::vector<std::size_t>> read_deps(reads->size());
-  for (std::uint32_t r = 0; r < reads->size(); ++r) {
+  std::vector<std::vector<std::size_t>> read_deps(read_count);
+  for (std::uint32_t r = 0; r < read_count; ++r) {
     const S::Read& e = *reads->Get(r);
     switch (e.channel()) {
       case S::ReadChannel::Property: read_deps[r] = {prop(e.node(), e.property())}; break;
@@ -369,15 +408,25 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     if (pending[s] == 0) ready.push(std::uint32_t(s));
   std::vector<char> done(steps, 0);
   out.order.reserve(steps);
+  out.position.assign(steps, 0);
   while (!ready.empty()) {
     const std::uint32_t s = ready.top();
     ready.pop();
     done[s] = 1;
+    out.position[s] = std::uint32_t(out.order.size());
     out.order.push_back(natural[s]);
     for (std::uint32_t u : users[s])
       if (--pending[u] == 0) ready.push(u);
   }
-  if (out.order.size() == steps) return out;
+  if (out.order.size() == steps) {
+    out.waits.resize(steps);
+    for (std::size_t s = 0; s < steps; ++s)
+      for (std::uint32_t dep : deps[s]) out.waits[out.position[s]].push_back(out.position[dep]);
+    out.read_steps.resize(read_count);
+    for (std::uint32_t r = 0; r < read_count; ++r)
+      for (std::size_t dep : read_deps[r]) out.read_steps[r].push_back(out.position[dep]);
+    return out;
+  }
 
   // A cycle: walk waiting dependencies from a waiting step until one repeats.
   std::uint32_t s = 0;

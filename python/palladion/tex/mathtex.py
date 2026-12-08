@@ -19,8 +19,27 @@ A part's or selection's members (`eq[0][k]`) are built in TeX's output order, Ma
 (`Structure.order`). The equation-wide sequence (`declare_glyphs`, the family walk,
 the glyph nodes under the equation's, a gradient) is the family's: the parts in their
 current order, each part's glyphs as built, or as an author has since reordered or
-moved them (the author's edit wins, as in Manim's family). What identifies an item (its key, its part,
-a range or node it lies in) stays on the typesetter's items and their order.
+moved them (the author's edit wins, as in Manim's family). What identifies an item
+(its key, its part, a range or node it lies in) stays on the typesetter's items and
+their order.
+
+Where the library's items end decides what a selection can take (as the K3.f library
+reports, measured on its tool). An item whose source range the library does not know
+goes with the part of the item before it, so a lookup of exactly that part
+(`get_part_by_tex(r"\\mathscr{A}")` in `MathTex(r"\\mathscr{A}", "+x")`) returns it,
+and no selection by TeX reaches it. Whether a selection by node does turns on its node.
+With no node either, no selection reaches it: the parentheses and "mod" of two `\\pmod` at
+the top level (one `\\pmod` gives them its range), a `\\mathscr` letter. With a node, a
+term whose node holds it reaches it: the frame of `\\bx{x}` after
+`\\newcommand{\\bx}[1]{\\boxed{#1}}` has a node of its own with no range, a child of the
+root, so `select_term` of the whole source takes it through the root's subtree and
+`select_tex` of the same string does not. A ligature is one item
+over its characters (`ffi` in `\\text{office}`), taken by a selection only when the
+selection holds the whole cluster. An extensible is the typesetter's pieces, each an
+item carrying its command's or delimiter's range: with the library as of this branch's
+base, `\\overrightarrow{AB}` is 40 pieces and its two letters, a parenthesis around five
+rows 9 pieces; each drops to one item when the library merges an assembly (a later
+library change).
 
 **Glyph nodes only where used** (AD10: a glyph node costs what any node costs). An
 equation is one path until something needs its glyphs: the members of a part or a
@@ -69,6 +88,16 @@ the map's keys) equal to the string; where none is, Manim finds nothing and chan
 nothing, and here they act on the string's occurrences (`MathTex("x^2 + x")
 .set_color_by_tex("x", RED)` colours both x here, neither in Manim).
 `select_tex` always selects by substring.
+A part that begins with a script mark: Manim puts its group marker between the parts,
+so the script attaches to that empty group and not to the part before
+(`MathTex("x", "_i", "^2", arg_separator="")` sets the 2 after the i, starting at x =
+0.152 right of the i's right edge at 0.086; `MathTex("x", "_W", "^i",
+arg_separator="")` has part centres -0.299, 0.065, 0.370). Here the joined source is
+typeset, so both scripts stack on the nucleus as the unsplit string does in either
+system (centres -0.215, 0.149, 0.0 for x, `_W`, `^i`), since splitting a string into
+arguments addresses parts and does not change how the mathematics is set; so with
+`organize_left_to_right=True` such an equation's parts sort by their centres as set
+here (x, `^i`, `_W`), where Manim's sort x, `_W`, `^i`.
 `opacity=`, `svg_default`, `path_string_config` and `use_svg_cache` change nothing,
 as in Manim for the first and since nothing is imported from SVG here for the rest.
 `should_center=False` leaves the equation's typesetting origin (the left end of its
@@ -78,6 +107,7 @@ first baseline) at the origin, where Manim leaves dvisvgm's page coordinates.
 from __future__ import annotations
 
 import contextlib
+import functools
 
 import numpy as np
 
@@ -86,7 +116,7 @@ from palladion.expr import call_site
 from palladion.ir.schema_fb import ExprOp
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import add, affine_vector
-from palladion.mobject.membership import _PROBE, owner_of, register_owner
+from palladion.mobject.membership import _PROBE, last_held, owner_of, register_owner
 from palladion.mobject.owner import LayoutOwner, Owner
 from palladion.mobject.style import apply_style
 from palladion.mobject.typeset import Typeset
@@ -539,8 +569,7 @@ class SingleStringMathTex(Typeset):
     def _foreign(self) -> list:
         """What was added to it that its node holds directly (the kernel's record of the
         last settlement), its own glyphs aside."""
-        return [h for h in getattr(self, "_held_handles", {}).values()
-                if h is not None and not (isinstance(h, TexGlyph) and h._equation is self)]
+        return [h for h in last_held(self) if not (isinstance(h, TexGlyph) and h._equation is self)]
 
     def _check_source(self) -> None:
         if self.node.source != self._source.source:
@@ -807,36 +836,44 @@ class Tex(MathTex):
         super().__init__(*tex_strings, arg_separator=arg_separator, tex_environment=tex_environment, **kwargs)
 
 
+# The finders are partials of module functions, not closures, so an equation's selections
+# pickle with it.
 def _part_finder(i: int):
-    def find(eq) -> list[int]:
-        return eq._parts[i].__dict__["_part_items"]
-    return find
+    return functools.partial(_find_part, i)
+
+
+def _find_part(i: int, eq) -> list[int]:
+    return eq._parts[i].__dict__["_part_items"]
 
 
 def _group_finder(groups):
     """Parts (indices) and isolated substrings (spans): the union of their items."""
-    def find(eq) -> list[int]:
-        items: set[int] = set()
-        for g in groups:
-            if isinstance(g, int):
-                items.update(eq._parts[g].__dict__["_part_items"])
-            else:
-                items.update(k for k, it in enumerate(eq._structure.items) if it.source is not None and g.holds(it.source))
-        return sorted(items)
-    return find
+    return functools.partial(_find_groups, tuple(groups))
+
+
+def _find_groups(groups, eq) -> list[int]:
+    items: set[int] = set()
+    for g in groups:
+        if isinstance(g, int):
+            items.update(eq._parts[g].__dict__["_part_items"])
+        else:
+            items.update(k for k, it in enumerate(eq._structure.items) if it.source is not None and g.holds(it.source))
+    return sorted(items)
 
 
 def _tex_finder(spans, *, first: bool):
-    def find(eq) -> list[int]:
-        items = eq._structure.items
-        if first:
-            for sp in spans:
-                got = [k for k, it in enumerate(items) if it.source is not None and sp.holds(it.source)]
-                if got:
-                    return got
-            return []
-        return [k for k, it in enumerate(items) if it.source is not None and any(sp.holds(it.source) for sp in spans)]
-    return find
+    return functools.partial(_find_tex, tuple(spans), first)
+
+
+def _find_tex(spans, first: bool, eq) -> list[int]:
+    items = eq._structure.items
+    if first:
+        for sp in spans:
+            got = [k for k, it in enumerate(items) if it.source is not None and sp.holds(it.source)]
+            if got:
+                return got
+        return []
+    return [k for k, it in enumerate(items) if it.source is not None and any(sp.holds(it.source) for sp in spans)]
 
 
 def term_nodes(structure: Structure, source: str, term: str) -> list[int]:
@@ -864,20 +901,22 @@ def term_nodes(structure: Structure, source: str, term: str) -> list[int]:
 
 
 def _term_finder(term: str, occurrence: int | None, site):
-    def find(eq) -> list[int]:
-        st = eq._structure
-        nodes = term_nodes(st, eq.node.source, term)
-        where = f"{site[0]}:{site[1]}: " if site else ""
-        if not nodes:
-            raise LookupError(f"{where}no syntax node of {term!r} in {type(eq).__name__} {eq.tex_string!r}: a run of "
-                              "sibling terms is selected by TeX (select_tex)")
-        if occurrence is not None:
-            if not 1 <= occurrence <= len(nodes):
-                raise LookupError(f"{where}{term!r} is {len(nodes)} term(s) of {eq.tex_string!r}, not {occurrence}")
-            nodes = [nodes[occurrence - 1]]
-        under = set().union(*(st.subtree(n) for n in nodes))
-        return [k for k, it in enumerate(st.items) if it.node is not None and it.node in under]
-    return find
+    return functools.partial(_find_term, term, occurrence, site)
+
+
+def _find_term(term: str, occurrence: int | None, site, eq) -> list[int]:
+    st = eq._structure
+    nodes = term_nodes(st, eq.node.source, term)
+    where = f"{site[0]}:{site[1]}: " if site else ""
+    if not nodes:
+        raise LookupError(f"{where}no syntax node of {term!r} in {type(eq).__name__} {eq.tex_string!r}: a run of "
+                          "sibling terms is selected by TeX (select_tex)")
+    if occurrence is not None:
+        if not 1 <= occurrence <= len(nodes):
+            raise LookupError(f"{where}{term!r} is {len(nodes)} term(s) of {eq.tex_string!r}, not {occurrence}")
+        nodes = [nodes[occurrence - 1]]
+    under = set().union(*(st.subtree(n) for n in nodes))
+    return [k for k, it in enumerate(st.items) if it.node is not None and it.node in under]
 
 
 __all__ = ["SingleStringMathTex", "MathTex", "Tex", "term_nodes", "EM_PER_FONT_SIZE"]

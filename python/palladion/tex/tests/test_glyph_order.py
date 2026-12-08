@@ -302,3 +302,23 @@ def test_an_authors_edit_of_the_parts_wins_over_texs_order() -> None:
             assert [text(g.item.source) for g in eq.declare_glyphs()] == expected
             assert [text(g.item.source) for g in eq.family_members_with_points()] == expected
             assert [text(c.source_range) for c in eq.node.children if isinstance(c, Glyph)] == expected
+
+
+def test_a_selection_keeps_its_items_and_their_order_through_a_pickle_and_a_copy() -> None:
+    import pickle
+
+    src = r"\frac{a}{b}"
+    expected = [(6, 7), (0, 11), (9, 10)]  # numerator, bar, denominator
+    with using_measure_provider(RecordedStructure({src: fraction()})):
+        eq = MathTex(src)
+        lazy, resolved = eq.select_term(src), eq.select_tex(src)
+        assert [g.item.source for g in resolved] == expected
+        eq2, lazy2, resolved2 = pickle.loads(pickle.dumps((eq, lazy, resolved)))
+        assert [g.item.source for g in lazy2] == expected and [g.item.source for g in resolved2] == expected
+        assert all(g._equation is eq2 for g in lazy2) and eq2._structure.order == (0, 2, 1)
+        assert [g.item.source for g in eq2.declare_glyphs()] == expected
+        copied = eq.copy()
+        assert [g.item.source for g in copied[0]] == expected
+        assert [g.item.source for g in copied.declare_glyphs()] == expected
+        fresh = pickle.loads(pickle.dumps(MathTex(src)))  # never declared: asks again on load
+        assert [g.item.source for g in fresh[0]] == expected

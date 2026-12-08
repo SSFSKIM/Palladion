@@ -1,7 +1,7 @@
 Files comprising the Palladion Text fonts (a derived work of Latin Modern Roman 10
 under the GUST Font License; see README-PalladionText.txt):
 
-PalladionText-Regular.otf      the fonts
+PalladionText-Regular.otf      the fonts (Computer Modern's kerns, a narrowed middle dot)
 PalladionText-Bold.otf
 PalladionText-Italic.otf
 PalladionText-BoldItalic.otf
