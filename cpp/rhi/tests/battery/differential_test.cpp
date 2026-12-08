@@ -6,7 +6,8 @@
 // draw, the vertex stage, vertex fetch, the fragment stage and a resource table; copy-queue encoders; hand-off,
 // take-back and re-import; up to three submissions in flight and waits on them), run under derived synchronisation and
 // in oracle mode, every read's capture compared. Writers spin before they write, so a reader that does not wait finds
-// the old contents.
+// the old contents. The recordings write no timestamps: a timestamp orders all of its queue's later work after all of
+// its earlier work (rhi.h), which would hide the holes the generator exists to find (it hid the late upload on Metal).
 //
 // A fixed seed set runs in the battery; PALLADION_DIFFERENTIAL_SEEDS and PALLADION_DIFFERENTIAL_FIRST_SEED widen it
 // (the rhi-fuzz job). Each SyncMode::Mutation* reinstates one known hole of the derivation, and the fixed seeds must
@@ -668,8 +669,7 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed) {
     std::vector<SubmitSerial> serials;
     CommandEncoder* enc = nullptr;
     bool copyEncoder = false;
-    // No timestamps: a timestamp orders the queue's later work after its earlier work, which would hide the holes the
-    // differential exists to find.
+    // No timestamps (the file's header comment).
     const uint32_t pause = pauseAfterSubmit();
     for (size_t i = 0; i < script.size(); ++i) {
         const Step& st = script[i];

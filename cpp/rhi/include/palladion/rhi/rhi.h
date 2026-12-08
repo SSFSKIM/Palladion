@@ -514,13 +514,16 @@ public:
     // the device's timestamps of submissions not yet completed are at their bound (4096 on Vulkan; on Metal between
     // 3072 and 4096, its entries being reused a counter heap of 1024 at a time).
     // A submission that writes none records nothing for them. Each one orders the queue: the work after it waits for
-    // all the work before it, as it would not otherwise (on Metal also an encoder of its own).
+    // all the work before it, as it would not otherwise (on Metal it also ends the encoder's command buffer, and the
+    // next one waits on a queue event for the sample to be written). On Metal a device that writes timestamps holds 4
+    // of the process's 32 counter heaps: at most 8 such devices alive in a process.
     // Measured cost, against the same work without timestamps:
-    //   whole frame (a pair around each of pld-frame-measure's frames): on palladion-l4 (Vulkan) +0.1%, inside a
-    //     round-to-round spread of +-3%; on Metal not yet measured on a quiet machine (owed, from the mini);
-    //   a pair around each short pass (about 0.2 ms each): on Metal (an Apple M1 Max under other load) 16-19 us of
-    //     GPU time a timestamp, +16-20% over nine such passes;
-    //   frames in flight (three, a pair around each frame): on palladion-l4 +0.6%, the same as one in flight.
+    //   whole frame (a pair around each frame, one in flight): on palladion-l4 (Vulkan) +0.0% (f12) and +1.1%
+    //     (tm-mean), a frame pair via pld-frame-measure's own submissions (--frame-pair), which overstates a pair
+    //     inside the frame's encoder by two small submissions a frame; on Metal owed (from the mini);
+    //   a pair around each short pass (0.08 to 0.24 ms each): on Metal (an Apple M1 Max under other load) 14 to 21 us
+    //     of GPU time a timestamp, +17 to +40% over 9 or 30 such passes;
+    //   frames in flight (three, a pair around each frame, as above): on palladion-l4 +0.0% and +0.6%.
     virtual uint32_t writeTimestamp() = 0;
 
     // The native seam: a pass recorded with the backend's own API, which declares what it touches (null and an error

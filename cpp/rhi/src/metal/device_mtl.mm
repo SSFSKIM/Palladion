@@ -26,10 +26,14 @@
 //    duration, a 12 ms load in the third of three submissions in flight 5 ms. A queue barrier does not hold back a
 //    timestamp either, only the stages after it. So writeTimestamp records an encoder of its own: a queue barrier after
 //    every writer stage, a one-thread dispatch it holds back, a timestamp of that encoder, which waits for the
-//    encoder's dispatch, and a producer barrier that holds every later encoder until that dispatch is done. It is
-//    written once everything recorded and submitted before it has completed, and nothing recorded after it starts
-//    before then (without that barrier a render pass after a timestamp ran beside the compute pass before it, outside
-//    the pair). The timestamps live in kTimestampHeaps counter heaps of kHeapEntries per device, filled in turn: a
+//    encoder's dispatch. It is written once everything recorded and submitted before it has completed. Nothing
+//    recorded after it may start before the sample is written: Metal says an encoder's timestamp "doesn't delay any
+//    subsequent work" and assigns its write to no stage, so no barrier covers it (one after the dispatch held later
+//    encoders back only for the dispatch). The timestamp therefore ends its command buffer, and submit puts a queue
+//    event signal and wait after that command buffer: the signal follows "all GPU work prior to this point", the
+//    wait holds back "any future GPU work" (MTL4CommandQueue.h), so later work starts once the sample is written.
+//    Without any of this a render pass after a timestamp ran beside the compute pass before it, outside the pair. The
+//    timestamps live in kTimestampHeaps counter heaps of kHeapEntries per device, filled in turn: a
 //    process holds at most 32 counter heaps (macOS 27, any size), so a heap per encoder ran out with about 32
 //    submissions in flight, and Metal then reported errors. Metal allows invalidating a heap's entries only while no
 //    GPU work uses the heap (MTL4Counters.h, invalidateCounterRange), so a heap is invalidated, and filled again from
@@ -286,6 +290,14 @@ struct MtlEnc final : CommandEncoder {
     PassRules rules;
     std::vector<uint32_t> timestamps;  // their entries, heap * kHeapEntries + index, in writeTimestamp order
     uint32_t timestampCount = 0;
+    std::vector<id<MTL4CommandBuffer>> ended;  // command buffers a timestamp ended, in order, before `cmd`
+    std::vector<std::string> labels;           // the first passes' labels, for GPU errors
+    bool moreLabels = false;
+    void noteLabel(const char* label) {
+        if (!label || !*label || std::find(labels.begin(), labels.end(), label) != labels.end()) return;
+        if (labels.size() < 6) labels.emplace_back(label);
+        else moreLabels = true;
+    }
     std::vector<MtlTex*> handedOff;  // stamped with the serial at submit
     std::vector<MtlTex*> takenBack;  // reacquiring until submitted
 
@@ -326,6 +338,7 @@ struct MtlEnc final : CommandEncoder {
         if (!admitUses(errors(), uses, stateOf, label, false)) return nil;
         id<MTL4ComputeCommandEncoder> ce = [cmd computeCommandEncoder];
         ce.label = str(label);
+        noteLabel(label);
         barrier(ce, uses, MTLStageBlit);
         return ce;
     }
@@ -435,9 +448,17 @@ public:
     };
     TsHeap tsHeaps[kTimestampHeaps];
     uint32_t tsCurrent = 0;
+    id<MTLEvent> tsEvent;  // signalled and awaited on the queue after each command buffer a timestamp ends
+    uint64_t tsEventValue = 0;
     id<MTLComputePipelineState> tsWait;  // the one-thread dispatch a timestamp waits behind
     // The next free entry (heap * kHeapEntries + index), or ~0u with the error reported.
     uint32_t takeTimestamp();
+    id<MTL4CommandBuffer> takeCommandBuffer() {
+        if (freeCommandBuffers.empty()) return [device newCommandBuffer];
+        id<MTL4CommandBuffer> c = freeCommandBuffers.back();
+        freeCommandBuffers.pop_back();
+        return c;
+    }
     TimestampHistory timestamps;
 
     struct Upload {
@@ -491,11 +512,13 @@ public:
         // submission's, recycled, so they are kept until Metal's releases have been awaited, and released last here.
         __attribute__((objc_precise_lifetime)) id<MTL4CommandBuffer> abandonedCmd;
         __attribute__((objc_precise_lifetime)) id<MTL4CommandAllocator> abandonedAllocator;
+        __attribute__((objc_precise_lifetime)) NSArray* abandonedEnded;  // the command buffers its timestamps ended
         if (open) {
             open->closePass();
             [open->cmd endCommandBuffer];
             abandonedCmd = open->cmd;
             abandonedAllocator = open->allocator;
+            abandonedEnded = [NSArray arrayWithObjects:open->ended.data() count:open->ended.size()];
             delete open;
             open = nullptr;
         }
@@ -1346,12 +1369,7 @@ CommandEncoder* MtlDev::beginCommands(Queue queue) {
     } else {
         e->allocator = [device newCommandAllocator];
     }
-    if (!freeCommandBuffers.empty()) {
-        e->cmd = freeCommandBuffers.back();
-        freeCommandBuffers.pop_back();
-    } else {
-        e->cmd = [device newCommandBuffer];
-    }
+    e->cmd = takeCommandBuffer();
     [e->cmd beginCommandBufferWithAllocator:e->allocator];
     open = e;
     return e;
@@ -1370,8 +1388,7 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
     }
     [e->cmd endCommandBuffer];
     const SubmitSerial serial = ++lastSerial;
-    id<MTL4CommandBuffer> cmds[2];
-    NSUInteger count = 0;
+    std::vector<id<MTL4CommandBuffer>> cmds;  // the next commit's
     id<MTL4CommandAllocator> uploadAllocator = nil;
     if (!uploads.empty()) {
         if (!freeAllocators.empty()) {
@@ -1444,7 +1461,7 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
         uploads.clear();
         uploadBatch = 0;
         uploadSync = {};
-        cmds[count++] = uc;
+        cmds.push_back(uc);
         freeCommandBuffers.push_back(uc);
         for (Chunk& c : chunks) {
             c.serial = serial;
@@ -1452,25 +1469,47 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
         }
         chunks.clear();
     }
-    cmds[count++] = e->cmd;
     if (residencyDirty) {
         [residency commit];
         residencyDirty = false;
     }
-    MTL4CommitOptions* opts = [MTL4CommitOptions new];
-    std::shared_ptr<Feedback> fbState = feedback;  // the handler's own reference: it may outlive the device
-    [opts addFeedbackHandler:^(id<MTL4CommitFeedback> fb) {
-      @autoreleasepool {  // on Metal's thread, which has none: fb.error is autoreleased
-          {
-              std::lock_guard lock(fbState->mutex);
-              if (NSError* error = fb.error) fbState->gpuErrors.emplace_back(error.localizedDescription.UTF8String);
-              fbState->early.insert(serial);
-              while (fbState->early.erase(fbState->through + 1)) ++fbState->through;
+    std::string what = "submission " + std::to_string(serial);
+    for (size_t i = 0; i < e->labels.size(); ++i) what += (i ? ", " : " (passes ") + e->labels[i];
+    if (!e->labels.empty()) what += e->moreLabels ? ", ...)" : ")";
+    auto commit = [&](bool last) {
+        // The block's own copies (it captures a C++ reference as a reference): it may outlive the device.
+        std::shared_ptr<Feedback> fbState = feedback;
+        const std::string about = what;
+        const SubmitSerial ser = serial;
+        MTL4CommitOptions* opts = [MTL4CommitOptions new];
+        [opts addFeedbackHandler:^(id<MTL4CommitFeedback> fb) {
+          @autoreleasepool {  // on Metal's thread, which has none: fb.error is autoreleased
+              {
+                  std::lock_guard lock(fbState->mutex);
+                  if (NSError* error = fb.error)
+                      fbState->gpuErrors.emplace_back(about + ": " + error.localizedDescription.UTF8String);
+                  if (last) {
+                      fbState->early.insert(ser);
+                      while (fbState->early.erase(fbState->through + 1)) ++fbState->through;
+                  }
+              }
+              if (last) fbState->cv.notify_all();
           }
-          fbState->cv.notify_all();
-      }
-    }];
-    [queue commit:cmds count:count options:opts];
+        }];
+        [queue commit:cmds.data() count:cmds.size() options:opts];
+        cmds.clear();
+    };
+    // Each command buffer a timestamp ended: nothing after it starts before its sample is written (header comment).
+    for (id<MTL4CommandBuffer> c : e->ended) {
+        cmds.push_back(c);
+        commit(false);
+        if (!tsEvent) tsEvent = [device newEvent];
+        [queue signalEvent:tsEvent value:++tsEventValue];
+        [queue waitForEvent:tsEvent value:tsEventValue];
+        freeCommandBuffers.push_back(c);
+    }
+    cmds.push_back(e->cmd);
+    commit(true);
     [queue signalEvent:event value:serial];
     pending.push_back({serial, e->allocator, uploadAllocator, std::move(e->timestamps)});
     for (MtlTex* t : e->handedOff) t->sync.heldFrom = serial;
@@ -1640,6 +1679,7 @@ RenderPass* MtlEnc::beginRenderPass(const RenderPassDesc& d) {
     }
     rp.re = [cmd renderCommandEncoderWithDescriptor:pd];
     rp.re.label = str(d.label);
+    noteLabel(d.label);
     rp.pipe = nullptr;
     rp.indexAddress = 0;
     barrier(rp.re, uses, MTLStageVertex | MTLStageFragment);
@@ -1668,6 +1708,7 @@ ComputePass* MtlEnc::beginComputePass(const ComputePassDesc& d) {
     markTablesPending(d.bindGroups, kStageCompute);
     cp.ce = [cmd computeCommandEncoder];
     cp.ce.label = str(d.label);
+    noteLabel(d.label);
     cp.pipe = nullptr;
     barrier(cp.ce, uses, MTLStageDispatch);
     cp.table = table;
@@ -1732,9 +1773,9 @@ uint32_t MtlDev::takeTimestamp() {
         const uint32_t next = (tsCurrent + 1) % kTimestampHeaps;
         if (tsHeaps[next].live) collect();
         if (tsHeaps[next].live) {
-            errors.report("writeTimestamp: more than %u timestamps in flight (heap %u of %u still in use)",
-                          kTimestampHeaps * kHeapEntries - kHeapEntries + tsHeaps[tsCurrent].live, next,
-                          kTimestampHeaps);
+            errors.report("writeTimestamp: too many timestamps in flight: the next counter heap (%u of %u, %u entries)"
+                          " still holds %u of submissions not yet completed",
+                          next, kTimestampHeaps, kHeapEntries, tsHeaps[next].live);
             return ~0u;
         }
         tsCurrent = next;
@@ -1747,8 +1788,10 @@ uint32_t MtlDev::takeTimestamp() {
         hd.type = MTL4CounterHeapTypeTimestamp;
         hd.count = kHeapEntries;
         h.heap = [device newCounterHeapWithDescriptor:hd error:&err];
-        if (!h.heap) {  // the process's 32 counter heaps are taken (the file's header comment)
-            errors.report("writeTimestamp: counter heap: %s", err ? err.localizedDescription.UTF8String : "failed");
+        if (!h.heap) {
+            errors.report("writeTimestamp: counter heap: %s (a process holds at most 32 counter heaps, %u per device"
+                          " that writes timestamps, so at most %u such devices alive)",
+                          err ? err.localizedDescription.UTF8String : "failed", kTimestampHeaps, 32 / kTimestampHeaps);
             return ~0u;
         }
         [h.heap invalidateCounterRange:NSMakeRange(0, kHeapEntries)];
@@ -1772,8 +1815,12 @@ uint32_t MtlEnc::writeTimestamp() {
     [ce writeTimestampWithGranularity:MTL4TimestampGranularityPrecise
                              intoHeap:dev->tsHeaps[entry / kHeapEntries].heap
                               atIndex:entry % kHeapEntries];
-    [ce barrierAfterStages:MTLStageDispatch beforeQueueStages:MTLStageAll visibilityOptions:MTL4VisibilityOptionNone];
     [ce endEncoding];
+    // The command buffer ends here; submit holds later work behind its completion (the file's header comment).
+    [cmd endCommandBuffer];
+    ended.push_back(cmd);
+    cmd = dev->takeCommandBuffer();
+    [cmd beginCommandBufferWithAllocator:allocator];
     return timestampCount++;
 }
 
@@ -1783,6 +1830,7 @@ NativePass* MtlEnc::beginNativePass(const NativePassDesc& d) {
     if (!appendNativeUses(errors(), uses, d, true) || !admitUses(errors(), uses, stateOf, d.label, false))
         return nullptr;
     rules.beginNative(d);
+    noteLabel(d.label);
     // The oracle waits before every stage a native pass can use.
     np.barrier = plan(uses, MTLStageVertex | MTLStageFragment | MTLStageTile | MTLStageDispatch | MTLStageBlit);
     np.enc = this;

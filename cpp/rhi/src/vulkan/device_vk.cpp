@@ -687,7 +687,17 @@ public:
         wi.pSemaphores = sems;
         wi.pValues = vals;
         const VkResult r = vkWaitSemaphores(dev, &wi, timeoutNs);
-        if (r != VK_SUCCESS && r != VK_TIMEOUT) VK_CHECK(r);
+        if (r != VK_SUCCESS && r != VK_TIMEOUT) {
+            // Name the submission (a lost device's first incomplete one is the likely cause): what each queue
+            // completed, as far as the driver still reports it.
+            std::string what = "vkWaitSemaphores, waiting for submission " + std::to_string(s);
+            for (uint32_t q = 0; q < kQueues; ++q) {
+                uint64_t done = 0;
+                if (queues[q].timeline && vkGetSemaphoreCounterValue(dev, queues[q].timeline, &done) == VK_SUCCESS)
+                    what += std::string(q ? ", copy" : ", main") + " queue completed through " + std::to_string(done);
+            }
+            vkAbort(what.c_str(), r);
+        }
         return r == VK_SUCCESS;
     }
     void wait(SubmitSerial s) override {

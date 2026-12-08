@@ -14,6 +14,7 @@
 
 #ifdef __APPLE__
 #include "gate.h"
+#include "pass_start.h"
 #endif
 
 #include <algorithm>
@@ -198,7 +199,7 @@ uint64_t median(std::vector<uint64_t> v) {
 TEST_F(Timing, ATimestampPairBracketsTheLoadBetweenThem) {
     const uint32_t c = calibrate();
     ASSERT_NE(c, 0u);
-    uint32_t n = 4 * c;
+    uint32_t n = std::min(4 * c, kMaxLoad / 16);  // at least c (kCalibrationLimit), and 16 n within the bound
     uint64_t t0 = 0, t1 = 0, t16 = 0;
     // Under validation, or with another process's GPU work time-sliced between its two encoders, an empty pair reads
     // up to about 1 ms, so the load grows until it reads well above that.
@@ -260,6 +261,47 @@ TEST_F(Timing, ATimestampPairBracketsIndependentWorkAfterIt) {
                 << "series " << round << ": the render load after a compute load reads " << t[k].ns()
                 << " ns, alone " << own;
     }
+}
+
+// A timestamp precedes the work recorded after it, on the GPU's own clock: a pass recorded right after a timestamp
+// starts no earlier than the timestamp, after a compute load and after the pair around a shorter one (Metal only: the
+// pass's start is a native render pass's own timestamp, pass_start.h). A barrier after the timestamp's own dispatch did
+// not show the gap here, but Metal promises no stage for the sample; without anything after the timestamp, the pass
+// after it started before it in 75 to 100% of submissions, by up to 2 ms.
+TEST_F(Timing, ATimestampPrecedesTheWorkAfterIt) {
+#ifdef __APPLE__
+    PassStart starts(dev());
+    if (!starts.ok()) GTEST_SKIP() << "Metal only (a native pass's own timestamp)";
+    const uint32_t n = calibrate();
+    ASSERT_NE(n, 0u);
+    groupFor(n / 4);
+    int64_t least = INT64_MAX;
+    for (int k = 0; k < 16; ++k) {
+        CommandEncoder* enc = dev().beginCommands();
+        compute(enc, n);
+        ASSERT_EQ(enc->writeTimestamp(), 0u);
+        const uint32_t b = starts.record(enc);
+        compute(enc, n / 4);
+        ASSERT_EQ(enc->writeTimestamp(), 1u);
+        const uint32_t d = starts.record(enc);
+        ASSERT_TRUE(b != ~0u && d != ~0u);
+        const SubmitSerial s = dev().submit(enc);
+        dev().wait(s);
+        uint64_t ts[2] = {};
+        ASSERT_TRUE(dev().readTimestamps(s, ts));
+        const std::vector<uint64_t> p = starts.read();
+        ASSERT_TRUE(p[b] && p[d]) << "a pass's start was not written";
+        EXPECT_GE(p[b], ts[0]) << "submission " << k << ": the pass after the opening timestamp started "
+                               << ts[0] - p[b] << " ns before it";
+        EXPECT_GE(p[d], ts[1]) << "submission " << k << ": the pass after the closing timestamp started "
+                               << ts[1] - p[d] << " ns before it";
+        least = std::min({least, int64_t(p[b]) - int64_t(ts[0]), int64_t(p[d]) - int64_t(ts[1])});
+        starts.reset();
+    }
+    recordObservation("timing.pass-after-timestamp-least-ns", std::to_string(least));
+#else
+    GTEST_SKIP() << "Metal only (a native pass's own timestamp)";
+#endif
 }
 
 // More submissions in flight than a process has counter heaps (32 on Metal), each writing timestamps: every one is

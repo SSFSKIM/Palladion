@@ -13,8 +13,8 @@ add_executable(pld_rhi_battery
 # Vulkan structures are initialised as {sType} with the rest zeroed.
 set_source_files_properties(variants_vk.cpp handoff_test.cpp PROPERTIES COMPILE_OPTIONS "-Wno-missing-field-initializers")
 if(APPLE)
-  target_sources(pld_rhi_battery PRIVATE variants_mtl.mm gate_mtl.mm)
-  set_source_files_properties(variants_mtl.mm gate_mtl.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_sources(pld_rhi_battery PRIVATE variants_mtl.mm gate_mtl.mm pass_start_mtl.mm)
+  set_source_files_properties(variants_mtl.mm gate_mtl.mm pass_start_mtl.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
   target_link_libraries(pld_rhi_battery PRIVATE "-framework CoreVideo" "-framework IOSurface" "-framework CoreFoundation")
 endif()
 target_compile_options(pld_rhi_battery PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
