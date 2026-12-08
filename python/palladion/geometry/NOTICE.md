@@ -14,8 +14,14 @@ texts are beside this file: `MANIM-LICENSE.txt` (3Blue1Brown LLC) and
 | `frame.py` | `manim/mobject/frame.py` | `FullScreenRectangle` reads the theme's frame height |
 | `_space.py` | `manim/utils/space_ops.py`, `manim/utils/iterables.py` | Only the helpers the shapes use |
 | `labeled.py`, `_polylabel.py` | `manim/mobject/geometry/labeled.py`, `manim/utils/polylabel.py` | Labels are typeset nodes measured by a provider |
-| `brace.py` | `manim/mobject/svg/brace.py`, the path conversion of `manim/mobject/svg/svg_mobject.py` | The brace's SVG path template is Manim's, read by a parser of the commands it uses, without `svgelements` |
+| `brace.py` | `manim/mobject/svg/brace.py`, the path conversion of `manim/mobject/svg/svg_mobject.py` | The brace's SVG path template is Manim's, read by a parser of the commands it uses, ported from `svgelements` (below) |
 | `_qhull.py` | `manim/utils/qhull.py` | The first simplex is drawn from extreme points, where Manim draws it at random unseeded; insertion-ordered containers replace sets, whose order follows the process's hash seed; so `ConvexHull`'s cycle runs counter-clockwise from its lexicographically smallest vertex on every run, the outcome Manim gives most often |
+
+`brace.py`'s path reader also ports, from `svgelements` 1.9.6 (MIT, Copyright (c) 2019
+meerk40t; licence text beside this file as `SVGELEMENTS-LICENSE.txt`), the lexical
+patterns of `SVGLexicalParser` and its building of a path from the relative `m`, `c`, `h`,
+`v` and `z` commands: only the commands Manim's brace template uses, and segments
+become Palladion's cubic curves directly rather than svgelements' segment objects.
 
 The arithmetic is Manim's, operation for operation, so the control points equal those
 of the pinned release (goldens `tests/parity/goldens/v4_*.json`).

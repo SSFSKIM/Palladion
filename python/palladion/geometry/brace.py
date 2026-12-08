@@ -6,7 +6,8 @@ directory, NOTICE.md), with the path conversion of `VMobjectFromSVGPath`
 from Manim's SVG path template, whose two straight runs are set to the length that
 makes the brace as wide as its target times `sharpness`; the path is read here by a
 parser of the commands the template uses, ported from `svgelements` 1.9.6 (the parser
-Manim reads it with): relative coordinates become absolute by adding the current
+Manim reads it with; MIT, its licence beside this file as `SVGELEMENTS-LICENSE.txt`,
+NOTICE.md): relative coordinates become absolute by adding the current
 point, as it adds them. Each segment becomes one cubic curve as Manim converts it
 (a straight segment with its handles at thirds, and a closing line where the path
 does not end at its start). The brace is then flipped, stretched to the target's width
