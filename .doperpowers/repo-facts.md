@@ -122,7 +122,8 @@ requirements and never relaxes a plan.
   not a job.
 - A timed job runs under `tools/measure <command>`, which serialises Palladion's own timed runs on
   that machine and nothing else (other projects take their own locks), and records the load average
-  beside its rows.
+  beside its rows. Calls do not nest: a script that holds it across a matrix runs the benchmarks
+  directly.
 
 ## Landing
 

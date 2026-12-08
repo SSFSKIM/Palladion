@@ -10,7 +10,9 @@ The script runs under the machine's measurement lock (tools/measure) and the loa
 recorded beside it. With --profile (Linux), each build is also sampled at 1 and 8
 steps by perf/tools/profile's SIGPROF sampler and the time split by category.
 
-    The lock is taken inside, through tools/measure. From a checkout root, inside tools/env:
+    The lock is taken inside: the invocation below runs its timed part (`--timed`, the inner
+    entry) under tools/measure, which alone decides about the lock. From a checkout root, inside
+    tools/env:
     python3 perf/workloads/static_paths/measure.py \\
         --pld-ir before=<old pld-ir> --pld-ir after=build/release/cpp/ir/pld-ir [--profile]
 """
@@ -86,12 +88,11 @@ def main() -> int:
     ap.add_argument("--frames", type=int, default=0, help="F (default: 40 at 8 steps on 10^4 paths, else 120)")
     ap.add_argument("--runs", type=int, default=5)
     ap.add_argument("--profile", action="store_true")
+    ap.add_argument("--timed", action="store_true", help="the inner entry, which tools/measure runs; not for direct use")
     a = ap.parse_args()
-    # The whole script runs under the machine's measurement lock (tools/measure, which serialises
-    # Palladion's own timed runs and sets PALLADION_MEASURE_LOCKED to the file it holds).
-    if not os.environ.get("PALLADION_MEASURE_LOCKED"):
+    if not a.timed:  # the outer invocation: the timed part under the machine's measurement lock
         measure = str(Path(__file__).resolve().parents[3] / "tools" / "measure")
-        os.execv(measure, [measure, sys.executable, *sys.argv])
+        os.execv(measure, [measure, sys.executable, *sys.argv, "--timed"])
     builds = dict(x.split("=", 1) for x in a.pld_ir)
     with tempfile.TemporaryDirectory() as d:
         tmp = Path(d)
@@ -117,7 +118,7 @@ def main() -> int:
                     print(json.dumps(row), flush=True)
         load_after = os.getloadavg()
     print(json.dumps({"loadavg_before": load_before, "loadavg_after": load_after, "cpus": os.cpu_count(),
-                      "lock": os.environ["PALLADION_MEASURE_LOCKED"]}))
+                      "lock": os.environ.get("PALLADION_MEASURE_LOCK_FILE")}))
     return 0
 
 
