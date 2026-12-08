@@ -635,8 +635,8 @@ class Flex(_Container):
         super().__init__(*children, **kw)
         self.direction, self.wrap = self.DIRECTIONS[direction], bool(wrap)
         self.align, self.justify = self.ALIGN[align], self.JUSTIFY[justify]
-        self.gap = coerce(gap, 1, "Flex.gap")
-        self.padding = coerce(padding, 1, "Flex.padding")
+        self.gap = _length(gap, "Flex.gap")
+        self.padding = _length(padding, "Flex.padding")
         self.set_layout(width=width, height=height)
 
 
@@ -679,8 +679,8 @@ class Grid(_Container):
                  justify_items=None, **kw):
         super().__init__(*children, **kw)
         self.columns, self.rows = int(columns), int(rows)
-        self.column_gap = coerce(column_gap, 1, "Grid.column_gap")
-        self.row_gap = coerce(row_gap, 1, "Grid.row_gap")
+        self.column_gap = _length(column_gap, "Grid.column_gap")
+        self.row_gap = _length(row_gap, "Grid.row_gap")
         self.align = self.justify_items = None  # unwritten: the schema's default, start
         aligned = {k: v for k, v in (("align", align), ("justify_items", justify_items)) if v is not None}
         self.set_layout(width=width, height=height, padding=padding, column_tracks=column_tracks,

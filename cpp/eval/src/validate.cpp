@@ -464,17 +464,13 @@ bool is_container(const schema::Node& n) {
 std::uint16_t field_id(const reflection::Object& o, std::string_view name) { return field_named(o, name)->id(); }
 
 /// FromCurrent, valid only as a Tween's from (package.fbs), in a Value member of a layout table that `named`
-/// says, except the members a container had before V8 (`base`: on a node they are left as they were).
+/// says. The members a container had before V8 (gap, padding, the grid's gaps) are refused too: a package
+/// that built with one there before is refused now.
 template <class Named, class Fail>
-void check_from_current(const reflection::Object& o, const flatbuffers::Table& t, bool base, Named&& named,
-                        Fail&& fail) {
-  static const std::vector<std::string_view> before_v8 = {"FlexContainer.gap", "FlexContainer.padding",
-                                                          "GridContainer.column_gap", "GridContainer.row_gap"};
+void check_from_current(const reflection::Object& o, const flatbuffers::Table& t, Named&& named, Fail&& fail) {
   for (const reflection::Field* f : ir::fields_by_id(o)) {
-    const std::string member = std::string(short_name(o)) + "." + f->name()->str();
     if (!named(f->id()) || value_type(o, *f, t) != schema::Value::FromCurrent) continue;
-    if (base && std::find(before_v8.begin(), before_v8.end(), member) != before_v8.end()) continue;
-    fail(member + " is from_current(), valid only as an absolute Tween's from");
+    fail(std::string(short_name(o)) + "." + f->name()->str() + " is from_current(), valid only as an absolute Tween's from");
   }
 }
 
@@ -559,7 +555,7 @@ void check_set(const schema::ScenePackage& pkg, const schema::LayoutPose& pose, 
   for (const reflection::Field* f : ir::fields_by_id(o))
     if (f->type()->base_type() != reflection::UType && !named(f->id()) && holds(o, *f, state))
       fail("its state holds " + kind(expected) + "." + f->name()->str() + ", which its fields do not name");
-  check_from_current(o, state, false, named, fail);
+  check_from_current(o, state, named, fail);
   if (const auto* g = set.state_as_GridContainer()) check_grid(*g, named, fail);
   if (const auto* item = set.state_as_LayoutItem()) check_item(*item, is_container(n), named, fail);
 }
@@ -590,15 +586,15 @@ bool check_layout(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     const schema::Node& n = *nodes->Get(i);
     const auto fail = [&](const std::string& why) { at(i, nullptr, "node " + std::to_string(i) + ": " + why); };
     if (const auto* f = n.kind_as_FlexContainer())
-      check_from_current(ir::object_of<schema::FlexContainer>(), *reinterpret_cast<const flatbuffers::Table*>(f), true,
+      check_from_current(ir::object_of<schema::FlexContainer>(), *reinterpret_cast<const flatbuffers::Table*>(f),
                          all, fail);
     if (const auto* g = n.kind_as_GridContainer()) {
-      check_from_current(ir::object_of<schema::GridContainer>(), *reinterpret_cast<const flatbuffers::Table*>(g), true,
+      check_from_current(ir::object_of<schema::GridContainer>(), *reinterpret_cast<const flatbuffers::Table*>(g),
                          all, fail);
       check_grid(*g, all, fail);
     }
     if (const auto* item = n.layout_item()) {
-      check_from_current(ir::object_of<schema::LayoutItem>(), *reinterpret_cast<const flatbuffers::Table*>(item), true,
+      check_from_current(ir::object_of<schema::LayoutItem>(), *reinterpret_cast<const flatbuffers::Table*>(item),
                          all, fail);
       check_item(*item, is_container(n), all, fail);
     }

@@ -201,9 +201,12 @@ def test_wrong_container_members_are_refused() -> None:
         with pytest.raises(ValueError, match="GridTrack"):
             GridTrack(sizing, v)
     assert GridTrack("fixed", 0).value == 0.0 and GridTrack("min_content").value == 0.0
-    # FROM_CURRENT is a clip's start, never a layout value (a base member's constructor keyword is as it was).
+    # FROM_CURRENT is a clip's start, never a layout value: the members containers had before (gap, padding,
+    # the grid's gaps) refuse it in their constructor keywords too.
     for make in (lambda: Flex(width=FROM_CURRENT), lambda: Grid(columns=1, padding=FROM_CURRENT),
-                 lambda: Flex().set_layout(gap=FROM_CURRENT), lambda: Path(*SQUARE).set_layout_item(basis=FROM_CURRENT)):
+                 lambda: Flex().set_layout(gap=FROM_CURRENT), lambda: Path(*SQUARE).set_layout_item(basis=FROM_CURRENT),
+                 lambda: Flex(gap=FROM_CURRENT), lambda: Flex(padding=FROM_CURRENT),
+                 lambda: Grid(columns=1, column_gap=FROM_CURRENT), lambda: Grid(columns=1, row_gap=FROM_CURRENT)):
         with pytest.raises(TypeError, match="FROM_CURRENT"):
             make()
 

@@ -737,8 +737,9 @@ TEST(Layout, ASetsStateHoldsOnlyTheMembersItNames) {
   }
 }
 
-/// FromCurrent is valid only as a Tween's from: refused in V8's Value members on a node and in any Value a
-/// set's state holds. The base members on a node (gap, padding, the grid's gaps) are left as they were.
+/// FromCurrent is valid only as a Tween's from: refused in every Value member of a layout table on a node,
+/// the members containers had before V8 included (a package that built with one there is refused now), and
+/// in any Value a set's state holds.
 TEST(Layout, FromCurrentIsNoLayoutValue) {
   LayoutPkg p;
   auto from_current = [] {
@@ -749,13 +750,20 @@ TEST(Layout, FromCurrentIsNoLayoutValue) {
   p.flex(1).width = from_current();
   p.grid().padding = from_current();
   p.item(2).basis = from_current();
-  p.flex(3).gap = from_current();  // a base member on a node: not this check's
+  p.flex(3).gap = from_current();
+  p.flex(3).padding = from_current();
+  p.grid().column_gap = from_current();
+  p.grid().row_gap = from_current();
   S::FlexContainerT state;
   state.gap = from_current();
   p.set(p.pose(1), 1, std::move(state), {5});
   const std::vector<std::string> m = messages(p.validate(), "PACKAGE_INVALID");
-  EXPECT_EQ(m.size(), 4u);
+  EXPECT_EQ(m.size(), 8u);
   EXPECT_TRUE(has(m, "node 1: FlexContainer.width is from_current(), valid only as an absolute Tween's from"));
+  EXPECT_TRUE(has(m, "node 3: FlexContainer.gap is from_current()"));
+  EXPECT_TRUE(has(m, "node 3: FlexContainer.padding is from_current()"));
+  EXPECT_TRUE(has(m, "node 4: GridContainer.column_gap is from_current()"));
+  EXPECT_TRUE(has(m, "node 4: GridContainer.row_gap is from_current()"));
   EXPECT_TRUE(has(m, "node 4: GridContainer.padding is from_current()"));
   EXPECT_TRUE(has(m, "node 2: LayoutItem.basis is from_current()"));
   EXPECT_TRUE(has(m, "layout_poses[0].sets[0]: FlexContainer.gap is from_current()"));
