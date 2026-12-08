@@ -684,6 +684,16 @@ void SceneEvaluator::Impl::in_state(const TrackEval& tr, const ClipEval& c, Memo
   if (kind == Memo::Kind::Capture && c.kind == S::ClipContent::WarpClip) lease.touch(tr.node);
 }
 
+void SceneEvaluator::Impl::recycle(std::shared_ptr<SharedState> st) const {
+  // A state no longer kept, once no computation holds it: its scene back to the
+  // free list.
+  if (st.use_count() != 1 || !st->scene) return;
+  std::vector<std::uint32_t> touched;
+  for (std::size_t s = 0; s < st->done.size(); ++s)
+    if (st->done[s]) touched.push_back(order[s].node);
+  Lease::give(*this, std::move(st->scene), touched);
+}
+
 const Vec4& SceneEvaluator::Impl::start_of(const TrackEval& tr, const ClipEval& c) const {
   if (!c.memo) return c.start_value;
   ensure(memo_of(tr, c, Memo::Kind::Start));
