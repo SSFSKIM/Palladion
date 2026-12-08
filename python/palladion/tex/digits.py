@@ -288,12 +288,16 @@ def digit(ops, n, q: int):
 
 class View:
     """What a number shows, from `(N, minus)`: the range mark, the sign, and each
-    slot's digit (NONE when the slot does not show)."""
+    slot's digit (NONE when the slot does not show). `valid` is false for a NaN value,
+    which shows nothing: it is masked before any digit is taken."""
 
     def __init__(self, ops, n, minus, fmt: NumberFormat):
         self.ops, self.fmt = ops, fmt
+        self.valid = ops.eq(n, n)
+        n = ops.sel(self.valid, n, 0.0)
         top = 10.0 ** (fmt.int_slots + fmt.places)
         over = ops.le(top, n)
+        above = ops.and_(over, ops.not_(minus))  # the direction, before a sign is suppressed
         if fmt.negatives:
             below = ops.and_(over, minus)
             self.n = ops.sel(over, top - 1.0, n)
@@ -301,16 +305,16 @@ class View:
             below = minus
             self.n = ops.sel(minus, 0.0, ops.sel(over, top - 1.0, n))
             minus = False
-        above = ops.and_(over, ops.not_(minus))
         self.mark = ops.sel(above, ABOVE, ops.sel(below, BELOW, NONE))
-        self.sign = ops.sel(minus, MINUS, PLUS if fmt.include_sign else NONE)
+        self.sign = ops.sel(self.valid, ops.sel(minus, MINUS, PLUS if fmt.include_sign else NONE), NONE)
 
     def shown(self, slot: Slot):
-        return True if slot.always else self.ops.le(10.0 ** slot.q, self.n)
+        if slot.always:
+            return self.valid
+        return self.ops.and_(self.valid, self.ops.le(10.0 ** slot.q, self.n))
 
     def digit(self, slot: Slot):
-        d = digit(self.ops, self.n, slot.q)
-        return d if slot.always else self.ops.sel(self.shown(slot), d, NONE)
+        return self.ops.sel(self.shown(slot), digit(self.ops, self.n, slot.q), NONE)
 
 
 def num_string(value: float, fmt: NumberFormat) -> str:
@@ -325,7 +329,7 @@ def num_string(value: float, fmt: NumberFormat) -> str:
             out += str(int(d))
             if s.separator_after:
                 out += ","
-        if s.point_after:
+        if s.point_after and v.valid:
             out += "."
     return out
 

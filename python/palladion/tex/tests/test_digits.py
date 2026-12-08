@@ -95,3 +95,16 @@ def test_the_expression_remainder_is_k1gs_mod() -> None:
     else:
         assert isinstance(EXPRESSIONS.mod(time(), 10.0), Expr)
     assert EXPRESSIONS.mod(17.0, 10.0) == 7.0  # numbers fold to C's fmod
+
+
+def test_below_the_range_without_negatives_is_below_however_far() -> None:
+    """The direction is decided before the sign is suppressed: a value far below shows
+    `<0.00`, not `>`."""
+    unsigned = NumberFormat(int_slots=3, negatives=False)
+    for v in (-1234, -999.996, float("-inf")):
+        assert num_string(v, unsigned) == "<0.00", v
+
+
+def test_nan_shows_nothing() -> None:
+    for fmt in (NumberFormat(), NumberFormat(places=0, include_sign=True), NumberFormat(negatives=False)):
+        assert num_string(float("nan"), fmt) == ""

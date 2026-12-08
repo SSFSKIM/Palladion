@@ -34,7 +34,11 @@ between two. The registers, in evaluation order:
 - `Rl` = (the line's left end, its common bottom), in the number's coordinates.
 
 The range mark (`>` or `<`, outside the declared slots) is an arranged glyph before
-the sign, as a character of the string would be.
+the sign, as a character of the string would be. A NaN value shows nothing.
+
+Recorded and not fixed: with a negative `digit_buff_per_font_unit` the glyphs overlap,
+and the centring here is on the cursor's extent, not on the ink's extrema as Manim's
+box is (0.02 apart in the review's case).
 """
 
 from __future__ import annotations
@@ -91,7 +95,7 @@ def lay_out(ops, value, fmt: NumberFormat, boxes: dict, *, buff: float, unit_gap
     n, minus = rounded(ops, value, fmt.places)
     n, minus = store("R0", n, ops.sel(minus, 1.0, 0.0))  # a register holds numbers
     view = View(ops, n, ops.lt(0.5, minus), fmt)
-    mark, sign = view.mark, view.sign
+    mark, sign, valid = view.mark, view.sign, view.valid  # a NaN value shows nothing
     mark_w = sel(eq(mark, ABOVE), w(">") + buff, sel(eq(mark, BELOW), w("<") + buff, 0.0))
     sign_w = sel(eq(sign, MINUS), w("-") + buff, sel(eq(sign, PLUS), w("+") + buff, 0.0))
 
@@ -105,27 +109,23 @@ def lay_out(ops, value, fmt: NumberFormat, boxes: dict, *, buff: float, unit_gap
             if prev.separator_after:
                 before = add(before, sel(le(0.0, pd), w(",") + buff, 0.0))
             if prev.point_after:
-                before = add(before, w(".") + buff)
+                before = add(before, sel(valid, w(".") + buff, 0.0))
         d = view.digit(s)
         step = add(ops.lookup(d, digit_w), buff)
-        after = add(before, step if s.always else sel(le(0.0, d), step, 0.0))
+        after = add(before, sel(le(0.0, d), step, 0.0))
         d, after = store(f"S{i}", d, after)
         reads.append((d, after, before))
 
     dots_x = reads[-1][1]
-    end = add(dots_x, w("dots") + buff) if fmt.show_ellipsis else dots_x
-    line_w = ops.sub(end, buff)
+    end = add(dots_x, sel(valid, w("dots") + buff, 0.0)) if fmt.show_ellipsis else dots_x
+    line_w = sel(valid, ops.sub(end, buff), 0.0)
     unit_x = add(line_w, unit_gap) if fmt.unit is not None else None
-    width = add(unit_x, w("unit")) if unit_x is not None else line_w
-
-    def shown_h(shown, height):
-        return height if shown is True else sel(shown, height, 0.0)
+    width = sel(valid, add(unit_x, w("unit")), line_w) if unit_x is not None else line_w
 
     tall = [sel(eq(mark, ABOVE), h(">"), sel(eq(mark, BELOW), h("<"), 0.0)), sel(eq(sign, PLUS), h("+"), 0.0)]
-    tall += [shown_h(True if s.always else le(0.0, d), ops.lookup(d, digit_h)) for s, (d, _, _) in zip(slots, reads)]
-    tall += [h(".")] if fmt.places > 0 else []
-    tall += [h("dots")] if fmt.show_ellipsis else []
-    tall += [h("unit")] if fmt.unit is not None else []
+    tall += [sel(le(0.0, d), ops.lookup(d, digit_h), 0.0) for d, _, _ in reads]
+    tall += [sel(valid, h(g), 0.0) for g, on in ((".", fmt.places > 0), ("dots", fmt.show_ellipsis),
+                                                 ("unit", fmt.unit is not None)) if on]
     unmoved = tall[0]
     for t in tall[1:]:
         unmoved = ops.max(unmoved, t)
@@ -155,16 +155,16 @@ def lay_out(ops, value, fmt: NumberFormat, boxes: dict, *, buff: float, unit_gap
               Placed("sign", -1, sign, ops.not_(eq(sign, NONE)), add(left, mark_w),
                      sel(minus_on, add(bottom, minus_low), bottom))]
     for i, (s, (d, after, before)) in enumerate(zip(slots, reads)):
-        placed.append(Placed("digit", i, d, True if s.always else le(0.0, d), add(left, before), bottom))
+        placed.append(Placed("digit", i, d, le(0.0, d), add(left, before), bottom))
         if s.separator_after:
             placed.append(Placed("separator", i, None, le(0.0, d), add(left, after), add(bottom, -h(",") / 2)))
         if s.point_after:
-            placed.append(Placed("point", i, None, True, add(left, after), bottom))
+            placed.append(Placed("point", i, None, valid, add(left, after), bottom))
     if fmt.show_ellipsis:
-        placed.append(Placed("dots", -1, None, True, add(left, dots_x), bottom))
+        placed.append(Placed("dots", -1, None, valid, add(left, dots_x), bottom))
     if fmt.unit is not None:
         raise_to = add(bottom, ops.sub(high, h("unit"))) if fmt.unit_raised else bottom
-        placed.append(Placed("unit", -1, None, True, add(left, unit_x), raise_to))
+        placed.append(Placed("unit", -1, None, valid, add(left, unit_x), raise_to))
     return Layout(tuple(placed), (left, add(left, width), add(bottom, low), add(bottom, high)))
 
 

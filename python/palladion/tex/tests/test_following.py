@@ -28,7 +28,7 @@ def evaluated(name, a, b):
 
 # The remainder supplied by the number backend, on the constant operands the
 # expression form has when its value is a constant.
-WITH_FMOD = ExprOps(remainder=lambda a, b: const(math.fmod(float(a), float(b))))
+WITH_FMOD = ExprOps(remainder=lambda a, b: const(NUMBERS.mod(float(a), float(b))))
 
 
 def random_format(rng) -> tuple[NumberFormat, dict]:
@@ -148,3 +148,21 @@ def test_variables_tracker_waits(fake) -> None:
 def test_box_reads_of_a_constant_are_numbers(fake) -> None:
     d = DecimalNumber(12.5)
     assert isinstance(d.get_left(), np.ndarray) and not any(isinstance(c, Expr) for c in d.get_left())
+
+
+def test_the_mark_and_nan_agree_in_both_forms() -> None:
+    """Below the range without negatives both forms place `<`; NaN shows nothing in either,
+    with one box."""
+    from palladion.tex.digits import BELOW
+    fmt = NumberFormat(int_slots=3, negatives=False, unit="u", show_ellipsis=True, include_sign=True)
+    for v in (-1234.0, -999.996, float("-inf")):
+        for ops, value, store in ((NUMBERS, v, None), (WITH_FMOD, const(v), evaluated)):
+            kw = {"store": store} if store else {}
+            mark = next(p for p in lay_out(ops, value, fmt, BOXES, buff=0.048, **kw).placed if p.role == "mark")
+            assert float(mark.state) == BELOW and bool(float(mark.shown)), v
+    for place in ({"anchor": None}, {"anchor": (0.3, -1.2), "edge": (1, 1)}):
+        a = lay_out(NUMBERS, math.nan, fmt, BOXES, buff=0.048, unit_gap=0.19, **place)
+        b = lay_out(WITH_FMOD, const(math.nan), fmt, BOXES, buff=0.048, unit_gap=0.19, store=evaluated, **place)
+        assert not any(bool(p.shown) for p in a.placed)
+        assert not any(bool(float(p.shown)) if isinstance(p.shown, Expr) else p.shown for p in b.placed)
+        assert [float(c) for c in b.box] == list(a.box)

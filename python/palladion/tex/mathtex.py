@@ -57,6 +57,7 @@ first baseline) at the origin, where Manim leaves dvisvgm's page coordinates.
 from __future__ import annotations
 
 import contextlib
+import weakref
 
 import numpy as np
 
@@ -137,6 +138,7 @@ class SingleStringMathTex(Typeset):
         self._selection_paint = VGroup()
         self._selections: list = []
         self._selections_hear = False
+        self._revision = 0  # raised when its source changes (a number's set_value)
         node = Equation(self._source.source, style=TextStyle(font_size=font_size * EM_PER_FONT_SIZE), engine=engine,
                         key=key, type_name=type(self).__name__)
         super().__init__(apply_style(node, color=color, fill_opacity=1.0, stroke_width=0.0))
@@ -250,9 +252,12 @@ class SingleStringMathTex(Typeset):
         selection the walk did not reach as a member takes it on its own record only."""
         if reached is None or not self._selections_hear:
             return
-        live = [r() for r in self._selections]
-        self._selections = [r for r, s in zip(self._selections, live, strict=True) if s is not None]
-        for s in [self._selection_paint, *(s for s in live if s is not None)]:
+        # Its own selections only: a copy's registry starts as the original's, and its own
+        # parts are the copies of the original's.
+        live = [s for s in (r() for r in self._selections) if s is not None and s._equation is self]
+        live += [p for p in self._parts if not any(p is s for s in live)]
+        self._selections = [weakref.ref(s) for s in live]
+        for s in [self._selection_paint, *live]:
             if id(s) not in reached:
                 getattr(s, method)(*args, family=False)
 
@@ -435,11 +440,8 @@ class SingleStringMathTex(Typeset):
         return list(self._submobjects)
 
     # -- reads --------------------------------------------------------------------------------
-    def _point_groups(self, anchors: bool) -> list:
-        if self._glyphs is None:
-            groups = super()._point_groups(anchors)
-        else:
-            groups = [g for gl in self._glyphs for g in gl._point_groups(anchors)]
+    def _foreign_groups(self, anchors: bool) -> list:
+        """The point groups of what was added to it, in its own coordinates."""
         if self._may_hold_foreign():
             self._sync_foreign()
         foreign = []
@@ -448,6 +450,14 @@ class SingleStringMathTex(Typeset):
                 foreign.extend(h._held_groups(anchors))
             elif h._carries():
                 foreign.extend(h._point_groups(anchors))
+        return foreign
+
+    def _point_groups(self, anchors: bool) -> list:
+        if self._glyphs is None:
+            groups = super()._point_groups(anchors)
+        else:
+            groups = [g for gl in self._glyphs for g in gl._point_groups(anchors)]
+        foreign = self._foreign_groups(anchors)
         if foreign:
             groups = groups + self._typeset_frame(reading=True).map_groups(foreign)
         return groups
@@ -493,13 +503,19 @@ class SingleStringMathTex(Typeset):
             if not 1 <= occurrence <= len(spans):
                 raise ValueError(f"{tex!r} occurs {len(spans)} time(s) in {self.tex_string!r}, not {occurrence}")
             spans = [spans[occurrence - 1]]
-        return TexSelection(self, _tex_finder(spans, first=False), tex_string=tex, what=f"tex {tex!r}")
+        return TexSelection(self, _tex_finder(spans, first=False), tex_string=tex, what=f"tex {tex!r}",
+                            requery=_tex_requery(tex, occurrence))
 
     def select_term(self, term: str, occurrence: int | None = None) -> TexSelection:
         """The glyphs under the syntax node whose source text is `term`, spaces aside (or
         only its `occurrence`-th, from 1, in source order), resolved when first needed."""
-        return TexSelection(self, _term_finder(term, occurrence, call_site()), tex_string=term,
-                            what=f"term {term!r}")
+        site = call_site()
+        return TexSelection(self, _term_finder(term, occurrence, site), tex_string=term, what=f"term {term!r}",
+                            requery=lambda eq: _term_finder(term, occurrence, site, missing_ok=True))
+
+    def _describe(self) -> str:
+        """What it shows, for a message about a change of it."""
+        return repr(self._source.author)
 
     def get_tex_string(self) -> str:
         return self.tex_string
@@ -670,11 +686,24 @@ def term_nodes(structure: Structure, source: str, term: str) -> list[int]:
     return sorted((i for i in found if not nested(i)), key=lambda i: (structure.syntax[i].start, i))
 
 
-def _term_finder(term: str, occurrence: int | None, site):
+def _tex_requery(tex: str, occurrence: int | None):
+    """`select_tex`'s finder again, in the equation's source as it is now: no glyph where
+    the substring (or its `occurrence`-th) no longer occurs."""
+    def requery(eq):
+        spans = eq._source.occurrences(tex)
+        if occurrence is not None:
+            spans = spans[occurrence - 1:occurrence]
+        return _tex_finder(spans, first=False)
+    return requery
+
+
+def _term_finder(term: str, occurrence: int | None, site, missing_ok: bool = False):
     def find(eq) -> list[int]:
         st = eq._structure
         nodes = term_nodes(st, eq.node.source, term)
         where = f"{site[0]}:{site[1]}: " if site else ""
+        if missing_ok and (not nodes or (occurrence is not None and not 1 <= occurrence <= len(nodes))):
+            return []
         if not nodes:
             raise LookupError(f"{where}no syntax node of {term!r} in {type(eq).__name__} {eq.tex_string!r}: a run of "
                               "sibling terms is selected by TeX (select_tex)")

@@ -29,6 +29,17 @@ Named differences from Manim 0.20.1:
   own digits, up to 15 with the decimal places;
 - `mob_class` other than `MathTex` (Manim's `Text` digits), complex values and NaN or
   infinite values are not available.
+
+Recorded and not fixed (review of M2, fix wave 1):
+- after a character is moved (`d[2].shift(UP)`), Manim's `set_value` reads a larger
+  font size off the enlarged family and sets the new value larger; here the new value
+  keeps the size the number has;
+- a provider that fails inside `set_value` leaves the number half updated (as M1's
+  `declare_glyphs()`: a build that raises ends);
+- an `np.float32` value has its sign decided in binary64, where Manim rounds in
+  float32 (`np.float32(-0.05)` at one place: "0.1" there, "-0.1" here);
+- an expression-valued offset given to a character is lost by `set_value`, which reads
+  the family's constant points.
 """
 
 from __future__ import annotations
@@ -99,9 +110,8 @@ class DecimalNumber(SingleStringMathTex):
         self.edge_to_fix = edge_to_fix
         self.value_range = value_range
         self._font_size = font_size
-        int_slots, negatives = slots_for_range(value_range, num_decimal_places)
-        self._following = self._format(int_slots, negatives)
-        value = self._value_of(number)
+        self._range = slots_for_range(value_range, num_decimal_places)  # what a following value may show
+        number, value = self._value_of(number)
         self.number = number
         shown = self._shown(value)
         self._setup([group(t) for _, t in shown], "", None, font_size=font_size, stroke_width=stroke_width,
@@ -112,28 +122,30 @@ class DecimalNumber(SingleStringMathTex):
             self.add_background_rectangle()
 
     # -- the value ----------------------------------------------------------------------------
-    def _format(self, int_slots: int, negatives: bool) -> NumberFormat:
+    def _format(self, int_slots: int, negatives: bool, unit: bool = True) -> NumberFormat:
         return NumberFormat(places=self.num_decimal_places, int_slots=int_slots, negatives=negatives,
                             include_sign=self.include_sign, group_with_commas=self.group_with_commas,
-                            show_ellipsis=self.show_ellipsis, unit=self.unit)
+                            show_ellipsis=self.show_ellipsis, unit=self.unit if unit else None)
 
-    def _value_of(self, number) -> float:
-        """The constant to show; an expression goes to the following form's encoding,
-        which raises until it can be emitted."""
+    def _value_of(self, number) -> tuple:
+        """`(number, value)`: what the number holds (as given; a constant expression
+        folded to its number, root I1's concrete read) and the float it shows. An
+        expression that varies goes to the following form's encoding, which raises until
+        it can be emitted."""
         value = _constant(number)
         if value is None:
-            CHOICE.emit(self, number, self._following)
+            CHOICE.emit(self, number, self._format(*self._range))
         if not math.isfinite(value):
             raise ValueError(f"{type(self).__name__} shows a finite number, not {value!r}")
-        return value
+        return (value if isinstance(number, Expr) else number), value
 
-    def _constant_format(self, value: float) -> NumberFormat:
+    def _constant_format(self, value: float, unit: bool = True) -> NumberFormat:
         places = self.num_decimal_places
         need = digits_needed(value, places)
         if need + places > MAX_DIGITS:
             raise ValueError(f"{value!r} at {places} decimal places is {need + places} digits; a number shows at most "
                              f"{MAX_DIGITS}, where its digits are exact")
-        return self._format(need, True)
+        return self._format(need, True, unit)
 
     def _buffs(self) -> tuple[float, float]:
         """Manim's: the digits' buff and the unit's gap, at the font size it was made at."""
@@ -149,49 +161,60 @@ class DecimalNumber(SingleStringMathTex):
     def _place(self, value: float, shown: list[tuple[str, str]], anchor) -> None:
         """Declares the glyphs and moves each character's ink box to where Manim's
         arrangement puts it: at the origin (`anchor` None) or with the critical point
-        of `edge_to_fix` at `anchor`, in the number's own coordinates."""
+        of `edge_to_fix` at `anchor`, in the number's own coordinates. A unit with no ink
+        (`unit=""`, a space) takes no place, as in Manim, where it has no points."""
         self._declare()
         em = self.node.style.font_size
         inks = []
-        for part, (_, text) in zip(self._parts, shown, strict=True):
+        for part, (role, text) in zip(self._parts, shown, strict=True):
             part.tex_string = text
             # Manim's characters are mobjects its init_colors paints (unlike an equation's parts): a
             # character's own paint is the number's, after the constructor and after set_value.
             part.match_style(self, family=False)
             boxes = [g.item.ink for g in part.submobjects if g.item.ink is not None]
-            if not boxes:
+            if not boxes and role != "unit":
                 raise ValueError(f"{type(self).__name__}: the typesetter drew nothing for {text!r}")
             inks.append((min(b[0] for b in boxes) * em, min(b[1] for b in boxes) * em,
-                         max(b[2] for b in boxes) * em, max(b[3] for b in boxes) * em))
+                         max(b[2] for b in boxes) * em, max(b[3] for b in boxes) * em) if boxes else None)
+        drawn = [(part, (role, text), ink) for part, (role, text), ink in zip(self._parts, shown, inks, strict=True)
+                 if ink is not None]
         measured = dict.fromkeys(GLYPHS, _NAN_BOX)  # a glyph this value does not show is never measured
-        for (role, text), ink in zip(shown, inks, strict=True):
+        for _, (role, text), ink in drawn:
             key = role if role in ("dots", "unit") else text
             if math.isnan(measured[key][0]):
                 measured[key] = (ink[2] - ink[0], ink[3] - ink[1])
         buff, gap = self._buffs()
-        layout = lay_out(NUMBERS, value, self._constant_format(value), measured, buff=buff, unit_gap=gap,
-                         anchor=anchor, edge=self.edge_to_fix)
+        fmt = self._constant_format(value, unit=self.unit is not None and inks[-1] is not None)
+        layout = lay_out(NUMBERS, value, fmt, measured, buff=buff, unit_gap=gap, anchor=anchor, edge=self.edge_to_fix)
         placed = [p for p in layout.placed if p.shown]
-        for part, p, ink in zip(self._parts, placed, inks, strict=True):
+        for (part, _, ink), p in zip(drawn, placed, strict=True):
             for g in part.submobjects:
                 frame_of(g).edit(np.identity(3), None, [p.x - ink[0], p.y - ink[1], 0.0])
         self.unit_sign = self._parts[-1] if self.unit is not None else None
 
     def _own_box(self) -> tuple[float, float, float, float]:
-        """The box of its glyphs in its own coordinates, as they are now."""
-        pts = np.vstack([a for g in self._glyphs if g.item.ink is not None for a, _ in g._local_groups()])
+        """The box of its family as it stands, in its own coordinates: its glyphs and what
+        was added to it (Manim's `set_value` reads the whole family's edge)."""
+        groups = [g for gl in self._glyphs if gl.item.ink is not None for g in gl._local_groups()]
+        pts = np.vstack([a for a, _ in groups + self._foreign_groups(True)]).astype(float)
         return float(pts[:, 0].min()), float(pts[:, 0].max()), float(pts[:, 1].min()), float(pts[:, 1].max())
+
+    def _describe(self) -> str:
+        return repr(self.number)
 
     def set_value(self, number):
         """Shows `number` from now on, keeping the critical point of `edge_to_fix`
-        where it is; the number keeps its size, turn and stretch."""
-        value = self._value_of(number)
+        where it is; the number keeps its size, turn and stretch. A selection made by
+        TeX or by term selects again in the new value; a part of the old value is gone."""
+        number, value = self._value_of(number)
         l, r, b, t = self._own_box()
         e = self.edge_to_fix
         anchor = (l if e[0] < 0 else r if e[0] > 0 else (l + r) / 2, b if e[1] < 0 else t if e[1] > 0 else (b + t) / 2)
         self._check_source()
         shown = self._shown(value)
         parts = [group(t) for _, t in shown]
+        self._revision += 1
+        self.number = number
         self._source = Source(parts, "")
         self.node.source = self._source.source
         self.__dict__.pop("_ink", None)
@@ -200,7 +223,6 @@ class DecimalNumber(SingleStringMathTex):
                        for i, s in enumerate(parts)]
         self.tex_strings = parts
         self.tex_string = self._source.author
-        self.number = number
         self._place(value, shown, anchor)
         self._set_members(list(self._parts))  # as Manim rebuilds its family
         if self.include_background_rectangle:
@@ -214,7 +236,7 @@ class DecimalNumber(SingleStringMathTex):
         self.set_value(self.get_value() + delta_t)
 
     def _get_num_string(self, number) -> str:
-        value = self._value_of(number)
+        _, value = self._value_of(number)
         layout = lay_out(NUMBERS, value, self._constant_format(value), dict.fromkeys(GLYPHS, (0.0, 0.0)), buff=0.0)
         return "".join(_text(p) for p in layout.placed if p.shown and p.role not in ("dots", "unit"))
 
@@ -238,15 +260,16 @@ class Variable(VGroup):
 
     def __init__(self, var: float, label, var_type=DecimalNumber, num_decimal_places: int = 2, **kwargs):
         super().__init__()
-        self.label = MathTex(label) if isinstance(label, str) else label
-        equals = MathTex("=").next_to(self.label, RIGHT)
-        self.label.add(equals)
+        # The value first: a value that is refused leaves the caller's label untouched.
         if var_type is DecimalNumber:
             self.value = DecimalNumber(var, num_decimal_places=num_decimal_places)
         elif var_type is Integer:
             self.value = Integer(var)
         else:
             raise TypeError(f"Variable's var_type is DecimalNumber or Integer, not {var_type!r}")
+        self.label = MathTex(label) if isinstance(label, str) else label
+        equals = MathTex("=").next_to(self.label, RIGHT)
+        self.label.add(equals)
         self.value.next_to(self.label, RIGHT)
         self.add(self.label, self.value)
 

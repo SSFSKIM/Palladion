@@ -158,3 +158,75 @@ def test_a_number_on_the_library(tool) -> None:
     bottoms = {round(p.get_bottom()[1], 9) for p in d if p.tex_string.isdigit() or p.tex_string == "."}
     assert len(bottoms) == 1
     assert d[-1].get_top()[1] == pytest.approx(max(p.get_top()[1] for p in d), abs=1e-12)  # the raised unit
+
+
+def test_a_constant_expression_is_folded_to_its_number(fake) -> None:
+    from palladion.expr import const
+    i = Integer(const(1.5))
+    assert i.get_value() == 2 and not isinstance(i.number, palladion.expr.Expr)
+    j = Integer(const(2.0) * 3)
+    assert j.get_value() == 6 and isinstance(j.get_value(), int)
+    j.increment_value(const(1.0))
+    assert j.number == 7.0 and not isinstance(j.number, palladion.expr.Expr)
+    d = DecimalNumber(1)
+    d.set_value(const(2.5) * 3)
+    assert d.get_value() == 7.5 and texts(d) == ["7", ".", "5", "0"]
+
+
+def test_many_decimal_places_on_a_constant(fake) -> None:
+    assert "".join(texts(DecimalNumber(0.5, num_decimal_places=10))) == "0.5000000000"
+    v = Variable(0.25, "x", num_decimal_places=10)
+    assert "".join(texts(v.value)) == "0.2500000000"
+
+
+def test_a_selection_follows_the_value(fake) -> None:
+    d = Integer(12)
+    s = d.select_tex("2")
+    t = d.select_term("1")
+    d.set_value(21)
+    assert [g.item.source for g in s] == [g.item.source for g in d[0]]  # the 2 of "21"
+    assert [g.item.source for g in t] == [g.item.source for g in d[1]]
+    d.set_value(33)
+    assert len(s) == 0 and len(t) == 0  # nothing of "33" matches
+    part = d[0]
+    d.set_value(45)
+    with pytest.raises(ValueError, match="33.*45|45.*33"):
+        list(part)
+
+
+def test_variable_touches_no_label_when_its_value_is_refused(fake) -> None:
+    from palladion.expr import time
+    label = MathTex("x")
+    with pytest.raises(NotImplementedError):
+        Variable(time(), label)
+    assert label.submobjects == [label[0]] and len(label.submobjects) == 1
+
+
+def test_an_inkless_unit_takes_no_place(fake) -> None:
+    """As in Manim (measured): `unit=""` gives a `unit_sign` with no size and the digits
+    where they are without a unit."""
+    plain = DecimalNumber(1.5)
+    d = DecimalNumber(1.5, unit="")
+    assert d.unit_sign is d[-1] and len(d.unit_sign) == 0
+    assert [p.get_left()[0] for p in d[:-1]] == pytest.approx([p.get_left()[0] for p in plain], abs=1e-12)
+    assert d.get_right()[0] == pytest.approx(plain.get_right()[0], abs=1e-12)
+    d.set_value(23.25)
+    assert d.get_left()[0] == pytest.approx(plain.get_left()[0], abs=1e-12)
+
+
+def test_an_inkless_spacing_unit_on_the_library(tool) -> None:
+    plain = DecimalNumber(1.5)
+    d = DecimalNumber(1.5, unit=r"\,")
+    assert len(d.unit_sign) == 0 and d.get_right()[0] == pytest.approx(plain.get_right()[0], abs=1e-12)
+
+
+def test_set_value_keeps_the_edge_of_the_whole_family(fake) -> None:
+    """As in Manim (measured): a label added four units left of a number is dropped by
+    `set_value`, and the new digits start where the label's left edge was."""
+    i = Integer(12)
+    label = MathTex("n").next_to(i, LEFT, buff=4)
+    i.add(label)
+    left = i.get_left()[0]
+    i.set_value(345)
+    assert label not in i.submobjects
+    assert i.get_left()[0] == pytest.approx(left, abs=1e-12)

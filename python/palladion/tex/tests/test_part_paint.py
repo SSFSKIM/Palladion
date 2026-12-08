@@ -99,3 +99,18 @@ def test_a_numbers_characters_report_its_paint(fake) -> None:
     f = DecimalNumber(1.5, color=RED, unit=r"\text{kg}")
     f.set_value(2.5)
     assert paint(f[0]) == (RED, RED, 1.0, 0.0) and paint(f.unit_sign)[0] == RED
+
+
+def test_a_copys_paint_never_reaches_the_original(fake) -> None:
+    original = MathTex("x", "y")
+    duplicate = original.copy()
+    duplicate.set_color(RED)
+    assert paint(original[0]) == EMPTY
+    assert paint(duplicate[0]) == (RED, RED, 0.0, 4.0)
+    original.set_color(BLUE)
+    assert paint(duplicate[1])[0] == RED and paint(original[1])[0] == BLUE
+    d = DecimalNumber(1.5)
+    c = d.copy()
+    c.set_color(BLUE)
+    assert paint(d[0]) == (WHITE, WHITE, 1.0, 0.0)
+    assert paint(c[0])[0] == BLUE
