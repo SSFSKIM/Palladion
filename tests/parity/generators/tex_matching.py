@@ -85,6 +85,8 @@ CASES = [
     {"name": "mismatch_three", "source": ["a", "b", "c"], "target": ["d", "e", "f"],
      "options": {"transform_mismatches": True}, "seeds": True},
     {"name": "mismatch_source_only", "source": ["a", "b"], "target": ["a"], "options": {"transform_mismatches": True}},
+    {"name": "mismatch_empty_part", "source": [r"\quad", "x"], "target": ["a", "b"],
+     "options": {"transform_mismatches": True}, "seeds": True},
     {"name": "fade_mismatch_one_each", "source": ["a", "="], "target": ["b", "="],
      "options": {"fade_transform_mismatches": True}},
     {"name": "fade_mismatch_three", "source": ["a", "b", "c"], "target": ["d", "e", "f"],
@@ -147,6 +149,7 @@ def run(case: dict) -> dict:
         rec["error"] = f"ValueError: {e}"
         return rec
     by_tag = {tuple(leaves[k]._pld): o for k, o in owner.items() if k in leaves}
+    original = {tuple(x._pld): x for x in leaves.values()}
     pairs, fade_out, fade_in = [], [], []
     kept_end: dict[int, list] = {}
     for i, a in enumerate(anims):
@@ -176,9 +179,11 @@ def run(case: dict) -> dict:
             if gs and gt:
                 continue
             pairs.append({"s": ref(x), "t": ref(y), "appears": gs, "vanishes": gt, "fade": fade})
-            if not gs and id(x) in leaves:
-                kept_end.setdefault(id(x), []).append(y)
-    check(tmt, leaves, kept_end, fade_out, t)
+            if not gs and tx is not None and hasattr(y, "_pld"):
+                # FadeTransformPieces holds copies: the glyph drawn is the original.
+                kept_end.setdefault(id(original[tuple(tx)]), []).append(y)
+    if check(tmt, leaves, kept_end, fade_out, t) == 0 and (pairs or fade_out):
+        raise AssertionError(f"case {case['name']}: nothing it pairs or fades was checked")
     rec.update(pairs=sorted(pairs, key=_order), fade_out=sorted(fade_out), fade_in=sorted(fade_in))
     return rec
 
@@ -187,21 +192,22 @@ def _order(p: dict) -> tuple:
     return (p["s"] or [-1, -1], p["t"] or [-1, -1], p["appears"], p["vanishes"], p["fade"])
 
 
-def check(tmt, leaves, kept_end, fade_out, t) -> None:
+def check(tmt, leaves, kept_end, fade_out, t) -> int:
     """Manim's own interpolation at the end agrees with what is kept: a kept source glyph
-    ends on the centre of one of its targets, a faded-out one at opacity 0."""
+    ends on the centre of one of its targets, a faded-out one at opacity 0. Returns how
+    many glyphs it checked."""
     tmt.interpolate(1.0)
     tl = {tuple(x._pld): x for x in t.family_members_with_points()}
     for k, ends in kept_end.items():
         c = leaves[k].get_center()
-        ends = [y for y in ends if hasattr(y, "_pld")]  # a point is where the release puts it
-        if ends and not any(np.allclose(c, tl[tuple(y._pld)].get_center(), atol=1e-6) for y in ends):
+        if not any(np.allclose(c, tl[tuple(y._pld)].get_center(), atol=1e-6) for y in ends):
             raise AssertionError(f"glyph {leaves[k]._pld} does not end on any kept target")
     by_ref = {tuple(ref(m)): m for m in leaves.values()}
     for p, k in fade_out:
         m = by_ref[(p, k)]
         if m.get_fill_opacity() > 1e-9:
             raise AssertionError(f"faded-out glyph {(p, k)} ends visible")
+    return len(kept_end) + len(fade_out)
 
 
 def outcome(rec: dict) -> dict:

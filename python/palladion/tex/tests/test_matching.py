@@ -116,6 +116,25 @@ class _Composer:
         self.node(n, i, j, "ClauseCommandName")
         if name == "sqrt":
             self.item(n, i, j, glyph=1001)  # the radical sign, before its argument
+        if name == "text":  # a text run: ItemText, then one TokenWord per word
+            a = self.node(n, j, j, "ClauseArgument")
+            close = self.s.index("}", j)
+            c = self.node(a, j, close + 1, "ItemCurly")
+            t = self.node(c, j + 1, close, "ItemText")
+            k = j + 1
+            while k < close:
+                if self.s[k] == " ":
+                    k += 1
+                    continue
+                e = k
+                while e < close and self.s[e] != " ":
+                    e += 1
+                w = self.node(t, k, e, "TokenWord")
+                for q in range(k, e):
+                    self.item(self.node(w, q, q + 1, "Char"), q, q + 1, glyph=ord(self.s[q]))
+                k = e
+            j = close + 1
+            self.nodes[a][2] = j
         for _ in range(_COMMANDS.get(name, 0)):
             a = self.node(n, j, j, "ClauseArgument")
             c, j = self.curly(a, j)
@@ -127,7 +146,7 @@ class _Composer:
             self.item(n, i, j, rule=True)  # the bar, after both arguments
         elif name == "hat":
             self.item(n, i, j, glyph=770)
-        elif name not in _COMMANDS:
+        elif name not in _COMMANDS and name != "text":
             self.item(n, i, j, glyph=2000 + sum(name.encode()))
         return n, j
 
@@ -290,6 +309,16 @@ CASES = {
                "rule@0 -> rule@4 [subtree]", "x@11 -> x@0 [subtree]", "x@6 -> x@10 [subtree]",
                "\\sqrt@0 -> \\sqrt@4 [subtree]"],
         out=[], into=[]),
+    "empty_argument_slots": dict(
+        source=r"\frac{1}{}+\frac{}{1}", target=r"\frac{}{1}+\frac{1}{}", options={},
+        pairs=["+@10 -> +@10 [atom]", "1@19 -> 1@8 [subtree]", "1@6 -> 1@17 [subtree]",
+               "rule@0 -> rule@11 [subtree]", "rule@11 -> rule@0 [subtree]"],
+        out=[], into=[]),
+    "words_of_text": dict(
+        source=r"\text{no where}", target=r"\text{now here}", options={},
+        pairs=["e@11 -> e@11 [atom]", "e@13 -> e@13 [atom]", "h@10 -> h@10 [atom]", "n@6 -> n@6 [atom]",
+               "o@7 -> o@7 [atom]", "r@12 -> r@12 [atom]", "w@9 -> w@8 [atom]"],
+        out=[], into=[]),
 }
 
 
@@ -386,7 +415,7 @@ def test_an_isolated_single_symbol_does_not_override_a_subtree() -> None:
     s = side("x^2+x", isolated=("x",))
     t = side("x+x^2", isolated=("x",))
     assert named(match_tex(s, t), s, t)["pairs"] == [
-        "+@3 -> +@1 [atom]", "2@2 -> 2@4 [subtree]", "x@0 -> x@2 [subtree]", "x@4 -> x@0 [isolated]"]
+        "+@3 -> +@1 [atom]", "2@2 -> 2@4 [subtree]", "x@0 -> x@2 [subtree]", "x@4 -> x@0 [atom]"]
 
 
 def test_normalised_attach_terms_are_identical() -> None:
@@ -444,19 +473,24 @@ def test_defect_a_scripted_term_after_a_run_goes_to_its_namesake(tool) -> None:
     assert (x_s[0], x_t[1]) in got and (x_s[1], x_t[0]) in got
 
 
-def _matrix(a: str, b: str) -> MatchSide:
-    """`\\begin{pmatrix} a \\\\ b \\end{pmatrix}` as the library reports it: the two
-    delimiters are items of the environment node."""
-    src = rf"\begin{{pmatrix}} {a} \\ {b} \end{{pmatrix}}"
+def _matrix(a: str, b: str, sep: str = "\\\\") -> MatchSide:
+    """`\\begin{pmatrix} a <sep> b \\end{pmatrix}` as the library reports it: the two
+    delimiters are items of the environment node; `&` is a `TokenAmpersand`, `\\\\` an
+    `ItemNewLine`, neither with an item."""
+    src = rf"\begin{{pmatrix}} {a} {sep} {b} \end{{pmatrix}}"
     n = len(src)
+    ia, isep = 16, 18
+    ib = isep + len(sep) + 1
+    ie = ib + 2
     syntax = (SyntaxNode(None, 0, n, "ScopeRoot"), SyntaxNode(0, 0, n, "ItemEnv"), SyntaxNode(1, 0, 15, "ItemBegin"),
-              SyntaxNode(2, 0, 15, "TokenCommandSym"), SyntaxNode(1, 16, 18, "ItemText"),
-              SyntaxNode(4, 16, 17, "TokenWord"), SyntaxNode(5, 16, 17, "Char"), SyntaxNode(1, 18, 20, "ItemNewLine"),
-              SyntaxNode(1, 21, 23, "ItemText"), SyntaxNode(8, 21, 22, "TokenWord"), SyntaxNode(9, 21, 22, "Char"),
-              SyntaxNode(1, 23, n, "ItemEnd"), SyntaxNode(11, 23, n, "TokenCommandSym"))
+              SyntaxNode(2, 0, 15, "TokenCommandSym"), SyntaxNode(1, ia, ia + 2, "ItemText"),
+              SyntaxNode(4, ia, ia + 1, "TokenWord"), SyntaxNode(5, ia, ia + 1, "Char"),
+              SyntaxNode(1, isep, isep + len(sep), "TokenAmpersand" if sep == "&" else "ItemNewLine"),
+              SyntaxNode(1, ib, ib + 2, "ItemText"), SyntaxNode(8, ib, ib + 1, "TokenWord"),
+              SyntaxNode(9, ib, ib + 1, "Char"), SyntaxNode(1, ie, n, "ItemEnd"), SyntaxNode(11, ie, n, "TokenCommandSym"))
     items = (Item(source=(0, n), node=1, ink=None, origin=(0.0, 0.0), glyph=6656),
-             Item(source=(16, 17), node=6, ink=None, origin=(0.5, 0.3), glyph=ord(a)),
-             Item(source=(21, 22), node=10, ink=None, origin=(0.5, -0.3), glyph=ord(b)),
+             Item(source=(ia, ia + 1), node=6, ink=None, origin=(0.5, 0.3), glyph=ord(a)),
+             Item(source=(ib, ib + 1), node=10, ink=None, origin=(0.5, -0.3), glyph=ord(b)),
              Item(source=(0, n), node=1, ink=None, origin=(1.0, 0.0), glyph=6657))
     return MatchSide(Structure(items, syntax), src, ((src, (0, 1, 2, 3)),))
 
@@ -466,3 +500,119 @@ def test_an_environments_delimiters_are_keyed_by_its_name() -> None:
     m = match_tex(s, t)
     assert sorted((p.source, p.target) for p in m.pairs) == [(0, 0), (1, 2), (2, 1), (3, 3)]
     assert not m.fade_out and not m.fade_in
+
+
+# -- fix wave 1 -------------------------------------------------------------------------------
+
+
+def test_a_key_map_pair_keeps_each_glyphs_script_role() -> None:
+    # Manim orders both `x_i^2` and `x^2_i` as x, 2, i (measured): the scripts stay put.
+    s, t = side("x_i^2"), side("x^2_i")
+    got = named(match_tex(s, t, key_map={"x_i^2": "x^2_i"}), s, t)["pairs"]
+    assert got == ["2@4 -> 2@2 [key_map]", "i@2 -> i@4 [key_map]", "x@0 -> x@0 [key_map]"]
+
+
+def test_tool_a_key_map_pair_keeps_each_glyphs_script_role(tool) -> None:
+    s, t = MatchSide.of(MathTex("x_i^2")), MatchSide.of(MathTex("x^2_i"))
+    m = match_tex(s, t, key_map={"x_i^2": "x^2_i"})
+    text = (lambda side_, k: side_.source[side_.structure.items[k].source[0]:side_.structure.items[k].source[1]])
+    assert sorted((text(s, p.source), text(t, p.target)) for p in m.pairs) == [("2", "2"), ("i", "i"), ("x", "x")]
+
+
+def test_a_row_is_not_a_column() -> None:
+    s, t = _matrix("a", "b", "&"), _matrix("a", "b")
+    m = match_tex(s, t)
+    assert len(m.pairs) == 4 and "subtree" not in {p.rule for p in m.pairs}
+    s2, t2 = _matrix("a", "b", "&"), _matrix("a", "b", "&")
+    s2, t2 = MatchSide(s2.structure, s2.source), MatchSide(t2.structure, t2.source)  # past stage 1
+    assert {p.rule for p in match_tex(s2, t2).pairs} == {"subtree"}
+
+
+def test_tool_a_row_is_not_a_column(tool) -> None:
+    s = MatchSide.of(MathTex(r"\begin{pmatrix} a & b \end{pmatrix}"))
+    t = MatchSide.of(MathTex(r"\begin{pmatrix} a \\ b \end{pmatrix}"))
+    assert "subtree" not in {p.rule for p in match_tex(s, t).pairs}
+
+
+def test_an_empty_argument_slot_is_part_of_a_term() -> None:
+    s, t = side(r"\frac{1}{}+\frac{}{1}"), side(r"\frac{}{1}+\frac{1}{}")
+    got = named(match_tex(s, t), s, t)["pairs"]
+    assert got == ["+@10 -> +@10 [atom]", "1@19 -> 1@8 [subtree]", "1@6 -> 1@17 [subtree]",
+                   "rule@0 -> rule@11 [subtree]", "rule@11 -> rule@0 [subtree]"]
+
+
+def test_an_isolated_term_pairs_even_when_part_of_it_matched_first() -> None:
+    s, t = side(r"a\sqrt{x}+a", isolated=(r"a\sqrt{x}",)), side(r"a+a\sqrt{x}", isolated=(r"a\sqrt{x}",))
+    got = named(match_tex(s, t), s, t)["pairs"]
+    assert "a@0 -> a@2 [isolated]" in got and "a@10 -> a@0 [atom]" in got
+
+
+def _flat(keys_and_counts) -> MatchSide:
+    items, parts = [], []
+    for key, n in keys_and_counts:
+        parts.append((key, tuple(range(len(items), len(items) + n))))
+        items.extend(Item(source=None, node=None, ink=None, origin=(float(len(items) + k), 0.0)) for k in range(n))
+    return MatchSide(Structure(tuple(items)), "", tuple(parts))
+
+
+def test_a_part_empty_from_the_outset_keeps_its_place_among_the_leftovers() -> None:
+    # Manim keeps `\quad` (no glyph) as a group: one target grows from its point, the
+    # other comes from x (golden case `mismatch_empty_part`).
+    s, t = _flat(((r"\quad", 0), ("x", 1))), _flat((("a", 1), ("b", 1)))
+    m = match_tex(s, t, trees=False, transform_mismatches=True)
+    assert [(p.source, p.target, p.appears) for p in m.pairs] == [(None, 0, True), (0, 1, False)]
+
+
+def test_a_part_emptied_by_the_tree_leaves_the_leftovers() -> None:
+    s = side("x+y", parts=(("x", (0,)), ("+y", (1, 2))))
+    t = side("y-z", parts=(("y", (0,)), ("-z", (1, 2))))
+    got = named(match_tex(s, t, transform_mismatches=True), s, t)["pairs"]
+    # y goes to y by the tree, which empties the target's part "y": it leaves the
+    # leftovers, so the two source keys meet the one target key "-z" (the second faded).
+    assert got == ["+@1 -> -@1 vanishes [mismatch]", "x@0 -> -@1 [mismatch]", "x@0 -> z@2 appears [mismatch]",
+                   "y@2 -> y@0 [atom]"]
+
+
+def test_words_of_text_are_terms() -> None:
+    s, t = side(r"\text{no where}"), side(r"\text{now here}")
+    assert "subtree" not in {p.rule for p in match_tex(s, t).pairs}
+    s, t = side(r"\text{no where}"), side(r"\text{no  where}")
+    assert {p.rule for p in match_tex(s, t).pairs} == {"subtree"}
+
+
+def test_tool_words_of_text_are_terms(tool) -> None:
+    s, t = MatchSide.of(MathTex(r"\text{no where}")), MatchSide.of(MathTex(r"\text{now here}"))
+    assert "subtree" not in {p.rule for p in match_tex(s, t).pairs}
+
+
+def _rules(order) -> MatchSide:
+    """A node with two rules that differ only in ink, in the given item order."""
+    src = r"\rules"
+    syntax = (SyntaxNode(None, 0, 6, "ScopeRoot"), SyntaxNode(0, 0, 6, "ItemCmd"), SyntaxNode(1, 0, 6, "ClauseCommandName"))
+    inks = [(0.0, 0.0, 1.0, 0.04), (0.0, 0.0, 1.0, 0.08)]
+    items = tuple(Item(source=(0, 6), node=1, ink=inks[k], origin=(0.0, 0.0), rule=True) for k in order)
+    return MatchSide(Structure(items, syntax), src, ((src, (0, 1)),))
+
+
+def test_rules_that_differ_only_in_ink_pair_by_ink() -> None:
+    for so in ((0, 1), (1, 0)):
+        for to in ((0, 1), (1, 0)):
+            s, t = _rules(so), _rules(to)
+            m = match_tex(s, t, key_map={r"\rules": r"\rules"}, trees=True)
+            ink = (lambda side_, k: side_.structure.items[k].ink)
+            assert all(ink(s, p.source) == ink(t, p.target) for p in m.pairs), (so, to)
+            m = match_tex(MatchSide(s.structure, s.source), MatchSide(t.structure, t.source))
+            assert all(ink(s, p.source) == ink(t, p.target) for p in m.pairs), (so, to)
+
+
+def test_loose_leftovers_are_in_reading_order_under_shuffles() -> None:
+    s, t = side("ab"), side("cd")
+    s, t = MatchSide(s.structure, s.source), MatchSide(t.structure, t.source)  # no parts
+    want = canonical(match_tex(s, t, transform_mismatches=True))
+    assert named(match_tex(s, t, transform_mismatches=True), s, t)["pairs"] == [
+        "a@0 -> c@0 [mismatch]", "b@1 -> d@1 [mismatch]"]
+    rng = random.Random(7)
+    for _ in range(20):
+        s2, ps = shuffled(s, rng)
+        t2, pt = shuffled(t, rng)
+        assert back(match_tex(s2, t2, transform_mismatches=True), ps, pt) == want

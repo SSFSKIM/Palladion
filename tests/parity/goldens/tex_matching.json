@@ -1923,6 +1923,96 @@
    ]
   },
   {
+   "name": "mismatch_empty_part",
+   "options": {
+    "transform_mismatches": true
+   },
+   "outcomes": [
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": true,
+       "fade": false,
+       "s": null,
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    },
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": true,
+       "fade": false,
+       "s": null,
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    }
+   ],
+   "source": [
+    "\\quad",
+    "x"
+   ],
+   "source_glyphs": [
+    0,
+    1
+   ],
+   "source_keys": [
+    "\\quad",
+    "x"
+   ],
+   "target": [
+    "a",
+    "b"
+   ],
+   "target_glyphs": [
+    1,
+    1
+   ],
+   "target_keys": [
+    "a",
+    "b"
+   ]
+  },
+  {
    "name": "fade_mismatch_one_each",
    "options": {
     "fade_transform_mismatches": true

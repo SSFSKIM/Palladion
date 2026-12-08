@@ -64,6 +64,9 @@ WHERE_MANIM_RAISES = {
 
 # Where the release pairs leftover keys in hash order, they pair here in part order.
 IN_PART_ORDER = {
+    # `\quad` has no glyph and stays a group: a grows from its point, x goes to b.
+    "mismatch_empty_part": {"pairs": [P(None, [0, 0], appears=True), P([1, 0], [1, 0])],
+                            "fade_out": [], "fade_in": []},
     # ab -> d (b merges into d) and c -> efg (c splits into three).
     "mismatch_two_each": {"pairs": [P([0, 0], [0, 0]), P([0, 1], [0, 0], vanishes=True), P([1, 0], [1, 0]),
                                     P([2, 0], [2, 0]), P([2, 0], [2, 1], appears=True), P([2, 0], [2, 2], appears=True)],
