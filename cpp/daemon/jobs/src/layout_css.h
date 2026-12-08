@@ -1,0 +1,86 @@
+// The layout stage's reading of a package's layout members (FlexContainer, GridContainer,
+// LayoutItem) and the CSS each becomes in the library's layout request. layout.cpp's header
+// comment states what each member means; this file states only the CSS.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "palladion/ir/build.h"
+
+namespace palladion::daemon::jobs::layout {
+
+/// A length of the layout (a Value with baked_sink): absent, a constant, or output `slot` of the
+/// stage's swept program.
+struct Input {
+  bool present = false;
+  double constant = 0;
+  int slot = -1;
+};
+
+/// A flex or grid container's members.
+struct Container {
+  std::uint32_t node = 0;
+  bool grid = false;
+  // Flex
+  schema::FlexDirection direction = schema::FlexDirection::Row;
+  bool wrap = false;
+  schema::FlexAlign align = schema::FlexAlign::Start;  // align-items, the grid's too
+  schema::FlexJustify justify = schema::FlexJustify::Start;
+  // Grid
+  std::uint32_t columns = 1, rows = 0;
+  const flatbuffers::Vector<flatbuffers::Offset<schema::GridTrack>>* column_tracks = nullptr;
+  const flatbuffers::Vector<flatbuffers::Offset<schema::GridTrack>>* row_tracks = nullptr;
+  std::vector<std::string> areas;  // checked by check_areas
+  schema::FlexAlign justify_items = schema::FlexAlign::Start;
+  // gap, padding (flex) or column_gap, row_gap (grid); the grid's padding; the border box
+  Input a, b, padding, width, height;
+};
+
+/// An item's members (Node.layout_item; the defaults where it has none).
+struct Member {
+  bool in_flow = true;
+  std::int32_t order = 0;
+  double grow = 0, shrink = 0;
+  Input basis, width, height;
+  schema::ItemAlign align_self = schema::ItemAlign::Auto, justify_self = schema::ItemAlign::Auto;
+  std::string area;
+  std::uint32_t column = 0, row = 0, column_span = 1, row_span = 1;
+};
+
+/// An Input's value at the pose being composed.
+using Values = std::function<double(const Input&)>;
+
+/// A length of the request at `k`, the product of nested scales where it lies: nine decimals,
+/// and as many more as k is below 1 takes away, so a length in a container scaled down keeps
+/// its significant digits (at k = 1 the text is exactly what it always was).
+std::string em(double v, double k);
+
+/// The container's own declarations, its lengths multiplied by `k` (its own coordinates' scale).
+std::string container_css(const Container& c, const Values& v, double k);
+
+/// An item's declarations in a container (`grid` when the container is a grid), its lengths
+/// multiplied by `k` (the container's coordinates' scale). `size` is a leaf's box in the
+/// request's em (already multiplied by k); a nested container has none, and sizes itself.
+std::string item_css(const Member& m, bool grid, const std::optional<std::array<double, 2>>& size, const Values& v,
+                     double k);
+
+/// Checks the rows of a grid's `areas` against CSS grid-template-areas: each row is names and
+/// `.` cells separated by spaces, every row has the same number of cells, and every name covers
+/// one rectangle. Returns what is wrong, or nothing. A name is a letter or `_`, then letters,
+/// digits, `_` and `-` (ASCII); a run of dots is one empty cell: nothing else reaches the
+/// request's CSS.
+std::optional<std::string> check_areas(std::span<const std::string> rows);
+
+/// Whether `name` is a name `check_areas` accepts (an item's `area`).
+bool area_name(std::string_view name);
+
+/// Whether a grid whose `areas` are `rows` (already checked) names `name`.
+bool has_area(std::span<const std::string> rows, std::string_view name);
+
+}  // namespace palladion::daemon::jobs::layout
