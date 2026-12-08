@@ -9,7 +9,7 @@ import pytest
 
 import palladion.geometry as G
 from palladion.mobject import RecordedBoxes, using_measure_provider
-from palladion.tex import MathTex
+from palladion.tex import MathTex, Tex
 from palladion.theme.constants import UP
 
 
@@ -24,9 +24,15 @@ def test_get_tex_is_put_at_the_tip_and_unkeyed() -> None:
         assert tex.get_bottom()[1] == pytest.approx(brace.get_tip()[1] + 0.4)
 
 
-def test_get_text_names_the_missing_tex() -> None:
-    with pytest.raises(NotImplementedError, match="Tex"):
-        G.Brace(G.Square()).get_text("words")
+def test_get_text_is_put_at_the_tip_and_unkeyed() -> None:
+    with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 2.0, 0.75))):
+        brace = G.Brace(G.Rectangle(width=3.0, height=1.0), UP, key="b")
+        text = brace.get_text("two", " words", buff=0.4)
+        by_hand = Tex("two", " words")
+        brace.put_at_tip(by_hand, buff=0.4)
+        assert isinstance(text, Tex) and text.key is None
+        np.testing.assert_array_equal(text.get_center(), by_hand.get_center())
+        assert text.get_bottom()[1] == pytest.approx(brace.get_tip()[1] + 0.4)
 
 
 def test_a_typeset_target_is_left_where_it_was() -> None:

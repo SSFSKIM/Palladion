@@ -1,0 +1,234 @@
+"""`Matrix`, `DecimalMatrix`, `IntegerMatrix`, `MobjectMatrix` and `get_det_text` (C3 AD2, AD11; V6 M3).
+
+Ported from `manim/mobject/matrix.py` of Manim CE 0.20.1 (MIT, licence in
+MANIM-LICENSE.txt beside this file), operation for operation: each entry is made by
+`element_to_mobject` (an equation by default, a `DecimalNumber` or `Integer` for the
+number matrices, the author's own mobject for `MobjectMatrix`), its
+`element_alignment_corner` put at row `i`, column `j` of a grid `v_buff` by `h_buff`
+apart; the brackets are equations of the source Manim writes (`\\left[` over an empty
+array one row taller than every 0.5977 units of the entries' height, closed by
+`\\right.`), typeset by the library as any equation is, stretched together to the
+entries' height plus `bracket_v_buff` above and below, and put `bracket_h_buff` beside
+them; then the whole is centred. Placement is Manim's arithmetic on the typeset boxes.
+
+A matrix, as every table, is a collection (AD2): it has no node, and `get_rows()` and
+`get_columns()` are collections over the same entries, so an entry is in a row and a
+column at once, and editing through either is editing the entry, in scene coordinates.
+Generated pieces are keyed from the matrix's key (Z4): entry `(i, j)` is
+`child_key("entry.<i>.<j>")` (from 1, as a table's positions count), the brackets
+`"left_bracket"` and `"right_bracket"`. An entry the author passes (`MobjectMatrix`, or an
+`element_to_mobject` that is not a class) keeps its own key. `get_det_text` returns new,
+unkeyed mobjects, as a copy is: they are the author's to place and key.
+
+Differences from Manim 0.20.1, named: `get_det_text`'s parentheses are two equations,
+each scaled and stretched to the matrix's height, where Manim's are the two parts of
+`MathTex("(", ")")` stretched together: the same wherever the two have one height and
+centre, as TeX's do (measured on the pinned release: 0.498132 high each), and a part of
+an equation cannot go on screen without its equation (Z4), which Manim's collection of
+the two parts would need; `element_to_mobject_config` and `bracket_config`
+default to a fresh dict per matrix (Manim shares one between instances and never writes
+it, so nothing differs); a matrix's own style keywords (`color=`, ...) are taken as
+Manim's `VMobject` takes them and, as there, reach no entry, since the entries are added
+after them.
+"""
+
+from __future__ import annotations
+
+import itertools as it
+
+from palladion.mobject import Mobject, VGroup
+from palladion.mobject.style import STYLE_KEYWORDS
+from palladion.theme.constants import DOWN, DR, LEFT, MED_SMALL_BUFF, RIGHT
+
+from .mathtex import MathTex, Tex
+from .numbers import DecimalNumber, Integer
+
+# Manim's: the height per row of a LaTeX array with default settings.
+BRACKET_HEIGHT = 0.5977
+
+
+def keyed(constructor, key: str | None) -> dict:
+    """`{"key": key}` for a constructor that is one of the SDK's classes (every one takes
+    `key=`, Z4); nothing for any other callable, which may not take it."""
+    if key is not None and isinstance(constructor, type) and issubclass(constructor, Mobject):
+        return {"key": key}
+    return {}
+
+
+class KeyedGroup(VGroup):
+    """A collection that carries a key for the pieces it makes (`child_key`), and takes
+    the style keywords a Manim `VMobject` takes at construction, on itself only: it has
+    no members yet then, so they reach none, as in Manim."""
+
+    def __init__(self, *, key: str | None = None, **style) -> None:
+        self._key = key
+        super().__init__()
+        unknown = set(style) - set(STYLE_KEYWORDS) - {"z_index"}
+        if unknown:
+            raise TypeError(f"{type(self).__name__} got unexpected keyword arguments {sorted(unknown)}")
+        if "z_index" in style:
+            self.z_index = style.pop("z_index")
+        if style.get("color") is not None:
+            self.set_color(style["color"], family=False)
+        self.set_fill(style.get("fill_color"), style.get("fill_opacity"), family=False)
+        self.set_stroke(style.get("stroke_color"), style.get("stroke_width"), style.get("stroke_opacity"),
+                        family=False)
+
+    @property
+    def key(self) -> str | None:
+        return self._key
+
+    def child_key(self, role: str) -> str | None:
+        return None if self._key is None else f"{self._key}.{role}"
+
+
+class Matrix(KeyedGroup):
+    """Manim's `Matrix`: entries on a grid between two brackets."""
+
+    def __init__(self, matrix, v_buff: float = 0.8, h_buff: float = 1.3, bracket_h_buff: float = MED_SMALL_BUFF,
+                 bracket_v_buff: float = MED_SMALL_BUFF, add_background_rectangles_to_entries: bool = False,
+                 include_background_rectangle: bool = False, element_to_mobject=MathTex,
+                 element_to_mobject_config: dict | None = None, element_alignment_corner=DR, left_bracket: str = "[",
+                 right_bracket: str = "]", stretch_brackets: bool = True, bracket_config: dict | None = None, *,
+                 key: str | None = None, **kwargs) -> None:
+        self.v_buff = v_buff
+        self.h_buff = h_buff
+        self.bracket_h_buff = bracket_h_buff
+        self.bracket_v_buff = bracket_v_buff
+        self.add_background_rectangles_to_entries = add_background_rectangles_to_entries
+        self.include_background_rectangle = include_background_rectangle
+        self.element_to_mobject = element_to_mobject
+        self.element_to_mobject_config = {} if element_to_mobject_config is None else element_to_mobject_config
+        self.element_alignment_corner = element_alignment_corner
+        self.left_bracket = left_bracket
+        self.right_bracket = right_bracket
+        self.stretch_brackets = stretch_brackets
+        super().__init__(key=key, **kwargs)
+        mob_matrix = self._matrix_to_mob_matrix(matrix)
+        self._organize_mob_matrix(mob_matrix)
+        self.elements = VGroup(*it.chain(*mob_matrix))
+        self.add(self.elements)
+        self._add_brackets(self.left_bracket, self.right_bracket, **({} if bracket_config is None else bracket_config))
+        self.center()
+        self.mob_matrix = mob_matrix
+        if self.add_background_rectangles_to_entries:
+            for mob in self.elements:
+                mob.add_background_rectangle()
+        if self.include_background_rectangle:
+            self.add_background_rectangle()
+
+    def _matrix_to_mob_matrix(self, matrix) -> list[list]:
+        return [[self.element_to_mobject(item, **{**keyed(self.element_to_mobject,
+                                                          self.child_key(f"entry.{i + 1}.{j + 1}")),
+                                                  **self.element_to_mobject_config})
+                 for j, item in enumerate(row)]
+                for i, row in enumerate(matrix)]
+
+    def _organize_mob_matrix(self, matrix: list[list]):
+        for i, row in enumerate(matrix):
+            for j, _ in enumerate(row):
+                mob = matrix[i][j]
+                mob.move_to(i * self.v_buff * DOWN + j * self.h_buff * RIGHT, self.element_alignment_corner)
+        return self
+
+    def _add_brackets(self, left: str = "[", right: str = "]", **kwargs):
+        """Manim's brackets: an equation each, of an empty array as many rows tall as the
+        entries need, stretched together to their height and put beside them."""
+        n = int(self.height / BRACKET_HEIGHT) + 1
+        empty_tex_array = "".join([r"\begin{array}{c}", *n * [r"\quad \\"], r"\end{array}"])
+        tex_left = "".join([r"\left" + left, empty_tex_array, r"\right."])
+        tex_right = "".join([r"\left.", empty_tex_array, r"\right" + right])
+        l_bracket = MathTex(tex_left, **{"key": self.child_key("left_bracket"), **kwargs})
+        r_bracket = MathTex(tex_right, **{"key": self.child_key("right_bracket"), **kwargs})
+        bracket_pair = VGroup(l_bracket, r_bracket)
+        if self.stretch_brackets:
+            bracket_pair.stretch_to_fit_height(self.height + 2 * self.bracket_v_buff)
+        l_bracket.next_to(self, LEFT, self.bracket_h_buff)
+        r_bracket.next_to(self, RIGHT, self.bracket_h_buff)
+        self.brackets = bracket_pair
+        self.add(l_bracket, r_bracket)
+        return self
+
+    def get_columns(self) -> VGroup:
+        """Each column as a collection of its entries, left to right."""
+        return VGroup(*(VGroup(*(row[i] for row in self.mob_matrix)) for i in range(len(self.mob_matrix[0]))))
+
+    def set_column_colors(self, *colors):
+        for color, column in zip(colors, self.get_columns(), strict=False):
+            column.set_color(color)
+        return self
+
+    def get_rows(self) -> VGroup:
+        """Each row as a collection of its entries, top to bottom."""
+        return VGroup(*(VGroup(*row) for row in self.mob_matrix))
+
+    def set_row_colors(self, *colors):
+        for color, row in zip(colors, self.get_rows(), strict=False):
+            row.set_color(color)
+        return self
+
+    def add_background_to_entries(self):
+        for mob in self.get_entries():
+            mob.add_background_rectangle()
+        return self
+
+    def get_mob_matrix(self) -> list[list]:
+        return self.mob_matrix
+
+    def get_entries(self) -> VGroup:
+        return self.elements
+
+    def get_brackets(self) -> VGroup:
+        return self.brackets
+
+
+class DecimalMatrix(Matrix):
+    """A matrix of `DecimalNumber`s, one decimal place by default."""
+
+    def __init__(self, matrix, element_to_mobject=DecimalNumber, element_to_mobject_config: dict | None = None,
+                 **kwargs) -> None:
+        if element_to_mobject_config is None:
+            element_to_mobject_config = {"num_decimal_places": 1}
+        super().__init__(matrix, element_to_mobject=element_to_mobject,
+                         element_to_mobject_config=element_to_mobject_config, **kwargs)
+
+
+class IntegerMatrix(Matrix):
+    """A matrix of `Integer`s."""
+
+    def __init__(self, matrix, element_to_mobject=Integer, **kwargs) -> None:
+        super().__init__(matrix, element_to_mobject=element_to_mobject, **kwargs)
+
+
+class MobjectMatrix(Matrix):
+    """A matrix of the author's mobjects, as they are."""
+
+    def __init__(self, matrix, element_to_mobject=lambda m: m, **kwargs) -> None:
+        super().__init__(matrix, element_to_mobject=element_to_mobject, **kwargs)
+
+
+def get_det_text(matrix, determinant=None, background_rect: bool = False, initial_scale_factor: float = 2) -> VGroup:
+    """Manim's: "det" and parentheses around `matrix`, and "= determinant" when given:
+    a collection of new, unkeyed equations."""
+    l_paren, r_paren = MathTex("("), MathTex(")")
+    for paren in (l_paren, r_paren):
+        paren.scale(initial_scale_factor)
+        paren.stretch_to_fit_height(matrix.height)
+    l_paren.next_to(matrix, LEFT, buff=0.1)
+    r_paren.next_to(matrix, RIGHT, buff=0.1)
+    det = Tex("det")
+    det.scale(initial_scale_factor)
+    det.next_to(l_paren, LEFT, buff=0.1)
+    if background_rect:
+        det.add_background_rectangle()
+    det_text = VGroup(det, l_paren, r_paren)
+    if determinant is not None:
+        eq = MathTex("=")
+        eq.next_to(r_paren, RIGHT, buff=0.1)
+        result = MathTex(str(determinant))
+        result.next_to(eq, RIGHT, buff=0.2)
+        det_text.add(eq, result)
+    return det_text
+
+
+__all__ = ["Matrix", "DecimalMatrix", "IntegerMatrix", "MobjectMatrix", "get_det_text"]

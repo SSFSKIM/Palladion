@@ -77,6 +77,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import numbers
 import weakref
 
 import numpy as np
@@ -788,7 +789,7 @@ class MathTex(SingleStringMathTex):
     def __init__(self, *tex_strings: str, arg_separator: str = " ", substrings_to_isolate=None, tex_to_color_map=None,
                  tex_environment: str | None = "align*", font_size: float = 48, color=WHITE, engine: str = "typst",
                  key: str | None = None, **kwargs):
-        if not tex_strings or not all(isinstance(t, (str, int, float)) and not isinstance(t, bool)
+        if not tex_strings or not all(isinstance(t, (str, numbers.Real)) and not isinstance(t, (bool, np.bool_))
                                       for t in tex_strings):
             raise TypeError(f"{type(self).__name__} takes one or more TeX strings")
         self.arg_separator = arg_separator
