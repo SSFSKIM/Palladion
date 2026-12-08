@@ -24,5 +24,5 @@ repository or of any test.
 
 Every `goldens/<name>.json` names, in its `generator` field, the committed script
 under `generators/` that made it: the script exists, is not a helper (`_`-prefixed), and
-names the golden it writes; one generator may write several goldens. `python/palladion/mobject/tests/test_parity_harness.py` (c3-sdk) enforces this, so
+names the golden it writes as a string literal (`"<stem>"` or `"<stem>.json"`); one generator may write several goldens. `python/palladion/mobject/tests/test_parity_harness.py` (c3-sdk) enforces this, so
 adding a golden needs no edit here.
