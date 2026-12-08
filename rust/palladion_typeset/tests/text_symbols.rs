@@ -1,0 +1,117 @@
+//! Symbols in running text (K3.f, C3's choices): characters Unicode decomposes as a raised
+//! or lowered form of a base set as that form, and the middle dot at a period's width.
+//! Every string here was written for the mechanism it checks.
+use palladion_typeset::{Batch, Content, NONE, Output, Request, TextRequest, typeset_batch};
+
+fn one(req: Request) -> (Batch, Content) {
+    let b = typeset_batch(&[req]);
+    let c = match &b.results[0] {
+        Ok(Output::Content(c)) => c.clone(),
+        other => panic!("{other:?}"),
+    };
+    (b, c)
+}
+
+fn text(t: &str) -> Content {
+    one(Request::Text(TextRequest { text: t, ..Default::default() })).1
+}
+
+fn math(t: &str) -> Content {
+    one(Request::Math(t)).1
+}
+
+/// (source text, x, y, scale) per item.
+fn placed<'a>(src: &'a str, c: &Content) -> Vec<(&'a str, f32, f32, f32)> {
+    c.items
+        .iter()
+        .map(|i| {
+            let (s, e) = i.source;
+            let t = if s == NONE { "?" } else { &src[s as usize..e as usize] };
+            (t, i.transform[4], i.transform[5], i.transform[0])
+        })
+        .collect()
+}
+
+fn close(a: f32, b: f32) -> bool {
+    (a - b).abs() < 1e-4
+}
+
+#[test]
+fn a_superscript_character_is_its_base_raised_at_script_size() {
+    for (src, offset) in [("x²", 0usize), (r"\text{x²}", 6)] {
+        let c = if offset == 0 { text(src) } else { math(src) };
+        let p = placed(src, &c);
+        assert_eq!(p.iter().map(|p| p.0).collect::<Vec<_>>(), ["x", "²"], "{src}");
+        let (x, two) = (p[0], p[1]);
+        assert!(close(two.3, 0.7 * x.3), "{src}: script size {p:?}");
+        assert!(close(two.2 - x.2, 0.413), "{src}: shift up {p:?}");
+        // the source is untouched: the 2 carries the two bytes of ²
+        assert_eq!(c.items[1].source, ((offset + 1) as u32, (offset + 3) as u32));
+    }
+}
+
+#[test]
+fn a_subscript_character_is_its_base_lowered_at_script_size() {
+    let c = text("H₂O");
+    let p = placed("H₂O", &c);
+    assert_eq!(p.iter().map(|p| p.0).collect::<Vec<_>>(), ["H", "₂", "O"]);
+    assert!(close(p[1].3, 0.7) && close(p[1].2, -0.15), "{p:?}");
+    assert!(close(p[2].2, 0.0) && close(p[2].3, 1.0));
+}
+
+#[test]
+fn a_fraction_character_is_numerator_slash_denominator() {
+    for (src, n) in [("⅓", 3), (r"\text{⅓}", 3)] {
+        let c = if src.starts_with('\\') { math(src) } else { text(src) };
+        let at = src.find('⅓').unwrap() as u32;
+        assert_eq!(c.items.len(), n, "{src}");
+        assert!(c.items.iter().all(|i| i.source == (at, at + 3)), "{src}: {:?}", c.items);
+        let p = placed(src, &c);
+        assert!(p[0].2 > 0.3 && close(p[0].3, 0.7) && close(p[1].3, 1.0) && p[2].2 < 0.0, "{src}: {p:?}");
+    }
+    // the face's own vulgar fractions stay single glyphs
+    for f in ["¼", "½", "¾"] {
+        let c = text(f);
+        assert_eq!(c.items.len(), 1, "{f}");
+        assert!(close(c.items[0].transform[0], 1.0));
+    }
+}
+
+#[test]
+fn rewritten_characters_leave_the_rest_of_the_line_in_place() {
+    // the words around a script character are set as without it, the script between
+    let (plain, scripted) = (text("ab cd"), text("ab² cd"));
+    assert!(close(plain.items[0].transform[4], scripted.items[0].transform[4]));
+    assert!(close(plain.items[1].transform[4], scripted.items[1].transform[4]));
+    assert!(scripted.items[3].transform[4] > plain.items[2].transform[4]);
+    assert_eq!(scripted.items[3].source, (5, 6), "c after the two bytes of ²");
+}
+
+#[test]
+fn the_middle_dot_is_a_period_wide_and_centred() {
+    for (weight, italic) in [(400, false), (700, false), (400, true), (700, true)] {
+        let req = Request::Text(TextRequest { text: "a·b", weight, italic, ..Default::default() });
+        let (b, c) = one(req);
+        let dot = &c.items[1];
+        let ink = b.outlines[dot.outline as usize].path.bounds_through(dot.transform.map(f64::from)).unwrap();
+        let x = f64::from(dot.transform[4]);
+        let next = f64::from(c.items[2].transform[4]);
+        assert!((next - x - 0.278).abs() < 2e-3, "{weight} {italic}: advance {}", next - x);
+        assert!(((ink[0] + ink[2]) / 2.0 - x - 0.139).abs() < 2e-3, "{weight} {italic}: ink {ink:?} at {x}");
+    }
+    // \text{} sets it the same way; the bullet keeps its width
+    let c = math(r"\text{a·b}");
+    assert!((c.items[2].transform[4] - c.items[1].transform[4] - 0.278).abs() < 2e-3);
+    let c = text("a•b");
+    assert!((c.items[2].transform[4] - c.items[1].transform[4] - 0.778).abs() < 2e-3);
+}
+
+#[test]
+fn a_line_opening_with_a_script_character_keeps_its_baseline() {
+    // the origin is the first line's baseline, wherever the first glyph sits
+    for wrap in [None, Some(3.0)] {
+        let c = one(Request::Text(TextRequest { text: "²a bc de", wrap, ..Default::default() })).1;
+        let p = placed("²a bc de", &c);
+        assert!(close(p[0].2, 0.413) && close(p[1].2, 0.0), "{wrap:?}: {p:?}");
+    }
+}

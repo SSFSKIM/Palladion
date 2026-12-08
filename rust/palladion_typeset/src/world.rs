@@ -51,6 +51,32 @@ pub(crate) const TEXT_FAMILY: &str = "Palladion Text";
 /// Every request is typeset at this size, so 1 em = 10 pt (Manim's reference size).
 pub(crate) const EM_PT: f64 = 10.0;
 
+/// How Text and `\text{}` set a character that Unicode decomposes to a raised or
+/// lowered form of its base (C3's choice, K3.f): Typst's synthesized `super` and `sub`
+/// at Palladion Math's script size and shifts, read from its MATH table
+/// (ScriptPercentScaleDown, SuperscriptShiftUp, SubscriptShiftDown), in em of the
+/// surrounding text (Typst 0.15.1 resolves a script's `size` and `baseline` against the
+/// text outside it, so they hold inside an equation's scripts as well).
+pub(crate) struct ScriptShift {
+    pub size: f64,
+    pub up: f64,
+    pub down: f64,
+}
+
+pub(crate) fn script_shift() -> &'static ScriptShift {
+    static S: OnceLock<ScriptShift> = OnceLock::new();
+    S.get_or_init(|| {
+        let face = ttf_parser::Face::parse(FACES[0].bytes, 0).expect("Palladion Math parses");
+        let upm = f64::from(face.units_per_em());
+        let c = face.tables().math.and_then(|m| m.constants).expect("Palladion Math has MATH constants");
+        ScriptShift {
+            size: f64::from(c.script_percent_scale_down()) / 100.0,
+            up: f64::from(c.superscript_shift_up().value) / upm,
+            down: f64::from(c.subscript_shift_down().value) / upm,
+        }
+    })
+}
+
 macro_rules! spec_file {
     ($p:literal) => {
         ($p, include_str!(concat!("../mitex-specs/", $p)))

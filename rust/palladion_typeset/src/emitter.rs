@@ -305,6 +305,29 @@ impl Converter {
                     let base: u32 = elem.text_range().start().into();
                     let mut chars = text.char_indices().peekable();
                     while let Some((off, c)) = chars.next() {
+                        let l0 = base + off as u32;
+                        if let Some((kind, decomposed)) = crate::text::script_char(c) {
+                            // set from its decomposition (C3's choice, K3.f): every base
+                            // character written is attributed to the source character
+                            let l1 = l0 + c.len_utf8() as u32;
+                            for (shift, run) in crate::text::script_pieces(kind, decomposed) {
+                                if let Some(k) = shift {
+                                    f.write_str(&crate::text::shift_open(k))?;
+                                }
+                                for b in run.chars() {
+                                    let t0 = f.buf.len() as u32;
+                                    if !b.is_alphanumeric() {
+                                        f.write_char('\\')?; // a markup escape
+                                    }
+                                    f.write_char(b)?;
+                                    f.map.push(SpanRec { t0, t1: f.buf.len() as u32, l0, l1, kind: "Char".into() });
+                                }
+                                if shift.is_some() {
+                                    f.write_str("];")?;
+                                }
+                            }
+                            continue;
+                        }
                         let (out, len) = match c {
                             '`' if chars.next_if(|&(_, n)| n == '`').is_some() => ('\u{201c}', 2),
                             '`' => ('\u{2018}', 1),
@@ -312,7 +335,6 @@ impl Converter {
                         };
                         let t0 = f.buf.len() as u32;
                         f.write_char(out)?;
-                        let l0 = base + off as u32;
                         f.map.push(SpanRec { t0, t1: f.buf.len() as u32, l0, l1: l0 + len, kind: "Char".into() });
                     }
                 }
