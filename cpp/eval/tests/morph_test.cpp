@@ -473,22 +473,39 @@ TEST(Morph, OnACardTheParentSpaceIsWithinTheCard) {
 }
 
 // An endpoint on another card than the morph's is drawn in that card's plane. Where the two
-// planes are one, it is taken onto the morph's card: a card nested in the morph's, moved and
-// scaled within its plane, in either direction. Where they are not (a nested card turned out
-// of the plane), or one is the screen, which a camera relates to a card, the morph is refused.
+// planes are one in the world, it is taken onto the morph's card: a card nested in the
+// morph's, moved and scaled within its plane, in either direction. What a card does along its
+// own z draws nothing, so it does not count: a morph's card flattened along z still has its
+// plane, and a nested card moved along a z that is flattened stays in it. Where the planes
+// differ (a nested card turned out of the plane, however the morph's card is stretched along
+// z), or one of the two is the screen, which a camera relates to a card, the morph is refused.
 TEST(Morph, AnEndpointOnAnotherCardIsTakenOntoTheMorphsPlane) {
+  const double s45 = std::sin(std::atan(1.0) / 2), c45 = std::cos(std::atan(1.0) / 2);  // a turn of 45 degrees
   struct Case {
     const char* what;
-    bool morph_on_inner;       // the morph on the nested card and the source on the outer, or the reverse
-    std::vector<double> turn;  // the nested card's rotation
-    bool screen_source;        // the source on the screen instead
+    bool morph_on_inner;              // the morph on the nested card and the source on the outer, or the reverse
+    std::vector<double> turn;         // the nested card's rotation
+    std::vector<double> outer_scale;  // the outer card's scale
+    double inner_z;                   // the nested card's place along the outer card's z
+    double inner_scale_z;             // the nested card's scale along its own z
+    bool screen_source;               // the source on the screen instead
     std::optional<curve::PathD> source;  // where the source bakes; none: refused
   };
   const std::vector<Case> cases = {
-      {"the source on the nested card", false, {0, 0, 0, 1}, false, moved(kSquare, 2, 0.5, 4, 1)},
-      {"the morph on the nested card", true, {0, 0, 0, 1}, false, moved(kSquare, 0.5, 2, -2, -2)},
-      {"the nested card turned about X", false, {0.5, 0, 0, std::sqrt(0.75)}, false, std::nullopt},
-      {"the source on the screen", false, {0, 0, 0, 1}, true, std::nullopt},
+      {"the source on the nested card", false, {0, 0, 0, 1}, {1, 1, 1}, 0, 1, false, moved(kSquare, 2, 0.5, 4, 1)},
+      {"the morph on the nested card", true, {0, 0, 0, 1}, {1, 1, 1}, 0, 1, false, moved(kSquare, 0.5, 2, -2, -2)},
+      {"the nested card turned about X", false, {0.5, 0, 0, std::sqrt(0.75)}, {1, 1, 1}, 0, 1, false, std::nullopt},
+      {"the source on the screen", false, {0, 0, 0, 1}, {1, 1, 1}, 0, 1, true, std::nullopt},
+      {"the morph's card flattened along z", false, {0, 0, 0, 1}, {1, 1, 0}, 0, 1, false, moved(kSquare, 2, 0.5, 4, 1)},
+      {"the morph on the nested card, which is flattened along z", true, {0, 0, 0, 1}, {1, 1, 1}, 0, 0, false,
+       moved(kSquare, 0.5, 2, -2, -2)},
+      {"the nested card moved along a flattened z", false, {0, 0, 0, 1}, {1, 1, 0}, 1, 1, false,
+       moved(kSquare, 2, 0.5, 4, 1)},
+      {"the nested card moved along z", false, {0, 0, 0, 1}, {1, 1, 1}, 1, 1, false, std::nullopt},
+      {"the nested card turned 45 degrees, the morph's card stretched along z", false, {s45, 0, 0, c45}, {1, 1, 1e13},
+       0, 1, false, std::nullopt},
+      {"the morph on the nested card, turned 45 degrees and stretched along its z", true, {s45, 0, 0, c45}, {1, 1, 1},
+       0, 1e13, false, std::nullopt},
   };
   for (const Case& c : cases) {
     SCOPED_TRACE(c.what);
@@ -499,9 +516,10 @@ TEST(Morph, AnEndpointOnAnotherCardIsTakenOntoTheMorphsPlane) {
     const auto outer = s.group(0, S::Embedding::PlanarInWorld);
     s.base(outer, P::Rotation, constant({0, 0.5, 0, std::sqrt(0.75)}));  // wherever the outer card stands
     s.base(outer, P::Translation, constant({1, 2, 3}));
+    s.base(outer, P::Scale, constant(c.outer_scale));
     const auto inner = s.group(outer, S::Embedding::PlanarInWorld);
-    s.base(inner, P::Translation, constant({4, 1, 0}));
-    s.base(inner, P::Scale, constant({2, 0.5, 1}));
+    s.base(inner, P::Translation, constant({4, 1, c.inner_z}));
+    s.base(inner, P::Scale, constant({2, 0.5, c.inner_scale_z}));
     s.base(inner, P::Rotation, constant(c.turn));
     const auto of_morph = c.morph_on_inner ? inner : outer, of_source = c.morph_on_inner ? outer : inner;
     const auto a = s.path(c.screen_source ? 0 : of_source, data_of(kSquare));

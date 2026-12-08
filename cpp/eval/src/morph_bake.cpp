@@ -703,40 +703,56 @@ std::array<double, 6> drawn_affine(const S::Composition& comp, const EvaluatedSc
   return affine2(m);
 }
 
-/// The 2D affine from the plane of the card whose root is `from` to the plane of the card
-/// whose root is `to`: where a point drawn on the one lies on the other. Nothing when the
-/// two planes differ, or `to`'s placement cannot be inverted.
-std::optional<std::array<double, 6>> between_cards(const S::Composition& comp, const EvaluatedScene& scene,
-                                                   std::int32_t from, std::int32_t to) {
-  // Through their nearest common ancestor, so that what places both alike does not enter: a
-  // card nested in the other is related by its own chain of local transforms alone, exactly.
-  const auto* nodes = comp.nodes();
-  std::vector<std::int32_t> above;  // `to` and its ancestors
-  for (std::int32_t j = to; j >= 0; j = nodes->Get(std::uint32_t(j))->parent()) above.push_back(j);
-  std::int32_t common = from;
-  while (common >= 0 && std::find(above.begin(), above.end(), common) == above.end())
-    common = nodes->Get(std::uint32_t(common))->parent();
-  // A card's root in the common ancestor's space (the world's, when there is none).
-  auto placed = [&](std::int32_t card) {
-    if (common < 0) return scene.nodes[std::size_t(card)].world;
-    Mat4 m = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-    for (std::int32_t j = card; j != common; j = nodes->Get(std::uint32_t(j))->parent())
-      m = multiply(scene.nodes[std::size_t(j)].local, m);
-    return m;
+/// The plane a card's content is drawn in, in the world: frame_snapshot.cpp places a card by
+/// its root's world transform, and the content has z = 0 there, so what reaches the picture is
+/// that transform's origin and its X and Y axes. Its Z axis does not: a card flattened along
+/// z, or stretched along it, draws the same plane.
+struct Plane {
+  std::array<double, 3> origin, x, y;
+  explicit Plane(const Mat4& w) : origin{w[12], w[13], w[14]}, x{w[0], w[1], w[2]}, y{w[4], w[5], w[6]} {}
+};
+double dot(const std::array<double, 3>& a, const std::array<double, 3>& b) {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+enum class Onto { Same, NoPlane, Apart };
+/// The 2D affine `out` from coordinates on the plane `from` to coordinates on the plane `to`,
+/// where the two are one plane in the world. NoPlane when `to`'s axes span no plane (one is
+/// zero, or they are parallel); Apart when `from` does not lie in `to`'s plane.
+///
+/// kInPlane is the largest part of a length that may stand out of the plane, along its unit
+/// normal: 1e-9. A product of some tens of transforms in doubles is off by about 1e-14 of its
+/// size, so two cards an author placed in one plane pass with five orders to spare; and what
+/// passes is displaced by less than 1e-9 of the extent drawn, four orders below the 2^-16 of
+/// the frame's height curves are flattened to. The measure is in world units against the unit
+/// normal, so no scale of either card along its own z changes the answer.
+Onto onto_plane(const Plane& from, const Plane& to, std::array<double, 6>& out) {
+  constexpr double kInPlane = 1e-9;
+  const double xx = dot(to.x, to.x), yy = dot(to.y, to.y), xy = dot(to.x, to.y);
+  std::array<double, 3> normal = {to.x[1] * to.y[2] - to.x[2] * to.y[1], to.x[2] * to.y[0] - to.x[0] * to.y[2],
+                                  to.x[0] * to.y[1] - to.x[1] * to.y[0]};
+  const double area = std::sqrt(dot(normal, normal));  // |x| |y| sin of the angle between the axes
+  if (!std::isfinite(area) || !(area > kInPlane * std::sqrt(xx) * std::sqrt(yy))) return Onto::NoPlane;
+  for (double& v : normal) v = v / area;
+  const std::array<double, 3> offset = {from.origin[0] - to.origin[0], from.origin[1] - to.origin[1],
+                                        from.origin[2] - to.origin[2]};
+  const double fx = std::sqrt(dot(from.x, from.x)), fy = std::sqrt(dot(from.y, from.y));
+  const double extent = std::sqrt(dot(offset, offset)) + fx + fy + std::sqrt(xx) + std::sqrt(yy);
+  if (!(std::fabs(dot(normal, from.x)) <= kInPlane * fx) || !(std::fabs(dot(normal, from.y)) <= kInPlane * fy) ||
+      !(std::fabs(dot(normal, offset)) <= kInPlane * extent))
+    return Onto::Apart;
+  // A vector of the plane in `to`'s coordinates: the least squares solution on its two axes
+  // (exact for a vector in the plane; what stands out of it, below kInPlane, is dropped).
+  const double det = xx * yy - xy * xy;  // area squared: not zero
+  auto coordinates = [&](const std::array<double, 3>& w) -> std::array<double, 2> {
+    const double wx = dot(to.x, w), wy = dot(to.y, w);
+    return {(yy * wx - xy * wy) / det, (xx * wy - xy * wx) / det};
   };
-  const Mat4 r = to == common ? placed(from) : multiply(inverse(placed(to)), placed(from));
-  for (double v : r)
-    if (!std::isfinite(v)) return std::nullopt;
-  // `from`'s plane, its z = 0, lands in `to`'s: the z of its x and y directions and of its
-  // origin are zero, to the rounding of the products above (none for a nested card that is
-  // only moved, scaled or turned in its plane).
-  constexpr double kRounding = 1e-12;
-  const double x = std::sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
-  const double y = std::sqrt(r[4] * r[4] + r[5] * r[5] + r[6] * r[6]);
-  const double reach = x + y + std::fabs(r[12]) + std::fabs(r[13]) + std::fabs(r[14]);
-  if (std::fabs(r[2]) > kRounding * x || std::fabs(r[6]) > kRounding * y || std::fabs(r[14]) > kRounding * reach)
-    return std::nullopt;
-  return affine2(r);
+  const auto cx = coordinates(from.x), cy = coordinates(from.y), co = coordinates(offset);
+  out = {cx[0], cx[1], cy[0], cy[1], co[0], co[1]};
+  for (double v : out)
+    if (!std::isfinite(v)) return Onto::NoPlane;
+  return Onto::Same;
 }
 
 /// Node `x` of `scene` as an endpoint of the morph `node`.
@@ -779,15 +795,17 @@ bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const Ev
                         ", and the morph " + (card < 0 ? "on the screen" : "on the in-world card " + name_of(comp, std::uint32_t(card))) +
                         ". A camera places a card on the screen, so the two have no fixed relation: put the morph "
                         "and its endpoints on the screen together, or on cards in one plane.");
-    const auto onto = between_cards(comp, scene, from, card);
-    if (!onto)
+    std::array<double, 6> c;
+    const Onto onto = onto_plane(Plane(scene.nodes[std::size_t(from)].world), Plane(scene.nodes[std::size_t(card)].world), c);
+    if (onto != Onto::Same)
       return report(d, ir::code("MORPH_ENDPOINT"), comp, node,
                     what + " is drawn on the in-world card " + name_of(comp, std::uint32_t(from)) +
                         ", and the morph on the in-world card " + name_of(comp, std::uint32_t(card)) +
-                        ": at the morph's instant the two cards do not lie in one plane (or the morph's card is "
-                        "placed by a transform that cannot be inverted). A morph is drawn in one plane: put its "
-                        "endpoints on cards that lie in it.");
-    const std::array<double, 6>& c = *onto;
+                        (onto == Onto::Apart
+                             ? ": at the morph's instant the two cards do not lie in one plane. A morph is drawn "
+                               "in one plane: put its endpoints on cards that lie in it."
+                             : ": at the morph's instant the morph's card spans no plane (its X and Y axes are "
+                               "zero or parallel there), so nothing can be placed on it."));
     a = {c[0] * a[0] + c[2] * a[1], c[1] * a[0] + c[3] * a[1], c[0] * a[2] + c[2] * a[3],
          c[1] * a[2] + c[3] * a[3], c[0] * a[4] + c[2] * a[5] + c[4], c[1] * a[4] + c[3] * a[5] + c[5]};
   }
