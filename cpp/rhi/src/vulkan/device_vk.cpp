@@ -721,9 +721,25 @@ public:
         const auto now = std::chrono::steady_clock::now();
         std::lock_guard lock(stallMutex);
         if (stall.observe(done, done < last, now)) {
-            stallAbort("[rhi][vulkan] watchdog: submission %llu is outstanding and the timelines have not moved in "
-                       "%lld s: aborting (crash-only)\n",
-                       (unsigned long long)(done + 1), (long long)kStallBound.count());
+            // The queue whose oldest outstanding submission is the oldest of all.
+            uint32_t queue = 0;
+            SubmitSerial oldest = done + 1;
+            {
+                std::lock_guard serials(serialMutex);
+                SubmitSerial best = ~SubmitSerial(0);
+                for (uint32_t q = 0; q < kQueues; ++q)
+                    if (!outstanding[q].empty() && outstanding[q].front() < best) {
+                        best = outstanding[q].front();
+                        queue = q;
+                    }
+                if (best != ~SubmitSerial(0)) oldest = best;
+            }
+            stallAbort("[rhi][vulkan] watchdog: submission %llu on the %s queue is outstanding with no progress "
+                       "observed for %.1f s (completed through %llu, last submitted %llu; bound %lld s): aborting "
+                       "(crash-only)\n",
+                       (unsigned long long)oldest, queue ? "copy" : "main",
+                       std::chrono::duration<double>(stall.stalled()).count(), (unsigned long long)done,
+                       (unsigned long long)last, (long long)kStallBound.count());
         }
     }
     void settle(SubmitSerial s) override {

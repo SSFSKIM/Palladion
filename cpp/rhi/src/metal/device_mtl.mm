@@ -502,9 +502,12 @@ public:
             // sum moves when any does).
             const bool outstanding = std::min(done, through) < sub;
             if (stall.observe(done + through + commits, outstanding, now)) {
-                stallAbort("[rhi][metal] watchdog: submission %llu is outstanding and neither its completion nor its "
-                           "commit feedback has moved in %lld s: aborting (crash-only)\n",
-                           (unsigned long long)(std::min(done, through) + 1), (long long)kStallBound.count());
+                stallAbort("[rhi][metal] watchdog: submission %llu on the device's queue is outstanding with no progress "
+                           "observed for %.1f s (completed through %llu, outcomes through %llu, last submitted %llu; "
+                           "bound %lld s): aborting (crash-only)\n",
+                           (unsigned long long)(std::min(done, through) + 1),
+                           std::chrono::duration<double>(stall.stalled()).count(), (unsigned long long)done,
+                           (unsigned long long)through, (unsigned long long)sub, (long long)kStallBound.count());
             }
         }
     }

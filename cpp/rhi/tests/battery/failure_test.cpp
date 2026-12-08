@@ -363,7 +363,7 @@ TEST_F(Failures, AStalledDeviceIsAbortedByItsWatchdog) {
             copy(rb, 0);
             d->settle(s);
         },
-        "watchdog: submission [0-9]+ is outstanding");
+        "watchdog: submission [0-9]+ on the device's queue is outstanding");
 }
 
 }  // namespace

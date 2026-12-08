@@ -737,16 +737,21 @@ public:
     // not, applies the feedback bound to the serials the completion event proves finished, and aborts the process
     // (crash-only) when work is outstanding and nothing has moved for 20 s, naming the oldest outstanding serial.
     // Progress is a completion, an outcome, or any commit's feedback (a submission split by timestamps reports one per
-    // command buffer). The stall clock runs only while work is outstanding, and restarts when work becomes outstanding
-    // after an idle stretch (and after a pause of the process, which the watchdog did not see). Why 20 s: honest work cannot go that long without completing a submission,
-    // since the GPU's own watchdog cuts off a command buffer that runs too long (MTL4CommandQueueErrorTimeout, seen on
-    // the M1 Max), and twice the feedback bound lets that bound decide a missing feedback first. What it ends: a fault
-    // that loses both a submission's completion signal and its feedback, and a failed submission whose later commits
-    // never run. On Vulkan a hang is usually a lost device, which the driver reports to the wait that sees it (an
-    // abort); as the backstop, every wait and the notification thread observe the same stall clock, with the same
-    // 20 s, and abort the same way. So no call blocks without bound, by the code, on both backends. The Vulkan abort is
-    // not exercised by a test: holding a submission outstanding there needs a hook that does not exist, and a real
-    // GPU hang is not provoked.
+    // command buffer). The stall clock accrues only while work is outstanding, restarts at the transition from idle to
+    // outstanding, and discounts a gap in its own observations (a pause of the process, or no one observing): the gap
+    // neither counts toward the stall nor resets it. Why 20 s: honest work cannot go that long without completing a
+    // submission, since the GPU's own watchdog cuts off a command buffer that runs too long
+    // (MTL4CommandQueueErrorTimeout, seen on the M1 Max), and twice the feedback bound lets that bound decide a missing
+    // feedback first. What it ends: a fault that loses both a submission's completion signal and its feedback, and a
+    // failed submission whose later commits never run. On Vulkan a hang is usually a lost device, which the driver
+    // reports to the wait that sees it (an abort); as the backstop, every wait and the notification thread observe the
+    // same stall clock, with the same 20 s, and abort the same way. On Vulkan a single submission that runs over
+    // kStallBound is aborted: ours is the only watchdog on a headless driver (headless NVIDIA has none of its own),
+    // progress on another queue does not count, and kStallBound stays 20 s for Phase 1 (a phase that needs longer
+    // changes the constant). Each abort names the serial, its queue and the stall time observed, so slow healthy work
+    // can be told from a hang. So no call blocks without bound, by the code, on both backends. The Vulkan abort is not
+    // exercised by a test: holding a submission outstanding there needs a hook that does not exist, and a real GPU hang
+    // is not provoked.
     virtual void wait(SubmitSerial) = 0;
     // Whether any submission with a serial in (after, through] failed: blocks until completed(through) and every such
     // outcome is known (as wait). For an owner of state written once and reused across submissions (SubmitOutcome),
