@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdarg>
 #include <cstdint>
 #include <functional>
@@ -503,5 +504,12 @@ private:
     std::vector<std::pair<SubmitSerial, std::vector<uint64_t>>> ring_;
     size_t next_ = 0;
 };
+
+// How long work may be outstanding with no progress before the device aborts the process (rhi.h, Device::wait): the
+// GPU's own watchdog cuts off a command buffer that runs too long, so honest work completes something sooner; on Metal
+// it is twice the commit-feedback bound, which acts first.
+constexpr std::chrono::seconds kStallBound{20};
+// The stall abort: a best-effort diagnostic on stderr that cannot block (a full pipe drops it), then abort().
+[[noreturn]] void stallAbort(const char* format, ...) __attribute__((format(printf, 1, 2)));
 
 }  // namespace palladion::rhi::detail

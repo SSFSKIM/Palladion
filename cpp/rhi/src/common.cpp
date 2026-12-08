@@ -3,6 +3,9 @@
 #include "palladion/rhi/shader.h"
 #include "palladion/rhi/testing.h"
 
+#include <fcntl.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -1219,6 +1222,18 @@ bool DeviceBase::refuseRead(const SyncState& st, const char* label) {
 bool copiesWhole(const Texture* src, const Buffer* dst, uint64_t dstOffset, uint32_t bytesPerRow) {
     return dstOffset == 0 && bytesPerRow == uint64_t(src->desc.width) * formatInfo(src->desc.format).bytesPerTexel &&
            uint64_t(bytesPerRow) * src->desc.height >= dst->desc.size;
+}
+
+void stallAbort(const char* format, ...) {
+    char text[512];
+    va_list args;
+    va_start(args, format);
+    const int n = std::vsnprintf(text, sizeof text, format, args);
+    va_end(args);
+    const int flags = fcntl(STDERR_FILENO, F_GETFL);
+    if (flags != -1) fcntl(STDERR_FILENO, F_SETFL, flags | O_NONBLOCK);
+    if (n > 0) (void)!write(STDERR_FILENO, text, std::min<size_t>(size_t(n), sizeof text - 1));
+    std::abort();
 }
 
 void noteReadbackWrite(SyncState& st, SubmitSerial s, bool whole) {

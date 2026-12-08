@@ -100,10 +100,9 @@ struct Pool {
 // (2026-12-08). Those are observed reader waits, not the signal-to-feedback latency; no run reached the bound, which
 // is 54 times the longest. A bound reached is a finding (its error names it), not a knob.
 constexpr std::chrono::seconds kFeedbackBound{10};
-// The device's watchdog (rhi.h, Device::wait): with a submission outstanding, neither the completion event nor the
-// feedback watermark moving for this long aborts the process, naming the oldest outstanding serial. Twice the feedback
-// bound, which the watchdog itself applies first to what the event proves finished (that moves the feedback watermark).
-constexpr std::chrono::seconds kStallBound{2 * kFeedbackBound};
+// The device's watchdog (rhi.h, Device::wait) aborts after kStallBound without progress; the feedback bound, which the
+// watchdog itself applies to what the event proves finished, must act first.
+static_assert(kStallBound > kFeedbackBound);
 
 // The longest a reader has waited for feedback in this process, and how many waits there were, for measuring the
 // bound: printed when a device is destroyed under PALLADION_RHI_FEEDBACK_STATS=1.
@@ -472,17 +471,20 @@ public:
     void watch() {
         using Clock = std::chrono::steady_clock;
         SubmitSerial lastDone = 0, lastThrough = 0, proven = 0;
-        Clock::time_point moved = Clock::now(), provenAt{};
+        uint64_t lastCommits = 0;
+        Clock::time_point moved = Clock::now(), provenAt{}, polled = Clock::now();
         std::unique_lock lock(watchMutex);
         while (!watchCv.wait_for(lock, std::chrono::milliseconds(250), [&] { return watchStop; })) {
             Pool pool;
             const SubmitSerial sub = committed.load();
             const SubmitSerial done = std::min<SubmitSerial>(event.signaledValue, sub);
             SubmitSerial through, raiseTo = 0;
+            uint64_t commits;
             const Clock::time_point now = Clock::now();
             {
                 std::lock_guard fl(feedback->mutex);
                 through = feedback->through;
+                commits = feedback->commitsIn;
                 // The feedback bound for serials the event proved finished: their outcome is a failure once it passes.
                 if (proven && through >= proven) proven = 0;
                 if (!proven && done > through) proven = done, provenAt = now;
@@ -496,14 +498,19 @@ public:
                 feedback->raise(raiseTo);
                 feedback->cv.notify_all();
             }
-            if (done != lastDone || through != lastThrough || std::min(done, through) >= sub) {
-                lastDone = done, lastThrough = through, moved = now;
+            // Progress: a completion, a submission's outcome, or any commit's feedback. The clock also restarts while
+            // nothing is outstanding (so it starts at the move from idle to outstanding) and after a gap between polls
+            // (the process was paused: only time the watchdog was awake to see counts).
+            const bool idle = std::min(done, through) >= sub;
+            if (done != lastDone || through != lastThrough || commits != lastCommits || idle ||
+                now - polled > std::chrono::seconds(2)) {
+                lastDone = done, lastThrough = through, lastCommits = commits, moved = now;
             } else if (now - moved > kStallBound) {
-                std::fprintf(stderr, "[rhi][metal] watchdog: submission %llu is outstanding and neither its completion "
-                                     "nor its commit feedback has moved in %lld s: aborting (crash-only)\n",
-                             (unsigned long long)(std::min(done, through) + 1), (long long)kStallBound.count());
-                std::abort();
+                stallAbort("[rhi][metal] watchdog: submission %llu is outstanding and neither its completion nor its "
+                           "commit feedback has moved in %lld s: aborting (crash-only)\n",
+                           (unsigned long long)(std::min(done, through) + 1), (long long)kStallBound.count());
             }
+            polled = now;
         }
     }
     uint64_t encoderIds = 0;
@@ -689,6 +696,7 @@ public:
         std::set<SubmitSerial> injected;              // testing::failSubmission, not yet reported
         std::set<SubmitSerial> closed;                // timed out: their late feedback is ignored
         std::set<SubmitSerial> dropped;               // testing::dropFeedback: their feedback is ignored
+        uint64_t commitsIn = 0;                       // commits whose feedback arrived: the watchdog's progress
         // The completion event, raised from the CPU to `through` (below). Set before the first submission.
         id<MTLSharedEvent> event = nil;
         bool reported(SubmitSerial s) const { return s <= through || early.count(s); }
@@ -1717,6 +1725,7 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
                   std::lock_guard lock(fbState->mutex);
                   // A serial closed after the bound keeps its outcome; a dropped one (the test hook) never reports.
                   if (fbState->closed.count(ser) || fbState->dropped.count(ser)) return;
+                  ++fbState->commitsIn;  // progress, though a split submission's other commits are still out
                   if (NSError* error = fb.error)
                       fbState->fail(ser, "submission " + std::to_string(ser) +
                                              (names.text[0] ? std::string(" (passes ") + names.text.data() +

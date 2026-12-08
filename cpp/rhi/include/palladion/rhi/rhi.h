@@ -735,8 +735,10 @@ public:
     // (nothing to wait for), within noise. C1 K2's report holds the figures.
     // No wait, settle or notification blocks without bound. On Metal a device watchdog thread, whoever is waiting or
     // not, applies the feedback bound to the serials the completion event proves finished, and aborts the process
-    // (crash-only) when work is outstanding and neither the completion event nor the feedback has moved for 20 s,
-    // naming the oldest outstanding serial. Why 20 s: honest work cannot go that long without completing a submission,
+    // (crash-only) when work is outstanding and nothing has moved for 20 s, naming the oldest outstanding serial.
+    // Progress is a completion, an outcome, or any commit's feedback (a submission split by timestamps reports one per
+    // command buffer). The stall clock runs only while work is outstanding, and restarts when work becomes outstanding
+    // after an idle stretch (and after a pause of the process, which the watchdog did not see). Why 20 s: honest work cannot go that long without completing a submission,
     // since the GPU's own watchdog cuts off a command buffer that runs too long (MTL4CommandQueueErrorTimeout, seen on
     // the M1 Max), and twice the feedback bound lets that bound decide a missing feedback first. What it ends: a fault
     // that loses both a submission's completion signal and its feedback, and a failed submission whose later commits
