@@ -290,14 +290,18 @@ def test_member_operations_before_any_part_is_used_act_on_the_parts(fake) -> Non
     assert not lazy.glyphs_declared
 
 
-def test_a_glyph_of_another_equation_is_refused(fake) -> None:
-    # Its own equation refuses to let it go, first: the outer owner is asked first.
-    other, eq = SingleStringMathTex("x"), MathTex("a+b")
-    other.add(eq)
-    stray = other[0]
-    with pytest.raises(ValueError, match="would leave it"):
-        eq.add(stray)
-    assert stray.node.parent is other.node and not any(m is stray for m in eq._submobjects)
+def test_a_part_or_glyph_of_another_equation_is_refused_as_given(fake) -> None:
+    donor, recipient = MathTex("x", "y"), MathTex("a")
+    for give in (recipient.add, recipient.add_to_back, lambda m: recipient.insert(0, m),
+                 lambda m: setattr(recipient, "submobjects", [m])):
+        with pytest.raises(TypeError, match=r"another equation.*VGroup\(recipient, donor\[0\]\)"):
+            give(donor[0])
+    assert not donor.glyphs_declared and not donor[0].resolved and not recipient.glyphs_declared
+    single = SingleStringMathTex("z")
+    glyph = single[0]
+    with pytest.raises(TypeError, match="another equation"):
+        recipient.add(glyph)
+    assert glyph.node.parent is single.node
 
 
 def test_a_foreign_member_is_converted_once_whatever_holds_it(fake) -> None:
@@ -532,21 +536,30 @@ def test_nothing_foreign_is_added_into_a_glyph(fake) -> None:
         single[0].add(path)
 
 
-def test_an_equation_whose_members_changed_in_place_cannot_move_into_another(fake) -> None:
-    # Its members changed without add or remove, so no settlement placed them: moving it
-    # would read a frame the same settlement moves.
-    outer = MathTex("a", should_center=False).shift(8 * RIGHT)
-    inner = MathTex("b", should_center=False).shift(4 * RIGHT)
-    path = _tick(0)
-    inner.submobjects.append(path)
-    with pytest.raises(ValueError, match=r"changed without add or remove \(<VMobject>\)"):
+def test_an_equation_added_to_an_equation_stays_where_it_is(fake) -> None:
+    # The kernel's truth test of the entering equation declares its glyphs as it enters.
+    for inner in (SingleStringMathTex("b"), MathTex("b", "c")):
+        outer = MathTex("a").scale(2).shift(RIGHT)
+        inner.shift(3 * UP)
+        at = inner.get_center()
         outer.add(inner)
-    assert inner.node.parent is None and outer.node.children == [] and np.allclose(path.points[0], ORIGIN)
-    assert not any(m is inner for m in outer._submobjects)
-    glyphs = SingleStringMathTex("c")
-    glyphs[0].submobjects.append(_tick())  # past the glyph's own refusal: the same check holds
-    with pytest.raises(ValueError, match="changed without add or remove"):
-        outer.add(glyphs)
+        assert inner.node.parent is outer.node and np.allclose(inner.get_center(), at)
+
+
+def test_an_assignment_keeps_its_own_parts_and_glyphs(fake) -> None:
+    eq = MathTex("a", r"\text{}", "b")  # the middle part has no glyph: no node would show it gone
+    assert len(eq[1]) == 0
+    with pytest.raises(ValueError, match="is its own.*VGroup of the parts wanted"):
+        eq.submobjects = [eq[0], eq[2]]
+    fresh = MathTex("a", "b")
+    with pytest.raises(ValueError, match="is its own"):
+        fresh.submobjects = []
+    assert not fresh.glyphs_declared and not fresh[0].resolved  # refused before anything is declared
+    with pytest.raises(ValueError, match="its glyphs are its own"):
+        SingleStringMathTex("xy").submobjects = []
+    eq.submobjects = [eq[2], eq[1], eq[0]]  # reordering keeps them all
+    assert [p.tex_string for p in eq] == ["b", r"\text{}", "a"]
+    assert [p.tex_string for p in MathTex("b", "a", organize_left_to_right=True)] == ["b", "a"]
 
 
 def test_a_move_between_owners_sharing_one_reads_only_below_it(fake) -> None:
@@ -583,7 +596,7 @@ def test_a_refused_add_during_declaration_leaves_the_parts_lazy(fake) -> None:
 def test_a_refused_add_leaves_the_equation_uncentred(fake) -> None:
     eq, line = MathTex("a"), _tick()
     Flex(InWorld(eq))
-    with pytest.raises(ValueError, match="slots of a layout.*VGroup in one slot"):
+    with pytest.raises(ValueError, match="slots of a layout.*to the equation before the equation goes into"):
         eq.add(line)  # the layout has not placed the world: where the line goes is unknown
     assert tuple(eq.node.translation) == (0.0, 0.0, 0.0) and line.node.parent is None
 
@@ -602,12 +615,19 @@ def test_a_move_through_a_layouts_slots_is_refused(fake) -> None:
     assert line.node.parent is held_eq.node
 
 
-def test_the_plane_test_is_relative_to_the_maps_scale_and_free_of_roundoff(fake) -> None:
+def test_the_plane_test_reads_only_what_couples_the_plane_with_z(fake) -> None:
     eq, line = MathTex("a"), _tick()
     InWorld(eq).rotate(PI / 2, axis=RIGHT, about_point=ORIGIN).scale(2e8, about_point=ORIGIN)
     with pytest.raises(ValueError, match="picture plane"):
         eq.add(line)  # turned out of the plane, however small its inverse
     assert line.node.parent is None and np.allclose(line.points, TICK)
+    wide, flat = MathTex("a").stretch(2e9, 0, about_point=ORIGIN), _tick()
+    wide.add(flat)  # an in-plane scale is used as computed
+    assert np.allclose(flat.points[:, 0], TICK[:, 0]) and np.ptp(flat._points[:, 0]) > 0
+    lifted, path = MathTex("a").shift([2e9, 0, 1]), _tick()
+    with pytest.raises(ValueError, match="picture plane"):
+        lifted.add(path)  # a real z offset, however large the in-plane one
+    assert path.node.parent is None and np.allclose(path.points, TICK)
     for turn_first in (False, True):
         s = Scene()
         x = s.core.runtime_input("x", 0.0, min=-2, max=2)
@@ -622,7 +642,13 @@ def test_the_plane_test_is_relative_to_the_maps_scale_and_free_of_roundoff(fake)
         assert path.node.parent is flipped.node and not np.any(path._points[:, 2])
     s = Scene()
     x = s.core.runtime_input("x", 0.0, min=-2, max=2)
-    lifted, path = MathTex("a"), _tick()
-    InWorld(lifted).shift(point([0, 0, x]))
+    raised, path = MathTex("a"), _tick()
+    InWorld(raised).shift(point([0, 0, x]))
     with pytest.raises(ValueError, match="picture plane"):
-        lifted.add(path)  # a real shift along z
+        raised.add(path)  # a real shift along z
+    # Reads of one property on two nodes print alike and are not one term.
+    a, b = VMobject().node.read_world(14), VMobject().node.read_world(14)
+    apart, path = MathTex("a"), _tick()
+    InWorld(apart).shift(point([0, 0, a - b]))
+    with pytest.raises(ValueError, match="picture plane"):
+        apart.add(path)

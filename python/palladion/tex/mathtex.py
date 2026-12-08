@@ -38,16 +38,19 @@ scene coordinates, through the equation and the owners above it.
 
 The supported surface, a design decision. A foreign mobject is added to an equation
 itself or to a group the equation holds. Every owner between the two sides of a move,
-up to the transform they share, is a placed transform in the picture plane. Everything
-else is refused at the call with the rewrite named, leaving no trace (points, tree, the
-equation's centring and its parts' lazy state are as they were): a mobject added into a
-part or a glyph (`VGroup(part, mobject)`); an equation's own glyph or part removed (hide
-it with `set_opacity(0)`, or leave it out of a later animation with a `VGroup` of the
-parts wanted or a selection); a move through a layout's slots (add the mobject before
-the equation goes into the layout, or keep both in a `VGroup` in one slot) or out of the
-picture plane (keep the mobject beside the equation in a `VGroup`, or add it before the
-equation is placed under that owner); an equation moving into or out of another with
-members changed without `add`/`remove`; another equation's glyph.
+up to the transform they share, is a placed transform in the picture plane. Membership
+is changed by `add`, `add_to_back`, `insert`, `remove` and assignment to `submobjects`;
+a `submobjects` list edited in place is not seen by the equation, so nothing added that
+way is converted or refused. Everything else is refused at the call with the rewrite
+named, leaving no trace (points, tree, the equation's centring and its parts' lazy
+state are as they were): a mobject added into a part or a glyph (`VGroup(part,
+mobject)`); a part or glyph of another equation (`VGroup(recipient, donor[0])`); an
+equation's own glyph or part removed or left out of an assignment (hide it with
+`set_opacity(0)`, or leave it out of a later animation with a `VGroup` of the parts
+wanted or a selection); a move through a layout's slots (add the mobject to the
+equation before the equation goes into the layout) or out of the picture plane (keep
+the mobject beside the equation in a `VGroup`, or add it before the equation is placed
+under that owner).
 
 Differences from Manim 0.20.1, named. Manim hands a part the glyphs dvisvgm emits
 between the part's group markers (`tex_mobject.py:_break_up_by_substrings`); here a
@@ -77,7 +80,7 @@ from palladion.expr import call_site
 from palladion.ir.schema_fb import ExprOp
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import add, affine_vector
-from palladion.mobject.membership import _PROBE, held, owner_of, register_owner
+from palladion.mobject.membership import _PROBE, owner_of, register_owner
 from palladion.mobject.owner import LayoutOwner, Owner
 from palladion.mobject.style import apply_style
 from palladion.mobject.typeset import Typeset
@@ -121,65 +124,65 @@ _KEEP_ALL = ("and an equation draws all of its glyphs or none (C3 AD9): to hide 
              "the part); to leave it out of what a later animation acts on, use a VGroup of the parts wanted, or a "
              "selection (select_tex)")
 
-_REL = 1e-9  # a coefficient this small against the map's own scale is roundoff
+_REL = 1e-9  # an entry this small against its row's and column's scale is roundoff
+_ABS = 1e-9  # a z offset (or an input's coefficient in it) this small, in units, is roundoff
 
 
-def _cleaned(M: np.ndarray) -> np.ndarray:
-    """`M` with the entries below `_REL` of its largest set to exactly zero."""
+def _decoupled(M: np.ndarray) -> np.ndarray | None:
+    """`M` with the entries coupling the picture plane with z (`[2,0]`, `[2,1]`, `[0,2]`,
+    `[1,2]`) set to exactly zero when each is roundoff against the scale of its row and
+    column, the rest as computed; None when one is not."""
     M = np.array(M, dtype=float)
-    M[np.abs(M) <= _REL * np.abs(M).max()] = 0.0
+    for i, j in ((2, 0), (2, 1), (0, 2), (1, 2)):
+        if abs(M[i, j]) > _REL * max(np.linalg.norm(M[i, :]), np.linalg.norm(M[:, j])):
+            return None
+        M[i, j] = 0.0
     return M
 
 
-def _terms(v) -> tuple[dict, float]:
-    """`v` as a linear combination: `({leaf: coefficient}, constant)`, a subexpression
-    that is not a sum, a product by a constant or a negation taken as a leaf."""
+def _coefficients(v) -> tuple[list, float]:
+    """`v` as a linear combination: the coefficients of its terms and its constant, a
+    subexpression that is not a sum, a product by a constant or a negation taken as one
+    term (no term is compared with another, so none is identified)."""
     v = fold(v)
     if not is_expr(v):
-        return {}, float(v)
+        return [], float(v)
     op, args = v.op, v.args
     if op in (ExprOp.Add, ExprOp.Sub):
-        (ta, ca), (tb, cb) = _terms(args[0]), _terms(args[1])
+        (ta, ca), (tb, cb) = _coefficients(args[0]), _coefficients(args[1])
         k = -1.0 if op == ExprOp.Sub else 1.0
-        out = dict(ta)
-        for leaf, c in tb.items():
-            out[leaf] = out.get(leaf, 0.0) + k * c
-        return out, ca + k * cb
+        return ta + [k * c for c in tb], ca + k * cb
     if op == ExprOp.Mul and (args[0].op == ExprOp.Const or args[1].op == ExprOp.Const):
         k, x = (args[0].value, args[1]) if args[0].op == ExprOp.Const else (args[1].value, args[0])
-        tx, cx = _terms(x)
-        return {leaf: k * c for leaf, c in tx.items()}, k * cx
+        tx, cx = _coefficients(x)
+        return [k * c for c in tx], k * cx
     if op == ExprOp.Neg:
-        tx, cx = _terms(args[0])
-        return {leaf: -c for leaf, c in tx.items()}, -cx
-    return {repr(v): 1.0}, 0.0
-
-
-def _z_is_roundoff(t) -> bool:
-    """Whether the z component of a translation is roundoff: each of its terms (a
-    constant, an input's coefficient) below `_REL` of the largest the same term has in
-    any component."""
-    parts = [_terms(c) for c in t]
-    (tz, cz) = parts[2]
-    if abs(cz) > _REL * max(1.0, *(abs(c) for _, c in parts)):
-        return False
-    return all(abs(c) <= _REL * max(abs(p[0].get(leaf, 0.0)) for p in parts) for leaf, c in tz.items())
+        tx, cx = _coefficients(args[0])
+        return [-c for c in tx], -cx
+    return [1.0], 0.0
 
 
 def _between(source, dest):
     """`(L, t)` taking a point from `source`'s coordinates to `dest`'s (each a `_chain`,
     or None for scene coordinates), `D⁻¹ (S x + s - d)` as one edit, or None when it
     would not keep the picture plane (z = 0) in itself (a path holds only its x and y).
-    Orientation is judged against the map's own scale, and roundoff is set to exactly
-    zero before it multiplies a translation, so a symbolic shift keeps no stray term."""
+    The in-plane part of the map is used as computed; the entries coupling the plane
+    with z must be roundoff, and are then exactly zero, so the z offset comes only from
+    the z offsets of the two chains. That offset must be roundoff in units: a number, or
+    an expression every coefficient of which is (a frame turned after a symbolic shift
+    keeps such a term), and is then written as exactly zero."""
     S, s = source if source is not None else (np.identity(3), [0.0, 0.0, 0.0])
     D, d = dest if dest is not None else (np.identity(3), [0.0, 0.0, 0.0])
-    Di = _cleaned(np.linalg.inv(D))
-    L = _cleaned(Di @ _cleaned(S))
-    if L[2, :2].any() or L[:2, 2].any():
+    Di = _decoupled(np.linalg.inv(D))
+    S = _decoupled(S)
+    if Di is None or S is None:
+        return None
+    L = _decoupled(Di @ S)
+    if L is None:
         return None
     t = affine_vector(Di, [add(s[i], -d[i]) for i in range(3)], [0.0, 0.0, 0.0])
-    if not _z_is_roundoff(t):
+    terms, constant = _coefficients(t[2])
+    if abs(constant) > _ABS or any(abs(c) > _ABS for c in terms):
         return None
     return L, [t[0], t[1], 0.0]
 
@@ -187,20 +190,6 @@ def _between(source, dest):
 def _index(chain: list, owner) -> int:
     """Where `owner` is in `chain` (its whole length for None or absent)."""
     return next((i for i, o in enumerate(chain) if o is owner), len(chain))
-
-
-def _check_settled(eq, what: str) -> None:
-    """Refuses an equation, moving in a settlement, whose held members differ from those
-    its last settlement recorded: they changed without `add`/`remove` (its `submobjects`
-    list edited in place), and its own conversion would read frames this settlement
-    moves."""
-    now = {id(h.node): h for h in held(eq)}
-    was = getattr(eq, "_held_handles", {})
-    changed = [h for k, h in now.items() if k not in was] + [h for k, h in was.items() if k not in now]
-    if changed:
-        raise ValueError(f"{what}: {eq!r} enters or leaves it while its own members changed without add or remove "
-                         f"({', '.join(repr(h) for h in changed)}): change an equation's members with add and "
-                         "remove, which keep them where they are drawn")
 
 
 def _converted(h) -> list:
@@ -339,8 +328,35 @@ class SingleStringMathTex(Typeset):
 
     @submobjects.setter
     def submobjects(self, value) -> None:
+        value = list(value)
+        self._assert_valid_submobjects(value)
+        self._keeps_its_own(value)  # before anything is declared
         self._declare()
         Typeset.submobjects.fset(self, value)
+
+    def _keeps_its_own(self, proposed: list) -> None:
+        """Refuses a proposed membership that leaves out one of its own parts (a
+        `SingleStringMathTex`'s glyphs): they may be reordered, never dropped. An
+        undeclared `SingleStringMathTex` has no glyph handle to keep, so any assignment
+        to it drops them."""
+        if self._PARTS:
+            own = self._parts
+        elif self._glyphs is not None:
+            own = self._glyphs
+        else:
+            own = [] if not any(self._source.parts) else [None]
+        gone = next((m for m in own if not any(p is m for p in proposed)), False)
+        if gone is not False:
+            raise ValueError(f"{type(self).__name__} {self.tex_string!r}: "
+                             f"{'its glyphs are' if gone is None else repr(gone) + ' is'} its own, " + _KEEP_ALL)
+
+    def _assert_valid_submobjects(self, mobjects) -> None:
+        super()._assert_valid_submobjects(mobjects)
+        for m in mobjects:
+            if isinstance(m, (TexSelection, TexGlyph)) and m._equation is not self:
+                raise TypeError(f"{type(self).__name__} {self.tex_string!r}: {m!r} belongs to another equation, and "
+                                "an equation's parts and glyphs stay in it: group them as VGroup(recipient, "
+                                "donor[0]) instead")
 
     @contextlib.contextmanager
     def _whole(self):
@@ -390,10 +406,12 @@ class SingleStringMathTex(Typeset):
 
     # Operations on the members' order see the logical members.
     def insert(self, index: int, mobject) -> None:
+        self._assert_valid_submobjects([mobject])
         self._declare()
         return super().insert(index, mobject)
 
     def add_to_back(self, *mobjects):
+        self._assert_valid_submobjects(mobjects)
         self._declare()
         return super().add_to_back(*mobjects)
 
@@ -448,11 +466,11 @@ class SingleStringMathTex(Typeset):
         trace: nothing is edited before every check has passed, and the undo restores
         the converted handles and any equation a chain centred.
 
-        It reads the frames of the owners as they stand, which holds because one
-        settlement never both converts an equation entering or leaving another and
-        changes what that equation holds: a member change through `add`/`remove` settles
-        at once, and an equation whose held members differ from its last settlement (its
-        `submobjects` list edited in place) is refused here before anything moves.
+        It reads the frames of the owners as they stand. That assumes one settlement
+        never both converts an equation entering or leaving another and changes what
+        that equation holds, which holds for the calls that change membership (`add`,
+        `add_to_back`, `insert`, `remove`, assignment to `submobjects`): each settles at
+        once. A `submobjects` list edited in place breaks it, and is outside the surface.
 
         A refused `add_to_back`, `insert` or `remove` on an undeclared equation can leave
         its glyphs declared: declaration draws the same picture as glyph nodes and is not
@@ -469,9 +487,6 @@ class SingleStringMathTex(Typeset):
         for h, _ in leaving:
             if own(h):
                 raise ValueError(f"{what}: {h!r} would leave it, " + _KEEP_ALL)
-        for h, _ in entering + leaving:
-            if isinstance(h, SingleStringMathTex):
-                _check_settled(h, what)
         moves = [(h, src, self) for h, src in entering
                  if not own(h) and not (src is not None and getattr(src, "KEEPS_MEMBERS_PLACED", False))]
         moves += [(h, self, dst) for h, dst in leaving]
@@ -485,8 +500,8 @@ class SingleStringMathTex(Typeset):
                      + ([shared] if isinstance(shared, LayoutOwner) else []))
             if any(isinstance(o, LayoutOwner) for o in below):
                 raise ValueError(f"{what}: {h!r} would move between the slots of a layout, or through one, and a "
-                                 "layout places its items only at build: add the mobject before the equation goes "
-                                 "into the layout, or keep them beside each other in a VGroup in one slot")
+                                 "layout places its items only at build: add the mobject to the equation before the "
+                                 "equation goes into the layout")
             plans.append((h, src, dst, shared))
         saved = []
         try:
@@ -593,6 +608,18 @@ class SingleStringMathTex(Typeset):
         if len(colors) > 1:
             self._declare()  # Manim grades the colours across the glyphs
         return super().set_submobject_colors_by_gradient(*colors)
+
+    def __bool__(self) -> bool:
+        """Whether it has members, as `len` says, without declaring its glyphs to count
+        them: a `SingleStringMathTex` not yet declared counts as having them when its
+        source has any non-space byte. (The kernel truth-tests a handle in the middle of
+        a settlement, `membership._first`; a declaration there would change what that
+        settlement already computed.)"""
+        if self._glyphs is not None:
+            return bool(self.split())
+        if self._PARTS:
+            return bool(self._parts) or bool(self._submobjects)
+        return bool(self._submobjects) or any(not c.isspace() for c in self._source.source)
 
     def split(self) -> list:
         if self._glyphs is None:
