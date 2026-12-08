@@ -343,3 +343,42 @@ fn a_command_helper_of_any_shape_owns_its_marks() {
     let bg = c.items.iter().find(|i| i.rule).expect("a background");
     assert_eq!(bg.source, nth(tex, r"\colorbox{red}{x}", 0));
 }
+
+#[test]
+fn the_tools_items_keep_a_known_node_beside_an_unknown_range() {
+    // a mark on a macro's reordered node names the node with an unknown range; the
+    // corpus tool prints both as they are, in both lists, neither filled from the other
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let cases = [r"\newcommand{\fr}[2]{\frac{#2}{#1}}\fr{a}{b}", r"\newcommand{\bx}[1]{\boxed{#1}}\bx{x}"];
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pld-typeset-corpus"))
+        .arg("items")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("runs");
+    let mut input = String::new();
+    for tex in cases {
+        input += &serde_json::json!({ "id": 0, "tex": tex }).to_string();
+        input.push('\n');
+    }
+    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let lines: Vec<serde_json::Value> = String::from_utf8(out.stdout).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(lines.len(), cases.len());
+    for (tex, rec) in cases.iter().zip(&lines) {
+        let c = math(tex);
+        let mark = c.items.iter().position(|i| i.rule).expect("a mark");
+        assert_ne!(c.items[mark].node, NONE, "{tex}");
+        assert_eq!(c.items[mark].source, (NONE, NONE), "{tex}");
+        for list in ["items", "all_items"] {
+            let marks: Vec<_> = rec[list].as_array().unwrap().iter().filter(|i| i["rule"] == true).collect();
+            assert_eq!(marks.len(), 1, "{tex} {list}");
+            let m = marks[0];
+            assert!(m["s0"].is_null() && m["s1"].is_null(), "{tex} {list}: {m}");
+            assert_eq!(m["node"], c.items[mark].node, "{tex} {list}: {m}");
+            assert_eq!(m["kind"], "ItemCmd", "{tex} {list}: {m}");
+        }
+    }
+}
