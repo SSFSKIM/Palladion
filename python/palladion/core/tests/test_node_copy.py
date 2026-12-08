@@ -10,34 +10,57 @@ from palladion.core import nodes as N
 from palladion.core.tests.test_compiling import SQUARE, every_node_class, one_of
 
 
+def same(a, b) -> bool:
+    """Equal values, compared through tuples, lists and arrays."""
+    if isinstance(a, np.ndarray):
+        return isinstance(b, np.ndarray) and a.dtype == b.dtype and np.array_equal(a, b)
+    if isinstance(a, (tuple, list)):
+        return type(a) is type(b) and len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
+    if isinstance(a, dict):
+        return type(b) is dict and a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
+    return a is b or a == b
+
+
 def aliased(a, b) -> bool:
-    """Whether a container or array of `a` is the same object in `b`."""
-    if isinstance(a, (list, dict, set, np.ndarray)):
-        return a is b
-    if type(a) is tuple and type(b) is tuple and len(a) == len(b):
+    """Whether a container of `a`, or an array's storage, is shared with `b`."""
+    if isinstance(a, np.ndarray):
+        return np.shares_memory(a, b)
+    if isinstance(a, (list, dict, set)):
+        return a is b or (isinstance(a, list) and any(aliased(x, y) for x, y in zip(a, b)))
+    if type(a) is tuple:
         return any(aliased(x, y) for x, y in zip(a, b))
     return False
 
 
+def instances(cls):
+    yield one_of(cls)
+    if cls is N.Surface:  # its other form: a mesh of arrays
+        yield N.Surface(positions=[(0, 0, 0), (1, 0, 0), (0, 1, 0)], indices=[(0, 1, 2)])
+
+
 def test_every_node_class_copies_its_state_without_sharing_a_container() -> None:
     for cls in every_node_class():
-        n = one_of(cls)
-        n.key = "k"
-        n.opacity = 0.5
-        c = n.copy()
-        assert type(c) is cls and c is not n
-        assert c.key is None and c.parent is None and c._clips == [] and c.children == []
-        skip = {"key", "site", "parent", "children", "_clips"}
-        for k, v in vars(n).items():
-            if k in skip:
-                continue
-            w = vars(c)[k]
-            if isinstance(v, np.ndarray):
-                assert np.array_equal(v, w) and v is not w, (cls.__name__, k)
-            else:
-                assert v == w or (isinstance(v, tuple) and len(v) == len(w)), (cls.__name__, k)
+        for n in instances(cls):
+            n.key = "k"
+            n.opacity = 0.5
+            c = n.copy()
+            assert type(c) is cls and c is not n
+            assert c.key is None and c.parent is None and c._clips == [] and c.children == []
+            skip = {"key", "site", "parent", "children", "_clips"}
+            for k, v in vars(n).items():
+                if k in skip:
+                    continue
+                w = vars(c)[k]
+                assert same(v, w), (cls.__name__, k)
                 assert not aliased(v, w), (cls.__name__, k)
-        assert c.base("opacity") == 0.5
+            assert c.base("opacity") == 0.5
+
+
+def test_a_dash_pattern_is_not_shared_mutably() -> None:
+    d = N.Dash(pattern=[0.1, 0.2])
+    assert d.pattern == (0.1, 0.2)
+    p = Path(*SQUARE, dash=d)
+    assert p.copy().dash.pattern == (0.1, 0.2)
 
 
 def test_a_subtree_copies_in_order_with_no_keys_and_no_clips() -> None:

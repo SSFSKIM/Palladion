@@ -405,6 +405,11 @@ class Dash:
     equal_lengths: bool = True
     pattern: tuple[float, ...] = ()
 
+    def __post_init__(self):
+        # Held as a tuple, so a Dash is immutable whatever sequence was given and a
+        # copied node (Node.copy) can share it.
+        object.__setattr__(self, "pattern", tuple(float(x) for x in self.pattern))
+
 
 class _Path2D(_Shape):
     """What every Path2D source shares: the stroke's join, cap and miter limit, the
