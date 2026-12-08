@@ -10,7 +10,7 @@ import pytest
 
 from palladion.animation import SpringTo
 from palladion.layout import Flex
-from palladion.mobject import InWorld, VGroup, VMobject
+from palladion.mobject import Group, InWorld, VGroup, VMobject
 from palladion.theme import DOWN, LEFT, ORIGIN, RIGHT, UP
 from palladion.timeline import Scene
 
@@ -402,3 +402,14 @@ def test_a_copied_owner_is_told_what_leaves_it() -> None:
     g2.remove(p2)  # a copy has its own identity, so its nodes carry no key
     assert w2.calls == [([], [(None, None)])] and w2.node.children == [] and p2.node.parent is None
     assert keys(w.node) == ["p"]
+
+
+def test_an_empty_owner_entering_is_the_handle_the_hook_receives() -> None:
+    g = Group()
+    w = Watching(g, key="w")
+    empty = InWorld(key="e")  # an empty owner: a falsy handle, whose truth must not be asked
+    w.calls.clear()
+    seen = []
+    w._members_moving = lambda entering, leaving: seen.extend(h for h, _ in entering)
+    g.add(empty)
+    assert seen == [empty] and empty.node.parent is w.node

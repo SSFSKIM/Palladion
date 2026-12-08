@@ -246,7 +246,8 @@ def drawn_through(owner) -> frozenset:
 def _first(reach_by_node: dict, n: Node, owner):
     """The handle standing for `n`: the first one the settlement reached, else the one
     `owner` recorded at the last settlement that placed it."""
-    return reach_by_node.get(id(n)) or getattr(owner, "_held_handles", {}).get(id(n))
+    h = reach_by_node.get(id(n))  # never a handle's truth: it is its length, which may declare it
+    return h if h is not None else getattr(owner, "_held_handles", {}).get(id(n))
 
 
 def _tell_owners(owners: dict, new_children: dict, proposed: dict, reach_by_node: dict) -> None:

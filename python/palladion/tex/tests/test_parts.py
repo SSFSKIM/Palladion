@@ -199,14 +199,26 @@ def test_a_mobject_added_to_an_equation_stays_where_it_is(fake) -> None:
     assert tick.node.parent is None and np.allclose(tick.points, drawn + UP)
 
 
-def test_an_equation_draws_all_of_its_glyphs_or_none(fake) -> None:
+def test_an_equation_keeps_all_of_its_glyphs_and_parts(fake) -> None:
     eq = MathTex("a+b")
     plus = eq.select_tex("+").submobjects[0]
-    eq[0].remove(plus)
-    s = Scene()
-    s.add(eq)
+    with pytest.raises(ValueError, match="all of its glyphs or none.*set_opacity.*VGroup of the parts wanted"):
+        eq[0].remove(plus)  # leaving through its part
+    assert plus.node.parent is eq.node and any(g is plus for g in eq[0])
+    children = list(eq.node.children)
     with pytest.raises(ValueError, match="all of its glyphs or none"):
-        s.to_wire()
+        eq.submobjects = []  # leaving by assignment
+    assert eq.node.children == children and len(eq.submobjects) == 1
+    lazy = MathTex("a", "b", "c")
+    with pytest.raises(ValueError, match="is its own.*all of its glyphs or none"):
+        lazy.remove(lazy[0])  # refused at the call, before anything is declared
+    assert not lazy.glyphs_declared and len(lazy) == 3
+    single = SingleStringMathTex("xy").shift(5 * RIGHT)
+    glyph = single[0]
+    at = glyph.get_center()
+    with pytest.raises(ValueError, match="is its own"):
+        single.remove(glyph)
+    assert glyph.node.parent is single.node and np.allclose(glyph.get_center(), at)
 
 
 def test_an_edit_to_one_equation_changes_no_node_outside_it(fake) -> None:
@@ -270,9 +282,7 @@ def test_member_operations_before_any_part_is_used_act_on_the_parts(fake) -> Non
     inv2 = MathTex("a", "b", "c")
     inv2.invert()
     assert [p.tex_string for p in inv2] == ["c", "b", "a"] and len(inv2.submobjects) == 3
-    rem = MathTex("a", "b", "c")
-    rem.remove(rem[0])
-    assert [p.tex_string for p in rem] == ["b", "c"] and first is inv[0] and last is inv[2]
+    assert first is inv[0] and last is inv[2]
     sh = MathTex("a", "b", "c")
     sh.shuffle()
     assert sorted(p.tex_string for p in sh) == ["a", "b", "c"]
@@ -280,21 +290,18 @@ def test_member_operations_before_any_part_is_used_act_on_the_parts(fake) -> Non
     assert not lazy.glyphs_declared
 
 
-def test_a_glyph_of_another_equation_is_refused(fake) -> None:
-    other = SingleStringMathTex("x")
-    stray = other[0]
-    other.remove(stray)
-    eq = MathTex("a+b")
+def test_a_part_or_glyph_of_another_equation_is_refused_as_given(fake) -> None:
+    donor, recipient = MathTex("x", "y"), MathTex("a")
+    for give in (recipient.add, recipient.add_to_back, lambda m: recipient.insert(0, m),
+                 lambda m: setattr(recipient, "submobjects", [m])):
+        with pytest.raises(TypeError, match=r"another equation.*VGroup\(recipient, donor\[0\]\)"):
+            give(donor[0])
+    assert not donor.glyphs_declared and not donor[0].resolved and not recipient.glyphs_declared
+    single = SingleStringMathTex("z")
+    glyph = single[0]
     with pytest.raises(TypeError, match="another equation"):
-        eq.add(stray)
-    with pytest.raises(TypeError, match="another equation"):
-        eq.add(VGroup(stray))
-    assert stray.node.parent is None and not eq.glyphs_declared
-    group = VGroup()
-    eq.add(group)
-    with pytest.raises(TypeError, match="another equation"):
-        group.add(stray)  # through a group it already holds: refused as it enters
-    assert stray.node.parent is None and list(group) == []
+        recipient.add(glyph)
+    assert glyph.node.parent is single.node
 
 
 def test_a_foreign_member_is_converted_once_whatever_holds_it(fake) -> None:
@@ -516,21 +523,43 @@ def test_a_conversion_out_of_the_picture_plane_is_refused_without_a_trace(fake) 
     assert not any(m is line for m in eq._submobjects) and tuple(eq.node.translation) == (0.0, 0.0, 0.0)
 
 
-def test_a_mobject_added_to_a_glyph_of_a_part_reaches_the_equation(fake) -> None:
+def test_nothing_foreign_is_added_into_a_glyph(fake) -> None:
     eq = MathTex("a", "b").scale(2).shift(RIGHT)
     path = _tick()
-    eq[0][0].add(path)
-    assert path.node.parent is eq.node and np.allclose(path.points, TICK)
-    eq.shift(UP)
-    assert np.allclose(path.points, TICK + UP)
-    # So an equation's own members are settled before it moves into another: the line
-    # added through a glyph stays put when its equation enters a second one.
-    first = MathTex("a", should_center=False).shift(4 * RIGHT)
-    second = MathTex("b", should_center=False).shift(8 * RIGHT)
-    line = _tick(0)
-    first[0][0].add(line)
-    second.add(first)
-    assert np.allclose(line.get_start(), ORIGIN)
+    glyph = eq[0][0]
+    for add in (glyph.add, glyph.add_to_back, lambda m: glyph.insert(0, m)):
+        with pytest.raises(TypeError, match=r"holds nothing.*VGroup\(part, mobject\)"):
+            add(path)
+    assert path.node.parent is None and glyph.submobjects == [] and np.allclose(path.points, TICK)
+    single = SingleStringMathTex("x")
+    with pytest.raises(TypeError, match="holds nothing"):
+        single[0].add(path)
+
+
+def test_an_equation_added_to_an_equation_stays_where_it_is(fake) -> None:
+    # The kernel's truth test of the entering equation declares its glyphs as it enters.
+    for inner in (SingleStringMathTex("b"), MathTex("b", "c")):
+        outer = MathTex("a").scale(2).shift(RIGHT)
+        inner.shift(3 * UP)
+        at = inner.get_center()
+        outer.add(inner)
+        assert inner.node.parent is outer.node and np.allclose(inner.get_center(), at)
+
+
+def test_an_assignment_keeps_its_own_parts_and_glyphs(fake) -> None:
+    eq = MathTex("a", r"\text{}", "b")  # the middle part has no glyph: no node would show it gone
+    assert len(eq[1]) == 0
+    with pytest.raises(ValueError, match="is its own.*VGroup of the parts wanted"):
+        eq.submobjects = [eq[0], eq[2]]
+    fresh = MathTex("a", "b")
+    with pytest.raises(ValueError, match="is its own"):
+        fresh.submobjects = []
+    assert not fresh.glyphs_declared and not fresh[0].resolved  # refused before anything is declared
+    with pytest.raises(ValueError, match="its glyphs are its own"):
+        SingleStringMathTex("xy").submobjects = []
+    eq.submobjects = [eq[2], eq[1], eq[0]]  # reordering keeps them all
+    assert [p.tex_string for p in eq] == ["b", r"\text{}", "a"]
+    assert [p.tex_string for p in MathTex("b", "a", organize_left_to_right=True)] == ["b", "a"]
 
 
 def test_a_move_between_owners_sharing_one_reads_only_below_it(fake) -> None:
@@ -552,31 +581,81 @@ def test_a_move_between_owners_sharing_one_reads_only_below_it(fake) -> None:
     assert path.node.parent is outer.node
 
 
-def test_an_own_glyph_leaving_and_returning_is_converted(fake) -> None:
-    eq = SingleStringMathTex("xy").shift(5 * RIGHT)
-    glyph = eq[0]
-    centre = glyph.get_center()
-    eq.remove(glyph)
-    assert np.allclose(glyph.get_center(), centre)  # where it was drawn
-    glyph.move_to(ORIGIN)
-    eq.add(glyph)
-    assert np.allclose(glyph.get_center(), ORIGIN)
-    tex = MathTex("a", "b").shift(5 * RIGHT)
-    part = tex[0]
-    at = part.get_center()
-    tex.remove(part)
-    assert np.allclose(part.get_center(), at)
+def test_a_refused_add_during_declaration_leaves_the_parts_lazy(fake) -> None:
+    eq, path = MathTex("a", "b"), _tick()
+    world = InWorld(eq).rotate(PI / 2, axis=RIGHT, about_point=ORIGIN)
+    with pytest.raises(ValueError, match="picture plane"):
+        eq.add(eq.select_tex("a"), path)  # declares the glyphs, then refuses the path
+    assert not eq.glyphs_declared and not eq[0].resolved and not eq[1].resolved
+    assert "_part_items" not in eq[0].__dict__ and path.node.parent is None
     s = Scene()
-    s.add(tex)
-    with pytest.raises(ValueError, match="all of its glyphs or none"):
-        s.to_wire()
-    tex.add(part)
-    assert np.allclose(part.get_center(), at)
+    s.add(world)
+    s.to_wire()
 
 
 def test_a_refused_add_leaves_the_equation_uncentred(fake) -> None:
     eq, line = MathTex("a"), _tick()
     Flex(InWorld(eq))
-    with pytest.raises(TypeError, match="layout container"):
+    with pytest.raises(ValueError, match="slots of a layout.*to the equation before the equation goes into"):
         eq.add(line)  # the layout has not placed the world: where the line goes is unknown
     assert tuple(eq.node.translation) == (0.0, 0.0, 0.0) and line.node.parent is None
+
+
+
+def test_a_move_through_a_layouts_slots_is_refused(fake) -> None:
+    eq, path = MathTex("a"), _tick()
+    flex = Flex(eq, path, gap=3)
+    with pytest.raises(ValueError, match="slots of a layout.*before the equation goes into the layout"):
+        eq.add(path)  # from its own slot into the equation's
+    assert path.node.parent is flex.node and np.allclose(path._points, TICK)
+    assert tuple(eq.node.translation) == (0.0, 0.0, 0.0) and not eq.glyphs_declared
+    held_eq, line = MathTex("b"), _tick()
+    Flex(InWorld(held_eq, line))  # both in one slot, under the transform they share
+    held_eq.add(line)
+    assert line.node.parent is held_eq.node
+    placed, tick = MathTex("c"), _tick()
+    placed.add(tick)
+    Flex(placed)
+    before = tick._points.copy()
+    with pytest.raises(ValueError, match="slots of a layout.*remove it from the equation before the equation goes"):
+        placed.remove(tick)  # the advice names the removal, not an add that was already made
+    assert tick.node.parent is placed.node and np.array_equal(tick._points, before)
+
+
+def test_the_plane_test_reads_only_what_couples_the_plane_with_z(fake) -> None:
+    eq, line = MathTex("a"), _tick()
+    InWorld(eq).rotate(PI / 2, axis=RIGHT, about_point=ORIGIN).scale(2e8, about_point=ORIGIN)
+    with pytest.raises(ValueError, match="picture plane"):
+        eq.add(line)  # turned out of the plane, however small its inverse
+    assert line.node.parent is None and np.allclose(line.points, TICK)
+    wide, flat = MathTex("a").stretch(2e9, 0, about_point=ORIGIN), _tick()
+    wide.add(flat)  # an in-plane scale is used as computed
+    assert np.allclose(flat.points[:, 0], TICK[:, 0]) and np.ptp(flat._points[:, 0]) > 0
+    lifted, path = MathTex("a").shift([2e9, 0, 1]), _tick()
+    with pytest.raises(ValueError, match="picture plane"):
+        lifted.add(path)  # a real z offset, however large the in-plane one
+    assert path.node.parent is None and np.allclose(path.points, TICK)
+    for turn_first in (False, True):
+        s = Scene()
+        x = s.core.runtime_input("x", 0.0, min=-2, max=2)
+        flipped, path = MathTex("a"), _tick()
+        world = InWorld(flipped)
+        if turn_first:
+            world.rotate(PI, axis=RIGHT, about_point=ORIGIN)
+        world.shift(point([0, x, 0]))
+        if not turn_first:
+            world.rotate(PI, axis=RIGHT, about_point=ORIGIN)
+        flipped.add(path)  # a flip keeps the plane: no stray term of x in z
+        assert path.node.parent is flipped.node and not np.any(path._points[:, 2])
+    s = Scene()
+    x = s.core.runtime_input("x", 0.0, min=-2, max=2)
+    raised, path = MathTex("a"), _tick()
+    InWorld(raised).shift(point([0, 0, x]))
+    with pytest.raises(ValueError, match="picture plane"):
+        raised.add(path)  # a real shift along z
+    # Reads of one property on two nodes print alike and are not one term.
+    a, b = VMobject().node.read_world(14), VMobject().node.read_world(14)
+    apart, path = MathTex("a"), _tick()
+    InWorld(apart).shift(point([0, 0, a - b]))
+    with pytest.raises(ValueError, match="picture plane"):
+        apart.add(path)

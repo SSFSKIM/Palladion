@@ -29,7 +29,6 @@ from palladion.expr import call_site
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import Mobject
-from palladion.mobject.membership import link
 from palladion.mobject.values import fold
 from palladion.mobject.vector import VectorFamily
 
@@ -105,6 +104,13 @@ class TexGlyph(VectorFamily, Mobject):
     def _geometry_children(self) -> list:
         return []
 
+    def _assert_valid_submobjects(self, mobjects) -> None:
+        super()._assert_valid_submobjects(mobjects)
+        if mobjects:
+            raise TypeError(f"{self!r} holds nothing: a glyph and other mobjects are one collection as "
+                            f"VGroup(part, mobject), and a mobject drawn with the equation is added to the equation "
+                            f"itself")
+
 
 class TexSelection(VGroup):
     """A collection of an equation's glyphs, resolved at the first need of its members.
@@ -130,7 +136,6 @@ class TexSelection(VGroup):
             # walk resolves it in a nested call, and this call then stores the same members.
             members = self._equation._select(self)
             self.__dict__["_members"], self.__dict__["_lazy"] = members, False
-            link(self, [], members)  # as `_set_members` links: a change of a glyph's members reaches the equation
         return self.__dict__["_members"]
 
     @_submobjects.setter
