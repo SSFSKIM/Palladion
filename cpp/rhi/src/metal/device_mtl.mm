@@ -93,7 +93,10 @@ struct Pool {
 };
 
 // How long a reader waits for a completed submission's commit feedback before it counts the submission as failed
-// (Device::wait, notifyCompleted's outcome, mapRead; C1 K2.g). Worst delay measured: see FEEDBACK_BOUND_MEASURED.
+// (Device::wait, notifyCompleted's outcome, mapRead; C1 K2.g). The worst delay measured from the event's signal to the
+// feedback was 12.8 ms, over the conformance battery's 2,000 waits that found it not yet in (M1 Max under the debug
+// layer and shader validation, load average 14 to 25, 2026-12-07): the bound is some 780 times that, so a good
+// submission is not failed under ordinary load. A bound reached is a finding (its error names it), not a knob.
 constexpr std::chrono::seconds kFeedbackBound{10};
 
 // The longest a reader has waited for feedback in this process, and how many waits there were, for measuring the
@@ -596,17 +599,17 @@ public:
             std::this_thread::sleep_for(std::chrono::microseconds(100));
     }
 
-    // Commit feedback (GPU errors) arrives on a Metal thread after the submission completes, one per committed
-    // command buffer, each naming its SubmitSerial. The handlers share this state with the device and own it with it,
-    // so a handler that arrives after a drain gave up (or after the device is gone) touches nothing else; the errors it
-    // carries reach `errors` at the next drain. A submission's outcome (C1 K2.g) is known once all its command
-    // buffers' feedback is in: the shared event can be signalled before the feedback arrives, so a reader waits for it.
+    // Commit feedback (GPU errors) arrives on a Metal thread after the submission completes, one per commit (a
+    // submission whose timestamps end command buffers is several), each naming its SubmitSerial. The handlers share
+    // this state with the device and own it with it, so a handler that arrives after a drain gave up (or after the
+    // device is gone) touches nothing else; the errors it carries reach `errors` at the next drain. A submission's outcome (C1 K2.g) is known once all its commits'
+    // feedback is in: the shared event can be signalled before the feedback arrives, so a reader waits for it.
     struct Feedback {
         std::mutex mutex;
         std::condition_variable cv;
         SubmitSerial through = 0;                     // every serial up to this one has reported
         std::set<SubmitSerial> early;                 // reported, beyond `through`
-        std::map<SubmitSerial, uint32_t> remaining;   // command buffers of a submission still to report
+        std::map<SubmitSerial, uint32_t> remaining;   // commits of a submission still to report
         std::vector<std::string> gpuErrors;           // not yet passed to `errors`
         std::map<SubmitSerial, std::string> failed;   // the submissions that failed, with their first error
         std::set<SubmitSerial> injected;              // testing::failSubmission, not yet reported
@@ -1555,7 +1558,7 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
     if (!e->labels.empty()) what += e->moreLabels ? ", ...)" : ")";
     {
         std::lock_guard lock(feedback->mutex);
-        feedback->remaining[serial] = uint32_t(e->ended.size()) + 1;  // one feedback per command buffer committed
+        feedback->remaining[serial] = uint32_t(e->ended.size()) + 1;  // one feedback per commit (below)
     }
     auto commit = [&] {
         // The block's own copies (it captures a C++ reference as a reference): it may outlive the device.
@@ -1569,7 +1572,7 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
               {
                   std::lock_guard lock(fbState->mutex);
                   if (NSError* error = fb.error) fbState->fail(ser, about + ": " + error.localizedDescription.UTF8String);
-                  // The submission's outcome is known once every command buffer of it has reported, in any order.
+                  // The submission's outcome is known once every commit of it has reported, in any order.
                   if (--fbState->remaining[ser] == 0) {
                       fbState->remaining.erase(ser);
                       if (fbState->injected.erase(ser)) fbState->fail(ser, about + ": injected failure");
