@@ -12,11 +12,11 @@
 // SyncCounters are differenced over the measured frames and given per frame. The fixture's frame is then judged as
 // K6's runner judges it (a failure exits 1).
 //
-//   pld-frame-measure [--backend vulkan|metal] [--reps N] [--warm W] [--validation] [--copy-queue] [--slots N]
+//   pld-frame-measure [--backend vulkan|metal] [--reps N] [--warm W] [--validation] [--no-copy-queue] [--slots N]
 //                     [--readback] [--size WxH] [NAME...]
 //
-// The copy queue's speed (K2.e): `--copy-queue` asks the device for its copy queue (DeviceOptions::copyQueue;
-// without it, Queue::Copy encoders run on the main queue). `--slots N` renders with N frames in flight
+// The copy queue's speed (K2.e): the device has its copy queue where it can (DeviceOptions::copyQueue, on by default);
+// `--no-copy-queue` runs Queue::Copy encoders on the main queue. `--slots N` renders with N frames in flight
 // (FrameOptions::slots; without it, one frame at a time on the preset's slots, as before). `--readback` reads each
 // finished frame back as a sink would: its target and entity buffer copied on a Queue::Copy encoder into the slot's
 // readback buffers, which the host copies out before the slot's next readback; the frames' tickets are finished in
@@ -154,7 +154,7 @@ std::string layoutBarriersPerFrame(const K& k0, const K& k1, double frames) {
 
 int usage() {
     std::fprintf(stderr, "usage: pld-frame-measure [--backend vulkan|metal] [--reps N] [--warm W] [--validation] "
-                         "[--copy-queue] [--slots N] [--readback] [--size WxH] [NAME...]\n");
+                         "[--no-copy-queue] [--slots N] [--readback] [--size WxH] [NAME...]\n");
     return 2;
 }
 
@@ -162,7 +162,7 @@ int usage() {
 
 int main(int argc, char** argv) {
     int reps = 20, warm = 3, slots = 0;
-    bool validation = false, copyQueue = false, readback = false;
+    bool validation = false, copyQueue = rhi::DeviceOptions{}.copyQueue, readback = false;
     uint32_t width = 0, height = 0;
 #ifdef __APPLE__
     rhi::Backend backend = rhi::Backend::Metal;
@@ -182,8 +182,8 @@ int main(int argc, char** argv) {
             if (std::sscanf(argv[++i], "%ux%u", &width, &height) != 2 || !width || !height) return usage();
         } else if (a == "--validation") {
             validation = true;
-        } else if (a == "--copy-queue") {
-            copyQueue = true;
+        } else if (a == "--no-copy-queue") {
+            copyQueue = false;
         } else if (a == "--readback") {
             readback = true;
         } else if (a == "--backend" && i + 1 < argc) {
@@ -255,12 +255,22 @@ int main(int argc, char** argv) {
             };
             std::deque<std::pair<fr::Ticket, rhi::SubmitSerial>> pending;  // submitted, not finished
             fr::FrameOutput out;
-            // Finishes the oldest frame and starts its readback; its main submission's serial.
-            auto finishOldest = [&]() {
+            // The measured frames' GPU times, read as each finishes (the backend keeps a submission's timestamps only
+            // until 256 later ones have completed).
+            std::vector<unsigned long long> ns;
+            bool timed = dev.caps().timestamps;
+            // Finishes the oldest frame, reads its main submission's timestamps when measured, and starts its
+            // readback.
+            auto finishOldest = [&](bool measured) {
                 auto [ticket, serial] = pending.front();
                 pending.pop_front();
                 out = r.finish(ticket);
                 if (out.stats.renders > 1) serial = dev.last;  // the re-render after a pool overflow
+                if (measured) {
+                    uint64_t t[2] = {};  // complete: finish waited for the frame
+                    timed = timed && dev.readTimestamps(serial, t);
+                    ns.push_back(t[1] - t[0]);
+                }
                 if (readback) {
                     Readback& b = rb[ticket.slot];
                     drain(b);
@@ -269,40 +279,28 @@ int main(int argc, char** argv) {
                     if (out.entity) e->copyBufferToBuffer(out.entity, 0, b.entity, 0, entityBytes);
                     b.serial = dev.submit(e);
                 }
-                return serial;
             };
-            auto settle = [&](std::vector<rhi::SubmitSerial>* finished) {
-                while (!pending.empty()) {
-                    const rhi::SubmitSerial s = finishOldest();
-                    if (finished) finished->push_back(s);
-                }
+            auto settle = [&](bool measured) {
+                while (!pending.empty()) finishOldest(measured);
                 for (Readback& b : rb) drain(b);
             };
             for (int w = 0; w < warm; ++w) {
-                if (pending.size() == inFlight) finishOldest();
+                if (pending.size() == inFlight) finishOldest(false);
                 pending.push_back({r.submit(fi), 0});
                 pending.back().second = dev.last;
             }
-            settle(nullptr);
-            std::vector<rhi::SubmitSerial> serials;
+            settle(false);
             const rhi::SyncCounters k0 = dev.syncCounters();
             const auto started = std::chrono::steady_clock::now();
             for (int i = 0; i < reps; ++i) {
-                if (pending.size() == inFlight) serials.push_back(finishOldest());
+                if (pending.size() == inFlight) finishOldest(true);
                 pending.push_back({r.submit(fi), 0});
                 pending.back().second = dev.last;
             }
-            settle(&serials);
+            settle(true);
             const double wallUs =
                 std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count() / reps;
             const rhi::SyncCounters k1 = dev.syncCounters();
-            std::vector<unsigned long long> ns;
-            bool timed = dev.caps().timestamps;
-            for (rhi::SubmitSerial s : serials) {
-                uint64_t t[2] = {};
-                timed = timed && dev.readTimestamps(s, t);
-                ns.push_back(t[1] - t[0]);
-            }
             for (Readback& b : rb) dev.destroy(b.rgba), dev.destroy(b.entity);
             std::vector<unsigned long long> sorted = ns;
             std::sort(sorted.begin(), sorted.end());

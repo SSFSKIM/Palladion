@@ -19,10 +19,12 @@
 #include "variants.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -1137,16 +1139,9 @@ struct Errors {
         return {v.begin() + std::ptrdiff_t(std::min(i, v.size())), v.end()};
     }
 };
-// The copy queue where the device has one, unless PALLADION_COPY_QUEUE=0 (its encoders then run on the main queue:
-// the evidence for its default, K2.e).
-bool copyQueueWanted() {
-    const char* v = std::getenv("PALLADION_COPY_QUEUE");
-    return !v || std::strcmp(v, "0") != 0;
-}
 std::unique_ptr<Device> deviceFor(SyncMode mode, Errors& errors) {
     DeviceOptions o;
     o.sync = mode;
-    o.copyQueue = copyQueueWanted();
     o.onError = [&errors](const char* m) {
         std::lock_guard<std::mutex> g(errors.m);
         errors.v.emplace_back(m);
@@ -1161,12 +1156,17 @@ std::string copyQueueMismatch(const Device& d) {
     return "";
 }
 
-// Synchronisation validation's positive control (Vulkan): a compute pass writes buffer A through a storage descriptor
-// and the next reads it, on a device made as the battery's are but recording no barrier (SyncMode::DropBarriers);
-// validation must report the hazard at the dispatch through the device's error callback. Empty when it does, else
-// why not. It fails when synchronisation validation is off, and when the layer does not see what shaders access
-// through descriptors (its shader-access heuristic, which device_vk.cpp turns on with synchronisation validation).
-std::string syncValidationControl() {
+// Synchronisation validation's positive controls (Vulkan): on a device made as the battery's are but recording no
+// barrier (SyncMode::DropBarriers), a compute pass reads buffer A through a storage descriptor after a write that
+// nothing orders before it; validation must report the hazard through the device's error callback. At record time
+// (`submitted` false) a compute pass wrote A in the same command buffer, and the report is the dispatch's. At submit
+// time an upload wrote A, in the command buffer the backend submits ahead of the encoder's in the same batch: only
+// the layer's submit-time validation sees the two together, and the report is the submission's. (Not across
+// batches: the host's reads of a timeline between them make the layer retire the earlier batch, the blind spot the
+// K2 report records.) Empty when it is reported, else why not. Each fails when synchronisation validation is off
+// (or, the second, its submit-time validation), and when the layer does not see what shaders access through
+// descriptors (its shader-access heuristic, which device_vk.cpp turns on with synchronisation validation).
+std::string syncValidationControl(bool submitted = false) {
     Errors errors;
     std::unique_ptr<Device> d = deviceFor(SyncMode::DropBarriers, errors);
     if (!d) return "no device";
@@ -1174,18 +1174,30 @@ std::string syncValidationControl() {
     {
         Rig rig(*d);
         if (!rig.ok()) return "the rig failed";
-        Script script(4);
-        script[0].op = Op::Begin, script[3].op = Op::Submit;
-        script[1].op = Op::ComputeWrite, script[1].seed = 1, script[1].spin = 20000;
-        script[2].op = Op::ComputeRead;
+        Script script;
+        auto add = [&](Op op) {
+            script.emplace_back();
+            script.back().op = op;
+            return &script.back();
+        };
+        add(Op::Begin);
+        if (submitted) {
+            add(Op::Upload)->seed = 1;
+        } else {
+            Step* write = add(Op::ComputeWrite);
+            write->seed = 1, write->spin = 20000;
+        }
+        add(Op::ComputeRead);
+        add(Op::Submit);
         run(rig, script, 1);
         d->errorCount();  // drains the command buffers' feedback
     }
     const std::vector<std::string> e = errors.since(0);
+    auto has = [](const std::string& m, const char* what) { return m.find(what) != std::string::npos; };
     for (const std::string& m : e)
-        if (m.find("vkCmdDispatch") != std::string::npos && m.find("hazard") != std::string::npos) return "";
-    return "no hazard reported at a dispatch, of " + std::to_string(e.size()) + " messages" +
-           (e.empty() ? "" : ", the first: " + e.front().substr(0, 300));
+        if (has(m, "hazard detected") && has(m, "vkCmdDispatch") && has(m, "vkQueueSubmit") == submitted) return "";
+    return std::string("no hazard reported at ") + (submitted ? "the submission" : "a dispatch") + ", of " +
+           std::to_string(e.size()) + " messages" + (e.empty() ? "" : ", the first: " + e.front().substr(0, 300));
 }
 
 // The first differing word, for a failure message: the output, the step whose capture it is, and the word.
@@ -1289,99 +1301,241 @@ TEST_F(Differential, CopyQueueOnAndOffGiveTheSameBytes) {
                           (devs[1]->caps().copyQueue ? "on" : "absent") + " against off");
 }
 
-// Validation's in-pass exemption (ComputePassDesc::raceFreeBuffers), on Vulkan under validation: a pass whose two
-// dispatches write buffer A, recorded on a device whose derivation is as given. Each pass is {its label, the buffers
-// its dispatches write, the buffers it names race-free}. The errors and the reports exempted, per pass label.
+// Validation's in-pass exemption (ComputePassDesc::raceFreeBuffers), on Vulkan under validation. Targets: buffers A
+// and B, each bound whole, and the views of mips 0, 1 and 2 of one R32Uint storage texture (64, 32 and 16 texels
+// wide). A dispatch writes `count` words (or columns, every row) of its target from `first` (exemption.slang), so two
+// dispatches of a pass can write disjoint locations through descriptors whose ranges overlap: a report between them
+// is the shader-access heuristic's false positive, which naming the target legitimately covers.
+enum ExemptionTarget : int { kA, kB, kMip0, kMip1, kMip2 };
+struct ControlDispatch {
+    int target;
+    uint32_t first, count;
+};
+struct ControlPass {
+    const char* label;
+    std::vector<ControlDispatch> dispatches;
+    std::vector<int> raceFree;  // targets the pass names
+    // Instead of dispatches, a native pass that declares a copy-stage write of A, opens a debug label of this name and
+    // fills A (Vulkan's own commands, as a native pass may record them).
+    const char* nativeLabel = nullptr;
+    // Before the pass, A is renamed so that the reports on it carry a line "prior_debug_region = <this pass's label>"
+    // ahead of the layer's own extra properties: the label as the backend will name the pass, its device nonce read
+    // from an earlier report.
+    bool forgePrior = false;
+};
 struct ExemptionRun {
     std::vector<std::string> errors;
     std::map<std::string, uint32_t> exempted;
 };
-struct ControlPass {
-    const char* label;
-    std::vector<int> writes;    // indices into the run's buffers, one dispatch each
-    std::vector<int> raceFree;  // named race-free
-};
-ExemptionRun exemptionRun(SyncMode mode, std::vector<ControlPass> passes) {
+ExemptionRun exemptionRun(SyncMode mode, const std::vector<ControlPass>& passes) {
     ExemptionRun out;
     Errors errors;
     std::unique_ptr<Device> d = deviceFor(mode, errors);
-    {
-        Rig rig(*d);
-        Buffer* buf[2] = {};
-        for (Buffer*& b : buf) b = d->createBuffer({kBytes, kBufStorage, "exemption control"});
-        Buffer* ub = d->createBuffer({16, kBufUniform | kBufCopyDst, "uniforms"});
-        const uint32_t up[4] = {1, 0, 1000, 0};
-        d->writeBuffer(ub, 0, up, 16);
-        const BindGroupEntry ue[] = {bindBuffer(0, ub)};
-        BindGroup* u = d->createBindGroup({rig.l[0], ue, "uniforms"});
-        BindGroup* dst[2] = {};
-        for (int i : {0, 1}) {
-            const BindGroupEntry e[] = {bindBuffer(0, buf[i])};
-            dst[i] = d->createBindGroup({rig.l[2], e, "target"});
-        }
-        CommandEncoder* enc = d->beginCommands();
-        for (const ControlPass& p : passes) {
-            std::vector<BindGroup*> gs{u};
-            std::vector<Buffer*> named;
-            for (int i : p.writes)
-                if (std::find(gs.begin(), gs.end(), dst[i]) == gs.end()) gs.push_back(dst[i]);
-            for (int i : p.raceFree) named.push_back(buf[i]);
-            ComputePassDesc cd{gs, p.label};
-            cd.raceFreeBuffers = named;
-            ComputePass* c = enc->beginComputePass(cd);
-            c->setPipeline(rig.write);
-            c->setBindGroup(0, u);
-            for (int i : p.writes) {
-                c->setBindGroup(2, dst[i]);
-                c->dispatch(kWords / 64);
-            }
-            c->end();
-        }
-        d->wait(d->submit(enc));
-        d->errorCount();
-        for (BindGroup* g : {u, dst[0], dst[1]}) d->destroy(g);
-        for (Buffer* b : {buf[0], buf[1], ub}) d->destroy(b);
+    std::vector<std::function<void()>> cleanup;
+    auto keep = [&](auto* x) {
+        if (x) cleanup.push_back([&d, x] { d->destroy(x); });
+        return x;
+    };
+    const ShaderSource& src = sh::exemption();
+    BindGroupLayout* l[3] = {};
+    for (uint32_t g = 0; g < 3; ++g) l[g] = keep(createBindGroupLayout(*d, src, g));
+    ShaderModule* mod = keep(createShaderModule(*d, src));
+    auto pipeline = [&](const char* entry) {
+        ComputePipelineDesc cd;
+        cd.compute = {mod, entry};
+        cd.bindGroupLayouts = l;
+        cd.label = entry;
+        return keep(d->createComputePipeline(cd));
+    };
+    ComputePipeline* words = pipeline("csWriteWords");
+    ComputePipeline* texels = pipeline("csWriteTexels");
+    Buffer* buf[2] = {};
+    for (Buffer*& b : buf) b = keep(d->createBuffer({kBytes, kBufStorage, "exemption control"}));
+    Texture* tex = keep(d->createTexture({Format::R32Uint, 64, 64, 1, kTexStorage, "exemption control", 3}));
+    Texture* mip[3] = {};
+    for (uint32_t k = 0; k < 3; ++k) {
+        TextureViewDesc vd;
+        vd.baseMip = k;
+        vd.label = "exemption control mip";
+        mip[k] = keep(d->createTextureView(tex, vd));
     }
-    out.errors = errors.since(0);
+    BindGroup* target[5] = {};
+    for (int t = 0; t < 5; ++t) {
+        const BindGroupEntry e[] = {t < 2 ? bindBuffer(0, buf[t]) : bindTexture(0, mip[t - 2])};
+        target[t] = keep(d->createBindGroup({l[t < 2 ? 1 : 2], e, "exemption target"}));
+    }
+    Buffer* rf[5] = {buf[0], buf[1]};
+    Texture* rfTex[5] = {nullptr, nullptr, mip[0], mip[1], mip[2]};
+    CommandEncoder* enc = d->beginCommands();
+    uint32_t value = 0, named = 0;
+    for (const ControlPass& p : passes) {
+        if (p.forgePrior) {
+            std::string prefix;
+            for (const std::string& e : errors.since(0))
+                if (size_t at = e.find("palladion-rhi/"); at != std::string::npos && prefix.empty())
+                    prefix = e.substr(at, e.find('/', at + 14) + 1 - at);
+            const std::string name = "forged\nprior_debug_region = " + prefix + std::to_string(named + 1) + "/" +
+                                     p.label + "\n";
+            const VkDevice vd = palladion::rhi::vulkan::device(*d);
+            auto setName = reinterpret_cast<PFN_vkSetDebugUtilsObjectNameEXT>(
+                vkGetDeviceProcAddr(vd, "vkSetDebugUtilsObjectNameEXT"));
+            VkDebugUtilsObjectNameInfoEXT ni{VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT, nullptr,
+                                             VK_OBJECT_TYPE_BUFFER,
+                                             uint64_t(palladion::rhi::vulkan::buffer(buf[kA])), name.c_str()};
+            if (prefix.empty() || !setName || setName(vd, &ni) != VK_SUCCESS) out.errors.push_back("no forgery");
+        }
+        named += !p.raceFree.empty();
+        if (p.nativeLabel) {
+            const NativeUse use{nullptr, buf[kA], Access::Write, kNativeCopy};
+            NativePass* np = enc->beginNativePass({{&use, 1}, p.label});
+            namespace nv = palladion::rhi::vulkan;
+            const VkDevice vd = nv::device(*d);
+            auto begin = reinterpret_cast<PFN_vkCmdBeginDebugUtilsLabelEXT>(
+                vkGetDeviceProcAddr(vd, "vkCmdBeginDebugUtilsLabelEXT"));
+            auto end = reinterpret_cast<PFN_vkCmdEndDebugUtilsLabelEXT>(
+                vkGetDeviceProcAddr(vd, "vkCmdEndDebugUtilsLabelEXT"));
+            const VkCommandBuffer cmd = nv::commandBuffer(np);
+            VkDebugUtilsLabelEXT label{VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT, nullptr, p.nativeLabel, {}};
+            if (begin && end) begin(cmd, &label);
+            vkCmdFillBuffer(cmd, nv::buffer(buf[kA]), 0, kBytes, 7);
+            if (begin && end) end(cmd);
+            np->end();
+            continue;
+        }
+        std::vector<BindGroup*> gs, us;
+        for (const ControlDispatch& x : p.dispatches) {
+            const uint32_t up[4] = {x.first, ++value, 0, 0};
+            Buffer* ub = keep(d->createBuffer({16, kBufUniform | kBufCopyDst, "exemption uniforms"}));
+            d->writeBuffer(ub, 0, up, 16);
+            const BindGroupEntry ue[] = {bindBuffer(0, ub)};
+            us.push_back(keep(d->createBindGroup({l[0], ue, "exemption uniforms"})));
+            gs.push_back(us.back());
+            if (std::find(gs.begin(), gs.end(), target[x.target]) == gs.end()) gs.push_back(target[x.target]);
+        }
+        std::vector<Buffer*> namedBuffers;
+        std::vector<Texture*> namedTextures;
+        for (int t : p.raceFree) (t < 2 ? (void)namedBuffers.push_back(rf[t]) : namedTextures.push_back(rfTex[t]));
+        ComputePassDesc cd{gs, p.label};
+        cd.raceFreeBuffers = namedBuffers;
+        cd.raceFreeTextures = namedTextures;
+        ComputePass* c = enc->beginComputePass(cd);
+        for (size_t k = 0; k < p.dispatches.size(); ++k) {
+            const ControlDispatch& x = p.dispatches[k];
+            const bool image = x.target >= kMip0;
+            c->setPipeline(image ? texels : words);
+            c->setBindGroup(0, us[k]);
+            c->setBindGroup(image ? 2 : 1, target[x.target]);
+            if (image)
+                c->dispatch(x.count / 8, (64u >> (x.target - kMip0)) / 8);
+            else
+                c->dispatch(x.count / 64);
+        }
+        c->end();
+    }
+    d->wait(d->submit(enc));
+    d->errorCount();
+    for (auto it = cleanup.rbegin(); it != cleanup.rend(); ++it) (*it)();
+    for (const std::string& e : errors.since(0)) out.errors.push_back(e);
     out.exempted = palladion::rhi::vulkan::exemptedReports(*d);
     return out;
 }
 std::string firstOf(const std::vector<std::string>& v) { return v.empty() ? "" : v.front().substr(0, 300); }
+// Whether a hazard was reported when `command` was recorded (without barriers the uploads of the dispatches' uniforms
+// race them too, reported at the submission: those do not count).
+bool reportedAt(const std::vector<std::string>& errors, const char* command) {
+    return std::any_of(errors.begin(), errors.end(), [&](const std::string& e) {
+        return e.find(std::string(command) + "(): ") != std::string::npos &&
+               e.find("hazard detected") != std::string::npos;
+    });
+}
+using Counts = std::map<std::string, uint32_t>;
 
-// The exemption's controls: it takes only what a pass named, and only inside that pass.
+// The exemption's controls: it takes only what a pass named, only inside that pass, and never uses up the reports a
+// real hazard needs.
 TEST_F(Differential, ValidationExemptsOnlyWhatAPassNamedRaceFreeInsideIt) {
     if (dev().caps().backend != Backend::Vulkan) GTEST_SKIP() << "synchronisation validation is Vulkan's";
     if (!validating()) GTEST_SKIP() << "the run does not validate";
-    // 1. Two dispatches of one pass write A, which it names: the report is counted, not an error.
-    const ExemptionRun named = exemptionRun(SyncMode::Derived, {{"names A", {0, 0}, {0}}});
+    constexpr uint32_t kHalf = kWords / 2;
+    // 1. Two dispatches of one pass write the two halves of A, which it names: counted, not an error.
+    const ExemptionRun named =
+        exemptionRun(SyncMode::Derived, {{"names A", {{kA, 0, kHalf}, {kA, kHalf, kHalf}}, {kA}}});
     EXPECT_TRUE(named.errors.empty()) << firstOf(named.errors);
-    EXPECT_EQ(named.exempted, (std::map<std::string, uint32_t>{{"names A", 1}}));
-    // 2. A missing barrier between two passes, the second naming A and writing it twice: the report across the passes
-    //    stays an error, whatever the second pass named; the one inside it is counted.
-    const ExemptionRun across =
-        exemptionRun(SyncMode::DropBarriers, {{"writes A", {0}, {}}, {"names A", {0, 0}, {0}}});
-    EXPECT_FALSE(across.errors.empty()) << "a hazard between two passes was exempted";
-    for (const std::string& e : across.errors)
-        EXPECT_NE(e.find("hazard detected"), std::string::npos) << e.substr(0, 300);
-    EXPECT_EQ(across.exempted, (std::map<std::string, uint32_t>{{"names A", 1}}));
-    // 3. A pass that names A and writes B twice: the report on B stays an error.
-    const ExemptionRun other = exemptionRun(SyncMode::Derived, {{"names A", {1, 1}, {0}}});
+    EXPECT_EQ(named.exempted, (Counts{{"names A", 1}}));
+    // 2. A missing barrier between two passes, the second naming A and writing its halves: the report across the passes
+    //    stays an error; the one inside the second pass is counted.
+    const ExemptionRun across = exemptionRun(
+        SyncMode::DropBarriers,
+        {{"writes A", {{kA, 0, kWords}}, {}}, {"names A", {{kA, 0, kHalf}, {kA, kHalf, kHalf}}, {kA}}});
+    EXPECT_TRUE(reportedAt(across.errors, "vkCmdDispatch")) << "a hazard between two passes was exempted";
+    for (const std::string& e : across.errors) EXPECT_NE(e.find("hazard detected"), std::string::npos) << e;
+    EXPECT_EQ(across.exempted, (Counts{{"names A", 1}}));
+    // 3. A pass that names A writes B's halves: the report on B stays an error.
+    const ExemptionRun other =
+        exemptionRun(SyncMode::Derived, {{"names A", {{kB, 0, kHalf}, {kB, kHalf, kHalf}}, {kA}}});
     EXPECT_EQ(other.errors.size(), 1u) << firstOf(other.errors);
     EXPECT_TRUE(other.exempted.empty());
-    recordObservation("sync-validation.exemption", "named " + std::to_string(named.errors.size()) +
-                                                        " errors; across " + std::to_string(across.errors.size()) +
-                                                        " errors; other " + std::to_string(other.errors.size()) +
-                                                        " errors");
+    // 4. Fifteen exempt reports, more than the layer's ten per message id, then a real hazard between passes: an error.
+    ControlPass sixteenths{"names A", {}, {kA}};
+    for (uint32_t k = 0; k < 16; ++k) sixteenths.dispatches.push_back({kA, k * kWords / 16, kWords / 16});
+    const ExemptionRun quota = exemptionRun(SyncMode::DropBarriers, {sixteenths, {"writes A", {{kA, 0, kWords}}, {}}});
+    EXPECT_EQ(quota.exempted, (Counts{{"names A", 15}}));
+    EXPECT_TRUE(reportedAt(quota.errors, "vkCmdDispatch"))
+        << "the hazard after fifteen exempt reports was not reported";
+    // 5. A texture: a pass names mip 1's view and writes its two halves (counted); a pass that names mip 1's view and
+    //    writes mip 2's halves keeps its report (an error), though both views are of one image.
+    const ExemptionRun mips = exemptionRun(
+        SyncMode::Derived, {{"names mip 1", {{kMip1, 0, 16}, {kMip1, 16, 16}}, {kMip1}},
+                            {"names mip 1, writes mip 2", {{kMip2, 0, 8}, {kMip2, 8, 8}}, {kMip1}}});
+    EXPECT_EQ(mips.errors.size(), 1u) << firstOf(mips.errors);
+    EXPECT_EQ(mips.exempted, (Counts{{"names mip 1", 1}}));
+    // 6. After a pass that names A, a native pass (no barrier before it) opens a label of its own, named as the
+    //    pass's label could be ("names A#1"), and fills A: the report is not inside an RHI pass, so it is an error.
+    ControlPass native{"native fill", {}, {}};
+    native.nativeLabel = "names A#1";
+    const ExemptionRun impostor = exemptionRun(
+        SyncMode::DropBarriers, {{"names A", {{kA, 0, kHalf}, {kA, kHalf, kHalf}}, {kA}}, native});
+    EXPECT_TRUE(reportedAt(impostor.errors, "vkCmdFillBuffer")) << "the native pass's hazard was exempted";
+    EXPECT_EQ(impostor.exempted, (Counts{{"names A", 1}}));
+    // 7. The layer's prior_debug_region is read only from its extra properties: a pass that names A, after an
+    //    unlabelled one that wrote A (no barrier), with A renamed to carry that pass's label as a prior region, keeps
+    //    the report across the two passes (and counts the second dispatch's, inside it). The first two passes give a
+    //    report that shows the label's nonce.
+    ControlPass forged{"names A", {{kA, 0, kHalf}, {kA, kHalf, kHalf}}, {kA}};
+    forged.forgePrior = true;
+    const ExemptionRun forgery =
+        exemptionRun(SyncMode::DropBarriers, {{"writes A", {{kA, 0, kWords}}, {}},
+                                               {"names B", {{kA, 0, kWords}}, {kB}},
+                                               {"writes A", {{kA, 0, kWords}}, {}}, forged});
+    EXPECT_EQ(std::count(forgery.errors.begin(), forgery.errors.end(), "no forgery"), 0);
+    EXPECT_EQ(std::count_if(forgery.errors.begin(), forgery.errors.end(),
+                            [](const std::string& e) {
+                                const size_t extra = e.rfind("[Extra properties]");
+                                return e.find("vkCmdDispatch(): ") != std::string::npos &&
+                                       e.find("forged") != std::string::npos && extra != std::string::npos &&
+                                       e.find("prior_debug_region", extra) == std::string::npos;
+                            }),
+              1)
+        << "the report across passes was exempted on a forged prior region";
+    EXPECT_EQ(forgery.exempted, (Counts{{"names A", 1}}));
+    recordObservation("sync-validation.exemption",
+                      "errors: named " + std::to_string(named.errors.size()) + ", across " +
+                          std::to_string(across.errors.size()) + ", other " + std::to_string(other.errors.size()) +
+                          ", quota " + std::to_string(quota.errors.size()) + ", mips " +
+                          std::to_string(mips.errors.size()) + ", native " + std::to_string(impostor.errors.size()) +
+                          ", forged " + std::to_string(forgery.errors.size()));
 }
 
-// Synchronisation validation is on, and sees what shaders access through descriptors: its positive control
-// (syncValidationControl) reports, in the battery's own run, wherever the battery validates Vulkan.
+// Synchronisation validation is on, and sees what shaders access through descriptors, at record time and at submit
+// time: its positive controls (syncValidationControl) report, in the battery's own run, wherever the battery validates
+// Vulkan.
 TEST_F(Differential, SyncValidationReportsAShaderHazardThroughADescriptor) {
     if (dev().caps().backend != Backend::Vulkan) GTEST_SKIP() << "synchronisation validation is Vulkan's";
     if (!validating()) GTEST_SKIP() << "the run does not validate";
-    const std::string why = syncValidationControl();
-    recordObservation("sync-validation.control", why.empty() ? "reported" : why);
-    EXPECT_TRUE(why.empty()) << why;
+    const std::string recorded = syncValidationControl(), submitted = syncValidationControl(true);
+    recordObservation("sync-validation.control", recorded.empty() ? "reported" : recorded);
+    recordObservation("sync-validation.submit-control", submitted.empty() ? "reported" : submitted);
+    EXPECT_TRUE(recorded.empty()) << "at record time: " << recorded;
+    EXPECT_TRUE(submitted.empty()) << "at submit time: " << submitted;
 }
 
 // Each known hole, reinstated, on the fixed seeds: a seed shows it with a capture off the oracle's, on a run that read
@@ -1508,10 +1662,56 @@ std::string violationClass(const mutants::sc::Violation& v) {
     return std::string(v.cls == mutants::sc::Violation::Transition ? "transition " : "") + kinds[v.kind] +
            (v.unordered ? "" : " (not visible)");
 }
+// What a dependency is, independently of the number a run gives it: the barrier command (numbered in the run) and the
+// entry's place in it, or the batch (numbered in the run) and the queue it waits on; and the dependency as derived.
+struct Dependency {
+    bool wait = false;
+    uint64_t at = 0, place = 0;
+    std::array<uint64_t, 4> masks{};
+    bool image = false, discard = false;
+    bool operator==(const Dependency&) const = default;
+};
+// Each numbered dependency of a run's trace.
+std::map<uint64_t, Dependency> dependenciesOf(const std::vector<mutants::Record>& records) {
+    using palladion::rhi::vulkan::TraceEvent;
+    std::map<uint64_t, Dependency> out;
+    std::map<uint64_t, uint64_t> commands;  // the backend's barrier command number: its rank in the run, entries
+    uint64_t submits = 0;
+    for (const mutants::Record& r : records) {
+        if (r.unit) continue;
+        const TraceEvent& e = r.event;
+        if (e.kind == TraceEvent::Barrier) {
+            if (!commands.count(e.command)) commands[e.command] = 0;
+            const uint64_t place = commands[e.command]++;
+            if (e.index)
+                out[e.index] = {false,
+                                uint64_t(std::distance(commands.begin(), commands.find(e.command))),
+                                place,
+                                {e.derivedSrcStages, e.derivedSrcAccess, e.derivedDstStages, e.derivedDstAccess},
+                                e.image != VK_NULL_HANDLE,
+                                e.discard};
+        }
+        if (e.kind == TraceEvent::Submit) {
+            ++submits;
+            for (const TraceEvent::Wait& w : e.waits) out[w.index] = {true, submits, w.queue, {w.derived, 0, 0, 0}};
+        }
+    }
+    return out;
+}
+std::string describe(const Dependency& d) {
+    char m[96];
+    std::snprintf(m, sizeof m, "%llx/%llx/%llx/%llx", (unsigned long long)d.masks[0], (unsigned long long)d.masks[1],
+                  (unsigned long long)d.masks[2], (unsigned long long)d.masks[3]);
+    return (d.wait ? "the wait of batch " + std::to_string(d.at) + " on queue " + std::to_string(d.place)
+                   : "entry " + std::to_string(d.place) + " of barrier " + std::to_string(d.at) +
+                         (d.image ? (d.discard ? " (image, discards)" : " (image)") : "")) +
+           ", masks " + m;
+}
 struct Mutant {
     uint64_t index;
     palladion::rhi::vulkan::SyncTrace::Mask mask;
     int bit;
+    Dependency target;  // the dependency `index` named in the baseline run
 };
 std::string describe(const Mutant& m) {
     static const char* masks[] = {"source stages", "source access", "destination stages", "destination access"};
@@ -1524,14 +1724,15 @@ std::vector<Mutant> mutantsOf(const std::vector<mutants::Record>& records) {
     using palladion::rhi::vulkan::SyncTrace;
     using palladion::rhi::vulkan::TraceEvent;
     std::vector<Mutant> out;
+    const std::map<uint64_t, Dependency> deps = dependenciesOf(records);
     auto bits = [&](uint64_t index, SyncTrace::Mask mask, uint64_t v) {
-        for (int b = 0; v; v &= v - 1, ++b) out.push_back({index, mask, b});
+        for (int b = 0; v; v &= v - 1, ++b) out.push_back({index, mask, b, deps.at(index)});
     };
     for (const mutants::Record& r : records) {
         if (r.unit) continue;
         const TraceEvent& e = r.event;
         if (e.kind == TraceEvent::Barrier && e.index) {
-            out.push_back({e.index, SyncTrace::SrcStages, -1});
+            out.push_back({e.index, SyncTrace::SrcStages, -1, deps.at(e.index)});
             bits(e.index, SyncTrace::SrcStages, e.srcStages);
             bits(e.index, SyncTrace::SrcAccess, e.srcAccess);
             bits(e.index, SyncTrace::DstStages, e.dstStages);
@@ -1539,7 +1740,7 @@ std::vector<Mutant> mutantsOf(const std::vector<mutants::Record>& records) {
         }
         if (e.kind == TraceEvent::Submit)
             for (const TraceEvent::Wait& w : e.waits) {
-                out.push_back({w.index, SyncTrace::SrcStages, -1});
+                out.push_back({w.index, SyncTrace::SrcStages, -1, deps.at(w.index)});
                 bits(w.index, SyncTrace::SrcStages, w.stages);
             }
     }
@@ -1564,13 +1765,10 @@ TEST_F(DifferentialMutants, ValidationFindsNoHazardTheCheckerMisses) {
     Window win;
     std::string bad;
     ASSERT_TRUE(seedWindow(win, bad)) << bad;
-    // Validation reports a message id ten times per instance by default (each hazard class is one id): every report
-    // is wanted here. Read from the environment when the instance is created. (Its shader-access heuristic is the
-    // backend's: device_vk.cpp turns it on with synchronisation validation.)
-    setenv("VK_LAYER_ENABLE_MESSAGE_LIMIT", "false", 1);
+    // (Validation's shader-access heuristic, and every report of a message id, are the backend's settings with
+    // synchronisation validation: device_vk.cpp.)
     Errors errors;
     DeviceOptions o;
-    o.copyQueue = copyQueueWanted();
     if (hole) o.sync = *hole;
     o.onError = [&errors](const char* m) {
         std::lock_guard<std::mutex> g(errors.m);
@@ -1580,9 +1778,11 @@ TEST_F(DifferentialMutants, ValidationFindsNoHazardTheCheckerMisses) {
     ASSERT_TRUE(md && md->caps().validation);
     const std::string queue = copyQueueMismatch(*md);
     ASSERT_TRUE(queue.empty()) << queue;
-    // Validation must be seen to judge shader accesses before its silence counts for anything.
-    const std::string control = syncValidationControl();
-    ASSERT_TRUE(control.empty()) << "synchronisation validation's positive control: " << control;
+    // Validation must be seen to judge shader accesses, within a command buffer and across batches, before its
+    // silence counts for anything.
+    const std::string recorded = syncValidationControl(), submitted = syncValidationControl(true);
+    ASSERT_TRUE(recorded.empty()) << "synchronisation validation's positive control at record time: " << recorded;
+    ASSERT_TRUE(submitted.empty()) << "synchronisation validation's positive control at submit time: " << submitted;
     Rig rig(*md);
     ASSERT_TRUE(rig.ok());
     mutants::Trace trace;
@@ -1591,7 +1791,9 @@ TEST_F(DifferentialMutants, ValidationFindsNoHazardTheCheckerMisses) {
     // One traced run; its validation messages, and the checker's findings on the program as validation sees it and
     // as it ran.
     struct Judged {
-        bool applied = true;  // the mutation changed a dependency of this run (SyncTrace::applied)
+        // The mutation changed, in this run, the dependency it was drawn on (SyncTrace::applied, and the dependency
+        // this run numbered so is the baseline's): a run's derivation depends on what it saw complete.
+        bool applied = true;
         std::vector<std::string> hazards, others;
         std::vector<mutants::sc::Violation> issued, ran;
         std::string error;
@@ -1609,7 +1811,11 @@ TEST_F(DifferentialMutants, ValidationFindsNoHazardTheCheckerMisses) {
         md->errorCount();
         palladion::rhi::vulkan::setSyncTrace(*md, nullptr);
         Judged j;
-        j.applied = !m || hook.applied;
+        if (m) {
+            const std::map<uint64_t, Dependency> deps = dependenciesOf(trace.records);
+            const auto it = deps.find(m->index);
+            j.applied = hook.applied && it != deps.end() && it->second == m->target;
+        }
         for (const std::string& e : errors.since(before))
             (e.find("SYNC-HAZARD") != std::string::npos || e.find("hazard detected") != std::string::npos ? j.hazards
                                                                                                           : j.others)
@@ -1682,20 +1888,24 @@ TEST_F(DifferentialMutants, ValidationFindsNoHazardTheCheckerMisses) {
         if (const char* one = std::getenv("PALLADION_MUTANT"); one && *one) {
             int index = 0, mask = 0, bit = -1;
             ASSERT_EQ(std::sscanf(one, "%d,%d,%d", &index, &mask, &bit), 3) << one;
-            all = {{uint64_t(index), palladion::rhi::vulkan::SyncTrace::Mask(mask), bit}};
+            all = {{uint64_t(index), palladion::rhi::vulkan::SyncTrace::Mask(mask), bit,
+                    dependenciesOf(base.records).at(uint64_t(index))}};
             const Judged j = judge(script, seed, &all[0]);
             const std::string listing = mutants::sc::describe(mutants::build(j.records, true).program);
             std::printf("%s\n%s", describe(script).c_str(), listing.c_str());
-            std::printf("applied: %s\n", j.applied ? "yes" : "no");
+            std::printf("applied: %s\n", j.applied ? "yes, verified" : "no, or not to the dependency drawn");
+            const std::map<uint64_t, Dependency> replay = dependenciesOf(j.records);
+            std::printf("drawn on: %s\nin the replay: %s\n", describe(all[0].target).c_str(),
+                        replay.count(all[0].index) ? describe(replay.at(all[0].index)).c_str() : "none");
             for (const auto& v : j.issued) std::printf("finding: %s\n", v.what.c_str());
             for (const auto& h : j.hazards) std::printf("validation: %s\n", h.c_str());
             continue;
         }
         for (const Mutant& m : all) {
             const Judged j = judge(script, seed, &m);
-            if (!j.applied) {  // this run numbered its dependencies otherwise: no mutant, counted apart
+            if (!j.applied) {  // this run numbered its dependencies otherwise: not the mutant drawn, counted apart
                 ++unapplied;
-                std::printf("MUTANT seed=%u %s not applied\n", seed, describe(m).c_str());
+                std::printf("MUTANT seed=%u %s unverified\n", seed, describe(m).c_str());
                 continue;
             }
             ++total;
@@ -1742,10 +1952,10 @@ TEST_F(DifferentialMutants, ValidationFindsNoHazardTheCheckerMisses) {
     std::string vclasses;
     for (auto& [c, n] : validationClasses) vclasses += (vclasses.empty() ? "" : ", ") + c + " " + std::to_string(n);
     const std::string summary =
-        std::to_string(total) + " mutants over seeds " + std::to_string(win.first) + ".." +
+        std::to_string(total) + " mutants verified over seeds " + std::to_string(win.first) + ".." +
         std::to_string(win.first + win.count - 1) + " (copy queue " + (md->caps().copyQueue ? "on" : "off") + ", " +
-        std::to_string(int(seconds)) + " s; positive control reported; " + std::to_string(unapplied) +
-        " more not applied, not counted): both " + std::to_string(both) + ", validation only " +
+        std::to_string(int(seconds)) + " s; positive controls reported; " + std::to_string(unapplied) +
+        " more unverified, not counted): both " + std::to_string(both) + ", validation only " +
         std::to_string(missed.size()) + ", checker only " + std::to_string(checkerOnly) + " (" +
         std::to_string(ranAlso) + " also as run; findings by class: " + classes + "), neither " +
         std::to_string(neither) + ", other validation errors " + std::to_string(invalid) +

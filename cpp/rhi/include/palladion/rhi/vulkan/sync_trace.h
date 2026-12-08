@@ -36,6 +36,9 @@ struct TraceEvent {
     bool discard = false;
     bool mutated = false;  // Barrier: this entry is the mutant (as recorded after the mutation; a dropped memory
                            // barrier is reported with no stages)
+    // Barrier: the entry as derived, before any mutation (the masks above, unless it is the mutant).
+    VkPipelineStageFlags2 derivedSrcStages = 0, derivedDstStages = 0;
+    VkAccessFlags2 derivedSrcAccess = 0, derivedDstAccess = 0;
     // Boundary: an upload's copy into `buffer` or `image`, else a pass, copy or clear.
     bool upload = false;
     VkBuffer buffer = VK_NULL_HANDLE;
@@ -49,6 +52,7 @@ struct TraceEvent {
         VkPipelineStageFlags2 stages;
         uint64_t index;              // as for a barrier entry
         bool mutated;                // a dropped wait is reported with no stages
+        VkPipelineStageFlags2 derived;  // the stages before any mutation
     };
     std::vector<Wait> waits;
     SubmitSerial serial = 0;
@@ -63,8 +67,9 @@ struct SyncTrace {
     uint64_t mutate = 0;
     enum Mask : uint8_t { SrcStages, SrcAccess, DstStages, DstAccess } mask = SrcStages;
     int bit = -1;
-    // Set by the backend when the mutant's dependency was recorded and the mutation changed it (a run's derivation
-    // depends on what it saw complete, so a replay may number its dependencies otherwise). The test clears it.
+    // Set by the backend when the mutant's dependency was recorded and the mutation changed it. A run's derivation
+    // depends on what it saw complete, so a replay may number its dependencies otherwise: the mutant's event says
+    // which dependency it changed (`mutated`, and the derived masks), for a test to check. The test clears it.
     bool applied = false;
 };
 
