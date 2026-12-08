@@ -73,3 +73,45 @@ def test_only_a_directory_the_check_made_is_emptied(tmp_path):
     (theirs / replay_check.MARKER).write_text("")
     replay_check.claim(theirs)
     assert sorted(x.name for x in theirs.iterdir()) == [replay_check.MARKER]
+
+
+def _module():
+    sys.path.insert(0, str(SCRIPT.parent))
+    try:
+        import replay_check
+    finally:
+        sys.path.remove(str(SCRIPT.parent))
+    return replay_check
+
+
+def _pass(root: Path, frame_bytes: bytes) -> None:
+    (root / "frames").mkdir(parents=True)
+    (root / "frames" / "0.rgba").write_bytes(frame_bytes)
+    (root / "frames.json").write_text('{"frames": [{"frame": 0, "file": "frames/0.rgba"}]}')
+    (root / "scene.pldn").write_bytes(b"package")
+    (root / "scene.sheet.png").write_bytes(b"png")
+
+
+def test_the_artifacts_keep_manifests_and_not_raw_frames(tmp_path):
+    # The gate fetches the artifacts from every host: raw frames stay in the scratch directory.
+    rc = _module()
+    scratch, dest = tmp_path / "scratch", tmp_path / "out" / "walking_skeleton"
+    _pass(scratch / "run", b"\0" * 4096)
+    _pass(scratch / "replay", b"\0" * 4096)
+    rc.keep(scratch, dest, {"scene": "walking_skeleton", "failures": []})
+    kept = sorted(str(p.relative_to(dest)) for p in dest.rglob("*") if p.is_file())
+    assert kept == [f"{part}/{name}" for part in ("replay", "run")
+                    for name in ("frames.json", "scene.pldn", "scene.sheet.png")], kept
+    assert rc.artifact_bytes(tmp_path / "out") < 4096  # the two passes' frames are 8192
+
+
+def test_a_failure_keeps_the_first_differing_frame_pair(tmp_path):
+    rc = _module()
+    scratch, dest = tmp_path / "scratch", tmp_path / "out" / "walking_skeleton"
+    _pass(scratch / "run", b"\0" * 16)
+    _pass(scratch / "replay", b"\1" * 16)
+    rc.keep(scratch, dest, {"scene": "walking_skeleton", "failures": ["frame 0's bytes differ"],
+                            "first_differing": {"frame": 0, "run": "frames/0.rgba", "replay": "frames/0.rgba"}})
+    assert (dest / "differing" / "run-0.rgba").read_bytes() == b"\0" * 16
+    assert (dest / "differing" / "replay-0.rgba").read_bytes() == b"\1" * 16
+    assert not list(dest.glob("r*/frames/*.rgba"))
