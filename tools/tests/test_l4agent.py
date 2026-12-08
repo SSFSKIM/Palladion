@@ -324,3 +324,13 @@ def test_only_the_accept_verb_moves_the_baseline_and_it_says_what_moved(box):
                             vk=lambda h: "1.4.351")
     assert l4agent.verify(box.paths, gpu=newer, vk=lambda h: "1.4.351") == []
     assert "driver 615.71.10 -> 620.1" in box.paths.events.read_text()
+
+
+def test_without_a_pause_command_it_only_observes(box):
+    box.paths.pause_cmd.unlink()
+    box.paths.state.mkdir()
+    box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
+    what, fw = tick(box, T0 + l4agent.IDLE_S)
+    assert what == "idle; would pause (observing)" and fw.log == ["open"]  # never closed
+    tick(box, T0 + l4agent.IDLE_S + 60)
+    assert box.paths.events.read_text().count("would pause now") == 1

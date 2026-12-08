@@ -481,6 +481,7 @@ def tick(paths: Paths, now: float, *, fw=None, gpu=gpu_busy, sleep=time.sleep, c
         paths.request.unlink(missing_ok=True)
     if reasons:
         clock["last_activity"] = now
+        clock.pop("would_pause_at", None)
         write_json(paths.clock, clock)
         return "busy: " + "; ".join(reasons)
     idle = now - clock.get("last_activity", now)
@@ -490,6 +491,13 @@ def tick(paths: Paths, now: float, *, fw=None, gpu=gpu_busy, sleep=time.sleep, c
     if clock.get("next_attempt", 0) > now and not req:
         write_json(paths.clock, clock)
         return "idle; waiting to retry the pause"
+
+    if not paths.pause_cmd.exists():  # observing only: no pause command installed yet
+        if not clock.get("would_pause_at"):
+            clock["would_pause_at"] = now
+            event(paths, now, f"would pause now after {int(idle)} s idle (observing: no pause command installed)")
+        write_json(paths.clock, clock)
+        return "idle; would pause (observing)"
 
     # Pause, harmlessly against a racing caller.
     try:
