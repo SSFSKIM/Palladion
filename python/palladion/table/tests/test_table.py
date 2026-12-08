@@ -66,7 +66,18 @@ def test_a_table_keys_what_it_makes_and_keeps_the_authors_keys() -> None:
     plain = Table([["a"]])
     assert plain.get_entries()[0].key is None
     squares = [[Square(key="mine"), Square()]]
-    assert [m.key for m in MobjectTable(squares, key="m").get_entries()] == ["mine", "m.entry.1.2"]
+    assert [m.key for m in MobjectTable(squares, key="m").get_entries()] == ["mine", None]
+
+
+def test_only_what_the_converter_made_is_keyed() -> None:
+    """An author's mobject passed through is left as the author made it, so one square can
+    sit in two keyed tables; a new mobject the converter made takes the entry's key."""
+    sq = Square()
+    MobjectTable([[sq]], key="a")
+    MobjectTable([[sq]], key="b")
+    assert sq.key is None
+    made = MobjectTable([[sq]], element_to_mobject=lambda m: m.copy(), key="c").get_entries()[0]
+    assert made is not sq and made.key == "c.entry.1.1"
 
 
 def test_the_converter_is_called_as_manim_calls_it_and_its_result_keyed_after() -> None:

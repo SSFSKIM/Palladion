@@ -43,7 +43,9 @@ def test_a_matrix_keys_what_it_makes_and_keeps_the_authors_keys(boxes) -> None:
     assert [b.key for b in m.get_brackets()] == ["m.left_bracket", "m.right_bracket"]
     assert Matrix([["a"]]).get_entries()[0].key is None
     mine = Square(key="mine")
-    assert [e.key for e in MobjectMatrix([[mine, Square()]], key="mm").get_entries()] == ["mine", "mm.entry.1.2"]
+    plain = Square()
+    assert [e.key for e in MobjectMatrix([[mine, plain]], key="mm").get_entries()] == ["mine", None]
+    assert plain.key is None  # the author's, passed through: not the matrix's to key
     assert [e.key for e in Matrix([["a"]], element_to_mobject=lambda s: MathTex(s), key="x").get_entries()] == \
         ["x.entry.1.1"]
 

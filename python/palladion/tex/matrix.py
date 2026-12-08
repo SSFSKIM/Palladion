@@ -18,8 +18,8 @@ Generated pieces are keyed from the matrix's key (Z4): entry `(i, j)` is
 `child_key("entry.<i>.<j>")` (from 1, as a table's positions count), the brackets
 `"left_bracket"` and `"right_bracket"`. `element_to_mobject` is called as Manim calls it
 (the item and `element_to_mobject_config`); what it returns is keyed afterwards when it is
-a handle with a node and no key (a collection, or an entry the author keyed, is left as
-it is). `get_det_text` returns new, unkeyed mobjects, as a copy is: they are the
+a new handle with a node and no key (an item passed through, as `MobjectMatrix` passes
+the author's mobjects, a collection, or a keyed handle is left as it is). `get_det_text` returns new, unkeyed mobjects, as a copy is: they are the
 author's to place and key.
 
 Under an owner (Z4): geometry the matrix builds from its entries (their arrangement, the
@@ -56,10 +56,14 @@ from .numbers import DecimalNumber, Integer
 BRACKET_HEIGHT = 0.5977
 
 
-def keyed(mob, key: str | None):
-    """`mob`, given `key` when it is a handle with a node and no key of its own (Z4: what
-    a parent makes is keyed from its key); a collection, or a keyed handle, as it is."""
-    if key is not None and isinstance(mob, Mobject) and mob.node is not None and mob.node.key is None:
+def keyed(mob, key: str | None, item=None):
+    """`mob`, given `key` when it is a new handle the parent made (not `item` passed
+    through: an author's mobject is not the parent's to key) with a node and no key of its
+    own (Z4: what a parent makes is keyed from its key); a collection, or a keyed handle,
+    as it is. The key is the core node's own attribute, set as the kernel's copy sets it
+    (the handle has no setter)."""
+    if (key is not None and mob is not item and isinstance(mob, Mobject) and mob.node is not None
+            and mob.node.key is None):
         mob.node.key = key
     return mob
 
@@ -124,7 +128,7 @@ class Matrix(KeyedGroup):
 
     def _matrix_to_mob_matrix(self, matrix) -> list[list]:
         return [[keyed(self.element_to_mobject(item, **self.element_to_mobject_config),
-                       self.child_key(f"entry.{i + 1}.{j + 1}"))
+                       self.child_key(f"entry.{i + 1}.{j + 1}"), item)
                  for j, item in enumerate(row)]
                 for i, row in enumerate(matrix)]
 

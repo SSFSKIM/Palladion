@@ -21,7 +21,8 @@ as `get_entries_without_labels` counts), the lines `"horizontal_line.<n>"` and
 `"vertical_line.<n>"` in the order they are drawn, a cell `add_highlighted_cell` adds
 `"highlight.<i>.<j>"` (then `.2`, `.3`, ... for another at the same place).
 `element_to_mobject` is called as Manim calls it, and what it returns is keyed afterwards
-when it is a handle with a node and no key. A label or a top-left entry keeps its own key;
+when it is a new handle with a node and no key (an author's mobject passed through, as
+`MobjectTable` passes them, stays as the author made it). A label or a top-left entry keeps its own key;
 `get_cell` and `get_highlighted_cell` return new, unkeyed mobjects.
 
 Under an owner (Z4): the lines, a cell and a highlighted cell are built from the entries
@@ -114,7 +115,7 @@ class Table(KeyedGroup):
 
     def _table_to_mob_table(self, table) -> list:
         return [[keyed(self.element_to_mobject(item, **self.element_to_mobject_config),
-                       self.child_key(f"entry.{i + 1}.{j + 1}"))
+                       self.child_key(f"entry.{i + 1}.{j + 1}"), item)
                  for j, item in enumerate(row)]
                 for i, row in enumerate(table)]
 
