@@ -1,6 +1,7 @@
 #include "palladion/eval/validate.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <optional>
 #include <string_view>
@@ -53,9 +54,15 @@ const std::vector<DirectRef>& direct_refs() {
       {"ParametricCurve", {"x", "y", "z"}, 1, true},
       {"ParametricSurface", {"x", "y", "z"}, 2, false},
       {"Tween", {"rate"}, 1, true},
+      {"LayoutPose", {"rate"}, 1, true},
+      {"LayoutTravel", {"rate"}, 1, true},
   };
   return refs;
 }
+
+/// The direct fields evaluated at build, so baked sinks whatever the rule: a layout span's rate, from which
+/// the travels are baked (C3 Z6).
+bool baked_direct(std::string_view table) { return table == "LayoutPose" || table == "LayoutTravel"; }
 
 /// Where a value sits: for diagnostics and for its consumer's rules.
 struct Context {
@@ -70,7 +77,7 @@ struct Context {
 
 /// Walks a package by the binary schema, calling `ref` on every expression it names:
 /// each ExprRef table (with the parameters its consumer defines) and the raw node
-/// indices of ParametricCurve, ParametricSurface and Tween.rate.
+/// indices of ParametricCurve, ParametricSurface and the rates (Tween, LayoutPose, LayoutTravel).
 class Walker {
  public:
   using Visit = std::function<void(std::span<const std::uint32_t> outputs, const Context&)>;
@@ -173,7 +180,7 @@ class Walker {
         Context c = ctx;
         c.path += std::string(".") + fname;
         c.params = r.params;
-        if (c.sink.empty() && is_sink_(o, *f)) c.sink = std::string(name) + "." + fname;
+        if (c.sink.empty() && (baked_direct(name) || is_sink_(o, *f))) c.sink = std::string(name) + "." + fname;
         const std::uint32_t one[1] = {v};
         visit_(one, c);
       }
@@ -336,6 +343,272 @@ bool refuse_v1_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   return ok;
 }
 
+// ------------------------------------------------------------------ V8's members (C3 Z6)
+
+/// V8's members the layout stage does not read yet, each refused by name wherever a package uses it: on a
+/// node, named by a pose's set, or (the last two) not empty. One line per member, deleted when the stage
+/// reads that member; the checks of check_layout stay.
+const std::vector<std::string_view>& layout_members_not_laid_out() {
+  static const std::vector<std::string_view> members = {
+      "FlexContainer.width",
+      "FlexContainer.height",
+      "GridContainer.width",
+      "GridContainer.height",
+      "GridContainer.padding",
+      "GridContainer.column_tracks",
+      "GridContainer.row_tracks",
+      "GridContainer.areas",
+      "GridContainer.align",
+      "GridContainer.justify_items",
+      "LayoutItem.in_flow",
+      "LayoutItem.order",
+      "LayoutItem.grow",
+      "LayoutItem.shrink",
+      "LayoutItem.basis",
+      "LayoutItem.align_self",
+      "LayoutItem.justify_self",
+      "LayoutItem.area",
+      "LayoutItem.column",
+      "LayoutItem.row",
+      "LayoutItem.column_span",
+      "LayoutItem.row_span",
+      "LayoutItem.width",
+      "LayoutItem.height",
+      "Composition.layout_poses",
+      "Baked.layout_travel",
+  };
+  return members;
+}
+
+/// Whether a table's field holds anything but its default: a scalar unequal to the schema's default, or an
+/// offset (a union's value, a vector, a string) present. A default stated explicitly reads as absent.
+bool member_used(const reflection::Field& f, const flatbuffers::Table& t) {
+  const reflection::BaseType bt = f.type()->base_type();
+  if (flatbuffers::IsInteger(bt)) return flatbuffers::GetAnyFieldI(t, f) != f.default_integer();
+  if (flatbuffers::IsFloat(bt)) return !(flatbuffers::GetAnyFieldF(t, f) == f.default_real());
+  return t.GetOptionalFieldOffset(f.offset()) != 0;
+}
+
+bool refuse_layout_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  const auto& refused = layout_members_not_laid_out();
+  std::vector<std::string_view> reported;  // each member once, where first used
+  bool ok = true;
+  auto refuse = [&](const std::string& where, std::string_view member) {
+    if (std::find(refused.begin(), refused.end(), member) == refused.end() ||
+        std::find(reported.begin(), reported.end(), member) != reported.end())
+      return;
+    reported.push_back(*std::find(refused.begin(), refused.end(), member));
+    ok = unimplemented(d, where + ": " + std::string(member) + " is not laid out yet (C3 V8)") && ok;
+  };
+  // The members of a table used on a node, or those a pose's set names.
+  auto members = [&](const reflection::Object& o, const flatbuffers::Table& t, const std::string& where,
+                     const flatbuffers::Vector<std::uint16_t>* named) {
+    for (const reflection::Field* f : ir::fields_by_id(o)) {
+      if (f->type()->base_type() == reflection::UType) continue;  // a union's value is the member
+      const bool used = named ? std::find(named->begin(), named->end(), f->id()) != named->end() : member_used(*f, t);
+      if (used) refuse(where, std::string(short_name(o)) + "." + f->name()->str());
+    }
+  };
+  const schema::Composition* comp = pkg.composition();
+  if (const auto* nodes = comp ? comp->nodes() : nullptr)
+    for (std::uint32_t i = 0; i < nodes->size(); ++i) {
+      const schema::Node& n = *nodes->Get(i);
+      const std::string where = "node " + std::to_string(i);
+      if (const auto* f = n.kind_as_FlexContainer())
+        members(ir::object_of<schema::FlexContainer>(), *reinterpret_cast<const flatbuffers::Table*>(f), where, nullptr);
+      if (const auto* g = n.kind_as_GridContainer())
+        members(ir::object_of<schema::GridContainer>(), *reinterpret_cast<const flatbuffers::Table*>(g), where, nullptr);
+      if (const auto* item = n.layout_item())
+        members(ir::object_of<schema::LayoutItem>(), *reinterpret_cast<const flatbuffers::Table*>(item), where,
+                nullptr);
+    }
+  if (const auto* poses = comp ? comp->layout_poses() : nullptr; poses && poses->size()) {
+    refuse("Composition.layout_poses[0]", "Composition.layout_poses");
+    for (std::uint32_t k = 0; k < poses->size(); ++k)
+      for (std::uint32_t j = 0; poses->Get(k)->sets() && j < poses->Get(k)->sets()->size(); ++j) {
+        const schema::LayoutSet& set = *poses->Get(k)->sets()->Get(j);
+        const reflection::Object* o = set.state_type() == schema::LayoutState::FlexContainer
+                                          ? &ir::object_of<schema::FlexContainer>()
+                                      : set.state_type() == schema::LayoutState::GridContainer
+                                          ? &ir::object_of<schema::GridContainer>()
+                                      : set.state_type() == schema::LayoutState::LayoutItem
+                                          ? &ir::object_of<schema::LayoutItem>()
+                                          : nullptr;
+        if (o && set.state() && set.fields())
+          members(*o, *static_cast<const flatbuffers::Table*>(set.state()),
+                  "Composition.layout_poses[" + std::to_string(k) + "].sets[" + std::to_string(j) + "]",
+                  set.fields());
+      }
+  }
+  if (pkg.baked() && pkg.baked()->layout_travel() && pkg.baked()->layout_travel()->size())
+    refuse("Baked.layout_travel[0]", "Baked.layout_travel");
+  return ok;
+}
+
+bool is_container(const schema::Node& n) {
+  return n.kind_type() == schema::NodeKind::FlexContainer || n.kind_type() == schema::NodeKind::GridContainer;
+}
+
+std::uint16_t field_id(const reflection::Object& o, std::string_view name) { return field_named(o, name)->id(); }
+
+/// A grid's tracks (GridTrack: finite; Fixed >= 0, Fraction > 0), those of each vector `named` says.
+template <class Named, class Fail>
+void check_grid(const schema::GridContainer& g, Named&& named, Fail&& fail) {
+  const reflection::Object& o = ir::object_of<schema::GridContainer>();
+  for (const auto& [field, tracks] : {std::pair{"column_tracks", g.column_tracks()}, std::pair{"row_tracks", g.row_tracks()}}) {
+    if (tracks == nullptr || !named(field_id(o, field))) continue;
+    for (std::uint32_t i = 0; i < tracks->size(); ++i) {
+      const schema::GridTrack& t = *tracks->Get(i);
+      const std::string which = std::string("GridContainer.") + field + "[" + std::to_string(i) + "]";
+      const double v = t.value();
+      if (!std::isfinite(v))
+        fail(which + ": a track's value is finite");
+      else if (t.sizing() == schema::TrackSizing::Fixed && v < 0)
+        fail(which + ": a Fixed track's value is a length, >= 0, not " + std::to_string(v));
+      else if (t.sizing() == schema::TrackSizing::Fraction && !(v > 0))
+        fail(which + ": a Fraction track's value is > 0, not " + std::to_string(v));
+    }
+  }
+}
+
+/// An item's members (LayoutItem), those `named` says: no span of 0, and no width or height on a container,
+/// which has its own.
+template <class Named, class Fail>
+void check_item(const schema::LayoutItem& item, bool container, Named&& named, Fail&& fail) {
+  const reflection::Object& o = ir::object_of<schema::LayoutItem>();
+  if (named(field_id(o, "column_span")) && item.column_span() == 0) fail("LayoutItem.column_span: a span is >= 1");
+  if (named(field_id(o, "row_span")) && item.row_span() == 0) fail("LayoutItem.row_span: a span is >= 1");
+  if (container)
+    for (const char* f : {"width", "height"})
+      if (named(field_id(o, f)) && (std::string_view(f) == "width" ? item.width() : item.height()))
+        fail(std::string("LayoutItem.") + f + ": the node is a container, whose own size is its container's " + f);
+}
+
+/// A pose's set (LayoutSet): its node the pose's container with a state of its kind, or a child of it with a
+/// LayoutItem; `fields` strictly ascending, each a member of the state's table (a union member by its value's
+/// id); and the members it names, as on a node.
+template <class Fail>
+void check_set(const schema::ScenePackage& pkg, const schema::LayoutPose& pose, const schema::LayoutSet& set,
+               Fail&& fail) {
+  const auto* nodes = pkg.composition()->nodes();
+  const std::uint32_t count = nodes ? nodes->size() : 0;
+  if (set.node() >= count) return fail("node " + std::to_string(set.node()) + " does not exist");
+  const schema::Node& n = *nodes->Get(set.node());
+  const schema::Node& c = *nodes->Get(pose.container());
+  schema::LayoutState expected = schema::LayoutState::LayoutItem;
+  if (set.node() == pose.container())
+    expected = c.kind_type() == schema::NodeKind::FlexContainer ? schema::LayoutState::FlexContainer
+                                                                : schema::LayoutState::GridContainer;
+  else if (n.parent() != std::int32_t(pose.container()))
+    return fail("node " + std::to_string(set.node()) + " is neither the pose's container nor one of its children");
+  const auto kind = [](schema::LayoutState s) { return std::string(schema::EnumNameLayoutState(s)); };
+  if (set.state() == nullptr) return fail("it has no state");
+  if (set.state_type() != expected)
+    return fail("node " + std::to_string(set.node()) + " takes a " + kind(expected) + " state, not a " +
+                kind(set.state_type()));
+  const reflection::Object& o = expected == schema::LayoutState::FlexContainer ? ir::object_of<schema::FlexContainer>()
+                                : expected == schema::LayoutState::GridContainer
+                                    ? ir::object_of<schema::GridContainer>()
+                                    : ir::object_of<schema::LayoutItem>();
+  const auto* fields = set.fields();
+  for (std::uint32_t i = 0; fields && i < fields->size(); ++i) {
+    const std::uint16_t id = fields->Get(i);
+    if (i > 0 && id <= fields->Get(i - 1)) return fail("its fields are not strictly ascending");
+    const reflection::Field* f = nullptr;
+    const reflection::Field* value = nullptr;  // a union's value, after its type field
+    for (const reflection::Field* x : *o.fields()) {
+      if (x->id() == id) f = x;
+      if (x->id() == id + 1) value = x;
+    }
+    if (f == nullptr || f->deprecated())
+      return fail("field " + std::to_string(id) + " is not a member of " + kind(expected));
+    if (f->type()->base_type() == reflection::UType && value)
+      return fail("field " + std::to_string(id) + " is the type of " + kind(expected) + "." + value->name()->str() +
+                  ": a union member is named by its value's id, " + std::to_string(id + 1));
+  }
+  const auto named = [&](std::uint16_t id) { return fields && std::find(fields->begin(), fields->end(), id) != fields->end(); };
+  if (const auto* g = set.state_as_GridContainer()) check_grid(*g, named, fail);
+  if (const auto* item = set.state_as_LayoutItem()) check_item(*item, is_container(n), named, fail);
+}
+
+/// V8's layout members (C3 Z6): their structure (PACKAGE_INVALID, naming the node, the pose with its
+/// provenance, or the travel), then refuse_layout_members. Neither stops the expression walk: a runtime input
+/// in their values is refused as in any baked sink.
+bool check_layout(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  const schema::Composition* comp = pkg.composition();
+  const auto* nodes = comp ? comp->nodes() : nullptr;
+  const std::uint32_t count = nodes ? nodes->size() : 0;
+  bool ok = true;
+  // At a node: its id, and the provenance given or the node's own.
+  auto at = [&](std::int64_t node, const schema::Provenance* prov, const std::string& message) {
+    ir::Diagnostic& x = d.add(ir::code("PACKAGE_INVALID"), message);
+    if (node >= 0 && node < std::int64_t(count)) {
+      const schema::Node& n = *nodes->Get(std::uint32_t(node));
+      x.node_id = n.id();
+      if (prov == nullptr) prov = n.provenance();
+    }
+    if (prov) {
+      if (prov->file()) x.file = prov->file()->str();
+      x.line = prov->line();
+    }
+    ok = false;
+  };
+  const auto all = [](std::uint16_t) { return true; };
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    const auto fail = [&](const std::string& why) { at(i, nullptr, "node " + std::to_string(i) + ": " + why); };
+    if (const auto* g = n.kind_as_GridContainer()) check_grid(*g, all, fail);
+    if (const auto* item = n.layout_item()) check_item(*item, is_container(n), all, fail);
+  }
+  const auto* intervals = comp && comp->timing() ? comp->timing()->intervals() : nullptr;
+  if (const auto* poses = comp ? comp->layout_poses() : nullptr)
+    for (std::uint32_t k = 0; k < poses->size(); ++k) {
+      const schema::LayoutPose& pose = *poses->Get(k);
+      const std::string name = "Composition.layout_poses[" + std::to_string(k) + "]";
+      const auto fail = [&](const std::string& why) { at(pose.container(), pose.provenance(), name + ": " + why); };
+      if (pose.container() >= count || !is_container(*nodes->Get(pose.container()))) {
+        fail("its container, node " + std::to_string(pose.container()) + ", is not a flex or grid container");
+        continue;
+      }
+      if (!intervals || pose.interval() >= intervals->size())
+        fail("interval " + std::to_string(pose.interval()) + " does not exist");
+      for (std::uint32_t j = 0; pose.sets() && j < pose.sets()->size(); ++j) {
+        const schema::LayoutSet& set = *pose.sets()->Get(j);
+        check_set(pkg, pose, set, [&](const std::string& why) {
+          at(set.node() < count ? std::int64_t(set.node()) : std::int64_t(pose.container()), pose.provenance(),
+             name + ".sets[" + std::to_string(j) + "]: " + why);
+        });
+      }
+    }
+  if (const auto* travel = pkg.baked() ? pkg.baked()->layout_travel() : nullptr)
+    for (std::uint32_t k = 0; k < travel->size(); ++k) {
+      const schema::LayoutTravel& t = *travel->Get(k);
+      const auto fail = [&](const std::string& why) {
+        at(t.node(), nullptr, "Baked.layout_travel[" + std::to_string(k) + "]: " + why);
+      };
+      if (t.node() >= count) {
+        fail("node " + std::to_string(t.node()) + " does not exist");
+        continue;
+      }
+      if (!(t.start() < t.until() && t.until() <= t.end()))
+        fail("its frames are not start < until <= end (" + std::to_string(t.start()) + ", " +
+             std::to_string(t.until()) + ", " + std::to_string(t.end()) + ")");
+      const auto finite = [](const schema::Vec2* v) { return v && std::isfinite(v->x()) && std::isfinite(v->y()); };
+      if (!finite(t.from()) || !finite(t.to())) fail("its from and to are finite points");
+      if (k > 0) {
+        const schema::LayoutTravel& p = *travel->Get(k - 1);
+        if (p.node() > t.node() || (p.node() == t.node() && p.start() >= t.start()))
+          fail("the travels are not sorted by node, then start");
+        else if (p.node() == t.node() && p.until() > t.start())
+          fail("it overlaps the node's travel before it ([" + std::to_string(p.start()) + ", " +
+               std::to_string(p.until()) + ") and [" + std::to_string(t.start()) + ", " + std::to_string(t.until()) +
+               "))");
+      }
+    }
+  const bool laid_out = refuse_layout_members(pkg, d);
+  return ok && laid_out;
+}
+
 }  // namespace
 
 bool unimplemented(ir::Diagnostics& diagnostics, std::string message) {
@@ -403,6 +676,9 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_morphs(pkg, diagnostics) && members;
   members = check_glyph_nodes(pkg, diagnostics) && members;
   if (!members) return false;
+  // V8's (C3 Z6): checked and refused without stopping the walk below, which refuses a runtime input in
+  // their values as in any baked sink.
+  const bool layout = check_layout(pkg, diagnostics);
   const Graph graph = from_schema(comp->expr());
   const std::uint32_t inputs = pkg.runtime_inputs() ? pkg.runtime_inputs()->size() : 0;
   std::string error;
@@ -474,7 +750,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
     }
   }, is_sink);
   walker.table(ir::object_of<schema::ScenePackage>(), reinterpret_cast<const flatbuffers::Table&>(pkg), Context{});
-  return ok && refuse_spring_reads(pkg, diagnostics);
+  return ok && refuse_spring_reads(pkg, diagnostics) && layout;
 }
 
 std::vector<BakedSink> baked_sinks(const schema::ScenePackage& pkg) {

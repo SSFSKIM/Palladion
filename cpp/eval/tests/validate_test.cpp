@@ -5,6 +5,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
+#include <functional>
+#include <limits>
 #include <set>
 
 #include <flatbuffers/reflection.h>
@@ -311,6 +314,369 @@ TEST(Consumers, AnInvalidGraphIsRefused) {
     const ir::Diagnostic* x = find(d, "PACKAGE_INVALID");
   ASSERT_NE(x, nullptr);
   EXPECT_NE(x->message.find("topological"), std::string::npos) << x->message;
+}
+
+// ---------------------------------------------------------------- V8's layout members (C3 Z6)
+
+std::vector<std::string> messages(const ir::Diagnostics& d, std::string_view code) {
+  std::vector<std::string> out;
+  for (const ir::Diagnostic& x : d.items())
+    if (x.code->code == code) out.push_back(x.message);
+  return out;
+}
+
+bool has(const std::vector<std::string>& messages, std::string_view part) {
+  return std::any_of(messages.begin(), messages.end(), [&](const std::string& m) { return m.find(part) != std::string::npos; });
+}
+
+/// Node 0 a group; 1 a flex container (line 11) with items 2 and 3, 3 itself a flex container; 4 a grid
+/// container with item 5; one leaf interval.
+struct LayoutPkg : Pkg {
+  LayoutPkg() {
+    node(group(), 10);
+    add_flex(*this, constant(0), constant(0), 11);
+    node(group(), 12).parent = 1;
+    add_flex(*this, constant(0), constant(0), 13);
+    pkg->composition->nodes[3]->parent = 1;
+    S::GridContainerT grid;
+    grid.columns = 2;
+    grid.column_gap = constant(0);
+    grid.row_gap = constant(0);
+    S::NodeKindUnion k;
+    k.Set(std::move(grid));
+    node(std::move(k), 14);
+    node(group(), 15).parent = 4;
+    pkg->composition->timing = std::make_unique<S::TimingT>();
+    auto iv = std::make_unique<S::IntervalT>();
+    iv->min = iv->preferred = iv->max = 705'600'000;
+    pkg->composition->timing->intervals.push_back(std::move(iv));
+  }
+
+  S::FlexContainerT& flex(std::uint32_t i) { return *pkg->composition->nodes[i]->kind.AsFlexContainer(); }
+  S::GridContainerT& grid() { return *pkg->composition->nodes[4]->kind.AsGridContainer(); }
+  S::LayoutItemT& item(std::uint32_t i) {
+    auto& it = pkg->composition->nodes[i]->layout_item;
+    if (!it) it = std::make_unique<S::LayoutItemT>();
+    return *it;
+  }
+
+  /// A pose of `container` with provenance at line 40 + its index.
+  S::LayoutPoseT& pose(std::uint32_t container) {
+    auto p = std::make_unique<S::LayoutPoseT>();
+    p->container = container;
+    p->provenance = std::make_unique<S::ProvenanceT>();
+    p->provenance->file = "scene.py";
+    p->provenance->line = 40 + std::uint32_t(pkg->composition->layout_poses.size());
+    pkg->composition->layout_poses.push_back(std::move(p));
+    return *pkg->composition->layout_poses.back();
+  }
+
+  template <class State>
+  S::LayoutSetT& set(S::LayoutPoseT& pose, std::uint32_t node, State state, std::vector<std::uint16_t> fields) {
+    auto s = std::make_unique<S::LayoutSetT>();
+    s->node = node;
+    s->state.Set(std::move(state));
+    s->fields = std::move(fields);
+    pose.sets.push_back(std::move(s));
+    return *pose.sets.back();
+  }
+
+  S::LayoutTravelT& travel(std::uint32_t node, std::int64_t start, std::int64_t end, std::int64_t until) {
+    if (!pkg->baked) pkg->baked = std::make_unique<S::BakedT>();
+    auto t = std::make_unique<S::LayoutTravelT>();
+    t->node = node;
+    t->start = start;
+    t->end = end;
+    t->until = until;
+    t->from = std::make_unique<S::Vec2>(0, 0);
+    t->to = std::make_unique<S::Vec2>(1, 0);
+    pkg->baked->layout_travel.push_back(std::move(t));
+    return *pkg->baked->layout_travel.back();
+  }
+};
+
+S::GridTrackT track(S::TrackSizing sizing, double value) {
+  S::GridTrackT t;
+  t.sizing = sizing;
+  t.value = value;
+  return t;
+}
+
+void add_track(std::vector<std::unique_ptr<S::GridTrackT>>& v, S::TrackSizing sizing, double value) {
+  v.push_back(std::make_unique<S::GridTrackT>(track(sizing, value)));
+}
+
+TEST(Layout, APackageThatUsesNoneOfV8sMembersIsUnchanged) {
+  LayoutPkg p;
+  p.item(2);  // an item stating only the defaults reads as absent
+  EXPECT_TRUE(p.validate().items().empty());
+}
+
+/// Every member the stage does not read yet is refused by name, wherever it is used. A member's entry
+/// goes when its refusal is lifted (one line in validate.cpp).
+TEST(Layout, EachMemberNotLaidOutYetIsRefusedByName) {
+  using Edit = std::function<void(LayoutPkg&)>;
+  const std::vector<std::pair<std::string, Edit>> uses = {
+      {"FlexContainer.width", [](LayoutPkg& p) { p.flex(1).width = constant(4); }},
+      {"FlexContainer.height", [](LayoutPkg& p) { p.flex(1).height = constant(2); }},
+      {"GridContainer.width", [](LayoutPkg& p) { p.grid().width = constant(4); }},
+      {"GridContainer.height", [](LayoutPkg& p) { p.grid().height = constant(2); }},
+      {"GridContainer.padding", [](LayoutPkg& p) { p.grid().padding = constant(0.1); }},
+      {"GridContainer.column_tracks", [](LayoutPkg& p) { add_track(p.grid().column_tracks, S::TrackSizing::Auto, 0); }},
+      {"GridContainer.row_tracks", [](LayoutPkg& p) { add_track(p.grid().row_tracks, S::TrackSizing::Fraction, 1); }},
+      {"GridContainer.areas", [](LayoutPkg& p) { p.grid().areas = {"a b"}; }},
+      {"GridContainer.align", [](LayoutPkg& p) { p.grid().align = S::FlexAlign::Center; }},
+      {"GridContainer.justify_items", [](LayoutPkg& p) { p.grid().justify_items = S::FlexAlign::End; }},
+      {"LayoutItem.in_flow", [](LayoutPkg& p) { p.item(2).in_flow = false; }},
+      {"LayoutItem.order", [](LayoutPkg& p) { p.item(2).order = -1; }},
+      {"LayoutItem.grow", [](LayoutPkg& p) { p.item(2).grow = 1; }},
+      {"LayoutItem.shrink", [](LayoutPkg& p) { p.item(2).shrink = 1; }},
+      {"LayoutItem.basis", [](LayoutPkg& p) { p.item(2).basis = constant(1); }},
+      {"LayoutItem.align_self", [](LayoutPkg& p) { p.item(2).align_self = S::ItemAlign::Baseline; }},
+      {"LayoutItem.justify_self", [](LayoutPkg& p) { p.item(5).justify_self = S::ItemAlign::Center; }},
+      {"LayoutItem.area", [](LayoutPkg& p) { p.item(5).area = "a"; }},
+      {"LayoutItem.column", [](LayoutPkg& p) { p.item(5).column = 2; }},
+      {"LayoutItem.row", [](LayoutPkg& p) { p.item(5).row = 1; }},
+      {"LayoutItem.column_span", [](LayoutPkg& p) { p.item(5).column_span = 2; }},
+      {"LayoutItem.row_span", [](LayoutPkg& p) { p.item(5).row_span = 2; }},
+      {"LayoutItem.width", [](LayoutPkg& p) { p.item(2).width = constant(1); }},
+      {"LayoutItem.height", [](LayoutPkg& p) { p.item(2).height = constant(1); }},
+      {"Composition.layout_poses", [](LayoutPkg& p) { p.pose(1); }},
+      {"Baked.layout_travel", [](LayoutPkg& p) { p.travel(2, 0, 10, 10); }},
+  };
+  for (const auto& [member, use] : uses) {
+    LayoutPkg p;
+    use(p);
+    const ir::Diagnostics d = p.validate();
+    ASSERT_EQ(d.items().size(), 1u) << member << ": " << (d.items().empty() ? "" : d.items()[0].message);
+    EXPECT_EQ(d.items()[0].code->code, "SCHEMA_MEMBER_UNIMPLEMENTED") << member;
+    EXPECT_NE(d.items()[0].message.find(member + " is not laid out yet"), std::string::npos) << d.items()[0].message;
+  }
+  // A member a pose's set names is refused as on a node; one it does not name is unread.
+  LayoutPkg p;
+  S::FlexContainerT state;
+  state.width = constant(3);
+  state.gap = constant(1);
+  p.set(p.pose(1), 1, std::move(state), {5});  // gap only
+  const std::vector<std::string> named = messages(p.validate(), "SCHEMA_MEMBER_UNIMPLEMENTED");
+  EXPECT_FALSE(has(named, "FlexContainer.width")) << named.size();
+  p.pkg->composition->layout_poses[0]->sets[0]->fields = {5, 9};
+  EXPECT_TRUE(has(messages(p.validate(), "SCHEMA_MEMBER_UNIMPLEMENTED"),
+                  "Composition.layout_poses[0].sets[0]: FlexContainer.width"));
+}
+
+/// The structural checks run while the members are refused: each adds PACKAGE_INVALID beside the refusal.
+TEST(Layout, ASetNamesLiveMembersOfItsNodesKindInAscendingOrder) {
+  auto invalid = [](LayoutPkg& p) { return messages(p.validate(), "PACKAGE_INVALID"); };
+  {
+    LayoutPkg p;  // valid: the container's own state, and an item's
+    S::LayoutPoseT& pose = p.pose(1);
+    p.set(pose, 1, S::FlexContainerT{}, {0, 5, 9});  // direction, gap, and width with no value: absent
+    p.set(pose, 2, S::LayoutItemT{}, {0, 2});
+    p.set(pose, 3, S::LayoutItemT{}, {1});  // a nested container is an item of this pose
+    EXPECT_TRUE(invalid(p).empty());
+  }
+  const std::vector<std::pair<std::vector<std::uint16_t>, std::string>> bad_fields = {
+      {{5, 0}, "its fields are not strictly ascending"},
+      {{5, 5}, "its fields are not strictly ascending"},
+      {{12}, "field 12 is not a member of FlexContainer"},
+      {{4}, "field 4 is the type of FlexContainer.gap: a union member is named by its value's id, 5"},
+  };
+  for (const auto& [fields, why] : bad_fields) {
+    LayoutPkg p;
+    p.set(p.pose(1), 1, S::FlexContainerT{}, fields);
+    const ir::Diagnostics d = p.validate();
+    const ir::Diagnostic* x = find(d, "PACKAGE_INVALID");
+    ASSERT_NE(x, nullptr) << why;
+    EXPECT_NE(x->message.find("Composition.layout_poses[0].sets[0]: " + why), std::string::npos) << x->message;
+    EXPECT_EQ(x->line, 40u);  // the pose's provenance
+    EXPECT_EQ(x->file, "scene.py");
+    EXPECT_EQ(x->node_id, 0x1000u + 11);  // the set's node
+  }
+  {
+    LayoutPkg p;  // a grid state on a flex container; an item state on the container itself
+    S::LayoutPoseT& pose = p.pose(1);
+    p.set(pose, 1, S::GridContainerT{}, {0});
+    p.set(pose, 2, S::FlexContainerT{}, {0});
+    p.set(pose, 4, S::LayoutItemT{}, {0});  // the grid is not this pose's container nor its child
+    p.set(pose, 9, S::LayoutItemT{}, {0});
+    const std::vector<std::string> m = invalid(p);
+    EXPECT_TRUE(has(m, "sets[0]: node 1 takes a FlexContainer state, not a GridContainer")) << m.size();
+    EXPECT_TRUE(has(m, "sets[1]: node 2 takes a LayoutItem state, not a FlexContainer"));
+    EXPECT_TRUE(has(m, "sets[2]: node 4 is neither the pose's container nor one of its children"));
+    EXPECT_TRUE(has(m, "sets[3]: node 9 does not exist"));
+  }
+  {
+    LayoutPkg p;
+    auto s = std::make_unique<S::LayoutSetT>();
+    s->node = 2;
+    p.pose(1).sets.push_back(std::move(s));
+    EXPECT_TRUE(has(invalid(p), "sets[0]: it has no state"));
+  }
+}
+
+TEST(Layout, APoseNamesAContainerAndAnIntervalAndItsRateIsAProgressFunctionBakedAtBuild) {
+  {
+    LayoutPkg p;
+    p.pose(2);  // a group
+    S::LayoutPoseT& late = p.pose(4);
+    late.interval = 1;
+    const std::vector<std::string> m = messages(p.validate(), "PACKAGE_INVALID");
+    EXPECT_TRUE(has(m, "Composition.layout_poses[0]: its container, node 2, is not a flex or grid container"));
+    EXPECT_TRUE(has(m, "Composition.layout_poses[1]: interval 1 does not exist"));
+  }
+  {
+    LayoutPkg p;  // a rate of progress: fine; the sentinel: linear
+    p.pose(1).rate = (p.b.param(0) * p.b.param(0)).id;
+    p.pose(4);
+    EXPECT_TRUE(messages(p.validate(), "PACKAGE_INVALID").empty());
+  }
+  {
+    LayoutPkg p;
+    p.pose(1).rate = p.b.param(1).id;  // pose 0
+    p.pose(1).rate = 999;               // pose 1
+    const std::vector<std::string> m = messages(p.validate(), "PACKAGE_INVALID");
+    EXPECT_TRUE(has(m, "layout_poses[0].rate: expression node")) << m.size();
+    EXPECT_TRUE(has(m, "reads Param 1, but this field defines 1 parameter(s)"));
+    EXPECT_TRUE(has(m, "layout_poses[1].rate: expression node 999 does not exist"));
+  }
+  {
+    LayoutPkg p;  // the travels are baked from the rate: no runtime input
+    p.pose(1).rate = (p.b.param(0) * p.b.runtime_input(0)).id;
+    const ir::Diagnostics d = p.validate();
+    const ir::Diagnostic* x = find(d, "RUNTIME_INPUT_IN_BAKED_SINK");
+    ASSERT_NE(x, nullptr);
+    EXPECT_NE(x->message.find("LayoutPose.rate is baked at build"), std::string::npos) << x->message;
+    EXPECT_EQ(x->line, 40u);
+  }
+}
+
+TEST(Layout, TravelsArePerNodeSortedDisjointSpansBetweenFinitePoints) {
+  {
+    LayoutPkg p;  // valid: two travels of node 2, the first handing over at 6; one of node 3
+    p.travel(2, 0, 10, 6);
+    p.travel(2, 6, 12, 12).rate = (p.b.param(0) * p.b.param(0)).id;
+    p.travel(3, 0, 4, 4);
+    EXPECT_TRUE(messages(p.validate(), "PACKAGE_INVALID").empty());
+  }
+  const std::vector<std::pair<std::function<void(LayoutPkg&)>, std::string>> bad = {
+      {[](LayoutPkg& p) { p.travel(9, 0, 10, 10); }, "layout_travel[0]: node 9 does not exist"},
+      {[](LayoutPkg& p) { p.travel(2, 5, 5, 5); }, "layout_travel[0]: its frames are not start < until <= end"},
+      {[](LayoutPkg& p) { p.travel(2, 0, 10, 0); }, "layout_travel[0]: its frames are not start < until <= end"},
+      {[](LayoutPkg& p) { p.travel(2, 0, 10, 11); }, "layout_travel[0]: its frames are not start < until <= end"},
+      {[](LayoutPkg& p) { *p.travel(2, 0, 10, 10).from = S::Vec2(std::numeric_limits<double>::infinity(), 0); },
+       "layout_travel[0]: its from and to are finite points"},
+      {[](LayoutPkg& p) { p.travel(2, 0, 10, 10).to.reset(); }, "layout_travel[0]: its from and to are finite points"},
+      {[](LayoutPkg& p) {
+         p.travel(3, 0, 10, 10);
+         p.travel(2, 0, 10, 10);
+       },
+       "layout_travel[1]: the travels are not sorted by node, then start"},
+      {[](LayoutPkg& p) {
+         p.travel(2, 4, 10, 10);
+         p.travel(2, 0, 10, 10);
+       },
+       "layout_travel[1]: the travels are not sorted by node, then start"},
+      {[](LayoutPkg& p) {
+         p.travel(2, 0, 10, 8);
+         p.travel(2, 6, 12, 12);
+       },
+       "layout_travel[1]: it overlaps the node's travel before it ([0, 8) and [6, 12))"},
+  };
+  for (const auto& [edit, why] : bad) {
+    LayoutPkg p;
+    edit(p);
+    const ir::Diagnostics d = p.validate();
+    const ir::Diagnostic* x = find(d, "PACKAGE_INVALID");
+    ASSERT_NE(x, nullptr) << why;
+    EXPECT_NE(x->message.find(why), std::string::npos) << x->message;
+  }
+  {
+    LayoutPkg p;  // located at the travel's node
+    p.travel(2, 0, 10, 11);
+    const ir::Diagnostics d = p.validate();
+    const ir::Diagnostic* x = find(d, "PACKAGE_INVALID");
+    ASSERT_NE(x, nullptr);
+    EXPECT_EQ(x->node_id, 0x1000u + 12);
+    EXPECT_EQ(x->line, 12u);
+  }
+  {
+    LayoutPkg p;  // a travel's rate: one parameter, no runtime input
+    p.travel(2, 0, 10, 10).rate = p.b.runtime_input(0).id;
+    const ir::Diagnostics d = p.validate();
+    const ir::Diagnostic* x = find(d, "RUNTIME_INPUT_IN_BAKED_SINK");
+    ASSERT_NE(x, nullptr);
+    EXPECT_NE(x->message.find("LayoutTravel.rate is baked at build"), std::string::npos) << x->message;
+  }
+}
+
+TEST(Layout, TracksHaveLengthsAndFractionsAndSpansAreWholeAndAContainerHasItsOwnSize) {
+  {
+    LayoutPkg p;
+    auto& cols = p.grid().column_tracks;
+    add_track(cols, S::TrackSizing::Fixed, 0);       // fine
+    add_track(cols, S::TrackSizing::Auto, -5);       // unread
+    add_track(cols, S::TrackSizing::Fixed, -1);      // refused
+    add_track(cols, S::TrackSizing::Fraction, 0);    // refused
+    add_track(p.grid().row_tracks, S::TrackSizing::MinContent, std::nan(""));
+    p.item(5).column_span = 0;
+    p.item(5).row_span = 0;
+    p.item(3).width = constant(1);  // node 3 is a flex container
+    p.item(3).height = constant(1);
+    const std::vector<std::string> m = messages(p.validate(), "PACKAGE_INVALID");
+    EXPECT_EQ(m.size(), 7u);
+    EXPECT_TRUE(has(m, "node 4: GridContainer.column_tracks[2]: a Fixed track's value is a length, >= 0"));
+    EXPECT_TRUE(has(m, "node 4: GridContainer.column_tracks[3]: a Fraction track's value is > 0"));
+    EXPECT_TRUE(has(m, "node 4: GridContainer.row_tracks[0]: a track's value is finite"));
+    EXPECT_TRUE(has(m, "node 5: LayoutItem.column_span: a span is >= 1"));
+    EXPECT_TRUE(has(m, "node 5: LayoutItem.row_span: a span is >= 1"));
+    EXPECT_TRUE(has(m, "node 3: LayoutItem.width: the node is a container"));
+    EXPECT_TRUE(has(m, "node 3: LayoutItem.height: the node is a container"));
+  }
+  {
+    LayoutPkg p;  // in a pose's set, what it names
+    S::LayoutPoseT& pose = p.pose(1);
+    S::LayoutItemT item;
+    item.width = constant(1);
+    item.column_span = 0;
+    p.set(pose, 3, item, {11});  // the span named, the width not
+    p.set(pose, 3, std::move(item), {14});
+    S::GridContainerT grid;
+    add_track(grid.column_tracks, S::TrackSizing::Fraction, -1);
+    p.set(p.pose(4), 4, std::move(grid), {0});  // tracks unnamed: unread
+    const std::vector<std::string> m = messages(p.validate(), "PACKAGE_INVALID");
+    EXPECT_EQ(m.size(), 2u);
+    EXPECT_TRUE(has(m, "layout_poses[0].sets[0]: LayoutItem.column_span: a span is >= 1"));
+    EXPECT_TRUE(has(m, "layout_poses[0].sets[1]: LayoutItem.width: the node is a container"));
+    p.pkg->composition->layout_poses[1]->sets[0]->fields = {12};
+    EXPECT_TRUE(has(messages(p.validate(), "PACKAGE_INVALID"),
+                    "layout_poses[1].sets[0]: GridContainer.column_tracks[0]: a Fraction track's value is > 0"));
+  }
+}
+
+/// The new Value members are baked sinks by their schema attribute alone: the reflective walk refuses
+/// a runtime input in each, on a node and in a pose's state, with no code of its own.
+TEST(Layout, ARuntimeInputInAnyLayoutValueIsRefusedByTheWalk) {
+  LayoutPkg p;
+  auto slider = [&] { return p.ref(p.b.runtime_input(0)); };
+  p.flex(1).width = slider();
+  p.flex(1).height = slider();
+  p.grid().width = slider();
+  p.grid().height = slider();
+  p.grid().padding = slider();
+  p.item(2).basis = slider();
+  p.item(2).width = slider();
+  p.item(5).height = slider();
+  S::FlexContainerT state;
+  state.gap = slider();
+  p.set(p.pose(1), 1, std::move(state), {5});
+  const std::vector<std::string> m = messages(p.validate(), "RUNTIME_INPUT_IN_BAKED_SINK");
+  for (const char* sink : {"FlexContainer.width", "FlexContainer.height", "GridContainer.width",
+                           "GridContainer.height", "GridContainer.padding", "LayoutItem.basis", "LayoutItem.width",
+                           "LayoutItem.height"})
+    EXPECT_TRUE(has(m, std::string(sink) + " is baked at build")) << sink;
+  EXPECT_TRUE(has(m, "(composition.layout_poses[0].sets[0].state<FlexContainer>.gap<ExprRef>) depends on runtime input"));
+  EXPECT_EQ(m.size(), 9u);
 }
 
 }  // namespace
