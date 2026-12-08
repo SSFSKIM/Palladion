@@ -183,7 +183,7 @@ struct TileBindings {
   rhi::Buffer* glyphs = nullptr;    // the buffers behind `card`
   rhi::Buffer* curves = nullptr;
   rhi::Buffer* words = nullptr;
-  rhi::Buffer* stripes = nullptr;   // kTileStripes counters, kTileStripeStride apart: overflow nodes asked for
+  rhi::Buffer* stripes = nullptr;   // kTileStripes counters, kTileStripeStride apart: nodes issued, refusals (lo, hi)
   rhi::Buffer* nodes = nullptr;     // the overflow pool
   rhi::Buffer* counters = nullptr;  // [0] unresolved pixels, [1] most layers at a sample, [2] a list cut
   rhi::Buffer* store = nullptr;     // Y10's unresolved-sample store

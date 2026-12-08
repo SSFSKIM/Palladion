@@ -100,14 +100,22 @@ static inline TileFrag tileNode(const device uint* nodes, uint n) {
 // tiles from different ones (S3: striping by pixel is far worse than no striping).
 static inline uint tileStripe(float2 pos) { return ((uint(pos.x) >> 4) + (uint(pos.y) >> 4) * 5u) % TILE_STRIPES; }
 
-// Appends a fragment to a sample's overflow list; returns the new head. When the stripe is exhausted
-// the head stays and the stripe's counter, past its capacity, makes the CPU render the frame again.
+// Appends a fragment to a sample's overflow list; returns the new head. A stripe's words: [0] the
+// nodes it issued, [1] and [2] the low and high words of the allocations it refused. When the stripe
+// is exhausted the head stays, and the refusal, counted, makes the CPU render the frame again. As in
+// tier1_abuf.slang's takeNode, a refused allocation takes its increment back, so [0] stays below the
+// stripe's capacity + the invocations resident at once and never wraps to issue a node twice (K6.e).
 static inline uint tilePush(uint4 w, uint head, device atomic_uint* stripes, device uint* nodes, uint capacity, float2 pos) {
     const uint stripe = tileStripe(pos);
     const uint cap = capacity / TILE_STRIPES;
-    const uint local = atomic_fetch_add_explicit(stripes + stripe * 16u, 1u, memory_order_relaxed) + 1u;
-    if (local >= cap) return head;
-    const uint n = stripe * cap + local;
+    device atomic_uint* c = stripes + stripe * 16u;
+    const uint old = atomic_fetch_add_explicit(c, 1u, memory_order_relaxed);
+    if (old >= cap - 1u) {
+        atomic_fetch_sub_explicit(c, 1u, memory_order_relaxed);
+        if (atomic_fetch_add_explicit(c + 1, 1u, memory_order_relaxed) == 0xFFFFFFFFu) atomic_fetch_add_explicit(c + 2, 1u, memory_order_relaxed);
+        return head;
+    }
+    const uint n = stripe * cap + old + 1u;
     device uint* p = nodes + n * TILE_NODE_WORDS;
     p[0] = head; p[1] = w.x; p[2] = w.y; p[3] = w.z; p[4] = w.w;
     return n;

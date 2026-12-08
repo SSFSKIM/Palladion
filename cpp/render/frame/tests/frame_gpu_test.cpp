@@ -836,6 +836,39 @@ TEST_P(FrameGpuTest, PoolsTooSmallEndInTheExactFrameOrAnError) {
   }
 }
 
+// K6.e: a node allocation counter is 32 bits, and at any fragment count no node index is issued twice
+// and a pass that ran out of nodes says so. The counters start 2^17 below 2^32
+// (Limits::test_counter_seed), as if 2^32 - 2^17 nodes had been asked for already, and the frame asks
+// each counter for more than 2^17 nodes (abuf_px_cs: one counter; tile: each of its kTileStripes
+// stripes). A counter that counts every allocation asked for wraps there on every run: it issues node
+// 0 and indices from 1 again, ends below its capacity, and the frame comes back once with fragments
+// dropped. Fixed, an allocation past the capacity is refused and counted, so the frame is recorded
+// again and is exact. The fixed counter rises above where it started only by the allocations in
+// flight at once, which a GPU's resident invocations bound far below the 2^17 of margin.
+TEST_P(FrameGpuTest, ANodeCounterPastTwoToThe32IssuesNoNodeTwiceAndReportsTheOverflow) {
+  const bool tile = GetParam().variant == palladion::render::tier1::kTile;
+  constexpr uint32_t W = 1024, H = 512, kMargin = 1u << 17;
+  // A tile stripe holds 1/64 of the pixels (16 x 16 screen tiles, W a multiple of 64 tiles: every
+  // stripe the same share) and allocates every layer of a sample after its first: 8192 x 4 x 7.
+  const uint32_t layers = tile ? 8 : 4;
+  kit::Scene s(W, H, 1);
+  for (uint32_t i = 0; i < layers; ++i)
+    s.draw(s.quad_mesh({0, 0, double(W), double(H)}, 5.0 + i), i + 1, S::RadiometricDomain::DisplayReferred, true,
+           {0.1 + 0.1 * i, 0.9 - 0.1 * i, 0.5}, 0.2, {0, 0, 0});
+  cf::Built b;
+  s.finish(b, "test:reinhard-w4", 4);
+  fr::FrameOptions o = options();
+  o.limits.initial_nodes = tile ? uint64_t(64) << 18 : uint64_t(1) << 22;  // every node fits: one recording
+  fr::FrameStats base_stats;
+  const fr::CpuFrame base = render(*dev_, b, o, &base_stats);
+  ASSERT_EQ(base_stats.renders, 1u);
+  ASSERT_GT(tile ? base_stats.nodes / 64 : base_stats.nodes, kMargin) << "a counter is asked for too few nodes to wrap";
+  o.limits.test_counter_seed = 0u - kMargin;
+  fr::FrameStats stats;
+  expect_same(render(*dev_, b, o, &stats), base, "counters started 2^17 below 2^32");
+  EXPECT_GT(stats.renders, 1u) << "the recording that ran out of nodes did not say so";
+}
+
 TEST_P(FrameGpuTest, EntityFieldsNeverReachColour) {
   for (const char* n : {"f12", "swap-pixel-a", "k6-partial-coverage"}) {
     const cf::Built b = fixture(n).build();

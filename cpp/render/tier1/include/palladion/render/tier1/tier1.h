@@ -124,6 +124,10 @@ struct Limits {
   std::uint64_t initial_nodes = 0;   // A-buffer nodes to start with (0: one per pixel)
   std::uint64_t initial_store = 0;   // unresolved-sample store, in pixels, to start with (0: 1/16 of the pixels)
   std::uint64_t mesh_cache_bytes = 512ull << 20;  // meshes kept past their frames up to this (a Prepared pins its own)
+  // Tests only (K6.e): the node allocation counters of the first frame's recordings start here, not at
+  // 0, as if that many allocations had been asked for already; a test reaches the counters' 32-bit
+  // wrap with a seed near 2^32 and no 4 billion fragments. The frame's later recordings start at 0.
+  std::uint32_t test_counter_seed = 0;
 };
 
 // A frame's Tier-1 work after prepare: what record() uploads and draws. Opaque to callers. It pins

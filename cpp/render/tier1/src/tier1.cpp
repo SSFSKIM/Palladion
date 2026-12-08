@@ -305,6 +305,11 @@ struct Tier1Pass::Impl {
   ComputePipeline* tile_depth = nullptr;
   Texture* tile_resolved_depth = nullptr;
   Buffer* stripes = nullptr;
+  // Limits::test_counter_seed: the counters' words as a seeded recording starts them (kTileStripes
+  // stripes of kTileStripeStride bytes, word 0 of each the seed; abuf_px_cs copies the first 16 bytes),
+  // and the seed the next slot to begin takes (one frame's recordings, the first; null and 0 without).
+  Buffer* seed_words = nullptr;
+  uint32_t seed_pending = 0;
 
   Texture *opaque_color = nullptr, *opaque_draw = nullptr, *depth = nullptr;
   Buffer *heads = nullptr, *build_counter = nullptr, *resolve_counters = nullptr, *nodes = nullptr, *store = nullptr;
@@ -334,8 +339,11 @@ struct Tier1Pass::Impl {
   std::map<std::pair<ir::Hash, std::vector<uint32_t>>, SurfaceSet> surface_sets;
   uint64_t frames = 0;
 
+  // The slot's readback, word by word. A node counter (abuf_px_cs: one per band; tile: one per stripe
+  // per band, kTileStripeStride apart, the words between them Pad) is three words: Nodes, the nodes it
+  // issued (from the recording's seed), then RefusedLo and RefusedHi, the allocations it refused.
   struct Readback {
-    enum Kind : uint8_t { Nodes, Unresolved, Layers, Cut, Stripe };  // Stripe: one of a band's kTileStripes counters
+    enum Kind : uint8_t { Nodes, RefusedLo, RefusedHi, Pad, Unresolved, Layers, Cut };
     std::vector<Kind> words;
   };
   struct Slot {
@@ -349,6 +357,7 @@ struct Tier1Pass::Impl {
     uint64_t draws_step_bytes = 0;
     uint32_t bands = 1;  // the bands and capacities the slot's records were uploaded for
     uint64_t node_cap = 0, store_cap = 0;
+    uint32_t seed = 0;   // where its node counters start (Limits::test_counter_seed; 0 but in a test)
     std::vector<BindGroup*> groups;
     Readback rb;
   };
@@ -374,13 +383,20 @@ struct Tier1Pass::Impl {
     limit = caps.maxStorageBufferBindingSize;
     if (lim.binding_limit) limit = std::min(limit, lim.binding_limit);
     if (uint64_t(w) * h * 4 > limit) throw std::runtime_error("Tier1Pass: the list heads exceed one storage binding");
-    node_cap = std::min<uint64_t>(lim.initial_nodes ? lim.initial_nodes : uint64_t(w) * h, most_nodes());
+    node_cap = std::max<uint64_t>(std::min<uint64_t>(lim.initial_nodes ? lim.initial_nodes : uint64_t(w) * h, most_nodes()), 2);
     if (tile) node_cap = std::max<uint64_t>(node_cap / detail::kTileStripes * detail::kTileStripes, 2 * detail::kTileStripes);
     store_cap = std::min<uint64_t>(lim.initial_store ? lim.initial_store : std::max<uint64_t>(uint64_t(w) * h / 16, 64),
                                    limit / kStoreBytesPerPixel);
     try {
       create_pipelines();
       create_targets();
+      if (lim.test_counter_seed) {
+        std::vector<uint32_t> words(detail::kTileStripes * detail::kTileStripeStride / 4, 0);
+        for (uint32_t s = 0; s < detail::kTileStripes; ++s) words[s * detail::kTileStripeStride / 4] = lim.test_counter_seed;
+        seed_words = buffer(words.size() * 4, kBufCopySrc | kBufCopyDst, "tier1.counter.seed");
+        dev.writeBuffer(seed_words, 0, words.data(), words.size() * 4);
+        seed_pending = lim.test_counter_seed;
+      }
     } catch (...) {
       destroy_all();
       throw;
@@ -389,9 +405,11 @@ struct Tier1Pass::Impl {
   }
   ~Impl() { destroy_all(); }
 
-  // The most nodes one binding holds; for the tile pool a whole number per stripe.
+  // The most nodes one binding holds, and the shaders address: they index a node's words with 32 bits
+  // (tier1_abuf.slang, idx * 8; tile_mtl.mm, n * 5), so a pool of more than 2^32 words would hand two
+  // nodes one storage. For the tile pool a whole number per stripe.
   uint64_t most_nodes() const {
-    const uint64_t n = limit / node_bytes;
+    const uint64_t n = std::min<uint64_t>(limit, uint64_t(1) << 34) / node_bytes;
     return tile ? n / detail::kTileStripes * detail::kTileStripes : n;
   }
 
@@ -527,7 +545,7 @@ struct Tier1Pass::Impl {
     tile_pass.reset();
     for (Texture* t : {opaque_color, opaque_draw, depth, y10.ow, y10.s, y10.edge, y10.entity, y10.depth, tile_resolved_depth})
       if (t) dev.destroy(t);
-    for (Buffer* b : {heads, build_counter, resolve_counters, nodes, store, stripes})
+    for (Buffer* b : {heads, build_counter, resolve_counters, nodes, store, stripes, seed_words})
       if (b) dev.destroy(b);
     if (tile_depth) dev.destroy(tile_depth);
     for (BindGroupLayout* l : {tile_layouts[0], tile_layouts[1], tile_depth_layouts[0], tile_depth_layouts[1]})
@@ -734,7 +752,10 @@ void Tier1Pass::Impl::record_tile(CommandEncoder& enc, Slot& S, const Prepared& 
   const uint64_t stripe_bytes = detail::kTileStripes * detail::kTileStripeStride;
   for (uint32_t b = 0; b < S.bands; ++b) {
     const uint32_t y0 = uint32_t(uint64_t(height) * b / S.bands), y1 = uint32_t(uint64_t(height) * (b + 1) / S.bands);
-    enc.clearBuffer(stripes, 0, stripe_bytes);
+    if (S.seed)
+      enc.copyBufferToBuffer(seed_words, 0, stripes, 0, stripe_bytes);
+    else
+      enc.clearBuffer(stripes, 0, stripe_bytes);
     detail::TileBindings t;
     t.scene = scene_group(b, tile_layouts[0]);
     t.uniforms = S.uniforms;
@@ -754,7 +775,10 @@ void Tier1Pass::Impl::record_tile(CommandEncoder& enc, Slot& S, const Prepared& 
     t.y1 = y1;
     tile_pass->record(enc, p, step, t);
     enc.copyBufferToBuffer(stripes, 0, S.readback, S.rb.words.size() * 4, stripe_bytes);
-    S.rb.words.insert(S.rb.words.end(), stripe_bytes / 4, Readback::Stripe);
+    for (uint32_t k = 0; k < detail::kTileStripes; ++k) {
+      S.rb.words.insert(S.rb.words.end(), {Readback::Nodes, Readback::RefusedLo, Readback::RefusedHi});
+      S.rb.words.insert(S.rb.words.end(), detail::kTileStripeStride / 4 - 3, Readback::Pad);
+    }
     // Sample 0 of the band's depth into Y10 before the next band's pass resolves its own over it.
     BindGroup* scene = scene_group(b, tile_depth_layouts[0]);
     BindGroup* groups[] = {scene, depth_group};
@@ -984,6 +1008,8 @@ void Tier1Pass::begin(uint32_t s, const Prepared& p) {
   S.bands = I.bands;
   S.node_cap = I.node_cap;
   S.store_cap = I.store_cap;
+  S.seed = I.seed_pending;
+  I.seed_pending = 0;
   const uint64_t entries = uint64_t(p.steps3d) * I.bands;
   I.ensure(S.uniforms, entries * kUniformStride, kBufUniform | kBufCopyDst, "tier1.uniforms");
   std::vector<uint8_t> u(entries * kUniformStride, 0);
@@ -1009,7 +1035,7 @@ void Tier1Pass::begin(uint32_t s, const Prepared& p) {
   upload(S.glyphs, p.glyphs.data(), uint64_t(p.glyphs.size()) * sizeof(detail::CardGlyph), "tier1.card.glyphs");
   upload(S.curves, p.curves.data(), uint64_t(p.curves.size()) * 4, "tier1.card.curves");
   upload(S.words, p.words.data(), uint64_t(p.words.size()) * 4, "tier1.card.words");
-  const uint64_t node_words = I.tile ? detail::kTileStripes * detail::kTileStripeStride / 4 : 1;
+  const uint64_t node_words = I.tile ? detail::kTileStripes * detail::kTileStripeStride / 4 : 3;
   I.ensure(S.readback, uint64_t(p.steps3d) * (I.bands * node_words + 3) * 4, kBufReadback | kBufCopyDst, "tier1.readback");
   S.rb.words.clear();
 }
@@ -1090,7 +1116,10 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
     if (!p.translucent.empty() || !p.cards.empty()) {
       BindGroup* scene = scene_group(b, I.build_layouts[0]);
       BindGroup* card_scene = p.cards.empty() ? nullptr : scene_group(b, I.card_layouts[0]);
-      enc.clearBuffer(I.build_counter, 0, 16);
+      if (S.seed)
+        enc.copyBufferToBuffer(I.seed_words, 0, I.build_counter, 0, 16);
+      else
+        enc.clearBuffer(I.build_counter, 0, 16);
       RenderPassDesc rp;
       rp.depth.texture = I.depth;
       rp.depth.load = LoadOp::Load;
@@ -1113,8 +1142,8 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
         for (const Prepared::Card& c : p.cards) pass->draw(6 * c.glyphs, 1, 6 * c.first_glyph, 0);
       }
       pass->end();
-      enc.copyBufferToBuffer(I.build_counter, 0, S.readback, S.rb.words.size() * 4, 4);
-      S.rb.words.push_back(Impl::Readback::Nodes);
+      enc.copyBufferToBuffer(I.build_counter, 0, S.readback, S.rb.words.size() * 4, 12);
+      S.rb.words.insert(S.rb.words.end(), {Impl::Readback::Nodes, Impl::Readback::RefusedLo, Impl::Readback::RefusedHi});
     }
     BindGroup* scene = scene_group(b, I.resolve_layouts[0]);
     BindGroup* groups[] = {scene, resolve_group};
@@ -1139,22 +1168,32 @@ Usage Tier1Pass::check(uint32_t s) {
   Usage u;
   if (S.rb.words.empty()) return u;
   const uint32_t* w = static_cast<const uint32_t*>(I.dev.mapRead(S.readback));
+  bool nodes_over = false;
   for (size_t i = 0; i < S.rb.words.size(); ++i) {
-    if (S.rb.words[i] == Impl::Readback::Nodes) u.nodes = std::max<uint64_t>(u.nodes, w[i]);
-    if (S.rb.words[i] == Impl::Readback::Stripe) u.nodes = std::max<uint64_t>(u.nodes, uint64_t(w[i]) * detail::kTileStripes);
+    if (S.rb.words[i] == Impl::Readback::Nodes) {
+      // A counter's demand: the nodes it issued and the allocations it refused. A tile stripe holds
+      // 1/kTileStripes of the pool, so the pool it asks for is its demand that many times.
+      const uint64_t refused = uint64_t(w[i + 1]) | uint64_t(w[i + 2]) << 32;
+      const uint64_t demand = uint32_t(w[i] - S.seed) + refused;
+      u.nodes = std::max<uint64_t>(u.nodes, I.tile ? demand * detail::kTileStripes : demand);
+      nodes_over = nodes_over || refused != 0;
+    }
     if (S.rb.words[i] == Impl::Readback::Unresolved) u.unresolved = std::max<uint64_t>(u.unresolved, w[i]);
     if (S.rb.words[i] == Impl::Readback::Layers) u.max_layers = std::max(u.max_layers, w[i]);
     if (S.rb.words[i] == Impl::Readback::Cut && w[i] != 0)
       refuse(ir::code("TIER1_LAYERS_EXCEEDED"), "a pixel's transparency list holds more than 4096 fragments, more than the resolve walks");
   }
-  // Judged against the capacities this slot's frame was recorded with (another slot's frame may have
-  // grown the pools since). Node 0 is never allocated, so a band asking for n nodes needs a capacity
-  // above n; the store holds at most its capacity in pixels.
-  const bool nodes_over = u.nodes >= S.node_cap, store_over = u.unresolved > S.store_cap;
+  // The node pool ran out wherever a counter refused an allocation (node 0 is never allocated, so a
+  // band asking for n nodes needs a capacity above n, and refuses one otherwise); the store holds at
+  // most its capacity in pixels, judged against the capacity this slot's frame was recorded with
+  // (another slot's frame may have grown the pools since).
+  const bool store_over = u.unresolved > S.store_cap;
   u.overflow = nodes_over || store_over;
-  if (nodes_over && S.node_cap == I.node_cap && S.bands == I.bands) {
+  const uint64_t want = pow2_at_least(u.nodes + u.nodes / 4 + 1);
+  // Only a seeded recording refuses below its capacity (Limits::test_counter_seed): it is recorded
+  // again with the pools as they are.
+  if (nodes_over && S.node_cap == I.node_cap && S.bands == I.bands && want > I.node_cap) {
     const uint64_t most = I.most_nodes();
-    const uint64_t want = pow2_at_least(u.nodes + u.nodes / 4 + 1);
     if (want <= most) {
       I.node_cap = want;
     } else {
