@@ -37,9 +37,14 @@
 //   Under a positive uniform constant scale s its subtree's request has every length
 //   multiplied by s (by the product, under scaled containers inside it), so its parent reserves
 //   its scaled border box; the boxes inside it are written in its own coordinates (divided
-//   back), which the evaluator scales by s. A named limit: a nested container that its
-//   constant base turns, stretches or mirrors is refused, naming the remedies (turn or stretch
-//   its items, give a row the other direction, or place it outside the layout).
+//   back), which the evaluator scales by s. The product of the scales from the root container
+//   down must lie in [2^-16, 2^16], the typesetting interface's range for a scale, else the
+//   container is refused; inside it a scaled container's inner boxes carry the library's single
+//   precision divided by that product (its lengths are written with as many more decimals as
+//   the product is below 1 takes away). A named limit: a nested container whose constant base
+//   linear part is not a positive uniform scale in all three axes (a turn, a stretch, a mirror,
+//   a tilt out of the plane) is refused, naming the remedies (turn or stretch its items, give a
+//   row the other direction, or place it outside the layout).
 // - Anything else is LAYOUT_UNSUPPORTED, naming the node.
 // - Alignment: align "baseline" aligns typeset items on their first baselines (stated to the
 //   library as a sized box's first baseline, PLD_TS_NODE_BASELINE), and a box without one by
@@ -76,6 +81,7 @@
 // the item's previous one.
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <deque>
 #include <memory>
@@ -105,6 +111,10 @@ namespace {
 using layout::at_node;
 using layout::Extent;
 
+// The typesetting interface's range for a scale (PLD_TS_NODE_SCALE), which bounds the product
+// of nested containers' scales.
+constexpr double kMinScale = 1.0 / 65536, kMaxScale = 65536;
+
 // A sized input of a container: a constant, or output `slot` of the swept program.
 struct Input {
   double constant = 0;
@@ -125,9 +135,13 @@ struct Container {
   Input a, b;
 };
 
-std::string em(double v) {
+// A length of the request at `k`, the product of nested scales where it lies: nine decimals,
+// and as many more as k is below 1 takes away, so a length in a container scaled down keeps
+// its significant digits (at k = 1 the text is exactly what it always was).
+std::string em(double v, double k) {
+  const int places = k < 1 ? 9 + int(std::ceil(-std::log10(k))) : 9;
   char buf[64];
-  std::snprintf(buf, sizeof buf, "%.9fem", v);
+  std::snprintf(buf, sizeof buf, "%.*fem", places, v);
   return buf;
 }
 
@@ -152,12 +166,12 @@ const char* justify_css(S::FlexJustify j) {
   }
 }
 
-std::string container_css(const Container& c, double a, double b) {
+std::string container_css(const Container& c, double a, double b, double k) {
   if (c.grid) {
     std::string cols, rows;
     for (std::uint32_t i = 0; i < c.columns; ++i) cols += i ? " auto" : "auto";
-    std::string s = "display: grid; grid-template-columns: " + cols + "; column-gap: " + em(a) +
-                    "; row-gap: " + em(b);
+    std::string s = "display: grid; grid-template-columns: " + cols + "; column-gap: " + em(a, k) +
+                    "; row-gap: " + em(b, k);
     if (c.rows) {
       for (std::uint32_t i = 0; i < c.rows; ++i) rows += i ? " auto" : "auto";
       s += "; grid-template-rows: " + rows;
@@ -166,11 +180,11 @@ std::string container_css(const Container& c, double a, double b) {
   }
   return std::string("display: flex; flex-direction: ") + (c.direction == S::FlexDirection::Column ? "column" : "row") +
          "; flex-wrap: " + (c.wrap ? "wrap" : "nowrap") + "; align-items: " + align_css(c.align) +
-         "; justify-content: " + justify_css(c.justify) + "; gap: " + em(a) + "; padding: " + em(b);
+         "; justify-content: " + justify_css(c.justify) + "; gap: " + em(a, k) + "; padding: " + em(b, k);
 }
 
-std::string item_css(const Extent& e) {
-  return "width: " + em(e.w) + "; height: " + em(e.h) + "; flex-shrink: 0";
+std::string item_css(const Extent& e, double k) {
+  return "width: " + em(e.w, k) + "; height: " + em(e.h, k) + "; flex-shrink: 0";
 }
 
 // One solved pose of one root container: the request's nodes and their package nodes.
@@ -268,6 +282,34 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       }
     }
   if (!ok) return false;
+  // The product of the scales from a root container down to each nested container stays in the
+  // typesetting interface's range for a scale: beyond it a request's lengths round to nothing
+  // (or overflow) and the boxes divided back lose their offsets in the library's single
+  // precision.
+  for (const Container& root : containers) {
+    if (const int p = nodes->Get(root.node)->parent(); p >= 0 && container_of[std::uint32_t(p)] >= 0) continue;
+    auto walk = [&](std::uint32_t node, double k, auto& self) -> void {
+      for (const std::uint32_t i : children[node]) {
+        if (container_of[i] < 0) continue;
+        const double ki = k * scale[i];
+        if (!(ki >= kMinScale && ki <= kMaxScale)) {
+          char product[32];
+          std::snprintf(product, sizeof product, "%g", ki);
+          at_node(d, pkg, i,
+                  std::string("the scales of this container and of the nested containers above it multiply to ") +
+                      product +
+                      ", outside the range the layout takes for a container's scale, 2^-16 to 2^16 (the "
+                      "typesetting interface's range for a scale): scale its items instead, or place it outside "
+                      "the layout");
+          ok = false;
+          continue;
+        }
+        self(i, ki, self);
+      }
+    };
+    walk(root.node, 1.0, walk);
+  }
+  if (!ok) return false;
 
   // Key poses: frame 0 and every frame at which a swept input changes.
   std::vector<std::int64_t> poses{0};
@@ -345,18 +387,18 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
             if (container_of[i] >= 0) {
               const Container& ic = containers[std::size_t(container_of[i])];
               const double ki = k * scale[i];
-              self(i, me, container_css(ic, value(ic.a, pose) * ki, value(ic.b, pose) * ki) + "; flex-shrink: 0", ki,
+              self(i, me, container_css(ic, value(ic.a, pose) * ki, value(ic.b, pose) * ki, ki) + "; flex-shrink: 0", ki,
                    self);
             } else {
               Extent e = extent[i];
               e.w *= k;
               e.h *= k;
-              self(i, me, item_css(e), k, self);
+              self(i, me, item_css(e, k), k, self);
             }
           }
         }
       };
-      add(root.node, PLD_TS_NONE, container_css(root, value(root.a, pose), value(root.b, pose)), 1.0, add);
+      add(root.node, PLD_TS_NONE, container_css(root, value(root.a, pose), value(root.b, pose), 1.0), 1.0, add);
       PldTsRequest r{};
       r.kind = PLD_TS_LAYOUT;
       r.nodes = ln.data();

@@ -38,8 +38,8 @@ class Items {
   /// with LAYOUT_UNSUPPORTED added, for what is not an item.
   std::optional<Extent> measure(std::uint32_t node, ir::Diagnostics& d);
 
-  /// The positive uniform scale of a nested container's measured linear part (1 for the
-  /// identity); nothing, with LAYOUT_UNSUPPORTED added, under a turn, a stretch or a mirror.
+  /// The positive uniform scale of a nested container's whole 3x3 constant linear part (1 for
+  /// the identity); nothing, with LAYOUT_UNSUPPORTED added, under anything else.
   std::optional<double> container_scale(std::uint32_t node, ir::Diagnostics& d);
 
  private:
@@ -48,6 +48,7 @@ class Items {
   std::array<double, 4> base(std::uint32_t node, schema::PropertyId id, ir::Diagnostics& d);
   Affine transform(std::uint32_t node, bool translation, ir::Diagnostics& d);
   static std::optional<double> uniform_scale(const Affine& a);
+  static std::optional<double> uniform_scale3(const Affine& a);
   bool contribute(std::uint32_t item, std::uint32_t node, const Affine& to_item, Bounds& b, ir::Diagnostics& d);
   const schema::PathData* path_data(const schema::Node& n) const;
 

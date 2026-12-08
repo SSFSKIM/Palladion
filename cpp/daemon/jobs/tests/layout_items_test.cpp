@@ -307,7 +307,7 @@ TEST(LayoutItems, NestedContainerTakesTheRoomOfItsScale) {
   et::Package p;
   const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
   const std::uint32_t inner = jt::flex(p, row, et::constant({0}));
-  p.base(inner, S::PropertyId::Scale, et::constant({2, 2, 1}));
+  p.base(inner, S::PropertyId::Scale, et::constant({2, 2, 2}));
   const std::uint32_t a = p.path(inner, et::unit_square());
   const std::uint32_t b = p.path(row, et::unit_square());
   p.t().root = p.seq({p.frames(1)});
@@ -346,9 +346,9 @@ TEST(LayoutItems, ScaledRowInsideAScaledRow) {
   et::Package p;
   const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
   const std::uint32_t a = jt::flex(p, row, et::constant({0.5}));
-  p.base(a, S::PropertyId::Scale, et::constant({2, 2, 1}));
+  p.base(a, S::PropertyId::Scale, et::constant({2, 2, 2}));
   const std::uint32_t b = jt::flex(p, a, et::constant({0}));
-  p.base(b, S::PropertyId::Scale, et::constant({3, 3, 1}));
+  p.base(b, S::PropertyId::Scale, et::constant({3, 3, 3}));
   const std::uint32_t bs = p.path(b, et::unit_square());
   const std::uint32_t as = p.path(a, et::unit_square());
   const std::uint32_t rs = p.path(row, et::unit_square());
@@ -398,31 +398,125 @@ TEST(LayoutItems, NestedContainerUnderATurnStretchOrMirrorIsRefused) {
   }
 }
 
-// A scale whose expression reads the scene (a tracker no clip animates) may be Constant by the
-// validator's binding times, but the build cannot evaluate a read before layout: refused,
-// naming the item and the property, rather than measured at 1 and drawn at another size.
-TEST(LayoutItems, ConstantReadThroughTheSceneIsRefused) {
+// A base value read from the scene is measured by its binding time through the read (the
+// validator's facts carried through reads): a scale that reads a tweened tracker, or one a
+// runtime input drives, varies, takes no room (a 2 by 2 box) and builds; one that reads a
+// tracker nothing animates is Constant, but the build cannot evaluate a read before layout, so
+// it is refused, naming the node and the property, rather than measured at 1 and drawn at
+// another size. The same holds for a path inside a group item.
+TEST(LayoutItems, SceneReadIsMeasuredByItsBindingTime) {
+  enum class Tracker { Still, Tweened, Runtime };
+  for (const Tracker how : {Tracker::Still, Tracker::Tweened, Tracker::Runtime})
+    for (const bool grouped : {false, true}) {
+      SCOPED_TRACE(std::to_string(int(how)) + (grouped ? " in a group" : " as an item"));
+      et::Package p;
+      S::NodeKindUnion k;
+      k.Set(S::TrackerT{});
+      const std::uint32_t tracker = p.add(std::move(k), 0, "Tracker");
+      const std::uint32_t iv = p.frames(10);
+      p.t().root = p.seq({p.frames(5), iv});
+      if (how == Tracker::Runtime) {
+        const ev::E slider = p.slider("spread");
+        p.base(tracker, S::PropertyId::Value, et::expr({slider.id, p.b.constant(0.0).id}));
+      } else {
+        p.base(tracker, S::PropertyId::Value, et::constant({2, 0}));
+        if (how == Tracker::Tweened) p.tween(tracker, S::PropertyId::Value, iv, et::from_current(), et::constant({3, 0}));
+      }
+      auto r = std::make_unique<S::ReadT>();
+      r->node = tracker;
+      r->channel = S::ReadChannel::Property;
+      r->property = S::PropertyId::Value;
+      p.pkg->composition->reads.push_back(std::move(r));
+      const ev::E v = p.b.read(0);
+      const ev::E one = p.b.constant(1.0);
+      const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
+      const std::uint32_t item = grouped ? p.group(row) : row;
+      const std::uint32_t sq = p.path(item, et::unit_square());
+      p.base(sq, S::PropertyId::Scale, et::expr({v.id, v.id, one.id}));
+      ir::Diagnostics d;
+      auto l = jt::build(p, d);
+      if (how == Tracker::Still) {
+        EXPECT_FALSE(l);
+        const std::string m = et::messages(d);
+        EXPECT_NE(m.find("LAYOUT_UNSUPPORTED: Path (node " + std::to_string(sq) +
+                         "): its base Scale is constant but read from the scene"),
+                  std::string::npos)
+            << m;
+        continue;
+      }
+      ASSERT_TRUE(l) << et::messages(d);
+      const S::LayoutBox& b = *l->of(grouped ? item : sq)[0];
+      EXPECT_NEAR(b.max()->x() - b.min()->x(), 2, kTol);
+      EXPECT_NEAR(b.max()->y() - b.min()->y(), 2, kTol);
+    }
+}
+
+// A nested container must be a positive uniform scale in all three axes: turned 60 degrees
+// about X with scale (1, 2, 1), its plane alone looks like scale 1, but its subtree's depth
+// would be drawn into the row. Refused.
+TEST(LayoutItems, NestedContainerTiltedOutOfThePlaneIsRefused) {
   et::Package p;
-  S::NodeKindUnion k;
-  k.Set(S::TrackerT{});
-  const std::uint32_t tracker = p.add(std::move(k), 0, "Tracker");
-  p.base(tracker, S::PropertyId::Value, et::constant({2, 0}));
-  auto r = std::make_unique<S::ReadT>();
-  r->node = tracker;
-  r->channel = S::ReadChannel::Property;
-  r->property = S::PropertyId::Value;
-  p.pkg->composition->reads.push_back(std::move(r));
-  const ev::E v = p.b.read(0);
-  const ev::E one = p.b.constant(1.0);
   const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
-  const std::uint32_t sq = p.path(row, et::unit_square());
-  p.base(sq, S::PropertyId::Scale, et::expr({v.id, v.id, one.id}));
+  const std::uint32_t inner = jt::flex(p, row, et::constant({0}));
+  p.base(inner, S::PropertyId::Rotation, et::constant({std::sin(std::numbers::pi / 6), 0, 0, std::cos(std::numbers::pi / 6)}));
+  p.base(inner, S::PropertyId::Scale, et::constant({1, 2, 1}));
+  p.path(inner, et::unit_square());
   p.t().root = p.seq({p.frames(1)});
   ir::Diagnostics d;
   EXPECT_FALSE(jt::build(p, d));
   const std::string m = et::messages(d);
-  EXPECT_NE(m.find("LAYOUT_UNSUPPORTED: Path (node " + std::to_string(sq) + "): its base Scale"), std::string::npos)
+  EXPECT_NE(m.find("LAYOUT_UNSUPPORTED: Flex (node " + std::to_string(inner) + "): a container nested in another"),
+            std::string::npos)
       << m;
+}
+
+// The product of nested scales from the root container down stays within 2^-16 to 2^16, the
+// typesetting interface's range for a scale. Refused, naming the first container whose product
+// leaves the range and the product: two scales of 1e-200 (whose product is 0; the outer one
+// already leaves it), 1e-10 alone, and 2^-10 inside 2^-10, each in range but 2^-20 together.
+// A product just inside each end lays out: 2^16 makes a 2-unit square's row 2^17 wide, and 2^-8
+// inside 2^-8 makes it 2^-15 wide, the square keeping its [-1, 1] box in its own row.
+TEST(LayoutItems, ProductOfNestedScalesIsBounded) {
+  struct Case {
+    std::vector<double> scales;  // from the outermost nested container in
+    int refused;                 // index of the container refused, or -1 where it lays out
+  };
+  for (const Case& c : {Case{{1e-200, 1e-200}, 0}, Case{{1e-10}, 0}, Case{{1.0 / 1024, 1.0 / 1024}, 1},
+                        Case{{65536}, -1}, Case{{1.0 / 256, 1.0 / 256}, -1}}) {
+    SCOPED_TRACE(c.scales.size() == 2 ? std::to_string(c.scales[0]) + " twice" : std::to_string(c.scales[0]));
+    et::Package p;
+    const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
+    std::vector<std::uint32_t> nested;
+    std::uint32_t parent = row;
+    for (const double s : c.scales) {
+      parent = jt::flex(p, parent, et::constant({0}));
+      p.base(parent, S::PropertyId::Scale, et::constant({s, s, s}));
+      nested.push_back(parent);
+    }
+    const std::uint32_t sq = p.path(parent, et::unit_square());
+    p.t().root = p.seq({p.frames(1)});
+    ir::Diagnostics d;
+    auto l = jt::build(p, d);
+    if (c.refused >= 0) {
+      EXPECT_FALSE(l);
+      const std::string m = et::messages(d);
+      EXPECT_NE(m.find("LAYOUT_UNSUPPORTED: Flex (node " + std::to_string(nested[std::size_t(c.refused)]) +
+                       "): the scales of this container and of the nested containers above it multiply to "),
+                std::string::npos)
+          << m;
+      EXPECT_NE(m.find("2^-16 to 2^16"), std::string::npos) << m;
+      continue;
+    }
+    ASSERT_TRUE(l) << et::messages(d);
+    double product = 1;
+    for (const double s : c.scales) product *= s;
+    const S::LayoutBox& outer = *l->of(nested.front())[0];
+    EXPECT_NEAR((outer.max()->x() - outer.min()->x()) / (2 * product), 1, 1e-6);
+    const S::LayoutBox& b = *l->of(sq)[0];
+    EXPECT_NEAR(b.min()->x(), -1, 1e-5);
+    EXPECT_NEAR(b.max()->x(), 1, 1e-5);
+    EXPECT_NEAR(b.max()->y(), 1, 1e-5);
+  }
 }
 
 // A group walks its whole subtree: a path beneath a text and one beneath a tracker widen its

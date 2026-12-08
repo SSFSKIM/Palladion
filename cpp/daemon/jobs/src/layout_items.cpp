@@ -8,6 +8,7 @@
 
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/properties.h"
+#include "palladion/eval/reads.h"
 
 namespace palladion::daemon::jobs::layout {
 
@@ -66,6 +67,20 @@ std::optional<double> Items::uniform_scale(const Affine& a) {
   return a.m[0][0];
 }
 
+// A positive uniform scale in all three axes: the whole 3x3 linear part is s I up to the
+// same relative tolerance. A nested container needs this, since its subtree may have depth.
+std::optional<double> Items::uniform_scale3(const Affine& a) {
+  double k = 0;
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 3; ++j) k = std::max(k, std::abs(a.m[i][j]));
+  const double tol = 1e-12 * k;
+  if (!std::isfinite(k) || !(a.m[0][0] > 0)) return std::nullopt;
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 3; ++j)
+      if (std::abs(a.m[i][j] - (i == j ? a.m[0][0] : 0)) > tol) return std::nullopt;
+  return a.m[0][0];
+}
+
 struct Items::Bounds {
   double x0 = INFINITY, y0 = INFINITY, x1 = -INFINITY, y1 = -INFINITY;
   void add(const Affine& a, double x, double y) {
@@ -99,10 +114,11 @@ Items::Items(ir::PackageBuild& build, std::function<const eval::Graph&()> graph)
 
 // A property's base value where its binding time is Constant, and the value it holds unset
 // otherwise (an expression of time or of a runtime input acts on top of the layout and takes
-// no room). An expression's binding time is the validator's analysis of the graph. One that
-// reads the scene and depends on nothing else may be Constant (a read of a node no clip
-// animates), but the build cannot evaluate a read before layout: refused, with refused_ set,
-// rather than measured as the identity and drawn at another size.
+// no room). An expression's binding time is the validator's: validate()'s facts carried
+// through the scene reads (reads.h, facts_through_reads), so a read of a tweened tracker, or of
+// one a runtime input drives, varies. One that is Constant only through a read (a node no clip
+// animates) cannot be evaluated before layout: refused, with refused_ set, rather than measured
+// as the identity and drawn at another size.
 std::array<double, 4> Items::base(std::uint32_t node, S::PropertyId id, ir::Diagnostics& d) {
   const eval::PropertyInfo& info = *eval::property_info(id);
   std::array<double, 4> v = info.unset;
@@ -120,7 +136,9 @@ std::array<double, 4> Items::base(std::uint32_t node, S::PropertyId id, ir::Diag
     if (!facts_) {
       std::string error;
       const auto* inputs = pkg_.runtime_inputs();
-      facts_ = eval::validate(graph, inputs ? inputs->size() : 0, error);
+      const std::vector<eval::NodeFacts> own = eval::validate(graph, inputs ? inputs->size() : 0, error);
+      ir::Diagnostics ignored;  // the validate stage has checked the reads already
+      facts_ = eval::facts_through_reads(pkg_, graph, own, ignored).value_or(std::vector<eval::NodeFacts>{});
     }
     std::vector<std::uint32_t> outputs;
     bool read = false;
@@ -134,9 +152,8 @@ std::array<double, 4> Items::base(std::uint32_t node, S::PropertyId id, ir::Diag
     if (read) {
       at_node(d, pkg_, node,
               std::string("its base ") + S::EnumNamePropertyId(id) +
-                  " has no time of its own but reads another node's value (a scene read), which the build "
-                  "cannot evaluate before layout, so the room it takes is unknown: write the value itself, or an "
-                  "expression of time, which acts on top of the layout and takes no room");
+                  " is constant but read from the scene (another node's value that nothing animates), which the "
+                  "build cannot evaluate before layout, so the room it takes is unknown: write the value itself");
       refused_ = true;
       return info.unset;
     }
@@ -275,10 +292,11 @@ std::optional<double> Items::container_scale(std::uint32_t node, ir::Diagnostics
   refused_ = false;
   const Affine m = transform(node, false, d);
   if (refused_) return std::nullopt;
-  if (const std::optional<double> s = uniform_scale(m)) return s;
+  if (const std::optional<double> s = uniform_scale3(m)) return s;
   at_node(d, pkg_, node,
-          "a container nested in another is laid out under a positive uniform scale only, and this one's constant "
-          "base Rotation, Angle or Scale turns, stretches, mirrors or collapses it in the container's plane (a named limit): "
+          "a container nested in another is laid out under a positive uniform scale only (the same in x, y and z), "
+          "and this one's constant base Rotation, Angle or Scale turns, stretches, mirrors or collapses it (a named "
+          "limit): "
           "turn or stretch its items instead, give a row the other direction, or place the container outside the "
           "layout, where a root container is placed by its own transform");
   return std::nullopt;
