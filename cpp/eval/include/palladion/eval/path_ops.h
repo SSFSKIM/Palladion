@@ -38,9 +38,7 @@ bool prepare_path_ops(const schema::Path2D& path, const schema::Node& node, bool
 /// Manim dash of count 0 is complete whatever the source. A Manim count above 2^20 is refused at build; a general pattern
 /// that would make more than 2^20 dashes on the frame's path gives a path marked incomplete,
 /// which no snapshot draws.
-std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep& ops, const EvaluatedPath& source,
-                                                    const EvaluatedNode& node);
-/// The same, for a source the evaluator holds shared: the cache keeps it rather than a copy and
+/// `source` is the path the evaluator holds shared: the cache keeps it rather than a copy and
 /// recognizes it by identity on the next step.
 std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep& ops,
                                                     const std::shared_ptr<const EvaluatedPath>& source,

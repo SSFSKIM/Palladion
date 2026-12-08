@@ -154,10 +154,10 @@ TEST(PathOps, NoDashesIsACompleteEmptyPath) {
   PathOpsPrep ops;
   ops.any = ops.dash = true;
   ops.manim_dash.count = 0;
-  EvaluatedPath source;
-  source.verbs = {0, 1};
-  source.points = {0, 0, 1, 0};
-  source.complete = false;  // a curve that ran out of samples: none of it is needed
+  auto source = std::make_shared<EvaluatedPath>();
+  source->verbs = {0, 1};
+  source->points = {0, 0, 1, 0};
+  source->complete = false;  // a curve that ran out of samples: none of it is needed
   EvaluatedNode node;
   const auto p = apply_path_ops(ops, source, node);
   EXPECT_TRUE(p->verbs.empty());

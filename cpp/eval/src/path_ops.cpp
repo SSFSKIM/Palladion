@@ -148,11 +148,6 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
 
 }  // namespace
 
-std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep& ops, const EvaluatedPath& source,
-                                                    const EvaluatedNode& node) {
-  return apply_path_ops(ops, std::make_shared<const EvaluatedPath>(source), node);
-}
-
 std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep& ops,
                                                     const std::shared_ptr<const EvaluatedPath>& shared,
                                                     const EvaluatedNode& node) {
