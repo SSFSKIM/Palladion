@@ -46,7 +46,9 @@ The rule, fixed with its seed before any scene was run:
               hold the machine. A scene the clock stops while it is under the
               processor bound was starved, not judged: it is set aside with the
               load, run once more after the rest of the walk, and counted as not run
-              if the clock stops it again. The set is the first sixteen accepted in
+              if the clock stops it again. A scene that only waits is stopped the
+              same way, and the clock cannot tell the two apart, so the processor
+              time each such scene had used is kept beside the count. The set is the first sixteen accepted in
               the walk's order, whenever each was run, so what else the machine was
               doing does not decide it. A walk still depends on its host's speed: the
               registered file is the registration, and a rerun need not equal it.
@@ -197,11 +199,13 @@ def run(mode, scratch, box, work, media, module, cls, out, budget, request=None,
             _, stderr = child.communicate(timeout=2)
             break
         except subprocess.TimeoutExpired:
-            if processor_seconds(child.pid) > budget["processor"]:
+            spent = processor_seconds(child.pid)
+            if spent > budget["processor"]:
                 late = "time bound"
             elif time.time() > budget["deadline"]:
                 late = BUSY
             if late:
+                budget["processor"] -= spent
                 break
     try:
         os.killpg(child.pid, signal.SIGKILL)
@@ -459,6 +463,7 @@ def judge(vid, s, root, scratch, run_root):
     except Exception as e:  # the driver's own failure on a candidate: counted, never repaired
         outcome = "failed: the driver (" + type(e).__name__ + ")"
     shutil.rmtree(box, ignore_errors=True)  # the bulk goes once it is measured: the copy, caches, records
+    counts["processor"] = TIMEOUT - budget["processor"]
     return outcome, entry, counts
 
 
@@ -480,6 +485,7 @@ def main() -> None:
     marker = scratch / "batch-start"
     marker.write_text("")
     tally, accepted, aside = Counter(), [], []  # accepted: (place in the walk's order, entry)
+    idle = []  # processor seconds used by each scene the clock stopped a second time
     confirmed, missed, whole_share = Counter(), Counter(), [0, 0]
     state = scratch / "progress.json"
 
@@ -521,7 +527,10 @@ def main() -> None:
         settle(place_, outcome, entry, counts)
     for place_, vid, s, run_root, _load in aside:
         outcome, entry, counts = judge(vid, s, root, scratch, run_root)
-        settle(place_, "not run: machine busy" if outcome == "failed: " + BUSY else outcome, entry, counts)
+        if outcome == "failed: " + BUSY:
+            outcome = "not run: machine busy"
+            idle.append(round(counts["processor"], 1))
+        settle(place_, outcome, entry, counts)
     # The set is the first sixteen accepted in the walk's order, whenever each was run.
     accepted.sort(key=lambda a: a[0])
     tally["accepted after the sixteenth in the walk's order, left out"] += max(0, len(accepted) - ACCEPT)
@@ -540,6 +549,7 @@ def main() -> None:
     state.write_text(json.dumps({"tally": dict(tally), "accepted": len(accepted), "raster": dict(confirmed),
                                  "missed": dict(missed), "set aside": len(aside),
                                  "loads when set aside": [round(a[4]) for a in aside],
+                                 "processor seconds of those not run": idle,
                                  "whole_play_frames": whole_share, "seconds": round(time.time() - started)}))
     quiet = ("candidates run", "videos with no candidate", "of them, scenes rasterised at every frame")
     print("accepted", len(accepted), "of", tally["candidates run"], "candidates run;",
@@ -557,6 +567,8 @@ def main() -> None:
     print("frames in plays and waits of whole frames:", whole_share[0], "of", whole_share[1], "recorded")
     if aside:
         print("load when a scene was set aside:", [round(a[4]) for a in aside])
+    if idle:
+        print("processor seconds used by each scene the clock stopped twice:", idle)
     if len(accepted) < ACCEPT:
         print("STOPPED SHORT of", ACCEPT, "accepted")
     print("anything under the reference set newer than the batch's start:", "YES, STOP" if newer else "nothing")
