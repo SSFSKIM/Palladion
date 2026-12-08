@@ -4,8 +4,8 @@ symbolic)."""
 
 from __future__ import annotations
 
-import itertools
 import math
+import signal
 
 import pytest
 
@@ -94,10 +94,16 @@ def test_leaves_visits_each_distinct_leaf_once_on_a_shared_graph() -> None:
     e = x + t
     for _ in range(200):  # a tree walk of this is 2**200 nodes
         e = e * e
-    walk = E.leaves(e)
-    got = [next(walk), next(walk)]
-    # Each node visited once: the walk ends within a budget a tree walk would exceed.
-    assert next(itertools.islice(walk, 0, None), None) is None
+    def too_long(*_):
+        raise AssertionError("leaves() walks the graph as a tree")
+
+    old = signal.signal(signal.SIGALRM, too_long)
+    signal.setitimer(signal.ITIMER_REAL, 5.0)
+    try:
+        got = list(E.leaves(e))
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, old)
     assert got == [x, t]
     assert list(E.leaves(3.0))[0].op == Op.Const
 
@@ -129,6 +135,20 @@ def test_a_refusal_of_a_deep_or_shared_expression_still_reports() -> None:
             with pytest.raises(DiagnosticError, match="TIME_VARYING_READ") as err:
                 convert(e)
             assert len(str(err.value)) < 1000
+    # Wide loops whose initial values share the previous result: the refusal's text
+    # costs a bounded number of nodes, not one per path.
+    e = E.time()
+    for _ in range(3):
+        e = E.loop(2, [e] * 50, lambda k, *s: s)[0]
+    with pytest.raises(DiagnosticError, match="TIME_VARYING_READ"):
+        float(e)
+
+
+def test_a_format_of_a_parameter_or_loop_variable_names_the_printing_forms() -> None:
+    with pytest.raises(TypeError, match="prints the expression"):
+        f"{E.param(0)}"
+    with pytest.raises(TypeError, match="prints the expression"):
+        E.loop(2, 0.0, lambda k, s: s + float(format(k, "")))
 
 
 def test_trunc_stays_symbolic() -> None:

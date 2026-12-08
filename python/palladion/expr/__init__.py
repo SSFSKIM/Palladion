@@ -121,10 +121,15 @@ class Expr:
         object.__setattr__(self, name, value)
 
     def __repr__(self) -> str:
-        return self._render(None)
+        return self._render(None, None)
 
-    def _render(self, depth: int | None) -> str:
-        """The expression as text; `depth` levels of it, the rest as "…", when given."""
+    def _render(self, depth: int | None, budget: list[int] | None) -> str:
+        """The expression as text; when given, `depth` levels of it and `budget[0]`
+        nodes in all, the rest as "…"."""
+        if budget is not None:
+            if budget[0] <= 0:
+                return "…"
+            budget[0] -= 1
         name = _OP_NAMES[self.op]
         if self.op == Op.Const:
             return repr(self.value)
@@ -139,18 +144,23 @@ class Expr:
         if depth is not None and depth <= 0:
             return "…"
         sub = None if depth is None else depth - 1
-        args = [a._render(sub) for a in self.args]
+        args = []
+        for a in self.args:
+            if budget is not None and budget[0] <= 0:
+                args.append("…")
+                break
+            args.append(a._render(sub, budget))
         if self.op == Op.Loop:
-            m = len(args) // 2
+            m = min(len(self.args) // 2, len(args))
             return f"Loop({self.index}, init=({', '.join(args[:m])}), update=({', '.join(args[m:])}))"
         if self.op == Op.LoopResult:
-            return f"LoopResult({args[0]}, {self.index})"
+            return f"LoopResult({args[0] if args else '…'}, {self.index})"
         return f"{name}({', '.join(args)})"
 
     def _shown(self) -> str:
         """The expression as a refusal shows it: bounded, so a deep or widely shared
         graph still gets its diagnostic."""
-        text = self._render(6)
+        text = self._render(6, [60])
         return text if len(text) <= 300 else text[:299] + "…"
 
     # -- the escape rule -------------------------------------------------
@@ -167,9 +177,10 @@ class Expr:
             raise DiagnosticError(code, f"{what}{hint} of a value that {varies} ({self._shown()}): {reactive}.",
                                   file, line)
         if self.has_param:
-            raise TypeError(f"{what} of an expression of a domain parameter ({self._shown()}): it has no single value")
+            raise TypeError(f"{what}{hint} of an expression of a domain parameter ({self._shown()}): "
+                            "it has no single value")
         if self.has_loop:
-            raise TypeError(f"{what} of an expression of a loop variable: it differs per iteration "
+            raise TypeError(f"{what}{hint} of an expression of a loop variable: it differs per iteration "
                             "(use where() instead of a Python if)")
         return _evaluate(self)
 
