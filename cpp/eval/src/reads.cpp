@@ -184,8 +184,11 @@ std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uin
   return out;
 }
 
-bool progress_clip_varies(const Graph& graph, std::span<const NodeFacts> facts,
+bool progress_clip_varies(const S::ScenePackage& package, const Graph& graph, std::span<const NodeFacts> facts,
                           std::span<const std::uint32_t> outputs, std::uint32_t components) {
+  // By the leaves that bring time in (expr_graph.cpp: Time; reads.cpp: a Read's
+  // taint), not by the transitive facts, which a captured read taints too.
+  const auto* reads = package.composition() ? package.composition()->reads() : nullptr;
   std::vector<std::uint32_t> stack(outputs.begin(), outputs.end());
   std::vector<char> seen(graph.nodes.size(), 0);
   while (!stack.empty()) {
@@ -193,8 +196,13 @@ bool progress_clip_varies(const Graph& graph, std::span<const NodeFacts> facts,
     stack.pop_back();
     if (x >= graph.nodes.size() || seen[x]) continue;
     seen[x] = 1;
-    if (x < facts.size() && facts[x].has_time) return true;
     const ExprNode& n = graph.nodes[x];
+    if (n.op == ExprOp::Time) return true;
+    if (n.op == ExprOp::Read) {  // a capture is fixed over the clip; a live read as what it reads
+      const bool captured = reads && n.index < reads->size() && reads->Get(n.index)->captured();
+      if (!captured && x < facts.size() && facts[x].has_time) return true;
+      continue;
+    }
     if (n.op == ExprOp::Param && (n.index == 0 || n.index == components + 1)) return true;
     for (std::uint32_t o : n.operands()) stack.push_back(o);
   }

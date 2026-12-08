@@ -426,16 +426,11 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
       locate(d, pkg, ctx);
       ok = false;
     };
-    for (std::uint32_t o : outputs) {
+    for (std::uint32_t o : outputs)
       if (o >= graph.nodes.size()) return invalid("expression node " + std::to_string(o) + " does not exist");
-      const NodeFacts& f = facts[o];
-      if (graph.nodes[o].type == ExprType::Tuple)
-        return invalid("expression node " + std::to_string(o) + " is a loop; its values are read with LoopResult");
-      if (f.free) return invalid("expression node " + std::to_string(o) + " depends on a loop variable outside its loop");
-      if (f.params > ctx.params)
-        return invalid("expression node " + std::to_string(o) + " reads Param " + std::to_string(f.params - 1) +
-                       ", but this field defines " + std::to_string(ctx.params) + " parameter(s)");
-      if (captured && !ctx.captures) {
+    // A misplaced capture in any output first: invalid, before any member gate below.
+    if (captured && !ctx.captures)
+      for (std::uint32_t o : outputs) {
         const std::uint32_t root[1] = {o};
         for (std::uint32_t r : reads_of(graph, root))
           if (comp->reads()->Get(r)->captured())
@@ -443,6 +438,14 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
                            "], a captured read, which is taken at a clip's start: valid only in a ProgressClip's "
                            "value or a WarpClip's map");
       }
+    for (std::uint32_t o : outputs) {
+      const NodeFacts& f = facts[o];
+      if (graph.nodes[o].type == ExprType::Tuple)
+        return invalid("expression node " + std::to_string(o) + " is a loop; its values are read with LoopResult");
+      if (f.free) return invalid("expression node " + std::to_string(o) + " depends on a loop variable outside its loop");
+      if (f.params > ctx.params)
+        return invalid("expression node " + std::to_string(o) + " reads Param " + std::to_string(f.params - 1) +
+                       ", but this field defines " + std::to_string(ctx.params) + " parameter(s)");
       if (!ctx.sink.empty() && f.has_runtime_input) {
         const auto slot = runtime_input_of(graph, o);
         std::string input = "a runtime input";

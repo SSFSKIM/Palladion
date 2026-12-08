@@ -6,6 +6,7 @@
 // evaluation, preparation and a spring.
 #include <gtest/gtest.h>
 
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -418,8 +419,9 @@ struct Elapsed {
     const auto after = s.frames(10);
     s.t().root = s.seq({s.frames(lead), run, after});
     s.constrain(cue_at(s.cue("after", (lead + length) * s.frame)), start(after), 0, 0);
-    // Value has two components: Param 3 is the elapsed seconds.
-    progress(s, y, P::Value, run, {s.b.param(1) + s.b.param(3), s.b.param(2)});
+    // Value has two components: Param 3 is the elapsed seconds (the second, from
+    // 0, holds it exactly).
+    progress(s, y, P::Value, run, {s.b.param(1) + s.b.param(3), s.b.param(2) + s.b.param(3)});
     // A square at the tracker's value, so that frames (and keys) show it.
     const auto a = s.path(0, unit_square());
     s.base(a, P::FillOpacity, constant({1}));
@@ -449,6 +451,45 @@ TEST(Captures, AProgressClipReadsTheSecondsSinceItsStart) {
   ASSERT_TRUE(ee && el);
   for (std::int64_t f = 0; f < 30; ++f) EXPECT_EQ(key_of(*ee, 3 + f), key_of(*el, 9 + f)) << f;
   EXPECT_NE(key_of(*ee, 3), key_of(*ee, 13));
+  // The elapsed seconds themselves, bit for bit, at every shutter step after a
+  // shift of a million frames: (t - start) in Flicks, then one division. Scene
+  // seconds minus the start's would round differently that far out.
+  const std::int64_t far_lead = 1'000'000;
+  Elapsed far(far_lead, 20);
+  auto bf = build(far.s);
+  ASSERT_TRUE(bf);
+  auto ef = evaluator(*bf);
+  ASSERT_TRUE(ef);
+  for (std::int64_t k = 0; k < 20; ++k) {
+    const auto near_times = ee->step_times(3 + k, 4), far_times = ef->step_times(far_lead + k, 4);
+    for (std::size_t q = 0; q < 4; ++q) {
+      const double a = ee->evaluate(near_times[q]).nodes[early.y][P::Value][1];
+      const double b = ef->evaluate(far_times[q]).nodes[far.y][P::Value][1];
+      EXPECT_EQ(std::bit_cast<std::uint64_t>(a), std::bit_cast<std::uint64_t>(b)) << k << " " << q;
+      EXPECT_EQ(a, FrameGrid::seconds(near_times[q] - 3 * early.s.frame)) << k << " " << q;
+    }
+  }
+}
+
+TEST(Captures, ASpringAfterElapsedTimeStartsFromItsEnd) {
+  // `current + elapsed` over an elastic beat solved to 20 frames, then a spring: the
+  // spring's bake starts from the clip's end, current + the solved length in seconds.
+  Package s;
+  const auto y = tracker(s);
+  s.base(y, P::Value, constant({2, 0}));
+  const auto run = s.elastic(12 * s.frame), after = s.frames(30);
+  s.t().root = s.seq({s.frames(3), run, after});
+  s.constrain(cue_at(s.cue("after", 23 * s.frame)), start(after), 0, 0);
+  progress(s, y, P::Value, run, {s.b.param(1) + s.b.param(3), s.b.param(2)});
+  s.spring(y, P::Value, after, constant({5, 0}), 120, 22);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const double end = 2 + FrameGrid::seconds(20 * s.frame);
+  EXPECT_DOUBLE_EQ(e->evaluate(22 * s.frame + s.frame / 2).nodes[y][P::Value][0],
+                   2 + FrameGrid::seconds(19 * s.frame + s.frame / 2));
+  EXPECT_DOUBLE_EQ(e->evaluate(23 * s.frame).nodes[y][P::Value][0], end);  // the spring starts there
 }
 
 TEST(Captures, EachShutterStepReadsItsOwnElapsedTime) {
@@ -480,21 +521,57 @@ TEST(Captures, EachShutterStepReadsItsOwnElapsedTime) {
 
 TEST(Captures, AProgressClipReadingElapsedTimeVaries) {
   // The binding time of a clip's value over its span (for the static path): its
-  // elapsed seconds and its progress vary; its current value does not.
+  // elapsed seconds and its progress vary; its current value does not, nor does a
+  // capture of a moving tracker, which a live read of it does.
   Package s;
+  const auto y = tracker(s);
+  s.base(y, P::Value, constant({0, 0}));
+  s.t().root = s.frames(10);
+  s.tween(y, P::Value, 0, constant({0, 0}), constant({1, 0}));
   const E p = s.b.param(0), cur = s.b.param(1), elapsed = s.b.param(2), twice = s.b.param(1) * 2.0;
+  const E live = read(s, y, C::Property, 0, P::Value), capture = captured(s, y, C::Property, 0, P::Value);
+  const E fixed = cur + capture * 2.0;
+  const S::ScenePackage& pkg = s.pack();
   std::string error;
-  const auto facts = validate(s.b.graph, 0, error);
-  ASSERT_FALSE(facts.empty()) << error;
+  const auto own = validate(s.b.graph, 0, error);
+  ASSERT_FALSE(own.empty()) << error;
+  ir::Diagnostics d;
+  const auto facts = facts_through_reads(pkg, s.b.graph, own, d);
+  ASSERT_TRUE(facts) << messages(d);
+  EXPECT_TRUE((*facts)[capture.id].has_time);  // validation's transitive taint is kept
   auto varies = [&](E e) {
     const std::uint32_t out[1] = {e.id};
-    return progress_clip_varies(s.b.graph, facts, out, 1);
+    return progress_clip_varies(pkg, s.b.graph, *facts, out, 1);
   };
   EXPECT_TRUE(varies(elapsed));
   EXPECT_TRUE(varies(p));
   EXPECT_FALSE(varies(cur));
   EXPECT_FALSE(varies(twice));
   EXPECT_TRUE(varies(cur + elapsed));
+  EXPECT_TRUE(varies(live));
+  EXPECT_FALSE(varies(capture));
+  EXPECT_FALSE(varies(fixed));
+}
+
+TEST(Captures, OverlappingAbsoluteSpansAreInvalid) {
+  // A package whose solved spans put two absolute clips of one track over each
+  // other ([0, 30) and [10, 15)): refused when the evaluator is made.
+  Package s;
+  const auto a = s.group();
+  const auto one = s.frames(10), two = s.frames(10);
+  s.t().root = s.seq({one, two, s.frames(10)});
+  s.tween(a, P::Opacity, one, constant({0}), constant({1}));
+  s.tween(a, P::Opacity, two, constant({1}), constant({0.5}));
+  auto built = build(s, [&](ir::PackageBuild& pb) {
+    auto& solved = pb.object().baked->solved;
+    solved[one] = S::SolvedInterval(0, 30);
+    solved[two] = S::SolvedInterval(10, 15);
+  });
+  ASSERT_TRUE(built);
+  ir::Diagnostics d;
+  EXPECT_FALSE(SceneEvaluator::create(*built->container, d));
+  EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+  EXPECT_NE(messages(d).find("overlap"), std::string::npos) << messages(d);
 }
 
 TEST(Captures, AClipEndingBeforeItStartsIsInvalid) {
@@ -613,15 +690,18 @@ TEST(Captures, AReadOfAMissingNodeIsInvalidWhenResolving) {
 
 TEST(Captures, ASpringTargetWithACaptureIsInvalid) {
   // Invalid (a capture outside a clip with a start), not a member not built yet,
-  // whatever else it reads.
-  Package s;
-  const auto a = s.group(), b = s.group();
-  s.t().root = s.frames(30);
-  s.spring(a, P::Translation, 0,
-           expr({captured(s, b, C::Property, 0).id, read(s, b, C::Property, 1).id, s.b.constant(0).id}), 120, 22);
-  const ir::Diagnostics d = refused(s);
-  EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
-  EXPECT_FALSE(d.contains("SCHEMA_MEMBER_UNIMPLEMENTED")) << messages(d);
+  // whatever else it reads and in whichever component.
+  for (bool capture_first : {true, false}) {
+    Package s;
+    const auto a = s.group(), b = s.group();
+    s.t().root = s.frames(30);
+    const E c = captured(s, b, C::Property, 0), l = read(s, b, C::Property, 1);
+    s.spring(a, P::Translation, 0,
+             expr({(capture_first ? c : l).id, (capture_first ? l : c).id, s.b.constant(0).id}), 120, 22);
+    const ir::Diagnostics d = refused(s);
+    EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << capture_first << messages(d);
+    EXPECT_FALSE(d.contains("SCHEMA_MEMBER_UNIMPLEMENTED")) << capture_first << messages(d);
+  }
 }
 
 TEST(Captures, ASpringAfterACapturingClipWaitsForTheBakeOrder) {
