@@ -44,3 +44,14 @@ These are timings in milliseconds on `palladion-l4`, a release build. "Build" is
 | | 7143 glyph | 42 MB | 1627 | 881 | 271 / 16 / refused¹ | |
 
 ¹ Tier 0 refuses a frame with more than 65,536 visible draws, the strip format's paint index. This ceiling is inherited by `C2`.
+
+### `pld-ir keys` per frame, before and after `K1.e`
+
+The four packages above, timed as `perf/workloads/static_paths/measure.py` times its scenes: (time of frames 0..1+F) − (time of frame 0 alone), over F, the median of 5 runs, the two builds alternating within each run. F is 20, and 5 for 7143 glyph. On `palladion-l4`, release, under the measurement lock, load 10.8 at the start and 4.7 at the end. "Before" is `c8a0e13`, "after" `45f0583` (the static path). Nothing in these scenes moves, so after `K1.e` a frame at 8 shutter steps costs what one at 1 step does.
+
+| Scene | 1 step, before → after (ms) | 8 steps, before → after (ms) |
+|---|---|---|
+| 715 whole | 0.55 → 0.52 | 4.88 → 0.54 |
+| 715 glyph | 10.72 → 10.85 | 97.83 → 11.02 |
+| 7143 whole | 7.83 → 7.23 | 71.73 → 6.68 |
+| 7143 glyph | 213.3 → 220.2 | 1868.8 → 206.4 |
