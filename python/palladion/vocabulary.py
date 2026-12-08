@@ -18,6 +18,8 @@ from palladion.rate import *  # noqa: F401,F403
 from palladion.rate import __all__ as _rate
 from palladion.mobject import *  # noqa: F401,F403
 from palladion.mobject import __all__ as _mobject
+from palladion.geometry import *  # noqa: F401,F403
+from palladion.geometry import __all__ as _geometry
 from palladion.timeline import *  # noqa: F401,F403
 from palladion.timeline import __all__ as _timeline
 from palladion.animation import *  # noqa: F401,F403

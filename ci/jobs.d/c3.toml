@@ -22,6 +22,7 @@ PALLADION_REQUIRE_PLD_IR=1 python3 -m pytest -q \
   python/palladion/narration \
   python/palladion/animation \
   python/palladion/three_d \
+  python/palladion/geometry \
 """
 groups = ["premerge"]
 timeout = 10
