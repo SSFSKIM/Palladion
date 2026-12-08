@@ -161,9 +161,10 @@ class AnimationGroup(Animation):
 
         def value(p, cur):
             tau = self.group_time(p)
-            if len(ws) == 1:
+            if len(ws) == 1:  # its own progress; at the group's end its own end (Manim's finish())
                 k, c = ws[0]
-                return tuple(c.value(self.member_progress(k, tau), cur))
+                inside = c.value(self.member_progress(k, tau), cur)
+                return tuple(_where(_ge(p, 1.0), a, b) for a, b in zip(c.value(1.0, cur), inside, strict=True))
             last_k, last = ws[-1]
             v = list(last.value(0.0, cur))  # before every window: begin()'s writes, the last listed last
             # where no window is open: the value last written, the latest end (ties: the last listed)
