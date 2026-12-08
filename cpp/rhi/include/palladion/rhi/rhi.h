@@ -510,6 +510,9 @@ public:
     // of them bracket a pass that waits for the work before it, as a frame's passes do). Returns its index among this
     // submission's timestamps (0, 1, 2, ...), read with Device::readTimestamps once the submission completed; ~0u when
     // !Caps::timestamps, and ~0u with an error past 4096 timestamps of submissions not yet completed.
+    // A submission that writes none records nothing for them. On Metal each one is an encoder of its own that drains
+    // the queue before it (about 20 us of GPU time each on an M1 Max): a pair around every pass slows a frame of short
+    // passes by tens of percent, while a pair around a whole submission costs it well under 1%.
     virtual uint32_t writeTimestamp() = 0;
 
     // The native seam: a pass recorded with the backend's own API, which declares what it touches (null and an error
@@ -639,6 +642,9 @@ public:
     virtual ~Device() = default;
     virtual const Caps& caps() const = 0;
 
+    // A texture or buffer whose descriptor breaks a rule is null with an error. So is one the device cannot allocate
+    // (Vulkan; the device stays usable). On Metal creation commits no memory, so a size the GPU cannot back is not
+    // refused here: its memory is committed when it is made resident, at the submission that first uses it.
     virtual Texture* createTexture(const TextureDesc&) = 0;
     // A view of a texture (not of another view). Destroy a texture's views before the texture.
     virtual Texture* createTextureView(Texture*, const TextureViewDesc&) = 0;

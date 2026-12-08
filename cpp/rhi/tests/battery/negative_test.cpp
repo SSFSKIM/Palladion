@@ -1,6 +1,7 @@
 // The interface rules, broken one at a time on a device of their own: each wrong call is reported once, and nothing
 // reaches the backend's validation.
 #include "battery.h"
+#include "palladion/rhi/vulkan/native.h"
 #include "palladion/shaders/pld_rhi_battery_shaders.h"
 
 #include <algorithm>
@@ -252,6 +253,37 @@ TEST_F(Rules, ATextureBeyondTheDevicesLimitIsRefused) {
     EXPECT_NE(edge, nullptr);
     if (edge) d->destroy(edge);
     EXPECT_EQ(d->errorCount(), 2u);
+}
+
+// A buffer or texture whose size the device cannot back is refused with an error, and the device goes on (Vulkan; on
+// Metal such a buffer is a descriptor the debug layer asserts on, and a texture within the limits is never refused at
+// creation: its memory is committed at residency). Each asks for more than the device's largest memory heap, so it
+// fails at once and takes no memory other work uses.
+TEST_F(Rules, AnAllocationTheDeviceCannotBackIsRefused) {
+    if (d->caps().backend != Backend::Vulkan) GTEST_SKIP() << "Vulkan's allocations (Metal's are described above)";
+    VkPhysicalDeviceMemoryProperties mp;
+    vkGetPhysicalDeviceMemoryProperties(palladion::rhi::vulkan::physicalDevice(*d), &mp);
+    VkDeviceSize heap = 0;
+    for (uint32_t i = 0; i < mp.memoryHeapCount; ++i) heap = std::max(heap, mp.memoryHeaps[i].size);
+    EXPECT_EQ(d->createBuffer({2 * heap, kBufStorage, "beyond-the-heap"}), nullptr);
+    EXPECT_EQ(d->createBuffer({2 * heap, kBufReadback | kBufCopyDst, "beyond-the-heap-readback"}), nullptr);
+    // Layers of the largest square RGBA32F texture (4 GiB each at 16384) past the heap.
+    const uint32_t side = d->caps().maxTextureDimension2D;
+    const uint64_t layerBytes = uint64_t(side) * side * 16;
+    TextureDesc td{Format::RGBA32Float, side, side, 1, kTexSampled, "beyond-the-heap"};
+    td.dimension = TextureDimension::D2Array;
+    td.arrayLayers = uint32_t(std::min<uint64_t>(2 * heap / layerBytes + 1, 2048));
+    EXPECT_EQ(d->createTexture(td), nullptr);
+    ASSERT_EQ(nd.messages.size(), 3u);
+    for (const std::string& m : nd.messages) EXPECT_NE(m.find("not allocated"), std::string::npos) << m;
+    // The device is still usable.
+    Buffer* small = d->createBuffer({256, kBufStorage | kBufCopyDst, "after"});
+    EXPECT_NE(small, nullptr);
+    CommandEncoder* enc = d->beginCommands();
+    enc->clearBuffer(small, 0, 256);
+    d->wait(d->submit(enc));
+    d->destroy(small);
+    EXPECT_EQ(d->errorCount(), 3u);
 }
 
 // The timestamps in flight are bounded (4096 on both backends): the one past the bound is refused and reported, the

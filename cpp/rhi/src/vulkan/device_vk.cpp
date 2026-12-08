@@ -356,6 +356,12 @@ public:
     VkPhysicalDevice phys = VK_NULL_HANDLE;
     VkDevice dev = VK_NULL_HANDLE;
     VkPhysicalDeviceMemoryProperties memProps{};
+    VkDeviceSize maxAllocation = 0;  // maxMemoryAllocationSize
+    // An allocation of `size` from memory type `type` that the device can never make: past its heap or the largest
+    // allocation (asking for it would only draw validation's warning before the same failure).
+    bool beyondMemory(VkDeviceSize size, uint32_t type) const {
+        return size > maxAllocation || size > memProps.memoryHeaps[memProps.memoryTypes[type].heapIndex].size;
+    }
     VkQueryPool queryPool = VK_NULL_HANDLE;
     double tsPeriodNs = 1.0;
     // Shared pools with their live sets: an allocation tries the newest first, then the others (freed sets leave room);
@@ -808,9 +814,12 @@ bool VkDev::init(const DeviceOptions& opt) {
     }
     phys = devices[size_t(best)];
     VkPhysicalDeviceDriverProperties driver{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+    VkPhysicalDeviceMaintenance3Properties m3{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES};
+    driver.pNext = &m3;
     VkPhysicalDeviceProperties2 props2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
     props2.pNext = &driver;
     vkGetPhysicalDeviceProperties2(phys, &props2);
+    maxAllocation = m3.maxMemoryAllocationSize;
     const VkPhysicalDeviceProperties& props = props2.properties;
     vkGetPhysicalDeviceMemoryProperties(phys, &memProps);
     tsPeriodNs = props.limits.timestampPeriod;
@@ -1223,14 +1232,28 @@ Texture* VkDev::createTexture(const TextureDesc& d) {
         ci.queueFamilyIndexCount = uint32_t(sharingFamilies.size());
         ci.pQueueFamilyIndices = sharingFamilies.data();
     }
-    VK_CHECK(vkCreateImage(dev, &ci, nullptr, &t->image));
-    VkMemoryRequirements mr;
-    vkGetImageMemoryRequirements(dev, t->image, &mr);
-    VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-    ai.allocationSize = mr.size;
-    ai.memoryTypeIndex = findMemory(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
-    VK_CHECK(vkAllocateMemory(dev, &ai, nullptr, &t->memory));
-    VK_CHECK(vkBindImageMemory(dev, t->image, t->memory, 0));
+    // A size the caller chose that the device cannot back is refused, not fatal (a render size within the limits can
+    // still exceed the memory): the image and its memory are released and the texture is null. Every other failure
+    // here (the view) aborts, as the device's own failures do.
+    VkResult r = vkCreateImage(dev, &ci, nullptr, &t->image);
+    VkMemoryRequirements mr{};
+    if (r == VK_SUCCESS) {
+        vkGetImageMemoryRequirements(dev, t->image, &mr);
+        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        ai.allocationSize = mr.size;
+        ai.memoryTypeIndex = findMemory(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
+        r = beyondMemory(mr.size, ai.memoryTypeIndex) ? VK_ERROR_OUT_OF_DEVICE_MEMORY
+                                                      : vkAllocateMemory(dev, &ai, nullptr, &t->memory);
+    }
+    if (r == VK_SUCCESS) r = vkBindImageMemory(dev, t->image, t->memory, 0);
+    if (r != VK_SUCCESS) {
+        errors.report("texture '%s' (%ux%u, %llu bytes): not allocated (VkResult %d)", d.label, d.width, d.height,
+                      (unsigned long long)mr.size, int(r));
+        if (t->memory) vkFreeMemory(dev, t->memory, nullptr);
+        if (t->image) vkDestroyImage(dev, t->image, nullptr);
+        delete t;
+        return nullptr;
+    }
     // A view only for a texture shaders or attachments see: a copy-only image cannot have one (VUID 04441).
     if (d.usage & (kTexRenderAttachment | kTexSampled | kTexStorage)) {
         VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
@@ -1291,7 +1314,16 @@ Buffer* VkDev::createBuffer(const BufferDesc& d) {
         ci.queueFamilyIndexCount = uint32_t(sharingFamilies.size());
         ci.pQueueFamilyIndices = sharingFamilies.data();
     }
-    VK_CHECK(vkCreateBuffer(dev, &ci, nullptr, &b->buffer));
+    // As createTexture: a size the device cannot back is refused (buffer null, error reported), not fatal.
+    auto refuse = [&](VkResult r, uint64_t bytes) -> Buffer* {
+        errors.report("buffer '%s' (%llu bytes): not allocated (VkResult %d)", d.label, (unsigned long long)bytes,
+                      int(r));
+        if (b->memory) vkFreeMemory(dev, b->memory, nullptr);
+        if (b->buffer) vkDestroyBuffer(dev, b->buffer, nullptr);
+        delete b;
+        return nullptr;
+    };
+    if (VkResult r = vkCreateBuffer(dev, &ci, nullptr, &b->buffer); r != VK_SUCCESS) return refuse(r, d.size);
     VkMemoryRequirements mr;
     vkGetBufferMemoryRequirements(dev, b->buffer, &mr);
     VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
@@ -1312,9 +1344,11 @@ Buffer* VkDev::createBuffer(const BufferDesc& d) {
                           VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
              : findMemory(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
     b->memoryTypeIndex = ai.memoryTypeIndex;
-    VK_CHECK(vkAllocateMemory(dev, &ai, nullptr, &b->memory));
-    VK_CHECK(vkBindBufferMemory(dev, b->buffer, b->memory, 0));
-    if (host) VK_CHECK(vkMapMemory(dev, b->memory, 0, VK_WHOLE_SIZE, 0, &b->mapped));
+    VkResult r = beyondMemory(mr.size, ai.memoryTypeIndex) ? VK_ERROR_OUT_OF_DEVICE_MEMORY
+                                                           : vkAllocateMemory(dev, &ai, nullptr, &b->memory);
+    if (r == VK_SUCCESS) r = vkBindBufferMemory(dev, b->buffer, b->memory, 0);
+    if (r == VK_SUCCESS && host) r = vkMapMemory(dev, b->memory, 0, VK_WHOLE_SIZE, 0, &b->mapped);
+    if (r != VK_SUCCESS) return refuse(r, mr.size);
     setName(dev, setObjectName, VK_OBJECT_TYPE_BUFFER, uint64_t(b->buffer), d.label);
     return b;
 }
