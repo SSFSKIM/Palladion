@@ -94,6 +94,9 @@ def inside_frame(scene, name):
         drawn = ({named(m.get_fill_color())} if fill else set()) | ({named(m.get_stroke_color())} if stroke else set())
         if None in drawn:
             raise SystemExit(f"{name}: a member wears a colour that is not registered")
+        if m.cap_style != manim.CapStyleType.AUTO or m.joint_type != manim.LineJointType.AUTO:
+            # the release's one drawing state would carry it to later strokes, frame after frame
+            raise SystemExit(f"{name}: a member has a cap or joint style of its own")
         box = measure.ink_box(m.get_subpaths(), filled=fill, stroke_width=m.get_stroke_width() * 0.01 if stroke else 0.0)
         if drawn and (box[0] < -config.frame_width / 2 + gap or box[2] > config.frame_width / 2 - gap
                       or box[1] < -4 + gap or box[3] > 4 - gap):
@@ -188,7 +191,7 @@ def compare(case):
             d = measure.worst(a, b)
             if d > worst:
                 worst, where = d, (k, q.get("name", q["colour"]))
-            if "level" in q and abs(b["level"] - q["level"]) > 1:
+            if "level" in q and (b["level"] is None or abs(b["level"] - q["level"]) > 1):
                 raise SystemExit(f"{case['scene']}: {q.get('name')} reads {b['level']}, registered {q['level']} +- 1")
     return worst, where, misses, n
 

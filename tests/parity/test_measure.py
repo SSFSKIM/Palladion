@@ -140,6 +140,11 @@ def test_level_is_read_from_the_interior_not_from_the_brightest_pixel():
     stroke = blank()  # a stroke with rows it only partly covers: they are not its interior
     paint_rect(stroke, 300.0, 300.4, 500.0, 304.6, (255, 255, 255), opacity=0.5)
     assert measure.read(stroke, "white")["level"] == 128
+    hair = blank()  # a thin diagonal: no pixel has ink all around it, so the box is read and the level is not
+    for i in range(40):
+        hair[300 + i, 300 + i:302 + i] = 128
+    got = measure.read(hair, "white")
+    assert got["level"] is None and got["width"] == pytest.approx(41 * PX) and got["height"] == pytest.approx(40 * PX)
 
 
 def test_a_shape_moved_by_exactly_one_pixel_agrees_wherever_it_is():

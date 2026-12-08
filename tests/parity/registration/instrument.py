@@ -27,8 +27,14 @@ shapes is recorded as no shape (A3 leaves those to the eye). A `Transform`'s in-
 is exactly defined, and its members stay shapes, when one of its start and target is the
 other moved, turned, stretched or sheared (an affine image) and the points travel
 straight or about given centres, or when one is the other moved, turned and scaled and
-the points travel on arcs; with any other path function, or before a member of a
-`Succession` has begun, nothing is assumed.
+the points travel on arcs, in both cases turning about the axis out of the frame; with
+any other path function, or before a member of a `Succession` has begun, nothing is
+assumed.
+
+The release keeps one Cairo drawing state for a whole scene, and a path with a cap or
+joint style of its own leaves that style to every later stroke that has none. `plain`
+reports whether a scene draws such a path; if it does, `raster` draws every frame as the
+release would, so that the state a frame is drawn in is the release's.
 
 The boundary is the driver's sandbox, which holds for this process and whatever it
 starts: no network, and no write outside the run's own directory. Disabling sockets and
@@ -138,7 +144,8 @@ class Done(Exception):
 scene = cls()
 renderer = scene.renderer
 draw, play, save_static = renderer.update_frame, renderer.play, renderer.save_static_frame_data
-state = {"k": 0, "rows": 0, "static": False, "verdicts": {}}
+state = {"k": 0, "rows": 0, "static": False, "verdicts": {}, "styled": False}
+EVERY = bool((REQUEST or {}).get("every"))
 
 
 def frozen():
@@ -151,7 +158,7 @@ def frozen():
 def update_frame(scene_, mobjects=None, **kwargs):
     """Rasterise only what a reading needs, and then exactly as the release does: the
     static image at a play's start, a wait's one frame, and the frames asked for."""
-    if MODE == "raster" and (state["static"] or state["k"] in wanted or frozen()):
+    if MODE == "raster" and (EVERY or state["static"] or state["k"] in wanted or frozen()):
         draw(scene_, mobjects, **kwargs)
 
 
@@ -206,9 +213,17 @@ def exact(a):
     start, target = getattr(a, "starting_mobject", None), getattr(a, "target_copy", None)
     path = getattr(a, "path_func", None)
     where = (getattr(path, "__module__", ""), getattr(path, "__qualname__", ""))
-    if where in (("manim.utils.bezier", "interpolate"), ("manim.utils.paths", "path_along_circles.<locals>.path")):
+    axis = np.asarray(getattr(a, "path_arc_axis", manim.OUT), dtype=float).reshape(-1)
+    flat = len(axis) == 3 and abs(axis[0]) < 1e-9 and abs(axis[1]) < 1e-9  # turning in the frame's plane
+    if where == ("manim.utils.bezier", "interpolate"):
+        similarity = False
+    elif where == ("manim.utils.paths", "path_along_circles.<locals>.path"):
+        if not flat or np.ndim(getattr(a, "path_arc_centers", None)) != 1:  # one centre for every point
+            return False
         similarity = False
     elif where == ("manim.utils.paths", "path_along_arc.<locals>.path"):
+        if not flat:
+            return False
         similarity = True
     else:
         return False
@@ -228,10 +243,10 @@ def morphing():
         pending.extend(getattr(a, "animations", None) or [])
         if not isinstance(a, manim.Transform) or getattr(a, "starting_mobject", None) is None:
             continue
-        known = state["verdicts"].get(id(a))
-        if known is None or known[0] is not a:
-            known = state["verdicts"][id(a)] = (a, exact(a))
-        if not known[1]:
+        known = state["verdicts"].get(id(a))  # one verdict for each time the animation begins
+        if known is None or known[0] is not a or known[1] is not a.starting_mobject:
+            known = state["verdicts"][id(a)] = (a, a.starting_mobject, exact(a))
+        if not known[2]:
             out.update(id(m) for m in a.mobject.get_family())
     return out
 
@@ -239,6 +254,8 @@ def morphing():
 def record(k, held):
     found, morph = [], morphing()
     for i, m in enumerate(members()):
+        if m.cap_style != manim.CapStyleType.AUTO or m.joint_type != manim.LineJointType.AUTO:
+            state["styled"] = True
         shape = type(m).__name__ in SHAPES and type(m).__module__.startswith("manim.") and id(m) not in morph
         fill_op, stroke_op, width = float(m.get_fill_opacity()), float(m.get_stroke_opacity()), float(m.get_stroke_width())
         fill = solid(m.get_fill_colors()) if fill_op > 0 else None
@@ -307,4 +324,5 @@ else:
     np.savez_compressed(OUT, rows=np.concatenate(rows) if rows else np.zeros((0, 17)),
                         stamps=np.array(stamps, dtype=float).reshape(-1, 6),
                         plays=np.array(plays, dtype=float).reshape(-1, 4), end=state["k"],
-                        seed=-1 if scene.random_seed is None else int(scene.random_seed))
+                        seed=-1 if scene.random_seed is None else int(scene.random_seed),
+                        styled=state["styled"])

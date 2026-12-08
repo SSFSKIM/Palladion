@@ -33,11 +33,11 @@ A quantity is the ink of one colour over a known background, optionally inside a
   box        centre and size from the four edges, in units. Ink narrower than
              `MIN_EXTENT` pixels either way has no reading.
   level      the median code, in the colour's brightest channel, over the ink's
-             interior: the pixels that hold ink and whose eight neighbours all hold ink
-             (all the ink where it is too thin to have such pixels). What "a white shape
-             at half opacity reads 128" is read from. The interior is chosen by place,
-             never by brightness: one pixel at the right code must not pass a shape
-             that is wrong.
+             interior: the pixels that hold ink and whose eight neighbours all hold ink.
+             What "a white shape at half opacity reads 128" is read from. The interior
+             is chosen by place, never by brightness: one pixel at the right code must
+             not pass a shape that is wrong. Ink too thin to have an interior has no
+             level (None): its pixels are mostly edge.
 
 Agreement (A3): two readings of the same registered frame agree when centre x, centre y,
 width and height each differ by at most one pixel, `PIXEL` units (with an allowance for
@@ -92,7 +92,7 @@ def read(frame: np.ndarray, colour, window=None, background=BLACK) -> dict | Non
 
     `window` is (x0, y0, x1, y1) in units, any two opposite corners; only pixels whose
     centres lie inside it are read. Returns x, y (centre), width, height in units,
-    plateau in [0, 1] and level in codes.
+    plateau in [0, 1] and level in codes (None where the ink has no interior).
     """
     a = coverage(frame, colour, background)
     ox = oy = 0
@@ -124,14 +124,14 @@ def read(frame: np.ndarray, colour, window=None, background=BLACK) -> dict | Non
     for dy in (0, 1, 2):
         for dx in (0, 1, 2):
             inner &= ink[dy:dy + h, dx:dx + w]
-    codes = frame[oy:oy + h, ox:ox + w, ch][inner if inner.any() else n > FLOOR]
+    codes = frame[oy:oy + h, ox:ox + w, ch][inner]
     return {
         "x": ((left + right) / 2 - WIDTH / 2) * PIXEL,
         "y": (HEIGHT / 2 - (top + bottom) / 2) * PIXEL,
         "width": (right - left) * PIXEL,
         "height": (bottom - top) * PIXEL,
         "plateau": plateau,
-        "level": float(np.median(codes)),
+        "level": float(np.median(codes)) if codes.size else None,
     }
 
 

@@ -421,7 +421,9 @@ def main() -> None:
                         outcome = "rejected: " + why_not(plain, fp, fs, found)
                     else:
                         request = {"frames": {str(k): [{"colour": q["colour"], "window": q["window"]}
-                                                       for q in found[k]] for k in picks}}
+                                                       for q in found[k]] for k in picks},
+                                   "every": bool(plain["styled"])}  # see instrument.py: the drawing state
+                        tally["of them, scenes rasterised at every frame"] += int(bool(plain["styled"]))
                         fail = run("raster", scratch, box, work, media, s["file"], s["name"], box / "raster.json",
                                    request=request, log=run_root / "raster.log")
                         if fail is None and not produced(box / "raster.json"):
@@ -482,8 +484,10 @@ def main() -> None:
     print("accepted", len(accepted), "of", tally["candidates run"], "candidates run;",
           "videos with no candidate", tally["videos with no candidate"])
     for k, n in sorted(tally.items()):
-        if k not in ("candidates run", "videos with no candidate"):
+        if k not in ("candidates run", "videos with no candidate", "of them, scenes rasterised at every frame"):
             print(f"  {k}: {n}")
+    print("candidates rasterised at every frame (a path with a cap or joint style of its own):",
+          tally["of them, scenes rasterised at every frame"])
     print("scenes from the twelve", sum(1 for a in accepted if a["video"] in twelve),
           "; frames", sum(len(a["frames"]) for a in accepted), "; quantities", readings_n,
           f"; largest distance of Manim's reading from its geometry {worst:.3f} px")
