@@ -13,7 +13,7 @@ import pytest
 
 from palladion.animation import FadeIn, SpringTo
 from palladion.core import Path as CorePath
-from palladion.mobject import Mobject
+from palladion.mobject import Mobject, RecordedBoxes, using_measure_provider
 from palladion.rate import smooth
 from palladion.timeline import Hold, Parallel, Scene, Sequential, Wait
 from palladion_materializer.blobstore.local import BlobStore
@@ -204,7 +204,9 @@ def test_the_fixture_scene_builds_with_its_cues_as_constants(pld_ir) -> None:
         narr,
         Sequential(FadeIn(eq, key="eq_in"), Wait(0.5), FadeIn(label, key="label_in").at(curve), Hold(),
                    SpringTo(eq, (3, 2), stiffness=120, damping=18, key="spring").at(strips)))
-    p = pld_ir.build(s)
+    # Until K9 wires the daemon's measure, typeset sizes come from recorded boxes (em).
+    with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 3.0, 0.75))):
+        p = pld_ir.build(s)
     assert p.returncode == 0, p.stderr
     got = by_label(pld_ir.spans())
     words = json.loads((FIXTURE / "riemann.lock" / "assets" / "narr" / "seg1.json").read_text())["speech"]["words"]

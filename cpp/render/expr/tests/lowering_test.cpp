@@ -47,7 +47,7 @@ TEST(LoweringTable, TapeOpcodesAreDistinct) {
   std::set<int> seen;
   for (const LowerRow& r : lowering_table()) {
     if (r.tape == TapeOp::None) continue;
-    if (r.op == ExprOp::RuntimeInput) continue;  // Time and RuntimeInput are both leaves
+    if (r.op == ExprOp::RuntimeInput || r.op == ExprOp::Read) continue;  // Time, RuntimeInput and Read are leaves
     EXPECT_TRUE(seen.insert(static_cast<int>(r.tape)).second) << r.name;
   }
   for (TapeOp t : {TapeOp::Mov, TapeOp::LoopEnd, TapeOp::Out}) EXPECT_FALSE(seen.count(static_cast<int>(t)));
@@ -67,6 +67,19 @@ TEST(Lowering, EveryReferenceExpressionLowers) {
     const Lowered l = must_lower(e);
     EXPECT_EQ(l.scopes.size() > 1, e.tagged("loop")) << e.id;
   }
+}
+
+// A Read leaf is in the schema before its lowering lands: lowering refuses it rather
+// than compiling a kernel that would read a leaf no producer fills.
+TEST(Lowering, RefusesAReadLeafUntilItLowers) {
+  pe::Graph g;
+  pe::ExprNode read;
+  read.op = ExprOp::Read;
+  read.index = 0;
+  g.nodes.push_back(read);
+  std::string err;
+  EXPECT_FALSE(lower(g, std::vector<std::uint32_t>{0, 0, 0}, 1, err));
+  EXPECT_NE(err.find("Read"), std::string::npos) << err;
 }
 
 TEST(Lowering, LoopsAreScopesNotCopies) {

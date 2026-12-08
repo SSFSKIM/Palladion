@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from palladion.core.properties import UNSET
 from palladion.ir import schema_fb as fb
-from palladion.mobject.handle import Mobject, node_of
+from palladion.mobject.handle import Mobject, family_nodes
 from palladion.rate import smooth
 from palladion.timeline.animation import Animation
 
@@ -18,12 +18,11 @@ class FadeIn(Animation):
     def __init__(self, *mobjects: Mobject, run_time=1.0, rate_func=smooth, key: str | None = None):
         if not mobjects:
             raise TypeError("FadeIn takes at least one mobject")
-        for m in mobjects:
-            node_of(m, "FadeIn")
+        family_nodes(mobjects, "FadeIn")
         super().__init__(*mobjects, run_time=run_time, rate_func=rate_func, key=key)
 
     def introduces(self):
-        return [m.node for m in self.mobjects]
+        return self.subjects()
 
     def emit(self, compiler, interval) -> None:
         for m in self.introduces():

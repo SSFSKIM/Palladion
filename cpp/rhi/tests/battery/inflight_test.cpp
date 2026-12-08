@@ -52,7 +52,7 @@ Frames render(Device& d, const Config& cfg) {
     BindGroupLayout* ls[] = {lg, lp};
     ComputePipelineDesc gd;
     gd.compute = {mod, "csGeometry"};
-    gd.bindGroupLayouts = std::span<BindGroupLayout* const>(ls, 1);
+    gd.bindGroupLayouts = ls;  // every entry point's Metal code declares both groups
     ComputePipeline* geometry = keep(d.createComputePipeline(gd));
     ComputePipelineDesc pd;
     pd.compute = {mod, "csPost"};
@@ -64,6 +64,7 @@ Frames render(Device& d, const Config& cfg) {
     RenderPipelineDesc rd;
     rd.vertex = {mod, "vsTri"};
     rd.fragment = {mod, "fsTri"};
+    rd.bindGroupLayouts = ls;
     rd.vertexBuffers = vl;
     rd.colorTargets = ct;
     rd.sampleCount = 4;
@@ -323,11 +324,11 @@ TEST_F(CopyQueue, ALayoutChangeWaitsForTheOtherQueuesReads) {
     BindGroupLayout* li = createBindGroupLayout(d, src, 2);
     BindGroupLayout* ls = createBindGroupLayout(d, src, 3);
     ShaderModule* mod = createShaderModule(d, src);
-    auto pipe = [&](const char* entry, uint32_t n) {
-        BindGroupLayout* layouts[] = {lf, lc, li, ls};
+    auto pipe = [&](const char* entry) {
+        BindGroupLayout* layouts[] = {lf, lc, li, ls};  // every entry point's Metal code declares all four groups
         ComputePipelineDesc p;
         p.compute = {mod, entry};
-        p.bindGroupLayouts = std::span<BindGroupLayout* const>(layouts, n);
+        p.bindGroupLayouts = layouts;
         p.label = entry;
         return d.createComputePipeline(p);
     };
@@ -341,8 +342,8 @@ TEST_F(CopyQueue, ALayoutChangeWaitsForTheOtherQueuesReads) {
     const BindGroupEntry es[] = {bindTexture(0, t), bindBuffer(1, o)};
     BindGroup* gi = d.createBindGroup({li, ei, "image"});
     BindGroup* gs = d.createBindGroup({ls, es, "sample"});
-    ComputePipeline* write = pipe("csImage", 3);
-    ComputePipeline* sample = pipe("csSampleImage", 4);
+    ComputePipeline* write = pipe("csImage");
+    ComputePipeline* sample = pipe("csSampleImage");
     ASSERT_TRUE(gi && gs && write && sample);
     auto run = [&](CommandEncoder* enc, ComputePipeline* p, uint32_t index, BindGroup* g) {
         BindGroup* groups[] = {g};
