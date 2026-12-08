@@ -32,7 +32,7 @@ while [ $# -gt 0 ]; do
   case "$1" in -o|-p|-l|-i|-F|-J|-b|-c|-E|-S|-W) shift 2 ;; -*) shift ;; *) break ;; esac
 done
 shift
-unset PALLADION_BLOB_ROOT PALLADION_HOME XDG_DATA_HOME
+unset PALLADION_BLOB_ROOT PALLADION_HOME PALLADION_DEPS XDG_DATA_HOME
 export HOME="$FAKE_REMOTE_HOME"
 cd "$HOME" && exec bash -c "$*"
 """

@@ -356,7 +356,10 @@ def missing_prerequisites(root: Path, which=shutil.which, run=subprocess.run) ->
     if not rustup:
         out.append(f"rustup with Rust {channel} (https://rustup.rs, then `rustup toolchain install {channel}`)")
     else:
-        listed = run([rustup, "toolchain", "list"], capture_output=True, text=True).stdout.split("\n")
+        # from outside the checkout and with auto-install off: rustup would otherwise install
+        # the pinned toolchain itself, which this check leaves to whoever runs it
+        listed = run([rustup, "toolchain", "list"], capture_output=True, text=True, cwd="/",
+                     env={**os.environ, "RUSTUP_AUTO_INSTALL": "0"}).stdout.split("\n")
         if not any(line.split()[:1] and line.split()[0].startswith(f"{channel}-") for line in listed):
             out.append(f"Rust {channel}, which rust-toolchain.toml pins (`rustup toolchain install {channel}`)")
     return out

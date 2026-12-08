@@ -356,7 +356,10 @@ def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path,
     log(f"\n{ARTIFACTS}{size}\n")  # on a line of its own, whatever the job's last output was
     if why := over_cap(size):
         status, reason = "fail", f"{reason}; {why}" if reason else why
-        shutil.rmtree(d / "artifacts", ignore_errors=True)  # nothing uploads them (CI) or copies them
+        rejected = d / "artifacts.over-cap"  # out of the tree CI uploads before anything can fail
+        shutil.rmtree(rejected, ignore_errors=True)
+        os.replace(d / "artifacts", rejected)
+        shutil.rmtree(rejected, ignore_errors=True)
         (d / "artifacts").mkdir()
     return status, reason
 
@@ -680,16 +683,16 @@ class Machine:
             startup.cancel()
             killer.cancel()
         art = d / "artifacts"
-        shutil.rmtree(art, ignore_errors=True)
-        art.mkdir(parents=True)
         if size is None:  # the node ended before its machine measured them: nothing to fetch
             return ("fail", f"remote exit {rc}") if rc else ("fail", "the machine did not report the artifacts' size")
         if why := over_cap(size):  # the machine failed the node for it too
             return "fail", why
         try:
+            shutil.rmtree(art, ignore_errors=True)
+            art.mkdir(parents=True)
             r = bounded(["rsync", "-a", "-e", " ".join(SSH), f"{self.ssh}:{remote}/artifacts/", f"{art}/"],
                         TRANSFER_TIMEOUT + size / 1e6)  # as the blob sends: 1 s per MB on top
-            err = r.stderr.strip() if r.returncode else ""
+            err = (r.stderr.strip() or f"rsync exit {r.returncode}") if r.returncode else ""
         except OSError as e:
             err = str(e)
         if rc != 0:
@@ -951,7 +954,8 @@ def cmd_run(a) -> int:
             report(n)
     threads = [threading.Thread(target=worker, args=(k, m), daemon=True) for k, m in machines.items()]
     live = None
-    remote = sorted({m.ssh for m in machines.values() if m.ssh})
+    remote = sorted({machine_of[k] for k, n in nodes.items()  # machines with work left in this run
+                     if n.status == "pending" and machine_of[k] not in (None, "local")})
     if remote:  # its syncs own ~/c1/<worktree> on those machines until it ends
         holder_text = " ".join(["run", run_id, *remote])
         live = on.take_live(holder_text, wait=False)
@@ -1093,6 +1097,8 @@ def render_workflow(cfg: Config) -> str:
             "        with:",
             "          ref: ${{ github.event.pull_request.head.sha || github.sha }}",
             *cache_steps(),
+            "      # bootstrap checks for the Rust rust-toolchain.toml pins and installs none",
+            "      - run: rustup toolchain install --profile minimal \"$(sed -n 's/^channel = \"\\(.*\\)\"$/\\1/p' rust-toolchain.toml)\"",
             "      - run: tools/bootstrap",
             f"      - run: tools/gate run premerge --host {h} --as {h} --skip-consumers --no-remote"
             " --run-dir \"$RUNNER_TEMP/gate\"",
