@@ -133,6 +133,10 @@ class GpuResolve {
   GpuOutput record(rhi::CommandEncoder& enc, uint32_t slot, std::span<const StripBuffer* const> steps,
                    bool entity = false);
 
+  // Throws what record would throw for these steps (but a slot out of range), recording nothing,
+  // so a caller can refuse a frame before it records any of it.
+  void check(std::span<const StripBuffer* const> steps, bool entity = false) const;
+
   uint32_t slots() const;
 
  private:

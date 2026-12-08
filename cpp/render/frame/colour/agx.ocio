@@ -1,0 +1,82 @@
+# Palladion's AgX view (C1 FD10), written from OpenColorIO's own transform types. The inset and
+# outset matrices and the log2 range are numbers from Filament's filament/src/ToneMapper.cpp
+# (Apache-2.0; NOTICE.md beside this file), which applies them in linear Rec.2020; the contrast
+# curve is agx_contrast.spi1d, which make_agx_contrast.py writes from Filament's polynomial fit.
+# Nothing here comes from sobotka/AgX, EaryChow/AgX, EaryChow/AgX_LUT_Gen or Blender. It is not
+# Blender's "AgX Base sRGB": no luminance compensation, and the curve is a fit.
+#
+# Scene reference: linear, Rec.709 primaries, D65. Display reference: linear, Rec.709 primaries.
+# Replacing this file (and its table) changes the view without a code change; the frame pipeline
+# bakes the view from it at build time and its bytes enter the colour configuration hash.
+ocio_profile_version: 2.1
+
+name: palladion-agx
+description: Palladion's AgX view from Filament's numbers (see NOTICE.md)
+search_path: "."
+
+roles:
+  default: Linear Rec.709 (sRGB)
+  scene_linear: Linear Rec.709 (sRGB)
+  data: Raw
+
+file_rules:
+  - !<Rule> {name: Default, colorspace: default}
+
+displays:
+  sRGB - Display:
+    - !<View> {name: AgX, view_transform: AgX, display_colorspace: sRGB - Display}
+
+view_transforms:
+  - !<ViewTransform>
+    name: AgX
+    from_scene_reference: !<GroupTransform>
+      children:
+        # Linear Rec.709 to linear Rec.2020 (both D65), from the primaries' chromaticities.
+        - !<MatrixTransform> {matrix: [0.627403895934699, 0.3292830383778838, 0.043313065687417183, 0,
+                                       0.069097289358232, 0.9195403950754588, 0.011362315566309173, 0,
+                                       0.016391438875150224, 0.08801330787722578, 0.8955952532476239, 0,
+                                       0, 0, 0, 1]}
+        - !<RangeTransform> {min_in_value: 0, min_out_value: 0}
+        # Filament's AgXInsetMatrix, as it applies it (its constructor lists columns).
+        - !<MatrixTransform> {matrix: [0.856627153315983, 0.0951212405381588, 0.0482516061458583, 0,
+                                       0.137318972929847, 0.761241990602591, 0.101439036467562, 0,
+                                       0.11189821299995, 0.0767994186031903, 0.811302368396859, 0,
+                                       0, 0, 0, 1]}
+        - !<RangeTransform> {min_in_value: 1e-10, min_out_value: 1e-10}
+        - !<LogTransform> {base: 2}
+        # Filament's AgxMinEv and AgxMaxEv onto [0, 1], clamped.
+        - !<RangeTransform> {min_in_value: -12.47393, max_in_value: 4.026069, min_out_value: 0, max_out_value: 1}
+        - !<FileTransform> {src: agx_contrast.spi1d, interpolation: linear}
+        # Filament's AgXOutsetMatrix, the inverse of its AgXOutsetMatrixInv as it applies it.
+        - !<MatrixTransform> {matrix: [0.899796955911611, 0.0871996192028351, 0.013003424885555, 0,
+                                       0.11142098895748, 0.875575586156966, 0.0130034248855548, 0,
+                                       0.11142098895748, 0.0871996192028349, 0.801379391839686, 0,
+                                       0, 0, 0, 1], direction: inverse}
+        - !<RangeTransform> {min_in_value: 0, min_out_value: 0}
+        - !<ExponentTransform> {value: [2.2, 2.2, 2.2, 1]}
+        # Back to linear Rec.709 for the display.
+        - !<MatrixTransform> {matrix: [0.627403895934699, 0.3292830383778838, 0.043313065687417183, 0,
+                                       0.069097289358232, 0.9195403950754588, 0.011362315566309173, 0,
+                                       0.016391438875150224, 0.08801330787722578, 0.8955952532476239, 0,
+                                       0, 0, 0, 1], direction: inverse}
+
+colorspaces:
+  - !<ColorSpace>
+    name: Linear Rec.709 (sRGB)
+    family: Scene-linear
+    encoding: scene-linear
+    description: Scene-linear, Rec.709 primaries, D65 (the scene reference)
+
+  - !<ColorSpace>
+    name: Raw
+    isdata: true
+
+display_colorspaces:
+  - !<ColorSpace>
+    name: sRGB - Display
+    encoding: sdr-video
+    description: The sRGB transfer function over Rec.709 primaries, clamped to [0, 1]
+    from_display_reference: !<GroupTransform>
+      children:
+        - !<RangeTransform> {min_in_value: 0, max_in_value: 1, min_out_value: 0, max_out_value: 1}
+        - !<ExponentWithLinearTransform> {gamma: 2.4, offset: 0.055, direction: inverse}

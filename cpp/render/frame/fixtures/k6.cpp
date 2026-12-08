@@ -15,6 +15,9 @@
 //  k6-grey-card                   an 18% grey card lit head-on by a directional light of 1000 lux at
 //                                 EV100 6 over a black background: its radiance by the shading model of
 //                                 palladion/render/tier1/tier1.h, written out here from the formula.
+//  k6-half-white-over-*-agx,      both half-opacity fixtures under the production views (K6.b): code
+//  k6-half-white-over-*-aces21    128 over the background and over the unlit surface, the surface
+//                                 tone-mapped by OpenColorIO's CPU processor (tone_map()).
 #include <cmath>
 
 #include "palladion/reference/closedform_kit.h"
@@ -40,7 +43,7 @@ Expectation blank() {
   return e;
 }
 
-ToneMap tm_of(const Scene& s) { return tone_map(kView, s.snapshot().view->exposure_ev100); }
+ToneMap tm_of(const Scene& s, const char* view = kView) { return tone_map(view, s.snapshot().view->exposure_ev100); }
 
 // One pixel whose four samples share `sample`, under `overlay`.
 Rgb pixel(const Sample& sample, const Overlay& overlay, const ToneMap& tm) {
@@ -50,14 +53,14 @@ Rgb pixel(const Sample& sample, const Overlay& overlay, const ToneMap& tm) {
 const Overlay kHalfWhite = kit::solid_overlay(kWhite, 0.5, 1.0, std::vector<bool>(kSamples, true));
 constexpr std::uint32_t kOverlayEntity = 50;
 
-Built half_white(bool surface) {
+Built half_white(bool surface, const char* view = kView) {
   Scene s(W, H, 1);
   const PixelRect left{0, 0, W / 2.0, double(H)}, full{0, 0, double(W), double(H)};
   if (surface) s.draw(s.quad_mesh(left, 5.0), 1, RadiometricDomain::SceneReferred, false, kBlack, 1, kBlack);
   s.overlay_rect(0, full, kWhite, 0.5, kOverlayEntity);
   Built b;
-  s.finish(b, kView, kSamples);
-  const ToneMap tm = tm_of(s);
+  s.finish(b, view, kSamples);
+  const ToneMap tm = tm_of(s, view);
   const Rgb over_surface = pixel(kit::composite({{false, kBlack, 1}}, kBlack), kHalfWhite, tm);
   const Rgb over_background = pixel(kit::composite({}, kBlack), kHalfWhite, tm);
   b.expect = blank();
@@ -141,6 +144,14 @@ const Registrar kHalfSurface{{"k6-half-white-over-surface", "the same over an un
 const Registrar kPartial{{"k6-partial-coverage", "radiance 4 at coverage 0.5 over the grey background and over a black wall",
                           partial_coverage}};
 const Registrar kGreyCard{{"k6-grey-card", "an 18% grey card at 1000 lux, EV100 6", grey_card}};
+const Registrar kHalfBgAgx{{"k6-half-white-over-background-agx", "k6-half-white-over-background under AgX",
+                            [] { return half_white(false, "AgX"); }}};
+const Registrar kHalfSurfaceAgx{{"k6-half-white-over-surface-agx", "k6-half-white-over-surface under AgX",
+                                 [] { return half_white(true, "AgX"); }}};
+const Registrar kHalfBgAces{{"k6-half-white-over-background-aces21", "k6-half-white-over-background under ACES 2.1",
+                             [] { return half_white(false, "ACES 2.1"); }}};
+const Registrar kHalfSurfaceAces{{"k6-half-white-over-surface-aces21", "k6-half-white-over-surface under ACES 2.1",
+                                  [] { return half_white(true, "ACES 2.1"); }}};
 
 }  // namespace
 }  // namespace palladion::reference::closedform

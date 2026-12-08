@@ -29,7 +29,7 @@ PlotBreaks plot_breaks(const Program& program, double t0, double t1, const Box& 
     const PlotPiece r = stack.back();
     stack.pop_back();
     params[0] = Interval::of(r.t0, r.t1);
-    program.evaluate(Box{context.time, context.inputs, params}, values);
+    program.evaluate(Box{context.time, context.inputs, params, context.reads}, values);
     ++evaluations;
     bool undefined = false, marked = false;
     for (const Interval& v : values) {

@@ -12,7 +12,8 @@
 // --lock-fd names the starter's locked descriptor of the start lock, held until then;
 // --idle-exit (default 3600, 0 for never) ends a daemon nobody has used for that long;
 // --test-jobs adds the test-only jobs, and --test-delay-listen waits that many seconds
-// before binding (a slow start, for the start lock's tests). --print-build-id prints the
+// before binding (a slow start, for the start lock's tests), saying so on stderr with its
+// pid first. --print-build-id prints the
 // engine build id (build_id.h).
 #include <fcntl.h>
 #include <spawn.h>
@@ -201,7 +202,11 @@ int main(int argc, char** argv) {
     return 0;
   }
 
-  if (delay_listen > 0) std::this_thread::sleep_for(std::chrono::seconds(delay_listen));
+  if (delay_listen > 0) {
+    std::fprintf(stderr, "palladiond[%d]: waiting %ld s before it listens (--test-delay-listen)\n",
+                 static_cast<int>(::getpid()), delay_listen);
+    std::this_thread::sleep_for(std::chrono::seconds(delay_listen));
+  }
 
   JobRegistry registry;
   try {

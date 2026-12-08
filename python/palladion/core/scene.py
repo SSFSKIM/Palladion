@@ -8,11 +8,13 @@ baked result are the build's.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import os
 import struct
 import re
 import sys
+from collections.abc import Callable, Mapping
 from fractions import Fraction
 from pathlib import Path as FsPath
 
@@ -20,7 +22,7 @@ import flatbuffers
 import numpy as np
 
 from palladion import ir
-from palladion.expr import Expr, Graph, call_site, lift, runtime_input
+from palladion.expr import Expr, Graph, call_site, lift, runtime_input, trace
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 
@@ -55,7 +57,10 @@ class Scene:
         self._inputs: list[tuple[str, float, float, float, str]] = []
         self._input_owner = object()  # identifies this scene's runtime-input slots
         self._blobs: dict[bytes, tuple[int, str]] = {}
+        self._compiling = False
+        self._broken: str | None = None  # why a failed compiling() left the scene unusable
         self._narrations: list[tuple[bytes, T.Interval, int, str | None]] = []
+        self._layout_poses: list[N.LayoutPose] = []
 
     @property
     def frame_rate(self) -> Fraction:
@@ -91,13 +96,14 @@ class Scene:
         self._blobs[digest] = (int(size), role)
 
     def narration(self, sha256: str, *, size: int, duration_flicks: int, key: str | None = None,
-                  label: str = "") -> T.Interval:
+                  label: str = "", site=None) -> T.Interval:
         """A narration's audio on the timeline (package.fbs `NarrationClip`): names the blob
         (role "narration") and returns the leaf it plays from, fixed at `duration_flicks` (the
         audio's exact length, in Flicks as the lock entry's `media.duration_flicks` gives it)
         rounded up to the frame grid; place it like any interval. Pin a word at
         `offset_flicks` into the audio with `constrain(leaf.start, item.start, lo=o, hi=o)`,
         `o = scene.frame_offset(offset_flicks)` (a `Flicks`, so `constrain` reads it as such)."""
+        site = T.site_of(site)  # checked before anything changes
         duration = duration_flicks
         if isinstance(duration, bool) or not isinstance(duration, int) or duration <= 0:
             raise ValueError(f"a narration's duration_flicks is a positive whole number of Flicks, got {duration!r}")
@@ -107,7 +113,7 @@ class Scene:
         self.blob(sha256, size=size, role="narration")
         f = self.frame
         length = -(-duration // f) * f
-        iv = T.make_interval(T.Flicks(length), label=label or (key or "narration"), frame=f)
+        iv = T.make_interval(T.Flicks(length), label=label or (key or "narration"), frame=f, site=site)
         self._intervals.append(iv)
         self._narrations.append((bytes.fromhex(sha256), iv, duration, key))
         return iv
@@ -120,16 +126,19 @@ class Scene:
         return T.Flicks((2 * int(offset_flicks) + f) // (2 * f) * f)
 
     # -- time ------------------------------------------------------------------
-    def beat(self, duration=None, *, min=None, max=None, weight: float = 1.0, label: str = "") -> T.Interval:
+    def beat(self, duration=None, *, min=None, max=None, weight: float = 1.0, label: str = "",
+             site=None) -> T.Interval:
         """An interval of `duration` seconds. Fixed when that is a whole number of
         frames; otherwise free between the frames either side of it, preferring the
         exact duration. `min`/`max` replace either bound (hard, exact). `weight` is
         what a second off the preferred duration costs, relative to other beats."""
-        iv = T.make_interval(duration, min=min, max=max, weight=weight, label=label, frame=self.frame)
+        iv = T.make_interval(duration, min=min, max=max, weight=weight, label=label, frame=self.frame,
+                             site=site)
         self._intervals.append(iv)
         return iv
 
-    def _group(self, kind: int, items, label: str) -> T.Interval:
+    def _group(self, kind: int, items, label: str, site) -> T.Interval:
+        site = T.site_of(site)  # checked before anything changes
         if len({id(it) for it in items}) != len(items):
             raise ValueError("an interval appears twice in one group")
         for it in items:
@@ -140,37 +149,174 @@ class Scene:
         for it in items:
             self._grouped.add(id(it))
         # A group's own duration has no preference: its children's set it (weight 0).
-        iv = T.make_interval(None, weight=0.0, label=label, group=kind, children=items)
+        iv = T.make_interval(None, weight=0.0, label=label, group=kind, children=items, site=site)
         self._intervals.append(iv)
         return iv
 
-    def seq(self, *items: T.Interval, label: str = "") -> T.Interval:
+    def seq(self, *items: T.Interval, label: str = "", site=None) -> T.Interval:
         """Runs `items` back to back. The sequence ends with the last, or later if a
         constraint holds it, and only when none of `items` can stretch to meet it."""
-        return self._group(T.SEQUENTIAL, items, label)
+        return self._group(T.SEQUENTIAL, items, label, site)
 
-    def par(self, *items: T.Interval, label: str = "") -> T.Interval:
+    def par(self, *items: T.Interval, label: str = "", site=None) -> T.Interval:
         """Starts `items` together. The group ends with the item of the latest preferred
         end (the first such), which stretches before the group holds; the others
         finish when they finish."""
-        return self._group(T.PARALLEL, items, label)
+        return self._group(T.PARALLEL, items, label, site)
 
-    def cue(self, name: str, time) -> T.Cue:
-        c = T.Cue(name, T.to_flicks(time))
+    def cue(self, name: str, time, *, site=None) -> T.Cue:
+        c = T.Cue(name, T.to_flicks(time), T.site_of(site))
         self._cues.append(c)
         return c
 
-    def constrain(self, a, b, *, lo=None, hi=None, label: str = "") -> T.Constraint:
+    def constrain(self, a, b, *, lo=None, hi=None, label: str = "", site=None) -> T.Constraint:
         """Requires `b - a` in [lo, hi] (seconds or Flicks; None is unbounded)."""
         pa, pb = (x.point if isinstance(x, T.Cue) else x for x in (a, b))
         c = T.Constraint(pa, pb, T.INT64_MIN if lo is None else T.to_flicks(lo),
-                         T.INT64_MAX if hi is None else T.to_flicks(hi), label, call_site())
+                         T.INT64_MAX if hi is None else T.to_flicks(hi), label, T.site_of(site))
         self._constraints.append(c)
         return c
+
+    # -- layout (C3 Z6) ------------------------------------------------------------
+    def layout_pose(self, container: N.Node, sets: Mapping, *, during: T.Interval, rate: Callable | None = None,
+                    site=None) -> N.LayoutPose:
+        """Declares a key pose of `container`, a Flex or a Grid, and its span (package.fbs
+        LayoutPose). From the solved end of `during` on, each node of `sets` has the members
+        given set and every other member keeps the value in force. `sets` maps a node to
+        its members, `{node: {member: value}}`: the container takes its own (as
+        `set_layout`), a child of it its item's (as `set_layout_item`), and a member given
+        None (`width=None`, `gap=None`: any value member) becomes absent. With positive length `during` is the span over
+        which the nodes the pose moves travel to their new slots, by `rate` (a function of
+        progress in [0, 1], traced, as a tween's; None is linear); with zero length the pose
+        steps. Poses apply in the order of their ends, and at one end in the order declared
+        here."""
+        site = T.site_of(site)  # checked before anything changes
+        if not isinstance(container, N._Container):
+            raise TypeError(f"a layout pose's container is a Flex or a Grid, not {type(container).__name__}")
+        if not isinstance(during, T.Interval) or not any(during is x for x in self._intervals):
+            raise ValueError("a layout pose runs during an interval of this scene")
+        if not isinstance(sets, Mapping):
+            raise TypeError(f"a layout pose's sets map a node to its members, not a {type(sets).__name__}")
+        out = []
+        for node, members in sets.items():
+            if node is container:
+                table = container.TABLE
+            elif isinstance(node, N.Node) and node.parent is container:
+                table = "LayoutItem"
+            else:
+                raise ValueError(f"a layout pose of {container.type_name} sets members of the container or of its "
+                                 f"children, and {getattr(node, 'type_name', node)!r} is neither")
+            named = N.layout_members(table, members, node, pose=True)
+            out.append((node, table, tuple(sorted(named.items(), key=lambda m: N.field_id(table, m[0])))))
+        pose = N.LayoutPose(container, during, None if rate is None else trace(rate)[0], tuple(out), site)
+        self._layout_poses.append(pose)
+        return pose
+
+    # -- transactions ------------------------------------------------------------
+    # The scene's own state a compile may change, restored by `compiling()`; the rest
+    # of its attributes are fixed at construction (tests enumerate both).
+    _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
+                 "_inputs", "_blobs", "_narrations", "_layout_poses")
+    _FIXED = ("_frame", "_frame_rate", "root", "_input_owner", "_compiling", "_broken")
+
+    @contextlib.contextmanager
+    def compiling(self, also=()):
+        """A transaction over the scene: when the block raises, the scene and every node
+        in its tree are as they were before it (nodes it attached are detached again),
+        and the exception propagates. `also` names nodes outside the tree the block may
+        change or attach (a timeline's own nodes): they and their subtrees are restored
+        the same way. Not re-entrant. If restoring itself fails, the scene is unusable:
+        `to_wire()` raises, naming that failure. Costs nothing unless used; on entry it
+        copies each node's state once."""
+        if self._compiling:
+            raise RuntimeError("Scene.compiling() is not re-entrant")
+        if self._broken:
+            raise RuntimeError(f"the scene is unusable: {self._broken}")
+        self._compiling = True
+        try:
+            saved = self._save(also)
+            try:
+                yield self
+            except BaseException as failure:
+                try:
+                    self._restore(saved)
+                except Exception as e:  # noqa: BLE001 - recorded, then the original propagates
+                    self._broken = (f"restoring it after {type(failure).__name__} in compiling() failed: "
+                                    f"{type(e).__name__}: {e}")
+                raise
+        finally:
+            self._compiling = False
+
+    @staticmethod
+    def _copied(v):
+        """A container or array copied, nested ones inside tuples included (Surface.mesh)."""
+        if isinstance(v, (list, set, dict, np.ndarray)):
+            return v.copy()
+        if isinstance(v, tuple) and any(isinstance(x, (list, set, dict, np.ndarray, tuple)) for x in v):
+            return tuple(Scene._copied(x) for x in v)
+        return v
+
+    def _save(self, also=()):
+        also = list(also)
+        scene = {}
+        for name in self._RESTORED:
+            v = getattr(self, name)
+            scene[name] = v.copy() if isinstance(v, (list, set, dict)) else v
+        # The scene's intervals, constraints and cues, and every clip, keep their identity
+        # (clips and constraints name intervals by it) and get their fields back.
+        records = [x for name in ("_intervals", "_constraints", "_cues") for x in getattr(self, name)]
+        nodes = []
+        seen = set()
+        stack = [self.root, *also]
+        while stack:
+            n = stack.pop()
+            if not isinstance(n, N.Node):
+                raise TypeError(f"compiling(also=...) takes nodes, not {type(n).__name__}")
+            if id(n) in seen:
+                continue
+            seen.add(id(n))
+            state = dict(vars(n))
+            for k, v in state.items():
+                state[k] = self._copied(v)
+            nodes.append((n, state))
+            records.extend(n._clips)
+            stack.extend(n.children)
+        fields = []
+        for x in records:
+            state = dict(vars(x))
+            for k, v in state.items():
+                state[k] = self._copied(v)
+            fields.append((x, state))
+        return scene, nodes, fields, list(also)
+
+    def _restore(self, saved) -> None:
+        scene, nodes, fields, also = saved
+        before = {id(n) for n, _ in nodes}
+        stack, walked = [self.root, *also], set()
+        while stack:  # nodes the block attached go back to having no parent
+            n = stack.pop()
+            if id(n) in walked:
+                continue
+            walked.add(id(n))
+            stack.extend(n.children)
+            if id(n) not in before and n.parent is not None and id(n.parent) in before:
+                n.parent = None
+        for n, state in nodes:
+            d = vars(n)
+            d.clear()
+            d.update(state)
+        for x, state in fields:
+            d = vars(x)
+            d.clear()
+            d.update(state)
+        for name, v in scene.items():
+            setattr(self, name, v)
 
     # -- output ------------------------------------------------------------------
     def to_wire(self) -> bytes:
         """The wire container for `pld-ir`."""
+        if self._broken:
+            raise RuntimeError(f"the scene is unusable: {self._broken}")
         return _Emitter(self).emit()
 
     def write_wire(self, path) -> None:
@@ -329,30 +475,11 @@ class _Emitter:
             fb.EquationAddStyle(b, style)
             fb.EquationAddEngine(b, n.engine)
             return fb.NodeKind.Equation, fb.EquationEnd(b)
-        if isinstance(n, N.Flex):
-            gt, gap = self.value(n.gap)
-            pt, pad = self.value(n.padding)
-            fb.FlexContainerStart(b)
-            fb.FlexContainerAddDirection(b, n.direction)
-            fb.FlexContainerAddWrap(b, n.wrap)
-            fb.FlexContainerAddAlign(b, n.align)
-            fb.FlexContainerAddJustify(b, n.justify)
-            fb.FlexContainerAddGapType(b, gt)
-            fb.FlexContainerAddGap(b, gap)
-            fb.FlexContainerAddPaddingType(b, pt)
-            fb.FlexContainerAddPadding(b, pad)
-            return fb.NodeKind.FlexContainer, fb.FlexContainerEnd(b)
-        if isinstance(n, N.Grid):
-            ct, cg = self.value(n.column_gap)
-            rt, rg = self.value(n.row_gap)
-            fb.GridContainerStart(b)
-            fb.GridContainerAddColumns(b, n.columns)
-            fb.GridContainerAddRows(b, n.rows)
-            fb.GridContainerAddColumnGapType(b, ct)
-            fb.GridContainerAddColumnGap(b, cg)
-            fb.GridContainerAddRowGapType(b, rt)
-            fb.GridContainerAddRowGap(b, rg)
-            return fb.NodeKind.GridContainer, fb.GridContainerEnd(b)
+        if isinstance(n, N._Container):
+            # Every member the container holds; one left None (an optional member unset,
+            # a grid's unset alignment) is not written.
+            members = {name: getattr(n, name) for name in N.LAYOUT_TABLES[n.TABLE]}
+            return n.KIND, self.layout_table(n.TABLE, members)
         if isinstance(n, N.Surface):
             if n.mesh is None:
                 idx = [self.expr_index(e) for e in n.components]
@@ -422,6 +549,68 @@ class _Emitter:
             fb.Path2DAddDash(b, dash)
         return fb.NodeKind.Path2D, fb.Path2DEnd(b)
 
+    def layout_table(self, table: str, members: dict) -> int:
+        """A FlexContainer, GridContainer or LayoutItem holding `members` (as
+        `N.layout_members` gives them) in field order; a member that is None is not
+        written, so it reads as absent."""
+        b, spec = self.b, N.LAYOUT_TABLES[table]
+        order = sorted((m for m, v in members.items() if v is not None), key=lambda m: N.field_id(table, m))
+        made = {}  # nested objects first, in field order
+        for m in order:
+            kind, v = spec[m][0], members[m]
+            if kind == "value":
+                made[m] = self.value(v)
+            elif kind == "string":
+                made[m] = self.string(v)
+            elif kind == "strings":
+                made[m] = self.vector(getattr(fb, f"{table}Start{N._camel(m)}Vector"), [self.string(x) for x in v])
+            elif kind == "tracks":
+                tracks = []
+                for t in v:
+                    fb.GridTrackStart(b)
+                    fb.GridTrackAddSizing(b, N.TRACK_SIZING[t.sizing])
+                    fb.GridTrackAddValue(b, t.value)
+                    tracks.append(fb.GridTrackEnd(b))
+                made[m] = self.vector(getattr(fb, f"{table}Start{N._camel(m)}Vector"), tracks)
+        getattr(fb, f"{table}Start")(b)
+        for m in order:
+            add = getattr(fb, f"{table}Add{N._camel(m)}")
+            if spec[m][0] == "value":
+                getattr(fb, f"{table}Add{N._camel(m)}Type")(b, made[m][0])
+                add(b, made[m][1])
+            else:
+                add(b, made.get(m, members[m]))
+        return getattr(fb, f"{table}End")(b)
+
+    def layout_pose(self, p: N.LayoutPose) -> int:
+        b = self.b
+        where = f"the layout pose at {p.site[0]}:{p.site[1]}"
+        if id(p.container) not in self.node_index:
+            raise ValueError(f"{where}: its container is not in this scene")
+        if id(p.during) not in self.interval_index:
+            raise ValueError(f"{where} runs during an interval of another scene")
+        sets = []
+        for node, table, members in p.sets:
+            if not (node is p.container or node.parent is p.container):
+                raise ValueError(f"{where}: {node.type_name} is no longer a child of {p.container.type_name}")
+            state = self.layout_table(table, dict(members))
+            fields = b.CreateNumpyVector(np.asarray([N.field_id(table, m) for m, _ in members], dtype=np.uint16))
+            fb.LayoutSetStart(b)
+            fb.LayoutSetAddNode(b, self.node_index[id(node)])
+            fb.LayoutSetAddStateType(b, getattr(fb.LayoutState, table))
+            fb.LayoutSetAddState(b, state)
+            fb.LayoutSetAddFields(b, fields)
+            sets.append(fb.LayoutSetEnd(b))
+        sets_vec = self.vector(fb.LayoutPoseStartSetsVector, sets)
+        prov = self.provenance(p.site)
+        fb.LayoutPoseStart(b)
+        fb.LayoutPoseAddContainer(b, self.node_index[id(p.container)])
+        fb.LayoutPoseAddInterval(b, self.interval_index[id(p.during)])
+        fb.LayoutPoseAddRate(b, Graph.NONE if p.rate is None else self.expr_index(p.rate))
+        fb.LayoutPoseAddSets(b, sets_vec)
+        fb.LayoutPoseAddProvenance(b, prov)
+        return fb.LayoutPoseEnd(b)
+
     def style(self, st: N.TextStyle) -> int:
         b = self.b
         family = self.string(st.font_family)
@@ -443,6 +632,7 @@ class _Emitter:
         type_name = self.string(n.type_name)
         label = self.string(n.label) if n.label else None
         prov = self.provenance(n.site)
+        item = self.layout_table("LayoutItem", n.layout_item) if n.layout_item else None
         fb.NodeStart(b)
         fb.NodeAddId(b, 0)
         fb.NodeAddParent(b, parent)
@@ -457,6 +647,8 @@ class _Emitter:
         fb.NodeAddProvenance(b, prov)
         if label is not None:
             fb.NodeAddLabel(b, label)
+        if item is not None:
+            fb.NodeAddLayoutItem(b, item)
         return fb.NodeEnd(b)
 
     def property(self, pid: int, v) -> int:
@@ -509,6 +701,7 @@ class _Emitter:
             for c in n._clips:
                 tracks.setdefault((self.node_index[id(n)], c.prop.pid), []).append(c)
         track_offsets = [self.track(ni, pid, clips) for (ni, pid), clips in sorted(tracks.items())]
+        pose_offsets = [self.layout_pose(p) for p in s._layout_poses]
 
         timing = self.timing()
         cue_offsets = []
@@ -550,6 +743,7 @@ class _Emitter:
         tracks_vec = self.vector(fb.CompositionStartTracksVector, track_offsets)
         cues_vec = self.vector(fb.CompositionStartCuesVector, cue_offsets)
         clips_vec = self.vector(fb.CompositionStartNarrationsVector, clip_offsets) if clip_offsets else None
+        poses_vec = self.vector(fb.CompositionStartLayoutPosesVector, pose_offsets) if pose_offsets else None
         fb.CompositionStart(b)
         fb.CompositionAddNodes(b, nodes_vec)
         fb.CompositionAddExpr(b, expr)
@@ -561,6 +755,8 @@ class _Emitter:
         if clips_vec is not None:
             fb.CompositionAddNarrations(b, clips_vec)
         fb.CompositionAddReads(b, reads_vec)
+        if poses_vec is not None:
+            fb.CompositionAddLayoutPoses(b, poses_vec)
         composition = fb.CompositionEnd(b)
 
         inputs = []

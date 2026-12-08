@@ -9,10 +9,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <string_view>
 
 #include "palladion/ir/schema.h"
 #include "palladion/ir/snapshot.h"
@@ -76,10 +78,18 @@ struct OcioView {
   const char* input;
 };
 
+// A config is a built-in's ocio:// URI or a file in this checkout, named from its root.
 constexpr OcioView kOcioViews[] = {
     {"ACES 2.1", "ocio://cg-config-v5.0.0_aces-v2.1_ocio-v2.6", "sRGB - Display", "ACES 2.0 - SDR 100 nits (Rec.709)",
      "Linear Rec.709 (sRGB)"},
+    // The AgX config Palladion writes (K6; C1 FD10), as the frame pipeline's build reads it.
+    {"AgX", "cpp/render/frame/colour/agx.ocio", "sRGB - Display", "AgX", "Linear Rec.709 (sRGB)"},
 };
+
+std::string config_path(const char* config) {
+  if (std::string_view(config).starts_with("ocio://")) return config;
+  return (std::filesystem::path(__FILE__).parent_path() / "../../../.." / config).lexically_normal().string();
+}
 
 const OcioView* find_ocio(const std::string& name) {
   for (const OcioView& v : kOcioViews)
@@ -100,7 +110,7 @@ ToneMap tone_map(const std::string& name, float exposure_ev100) {
   // As pld-ocio-check evaluates it: float32 in and out, lossless optimisation, with the
   // environment's override of the optimisation cleared.
   unsetenv(OCIO::OCIO_OPTIMIZATION_FLAGS_ENVVAR);
-  OCIO::ConstConfigRcPtr config = OCIO::Config::CreateFromFile(v->config);
+  OCIO::ConstConfigRcPtr config = OCIO::Config::CreateFromFile(config_path(v->config).c_str());
   auto t = OCIO::DisplayViewTransform::Create();
   t->setSrc(v->input);
   t->setDisplay(v->display);

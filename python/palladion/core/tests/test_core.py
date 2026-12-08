@@ -289,3 +289,38 @@ def test_the_frame_rate_is_fixed_for_a_scenes_lifetime() -> None:
         s.frame = 1
     pkg, _ = package(s)
     assert (pkg.FrameRate().Num(), pkg.FrameRate().Den()) == (60, 1)
+
+
+def _params_read(e) -> set:
+    out, stack = set(), [e]
+    while stack:
+        x = stack.pop()
+        if x.op == E.Op.Param:
+            out.add(x.index)
+        stack += [a for a in x.args if isinstance(a, E.Expr)]
+    return out
+
+
+def test_a_progress_function_gets_elapsed_seconds_only_when_it_cannot_do_without() -> None:
+    # C3 AD13: fn(p, *current) as before; fn(p, *current, elapsed) when the shorter
+    # call does not bind its signature and the longer one does.
+    gain = 0.5
+
+    def rest(p, o, elapsed, *more):
+        return (o + elapsed,)
+
+    cases = {
+        "two": (lambda p, o: (o * p,), {0, 1}),
+        "three": (lambda p, o, elapsed: (o + elapsed,), {1, 2}),
+        "default": (lambda p, o, gain=gain: (o * p * gain,), {0, 1}),
+        "variadic": (rest, {1, 2}),
+        "any": (lambda *a: (a[1],), {1}),
+    }
+    for name, (fn, params) in cases.items():
+        a = Path([0, 1], [[0, 0], [1, 0]], key=name)
+        s = Scene(fps=30)
+        b = s.beat(1)
+        s.timeline = b
+        s.add(a)
+        clip = a.progress("opacity", fn, during=b)
+        assert _params_read(clip.expr[0]) == params, name

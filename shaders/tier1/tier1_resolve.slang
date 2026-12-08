@@ -1,6 +1,6 @@
 // Tier 1's fused resolve (variant abuf_px_cs; tier1_opaque.slang states the whole path): the lists and
 // the opaque pass in, Y10 out.
-#include "tier1_scene.slang"
+#include "tier1_list.slang"
 
 // The fused resolve: the lists and the opaque pass in, Y10 out.
 struct ResolveParams {
@@ -9,7 +9,7 @@ struct ResolveParams {
     Texture2DMS<float> opaqueDepth;
     StructuredBuffer<uint> heads;
     StructuredBuffer<uint> nodes;
-    StructuredBuffer<uint> entities;   // per draw: its entity index (read for the entity output only)
+    StructuredBuffer<uint> entities;   // the entity table, by entitySlot (read for the entity output only)
     RWStructuredBuffer<Atomic<uint>> counters;  // [0] unresolved pixels asked for, [1] most layers at a sample,
                                                 // [2] non-zero when some pixel's list is longer than kMaxWalk
     RWStructuredBuffer<uint> store;    // per unresolved pixel, per sample: O.rg, O.b | W, S.rg, S.b (halves)
@@ -23,45 +23,6 @@ ParameterBlock<ResolveParams> gRes;
 
 // ---- the fused resolve ------------------------------------------------------------------------
 
-struct Frag { float z; uint id; uint rg; uint ba; };
-
-// "a is in front of b": nearer (reversed Z: greater), then the later draw (and sub-element), then,
-// for coinciding fragments of one key, which count as one layer, the larger colour words, so the
-// survivor does not depend on the order the fragments were inserted in (S3 abuffer_resolve.slang).
-bool inFront(Frag a, Frag b) {
-    if (a.z != b.z) return a.z > b.z;
-    if (a.id != b.id) return a.id > b.id;
-    if (a.ba != b.ba) return a.ba > b.ba;
-    return a.rg > b.rg;
-}
-bool sameKey(Frag a, Frag b) { return a.z == b.z && a.id == b.id; }
-
-struct Acc {
-    float3 O;
-    float W;
-    float3 S;
-    float T;
-    uint front;  // the frontmost layer with alpha > 0: its draw, or kNoDraw
-};
-
-void under(inout Acc acc, Frag f) {
-    float2 rg = unpackHalf2(f.rg), ba = unpackHalf2(f.ba);
-    float3 c = float3(rg, ba.x);
-    float alpha = ba.y;
-    uint draw = f.id >> 16;
-    if ((gScene.draws[draw].meta.x & kFlagDisplay) != 0) {
-        acc.O += acc.T * c;
-    } else {
-        acc.S += acc.T * c;
-        acc.W += acc.T * alpha;
-    }
-    if (acc.front == kNoDraw && alpha > 0.0) acc.front = draw;
-    acc.T *= 1.0 - alpha;
-}
-
-// The longest list a pixel may hold: the resolve walks at most this many nodes and flags a longer list
-// in counters[2], so the CPU refuses the frame (TIER1_LAYERS_EXCEEDED) instead of returning it cut.
-static const int kMaxWalk = 4096;
 static const int kReg = 8;         // lists up to this length sort in registers; longer ones by repeated selection
 
 bool readNode(uint n, uint s, out Frag f, out uint next) {
@@ -69,7 +30,7 @@ bool readNode(uint n, uint s, out Frag f, out uint next) {
     next = gRes.nodes[b];
     float zc = asfloat(gRes.nodes[b + 1]);
     float2 dz = float2(asfloat(gRes.nodes[b + 2]), asfloat(gRes.nodes[b + 3]));
-    f.z = saturate(zc + dz.x * (kSamplePos4[s].x - 0.5) + dz.y * (kSamplePos4[s].y - 0.5));
+    f.z = sampleDepthAt(zc, dz, s);
     f.id = gRes.nodes[b + 4];
     f.rg = gRes.nodes[b + 5];
     f.ba = gRes.nodes[b + 6];
@@ -145,33 +106,18 @@ void csResolve(uint3 gid : SV_GroupID) {
     int2 p = int2(gid.x * 8 + (lane >> 2), gid.y + gScene.step.band.x);
     if (p.x >= int(gScene.step.size.x)) return;  // a pixel's four lanes leave together
 
-    Acc acc;
-    acc.O = float3(0); acc.W = 0; acc.S = float3(0); acc.T = 1.0; acc.front = kNoDraw;
+    Acc acc = emptyAcc();
     bool cut;
     uint layers = compositeList(gRes.heads[uint(p.y) * gScene.step.size.x + uint(p.x)], s, acc, cut);
     if (cut) gRes.counters[2].max(1u);
     uint od = loadMS(gRes.opaqueDraw, p, int(s));
-    if (od != 0u) {
-        float4 oc = loadMS(gRes.opaqueColor, p, int(s));
-        if (oc.a > 0.5) { acc.S += acc.T * oc.rgb; acc.W += acc.T; }
-        else acc.O += acc.T * oc.rgb;
-        if (acc.front == kNoDraw) acc.front = od - 1u;
-    } else {
-        acc.O += acc.T * gScene.step.background.rgb;
-    }
-    uint4 w = uint4(packHalf2(acc.O.r, acc.O.g), packHalf2(acc.O.b, acc.W), packHalf2(acc.S.r, acc.S.g), packHalf2(acc.S.b, 0.0));
+    float4 oc = od != 0u ? loadMS(gRes.opaqueColor, p, int(s)) : float4(0);
+    uint4 w = endStack(acc, od, oc.rgb, oc.a > 0.5, gScene.step.background.rgb);
 
-    uint4 w0 = WaveReadLaneAt(w, b);
-    bool differ = false;
-    float4 sumOW = float4(0);
-    float3 sumS = float3(0);
-    for (uint j = 0; j < 4; ++j) {
-        uint4 wj = WaveReadLaneAt(w, b + j);
-        if (any(wj != w0)) differ = true;
-        float2 a0 = unpackHalf2(wj.x), a1 = unpackHalf2(wj.y), a2 = unpackHalf2(wj.z), a3 = unpackHalf2(wj.w);
-        sumOW += float4(a0, a1);
-        sumS += float3(a2, a3.x);
-    }
+    float4 ow;
+    float3 sm;
+    bool differ;
+    combineSamples(WaveReadLaneAt(w, b), WaveReadLaneAt(w, b + 1), WaveReadLaneAt(w, b + 2), WaveReadLaneAt(w, b + 3), ow, sm, differ);
     uint front0 = WaveReadLaneAt(acc.front, b);
 
     uint edge = 0;
@@ -191,16 +137,10 @@ void csResolve(uint3 gid : SV_GroupID) {
     uint most = WaveActiveMax(layers);
     if (WaveIsFirstLane() && most > 0) gRes.counters[1].max(most);
     if (s == 0) {
-        if (differ) {
-            gRes.outOW[p] = roundHalf4(sumOW * 0.25);
-            gRes.outS[p] = float4(roundHalf3(sumS * 0.25), 0.0);
-        } else {
-            gRes.outOW[p] = float4(unpackHalf2(w.x), unpackHalf2(w.y));
-            gRes.outS[p] = float4(unpackHalf2(w.z), unpackHalf2(w.w).x, 0.0);
-        }
+        gRes.outOW[p] = ow;
+        gRes.outS[p] = float4(sm, 0.0);
         gRes.outEdge[p] = edge;
-        gRes.outEntity[p] = front0 != kNoDraw ? gRes.entities[front0] : 0u;
+        gRes.outEntity[p] = front0 != kNoDraw ? gRes.entities[entitySlot(front0)] : 0u;
         gRes.outDepth[p] = loadMS(gRes.opaqueDepth, p, 0);
     }
 }
-

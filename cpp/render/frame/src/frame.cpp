@@ -4,14 +4,17 @@
 #include <flatbuffers/flatbuffers.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <exception>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "palladion/ir/snapshot.h"
 #include "palladion/render/frame/view_transform.h"
+#include "ocio_views.h"
 #include "palladion/render/tier0/overlay.h"
 #include "palladion/render/tier0/strips.h"
 #include "palladion/render/tier0/thread_pool.h"
@@ -27,7 +30,17 @@ using namespace palladion::rhi;
 namespace {
 
 constexpr uint64_t kUniformStride = 256;
-constexpr uint32_t kFlagRuns = 1, kFlagEntity = 2, kFlagOverlayEntity = 4;
+constexpr uint32_t kFlagRuns = 1, kFlagOverlayEntity = 4;
+
+// The composite's variants, one per kind of step (composite_common.slang's COMPOSITE_STEP and
+// COMPOSITE_ENTITY), so that each pipeline declares exactly what its step writes.
+enum StepKind : uint32_t { kOne, kOneEntity, kRun, kRunEntity, kLast, kStepKinds };
+using SourceFn = const ShaderSource& (*)();
+constexpr SourceFn kCompositeSources[2][kStepKinds] = {
+    {shaders::composite_2d_one, shaders::composite_2d_one_entity, shaders::composite_2d_run, shaders::composite_2d_run_entity,
+     shaders::composite_2d_last},
+    {shaders::composite_3d_one, shaders::composite_3d_one_entity, shaders::composite_3d_run, shaders::composite_3d_run_entity,
+     shaders::composite_3d_last}};
 
 struct CompositeUniforms {  // composite_common.slang
   uint32_t size[4];
@@ -43,10 +56,20 @@ static_assert(sizeof(CompositeUniforms) == 64);
   throw Refused(std::move(d));
 }
 
-constexpr ViewTransformEntry kViews[] = {
-    {"test:reinhard-w4", ViewTransformKind::Formula, 1,
-     "per channel clamp(x (1 + x/16) / (1 + x), 0, 1) of pre-exposed radiance x: TM(4) = 1, TM(2) = 0.75"},
-};
+// The formula entry, then the build's OpenColorIO views (ocio_views.h) in shader-id order.
+const std::vector<ViewTransformEntry>& views() {
+  static const std::vector<ViewTransformEntry> v = [] {
+    std::vector<ViewTransformEntry> e{
+        {"test:reinhard-w4", ViewTransformKind::Formula, 1,
+         "per channel clamp(x (1 + x/16) / (1 + x), 0, 1) of pre-exposed radiance x: TM(4) = 1, TM(2) = 0.75"}};
+    for (size_t k = 0; k < detail::kOcio.count; ++k) {
+      const detail::OcioViewRecord& r = detail::kOcio.views[k];
+      e.push_back({r.name, ViewTransformKind::OpenColorIO, r.shader_id, r.source});
+    }
+    return e;
+  }();
+  return v;
+}
 
 // The encoder a capture records into: the frame's, through proxies of the interface passes the
 // capture begins, so that when the capture throws, a pass it left open is ended before the frame's
@@ -121,12 +144,17 @@ tier0::Mode tier0_mode(S::Tier0Mode m) {
 
 }  // namespace
 
-std::span<const ViewTransformEntry> view_transforms() { return kViews; }
+std::span<const ViewTransformEntry> view_transforms() { return views(); }
 
 const ViewTransformEntry* find_view_transform(std::string_view name) {
-  for (const ViewTransformEntry& e : kViews)
+  for (const ViewTransformEntry& e : views())
     if (e.name == name) return &e;
   return nullptr;
+}
+
+ir::Hash colour_configuration_hash() {
+  static const ir::Hash h = *ir::Hash::from_hex(detail::kOcio.config_hash);
+  return h;
 }
 
 double reinhard_w4(double x) { return std::clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0); }
@@ -137,6 +165,10 @@ struct FrameRenderer::Impl {
   std::string variant;
   uint32_t width, height, steps;
   FrameOptions opt;
+  bool profile = false;  // FrameOptions::profile on a device whose timestamps bracket work
+  // and around each composite pass: not on Metal, where the RHI's timestamps (the command buffer's)
+  // do not bracket one pass (FrameStats::composite_gpu_ns)
+  bool profile_passes = false;
 
   tier0::ThreadPool pool;
   tier0::StripBuilder builder;
@@ -144,14 +176,15 @@ struct FrameRenderer::Impl {
   std::unique_ptr<tier1::Tier1Pass> tier1;  // made by the first frame with Tier-1 content
   FrameSlots frame_slots;
 
-  // Two modules (shaders/frame/composite_common.slang): without and with the 3D pass's group.
-  ShaderModule *module2d = nullptr, *module3d = nullptr;
-  BindGroupLayout* layouts2d[1] = {};
-  BindGroupLayout* layouts3d[2] = {};
-  ComputePipeline* composite2d = nullptr;
-  ComputePipeline* composite3d = nullptr;
-  Buffer* dummy_ro = nullptr;
-  Buffer* dummy_rw[4] = {};
+  // The composite's variants, [with Tier-1 content][StepKind], each made by the first step that uses it.
+  struct Composite {
+    ShaderModule* module = nullptr;
+    BindGroupLayout* layouts[2] = {};  // group 0; group 1 (Y10) with Tier-1 content
+    ComputePipeline* pipeline = nullptr;
+  };
+  Composite composites[2][kStepKinds];
+  Buffer* dummy_ro = nullptr;  // Y5's buffers when Tier 0 drew nothing (read only)
+  Buffer* view_tables = nullptr;  // the OpenColorIO views' tables, written once
   Buffer *run_ow = nullptr, *run_s = nullptr, *frame_out = nullptr;  // shutter steps > 1
   Buffer *read_rgba = nullptr, *read_entity = nullptr;
 
@@ -173,6 +206,8 @@ struct FrameRenderer::Impl {
     FrameStats stats;
     std::array<float, 3> background{};
     uint32_t view_id = 0;
+    uint32_t ts_first = ~0u, ts_last = ~0u;  // the last recording's timestamps (FrameOptions::profile)
+    std::vector<std::pair<uint32_t, uint32_t>> ts_composite;  // and around each of its composite passes
   };
   std::vector<Slot> slot;
   uint32_t next_slot = 0;  // the slot FrameSlots::acquire hands out next (its rotation, frames.h)
@@ -196,6 +231,8 @@ struct FrameRenderer::Impl {
         frame_slots(d, slots_of(p, o)) {
     if (!p.table.settings) throw std::invalid_argument("FrameRenderer: the resolved preset has no settings");
     settings = *p.table.settings;
+    profile = o.profile && d.caps().timestamps;
+    profile_passes = profile && d.caps().backend != Backend::Metal;
     variant = std::string(p.variant(tier1::kTransparencyPass));
     width = settings.output_width;
     height = settings.output_height;
@@ -208,23 +245,9 @@ struct FrameRenderer::Impl {
       refuse(ir::code("FRAME_SAMPLES_UNSUPPORTED"), "samples_3d " + std::to_string(settings.samples_3d) + ": the frame pipeline renders 4x");
     slot.resize(slots_of(p, o));
     try {
-      if (!(module2d = createShaderModule(dev, shaders::composite_2d())) || !(module3d = createShaderModule(dev, shaders::composite_3d())))
-        throw std::runtime_error("FrameRenderer: the device refused a composite module");
-      if (!(layouts2d[0] = createBindGroupLayout(dev, shaders::composite_2d(), 0)))
-        throw std::runtime_error("FrameRenderer: composite layout");
-      for (uint32_t g = 0; g < 2; ++g)
-        if (!(layouts3d[g] = createBindGroupLayout(dev, shaders::composite_3d(), g))) throw std::runtime_error("FrameRenderer: composite layout");
-      ComputePipelineDesc c;
-      c.bindGroupLayouts = layouts2d;
-      c.compute = {module2d, "csComposite2D"};
-      c.label = "frame.composite2d";
-      if (!(composite2d = dev.createComputePipeline(c))) throw std::runtime_error("FrameRenderer: composite pipeline");
-      c.bindGroupLayouts = layouts3d;
-      c.compute = {module3d, "csComposite3D"};
-      c.label = "frame.composite3d";
-      if (!(composite3d = dev.createComputePipeline(c))) throw std::runtime_error("FrameRenderer: composite pipeline");
       dummy_ro = buffer(16, kBufStorage, "frame.dummy");
-      for (Buffer*& b : dummy_rw) b = buffer(16, kBufStorage, "frame.dummy.rw");
+      view_tables = buffer(detail::kOcio.table_floats * 4, kBufStorage | kBufCopyDst, "frame.view_tables");
+      if (detail::kOcio.table_floats) dev.writeBuffer(view_tables, 0, detail::kOcio.table, detail::kOcio.table_floats * 4);
       if (steps > 1) {
         const uint64_t bytes = uint64_t(width) * height * 16;
         run_ow = buffer(bytes, kBufStorage, "frame.run.ow");
@@ -264,49 +287,89 @@ struct FrameRenderer::Impl {
       if (s.entity) dev.destroy(s.entity);
       if (s.uniforms) dev.destroy(s.uniforms);
     }
-    for (Buffer* b : {dummy_ro, dummy_rw[0], dummy_rw[1], dummy_rw[2], dummy_rw[3], run_ow, run_s, frame_out, read_rgba, read_entity})
+    for (Buffer* b : {dummy_ro, view_tables, run_ow, run_s, frame_out, read_rgba, read_entity})
       if (b) dev.destroy(b);
-    if (composite2d) dev.destroy(composite2d);
-    if (composite3d) dev.destroy(composite3d);
-    for (BindGroupLayout* l : {layouts2d[0], layouts3d[0], layouts3d[1]})
-      if (l) dev.destroy(l);
-    for (ShaderModule* m : {module2d, module3d})
-      if (m) dev.destroy(m);
+    for (auto& row : composites)
+      for (Composite& c : row) {
+        if (c.pipeline) dev.destroy(c.pipeline);
+        for (BindGroupLayout* l : c.layouts)
+          if (l) dev.destroy(l);
+        if (c.module) dev.destroy(c.module);
+      }
+  }
+
+  StepKind step_kind(uint32_t k, bool entity) const {
+    if (steps == 1) return entity ? kOneEntity : kOne;
+    if (k + 1 == steps) return kLast;
+    return k == 0 && entity ? kRunEntity : kRun;
+  }
+
+  Composite& composite_of(bool three_d, StepKind kind) {
+    Composite& c = composites[three_d][kind];
+    if (c.pipeline) return c;
+    const ShaderSource& src = kCompositeSources[three_d][kind]();
+    if (!c.module && !(c.module = createShaderModule(dev, src))) throw std::runtime_error("FrameRenderer: the device refused a composite module");
+    const uint32_t groups = three_d ? 2 : 1;
+    for (uint32_t g = 0; g < groups; ++g)
+      if (!c.layouts[g] && !(c.layouts[g] = createBindGroupLayout(dev, src, g))) throw std::runtime_error("FrameRenderer: composite layout");
+    ComputePipelineDesc d;
+    d.bindGroupLayouts = std::span<BindGroupLayout* const>(c.layouts, groups);
+    d.compute = {c.module, three_d ? "csComposite3D" : "csComposite2D"};
+    d.label = src.name;
+    if (!(c.pipeline = dev.createComputePipeline(d))) throw std::runtime_error("FrameRenderer: composite pipeline");
+    return c;
   }
 
   // The composite of shutter step k into the slot's target (and, at step 0, its entity buffer).
   void composite(CommandEncoder& enc, Slot& s, uint32_t k) {
     const bool three_d = s.stats.tier1;
     const tier0::GpuOutput& y5 = s.y5;
-    const BindGroupEntry e0[8] = {
-        {0, s.uniforms, uint64_t(k) * kUniformStride, sizeof(CompositeUniforms)},
-        {1, y5.overlay ? y5.overlay : dummy_ro, 0, y5.overlay ? uint64_t(y5.steps) * width * height * 16 : 0},
-        {2, y5.entity ? y5.entity : dummy_ro, 0, y5.entity ? uint64_t(width) * height * 4 : 0},
-        {3, run_ow ? run_ow : dummy_rw[0]},
-        {4, run_s ? run_s : dummy_rw[1]},
-        {5, frame_out ? frame_out : dummy_rw[2]},
-        {6, nullptr, 0, 0, s.target},
-        {7, s.entity_requested ? s.entity : dummy_rw[3]}};
-    BindGroup* g0 = dev.createBindGroup({three_d ? layouts3d[0] : layouts2d[0], e0, "frame.composite"});
+    const StepKind kind = step_kind(k, s.entity_requested);
+    Composite& comp = composite_of(three_d, kind);
+    // CompositeParams' fields in order: those a variant lacks are not bound (composite_common.slang).
+    BindGroupEntry e0[9];
+    uint32_t n = 0;
+    auto add = [&](BindGroupEntry e) {
+      e.binding = n;
+      e0[n++] = e;
+    };
+    add({0, s.uniforms, uint64_t(k) * kUniformStride, sizeof(CompositeUniforms)});
+    add({0, y5.overlay ? y5.overlay : dummy_ro, 0, y5.overlay ? uint64_t(y5.steps) * width * height * 16 : 0});
+    if (three_d) add({0, view_tables});
+    if (kind != kRun && kind != kRunEntity) add({0, nullptr, 0, 0, s.target});
+    if (kind == kRun || kind == kRunEntity || kind == kLast) {
+      add({0, run_ow});
+      add({0, run_s});
+      add({0, frame_out});
+    }
+    const bool entity = kind == kOneEntity || kind == kRunEntity;
+    if (entity) {
+      add({0, y5.entity ? y5.entity : dummy_ro, 0, y5.entity ? uint64_t(width) * height * 4 : 0});
+      add({0, s.entity});
+    }
+    BindGroup* g0 = dev.createBindGroup({comp.layouts[0], std::span<const BindGroupEntry>(e0, n), "frame.composite"});
     if (!g0) throw std::runtime_error("FrameRenderer: composite bind group");
     s.groups.push_back(g0);
     BindGroup* g1 = nullptr;
     if (three_d) {
       const tier1::Resolved3D& y10 = tier1->y10();
+      // BackdropParams' fields in order, the entity texture in an entity variant only (composite_3d.slang).
       const BindGroupEntry e1[5] = {{0, nullptr, 0, 0, y10.ow}, {1, nullptr, 0, 0, y10.s}, {2, nullptr, 0, 0, y10.edge},
-                                    {3, nullptr, 0, 0, y10.entity}, {4, y10.store}};
-      g1 = dev.createBindGroup({layouts3d[1], e1, "frame.backdrop"});
+                                    {3, y10.store}, {4, nullptr, 0, 0, y10.entity}};
+      g1 = dev.createBindGroup({comp.layouts[1], std::span<const BindGroupEntry>(e1, entity ? 5 : 4), "frame.backdrop"});
       if (!g1) throw std::runtime_error("FrameRenderer: backdrop bind group");
       s.groups.push_back(g1);
     }
     BindGroup* both[] = {g0, g1};
+    const uint32_t before = profile_passes ? enc.writeTimestamp() : ~0u;
     ComputePass* c = enc.beginComputePass({std::span<BindGroup* const>(both, three_d ? 2 : 1), "frame.composite"});
     if (!c) throw std::runtime_error("FrameRenderer: the composite pass was refused");
-    c->setPipeline(three_d ? composite3d : composite2d);
+    c->setPipeline(comp.pipeline);
     c->setBindGroup(0, g0);
     if (three_d) c->setBindGroup(1, g1);
     c->dispatch((width + 7) / 8, (height + 7) / 8, 1);
     c->end();
+    if (profile_passes) s.ts_composite.emplace_back(before, enc.writeTimestamp());
   }
 
   void write_uniforms(Slot& s) {
@@ -321,8 +384,7 @@ struct FrameRenderer::Impl {
       u.overlay[0] = ov;
       u.overlay[1] = ov == steps ? k : 0;
       u.overlay[2] = ov == steps && k > 0 ? k - 1 : 0;
-      u.overlay[3] = (ov == steps && steps > 1 ? kFlagRuns : 0u) | (s.entity_requested ? kFlagEntity : 0u) |
-                     (s.y5.entity ? kFlagOverlayEntity : 0u);
+      u.overlay[3] = (ov == steps && steps > 1 ? kFlagRuns : 0u) | (s.y5.entity ? kFlagOverlayEntity : 0u);
       for (int c = 0; c < 3; ++c) u.background[c] = s.background[size_t(c)];
       u.view[0] = s.view_id;
       std::memcpy(&bytes[k * kUniformStride], &u, sizeof u);
@@ -334,6 +396,7 @@ struct FrameRenderer::Impl {
   void record_frame(CommandEncoder& enc, uint32_t index, Slot& s) {
     for (BindGroup* g : s.groups) dev.destroy(g);
     s.groups.clear();
+    s.ts_composite.clear();
     if (s.stats.tier1) tier1->begin(index, *s.prepared);
     for (uint32_t k = 0; k < steps; ++k) {
       if (s.stats.tier1 && k < s.stats.steps_3d) tier1->record(enc, index, *s.prepared, k);
@@ -362,9 +425,9 @@ uint32_t FrameRenderer::height() const { return impl_->height; }
 
 Ticket FrameRenderer::submit(const FrameInput& in) {
   Impl& I = *impl_;
-  // Everything that can refuse the frame runs before it takes a slot, and nothing it recorded
-  // stays open: the slot is the one FrameSlots hands out next, taken only once Tier 0 accepted the
-  // frame (its size limits are checked as it records).
+  const auto started = std::chrono::steady_clock::now();
+  // Everything that can refuse the frame runs before it takes its slot (the one FrameSlots hands out
+  // next) or records anything.
   const uint32_t index = I.next_slot;
   Impl::Slot& s = I.slot[index];
   if (!s.finished) throw std::logic_error("FrameRenderer::submit: the frame on this slot was not finished");
@@ -379,14 +442,15 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
   if (const ViewTransformEntry* v = find_view_transform(I.settings.view_transform)) view_id = v->shader_id;
   tier1::PreparedPtr prepared;
   if (stats.tier1) {
-    if (I.variant != tier1::kAbufPxCs)
-      refuse(ir::code("FRAME_VARIANT_UNAVAILABLE"), "tier1.transparency resolved to '" + I.variant + "'; this build implements abuf_px_cs");
+    if (I.variant != tier1::kAbufPxCs && I.variant != tier1::kTile)
+      refuse(ir::code("FRAME_VARIANT_UNAVAILABLE"), "tier1.transparency resolved to '" + I.variant + "'; this build implements abuf_px_cs and tile");
     if (tier1::Tier1Pass::reads_view_transform(snap) && view_id == 0)
       refuse(ir::code("FRAME_VIEW_TRANSFORM_UNAVAILABLE"),
              "view transform '" + I.settings.view_transform + "' is not in the frame pipeline's table, and the frame has scene-referred content");
     if (!I.tier1) {
       tier1::Limits lim = I.opt.limits;
-      I.tier1 = std::make_unique<tier1::Tier1Pass>(I.dev, I.width, I.height, uint32_t(I.slot.size()), lim);
+      const expr::Evaluator ev = I.settings.expr_evaluator == S::ExprEvaluator::Kernel ? expr::Evaluator::Kernel : expr::Evaluator::Tape;
+      I.tier1 = std::make_unique<tier1::Tier1Pass>(I.dev, I.width, I.height, uint32_t(I.slot.size()), lim, I.variant, ev);
     }
     prepared = I.tier1->prepare(snap, I.steps, in.resources);
     stats.steps_3d = tier1::Tier1Pass::steps_3d(*prepared);
@@ -418,23 +482,25 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
     refuse(ir::code("FRAME_OVERLAY_INVALID"), e.what());
   }
 
-  // As acquire() would: the slot's last frame has completed before Tier 0 uploads into its buffers.
-  if (const SubmitSerial last = I.frame_slots.serial(index)) I.dev.wait(last);
-  CommandEncoder* enc = I.dev.beginCommands();
-  tier0::GpuOutput y5;
+  // Every limit is checked before anything is recorded (the pre-pass's jobs in prepare, above), so a
+  // refused frame records nothing and leaves the slot, its Y5 included, as the last frame left it.
   try {
-    y5 = I.overlay.record(*enc, index, strip_ptrs, in.entity);
+    I.overlay.check(strip_ptrs, in.entity);
   } catch (const tier0::Y5TooLarge& e) {
-    I.dev.submit(enc);  // empty: Tier 0 records nothing for a frame it refuses
     refuse(ir::code("FRAME_OVERLAY_TOO_LARGE"), e.what());
-  } catch (...) {
-    I.dev.submit(enc);
-    throw;
   }
 
+  // The frame takes its slot (once the frame that last held it has completed, so Tier 0 may upload
+  // into its buffers). From here any exception, a device failure or a capture that throws, consumes
+  // the slot, with the frame's encoder submitted.
   if (I.frame_slots.acquire() != index) throw std::logic_error("FrameRenderer: the slot rotation went out of step");
   I.next_slot = (index + 1) % uint32_t(I.slot.size());
+  CommandEncoder* enc = I.dev.beginCommands();
+  uint32_t ts_first = ~0u;
   try {
+    ts_first = I.profile ? enc->writeTimestamp() : ~0u;
+    if (prepared) I.tier1->prepass(*enc, *prepared);
+    const tier0::GpuOutput y5 = I.overlay.record(*enc, index, strip_ptrs, in.entity);
     for (BindGroup* g : s.groups) I.dev.destroy(g);
     s.groups.clear();
     if (in.entity && !s.entity) s.entity = I.buffer(uint64_t(I.width) * I.height * 4, kBufStorage | kBufCopySrc, "frame.entity");
@@ -454,7 +520,10 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
     s.capture = nullptr;
     throw;
   }
+  s.ts_first = ts_first;
+  s.ts_last = I.profile ? enc->writeTimestamp() : ~0u;
   s.serial = I.dev.submit(enc);
+  s.stats.cpu_submit_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count());
   I.frame_slots.release(index, s.serial);
   s.finished = false;
   s.frame = ++I.frames;
@@ -483,12 +552,15 @@ FrameOutput FrameRenderer::finish(Ticket t) {
         if (!u.overflow) break;
         ++s.stats.renders;
         CommandEncoder* enc = I.dev.beginCommands();
+        s.ts_first = I.profile ? enc->writeTimestamp() : ~0u;
         try {
+          I.tier1->prepass(*enc, *s.prepared);  // a new submission records the pre-pass again
           I.record_frame(*enc, t.slot, s);
         } catch (...) {
           I.dev.wait(I.dev.submit(enc));
           throw;
         }
+        s.ts_last = I.profile ? enc->writeTimestamp() : ~0u;
         s.serial = I.dev.submit(enc);
         I.dev.wait(s.serial);
       }
@@ -498,6 +570,16 @@ FrameOutput FrameRenderer::finish(Ticket t) {
     }
   }
   end();
+  if (I.profile && s.ts_first != ~0u && s.ts_last != ~0u) {
+    // By the indices the recording's own writes returned: a capture may write timestamps between them.
+    std::vector<uint64_t> ns(size_t(s.ts_last) + 1, 0);
+    if (I.dev.readTimestamps(s.serial, ns)) {
+      s.stats.gpu_ns = ns[s.ts_last] - ns[s.ts_first];
+      for (const auto& [a, b] : s.ts_composite)
+        if (a < ns.size() && b < ns.size()) s.stats.composite_gpu_ns += ns[b] - ns[a];
+    }
+  }
+  if (I.tier1) s.stats.tier1_bytes = I.tier1->device_bytes();
   FrameOutput o;
   o.target = s.target;
   o.entity = s.entity_requested ? s.entity : nullptr;

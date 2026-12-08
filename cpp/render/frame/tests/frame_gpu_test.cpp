@@ -8,26 +8,41 @@
 // the tie of a translucent and an opaque surface at one depth going to the later draw; the cull mode
 // following the winding per step; a refused submit leaving the slot rotation as it was; entity fields
 // kept out of colour; a 2D-only frame equal to the same overlay beside 3D content; the refusals.
+// K6.b: the OpenColorIO views against OpenColorIO's CPU processor; a KernelGeometry draw against the
+// same surface as a mesh; a Slug card of typeset text against the exact area of its outlines; the
+// tile variant against abuf_px_cs, entity buffers included.
 #include <gtest/gtest.h>
 
 #include <flatbuffers/flatbuffers.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <random>
 #include <stdexcept>
+#include <span>
 #include <string>
 #include <vector>
 
 #include "closedform_render.h"
 #include "palladion/reference/closedform.h"
 #include "palladion/reference/closedform_kit.h"
+#include "palladion/reference/exact.h"
+#include "palladion/reference/pdl.h"
+#include "palladion/reference/ocio_check.h"
 #include "palladion/render/frame/frame.h"
+#include "palladion/eval/expr_graph.h"
+#include "palladion/eval/expr_program.h"
+#include "palladion/ir/hash.h"
 #include "palladion/render/frame/view_transform.h"
+#include "palladion_typeset.h"
 
 namespace rhi = palladion::rhi;
 namespace cf = palladion::reference::closedform;
@@ -67,6 +82,27 @@ std::unique_ptr<rhi::Device> device(rhi::Backend b, rhi::SyncMode sync = rhi::Sy
   return rhi::createDevice(b, o);
 }
 
+// One Vulkan device for the whole process, so the driver stays loaded between the tests' own
+// devices: the loader unloads the ICD with the last instance, and NVIDIA's driver, loaded again,
+// takes static TLS that glibc does not give back, so a process that creates a few dozen devices one
+// after another fails to load it ("cannot allocate memory in static TLS block", seen on the L4).
+class KeepTheDriverLoaded : public ::testing::Environment {
+ public:
+  void SetUp() override {
+    for (rhi::Backend b : backends())
+      if (b == rhi::Backend::Vulkan) {
+        rhi::DeviceOptions o;
+        o.validation = false;
+        held_ = rhi::createDevice(b, o);
+      }
+  }
+  void TearDown() override { held_.reset(); }
+
+ private:
+  std::unique_ptr<rhi::Device> held_;
+};
+[[maybe_unused]] const auto* const kKeepTheDriverLoaded = ::testing::AddGlobalTestEnvironment(new KeepTheDriverLoaded);
+
 template <class T>
 cf::Bytes pack(const T& t) {
   flatbuffers::FlatBufferBuilder fbb;
@@ -99,6 +135,13 @@ fr::FrameInput input(const cf::Built& b, bool entity = true) {
   return in;
 }
 
+// The transparency variant the running test renders with (its parameter): every preset resolves to it.
+std::string g_transparency;
+
+rhi::ResolvedPreset resolve(std::span<const uint8_t> preset, const rhi::Caps& caps) {
+  return fr::testing::resolve(preset, caps, g_transparency);
+}
+
 fr::FrameOptions options(uint32_t slots = 1) {
   fr::FrameOptions o;
   o.slots = slots;
@@ -107,7 +150,7 @@ fr::FrameOptions options(uint32_t slots = 1) {
 }
 
 fr::CpuFrame render(rhi::Device& dev, const cf::Built& b, fr::FrameOptions o = options(), fr::FrameStats* stats = nullptr) {
-  fr::FrameRenderer r(dev, fr::testing::resolve(b.preset, dev.caps()), o);
+  fr::FrameRenderer r(dev, resolve(b.preset, dev.caps()), o);
   const fr::FrameOutput out = r.render(input(b));
   if (stats) *stats = out.stats;
   return r.read(out);
@@ -446,13 +489,192 @@ cf::Built shutter_frame(uint32_t W, uint32_t H, uint32_t n, bool with_3d) {
   return b;
 }
 
-class FrameGpuTest : public ::testing::TestWithParam<rhi::Backend> {
+// A line of text from the typesetting library (Y6) on an in-world card, display-referred white over
+// black at `px_per_em`, turned by `degrees` in the card's plane, under an orthographic camera whose
+// world unit is one pixel; with the exact-area coverage of the same outlines, as delivered (cubic),
+// in the same pixels (K4's reference, flattened at 0.001 px). Glyph j carries entity 100 + j when j
+// is odd and none (the card's, 5) when it is even. `path_scale`: each path's points times it and each
+// glyph's map's linear part divided by it, the same card in other path units.
+struct SlugCard {
+  cf::Built built;
+  palladion::reference::CoverageResult oracle;
+  std::vector<uint32_t> entity;  // per glyph
+};
+SlugCard slug_card(const std::string& text, double px_per_em, double degrees, double path_scale = 1.0) {
+  PldTsRequest rq{};
+  rq.kind = PLD_TS_TEXT;
+  rq.source = {text.data(), text.size()};
+  PldTsResults* res = nullptr;
+  if (pld_typeset(&rq, 1, &res) != PLD_TS_OK || res->results[0].status != PLD_TS_OK) {
+    pld_typeset_free(res);
+    throw std::runtime_error("typesetting failed");
+  }
+  const PldTsContent& ct = res->results[0].content;
+  const double th = degrees * M_PI / 180.0, cs = std::cos(th) * px_per_em, sn = std::sin(th) * px_per_em;
+  const double margin = 12;
+  // The ink's turned bounds set the frame, with the ink's lower-left corner `margin` in.
+  double lo[2] = {INFINITY, INFINITY}, hi[2] = {-INFINITY, -INFINITY};
+  for (int q = 0; q < 4; ++q) {
+    const double x = q & 1 ? ct.ink[2] : ct.ink[0], y = q & 2 ? ct.ink[3] : ct.ink[1];
+    const double u = cs * x - sn * y, v = sn * x + cs * y;
+    lo[0] = std::min(lo[0], u), lo[1] = std::min(lo[1], v), hi[0] = std::max(hi[0], u), hi[1] = std::max(hi[1], v);
+  }
+  const uint32_t W = uint32_t(std::ceil(hi[0] - lo[0] + 2 * margin)), H = uint32_t(std::ceil(hi[1] - lo[1] + 2 * margin));
+  // content (em, y up) -> plane (pixels from the frame's lower-left corner, y up), offset by a
+  // fraction so edges fall inside pixels.
+  const double ox = margin - lo[0] + 0.37, oy = margin - lo[1] + 0.21;
+
+  SlugCard out;
+  kit::Scene sc(W, H, 1);
+  auto card = std::make_unique<S::InWorldCardT>();
+  card->entity = 5;
+  {
+    const float m[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -float(W) / 2, -float(H) / 2, -10, 1};
+    card->plane.push_back(S::Mat4f(flatbuffers::span<const float, 16>(m)));
+  }
+  card->domain = S::RadiometricDomain::DisplayReferred;
+  palladion::reference::pdl::DisplayList dl;
+  dl.width = float(W);
+  dl.height = float(H);
+  dl.fps = 1;
+  dl.frame_count = 1;
+  dl.n_groups = 1;
+  dl.groups.push_back({});
+  dl.paints.push_back({});
+  std::map<Hash, cf::Bytes> paths;
+  for (size_t j = 0; j < ct.item_count; ++j) {
+    const PldTsItem& it = ct.items[j];
+    const PldTsOutline& o = res->outlines[it.outline];
+    S::PathDataT pd;
+    pd.verbs.assign(res->verbs + o.first_verb, res->verbs + o.first_verb + o.verb_count);
+    for (uint32_t q = 0; q < o.point_count * 2; ++q) pd.points.push_back(double(res->points[size_t(o.first_point) * 2 + q]) * path_scale);
+    const cf::Bytes bytes = pack(pd);
+    const Hash h = palladion::ir::blake3(bytes);
+    paths.emplace(h, bytes);
+    // plane <- content <- outline
+    const float* t = it.transform;
+    const double m[6] = {cs * t[0] - sn * t[1], sn * t[0] + cs * t[1], cs * t[2] - sn * t[3],
+                         sn * t[2] + cs * t[3], cs * t[4] - sn * t[5] + ox, sn * t[4] + cs * t[5] + oy};
+    auto d = std::make_unique<S::Draw2DT>();
+    d->entity = j % 2 ? uint32_t(100 + j) : 0;
+    out.entity.push_back(j % 2 ? uint32_t(100 + j) : 5u);
+    S::PathGeometryT g;
+    g.path = std::make_unique<S::Hash256>(flatbuffers::span<const std::uint8_t, 32>(h.bytes.data(), 32));
+    d->geometry.Set(std::move(g));
+    const float mf[6] = {float(m[0]), float(m[1]), float(m[2]), float(m[3]), float(m[4]), float(m[5])};
+    const float ms[6] = {float(m[0] / path_scale), float(m[1] / path_scale), float(m[2] / path_scale), float(m[3] / path_scale), mf[4], mf[5]};
+    d->transform = std::make_unique<S::Affine2f>(flatbuffers::span<const float, 6>(ms));
+    d->fill_rule = S::FillRule::NonZero;
+    S::SolidPaintT paint;
+    paint.color = std::make_unique<S::Vec4f>(1.0f, 1.0f, 1.0f, 1.0f);
+    d->paint.Set(std::move(paint));
+    d->opacity = 1.0f;
+    card->draws.push_back(std::move(d));
+    // The same outline and the same float map into K4's display list, whose pixels run y down.
+    palladion::reference::pdl::Path p;
+    p.verb_start = uint32_t(dl.verbs.size());
+    p.verb_count = o.verb_count;
+    p.point_start = uint32_t(dl.points.size() / 2);
+    p.point_count = o.point_count;
+    dl.verbs.insert(dl.verbs.end(), res->verbs + o.first_verb, res->verbs + o.first_verb + o.verb_count);
+    dl.points.insert(dl.points.end(), res->points + size_t(o.first_point) * 2, res->points + size_t(o.first_point + o.point_count) * 2);
+    dl.paths.push_back(p);
+    palladion::reference::pdl::Node n;
+    n.path = uint32_t(dl.paths.size() - 1);
+    n.local = {mf[0], -mf[1], mf[2], -mf[3], mf[4], float(H) - mf[5]};
+    dl.nodes.push_back(n);
+  }
+  pld_typeset_free(res);
+  sc.snapshot().tier1->cards.push_back(std::move(card));
+  sc.finish(out.built, "test:reinhard-w4", 4);
+  for (auto& [h, bytes] : paths) out.built.resources.emplace(h, std::move(bytes));
+  out.oracle = palladion::reference::exact_coverage(dl, 0, 1.0);
+  return out;
+}
+
+// A card of unit-square glyphs (the path (0, 0)-(1, 1), its own resource) over a black background:
+// `planes` the card's plane per shutter step (plane units -> pixels from the frame's lower-left
+// corner, as slug_card's), each glyph a map, a paint and an opacity; scene-referred cards lit by
+// one light from the camera's side of `lux`; `backdrop`: an opaque scene-referred wall behind the card;
+// `edit` changes the scene before it is finished.
+struct SquareGlyph {
+  std::array<float, 6> map;
+  cf::Rgb colour;
+  float opacity = 1;
+};
+cf::Built square_card(uint32_t W, uint32_t H, const std::vector<std::array<double, 3>>& planes, S::RadiometricDomain domain,
+                      const std::vector<SquareGlyph>& glyphs, float lux = 0, bool backdrop = false,
+                      const std::function<void(kit::Scene&)>& edit = {}) {
+  kit::Scene sc(W, H, uint32_t(planes.size()));
+  sc.snapshot().view->background = std::make_unique<S::Vec3f>(0.0f, 0.0f, 0.0f);
+  if (backdrop)
+    sc.draw(sc.quad_mesh({0, 0, double(W), double(H)}, 20.0), 1, S::RadiometricDomain::SceneReferred, false, {0, 0, 0}, 1, {0.05, 0.05, 0.05});
+  S::PathDataT pd;
+  pd.verbs = {uint8_t(S::PathVerb::MoveTo), uint8_t(S::PathVerb::LineTo), uint8_t(S::PathVerb::LineTo), uint8_t(S::PathVerb::LineTo),
+              uint8_t(S::PathVerb::Close)};
+  pd.points = {0, 0, 1, 0, 1, 1, 0, 1};
+  const cf::Bytes bytes = pack(pd);
+  const Hash h = palladion::ir::blake3(bytes);
+  auto card = std::make_unique<S::InWorldCardT>();
+  card->entity = 5;
+  card->domain = domain;
+  for (const auto& [scale, ox, oy] : planes) {  // pixels a plane unit, the plane's origin in pixels
+    const float m[16] = {float(scale), 0, 0, 0, 0, float(scale), 0, 0, 0, 0, 1, 0, float(ox - W / 2.0), float(oy - H / 2.0), -10, 1};
+    card->plane.push_back(S::Mat4f(flatbuffers::span<const float, 16>(m)));
+  }
+  for (size_t j = 0; j < glyphs.size(); ++j) {
+    auto d = std::make_unique<S::Draw2DT>();
+    d->entity = uint32_t(100 + j);
+    S::PathGeometryT g;
+    g.path = std::make_unique<S::Hash256>(flatbuffers::span<const std::uint8_t, 32>(h.bytes.data(), 32));
+    d->geometry.Set(std::move(g));
+    d->transform = std::make_unique<S::Affine2f>(flatbuffers::span<const float, 6>(glyphs[j].map));
+    d->fill_rule = S::FillRule::NonZero;
+    S::SolidPaintT paint;
+    paint.color = std::make_unique<S::Vec4f>(float(glyphs[j].colour[0]), float(glyphs[j].colour[1]), float(glyphs[j].colour[2]), 1.0f);
+    d->paint.Set(std::move(paint));
+    d->opacity = glyphs[j].opacity;
+    card->draws.push_back(std::move(d));
+  }
+  sc.snapshot().tier1->cards.push_back(std::move(card));
+  if (lux > 0) {
+    auto light = std::make_unique<S::DirectionalLightT>();
+    light->direction = std::make_unique<S::Vec3f>(0.0f, 0.0f, 1.0f);
+    light->color = std::make_unique<S::Vec3f>(1.0f, 1.0f, 1.0f);
+    light->illuminance = lux;
+    sc.snapshot().tier1->lights.push_back(std::move(light));
+  }
+  if (edit) edit(sc);
+  cf::Built b;
+  sc.finish(b, "test:reinhard-w4", 4);
+  b.resources.emplace(h, bytes);
+  return b;
+}
+
+// A backend and the transparency variant of tier1.transparency the test renders with.
+struct Param {
+  rhi::Backend backend;
+  std::string variant;
+};
+
+std::vector<Param> params() {
+  std::vector<Param> out;
+  for (rhi::Backend b : backends()) {
+    out.push_back({b, std::string(palladion::render::tier1::kAbufPxCs)});
+    if (b == rhi::Backend::Metal) out.push_back({b, std::string(palladion::render::tier1::kTile)});
+  }
+  return out;
+}
+
+class FrameGpuTest : public ::testing::TestWithParam<Param> {
  protected:
+  rhi::Backend backend() const { return GetParam().backend; }
   void SetUp() override {
-    dev_ = device(GetParam());
+    g_transparency = GetParam().variant;
+    dev_ = device(backend());
     if (!dev_) {
-      if (required(GetParam())) FAIL() << "no " << rhi::backendName(GetParam()) << " device";
-      GTEST_SKIP() << "no " << rhi::backendName(GetParam()) << " device";
+      if (required(backend())) FAIL() << "no " << rhi::backendName(backend()) << " device";
+      GTEST_SKIP() << "no " << rhi::backendName(backend()) << " device";
     }
     ASSERT_TRUE(dev_->caps().validation) << "validation is not active";
   }
@@ -473,7 +695,7 @@ void expect_same(const fr::CpuFrame& a, const fr::CpuFrame& b, const std::string
 }  // namespace
 
 TEST_P(FrameGpuTest, EveryClosedFormFixturePassesWithinFD15) {
-  const std::vector<cf::Result> results = cf::run([&](const cf::RenderInput& in) { return fr::testing::render(*dev_, in); });
+  const std::vector<cf::Result> results = cf::run([&](const cf::RenderInput& in) { return fr::testing::render(*dev_, in, {}, g_transparency); });
   ASSERT_GE(results.size(), 14u);
   for (const cf::Result& r : results) {
     std::string worst;
@@ -495,7 +717,7 @@ TEST_P(FrameGpuTest, TheCompositeRecomputedInFloat64FromTheGpusIntermediatesAgre
   frames.emplace_back("two steps, split runs", two_steps(331, 197, true));
   uint64_t partial = 0;
   for (const auto& [name, b] : frames) {
-    fr::FrameRenderer r(*dev_, fr::testing::resolve(b.preset, dev_->caps()), options());
+    fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), options());
     Y10Capture y10(*dev_);
     fr::FrameInput in = input(b);
     in.capture = y10.fn();
@@ -523,7 +745,7 @@ TEST_P(FrameGpuTest, TheCompositeRecomputedInFloat64FromTheGpusIntermediatesAgre
 }
 
 TEST_P(FrameGpuTest, DerivedSynchronisationIsBitIdenticalToOracleModeIncludingPassesWithNothingToDo) {
-  std::unique_ptr<rhi::Device> oracle = device(GetParam(), rhi::SyncMode::Oracle);
+  std::unique_ptr<rhi::Device> oracle = device(backend(), rhi::SyncMode::Oracle);
   ASSERT_TRUE(oracle);
   std::vector<std::pair<std::string, cf::Built>> frames;
   for (const char* n : {"f12", "tm-mean", "swap-steps-a", "swap-pixel-b", "k6-half-white-over-background", "k6-grey-card"})
@@ -539,6 +761,7 @@ TEST_P(FrameGpuTest, DerivedSynchronisationIsBitIdenticalToOracleModeIncludingPa
     b.snapshot = pack(t);
     frames.emplace_back("translucent off screen", std::move(b));
   }
+  frames.emplace_back("slug card", slug_card("Sphinx of black quartz", 17.0, 5.0).built);
   for (const auto& [name, b] : frames) expect_same(render(*dev_, b), render(*oracle, b), name);
   EXPECT_EQ(oracle->errorCount(), 0u);
 }
@@ -546,13 +769,14 @@ TEST_P(FrameGpuTest, DerivedSynchronisationIsBitIdenticalToOracleModeIncludingPa
 TEST_P(FrameGpuTest, ThreeFramesInFlightAreBitIdenticalToOne) {
   // Frames of one preset (f12's: 1920 x 1080, one step) that differ, rendered with one slot, then
   // with three in flight: a slot comes round again only after its frame was finished.
-  const std::vector<cf::Built> frames = {fixture("f12").build(), stress(1920, 1080), fixture("swap-pixel-a").build()};
+  const std::vector<cf::Built> frames = {fixture("f12").build(), stress(1920, 1080), fixture("swap-pixel-a").build(),
+                                         slug_card("Sphinx of black quartz", 17.0, 5.0).built};
   std::vector<fr::CpuFrame> one;
   {
-    fr::FrameRenderer r(*dev_, fr::testing::resolve(frames[0].preset, dev_->caps()), options(1));
+    fr::FrameRenderer r(*dev_, resolve(frames[0].preset, dev_->caps()), options(1));
     for (const cf::Built& b : frames) one.push_back(r.read(r.render(input(b))));
   }
-  fr::FrameRenderer r(*dev_, fr::testing::resolve(frames[0].preset, dev_->caps()), options(3));
+  fr::FrameRenderer r(*dev_, resolve(frames[0].preset, dev_->caps()), options(3));
   std::vector<std::pair<fr::Ticket, size_t>> queue;
   size_t finished = 0;
   auto finish_front = [&] {
@@ -602,7 +826,7 @@ TEST_P(FrameGpuTest, PoolsTooSmallEndInTheExactFrameOrAnError) {
     (void)quad;
     cf::Built b;
     s.finish(b, "test:reinhard-w4", 4);
-    fr::FrameRenderer r(*dev_, fr::testing::resolve(b.preset, dev_->caps()), o);
+    fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), o);
     try {
       r.render(input(b));
       ADD_FAILURE() << "a frame that cannot be exact was rendered";
@@ -658,17 +882,44 @@ TEST_P(FrameGpuTest, ATwoDOnlyFrameEqualsTheSameOverlayBesideThreeDContent) {
 
 // A frame without the entity buffer (FrameInput::entity = false, the default) declares no entity
 // binding in any pass, at 1 and at 3 shutter steps, and its colour is the frame's with the buffer.
-// Each frame without it renders first on a device of its own: Metal keeps a compute binding set by
-// an earlier pass on the same device, which would hide a pass that declares a binding nobody set.
+// Each frame renders on a device of its own, the one without the buffer on a device that has drawn
+// nothing before: Metal keeps one compute argument table per device, so a binding set by an earlier
+// pass would hide a pass that declares one nobody set. Without the buffer the frame records no more
+// synchronisation of any kind than with it (no pass declares a write it does not make: the
+// composite's variants, composite_common.slang); the deltas are printed for the record.
+static rhi::SyncCounters operator-(const rhi::SyncCounters& a, const rhi::SyncCounters& b) {
+  rhi::SyncCounters d;
+  d.passes = a.passes - b.passes;
+  d.barriers = a.barriers - b.barriers;
+  d.fullBarriers = a.fullBarriers - b.fullBarriers;
+  d.layoutBarriers = a.layoutBarriers - b.layoutBarriers;
+  d.memoryDependencies = a.memoryDependencies - b.memoryDependencies;
+  d.executionDependencies = a.executionDependencies - b.executionDependencies;
+  d.layoutTransitions = a.layoutTransitions - b.layoutTransitions;
+  d.hostBarriers = a.hostBarriers - b.hostBarriers;
+  d.queueWaits = a.queueWaits - b.queueWaits;
+  d.stagingChunks = a.stagingChunks - b.stagingChunks;
+  return d;
+}
+
+static std::string counters_text(const rhi::SyncCounters& c) {
+  return "passes " + std::to_string(c.passes) + " barriers " + std::to_string(c.barriers) + " full " + std::to_string(c.fullBarriers) +
+         " layout-barriers " + std::to_string(c.layoutBarriers) + " memory " +
+         std::to_string(c.memoryDependencies) + " execution " + std::to_string(c.executionDependencies) + " layout " +
+         std::to_string(c.layoutTransitions) + " host " + std::to_string(c.hostBarriers);
+}
+
 static void expect_no_entity_binding(rhi::Backend backend, bool with_3d) {
   for (uint32_t n : {1u, 3u}) {
     const cf::Built b = shutter_frame(157, 93, n, with_3d);
     const std::string what = std::string(with_3d ? "with Tier-1 content" : "2D-only") + ", " + std::to_string(n) + " steps";
     fr::CpuFrame without, with;
+    rhi::SyncCounters sync_without, sync_with;
     {
       auto dev = device(backend);
       ASSERT_TRUE(dev) << what;
-      fr::FrameRenderer r(*dev, fr::testing::resolve(b.preset, dev->caps()), options());
+      fr::FrameRenderer r(*dev, resolve(b.preset, dev->caps()), options());
+      const rhi::SyncCounters before = dev->syncCounters();
       const fr::FrameOutput out = r.render(input(b, false));
       EXPECT_EQ(out.stats.tier1, with_3d) << what;
       EXPECT_EQ(out.stats.steps, n) << what;
@@ -676,36 +927,87 @@ static void expect_no_entity_binding(rhi::Backend backend, bool with_3d) {
       EXPECT_EQ(out.entity, nullptr) << what;
       EXPECT_EQ(out.overlay.entity, nullptr) << what;
       without = r.read(out);
+      sync_without = dev->syncCounters() - before;
       EXPECT_EQ(dev->errorCount(), 0u) << what;
     }
     {
       auto dev = device(backend);
       ASSERT_TRUE(dev) << what;
-      fr::FrameRenderer r(*dev, fr::testing::resolve(b.preset, dev->caps()), options());
+      fr::FrameRenderer r(*dev, resolve(b.preset, dev->caps()), options());
+      const rhi::SyncCounters before = dev->syncCounters();
       with = r.read(r.render(input(b, true)));
+      sync_with = dev->syncCounters() - before;
       EXPECT_EQ(dev->errorCount(), 0u) << what;
     }
     EXPECT_TRUE(without.entity.empty()) << what;
     EXPECT_FALSE(with.entity.empty()) << what;
     EXPECT_EQ(without.rgba8, with.rgba8) << what << ": colour differs with the entity buffer";
+    EXPECT_LE(sync_without.passes, sync_with.passes) << what;
+    EXPECT_LE(sync_without.barriers, sync_with.barriers) << what;
+    EXPECT_LE(sync_without.fullBarriers, sync_with.fullBarriers) << what;
+    EXPECT_LE(sync_without.layoutBarriers, sync_with.layoutBarriers) << what;
+    EXPECT_LE(sync_without.memoryDependencies, sync_with.memoryDependencies) << what;
+    EXPECT_LE(sync_without.executionDependencies, sync_with.executionDependencies) << what;
+    EXPECT_LE(sync_without.layoutTransitions, sync_with.layoutTransitions) << what;
+    EXPECT_LE(sync_without.hostBarriers, sync_with.hostBarriers) << what;
+    EXPECT_LE(sync_without.queueWaits, sync_with.queueWaits) << what;
+    std::printf("[ sync ] %s, %s: without the entity buffer %s; with it %s\n", g_transparency.c_str(), what.c_str(),
+                counters_text(sync_without).c_str(), counters_text(sync_with).c_str());
   }
 }
 
 TEST_P(FrameGpuTest, ATwoDOnlyFrameWithoutTheEntityBufferDeclaresNoEntityBinding) {
-  expect_no_entity_binding(GetParam(), false);
+  expect_no_entity_binding(GetParam().backend, false);
 }
 
 TEST_P(FrameGpuTest, AFrameWithTierOneContentWithoutTheEntityBufferDeclaresNoEntityBinding) {
-  expect_no_entity_binding(GetParam(), true);
+  expect_no_entity_binding(GetParam().backend, true);
 }
 
-TEST_P(FrameGpuTest, RefusesWhatK6aDoesNotDrawWithRegisteredDiagnostics) {
+// FD10 and FD15: each OpenColorIO view of the table within one 8-bit code of OpenColorIO's CPU
+// processor (K4.a's comparison) on K4's registered patch set, every patch an opaque emissive pixel
+// rendered through the frame entry point (radiance as the 3D pass stores it, in half floats).
+TEST_P(FrameGpuTest, EachOpenColorIOViewIsWithinOneCodeOfItsCpuProcessorOnK4sPatchSet) {
+  namespace oc = palladion::reference::ocio;
+  // As K4's tone_map() names them (closedform.cpp); a view added to the table needs its line here.
+  const std::map<std::string, oc::View> cpu = {
+      {"AgX", {PLD_FRAME_COLOUR_DIR "/agx.ocio", "Linear Rec.709 (sRGB)", "sRGB - Display", "AgX"}},
+      {"ACES 2.1",
+       {"ocio://cg-config-v5.0.0_aces-v2.1_ocio-v2.6", "Linear Rec.709 (sRGB)", "sRGB - Display", "ACES 2.0 - SDR 100 nits (Rec.709)"}}};
+  const std::vector<oc::Patch> patches = oc::patches();
+  const uint32_t W = oc::kPatchWidth, H = uint32_t(patches.size()) / W;
+  kit::Scene s(W, H, 1);
+  for (uint32_t i = 0; i < patches.size(); ++i) {
+    const double x = i % W, y = i / W;
+    const cf::Rgb e{patches[i].rgb[0], patches[i].rgb[1], patches[i].rgb[2]};
+    s.draw(s.quad_mesh({x, y, x + 1, y + 1}, 10), 0, S::RadiometricDomain::SceneReferred, false, {0, 0, 0}, 1, e);
+  }
+  size_t seen = 0;
+  for (const fr::ViewTransformEntry& v : fr::view_transforms()) {
+    if (v.kind != fr::ViewTransformKind::OpenColorIO) continue;
+    ++seen;
+    const auto it = cpu.find(std::string(v.name));
+    ASSERT_NE(it, cpu.end()) << v.name << " has no CPU view in this test";
+    cf::Built b;
+    s.finish(b, std::string(v.name), 4);
+    const fr::CpuFrame f = render(*dev_, b);
+    const oc::Comparison c = oc::compare(oc::expected_codes(it->second), palladion::reference::ImageU8{int(W), int(H), 4, f.rgba8});
+    EXPECT_LE(c.max_abs_code, 1) << v.name << ": worst patch " << c.worst_patch << " ("
+                                 << patches[size_t(c.worst_patch)].group << "), " << c.patches_beyond_1 << " beyond one code";
+    EXPECT_EQ(c.patches_compared, patches.size());
+    std::printf("[ view ] %s: %zu patches, largest difference %d codes\n", std::string(v.name).c_str(), c.patches_compared,
+                c.max_abs_code);
+  }
+  EXPECT_EQ(seen, cpu.size());
+}
+
+TEST_P(FrameGpuTest, RefusesWhatTheFrameDoesNotDrawWithRegisteredDiagnostics) {
   auto refused = [&](const cf::Built& b, const std::string& code, const std::string& view = "") {
     S::PresetT p;
     flatbuffers::GetRoot<S::Preset>(b.preset.data())->UnPackTo(&p);
     if (!view.empty()) p.settings->view_transform = view;
     try {
-      fr::FrameRenderer r(*dev_, fr::testing::resolve(pack(p), dev_->caps()), options());
+      fr::FrameRenderer r(*dev_, resolve(pack(p), dev_->caps()), options());
       r.render(input(b));
     } catch (const fr::Refused& e) {
       EXPECT_TRUE(e.diagnostics.contains(code)) << code << ": " << e.what();
@@ -713,17 +1015,19 @@ TEST_P(FrameGpuTest, RefusesWhatK6aDoesNotDrawWithRegisteredDiagnostics) {
     }
     ADD_FAILURE() << "not refused: " << code;
   };
-  // A view transform the table lacks: refused only where scene-referred content reads it.
-  refused(fixture("k6-grey-card").build(), "FRAME_VIEW_TRANSFORM_UNAVAILABLE", "AgX");
-  for (const char* n : {"k6-half-white-over-background", "swap-pixel-a-display"}) {
-    const cf::Built b = fixture(n).build();
-    S::PresetT p;
-    flatbuffers::GetRoot<S::Preset>(b.preset.data())->UnPackTo(&p);
-    p.settings->view_transform = "AgX";
-    fr::FrameRenderer r(*dev_, fr::testing::resolve(pack(p), dev_->caps()), options());
-    const fr::CpuFrame agx = r.read(r.render(input(b)));
-    EXPECT_EQ(agx.rgba8, render(*dev_, b).rgba8) << n << " under AgX";
-  }
+  // A view transform the table lacks: refused only where scene-referred content reads it. A frame
+  // nothing scene-referred reaches renders the same under every name, in the table or not.
+  refused(fixture("k6-grey-card").build(), "FRAME_VIEW_TRANSFORM_UNAVAILABLE", "no-such-view");
+  for (const char* n : {"k6-half-white-over-background", "swap-pixel-a-display"})
+    for (const char* view : {"AgX", "ACES 2.1", "no-such-view"}) {
+      const cf::Built b = fixture(n).build();
+      S::PresetT p;
+      flatbuffers::GetRoot<S::Preset>(b.preset.data())->UnPackTo(&p);
+      p.settings->view_transform = view;
+      fr::FrameRenderer r(*dev_, resolve(pack(p), dev_->caps()), options());
+      const fr::CpuFrame f = r.read(r.render(input(b)));
+      EXPECT_EQ(f.rgba8, render(*dev_, b).rgba8) << n << " under " << view;
+    }
   {  // kernel geometry
     cf::Built b = fixture("k6-grey-card").build();
     S::FrameSnapshotT t = unpack_snapshot(b.snapshot);
@@ -734,7 +1038,26 @@ TEST_P(FrameGpuTest, RefusesWhatK6aDoesNotDrawWithRegisteredDiagnostics) {
     k.domain = std::make_unique<S::Vec4f>(0.f, 1.f, 0.f, 1.f);
     t.tier1->draws[0]->geometry.Set(std::move(k));
     b.snapshot = pack(t);
-    refused(b, "TIER1_KERNEL_GEOMETRY_UNSUPPORTED");
+    refused(b, "TIER1_RESOURCE_INVALID");  // its ExprGraph is not among the resources
+  }
+  {  // card draws Tier 1 cannot fill, and a path that is not finite
+    const SlugCard c = slug_card("Ab", 12.0, 0.0);
+    auto with = [&](const std::function<void(S::Draw2DT&)>& change) {
+      cf::Built b = c.built;
+      S::FrameSnapshotT t = unpack_snapshot(b.snapshot);
+      change(*t.tier1->cards[0]->draws[1]);
+      b.snapshot = pack(t);
+      return b;
+    };
+    refused(with([](S::Draw2DT& d) { d.stroke = std::make_unique<S::StrokeT>(); }), "TIER1_CARD_UNSUPPORTED");
+    refused(with([](S::Draw2DT& d) { d.opacity = 1.5f; }), "TIER1_CARD_UNSUPPORTED");
+    refused(with([](S::Draw2DT& d) {
+              S::InlinePathT ip;
+              ip.verbs = {0, 1, 1, 4};
+              ip.points = {S::Vec2f(0, 0), S::Vec2f(1, 0), S::Vec2f(0, std::numeric_limits<float>::infinity())};
+              d.geometry.Set(std::move(ip));
+            }),
+            "TIER1_RESOURCE_INVALID");
   }
   {  // a snapshot outside its one encoding
     cf::Built b = fixture("tm-mean").build();
@@ -754,7 +1077,7 @@ TEST_P(FrameGpuTest, RefusesWhatK6aDoesNotDrawWithRegisteredDiagnostics) {
     flatbuffers::GetRoot<S::Preset>(b.preset.data())->UnPackTo(&p);
     p.settings->output_transform = "Rec.709";
     try {
-      fr::FrameRenderer r(*dev_, fr::testing::resolve(pack(p), dev_->caps()), options());
+      fr::FrameRenderer r(*dev_, resolve(pack(p), dev_->caps()), options());
       ADD_FAILURE() << "an output transform other than sRGB was accepted";
     } catch (const fr::Refused& e) {
       EXPECT_TRUE(e.diagnostics.contains("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE")) << e.what();
@@ -767,7 +1090,7 @@ TEST_P(FrameGpuTest, RefusesWhatK6aDoesNotDrawWithRegisteredDiagnostics) {
 TEST_P(FrameGpuTest, EachFrameInFlightCapturesItsOwnY10) {
   const cf::Built a = stress(256, 160, true, true, 1), b = stress(256, 160, true, true, 2);
   auto alone = [&](const cf::Built& x, Y10Capture& cap) {
-    fr::FrameRenderer r(*dev_, fr::testing::resolve(x.preset, dev_->caps()), options());
+    fr::FrameRenderer r(*dev_, resolve(x.preset, dev_->caps()), options());
     fr::FrameInput in = input(x);
     in.capture = cap.fn();
     return r.read(r.render(in));
@@ -777,7 +1100,7 @@ TEST_P(FrameGpuTest, EachFrameInFlightCapturesItsOwnY10) {
   fr::FrameOptions o = options(2);
   o.limits.initial_nodes = 1000;
   o.limits.initial_store = 64;
-  fr::FrameRenderer r(*dev_, fr::testing::resolve(a.preset, dev_->caps()), o);
+  fr::FrameRenderer r(*dev_, resolve(a.preset, dev_->caps()), o);
   Y10Capture ca(*dev_), cb(*dev_);
   fr::FrameInput ia = input(a), ib = input(b);
   ia.capture = ca.fn();
@@ -818,7 +1141,7 @@ TEST_P(FrameGpuTest, AListLongerThanTheResolveWalksIsRefusedNotCut) {
   s.finish(b, "test:reinhard-w4", 4);
   fr::FrameOptions o = options();
   o.limits.initial_nodes = 1u << 17;  // 16 pixels x 4097 fragments fit
-  fr::FrameRenderer r(*dev_, fr::testing::resolve(b.preset, dev_->caps()), o);
+  fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), o);
   try {
     r.render(input(b));
     ADD_FAILURE() << "a frame with a list cut short was rendered";
@@ -938,7 +1261,7 @@ TEST_P(FrameGpuTest, ARefusedSubmitLeavesTheSlotRotationAsItWas) {
   const cf::Built big = fixture("k6-half-white-over-background").build();  // an overlay
   fr::FrameOptions o = options(2);
   o.overlay_binding_limit = 4096;  // smaller than any overlay of 320 x 180
-  fr::FrameRenderer r(*dev_, fr::testing::resolve(ok.preset, dev_->caps()), o);
+  fr::FrameRenderer r(*dev_, resolve(ok.preset, dev_->caps()), o);
   const fr::CpuFrame want = render(*dev_, ok);
   const fr::Ticket t0 = r.submit(input(ok));
   EXPECT_EQ(t0.slot, 0u);
@@ -1007,7 +1330,7 @@ TEST_P(FrameGpuTest, ACaptureThatThrowsLosesItsFrameAndLeavesNothingOpen) {
   for (const bool refused : {false, true}) {
     SCOPED_TRACE(refused ? "the capture throws a Refused" : "the capture throws its own error");
     {  // at submit
-      fr::FrameRenderer r(*dev_, fr::testing::resolve(a.preset, dev_->caps()), options(2));
+      fr::FrameRenderer r(*dev_, resolve(a.preset, dev_->caps()), options(2));
       const fr::Ticket t0 = r.submit(input(a));
       expect_same(r.read(r.finish(t0)), want, "before");
       fr::FrameInput in = input(a);
@@ -1024,7 +1347,7 @@ TEST_P(FrameGpuTest, ACaptureThatThrowsLosesItsFrameAndLeavesNothingOpen) {
       fr::FrameOptions o = options(1);
       o.limits.initial_nodes = 1000;
       o.limits.initial_store = 64;
-      fr::FrameRenderer r(*dev_, fr::testing::resolve(a.preset, dev_->caps()), o);
+      fr::FrameRenderer r(*dev_, resolve(a.preset, dev_->caps()), o);
       fr::FrameInput in = input(a);
       in.capture = throwing(2, refused);
       const fr::Ticket t = r.submit(in);
@@ -1036,6 +1359,580 @@ TEST_P(FrameGpuTest, ACaptureThatThrowsLosesItsFrameAndLeavesNothingOpen) {
   dev_->destroy(scratch);
 }
 
-INSTANTIATE_TEST_SUITE_P(Backends, FrameGpuTest, ::testing::ValuesIn(backends()),
-                         [](const auto& info) { return std::string(rhi::backendName(info.param)); });
+// FD5's entity buffer: at 3D sample 0 the frontmost layer whose alpha there is non-zero, a translucent
+// layer of alpha 0 not counting (S3 let an empty Slug glyph box claim its pixels); else the opaque
+// draw; Tier 0's entity wins where it is non-zero.
+TEST_P(FrameGpuTest, TheEntityBufferSkipsLayersOfZeroAlphaAndTakesTheOverlayFirst) {
+  kit::Scene s(64, 64, 1);
+  const Hash back = s.quad_mesh({0, 0, 64, 64}, 6.0), clear = s.quad_mesh({0, 0, 64, 64}, 5.0), glass = s.quad_mesh({0, 0, 32, 64}, 4.0);
+  s.draw(back, 7, S::RadiometricDomain::SceneReferred, false, {0.2, 0.2, 0.2}, 1, {1, 1, 1});
+  s.draw(clear, 8, S::RadiometricDomain::DisplayReferred, true, {1, 1, 1}, 0.0, {0, 0, 0});
+  s.draw(glass, 9, S::RadiometricDomain::DisplayReferred, true, {0.1, 0.5, 0.9}, 0.5, {0, 0, 0});
+  s.overlay_rect(0, {0, 48, 64, 64}, {1, 1, 1}, 0.5, 11);
+  cf::Built b;
+  s.finish(b, "test:reinhard-w4", 4);
+  const fr::CpuFrame f = render(*dev_, b);
+  EXPECT_EQ(f.entity[20 * 64 + 16], 9u) << "the translucent layer in front";
+  EXPECT_EQ(f.entity[20 * 64 + 48], 7u) << "a layer of alpha 0 claims nothing: the opaque draw behind it";
+  EXPECT_EQ(f.entity[56 * 64 + 16], 11u) << "the overlay first";
+  EXPECT_EQ(f.entity[56 * 64 + 48], 11u) << "the overlay first";
+}
+
+// K6.b: a KernelGeometry draw from K8's pre-pass (Y7), its two streams drawn as given, under both
+// evaluators, within FD15's row for frames with Tier-1 content (at least 99.99% of pixels within one
+// code, none beyond 8) of the same surface drawn as a mesh from the CPU evaluator; nothing drawn
+// where its position is not finite. The surface: a lit sheet z = -(30 + 5 sin(u/20) cos(v/15) +
+// 0.001 sqrt(u + 40)), not finite for u < -40 (the left quarter of the frame).
+TEST_P(FrameGpuTest, AKernelGeometryDrawMatchesTheCpuSurfaceAsAMeshUnderBothEvaluators) {
+  namespace pe = palladion::eval;
+  const uint32_t W = 192, H = 128, GU = 64, GV = 41;
+  const float u0 = -80, u1 = 80, v0 = -50, v1 = 50;
+  pe::Builder gb;
+  const auto u = gb.param(0), v = gb.param(1);
+  const auto z = -1.0 * (30.0 + 5.0 * pe::sin(u / 20.0) * pe::cos(v / 15.0) + 0.001 * pe::sqrt(u + 40.0));
+  const pe::Graph graph = gb.graph;
+  const std::vector<uint32_t> outs = {u.id, v.id, z.id};
+  const std::vector<uint8_t> graph_bytes = pe::serialize(graph);
+  const Hash kernel = palladion::ir::blake3(graph_bytes);
+
+  // The CPU evaluator's surface as a mesh: abi.h's grid and triangles, P and normalize(dP/du x dP/dv)
+  // per sample, every triangle touching a non-finite position left out.
+  std::string err;
+  auto prog = pe::Program::compile(graph, outs, 2, 0, err);
+  ASSERT_TRUE(prog) << err;
+  S::MeshDataT mesh;
+  std::vector<bool> finite(size_t(GU) * GV);
+  for (uint32_t y = 0; y < GV; ++y)
+    for (uint32_t x = 0; x < GU; ++x) {
+      const double par[2] = {u0 + (u1 - u0) * (double(x) / (GU - 1)), v0 + (v1 - v0) * (double(y) / (GV - 1))};
+      std::array<pe::Dual, 3> o;
+      prog->evaluate(pe::Point{0, {}, par}, o);
+      const double du[3] = {o[0].d[0], o[1].d[0], o[2].d[0]}, dv[3] = {o[0].d[1], o[1].d[1], o[2].d[1]};
+      double n[3] = {du[1] * dv[2] - du[2] * dv[1], du[2] * dv[0] - du[0] * dv[2], du[0] * dv[1] - du[1] * dv[0]};
+      const double len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+      const bool ok = std::isfinite(o[0].v) && std::isfinite(o[1].v) && std::isfinite(o[2].v);
+      finite[size_t(y) * GU + x] = ok;
+      for (int c = 0; c < 3; ++c) {
+        mesh.positions.push_back(ok ? float(o[size_t(c)].v) : 0.0f);
+        mesh.normals.push_back(ok && len > 0 && std::isfinite(len) ? float(n[c] / len) : 0.0f);
+      }
+    }
+  for (uint32_t y = 0; y + 1 < GV; ++y)
+    for (uint32_t x = 0; x + 1 < GU; ++x) {
+      const uint32_t i00 = y * GU + x, i10 = i00 + 1, i01 = i00 + GU, i11 = i01 + 1;
+      for (auto t : {std::array<uint32_t, 3>{i00, i10, i11}, std::array<uint32_t, 3>{i00, i11, i01}})
+        if (finite[t[0]] && finite[t[1]] && finite[t[2]]) mesh.indices.insert(mesh.indices.end(), t.begin(), t.end());
+    }
+
+  auto built = [&](bool as_kernel, S::ExprEvaluator ev) {
+    kit::Scene sc(W, H, 1);
+    const Hash dummy = sc.quad_mesh({0, 0, 1, 1}, 5.0);
+    sc.draw(dummy, 3, S::RadiometricDomain::SceneReferred, false, {0.6, 0.5, 0.4}, 1, {0, 0, 0});
+    auto light = std::make_unique<S::DirectionalLightT>();
+    light->direction = std::make_unique<S::Vec3f>(0.48f, 0.36f, 0.8f);
+    light->color = std::make_unique<S::Vec3f>(1.0f, 1.0f, 1.0f);
+    light->illuminance = 3.0f;
+    sc.snapshot().tier1->lights.push_back(std::move(light));
+    sc.snapshot().tier1->environment = std::make_unique<S::Vec3f>(0.05f, 0.05f, 0.05f);
+    cf::Built b;
+    sc.finish(b, "test:reinhard-w4", 4);
+    S::FrameSnapshotT t = unpack_snapshot(b.snapshot);
+    if (as_kernel) {
+      S::KernelGeometryT k;
+      k.kernel = std::make_unique<S::Hash256>(flatbuffers::span<const uint8_t, 32>(kernel.bytes.data(), 32));
+      k.outputs = outs;
+      k.leaf_count = 0;
+      k.u_samples = GU;
+      k.v_samples = GV;
+      k.domain = std::make_unique<S::Vec4f>(u0, u1, v0, v1);
+      t.tier1->draws[0]->geometry.Set(std::move(k));
+      b.resources[kernel] = graph_bytes;
+    } else {
+      const cf::Bytes mb = pack(mesh);
+      const Hash mh = palladion::ir::blake3(mb);
+      S::MeshGeometryT g;
+      g.mesh = std::make_unique<S::Hash256>(flatbuffers::span<const uint8_t, 32>(mh.bytes.data(), 32));
+      t.tier1->draws[0]->geometry.Set(std::move(g));
+      b.resources[mh] = mb;
+    }
+    b.snapshot = pack(t);
+    S::PresetT pr;
+    flatbuffers::GetRoot<S::Preset>(b.preset.data())->UnPackTo(&pr);
+    pr.settings->expr_evaluator = ev;
+    b.preset = pack(pr);
+    return b;
+  };
+  auto frame = [&](bool as_kernel, S::ExprEvaluator ev) { return render(*dev_, built(as_kernel, ev)); };
+  // The pre-pass writes buffers only, so a kernel draw changes no image's layout that the same
+  // surface as a mesh does not (Vulkan counts each change as a full barrier on its queue, K2.d):
+  // counted over a second frame of one renderer, past what the first frame creates.
+  auto layout_changes = [&](const cf::Built& b) {
+    fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), options());
+    r.read(r.render(input(b)));
+    const uint64_t before = dev_->syncCounters().layoutTransitions;
+    r.read(r.render(input(b)));
+    return dev_->syncCounters().layoutTransitions - before;
+  };
+  const uint64_t mesh_changes = layout_changes(built(false, S::ExprEvaluator::Tape));
+  EXPECT_EQ(layout_changes(built(true, S::ExprEvaluator::Kernel)), mesh_changes);
+  std::printf("[ kernel geometry ] image layout changes in a frame of one step: %llu, as a mesh and as a kernel\n",
+              (unsigned long long)mesh_changes);
+  const fr::CpuFrame want = frame(false, S::ExprEvaluator::Tape);
+  size_t lit = 0;
+  for (size_t i = 0; i < want.rgba8.size(); i += 4) lit += want.rgba8[i] != 0;
+  ASSERT_GT(lit, size_t(W) * H / 3) << "the reference surface covers 120 x 100 pixels";
+  for (S::ExprEvaluator ev : {S::ExprEvaluator::Tape, S::ExprEvaluator::Kernel}) {
+    const std::string name = ev == S::ExprEvaluator::Kernel ? "kernel" : "tape";
+    const fr::CpuFrame got = frame(true, ev);
+    ASSERT_EQ(got.rgba8.size(), want.rgba8.size());
+    size_t within = 0, beyond8 = 0, drawn_left = 0;
+    int most = 0;
+    for (size_t p = 0; p < size_t(W) * H; ++p) {
+      int d = 0;
+      for (int c = 0; c < 3; ++c) d = std::max(d, std::abs(int(got.rgba8[p * 4 + c]) - int(want.rgba8[p * 4 + c])));
+      most = std::max(most, d);
+      within += d <= 1;
+      beyond8 += d > 8;
+      const size_t x = p % W;
+      if (x + 1 < W / 2 - 40 && (got.rgba8[p * 4] | got.rgba8[p * 4 + 1] | got.rgba8[p * 4 + 2]) != 0) ++drawn_left;
+    }
+    EXPECT_GE(double(within) / double(size_t(W) * H), 0.9999) << name << ": largest difference " << most;
+    EXPECT_EQ(beyond8, 0u) << name;
+    EXPECT_EQ(drawn_left, 0u) << name << ": something was drawn where the position is not finite";
+    EXPECT_EQ(got.entity, want.entity) << name;
+    std::printf("[ kernel geometry ] %s: largest difference %d code(s), %zu of %zu pixels within one\n", name.c_str(), most, within,
+                size_t(W) * H);
+  }
+}
+
+// K6.b: an in-world card of typeset outlines (Y6: cubic segments, non-zero) drawn with Slug, within
+// FD15 of its CPU oracle: the mean absolute coverage error over the pixels either one inks is at most
+// 0.01. Coverage is read from Y10 (O3, half floats, the four samples averaged), where a display-
+// referred white card over black holds its alpha; the oracle is the exact area of the outlines as
+// delivered, so the conversion of cubics to Slug's quadratics is inside the bar. Sizes where
+// tier1_card.slang evaluates Slug on grids of 4, 3, 2 and 1 sub-pixels a side, two of them turned in
+// the card's plane; a glyph's entity is its draw's, else the card's.
+TEST_P(FrameGpuTest, ASlugCardOfTypesetOutlinesIsWithinFD15OfItsExactAreaCoverage) {
+  const std::string text = "Sphinx of black quartz, judge my vow: 2026 & Palladion!";
+  size_t inside = 0;
+  for (const auto& [size, degrees] : {std::pair{8.0, 0.0}, std::pair{20.0, 30.0}, std::pair{41.0, 7.0}, std::pair{128.0, 0.0}}) {
+    const SlugCard c = slug_card(text, size, degrees);
+    Y10Capture y10(*dev_);
+    fr::FrameRenderer r(*dev_, resolve(c.built.preset, dev_->caps()), options());
+    fr::FrameInput in = input(c.built);
+    in.capture = y10.fn();
+    const fr::FrameOutput out = r.render(in);
+    const fr::CpuFrame f = r.read(out);
+    ASSERT_EQ(y10.steps(), 1u);
+    const auto& O = c.oracle;
+    double sum = 0, most = 0;
+    size_t n = 0, full = 0, entity_wrong = 0;
+    for (size_t i = 0; i < O.coverage.size(); ++i) {
+      const Y10Capture::Pixel p = y10.at(0, i);
+      const double gpu = (p.O[0][0] + p.O[1][0] + p.O[2][0] + p.O[3][0]) / 4;
+      const double want = O.coverage[i];
+      if (gpu > 0 || want > 0) {
+        sum += std::abs(gpu - want);
+        most = std::max(most, std::abs(gpu - want));
+        ++n;
+      }
+      // Wholly inside one glyph: the entity is that glyph's.
+      if (want > 0.999 && O.owner[i] < c.entity.size()) {
+        ++full;
+        entity_wrong += f.entity[i] != c.entity[O.owner[i]];
+      }
+    }
+    ASSERT_GT(n, 0u);
+    const double mean = sum / double(n);
+    EXPECT_LE(mean, 0.01) << size << " px/em";
+    EXPECT_EQ(entity_wrong, 0u) << size << " px/em: of " << full << " pixels inside a glyph";
+    inside += full;
+    std::printf("[ slug ] %s: %.0f px/em turned %.0f deg, %ux%u: mean |error| %.5f over %zu pixels, largest %.4f\n",
+                rhi::backendName(backend()), size, degrees, f.width, f.height, mean, n, most);
+  }
+  EXPECT_GT(inside, 1000u) << "pixels wholly inside one glyph, where the entity is checked";
+
+  // The card's inputs are buffers: a frame of the card changes no image's layout more often than the
+  // same frame with a translucent quad in its place (on Vulkan each change is a full barrier, K2.d).
+  const SlugCard c = slug_card("Sphinx", 20.0, 0.0);
+  S::FrameSnapshotT t = unpack_snapshot(c.built.snapshot);
+  kit::Scene q(uint32_t(t.view->frame_size->x()), uint32_t(t.view->frame_size->y()), 1);
+  q.draw(q.quad_mesh({4, 4, 40, 20}, 10.0), 5, S::RadiometricDomain::DisplayReferred, true, {1, 1, 1}, 0.5, {0, 0, 0});
+  cf::Built quad;
+  q.finish(quad, "test:reinhard-w4", 4);
+  auto layout_changes = [&](const cf::Built& b) {
+    fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), options());
+    r.read(r.render(input(b)));
+    const uint64_t before = dev_->syncCounters().layoutTransitions;
+    r.read(r.render(input(b)));
+    return dev_->syncCounters().layoutTransitions - before;
+  };
+  const uint64_t quad_changes = layout_changes(quad);
+  EXPECT_EQ(layout_changes(c.built), quad_changes);
+  std::printf("[ slug ] image layout changes in a frame of one step: %llu, as a card and as a translucent quad\n",
+              (unsigned long long)quad_changes);
+}
+
+// Card glyphs of alpha about and below a half's least: 2^-22 to 2^-24, kept, then 2^-26 to 2^-30,
+// whose stored alpha rounds to 0 whatever the coverage (2^-25, the tie, is left out: an interior
+// pixel's coverage is 1 or a rounding below it), lit hard over a lit wall, so that their premultiplied
+// radiance is far above their alpha.
+cf::Built tiny_alpha_card(int glyphs) {
+  std::vector<SquareGlyph> g;
+  for (int j = 0; j < glyphs; ++j)
+    g.push_back({{8, 0, 0, 8, float(2 + 9 * j), 4}, {1, 0.8, 0.6}, float(std::ldexp(1.0, j < 3 ? -22 - j : -23 - j))});
+  return square_card(80, 16, {{1, 0.37, 0.21}}, S::RadiometricDomain::SceneReferred, g, 1e6f, true);
+}
+
+// A card fragment whose alpha rounds to zero as its layer stores it (a half) still adds its
+// premultiplied radiance (tier1_card.slang, cardLayerKept), and is no entity (FD5: by alpha alone). A
+// white scene-referred card of opacity 2^-26 lit to pre-exposed radiance 2^26 (premultiplied 1) over
+// an opaque black scene-referred surface: the pixel reads TM(1), 0.53125 display-linear under
+// reinhard-w4, within one code, and is the surface's entity.
+TEST_P(FrameGpuTest, ACardLayerWhoseStoredAlphaIsZeroKeepsItsRadiance) {
+  const uint32_t N = 32;
+  const auto black_surface = [&](kit::Scene& sc) {
+    const float e = float(std::ldexp(1.0, 26));  // the environment: lit paper's radiance, exposure 1 (kit)
+    sc.snapshot().tier1->environment = std::make_unique<S::Vec3f>(e, e, e);
+    sc.draw(sc.quad_mesh({0, 0, double(N), double(N)}, 20.0), 1, S::RadiometricDomain::SceneReferred, false, {0, 0, 0}, 1, {0, 0, 0});
+    sc.snapshot().tier1->draws.back()->material->metalness = 1;  // f0 = its base, black: it reflects nothing
+  };
+  const cf::Built b = square_card(N, N, {{1, 0, 0}}, S::RadiometricDomain::SceneReferred,
+                                  {{{24, 0, 0, 24, 4, 4}, {1, 1, 1}, float(std::ldexp(1.0, -26))}}, 0, false, black_surface);
+  const fr::CpuFrame f = render(*dev_, b);
+  const int want = int(std::floor(255.0 * cf::srgb_encode(fr::reinhard_w4(1.0)) + 0.5));
+  ASSERT_EQ(fr::reinhard_w4(1.0), 0.53125);
+  size_t wrong = 0, not_surface = 0, shown = 0;
+  for (uint32_t row = 6; row < 26; ++row)  // wholly inside the square
+    for (uint32_t x = 6; x < 26; ++x) {
+      const size_t i = size_t(row) * N + x;
+      for (int c = 0; c < 3; ++c) {
+        const int got = f.rgba8[i * 4 + size_t(c)];
+        if (std::abs(got - want) > 1) {
+          ++wrong;
+          if (shown++ < 4) ADD_FAILURE() << "pixel " << x << "," << row << " channel " << c << ": " << got << ", want " << want;
+        }
+      }
+      not_surface += f.entity[i] != 1u;
+    }
+  EXPECT_EQ(wrong, 0u) << "the card's radiance over the black surface";
+  EXPECT_EQ(not_surface, 0u) << "a layer of stored alpha 0 is no entity";
+  // Under a card of opacity 0, the surface is black.
+  const fr::CpuFrame bare =
+      render(*dev_, square_card(N, N, {{1, 0, 0}}, S::RadiometricDomain::SceneReferred, {{{24, 0, 0, 24, 4, 4}, {1, 1, 1}, 0.0f}}, 0, false, black_surface));
+  EXPECT_EQ(bare.rgba8[(size_t(16) * N + 16) * 4], 0);
+}
+
+// A glyph whose path-to-card map mirrors (negative determinant) is lit as the card's front: its quad
+// winds the other way, which the rasteriser's facing would otherwise report as the card's back.
+TEST_P(FrameGpuTest, ACardGlyphMirroredByItsMapIsLitAsTheCardsFront) {
+  const float s = 20;
+  const cf::Built b = square_card(64, 32, {{1, 0.37, 0.21}}, S::RadiometricDomain::SceneReferred,
+                                  {{{s, 0, 0, s, 6, 6}, {0.8, 0.6, 0.4}}, {{-s, 0, 0, s, 38 + s, 6}, {0.8, 0.6, 0.4}}}, 2.0f);
+  const fr::CpuFrame f = render(*dev_, b);
+  // Pixels wholly inside each square: x 7..25 and 39..57, rows (from the top) 32 - 26 .. 32 - 7.
+  size_t differ = 0, lit = 0;
+  for (uint32_t row = 7; row < 25; ++row)
+    for (uint32_t x = 7; x < 25; ++x) {
+      const size_t a = (size_t(row) * 64 + x) * 4, m = (size_t(row) * 64 + x + 32) * 4;
+      for (int c = 0; c < 3; ++c) differ += f.rgba8[a + c] != f.rgba8[m + c];
+      lit += f.rgba8[a] > 100;
+    }
+  EXPECT_GT(lit, 300u) << "the unmirrored square is lit from the front";
+  EXPECT_EQ(differ, 0u) << "the mirrored square is lit as the unmirrored one";
+}
+
+// A glyph's quad covers its coverage at every shutter step: its margin is the one the step where it
+// is smallest on screen needs (in path units, the largest), not the one of the step where it is
+// largest. Two steps, the square 40 pixels a side in one (left) and 4 in the other (right): every
+// pixel of the small square within FD15's mean of its exact area coverage. The large step is rendered
+// as it is when every step needs only its margin (tier1_card.slang's slugPixelCoverage chooses its
+// grid from the glyph's unpadded size): the left half, which sees only the large square, is
+// byte-identical to that of the same card whose other step shows the square at the large scale too,
+// out of the left half (a quad of the single large step's margin; a single-step frame would differ
+// by the shutter average's rounding).
+TEST_P(FrameGpuTest, ACardQuadCoversItsGlyphAtTheStepWhereItIsSmallest) {
+  const uint32_t W = 128, H = 64;
+  const double big[3] = {40, 6.37, 10.21}, small[3] = {4, 100.37, 20.21};
+  const cf::Built b = square_card(W, H, {{big[0], big[1], big[2]}, {small[0], small[1], small[2]}}, S::RadiometricDomain::DisplayReferred,
+                                  {{{1, 0, 0, 1, 0, 0}, {1, 1, 1}}});
+  const fr::CpuFrame f = render(*dev_, b);
+  // The right half sees only the small square: the frame there is half its coverage.
+  double sum = 0, most = 0;
+  size_t n = 0;
+  for (uint32_t row = 0; row < H; ++row)
+    for (uint32_t x = 64; x < W; ++x) {
+      const double y0 = H - row - 1.0;
+      const double ix = std::max(0.0, std::min(x + 1.0, small[1] + small[0]) - std::max(double(x), small[1]));
+      const double iy = std::max(0.0, std::min(y0 + 1.0, small[2] + small[0]) - std::max(y0, small[2]));
+      const double want = ix * iy;
+      const double got = 2 * cf::srgb_decode(f.rgba8[(size_t(row) * W + x) * 4] / 255.0);
+      if (want > 0 || got > 0) {
+        sum += std::abs(got - want);
+        most = std::max(most, std::abs(got - want));
+        ++n;
+      }
+    }
+  ASSERT_GT(n, 16u);
+  EXPECT_LE(sum / double(n), 0.01) << "largest " << most;
+  const fr::CpuFrame same = render(*dev_, square_card(W, H, {{big[0], big[1], big[2]}, {big[0], small[1], small[2]}},
+                                                      S::RadiometricDomain::DisplayReferred, {{{1, 0, 0, 1, 0, 0}, {1, 1, 1}}}));
+  size_t differ = 0;
+  for (uint32_t row = 0; row < H; ++row)
+    for (uint32_t x = 0; x < 64; ++x)
+      for (int c = 0; c < 4; ++c) differ += f.rgba8[(size_t(row) * W + x) * 4 + size_t(c)] != same.rgba8[(size_t(row) * W + x) * 4 + size_t(c)];
+  EXPECT_EQ(differ, 0u) << "the large step's pixels against a quad of its own margin";
+}
+
+// Slug's test for a curve that is a line is relative to the curve, so a path and the same path in
+// other units (its points scaled by k, its map by 1 / k: here powers of two, so every product is
+// exact) render the same.
+TEST_P(FrameGpuTest, APathAndItsInverselyScaledEquivalentRenderTheSame) {
+  const fr::CpuFrame base = render(*dev_, slug_card("Sphinx QS@", 21.0, 0.0).built);
+  for (const double k : {std::ldexp(1.0, -24), std::ldexp(1.0, 16)}) {
+    const fr::CpuFrame f = render(*dev_, slug_card("Sphinx QS@", 21.0, 0.0, k).built);
+    ASSERT_EQ(f.rgba8.size(), base.rgba8.size());
+    int most = 0;
+    for (size_t i = 0; i < f.rgba8.size(); ++i) most = std::max(most, std::abs(int(f.rgba8[i]) - int(base.rgba8[i])));
+    EXPECT_LE(most, 1) << "path units x " << k;
+  }
+}
+
+// A card whose path is a resource, in a frame given no resource callback: refused with its code.
+TEST_P(FrameGpuTest, ACardPathWithoutAResourceCallbackIsRefused) {
+  const cf::Built b = square_card(32, 32, {{1, 0, 0}}, S::RadiometricDomain::DisplayReferred, {{{8, 0, 0, 8, 4, 4}, {1, 1, 1}}});
+  fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), options());
+  fr::FrameInput in = input(b);
+  in.resources = nullptr;
+  try {
+    r.submit(in);
+    ADD_FAILURE() << "not refused";
+  } catch (const fr::Refused& e) {
+    EXPECT_TRUE(e.diagnostics.contains("TIER1_RESOURCE_INVALID")) << e.what();
+  }
+  expect_same(r.read(r.render(input(b))), render(*dev_, b), "after the refusal");
+}
+
+// A 64 x 64 frame of one KernelGeometry draw a grid (a plane of the parameters, 20 m away) and
+// `rects` overlay rectangles: one large, or one a pixel.
+cf::Built kernel_frame(const std::vector<std::pair<uint32_t, uint32_t>>& grids, uint32_t rects) {
+  namespace pe = palladion::eval;
+  pe::Builder gb;
+  const auto u = gb.param(0), v = gb.param(1);
+  const auto z = -1.0 * (20.0 + 0.001 * u);
+  const std::vector<uint32_t> outs = {u.id, v.id, z.id};
+  const std::vector<uint8_t> graph_bytes = pe::serialize(gb.graph);
+  const Hash kernel = palladion::ir::blake3(graph_bytes);
+  kit::Scene sc(64, 64, 1);
+  for (size_t j = 0; j < grids.size(); ++j)
+    sc.draw(sc.quad_mesh({0, 0, 1, 1}, 5.0 + double(j)), 3, S::RadiometricDomain::DisplayReferred, false, {0.6, 0.5, 0.4}, 1, {0, 0, 0});
+  if (rects == 1) sc.overlay_rect(0, {4, 4, 30, 30}, {0.9, 0.2, 0.1}, 0.7, 11);
+  for (uint32_t i = 0; rects > 1 && i < rects; ++i) {
+    const double x = i % 64, y = (i / 64) % 64;
+    sc.overlay_rect(0, {x + 0.25, y + 0.25, x + 0.75, y + 0.75}, {0.1, 0.2, 0.9}, 0.5, 12 + i);
+  }
+  cf::Built b;
+  sc.finish(b, "test:reinhard-w4", 4);
+  S::FrameSnapshotT t = unpack_snapshot(b.snapshot);
+  for (size_t j = 0; j < grids.size(); ++j) {
+    S::KernelGeometryT k;
+    k.kernel = std::make_unique<S::Hash256>(flatbuffers::span<const uint8_t, 32>(kernel.bytes.data(), 32));
+    k.outputs = outs;
+    k.leaf_count = 0;
+    k.u_samples = grids[j].first;
+    k.v_samples = grids[j].second;
+    k.domain = std::make_unique<S::Vec4f>(-20.0f, 20.0f, -20.0f, 20.0f);
+    t.tier1->draws[j]->geometry.Set(std::move(k));
+  }
+  b.resources[kernel] = graph_bytes;
+  b.snapshot = pack(t);
+  return b;
+}
+
+// A device that forwards everything to a real one, except that it fails to create the buffers whose
+// label is `fail` (a device failure the renderer cannot check ahead).
+class FailingDevice final : public rhi::Device {
+ public:
+  explicit FailingDevice(rhi::Device& d) : d_(d) {}
+  std::string fail;
+
+  const rhi::Caps& caps() const override { return d_.caps(); }
+  rhi::Texture* createTexture(const rhi::TextureDesc& x) override { return d_.createTexture(x); }
+  rhi::Texture* createTextureView(rhi::Texture* t, const rhi::TextureViewDesc& x) override { return d_.createTextureView(t, x); }
+  rhi::Texture* importTexture(const rhi::TextureDesc& x, const rhi::ExternalImage& e) override { return d_.importTexture(x, e); }
+  rhi::Buffer* createBuffer(const rhi::BufferDesc& x) override { return fail == x.label ? nullptr : d_.createBuffer(x); }
+  rhi::ExportedMemory exportMemory(rhi::Buffer* b) override { return d_.exportMemory(b); }
+  int exportTimeline() override { return d_.exportTimeline(); }
+  rhi::Sampler* createSampler(const rhi::SamplerDesc& x) override { return d_.createSampler(x); }
+  rhi::BindGroupLayout* createBindGroupLayout(const rhi::BindGroupLayoutDesc& x) override { return d_.createBindGroupLayout(x); }
+  rhi::BindGroup* createBindGroup(const rhi::BindGroupDesc& x) override { return d_.createBindGroup(x); }
+  rhi::ShaderModule* createShaderModule(const rhi::ShaderModuleDesc& x) override { return d_.createShaderModule(x); }
+  rhi::RenderPipeline* createRenderPipeline(const rhi::RenderPipelineDesc& x) override { return d_.createRenderPipeline(x); }
+  rhi::ComputePipeline* createComputePipeline(const rhi::ComputePipelineDesc& x) override { return d_.createComputePipeline(x); }
+  void destroy(rhi::Texture* x) override { d_.destroy(x); }
+  void destroy(rhi::Buffer* x) override { d_.destroy(x); }
+  void destroy(rhi::Sampler* x) override { d_.destroy(x); }
+  void destroy(rhi::BindGroupLayout* x) override { d_.destroy(x); }
+  void destroy(rhi::BindGroup* x) override { d_.destroy(x); }
+  void destroy(rhi::ShaderModule* x) override { d_.destroy(x); }
+  void destroy(rhi::RenderPipeline* x) override { d_.destroy(x); }
+  void destroy(rhi::ComputePipeline* x) override { d_.destroy(x); }
+  void writeBuffer(rhi::Buffer* b, uint64_t offset, const void* data, uint64_t size) override { d_.writeBuffer(b, offset, data, size); }
+  void writeTexture(rhi::Texture* t, const void* data, uint32_t bytesPerRow) override { d_.writeTexture(t, data, bytesPerRow); }
+  rhi::CommandEncoder* beginCommands(rhi::Queue q) override { return d_.beginCommands(q); }
+  rhi::SubmitSerial submit(rhi::CommandEncoder* e) override { return d_.submit(e); }
+  bool completed(rhi::SubmitSerial s) override { return d_.completed(s); }
+  void wait(rhi::SubmitSerial s) override { d_.wait(s); }
+  void notifyCompleted(rhi::SubmitSerial s, std::function<void()> fn) override { d_.notifyCompleted(s, std::move(fn)); }
+  const void* mapRead(rhi::Buffer* b) override { return d_.mapRead(b); }
+  bool readTimestamps(rhi::SubmitSerial s, std::span<uint64_t> ns) override { return d_.readTimestamps(s, ns); }
+  uint32_t errorCount() override { return d_.errorCount(); }
+  rhi::SyncCounters syncCounters() const override { return d_.syncCounters(); }
+  rhi::PipelineCacheStats pipelineCacheStats() const override { return d_.pipelineCacheStats(); }
+
+ private:
+  rhi::Device& d_;
+};
+
+// A refused frame records nothing (every limit is checked before the first command): the device's
+// passes and the slot's Y5 (the overlay's records, in the slot's buffers) stay as the last frame left
+// them, whichever limit refuses it: a KernelGeometry job the pre-pass will not run, a valid job then an
+// overlay over Tier 0's binding, or a valid job then an oversized one.
+TEST_P(FrameGpuTest, ARefusedFrameRecordsNothingAndLeavesTheSlotsOverlayAsItWas) {
+  const auto built = kernel_frame;
+  const std::pair<uint32_t, uint32_t> fine{8, 8}, oversized{2049, 2048};  // the latter over abi.h's samples a step
+  const cf::Built a = built({fine}, 1);
+  fr::FrameOptions o = options(1);
+  o.overlay_binding_limit = uint64_t(64) * 64 * 16;  // a's Y5 fits; 4096 rectangles' paints do not
+  fr::FrameRenderer r(*dev_, resolve(a.preset, dev_->caps()), o);
+  const fr::FrameOutput out = r.render(input(a));
+  ASSERT_NE(out.overlay.overlay, nullptr);
+  const uint64_t bytes = uint64_t(64) * 64 * 16;
+  const std::vector<uint32_t> before = read_buffer(*dev_, out.overlay.overlay, bytes);
+  const struct {
+    const char* name;
+    cf::Built frame;
+    const char* code;
+  } refused[] = {{"an oversized job", built({oversized}, 1), "TIER1_KERNEL_GEOMETRY_INVALID"},
+                 {"a job, then an oversized overlay", built({fine}, 4096), "FRAME_OVERLAY_TOO_LARGE"},
+                 {"a job, then an oversized one", built({fine, oversized}, 1), "TIER1_KERNEL_GEOMETRY_INVALID"}};
+  for (const auto& c : refused) {
+    const uint64_t passes = dev_->syncCounters().passes;
+    try {
+      r.submit(input(c.frame));
+      ADD_FAILURE() << c.name << ": not refused";
+    } catch (const fr::Refused& e) {
+      EXPECT_TRUE(e.diagnostics.contains(c.code)) << c.name << ": " << e.what();
+    }
+    EXPECT_EQ(dev_->syncCounters().passes, passes) << c.name << ": the refused frame recorded passes";
+    EXPECT_EQ(read_buffer(*dev_, out.overlay.overlay, bytes), before) << c.name << ": the slot's Y5 changed under a refused frame";
+  }
+}
+
+// A pre-pass job the device fails to record (prepare checked it, so not a refusal) is a device
+// failure (frame.h): submit throws std::runtime_error carrying the pre-pass's reason, never a Refused,
+// and the frame's slot is consumed with its encoder submitted; the renderer goes on with the next
+// slot. Run on abuf_px_cs only: the tile pass reaches the Metal device behind the Device interface,
+// which the forwarding device does not have.
+TEST_P(FrameGpuTest, APrePassJobTheDeviceFailsIsADeviceFailureThatConsumesTheSlot) {
+  if (GetParam().variant != palladion::render::tier1::kAbufPxCs) GTEST_SKIP() << "the forwarding device has no native passes";
+  const cf::Built b = kernel_frame({{8, 8}}, 1);
+  FailingDevice dev(*dev_);
+  fr::FrameRenderer r(dev, resolve(b.preset, dev.caps()), options(2));
+  dev.fail = "expr out";
+  try {
+    r.submit(input(b));
+    ADD_FAILURE() << "the device's failure was not reported";
+  } catch (const fr::Refused& e) {
+    ADD_FAILURE() << "a device failure became a refusal: " << e.what();
+  } catch (const std::runtime_error& e) {
+    EXPECT_NE(std::string(e.what()).find("the device failed the pre-pass"), std::string::npos) << e.what();
+    EXPECT_NE(std::string(e.what()).find("the device refused a pre-pass buffer"), std::string::npos) << e.what();
+  }
+  dev.fail.clear();
+  const fr::Ticket t = r.submit(input(b));
+  EXPECT_EQ(t.slot, 1u) << "the failed frame did not consume its slot";
+  expect_same(r.read(r.finish(t)), render(*dev_, b), "the next frame");
+}
+
+// Profiling (FrameStats::gpu_ns) is opt-in. Off, nothing is read, so a frame finished after more
+// submissions than the device keeps timestamps for raises nothing; on, gpu_ns spans the recording
+// by its own timestamps' indices, past those a capture writes.
+TEST_P(FrameGpuTest, ProfilingIsOptInAndReadsTheRecordingsOwnTimestamps) {
+  const cf::Built b = fixture("f12").build();
+  {
+    fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), options());
+    const fr::Ticket t = r.submit(input(b));
+    // Each submission writes a timestamp where the device has them, so the history (which keeps the last
+    // 256 submissions that wrote any) has expired the frame's: a renderer that read it without
+    // FrameOptions::profile would report a device error. Each is waited for: Metal's counter heaps, one
+    // a submission in flight, are a system-wide resource that 300 at once can exhaust.
+    for (int i = 0; i < 300; ++i) {
+      rhi::CommandEncoder* e = dev_->beginCommands();
+      if (dev_->caps().timestamps) e->writeTimestamp();
+      dev_->wait(dev_->submit(e));
+    }
+    const uint32_t errors = dev_->errorCount();
+    const fr::FrameOutput out = r.finish(t);
+    EXPECT_EQ(dev_->errorCount(), errors);
+    EXPECT_EQ(out.stats.gpu_ns, 0u);
+    EXPECT_GT(out.stats.cpu_submit_ns, 0u);
+  }
+  if (!dev_->caps().timestamps) GTEST_SKIP() << "the device's timestamps do not bracket work";
+  fr::FrameOptions o = options();
+  o.profile = true;
+  fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), o);
+  fr::FrameInput in = input(b);
+  in.capture = [](rhi::CommandEncoder& e, const fr::StepCapture&) {
+    for (int i = 0; i < 3; ++i) e.writeTimestamp();
+  };
+  const fr::FrameOutput out = r.render(in);
+  EXPECT_GT(out.stats.gpu_ns, 0u);
+  if (backend() == rhi::Backend::Metal) {
+    EXPECT_EQ(out.stats.composite_gpu_ns, 0u) << "unavailable on Metal";
+  } else {
+    EXPECT_GT(out.stats.composite_gpu_ns, 0u);
+    EXPECT_LE(out.stats.composite_gpu_ns, out.stats.gpu_ns);
+  }
+}
+
+// FD15, variants of one pass on one device: every pixel within one code, bit identity reported; and
+// the entity buffers identical (K6.b). Run under the tile parameter, against abuf_px_cs.
+TEST_P(FrameGpuTest, TheTileVariantIsWithinOneCodeOfAbufPxCsWithTheSameEntityBuffer) {
+  if (GetParam().variant != palladion::render::tier1::kTile) GTEST_SKIP() << "compares tile with abuf_px_cs";
+  std::vector<std::pair<std::string, cf::Built>> frames;
+  for (const char* n : {"f12", "tm-mean", "swap-steps-a", "swap-pixel-a", "swap-pixel-b", "k6-partial-coverage",
+                        "k6-half-white-over-surface", "k6-grey-card"})
+    frames.emplace_back(n, fixture(n).build());
+  frames.emplace_back("stress", stress(331, 197));
+  frames.emplace_back("two steps, split runs", two_steps(331, 197, true));
+  frames.emplace_back("slug card", slug_card("Sphinx of black quartz, judge my vow", 23.0, 4.0).built);
+  frames.emplace_back("card of tiny alpha, high radiance", tiny_alpha_card(8));
+  for (const auto& [name, b] : frames) {
+    const fr::CpuFrame tile = render(*dev_, b);
+    g_transparency = std::string(palladion::render::tier1::kAbufPxCs);
+    const fr::CpuFrame abuf = render(*dev_, b);
+    g_transparency = std::string(palladion::render::tier1::kTile);
+    ASSERT_EQ(tile.rgba8.size(), abuf.rgba8.size());
+    int most = 0;
+    size_t differ = 0, shown = 0;
+    for (size_t i = 0; i < tile.rgba8.size(); ++i) {
+      const int d = std::abs(int(tile.rgba8[i]) - int(abuf.rgba8[i]));
+      most = std::max(most, d);
+      differ += d != 0;
+      if (d > 1 && shown++ < 8)
+        ADD_FAILURE() << name << ": pixel " << (i / 4) % tile.width << "," << (i / 4) / tile.width << " channel " << i % 4 << ": tile "
+                      << int(tile.rgba8[i]) << ", abuf_px_cs " << int(abuf.rgba8[i]) << "; entity " << tile.entity[i / 4] << " / "
+                      << abuf.entity[i / 4];
+    }
+    EXPECT_LE(most, 1) << name;
+    size_t entity_differ = 0;
+    for (size_t i = 0; i < tile.entity.size(); ++i) entity_differ += tile.entity[i] != abuf.entity[i];
+    EXPECT_EQ(entity_differ, 0u) << name << ": entity buffers differ";
+    std::printf("[ variants ] %s: max %d code(s), %zu bytes differ%s\n", name.c_str(), most, differ, differ ? "" : " (bit-identical)");
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(Backends, FrameGpuTest, ::testing::ValuesIn(params()),
+                         [](const auto& info) { return std::string(rhi::backendName(info.param.backend)) + "_" + info.param.variant; });
 GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(FrameGpuTest);

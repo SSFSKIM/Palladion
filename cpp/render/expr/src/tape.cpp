@@ -59,6 +59,7 @@ struct Compiler {
           break;  // rematerialized at each use
         case ExprOp::Time:
         case ExprOp::RuntimeInput:
+        case ExprOp::Read:
           vreg[s][x] = fresh();
           emit({TapeOp::Leaf, static_cast<std::uint32_t>(TapeOp::Leaf), vreg[s][x], L.leaf_slot[x]});
           break;
