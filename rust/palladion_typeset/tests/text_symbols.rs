@@ -225,3 +225,14 @@ fn a_text_run_sets_the_authors_characters_as_written() {
     }
     assert!(bad.is_empty(), "{} of {} cases:\n{}", bad.len(), cases.len(), bad.join("\n"));
 }
+
+#[test]
+fn whitespace_trimmed_before_a_text_command_is_safe() {
+    // the emitter trims the whitespace before a text box; a long run of it once broke the
+    // bookkeeping after the element (review of K3.f)
+    for n in [1, 10, 14, 19, 150] {
+        let tex = format!("a{}\\text{{é}}", " ".repeat(n));
+        let c = math(&tex);
+        assert_eq!(c.items.len(), 2, "{n}");
+    }
+}

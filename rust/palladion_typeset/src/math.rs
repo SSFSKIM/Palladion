@@ -106,13 +106,17 @@ pub(crate) fn typeset(tex: &str) -> Result<Typeset, TsError> {
         let spans = span_table(&w);
         let index = MapIndex::new(&conv.map);
         let mut ts = Typeset::new(eq.width().to_pt() / EM_PT, eq.baseline().to_pt() / EM_PT, (eq.height() - eq.baseline()).to_pt() / EM_PT);
+        let mut owners: HashMap<Span, Option<u32>> = HashMap::new();
         for item in raw {
             let (node, src) = match text_glyph(&w, &item, off, &index, &spans, &tree) {
                 Some((node, src)) => (Some(node), Some(src)),
                 None => {
                     let node = resolve(&w, &item, off, &index, &spans)
                         .and_then(|r| tree.lookup(r.l0, r.l1, &r.kind))
-                        .or_else(|| spec_command(&w, &item).and_then(|name| tree.command_owner(&name)));
+                        .or_else(|| {
+                            // once per definition span: an equation may repeat a command
+                            *owners.entry(item.span).or_insert_with(|| spec_command(&w, &item).and_then(|name| tree.command_owner(&name)))
+                        });
                     (node, node.map(|n| (tree.nodes[n as usize].start, tree.nodes[n as usize].end)))
                 }
             };
