@@ -327,12 +327,15 @@ class SampleReach {
     }
     const State from{node, at.frame, at.steps};
     if (auto it = cache_.find(from); it != cache_.end()) return &it->second;
-    std::set<State> seen{from};  // each state once: the walk is bounded by the states there are
+    // Each state once: the walk is bounded by the states there are, and it costs what it
+    // visits, nothing the size of the scene.
+    std::set<State> seen{from};
     std::vector<State> pending{from};
-    std::vector<char> reached(nodes_.size(), 0);
+    std::vector<std::uint32_t> out;  // the node of each state visited
     auto visit = [&](std::uint32_t x, std::int64_t frame, bool steps) {
-      reached[x] = 1;
-      if (seen.insert({x, frame, steps}).second) pending.push_back({x, frame, steps});
+      if (!seen.insert({x, frame, steps}).second) return;
+      pending.push_back({x, frame, steps});
+      out.push_back(x);
     };
     while (!pending.empty()) {
       const auto [m, frame, steps] = pending.back();
@@ -352,10 +355,9 @@ class SampleReach {
         if (c.warp) visit(m, c.start, true);
       }
     }
-    reached[node] = 0;
-    std::vector<std::uint32_t> out;
-    for (std::uint32_t x = 0; x < reached.size(); ++x)
-      if (reached[x]) out.push_back(x);
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    out.erase(std::remove(out.begin(), out.end(), node), out.end());
     return &cache_.emplace(from, std::move(out)).first->second;
   }
 

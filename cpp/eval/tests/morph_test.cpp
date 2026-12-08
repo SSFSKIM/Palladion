@@ -1317,7 +1317,12 @@ TEST(Morph, ASpringDrivenSourceUnderALaidOutParentIsTakenAtItsSolvedStart) {
 // What the morph stage costs: N morphs between N pairs of shapes under one parent, each
 // endpoint a node of its own. Prints the stage's time and the time to create an evaluator.
 TEST(MorphCost, DISABLED_ManyMorphs) {
-  for (const std::uint32_t n : {100u, 1000u}) {
+  struct Size {
+    std::uint32_t morphs;
+    bool live_read;  // one read elsewhere in the scene, of nothing a morph depends on
+  };
+  for (const Size size : {Size{100, false}, Size{1000, false}, Size{1000, true}, Size{10000, false}, Size{10000, true}}) {
+    const std::uint32_t n = size.morphs;
     Package s;
     const auto iv = s.frames(20);
     s.t().root = s.seq({iv});
@@ -1328,6 +1333,7 @@ TEST(MorphCost, DISABLED_ManyMorphs) {
       s.base(a, P::Translation, constant({double(k), 0, 0}));
       s.tween(morph(s, 0, a, z, iv), P::MorphProgress, iv, constant({0}), constant({1}));
     }
+    if (size.live_read) follower(s, s.path(0, data_of(kTriangle)));
     const std::vector<std::uint8_t> wire = s.wire();
     ir::Diagnostics d;
     auto pb = ir::PackageBuild::from_wire(wire, d);
@@ -1338,6 +1344,8 @@ TEST(MorphCost, DISABLED_ManyMorphs) {
     const auto t1 = clock::now();
     ASSERT_TRUE(ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) && ir::bake_stage(*pb, d)) << messages(d);
     const auto t2 = clock::now();
+    ASSERT_TRUE(plan_morphs(pb->view(), d)) << messages(d);
+    const auto planned = clock::now();
     ASSERT_TRUE(ir::morph_stage(*pb, d)) << messages(d);
     const auto t3 = clock::now();
     ASSERT_TRUE(ir::entity_stage(*pb, d));
@@ -1348,9 +1356,10 @@ TEST(MorphCost, DISABLED_ManyMorphs) {
     const auto t4 = clock::now();
     ASSERT_TRUE(SceneEvaluator::create(*container, d)) << messages(d);
     const auto t5 = clock::now();
-    std::printf("%u morphs, %u nodes: validate %.1f ms, solve to spring bakes %.1f ms, morph stage %.1f ms, "
-                "evaluator creation %.1f ms\n",
-                n, 3 * n + 2, ms(t1 - t0), ms(t2 - t1), ms(t3 - t2), ms(t5 - t4));
+    std::printf("%u morphs%s: validate %.1f ms, solve to spring bakes %.1f ms, the bake order %.1f ms, morph stage "
+                "%.1f ms, evaluator creation %.1f ms\n",
+                n, size.live_read ? " and a live read" : "", ms(t1 - t0), ms(t2 - t1), ms(planned - t2),
+                ms(t3 - planned), ms(t5 - t4));
   }
 }
 
