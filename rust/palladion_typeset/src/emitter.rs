@@ -1370,6 +1370,19 @@ impl Converter {
             }
             self.after_text = true;
         }
+        // \not and \boxed draw marks (a cancel stroke, a frame) that mitex's definitions
+        // would make with a span in its specification; written here as the same native
+        // calls, the marks keep the command's span (C1 FD13, Y6's Provenance)
+        if matches!(self.mode, LaTeXMode::Math) && matches!(name, "not" | "boxed") && args.len() == 1 {
+            let (open, close) = match name {
+                "not" => ("pldncancel(angle: #20deg, ", ")"),
+                _ => ("pldnbox(stroke: #0.5pt, inset: #6pt, #$", "$)"),
+            };
+            f.write_str(open)?;
+            self.convert(f, args[0].clone(), spec)?;
+            f.write_str(close)?;
+            return Ok(());
+        }
         // normal command
         write!(f, "{}", typst_name)?;
 

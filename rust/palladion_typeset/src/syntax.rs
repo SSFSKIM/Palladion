@@ -26,11 +26,52 @@ pub(crate) struct Tree {
     /// `Char` nodes by the start and by the end of their CST range.
     char_starts: HashMap<u32, u32>,
     char_ends: HashMap<u32, u32>,
+    /// `ItemCmd` nodes by command name (without the backslash).
+    commands: HashMap<String, Vec<u32>>,
 }
 
 impl Tree {
     pub(crate) fn lookup(&self, cst_start: u32, cst_end: u32, kind: &str) -> Option<u32> {
         self.index.get(&(cst_start, cst_end, kind_name_str(kind)?)).copied()
+    }
+
+    /// The node an item made by a command's definition belongs to, when the command is
+    /// named and not the item's source (C1 FD13; Y6's Provenance): the command's node if
+    /// one use of it occurs, else the innermost node holding every use; a node without a
+    /// range gives way to its innermost ancestor with one. `None` when that is the root:
+    /// the item stays unknown.
+    pub(crate) fn command_owner(&self, name: &str) -> Option<u32> {
+        let uses = self.commands.get(name)?;
+        let mut at = uses[0];
+        for &u in &uses[1..] {
+            at = self.common_ancestor(at, u);
+        }
+        self.with_range(at)
+    }
+
+    /// `n` if it has a source range, else its innermost ancestor that has one; `None`
+    /// when that is the root.
+    pub(crate) fn with_range(&self, mut n: u32) -> Option<u32> {
+        while self.nodes[n as usize].start == NONE {
+            n = self.nodes[n as usize].parent;
+            if n == NONE {
+                return None;
+            }
+        }
+        (self.nodes[n as usize].parent != NONE).then_some(n)
+    }
+
+    fn common_ancestor(&self, a: u32, b: u32) -> u32 {
+        let chain = |mut n: u32| {
+            let mut v = vec![];
+            while n != NONE {
+                v.push(n);
+                n = self.nodes[n as usize].parent;
+            }
+            v
+        };
+        let (ca, cb) = (chain(a), chain(b));
+        *ca.iter().find(|n| cb.contains(n)).expect("one root")
     }
 
     /// The source range of the characters at CST [start, end), from the `Char` node that
@@ -183,6 +224,15 @@ impl Builder<'_> {
             El::Node(n) if n.kind() == K::ItemAttachComponent => self.attach(n, parent, cst),
             El::Node(n) => {
                 let me = self.push(parent, cst, self.src(cst), kind_name(n.kind()));
+                if n.kind() == K::ItemCmd {
+                    let name = n.children_with_tokens().find(|c| c.kind() == K::ClauseCommandName).map(|c| match c {
+                        El::Token(t) => t.text().to_string(),
+                        El::Node(n) => n.text().to_string(),
+                    });
+                    if let Some(name) = name.as_deref().and_then(|t| t.trim().strip_prefix('\\')) {
+                        self.tree.commands.entry(name.to_string()).or_default().push(me);
+                    }
+                }
                 for c in n.children_with_tokens() {
                     self.element(&c, me);
                 }
@@ -265,7 +315,7 @@ fn only_child(n: &SyntaxNode, k: K) -> Option<SyntaxNode> {
 
 /// Build the node table of a parsed equation (pre-order: parents precede children).
 pub(crate) fn build(root: &SyntaxNode, om: &OffsetMap, ligatures: &[(u32, u32)], source_len: u32) -> Tree {
-    let mut b = Builder { om, ligatures, tree: Tree { nodes: Vec::new(), index: HashMap::new(), char_starts: HashMap::new(), char_ends: HashMap::new() }, csts: Vec::new() };
+    let mut b = Builder { om, ligatures, tree: Tree { nodes: Vec::new(), index: HashMap::new(), char_starts: HashMap::new(), char_ends: HashMap::new(), commands: HashMap::new() }, csts: Vec::new() };
     b.element(&El::Node(root.clone()), NONE);
     // the root holds the whole source, whatever order macros put its pieces in
     if let Some(r) = b.tree.nodes.first_mut() {

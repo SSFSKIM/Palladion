@@ -43,6 +43,9 @@ written here (upstream's inherit workspace keys). What changed, and why:
   dropped; it is not compiled.
 
 `../../mitex-specs/` is mitex's Typst scope (`packages/mitex/specs`) at the same commit,
-unmodified, with its licence; `regen_spec.py` there regenerates the JSON the parser
+with its licence and one change: `\pmod`'s definition (`latex/standard.typ`) writes its
+`mod` as `op(#[mod])`, the same operator as Typst's predefined `mod` but made from text
+with a position in the file, so that the library can attribute its letters to the
+command (Typst's predefined operators are detached content); `regen_spec.py` there regenerates the JSON the parser
 reads. Two command shapes are overridden at load time in `src/spec.rs` (the extensible
 arrows' optional argument), not in these files.

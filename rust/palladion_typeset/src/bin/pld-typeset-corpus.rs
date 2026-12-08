@@ -19,9 +19,10 @@
 //!   pld-typeset-corpus items
 //!       Reads JSON lines {"id", "tex"} on stdin and writes, per line, the equation's ink as
 //!       the layout comparisons read it (layout/score_manim.py, layout/score_lualatex.py):
-//!       the content box, and per item (in drawing order, items without ink included with
-//!       a null ink box) its ink box, origin (x, y), advance, source range, syntax node
-//!       (index and kind) and font; then the syntax tree.
+//!       the content box; `items`, the items that have ink, in drawing order, each with
+//!       its ink box, origin (x, y), advance, source range, syntax node (index and kind)
+//!       and font; `all_items`, every item in the typesetter's order, the same fields
+//!       with a null ink box for an item that draws nothing; and the syntax tree.
 //!   pld-typeset-corpus canon FILE
 //!       Typesets each line of FILE as one batch and prints the batch, results and
 //!       outline table, in a canonical form (the determinism test compares two runs).
@@ -416,15 +417,16 @@ fn items() -> i32 {
         let b = palladion_typeset::typeset_batch(&[palladion_typeset::Request::Math(tex)]);
         let rec = match &b.results[0] {
             Ok(palladion_typeset::Output::Content(c)) => {
-                let items: Vec<Value> = c
+                // every item in the typesetter's order, with a null ink box for one that
+                // draws nothing
+                let all: Vec<Value> = c
                     .items
                     .iter()
                     .map(|it| {
                         let o = &b.outlines[it.outline as usize];
                         let t = it.transform.map(f64::from);
                         // exact ink: the extrema of the placed outline (S2 3.3a), as the
-                        // reference side bounds its SVG paths; null for an item that draws
-                        // nothing
+                        // reference side bounds its SVG paths
                         let ink = o.path.bounds_through(t);
                         let node = c.syntax.get(it.node as usize);
                         let known = it.source.0 != palladion_typeset::NONE;
@@ -445,8 +447,9 @@ fn items() -> i32 {
                         })
                     })
                     .collect();
+                let items: Vec<Value> = all.iter().filter(|i| !i["ink"].is_null()).cloned().collect();
                 let syntax: Vec<Value> = c.syntax.iter().map(|n| json!([n.parent as i64, n.start, n.end, n.kind])).collect();
-                json!({"id": req["id"], "status": "ok", "box": [c.width, c.height, c.depth], "items": items, "syntax": syntax})
+                json!({"id": req["id"], "status": "ok", "box": [c.width, c.height, c.depth], "items": items, "all_items": all, "syntax": syntax})
             }
             Ok(_) => json!({"id": req["id"], "status": "not-content"}),
             Err(e) => json!({"id": req["id"], "status": format!("{:?}", e.kind)}),

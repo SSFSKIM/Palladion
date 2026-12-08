@@ -110,7 +110,9 @@ pub(crate) fn typeset(tex: &str) -> Result<Typeset, TsError> {
             let (node, src) = match text_glyph(&w, &item, off, &index, &spans, &tree) {
                 Some((node, src)) => (Some(node), Some(src)),
                 None => {
-                    let node = resolve(&w, &item, off, &index, &spans).and_then(|r| tree.lookup(r.l0, r.l1, &r.kind));
+                    let node = resolve(&w, &item, off, &index, &spans)
+                        .and_then(|r| tree.lookup(r.l0, r.l1, &r.kind))
+                        .or_else(|| spec_command(&w, &item).and_then(|name| tree.command_owner(&name)));
                     (node, node.map(|n| (tree.nodes[n as usize].start, tree.nodes[n as usize].end)))
                 }
             };
@@ -148,6 +150,36 @@ fn resolve<'a>(
         return None;
     }
     ix.innermost((r.start - off) as u32, (r.end - off) as u32)
+}
+
+/// The LaTeX command whose definition in mitex's specification made an item: the
+/// `name: define-cmd(...)` entry whose text holds the item's span. Such an item (the
+/// parentheses `\pmod` adds, the stroke of `\not`, the frame of `\boxed`) comes from no
+/// token of the source.
+fn spec_command(w: &EqWorld, item: &RawItem) -> Option<String> {
+    let id = item.span.id()?;
+    if id == w.main() {
+        return None;
+    }
+    let at = w.range(item.span)?.start;
+    let text = w.source(id).ok()?;
+    let text = text.text().get(..at)?;
+    // the entry the span lies in: the nearest line before it at the entries' indent of
+    // two spaces, `  name: define-cmd(` (or `"name"`); a body's lines are indented more
+    for line in text.rsplit('\n') {
+        let t = line.trim_start();
+        match line.len() - t.len() {
+            2 => {
+                let (key, rest) = t.split_once(':')?;
+                let key = key.trim().trim_matches('"');
+                let named = !key.is_empty() && key.chars().all(|c| c.is_ascii_alphabetic());
+                return (named && rest.trim_start().starts_with("define-cmd(")).then(|| key.to_string());
+            }
+            n if n < 2 && !t.is_empty() => return None,
+            _ => {}
+        }
+    }
+    None
 }
 
 /// A glyph set from characters that carry their own records (a text run's, emitter.rs):

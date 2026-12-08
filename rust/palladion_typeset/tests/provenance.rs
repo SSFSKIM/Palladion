@@ -124,6 +124,30 @@ fn groups_and_environments_take_their_scripts_as_before() {
 }
 
 #[test]
+fn a_script_or_prime_with_nothing_before_it_in_its_list_has_no_base() {
+    // (string, where the baseless attach starts, the kind of its parent)
+    for (tex, at, parent) in [
+        ("{^2 x}", 1, "ItemCurly"),
+        (r"\left( ^2 x \right)", 7, "ItemLR"),
+        (r"\begin{matrix} ^2 x \end{matrix}", 15, "ItemEnv"),
+    ] {
+        let c = math(tex);
+        let a = attach_at(&c, at);
+        let kids: Vec<&str> = children(&c, a).iter().map(|&k| c.syntax[k as usize].kind).collect();
+        assert!(!kids.contains(&"ClauseArgument"), "{tex}: {kids:?}");
+        assert_eq!(c.syntax[c.syntax[a as usize].parent as usize].kind, parent, "{tex}");
+    }
+    // an empty group is a node and typesets nothing: `{}^2 x` sets two items, as `^2 x`
+    assert_eq!(math("{}^2 x").items.len(), 2);
+    assert_eq!(math("{}^2_i x").items.len(), 3);
+    // a script after a spacing command attaches to it, as TeX attaches one to a kern
+    let tex = r"a \, ^2 x";
+    let c = math(tex);
+    let a = attach_at(&c, 2);
+    assert_eq!(shape(tex, &c, a, true), r#"ItemAttachComponent"\\, ^2"[ClauseArgument"\\, "[ItemCmd"\\,"[ClauseCommandName"\\,"]] TokenCaret"^" Char"2"]"#);
+}
+
+#[test]
 fn a_script_with_nothing_before_it() {
     // `^2` at the start has no base: an attach node holding only its script
     let tex = "^2 x";
@@ -187,4 +211,62 @@ fn a_script_at_the_start_of_a_cell_or_row_has_no_base() {
     let c = math(tex);
     let (a, two) = (&c.items[0], &c.items[1]);
     assert!(two.transform[5] < a.transform[5] - 0.5, "{:?} {:?}", a.transform, two.transform);
+}
+
+/// The items a selection by source range takes: those whose range lies inside it.
+fn select(c: &Content, (s, e): (u32, u32)) -> Vec<usize> {
+    (0..c.items.len()).filter(|&i| s <= c.items[i].source.0 && c.items[i].source.1 <= e).collect()
+}
+
+#[test]
+fn a_selection_by_range_finds_the_words_and_characters_of_a_run() {
+    let tex = r"\text{Hello world}";
+    let c = math(tex);
+    assert_eq!(select(&c, nth(tex, "world", 0)), vec![5, 6, 7, 8, 9], "a word inside a run of several");
+    assert_eq!(select(&c, nth(tex, "r", 0)), vec![7], "a character inside a word");
+    assert_eq!(select(&c, nth(tex, "Hello", 0)), vec![0, 1, 2, 3, 4]);
+    // A ligature carries its whole cluster: a selection that cuts it does not hold it
+    // (`of` in `office` takes the o alone; `ffi` is one item over three characters).
+    let tex = r"\text{office}";
+    let c = math(tex);
+    assert_eq!(select(&c, nth(tex, "of", 0)), vec![0]);
+    assert_eq!(select(&c, nth(tex, "ffic", 0)), vec![1, 2]);
+    assert_eq!(c.items[1].source, nth(tex, "ffi", 0));
+}
+
+#[test]
+fn the_pieces_a_command_adds_carry_the_commands_range() {
+    // \pmod{n} adds a quad, parentheses and `mod`; \not= adds a stroke; \boxed a frame
+    for (tex, cmd, extra) in [(r"a \pmod{n}", r"\pmod{n}", 5), (r"a \not= b", r"\not=", 1), (r"\boxed{x} + \boxed{y}", r"\boxed{x}", 1)] {
+        let c = math(tex);
+        let range = nth(tex, cmd, 0);
+        let pieces: Vec<_> = c.items.iter().filter(|i| i.source == range).collect();
+        assert_eq!(pieces.len(), extra, "{tex}: {:?}", c.items);
+        for p in pieces {
+            assert_eq!(c.syntax[p.node as usize].kind, "ItemCmd", "{tex}");
+        }
+        assert!(c.items.iter().all(|i| i.node != NONE && i.source.0 != NONE), "{tex}: {:?}", c.items);
+    }
+    // each \boxed's frame is its own
+    let tex = r"\boxed{x} + \boxed{y}";
+    let c = math(tex);
+    let frames: Vec<_> = c.items.iter().filter(|i| i.rule).map(|i| i.source).collect();
+    assert_eq!(frames, vec![nth(tex, r"\boxed{x}", 0), nth(tex, r"\boxed{y}", 0)]);
+}
+
+#[test]
+fn a_piece_whose_innermost_known_ancestor_is_the_root_stays_unknown() {
+    // \pmod's pieces come from its definition, which both uses share: the innermost node
+    // known to hold them holds both uses. At the root, they stay unknown.
+    let tex = r"a \pmod{n} + b \pmod{m}";
+    let c = math(tex);
+    let unknown = c.items.iter().filter(|i| i.node == NONE && i.source == (NONE, NONE)).count();
+    assert_eq!(unknown, 10, "{:?}", c.items);
+    // inside a group, the group holds them
+    let tex = r"{a \pmod{n} + b \pmod{m}}";
+    let c = math(tex);
+    let held: Vec<_> = c.items.iter().filter(|i| i.source == (0, tex.len() as u32)).collect();
+    assert_eq!(held.len(), 10);
+    assert!(held.iter().all(|i| c.syntax[i.node as usize].kind == "ItemCurly"));
+    assert!(c.items.iter().all(|i| i.node != NONE));
 }

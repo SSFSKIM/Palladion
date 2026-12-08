@@ -154,6 +154,8 @@ impl Shared {
         for f in NATIVE {
             prelude.push_str(&format!("#let pldn{f} = math.{f}\n"));
         }
+        // the calls mitex's \not and \boxed make, written by the emitter at the call site
+        prelude.push_str("#let pldncancel = math.cancel\n#let pldnbox = std.box\n");
         // the row struts of emitter.rs (TeX's \strut, and its \arraystretch-1.2 form)
         prelude.push_str("#let pldnstrut() = std.box(height: 1.2em, baseline: 0.36em)\n");
         prelude.push_str("#let pldnarraystrut() = std.box(height: 1.44em, baseline: 0.432em)\n");
