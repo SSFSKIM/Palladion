@@ -59,7 +59,15 @@ def namespace():
     for name in ("linear", "smooth", "there_and_back", "rush_into", "double_smooth", "ease_in_quad"):
         setattr(ns, f"rate_{name}", (lambda f: lambda: f)(getattr(R, name)))
     ns.Change = lambda mob, method, *args, **kw: getattr(mob.animate(**kw), method)(*args)
+    ns.Follow = _follow
     return ns
+
+
+def _follow(f, lead):
+    from palladion.theme import constants as C
+
+    f.always.next_to(lead, C.UP)
+    return f
 
 
 def build(case):
@@ -137,4 +145,36 @@ def test_a_successions_members_on_one_object_equal_manims_state_at_every_frame(c
     assert max(e for _, e in pl.spans.values()) == n
     expected = decode(case["results"])
     got = np.array([pl.points(sq, k) for k in range(n + 1)])
+    np.testing.assert_allclose(got, expected, rtol=0, atol=1e-12, err_msg=case["name"])
+
+
+UPDATED = [c for c in GOLDEN["cases"] if c["kind"] == "updated"]
+
+
+@pytest.mark.parametrize("case", UPDATED, ids=[c["name"] for c in UPDATED])
+def test_a_followed_object_is_suspended_where_manims_updaters_are(case) -> None:
+    """Manim suspends a mobject's updaters from its animation's begin to its finish: an
+    AnimationGroup's members finish at the group's end, a Succession's at each hand-off."""
+    from .test_animate import Played
+
+    objs = PROGRAMS.run(case["steps"], namespace(), Color, lambda step, v: None)
+    group = objs[case["play"]]
+    f, lead = objs["f"], objs["lead"]
+    s = TL.Scene(fps=case["fps"])
+    s.add(f, lead)
+    s.timeline = group
+    n = case["frames"]
+    if isinstance(group, TL.Succession):
+        keys = []
+        for k, a in enumerate(group.animations):
+            a.key = f"m{k}"
+            keys.append(a.key)
+        pl = Played(s, *keys).watch(f, lead)
+    else:
+        group.key = "g"
+        pl = Played(s, "g").watch(f, lead)
+        pl.spans = {pl.model.labels.index("g"): (0, n)}
+    assert max(e for _, e in pl.spans.values()) == n
+    expected = decode(case["results"])
+    got = np.array([pl.points(f, k) for k in range(n + 1)])
     np.testing.assert_allclose(got, expected, rtol=0, atol=1e-12, err_msg=case["name"])

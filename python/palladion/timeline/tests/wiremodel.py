@@ -152,6 +152,10 @@ class Model:
                 p = min((frame - s) / (e - s), 1.0)
             if c.release and frame >= e:
                 continue  # gone at its end: the property takes what it would without it
+            if frame > s and base is not None and base != self.base.get((node, prop), unset):
+                # a value that follows live reads: what the clip starts from is its value at
+                # the clip's start (its left limit), not at this frame
+                cur = self.value(node, prop, s, spans, unset=unset, reads=reads, left=True)
             cur = self.clip_value(c, p, cur, _reads_of(reads, s, frame if frame < e else e, frame >= e))
             if frame < e:
                 return cur

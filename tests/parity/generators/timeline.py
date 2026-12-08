@@ -14,6 +14,11 @@ number: `begin()`, then `interpolate(k / frames)` for frame k = 0 .. frames - 1,
   is a (frames + 1) × members array, in the order of `probes`.
 - `kind: "object"`: `results` is the control points of the object `record` names at each
   frame, (frames + 1) × points × 3.
+- `kind: "updated"`: as "object", for `f`, a square kept above `lead` by an updater
+  (`Follow(f, lead)`); after each `interpolate` the updaters of `f` run, as
+  `Scene.update_mobjects` runs them after the animations each frame and once more after
+  the finish (a suspended mobject's are skipped), so the frames show when Manim suspends
+  and resumes them.
 
 The namespace a program sees is Manim's, plus `Subject` (a `Mobject`), `Probe`,
 `ProbeMap(group, **kw)` (a `LaggedStartMap` of probes over `group`), `rate_<name>()`,
@@ -65,6 +70,7 @@ def namespace():
         setattr(ns, f"rate_{name}", (lambda f: lambda: f)(getattr(manim.rate_functions, name)))
     ns.rate_eight_tenths = lambda: eight_tenths
     ns.Change = lambda mob, method, *args, **kw: manim.ApplyMethod(getattr(mob, method), *args, **kw)
+    ns.Follow = lambda f, lead: f.add_updater(lambda m: m.next_to(lead, manim.UP), call_updater=True)
     return ns
 
 
@@ -144,13 +150,26 @@ CASES = [
         ["new", "a0", "Change", "$sq", "shift", [1.0, 0.0, 0.0], {"rate_func": "$lin"}],
         ["new", "a1", "Change", "$sq", "shift", [1.0, 0.0, 0.0], {"rate_func": "$lin"}],
         ["new", "g", "Succession", "$a0", "$a1", {"rate_func": "$r8"}]], "g", 60),
+    # When a member's suspension of its mobject's updaters ends (kind "updated").
+    ("an AnimationGroup freezes a followed object until the group's end", "updated",
+     square("f") + square("lead", at=(3.0, 0.0, 0.0)) + [
+        ["new", "u", "Follow", "$f", "$lead"], ["new", "lin", "rate_linear"],
+        ["new", "a0", "Change", "$f", "set_opacity", 0.5, {"run_time": 0.5}],
+        ["new", "a1", "Change", "$lead", "shift", [1.0, 0.0, 0.0], {"rate_func": "$lin"}],
+        ["new", "g", "AnimationGroup", "$a0", "$a1"]], "g", 30),
+    ("a Succession member frees a followed object at its hand-off", "updated",
+     square("f") + square("lead", at=(3.0, 0.0, 0.0)) + [
+        ["new", "u", "Follow", "$f", "$lead"], ["new", "lin", "rate_linear"],
+        ["new", "a0", "Change", "$f", "set_opacity", 0.5, {"run_time": 0.5}],
+        ["new", "a1", "Change", "$lead", "shift", [1.0, 0.0, 0.0], {"rate_func": "$lin"}],
+        ["new", "g", "Succession", "$a0", "$a1"]], "g", 45),
     ("a Succession of seven shifts in one second: one clock, whole frames", "object", square() + [
         st for i in range(7) for st in [["new", f"a{i}", "Change", "$sq", "shift", [0.25, 0.125 * (i % 3), 0.0]]]] + [
         ["new", "g", "Succession", "$a0", "$a1", "$a2", "$a3", "$a4", "$a5", "$a6", {"run_time": 1}]], "g", 30),
 ]
 
 
-def play(anim, frames: int, sample) -> list:
+def play(anim, frames: int, sample, updated=()) -> list:
     """Manim's play of `anim` as `Scene.play` steps it (`get_time_progression`: a frame at
     each t of `np.arange(0, run_time, 1 / fps)`, at progress t / run_time), then its
     finish: `sample()` after each. A run time whose float stepping gives Manim a frame
@@ -168,10 +187,16 @@ def play(anim, frames: int, sample) -> list:
         sys.exit(f"Manim steps a run of {anim.run_time} s at {FPS} fps in {len(times)} frames, not {frames}: "
                  "choose a run time whose float stepping is exact")
     anim.begin()
+    last = 0.0
     for t in times:
         anim.interpolate(t / anim.run_time)
+        for m in updated:
+            m.update(t - last)
+        last = t
         out.append(sample())
     anim.finish()
+    for m in updated:  # Scene.play_internal's update_mobjects(0) after the finish
+        m.update(0)
     out.append(sample())
     return out
 
@@ -194,6 +219,10 @@ def main() -> None:
             rows = play(anim, frames, lambda: [p.last for p in group_probes])
             case["results"] = f64(np.array(rows, dtype=float))
             del names
+        elif kind == "updated":
+            case["record"] = "f"
+            rows = play(anim, frames, lambda: np.array(objs["f"].points), updated=[objs["f"]])
+            case["results"] = f64(np.array(rows, dtype=float))
         else:
             case["record"] = "sq"
             rows = play(anim, frames, lambda: np.array(objs["sq"].points))
