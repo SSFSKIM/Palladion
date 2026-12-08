@@ -241,9 +241,9 @@ table LayoutItem {
   in_flow:bool = true (id: 0);
   /// The flow orders items by `order`, then by node order (CSS `order`).
   order:int (id: 1);
-  grow:double (id: 2);                 // CSS flex-grow
-  /// CSS flex-shrink. The default is 0, where CSS has 1: an item keeps its size
-  /// unless told.
+  grow:double (id: 2);                 // CSS flex-grow; finite, >= 0
+  /// CSS flex-shrink; finite, >= 0. The default is 0, where CSS has 1: an item keeps
+  /// its size unless told.
   shrink:double (id: 3);
   basis:Value (id: 5, baked_sink);     // CSS flex-basis, frame units; absent is auto
   align_self:ItemAlign (id: 6);        // the cross axis (flex), the block axis (grid)
@@ -254,8 +254,8 @@ table LayoutItem {
   area:string (id: 8);
   column:uint (id: 9);                 // 1-based start line; 0 is auto
   row:uint (id: 10);
-  column_span:uint = 1 (id: 11);
-  row_span:uint = 1 (id: 12);
+  column_span:uint = 1 (id: 11);       // tracks covered from the start line; >= 1
+  row_span:uint = 1 (id: 12);          // >= 1
   /// The item's own border box, frame units; absent is its content's size. A Text
   /// wraps at its width. Refused on an item that is itself a container, which has
   /// its own.
@@ -286,8 +286,11 @@ table GridContainer {
   width:Value (id: 7, baked_sink);    // as FlexContainer's
   height:Value (id: 9, baked_sink);
   padding:Value (id: 11, baked_sink); // frame units
-  /// The tracks. Absent `column_tracks`: `columns` tracks of Auto. Absent
-  /// `row_tracks`: `rows` tracks of Auto, further rows implicit.
+  /// The tracks. Absent or empty `column_tracks`: `columns` tracks of Auto. Absent or
+  /// empty `row_tracks`: `rows` tracks of Auto. Tracks that are present are the
+  /// stated tracks of their axis, and its count (`columns`, `rows`) is unread. An item
+  /// placed, or an area named, beyond the stated tracks of an axis adds tracks of Auto
+  /// there (CSS's implicit tracks).
   column_tracks:[GridTrack] (id: 12);
   row_tracks:[GridTrack] (id: 13);
   /// CSS grid-template-areas, one string per row ("title title", "eq note"): names
@@ -683,34 +686,17 @@ table TypesetResult {
 /// a node has at most one box per frame. `origin`, `min`, `max` and `baseline` are in
 /// the parent container's local coordinates, scene units, y up. `origin` is where
 /// the node's local origin sits (a leaf's content origin, which `min` cannot give
-/// when the leaf has padding). Evaluation reads `origin` and requires it.
-///
-/// `min` and `max` are the border box of the node's extent under its measured linear
-/// part, R * Rz(angle) * S in PropertyId's composition order. Each of Rotation, Angle
-/// and Scale is taken at its base value where that value's binding time is Constant,
-/// and as the identity otherwise. The extent is projected onto the container's plane
-/// (its x and y), as Manim's `arrange` reads a 3D box. Translation is never measured:
-/// a base translation offsets the node from its slot. So the drawn extent is
-/// [min, max] moved by the node's translation while no clip acts on Rotation, Angle or
-/// Scale and their base values are constant; otherwise the dump and lint take bounds
-/// from the evaluated scene.
-///
-/// A Text or Equation is a typeset leaf of the layout, set at its own scale and, a
-/// Text, wrapped at its solved width, when Rotation and Angle measure as the identity
-/// and Scale as x = y, positive and within the typesetting interface's range (2^-16
-/// to 2^16). Under any other measured linear part (a turn, a stretch, a mirror, a
-/// scale out of that range) it is a sized box: set alone, at its LayoutItem.width when
-/// it states one and on one line otherwise, and placed by the box of its transformed
-/// extent. `baseline` is the first baseline of a typeset leaf, and min.y, the bottom
-/// edge, for a box with no baseline of its own.
+/// when the leaf has padding); `min` and `max` are the border box at rest, before
+/// the node's authored transform, so a rotated or scaled node's drawn extent is not
+/// [min, max] (the dump and lint take bounds from the evaluated scene). Evaluation
+/// reads `origin` and requires it.
 ///
 /// The box in force at a time is the node's box with the greatest `frame` at or
 /// before the time's frame; before its first key pose the first applies, so
 /// evaluation is defined at every time. Poses are not interpolated. A node's world
 /// transform composes its parent's world transform, a translation by `origin`, then
 /// the node's authored transform about its local origin. A node with no box is
-/// placed by its authored transform alone. Where a LayoutTravel of the node covers the
-/// time, the travel gives the translation in place of the box's `origin`.
+/// placed by its authored transform alone.
 table LayoutBox {
   node:uint (id: 0);
   frame:long (id: 1);
