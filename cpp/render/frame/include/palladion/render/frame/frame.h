@@ -94,10 +94,11 @@
 // ticket ends, the slot is consumed, and nothing of the frame is returned. So the failed frame and
 // every frame after it in serial order throw, frames before it finish normally, and a renderer whose
 // window holds a failure is spent: make a new FrameRenderer on the same device and submit the input
-// again (a failure such as a watchdog timeout is transient). read() throws FrameFailed when its copy
-// fails, or when the window up to the last frame submitted on the output's slot holds a failure. A capture's results come from the frame's
-// submission: valid only once finish has returned normally (a readback buffer the failed submission
-// wrote is also refused by its mapRead).
+// again (a failure such as a watchdog timeout is transient). The refusal comes at finish, not at submit:
+// a spent renderer still accepts submissions, and finish throws for each. read() throws FrameFailed
+// when its copy fails, or when the window up to the last frame submitted on the output's slot holds a
+// failure. A capture's results come from the frame's submission: valid only once finish has returned
+// normally (a readback buffer the failed submission wrote is also refused by its mapRead).
 // Construction throws std::runtime_error when the device cannot run the passes.
 #pragma once
 #include <cstdint>

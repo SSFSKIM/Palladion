@@ -1385,7 +1385,8 @@ TEST_P(FrameGpuTest, AFailedSubmissionSpendsItsRendererFromItsSerialOn) {
 }
 
 // The window holds every submission on the device, whoever made it: a failure on read()'s copy, on
-// finish's re-render after a pool overflow, or on another renderer's frame spends the renderer.
+// finish's re-render after a pool overflow, on the re-render's encoder abandoned when its capture threw,
+// or on another renderer's frame spends the renderer.
 TEST_P(FrameGpuTest, AFailureAnywhereOnTheDeviceSinceTheRendererWasMadeSpendsIt) {
   CollectingDevice cd(backend());
   rhi::Device& dev = *cd.dev;
@@ -1407,6 +1408,26 @@ TEST_P(FrameGpuTest, AFailureAnywhereOnTheDeviceSinceTheRendererWasMadeSpendsIt)
     hook::failSubmission(dev, dev.lastSubmitted() + 2);  // the frame's submission, then its re-render
     EXPECT_TRUE(frame_failed([&] { r.render(input(st)); }).first) << "the frame whose re-render failed";
     EXPECT_TRUE(frame_failed([&] { r.render(input(st)); }).first) << "the frame after it";
+  }
+  {  // the re-render's encoder, submitted unfinished when its capture throws: no one waits on it with wait
+    const cf::Built c = stress(256, 160, true, true, 1);
+    fr::FrameOptions o = options(1);
+    o.limits.initial_nodes = 1000;
+    o.limits.initial_store = 64;
+    fr::FrameRenderer r(dev, resolve(c.preset, dev.caps()), o);
+    struct CaptureFailed : std::runtime_error {
+      CaptureFailed() : std::runtime_error("capture failed") {}
+    };
+    auto calls = std::make_shared<uint32_t>(0);
+    fr::FrameInput in = input(c);
+    in.capture = [calls](rhi::CommandEncoder&, const fr::StepCapture&) {
+      if (++*calls == 2) throw CaptureFailed();  // the first call is the frame's own recording
+    };
+    const fr::Ticket t = r.submit(in);
+    hook::failSubmission(dev, dev.lastSubmitted() + 1);  // the abandoned re-render's encoder
+    EXPECT_THROW(r.finish(t), fr::FrameLost) << "the capture's exception";
+    ASSERT_EQ(*calls, 2u) << "the frame did not overflow into a re-render";
+    EXPECT_TRUE(frame_failed([&] { r.render(input(c)); }).first) << "the frame after a failed abandoned encoder";
   }
   {  // another renderer's frame on the same device
     fr::FrameRenderer r1(dev, resolve(a.preset, dev.caps()), options(1)), r2(dev, resolve(a.preset, dev.caps()), options(1));
