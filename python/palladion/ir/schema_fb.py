@@ -2643,19 +2643,23 @@ class GridContainer(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
         return o == 0
 
+    # CSS align-items and justify-items. The default, Stretch, is CSS's `normal`: an
+    # item with no stated size on an axis (a nested container, a text a width
+    # reaches) fills its area there, and an item with a stated size keeps it and sits
+    # at the area's start. Start places every item at the start at its own size.
     # GridContainer
     def Align(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
-        return 0
+        return 3
 
     # GridContainer
     def JustifyItems(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
-        return 0
+        return 3
 
 def GridContainerStart(builder):
     builder.StartObject(17)
@@ -2715,10 +2719,10 @@ def GridContainerStartAreasVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
 def GridContainerAddAlign(builder, align):
-    builder.PrependUint8Slot(15, align, 0)
+    builder.PrependUint8Slot(15, align, 3)
 
 def GridContainerAddJustifyItems(builder, justifyItems):
-    builder.PrependUint8Slot(16, justifyItems, 0)
+    builder.PrependUint8Slot(16, justifyItems, 3)
 
 def GridContainerEnd(builder):
     return builder.EndObject()
