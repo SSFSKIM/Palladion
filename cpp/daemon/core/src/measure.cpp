@@ -14,6 +14,7 @@
 #include <iterator>
 #include <random>
 #include <system_error>
+#include <unordered_map>
 
 #include "palladion/daemon/core/build_id.h"
 #include "palladion_typeset.h"
@@ -38,10 +39,28 @@ void put_bytes(blake3_hasher& h, std::string_view s) {
   blake3_hasher_update(&h, s.data(), s.size());
 }
 
+// The reply's budget: a message frame less what the Result around the payload takes
+// (its table, request id, status, an empty message, the payload's length and padding,
+// the Message and its identifier: under 200 bytes), with room to spare.
+constexpr std::size_t kReplyBudget = ipc::kMaxMessageBytes - 1024;
+
 flatbuffers::Offset<wire::MeasureResult> build_result(flatbuffers::FlatBufferBuilder& fbb, const MeasureValue& v) {
   const wire::Ink ink(v.ink[0], v.ink[1], v.ink[2], v.ink[3]);
+  flatbuffers::Offset<wire::MeasureStructure> structure;
+  if (v.structure) {
+    const MeasureStructure& st = *v.structure;
+    std::vector<flatbuffers::Offset<flatbuffers::String>> kinds;
+    kinds.reserve(st.kinds.size());
+    for (const std::string& k : st.kinds) kinds.push_back(fbb.CreateString(k.data(), k.size()));
+    const auto kinds_vec = fbb.CreateVector(kinds);
+    const auto nodes_vec = fbb.CreateVectorOfStructs(st.nodes.data(), st.nodes.size());
+    const auto items_vec = fbb.CreateVectorOfStructs(st.items.data(), st.items.size());
+    structure = wire::CreateMeasureStructure(fbb, kinds_vec, nodes_vec, items_vec);
+  }
   const auto message = fbb.CreateString(v.message.data(), v.message.size());  // may hold U+0000
-  return wire::CreateMeasureResult(fbb, v.status, message, v.width, v.height, v.depth, &ink);
+  // A null `structure` adds no field: a result without one is the bytes it was before
+  // the field existed.
+  return wire::CreateMeasureResult(fbb, v.status, message, v.width, v.height, v.depth, &ink, structure);
 }
 
 MeasureValue read_result(const wire::MeasureResult& r) {
@@ -52,7 +71,67 @@ MeasureValue read_result(const wire::MeasureResult& r) {
   v.height = r.height();
   v.depth = r.depth();
   if (const wire::Ink* ink = r.ink()) v.ink = {ink->x0(), ink->y0(), ink->x1(), ink->y1()};
+  if (const wire::MeasureStructure* st = r.structure()) {
+    MeasureStructure& out = v.structure.emplace();
+    if (st->kinds()) {
+      for (const flatbuffers::String* k : *st->kinds()) out.kinds.push_back(k->str());
+    }
+    if (st->nodes()) out.nodes.assign(st->nodes()->begin(), st->nodes()->end());
+    if (st->items()) out.items.assign(st->items()->begin(), st->items()->end());
+  }
   return v;
+}
+
+// The item's ink box, or nullopt when its outline has no point (it draws nothing).
+std::optional<wire::Ink> item_ink(const PldTsResults& results, const PldTsItem& item) {
+  const PldTsOutline& o = results.outlines[item.outline];
+  if (o.point_count == 0) return std::nullopt;
+  // K3.g: the second missing call. The library exports an item's exact ink box with
+  // K3.h, and this passes it through; until then every inked item's box is zero.
+  return wire::Ink();
+}
+
+using Signature = std::array<std::uint8_t, 32>;
+
+// The item's shape signature: BLAKE3-256 of its outline resource as the build writes it.
+Signature signature_of(const PldTsResults& results, const PldTsItem& item) {
+  // K3.g: the one missing call. The shared function (K9) that writes an item's outline
+  // resource arrives as a commit of its own; until it is cherry-picked here, no
+  // signature is computed and every one is zero.
+  (void)results;
+  (void)item;
+  return Signature{};
+}
+
+// One successful item's structure, read from the library's result.
+MeasureStructure structure_of(const PldTsResults& results, const PldTsContent& content) {
+  MeasureStructure st;
+  std::unordered_map<std::string_view, std::uint32_t> kind_index;
+  st.nodes.reserve(content.syntax_count);
+  for (std::size_t i = 0; i < content.syntax_count; ++i) {
+    const PldTsSyntaxNode& n = content.syntax[i];
+    const std::string_view kind(n.kind.ptr ? n.kind.ptr : "", n.kind.len);
+    auto [it, fresh] = kind_index.try_emplace(kind, static_cast<std::uint32_t>(st.kinds.size()));
+    if (fresh) st.kinds.emplace_back(kind);
+    st.nodes.emplace_back(n.parent, n.source_start, n.source_end, it->second);
+  }
+  // Many items share an outline (one glyph used again): each is hashed once.
+  std::unordered_map<std::uint32_t, Signature> signatures;
+  st.items.reserve(content.item_count);
+  for (std::size_t i = 0; i < content.item_count; ++i) {
+    const PldTsItem& item = content.items[i];
+    if (item.outline >= results.outline_count) {
+      throw JobError("the typesetting library returned an item whose outline " + std::to_string(item.outline) +
+                     " is not in its table of " + std::to_string(results.outline_count));
+    }
+    auto sig = signatures.find(item.outline);
+    if (sig == signatures.end()) sig = signatures.emplace(item.outline, signature_of(results, item)).first;
+    const std::optional<wire::Ink> ink = item_ink(results, item);
+    st.items.emplace_back(item.node, item.source_start, item.source_end, item.transform[4], item.transform[5],
+                          (item.flags & PLD_TS_ITEM_RULE) != 0, ink.has_value(), ink.value_or(wire::Ink()),
+                          flatbuffers::span<const std::uint8_t, 32>(sig->second));
+  }
+  return st;
 }
 
 std::string_view view(const flatbuffers::String* s) { return s ? s->string_view() : std::string_view(); }
@@ -65,7 +144,48 @@ std::string random_hex() {
   return to_hex(std::span(reinterpret_cast<const std::uint8_t*>(&v), sizeof v));
 }
 
+bool range_ok(std::uint32_t start, std::uint32_t end, std::size_t source_size) {
+  if (start == PLD_TS_NONE || end == PLD_TS_NONE) return start == end;
+  return start <= end && end <= source_size;
+}
+
 }  // namespace
+
+bool operator==(const MeasureStructure& a, const MeasureStructure& b) {
+  auto same = [](const auto& x, const auto& y) {
+    return x.size() == y.size() && (x.empty() || std::memcmp(x.data(), y.data(), x.size() * sizeof x[0]) == 0);
+  };
+  return a.kinds == b.kinds && same(a.nodes, b.nodes) && same(a.items, b.items);
+}
+
+std::string check_value(const MeasureInput& in, const MeasureValue& v) {
+  const bool expected = in.structure && v.status == PLD_TS_OK;
+  if (v.structure.has_value() != expected) {
+    return expected ? "no structure where one was asked for" : "a structure where none was asked for";
+  }
+  if (!v.structure) return {};
+  const MeasureStructure& st = *v.structure;
+  if (st.nodes.size() >= PLD_TS_NONE || st.items.size() >= PLD_TS_NONE || st.kinds.size() >= PLD_TS_NONE) {
+    return "more nodes, items or kinds than the library can index";
+  }
+  if (in.kind == PLD_TS_TEXT && !st.nodes.empty()) return "syntax nodes in a text result";
+  for (std::size_t i = 0; i < st.nodes.size(); ++i) {
+    const wire::SyntaxNode& n = st.nodes[i];
+    const std::string at = "syntax node " + std::to_string(i);
+    if (i == 0 ? n.parent() != PLD_TS_NONE : n.parent() >= i) return at + " does not name an earlier node as its parent";
+    if (n.kind() >= st.kinds.size()) return at + " names no kind";
+    if (!range_ok(n.source_start(), n.source_end(), in.source.size())) return at + " has a range outside its source";
+  }
+  for (std::size_t i = 0; i < st.items.size(); ++i) {
+    const wire::MeasuredItem& it = st.items[i];
+    const std::string at = "item " + std::to_string(i);
+    if (it.node() != PLD_TS_NONE && it.node() >= st.nodes.size()) return at + " names no syntax node";
+    if (!range_ok(it.source_start(), it.source_end(), in.source.size())) return at + " has a range outside its source";
+    const wire::Ink& k = it.ink();
+    if (!it.inked() && (k.x0() != 0 || k.y0() != 0 || k.x1() != 0 || k.y1() != 0)) return at + " is uninked with an ink box";
+  }
+  return {};
+}
 
 TypesetCache::TypesetCache(std::filesystem::path dir, std::string_view build_id_hex)
     : dir_(std::move(dir)), build_id_(build_id_hex) {}
@@ -73,7 +193,9 @@ TypesetCache::TypesetCache(std::filesystem::path dir, std::string_view build_id_
 CacheKey TypesetCache::key(const MeasureInput& in) const {
   blake3_hasher h;
   blake3_hasher_init(&h);
-  put_bytes(h, "palladion.typeset-cache/1");
+  // An answer with the structure has a key of its own; one without keeps the key it had
+  // before the structure existed, so its entries are those it always read.
+  put_bytes(h, in.structure ? "palladion.typeset-cache/structure/1" : "palladion.typeset-cache/1");
   put_bytes(h, build_id_);
   put_u32(h, in.kind);
   put_u32(h, in.flags);
@@ -91,7 +213,7 @@ std::filesystem::path TypesetCache::path_of(const CacheKey& key) const {
   return dir_ / hex.substr(0, 2) / hex;
 }
 
-std::optional<MeasureValue> TypesetCache::load(const CacheKey& key) const {
+std::optional<MeasureValue> TypesetCache::load(const CacheKey& key, const MeasureInput& input) const {
   std::ifstream in(path_of(key), std::ios::binary);
   if (!in) return std::nullopt;
   const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -101,7 +223,9 @@ std::optional<MeasureValue> TypesetCache::load(const CacheKey& key) const {
       !std::equal(key.begin(), key.end(), entry->key()->begin()) || !entry->result()) {
     return std::nullopt;
   }
-  return read_result(*entry->result());
+  MeasureValue v = read_result(*entry->result());
+  if (!check_value(input, v).empty()) return std::nullopt;
+  return v;
 }
 
 void TypesetCache::store(const CacheKey& key, const MeasureValue& value) const {
@@ -170,6 +294,7 @@ std::vector<MeasureValue> measure_uncached(std::span<const MeasureInput> inputs)
     r.weight = in.weight;
     r.wrap_width = in.wrap_width;
   }
+  if (requests.empty()) return {};
   PldTsResults* raw = nullptr;
   const std::int32_t status = pld_typeset(requests.data(), requests.size(), &raw);
   // Owned from here, so nothing below that throws leaks the arena (Y6's deleter).
@@ -188,6 +313,12 @@ std::vector<MeasureValue> measure_uncached(std::span<const MeasureInput> inputs)
       v.height = r.content.height;
       v.depth = r.content.depth;
       v.ink = {r.content.ink[0], r.content.ink[1], r.content.ink[2], r.content.ink[3]};
+      if (inputs[i].structure) v.structure = structure_of(*results, r.content);
+    }
+    // The library's own output passes the check a cached entry does, or nothing is kept.
+    if (const std::string why = check_value(inputs[i], v); !why.empty()) {
+      throw JobError("the typesetting library returned a malformed structure for item " + std::to_string(i) +
+                     " of its batch: " + why);
     }
   }
   return out;
@@ -213,12 +344,13 @@ void register_measure_job(JobRegistry& registry) {
       in.wrap_width = item->wrap_width();
       in.font = view(item->font());
       in.source = view(item->source());
+      in.structure = item->structure();
       if (in.kind != PLD_TS_MATH && in.kind != PLD_TS_TEXT) {
         values[i] = MeasureValue{PLD_TS_ERR_INVALID, "measure takes Math and Text items", 0, 0, 0, {}};
         continue;
       }
       keys[i] = cache.key(in);
-      values[i] = cache.load(keys[i]);
+      values[i] = cache.load(keys[i], in);
       if (!values[i]) misses.push_back(i);
     }
     for (std::size_t start = 0; start < misses.size(); start += kChunk) {
@@ -229,7 +361,17 @@ void register_measure_job(JobRegistry& registry) {
       for (std::size_t k = 0; k < count; ++k) {
         const std::size_t i = misses[start + k];
         // A caught library bug is not a property of the input: measure it again next time.
-        if (measured[k].status != PLD_TS_ERR_INTERNAL) cache.store(keys[i], measured[k]);
+        if (measured[k].status != PLD_TS_ERR_INTERNAL) {
+          cache.store(keys[i], measured[k]);
+          if (inputs[i].structure) {
+            // The one library call answers the item without the structure too.
+            MeasureInput plain = inputs[i];
+            plain.structure = false;
+            MeasureValue without = measured[k];
+            without.structure.reset();
+            cache.store(cache.key(plain), without);
+          }
+        }
         values[i] = std::move(measured[k]);
       }
     }
@@ -237,7 +379,16 @@ void register_measure_job(JobRegistry& registry) {
     flatbuffers::FlatBufferBuilder fbb;
     std::vector<flatbuffers::Offset<wire::MeasureResult>> results;
     results.reserve(n);
-    for (const auto& v : values) results.push_back(build_result(fbb, *v));
+    for (std::size_t i = 0; i < n; ++i) {
+      results.push_back(build_result(fbb, *values[i]));
+      if (fbb.GetSize() > kReplyBudget) {
+        throw JobError("measure: the reply passes the protocol's limit of " + std::to_string(ipc::kMaxMessageBytes) +
+                       " bytes a message at request item " + std::to_string(i) +
+                       (values[i]->structure ? " (its structure holds " + std::to_string(values[i]->structure->items.size()) +
+                                                   " items); ask for fewer items, or for the structure of fewer"
+                                             : "; ask for fewer items"));
+      }
+    }
     fbb.Finish(wire::CreateMeasureReplyDirect(fbb, &results));
     JobReply reply;
     reply.payload.assign(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());

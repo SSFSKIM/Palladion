@@ -50,14 +50,6 @@ struct SyntaxNode {
   kind: uint;          // index into MeasureStructure.kinds: the parser's name ("Char", ...)
 }
 
-// An item's ink box in em, in its result's frame (see MeasuredItem).
-struct ItemInk {
-  x0: double;
-  y0: double;
-  x1: double;
-  y1: double;
-}
-
 // One typeset item (PldTsItem).
 //
 // Frame: y = 0 is the result's first baseline and y grows upward (a subscript or a
@@ -74,10 +66,7 @@ struct MeasuredItem {
   rule: bool;          // PLD_TS_ITEM_RULE: a shape the layout draws itself, from no face;
                        //   clear on a glyph and on a glyph assembly
   inked: bool;         // the item draws something; when clear, ink is zeros
-  // The exact extrema of the item's outline placed by its transform (curve extrema,
-  // not control points), computed by the daemon in binary64 from the library's float
-  // outline and transform in a fixed order; the library reports no per-item box.
-  ink: ItemInk;
+  ink: Ink;            // the item's ink box, as the library reports it
   // The item's shape signature: BLAKE3-256 of its outline resource as the build writes
   // it into the package (the library's item outline as returned, through the one
   // function that writes those bytes for the build and for this job), with no item
@@ -85,10 +74,12 @@ struct MeasuredItem {
   // equality key only; nothing looks a resource up by it.
   //   - One letter at two sizes or in two places, within one equation or across two,
   //     has one signature; another letter has another.
-  //   - A letter set from another optical size of the face (a script-size alternate)
-  //     has another signature, and so do two rules of different length: a reader that
-  //     matches parts pairs by syntax first, and Manim's own shape key separates them
-  //     too.
+  //   - A letter set from another optical size of the face has another signature: the
+  //     usual case is a math letter in a script position, which takes the face's
+  //     script-style alternate, another glyph (a \text letter in a script keeps its
+  //     glyph and its signature). Two rules of different length have two signatures
+  //     too. Both are as meant: a reader that matches parts pairs them by syntax
+  //     first, and Manim's own shape key separates them as well.
   //   - A rule's signature is equal for equal rules in equal places only, until the
   //     library emits shapes in their own frame (K3.h): today a rule's position is in
   //     its contours. Meanwhile a reader keys a rule by its box.
@@ -97,9 +88,14 @@ struct MeasuredItem {
   signature: [ubyte:32];
 }
 
-// A result's structure, present when its item asked for it and the library set it.
+// A result's structure: present exactly when its item asked for it and the result
+// succeeded (status 0).
 table MeasureStructure {
-  kinds: [string];        // the node kinds `nodes` names, each once, in order of first use
+  // The node kinds `nodes` names, each once, in order of first use. The names are the
+  // library's parser's ("Char", "ItemCmd", "ItemAttachComponent", ...), not this
+  // protocol's: they may change with Y6's version (PLD_TS_ABI_VERSION), and the
+  // daemon's tests pin the ones its readers depend on.
+  kinds: [string];
   nodes: [SyntaxNode];    // math: the request's syntax tree; empty for Text
   // Every item the library emitted, inked or not, in its emission order. That order is
   // the one the engine's key ordinals count in (an item's key is its source range and
@@ -118,7 +114,7 @@ table MeasureResult {
   height: float;
   depth: float;
   ink: Ink;
-  structure: MeasureStructure;  // only on success, and only when the item asked for it
+  structure: MeasureStructure;  // exactly when the item asked for it and status is 0
 }
 
 // The payload of the job's Result: one result per item, in item order. A reply that

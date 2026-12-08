@@ -1,7 +1,7 @@
 // The `measure` job (C1 FD3, FD14; owner K3): intrinsic sizes of equations and text,
 // answered through the typesetting library (contract Y6) and cached by content under
-// <cache root>/typeset/. Payload wire::MeasureRequest, reply wire::MeasureReply
-// (schema/measure.fbs in cpp/daemon/ipc/).
+// <cache root>/typeset/; on request, a result's structure too (K3.g). Payload
+// wire::MeasureRequest, reply wire::MeasureReply (schema/measure.fbs in cpp/daemon/ipc/).
 #pragma once
 #include <array>
 #include <cstdint>
@@ -10,8 +10,10 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "palladion/daemon/core/jobs.h"
+#include "palladion/daemon/wire/measure_generated.h"
 
 namespace palladion::daemon {
 
@@ -23,6 +25,17 @@ struct MeasureInput {
   float wrap_width = 0.0f;
   std::string_view font;
   std::string_view source;
+  bool structure = false;  // also return the result's structure (wire::MeasureItem.structure)
+};
+
+// A result's structure, as wire::MeasureStructure holds it (its comments are the
+// contract): the syntax nodes and the items in the library's order, kinds interned.
+struct MeasureStructure {
+  std::vector<std::string> kinds;
+  std::vector<wire::SyntaxNode> nodes;
+  std::vector<wire::MeasuredItem> items;
+  // Bit for bit: the wire structs' bytes (their padding is zeroed by construction).
+  friend bool operator==(const MeasureStructure& a, const MeasureStructure& b);
 };
 
 struct MeasureValue {
@@ -30,15 +43,29 @@ struct MeasureValue {
   std::string message;
   float width = 0, height = 0, depth = 0;
   std::array<float, 4> ink{};
+  std::optional<MeasureStructure> structure;  // on success, when the input asked for it
   friend bool operator==(const MeasureValue&, const MeasureValue&) = default;
 };
 
+// Why `v` cannot be the answer to `in` (empty when it can): a structure present exactly
+// when `in` asked for it and `v` succeeded; counts within the library's index space;
+// every parent an earlier node (the root, node 0, has none); every kind, item node and
+// source range inside its table or source, or unknown in the header's form (0xFFFFFFFF;
+// in both ends, for a range); an uninked item's ink zero. A cached entry that fails it
+// is a miss; a library result that fails it fails the job.
+std::string check_value(const MeasureInput& in, const MeasureValue& v);
+
 using CacheKey = std::array<std::uint8_t, 32>;
 
-// The entries of <cache root>/typeset/, one file per measured item:
+// The entries of <cache root>/typeset/, one file per measured item and kind of answer:
 // typeset/<first two hex digits>/<64 hex digits of the key>, a wire::TypesetCacheEntry.
 // The key is BLAKE3-256 of the engine build id and the item's every field, so an entry
-// is never read by another build. An entry appears by rename of a finished temporary
+// is never read by another build. An item without the structure flag has the key it
+// had before the flag existed, and its entry holds no structure; with the flag it has a
+// key of its own (another domain string over the same fields) whose entry holds the
+// structure. Two keys rather than one entry for both, so that an answer without the
+// structure reads, verifies and computes no more than it did before: the structure is
+// most of an entry's bytes, and its signatures and ink boxes cost work of their own. An entry appears by rename of a finished temporary
 // file in the same directory, so a kill at any instant leaves either the whole entry
 // or none; an entry that does not verify or names another key is a miss and is
 // replaced. Temporary files a kill leaves behind (".<key>.<random>.tmp", created
@@ -49,7 +76,9 @@ class TypesetCache {
 
   CacheKey key(const MeasureInput& input) const;
   std::filesystem::path path_of(const CacheKey& key) const;
-  std::optional<MeasureValue> load(const CacheKey& key) const;
+  // The entry under `key`, when it verifies, names `key` and answers `input`
+  // (check_value); nullopt otherwise.
+  std::optional<MeasureValue> load(const CacheKey& key, const MeasureInput& input) const;
   // Throws JobError when the entry cannot be written.
   void store(const CacheKey& key, const MeasureValue& value) const;
 
@@ -64,8 +93,9 @@ enum class StoreStage { BeforeWrite, Written, Renamed };
 using StoreHook = void (*)(StoreStage stage, const std::filesystem::path& entry);
 void set_store_hook(StoreHook hook) noexcept;
 
-// Measures through the library, `inputs.size()` items in one call; throws JobError if
-// the library refuses the batch as a whole.
+// Measures through the library, `inputs.size()` items in one call, with the structure
+// of each successful item that asks for it; throws JobError if the library refuses the
+// batch as a whole, or returns a structure check_value refuses.
 std::vector<MeasureValue> measure_uncached(std::span<const MeasureInput> inputs);
 
 void register_measure_job(JobRegistry& registry);
