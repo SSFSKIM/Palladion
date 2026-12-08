@@ -383,6 +383,17 @@ TEST(Container, RefusesAnEnumValueNoMemberDeclares) {
   }
 }
 
+TEST(Container, NoSchemaHasAVectorOfUnions) {
+  // first_invalid_enum_or_union (reflect.cpp) checks a vector of unions' tags as
+  // enum values but does not follow its values or find a tag without one. A schema
+  // diff that adds such a field extends that walk, and this test, in the same diff.
+  for (const reflection::Object* o : *schema().objects())
+    for (const reflection::Field* f : *o->fields())
+      EXPECT_FALSE(f->type()->base_type() == reflection::Vector && f->type()->element() == reflection::Union)
+          << o->name()->str() << "." << f->name()->str()
+          << " is a vector of unions: extend first_invalid_enum_or_union to follow it";
+}
+
 TEST(Container, BuildRefusesBadReferencesVersionsAndPackages) {
   auto expect_refused = [](const std::vector<std::uint8_t>& w, const char* why) {
     Diagnostics d;
