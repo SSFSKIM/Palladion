@@ -968,6 +968,7 @@ bool Preparer::tracks() {
       ce.start = e_.grid.frame_start(span.start());
       ce.end = e_.grid.frame_start(span.end());
       ce.absolute = clip.mode() == S::ClipMode::Absolute;
+      ce.released = clip.release();
       ce.kind = clip.content_type();
       const std::string what = where + " clip " + std::to_string(c);
       switch (ce.kind) {
@@ -1046,6 +1047,18 @@ bool Preparer::tracks() {
       }
       out.clips.push_back(std::move(ce));
     }
+    // A released clip has positive length (the build's track stage), and is no
+    // clip's predecessor, whatever the clip's kind: it holds nothing to start from.
+    for (std::uint32_t c = 0; c < out.clips.size(); ++c)
+      if (out.clips[c].released && out.clips[c].end == out.clips[c].start)
+        return invalid(where + ": clip " + std::to_string(c) + " is released and has zero length",
+                       std::int32_t(tr.node()));
+    for (auto it = resolved_.lower_bound({t, 0}); it != resolved_.end() && it->first.first == t; ++it)
+      if (it->second >= 0 && std::uint32_t(it->second) < out.clips.size() &&
+          out.clips[std::uint32_t(it->second)].released)
+        return invalid(where + ": clip " + std::to_string(it->first.second) + "'s predecessor, clip " +
+                           std::to_string(it->second) + ", is released: it holds nothing to start from",
+                       std::int32_t(tr.node()));
     out.index = ClipIndex::of(out.clips);
     // Absolute clips of positive length on one track do not overlap (the build's
     // PROPERTY_CONFLICT): the selection rule (ClipIndex) holds by it.
@@ -1249,7 +1262,7 @@ void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const Value
   }
   for (std::uint32_t k : tr.index.additive) {
     const ClipEval& c = tr.clips[k];
-    if (t < c.start || activation.leaves_out(c)) continue;
+    if (t < c.start || (c.released && t >= c.end) || activation.leaves_out(c)) continue;
     Vec4 add{};
     if (t < c.end) {
       e.take_in_force(tr, &c, scene);
