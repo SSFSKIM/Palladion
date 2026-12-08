@@ -467,18 +467,30 @@ TEST(MeasureStructure, RulesAndAssembliesCarrySignatures) {
   pd::JobRegistry r;
   pd::register_builtin_jobs(r, false);
   const pd::Roots roots{"/", dir.path(), "", ""};
-  auto bar = [&](const std::string& src) {
+  auto rules = [&](const std::string& src) {
     const auto v = measure_one(r, roots, wire::MeasureKind::Math, src);
-    std::vector<Sig> rules;
+    std::vector<wire::MeasuredItem> out;
     for (const auto& it : v.structure->items) {
-      if (it.rule()) rules.push_back(sig_of(it));
+      if (it.rule()) out.push_back(it);
     }
-    EXPECT_EQ(rules.size(), 1u) << src;
-    return rules.empty() ? Sig{} : rules[0];
+    return out;
   };
-  // Two bars of different length differ. (Two equal bars in two places are not compared:
-  // until K3.h a rule's position is in its contours.)
-  EXPECT_NE(bar(R"(\frac{a}{b})"), bar(R"(\frac{abcd}{b})"));
+  // Equal bars in two places of one equation, and in a second equation, have one
+  // signature; a bar of another length, and the same bar at script size, have another.
+  const auto two = rules(R"(\frac{a}{b} + \frac{a}{b})");
+  ASSERT_EQ(two.size(), 2u);
+  EXPECT_NE(two[0].x(), two[1].x());
+  EXPECT_EQ(sig_of(two[0]), sig_of(two[1]));
+  const auto again = rules(R"(x + \frac{a}{b})");
+  ASSERT_EQ(again.size(), 1u);
+  EXPECT_EQ(sig_of(again[0]), sig_of(two[0]));
+  const auto longer = rules(R"(\frac{abcd}{b})");
+  ASSERT_EQ(longer.size(), 1u);
+  EXPECT_NE(sig_of(longer[0]), sig_of(two[0]));
+  const auto script = rules(R"(x^{\frac{a}{b}})");
+  ASSERT_EQ(script.size(), 1u);
+  EXPECT_NE(sig_of(script[0]), sig_of(two[0]));
+
   // A delimiter taller than the face's largest variant is one glyph assembly, an inked
   // item with a signature of its own.
   const std::string src = R"(\left( \begin{matrix} 1 \\ 2 \\ 3 \\ 4 \\ 5 \\ 6 \\ 7 \\ 8 \end{matrix} \right))";
@@ -487,6 +499,33 @@ TEST(MeasureStructure, RulesAndAssembliesCarrySignatures) {
   ASSERT_EQ(opens.size(), 1u);
   EXPECT_NE(opens[0], Sig{});
   EXPECT_NE(opens[0], sigs_of_text(v, src, ")").at(0));
+}
+
+TEST(MeasureStructure, ARulesOriginIsTheLeftEndOfItsCentreLine) {
+  // The header's rule (Drawing): a horizontal rule's origin is its left end, halfway
+  // between its ink box's top and bottom. Read from the wire, against the library's box
+  // as the same reply carries it.
+  TempDir dir;
+  pd::JobRegistry r;
+  pd::register_builtin_jobs(r, false);
+  const pd::Roots roots{"/", dir.path(), "", ""};
+  const std::string src = R"(x + \frac{a}{b})";
+  const auto v = measure_one(r, roots, wire::MeasureKind::Math, src);
+  const Direct d = typeset_directly(PLD_TS_MATH, src);
+  std::size_t bars = 0;
+  for (std::size_t i = 0; i < v.structure->items.size(); ++i) {
+    const auto& it = v.structure->items[i];
+    if (!it.rule()) continue;
+    ++bars;
+    ASSERT_TRUE(it.inked());
+    const wire::Ink& k = it.ink();
+    EXPECT_EQ(k.x0(), d.content->items[i].ink[0]);
+    EXPECT_EQ(k.y1(), d.content->items[i].ink[3]);
+    EXPECT_GT(it.x(), 0.5f) << "the bar stands after x +, not at the content's origin";
+    EXPECT_NEAR(it.x(), k.x0(), 1e-5);
+    EXPECT_NEAR(it.y(), 0.5 * (double(k.y0()) + double(k.y1())), 1e-5);
+  }
+  EXPECT_EQ(bars, 1u);
 }
 
 // The kind names C3's reader compares by value. They are the library parser's and may

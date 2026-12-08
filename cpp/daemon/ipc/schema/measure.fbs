@@ -61,31 +61,46 @@ struct MeasuredItem {
                        //   names none (always, for a Text request)
   source_start: uint;  // byte range in the request's source; 0xFFFFFFFF in both when
   source_end: uint;    //   unknown, as the library reports it: the daemon guesses none
-  x: float;            // where the item's outline origin is placed: the library's item
-  y: float;            //   transform's e and f, exactly as the library has them
+  // The point the item's outline origin is placed at: the library's item transform's
+  // translation (e, f), exactly as the library has it. palladion_typeset.h (Drawing)
+  // says what that origin is: "The origin of a shape's outline, the point its
+  // transform's translation (e, f) places, is the start of the path the layout drew:
+  // for a rule (...) the start of the line it strokes, on the line's centre: a
+  // horizontal rule's left end, halfway between its ink box's top and bottom; for a
+  // frame or a background (\boxed, \colorbox) the rectangle's top-left corner, on the
+  // stroke's centre line for a frame. An assembly's origin is its first part's glyph
+  // origin."
+  x: float;
+  y: float;
   rule: bool;          // PLD_TS_ITEM_RULE: a shape the layout draws itself, from no face;
                        //   clear on a glyph and on a glyph assembly
-  inked: bool;         // the item draws something: clear exactly when the library's box
-                       //   is NaN (it reports one for an item that draws nothing), and
-                       //   ink is then zeros; no NaN goes on the wire
-  ink: Ink;            // the item's ink box, PldTsItem.ink exactly: the extrema of its
-                       //   placed outline, the values the result's ink is the union of
+  // How the library's "no ink" crosses: the library reports NaN in all four of an item's
+  // box (PldTsItem.ink) for an item that draws nothing. The daemon maps that to `inked`
+  // clear and `ink` zeros, so no NaN is ever on the wire: a reader tests `inked`, never
+  // the box. The daemon refuses a result in which an inked item's box is not finite (or
+  // not ordered, x0 <= x1 and y0 <= y1) or an uninked item's box is not zeros.
+  inked: bool;
+  // The item's ink box when `inked`: PldTsItem.ink exactly, the extrema of its placed
+  // outline, the values the result's ink is the union of. Zeros otherwise.
+  ink: Ink;
   // The item's shape signature: BLAKE3-256 of its outline resource as the build writes
   // it into the package (the library's item outline as returned, through the one
   // function that writes those bytes for the build and for this job), with no item
-  // transform and no font size applied, so it is free of size and position. It is an
-  // equality key only; nothing looks a resource up by it.
+  // transform and no font size applied. It is an equality key only; nothing looks a
+  // resource up by it. What it is free of is the outline's, as palladion_typeset.h
+  // (Drawing) states: "An item's outline is free of position: a glyph's is in the
+  // glyph's own em, free of size as well; a shape's and a glyph assembly's are at their
+  // own size, in em of the content, so the same shape at two sizes is two outlines."
   //   - One letter at two sizes or in two places, within one equation or across two,
   //     has one signature; another letter has another.
   //   - A letter set from another optical size of the face has another signature: the
   //     usual case is a math letter in a script position, which takes the face's
   //     script-style alternate, another glyph (a \text letter in a script keeps its
-  //     glyph and its signature). Two rules of different length have two signatures
-  //     too. Both are as meant: a reader that matches parts pairs them by syntax
-  //     first, and Manim's own shape key separates them as well.
-  //   - A rule's signature is equal for equal rules in equal places only, until the
-  //     library emits shapes in their own frame (K3.h): today a rule's position is in
-  //     its contours. Meanwhile a reader keys a rule by its box.
+  //     glyph and its signature). This is as meant, as are the rules of the next
+  //     bullet: a reader that matches parts pairs them by syntax first, and Manim's own
+  //     shape key separates them as well.
+  //   - Equal rules have one signature wherever they stand; the same rule at another
+  //     size, or of another length, has another.
   //   - A glyph assembly (one item for a stretched delimiter, radical, arrow, brace or
   //     bar) carries one, of its whole outline.
   signature: [ubyte:32];
