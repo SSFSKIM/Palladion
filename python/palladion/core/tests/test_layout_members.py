@@ -247,6 +247,9 @@ def test_wrong_item_members_are_refused() -> None:
         g.set_layout_item(row=1.5)
     with pytest.raises(ValueError, match="cannot be absent"):
         g.set_layout_item(grow=None)
+    for member, v in [("grow", -1), ("shrink", -0.5), ("grow", float("inf")), ("shrink", float("nan"))]:
+        with pytest.raises(ValueError, match=f"LayoutItem.{member} is finite and >= 0"):
+            g.set_layout_item(**{member: v})
     assert g.layout_item is None  # nothing set by a refused call
 
 

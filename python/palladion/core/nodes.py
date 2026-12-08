@@ -739,7 +739,20 @@ def _tracks(v, what):
 
 
 _U32, _I32 = (0, 2**32 - 1), (-(2**31), 2**31 - 1)
-_BOOL, _FLOAT = (lambda v, what: bool(v)), (lambda v, what: float(v))
+
+
+def _BOOL(v, what):
+    return bool(v)
+
+
+def _share(v, what):
+    """An item's growth or shrink (CSS flex-grow, flex-shrink): finite and >= 0, as the build bounds it."""
+    v = float(v)
+    if not (math.isfinite(v) and v >= 0):
+        raise ValueError(f"{what} is finite and >= 0, not {v}")
+    return v
+
+
 # Each state table's members, in field order: name -> (what the package holds: "scalar", "value"
 # (a Value union), "tracks", "strings" or "string"; the coercion; whether None makes it absent).
 # The names are the schema's fields; `field_id` takes each one's id from schema_fb.
@@ -760,7 +773,7 @@ LAYOUT_TABLES: dict[str, dict[str, tuple]] = {
     },
     "LayoutItem": {
         "in_flow": ("scalar", _BOOL, False), "order": ("scalar", _integer(*_I32), False),
-        "grow": ("scalar", _FLOAT, False), "shrink": ("scalar", _FLOAT, False), "basis": ("value", _length, True),
+        "grow": ("scalar", _share, False), "shrink": ("scalar", _share, False), "basis": ("value", _length, True),
         "align_self": ("scalar", _named(ITEM_ALIGN), False), "justify_self": ("scalar", _named(ITEM_ALIGN), False),
         "area": ("string", _string, True), "column": ("scalar", _integer(*_U32), False),
         "row": ("scalar", _integer(*_U32), False), "column_span": ("scalar", _integer(1, _U32[1]), False),
