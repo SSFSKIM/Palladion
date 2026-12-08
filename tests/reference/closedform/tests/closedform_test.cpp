@@ -127,8 +127,16 @@ TEST(Resolve, OcioViewTransform) {
   EXPECT_LT(lo[0], hi[0]);
   EXPECT_LE(hi[0], 1.0 + 1e-6);
   EXPECT_TRUE(known_view_transform("ACES 2.1"));
-  EXPECT_FALSE(known_view_transform("AgX"));
-  EXPECT_THROW(tone_map("AgX", 0), std::runtime_error);
+  // K6's AgX config (cpp/render/frame/colour/agx.ocio): monotone on grey, black near zero, white below one.
+  const ToneMap agx = tone_map("AgX", kit::Scene::unit_exposure_ev100());
+  const Rgb a0 = agx({0, 0, 0}), a1 = agx({0.18, 0.18, 0.18}), a2 = agx({16, 16, 16});
+  EXPECT_LT(a0[0], 1e-4);
+  EXPECT_LT(a0[0], a1[0]);
+  EXPECT_LT(a1[0], a2[0]);
+  EXPECT_LT(a2[0], 1.0);
+  EXPECT_TRUE(known_view_transform("AgX"));
+  EXPECT_FALSE(known_view_transform("no-such-view"));
+  EXPECT_THROW(tone_map("no-such-view", 0), std::runtime_error);
 }
 
 // ---- the fixtures -----------------------------------------------------------------------
@@ -366,7 +374,7 @@ TEST(Prepare, RefusesWhatCannotBeJudged) {
   };
   EXPECT_NE(error(nan).find("not finite"), std::string::npos);
   EXPECT_EQ(error(custom([](kit::Scene&) {})), "");
-  EXPECT_NE(error(custom([](kit::Scene&) {}, "AgX")).find("has no tone map"), std::string::npos);
+  EXPECT_NE(error(custom([](kit::Scene&) {}, "no-such-view")).find("has no tone map"), std::string::npos);
   EXPECT_NE(error(custom([](kit::Scene&) {}, "test:reinhard-w4", true)).find("is not among the resources"), std::string::npos);
   // Two equal per-step entries are not the one encoding: the validator refuses them.
   const Fixture twice = custom([](kit::Scene& s) {

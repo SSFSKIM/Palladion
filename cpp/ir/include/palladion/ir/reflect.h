@@ -31,7 +31,8 @@ void for_each_resource_ref(const reflection::Object& type, flatbuffers::Table& t
 /// Vectors of enums are walked, though no schema has one yet, so no test reaches
 /// them. A vector of unions is not followed: its type vector's tags are checked as
 /// enum values, but neither schema has one, and a schema diff that adds one extends
-/// this walk (each value, and a tag without one) in the same diff.
+/// this walk (each value, and a tag without one) in the same diff
+/// (Container.NoSchemaHasAVectorOfUnions fails until it does).
 std::string first_invalid_enum_or_union(const reflection::Object& type, const flatbuffers::Table& table);
 
 }  // namespace palladion::ir

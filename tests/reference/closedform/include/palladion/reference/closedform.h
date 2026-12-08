@@ -30,7 +30,8 @@
 //    end to end under it. `ACES 2.1` is dec(view(L * exposure)) through OpenColorIO's CPU
 //    processor (float32; built-in config cg-config-v5.0.0_aces-v2.1_ocio-v2.6, display
 //    `sRGB - Display`, view `ACES 2.0 - SDR 100 nits (Rec.709)`, input `Linear Rec.709
-//    (sRGB)`). Another name is refused until it is added to tone_map().
+//    (sRGB)`). `AgX` is the same through the config K6 writes, cpp/render/frame/colour/agx.ocio
+//    (display `sRGB - Display`, view `AgX`). Another name is refused until it is added to tone_map().
 //  - Output transform `sRGB`: enc/dec are the piecewise sRGB functions; the expected 8-bit
 //    code is 255 * enc(clamp(display-linear, 0, 1)) rounded half up, and the tolerance counts
 //    whole codes from it, as pld-compare's profiles do (swap-pixel-a's 127.5 is code 128).
