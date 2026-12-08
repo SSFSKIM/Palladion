@@ -797,6 +797,17 @@
   },
   {
    "boxes": {
+    "f64le": "zZ+2wxUGub9vRFJm3oXgPwDoNfgM8oS/UJsnjYdN5j8AjEYiNIKRP29EUmbeheA/zYVBLWHIuj9QmyeNh03mP0CYyYFoN9W/X/qGeNoQ1r9AmsmBaDfVPwKVp2IZkdY/Z2N2gqIetr9QmyeNh03mvzQQL9LVZ7c/k9xQ50BF4b8=",
+    "shape": [
+     4,
+     4
+    ]
+   },
+   "family": "limits",
+   "tex": "\\sum''_a"
+  },
+  {
+   "boxes": {
     "f64le": "eoaJBikY579HI/oQrxbhP8CBzlrAOti/BeLQtvUe5j+guiKdJjjsvweuPJLcy9O/gIVkbfgCzL9a4fFIF9bYP1ResMD8Wuy/3RLKDGUC5r/UNIthmN3mvxRiLqnaTty/lBsrjIhd5b+dfeVBeprkv0Aw68VQTtq/ugkI9xSa4b/AGmygr4/XvwXi0Lb1Hua/gBW9rrppyr/HV6dvPvrcv5qOrpl8s7W/mrUOszw0t7+AgOoOGFrCP7OQFOwaSME/tL5btFumxz+UFA5zOOnEv1oyeJj2zdY/gOV620wFtT/A3lm77cLaP5q1DrM8NLe/VAzBu6ZR5T+zkBTsGkjBP9Q1i2GY3eY/ALijSXP1vT9UX7DA/FrsP6qxzkJMM9c/",
     "shape": [
      9,
@@ -1245,6 +1256,17 @@
    },
    "family": "overlay",
    "tex": "\\boxed{x}"
+  },
+  {
+   "boxes": {
+    "f64le": "s6EH40z40L99AQf+ASDGv2fuNakN86K/GqhTHt0Iqz+a9evzvSu3v+SYwAh1bMW/s6EH40z40D99AQf+ASDGP2fSzbSznrK/fQEH/gEgxr9nvko+dheuP0cwehPouMQ/",
+    "shape": [
+     3,
+     4
+    ]
+   },
+   "family": "overlay",
+   "tex": "a\\hspace{-.18em}B\\hspace{-.76em}i"
   },
   {
    "boxes": {
