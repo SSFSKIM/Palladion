@@ -83,5 +83,8 @@ void setSyncTrace(Device&, SyncTrace*);
 // The validation reports counted and not taken as errors so far, per pass label: in-pass reports on a resource the
 // pass named race-free (ComputePassDesc::raceFreeBuffers).
 std::map<std::string, uint32_t> exemptedReports(Device&);
+// The command buffers that have a pass's exemption label open (ComputePassDesc::raceFreeBuffers): none once every
+// such pass has ended, including one that a submission ended.
+std::vector<VkCommandBuffer> openPassLabels(Device&);
 
 }  // namespace palladion::rhi::vulkan

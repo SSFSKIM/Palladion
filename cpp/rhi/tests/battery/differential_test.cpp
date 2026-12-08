@@ -1333,6 +1333,9 @@ struct ControlPass {
 struct ExemptionRun {
     std::vector<std::string> errors;
     std::map<std::string, uint32_t> exempted;
+    // After a submission that ended an open pass (ControlPass::submitOpen): the command buffers with a pass's label
+    // still open.
+    std::vector<VkCommandBuffer> openAfterSubmit;
 };
 ExemptionRun exemptionRun(SyncMode mode, const std::vector<ControlPass>& passes) {
     ExemptionRun out;
@@ -1438,6 +1441,7 @@ ExemptionRun exemptionRun(SyncMode mode, const std::vector<ControlPass>& passes)
         }
         if (p.submitOpen) {
             d->wait(d->submit(enc));
+            out.openAfterSubmit = palladion::rhi::vulkan::openPassLabels(*d);
             enc = d->beginCommands();
             continue;
         }
@@ -1535,21 +1539,27 @@ TEST_F(Differential, ValidationExemptsOnlyWhatAPassNamedRaceFreeInsideIt) {
     EXPECT_TRUE(reportedAt(overlap.errors, "vkCmdDispatch")) << "a write through another view of the mip was exempted";
     EXPECT_TRUE(overlap.exempted.empty());
     // 9. The layer's message limit turned back on by configuration (here the environment, which overrides the
-    //    backend's setting): its last report of an id says so, and is an error.
+    //    backend's setting): its last report of an id says so, and is an error. The caller's setting is restored.
+    const char* callers = std::getenv("VK_LAYER_ENABLE_MESSAGE_LIMIT");
+    const std::optional<std::string> saved = callers ? std::optional<std::string>(callers) : std::nullopt;
     setenv("VK_LAYER_ENABLE_MESSAGE_LIMIT", "true", 1);
     const ExemptionRun limited = exemptionRun(SyncMode::Derived, {sixteenths});
-    unsetenv("VK_LAYER_ENABLE_MESSAGE_LIMIT");
+    if (saved) setenv("VK_LAYER_ENABLE_MESSAGE_LIMIT", saved->c_str(), 1);
+    else unsetenv("VK_LAYER_ENABLE_MESSAGE_LIMIT");
     EXPECT_TRUE(std::any_of(limited.errors.begin(), limited.errors.end(), [](const std::string& e) {
         return e.find("duplicate_message_limit") != std::string::npos;
     })) << "the limit's last report was exempted";
-    // 10. A pass that names A is left open at submit (an error); on the next encoder, which may record into the same
-    //     pooled command buffer, an unnamed pass writes A's halves: its report is an error.
+    // 10. A pass that names A is left open at submit (an error): the submission ends the pass and its label, so no
+    //     command buffer keeps the pass open (the next encoder's commands may land in another command buffer, so
+    //     what they report alone would not show it). An unnamed pass on the next encoder writes A's halves: its
+    //     report is an error.
     ControlPass open{"names A, left open", {{kA, 0, kHalf}, {kA, kHalf, kHalf}}, {kA}};
     open.submitOpen = true;
     const ExemptionRun reused =
         exemptionRun(SyncMode::Derived, {open, {"writes A", {{kA, 0, kHalf}, {kA, kHalf, kHalf}}, {}}});
     EXPECT_TRUE(std::any_of(reused.errors.begin(), reused.errors.end(),
                             [](const std::string& e) { return e.find("still open") != std::string::npos; }));
+    EXPECT_TRUE(reused.openAfterSubmit.empty()) << "the submission left the pass's label open";
     EXPECT_TRUE(reportedAt(reused.errors, "vkCmdDispatch")) << "the next encoder's in-pass report was exempted";
     EXPECT_EQ(reused.exempted, (Counts{{"names A, left open", 1}}));
     recordObservation("sync-validation.exemption",

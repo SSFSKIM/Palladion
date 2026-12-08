@@ -2872,6 +2872,13 @@ void setSyncTrace(Device& d, SyncTrace* t) {
     x.trace = t;
     x.traced = x.barrierCommands = x.steps = 0;
 }
+std::vector<VkCommandBuffer> openPassLabels(Device& d) {
+    auto& x = static_cast<VkDev&>(d);
+    std::lock_guard lock(x.raceFreeMutex);
+    std::vector<VkCommandBuffer> out;
+    for (auto& [cmd, label] : x.activeLabel) out.push_back(cmd);
+    return out;
+}
 std::map<std::string, uint32_t> exemptedReports(Device& d) {
     auto& x = static_cast<VkDev&>(d);
     std::lock_guard lock(x.raceFreeMutex);
