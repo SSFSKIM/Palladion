@@ -144,12 +144,27 @@ class PresenceMixin:
         # its own presence (below), and an introduction of its owner brings it on only where
         # the tree proves the introduction follows the pose (time decides, not tree order).
         posed_by: dict[int, list] = {}  # node id -> the poses that bring it on
+        joined_by: dict[int, list] = {}  # node id -> the poses that add it to a container
+        released_by: dict[int, list] = {}  # node id -> the poses that take it out of one
         posed_tops: set[int] = set()
         for item, *_ in self.presence_items:
             for n in family_nodes(getattr(item, "_structural", list)(), type(item).__name__):
                 posed_tops.add(id(n))
                 for x in _subtree(n):
                     posed_by.setdefault(id(x), []).append(item)
+            if getattr(item, "_layout_calls", None):
+                joins, leaves = item._presence()
+                for hs, into in ((joins, joined_by), (leaves, released_by)):
+                    for n in family_nodes(hs, type(item).__name__):
+                        for x in _subtree(n):
+                            into.setdefault(id(x), []).append(item)
+
+        def released_before(nid: int, item: Item) -> bool:
+            """Whether a pose the tree orders before `item` took the node out of its
+            container, and no pose between them put it back."""
+            return any(self._before(r, item) and not any(self._before(r, j) and self._before(j, item)
+                                                         for j in joined_by.get(nid, ()))
+                       for r in released_by.get(nid, ()))
 
         # Placements (paint order, AD5): (order in the tree, node under the root, "top", "back"
         # or the source whose rank a morph's target takes, event); those before the timeline
@@ -167,6 +182,8 @@ class PresenceMixin:
                 for n in _subtree(top):  # introducing a node introduces what it owns
                     if n is not top and id(n) in posed_by and not any(self._before(pose, item)
                                                                          for pose in posed_by[id(n)]):
+                        continue
+                    if n is not top and released_before(id(n), item):  # a member no longer
                         continue
                     add(n, _Event(1.0, iv, which, item, order, span=which == "start"))
                 slots.setdefault(id(top), (order, len(slots)))

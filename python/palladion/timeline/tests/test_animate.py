@@ -1207,3 +1207,23 @@ def test_the_last_membership_call_of_a_layout_chain_wins() -> None:
     assert anim.removes() == [] and anim.introduces_at_end() == [(x, None)]
     model = Model((setattr(s, "timeline", anim), s.to_wire())[1])
     assert all(c.end != (0.0,) for c in model.clips(model.node("x"), P.Visible))
+
+
+def test_a_released_member_stays_out_of_a_later_introduction_of_its_container() -> None:
+    from palladion.animation import FadeIn
+
+    x, y = square(), square(at=(2.0, 0.0))
+    y.node.key = "y"
+    row = PosedContainer(x, y)
+    s = TL.Scene(fps=30)
+    s.add(row)
+    s.timeline = TL.Sequential(row.animate.remove(y), _Remove(row), TL.Wait(1), FadeIn(row))
+    model = Model(s.to_wire())
+    assert model.clips(model.node("y"), P.Visible)[-1].end == (0.0,)
+    x, y = square(), square(at=(2.0, 0.0))  # the container brought on by the fade alone
+    y.node.key = "y"
+    row = PosedContainer(x, y)
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Sequential(row.animate.remove(y), TL.Wait(1), FadeIn(row))
+    model = Model(s.to_wire())
+    assert all(c.end == (0.0,) for c in model.clips(model.node("y"), P.Visible))
