@@ -323,6 +323,20 @@ class StyleMixin:
     def get_stroke_opacities(self, background: bool = False) -> np.ndarray:
         return pack([self.get_stroke_opacity(background)])
 
+    def get_opacity(self):
+        """OpenGL VMobject's: the fill opacity where there is a fill, else the stroke's."""
+        return self.get_fill_opacity() if self._has_fill() else self.get_stroke_opacity()
+
+    def get_colors(self) -> list:
+        """OpenGL VMobject's: the stroke colours where there is a stroke, else the fill's."""
+        return self.get_stroke_colors() if self._has_stroke() else self.get_fill_colors()
+
+    def _has_fill(self) -> bool:
+        return any(self.get_fill_opacities())
+
+    def _has_stroke(self) -> bool:
+        return bool(self.get_stroke_width()) and any(self.get_stroke_opacities())
+
     def get_color(self) -> Color:
         if np.all(np.array([float(self.get_fill_opacity())]) == 0):
             return self.get_stroke_color()

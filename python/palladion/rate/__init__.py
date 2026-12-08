@@ -17,6 +17,7 @@ against `tests/parity/goldens/rate_functions.json`.
 from __future__ import annotations
 
 import math
+import sys
 from functools import wraps
 
 import numpy as np
@@ -389,4 +390,7 @@ RATE_FUNCTIONS = (
     "ease_in_out_elastic", "ease_in_bounce", "ease_out_bounce", "ease_in_out_bounce",
 )
 
-__all__ = [*RATE_FUNCTIONS, "sigmoid"]
+# Manim's module name for these, as authors write it (`rate_functions.smooth`): this module.
+rate_functions = sys.modules[__name__]
+
+__all__ = [*RATE_FUNCTIONS, "sigmoid", "rate_functions"]

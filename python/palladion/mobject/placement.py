@@ -25,7 +25,8 @@ from palladion.theme import constants as C
 from palladion.theme.default import current_theme
 
 from . import manim_math as mm
-from .values import Lin, Vector, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, point, split_constant
+from .values import (Lin, Vector, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, pack, point,
+                     split_constant)
 
 
 class Placement:
@@ -106,6 +107,11 @@ class Placement:
 
     def get_center(self):
         return self.get_critical_point(np.zeros(3))
+
+    def get_bounding_box(self):
+        """OpenGL Mobject's: the lower-left, middle and upper-right corners of what
+        placement reduces, as a 3×3 array (zeros with no points)."""
+        return pack([self.get_critical_point(d) for d in ((-1, -1, -1), (0, 0, 0), (1, 1, 1))])
 
     def get_center_of_mass(self):
         groups = [g for g in self._all_groups() if len(g[0])]

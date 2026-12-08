@@ -156,3 +156,65 @@ def test_matching_a_style_gives_the_same_full_style(kind) -> None:
             elif v is not None:
                 assert np.allclose(np.asarray(got[k], dtype=float), np.asarray(v, dtype=float)), k
     assert dst.get_fill_opacity() == 0.6 and dst.get_fill_opacities().shape == (1,)
+
+
+def rect(x0, y0, x1, y1, key=None) -> VMobject:
+    return VMobject(key=key).set_points_as_corners([(x0, y0, 0), (x1, y0, 0), (x1, y1, 0), (x0, y1, 0), (x0, y0, 0)])
+
+
+def test_the_opengl_mobjects_supporting_reads_and_edits_keep_their_meaning() -> None:
+    """Names Manim's OpenGL Mobject and VMobject have (the classification's `group`,
+    `read`, `style` and `path` families), with their meaning on this one renderer."""
+    a, b = rect(0, 0, 2, 1), rect(3, -1, 4, 0)
+    assert np.allclose(a.get_bounding_box(), [[0, 0, 0], [1, 0.5, 0], [2, 1, 0]])
+    assert np.allclose(VGroup(a, b).get_bounding_box(), [[0, -1, 0], [2, 0, 0], [4, 1, 0]])
+
+    n = tri()
+    g = VGroup(a, b)
+    assert g.replace_submobject(1, n) is g and list(g) == [a, n]
+
+    grid = tri().get_grid(2, 3, buff=0.5)
+    assert len(grid) == 6 and isinstance(grid, VGroup)
+    by_hand = VGroup(*(tri() for _ in range(6))).arrange_in_grid(2, 3, buff=0.5)
+    assert np.allclose([m.get_center() for m in grid], [m.get_center() for m in by_hand])
+    assert np.isclose(tri().get_grid(2, 2, height=3).height, 3)
+
+    filled = rect(0, 0, 1, 1).set_fill(opacity=0.5).set_stroke(opacity=0.25)
+    assert filled.get_opacity() == 0.5 and filled.get_colors() == filled.get_stroke_colors()
+    unfilled = rect(0, 0, 1, 1).set_fill(opacity=0).set_stroke(opacity=0.25)
+    assert unfilled.get_opacity() == 0.25
+    bare = rect(0, 0, 1, 1).set_stroke(width=0)
+    assert bare.get_colors() == bare.get_fill_colors()
+
+    assert np.allclose(rect(0, 0, 1, 1).get_unit_normal(), [0, 0, 1])  # counter-clockwise
+    cw = VMobject().set_points_as_corners([(0, 0, 0), (0, 1, 0), (1, 1, 0), (1, 0, 0), (0, 0, 0)])
+    assert np.allclose(cw.get_unit_normal(), [0, 0, -1])
+    assert np.allclose(VMobject().get_unit_normal(), [0, 0, 1])  # too few points: OUT
+
+
+def test_vdict_point_and_curves_as_submobjects_keep_manims_rules() -> None:
+    from palladion.mobject import CurvesAsSubmobjects, Point, VDict
+
+    a, b = tri("a"), tri("b")
+    d = VDict({"a": a})
+    d["b"] = b
+    assert list(d) == [a, b] and d["b"] is b and "b" in d
+    del d["b"]  # Manim's: the key goes, the member stays
+    assert "b" not in d and list(d) == [a, b]
+    with pytest.raises(KeyError, match="not present"):
+        d.remove("x")
+    with pytest.raises(TypeError, match="VMobject"):
+        d["g"] = Group(tri())
+    with pytest.raises(NotImplementedError, match="V6"):
+        VDict({"a": tri()}, show_keys=True)
+
+    p = Point((1, 2, 0))
+    assert np.allclose(p.get_center(), [1, 2, 0]) and p.width == 0
+    with pytest.raises(TypeError, match="Group instead"):
+        VGroup(p)
+    assert Group(p, a).submobjects == [p, a]
+
+    c = CurvesAsSubmobjects(rect(0, 0, 2, 1).set_stroke(width=6))
+    assert len(c) == 4 and all(part.get_stroke_width() == 6 for part in c)
+    with pytest.raises(ValueError, match="not between 0 and 1"):
+        c.point_from_proportion(1.5)

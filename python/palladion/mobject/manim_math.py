@@ -21,6 +21,7 @@ from functools import reduce
 import numpy as np
 
 OUT = np.array((0.0, 0.0, 1.0))
+DOWN = np.array((0.0, -1.0, 0.0))
 
 
 # -- space_ops -------------------------------------------------------------------------
@@ -60,6 +61,30 @@ def rotate_vector(vector, angle: float, axis=OUT) -> np.ndarray:
     if len(vector) == 2:
         vector = np.append(vector, 0)
     return rotation_matrix(angle, axis) @ vector
+
+
+def get_unit_normal(v1, v2, tol: float = 1e-6) -> np.ndarray:
+    """Manim's `space_ops.get_unit_normal`: the unit normal of two vectors, with its
+    fallbacks for null and aligned ones."""
+    v1, v2 = np.asarray(v1), np.asarray(v2)
+    div1, div2 = max(np.abs(v1)), max(np.abs(v2))
+    if div1 == 0.0:
+        if div2 == 0.0:
+            return DOWN.copy()
+        u = v2 / div2
+    elif div2 == 0.0:
+        u = v1 / div1
+    else:
+        u1, u2 = v1 / div1, v2 / div2
+        cp = np.cross(u1, u2)
+        cp_norm = np.sqrt(np.dot(cp, cp))
+        if cp_norm > tol:
+            return cp / cp_norm
+        u = u1
+    if abs(u[0]) < tol and abs(u[1]) < tol:
+        return DOWN.copy()
+    cp = np.array([-u[0] * u[2], -u[1] * u[2], u[0] * u[0] + u[1] * u[1]])
+    return cp / np.sqrt(np.dot(cp, cp))
 
 
 def shoelace(x_y) -> float:

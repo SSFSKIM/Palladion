@@ -101,6 +101,23 @@ class VMobject(VectorFamily, Mobject):
     def n_points_per_curve(self) -> int:
         return self.n_points_per_cubic_curve
 
+    def get_unit_normal(self):
+        """OpenGL VMobject's: the unit normal of the polygon of the curves' end anchors,
+        by the right-hand rule; OUT for fewer than three points, and for a polygon with
+        no area the normal of its first two edges (Manim's fallbacks)."""
+        p = self.points
+        if len(p) < 3:
+            return mm.OUT.copy()
+        n = self.n_points_per_curve
+        p0, p1 = p[0::n], p[n - 1::n]
+        area = 0.5 * pack([sum((p0[:, 1] + p1[:, 1]) * (p1[:, 2] - p0[:, 2])),
+                           sum((p0[:, 2] + p1[:, 2]) * (p1[:, 0] - p0[:, 0])),
+                           sum((p0[:, 0] + p1[:, 0]) * (p1[:, 1] - p0[:, 1]))])
+        length = sum(c * c for c in area) ** 0.5
+        if length > 0:
+            return area / length
+        return mm.get_unit_normal(p[1] - p[0], p[2] - p[1])
+
     # -- the base state ----------------------------------------------------------------
     # The node's properties are the state at every moment: an author may set its
     # translation, turn or scale directly. A read maps the control points through them
@@ -680,4 +697,18 @@ class VectorizedPoint(VMobject):
         self.shift(as_point(new_loc, "set_location") - self.get_location())
 
 
-__all__ = ["VMobject", "VectorizedPoint"]
+class Point(VMobject):
+    """Manim's `Point`, a point cloud of one point: it places as that point (no width or
+    height) and, being no `VMobject` in Manim's sense, a `VGroup` refuses it. Changed
+    from Manim: it draws nothing (Manim draws its one point as a dot of the point
+    cloud's thickness; point clouds are C2+C5's)."""
+
+    _VECTOR = False
+
+    def __init__(self, location=C.ORIGIN, color=BLACK, *, key: str | None = None, **kwargs):
+        self.location = location
+        super().__init__(color=color, fill_opacity=0, stroke_width=0, key=key, **kwargs)
+        self._set_points(np.array([location], dtype=float))
+
+
+__all__ = ["VMobject", "VectorizedPoint", "Point"]
