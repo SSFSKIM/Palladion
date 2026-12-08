@@ -79,14 +79,20 @@ requirements and never relaxes a plan.
   - If `gpu-smoke` reports no Metal device, the mini is logged out. A session does not touch the
     mini's login settings; it reports it.
   - `linux`: GitHub's hosted Ubuntu 22.04 in CI, the L4 in the local loop.
-  - The mini is shared. Its gate jobs run at `nice 10` (`timed = true` in a job entry opts out).
-    Before each job there the gate itself reads its quiet file on the mini (`quiet_file` in
-    `ci/hosts.toml`, `~/.local/state/ci-quiet`; another session's, never written) and waits out
-    any line in force, re-reading while it waits.
-  - By hand (`tools/on mini …`), read that file first
-    (`ssh mini 'date -u +%FT%RZ; cat ~/.local/state/ci-quiet'`) and start nothing while a line is in
-    force, unless every such line carries `niced-ok` and you run under
-    `PALLADION_SCCACHE_NICE=10 nice -n 10 …` (the variable sends compiles to a niced sccache server).
+  - The mini is shared with other projects' CI, and Palladion's jobs come first there (the
+    owner's ruling of 2026-12-08). The gate's jobs run at normal priority and wait for no line
+    of the mini's quiet file (`~/.local/state/ci-quiet`).
+  - Instead, the gate announces itself so that the other projects' CI yields to it. From a
+    run's first node on the mini to its last, the gate keeps one line in
+    `~/.local/state/ci-quiet.d/palladion` (`announce_file` in `ci/hosts.toml`,
+    `tools/lib/gate_announce.py`). The line is in force for 25 minutes and is refreshed every
+    5 while a node runs, up to that node's timeout. The gate never reads `ci-quiet.d`.
+  - A by-hand run on the mini (`tools/on mini …`) waits for no quiet line either. It is not
+    announced, so the other projects' CI may run beside it. Run anything longer than a few
+    minutes, and anything timed, as a gate job.
+  - Never write `~/.local/state/ci-quiet`. Leave the other project's processes and app on the
+    mini alone.
+  - The measurement lock and the mini's one gate slot are unchanged.
   - `l4`: the L4's GPU.
   - `cross`: comparisons over other hosts' artifacts, on the L4.
   - Before a run starts jobs on a machine, the gate checks its free disk against

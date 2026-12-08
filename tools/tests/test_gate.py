@@ -271,37 +271,7 @@ def test_a_free_space_floor_that_is_not_a_number_is_refused(repo):
     assert r.returncode != 0 and "min_free_gb is a number" in r.stderr
 
 
-def test_a_host_that_sets_nice_runs_its_jobs_niced_and_a_timed_job_at_normal_priority(repo, tmp_path):
-    write(repo, "ci/hosts.toml", HOSTS.replace('description = "first"', 'description = "first"\nnice = 10'))
-    write(repo, "ci/jobs.d/k0.toml", """
-        [[job]]
-        name = "work"
-        hosts = ["a", "b"]
-        run = 'sh -c "ps -o nice= -p \\$\\$" > "$PALLADION_ARTIFACTS/nice.txt"'
-        [[job]]
-        name = "bench"
-        hosts = ["a"]
-        timed = true
-        run = 'sh -c "ps -o nice= -p \\$\\$" > "$PALLADION_ARTIFACTS/nice.txt"'
-    """)
-    r, status, rd = run(repo, tmp_path, "work", "bench")
-    base = os.nice(0)  # the gate's own `unit` job runs this test niced
-    seen = {(h, j): int((rd / h / j / "artifacts/nice.txt").read_text()) for h, j in (("a", "work"), ("b", "work"))}
-    # a grandchild of the job is at the host's niceness (or ours if higher); the other host's at ours
-    assert seen == {("a", "work"): max(base, 10), ("b", "work"): base}
-    assert f"(nice {max(base, 10)})" in (rd / "a/work/log.txt").read_text()
-    if base == 0:
-        assert status[("bench", "a")] == "pass" and int((rd / "a/bench/artifacts/nice.txt").read_text()) == 0
-    else:  # a timed job never runs below normal priority
-        assert status[("bench", "a")] == "fail"
-        assert "a timed job runs at normal priority" in (rd / "a/bench/log.txt").read_text() or \
-            "normal priority" in r.stdout + r.stderr
-
-
-def test_nice_is_a_niceness_and_timed_a_boolean(repo):
-    write(repo, "ci/hosts.toml", HOSTS.replace('description = "first"', 'description = "first"\nnice = 25'))
-    assert "nice is an integer from 0 to 19" in gate(repo, "list").stderr
-    write(repo, "ci/hosts.toml", HOSTS)
+def test_timed_is_a_boolean(repo):
     write(repo, "ci/jobs.d/k0.toml", '[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\ntimed = "yes"\n')
     assert "timed is true or false" in gate(repo, "list").stderr
 
@@ -318,14 +288,15 @@ def test_the_compile_launcher_keeps_environment_names_that_are_not_shell_identif
         assert f"{name}=/some/where" in r.stdout.splitlines()
 
 
-def test_a_niced_entry_sends_its_compiles_to_a_niced_server_of_its_own(repo, tmp_path):
-    write(repo, "ci/hosts.toml", HOSTS.replace('description = "first"', 'description = "first"\nnice = 10'))
+def test_a_gate_run_niced_sends_its_compiles_to_a_niced_server_and_fails_a_timed_job(repo, tmp_path):
+    """Jobs run at the gate's own priority. Started niced by hand, the gate passes its
+    niceness to the compiler cache (cmake/sccache-launch) and refuses to time anything."""
     probe = 'env SCCACHE_DIR=/c SCCACHE_SERVER_PORT=4271 PALLADION_SCCACHE_BIN=/usr/bin/env {} sh -c ' \
-            '"echo \\$SCCACHE_DIR \\$SCCACHE_SERVER_PORT"'.format(REPO / "cmake/sccache-launch")
+            '"echo \\$SCCACHE_DIR \\$SCCACHE_SERVER_PORT \\$(ps -o nice= -p \\$\\$)"'.format(REPO / "cmake/sccache-launch")
     write(repo, "ci/jobs.d/k0.toml", f"""
         [[job]]
         name = "build"
-        hosts = ["a", "b"]
+        hosts = ["a"]
         run = '{probe} > "$PALLADION_ARTIFACTS/server.txt"'
         [[job]]
         name = "bench"
@@ -333,14 +304,20 @@ def test_a_niced_entry_sends_its_compiles_to_a_niced_server_of_its_own(repo, tmp
         timed = true
         run = '{probe} > "$PALLADION_ARTIFACTS/server.txt"'
     """)
-    env = {**os.environ, "PALLADION_SCCACHE_NICE": "5"}  # inherited, and not ours to keep
-    rd = tmp_path / "run"
-    subprocess.run([str(repo / "tools/gate"), "run", "build", "bench", "--as", "a,b,c", "--run-dir", str(rd)],
-                   cwd=repo, env={**env, "PALLADION_GATE_SLOTS_DIR": str(repo / ".slots")}, capture_output=True)
-    seen = {(h, j): (rd / h / j / "artifacts/server.txt").read_text().split()
-            for h, j in (("a", "build"), ("b", "build"), ("a", "bench")) if (rd / h / j / "artifacts/server.txt").exists()}
-    level = max(10, os.nice(0))
-    assert seen[("a", "build")] == [f"/c-nice{level}", str(4271 + level)]
-    if os.nice(0) == 0:  # a gate that is itself niced routes every untimed entry to a niced server
-        assert seen[("b", "build")] == ["/c", "4271"]
-        assert seen[("a", "bench")] == ["/c", "4271"]
+    env = {**os.environ, "PALLADION_SCCACHE_NICE": "5",  # inherited, and not ours to keep
+           "PALLADION_GATE_SLOTS_DIR": str(repo / ".slots")}
+    seen = {}
+    for extra in (0, 10):
+        rd = tmp_path / f"run{extra}"
+        r = subprocess.run(["nice", "-n", str(extra), str(repo / "tools/gate"), "run", "build", "bench", "--as", "a",
+                            "--run-dir", str(rd)], cwd=repo, env=env, capture_output=True, text=True)
+        level = min(os.nice(0) + extra, 19)
+        server = (rd / "a/build/artifacts/server.txt").read_text().split()
+        if level == 0:
+            assert server == ["/c", "4271", "0"], r.stdout + r.stderr
+            assert (rd / "a/bench/artifacts/server.txt").read_text().split() == ["/c", "4271", "0"]
+        else:
+            assert server == [f"/c-nice{level}", str(4271 + level), str(level)], r.stdout + r.stderr
+            assert "a timed job runs at normal priority" in r.stdout
+        seen[extra] = server
+    assert seen[0] != seen[10]
