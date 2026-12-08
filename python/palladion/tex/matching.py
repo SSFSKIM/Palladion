@@ -39,10 +39,16 @@ top level and then zips the two families strictly, so a `key_map` entry or a lef
 whose glyph counts differ raises `ValueError` there, or pairs a group with a glyph;
 here the pieces are aligned as `Transform` aligns them. (3) Within a part, glyphs are
 in the normalised tree's order (below): a node's own marks before its members, and an
-attach's nucleus, then its superscripts (primes first), then its subscripts. That is
-the order TeX ships a scripted term in, which Manim keeps (measured: `x_i^2` and
-`x^2_i` are both x, 2, i), so a `key_map` between them keeps each script in its role;
-Manim's order elsewhere is dvisvgm's, which this does not reproduce glyph for glyph.
+attach's nucleus, then its superscripts (primes first), then its subscripts. For
+scripts that is Manim's order, which is TeX's output order (measured: `x_i^2` and
+`x^2_i` are both x, 2, i), so a `key_map` between them keeps each script in its role.
+For stacked constructs it is not (measured): Manim has `\\frac{a}{b}` as a, bar, b
+(this: bar, a, b), `\\sqrt[3]{x}` as 3, sign, bar, x (this: sign, bar, 3, x), and
+`\\sum_{i=1}^{n}` as n, the sign, i, =, 1 (this: the sign, n, i, =, 1). The order shows
+only where `key_map` or a mismatch option pairs two different strings glyph by glyph
+(`key_map={"\\frac{a}{b}": "xyz"}`: Manim sends a, bar, b to x, y, z; this sends the
+bar to x); equal keys pair alike in any order, and by default the tree stage pairs
+before the leftovers do. Without a syntax tree a part keeps the order it was given.
 Recorded, not ported: when a `key_map` target key is also a common key and a mismatch
 option is on with unequal counts, Manim's later animation receives the family the
 common `Transform` already expanded, so it splits a different repeat than this does
@@ -76,11 +82,13 @@ structure a selection reads is never changed. Wrappers (`ItemText`, `TokenWord`,
 argument of a text command (`\\text`, `\\mbox`, ...) each word is a term, so `no where`
 is not `now here`. Nodes that draw nothing but shape a term (`&`, `\\\\`, an empty
 argument `{}`) stay in its signature and never pair, so a row is not a column and
-`\\frac{1}{}` is not `\\frac{}{1}`; spacing commands leave. Nested attaches on one
+`\\frac{1}{}` is not `\\frac{}{1}`; a separator that parts nothing (a terminal `\\\\`),
+an empty group that is not an argument, and spacing commands leave. Nested attaches on one
 nucleus are one term with a superscript (its primes, then an explicit `^`, in source
 order) and a subscript, so `x_i^2`, `x^2_i`, `x_0'` and `x'_0` compare as TeX's noad
 does. Node ranges may include trailing spaces: labels drop spaces in mathematics and
-keep one between words of text.
+keep one between words of text. Recorded, not handled: a space beside punctuation in
+text is in no term's signature (`\\text{a,b}` and `\\text{a, b}` are equal subtrees).
 
 A structure without a syntax tree (an `engine="tex"` equation, V6's M5) takes stage 1
 only: `trees=True` refuses it, naming the in-process engine.
@@ -137,7 +145,9 @@ class Matching:
 class MatchSide:
     """One equation as matching reads it: its structure, the source its ranges index
     (the typeset source), its parts in order as (key, items) where the key is the part's
-    string, and its isolated substrings as (string, items)."""
+    string (without a syntax tree, the items in the producer's order), and its isolated
+    substrings in source order as (string, items), an occurrence that draws nothing
+    with no items."""
 
     structure: Structure
     source: str
@@ -207,9 +217,23 @@ def _align(a, b, out: list, rule: str, fade: bool, fa: bool = False, fb: bool = 
 # -- the normalised view of a structure ---------------------------------------------------
 
 _WRAPPERS = frozenset({"ItemText", "TokenWord", "ClauseArgument"})
-# Nodes that draw nothing but say what a term is: a column from a row, an empty
-# argument slot from an absent one. They join signatures and never pair.
+# Nodes that draw nothing but say what a term is: a column from a row (a separator
+# between cells or rows), an empty argument slot from an absent one. They join
+# signatures and never pair.
 _MARKERS = frozenset({"TokenAmpersand", "ItemNewLine"})
+
+
+def _between(kids: list) -> list:
+    """Members without the separators that part nothing: one before the first member
+    that draws or after the last (a terminal `\\\\`)."""
+    def separator(v) -> bool:
+        return v.kind in _MARKERS
+    lo, hi = 0, len(kids)
+    while lo < hi and separator(kids[lo]):
+        lo += 1
+    while hi > lo and separator(kids[hi - 1]):
+        hi -= 1
+    return kids[lo:hi]
 # Commands whose argument is typeset text: there words are terms and spaces count.
 _TEXT_COMMANDS = frozenset({"\\text", "\\textrm", "\\textit", "\\textbf", "\\textsf", "\\texttt", "\\textup",
                             "\\textsl", "\\textsc", "\\textnormal", "\\mbox", "\\hbox"})
@@ -265,8 +289,6 @@ class _View:
         self._kids: dict[int | None, list[int]] = {}
         for i, n in enumerate(syn):
             self._kids.setdefault(n.parent, []).append(i)
-        for v in self._kids.values():
-            v.sort(key=lambda i: (syn[i].start, syn[i].end, syn[i].kind))
         on: dict[int, list[int]] = {}
         for k, it in enumerate(st.items):
             if it.node is not None and 0 <= it.node < len(syn):
@@ -274,6 +296,11 @@ class _View:
         for v in on.values():
             v.sort(key=lambda k: _content(st, k))
         self._on = on
+        # Siblings in source order; siblings with one range and kind (a macro's two uses
+        # of its argument, or ranges both unknown) by what they draw, never by the table.
+        drawn = self._drawn()
+        for v in self._kids.values():
+            v.sort(key=lambda i: (syn[i].start, syn[i].end, syn[i].kind, drawn[i]))
         self._textual: set[int] = set()  # command names are read before it is known
         self._textual = self._text_nodes()
         # An item's key: its node's label, its rule flag and its ordinal among the items
@@ -289,7 +316,7 @@ class _View:
         roots = []
         for r in self._kids.get(None, []):
             roots.extend(self._norm(r))
-        self.root = _VNode("root", "", 0, children=roots, candidate=False)
+        self.root = _VNode("root", "", 0, children=_between(roots), candidate=False)
         self.nodes: list[_VNode] = []
         self._finish(self.root, ())
         # The order of items within a part: the normalised tree's (a node's own marks,
@@ -302,6 +329,23 @@ class _View:
 
     def reading(self, k: int) -> tuple:
         return _reading(self.structure, k)
+
+    def _drawn(self) -> dict[int, tuple]:
+        """Per node, the content of every item under it, sorted."""
+        st, out = self.structure, {}
+
+        def walk(n: int) -> list:
+            got = [_content(st, k) for k in self._on.get(n, [])]
+            for c in self._kids.get(n, []):
+                got.extend(walk(c))
+            out[n] = tuple(sorted(got))
+            return got
+
+        for r in self._kids.get(None, []):
+            walk(r)
+        for n in range(len(st.syntax)):  # a node whose parent is outside the table
+            out.setdefault(n, ())
+        return out
 
     def _text_nodes(self) -> set[int]:
         """The nodes inside the argument of a text command."""
@@ -348,13 +392,14 @@ class _View:
             kids.extend(self._norm(c))
         atoms = list(self._on.get(n, []))
         if not atoms:
-            if syn.kind in _MARKERS or (syn.kind == "ItemCurly" and not kids):
+            slot = syn.parent is not None and self.structure.syntax[syn.parent].kind == "ClauseArgument"
+            if syn.kind in _MARKERS or (syn.kind == "ItemCurly" and not kids and slot):
                 return [_VNode(syn.kind, "", syn.start, candidate=False)]
             # A word of typeset text is a term; elsewhere a wrapper is transparent.
             word = syn.kind == "TokenWord" and n in self._textual
             if (syn.kind in _WRAPPERS and not word) or (syn.kind == "ItemCurly" and len(kids) == 1) or not kids:
                 return kids
-        return [_VNode(syn.kind, self._label(n), syn.start, atoms, kids)]
+        return [_VNode(syn.kind, self._label(n), syn.start, atoms, _between(kids))]
 
     def _scripts(self, n: int):
         """The base and the scripts of one attach node, in source order."""
@@ -452,20 +497,17 @@ def _atoms(vs: _View, vt: _View, fs: set[int], ft: set[int], many: frozenset[str
 
 
 def _units(s: MatchSide, t: MatchSide, vs: _View, vt: _View, fs: set[int], ft: set[int], many, out: list) -> None:
-    """Isolated substrings equal on both sides, the k-th with the k-th in reading
-    order, each pair matched within itself."""
-    def occurrences(side: MatchSide, view: _View) -> dict[str, list[tuple[int, ...]]]:
+    """Isolated substrings equal on both sides, the k-th with the k-th in source order,
+    each pair matched within itself."""
+    def occurrences(side: MatchSide) -> dict[str, list[tuple[int, ...]]]:
         got: dict[str, list[tuple]] = {}
-        for text, items in side.isolated:
-            if items:
-                got.setdefault(text, []).append(tuple(items))
-        for v in got.values():
-            v.sort(key=lambda its: min(view.reading(k) for k in its))
+        for text, items in side.isolated:  # in source order, one that draws nothing included
+            got.setdefault(text, []).append(tuple(items))
         return got
 
-    # Occurrences pair in reading order whatever an earlier rule took of them; what is
+    # Occurrences pair in source order whatever an earlier rule took of them; what is
     # still free in a pair is matched within it.
-    os_, ot = occurrences(s, vs), occurrences(t, vt)
+    os_, ot = occurrences(s), occurrences(t)
     for text, occ in os_.items():
         for a, b in zip(occ, ot.get(text, ())):
             sa, sb = fs.intersection(a), ft.intersection(b)
@@ -500,14 +542,15 @@ def match_tex(source: MatchSide, target: MatchSide, *, key_map: Mapping[str, str
     vt = _View(target) if target.structure.syntax else None
 
     def order(view: _View | None):
-        # The normalised tree's order where there is a tree (the in-process engine's);
-        # else the producer's, which is Manim's for an equation Manim's own TeX run set.
+        # The normalised tree's order where there is a tree (the in-process engine's).
         return (lambda k: k) if view is None else view.rank.__getitem__
 
     def key_groups(side: MatchSide, view: _View | None) -> dict[str, list[list[int]]]:
+        # Without a tree, a part keeps the order it was given: the producer's, which is
+        # Manim's for an equation Manim's own TeX run set.
         groups: dict[str, list[list[int]]] = {}
         for key, items in side.parts:
-            groups.setdefault(key, []).append(sorted(items, key=order(view)))
+            groups.setdefault(key, []).append(sorted(items, key=order(view)) if view else list(items))
         return groups
 
     smap, tmap = key_groups(source, vs), key_groups(target, vt)

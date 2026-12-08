@@ -85,6 +85,7 @@ CASES = [
     {"name": "mismatch_three", "source": ["a", "b", "c"], "target": ["d", "e", "f"],
      "options": {"transform_mismatches": True}, "seeds": True},
     {"name": "mismatch_source_only", "source": ["a", "b"], "target": ["a"], "options": {"transform_mismatches": True}},
+    {"name": "fade_in_only", "source": [r"\quad"], "target": ["a"]},
     {"name": "mismatch_empty_part", "source": [r"\quad", "x"], "target": ["a", "b"],
      "options": {"transform_mismatches": True}, "seeds": True},
     {"name": "fade_mismatch_one_each", "source": ["a", "="], "target": ["b", "="],
@@ -150,7 +151,7 @@ def run(case: dict) -> dict:
         return rec
     by_tag = {tuple(leaves[k]._pld): o for k, o in owner.items() if k in leaves}
     original = {tuple(x._pld): x for x in leaves.values()}
-    pairs, fade_out, fade_in = [], [], []
+    pairs, fade_out, fade_in, fade_in_copies = [], [], [], []
     kept_end: dict[int, list] = {}
     for i, a in enumerate(anims):
         if isinstance(a, FadeTransformPieces):
@@ -162,6 +163,7 @@ def run(case: dict) -> dict:
             continue
         elif isinstance(a, FadeIn):
             fade_in.extend(ref(m) for m in a.mobject.family_members_with_points())
+            fade_in_copies.extend(a.mobject.family_members_with_points())  # what is drawn
             continue
         elif isinstance(a, Transform):
             got, fade = family_pairs(a.mobject, a.target_copy), False
@@ -182,7 +184,7 @@ def run(case: dict) -> dict:
             if not gs and tx is not None and hasattr(y, "_pld"):
                 # FadeTransformPieces holds copies: the glyph drawn is the original.
                 kept_end.setdefault(id(original[tuple(tx)]), []).append(y)
-    if check(tmt, leaves, kept_end, fade_out, t) == 0 and (pairs or fade_out):
+    if check(tmt, leaves, kept_end, fade_out, fade_in_copies, t) == 0 and (pairs or fade_out or fade_in):
         raise AssertionError(f"case {case['name']}: nothing it pairs or fades was checked")
     rec.update(pairs=sorted(pairs, key=_order), fade_out=sorted(fade_out), fade_in=sorted(fade_in))
     return rec
@@ -192,10 +194,11 @@ def _order(p: dict) -> tuple:
     return (p["s"] or [-1, -1], p["t"] or [-1, -1], p["appears"], p["vanishes"], p["fade"])
 
 
-def check(tmt, leaves, kept_end, fade_out, t) -> int:
+def check(tmt, leaves, kept_end, fade_out, fade_in_copies, t) -> int:
     """Manim's own interpolation at the end agrees with what is kept: a kept source glyph
-    ends on the centre of one of its targets, a faded-out one at opacity 0. Returns how
-    many glyphs it checked."""
+    ends on the centre of one of its targets, a faded-out one at opacity 0, the drawn
+    copy of a faded-in one on its glyph at its opacity. Returns how many glyphs it
+    checked."""
     tmt.interpolate(1.0)
     tl = {tuple(x._pld): x for x in t.family_members_with_points()}
     for k, ends in kept_end.items():
@@ -207,7 +210,12 @@ def check(tmt, leaves, kept_end, fade_out, t) -> int:
         m = by_ref[(p, k)]
         if m.get_fill_opacity() > 1e-9:
             raise AssertionError(f"faded-out glyph {(p, k)} ends visible")
-    return len(kept_end) + len(fade_out)
+    for m in fade_in_copies:
+        y = tl[tuple(m._pld)]
+        if not (np.allclose(m.get_center(), y.get_center(), atol=1e-6)
+                and abs(m.get_fill_opacity() - y.get_fill_opacity()) < 1e-9 and y.get_fill_opacity() > 0):
+            raise AssertionError(f"faded-in glyph {m._pld} does not end on its glyph, visible")
+    return len(kept_end) + len(fade_out) + len(fade_in_copies)
 
 
 def outcome(rec: dict) -> dict:

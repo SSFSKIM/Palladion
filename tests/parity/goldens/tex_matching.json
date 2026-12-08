@@ -1923,6 +1923,40 @@
    ]
   },
   {
+   "name": "fade_in_only",
+   "options": {},
+   "outcomes": [
+    {
+     "fade_in": [
+      [
+       0,
+       0
+      ]
+     ],
+     "fade_out": [],
+     "pairs": []
+    }
+   ],
+   "source": [
+    "\\quad"
+   ],
+   "source_glyphs": [
+    0
+   ],
+   "source_keys": [
+    "\\quad"
+   ],
+   "target": [
+    "a"
+   ],
+   "target_glyphs": [
+    1
+   ],
+   "target_keys": [
+    "a"
+   ]
+  },
+  {
    "name": "mismatch_empty_part",
    "options": {
     "transform_mismatches": true
