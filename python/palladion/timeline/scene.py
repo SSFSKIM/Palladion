@@ -123,7 +123,9 @@ class _Journal:
 
     def __init__(self, core: CoreScene):
         self.core = core
-        self.lists = [(getattr(core, k), list(getattr(core, k))) for k in ("_intervals", "_constraints", "_cues")]
+        self.lists = [(getattr(core, k), list(getattr(core, k)))
+                      for k in ("_intervals", "_constraints", "_cues", "_narrations")]
+        self.blobs = (core._blobs, dict(core._blobs))
         self.lists.append((core.root.children, list(core.root.children)))
         self.grouped = set(core._grouped)
         self.timeline = core.timeline
@@ -136,6 +138,9 @@ class _Journal:
     def restore(self) -> None:
         for live, saved in self.lists:
             live[:] = saved
+        live, saved = self.blobs
+        live.clear()
+        live.update(saved)
         self.core._grouped.clear()
         self.core._grouped.update(self.grouped)
         self.core.timeline = self.timeline
@@ -163,8 +168,7 @@ def _earlier(a: tuple, b: tuple, node: Node) -> bool:
 
 
 def _tween(node: Node, prop: str, **kw):
-    # The core's tween is `Node.animate` until C1's rename to `Node.tween` lands (C3 AD1).
-    return (getattr(Node, "tween", None) or Node.animate)(node, prop, **kw)
+    return Node.tween(node, prop, **kw)
 
 
 class _Compiler:
@@ -193,7 +197,8 @@ class _Compiler:
             iv = self.at(root, self.core.seq(self.hold(root), iv, label="hold"))
         self.core.timeline = iv
         for item, point in self.pins:
-            self.at(item, self.core.constrain(self.point(point), self.intervals[id(item)].start, lo=0, hi=0,
+            anchor, offset = self.point(point)
+            self.at(item, self.core.constrain(anchor, self.intervals[id(item)].start, lo=offset, hi=offset,
                                               label=f"{type(item).__name__}.at"))
 
     @staticmethod
@@ -262,7 +267,14 @@ class _Compiler:
             iv = self.core.par(*parts, label="Parallel")
         elif isinstance(item, Narration):
             self.own(item)
-            iv = self.core.beat(T.Flicks(item.duration_flicks), label=item.key or item.asset_id)
+            e = item.entry
+            if e is None:
+                from palladion.narration.narration import UnboundSpeech
+
+                raise UnboundSpeech([item])
+            iv = self.core.narration(e["blob"].removeprefix("sha256:"), size=e["size"],
+                                     duration_flicks=e["media"]["duration_flicks"], key=item.key,
+                                     label=item.key or item.asset_id)
         elif isinstance(item, Animation):
             iv = self.leaf(item)
         else:
@@ -302,21 +314,23 @@ class _Compiler:
         return narration
 
     def point(self, p):
+        """The anchor a pin is written from and its offset in Flicks."""
         from palladion.narration.narration import NarrationCue
 
         if isinstance(p, TimePoint):
             iv = self.intervals.get(id(p.item))
             if iv is None:
                 raise ValueError(f"{p!r}: anchored to an item that is not in this scene's timeline")
-            return iv.start if p.which == "start" else iv.end
+            return (iv.start if p.which == "start" else iv.end), T.Flicks(0)
         if isinstance(p, NarrationCue):
             n = self.own(p.narration)
             if id(n) not in self.intervals:
                 raise ValueError(f"{p!r}: narration {n.asset_id!r} is not in this scene's timeline; add it, "
                                  "so the speech plays where its words are cued")
-            t = T.to_flicks(n._at) + p.offset
-            return self.cue(p.name, t)
-        return self.cue(f"t={p}", T.to_flicks(p))
+            # The word's offset on the frame grid, by the core's one rounding rule: the solve
+            # never rounds a hard bound, so a fractional frame here would be GRID_INFEASIBLE.
+            return self.intervals[id(n)].start, self.core.frame_offset(p.offset)
+        return self.cue(f"t={p}", T.to_flicks(p)), T.Flicks(0)
 
     def cue(self, name: str, flicks: int) -> T.Cue:
         key = (name, flicks)
