@@ -226,6 +226,22 @@ def test_a_typeset_item_is_typeset_by_the_provider() -> None:
         assert len(provider.asked) == 1
 
 
+def test_a_wrapped_core_text_is_described_from_its_node() -> None:
+    """With no typeset handle standing for it, a text leaf's request is its node's: the
+    container and its other items read."""
+    from palladion.core import Text as CoreText
+    from palladion.core.nodes import TextStyle
+
+    r = rect(1, 1)
+    row = Flex(Mobject(CoreText("x", style=TextStyle(font_size=0.5), key="t")), r)
+    request = layout_request(row)
+    assert request.nodes[1] == LayoutNode(0, typeset=TypesetRequest("text", "x"), em=0.5)
+    provider = RecordedLayout({request: [(-1, -0.5, 1, 0.5, 0, 0, -0.5), (-1, -0.5, 0, 0.5, -1, -0.25, -0.25),
+                                         (0, -0.5, 1, 0.5, 0.5, 0, -0.5)]})
+    with using_measure_provider(provider):
+        assert row.width == pytest.approx(2) and np.allclose(r.get_center(), (0.5, 0, 0))
+
+
 def test_the_layout_is_asked_once_per_state_of_the_tree(layouts) -> None:
     a, b, c = rect(2, 1), rect(1, 1), rect(1, 1)
     row = Flex(a, b, gap=0.5)
@@ -254,11 +270,6 @@ def test_an_item_the_request_cannot_describe_is_refused_naming_it(layouts) -> No
         a.get_center()
     row = Flex(Mobject(CoreGroup(key="g")), rect(1, 1))
     with pytest.raises(TypeError, match="Group 'g'"):
-        row.get_center()
-    from palladion.core import Text as CoreText
-
-    row = Flex(Mobject(CoreText("x", key="t")), rect(1, 1))  # a typeset leaf's request is its handle's
-    with pytest.raises(TypeError, match="Text 't'.*Text or a MathTex"):
         row.get_center()
 
 

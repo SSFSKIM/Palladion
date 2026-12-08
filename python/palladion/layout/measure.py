@@ -151,10 +151,19 @@ def _length(node: Node, name: str) -> float:
     return float(v)
 
 
+def _node_request(n: Node) -> TypesetRequest:
+    """A typeset node's request from the node itself, for a node no `Typeset` handle stands
+    for (a core node wrapped as a `Mobject`): what `Typeset._request` reads, from the same node."""
+    kind = "math" if isinstance(n, Equation) else "text"
+    engine = "tex" if getattr(n, "engine", fb.TexEngine.Typst) == fb.TexEngine.Tex else "typst"
+    st = n.style
+    return TypesetRequest(kind, n.source, engine, st.font_family, st.weight, st.italic)
+
+
 def _describe(root) -> tuple[LayoutRequest, list[Node]]:
     """The request for the tree whose root container is the handle `root`, with each request
     node's core node. A typeset leaf's request is its handle's own (`Typeset._request`), the
-    one its ink box is asked with."""
+    one its ink box is asked with, or its node's where no typeset handle stands for it."""
     out: list[LayoutNode] = []
     nodes: list[Node] = []
     found: dict | None = None
@@ -178,10 +187,8 @@ def _describe(root) -> tuple[LayoutRequest, list[Node]]:
                 n.columns, n.rows, _length(n, "column_gap"), _length(n, "row_gap")))
         elif isinstance(n, (Equation, Text)):
             h = typeset_handles().get(id(n))
-            if h is None:
-                raise TypeError(f"{label(n)}, an item of {label(container)}, is a core text node wrapped as a "
-                                "Mobject: its request is its handle's, so make it a Text or a MathTex")
-            out[me] = LayoutNode(parent, typeset=h._request(), em=float(n.style.font_size))
+            out[me] = LayoutNode(parent, typeset=_node_request(n) if h is None else h._request(),
+                                 em=float(n.style.font_size))
         elif isinstance(n, Path):
             p = n.points.reshape(-1, 2)
             if len(p):
