@@ -22,6 +22,8 @@ from palladion import expr as X
 from palladion.expr import Expr
 from palladion.ir.schema_fb import ExprOp
 
+from . import guards
+
 
 def fold(v):
     """A number for a number or a constant expression; the expression otherwise."""
@@ -36,8 +38,30 @@ def is_expr(v) -> bool:
     return isinstance(v, Expr)
 
 
+_PLAIN_INDEX = (int, slice, type(None), type(Ellipsis), np.integer)
+
+
+class Static(np.ndarray):
+    """A constant array the SDK hands out (a point, control points, a box): numpy's in
+    every way but one. An index that holds an expression (or an array of them) raises
+    its guard (root I1) where numpy would raise IndexError; an integer, a slice or a
+    tuple of them takes numpy's path unchanged."""
+
+    def __getitem__(self, index):
+        if not (isinstance(index, _PLAIN_INDEX) or (isinstance(index, tuple)
+                                                    and all(isinstance(i, _PLAIN_INDEX) for i in index))):
+            guards.check_index(index)
+        return super().__getitem__(index)
+
+
+def static(a: np.ndarray) -> np.ndarray:
+    return a.view(Static) if type(a) is np.ndarray else a
+
+
 class Vector(np.ndarray):
-    """A point or vector with expressions among its components."""
+    """A point or vector with expressions among its components, or an array of such
+    points (a path's control points). A concrete read of the whole (`float()`, `int()`,
+    `bool()`, an index) obeys root I1's guards (`guards.py`)."""
 
     def __new__(cls, components):
         a = np.empty(len(components), dtype=object)
@@ -45,19 +69,90 @@ class Vector(np.ndarray):
         return a.view(cls)
 
     def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
-        if method != "__call__" or kwargs:
-            return NotImplemented
+        out = kwargs.pop("out", None)
+        dtype = kwargs.pop("dtype", object)
+        if np.dtype(dtype) != np.dtype(object):
+            raise TypeError(f"numpy.{ufunc.__name__}(..., dtype={dtype!r}) on a point of expressions would read the "
+                            "expressions as numbers: leave out dtype, or read the components that are numbers")
+        if method != "__call__":
+            # A reduction or an accumulation: numpy's own loop over the components, whose
+            # comparisons and sums of expressions trace or guard as any expression does,
+            # on plain object arrays (so nothing dispatches back here).
+            if out is not None:
+                kwargs["out"] = tuple(np.asarray(o) for o in (out if isinstance(out, tuple) else (out,)))
+            result = getattr(ufunc, method)(*(np.asarray(i) if isinstance(i, Vector) else i for i in inputs), **kwargs)
+            return out[0] if isinstance(out, tuple) else out if out is not None else pack(result)
+        if kwargs:
+            raise TypeError(f"numpy.{ufunc.__name__}(..., {', '.join(kwargs)}=...) has no form on a point of "
+                            "expressions: compute without it")
         fn = X.UFUNCS.get(ufunc)
         if fn is None:
             raise TypeError(f"numpy.{ufunc.__name__} is not traced for expressions")
         arrays = np.broadcast_arrays(*[np.asarray(i, dtype=object) if isinstance(i, np.ndarray) else
                                        np.array(i, dtype=object) for i in inputs])
-        out = [_apply(ufunc, fn, args) for args in zip(*[a.reshape(-1) for a in arrays], strict=True)]
+        values = [_apply(ufunc, fn, args) for args in zip(*[a.reshape(-1) for a in arrays], strict=True)]
         shape = arrays[0].shape
-        return point(out) if len(shape) == 1 else np.array(out, dtype=object).reshape(shape)
+        result = point(values) if len(shape) == 1 else np.array(values, dtype=object).reshape(shape).view(Vector)
+        if out is None:
+            return result
+        target = out[0] if isinstance(out, tuple) else out
+        if not isinstance(target, Vector) and guards.case_of(np.asarray(result, dtype=object)) is not None:
+            raise TypeError(f"numpy.{ufunc.__name__}(..., out=...): the result varies, and a plain array would hand "
+                            "it out unguarded; write into a Vector (an array the SDK gave), or leave out out=")
+        np.asarray(target)[...] = np.asarray(result, dtype=object)
+        return target
+
+    def __getitem__(self, index):
+        guards.check_index(index)  # a reactive index raises its guard before numpy sees it
+        return super().__getitem__(index)
 
     def __repr__(self) -> str:
         return f"Vector({list(self)!r})"
+
+    # -- root I1's guards: raised before numpy's own refusal of a whole array --------------
+    def _guard(self, what: str) -> None:
+        guards.check(self, what, "a point" if self.ndim == 1 else "control points")
+
+    def __float__(self):
+        self._guard("float()")
+        return super().__float__()
+
+    def __int__(self):
+        self._guard("int()")
+        return super().__int__()
+
+    def __complex__(self):
+        self._guard("complex()")
+        return super().__complex__()
+
+    def __index__(self):
+        self._guard("an integer use")
+        return super().__index__()
+
+    def __bool__(self):
+        self._guard("bool()")
+        return super().__bool__()
+
+    def __format__(self, spec: str) -> str:
+        self._guard("format()")
+        return super().__format__(spec)
+
+    def __round__(self, ndigits=None):
+        self._guard("round()")
+        return np.round(np.asarray(self, dtype=float), ndigits or 0)
+
+
+def pack(values) -> np.ndarray:
+    """An array the SDK hands out: float64 where every component is a number, else a
+    `Vector` (any shape), so a concrete read of it keeps root I1's guards."""
+    if not isinstance(values, (np.ndarray, list, tuple)):
+        return values  # a reduction to one component
+    a = np.asarray(values)
+    if a.dtype != object:
+        return static(a)
+    if not any(isinstance(c, Expr) for c in a.reshape(-1)):
+        return static(a.astype(float))
+    return a.view(Vector)
 
 
 def _apply(ufunc, fn, args):
@@ -90,7 +185,7 @@ def point(components):
     comps = [fold(c) for c in components]
     if any(isinstance(c, Expr) for c in comps):
         return Vector(comps)
-    return np.array(comps, dtype=float)
+    return np.array(comps, dtype=float).view(Static)
 
 
 def as_point(v, what: str = "a point"):
@@ -194,5 +289,5 @@ def lin_sub(a: Lin, b: Lin) -> Lin:
     return Lin.of(a.value() - b.value())
 
 
-__all__ = ["Vector", "point", "as_point", "fold", "constant", "is_expr", "split_constant", "Lin", "lin_reduce",
+__all__ = ["Vector", "pack", "point", "as_point", "fold", "constant", "is_expr", "split_constant", "Lin", "lin_reduce",
            "lin_mid", "lin_sub"]

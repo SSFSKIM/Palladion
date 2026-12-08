@@ -40,7 +40,7 @@ groups = ["premerge"]
 name = "gpu-smoke"
 hosts = ["mac", "l4"]
 needs = ["build"]
-run = "PALLADION_REQUIRE_GPU=1 ctest --preset release -L gpu"
+run = "PALLADION_REQUIRE_GPU=1 ctest --preset release -L gpu -j1"  # one GPU test at a time: watchdogs fire under eight sharing a GPU
 groups = ["premerge"]
 
 [[job]]

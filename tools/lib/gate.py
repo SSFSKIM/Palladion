@@ -21,8 +21,8 @@ entry's keys:
   blobs     a manifest of blobs from the blob store the entry reads, under
             $PALLADION_GATE_BLOBS/<name> (optional; never on a hosted-runner
             host; see tools/lib/gate_blobs.py)
-  timed     true for a timed measurement: it runs at normal priority on a
-            host that sets `nice` (optional)
+  timed     true for a timed measurement: it fails when the gate itself runs
+            niced, rather than measure below normal priority (optional)
 
 A job's entries for one host form one node; nodes on one machine run one at a
 time in dependency order, machines run in parallel. A command sees
@@ -34,6 +34,8 @@ artifacts land in a run directory outside the repository
 (~/.local/share/palladion-gate/runs/<id>/<host>/<job>/). Remote hosts are reached
 through tools/on, which syncs the worktree first; on each machine, gate jobs
 from every session share that host's `slots`. A failing job fails the run.
+On a host with an `announce_file`, a run keeps a line there from its first node
+on that machine to its last (tools/lib/gate_announce.py).
 
 `--post` (with `premerge`) needs a clean, pushed HEAD, syncs every machine to
 that exact commit, and sets a commit status on GitHub per host `status` context
@@ -44,6 +46,7 @@ those statuses and the hosted check `premerge (linux)`.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import json
 import os
@@ -57,20 +60,21 @@ import threading
 import time
 import tomllib
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import gate_blobs
-import gate_quiet
+import gate_announce
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNS_ROOT = Path.home() / ".local/share/palladion-gate/runs"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 ENTRY_KEYS = {"name", "run", "hosts", "needs", "consumes", "groups", "timeout", "blobs", "timed"}
-HOST_KEYS = {"description", "ssh", "local_platform", "ci", "status", "slots", "min_free_gb", "nice", "quiet_file"}
+HOST_KEYS = {"description", "ssh", "local_platform", "ci", "status", "slots", "min_free_gb", "announce_file"}
 KEEP_RUNS_DAYS = 14
 ARRIVED = "=== on the machine\n"  # what a remote node prints first
-STARTED = "=== started\n"  # and once it holds its slot outside quiet time
+STARTED = "=== started\n"  # and once it holds its slot
+NOTICE = "=== notice: "  # a line the client prints on its screen too
 STARTUP_TIMEOUT = 10 * 60
 
 
@@ -93,7 +97,7 @@ class Entry:
     source: str
     blobs: str | None = None  # the manifest's path
     manifest: list[dict] | None = None  # its blobs (read when the configuration comes from disk)
-    timed: bool = False  # a timed measurement: never niced
+    timed: bool = False  # a timed measurement: never below normal priority
 
 
 @dataclass
@@ -120,16 +124,17 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
             sources[f"ci/jobs.d/{p.name}"] = p.read_text()
     hosts = tomllib.loads(sources["ci/hosts.toml"]).get("host", {})
     for h, spec in hosts.items():
-        if not NAME_RE.match(h) or set(spec) - HOST_KEYS:
+        # Another revision's hosts (land reads trunk's and the candidate's) may carry keys
+        # this gate no longer or does not yet know; it reads only the ones it needs.
+        if not NAME_RE.match(h) or (from_disk and set(spec) - HOST_KEYS):
             raise GateError(f"ci/hosts.toml: bad host {h!r} or keys {sorted(set(spec) - HOST_KEYS)}")
         floor = spec.get("min_free_gb", 0)
         if type(floor) not in (int, float) or floor < 0:
             raise GateError(f"ci/hosts.toml: {h}: min_free_gb is a number of GB, not {floor!r}")
-        if not isinstance(spec.get("quiet_file", ""), str):
-            raise GateError(f"ci/hosts.toml: {h}: quiet_file is a path on that machine")
-        nice = spec.get("nice", 0)
-        if type(nice) is not int or not 0 <= nice <= 19:
-            raise GateError(f"ci/hosts.toml: {h}: nice is an integer from 0 to 19, not {nice!r}")
+        if not isinstance(spec.get("announce_file", ""), str):
+            raise GateError(f"ci/hosts.toml: {h}: announce_file is a path on that machine")
+        if spec.get("announce_file") and spec.get("slots", 1) != 1:
+            raise GateError(f"ci/hosts.toml: {h}: announce_file needs slots = 1 (two holders would share one line)")
     entries: list[Entry] = []
     for path in sorted(k for k in sources if k.startswith("ci/jobs.d/")):
         try:
@@ -319,18 +324,8 @@ def write_status(d: Path, status: dict) -> None:
     os.replace(tmp, d / "status.json")
 
 
-def job_command(root: Path, e: Entry, nice: int) -> list[str]:
-    """An entry's command. On a host that sets `nice` it runs at that niceness (or the
-    one it inherits, if higher), and everything it starts inherits it (the compilers
-    of a cache miss too: cmake/sccache-launch). A timed entry is left at the
-    priority it inherits."""
-    cmd = [str(root / "tools/env"), "bash", "-o", "pipefail", "-ec", e.run]
-    here = os.nice(0)
-    return ["nice", "-n", str(nice - here), *cmd] if nice and not e.timed and here < nice else cmd
-
-
-def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path, log, run_id: str,
-                 nice: int = 0) -> tuple[str, str]:
+def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path, log,
+                 run_id: str) -> tuple[str, str]:
     """Run the node's entries on this machine; return (status, reason)."""
     art = d / "artifacts"
     art.mkdir(parents=True, exist_ok=True)
@@ -359,13 +354,12 @@ def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path,
             log(f"=== blobs from {e.blobs}: {', '.join(b['name'] for b in e.manifest)}\n")
         if e.timed and os.nice(0) > 0:
             return "fail", f"a timed job runs at normal priority, and this gate runs at nice {os.nice(0)} ({e.source})"
-        cmd = job_command(root, e, nice)
-        niced = f" (nice {max(nice, os.nice(0))})" if nice and not e.timed else ""
-        log(f"=== {job}@{host} [{e.source}]{niced} $ {e.run}\n")
-        # The compilers too: cmake/sccache-launch sends the compiles of a niced entry to a
-        # server only niced jobs start.
-        if not e.timed and max(nice, os.nice(0)) > 0:  # niced by the host or by whoever runs the gate
-            env["PALLADION_SCCACHE_NICE"] = str(min(max(nice, os.nice(0)), 19))
+        cmd = [str(root / "tools/env"), "bash", "-o", "pipefail", "-ec", e.run]
+        log(f"=== {job}@{host} [{e.source}] $ {e.run}\n")
+        # A gate run niced by whoever started it: cmake/sccache-launch sends its compiles to
+        # a server only niced jobs start, so the compilers of a cache miss run niced too.
+        if os.nice(0) > 0:
+            env["PALLADION_SCCACHE_NICE"] = str(min(os.nice(0), 19))
         else:
             env.pop("PALLADION_SCCACHE_NICE", None)
         proc = subprocess.Popen(cmd, cwd=root,
@@ -380,11 +374,16 @@ def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path,
                 pass
 
         killer = threading.Timer(e.timeout * 60, expire)
-        killer.start()
+        killer.daemon = True  # a gate stopped by a signal never waits for it
         try:
+            killer.start()
             for line in iter(proc.stdout.readline, b""):
                 log(line.decode(errors="replace"))
             rc = proc.wait()
+        except BaseException:  # the gate itself is dying: so does its job, which nobody would collect
+            expire()
+            proc.wait()
+            raise
         finally:
             killer.cancel()
         if expired.is_set():
@@ -394,11 +393,11 @@ def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path,
     return "pass", ""
 
 
-RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+RUN_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
 def check_run_id(run_id: str) -> None:
-    if not RUN_ID_RE.match(run_id):
+    if not RUN_ID_RE.fullmatch(run_id):
         raise GateError(f"bad run id {run_id!r}")
 
 
@@ -410,36 +409,60 @@ def synced_commit() -> str:
         return ""
 
 
-def admission_nice(spec: dict, entries: list[Entry]) -> int:
-    """The niceness that decides whether a node may start in quiet time: a timed entry
-    runs at normal priority, others at the host's niceness or this process's if higher."""
-    return 0 if any(e.timed for e in entries) else max(int(spec.get("nice", 0)), os.nice(0))
+def announce_reason(run_id: str) -> str:
+    return f"palladion run {run_id}"
 
 
-def start_slot(spec: dict, entries: list[Entry], say):
-    """A gate slot on this machine, taken outside the machine's quiet time
-    (tools/lib/gate_quiet.py): wait out the lines in force, take a slot (which may
-    wait for other runs), and look again holding it. Raises OSError when the quiet
-    file exists but cannot be read, gate_quiet.Unplaced when it holds a line that
-    cannot be placed in time."""
-    path = spec.get("quiet_file")
-    nice = admission_nice(spec, entries)
-    now = lambda: datetime.now(timezone.utc)  # noqa: E731
-    while True:
-        if path:
-            gate_quiet.wait(lambda: gate_quiet.read(path), now, time.sleep, nice, say)
-        slot = take_slot(int(spec.get("slots", 1)))
-        if not path:
-            return slot
-        if gate_quiet.blocking(gate_quiet.placed(gate_quiet.read(path)), now(), nice) is None:
-            return slot
+@contextlib.contextmanager
+def holding_slot(spec: dict, entries: list[Entry], run_id: str, say):
+    """One of the machine's gate slots, and on a host with an `announce_file`, the
+    run's line there (tools/lib/gate_announce.py), written as the slot is taken and
+    refreshed while it is held, up to the node's own deadline. A node that returns
+    (its job passed, failed or timed out) leaves the line for the run's next node on
+    the machine, and the run's `release` removes it once it has no more. Only the
+    gate's own process dying of an exception or a signal (SIGTERM, SIGHUP, Ctrl-C)
+    removes it here, since its run is ending."""
+    slot = take_slot(int(spec.get("slots", 1)))
+    ann = None
+    try:
+        if spec.get("announce_file"):
+            deadline = gate_announce.utcnow() + timedelta(minutes=sum(e.timeout for e in entries) + 5)
+            ann = gate_announce.Announcement(spec["announce_file"], announce_reason(run_id), say, deadline=deadline)
+            ann.start()
+        yield
+        if ann is not None:
+            ann.halt()
+    except BaseException:
+        if ann is not None:
+            ann.remove()
+        raise
+    finally:
         slot.close()
 
 
-def take_slot(slots: int):
-    """One of the machine's gate slots, shared by every session's gate runs.
-    $PALLADION_GATE_SLOTS_DIR points elsewhere (the gate's own tests, which run
-    inside a gate job that already holds a slot)."""
+def release_here(spec: dict, run_id: str) -> str:
+    """The end of a run's work on this machine: remove its line, if the line is still
+    the run's own and no gate holds the slot (one that does has written its own).
+    What happened, for the log."""
+    path = spec.get("announce_file")
+    if not path:
+        return "nothing announced"
+    slot = take_slot(int(spec.get("slots", 1)), wait=False)
+    if slot is None:
+        return f"left {path}: the slot is held by another run, which writes its own line there"
+    try:
+        return f"removed {path}" if gate_announce.remove_if_ours(path, announce_reason(run_id)) \
+            else f"{path} no longer carries this run's line"
+    except OSError as e:
+        return f"could not remove {path}: {e.strerror}; its line expires on its own"
+    finally:
+        slot.close()
+
+
+def take_slot(slots: int, wait: bool = True):
+    """One of the machine's gate slots, shared by every session's gate runs; None when
+    all are busy and not `wait`. $PALLADION_GATE_SLOTS_DIR points elsewhere (the gate's
+    own tests, which run inside a gate job that already holds a slot)."""
     sdir = Path(os.environ.get("PALLADION_GATE_SLOTS_DIR") or RUNS_ROOT.parent / "slots")
     sdir.mkdir(parents=True, exist_ok=True)
     said = False
@@ -451,6 +474,8 @@ def take_slot(slots: int):
                 return f
             except BlockingIOError:
                 f.close()
+        if not wait:
+            return None
         if not said:
             print(f"gate: all {slots} gate slot(s) on this machine are busy; waiting", flush=True)
             said = True
@@ -471,32 +496,29 @@ def cmd_exec(a) -> int:
             sys.stdout.write(s)
             sys.stdout.flush()
         log(ARRIVED)
-        try:
-            slot = start_slot(cfg.hosts[a.host], entries, lambda s: log(f"=== quiet: {s}\n"))
-        except gate_quiet.Unplaced as e:
-            reason = str(e)
-            log(f"=== quiet: {reason}\n=== fail {reason}\n")  # the first reaches the client's screen
-            write_status(d, {"job": a.job, "host": a.host, "status": "fail", "reason": reason, "seconds": 0})
-            return 1
-        except OSError as e:
-            reason = f"could not read the quiet file: {e}"
-            log(f"=== fail {reason}\n")
-            write_status(d, {"job": a.job, "host": a.host, "status": "fail", "reason": reason, "seconds": 0})
-            return 1
-        log(STARTED)
-        t0 = time.time()
-        if a.expect_commit and synced_commit() != a.expect_commit:
-            status, reason = "fail", "the checkout here is no longer the commit under test (another sync replaced it)"
-        else:
-            status, reason = execute_here(ROOT, a.job, a.host, entries, d, log, a.run_id,
-                                          int(cfg.hosts[a.host].get("nice", 0)))
+        with holding_slot(cfg.hosts[a.host], entries, a.run_id, lambda s: log(f"{NOTICE}{s}\n")):
+            log(STARTED)
+            t0 = time.time()
             if a.expect_commit and synced_commit() != a.expect_commit:
-                status, reason = "fail", "the checkout here was replaced by another sync while the job ran"
-        log(f"=== {status} {reason}\n")
-    slot.close()
+                status, reason = "fail", "the checkout here is no longer the commit under test (another sync replaced it)"
+            else:
+                status, reason = execute_here(ROOT, a.job, a.host, entries, d, log, a.run_id)
+                if a.expect_commit and synced_commit() != a.expect_commit:
+                    status, reason = "fail", "the checkout here was replaced by another sync while the job ran"
+            log(f"=== {status} {reason}\n")
     write_status(d, {"job": a.job, "host": a.host, "status": status, "reason": reason, "seconds": time.time() - t0})
     prune_runs(RUNS_ROOT)
     return 0 if status == "pass" else 1
+
+
+def cmd_release(a) -> int:
+    """Remote half: the run has no more nodes on this machine (Machine.release)."""
+    check_run_id(a.run_id)
+    cfg = load_config(ROOT)
+    if a.host not in cfg.hosts:
+        raise GateError(f"unknown host {a.host!r}")
+    print("gate-release: " + release_here(cfg.hosts[a.host], a.run_id), flush=True)
+    return 0
 
 
 # ------------------------------------------------------------------ machines
@@ -509,6 +531,20 @@ class Machine:
         self.commit = commit  # sync this commit's files instead of the working tree
         self.synced = False
         self.blobs_there: set[str] = set()  # blobs this run found or put in the machine's store
+        self.announced: dict[str, str] = {}  # announce_file -> a host of this run that names it
+
+    def release(self, root: Path, run_id: str, hosts: dict[str, dict]) -> None:
+        """The run has no more nodes here: remove its line (release_here)."""
+        for path, host in self.announced.items():
+            if self.ssh is None:
+                said = release_here(hosts[host], run_id)
+            else:
+                r = bounded([str(root / "tools/on"), host, "--no-sync",
+                             f"tools/gate release --host {shlex.quote(host)} --run-id {shlex.quote(run_id)}"], 120)
+                said = next((x[len("gate-release: "):] for x in r.stdout.splitlines()
+                             if x.startswith("gate-release: ")), None) \
+                    or f"could not release {path} (exit {r.returncode}); its line expires on its own"
+            print(f"gate: {host}: {said}", flush=True)
 
     def space_problem(self, need_gb: float, host: str) -> str:
         """Why the machine's home disk is too full for this run's jobs, or ""."""
@@ -526,6 +562,8 @@ class Machine:
 
     def run_node(self, root: Path, run_dir: Path, run_id: str, node: Node, d: Path, log,
                  spec: dict) -> tuple[str, str]:
+        if spec.get("announce_file"):
+            self.announced.setdefault(spec["announce_file"], node.host)
         if self.ssh is None:
             inputs = d / "inputs"
             for (j, h) in node.inputs:
@@ -535,13 +573,9 @@ class Machine:
                     link.symlink_to(node_dir(run_dir, h, j) / "artifacts")
             def say(s):
                 print(f"gate: {node.host}: {s}", flush=True)
-                log(f"=== quiet: {s}\n")
-            slot = start_slot(spec, node.entries, say)
-            try:
-                return execute_here(root, node.job, node.host, node.entries, d, log, run_id,
-                                    int(spec.get("nice", 0)))
-            finally:
-                slot.close()
+                log(f"{NOTICE}{s}\n")
+            with holding_slot(spec, node.entries, run_id, say):
+                return execute_here(root, node.job, node.host, node.entries, d, log, run_id)
         wanted = self.blobs_wanted(node)
         if wanted:  # before any network action: a blob this machine cannot supply fails the job here
             store = gate_blobs.local_store(root)
@@ -580,8 +614,8 @@ class Machine:
             cmd += ["--expect-commit", self.commit]
         cmd = [*on, "--no-sync", " ".join(shlex.quote(x) for x in cmd[len(on) + 1:])]
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
-        # Reaching the machine is bounded; the job's deadline runs from its start, so quiet
-        # time and other runs' slots do not count against it.
+        # Reaching the machine is bounded; the job's deadline runs from its start, so other
+        # runs' slots do not count against it.
         kill = lambda: os.killpg(proc.pid, signal.SIGKILL)  # noqa: E731
         startup, killer = threading.Timer(STARTUP_TIMEOUT, kill), threading.Timer(timeout, kill)
         startup.start()
@@ -592,8 +626,8 @@ class Machine:
                     startup.cancel()
                 elif text == STARTED and not killer.is_alive():
                     killer.start()
-                elif text.startswith("=== quiet: "):
-                    print(f"gate: {node.host}: {text[len('=== quiet: '):].rstrip()}", flush=True)
+                elif text.startswith(NOTICE):
+                    print(f"gate: {node.host}: {text[len(NOTICE):].rstrip()}", flush=True)
                 log(text)
             rc = proc.wait()
         finally:
@@ -762,6 +796,12 @@ def cmd_run(a) -> int:
         return all(nodes[d].status in ("pass", "fail", "skip") for d in n.deps)
 
     def worker(mkey: str, m: Machine) -> None:
+        try:
+            work(mkey, m)
+        finally:  # the line stays from the run's first node on the machine to its last
+            m.release(ROOT, run_id, cfg.hosts)
+
+    def work(mkey: str, m: Machine) -> None:
         mine_all = [nodes[k] for k in order if machine_of[k] == mkey and nodes[k].status == "pending"]
         need = max((float(cfg.hosts[n.host].get("min_free_gb", 0)) for n in mine_all), default=0)
         try:
@@ -1081,6 +1121,10 @@ def main(argv=None) -> int:
     p.add_argument("--group", action="append")
     p.add_argument("--expect-commit")
     p.set_defaults(fn=cmd_exec)
+    p = sub.add_parser("release", help=argparse.SUPPRESS)
+    p.add_argument("--host", required=True)
+    p.add_argument("--run-id", required=True)
+    p.set_defaults(fn=cmd_release)
     p = sub.add_parser("blobs", help="blobs from the blob store that jobs read (tools/lib/gate_blobs.py)")
     bsub = p.add_subparsers(dest="blobs_cmd", required=True)
     q = bsub.add_parser("run", help="run a job's command here with the manifest's blobs from this machine's store "
@@ -1102,6 +1146,10 @@ def main(argv=None) -> int:
     p.add_argument("--check", action="store_true", help="fail if the committed file differs")
     p.set_defaults(fn=cmd_ci_workflow)
     a = ap.parse_args(argv)
+    # Stopped by a signal, the gate still runs its `finally` and atexit cleanup (the
+    # announcement's above all): only SIGKILL leaves a line to expire on its own.
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, lambda n, _f: sys.exit(128 + n))
     return a.fn(a)
 
 
