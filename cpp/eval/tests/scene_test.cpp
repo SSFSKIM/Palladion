@@ -1432,11 +1432,30 @@ std::shared_ptr<const EvaluatedPath> scaled_curve(Make make, double t0, double t
   return e->evaluate(0).nodes[plot].geometry.path;
 }
 
+/// The chords of `p` whose two ends lie within `limit` of the origin in both
+/// coordinates, each as a run of its own.
+EvaluatedPath chords_within(const EvaluatedPath& p, double limit) {
+  EvaluatedPath out;
+  for (std::size_t i = 1; i < p.verbs.size(); ++i) {
+    if (p.verbs[i] != std::uint8_t(V::LineTo)) continue;
+    const double* a = &p.points[2 * i - 2];
+    if (std::max({std::abs(a[0]), std::abs(a[1]), std::abs(a[2]), std::abs(a[3])}) > limit) continue;
+    out.verbs.insert(out.verbs.end(), {std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo)});
+    out.points.insert(out.points.end(), a, a + 4);
+  }
+  return out;
+}
+
 TEST(SceneEvaluation, APoleUnderZoomResolvesWithinTheTolerance) {
   // Beside a pole only the monotone box certifies, on a segment no wider than the
   // tolerance; a zoom shrinks the tolerance in local units, so the bisection goes as
   // deep as that needs. tan t, 1/t and t tan t, each at four zooms (a scale on a
-  // parent group): complete, and the curve within the local tolerance of its polyline.
+  // parent group): complete, every point on the curve, and the curve within the local
+  // tolerance of its polyline. The last is measured on the chords that lie within
+  // 2^7 frame heights of the view's centre (what is drawn once the curve clip is in):
+  // beside a pole the polyline reaches |y| ~ 1e9, where neighbouring doubles are
+  // farther apart than the tolerance at a zoom of 1000 (1.2e-7 local units), so
+  // `stray`'s own probes cannot resolve the bound there.
   struct Case {
     const char* name;
     double t0, t1;
@@ -1453,8 +1472,12 @@ TEST(SceneEvaluation, APoleUnderZoomResolvesWithinTheTolerance) {
       const auto path = scaled_curve([&](E t) { return std::pair{t, c.y(t)}; }, c.t0, c.t1, scale);
       ASSERT_TRUE(path);
       EXPECT_TRUE(path->complete) << c.name << " x" << scale;
+      for (std::size_t k = 0; k < path->verbs.size(); ++k)
+        EXPECT_EQ(path->points[2 * k + 1], c.f(path->points[2 * k])) << c.name << " x" << scale;
       const double tolerance = 8 * 0x1p-16 / scale;
-      EXPECT_LE(stray(*path, [&](double u) { return std::array{u, c.f(u)}; }, [](double x) { return x; }), tolerance)
+      const EvaluatedPath drawn = chords_within(*path, 128 * 8 / scale);
+      EXPECT_GT(drawn.verbs.size(), 100u) << c.name << " x" << scale;
+      EXPECT_LE(stray(drawn, [&](double u) { return std::array{u, c.f(u)}; }, [](double x) { return x; }), tolerance)
           << c.name << " x" << scale;
     }
 }
