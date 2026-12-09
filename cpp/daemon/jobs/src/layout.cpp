@@ -127,11 +127,18 @@
 //   coordinates and a container's own are lengths of its own.
 // - What the request cannot carry is refused (LAYOUT_UNSUPPORTED, naming the node, the member and
 //   the frame) before it is sent, since the library would change it without a word: a length
-//   after the nested scale that is not finite in its single precision; a factor (grow, shrink,
-//   fr) that is not finite there or that rounds there from nonzero to zero; a line or span that
+//   after the nested scale beyond the range of its single precision; a factor (grow, shrink, fr)
+//   beyond that range or that rounds there from nonzero to zero (a factor is sent with as many
+//   decimals as read back to the same single-precision value); a line or span that
 //   reaches beyond the 10000 tracks taffy holds on an axis, or that many stated tracks,
 //   `columns`, `rows`, or area rows or columns. A length is sent as it always was, to nine
 //   decimals (more under a nested scale below 1), so one under that resolution is sent as zero.
+//   And what the library's own sums overflow: a solved box that is not finite is refused, naming
+//   the node and the frame, and nothing of the package's layout is written.
+// - A limit of the layout library, refused rather than baked wrong: a flex container with a gap
+//   on its main axis (as sent, at a pose) and two or more items in the flow, whose items' grow or
+//   shrink factors sum to more than 0 and less than 1 (with wrap: any one such factor), since the
+//   library then takes the gap from the free space twice (taffy 0.16.1, resolve_flexible_lengths).
 //
 // Coordinates: the request's em is one frame unit. A container's border box is centred on its
 // local origin; an item's box (`min`, `max`) and `origin` are in its container's local
@@ -152,6 +159,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <deque>
 #include <memory>
 #include <optional>
@@ -277,8 +285,9 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       c.align = g->align();
       c.justify_items = g->justify_items();
       if (g->areas() && g->areas()->size()) {
-        for (const auto* row : *g->areas()) c.areas.push_back(row->str());
-        if (const std::optional<std::string> wrong = layout::check_areas(c.areas)) {
+        std::vector<std::string> rows;
+        for (const auto* row : *g->areas()) rows.push_back(row->str());
+        if (const std::optional<std::string> wrong = layout::check_areas(rows, c.areas)) {
           areas_invalid(d, pkg, i, "its areas are not CSS grid-template-areas: " + *wrong);
           ok = false;
           areas_refused[i] = true;
@@ -342,7 +351,8 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
         m.height = size(item->height_type(), item->height(), i, "LayoutItem.height");
       }
       if (c.grid && item->area() && !areas_refused[c.node]) {
-        m.area = layout::area_of(c.areas, item->area()->string_view());
+        if (const auto named = c.areas.named.find(item->area()->string_view()); named != c.areas.named.end())
+          m.area = named->second;
         if (!m.area) {
           areas_invalid(d, pkg, i,
                         "its LayoutItem.area \"" + item->area()->str() + "\" is not a name of its grid's areas (node " +
@@ -351,6 +361,26 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
         }
       }
     }
+  // A limit of the pinned layout library (taffy 0.16.1, compute/flexbox.rs,
+  // resolve_flexible_lengths): where the unfrozen flex factors of a line sum to a positive value
+  // below 1, it takes the line's gaps from the free space a second time, so a flex container with
+  // a gap on its main axis and two or more items in the flow lays such a line out wrongly. Without
+  // wrap the line is the flow, and its factors' sums decide; with wrap the lines are not known
+  // before the solve, and any fractional factor could be a line's only flexible one. Refused (at
+  // the poses where the gap as sent is not zero, below), never baked wrong.
+  std::vector<bool> fractional(count, false);
+  for (const Container& c : containers) {
+    if (c.grid || flow[c.node].size() < 2) continue;
+    const auto below_one = [](double v) { return v > 0 && v < 1; };
+    double grow = 0, shrink = 0;
+    bool any = false;
+    for (const std::uint32_t i : flow[c.node]) {
+      grow += member[i].grow;
+      shrink += member[i].shrink;
+      any = any || below_one(member[i].grow) || below_one(member[i].shrink);
+    }
+    fractional[c.node] = c.wrap ? any : below_one(grow) || below_one(shrink);
+  }
   // The wrap warning is for a container nothing can give a main size: one that is not an item in
   // another container's flow and states none of its own.
   for (const Container& c : containers) {
@@ -546,6 +576,20 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
         }
         if (const int c = container_of[node]; c >= 0) {
           const bool grid = containers[std::size_t(c)].grid;
+          const Container& self_c = containers[std::size_t(c)];
+          if (fractional[node] && std::strtod(layout::em(at(self_c.a) * k, k).c_str(), nullptr) != 0 &&
+              faulted.emplace(node, "fractional factors").second) {
+            at_node(d, pkg, node,
+                    std::string("its items' flex factors ") +
+                        (self_c.wrap ? "include one above 0 and below 1, which a line may hold as its only flexible "
+                                       "item,"
+                                     : "sum to more than 0 and less than 1") +
+                        " beside a gap at frame " + std::to_string(t.frame) +
+                        ", which the layout library lays out wrongly (a limit of the library: it takes the gap from "
+                        "the free space twice): give factors that sum to at least 1, or set the gap to 0 and space "
+                        "the items by padding or a nested container");
+            ok = false;
+          }
           for (const std::uint32_t i : flow[node]) {
             if (container_of[i] >= 0) {
               const Container& ic = containers[std::size_t(container_of[i])];
@@ -595,6 +639,22 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       ok = false;
       continue;
     }
+    // Every solved box, the root's included, finite before any is used: the per-number checks
+    // bound what is sent, but the library's sums of them can still overflow its single precision.
+    bool finite = true;
+    for (std::size_t k = 0; k < t.nodes.size() && finite; ++k) {
+      const PldTsLayoutBox& b = r.boxes[k];
+      if (std::isfinite(b.left) && std::isfinite(b.top) && std::isfinite(b.width) && std::isfinite(b.height) &&
+          !std::isinf(b.baseline))
+        continue;
+      at_node(d, pkg, t.nodes[k],
+              "its layout at frame " + std::to_string(t.frame) +
+                  " overflowed the range of the layout library's single precision (a box that is not finite): "
+                  "make its lengths smaller");
+      finite = false;
+      ok = false;
+    }
+    if (!finite) continue;
     for (std::size_t k = 1; k < t.nodes.size(); ++k) {
       const PldTsLayoutBox& b = r.boxes[k];
       const PldTsLayoutBox& pb = r.boxes[t.parent[k]];

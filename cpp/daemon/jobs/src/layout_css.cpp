@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <cstdlib>
 #include <map>
 
 namespace palladion::daemon::jobs::layout {
@@ -144,18 +145,6 @@ std::optional<std::vector<std::string>> cells_of(std::string_view row) {
   return out;
 }
 
-// The checked rows as the request states them: each cell a name or one `.`, one space apart.
-std::string areas_css(std::span<const std::string> rows) {
-  std::string s;
-  for (const std::string& row : rows) {
-    std::string cells;
-    const std::optional<std::vector<std::string>> checked = cells_of(row);
-    for (const std::string& c : *checked) cells += (cells.empty() ? "" : " ") + (c.empty() ? "." : c);
-    s += (s.empty() ? "\"" : " \"") + cells + "\"";
-  }
-  return s;
-}
-
 }  // namespace
 
 std::string em(double v, double k) {
@@ -165,13 +154,21 @@ std::string em(double v, double k) {
   return buf;
 }
 
-std::string factor(double v) { return v == 0 ? "0" : decimal(v, 9); }
+std::string factor(double v) {
+  if (v == 0) return "0";
+  // Nine decimals as ever, and more until the text reads back to the float the library takes
+  // (a value that rounds to zero there is refused before it is formatted).
+  std::string out = decimal(v, 9);
+  for (int places = 10; std::strtof(out.c_str(), nullptr) != float(v) && places <= 9 + 60; ++places)
+    out = decimal(v, places);
+  return out;
+}
 
 std::optional<std::string> uncarried(double v, bool length) {
   char text[32];
   std::snprintf(text, sizeof text, "%g", v);
   if (!(std::abs(v) <= double(std::numeric_limits<float>::max())))
-    return std::string(text) + " in the request, which is not finite in the layout's single precision";
+    return std::string(text) + " in the request, beyond the range of the layout's single precision";
   if (!length && v != 0 && float(v) == 0)
     return std::string(text) + " in the request, which rounds to zero in the layout's single precision";
   return std::nullopt;
@@ -197,9 +194,9 @@ std::string container_css(const Container& c, const Values& v, double k, Faults&
     } else if (c.rows && out.count("GridContainer.rows", c.rows, "tracks")) {
       s += "; grid-template-rows: " + autos(c.rows);
     }
-    if (!c.areas.empty() && out.count("GridContainer.areas", c.areas.size(), "rows") &&
-        out.count("GridContainer.areas", cells_of(c.areas.front())->size(), "columns"))
-      s += "; grid-template-areas: " + areas_css(c.areas);
+    if (c.areas.rows && out.count("GridContainer.areas", c.areas.rows, "rows") &&
+        out.count("GridContainer.areas", c.areas.columns, "columns"))
+      s += "; grid-template-areas: " + c.areas.css;
     // Stretch, the default, is CSS's `normal`: stated as nothing, as a grid always was.
     if (c.align != S::FlexAlign::Stretch) s += std::string("; align-items: ") + grid_align(c.align);
     if (c.justify_items != S::FlexAlign::Stretch)
@@ -275,52 +272,38 @@ bool area_name(std::string_view name) {
                      [&](char c) { return letter(c) || (c >= '0' && c <= '9') || c == '-'; });
 }
 
-std::optional<std::string> check_areas(std::span<const std::string> rows) {
-  struct Rect {
-    std::size_t r0, r1, c0, c1, cells;
-  };
-  std::map<std::string, Rect> rects;
-  std::size_t columns = 0;
-  for (std::size_t r = 0; r < rows.size(); ++r) {
+std::optional<std::string> check_areas(std::span<const std::string> rows, Areas& out) {
+  out = {};
+  std::map<std::string, std::size_t, std::less<>> cells_named;
+  for (std::uint32_t r = 0; r < rows.size(); ++r) {
     const auto cells = cells_of(rows[r]);
     if (!cells)
       return "row " + std::to_string(r + 1) +
              " of areas holds something that is not an area name or '.': a name is a letter or '_', then letters, "
              "digits, '_' and '-', and cells are separated by spaces";
     if (cells->empty()) return "row " + std::to_string(r + 1) + " of areas is empty";
-    if (r == 0) columns = cells->size();
-    if (cells->size() != columns)
+    if (r == 0) out.columns = cells->size();
+    if (cells->size() != out.columns)
       return "row " + std::to_string(r + 1) + " of areas has " + std::to_string(cells->size()) +
-             " cells and row 1 has " + std::to_string(columns) + ": every row names every column";
-    for (std::size_t c = 0; c < cells->size(); ++c) {
+             " cells and row 1 has " + std::to_string(out.columns) + ": every row names every column";
+    // The row as the request states it: each cell a name or one `.`, one space apart.
+    std::string row;
+    for (std::uint32_t c = 0; c < cells->size(); ++c) {
       const std::string& name = (*cells)[c];
+      row += (c ? " " : "") + (name.empty() ? std::string(".") : name);
       if (name.empty()) continue;
-      Rect& x = rects.try_emplace(name, Rect{r, r, c, c, 0}).first->second;
+      Area& x = out.named.try_emplace(name, Area{r, r, c, c}).first->second;
       x.r0 = std::min(x.r0, r), x.r1 = std::max(x.r1, r);
       x.c0 = std::min(x.c0, c), x.c1 = std::max(x.c1, c);
-      ++x.cells;
+      ++cells_named[name];
     }
+    out.css += (out.css.empty() ? "\"" : " \"") + row + "\"";
   }
-  for (const auto& [name, x] : rects)
-    if (x.cells != (x.r1 - x.r0 + 1) * (x.c1 - x.c0 + 1))
+  out.rows = rows.size();
+  for (const auto& [name, x] : out.named)
+    if (cells_named[name] != std::size_t(x.r1 - x.r0 + 1) * (x.c1 - x.c0 + 1))
       return "area '" + name + "' is not one rectangle: its cells must fill the rows and columns it spans";
   return std::nullopt;
-}
-
-std::optional<Area> area_of(std::span<const std::string> rows, std::string_view name) {
-  std::optional<Area> found;
-  if (name.empty()) return found;
-  for (std::uint32_t r = 0; r < rows.size(); ++r) {
-    const auto cells = cells_of(rows[r]);
-    if (!cells) continue;
-    for (std::uint32_t c = 0; c < cells->size(); ++c) {
-      if ((*cells)[c] != name) continue;
-      if (!found) found = Area{r, r, c, c};
-      found->r0 = std::min(found->r0, r), found->r1 = std::max(found->r1, r);
-      found->c0 = std::min(found->c0, c), found->c1 = std::max(found->c1, c);
-    }
-  }
-  return found;
 }
 
 }  // namespace palladion::daemon::jobs::layout

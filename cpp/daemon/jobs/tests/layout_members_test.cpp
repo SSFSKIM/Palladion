@@ -441,23 +441,32 @@ TEST(LayoutMembers, AnItemsSizeIsTheBoxItIsGiven) {
 // condition): CSS's rows of names and dots.
 TEST(LayoutMembers, CssAreaRowsAreAccepted) {
   const std::vector<std::string> rows{"title title", "eq note", "eq  caption"};
-  EXPECT_EQ(lc::check_areas(rows), std::nullopt);
-  const std::optional<lc::Area> caption = lc::area_of(rows, "caption");
-  ASSERT_TRUE(caption);
-  EXPECT_EQ(caption->r0, 2u);
-  EXPECT_EQ(caption->r1, 2u);
-  EXPECT_EQ(caption->c0, 1u);
-  EXPECT_EQ(caption->c1, 1u);
-  const std::optional<lc::Area> eq = lc::area_of(rows, "eq");
-  ASSERT_TRUE(eq);
-  EXPECT_EQ(eq->r0, 1u);
-  EXPECT_EQ(eq->r1, 2u);
-  EXPECT_FALSE(lc::area_of(rows, "foot"));
-  EXPECT_EQ(lc::check_areas(std::vector<std::string>{"a . b", "a ... b"}), std::nullopt);
+  lc::Areas areas;
+  EXPECT_EQ(lc::check_areas(rows, areas), std::nullopt);
+  EXPECT_EQ(areas.rows, 3u);
+  EXPECT_EQ(areas.columns, 2u);
+  EXPECT_EQ(areas.css, "\"title title\" \"eq note\" \"eq caption\"");
+  ASSERT_TRUE(areas.named.contains("caption"));
+  const lc::Area caption = areas.named.find("caption")->second;
+  EXPECT_EQ(caption.r0, 2u);
+  EXPECT_EQ(caption.r1, 2u);
+  EXPECT_EQ(caption.c0, 1u);
+  EXPECT_EQ(caption.c1, 1u);
+  ASSERT_TRUE(areas.named.contains("eq"));
+  const lc::Area eq = areas.named.find("eq")->second;
+  EXPECT_EQ(eq.r0, 1u);
+  EXPECT_EQ(eq.r1, 2u);
+  EXPECT_FALSE(areas.named.contains("foot"));
+  lc::Areas dots;
+  EXPECT_EQ(lc::check_areas(std::vector<std::string>{"a . b", "a ... b"}, dots), std::nullopt);
+  EXPECT_EQ(dots.css, "\"a . b\" \"a . b\"");
 }
 
 TEST(LayoutMembers, WhatCssRefusesInAreasIsRefusedWithWhatIsWrong) {
-  auto bad = [](std::vector<std::string> rows) { return lc::check_areas(rows).value_or(""); };
+  auto bad = [](std::vector<std::string> rows) {
+    lc::Areas areas;
+    return lc::check_areas(rows, areas).value_or("");
+  };
   EXPECT_NE(bad({"a b", "a"}).find("every row names every column"), std::string::npos);
   EXPECT_NE(bad({"a b", "b a"}).find("not one rectangle"), std::string::npos);
   EXPECT_NE(bad({"a a", "a b"}).find("not one rectangle"), std::string::npos);
@@ -699,7 +708,7 @@ TEST(LayoutMembers, ALengthBeyondSinglePrecisionIsRefused) {
   item(p, a).width = et::constant({1e39});
   const std::string m = refusal(p);
   EXPECT_NE(m.find("Path (node " + std::to_string(a) + "): its LayoutItem.width"), std::string::npos) << m;
-  EXPECT_NE(m.find("single precision"), std::string::npos) << m;
+  EXPECT_NE(m.find("beyond the range of the layout's single precision"), std::string::npos) << m;
 }
 
 // After the nested scale: a gap of 1e36 is carried at scale 1, and not in a row scaled 2^10.
@@ -1051,6 +1060,105 @@ TEST(LayoutMembers, AStretchStatedIsTheDefault) {
     return out;
   };
   EXPECT_EQ(bytes(true), bytes(false));
+}
+
+}  // namespace
+
+namespace {
+
+// The branch review's fix wave 1.
+
+// A fractional sum of flex factors on a line with a gap is laid out wrongly by the pinned library
+// (taffy 0.16.1 subtracts the line's gaps from the free space twice when the unfrozen factors sum
+// below 1), so it is refused, naming the container as a limit of the layout library.
+std::string flex_limit(double gap, std::vector<double> grow, std::vector<double> shrink, double width, bool wrap,
+                       std::uint32_t& row) {
+  et::Package p;
+  row = jt::flex(p, 0, et::constant({gap}), S::FlexAlign::Start);
+  flex_of(p, row).width = et::constant({width});
+  flex_of(p, row).wrap = wrap;
+  for (std::size_t i = 0; i < grow.size(); ++i) {
+    const std::uint32_t a = p.path(row, rect(2, 2));
+    if (grow[i] != 0) item(p, a).grow = grow[i];
+    if (shrink[i] != 0) item(p, a).shrink = shrink[i];
+  }
+  p.t().root = p.seq({p.frames(1)});
+  ir::Diagnostics d;
+  const std::uint64_t trees = jobs::layout_trees();
+  if (jt::build(p, d)) return "";
+  EXPECT_EQ(jobs::layout_trees(), trees) << "refused before the request";
+  return et::messages(d);
+}
+
+TEST(LayoutMembers, AFractionalSumOfFactorsWithAGapIsRefused) {
+  std::uint32_t row = 0;
+  // The reviewer's case: a row 10 wide, two 2-wide items, a gap of 2 and grow 0.5 on the first.
+  // CSS gives the first item 2 + 0.5 * 4 = 4; the library gives it 2.
+  std::string m = flex_limit(2, {0.5, 0}, {0, 0}, 10, false, row);
+  EXPECT_NE(m.find("LAYOUT_UNSUPPORTED: Flex (node " + std::to_string(row) + ")"), std::string::npos) << m;
+  EXPECT_NE(m.find("layout library"), std::string::npos) << m;
+  EXPECT_NE(m.find("sum to at least 1"), std::string::npos) << m;
+  // The shrink form: a row 3 wide overflowed by 2 + 1 + 2, shrink 0.5 on the first.
+  m = flex_limit(1, {0, 0}, {0.5, 0}, 3, false, row);
+  EXPECT_NE(m.find("Flex (node " + std::to_string(row) + ")"), std::string::npos) << m;
+  // With wrap the lines are not known before the solve: grow 0.5 and 0.6 sum to more than 1, but
+  // a line could hold either alone.
+  m = flex_limit(1, {0.5, 0.6}, {0, 0}, 10, true, row);
+  EXPECT_NE(m.find("Flex (node " + std::to_string(row) + ")"), std::string::npos) << m;
+  // One item in the flow has no gap on its line: built.
+  EXPECT_EQ(flex_limit(2, {0.5}, {0}, 10, false, row), "");
+}
+
+// Factors that sum to exactly 1 with the gap, and the same fractional factor with no gap, are
+// laid out as CSS has them. Grow 0.5 and 0.5, gap 2, width 10: the free 4 goes 2 and 2, each item
+// 4 wide, [-5, -1] and [1, 5]. Grow 0.5 alone, gap 0: the free 6 times 0.5 is 3, the first item 5
+// wide, [-5, 0], the second [0, 2].
+TEST(LayoutMembers, FactorsSummingToOneOrWithoutAGapAreLaidOut) {
+  for (const bool fractional : {false, true}) {
+    et::Package p;
+    const std::uint32_t row = jt::flex(p, 0, et::constant({fractional ? 0.0 : 2.0}), S::FlexAlign::Start);
+    flex_of(p, row).width = et::constant({10});
+    const std::uint32_t a = p.path(row, rect(2, 2)), b = p.path(row, rect(2, 2));
+    item(p, a).grow = 0.5;
+    if (!fractional) item(p, b).grow = 0.5;
+    p.t().root = p.seq({p.frames(1)});
+    auto l = built(p);
+    ASSERT_TRUE(l);
+    SCOPED_TRACE(fractional);
+    expect_box(*l, a, fractional ? std::array<double, 4>{-5, -1, 0, 1} : std::array<double, 4>{-5, -1, -1, 1});
+    expect_box(*l, b, fractional ? std::array<double, 4>{0, -1, 2, 1} : std::array<double, 4>{1, -1, 5, 1});
+  }
+}
+
+// A solved box that is not finite is never written: a grid whose padding of 2e38 a side fits
+// single precision, but whose two sides together overflow it in the library, is refused, naming
+// the grid and the frame.
+TEST(LayoutMembers, ASolvedBoxThatIsNotFiniteIsRefused) {
+  et::Package p;
+  const std::uint32_t g = jt::grid(p, 0, 1, 0, et::constant({0}), et::constant({0}));
+  grid_of(p, g).padding = et::constant({2e38});
+  p.path(g, rect(1, 1));
+  p.t().root = p.seq({p.frames(1)});
+  ir::Diagnostics d;
+  EXPECT_FALSE(jt::build(p, d));
+  const std::string m = et::messages(d);
+  EXPECT_NE(m.find("LAYOUT_UNSUPPORTED: Grid (node " + std::to_string(g) + ")"), std::string::npos) << m;
+  EXPECT_NE(m.find("at frame 0"), std::string::npos) << m;
+  EXPECT_NE(m.find("overflowed"), std::string::npos) << m;
+}
+
+// A factor's text reads back to the same single-precision value: 5.1e-10 is not sent as
+// 0.000000001. Every factor of the stage's fixtures keeps the text it had.
+TEST(LayoutMembers, AFactorsTextRoundTripsInSinglePrecision) {
+  for (const double v : {5.1e-10, 4e-10, 1.0 / 3, 0.6, 1e-20, 2e38, 123456.789}) {
+    const std::string text = lc::factor(v);
+    EXPECT_EQ(text.find_first_of("eE"), std::string::npos) << text;
+    EXPECT_EQ(std::strtof(text.c_str(), nullptr), float(v)) << text;
+  }
+  for (const auto& [v, text] : {std::pair{0.5, "0.500000000"}, std::pair{1.0, "1.000000000"},
+                                std::pair{3.0, "3.000000000"}, std::pair{1.5, "1.500000000"}})
+    EXPECT_EQ(lc::factor(v), text);
+  EXPECT_EQ(lc::factor(0), "0");
 }
 
 }  // namespace
