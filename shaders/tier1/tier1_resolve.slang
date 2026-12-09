@@ -23,7 +23,7 @@ ParameterBlock<ResolveParams> gRes;
 
 // ---- the fused resolve ------------------------------------------------------------------------
 
-static const int kReg = 8;         // lists up to this length sort in registers; longer ones by repeated selection
+static const int kReg = 16;  // K6.d E5b (measurement only): the register sort at 16         // lists up to this length sort in registers; longer ones by repeated selection
 
 bool readNode(uint n, uint s, out Frag f, out uint next) {
     uint b = n * 8;
