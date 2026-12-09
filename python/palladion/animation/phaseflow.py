@@ -202,13 +202,17 @@ class PhaseFlow(ManimAnimation):
 
 
 _TRANSFORM = ("translation", "rotation", "angle", "scale")
+# What else shapes a node's points, as the evaluator's box read depends on it
+# (reads.cpp, kGeometryProps): a reveal writes the trim, not the geometry.
+_SHAPING = ("trim_start", "trim_end", "dash_offset", "morph_progress")
 
 
 def _inputs(target) -> list:
     """The `(node, property)` pairs a read depends on: a property, itself; the world
     transform, the transform properties of its node and every node above; a box, those
     and the geometry and transform properties of every node below too (a box is of the
-    node and its descendants, in the world)."""
+    node and its descendants, in the world), with what else shapes their points (trim,
+    dash offset, morph progress)."""
     node, above, n = target.node, [], target.node
     while n is not None:
         above.append(n)
@@ -225,6 +229,7 @@ def _inputs(target) -> list:
             stack.extend(c.children)
         out += [(n, p) for n in below[1:] for p in _TRANSFORM if hasattr(type(n), p)]
         out += [(n, "geometry") for n in below if hasattr(n, "warp")]
+        out += [(n, p) for n in below for p in _SHAPING if hasattr(type(n), p)]
     return out
 
 

@@ -250,6 +250,21 @@ def test_a_field_reads_only_the_channel_it_depends_on() -> None:
         build(scene_of(Parallel(flow, other.animate(run_time=1).shift(RIGHT)), adds=[s, other]))
 
 
+def test_a_field_that_reads_a_box_being_revealed_is_refused() -> None:
+    """A reveal writes the path's trim, not its geometry, and still moves its box: Manim's
+    centre of a line from x = 0 to 2 goes from 0 to 1 over its Create. A field reading it
+    beside the reveal is refused; the fade beside it (above) builds."""
+    from palladion import Create, Line
+
+    s, line = Square(), Line((0.0, 2.0, 0.0), (2.0, 2.0, 0.0))
+    flow = PhaseFlow(lambda p: np.array([line.live.get_x(), 0.0, 0.0]), s)
+    with pytest.raises(NotImplementedError, match="may change while the flow plays"):
+        build(scene_of(Parallel(Create(line, run_time=1), flow), adds=[s]))
+    s, line = Square(), Line((0.0, 2.0, 0.0), (2.0, 2.0, 0.0))
+    flow = PhaseFlow(lambda p: np.array([line.live.get_x(), 0.0, 0.0]), s)
+    build(scene_of(Create(line, run_time=1), flow, adds=[s]))
+
+
 def test_the_last_controls_build_packages_the_engine_accepts(pld_ir, tmp_path) -> None:
     from palladion import FadeIn
 
