@@ -113,3 +113,88 @@ def test_a_follower_reads_it_through_always(pld_ir) -> None:
         assert pd[:, 1].min() == pytest.approx(pm[:, 1].max() + C.DEFAULT_MOBJECT_TO_MOBJECT_BUFFER)
         assert (pd[:, 0].min() + pd[:, 0].max()) / 2 == pytest.approx((pm[:, 0].min() + pm[:, 0].max()) / 2)
     engine_agrees(pld_ir, pl, [m, dot], (0, 15, 30))
+
+
+# -- the review's cases ---------------------------------------------------------------------------
+class Sneak(Animation):
+    """Names one subject and writes another node: the write reaches the read-only node by
+    no handle the timeline names."""
+
+    def __init__(self, named, node, **kw):
+        super().__init__(named, **kw)
+        self.target = node
+
+    def changes(self):
+        return [Change(self.target, "translation", lambda p, cur: (cur[0], cur[1] + p, cur[2]))]
+
+
+@pytest.mark.parametrize("how", ["a second handle on its node", "a change on its node"])
+def test_a_write_reaching_its_node_another_way_is_refused(how) -> None:
+    m, other = square(), square(at=(3.0, 0.0))
+    s = TL.Scene(fps=10)
+    s.add(m, other)
+    Owns(m)
+    writer = Nudge(M.Mobject(m.node)) if how == "a second handle on its node" else Sneak(other, m.node)
+    s.timeline = writer
+    with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE") as e:
+        s.to_wire()
+    assert WHY in str(e.value) and (e.value.file, e.value.line) == writer.site
+
+
+@pytest.mark.parametrize("how", ["played by a wrapper", "copied"])
+def test_a_copy_of_the_owner_writes_as_the_owner(how) -> None:
+    from .test_stand_in import Stand
+
+    m = square()
+    s = TL.Scene(fps=10)
+    s.add(m)
+    owner = Owns(m, rate_func=linear)
+    item = Stand(owner, run_time=2, key="own") if how == "played by a wrapper" else owner.copy()
+    item.key = "own"
+    s.timeline = TL.Sequential(item)
+    pl = Played(s, "own").watch(m)
+    assert pl.points(m, 20 if how == "played by a wrapper" else 10)[:, 0].min() == pytest.approx(2.0)
+
+
+class Fades(Animation):
+    """Fades its subject's family without moving it: it suspends what it fades."""
+
+    def changes(self):
+        return [Change(n, "opacity", lambda p, cur: (1.0 - p,)) for n in self.subjects()]
+
+
+def test_a_foreign_suspension_writes_no_hold_on_a_read_only_follower() -> None:
+    from palladion.ir import schema_fb as fb
+
+    from .wiremodel import Model
+
+    lead, m, other = square(at=(3.0, 0.0)), square(), square(at=(-3.0, 0.0))
+    m.always.next_to(lead, C.UP)  # the morph follows; then only its owner writes it
+    m.node.key, other.node.key = "m", "other"
+    owner = Owns(m, key="own")
+    s = TL.Scene(fps=10)
+    s.add(lead, m, other)
+
+    class Other(Fades):
+        def subjects(self):
+            return [other.node]
+
+        def _suspends_nodes(self):
+            return [m.node, other.node]  # suspends the morph, writes only `other`
+
+    s.timeline = TL.Sequential(owner, Other(other, key="fade"))
+    model = Model(s.to_wire())
+    assert len(model.clips(model.node("m"), fb.PropertyId.Translation)) == 1  # the owner's, no hold
+
+
+def test_animate_keeps_attribute_errors_for_names_that_are_not_methods() -> None:
+    m = square()
+    Owns(m)
+    b = m.animate(run_time=1)
+    assert getattr(b, "items", ()) == ()
+    with pytest.raises(AttributeError):
+        b.no_such_method  # noqa: B018
+    s = TL.Scene(fps=10)
+    s.add(m)
+    s.timeline = TL.Sequential(b)  # the traversal's getattr(item, "items", ()) passes
+    s.to_wire()

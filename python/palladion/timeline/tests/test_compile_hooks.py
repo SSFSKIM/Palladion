@@ -463,3 +463,84 @@ def test_a_tracker_the_scene_reads_and_no_item_names_is_restored(via) -> None:
     first = s.to_wire()
     assert s.timeline.t.node.parent is None
     assert s.to_wire() == first  # the tracker keeps no clip of the first compile
+
+
+class Drives(Animation):
+    """Makes, in `_prepare`, a tracker no item lists, and writes it and a clip of its
+    subject that reads it: the tracker is reached only by clips this compile writes."""
+
+    def __init__(self, mob):
+        super().__init__(mob, rate_func=linear)
+        self.t = None
+
+    def _prepare(self) -> None:
+        super()._prepare()
+        if self.t is None:
+            self.t = M.ValueTracker(0)
+
+    def changes(self):
+        t = self.t.node
+        return [Change(t, "value", lambda p, cur: (p, cur[1])),
+                Change(self.mobjects[0].node, "opacity", lambda p, cur: (t.read("value", 0),))]
+
+
+def test_a_tracker_only_the_compiles_clips_reach_is_restored() -> None:
+    sq = path("sq")
+    s = TL.Scene(fps=10)
+    s.add(sq)
+    s.timeline = Drives(sq)
+    first = s.to_wire()
+    assert s.timeline.t.node.parent is None
+    assert s.to_wire() == first
+
+
+def test_a_tracker_a_failed_compile_wrote_is_restored() -> None:
+    sq = path("sq")
+    s = TL.Scene(fps=10)
+    s.add(sq)
+    d = Drives(sq)
+
+    class Fails(Animation):
+        def _check(self, compiler) -> None:
+            raise RuntimeError("refused after the clips are written")
+
+    s.timeline = TL.Sequential(d, Fails(sq))
+    with pytest.raises(RuntimeError, match="refused after"):
+        s.to_wire()
+    s.timeline = d
+    s.to_wire()  # the tracker kept no clip of the failed compile
+
+
+def test_outside_walks_an_expression_many_trees_share_once() -> None:
+    import time
+
+    from palladion.timeline.compile import Compiler
+
+    def seconds(n: int) -> float:
+        z = Tracker()
+        shared = z.read("value", 0)
+        for k in range(n):  # one large expression, held by every tracker
+            shared = shared + z.read("value", 0) * float(k)
+        ts = []
+        for _ in range(n):
+            t = Tracker()
+            t.value = (shared, 0.0)
+            ts.append(t)
+        total = ts[0].read("value", 0)
+        for t in ts[1:]:
+            total = total + t.read("value", 0)
+        sq = path("sq")
+        sq.node.opacity = total
+        s = TL.Scene(fps=10)
+        s.add(sq)
+        best = float("inf")
+        for _ in range(3):
+            c = Compiler(s)
+            t0 = time.perf_counter()
+            out = c.outside()
+            best = min(best, time.perf_counter() - t0)
+        assert len(out) == n + 1
+        return best
+
+    small, large = seconds(150), seconds(600)
+    assert large / small < 8.0, (small, large)  # 4x the trees: about 4x linear, 16x quadratic

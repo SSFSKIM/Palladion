@@ -601,7 +601,11 @@ def read_only(handle, *, owner, why: str) -> None:
     its first method, and at the compile a clip on its nodes by any item but `owner`
     (`Compiler._wrote`; presence and paint order are not the author's writes). Reads (a
     box, an edge, `.live`, `always`) stay allowed. Base edits the SDK makes on the
-    author's behalf (`settling()`) pass, as they pass the timeline's guard."""
+    author's behalf (`settling()`) pass, as they pass the timeline's guard.
+
+    The mark is on the handles and on their nodes (`read_only_node`), so a write that
+    reaches a node by another handle, or by a change naming the node itself, is refused
+    too. A copy of `owner` (`Item.copy`, the stand-in a wrapper plays) writes as it."""
     seen, stack = set(), [handle]
     while stack:  # the family as it stands, as `take` marks it
         h = stack.pop()
@@ -609,14 +613,28 @@ def read_only(handle, *, owner, why: str) -> None:
             continue
         seen.add(id(h))
         h._read_only = (owner, why)
+        if h.node is not None:
+            _READ_ONLY_NODES[h.node] = weakref.ref(h)
         stack.extend(h._taken_with())
         if not h.__dict__.get("_lazy"):
             stack.extend(h._submobjects)
 
 
+# node -> the read-only handle that marked it: weak both ways, so the mark lives as long as
+# the handle (its owner holds it) and never keeps a node alive.
+_READ_ONLY_NODES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
 def read_only_by(handle):
     """`(owner, why)` when `handle` is read-only (`read_only`), else None."""
     return handle.__dict__.get("_read_only")
+
+
+def read_only_node(node):
+    """The read-only handle whose family holds `node` (`read_only`), else None."""
+    ref = _READ_ONLY_NODES.get(node)
+    h = ref() if ref is not None else None
+    return h if h is not None and "_read_only" in h.__dict__ else None
 
 
 def refuse_read_only(handle, what: str, site=None) -> None:
@@ -735,5 +753,5 @@ def family_nodes(mobjects, what: str) -> list[Node]:
     return kept[::-1]
 
 
-__all__ = ["Mobject", "family_nodes", "is_taken", "is_view", "read_only", "read_only_by", "take", "take_with",
+__all__ = ["Mobject", "family_nodes", "is_taken", "is_view", "read_only", "read_only_by", "read_only_node", "take", "take_with",
            "settling"]

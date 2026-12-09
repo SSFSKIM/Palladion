@@ -163,17 +163,19 @@ class AnimationBuilder(Animation):
 
     def _collapsed_beside(self, compiler, v, n) -> None:
         """Refuses an edit of a member beside a clip on the scale of `n` (a node it is drawn
-        inside) that starts or ends at 0 or changes sign: the solve places the edit's start,
-        where its owners' map is read, and the compile cannot prove that map invertible
-        there. Manim gives no picture to keep: both animations write the member's points,
-        the later in the group winning each frame, and the owner's finish undoes the
-        member's move. A scale that is not a number known at compile, or one a rate
-        overshoots through 0, is not decided here."""
+        inside) that starts or ends at 0 (one end known is enough) or changes sign (both
+        known): the solve places the edit's start, where its owners' map is read, and the
+        compile cannot prove that map invertible there. Manim gives no picture to keep:
+        both animations write the member's points, the later in the group winning each
+        frame, and the owner's finish undoes the member's move. Ends not known at compile
+        with no known 0, or a rate that overshoots through 0, are not decided here."""
         from .lowering import _owner_attr
 
         for by, start, end in compiler.beside(n, "scale", at=self):
-            if start is None or end is None or all((a > 0 and b > 0) or (a < 0 and b < 0)
-                                                   for a, b in zip(start, end, strict=True)):
+            zero = any(x is not None and any(c == 0 for c in x) for x in (start, end))  # one known end is enough
+            flips = start is not None and end is not None and any((a < 0) != (b < 0)
+                                                                  for a, b in zip(start, end, strict=True))
+            if not (zero or flips):
                 continue
             names = ", ".join(type(w).__name__ + (f" {w.key!r}" if w.key is not None else "")
                               + (f" (at {w.site[0]}:{w.site[1]})" if w.site[1] > 0 else "") for w in by)
@@ -209,7 +211,7 @@ class AnimationBuilder(Animation):
         if name.startswith("_") or "_views" not in self.__dict__:
             raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}", name=name, obj=self)
         real = self.mobjects[0]
-        if "_read_only" in real.__dict__:
+        if "_read_only" in real.__dict__ and callable(getattr(type(real), name, None)):  # a method, not a probe
             from .handle import refuse_read_only
 
             refuse_read_only(real, f"`.animate.{name}`")
@@ -1498,6 +1500,9 @@ idioms.install(AnimationBuilder, "animate")
 
 
 def _fmt(components) -> str:
+    """Components as numbers, or "a value not known at compile"."""
+    if components is None:
+        return "a value not known at compile"
     return "(" + ", ".join(f"{c:g}" for c in components) + ")"
 
 

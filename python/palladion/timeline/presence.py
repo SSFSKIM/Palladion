@@ -803,11 +803,13 @@ def _stated_exprs(n: Node) -> list:
     return exprs
 
 
-def _read_targets(exprs) -> list:
-    """The read targets (`ReadTarget`) of `exprs`, each expression walked once."""
+def _read_targets(exprs, seen: set | None = None) -> list:
+    """The read targets (`ReadTarget`) of `exprs`, each expression walked once; `seen`, the
+    ids of expressions already walked, is shared by a caller walking several sets."""
     from palladion.ir.schema_fb import ExprOp
 
-    out, seen, stack = [], set(), list(exprs)
+    out, stack = [], list(exprs)
+    seen = set() if seen is None else seen
     while stack:
         e = stack.pop()
         if id(e) in seen:

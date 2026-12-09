@@ -13,11 +13,12 @@ import pytest
 
 from palladion import mobject as M
 from palladion import timeline as TL
-from palladion.core import Group
+from palladion.core import FROM_CURRENT, Group
 from palladion.core.nodes import UNSET
 from palladion.ir import schema_fb as fb
 from palladion.mobject.frame import quaternion_matrix
 from palladion.mobject.owner import Owner
+from palladion.timeline.animation import Animation, Change
 from palladion.mobject.typeset import using_measure_provider
 from palladion.rate import linear
 from palladion.tex import MathTex, TexGlyph
@@ -400,6 +401,60 @@ def test_a_members_edit_beside_a_clip_that_may_collapse_its_owner_is_refused_nam
     else:
         s.timeline = TL.Parallel(scale, TL.Sequential(TL.Wait(1), a.animate(rate_func=linear).shift(C.RIGHT)))
     with pytest.raises(NotImplementedError, match="may collapse it to a scale of 0: AnimationBuilder 'own'"):
+        s.to_wire()
+
+
+class ScaleTween(Animation):
+    """A tween of its subject's node's scale from an authored start (not the current value)."""
+
+    def __init__(self, mob, start, to, **kw):
+        super().__init__(mob, run_time=2, rate_func=linear, **kw)
+        self.from_, self.to = start, to
+
+    def emit(self, compiler, interval) -> None:
+        compiler.tween(self.mobjects[0].node, "scale", start=self.from_, to=self.to, during=interval)
+
+
+@pytest.mark.parametrize(("start", "to", "refused"), [
+    ((-1.0, -1.0, 1.0), (1.0, 1.0, 1.0), True),  # its authored start crosses 0 to its end
+    ((-2.0, -2.0, 1.0), (-1.0, -1.0, 1.0), False),  # it never reaches 0, whatever the owner held before
+])
+def test_the_collapse_beside_reads_a_tweens_authored_start(start, to, refused) -> None:
+    a = square()
+    box = Box(a)
+    s = _scene(box)
+    s.timeline = TL.Parallel(ScaleTween(box, start, to, key="own"),
+                             TL.Sequential(TL.Wait(1), a.animate(rate_func=linear).shift(C.RIGHT)))
+    if refused:
+        with pytest.raises(NotImplementedError, match="may collapse it to a scale of 0: ScaleTween 'own'"):
+            s.to_wire()
+    else:
+        s.to_wire()
+
+
+class ScaleByTracker(Animation):
+    """Scales its subject's node by a tracker's value: where it ends is the engine's."""
+
+    def __init__(self, mob, t, **kw):
+        super().__init__(mob, **kw)
+        self.t = t
+
+    def changes(self):
+        k = self.t.node.read("value", 0)
+        return [Change(self.mobjects[0].node, "scale", lambda p, cur: (cur[0] * k, cur[1], cur[2]))]
+
+
+def test_a_known_zero_end_beside_is_refused_with_an_unknown_start() -> None:
+    # the owner's scale when the tween starts is the engine's (an earlier clip scaled it by a
+    # tracker); the end the tween writes, 0, is known
+    t = M.ValueTracker(1.0)
+    a = square()
+    box = Box(a)
+    s = _scene(box, t)
+    s.timeline = TL.Sequential(ScaleByTracker(box, t),
+                               TL.Parallel(ScaleTween(box, FROM_CURRENT, (0.0, 1.0, 1.0), key="own"),
+                                           TL.Sequential(TL.Wait(1), a.animate(rate_func=linear).shift(C.RIGHT))))
+    with pytest.raises(NotImplementedError, match="may collapse it to a scale of 0: ScaleTween 'own'"):
         s.to_wire()
 
 
