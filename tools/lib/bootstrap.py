@@ -345,6 +345,26 @@ RECIPES = {
 
 # ------------------------------------------------------------------ system prerequisites
 
+def missing_prerequisites(root: Path, which=shutil.which, run=subprocess.run) -> list[str]:
+    """What a machine must have before the bootstrap can build anything, and it installs
+    neither: a C toolchain (`cc`) and rustup with the Rust that rust-toolchain.toml pins."""
+    out = []
+    if not which("cc"):
+        out.append("a C toolchain (`cc`: Xcode's command line tools on macOS, build-essential on Ubuntu)")
+    channel = tomllib.loads((root / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
+    rustup = which("rustup") or which("rustup", path=str(Path.home() / ".cargo/bin"))
+    if not rustup:
+        out.append(f"rustup with Rust {channel} (https://rustup.rs, then `rustup toolchain install {channel}`)")
+    else:
+        # from outside the checkout and with auto-install off: rustup would otherwise install
+        # the pinned toolchain itself, which this check leaves to whoever runs it
+        listed = run([rustup, "toolchain", "list"], capture_output=True, text=True, cwd="/",
+                     env={**os.environ, "RUSTUP_AUTO_INSTALL": "0"}).stdout.split("\n")
+        if not any(line.split()[:1] and line.split()[0].startswith(f"{channel}-") for line in listed):
+            out.append(f"Rust {channel}, which rust-toolchain.toml pins (`rustup toolchain install {channel}`)")
+    return out
+
+
 def ensure_system(ctx: Ctx, system: dict, dry: bool) -> list[tuple[str, str]]:
     req = system.get(ctx.platform, {})
     found: list[tuple[str, str]] = []
@@ -542,6 +562,9 @@ def main() -> int:
             inventory(ctx, a.gc)
         return 0
 
+    if missing := missing_prerequisites(ROOT):
+        raise SystemExit("bootstrap: this machine needs, before anything is built:\n" +
+                         "".join(f"  - {m}\n" for m in missing))
     snapshot = lock_bytes(ROOT)
     lock = load_lock(snapshot)
     lock_hash = lock_hash_of(snapshot)

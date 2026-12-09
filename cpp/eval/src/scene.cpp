@@ -439,6 +439,7 @@ bool Preparer::run(std::span<const double> inputs) {
   if (baked && baked->layout_travel()) {
     // Sorted by node, then start, and disjoint per node: check_layout's, at validation.
     const auto* rows = baked->layout_travel();
+    std::map<std::uint32_t, std::shared_ptr<const Program>> rates;
     for (std::uint32_t k = 0; k < rows->size(); ++k) {
       const S::LayoutTravel& row = *rows->Get(k);
       const std::string what = "Baked.layout_travel[" + std::to_string(k) + "]";
@@ -448,6 +449,9 @@ bool Preparer::run(std::span<const double> inputs) {
       if (!(row.start() < row.until() && row.until() <= row.end()) || !e_.grid.frame_in_range(row.start()) ||
           !e_.grid.frame_in_range(row.end()))
         return invalid(what + ": its frames are out of order or out of range", at);
+      std::int64_t length = 0;  // t(end) - t(start), the divisor of its progress
+      if (__builtin_sub_overflow(e_.grid.frame_start(row.end()), e_.grid.frame_start(row.start()), &length))
+        return invalid(what + ": its span does not fit in int64 Flicks", at);
       NodePrep::Travel tr;
       tr.start = row.start();
       tr.until = row.until();
@@ -455,10 +459,14 @@ bool Preparer::run(std::span<const double> inputs) {
       tr.t_end = e_.grid.frame_start(row.end());
       tr.from = {row.from()->x(), row.from()->y()};
       tr.to = {row.to()->x(), row.to()->y()};
-      if (row.rate() != kNone) {
-        const std::uint32_t rate[1] = {row.rate()};
-        tr.rate = compile(rate, 1, what + " rate", at);
-        if (!tr.rate) return false;  // reads nothing: a baked sink's value does not, yet (validate.cpp)
+      if (row.rate() != kNone) {  // compiled once per expression: the rows of one span share it
+        auto& rate = rates[row.rate()];
+        if (!rate) {
+          const std::uint32_t outputs[1] = {row.rate()};
+          rate = compile(outputs, 1, what + " rate", at);
+          if (!rate) return false;  // reads nothing: a baked sink's value does not, yet (validate.cpp)
+        }
+        tr.rate = rate;
       }
       e_.nodes[row.node()].travels.push_back(std::move(tr));
     }
@@ -467,13 +475,12 @@ bool Preparer::run(std::span<const double> inputs) {
   if (!e_.unbaked.empty()) {
     e_.reach = NodeReach::of(pkg, d_);
     if (!e_.reach) return false;
-    for (std::uint32_t i = 0; i < count; ++i) {
-      const S::NodeKind k = e_.nodes[i].kind;
-      if ((k != S::NodeKind::Group && k != S::NodeKind::FlexContainer && k != S::NodeKind::GridContainer &&
-           k != S::NodeKind::Tracker) ||
-          e_.nodes[i].card == std::int32_t(i))
-        e_.snapshot_nodes.push_back(i);
-    }
+    std::vector<std::uint32_t> springs;
+    for (const auto& u : e_.unbaked) springs.push_back(u.node);
+    e_.masked = e_.reach->reaching(springs);
+    e_.box_masked = e_.masked;  // parents precede children: one pass from the last node up
+    for (std::uint32_t i = count; i-- > 0;)
+      if (e_.box_masked[i] && e_.nodes[i].parent >= 0) e_.box_masked[std::size_t(e_.nodes[i].parent)] = 1;
   }
 
   // Reads (C3 AD6): the order of evaluation's steps, and what each read reads.
@@ -516,6 +523,20 @@ bool Preparer::run(std::span<const double> inputs) {
   }
   if (three_d && e_.camera < 0)
     return unsupported("the scene has 3D content (a Surface or an in-world card) and no Camera; add a Camera node", -1);
+  if (!e_.unbaked.empty()) {
+    // What the realizer reads (frame_snapshot.cpp): the 2D draws, the surfaces and the
+    // in-world cards; and only where Tier 1 can hold a draw or a card, the camera it
+    // uses (the first) and the lights.
+    for (std::uint32_t i = 0; i < count; ++i) {
+      const NodePrep& p = e_.nodes[i];
+      if (p.kind == S::NodeKind::Surface || p.card == std::int32_t(i) || p.draws_2d()) e_.snapshot_nodes.push_back(i);
+    }
+    if (three_d) {
+      e_.snapshot_nodes.push_back(std::uint32_t(e_.camera));
+      for (std::uint32_t i = 0; i < count; ++i)
+        if (e_.nodes[i].kind == S::NodeKind::Light) e_.snapshot_nodes.push_back(i);
+    }
+  }
   e_.plan_static_path();
   return true;
 }
@@ -1216,6 +1237,7 @@ void SceneEvaluator::Impl::take_reads(const EvalStep& step, EvaluatedScene& scen
 }
 
 void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, EvaluatedScene& scene) const {
+  constexpr double nan = std::numeric_limits<double>::quiet_NaN();
   for (std::uint32_t r : reads) {
     if (scene.has_read[r]) continue;
     const ReadEntry& e = read_entries[r];
@@ -1227,7 +1249,10 @@ void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, Eval
         scene.reads[r] = scene.nodes[e.node].world[e.component];
         break;
       default: {
-        const std::array<double, 6> box = subtree_box(
+        // A subtree holding a node that reaches an unbaked spring has no box: NaN.
+        const std::array<double, 6> box = !box_masked.empty() && box_masked[e.node]
+            ? std::array<double, 6>{nan, nan, nan, nan, nan, nan}
+            : subtree_box(
             e.node, e.channel == S::ReadChannel::AnchorBox, scene, children,
             [&](std::uint32_t m) -> std::optional<LocalPath> {
               const NodeGeometry& g = scene.nodes[m].geometry;
@@ -1320,11 +1345,12 @@ void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::i
         const bool left = activation.steps && t == activation.before && grid.frame_start(frame) == t;
         const std::int64_t in_force = left ? frame - 1 : frame;
         const NodePrep::Travel* travel = p.travel_at(in_force);
-        if (travel == nullptr && left)
-          if (const NodePrep::Travel* next = p.travel_at(frame); next && next->start == frame) travel = next;
         std::array<double, 2> origin{};
+        const NodePrep::Travel* next = travel == nullptr && left ? p.travel_at(frame) : nullptr;
         if (travel) {
           origin = travel->at(t, inputs);
+        } else if (next && next->start == frame) {
+          origin = next->from;  // its `from` as it stands: the rate need not give 0 at p = 0
         } else if (!p.layout.empty()) {
           auto pose = std::upper_bound(p.layout.begin(), p.layout.end(), in_force,
                                        [](std::int64_t f, const auto& box) { return f < box.first; });
@@ -1346,6 +1372,18 @@ void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::i
     case EvalStep::Kind::Geometry:
       run_geometry(scene, std::uint32_t(i), t, activation, true);
       break;
+  }
+  if (!masked.empty() && masked[i]) {
+    // It reaches a Spring without its bake (EvaluatorOptions::defer_missing_bakes):
+    // nothing stands in for it, so every value of the node is NaN, and so is every
+    // value of a node that reads it (which reaches the spring too).
+    constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+    for (auto& v : n.properties) v.fill(nan);
+    n.local.fill(nan);
+    n.world.fill(nan);
+    n.opacity = nan;
+    n.bounds.min.fill(nan);
+    n.bounds.max.fill(nan);
   }
 }
 
@@ -1446,7 +1484,7 @@ std::optional<SceneEvaluator> SceneEvaluator::create(const ir::Container& packag
   return SceneEvaluator(std::move(impl));
 }
 
-bool SceneEvaluator::Impl::missing_bakes(std::span<const std::uint32_t> from, ir::Diagnostics& d) const {
+bool SceneEvaluator::Impl::missing_bakes(std::span<const std::uint32_t> from, ir::Diagnostics& d, bool all) const {
   const auto* nodes = pkg->composition()->nodes();
   auto name = [&](std::uint32_t i) {
     const S::Node& n = *nodes->Get(i);
@@ -1455,8 +1493,9 @@ bool SceneEvaluator::Impl::missing_bakes(std::span<const std::uint32_t> from, ir
     return s + " (node " + std::to_string(i) + ")";
   };
   bool ok = true;
+  const std::optional<NodeReach::Chains> chains = all ? std::nullopt : std::optional(reach->chains(from));
   for (const Unbaked& u : unbaked) {
-    const std::vector<std::uint32_t> chain = reach->chain(from, u.node);
+    const std::vector<std::uint32_t> chain = chains ? chains->to(u.node) : std::vector<std::uint32_t>{u.node};
     if (chain.empty()) continue;
     ok = false;
     const PropertyInfo* info = property_info(u.property);
@@ -1487,7 +1526,17 @@ bool SceneEvaluator::bakes_available(std::span<const std::uint32_t> nodes, ir::D
                       "node " + std::to_string(n) + " does not exist (" + std::to_string(e.nodes.size()) + " nodes)");
       return false;
     }
-  return e.unbaked.empty() || e.missing_bakes(nodes, diagnostics);
+  if (e.unbaked.empty()) return true;
+  // Each node with its subtree: its box (a box read, its bounds' union) covers it.
+  std::vector<std::uint32_t> from;
+  std::vector<std::uint32_t> stack(nodes.begin(), nodes.end());
+  while (!stack.empty()) {
+    const std::uint32_t x = stack.back();
+    stack.pop_back();
+    from.push_back(x);
+    stack.insert(stack.end(), e.nodes[x].children.begin(), e.nodes[x].children.end());
+  }
+  return e.missing_bakes(from, diagnostics);
 }
 
 const FrameGrid& SceneEvaluator::grid() const { return impl_->grid; }
@@ -1525,11 +1574,7 @@ EvaluatedScene SceneEvaluator::evaluate_in(std::int64_t t, InstantState state,
     }
     diag.time_start = t;
   }
-  if (!e.unbaked.empty()) {  // every node: each unbaked spring, on its own node
-    std::vector<std::uint32_t> all(e.nodes.size());
-    for (std::uint32_t i = 0; i < all.size(); ++i) all[i] = i;
-    e.missing_bakes(all, diagnostics);
-  }
+  if (!e.unbaked.empty()) e.missing_bakes({}, diagnostics, true);  // every node: each spring, on its own
   return e.evaluate(t, activation);
 }
 

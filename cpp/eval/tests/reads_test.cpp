@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <functional>
 #include <numbers>
 #include <string_view>
 #include <thread>
@@ -905,8 +906,8 @@ TEST(ExprPaths, AClosedSubpathWithAGapIsOneRunFromTheGap) {
   const E z = s.b.constant(0);
   const E nan = z / z;
   auto k = [&](double v) { return s.b.constant(v); };
-  const auto p = expr_path(s, 0, {V::MoveTo, V::LineTo, V::CubicTo, V::LineTo, V::Close},
-                           {z, z, k(1), k(1), nan, k(2), k(2), k(2), k(2), z, k(1), k(1)});
+  expr_path(s, 0, {V::MoveTo, V::LineTo, V::CubicTo, V::LineTo, V::Close},
+            {z, z, k(1), k(1), nan, k(2), k(2), k(2), k(2), z, k(1), k(1)});
   auto built = build(s);
   ASSERT_TRUE(built);
   auto e = evaluator(*built);
@@ -919,6 +920,71 @@ TEST(ExprPaths, AClosedSubpathWithAGapIsOneRunFromTheGap) {
   std::vector<std::pair<float, float>> pts;
   for (const S::Vec2f* q : *in->points()) pts.emplace_back(q->x(), q->y());
   EXPECT_EQ(pts, (std::vector<std::pair<float, float>>{{2, 0}, {1, 1}, {0, 0}, {1, 1}}));
+}
+
+/// The inline path's verbs and points of `verbs` over `xy`, a stroked ExprPath's first draw at frame 0.
+std::pair<std::vector<std::uint8_t>, std::vector<std::pair<float, float>>> written(
+    const std::vector<S::PathVerb>& verbs, const std::function<std::vector<E>(Package&)>& xy) {
+  Package s;
+  s.t().root = s.frames(4);
+  const auto p = expr_path(s, 0, verbs, xy(s));
+  s.base(p, P::StrokeWidth, constant({0.04}));
+  auto built = build(s);
+  EXPECT_TRUE(built);
+  if (!built) return {};
+  auto e = evaluator(*built);
+  EXPECT_TRUE(e);
+  if (!e) return {};
+  const auto bytes = snapshot_of(*e, 0);
+  const auto* in = root(bytes).overlay()->steps()->Get(0)->draws()->Get(0)->geometry_as_InlinePath();
+  EXPECT_TRUE(in);
+  if (!in) return {};
+  std::vector<std::pair<float, float>> pts;
+  for (const S::Vec2f* q : *in->points()) pts.emplace_back(q->x(), q->y());
+  return {std::vector<std::uint8_t>(in->verbs()->begin(), in->verbs()->end()), pts};
+}
+
+TEST(ExprPaths, ASubpathWhoseFirstPointIsNotFiniteLeavesOutItsClose) {
+  // package.fbs, ExprPath: its Close is a segment back to that point, left out, and
+  // every run stays open; after it the pen is at that point, so a segment drawn next
+  // without a MoveTo is left out too and the subpath it begins starts there.
+  using Pts = std::vector<std::pair<float, float>>;
+  auto nan = [](Package& s) { return s.b.constant(0) / s.b.constant(0); };
+  auto k = [](Package& s, double v) { return s.b.constant(v); };
+  {  // one gap: M A(nan), L B, L C, L D, Close -> M B, L C, L D
+    const auto [v, p] = written({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close}, [&](Package& s) {
+      return std::vector<E>{nan(s), k(s, 0), k(s, 1), k(s, 0), k(s, 1), k(s, 1), k(s, 0), k(s, 1)};
+    });
+    EXPECT_EQ(v, verbs_of({V::MoveTo, V::LineTo, V::LineTo}));
+    EXPECT_EQ(p, (Pts{{1, 0}, {1, 1}, {0, 1}}));
+  }
+  {  // two gaps: M A(nan), L B, L C, L D(nan), L E, L F, Close -> M B, L C, M E, L F
+    const auto [v, p] = written({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::LineTo, V::LineTo, V::Close},
+                                [&](Package& s) {
+                                  return std::vector<E>{nan(s),  k(s, 0), k(s, 1), k(s, 0), k(s, 1), k(s, 1),
+                                                        nan(s),  k(s, 1), k(s, 2), k(s, 2), k(s, 3), k(s, 2)};
+                                });
+    EXPECT_EQ(v, verbs_of({V::MoveTo, V::LineTo, V::MoveTo, V::LineTo}));
+    EXPECT_EQ(p, (Pts{{1, 0}, {1, 1}, {2, 2}, {3, 2}}));
+  }
+  {  // after that Close: M A(nan), L B, L C, Close, L D, L E, Close -> M B, L C, M D, L E
+    const auto [v, p] =
+        written({V::MoveTo, V::LineTo, V::LineTo, V::Close, V::LineTo, V::LineTo, V::Close}, [&](Package& s) {
+          return std::vector<E>{nan(s), k(s, 0), k(s, 1), k(s, 0), k(s, 1), k(s, 1), k(s, 5), k(s, 5), k(s, 6), k(s, 5)};
+        });
+    EXPECT_EQ(v, verbs_of({V::MoveTo, V::LineTo, V::MoveTo, V::LineTo}));
+    EXPECT_EQ(p, (Pts{{1, 0}, {1, 1}, {5, 5}, {6, 5}}));
+  }
+  {  // the only other way a subpath's start could be unknown is a path with no MoveTo
+     // whose placing segment is not finite; an ExprPath cannot be one: refused at build.
+    Package s;
+    s.t().root = s.frames(4);
+    const E n = nan(s);
+    expr_path(s, 0, {V::LineTo, V::LineTo, V::LineTo, V::Close}, {n, k(s, 0), k(s, 1), k(s, 0), k(s, 1), k(s, 1)});
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(s.wire(), d));
+    EXPECT_NE(messages(d).find("does not start with MoveTo"), std::string::npos) << messages(d);
+  }
 }
 
 TEST(ExprPaths, AClosedPathWithEveryPointFiniteKeepsItsClose) {

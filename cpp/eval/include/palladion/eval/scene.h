@@ -184,12 +184,14 @@ struct EvaluatorOptions {
   /// value can reach (reads.h NodeReach: the nodes queried, their ancestors and what
   /// their values read) refuses it as BAKE_INPUT_UNAVAILABLE, naming the chain of
   /// nodes from the query to the spring: `snapshot` (its draws, camera, lights and
-  /// cards), `bakes_available` (the nodes named), and `evaluate_in` (every node, which
-  /// reports each such spring). Nothing stands in for the missing bake: wherever the
-  /// spring would set its property the value is NaN in every component, and so is
-  /// whatever reaches it, in `evaluate` (which reports nothing) and in `evaluate_in`;
-  /// a caller of `evaluate` asks `bakes_available` for the nodes it reads before it
-  /// trusts their values.
+  /// cards), `bakes_available` (the nodes named, with their subtrees), and
+  /// `evaluate_in` (every node, which reports each such spring). Nothing stands in for
+  /// the missing bake: a node that reaches such a spring (the spring's own included)
+  /// has every property component, its local and world transforms, its opacity and its
+  /// bounds NaN at every instant, and so does a box read of any subtree holding it, in
+  /// `evaluate` (which reports nothing) and in `evaluate_in`; every other node
+  /// evaluates exactly as without the option. A caller of `evaluate` asks
+  /// `bakes_available` for the nodes it reads before it trusts their values.
   bool defer_missing_bakes = false;
 };
 
@@ -215,7 +217,7 @@ class SceneEvaluator {
 
   /// The scene at `flicks`: S3, what a frame shows (the track-semantics paragraph above).
   /// Under EvaluatorOptions::defer_missing_bakes, a node that reaches a Spring without
-  /// its bake holds NaN where that spring's value reaches it: check `bakes_available`.
+  /// its bake holds NaN throughout (EvaluatorOptions): check `bakes_available`.
   EvaluatedScene evaluate(std::int64_t flicks) const;
 
   /// The scene at `t` in S1 (LeftLimit) or S2 (StepsApplied), the states of an
@@ -232,21 +234,29 @@ class SceneEvaluator {
   /// caller refuses what depends on a property reported.
   EvaluatedScene evaluate_in(std::int64_t t, InstantState state, ir::Diagnostics& diagnostics) const;
 
-  /// Whether the state of each of `nodes` (in range) can be evaluated: for each Spring
-  /// without a bake that one of them reaches (only under
+  /// Whether the state of each of `nodes` (in range) can be evaluated, its box over its
+  /// subtree included (a PointsBox or AnchorBox read of it): for each Spring without a
+  /// bake that one of them or a descendant reaches (only under
   /// EvaluatorOptions::defer_missing_bakes), adds BAKE_INPUT_UNAVAILABLE naming the
-  /// chain from one of them to the spring's node, and the spring. True when none does.
+  /// chain from one of those to the spring's node, and the spring. True when none does.
   bool bakes_available(std::span<const std::uint32_t> nodes, ir::Diagnostics& diagnostics) const;
 
   /// The value computed once for clip `memo.clip` of Composition.tracks[`memo.track`]
   /// that frames use: the same value, made by the same computation into the same
   /// store, so asking computes nothing a frame would not, and nothing twice. Each kind
   /// is taken in the state and at the instant captures.h's header gives it. Pure and
-  /// thread-safe, as evaluate is. Nothing, and nothing computed, for a memo no frame
-  /// state can need: the Start of a clip that does not start from the current value,
-  /// the End of a released clip, the Capture of a clip with neither a captured read
-  /// nor a warp, or a track or clip out of range.
-  std::optional<ClipMemoValue> clip_memo(const Memo& memo) const;
+  /// thread-safe, as evaluate is.
+  ///
+  /// Nothing, with nothing computed and nothing added to `diagnostics`, for a memo no
+  /// frame state can need: one no state of any instant selects (a clip's Start or
+  /// Capture while it runs, an End while it holds or adds), nor one such memo's
+  /// computation needs (ClipGraph::plan), transitively. So never the End of a
+  /// released clip, nor of a step hidden by clips in force over it until a later one
+  /// outranks it; and nothing for a track or clip out of range. Under
+  /// EvaluatorOptions::defer_missing_bakes, nothing either, with BAKE_INPUT_UNAVAILABLE
+  /// naming the chain, for a memo of a node that reaches a Spring without its bake (as
+  /// bakes_available for that node).
+  std::optional<ClipMemoValue> clip_memo(const Memo& memo, ir::Diagnostics& diagnostics) const;
 
   /// The times of a frame's shutter steps: step s of n opens at
   /// frame_start(frame) + floor(s * frame length / n), so the steps spread evenly

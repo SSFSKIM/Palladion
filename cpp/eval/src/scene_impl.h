@@ -11,6 +11,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <tuple>
 #include <span>
 #include <utility>
 #include <vector>
@@ -234,10 +235,13 @@ struct SceneEvaluator::Impl {
   std::vector<Unbaked> unbaked;
   std::vector<std::vector<std::uint8_t>> nan_bakes;
   std::optional<NodeReach> reach;
-  std::vector<std::uint32_t> snapshot_nodes;
+  std::vector<char> masked;  // per node: it reaches an unbaked spring, so its values are NaN (run_step)
+  std::vector<char> box_masked;  // per node: its subtree holds a masked node, so a box read of it is NaN
+  std::vector<std::uint32_t> snapshot_nodes;  // what a snapshot reads: its draws, and the camera and lights Tier 1 reads
   /// For each unbaked spring one of `from` reaches, BAKE_INPUT_UNAVAILABLE naming the
-  /// chain; true when none does.
-  bool missing_bakes(std::span<const std::uint32_t> from, ir::Diagnostics& diagnostics) const;
+  /// chain (one traversal); with `all`, `from` is every node and each spring is
+  /// reached from its own. True when none is reached.
+  bool missing_bakes(std::span<const std::uint32_t> from, ir::Diagnostics& diagnostics, bool all = false) const;
 
   // Reads (C3 AD6, reads.h): the steps in order, what each read reads, and which
   // reads share a box (one subtree walk serves them all).
@@ -351,6 +355,11 @@ struct SceneEvaluator::Impl {
   void in_state(const TrackEval& tr, const ClipEval& c, Memo::Kind kind, bool share,
                 const std::function<void(EvaluatedScene&, const Activation&)>& take) const;
   Memo memo_of(const TrackEval& tr, const ClipEval& c, Memo::Kind kind) const;
+  /// Whether some frame state can need `m` (SceneEvaluator::clip_memo), from the set
+  /// found once, when first asked: what the states select, closed under ClipGraph::plan.
+  bool needed(const Memo& m) const;
+  mutable std::once_flag needed_once;
+  mutable std::set<std::tuple<std::uint32_t, std::uint32_t, int>> needed_memos;
 };
 
 /// A clip's captured values written over its captured reads in `reads` for the

@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""A stand-in for ssh in the gate's tests: the "remote machine" is this one, at $HOME."""
+import os
+import subprocess
+import sys
+
+args = sys.argv[1:]
+while args and args[0].startswith("-"):
+    args = args[2:] if args[0] in ("-o", "-p", "-i", "-l") else args[1:]
+host, cmd = args[0], " ".join(args[1:])
+with open(os.path.join(os.environ["HOME"], "ssh.log"), "a") as f:
+    f.write(f"{host} {cmd}\n")
+sys.exit(subprocess.run(["bash", "-c", cmd], cwd=os.environ["HOME"]).returncode)

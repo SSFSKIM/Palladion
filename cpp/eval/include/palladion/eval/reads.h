@@ -127,11 +127,24 @@ class NodeReach {
   /// for a node past the package's node count.
   std::optional<std::vector<std::uint32_t>> reached(std::uint32_t node, ir::Diagnostics& diagnostics) const;
 
-  /// A shortest chain from one of `from` to `target`, `target` last: each node reaches
-  /// the next through what `reached` follows (its parent, or a node its values' reads
-  /// target). Empty when none of `from` reaches `target`; one node when `from` holds it.
-  /// Every node is in range.
-  std::vector<std::uint32_t> chain(std::span<const std::uint32_t> from, std::uint32_t target) const;
+  /// What a set of nodes reaches, found in one traversal, with a shortest chain to each.
+  class Chains {
+   public:
+    /// From one of the nodes to `target`, `target` last: each node reaches the next
+    /// through what `reached` follows (its parent, or a node its values' reads
+    /// target). Empty when none of them reaches `target`; one node when it is one.
+    std::vector<std::uint32_t> to(std::uint32_t target) const;
+
+   private:
+    friend class NodeReach;
+    std::vector<std::uint32_t> by_;  // per node: the node it was reached from, or a sentinel
+  };
+  /// The chains from `from` (every node in range).
+  Chains chains(std::span<const std::uint32_t> from) const;
+
+  /// Per node, whether it reaches one of `targets` or is one (every node in range):
+  /// what `reached` follows, walked backwards once from all of them.
+  std::vector<char> reaching(std::span<const std::uint32_t> targets) const;
 
  private:
   std::vector<std::int32_t> parent_;
