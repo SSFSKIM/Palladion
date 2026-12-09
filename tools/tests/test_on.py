@@ -1,0 +1,91 @@
+"""tools/on: a sync refuses a checkout something still works in, and a machine that does
+not answer is told apart (ssh's 255), with ssh and rsync replaced by the stand-ins."""
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+from conftest import write
+
+FAKES = Path(__file__).resolve().parent / "fake_remote"
+
+
+@pytest.fixture
+def machine(checkout, tmp_path):
+    """The checkout, synced once to a machine (this one, at a home of its own)."""
+    home = tmp_path / "home"
+    home.mkdir()
+    write(checkout, "ci/hosts.toml", "")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PALLADION", "FAKE_"))}
+    env.update(HOME=str(home), PATH=f"{FAKES}:{env['PATH']}", FAKE_REAL_RSYNC=shutil.which("rsync"))
+    on = lambda *a: subprocess.run([str(checkout / "tools/on"), *a], cwd=checkout, env=env,  # noqa: E731
+                                   capture_output=True, text=True, timeout=120)
+    r = on("fakehost", "--no-sync", "true")  # tools/env there needs nothing for a bare `true`
+    r = on("fakehost", "true")
+    assert r.returncode == 0, r.stdout + r.stderr
+    return checkout, home, env, on
+
+
+def started_in(cwd: Path, exe: str = "sleep", name: str | None = None) -> subprocess.Popen:
+    """A process with its working directory in `cwd`, under the command name `name`."""
+    prog = shutil.which(exe)
+    if name:
+        copy = cwd.parent / name
+        shutil.copy(prog, copy)
+        prog = str(copy)
+    return subprocess.Popen([prog, "60"], cwd=cwd)
+
+
+def test_a_sync_into_a_checkout_with_a_process_in_it_is_refused_and_writes_nothing(machine):
+    checkout, home, env, on = machine
+    (home / "c1/wt/build").mkdir()
+    p = started_in(home / "c1/wt/build")
+    try:
+        write(checkout, "new.txt", "x")
+        r = on("fakehost", "true")
+    finally:
+        p.kill()
+        p.wait()
+    assert r.returncode == 1
+    assert f"has processes working in it, so nothing was synced: {p.pid} sleep" in r.stderr, r.stderr
+    assert "--no-sync" in r.stderr
+    assert not (home / "c1/wt/new.txt").exists()
+    assert (home / "c1/wt/.pld-sync-commit").read_text() == "worktree\n"  # the record is untouched
+
+
+def test_a_daemon_left_running_is_named_with_how_to_stop_it(machine):
+    checkout, home, env, on = machine
+    p = started_in(home / "c1/wt", name="palladiond")
+    try:
+        r = on("fakehost", "true")
+    finally:
+        p.kill()
+        p.wait()
+    assert r.returncode == 1
+    assert (f"{p.pid} palladiond (a Palladion daemon left running, which is safe to stop: "
+            f"`palladion daemon stop` from that checkout, or `kill {p.pid}`)") in r.stderr, r.stderr
+
+
+def test_no_sync_runs_beside_them(machine):
+    checkout, home, env, on = machine
+    p = started_in(home / "c1/wt")
+    try:
+        r = on("fakehost", "--no-sync", "echo beside")
+    finally:
+        p.kill()
+        p.wait()
+    assert r.returncode == 0 and r.stdout.strip() == "beside", r.stderr
+
+
+def test_a_sync_to_a_machine_that_does_not_answer_exits_as_ssh_does(machine, tmp_path):
+    checkout, home, env, on = machine
+    machines = tmp_path / "machines"
+    machines.mkdir()
+    (machines / "fakehost").symlink_to(home)
+    (machines / "fakehost.down").touch()
+    r = subprocess.run([str(checkout / "tools/on"), "fakehost", "true"], cwd=checkout,
+                       env={**env, "FAKE_MACHINES": str(machines)}, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 255, r.stdout + r.stderr
+    assert "Connection refused" in r.stderr

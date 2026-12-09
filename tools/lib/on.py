@@ -39,6 +39,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SSH = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=30"]
 MANIFEST = ".pld-sync-manifest"
+SSH_LOST = 255  # ssh's own exit status: the machine did not answer or the connection broke
+#   (a sync that meets it exits with it too, so the gate can tell a lost machine from a failure)
 
 
 def ssh_target(host: str) -> str:
@@ -55,6 +57,40 @@ def remote_dir() -> str:
 
 
 LIVE_ENV = "PALLADION_GATE_LIVE_RUN"  # set by a gate run for its own syncs
+
+# A bash function for the machine's side: `procs_under DIR` prints `proc<TAB>pid<TAB>
+# command name<TAB>working directory` for every process of this user whose working
+# directory is DIR or inside it (DIR resolved: pwd -P). Linux reads /proc, macOS lsof.
+PROCS_SH = r'''
+procs_under() {
+  local root=$1 p c
+  if [ -d /proc/self ]; then
+    for p in /proc/[0-9]*; do
+      c=$(readlink "$p/cwd" 2>/dev/null) || continue
+      case "$c/" in "$root"/*) printf 'proc\t%s\t%s\t%s\n' "${p#/proc/}" "$(cat "$p/comm" 2>/dev/null)" "$c";; esac
+    done
+  else
+    lsof -a -d cwd -u "$(id -u)" -Fpcn 2>/dev/null | awk -v root="$root/" '
+      /^p/ { pid = substr($0, 2) } /^c/ { cmd = substr($0, 2) }
+      /^n/ { n = substr($0, 2); if (index(n "/", root) == 1) printf "proc\t%s\t%s\t%s\n", pid, cmd, n }'
+  fi
+}
+'''
+DAEMON = "palladiond"
+
+
+def describe_procs(lines: list[str]) -> str:
+    """The processes `procs_under` printed, for a refusal: pids and command names, with a
+    daemon an earlier test left running named as one, and how to stop it."""
+    procs = [x.split("\t") for x in lines if x.startswith("proc\t") and len(x.split("\t")) >= 3]
+    parts = []
+    for _, pid, cmd, *_ in procs:
+        if cmd == DAEMON:
+            parts.append(f"{pid} {cmd} (a Palladion daemon left running, which is safe to stop: "
+                         f"`palladion daemon stop` from that checkout, or `kill {pid}`)")
+        else:
+            parts.append(f"{pid} {cmd}")
+    return ", ".join(parts)
 
 
 def live_lock(name: str | None = None) -> Path:
@@ -113,17 +149,31 @@ def sync(target: str, commit: str | None) -> None:
             raise SystemExit("tools/on: a path contains a newline")
         lst = Path(tmp) / "files"
         lst.write_text("\n".join(files) + "\n")
-        # Invalidate the record first: a gate job checking it sees any sync that has begun.
-        subprocess.run([*SSH, target, f"mkdir -p {shlex.quote(rdir)} && echo syncing > {shlex.quote(rdir)}/.pld-sync-commit"],
-                       check=True)
+        # Refuse a checkout something still works in (an earlier run's node, a test's daemon):
+        # the sync would change its files under it. Then invalidate the record: a gate job
+        # checking it sees any sync that has begun.
+        r = subprocess.run([*SSH, target, "bash -s"], input=PROCS_SH + (
+            f"mkdir -p {shlex.quote(rdir)} && root=$(cd {shlex.quote(rdir)} && pwd -P) || exit 1\n"
+            'out=$(procs_under "$root"); if [ -n "$out" ]; then printf \'%s\\n\' "$out"; exit 3; fi\n'
+            f"echo syncing > {shlex.quote(rdir)}/.pld-sync-commit\n"), capture_output=True, text=True)
+        if r.returncode == 3:
+            raise SystemExit(f"tools/on: ~/{rdir} on {target} has processes working in it, so nothing was synced: "
+                             f"{describe_procs(r.stdout.splitlines())}. End them, or run beside them with --no-sync")
+        if r.returncode:
+            sys.stderr.write(r.stderr)
+            raise SystemExit(SSH_LOST if r.returncode == SSH_LOST else 1)
         # -r -l -p without -t: content decides what is written (-c), unchanged files keep their mtimes.
-        subprocess.run(["rsync", "-rlpc", f"--files-from={lst}", f"{src}/", f"{target}:{rdir}/"], check=True)
+        r = subprocess.run(["rsync", "-rlpc", f"--files-from={lst}", f"{src}/", f"{target}:{rdir}/"])
+        if r.returncode:
+            raise SystemExit(SSH_LOST if r.returncode == SSH_LOST else r.returncode)
         prune = (f"cd {shlex.quote(rdir)} && cat > {MANIFEST}.new && "
                  f"if [ -f {MANIFEST} ]; then sort {MANIFEST} > {MANIFEST}.old.s; sort {MANIFEST}.new > {MANIFEST}.new.s; "
                  f"comm -23 {MANIFEST}.old.s {MANIFEST}.new.s | while IFS= read -r f; do rm -f -- \"$f\"; done; "
                  f"rm -f {MANIFEST}.old.s {MANIFEST}.new.s; fi; mv {MANIFEST}.new {MANIFEST} && "
                  f"printf '%s\\n' {shlex.quote(commit or 'worktree')} > .pld-sync-commit")
-        subprocess.run([*SSH, target, prune], input=lst.read_bytes(), check=True)
+        r = subprocess.run([*SSH, target, prune], input=lst.read_bytes())
+        if r.returncode:
+            raise SystemExit(SSH_LOST if r.returncode == SSH_LOST else 1)
 
 
 def main(argv: list[str]) -> int:
