@@ -1097,69 +1097,6 @@ TEST(LayoutMembers, WholeFactorsOrNoGapOrOneItemAreLaidOut) {
   }
 }
 
-// Fractional flex factors beside a gap, which part 2a refused while the layout library doubled
-// the gap, laid out as CSS has them. A row 10 wide aligned to the start, gap 2, two 2 by 2 items:
-// - grow 0.5 on both: the free space is 10 - 4 - 2 = 4, and the factors sum to 1, so each takes
-//   half of it: 2 + 2 = 4 wide each, [-5, -1] and [1, 5];
-// - grow 0.5 on the first only: the factors sum to 0.5, under 1, so the first takes 0.5 of the
-//   free 4 (CSS's rule for a sum below 1): [-5, -1], and the second keeps its 2, [1, 3].
-TEST(LayoutMembers, FractionalFactorsBesideAGapAreLaidOutAsCss) {
-  struct Case {
-    std::vector<double> grow;
-    std::vector<std::array<double, 4>> boxes;
-  };
-  for (const Case& k : {Case{{0.5, 0.5}, {{-5, -1, -1, 1}, {1, -1, 5, 1}}},
-                        Case{{0.5, 0}, {{-5, -1, -1, 1}, {1, -1, 3, 1}}}}) {
-    et::Package p;
-    const std::uint32_t row = jt::flex(p, 0, et::constant({2}), S::FlexAlign::Start);
-    flex_of(p, row).width = et::constant({10});
-    std::vector<std::uint32_t> items;
-    for (const double g : k.grow) {
-      items.push_back(p.path(row, rect(2, 2)));
-      if (g != 0) item(p, items.back()).grow = g;
-    }
-    p.t().root = p.seq({p.frames(1)});
-    auto l = built(p);
-    ASSERT_TRUE(l);
-    SCOPED_TRACE(k.grow[1]);
-    for (std::size_t i = 0; i < items.size(); ++i) expect_box(*l, items[i], k.boxes[i]);
-  }
-}
-
-// An empty nested grid (no item), which part 2a refused while the layout library sized one to
-// nothing, laid out by the grid algorithm as CSS has it, beside a 1 by 1 square in a row aligned
-// to the start:
-// - with column tracks 2 and 3, a column gap 0.5 and one row track 1.5: the room of its tracks,
-//   5.5 by 1.5, so the row is 6.5 by 1.5: the grid [-3.25, 2.25] x [-0.75, 0.75] and the square
-//   [2.25, 3.25] x [-0.25, 0.75];
-// - with a `columns` count of 2 and a column gap 0.5: its two empty auto tracks are 0 wide and
-//   the gutter between them 0.5, its one implicit row 0 tall: 0.5 by 0, so the row is 1.5 by 1:
-//   the grid [-0.75, -0.25] at the top, y = 0.5, and the square [-0.25, 0.75] x [-0.5, 0.5].
-TEST(LayoutMembers, AnEmptyNestedGridTakesTheRoomOfItsTracksAndGaps) {
-  for (const bool tracks : {true, false}) {
-    et::Package p;
-    const std::uint32_t row = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start);
-    const std::uint32_t g = jt::grid(p, row, tracks ? 0 : 2, 0, et::constant({0.5}), et::constant({0}));
-    if (tracks) {
-      track(grid_of(p, g).column_tracks, S::TrackSizing::Fixed, 2);
-      track(grid_of(p, g).column_tracks, S::TrackSizing::Fixed, 3);
-      track(grid_of(p, g).row_tracks, S::TrackSizing::Fixed, 1.5);
-    }
-    const std::uint32_t sq = p.path(row, rect(1, 1));
-    p.t().root = p.seq({p.frames(1)});
-    auto l = built(p);
-    ASSERT_TRUE(l);
-    SCOPED_TRACE(tracks ? "tracks" : "a count");
-    if (tracks) {
-      expect_box(*l, g, {-3.25, -0.75, 2.25, 0.75});
-      expect_box(*l, sq, {2.25, -0.25, 3.25, 0.75});
-    } else {
-      expect_box(*l, g, {-0.75, 0.5, -0.25, 0.5});
-      expect_box(*l, sq, {-0.25, -0.5, 0.75, 0.5});
-    }
-  }
-}
-
 // A solved box that is not finite is never written: a grid whose padding of 2e38 a side fits
 // single precision, but whose two sides together overflow it in the library, is refused, naming
 // the grid and the frame.

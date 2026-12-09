@@ -467,9 +467,9 @@ TEST(LayoutText, AColumnNarrowerThanAWordGivesTheTextItsLongestLine) {
 // stretched), the next item placed from those lines. The width is 2, the word "sentence" 2.43:
 // - its own `width` 2, in a column aligned to the start, a square below;
 // - stretched across a column 2 wide (`align` Stretch), a square below.
-// On a row's main axis CSS's answer differs: a flex item's automatic minimum size (min-width:
-// auto) is its min-content width, its longest word, so a `basis` of 2 gives a box as wide as
-// "sentence" and nothing overflows; the square beside it starts where the box ends, and the row
+// On a row's main axis CSS's answer differs: a flex item that states no width has its min-content
+// width, its longest word, as its automatic minimum size (min-width: auto), so a `basis` of 2 gives
+// a box as wide as "sentence" and nothing overflows (with a stated width, the next test); the square beside it starts where the box ends, and the row
 // is as tall as the lines.
 TEST(LayoutText, AWordWiderThanAGivenWidthAndTheBoxAgreeWithTheLines) {
   for (const std::string name : {"its own width", "stretched across a column"}) {
@@ -511,6 +511,62 @@ TEST(LayoutText, AWordWiderThanAGivenWidthAndTheBoxAgreeWithTheLines) {
     expect_at_top_left(b, r, 1, "basis");
     EXPECT_NEAR(b.max()->y() - b.min()->y(), r.height() + r.depth(), 1e-5) << "as tall as its lines";
     EXPECT_NEAR(sq.min()->x(), b.max()->x(), 1e-5) << "the square starts where the box ends";
+  }
+}
+
+// A row's automatic minimum is the smaller of the text's longest word and its stated `width`
+// (CSS Flexbox 4.5: a flex item's content-based minimum size is the smaller of its content size
+// suggestion, its min-content width, and its specified size suggestion, its `width`). So a text
+// that states a width can be flexed narrower than its longest word, which then overflows its box
+// to the right; one that states none is never narrower than that word. The text, of size 1 (a unit
+// is the text's em), is "abcdefghijklmno a b c d e f g", its longest word 7.169 wide; it sits at
+// the start of a row of the given width, a 2-wide square (shrink 0) after it where marked:
+// - `width` 1 and `grow` 1, alone in a row 2 wide: it grows by the free 1 to 2, neither its stated
+//   width nor its longest word;
+// - `width` 1 and `grow` 1, in a row 4 wide with the square: it grows by the free 1 to 2 likewise,
+//   and the square starts where its box ends;
+// - `width` 3 and `shrink` 1, alone in a row 1 wide: it may not shrink below its stated 3;
+// - `width` 8 and `shrink` 1, alone in a row 1 wide: it shrinks and stops at its longest word,
+//   7.169, not at the row's 1;
+// - no `width`, `shrink` 1, alone in a row 2 wide: likewise its longest word, 7.169;
+// - `width` 1 and no flex factor, alone in a row 2 wide: its stated width.
+// In every case the text is set at its box's width, the box is as tall as its lines, and the
+// content's longest line is the word, which overflows a box narrower than it.
+TEST(LayoutText, ARowFlexesATextThatStatesAWidthBelowItsLongestWord) {
+  const std::string source = "abcdefghijklmno a b c d e f g";
+  struct Case {
+    const char* name;
+    double row, width, grow, shrink;
+    bool square;
+    double box;  // the box's width
+  };
+  for (const Case& c : {Case{"width 1, grow 1, alone", 2, 1, 1, 0, false, 2},
+                        Case{"width 1, grow 1, beside a square", 4, 1, 1, 0, true, 2},
+                        Case{"width 3, shrink 1", 1, 3, 0, 1, false, 3},
+                        Case{"width 8, shrink 1", 1, 8, 0, 1, false, 7.169},
+                        Case{"no width, shrink 1", 2, 0, 0, 1, false, 7.169},
+                        Case{"width 1, no flex factor", 2, 1, 0, 0, false, 1}}) {
+    et::Package p;
+    const std::uint32_t row = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start);
+    flex_of(p, row).width = et::constant({c.row});
+    const std::uint32_t t = jt::text(p, row, source, 1);
+    if (c.width != 0) item(p, t).width = et::constant({c.width});
+    if (c.grow != 0) item(p, t).grow = c.grow;
+    if (c.shrink != 0) item(p, t).shrink = c.shrink;
+    std::uint32_t square = 0;
+    if (c.square) square = p.path(row, et::unit_square());
+    ir::Diagnostics d;
+    const auto l = build(p, d);
+    ASSERT_TRUE(l) << c.name << "\n" << et::messages(d);
+    const S::LayoutBox& b = *l->of(t).at(0);
+    const S::TypesetResult& r = *l->typeset(t);
+    EXPECT_NEAR(b.min()->x(), -c.row / 2, 1e-5) << c.name << ": at the row's start";
+    EXPECT_NEAR(b.max()->x() - b.min()->x(), c.box, 1e-5) << c.name;
+    EXPECT_TRUE(set_alone_at(*l, t, source, 1, leaf_wrap(b, 1), false)) << c.name << ": set at its box's width";
+    EXPECT_NEAR(r.width(), 7.169, 1e-5) << c.name << ": its longest line is the word";
+    EXPECT_NEAR(b.max()->y() - b.min()->y(), r.height() + r.depth(), 1e-5) << c.name << ": as tall as its lines";
+    expect_at_top_left(b, r, 1, c.name);
+    if (c.square) EXPECT_NEAR(l->of(square).at(0)->min()->x(), b.max()->x(), 1e-5) << c.name;
   }
 }
 
@@ -661,9 +717,9 @@ TEST(LayoutText, ATextInAOneFrGridTrackStaysOnItsOneLine) {
 }
 
 // PINS A LAYOUT LIBRARY DEFECT (K3's class 3), today's numbers; when K3's patch is merged, turn
-// the Start and Center cases to the cure's numbers below and remove this paragraph.
+// the Start, Center and End cases to the cure's numbers below and remove this paragraph.
 //
-// A grid with one Fixed column track of 2, its items justified (Start or Center, so not
+// A grid with one Fixed column track of 2, its items justified (Start, Center or End, so not
 // stretched across the track), holding a column Flex that stretches a text of size 1 (a unit is
 // the text's em), then a square in the next row. The text's longest word is 7.169 wide, so the
 // column ends up 7.169 wide, wider than its track. The library sizes the row from the column laid
@@ -688,6 +744,8 @@ TEST(LayoutText, AColumnJustifiedInANarrowerGridTrackKeepsTheHeightTheTrackGaveI
       {"Start", S::FlexAlign::Start, false, {-1, 6.169, -0.816, 2.816}, {-3.5845, 3.5845, -1.816, 1.816},
        {-1, 1, -2.816, -0.816}, 1.666},
       {"Center", S::FlexAlign::Center, false, {-3.5845, 3.5845, -0.816, 2.816}, {-3.5845, 3.5845, -1.816, 1.816},
+       {-1, 1, -2.816, -0.816}, 1.666},
+      {"End", S::FlexAlign::End, false, {-6.169, 1, -0.816, 2.816}, {-3.5845, 3.5845, -1.816, 1.816},
        {-1, 1, -2.816, -0.816}, 1.666},
       {"Stretch", S::FlexAlign::Stretch, false, {-1, 1, -0.816, 2.816}, {-1, 1, -1.816, 1.816},
        {-1, 1, -2.816, -0.816}, 3.632},
