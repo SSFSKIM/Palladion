@@ -26,16 +26,12 @@ node's parent space) and which the evaluator interpolates by `morph_progress`:
   `opacity` is not the constant 1 (a fade cut short), the morph node's `opacity` runs
   from the source's at the start (captured) to the target's, on the same alpha. Where
   both are 1, nothing more is written.
-- **The node** is made at the hand-over (`_prepare`, where the subjects' families are
+- **The node** is made at the hand-over (`_set_up`, where the subjects' families are
   walked), once per place on the timeline (a copy makes its own) and re-pointed at each
   hand-over, keyed `<key>.morph` under the animation's `key=` (Z4's `child_key`); its
-  interval is the animation's, given when its clip is written. Its stroke's join, cap
+  interval is the animation's own (`_write_clips`), a lagged group's member's at its lag. Its stroke's join, cap
   and miter limit and its fill rule are the source's (the bake carries colours,
   opacities and width only).
-
-A `ReplacementTransform` cannot be a member of a lagged group yet (`AnimationGroup`,
-`LaggedStart`): its morph node needs the interval its clips span, which the kernel does
-not give a member.
 
 Single paths only: a source or target with members of their own is Manim's family
 alignment (`Transform` pairs the two families' members), which is M3's.
@@ -50,18 +46,12 @@ from palladion.core import Morph
 from palladion.mobject.handle import Mobject, family_nodes
 from palladion.rate import smooth
 from palladion.theme.constants import OUT
-from palladion.timeline.animation import Animation, Change, _handles_only
+from palladion.timeline.animation import Change, _handles_only
 
 
 def child_key(key: str | None, role: str) -> str | None:
     """The key of a node an animation keyed `key` makes (Z4's `child_key`)."""
     return None if key is None else f"{key}.{role}"
-
-
-def _kernel_replaces() -> bool:
-    """Whether the timeline's kernel puts a handle in another's paint slot at an
-    animation's start (`Animation.replaces`, V3)."""
-    return "replaces" in vars(Animation)
 
 
 def _arc_about_out(path_arc, axis, what: str) -> float:
@@ -87,10 +77,6 @@ def _one_path(handle, role: str, what: str):
                                   "another (Manim's family alignment of the two) is not available yet: morph single "
                                   "paths")
     return handle.node
-
-
-class KernelLacksReplaces(NotImplementedError):
-    """The kernel cannot put a morph node in its source's paint slot at the start."""
 
 
 class ReplacementTransform(ManimAnimation):
@@ -128,16 +114,13 @@ class ReplacementTransform(ManimAnimation):
         self.path_arc, self.path_arc_axis = path_arc, path_arc_axis
         self._arc = _arc_about_out(path_arc, path_arc_axis, what)
         self.morph: Mobject | None = None  # the morph node's handle, made at the hand-over
+        self._writes_opacity = True  # whether its changes write the morph node's opacity (`changes`)
 
     # -- the hand-over ---------------------------------------------------------------
-    def _prepare(self) -> None:
+    def _set_up(self) -> None:
         what = type(self).__name__
         source = _one_path(self.mobject, "source", what)
         target = _one_path(self.target_mobject, "target", what)
-        if not _kernel_replaces():
-            raise KernelLacksReplaces(f"{what}: the kernel cannot put the morph node in its source's paint slot at the "
-                                      "animation's start, nor take the source off screen there (V3's "
-                                      "`Animation.replaces`, not on this base)")
         if self.morph is None:
             self.morph = Mobject(Morph(source, target, during=None, path_arc=self._arc))
         node = self.morph.node
@@ -154,21 +137,26 @@ class ReplacementTransform(ManimAnimation):
         return new
 
     def _check(self, compiler) -> None:
-        """After emission (V3's coming kernel asks it): a writer of either end's node
-        opacity that overlaps the morph is refused. The morph reads the source's opacity
-        at its start and the target's at its end, and what a writer beside it leaves in
-        between is not what Manim draws."""
-        writers, before = getattr(compiler, "writers", None), getattr(compiler, "before", None)
-        if writers is None or before is None:  # a kernel without them does not ask this
-            return
+        """After emission: a writer of either end's node opacity that overlaps the morph
+        is refused. The morph reads the source's opacity at its start and the target's at
+        its end, and what a writer beside it leaves in between is not what Manim draws.
+        And where the morph wrote no opacity (both ends at 1 as far as the clips written
+        before it said, `_opaque`), a writer the timeline orders before it, written after
+        it, is refused too: the morph took that end to be at 1."""
         for role, handle in (("source", self.mobject), ("target", self.target_mobject)):
-            for w in writers(handle.node, "opacity"):
-                if w is self or before(w, self) or before(self, w):
+            for w in compiler.writers(handle.node, "opacity"):
+                if w is self or compiler.before(self, w):
                     continue
-                raise NotImplementedError(
-                    f"{type(self).__name__} at {self.site[0]}:{self.site[1]}: {type(w).__name__} changes its "
-                    f"{role}'s opacity while it plays; a morph's opacity changing during it is not supported yet. "
-                    "Fade before the morph, or fade the result after it")
+                if not compiler.before(w, self):
+                    raise NotImplementedError(
+                        f"{type(self).__name__} at {self.site[0]}:{self.site[1]}: {type(w).__name__} changes its "
+                        f"{role}'s opacity while it plays; a morph's opacity changing during it is not supported yet. "
+                        "Fade before the morph, or fade the result after it")
+                if not self._writes_opacity:
+                    raise NotImplementedError(
+                        f"{type(self).__name__} at {self.site[0]}:{self.site[1]}: {type(w).__name__} changes its "
+                        f"{role}'s opacity before it and is written after it on the timeline, so the morph took that "
+                        "opacity to be 1: write the fade before the morph in the timeline's order")
 
     def _handles(self) -> list:
         return [*self.mobjects, self.target_mobject, *([self.morph] if self.morph is not None else [])]
@@ -187,17 +175,18 @@ class ReplacementTransform(ManimAnimation):
         return [self.morph]
 
     # -- change (AD7, AD8) -----------------------------------------------------------
-    def emit(self, compiler, interval) -> None:
-        if self.morph is None:  # a kernel that does not ask `_prepare` at the hand-over
-            self._prepare()
+    def _write_clips(self, compiler, interval) -> None:
+        """The morph node's bake spans the animation's own interval (a lagged group's
+        member's included: the compile gives it one, at its lag)."""
         self.morph.node.during = interval
-        super().emit(compiler, interval)
 
     def changes(self) -> list[Change]:
+        self._ready()
         node = self.morph.node
         out = [Change(node, "morph_progress", lambda p, cur: (self.alpha(p),))]
         source, target = node.source, node.target
-        if not (_opaque(source) and _opaque(target)):
+        self._writes_opacity = not (_opaque(source) and _opaque(target))
+        if self._writes_opacity:
             start = source.read("opacity", captured=True)  # the source's at the start
             end = target.read("opacity")  # the target's, held from the left limit of the end
 
@@ -211,8 +200,8 @@ class ReplacementTransform(ManimAnimation):
 
 def _opaque(node) -> bool:
     """Whether `node`'s own opacity is the constant 1 as far as the compile has written:
-    its authored base 1 and no clip of it (a fade). A clip a later leaf writes is not yet
-    seen (V3's `may_change_during` will say)."""
+    its authored base 1 and no clip of it (a fade). A writer beside the morph, or one
+    before it written after it, is refused at the check (`ReplacementTransform._check`)."""
     base = node.base("opacity")
     return isinstance(base, (int, float)) and base == 1 and not any(c.prop.name == "opacity" for c in node._clips)
 
