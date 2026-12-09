@@ -38,6 +38,9 @@ ParameterBlock<CardParams> gCard;
 
 static const float kSlugGridArea = 64.0;  // slugPixelCoverage: n = ceil(sqrt(this / glyph pixels))
 
+// [ForceInline] on what a tile fragment computes: Slang inlines it, so no call of it is left for the
+// Metal compiler to keep, and the tile variant shades at pixel rate (tier1_tile.slang, "Inlining").
+[ForceInline]
 uint slugRootCode(float y1, float y2, float y3) {
     uint i1 = asuint(y1) >> 31U;
     uint i2 = asuint(y2) >> 30U;
@@ -52,8 +55,10 @@ uint slugRootCode(float y1, float y2, float y3) {
 // scale of the path's units (Slug's reference compares a with 1/65536 in em units). A line's root
 // is p1 / (2 b1); where b1 is 0 the line lies along the ray (a = 0 and b2 = 0 with it: its root
 // code is 0) and t = 0 stands in.
+[ForceInline]
 bool slugLinear(float a, float b1, float b2) { return abs(a) <= (1.0 / 65536.0) * max(abs(b1), abs(b2)); }
 
+[ForceInline]
 float2 slugSolveHoriz(float4 p12, float2 p3) {
     float2 a = p12.xy - p12.zw * 2.0 + p3;
     float2 b = p12.xy - p12.zw;
@@ -70,6 +75,7 @@ float2 slugSolveHoriz(float4 p12, float2 p3) {
     return float2((a.x * t1 - b.x * 2.0) * t1 + p12.x, (a.x * t2 - b.x * 2.0) * t2 + p12.x);
 }
 
+[ForceInline]
 float2 slugSolveVert(float4 p12, float2 p3) {
     float2 a = p12.xy - p12.zw * 2.0 + p3;
     float2 b = p12.xy - p12.zw;
@@ -87,6 +93,7 @@ float2 slugSolveVert(float4 p12, float2 p3) {
 }
 
 // Coverage of glyph g at path-local point rc, a pixel spanning unitsPerPixel path units.
+[ForceInline]
 float slugCoverage(CardGlyph g, float2 rc, float2 unitsPerPixel) {
     float2 pixelsPerUnit = 1.0 / unitsPerPixel;
     int2 bandMax = int2(int(g.loc.w) - 1, int(g.loc.z) - 1);
@@ -180,6 +187,7 @@ CardVSOut vsCard(uint vid : SV_VulkanVertexID) {
 // sub-pixels divide it by about n^2 (measured on the GPU test's text, frame_gpu_test.cpp). n holds
 // the mean under FD15's 0.01 down to text of about 8 pixels a glyph, and is 1 for glyphs over about
 // 64 pixels, so a glyph costs at most about what one of 64 pixels does. d: ddx(local), ddy(local).
+[ForceInline]
 float slugPixelCoverage(CardGlyph g, float2 local, float4 d) {
     float2 upp = abs(d.xy) + abs(d.zw);
     float2 extent = g.xfe.zw / max(upp, float2(1e-30, 1e-30));  // the curves' bounds, in pixels (not the padded quad)
@@ -199,6 +207,7 @@ float slugPixelCoverage(CardGlyph g, float2 local, float4 d) {
 // GPU's derivatives are wrong inside a non-inlined callee of a per-sample fragment function). A
 // glyph whose path-to-card map mirrors (negative determinant) has its quad wound the other way, so
 // the rasteriser's facing is turned back to the card's before lighting.
+[ForceInline]
 float4 cardColour(uint gi, float2 local, float4 d, float3 world, bool front) {
     CardGlyph g = gCard.glyphs[gi];
     float a = g.color.a * slugPixelCoverage(g, local, d);
@@ -213,4 +222,5 @@ float4 cardColour(uint gi, float2 local, float4 d, float3 world, bool front) {
 // them (halves), is not zero. A layer whose alpha rounds to zero still adds its radiance (a faint card
 // of high radiance). Both variants decide by this, at this precision; whether the layer is an entity
 // (FD5) is decided by its stored alpha alone, when the list is composited (tier1_list.slang's under).
+[ForceInline]
 bool cardLayerKept(float4 c) { return ((f2h(c.r) | f2h(c.g) | f2h(c.b) | f2h(c.a)) & 0x7fffu) != 0u; }

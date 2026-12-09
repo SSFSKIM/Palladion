@@ -5,6 +5,9 @@
 // highlight reaches it, and an infinity would turn the resolve's S / W into NaN.
 #pragma once
 
+// [ForceInline] on what a tile fragment computes: Slang inlines it, so no call of it is left for the
+// Metal compiler to keep, and the tile variant shades at pixel rate (tier1_tile.slang, "Inlining").
+[ForceInline]
 uint f2h(float f) {
     uint x = asuint(min(abs(f), 65504.0)) | (asuint(f) & 0x80000000u);
     uint sign = (x >> 16) & 0x8000u;
@@ -38,5 +41,6 @@ float roundHalf(float x) { return h2f(f2h(x)); }
 float3 roundHalf3(float3 v) { return float3(roundHalf(v.x), roundHalf(v.y), roundHalf(v.z)); }
 float4 roundHalf4(float4 v) { return float4(roundHalf(v.x), roundHalf(v.y), roundHalf(v.z), roundHalf(v.w)); }
 
+[ForceInline]
 uint packHalf2(float a, float b) { return f2h(a) | (f2h(b) << 16); }
 float2 unpackHalf2(uint w) { return float2(h2f(w & 0xFFFFu), h2f(w >> 16)); }

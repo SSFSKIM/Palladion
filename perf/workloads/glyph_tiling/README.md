@@ -44,3 +44,26 @@ These are timings in milliseconds on `palladion-l4`, a release build. "Build" is
 | | 7143 glyph | 42 MB | 1627 | 881 | 271 / 16 / refused¹ | |
 
 ¹ Tier 0 refuses a frame with more than 65,536 visible draws, the strip format's paint index. This ceiling is inherited by `C2`.
+
+### Hidden glyphs (C3 `V6`'s numbers that follow a value)
+
+These rows were measured by `V6`'s executor, using the `PLD_GLYPH_CANDIDATES` and `PLD_GLYPH_STEPS` variant of `GlyphCost.DISABLED_ManyEquations`. That variant is `V6`'s and is committed here by `V2`.
+
+- **Scene:** 69 equations, glyph form: 966 glyph nodes.
+- **Setup:** release build on `palladion-l4`, under the measurement lock, two repetitions.
+- **The cases:**
+  - **constant:** every glyph drawing, with constant properties.
+  - **expressions:** every glyph drawing, with `Visible` and `Translation` as expressions of Time.
+  - **one in seven:** the same expressions, with `j mod 10 = 0` drawing, which is 2 of each equation's 14 items, or 138 draws.
+- **Timings:** snapshot per frame, median of 5, in milliseconds, at 1 and at 8 shutter steps.
+
+**These rows are indicative only.** The load average was 8 to 10 during the run. The 686-equation rows (10,291 nodes) were not stable under that load and are left out.
+
+| Date, load (1 min) | Case | Draws | Snapshot, 1 step | Snapshot, 8 steps |
+|---|---|---|---|---|
+| 2026-12-07, 8–10 | constant | 966 | 2.0 | 8.9–9.0 |
+| | expressions | 966 | 2.7–2.8 | 11.0–11.4 |
+| | one in seven | 138 | 2.1–2.4 | 6.0–6.5 |
+
+**Reading.** A hidden node still pays its property evaluation, transform and bounds. Emitting no draw saves the snapshot's draw work, roughly half the per-node cost at 8 steps in these rows. At 1 step it saves little.
+

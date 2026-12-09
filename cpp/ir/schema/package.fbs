@@ -453,6 +453,13 @@ table Clip {
   blend:ClipBlend (id: 2);
   content:ClipContent (id: 4);
   provenance:Provenance (id: 5, non_semantic);
+  /// When true, the clip does not hold: from its end the property takes what it would
+  /// take if the clip were absent (an earlier clip's hold or the base; on the additive
+  /// layer, nothing added), and a released clip is never a predecessor (a FromCurrent,
+  /// a Spring's start, and a ProgressClip's state parameters resolve past
+  /// it). Spans are half-open, so at its end the clip is already absent, for evaluation,
+  /// captures and left-limit reads alike. A zero-length released clip is refused.
+  release:bool (id: 6);
 }
 
 /// The clips of one (node, property), over the property's base value.
