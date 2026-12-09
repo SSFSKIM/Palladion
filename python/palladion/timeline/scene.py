@@ -412,5 +412,5 @@ def _restructured(handles: list, gone: set, on_owner=None) -> list:
                 on_owner(h)
             out.append(h)
         else:
-            out.extend(_restructured(h.submobjects, gone, on_owner))
+            out.extend(_restructured(h._submobjects, gone, on_owner))
     return out
