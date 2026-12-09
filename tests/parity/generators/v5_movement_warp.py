@@ -47,6 +47,13 @@ CASES = [
     case("a bend of a group about an edge: dropped too", 30, GROUP, "bend",
          {"run_time": 1, "apply_function_kwargs": {"about_edge": [-1.0, 1.0, 0.0]}}),
     case("a bend of a square moved and turned before it", 30, MOVED, "bend", {"run_time": 1}),
+    # Two homotopies as members of a lagged group: each warps on its member's own clock.
+    dict(name="two homotopies in one AnimationGroup under a lag", frames=45, play="f", watch=["a", "b"],
+         add=["a", "b"], extra=namespace(),
+         steps=GROUP + [["new", "h1", "homotopy_bend"], ["new", "h2", "homotopy_swirl"],
+                        ["new", "ha", "Homotopy", "$h1", "$a", {"run_time": 1}],
+                        ["new", "hb", "Homotopy", "$h2", "$b", {"run_time": 1}],
+                        ["new", "f", "AnimationGroup", "$ha", "$hb", {"lag_ratio": 0.5}]]),
 ]
 
 if __name__ == "__main__":
