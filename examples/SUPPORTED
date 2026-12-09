@@ -4,3 +4,5 @@
 # (tools/lib/run_examples.py: raw frames stay on the host).
 # Children add lines; K0 owns the job that walks this list.
 foundation_seams --size 640x360  # K9.b's fixture, small: its 1696 frames at 1080p are G4's by-hand run
+expr_surface --size 640x360  # K9.c: the 3D ExprIR surface (G7)
+vertex_form --size 640x360  # K9.c: the 2D pre-calculus scene (G7)

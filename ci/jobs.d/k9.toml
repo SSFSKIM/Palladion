@@ -23,6 +23,16 @@ groups = ["premerge"]
 timeout = 40
 
 [[job]]
+# K9's member of xbackend (FD15): the frames `replay` left for each scene, Metal (the mini)
+# against Vulkan (the L4), every pixel within one code for a 2D-only frame and `xbackend-3d` for
+# a frame with Tier-1 content (examples/tools/examples_xbackend.py).
+name = "examples-xbackend"
+hosts = ["cross"]
+consumes = [{ job = "replay", hosts = ["mac", "l4"] }]
+run = 'cmake --preset release > /dev/null && cmake --build --preset release --target pld-compare > /dev/null && python3 examples/tools/examples_xbackend.py "$PALLADION_GATE_INPUTS/replay/mac/replay" "$PALLADION_GATE_INPUTS/replay/l4/replay" --out "$PALLADION_ARTIFACTS/examples-xbackend"'
+groups = ["xbackend", "premerge"]
+
+[[job]]
 # FD15's decode-and-compare on scenes (G4), K9's entry of encode-check: every scene of
 # examples/SUPPORTED encoded by the daemon with no frame cache, under the backend's validation:
 # the hardware stream on the zero-copy path (no frame byte read on the CPU) decoded and judged
