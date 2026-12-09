@@ -88,8 +88,9 @@ requirements and never relaxes a plan.
     builds at once each take ten times as long. One build or test run per checkout at a time:
     ninja does not lock a build directory, and a remote run outlives a local command that timed
     out or was stopped, so look for processes under your checkout first and wait for them or
-    stop them by pid. Never stop processes by a pattern that lacks your own checkout's path
-    (`pkill -f` on a command name matches every session's).
+    stop them by pid. Never stop processes or delete files by a pattern that does not name your
+    own checkout or directory: `pkill -f` on a command name, or `rm -rf /dev/shm/tmp*`, reaches
+    every session's.
 
 ## Gate
 
