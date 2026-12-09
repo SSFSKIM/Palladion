@@ -530,13 +530,11 @@ TEST(LayoutText, AnUprightTextGivenAWidthOfZeroBreaksAtEveryOpportunity) {
   EXPECT_GT(lines(*l->typeset(t), "Every word alone", kEm), 2.5) << "three words, three lines";
 }
 
-// WAITING FOR THE LAYOUT LIBRARY'S FIX (K3: a text set at exactly its own unwrapped width can
-// break again; the fix's rule, the measure and the final setting through one function: a line fits
-// a wrap width it exceeds by at most 1e-4 of the text's em, or 2e-7 of the width where that is
-// more, so a text set again at a width it reported keeps its lines). Disabled until the library
-// head that holds it is merged; enable it then, and it must pass. On 07d12bf3 it fails:
-// "word word word word word" unwrapped is one line 12.042 em wide, and set in a block that wide
-// it breaks into two.
+// Holds by the layout library's rule (K3), the measure and the final setting through one
+// function: a line fits a wrap width it exceeds by at most 1e-4 of the text's em, or 2e-7 of the
+// width where that is more, so a text set again at a width it reported keeps its lines. Before
+// that rule "word word word word word", one line 12.042 em wide unwrapped, broke into two when
+// set in a block that wide.
 //
 // A short text of several words in a column whose `width` is comfortably wider than it (so a
 // width reaches it and it is a leaf), nothing stated on the item, a square below. CSS's answer:
@@ -544,7 +542,7 @@ TEST(LayoutText, AnUprightTextGivenAWidthOfZeroBreaksAtEveryOpportunity) {
 // min(max-content, available), its one line; the text set at that width is that one line; the box
 // is as wide as the line and as tall as its height and depth, and the square sits directly below.
 // The result depends on the rounding of the width, so several texts and font sizes are tried.
-TEST(LayoutText, DISABLED_AShortTextInAWideColumnStaysOnOneLine) {
+TEST(LayoutText, AShortTextInAWideColumnStaysOnOneLine) {
   for (const S::FlexAlign align : {S::FlexAlign::Center, S::FlexAlign::Start})
     for (const std::string source : {"word word word word word", "A label of a few words", "Some short words here",
                                      "Five words on one line"})
