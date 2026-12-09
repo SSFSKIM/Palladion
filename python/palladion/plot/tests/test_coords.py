@@ -162,10 +162,18 @@ def test_every_class_builds_a_package(pld_ir_build) -> None:
     assert p.returncode == 0, p.stderr
 
 
-def test_a_string_label_waits_for_v6s_tex() -> None:
+def test_a_string_label_is_a_tex_once_v6s_tex_is_there() -> None:
+    from palladion import vocabulary
+
     line = NumberLine(x_range=[-2, 2, 1])
-    with pytest.raises(NotImplementedError, match="Tex, which waits for V6"):
-        line.add_labels({1: "one"})
+    Tex = getattr(vocabulary, "Tex", None)
+    if Tex is None:
+        with pytest.raises(NotImplementedError, match="Tex, which waits for V6"):
+            line.add_labels({1: "one"})
+    else:
+        with using_measure_provider(BOXES):
+            line.add_labels({1: "one"})
+        assert isinstance(line.labels[0], Tex) and line.labels[0].tex_string == "one"
     with using_measure_provider(BOXES):
         line.add_labels({1: "one"}, label_constructor=Text)
     assert line.labels[0].node.source == "one"
