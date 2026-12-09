@@ -1,14 +1,16 @@
 """tools/gate over "ssh": the remote path end to end, with ssh and rsync replaced by
 stand-ins (fake_remote/) for which the remote machine is this one at a temporary $HOME."""
 
+import contextlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 from pathlib import Path
 
 import pytest
-from conftest import write
+from conftest import run_group, write
 
 FAKES = Path(__file__).resolve().parent / "fake_remote"
 HOSTS = """
@@ -38,8 +40,8 @@ def remote(checkout, tmp_path):
 
 def run(checkout, tmp_path, env, *names, **extra):
     rd = tmp_path / "run"
-    r = subprocess.run([str(checkout / "tools/gate"), "run", *names, "--as", "c", "--run-dir", str(rd)],
-                       cwd=checkout, env={**env, **extra}, capture_output=True, text=True, timeout=300)
+    r = run_group([str(checkout / "tools/gate"), "run", *names, "--as", "c", "--run-dir", str(rd)],
+                  cwd=checkout, env={**env, **extra})
     summary = json.loads((rd / "summary.json").read_text()) if (rd / "summary.json").exists() else {"nodes": []}
     return r, {(n["job"], n["host"]): (n["status"], n["reason"]) for n in summary["nodes"]}, rd
 
@@ -114,5 +116,23 @@ def test_the_runs_own_syncs_pass_under_its_hold_and_the_hold_ends_with_it(remote
     assert status[("x", "r")][0] == "pass", r.stdout + r.stderr
     lock = home / ".local/share/palladion-gate/live/wt.lock"
     assert lock.read_text().split()[0] == "run" and lock.read_text().split()[2:] == ["fakehost"]
-    r = subprocess.run([str(checkout / "tools/on"), "r", "true"], cwd=checkout, env=env, capture_output=True, text=True)
+    r = run_group([str(checkout / "tools/on"), "r", "true"], cwd=checkout, env=env)
     assert r.returncode == 0, r.stderr  # free once the run ended
+
+
+def test_a_run_whose_reader_goes_away_still_ends(remote, tmp_path):
+    """A run printing to a reader that went away (the test or terminal that started it was
+    killed) ends: the worker the broken pipe stops fails its machine's nodes, so the consumer's
+    worker does not wait on them for ever."""
+    checkout, _, env, _ = remote
+    write(checkout, "ci/jobs.d/k0.toml", JOBS.replace("run = 'echo made", "run = 'sleep 2; echo made"))
+    p = subprocess.Popen([str(checkout / "tools/gate"), "run", "consumer", "same-host", "--as", "c",
+                          "--run-dir", str(tmp_path / "run")], cwd=checkout, env=env,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        assert p.stdout.readline().startswith(b"gate: run ")
+        p.stdout.close()  # before any node reports
+        assert p.wait(timeout=120) != 0
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(p.pid, signal.SIGKILL)

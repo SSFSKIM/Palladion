@@ -3,9 +3,10 @@
 import json
 import os
 import subprocess
+import time
 
 import pytest
-from conftest import REPO, sh, write
+from conftest import REPO, run_group, sh, write
 
 HOSTS = """
 [host.a]
@@ -20,8 +21,7 @@ description = "where comparisons run"
 def gate(root, *args, check=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith("PALLADION_GATE")}
     env["PALLADION_GATE_SLOTS_DIR"] = str(root / ".slots")  # never wait on the machine's real slots
-    return subprocess.run([str(root / "tools/gate"), *args], cwd=root, capture_output=True, text=True, env=env,
-                          check=check)
+    return run_group([str(root / "tools/gate"), *args], cwd=root, env=env, check=check)
 
 
 def run(root, tmp_path, *args):
@@ -443,3 +443,17 @@ def test_a_stopped_run_kills_its_transfers_in_flight():
     gate_mod.stop_in_flight()
     t.join(10)
     assert not t.is_alive() and out["r"].returncode != 0 and time.time() - t0 < 10
+
+
+def test_a_tool_under_test_leaves_nothing_of_its_group_behind(tmp_path):
+    pid_file = tmp_path / "pid"
+    with pytest.raises(subprocess.TimeoutExpired):
+        run_group(["bash", "-c", f'sleep 60 & echo $! > "{pid_file}"; wait'], timeout=2)
+    pid = int(pid_file.read_text())
+    for _ in range(100):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"the tool's child {pid} outlived its call")
