@@ -65,10 +65,11 @@ from .numbers import DecimalNumber, Integer
 BRACKET_HEIGHT = 0.5977
 
 
-def key_for(constructor, key: str | None, *args, **kwargs) -> dict:
+def key_for(constructor, key: str | None, /, *args, **kwargs) -> dict:
     """`{"key": key}` when `constructor`'s signature binds the call it is for (`args` and
     `kwargs`, what the call site will pass) together with `key=key`, else nothing (Z4: a
-    piece is keyed when it is made, or not at all). A converter whose positional parameter
+    piece is keyed when it is made, or not at all); an author's own `key` among `kwargs`
+    is the call site's to pass, so nothing is generated. A converter whose positional parameter
     is named `key` is so given its item and no key. Recorded, not handled: a callable whose
     signature reads `(*args, **kwargs)` but refuses keywords (`operator.itemgetter`) is
     given the key and raises; nothing retries after a `TypeError`."""
@@ -83,6 +84,29 @@ def key_for(constructor, key: str | None, *args, **kwargs) -> dict:
     except TypeError:
         return {}
     return {"key": key}
+
+
+_NONE = object()  # an entry that had no `background_rectangle`
+
+
+def add_backgrounds(entries, **kwargs) -> None:
+    """Each entry's `add_background_rectangle(**kwargs)`, all or none: when an entry
+    refuses, the entries done before it are put back as they were (the rectangle taken
+    out, `background_rectangle` as it was) and the refusal is raised unchanged."""
+    done = []
+    try:
+        for mob in entries:
+            had = mob.__dict__.get("background_rectangle", _NONE)
+            mob.add_background_rectangle(**kwargs)
+            done.append((mob, had))
+    except BaseException:
+        for mob, had in reversed(done):
+            mob.remove(mob.background_rectangle)
+            if had is _NONE:
+                del mob.background_rectangle
+            else:
+                mob.background_rectangle = had
+        raise
 
 
 class KeyedGroup(VGroup):
@@ -222,8 +246,8 @@ class Matrix(KeyedGroup):
         return self
 
     def add_background_to_entries(self):
-        for mob in self.get_entries():
-            mob.add_background_rectangle()
+        """Manim's, all or none: an entry refusing leaves every entry as it was."""
+        add_backgrounds(self.get_entries())
         return self
 
     def get_mob_matrix(self) -> list[list]:

@@ -132,6 +132,24 @@ def test_a_brace_labels_edits_are_where_manims_are_relative_to_it_under_any_plac
     assert b.label in b.submobjects
 
 
+def test_an_authors_explicit_key_is_passed_once_and_wins(boxes) -> None:
+    assert Matrix([["a"]], element_to_mobject_config={"key": "a"}, key="m").get_entries()[0].key == "a"
+    b = BraceLabel(Square(), "x", key="B")
+    b.change_label("y", key="mine")
+    assert b.label.key == "mine"
+
+
+def test_add_background_to_entries_refused_by_one_entry_leaves_every_entry_as_it_was(boxes) -> None:
+    from palladion.text import Text
+
+    m = MobjectMatrix([[Square(), Text("b")]])
+    a, b = m.get_entries()
+    with pytest.raises(NotImplementedError, match="add_background_rectangle"):
+        m.add_background_to_entries()
+    assert (list(a._submobjects), list(b._submobjects)) == ([], [])
+    assert not hasattr(a, "background_rectangle") and not hasattr(b, "background_rectangle")
+
+
 def test_each_replaced_label_has_its_own_key(boxes) -> None:
     b = BraceLabel(Square(), "x", key="B")
     first = b.label

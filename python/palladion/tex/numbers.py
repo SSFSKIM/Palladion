@@ -103,7 +103,8 @@ def _text(p) -> str:
 
 
 class DecimalNumber(SingleStringMathTex):
-    """Manim's `DecimalNumber`: a number shown with `num_decimal_places` places."""
+    """Manim's `DecimalNumber`: a number shown with `num_decimal_places` places. One made
+    with `include_background_rectangle=True` refuses `set_value`: make a new number instead."""
 
     _PARTS = True
 
@@ -271,7 +272,8 @@ class DecimalNumber(SingleStringMathTex):
         an owner or another equation holding an old glyph or part (`VGroup(d[0])`,
         `InWorld(d, d[0][0])`) is refused before anything changes; take it out first. A
         selection by TeX or by term is not replaced: wherever it is held, it selects
-        again in the new value (and holds nothing where the new value has no match).
+        again in the new value (and holds nothing where the new value has no match), and
+        a list already taken from its `submobjects` holds what it selects.
 
         Everything that can fail is checked before its one change of the tree, on the
         new parts while they are detached; the change of the tree is then made at once.
@@ -310,6 +312,10 @@ class DecimalNumber(SingleStringMathTex):
             _restore(saved)
             self._fresh_revision(old, old + 2)
             raise
+        for ref in list(self._registry().refs.values()):
+            sel = ref()
+            if sel is not None and sel._requery is not None and "_members_view" in sel.__dict__:
+                sel._submobjects  # selects again now, so a list taken from its submobjects follows
         return self
 
     def _fresh_revision(self, old: int, fresh: int) -> None:

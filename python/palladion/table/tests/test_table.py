@@ -75,6 +75,35 @@ def test_a_table_keys_what_it_makes_and_keeps_the_authors_keys() -> None:
     assert [m.key for m in MobjectTable(squares, key="m").get_entries()] == ["mine", None]
 
 
+def test_an_authors_explicit_key_is_passed_once_and_wins() -> None:
+    """An author's `key` in the converter's config or `add_highlighted_cell`'s keywords is
+    the made piece's, in place of the one the table would derive."""
+    t = MathTable([["a"]], element_to_mobject_config={"key": "a"}, key="t")
+    assert t.get_entries()[0].key == "a"
+    assert MathTable([["a"]], element_to_mobject_config={"key": "a"}).get_entries()[0].key == "a"
+    m = MobjectTable([[Square()]], key="m").add_highlighted_cell((1, 1), key="h")
+    assert m.submobjects[0].key == "h" and m.get_entries((1, 1)).background_rectangle is m.submobjects[0]
+    assert MobjectTable([[Square()]]).add_highlighted_cell((1, 1), key="h").submobjects[0].key == "h"
+
+
+def test_add_background_to_entries_refused_by_one_entry_leaves_every_entry_as_it_was() -> None:
+    """The kernel's refusal of one entry is raised unchanged, and the entries before it
+    lose the rectangle they were given: no member, no `background_rectangle`."""
+    t = MobjectTable([[Square(), Text("b")]])
+    a, b = t.get_entries()
+    before = [list(e._submobjects) for e in (a, b)]
+    with pytest.raises(NotImplementedError, match="add_background_rectangle"):
+        t.add_background_to_entries()
+    assert [list(e._submobjects) for e in (a, b)] == before
+    assert not hasattr(a, "background_rectangle") and not hasattr(b, "background_rectangle")
+    kept = MobjectTable([[Square(), Text("b")]])
+    first = kept.get_entries()[0]
+    rect = first.add_background_rectangle().background_rectangle
+    with pytest.raises(NotImplementedError):
+        kept.add_background_to_entries()
+    assert first.background_rectangle is rect and list(first._submobjects) == [rect]
+
+
 def test_a_converter_is_given_the_entry_key_only_when_it_takes_one() -> None:
     """D: keys are given at construction or not at all. A converter whose signature takes
     `key` (by name or `**kwargs`) is passed the entry's derived key, so what it makes keys

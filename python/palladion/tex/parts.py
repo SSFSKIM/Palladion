@@ -174,7 +174,19 @@ class TexSelection(VGroup):
             # walk resolves it in a nested call, and this call then stores the same members.
             members = self._equation._select(self)
             self.__dict__["_members"], self.__dict__["_lazy"] = members, False
+            self._sync_members_view()  # a list taken from `submobjects` holds them too
         return self.__dict__["_members"]
+
+    @property
+    def submobjects(self) -> list:
+        """The kernel's bound list, read after the members: after a change of the
+        equation's source it holds what the selection selects now (or the read raises)."""
+        self._submobjects
+        return super().submobjects
+
+    @submobjects.setter
+    def submobjects(self, value) -> None:
+        VGroup.submobjects.fset(self, value)
 
     @_submobjects.setter
     def _submobjects(self, members) -> None:

@@ -69,7 +69,7 @@ from palladion.geometry.polygram import Polygon
 from palladion.geometry.shape_matchers import BackgroundRectangle
 from palladion.mobject import VGroup, VMobject
 from palladion.tex import DecimalNumber, Integer, MathTex
-from palladion.tex.matrix import KeyedGroup, key_for
+from palladion.tex.matrix import KeyedGroup, add_backgrounds, key_for
 from palladion.mobject.membership import add_as_drawn, owner_of
 from palladion.tex.members_frame import MembersFrame, node_handles
 from palladion.text import Text
@@ -274,8 +274,8 @@ class Table(KeyedGroup):
         return label_group
 
     def add_background_to_entries(self, color=BLACK):
-        for mob in self.get_entries():
-            mob.add_background_rectangle(color=as_color(color))
+        """Manim's, all or none: an entry refusing leaves every entry as it was."""
+        add_backgrounds(self.get_entries(), color=as_color(color))
         return self
 
     def get_cell(self, pos=(1, 1), **kwargs) -> Polygon:

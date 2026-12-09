@@ -290,6 +290,32 @@ def test_a_selection_follows_the_value(fake) -> None:
         list(part)
 
 
+def test_every_read_of_a_selection_agrees_after_set_value(fake) -> None:
+    """`len`, `submobjects` and a list taken from `submobjects` before the change all hold
+    what the selection selects in the new value."""
+    d = Integer(12)
+    s = d.select_tex("1")
+    members = s.submobjects
+    assert len(s) == len(s.submobjects) == len(members) == 1
+    d.set_value(34)
+    assert len(s) == 0 and s.submobjects == [] and members == []
+    d.set_value(31)
+    assert list(s) == s.submobjects == members == [d[1][0]]
+
+
+def test_an_old_parts_issued_list_keeps_what_it_held(fake) -> None:
+    """A part of the old value cannot select again: reading it raises, and a list taken
+    from its `submobjects` before the change, a plain list the part can no longer fill,
+    keeps the old glyph, which nothing can hand over."""
+    d = Integer(12)
+    part = d[0]
+    members, old = part.submobjects, part.submobjects[0]
+    d.set_value(34)
+    with pytest.raises(ValueError, match="12.*34|34.*12"):
+        part.submobjects
+    assert members == [old]
+
+
 def test_variable_touches_no_label_when_its_value_is_refused(fake) -> None:
     from palladion.expr import time
     label = MathTex("x")
