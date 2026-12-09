@@ -27,6 +27,11 @@
 //
 // Open polylines only (MoveTo and LineTo): a path with any other verb passes as it is,
 // and a filled region is clipped where it is built (python/palladion/plot/graphing.py).
+// A warp writes its result as cubics (path_ops.h apply_warp), so a warped curve is not
+// clipped: it reaches the renderer whole, as it did before the clip. Nothing refuses
+// it: through the CPU mirror a warped 1/x on default axes, its cubics reaching 2.3e8
+// units, draws (V7 M2's report). Clipping cubic outlines (warped and filled plots,
+// expression paths) is on the Phase 1 backlog (issue #2).
 // A segment with an end that is not finite is dropped and the run starts again at the
 // next point, as the snapshot narrows such a point without the clip.
 #pragma once
