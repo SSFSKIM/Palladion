@@ -33,7 +33,9 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 from palladion.core import FROM_CURRENT, Node
+from palladion.core.nodes import FromCurrent
 from palladion.core import timing as T
+from palladion.ir.schema_fb import ExprOp
 
 from .animation import Animation, Change, Hold, Item, Parallel, Sequential, TimePoint
 from .composition import AnimationGroup, Succession, _finish_of
@@ -86,7 +88,9 @@ class Compiler(PresenceMixin):
         self.cues: dict[tuple, T.Cue] = {}
         self.brief: set[int] = set()  # intervals of a fixed length that rounds to no frames
         self.predicates: dict[int, Node] = {}  # node id -> the tracker of its authored visibility predicate
-        self.writers: dict[tuple, list] = {}  # (node id, property) -> the items that write it
+        self.leaf_writers: dict[tuple, list] = {}  # (node id, property) -> the leaves whose clips write it
+        self.authors: dict[tuple, list] = {}  # (node id, property) -> the animations that write it (`writers`)
+        self.written: dict[tuple, list] = {}  # (node id, property) -> (leaf, authors, end of the clip) per clip
         self.freezes: list = []  # (item, node, property, interval): a followed property its animation holds
         self.order = 0  # the timeline's order of events, for paint slots
         self.current: Item | None = None
@@ -164,6 +168,8 @@ class Compiler(PresenceMixin):
         self.present = self._present_now()
         self.leaves: list = []  # (animation, interval) whose emit writes its clips
         self.remapped: list = []  # a Succession's members under a rate function other than linear
+        self.member_clips: list = []  # (member, its own interval): a lagged group's member that writes its own clips
+        self.member_span: dict[int, tuple] = {}  # member id -> (first frame, end frame, the group's frames)
         self.item_of: dict[int, Item] = {}  # core interval id -> the item it is
         iv = self.item(root)
         if root._at is not None:
@@ -171,9 +177,12 @@ class Compiler(PresenceMixin):
         self.core.timeline = iv
         self.pins()
         self._check_member_targets()
+        self._assign_during()
+        self._hooks("_plan")
         self.emit_leaves()
         self._check_stretches()
         self._check_tilts()
+        self._hooks("_check")
         self.presence_items: list = []
         self.presence_methods: dict[int, frozenset] = {}  # a group's own presence methods, layered on its members
         self.presence_trackers: list = []
@@ -212,8 +221,8 @@ class Compiler(PresenceMixin):
             iv = self.narration(item)
         elif isinstance(item, Succession):
             iv = self.succession(item)
-        elif isinstance(item, AnimationGroup) and item._successions():
-            iv = self.lagged_with_successions(item)
+        elif isinstance(item, AnimationGroup) and item._branches():
+            iv = self.lagged_with_branches(item)
         elif isinstance(item, Animation):
             iv = self.leaf(item)
         else:
@@ -277,7 +286,7 @@ class Compiler(PresenceMixin):
             # its own leaf where its boundaries are its own run time, compared as the emitter writes it
             own = exact and T.to_flicks(g.timings[k][1]) - T.to_flicks(g.timings[k][0]) == frames * f \
                 and T.to_flicks(g.timings[k][0]) == bounds[k] * f
-            if isinstance(a, (Succession, AnimationGroup)) and (isinstance(a, Succession) or a._successions()):
+            if isinstance(a, (Succession, AnimationGroup)) and (isinstance(a, Succession) or a._branches()):
                 if not own:
                     raise NotImplementedError("a group with intervals of its own inside a Succession that rescales "
                                               "or remaps time, or whose members are not whole frames, is left to "
@@ -285,7 +294,7 @@ class Compiler(PresenceMixin):
                                               "a Sequential, or give it a linear rate and its members' run time")
                 parts.append(self.item(a))
                 continue
-            if not own and not a._groupable():
+            if not own and (not a._groupable() or a._writes_own_clips()):
                 raise TypeError(f"{type(a).__name__} in a Succession that maps its members' time (a rate function "
                                 "other than linear, a run time of its own, or members that are not whole frames): "
                                 "its motion is not a value of its progress, so the group's clock cannot be applied: "
@@ -300,25 +309,48 @@ class Compiler(PresenceMixin):
             parts.append(ivk)
         return self.core.seq(*parts, label=g.key or "Succession", site=g.site)
 
-    def lagged_with_successions(self, g: AnimationGroup) -> T.Interval:
-        """A lagged group with `Succession` members: the others as one leaf, each
-        `Succession` a `Sequential` from its offset, rounded to a frame."""
-        if not g._linear() or Fraction(g.run_time) != Fraction(g.max_end_time):
-            raise NotImplementedError(f"{type(g).__name__} with a Succession among its members and a rate function "
-                                      "other than linear, or a run time other than its members', is left to Manim's "
-                                      "frame sampling, which V5 registers: give the group a linear rate and its "
-                                      "members' run time, or write it as a Parallel of Sequentials")
-        iv = self.beat(g)
+    def lagged_with_branches(self, g: AnimationGroup) -> T.Interval:
+        """A lagged group with members on intervals of their own (`_branches`): the
+        group's composed changes as one leaf, each `Succession` a `Sequential` from its
+        offset, rounded to a frame, and each member that writes clips of its own a beat from
+        its start to its end on the group's clock (its run time in whole frames, which the
+        group's own beat then is; a uniform linear retiming scales the windows): its
+        `_write_clips` written there, its changes still composed into the group's clip."""
+        found = g._branches()
+        retimed = Fraction(g.run_time) != Fraction(g.max_end_time)
+        if not g._linear() or (retimed and any(isinstance(a, Succession) for a, _, _ in found)):
+            raise NotImplementedError(f"{type(g).__name__} with a Succession, or a member that writes clips of its "
+                                      "own, among its members and a rate function other than linear (or a Succession "
+                                      "and a run time other than its members'), is left to Manim's frame sampling, "
+                                      "which V5 registers: give the group a linear rate (and, around a Succession, "
+                                      "its members' run time), or write it as a Parallel of Sequentials")
+        f = self.core.frame
+        M = Fraction(g.max_end_time)
+        R = Fraction(g.run_time)
+        N = (2 * T.to_flicks(R) + f) // (2 * f)  # the group's clock: its run time in whole frames
+
+        def frame_at(x) -> int:  # a time of the group's own, as a frame of its clock
+            return min(N, (2 * T.to_flicks(Fraction(x) / M * R) + f) // (2 * f)) if M else 0
+
+        clocked = any(not isinstance(a, Succession) for a, _, _ in found)
+        iv = self.beat(g, length=("fixed", T.Flicks(N * f))) if clocked else self.beat(g)
         self.leaves.append((g, iv))
         branches = [iv]
-        M = float(g.max_end_time)
-        R = _seconds_of(g.run_time)
-        f = self.core.frame
-        for a, start in g._successions():
-            offset = float(start) / M * R if M else 0.0
-            flicks = T.to_flicks(offset)
-            wait = self.core.beat(T.Flicks((2 * flicks + f) // (2 * f) * f), label="lag", site=a.site)
-            branches.append(self.core.seq(wait, self.item(a), label="lagged Succession", site=a.site))
+        for a, start, end in found:
+            if isinstance(a, Succession):
+                offset = float(start) / float(M) * float(R) if M else 0.0
+                flicks = T.to_flicks(offset)
+                wait = self.core.beat(T.Flicks((2 * flicks + f) // (2 * f) * f), label="lag", site=a.site)
+                branches.append(self.core.seq(wait, self.item(a), label="lagged Succession", site=a.site))
+                continue
+            b0, b1 = frame_at(start), frame_at(end)
+            wait = self.core.beat(T.Flicks(b0 * f), label="lag", site=a.site)
+            ivm = self.beat(a, length=("fixed", T.Flicks((b1 - b0) * f)))
+            self.intervals[id(a)] = ivm
+            self.item_of[id(ivm)] = a
+            self.member_clips.append((a, ivm))
+            self.member_span[id(a)] = (b0, b1, N)
+            branches.append(self.core.seq(wait, ivm, label="lagged member", site=a.site))
         return self.core.par(*branches, label=g.key or type(g).__name__, site=g.site)
 
     # -- anchors -------------------------------------------------------------------------
@@ -479,7 +511,11 @@ class Compiler(PresenceMixin):
     # guaranteed to solve to no frames (a fixed length that rounds to 0) writes nothing on
     # a followed property: the expression overrides it at once. Not frozen: `z_index`
     # (paint ranks are written there), and of `visible` only the author's predicate, never
-    # presence.
+    # presence. An animation that does not suspend the node's updating (Manim's
+    # `suspend_mobject_updating=False`: `MoveAlongPath`, `UpdateFromFunc`) writes no clip on
+    # a followed property: Manim runs the updater after the animation's frame, so the
+    # expression keeps the property during the play and after it. Whether a property
+    # follows is decided for the whole property (`_follows`: any component).
     def frozen(self, item: Item) -> list[Node]:
         """The nodes whose followed properties `item` suspends while it plays: its subjects'
         families' when it suspends updating; a group's, the whole group's (Manim's
@@ -512,11 +548,79 @@ class Compiler(PresenceMixin):
 
     def released(self, node: Node, prop: str, interval) -> bool | None:
         """Whether the animation being compiled writes `node.prop` as a released clip (see
-        above); None where it writes nothing there (an interval of no frames)."""
-        if self.current is None or prop == "z_index" or not _follows(node, prop) \
-                or id(node) not in {id(n) for n in self.suspended(self.current)}:
+        above); None where it writes nothing there (an interval of no frames, or a followed
+        property no suspension it may overlap holds). The conservative rule: a writer that
+        suspends the node writes a released clip, refused where a lagged group holding it
+        suspends the node beyond its own window; one that does not suspend it writes
+        nothing where every suspending leaf on the node is proved disjoint from it
+        (`_before` either way), a released clip where those it may overlap are groups
+        holding it and it spans their window, and is refused otherwise, naming the
+        rewrite (`_refuse_uncovered`)."""
+        if self.current is None or prop == "z_index" or not _follows(node, prop):
             return False
+        item = self.current
+        suspenders = self._suspenders(node)
+        if id(node) in self._suspended_ids(item):  # it suspends the node itself
+            ids = self._suspender_ids(node)
+            groups = [x for x in self._ancestors(item) if id(x) in ids]
+            if groups and not self._spans(item):
+                self._refuse_uncovered(node, prop, item, groups[0])
+        else:  # a writer that does not suspend: only inside a suspension proved to span it
+            overlapping = [o for o in suspenders if o is not item and not self._before(o, item)
+                           and not self._before(item, o)]
+            if not overlapping:
+                return None  # Manim's updater runs after the animation's frame: the expression keeps it
+            if not self._spans(item) or not all(self._holds(o, item) for o in overlapping):
+                self._refuse_uncovered(node, prop, item, overlapping[0])
         return None if id(interval) in self.brief else True
+
+    def _suspender_ids(self, node: Node) -> set:
+        cache = self.__dict__.setdefault("_suspender_ids_of", {})
+        if id(node) not in cache:
+            cache[id(node)] = {id(o) for o in self._suspenders(node)}
+        return cache[id(node)]
+
+    def _ancestors(self, item: Item) -> list:
+        out, x = [], self.places[id(item)].parent
+        while x is not None:
+            out.append(x)
+            x = self.places[id(x)].parent
+        return out
+
+    def _suspended_ids(self, item: Item) -> set:
+        cache = self.__dict__.setdefault("_suspended_ids_of", {})
+        if id(item) not in cache:
+            cache[id(item)] = {id(n) for n in self.suspended(item)}
+        return cache[id(item)]
+
+    def _suspenders(self, node: Node) -> list:
+        """The suspending leaves whose suspension holds `node`, indexed once per compile."""
+        index = self.__dict__.get("_suspenders_of")
+        if index is None:
+            index = self.__dict__["_suspenders_of"] = {}
+            for a, _ in self.suspending:
+                for nid in self._suspended_ids(a):
+                    index.setdefault(nid, []).append(a)
+        return index.get(id(node), [])
+
+    def _spans(self, item: Item) -> bool:
+        """Whether `item` runs over the whole window of the lagged group that holds it: a
+        member writing on its own interval from the group's first frame to its last (the
+        outermost group's clock, `member_span`)."""
+        span = self.member_span.get(id(item))
+        return span is not None and span[0] == 0 and span[1] == span[2]
+
+    def _refuse_uncovered(self, node: Node, prop: str, item: Item, other: Item) -> None:
+        """Refuses a clip of a followed property that a suspension the tree does not prove
+        to match may outlast or overlap in part: Manim holds the property while the
+        suspension lasts, which neither a released clip (the expression is back from its
+        end) nor the suspender's hold (left out beside a writer it does not order) writes."""
+        raise NotImplementedError(
+            f"{type(item).__name__} writes {_name(node)}'s {prop}, which follows an expression, while "
+            f"{type(other).__name__} suspends its updating over a window the timeline's structure does not "
+            f"prove to be the writer's: Manim holds the property while the suspension lasts. Write the two in a "
+            f"Sequential, or give {type(item).__name__} the whole window of the group that suspends the node, or "
+            "let it suspend updating itself")
 
     def freeze_unwritten(self) -> None:
         """Holds the followed properties a suspending leaf's frozen nodes have and it does
@@ -537,7 +641,7 @@ class Compiler(PresenceMixin):
                 for prop in _followed(n):
                     if prop == "z_index":
                         continue
-                    writers = self.writers.get((id(n), prop), ())
+                    writers = self.leaf_writers.get((id(n), prop), ())
                     if any(w is item for w in writers) or any(not ordered(w, item) for w in writers):
                         continue
                     target, tprop = (self.predicates[id(n)], "value") if prop == "visible" and \
@@ -567,16 +671,17 @@ class Compiler(PresenceMixin):
         where it suspends a followed property."""
         node = c.node
         self._touch(node)
-        self._wrote(node, c.prop, c.stretches, c.from_scene, c.chain, deepens=c.deepens,
-                    planar=c.tween is not None and _about_out(c.tween[0]) and _about_out(c.tween[1]))
         release = self.released(node, c.prop, interval)
         if release is None:
             return
+        self._wrote(node, c.prop, c.stretches, c.from_scene, c.chain, deepens=c.deepens,
+                    planar=c.tween is not None and _about_out(c.tween[0]) and _about_out(c.tween[1]), by=c.by)
         site = self.current.site if self.current is not None else None
         if c.tween is not None:
             start, end, rate = c.tween
             clip = node.tween(c.prop, start=start, to=end, during=interval, rate=rate, release=release, site=site)
             self._exprs(clip)
+            self._clip_written(node, c.prop, c.by, None if release else _tween_end(start, end, rate, c.prop))
             return
         prop = getattr(type(node), c.prop)
         n = prop.components
@@ -593,32 +698,178 @@ class Compiler(PresenceMixin):
             return out
 
         self._exprs(node.progress(c.prop, fn, during=interval, release=release, site=site))
+        self._clip_written(node, c.prop, c.by, None if release else (lambda cur: fn(1.0, *cur)))
 
     def tween(self, node: Node, prop: str, **kw):
         """A tween on `node` for the animation being compiled, at its author's line."""
         self._touch(node)
-        self._wrote(node, prop, planar=_about_out(kw.get("start", FROM_CURRENT)) and _about_out(kw.get("to")))
         release = self.released(node, prop, kw["during"])
         if release is None:
             return None
-        return self._exprs(node.tween(prop, site=self.current.site, release=release, **kw))
+        self._wrote(node, prop, planar=_about_out(kw.get("start", FROM_CURRENT)) and _about_out(kw.get("to")))
+        clip = self._exprs(node.tween(prop, site=self.current.site, release=release, **kw))
+        self._clip_written(node, prop, (), None if release or kw.get("additive")
+                           else _tween_end(clip.start, clip.end, kw.get("rate"), prop))
+        return clip
 
     def spring(self, node: Node, prop: str, **kw):
         self._touch(node)
-        self._wrote(node, prop)
         release = self.released(node, prop, kw["during"])
         if release is None:
             return None
-        return self._exprs(node.spring(prop, site=self.current.site, release=release, **kw))
+        self._wrote(node, prop)
+        clip = self._exprs(node.spring(prop, site=self.current.site, release=release, **kw))
+        self._clip_written(node, prop, (), None)  # where a spring settles is the build's
+        return clip
+
+    def warp(self, node: Node, fn, *, during, **kw):
+        """A warp of `node`'s geometry (`fn(p, x, y) -> (x', y')`, the core's `warp`) for
+        the animation being compiled, at its author's line: recorded as `tween` and
+        `spring` record theirs, released where it suspends followed geometry, nothing
+        written over an interval of no frames. A node with no geometry is refused, naming
+        the animation."""
+        if not hasattr(node, "warp"):
+            raise TypeError(f"{type(self.current).__name__}: a {node.type_name} node has no geometry to warp")
+        self._touch(node)
+        release = self.released(node, "geometry", during)
+        if release is None:
+            return None
+        self._wrote(node, "geometry")
+        clip = self._exprs(node.warp(fn, during=during, release=release, site=self.current.site, **kw))
+        self._clip_written(node, "geometry", (), None)
+        return clip
+
+    def _assign_during(self) -> None:
+        """Each animation's own interval (`Animation.during`), before any is asked anything."""
+        for it in self.items:
+            if isinstance(it, Animation):
+                it.during = None
+        for a, iv in self.leaves:
+            a.during = iv
+        for *_, a, iv in self.remapped:
+            a.during = iv
+        for a, iv in self.member_clips:
+            a.during = iv
+
+    def _clip_written(self, node: Node, prop: str, by: tuple, end) -> None:
+        """Records a clip written on `node.prop` for `held`: the leaf it is written over,
+        its authors, and `end(current) -> components` (None where its end is not known at
+        compile)."""
+        self.written.setdefault((id(node), prop), []).append((self.current, tuple(by) or (self.current,), end))
+
+    # -- what an animation's hooks ask (`Animation._plan`, `Animation._check`) ------------
+    def _hooks(self, name: str) -> None:
+        """Asks every animation of the tree, each lagged group and each of its members, in
+        authored order, its hook `name` with this compiler."""
+        for it in self.items:
+            if isinstance(it, Animation):
+                getattr(it, name)(self)
+
+    def before(self, a: Item, b: Item) -> bool:
+        """Whether `a` is proved to end no later than `b` starts by the timeline's structure
+        alone (see `_before`): what an animation's check orders two items by. Both are
+        items of this timeline."""
+        return self._before(a, b)
+
+    def may_change_during(self, node: Node, item: Item) -> bool:
+        """Whether `node` may change while `item` plays, decided from the tree before any
+        clip is written, conservatively: True when another animation the tree does not
+        prove to end before `item` starts or to start after it ends carries `node`, or a
+        node that draws it, among its subjects' families' nodes, or when a transform
+        property of `node` or of a node that draws it follows an expression (`always`, a
+        live read); else False. `item`'s own groups and members are not "another". For a
+        member of a lagged group the window runs from the group's start, where its captured
+        reads are taken (one clip of the group), to its end: every other member of the group
+        counts, whatever its lag; a `Succession`'s member starts its own clip, after the one
+        before it."""
+        chain = []
+        n = node
+        while n is not None:
+            chain.append(n)
+            n = n.parent
+        if any(_follows(x, prop) for x in chain for prop in ("translation", "rotation", "angle", "scale")):
+            return True
+        ids = {id(x) for x in chain}
+        mine = set()  # item, the groups that hold it and the members it holds
+        x = item
+        while x is not None:
+            mine.add(id(x))
+            x = self.places[id(x)].parent
+        subjects = self.__dict__.setdefault("_subject_ids", {})
+        for other in self.items:
+            if not isinstance(other, Animation) or id(other) in mine or self._holds(item, other) \
+                    or self._before(other, item) or self._before(item, other):
+                continue
+            if id(other) not in subjects:
+                subjects[id(other)] = {id(x) for x in other.subjects()}
+            if subjects[id(other)] & ids:
+                return True
+        return False
+
+    def _holds(self, outer: Item, inner: Item) -> bool:
+        x = self.places[id(inner)].parent
+        while x is not None:
+            if x is outer:
+                return True
+            x = self.places[id(x)].parent
+        return False
+
+    def writers(self, node: Node, prop: str) -> list[Animation]:
+        """The animations whose clips write `node.prop`, in the order they were emitted: a
+        leaf's own, and of a lagged group's clip the members whose changes it composes.
+        Known once every clip is written (in `Animation._check`); presence and paint order,
+        written after, are not among them."""
+        return list(dict.fromkeys(self.authors.get((id(node), prop), ())))
+
+    def held(self, node: Node, prop: str, *, at: Item) -> tuple[float, ...] | None:
+        """The components `node.prop` holds when `at` starts, read from the clips written
+        (in `Animation._check`): the base, then the end of each clip the tree proves to end
+        before `at` starts, in that order. None when that is not a number known at compile:
+        an expression, a clip the tree does not order against `at` or against another one
+        before it, a clip whose end is not a number (a spring, an additive tween, a value
+        reading the engine's state), or a clip on the property this compile did not write.
+        `at`'s own clips (and a group's clip `at` alone writes) are not before it."""
+        recs = self.written.get((id(node), prop), [])
+        p = getattr(type(node), prop)
+        if sum(1 for c in node._clips if c.prop is p) != len(recs):  # a clip this compile did not write
+            return None
+        value = _numbers(node.base(prop), p.components)
+        if value is None:
+            return None
+        before = []
+        for k, (leaf, by, end) in enumerate(recs):
+            if leaf is at or by == (at,):
+                continue
+            if self._before(leaf, at):
+                before.append((k, leaf, end))
+            elif not self._before(at, leaf):
+                return None
+        for i, (k, a, _) in enumerate(before):  # each pair ordered: a chain, in the tree's order
+            for j, b, _ in before[i + 1:]:
+                if a is not b and not self._before(a, b) and not self._before(b, a):
+                    return None
+        before.sort(key=lambda r: sum(1 for o in before if o[1] is not r[1] and self._before(o[1], r[1])))
+        for _, _, end in before:
+            if end is None:
+                return None
+            try:
+                value = _numbers(end(value), p.components)
+            except (TypeError, ValueError, AttributeError, ArithmeticError):
+                return None  # a value that needs the engine's state, not numbers
+            if value is None:
+                return None
+        return value
 
     def _touch(self, node: Node) -> None:
         self.touched.setdefault(id(node), (node, self.current))
 
     def _wrote(self, node: Node, prop: str, stretches: bool = False, from_scene: bool = False,
-               chain: object = None, planar: bool = False, deepens: bool = False) -> None:
-        """Who turns a node and who stretches it: a stretch along the scene's axes of a node
-        another animation turns is a shear, which its transform cannot hold."""
-        self.writers.setdefault((id(node), prop), []).append(self.current)
+               chain: object = None, planar: bool = False, deepens: bool = False, by: tuple = ()) -> None:
+        """Who writes a node's property, who turns a node and who stretches it: a stretch
+        along the scene's axes of a node another animation turns is a shear, which its
+        transform cannot hold."""
+        self.leaf_writers.setdefault((id(node), prop), []).append(self.current)
+        self.authors.setdefault((id(node), prop), []).extend(by or (self.current,))
         if prop in ("angle", "rotation"):
             self.turners.setdefault(id(node), []).append(self.current)
         if prop == "rotation" and not planar:  # a writer not known to stay about OUT may tilt it
@@ -739,13 +990,18 @@ class Compiler(PresenceMixin):
         """Whether `a` ends before `b` begins by the timeline's structure alone: their
         nearest common item is a Sequential or Succession, and `a`'s branch is listed
         before `b`'s."""
+        paths = self.__dict__.setdefault("_paths", {})
+
         def path(item):  # (item, its index in its parent), from the root down
-            out = []
-            while item is not None:
-                place = self.places[id(item)]
-                out.append((item, place.index))
-                item = place.parent
-            return out[::-1]
+            got = paths.get(id(item))
+            if got is None:
+                out, x = [], item
+                while x is not None:
+                    place = self.places[id(x)]
+                    out.append((x, place.index))
+                    x = place.parent
+                got = paths[id(item)] = out[::-1]
+            return got
 
         pa, pb = path(a), path(b)
         k = 0
@@ -780,7 +1036,10 @@ class Compiler(PresenceMixin):
                 # it ends on its finish, not on the last sample of the group's clock
                 self.change(Change(c.node, c.prop, g.member_value(k, span, c), finish=_finish_of(c),
                                    stretches=c.stretches, from_scene=c.from_scene, chain=c.chain,
-                                   deepens=c.deepens), iv)
+                                   deepens=c.deepens, by=c.by), iv)
+        for a, iv in self.member_clips:  # a lagged group's member, on its own interval
+            self.current = a
+            a._write_clips(self, iv)
         self.current = None
 
 
@@ -790,6 +1049,62 @@ def _about_out(q) -> bool:
         q = q.tolist()
     return (isinstance(q, (tuple, list)) and len(q) == 4
             and all(isinstance(c, (int, float)) and c == 0 for c in q[:2]))
+
+
+def _tween_end(start, end, rate, prop: str):
+    """`end(current)` of a tween clip: where the engine holds it, its value at its rate's end,
+    `start + (end - start) · rate(1)` (`start` FROM_CURRENT reads the current value; no rate
+    is linear). A turn (`rotation`) that stops short of its target is the engine's slerp,
+    not that blend: not known here (a TypeError, which `held` reads as None)."""
+    def at_end(cur):
+        if rate is None:
+            r = 1.0
+        else:
+            got = _numbers(rate(1.0), 1)
+            if got is None:
+                raise TypeError("a rate whose end is not a number at compile")
+            r = got[0]
+        s = cur if isinstance(start, FromCurrent) else start
+        s, e = (tuple(v) if isinstance(v, tuple) else (v,) for v in (s, end))
+        if prop == "rotation":
+            if r != 1.0:
+                raise TypeError("a turn stopped short of its target is a slerp")
+            return _turn_end(s, e)
+        if r == 1.0:
+            return e
+        return tuple(a + (b - a) * r for a, b in zip(s, e, strict=True))
+
+    return at_end
+
+
+def _turn_end(start, end) -> tuple:
+    """Where the evaluator holds a turn's tween at its end: the target normalized (the
+    identity for one of no length), on the shortest arc from the start (the negated
+    quaternion where the two lie more than a half turn apart: the same turn)."""
+    from palladion.mobject.frame import unit_quaternion
+
+    s, e = _numbers(start, 4), _numbers(end, 4)
+    if s is None or e is None:
+        raise TypeError("a turn between values that are not numbers at the compile")  # held: None
+    s, e = unit_quaternion(s), unit_quaternion(e)
+    return tuple(0.0 - c for c in e) if sum(a * b for a, b in zip(s, e, strict=True)) < 0 else e
+
+
+def _numbers(v, components: int) -> tuple[float, ...] | None:
+    """A property's value as its components when each is a number, else None."""
+    from palladion.expr import Expr
+
+    items = tuple(v) if isinstance(v, tuple) else (v,)
+    out = []
+    for x in items:
+        if isinstance(x, Expr):
+            if x.op != ExprOp.Const:
+                return None
+            x = x.value
+        if isinstance(x, bool) or not isinstance(x, (int, float)):
+            return None
+        out.append(float(x))
+    return tuple(out) if len(out) == components else None
 
 
 def _one_chain(a: object, b: object) -> bool:
@@ -819,14 +1134,21 @@ def _clusters(xs: list, linked) -> list[list]:
 
 def _follows(node: Node, prop: str) -> bool:
     """Whether `node.prop`'s authored value follows an expression of live state (`always`,
-    a `live` read, the scene's time): what Manim keeps by an updater."""
+    a `live` read, the scene's time) or of a runtime input: what Manim keeps by an
+    updater. A path's `geometry` follows one when its control points do (an expression
+    path's points)."""
     from palladion.expr import Expr
 
     from .composition import _reads_live
 
-    v = node.base(prop)
-    return any(isinstance(x, Expr) for x in (v if isinstance(v, tuple) else (v,))) and \
-        _reads_live([x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr)])
+    if prop == "geometry":
+        v = getattr(node, "points", None)
+        v = v if isinstance(v, tuple) else ()
+    else:
+        v = node.base(prop)
+        v = v if isinstance(v, tuple) else (v,)
+    exprs = [x for x in v if isinstance(x, Expr)]
+    return bool(exprs) and (_reads_live(exprs) or any(x.has_runtime_input for x in exprs))
 
 
 def _followed(node: Node) -> list[str]:
@@ -836,7 +1158,7 @@ def _followed(node: Node) -> list[str]:
     from palladion.core.nodes import Prop
 
     names = [k for cls in type(node).__mro__ for k, v in vars(cls).items() if isinstance(v, Prop)]
-    return [k for k in dict.fromkeys(names) if _follows(node, k)]
+    return [k for k in dict.fromkeys(names) if k != "geometry" and _follows(node, k)]
 
 
 def _select_end(p, at_end, inside):

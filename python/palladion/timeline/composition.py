@@ -106,6 +106,9 @@ class AnimationGroup(Animation):
     def removes(self):
         return [m for a in self.animations for m in a.removes()]
 
+    def replaces(self):
+        return [p for a in self.animations for p in a.replaces()]
+
     def places(self):
         return [p for a in self.animations for p in a.places()]
 
@@ -115,22 +118,33 @@ class AnimationGroup(Animation):
     def _groupable(self) -> bool:
         return all(a._groupable() for a in self.animations if not isinstance(a, Succession))
 
-    def _successions(self) -> list:
-        """Every `Succession` this group plays, through nested lagged groups, with its start
-        in this group's own time: `(succession, offset)`. A `Succession` makes intervals of
-        its own, which the compile places; nothing here may drop one."""
+    def _branches(self) -> list:
+        """Every member this group plays on an interval of its own, through nested lagged
+        groups, with its start and end in this group's own time: `(member, start, end)`.
+        A `Succession` makes intervals of its own, and a member that writes clips of its
+        own (`Animation._write_clips`, a warp; a nested group's own included) writes them
+        on its own interval; the compile places both at their lag. A nested group retimed
+        uniformly (a linear rate, a run time other than its members') scales its members'
+        windows; a Succession inside one is refused (it runs at its own length). Nothing
+        here may drop one."""
         out = []
-        for (start, _), a in zip(self.timings, self.animations, strict=True):
+        for (start, end), a in zip(self.timings, self.animations, strict=True):
             if isinstance(a, Succession):
-                out.append((a, start))
-            elif isinstance(a, AnimationGroup):
-                inner = a._successions()
-                if inner and (not a._linear() or _exact(a.run_time) != a.max_end_time):
-                    raise NotImplementedError(f"a Succession inside a {type(a).__name__} whose rate function is not "
-                                              "linear, or whose run time is not its members', is left to Manim's "
-                                              "frame sampling, which V5 registers: give that group a linear rate and "
-                                              "its members' run time")
-                out.extend((x, start + o) for x, o in inner)
+                out.append((a, start, end))
+                continue
+            if isinstance(a, AnimationGroup):
+                inner = a._branches()
+                if inner:
+                    k = _exact(a.run_time) / a.max_end_time if a.max_end_time else Fraction(0)
+                    if not a._linear() or (k != 1 and any(isinstance(x, Succession) for x, _, _ in inner)):
+                        raise NotImplementedError(
+                            f"a Succession, or a member that writes clips of its own, inside a {type(a).__name__} "
+                            "whose rate function is not linear (or a Succession inside one whose run time is not "
+                            "its members') is left to Manim's frame sampling, which V5 registers: give that group "
+                            "a linear rate (and, around a Succession, its members' run time)")
+                    out.extend((x, start + s * k, start + e * k) for x, s, e in inner)
+            if a._writes_own_clips():
+                out.append((a, start, end))
         return out
 
     def _linear(self) -> bool:
@@ -178,10 +192,11 @@ class AnimationGroup(Animation):
             node, prop = ws[0][1].node, ws[0][1].prop
             for k, c in ws:
                 self._holds(k, c)
+            by = tuple(dict.fromkeys(m for k, c in ws for m in (c.by or (self.animations[k],))))
             out.append(Change(node, prop, self._composed(ws), finish=_finish_of(ws[-1][1]),
                               stretches=any(c.stretches for _, c in ws), from_scene=any(c.from_scene for _, c in ws),
                               deepens=any(c.deepens for _, c in ws),
-                              chain=_one_chain_of(ws)))
+                              chain=_one_chain_of(ws), by=by))
         return out
 
     def _turns_after_stretch(self, writers: dict) -> None:
@@ -291,6 +306,9 @@ class Succession(AnimationGroup):
 
     def removes(self):
         return [m for a in self.animations for m in a.removes()]
+
+    def replaces(self):
+        return [p for a in self.animations for p in a.replaces()]
 
     def places(self):
         return [p for a in self.animations for p in a.places()]

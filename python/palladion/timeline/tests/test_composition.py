@@ -253,6 +253,16 @@ class BringToBack(Animation):
         return [(m, "back") for m in self.mobjects]
 
 
+class BringToFront(Animation):
+    """A placement at the top, as Manim's `Scene.bring_to_front`."""
+
+    def __init__(self, *mobjects, **kw):
+        super().__init__(*mobjects, run_time=0, **kw)
+
+    def places(self):
+        return [(m, "front") for m in self.mobjects]
+
+
 def painted(color):
     from .test_animate import square
 
@@ -284,11 +294,80 @@ def test_a_node_placed_again_writes_its_new_rank_at_that_instant() -> None:
     x, y = subject("x"), subject("y")
     s = TL.Scene(fps=30)
     s.add(x, y)
-    s.timeline = TL.Sequential(TL.Wait(1), Show(x))
+    s.timeline = TL.Sequential(TL.Wait(1), Hide(x), Show(x))
     model = Model(s.to_wire())
     (x0, xs), (y0, ys) = z_writes(model, "x"), z_writes(model, "y")
     assert x0 < y0 and ys == [] and len(xs) == 1 and xs[0] > y0
     assert x.z_index == 0  # the handle reads back what its author wrote
+
+
+def test_introducing_what_is_on_screen_keeps_its_paint_place() -> None:
+    """Manim's `_setup_scene` adds an introducer's mobject only when it is not in the scene,
+    so an introduction of what is on screen moves nothing; one of what is off screen
+    (never added, or removed before it) places it at the top."""
+    from palladion.animation import FadeIn
+    from palladion.geometry import Square
+
+    a, b = Square(side_length=2, key="a"), Square(side_length=2, key="b").shift([0.5, 0.5, 0])
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(TL.Wait(1 / 30), FadeIn(a), TL.Wait(1 / 30))
+    model = Model(s.to_wire())
+    assert root_order(s) == ["a", "b"]
+    assert z_writes(model, "a") == (0.0, []) and z_writes(model, "b") == (0.0, [])  # a below b at every frame
+    x, y, z = subject("x"), subject("y"), subject("z")
+    s = TL.Scene(fps=30)
+    s.add(x, y)
+    s.timeline = TL.Sequential(TL.Wait(1), Show(z), Show(x), Show(z), TL.Wait(1))
+    model = Model(s.to_wire())
+    assert root_order(s) == ["x", "y", "z"] and all(z_writes(model, k)[1] == [] for k in "xyz")
+
+
+def test_a_members_introduction_is_ordered_before_its_groups_cleanup() -> None:
+    """A Succession's removal sits on its end, which no member's start can follow: x, on
+    screen from the start, is introduced by the first member and keeps its place."""
+    x, y = subject("x"), subject("y")
+    s = TL.Scene(fps=30)
+    s.add(x, y)
+    s.timeline = TL.Succession(Show(x), Hide(x))
+    model = Model(s.to_wire())
+    assert root_order(s) == ["x", "y"] and z_writes(model, "x") == (0.0, []) and z_writes(model, "y") == (0.0, [])
+
+
+def test_introductions_at_one_instant_are_taken_in_authored_order() -> None:
+    """Manim's `begin` of a group's members runs in their order: the third finds x on screen."""
+    x, y = subject("x"), subject("y")
+    s = TL.Scene(fps=30)
+    s.timeline = TL.AnimationGroup(Show(x), Show(y), Show(x))
+    model = Model(s.to_wire())
+    assert root_order(s) == ["x", "y"] and z_writes(model, "x") == (0.0, []) and z_writes(model, "y") == (0.0, [])
+
+
+def test_repeated_introductions_in_a_sequence_cost_work_linear_in_their_number(monkeypatch) -> None:
+    from palladion.timeline import compile as C
+
+    calls = [0]
+    before = C.Compiler._before
+
+    def counted(self, a, b):
+        calls[0] += 1
+        return before(self, a, b)
+
+    monkeypatch.setattr(C.Compiler, "_before", counted)
+
+    def work(n: int, branch: bool) -> int:
+        x, y = subject("x"), subject("y")
+        s = TL.Scene(fps=30)
+        s.add(x, y)
+        run = TL.Sequential(*[(Hide if k % 2 == 0 else Show)(x, run_time=1 / 30) for k in range(n)])
+        s.timeline = TL.Parallel(Show(x).at(3.0), run) if branch else run  # an unordered branch beside the run
+        calls[0] = 0
+        s.to_wire()
+        return calls[0]
+
+    for branch in (False, True):
+        small, large = work(100, branch), work(400, branch)
+        assert large <= 5 * small  # linear: 4x the events, about 4x the questions (cubic is 64x)
 
 
 def test_a_scene_placed_once_writes_no_ranks() -> None:
@@ -307,7 +386,7 @@ def test_placing_again_a_node_whose_z_index_is_an_expression_is_refused() -> Non
     x.node.z_index = t.value
     s = TL.Scene(fps=30)
     s.add(x, y)
-    s.timeline = TL.Sequential(TL.Wait(1), Show(y))
+    s.timeline = TL.Sequential(TL.Wait(1), Hide(y), Show(y))
     with pytest.raises(NotImplementedError, match="z_index"):
         s.to_wire()
 
@@ -320,10 +399,10 @@ def test_the_engine_paints_in_the_order_of_latest_placement(pld_ir, case) -> Non
 
     r, g, b = painted(RED), painted(GREEN), painted(BLUE)
     s = TL.Scene(fps=30)
-    if case == "again":  # adding what is on screen moves it to the top
+    if case == "again":  # introducing what is on screen keeps its place (Manim's `_setup_scene`)
         s.add(r, g)
         s.timeline = TL.Sequential(TL.Wait(1), Show(r), TL.Wait(1))
-        want = {15: "rg", 29: "rg", 30: "gr", 45: "gr"}
+        want = {15: "rg", 29: "rg", 30: "rg", 45: "rg"}
     elif case == "after removal":
         s.add(r, g)
         s.timeline = TL.Sequential(TL.Wait(1), Hide(r), Show(r), TL.Wait(1))
@@ -331,23 +410,23 @@ def test_the_engine_paints_in_the_order_of_latest_placement(pld_ir, case) -> Non
     elif case == "z_index":  # z_index sorts first, whatever the placements
         b.set_z_index(-1)
         s.add(r, g, b)
-        s.timeline = TL.Sequential(TL.Wait(1), Show(r), Show(b), TL.Wait(1))
-        want = {15: "brg", 45: "bgr", 75: "bgr"}
+        s.timeline = TL.Sequential(TL.Wait(1), Hide(r), Show(r), Hide(b), Show(b), TL.Wait(1))
+        want = {15: "brg", 75: "bgr", 135: "bgr"}
     elif case == "to back":
         s.add(r, g, b)
         s.timeline = TL.Sequential(TL.Wait(1), BringToBack(b), TL.Wait(1), Show(b), TL.Wait(1))
-        want = {15: "rgb", 30: "brg", 45: "brg", 75: "rgb"}
-    elif case == "tree order":  # ranks follow the tree, not the solved times
-        s.add(g, r)
+        want = {15: "rgb", 30: "brg", 45: "brg", 75: "brg"}  # an introduction of what is on screen: no move
+    elif case == "tree order":  # slots follow the tree, not the solved times
+        s.add(b)
         s.timeline = TL.Sequential(TL.Parallel(Show(r).at(2.0), Show(g).at(1.0)), TL.Wait(1))
-        want = {15: "gr", 45: "rg", 75: "rg"}
+        want = {15: "b", 45: "bg", 75: "brg"}
     elif case == "batch to back":  # Manim prepends the batch in its order
         s.add(r, g, b)
         s.timeline = TL.Sequential(TL.Wait(1), BringToBack(g, b), TL.Wait(1))
         want = {15: "rgb", 45: "gbr"}
     elif case == "timed placements":  # r is placed at 1 s (tree rank 4) and at 3 s (tree rank 2)
         s.add(g, b)
-        s.timeline = TL.Parallel(Show(r).at(3.0), Show(g).at(2.0), Show(r).at(1.0))
+        s.timeline = TL.Parallel(BringToFront(r).at(3.0), BringToFront(g).at(2.0), Show(r).at(1.0))
         want = {15: "gb", 45: "gbr", 75: "bgr", 105: "brg"}
     elif case == "morph before its source":  # g takes r's slot, whatever the order the tree visits them in
         s.add(b)
@@ -622,3 +701,140 @@ def test_restructuring_reads_the_kernels_members_not_a_classs_declaring_list() -
     s.add_foreground_mobjects(Declaring(b, c))
     s.bring_to_back(c)
     assert root_order(s) == ["c", "d", "b"]
+
+
+# -- a replacement at an item's start (`Animation.replaces`: a morph node in its source's slot) --------
+class Replace(Animation):
+    """At its start `source` goes off screen and `handle` comes on in its paint slot."""
+
+    def __init__(self, handle, source, **kw):
+        super().__init__(source, handle, **kw)
+        self.handle, self.source = handle, source
+
+    def replaces(self):
+        return [(self.handle, self.source)]
+
+
+class ReplacementTransformish(Animation):
+    """Stands for V5's `ReplacementTransform`: `morph` replaces `source` at the start, `target`
+    takes the morph's slot at the end, and the morph leaves."""
+
+    def __init__(self, source, target, morph, **kw):
+        super().__init__(source, target, morph, **kw)
+        self.source, self.target, self.morph = source, target, morph
+
+    def replaces(self):
+        return [(self.morph, self.source)]
+
+    def introduces_at_end(self):
+        return [(self.target, self.morph)]
+
+    def removes(self):
+        return [self.morph]
+
+
+@pytest.mark.parametrize("case", ["replace", "then introduce the source", "then introduce the handle",
+                                  "the handle on screen", "in a group"])
+def test_a_replacement_takes_the_sources_slot_at_the_start(pld_ir, case) -> None:
+    from palladion.theme.colors import BLUE, GREEN, RED
+
+    r, g, b = painted(RED), painted(GREEN), painted(BLUE)
+    s = TL.Scene(fps=30)
+    if case == "replace":  # g takes r's slot, below b; r leaves at the start
+        s.add(r, b)
+        s.timeline = TL.Sequential(TL.Wait(1), Replace(g, r), TL.Wait(1))
+        want = {15: "rb", 30: "gb", 45: "gb", 75: "gb"}
+    elif case == "then introduce the source":  # r is off screen after the replacement: back at the top
+        s.add(r, b)
+        s.timeline = TL.Sequential(TL.Wait(1), Replace(g, r), Show(r), TL.Wait(1))
+        want = {15: "rb", 45: "gb", 75: "gbr"}
+    elif case == "then introduce the handle":  # g is on screen in r's slot: its introduction keeps it
+        s.add(r, b)
+        s.timeline = TL.Sequential(TL.Wait(1), Replace(g, r), Show(g), TL.Wait(1))
+        want = {15: "rb", 45: "gb", 75: "gb"}
+    elif case == "the handle on screen":  # Manim's `Scene.replace`: b moves into r's slot
+        s.add(r, g, b)
+        s.timeline = TL.Sequential(TL.Wait(1), Replace(b, r), TL.Wait(1))
+        want = {15: "rgb", 45: "bg", 75: "bg"}
+    else:  # forwarded by a group
+        s.add(r, b)
+        s.timeline = TL.Sequential(TL.Wait(1), TL.AnimationGroup(Replace(g, r), TL.Wait(1)), TL.Wait(1))
+        want = {15: "rb", 45: "gb", 75: "gb"}
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    assert {f: "".join(paint_order(pld_ir, f)) for f in want} == want
+
+
+def test_a_succession_of_dependent_morphs_is_refused_naming_the_sequential() -> None:
+    a, b, c, m1, m2 = (subject(k) for k in ("a", "b", "c", "m1", "m2"))
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Succession(ReplacementTransformish(a, b, m1), ReplacementTransformish(b, c, m2))
+    with pytest.raises(NotImplementedError, match=r"Sequential\(ReplacementTransformish"):
+        s.to_wire()
+    s.timeline = TL.Sequential(ReplacementTransformish(a, b, m1), ReplacementTransformish(b, c, m2))
+    s.to_wire()  # two plays: b is on screen when the second begins
+
+
+def test_introductions_of_a_parallels_members_at_one_instant_are_taken_in_authored_order() -> None:
+    x, y = subject("x"), subject("y")
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Parallel(Show(x), Show(y), Show(x))
+    model = Model(s.to_wire())
+    assert root_order(s) == ["x", "y"] and z_writes(model, "x") == (0.0, []) and z_writes(model, "y") == (0.0, [])
+
+
+def test_a_replacement_right_after_a_succession_that_introduces_its_source_builds(pld_ir) -> None:
+    a, b, c, m1, m2 = (subject(k) for k in ("a", "b", "c", "m1", "m2"))
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Sequential(TL.Succession(ReplacementTransformish(a, b, m1)), ReplacementTransformish(b, c, m2))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+
+
+def test_replacing_a_node_drawn_inside_an_owner_is_refused() -> None:
+    from palladion.core import Group as CoreGroup
+
+    child, m = subject("child"), subject("m")
+    owner = M.Owner(CoreGroup(key="o"), child)
+    s = TL.Scene(fps=30)
+    s.add(owner)
+    s.timeline = TL.Sequential(Replace(m, child))
+    with pytest.raises(NotImplementedError, match="inside"):
+        s.to_wire()
+
+
+def test_a_sequence_held_past_its_last_child_ends_later_than_the_child(pld_ir) -> None:
+    """`until` holds a sequence after its last child: x hides at 1 s and comes back at 3 s."""
+    from .test_animate import square
+
+    x = square()
+    s = TL.Scene(fps=30)
+    s.add(x)
+    s.timeline = TL.Sequential(TL.Sequential(TL.Sequential(Hide(x)).until(3)), Show(x), TL.Wait(1))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    assert [len(pld_ir.entities(f)) for f in (15, 45, 75, 100)] == [1, 0, 0, 1]
+
+
+def test_a_replacement_after_a_succession_held_to_a_point_builds(pld_ir) -> None:
+    a, b, c, m1, m2 = (subject(k) for k in ("a", "b", "c", "m1", "m2"))
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Sequential(TL.Succession(ReplacementTransformish(a, b, m1)).until(1),
+                               ReplacementTransformish(b, c, m2))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+
+
+def test_replacing_a_collection_with_a_node_drawn_inside_an_owner_is_refused() -> None:
+    from palladion.core import Group as CoreGroup
+
+    free, child, z = subject("free"), subject("child"), subject("z")
+    owner = M.Owner(CoreGroup(key="o"), child)
+    s = TL.Scene(fps=30)
+    s.add(free, owner)
+    s.timeline = TL.Sequential(Replace(z, M.Group(free, child)))
+    with pytest.raises(NotImplementedError, match="inside"):
+        s.to_wire()

@@ -17,8 +17,9 @@ things, both about handles and nodes, never about time:
 
 - *presence* (AD5): `introduces()` (on screen from its start), `introduces_at_end()`
   (on screen from its end, each with the handle whose paint rank it takes, or None),
-  `removes()` (off screen from its end) and `places()` (to the front or back of the
-  paint order at its start);
+  `removes()` (off screen from its end), `replaces()` (at its start, one handle off
+  screen and another on in its paint slot: a morph node in its source's) and
+  `places()` (to the front or back of the paint order at its start);
 - *change*: `changes()`, a list of `Change`: per node and property, the value as a
   function of the animation's linear progress `p` (an expression in [0, 1]) and of the
   property's current value when the animation starts (AD7). A value may read other
@@ -28,9 +29,13 @@ things, both about handles and nodes, never about time:
   so a lone leaf writes the clip the engine has the longest.
 
 The compile (`compile.py`) turns a lone leaf's changes into clips over its interval and
-a lagged group's into one clip per node and property over the group's (AD5, AD7). An
-animation whose motion is not a value of progress (a spring, baked at build) overrides
-`emit(compiler, interval)` instead, and cannot be a member of a lagged group.
+a lagged group's into one clip per node and property over the group's (AD5, AD7). A clip
+that is not a value of a property (a warp of a path's geometry, `compiler.warp`) is
+written by `_write_clips(compiler, interval)` over the animation's own interval, a lagged
+group's member included: the compile gives such a member an interval of its own at its
+lag (`during`). An animation whose whole motion is not a value of progress (a spring,
+baked at build) overrides `emit(compiler, interval)` instead, and cannot be a member of a
+lagged group.
 """
 
 from __future__ import annotations
@@ -103,7 +108,9 @@ class Item:
         handle's members may change once the clips are being written (`handle.emitting`).
         Every item of the tree is asked, groups' and successions' members included, in
         authored order, under `settling()`; it is asked again at each hand-over (a scene
-        written twice), so what it keeps it computes afresh."""
+        written twice), so what it keeps it computes afresh. It has no compiler: what an
+        animation decides from the rest of the timeline it decides in
+        `Animation._plan(compiler)`, which the compile asks after this."""
 
     def at(self, point):
         """Starts this item at `point`: a narration cue, another item's `.start` or
@@ -194,6 +201,9 @@ class Change:
     # it are not turned out of the plane, so the compile refuses it after a rotation writer;
     # a turn about OUT keeps it.
     deepens: bool = False
+    # The animations whose changes this one composes (a lagged group's members that write
+    # this property, at any depth), empty for an animation's own: who `Compiler.writers` names.
+    by: tuple = ()
 
 
 class Animation(Item):
@@ -209,6 +219,12 @@ class Animation(Item):
     # What a second off an elastic length's preferred (its lower bound) costs in the
     # solve, relative to other leaves.
     weight = 1.0
+
+    # The interval this animation's own progress runs over, assigned by the compile before
+    # any `_plan`, `changes()` or `emit`: a leaf's, a Succession member's, and a lagged
+    # group's member's that writes clips of its own (`_write_clips`). None for a member whose
+    # changes are composed into its group's one clip (its progress is the group's, mapped).
+    during = None
 
     # Manim's: while it plays, the properties of its subjects' families that follow an
     # expression stop following it (an AnimationGroup: for the whole group). False where
@@ -274,6 +290,12 @@ class Animation(Item):
         """The handles this animation takes off screen at its end."""
         return ()
 
+    def replaces(self):
+        """`(handle, source)` pairs: at this animation's start `source` goes off screen and
+        `handle` comes on in its paint slot (a morph node, which draws its source from then
+        on: Manim's `Transform` animates the source in place)."""
+        return ()
+
     def places(self):
         """`(handle, "front" | "back")` pairs this animation moves, at its start, to the top
         or the bottom of the paint order among nodes of its `z_index` (Manim's
@@ -319,12 +341,46 @@ class Animation(Item):
         value at the start. A `Wait` changes nothing."""
         return []
 
+    # -- the compile's hooks --------------------------------------------------------------
+    def _plan(self, compiler) -> None:
+        """Asked by the compile (`compile.py`) once the timeline's intervals exist and
+        before any clip is written: what this animation decides from the rest of the
+        timeline (whether another animation may change its subject while it plays,
+        `compiler.may_change_during`) it decides here and keeps for `changes()` or
+        `emit()`. Every animation of the tree is asked, each lagged group and each of its
+        members, in authored order: a member's `changes()` is called by its group without
+        the compiler, so this is where a member sees it. Asked again at each compile, so
+        what it keeps it computes afresh. Not `Item._prepare()`, which runs at the
+        hand-over without a compiler, for declarations (what a subject's members need
+        from a provider). Does nothing by default."""
+
+    def _check(self, compiler) -> None:
+        """Asked by the compile after every animation's clips are written (and before
+        presence and paint order): what this animation refuses about the timeline as
+        written it refuses here, reading `compiler.writers`, `compiler.before` and
+        `compiler.held`, raising at its own line. Every animation of the tree is asked,
+        each lagged group and each of its members, in authored order. Does nothing by
+        default."""
+
+    def _write_clips(self, compiler, interval) -> None:
+        """Writes this animation's clips that are not changes of a property (a warp:
+        `compiler.warp(node, fn, during=interval)`) over `interval`, its own, on which its
+        linear progress runs from 0 to 1. The base `emit` calls it after the changes; for
+        a member of a lagged group the compile calls it on the member's own interval,
+        placed at its lag, which needs the group (and any group holding it) linear and
+        its run time its members' (else refused). Writes nothing by default."""
+
+    def _writes_own_clips(self) -> bool:
+        """Whether this animation writes clips of its own (`_write_clips` is overridden)."""
+        return type(self)._write_clips is not Animation._write_clips
+
     def emit(self, compiler, interval) -> None:
         """Writes this animation's clips over `interval` (a core interval): by default
         its changes, a tween where one is, else a clip of progress and of the state at
-        the start (AD7)."""
+        the start (AD7), then its own clips (`_write_clips`)."""
         for c in self.changes():
             compiler.change(c, interval)
+        self._write_clips(compiler, interval)
 
     def _handles(self) -> list:
         return list(self.mobjects)

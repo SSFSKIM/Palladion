@@ -81,7 +81,8 @@ _NONE3 = (None, None, None)
 
 
 def _identity(node) -> bool:
-    return tuple(node.rotation) == (0.0, 0.0, 0.0, 1.0) and node.angle == 0 and tuple(node.scale) == (1, 1, 1)
+    return tuple(node.base("rotation")) == (0.0, 0.0, 0.0, 1.0) and node.base("angle") == 0 \
+        and tuple(node.base("scale")) == (1, 1, 1)
 
 
 def _equal_2d(p0: np.ndarray, p1: np.ndarray, atol: float) -> np.ndarray:
@@ -248,7 +249,7 @@ class VMobject(VectorFamily, Mobject):
         when that is the identity), and the translation's expression parts."""
         node = self.node
         T, c = [], np.zeros(3)
-        for i, v in enumerate(node.translation):
+        for i, v in enumerate(node.base("translation")):
             e, c[i] = split_constant(v)
             T.append(e)
         A = self._pts
@@ -264,7 +265,7 @@ class VMobject(VectorFamily, Mobject):
         if not _identity(node):
             node.rotation, node.angle, node.scale = (0.0, 0.0, 0.0, 1.0), 0.0, (1.0, 1.0, 1.0)
         T, constant_part = [], False
-        for v in node.translation:
+        for v in node.base("translation"):
             e, c = split_constant(v)
             T.append(e)
             constant_part = constant_part or c != 0
@@ -306,7 +307,7 @@ class VMobject(VectorFamily, Mobject):
         value = self._admit(value)
         if self._in_layout():
             node = self.node
-            c = np.array([split_constant(v)[1] for v in node.translation])
+            c = np.array([split_constant(v)[1] for v in node.base("translation")])
             p = map_rows(value, None, -c)
             self._pts = p if _identity(node) else map_rows(p, np.linalg.inv(linear_of(node)))
             return
@@ -627,7 +628,7 @@ class VMobject(VectorFamily, Mobject):
             P = self._pts if _identity(node) else map_rows(self._pts, linear_of(node))
             # about the shape's own origin; computed whole before anything is written
             P = map_rows(P, L) if objects else func(P.astype(float))
-            T = tuple(affine_vector(L, list(node.translation), about))
+            T = tuple(affine_vector(L, list(node.base("translation")), about))
             self._learn(P, mixes_z=True)
             node.rotation, node.angle, node.scale = (0.0, 0.0, 0.0, 1.0), 0.0, (1.0, 1.0, 1.0)
             self._pts = P
@@ -1000,6 +1001,14 @@ class VMobject(VectorFamily, Mobject):
         return [np.sum(self._length_pieces(a[4 * n:4 * (n + 1)], sample_points)) for n in range(len(a) // 4)]
 
     def point_from_proportion(self, alpha: float):
+        """Manim's: the point at proportion `alpha` of the path's length, by its curves'
+        length table. A number outside [0, 1] raises, as Manim's does. An expression is
+        a point of expressions (`proportion.py`, a choice over the curves); outside
+        [0, 1] it holds the nearer end, since an expression cannot raise at the frame."""
+        alpha = fold(alpha)
+        if is_expr(alpha):  # a choice over the curves by the constant length table (V5's)
+            from .proportion import point_from_proportion
+            return point_from_proportion(self, alpha)
         if alpha < 0 or alpha > 1:
             raise ValueError(f"Alpha {alpha} not between 0 and 1.")
         self.throw_error_if_no_points()
