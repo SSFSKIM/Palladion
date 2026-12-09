@@ -27,6 +27,7 @@ from pathlib import Path
 from palladion.compat import idioms
 from palladion.core import Node
 from palladion.core import Scene as CoreScene
+from palladion.core.invocation import scene_script
 from palladion.expr import call_site
 from palladion.theme.colors import color
 from palladion.theme.default import current_theme
@@ -73,9 +74,11 @@ class Scene:
         self._handles: list = []  # what `add` was given, in Manim's order of `scene.mobjects`
         self._foreground: list = []  # Manim's foreground mobjects: painted above the rest of their z_index
         self._placed: set[int] = set()  # the root's children those handles put there
-        file, _ = call_site()
+        script = scene_script()  # the scene script, as the runner and the materializer name it
+        file = str(script) if script is not None else call_site()[0]
         # The scene's lock directory, read when a narration is declared (C6: `<stem>.lock/`
-        # beside the scene's script); set it before `narrate` to read another.
+        # beside the scene's script, the one the runner and the materializer name); set it
+        # before `narrate` to read another.
         self._lock_read = False
         self.lock_dir = Path(file).with_name(Path(file).stem + ".lock") if file != "<unknown>" else Path("scene.lock")
         self._dir = Path(file).absolute().parent if file != "<unknown>" else Path.cwd()  # where lock paths are named from

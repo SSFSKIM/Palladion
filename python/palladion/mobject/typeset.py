@@ -86,7 +86,8 @@ class MeasureProviderUnset(RuntimeError):
 
 
 class MeasureProviderUnavailable(RuntimeError):
-    """The registered default provider cannot be made now (no daemon); its message says why."""
+    """The registered default provider cannot be made in this process (it was not started
+    on a scene script); its message says why and names set_measure_provider."""
 
 
 class TypesetMeasureError(RuntimeError):
