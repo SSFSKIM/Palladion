@@ -88,6 +88,9 @@ def built_dump(pld_ir: str, wire: bytes, tmp: File) -> dict:
     p = subprocess.run([pld_ir, "build", str(tmp / "scene.wire"), "-o", str(tmp / "scene.pldn")],
                        capture_output=True, text=True)
     assert p.returncode == 0, p.stdout + p.stderr
+    # The dump prints the hashes the IR records, not the resources' own: verify the bytes first.
+    v = subprocess.run([pld_ir, "verify", str(tmp / "scene.pldn")], capture_output=True, text=True)
+    assert v.returncode == 0, v.stdout + v.stderr
     return json.loads(subprocess.run([pld_ir, "dump", str(tmp / "scene.pldn")], capture_output=True, text=True,
                                      check=True).stdout)
 

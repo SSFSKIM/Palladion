@@ -668,10 +668,16 @@ bool dashed_line_equals_manims(const json_lite::Value& c, const json_lite::Value
   for (const std::uint8_t verb : p.verbs) {
     if (V(verb) == V::MoveTo) flush();
     const std::size_t points = V(verb) == V::Close ? 0 : V(verb) == V::QuadTo ? 2 : V(verb) == V::CubicTo ? 3 : 1;
+    // The verbs consume the coordinates exactly: none read past the end, none left over.
+    if (at + 2 * points > p.points.size()) {
+      ADD_FAILURE() << "the evaluated verbs call for more coordinates than the path holds";
+      return true;
+    }
     one.verbs.push_back(verb);
     one.points.insert(one.points.end(), p.points.begin() + std::ptrdiff_t(at), p.points.begin() + std::ptrdiff_t(at + 2 * points));
     at += 2 * points;
   }
+  EXPECT_EQ(at, p.points.size()) << "the evaluated path holds coordinates its verbs do not call for";
   flush();
   // Manim's, one entry each: x, y, z a point, on the plane.
   std::vector<std::vector<double>> want;
