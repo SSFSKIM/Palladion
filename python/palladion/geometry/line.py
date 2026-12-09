@@ -14,8 +14,9 @@ With ends, lines or a parameter that vary (an expression path, `_params.py`), Ma
 choices of a value become `where`: a line shorter than twice its `buff` is kept whole,
 an `Angle`'s radius and the way round its arc, a line put on new ends that is made
 anew where its own ends meet; an arrow's tip length and stroke width are the lesser
-by `np.minimum`. Where an `Angle`'s lines are parallel (Manim raises) the angle is
-degenerate at the first line's start, and finite. Refused: a line met at a mobject's
+by `np.minimum`. Where an `Angle`'s lines are parallel (Manim raises) the mark is
+drawn about the first line's start, finite (an arc that may be a whole circle), its
+dot at that point where the mark's centre gives it no direction. Refused: a line met at a mobject's
 boundary where an end varies (`get_boundary_point` reads numbers), a `buff` on a
 curved line (`path_arc`) where it or the ends vary (its partial curves are as many as
 they decide), and a `DashedLine` whose ends vary (how many dashes it has; `dashed.py`).
@@ -144,21 +145,27 @@ class Line(TipableVMobject):
 
     def put_start_and_end_on(self, start, end):
         curr_start, curr_end = self.get_start_and_end()
-        if varies(curr_start) or varies(curr_end):
-            if self._submobjects:  # its tips move with it: the put alone (where the ends meet, a scale by 1)
-                return super().put_start_and_end_on(start, end)
+        own = self._points
+        # Whether the ends can meet is the chord's, in the path's own frame (a translation
+        # that varies moves both ends alike).
+        chord = [own[-1][d] - own[0][d] for d in range(3)] if len(own) else [0.0] * 3
+        if varies(chord) and not self._submobjects:  # with tips, the put alone (a scale by 1 where they meet)
             # Manim's line made anew between the new ends where the current ones meet, and
-            # put on them otherwise, chosen by `where` (the put is finite there too).
-            c = [curr_end[d] - curr_start[d] for d in range(3)]
-            meet = X.eq(c[0] * c[0] + c[1] * c[1] + c[2] * c[2], 0.0)
+            # put on them otherwise, chosen by `where` (the put is finite there too). Made
+            # anew it has Manim's curves: where those are not as many as the path's, the put.
             if self.path_arc:
                 anew = ArcBetweenPoints(start, end, angle=self.path_arc).points
             else:
                 s, e = as_point(start), as_point(end)
                 anew = np.array([list(mm.interpolate(s, e, t)) for t in np.linspace(0, 1, 4)], dtype=object)
+            if len(anew) != len(own):
+                return super().put_start_and_end_on(start, end)
+            meet = X.eq(chord[0] * chord[0] + chord[1] * chord[1] + chord[2] * chord[2], 0.0)
             super().put_start_and_end_on(start, end)
             self._set_points(self._local_array(_choose(meet, anew, self.points)))
             return self
+        if varies(curr_start) or varies(curr_end):  # a chord that is not 0, or tips: the put
+            return super().put_start_and_end_on(start, end)
         if np.all(curr_start == curr_end):
             self.start = np.asarray(start)
             self.end = np.asarray(end)
@@ -458,8 +465,11 @@ class Angle(VMobject):
                 else:
                     self.dot_radius = dot_radius
                 right_dot = Dot(ORIGIN, radius=dot_radius, color=dot_color, key=self.child_key("dot"))
-                dot_anchor = (inter + (angle_mobject.get_center() - inter)
-                              / norm(angle_mobject.get_center() - inter) * radius * dot_distance)
+                if varies(inter) or varies(angle_mobject.get_center()):  # no direction (Manim raises): the centre
+                    dot_anchor = inter + unit(angle_mobject.get_center() - inter) * radius * dot_distance
+                else:
+                    dot_anchor = (inter + (angle_mobject.get_center() - inter)
+                                  / np.linalg.norm(angle_mobject.get_center() - inter) * radius * dot_distance)
                 right_dot.move_to(dot_anchor)
         if self.expression_points:  # the mark's own path and its placement, its structure with them
             self._T = angle_mobject._T

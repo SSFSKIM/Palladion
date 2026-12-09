@@ -109,7 +109,7 @@ class ArrowTriangleTip(ArrowTip, Triangle):
         self.stretch_to_fit_height(width)
         # Stretched along the axes, the triangle stays symmetric about its tip's axis only
         # where that axis is one of the axes: its tip at a multiple of a quarter turn.
-        quarters = None if varies(start_angle) else start_angle / (PI / 2)
+        quarters = None if varies(self.start_angle) else self.start_angle / (PI / 2)  # as the polygon resolved it
         self._on_an_axis = quarters is not None and abs(quarters - round(quarters)) < 1e-12
 
     def _axis_base(self) -> np.ndarray:

@@ -31,6 +31,7 @@ import numpy as np
 from palladion.expr import Expr, call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import Mobject, VMobject
+from palladion.mobject.style import STYLE_KEYWORDS
 from palladion.mobject.values import fold
 
 
@@ -182,7 +183,8 @@ def classified(*, expression=(), structural: dict[str, str] | None = None, targe
             # A path whose points follow a value that varies is an expression path (AD6),
             # chosen here, before the node is made.
             if (var_kw is not None and isinstance(self, VMobject) and "expression_points" not in kwargs
-                    and any(name in ba.arguments and _follows(ba.arguments[name]) for name in following)):
+                    and any(name in ba.arguments and _follows(_shaping(ba.arguments[name]) if name in params.passed
+                                                              else ba.arguments[name]) for name in following)):
                 ba.arguments.setdefault(var_kw, {})["expression_points"] = True
                 changed = True
             if changed:  # a constant expression is passed on as the number it is
@@ -193,6 +195,20 @@ def classified(*, expression=(), structural: dict[str, str] | None = None, targe
         return __init__
 
     return wrap
+
+
+# What a piece's configuration holds that paints it and does not move a point.
+_PAINT = frozenset((*STYLE_KEYWORDS, "background_stroke_color", "background_stroke_width", "background_stroke_opacity",
+                    "sheen_factor", "sheen_direction", "z_index", "key"))
+
+
+def _shaping(v):
+    """A passed configuration (keywords for a piece, or a list of them) less its paint."""
+    if isinstance(v, dict):
+        return {k: x for k, x in v.items() if k not in _PAINT}
+    if isinstance(v, (list, tuple)):
+        return type(v)(_shaping(x) for x in v)
+    return v
 
 
 def _follows(v) -> bool:

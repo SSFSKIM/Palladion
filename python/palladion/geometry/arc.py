@@ -37,6 +37,7 @@ each piece's own path, which carries where its seam closes.
 
 from __future__ import annotations
 
+import functools
 import itertools
 import warnings
 
@@ -89,7 +90,7 @@ def _arc_between(start, end, angle, n: int):
     the angle goes to 0, where the arc is the line from start to end with its handles at
     thirds of each curve (Manim's line, held in the arc's curves), selected where the
     angle's half sine is 0."""
-    if varies(start[2]) or varies(end[2]) or start[2] != end[2]:
+    if not (start[2] is end[2] or not (varies(start[2]) or varies(end[2])) and start[2] == end[2]):
         raise TypeError("an arc between points turning by an expression is built in the plane of the screen: give "
                         "its ends the same z")
     half = angle * 0.5
@@ -355,10 +356,21 @@ class Arc(TipableVMobject):
             # The anchors the same by identity: a single point. Otherwise the normals'
             # intersection as an expression, which is the first anchor where they are
             # parallel (a single point at that value, as Manim's first branch gives).
-            if all(x is y or (not varies(x) and not varies(y) and x == y) for x, y in zip(a1, a2, strict=True)):
+            pairs = list(zip(a1, a2, strict=True))
+            if all(x is y or (not varies(x) and not varies(y) and x == y) for x, y in pairs):
                 return np.copy(a1)
             n1, n2 = rotate_vector(h1 - a1, TAU / 4), rotate_vector(h2 - a2, TAU / 4)
-            return line_intersection(line1=(a1, a1 + n1), line2=(a2, a2 + n2))
+            try:
+                center = line_intersection(line1=(a1, a1 + n1), line2=(a2, a2 + n2))
+            except ValueError:  # off the plane: Manim's ORIGIN, but where the anchors meet
+                if warning:
+                    warnings.warn("Can't find Arc center, using ORIGIN instead", stacklevel=1)
+                self._failed_to_get_center = True
+                center = np.array(ORIGIN, dtype=float)
+            if any(not (varies(x) or varies(y)) and x != y for x, y in pairs):
+                return center
+            meet = functools.reduce(X.logical_and, [X.eq(x, y) for x, y in pairs if x is not y])
+            return _choose(meet, a1, center)
         if np.all(a1 == a2):  # a single point
             return np.copy(a1)
         t1 = h1 - a1
@@ -409,6 +421,8 @@ class ArcBetweenPoints(Arc):
             angle = np.arccos((radius - arc_height) / radius) * sign
         super().__init__(radius=radius, angle=angle, **kwargs)
         if isinstance(angle, Expr):
+            # Scene points: the translation the arc's centre installed is cleared first.
+            self._T = (None, None, None)
             self._set_points(_arc_between(as_point(start), as_point(end), angle, self.num_components - 1))
         else:
             if angle == 0:
@@ -468,9 +482,12 @@ class TangentialArc(ArcBetweenPoints):
             # square root is of a number that is not below 0 but by rounding (held at 0).
             r, sign = abs(radius), (-2 if radius < 0 else 2)
             halfdist = norm(as_point(start_point) - as_point(end_point)) / 2
-            arc_height = r - np.sqrt(np.maximum(r**2 - halfdist**2, 0.0))
-            super().__init__(start=start_point, end=end_point, angle=np.arccos((r - arc_height) / r) * sign,
-                             **kwargs)
+            if r == 0:  # Manim's angle is 0 / 0 (its points not finite): a point at the tangent point,
+                angle = halfdist * 0.0  # an angle of 0 that varies with the ends, so the arc keeps its curves
+            else:
+                arc_height = r - np.sqrt(np.maximum(r**2 - halfdist**2, 0.0))
+                angle = np.arccos((r - arc_height) / r) * sign
+            super().__init__(start=start_point, end=end_point, angle=angle, **kwargs)
             self.radius = r
             return
         super().__init__(start=start_point, end=end_point, radius=radius, **kwargs)

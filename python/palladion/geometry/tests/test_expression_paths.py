@@ -54,7 +54,17 @@ BUILDS = {
                                                               arc_config={"angle": v * 0.5}),
     "Arrow with a tip width that varies": lambda v: G.Arrow([0, 0, 0], [2, 1, 0], tip_style={"width": v * 0.2}),
     "LabeledDot of a label that varies": lambda v: G.LabeledDot(G.Square(side_length=v * 0.3)),
+    "Line moved, put on new ends": lambda v: G.Line([0, 0, 0], [2, 0, 0]).shift([v, 0, 0]).put_start_and_end_on(
+        [1, 1, 0], [2, 1, 0]),
+    "ArcBetweenPoints given a centre": lambda v: G.ArcBetweenPoints([0, 0, 0], [2, 0, 0], angle=v,
+                                                                    arc_center=[v, 0, 0]),
+    "ArcBetweenPoints above the plane": lambda v: G.ArcBetweenPoints([0, 0, v], [2, 0, v], angle=v),
+    "Arrow whose tip's paint varies": lambda v: G.Arrow([0, 0, 0], [2, 1, 0],
+                                                        tip_style={"start_angle": 0.3, "fill_opacity": v * 0.3}),
+    "Line of two curves put on new ends": lambda v: G.Line([0, 0, 0], [v, 0, 0]).insert_n_curves(1)
+    .put_start_and_end_on([1, 1, 0], [2, 1, 0]),
 }
+NUMBERS = {"Line moved, put on new ends", "Arrow whose tip's paint varies"}
 # Values at which Manim's construction branches or degenerates, each checked with its others.
 VALUES = {
     "Vector to a point": (0.0, 1.0),
@@ -83,7 +93,8 @@ def _closes(p) -> int:
 @pytest.mark.parametrize("name", sorted(BUILDS))
 def test_an_expression_path_read_at_a_value_is_the_shape_built_from_it(name) -> None:
     built = BUILDS[name](V)
-    assert any(p.expression_points for p in _paths(built))
+    # A path only moved by the value, or only painted by it, keeps numbers for its points.
+    assert any(p.expression_points for p in _paths(built)) != (name in NUMBERS)
     for value in VALUES.get(name, (1.3, 2.7)):
         expected = _paths(BUILDS[name](value))
         with bound(value):
@@ -118,8 +129,14 @@ def _finite(m, value) -> bool:
     (lambda v: G.ArcBetweenPoints([-2, -0.5, 0], [2, 1, 0], angle=v, start_angle=1.0), (0.0, 1e-17, 1e-300)),
     (lambda v: G.Angle(G.Line([0, 0, 0], [2, 0, 0]), G.Line([0, 1, 0], [v, 1, 0])), (2.0, -1.0)),
     (lambda v: G.TangentialArc(G.Line([0, 0, 0], [2, 0, 0]), G.Line([0, 1, 0], [v, 1, 0]), 0.5), (2.0, -1.0)),
+    (lambda v: G.Angle(G.Line([0, 0, 0], [2, 0, 0]), G.Line([0, 1, 0], [v, 1, 0]), quadrant=(-1, 1), dot=True),
+     (2.0, -1.0)),
+    (lambda v: G.TangentialArc(G.Line([0, 0, 0], [v, 0, 0]), G.Line([0, 0, 0], [0.5, 2, 0]), 0), (1.0, 2.0)),
+    # Made anew, Manim's line has one curve: where the ends meet, the path of two keeps its put.
+    (lambda v: G.Line([0, 0, 0], [v, 0, 0]).insert_n_curves(1).put_start_and_end_on([1, 1, 0], [2, 1, 0]), (0.0,)),
 ], ids=["ArcBetweenPoints at angles too small to part its ends", "Angle of parallel lines",
-        "TangentialArc of parallel lines"])
+        "TangentialArc of parallel lines", "Angle of parallel lines with a dot, the other way",
+        "TangentialArc of radius 0", "Line of two curves put from ends that meet"])
 def test_where_manims_construction_divides_by_0_or_raises_the_path_is_finite(build, values) -> None:
     m = build(V)
     for value in values:
@@ -153,8 +170,9 @@ def test_a_rectangle_around_a_live_target_holds_every_control_point() -> None:
 
 def test_the_centre_of_an_arc_that_varies_is_manims() -> None:
     for build, values in ((lambda v: G.Arc(radius=v, arc_center=[1, 2, 0]), (0.0, 1.5)),
-                          (lambda v: G.Arc(start_angle=v, arc_center=[v, 0, 0]), (0.5, 2.0))):
-        centre = build(V).get_arc_center()
+                          (lambda v: G.Arc(start_angle=v, arc_center=[v, 0, 0]), (0.5, 2.0)),
+                          (lambda v: G.Arc(radius=v, arc_center=[0, 0, 1]), (0.0, 1.0))):  # off the plane
+        centre = build(V).get_arc_center(warning=False)
         for value in values:
             with bound(value):
                 got = np.asarray(centre, dtype=float)
@@ -169,7 +187,7 @@ def test_a_unit_vector_of_a_vector_that_is_0_is_0() -> None:
 
 
 def test_a_triangle_tips_base_is_manims_where_it_is_symmetric_about_its_axis() -> None:
-    for start_angle in (np.pi, 0.0, np.pi / 2):
+    for start_angle in (np.pi, 0.0, np.pi / 2, None):
         base = G.ArrowTriangleTip(length=V, width=1.0, start_angle=start_angle).base
         with bound(2.0):
             got = np.asarray(base, dtype=float)
