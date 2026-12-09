@@ -1519,6 +1519,12 @@ TEST(CurveClip, TheSweepHoldsEveryProperty) {
 
 // ------------------------------------------------------------------ through the evaluator
 
+/// Node `node`'s path as the snapshot draws it, before narrowing (drawn_path): the scene
+/// itself holds the whole curve.
+std::shared_ptr<const EvaluatedPath> drawn(const SceneEvaluator& e, const EvaluatedScene& sc, std::uint32_t node) {
+  return drawn_path(impl_of(e), sc.nodes[node], node);
+}
+
 /// The largest |x| and |y| of a path's points through a world matrix's 2D affine.
 std::array<double, 2> world_reach(const EvaluatedPath& p, const Mat4& m) {
   std::array<double, 2> r{0, 0};
@@ -1532,8 +1538,8 @@ std::array<double, 2> world_reach(const EvaluatedPath& p, const Mat4& m) {
 
 TEST(CurveClip, APoleIsDrawnOnlyToTheBox) {
   // 1/x on the default axes' scale (x 12/14 and y 0.75 units a unit): unclipped, its
-  // polyline reaches 1e8 units. Clipped, nothing lies beyond 2^7 frame heights; the
-  // plot is complete and draws.
+  // polyline reaches 1e8 units. Drawn, nothing lies beyond 2^7 frame heights; the plot
+  // is complete and draws, and the scene's bounds are the whole curve's.
   Package s;
   const E t = s.b.param(0);
   const auto plot = s.curve(0, t * (12.0 / 14.0), (1.0 / t) * 0.75, -7, 7);
@@ -1542,13 +1548,16 @@ TEST(CurveClip, APoleIsDrawnOnlyToTheBox) {
   auto e = evaluator(*b);
   ASSERT_TRUE(e);
   const EvaluatedScene sc = e->evaluate(0);
-  const auto& path = *sc.nodes[plot].geometry.path;
+  const auto held = drawn(*e, sc, plot);  // a cut is its only owner
+  const auto& path = *held;
   EXPECT_TRUE(path.complete);
   const auto reach = world_reach(path, sc.nodes[plot].world);
   EXPECT_EQ(reach[1], 128 * 8.0);
   EXPECT_LE(reach[0], 128 * 8.0 * 16 / 9);
   EXPECT_EQ(std::count(path.verbs.begin(), path.verbs.end(), std::uint8_t(V::MoveTo)), 2);
-  EXPECT_EQ(sc.nodes[plot].bounds.max[1], 128 * 8.0);
+  const auto whole = world_reach(*sc.nodes[plot].geometry.path, sc.nodes[plot].world);
+  EXPECT_GT(whole[1], 1e7);
+  EXPECT_EQ(sc.nodes[plot].bounds.max[1], whole[1]);
   ir::Diagnostics d;
   EXPECT_TRUE(e->snapshot(0, 1, d)) << messages(d);
 }
@@ -1561,8 +1570,10 @@ TEST(CurveClip, APlotInsideTheBoxKeepsItsHeldSampling) {
   ASSERT_TRUE(b);
   auto e = evaluator(*b);
   ASSERT_TRUE(e);
-  const auto first = e->evaluate(0).nodes[plot].geometry.path;
+  const EvaluatedScene sc = e->evaluate(0);
+  const auto first = sc.nodes[plot].geometry.path;
   EXPECT_EQ(e->evaluate(e->grid().frame_start(3)).nodes[plot].geometry.path.get(), first.get());
+  EXPECT_EQ(drawn(*e, sc, plot).get(), first.get());  // the fast return: the sampling itself
 }
 
 TEST(CurveClip, AnUnresolvedPlotStaysUnresolved) {
@@ -1583,8 +1594,8 @@ TEST(CurveClip, AnUnresolvedPlotStaysUnresolved) {
 
 TEST(CurveClip, TheCutFollowsAParentTheTimelineMoves) {
   // A static traced curve and a SampledCurve under a group whose translation is tweened
-  // by 500 units: each is cut differently at two times, so what classifies a node's
-  // geometry as static must count the world matrix among the clip's inputs.
+  // by 500 units: each is drawn cut differently at two times, while the scene holds the
+  // same whole curve at both (the traced one sampled once, at rest: its held sampling).
   Package s;
   const auto iv = s.frames(10, "move");
   s.t().root = s.seq({iv});
@@ -1601,8 +1612,10 @@ TEST(CurveClip, TheCutFollowsAParentTheTimelineMoves) {
   ASSERT_TRUE(e);
   const EvaluatedScene at0 = e->evaluate(0), at10 = e->evaluate(e->grid().frame_start(10));
   for (std::uint32_t node : {traced, sampled}) {
-    const auto& p0 = *at0.nodes[node].geometry.path;
-    const auto& p1 = *at10.nodes[node].geometry.path;
+    EXPECT_EQ(at0.nodes[node].geometry.path.get(), at10.nodes[node].geometry.path.get()) << node;
+    const auto c0 = drawn(*e, at0, node), c1 = drawn(*e, at10, node);  // a cut is its only owner
+    const auto& p0 = *c0;
+    const auto& p1 = *c1;
     EXPECT_NE(p0.points, p1.points) << node;
     EXPECT_EQ(world_reach(p0, at0.nodes[node].world)[1], 1024) << node;
     EXPECT_EQ(world_reach(p1, at10.nodes[node].world)[1], 1024) << node;
@@ -1629,8 +1642,9 @@ TEST(CurveClip, ADashedPoleKeepsItsDashesAsTheViewMoves) {
   auto e = evaluator(*b);
   ASSERT_TRUE(e);
   const EvaluatedScene at0 = e->evaluate(0), at10 = e->evaluate(e->grid().frame_start(10));
-  const auto& p0 = *at0.nodes[plot].geometry.path;
-  const auto& p1 = *at10.nodes[plot].geometry.path;
+  const auto c0 = drawn(*e, at0, plot), c1 = drawn(*e, at10, plot);
+  const auto& p0 = *c0;
+  const auto& p1 = *c1;
   EXPECT_EQ(std::count(p0.verbs.begin(), p0.verbs.end(), std::uint8_t(V::MoveTo)), 40);
   EXPECT_EQ(p0.verbs, p1.verbs);
   EXPECT_EQ(p0.points, p1.points);
@@ -1649,7 +1663,7 @@ TEST(CurveClip, AWholeFrameShiftOfTheViewMovesTheCutWithIt) {
     const auto plot = s.curve(group, t, t * t * t, -20, 20);
     auto b = build(s);
     auto e = evaluator(*b);
-    return *e->evaluate(0).nodes[plot].geometry.path;
+    return *drawn(*e, e->evaluate(0), plot);
   };
   const EvaluatedPath a = cut(), b = cut();
   EXPECT_EQ(a.verbs, b.verbs);
@@ -1668,7 +1682,8 @@ TEST(CurveClip, ASteepLineIsAStrokeThroughTheFrame) {
   auto e = evaluator(*b);
   ASSERT_TRUE(e);
   const EvaluatedScene sc = e->evaluate(0);
-  const auto& path = *sc.nodes[line].geometry.path;
+  const auto held = drawn(*e, sc, line);  // a cut is its only owner
+  const auto& path = *held;
   ASSERT_EQ(path.verbs, verbs({V::MoveTo, V::LineTo}));
   EXPECT_NEAR(path.points[1], -1024, 1e-9);
   EXPECT_NEAR(path.points[3], 1024, 1e-9);
@@ -1678,7 +1693,7 @@ TEST(CurveClip, ASteepLineIsAStrokeThroughTheFrame) {
 }
 
 /// A square of half side 1e5 about the view, as a SampledCurve (4 sides, closed by its
-/// last point), and what the evaluator makes of it at `frame`.
+/// last point), and what the snapshot draws of it at `frame`.
 struct FarSquare {
   Package s;
   std::uint32_t node = 0;
@@ -1692,7 +1707,7 @@ struct FarSquare {
     auto e = evaluator(*b);
     EXPECT_TRUE(e);
     if (!e) return 0;
-    return e->evaluate(e->grid().frame_start(frame)).nodes[node].geometry.path->verbs.size();
+    return drawn(*e, e->evaluate(e->grid().frame_start(frame)), node)->verbs.size();
   }
 };
 
@@ -1764,6 +1779,115 @@ TEST(CurveClip, ACurveTheRuleClipsNeverDrawsAFill) {
     ASSERT_EQ(draws.size(), 1u) << frame;
     EXPECT_NE(draws.Get(0)->stroke(), nullptr) << frame;
   }
+}
+
+// ------------------------------------------------------------------ what reads a clipped plot
+
+/// A Read of `node` (C3 AD6), taken live or, `captured`, once at its clip's start.
+E read(Package& s, std::uint32_t node, S::ReadChannel channel, std::uint32_t component, bool captured = false) {
+  auto r = std::make_unique<S::ReadT>();
+  r->node = node;
+  r->channel = channel;
+  r->property = P::Translation;
+  r->component = component;
+  r->captured = captured;
+  s.pkg->composition->reads.push_back(std::move(r));
+  return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+}
+
+std::uint32_t tracker(Package& s) {
+  S::NodeKindUnion k;
+  k.Set(S::TrackerT{});
+  return s.add(std::move(k), 0, "Tracker");
+}
+
+TEST(CurveClip, AMorphBetweenTwoFarPlotsIsBakedFromTheirWholeCurves) {
+  // Nothing that reads a clipped plot's geometry sees the cut (curve_clip.h). Two unfilled
+  // stroked segments, y from -1 to 1 at x = -10000 and x = 10000, beyond the box of 2^7
+  // frames: drawn, each is cut to nothing; a morph from one to the other is baked from
+  // their whole curves (morph_bake.cpp, through evaluate_in), so halfway it draws the
+  // segment through the origin.
+  Package s;
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv});
+  const auto from = s.sampled(0, 0, 1, 2, {-1e4, -1, -1e4, 1});
+  const auto to = s.sampled(0, 0, 1, 2, {1e4, -1, 1e4, 1});
+  for (std::uint32_t n : {from, to}) {
+    s.base(n, P::StrokeWidth, constant({0.04}));
+    s.base(n, P::StrokeOpacity, constant({1}));
+  }
+  S::MorphT m;
+  m.source = from;
+  m.target = to;
+  m.interval = iv;
+  S::Path2DT path;
+  path.source.Set(std::move(m));
+  S::NodeKindUnion k;
+  k.Set(std::move(path));
+  const auto morph = s.add(std::move(k), 0, "Morph");
+  s.tween(morph, P::MorphProgress, iv, constant({0}), constant({1}));
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const std::int64_t frame = 5;  // progress 0.5
+  const EvaluatedScene sc = e->evaluate(e->grid().frame_start(frame));
+  ASSERT_EQ(sc.nodes[morph][P::MorphProgress][0], 0.5);
+  for (std::uint32_t n : {from, to}) EXPECT_TRUE(drawn(*e, sc, n)->verbs.empty()) << n;
+  const auto held = drawn(*e, sc, morph);
+  const auto& middle = *held;
+  ASSERT_FALSE(middle.points.empty());
+  double lo = INFINITY, hi = -INFINITY;
+  for (std::size_t i = 0; i < middle.points.size(); i += 2) {
+    EXPECT_EQ(middle.points[i], 0.0) << i;
+    lo = std::min(lo, middle.points[i + 1]);
+    hi = std::max(hi, middle.points[i + 1]);
+  }
+  EXPECT_EQ(lo, -1.0);
+  EXPECT_EQ(hi, 1.0);
+  const auto bytes = snapshot_of(*e, frame);
+  EXPECT_EQ(root(bytes).overlay()->steps()->Get(0)->draws()->size(), 1u);  // the morph's stroke alone
+}
+
+TEST(CurveClip, AReadOfAClippedPlotSeesTheWholeCurve) {
+  // A plot reaching 50000 units above and below the view, unfilled, so drawn cut to the box:
+  // its box read live (PointsBox, AnchorBox) and captured at a clip's start, a node placed
+  // against it, and its bounds are the whole curve's, as they would be with no clip.
+  Package s;
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv});
+  const auto plot = s.sampled(0, 0, 1, 2, {-1, -5e4, 0, 0, 1, 5e4});
+  s.base(plot, P::StrokeWidth, constant({0.04}));
+  s.base(plot, P::StrokeOpacity, constant({1}));
+  const auto live = tracker(s);
+  s.base(live, P::Value,
+         expr({read(s, plot, S::ReadChannel::PointsBox, 4).id, read(s, plot, S::ReadChannel::AnchorBox, 1).id}));
+  const auto once = tracker(s);
+  {  // a ProgressClip, where a captured read is valid (taken at its start)
+    S::ProgressClipT pc;
+    pc.value = std::make_unique<S::ExprRefT>();
+    pc.value->outputs = {read(s, plot, S::ReadChannel::PointsBox, 4, true).id,
+                         read(s, plot, S::ReadChannel::PointsBox, 1, true).id};
+    S::ClipContentUnion u;
+    u.Set(std::move(pc));
+    s.clip(once, P::Value, iv, std::move(u));
+  }
+  const auto follower = s.group();  // next_to the plot's top
+  s.base(follower, P::Translation, expr({s.b.constant(0).id, (read(s, plot, S::ReadChannel::PointsBox, 4) + 1.0).id,
+                                         s.b.constant(0).id}));
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedScene sc = e->evaluate(e->grid().frame_start(5));
+  EXPECT_LE(world_reach(*drawn(*e, sc, plot), sc.nodes[plot].world)[1], 1024);  // drawn cut
+  EXPECT_EQ(sc.nodes[live][P::Value][0], 5e4);
+  EXPECT_EQ(sc.nodes[live][P::Value][1], -5e4);
+  EXPECT_EQ(sc.nodes[once][P::Value][0], 5e4);
+  EXPECT_EQ(sc.nodes[once][P::Value][1], -5e4);
+  EXPECT_EQ(sc.nodes[follower].world[13], 5e4 + 1);
+  EXPECT_EQ(sc.nodes[plot].bounds.min[1], -5e4);
+  EXPECT_EQ(sc.nodes[plot].bounds.max[1], 5e4);
 }
 
 }  // namespace

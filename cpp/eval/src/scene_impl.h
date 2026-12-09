@@ -179,7 +179,7 @@ struct NodePrep {
     std::map<int, Sampling> by_exponent;  // tolerance 2^exponent
   };
   std::shared_ptr<Samplings> samplings;
-  bool clipped_curve = false;  // a curve cut to the box about the view (curve_clip.h; scene.cpp clips_curve)
+  bool clipped_curve = false;  // drawn cut to the box about the view (drawn_path; scene.cpp clips_curve)
   // One that varies by what it reads alone (no Time leaf of its own; time through a
   // read arrives as the read's value) keeps its latest sampling with the values it
   // was sampled from: the values of `curve_reads` (the Read leaves its expressions
@@ -188,11 +188,12 @@ struct NodePrep {
   // the tolerance exponent (anything else of the world that sampling comes to read
   // goes in the key, or the curve takes no slot). An instant whose values are the
   // same bits takes it again; any other samples and replaces it. The slot holds the
-  // sampling only: what run_geometry does with it after (a clip to the view through
-  // the world transform, morph, warp, trim, dash, bounds) runs at every use. A node
-  // keeps one entry. The lock covers the lookup and the store, never the sampling, so
-  // instants on several threads sample in parallel; with different values they may
-  // replace each other's entry (time only: each gets its own values' sampling).
+  // sampling only: what run_geometry does with it after (morph, warp, trim, dash,
+  // bounds) runs at every use, and the snapshot cuts it to the view at every draw
+  // (drawn_path), never here. A node keeps one entry. The lock covers the lookup and
+  // the store, never the sampling, so instants on several threads sample in parallel;
+  // with different values they may replace each other's entry (time only: each gets
+  // its own values' sampling).
   // "No Time leaf" is validate's has_time over the whole expression (reads as leaves).
   std::vector<std::uint32_t> curve_reads;
   struct LastSampling {
@@ -438,6 +439,12 @@ void set_static_path(bool on);
 /// A path's points narrowed to float32 as the snapshot writes an InlinePath
 /// (frame_snapshot.cpp): a segment with a point float32 does not hold is left out.
 S::InlinePathT narrowed_path(const EvaluatedPath& p);
+/// Node i's Path as the snapshot draws it (frame_snapshot.cpp), before narrowed_path: a
+/// clipped curve (NodePrep::clipped_curve) cut to the box about the view through its world
+/// transform (curve_clip.h), else its evaluated path itself. The scene keeps the whole
+/// curve for every reader; only the drawing is cut.
+std::shared_ptr<const EvaluatedPath> drawn_path(const SceneEvaluator::Impl& e, const EvaluatedNode& n,
+                                                std::uint32_t i);
 
 /// Whether a ParametricCurve that varies by its reads alone takes its last sampling
 /// again when the values it was sampled from are the same bits (NodePrep::LastSampling,

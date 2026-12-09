@@ -11,7 +11,6 @@
 #include <string>
 
 #include "palladion/eval/bake.h"
-#include "palladion/eval/curve_clip.h"
 #include "palladion/eval/plot.h"
 #include "palladion/eval/resources.h"
 #include "palladion/eval/properties.h"
@@ -153,8 +152,8 @@ Bounds path_bounds(const EvaluatedPath& p) {
   return b;
 }
 
-/// Whether a plotted curve's polyline is cut to the box about the view (curve_clip.h),
-/// fixed at preparation: Screen content that can never show a fill. The snapshot draws
+/// Whether a plotted curve's polyline is drawn cut to the box about the view (curve_clip.h;
+/// by the snapshot alone, frame_snapshot.cpp drawn_path), fixed at preparation: Screen content that can never show a fill. The snapshot draws
 /// a fill only where FillOpacity is above 0 (frame_snapshot.cpp, `draws`, fill_shows),
 /// closing the outline to fill it, so an outline cut into runs would change the fill.
 /// Clipped is only a FillOpacity whose base is a constant not above 0 and that has no
@@ -1481,6 +1480,7 @@ void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::i
     n.stroke_scale = nan;
     n.bounds.min.fill(nan);
     n.bounds.max.fill(nan);
+    n.local_bounds = n.bounds;
   }
 }
 
@@ -1572,6 +1572,7 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
     n.geometry.path = unbaked;
     n.bounds.min.fill(std::numeric_limits<double>::quiet_NaN());
     n.bounds.max.fill(std::numeric_limits<double>::quiet_NaN());
+    n.local_bounds = n.bounds;
     return;
   }
   if (p.morph) {  // C3 V2: the morph at its progress (its style is its property steps')
@@ -1592,17 +1593,6 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
       local_bounds = n.geometry.path ? path_bounds(*n.geometry.path) : Bounds{};
     }
   }
-  if (ops && p.clipped_curve && n.geometry.path) {
-    // C3 V7: a plotted curve cut to the box about the view (curve_clip.h), as displayed
-    // (after its warp); never in a capture pass, which sees the source whole. A clipped
-    // curve is a Path and never has a trim or a dash (clips_curve), so the block below
-    // never meets it.
-    auto cut = clip_curve(n.geometry.path, local_bounds, n.world, curve_clip_half_extents(frame_size));
-    if (cut != n.geometry.path) {
-      local_bounds = path_bounds(*cut);
-      n.geometry.path = std::move(cut);
-    }
-  }
   if (ops && p.ops.any) {  // C3 V2: trim and dash, before bounds are taken
     if (n.geometry.kind == NodeGeometry::Kind::PathResource) {
       // A resource (a Path2D's, a Glyph's outline): itself, by its hash, where the operations
@@ -1616,6 +1606,7 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
       local_bounds = n.geometry.path ? path_bounds(*n.geometry.path) : Bounds{};
     }
   }
+  n.local_bounds = local_bounds;  // the clip's fast return reads them (drawn_path)
   n.bounds = world_bounds(local_bounds, n.world);
 }
 

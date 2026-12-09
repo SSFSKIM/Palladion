@@ -17,6 +17,7 @@
 #include <random>
 #include <set>
 
+#include "../src/scene_impl.h"
 #include "palladion/eval/bake.h"
 #include "palladion/eval/captures.h"
 #include "palladion/eval/expr_program.h"
@@ -1911,11 +1912,12 @@ TEST(SceneEvaluation, ATracedCurveBreaksAtDiscontinuitiesAndMeetsItsTolerance) {
   ASSERT_TRUE(b);
   auto e = evaluator(*b);
   ASSERT_TRUE(e);
-  const auto path = e->evaluate(0).nodes[plot].geometry.path;  // held: the scene is a temporary
+  const EvaluatedScene sc = e->evaluate(0);
+  const auto path = drawn_path(impl_of(*e), sc.nodes[plot], plot);  // held: a cut is its only owner
   const EvaluatedPath& p = *path;
-  // Three pieces, split at -pi/2 and pi/2. The clip (curve_clip.h) cuts each branch
-  // where it leaves the box 2^7 frame heights (1024 units) about the view's centre, so
-  // the middle piece starts on the box's lower edge, just right of the pole.
+  // Three pieces, split at -pi/2 and pi/2. The snapshot's clip (curve_clip.h) cuts each
+  // branch where it leaves the box 2^7 frame heights (1024 units) about the view's centre,
+  // so the middle piece starts on the box's lower edge, just right of the pole.
   std::vector<std::size_t> starts;
   for (std::size_t k = 0; k < p.verbs.size(); ++k)
     if (p.verbs[k] == std::uint8_t(V::MoveTo)) starts.push_back(k);

@@ -34,6 +34,7 @@
 #include <cstring>
 #include <limits>
 
+#include "palladion/eval/curve_clip.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/self_check.h"
 #include "palladion/ir/snapshot.h"
@@ -183,7 +184,9 @@ class Realizer {
   /// Node i's geometry as a snapshot union, or nothing when it has none to draw.
   std::optional<S::Geometry2DUnion> geometry(const EvaluatedNode& n, std::uint32_t i) const {
     S::Geometry2DUnion u;
-    const EvaluatedPath* path = n.geometry.kind == NodeGeometry::Kind::Path ? n.geometry.path.get() : nullptr;
+    const std::shared_ptr<const EvaluatedPath> drawn =
+        n.geometry.kind == NodeGeometry::Kind::Path ? drawn_path(e_, n, i) : nullptr;  // a plot cut to the view
+    const EvaluatedPath* path = drawn.get();
     if (n.geometry.kind == NodeGeometry::Kind::PathResource) {
       if (inline_.empty() || !std::binary_search(inline_.begin(), inline_.end(), i)) {
         S::PathGeometryT g;
@@ -619,6 +622,15 @@ S::InlinePathT narrowed_path(const EvaluatedPath& p) {
     resume.reset();
   }
   return g;
+}
+
+std::shared_ptr<const EvaluatedPath> drawn_path(const SceneEvaluator::Impl& e, const EvaluatedNode& n,
+                                                std::uint32_t i) {
+  // A clipped curve is Screen content (clips_curve), so only the overlay's draws reach the
+  // cut: an in-world card's content is PlanarInWorld, never clipped.
+  if (!e.nodes[i].clipped_curve || n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path)
+    return n.geometry.path;
+  return clip_curve(n.geometry.path, n.local_bounds, n.world, curve_clip_half_extents(e.frame_size));
 }
 
 bool opacity_shows(double opacity) { return f32(clamp01(opacity)) > 0; }

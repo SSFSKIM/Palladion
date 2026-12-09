@@ -301,9 +301,10 @@ TEST(StaticPath, ExpressionPaths) {
 }
 
 TEST(StaticPath, AClippedPlotUnderAParentMovingWithinAFrame) {
-  // C3 V7: a plot with far points (1/x, cut to the box about the view; curve_clip.h) under
-  // a parent tweened by 4000 units over three frames, so its cut moves within each frame's
-  // shutter interval: the clip reads the world matrix at each step, as the reference does.
+  // C3 V7: a plot with far points (1/x, drawn cut to the box about the view; curve_clip.h)
+  // under a parent tweened by 4000 units over three frames, so its cut moves within each
+  // frame's shutter interval: the snapshot's clip reads the world matrix at each step, as
+  // the reference does.
   Package s;
   Spans span{s, {}};
   const auto mover = s.group();
@@ -315,11 +316,13 @@ TEST(StaticPath, AClippedPlotUnderAParentMovingWithinAFrame) {
   span.finish(8);
   auto built = build(s);
   ASSERT_TRUE(built);
-  {  // it is cut: at 8 steps of the moving frame, the steps' polylines differ
+  {  // it is drawn cut: at 8 steps of the moving frame, the steps' drawn polylines differ
     auto e = evaluator(*built);
     ASSERT_TRUE(e);
     const std::int64_t frame = e->grid().frame_start(1);  // a quarter and three quarters into frame 2
-    const auto at = [&](std::int64_t flicks) { return *e->evaluate(flicks).nodes[plot].geometry.path; };
+    const auto at = [&](std::int64_t flicks) {
+      return *drawn_path(impl_of(*e), e->evaluate(flicks).nodes[plot], plot);
+    };
     EXPECT_NE(at(2 * frame + frame / 4).points, at(2 * frame + 3 * frame / 4).points);
   }
   same_as_reference("clipped-plot", *built);

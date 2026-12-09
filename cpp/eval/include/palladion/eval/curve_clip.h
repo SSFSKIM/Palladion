@@ -41,6 +41,9 @@
 // 2^-1068); a cut such a parameter misplaces beyond the grown box is not drawn, and one
 // inside it holds the bounds below.
 //
+// Nothing that reads a clipped plot's geometry sees the cut (reads, captures, morph and
+// warp endpoints, bounds, layout): only the frame's drawing does.
+//
 // The total bound: for every well-formed path (verbs and points that agree, a complete
 // polyline as the evaluator hands it; any doubles, infinities and NaN included), at
 // every frame size, every point the clip writes is finite in float32 and its image, as
@@ -98,7 +101,7 @@
 // writer leaves out a segment touching a point float32 does not hold
 // (frame_snapshot.cpp `geometry()`; TheSnapshotLeavesOutASegmentFloat32CannotHold). A
 // ParametricCurve's sampling and a SampledCurve's resource are written through
-// scene.cpp's PolylineWriter, which drops a point that is not finite in binary64
+// polyline.h's PolylineWriter, which drops a point that is not finite in binary64
 // (scene_test.cpp ASampledCurveEvaluatesFromItsResource,
 // ASampledPlotReachesTheClipWithFinitePointsOnly); it passes a finite point float32
 // cannot hold, which the clip then does not write. A warp writes what its map gives, a
@@ -151,12 +154,15 @@
 // sampling, or its warp at this time) with its local bounds, and the half extents (from
 // the composition's frame size); and one fact fixed at preparation, whether the node
 // can show a fill or carries a trim or a dash (scene.cpp `clips_curve`). The result is
-// a function of those, in binary64 with a fixed order of operations. The evaluator
-// calls it after the warp, in the display pass only: a warp's capture sees the source
-// whole.
+// a function of those, in binary64 with a fixed order of operations. The snapshot's
+// writer calls it (frame_snapshot.cpp drawn_path) on the evaluated scene's path, after
+// its warp, for each draw: the scene itself keeps the whole curve, and every reader of
+// it (a box or point read, a capture, a morph's or warp's endpoint, the node's bounds,
+// layout) reads that. The cut is never stored, so a curve sampled once at rest is cut
+// afresh under each view.
 //
-// Cut: Screen content whose FillOpacity is a constant not above 0 with no track, and
-// that has no trim and no dash. The snapshot closes an outline to fill it, so a curve
+// Cut, where drawn: Screen content whose FillOpacity is a constant not above 0 with no
+// track, and that has no trim and no dash. The snapshot closes an outline to fill it, so a curve
 // that can show a fill keeps its whole polyline: a filled plot with a pole reaches the
 // renderer whole, as it did before the clip. Nothing refuses it: through the CPU mirror
 // a filled 1/x on default axes draws, its outline closed from its end to its start (V7
