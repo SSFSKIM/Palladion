@@ -54,18 +54,26 @@ import sys
 import time
 from pathlib import Path
 
-FORMAT = 2  # raise when what an entry holds or what keys it changes
+FORMAT = 3  # raise when what an entry holds or what keys it changes
 STORE_GB = 5  # about ten entries: one is 461 MB on Linux, release with tests (2026-12-09)
 # Never inputs to the build: Cargo's own output at the crate's root, and Python's caches, which
 # the crate's layout scripts leave beside themselves when their tests run. A `target` anywhere
 # else (a vendored crate's source directory, say) is an input like any other.
 CACHE_DIRS = {"__pycache__", ".pytest_cache"}
 # The environment a build reads besides the command line: Cargo's settings (not where it puts
-# things or how many jobs it runs), the compilers' flags, and the `cc` crate's native-code inputs.
+# things or how many jobs it runs), the compilers' flags, the `cc` crate's native-code inputs and
+# the C compilers' own, and what the dependencies' build scripts and sources declare they read
+# (the build's `rerun-if-env-changed` and `env-dep` lines on macOS and Linux, 2026-12-09). A
+# build that declares a name this misses is not stored (unkeyed_env).
 KEY_ENV_RE = re.compile(r"(CARGO_(?!TARGET_DIR$|HOME$|BUILD_JOBS$|TERM_|MAKEFLAGS$|LOG$).*"
                         r"|RUSTC.*|RUSTFLAGS|RUSTDOCFLAGS|(HOST_|TARGET_)?(CC|CXX|AR|CFLAGS|CXXFLAGS|CPPFLAGS|ARFLAGS|LDFLAGS)(_.*)?"
-                        r"|CRATE_CC_NO_DEFAULTS|MACOSX_DEPLOYMENT_TARGET|SDKROOT|DEVELOPER_DIR|PKG_CONFIG.*)")
+                        r"|CRATE_CC_NO_DEFAULTS|MACOSX_DEPLOYMENT_TARGET|SDKROOT|DEVELOPER_DIR|TOOLCHAINS|PKG_CONFIG.*"
+                        r"|C_INCLUDE_PATH|CPLUS_INCLUDE_PATH|OBJC_INCLUDE_PATH|OBJCPLUS_INCLUDE_PATH|CPATH|COMPILER_PATH"
+                        r"|GCC_EXEC_PREFIX|CCC_OVERRIDE_OPTIONS|CLANG_NO_DEFAULT_CONFIG|RC_DEBUG_.*|SOURCE_DATE_EPOCH"
+                        r"|ICU4X_DATA_DIR|LIBC_BUILD_VERBOSE|RUST_LIBC_.*|TYPST_.*)")
 KEY_ENV_IGNORED = {"RUSTC_WRAPPER"}  # sccache: the same compiler's output
+CARGO_SET_ENV = {"OUT_DIR"}  # set by Cargo for the compile, never read from the caller
+ENV_DECL_RE = re.compile(r"^cargo::?rerun-if-env-changed=(\S+)|^# env-dep:([^=\s]+)", re.M)
 STATE = ".pld-prebuilt.json"  # in the target directory: what the last build there did
 TESTS_DIR = "pld-prebuilt-tests"  # in the target directory: a hit's test executables
 RECENT_S = 3600  # an entry used this recently is never evicted
@@ -94,12 +102,15 @@ def crate_files(crate: Path):
 
 
 def snapshot(crate: Path) -> dict[str, tuple]:
-    """Each input file's size and modification time, as read through links."""
+    """Each input file's (the crate's files and the Cargo configs read) size, modification time,
+    inode and change time, as read through links. The change time moves on any write or rename,
+    so a file swapped away and restored with its old modification time still shows."""
     out = {}
-    for p in crate_files(crate):
+    for p in [*crate_files(crate), *cargo_configs(crate)]:
         with contextlib.suppress(OSError):
             st = p.stat()
-            out[p.relative_to(crate).as_posix()] = (st.st_size, st.st_mtime_ns, st.st_ino)
+            name = p.relative_to(crate).as_posix() if p.is_relative_to(crate) else str(p)
+            out[name] = (st.st_size, st.st_mtime_ns, st.st_ino, st.st_ctime_ns)
     return out
 
 
@@ -121,6 +132,10 @@ def toolchain(crate: Path, cargo: str) -> bytes:
     out = b""
     for tool in ([cargo, "-V"], [rustc, "-vV"]):
         out += subprocess.run(tool, cwd=crate, capture_output=True, check=True).stdout
+    if sys.platform == "darwin":  # the SDK a link records: it follows xcode-select and Xcode updates
+        for q in ("--show-sdk-path", "--show-sdk-version"):
+            r = subprocess.run(["xcrun", q], cwd=crate, capture_output=True)
+            out += r.stdout + f"{r.returncode}\n".encode()
     return out
 
 
@@ -377,10 +392,26 @@ def evict(store: Path, now: float | None = None) -> None:
         say(f"evicted {e.name[:12]} ({size / 1e6:.0f} MB): the store is capped at {cap / 1e9:g} GB")
 
 
+def unkeyed_env(target: Path) -> list[str]:
+    """The environment variables the build declared it read (build scripts' rerun-if-env-changed,
+    rustc's env-dep for env!/option_env!) that the key does not hold."""
+    names = set()
+    for f in [*target.glob("*/build/*/output"), *target.glob("*/deps/*.d")]:
+        with contextlib.suppress(OSError):
+            names |= {m[0] or m[1] for m in ENV_DECL_RE.findall(f.read_text(errors="replace"))}
+    return sorted(n for n in names if n not in CARGO_SET_ENV and n not in KEY_ENV_IGNORED and not KEY_ENV_RE.fullmatch(n))
+
+
 def stored_if_unchanged(a, store, key, before, crate, cargo, target, outputs, tests) -> None:
-    """Store only what this build made from content that held still while it built."""
-    if store and snapshot(crate) == before and key_of(crate, a.profile, cargo, a.tests) == key:
-        fill(store, key, a.crate_name, target, outputs, tests)
+    """Store only what this build made from content that held still while it built, and from an
+    environment the key holds."""
+    if not store or snapshot(crate) != before or key_of(crate, a.profile, cargo, a.tests) != key:
+        return
+    if missed := unkeyed_env(target):
+        say(f"not stored: the build read {', '.join(missed)}, which the store's key does not hold "
+            "(add it to KEY_ENV_RE in cmake/rust_prebuilt.py)")
+        return
+    fill(store, key, a.crate_name, target, outputs, tests)
 
 
 def paths(a) -> tuple[Path, Path, Path]:

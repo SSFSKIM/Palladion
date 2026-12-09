@@ -218,6 +218,70 @@ def test_an_edit_made_and_reverted_while_building_is_not_stored(env, monkeypatch
     assert not (env / "store").exists() or [e for e in (env / "store").iterdir() if not e.name.startswith(".")] == []
 
 
+def entries(env) -> list[Path]:
+    store = env / "store"
+    return [e for e in store.iterdir() if not e.name.startswith(".")] if store.exists() else []
+
+
+def test_a_file_swapped_away_and_restored_while_building_is_not_stored(env, monkeypatch):
+    c = crate(env)
+    (c / "src/other.rs").write_text("pub fn h() {}")
+    real = rp.cargo_json
+
+    def swaps_meanwhile(cmd, crate_dir, e):
+        lib, aside = c / "src/lib.rs", c / "src/lib.rs.aside"
+        lib.rename(aside)
+        (c / "src/other.rs").rename(lib)  # what Cargo compiles
+        out = real(cmd, crate_dir, e)
+        lib.rename(c / "src/other.rs")
+        aside.rename(lib)  # size, modification time and inode all as before
+        return out
+
+    monkeypatch.setattr(rp, "cargo_json", swaps_meanwhile)
+    assert build(c, env / "t1") == 0
+    assert entries(env) == []
+
+
+def test_a_cargo_config_edited_and_restored_while_building_is_not_stored(env, monkeypatch):
+    c = crate(env)
+    cfg = env / ".cargo/config.toml"
+    cfg.parent.mkdir()
+    cfg.write_text("[profile.release]\nopt-level = 3\n")
+    real = rp.cargo_json
+
+    def edits_meanwhile(cmd, crate_dir, e):
+        st = cfg.stat()
+        cfg.write_text("[profile.release]\nopt-level = 0\n")
+        out = real(cmd, crate_dir, e)
+        cfg.write_text("[profile.release]\nopt-level = 3\n")
+        os.utime(cfg, ns=(st.st_atime_ns, st.st_mtime_ns))
+        return out
+
+    monkeypatch.setattr(rp, "cargo_json", edits_meanwhile)
+    assert build(c, env / "t1") == 0
+    assert entries(env) == []
+
+
+@pytest.mark.parametrize("declared, stored", [("PLD_UNKEYED_SETTING", False), ("TYPST_VERSION", True),
+                                               ("CC_aarch64_apple_darwin", True), ("OUT_DIR", True)])
+def test_a_build_reading_an_unkeyed_variable_is_not_stored(env, monkeypatch, declared, stored):
+    c = crate(env)
+    real = rp.cargo_json
+
+    def declares(cmd, crate_dir, e):
+        out = real(cmd, crate_dir, e)
+        t = Path(e["CARGO_TARGET_DIR"]) / "release"
+        (t / "build/dep-0123").mkdir(parents=True, exist_ok=True)
+        (t / "build/dep-0123/output").write_text(f"cargo:rerun-if-env-changed={declared}\n")
+        (t / "deps").mkdir(exist_ok=True)
+        (t / "deps/dep-0123.d").write_text(f"x.rlib: src/lib.rs\n\n# env-dep:{declared}=1\n")
+        return out
+
+    monkeypatch.setattr(rp, "cargo_json", declares)
+    assert build(c, env / "t1") == 0
+    assert bool(entries(env)) == stored
+
+
 def test_a_repeated_hit_leaves_no_stray_links(env):
     c = crate(env)
     build(c, env / "t1")
@@ -251,6 +315,9 @@ def test_the_key_follows_the_build_environment_and_cargo_config(env, monkeypatch
     monkeypatch.setenv("HOST_CFLAGS", "-O0")
     assert rp.key_of(c, "release", CARGO, True) != k
     monkeypatch.delenv("HOST_CFLAGS")
+    monkeypatch.setenv("TYPST_VERSION", "9.8.7")  # compiled into the library by a build script
+    assert rp.key_of(c, "release", CARGO, True) != k
+    monkeypatch.delenv("TYPST_VERSION")
     monkeypatch.setenv("CARGO_BUILD_JOBS", "3")  # how, not what
     assert rp.key_of(c, "release", CARGO, True) == k
     (env / ".cargo").mkdir()
