@@ -500,3 +500,30 @@ def test_resolved_follows_the_value(fake) -> None:
     assert not s.resolved
     assert len(s) == 1 and s.resolved
 
+
+@pytest.mark.parametrize("which", ["the number", "a part", "a glyph", "a selection"])
+def test_a_value_set_after_the_timeline_took_the_number_is_refused_by_what_is_built(fake, which) -> None:
+    """The new value would show from the first frame, and the remedy the kernel's guard
+    names for a base edit (`.animate`) is not built for a value yet: the number refuses
+    first, saying so, whether the timeline took it or only a part, glyph or selection."""
+    from palladion.timeline import Scene, Sequential
+
+    d = Integer(12)
+    held = {"the number": d, "a part": d[0], "a glyph": d[0][0], "a selection": d.select_tex("2")}[which]
+    s = Scene(fps=30)
+    s.add(d)
+    s.timeline = Sequential(held.animate.set_color(RED))
+    for edit in (lambda: d.set_value(34), lambda: d.increment_value(1)):
+        with pytest.raises(NotImplementedError, match="after the timeline took it.*not built yet"):
+            edit()
+    assert d.get_value() == 12 and [p.tex_string for p in d[:2]] == ["1", "2"]
+    s.to_wire()
+
+
+def test_a_value_set_under_animate_is_refused(fake) -> None:
+    """Recorded: `.animate.set_value` is a following number (not built yet); today the
+    kernel's view refuses it at the first read of a glyph's points."""
+    d = Integer(12)
+    with pytest.raises(NotImplementedError):
+        d.animate.set_value(34)
+    assert d.get_value() == 12

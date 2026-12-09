@@ -62,6 +62,7 @@ import numpy as np
 from palladion.expr import Expr, Type, call_site
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import frame_of
+from palladion.mobject.handle import is_taken
 from palladion.theme.constants import DEFAULT_FONT_SIZE, LEFT, RIGHT
 
 from .arrangement import GLYPHS, lay_out
@@ -278,8 +279,17 @@ class DecimalNumber(SingleStringMathTex):
         new parts while they are detached; the change of the tree is then made at once.
         Only that change can still refuse (an owner above it, or the conversion of what
         was added as it leaves), and then the number is put back as it was."""
-        # Refused first: Manim makes a new rectangle around the new characters in the same
-        # rebuild, which here would have to join the one change of the tree (not built yet).
+        # Refused first, by what is true today: once the timeline has taken the number, or
+        # a part, glyph or selection of it, a new value would show from the first frame,
+        # and a value that changes on the timeline is a following number, not built yet.
+        if any(is_taken(h) for h in (self, *self._companions(), *(self._glyphs or ()))):
+            raise NotImplementedError(
+                f"{type(self).__name__} showing {self._describe()}: its value is set after the timeline took it, "
+                "which would show the new value from the first frame; a number whose value changes on the timeline "
+                "(ChangingDecimal, ChangeDecimalToValue, `.animate.set_value`) is not built yet: set its value "
+                "before the timeline names it, or show a second number and fade from one to the other")
+        # Manim makes a new rectangle around the new characters in the same rebuild, which
+        # here would have to join the one change of the tree (not built yet).
         if self.include_background_rectangle:
             raise NotImplementedError(f"{type(self).__name__}.set_value with include_background_rectangle: the new "
                                       "rectangle around the new characters is not built yet; make a new number instead")
