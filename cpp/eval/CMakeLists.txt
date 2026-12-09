@@ -6,7 +6,7 @@ pld_library(pld_eval
   SOURCES src/expr_ops.cpp src/expr_graph.cpp src/expr_program.cpp src/plot.cpp src/validate.cpp
           src/time.cpp src/timing.cpp src/timing_optimize.cpp src/properties.cpp src/tracks.cpp src/bake.cpp
           src/scene.cpp src/frame_snapshot.cpp src/resources.cpp
-          src/path_ops.cpp src/morph_bake.cpp src/glyph_nodes.cpp src/reads.cpp src/captures.cpp
+          src/path_ops.cpp src/morph_bake.cpp src/glyph_nodes.cpp src/reads.cpp src/captures.cpp src/expr_path.cpp
           src/static_path.cpp
   PUBLIC_DEPS pld_ir pld_curve)
 

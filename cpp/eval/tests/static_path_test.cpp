@@ -212,6 +212,36 @@ TEST(StaticPath, ConstantExpressionsAndRuntimeInputs) {
   same_as_reference("inputs-high", *built, high);
 }
 
+TEST(StaticPath, ExpressionPaths) {
+  // An ExprPath's points: constant, a runtime input's (realized once), and time's
+  // (realized at each instant, the geometry step varying through its own points).
+  using PV = S::PathVerb;
+  Package s;
+  Spans span{s, {}};
+  const E k = s.slider("k");
+  const E t = s.b.time();
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  s.expr_path(0, path_verbs({PV::MoveTo, PV::LineTo, PV::LineTo, PV::Close}), {zero, zero, one, zero, one, one});
+  s.expr_path(0, path_verbs({PV::MoveTo, PV::LineTo}), {zero, k, k * 2.0, one});
+  s.expr_path(0, path_verbs({PV::MoveTo, PV::QuadTo, PV::LineTo}),
+              {zero, zero, sin(t * 3.0), one, one, k, one, zero});
+  // No time of its own: an endpoint that reads a moving square's box and a tracker,
+  // varying only through the geometry step's dependencies.
+  const auto mover = s.path(0, unit_square());
+  s.tween(mover, P::Translation, span(5, 15), constant({0, 0, 0}), constant({3, 1, 0}));
+  const auto tr = tracker(s);
+  s.base(tr, P::Value, constant({0, 0}));
+  s.tween(tr, P::Value, span(8, 12), from_current(), constant({2, 0}));
+  s.expr_path(0, path_verbs({PV::MoveTo, PV::LineTo}),
+              {zero, zero, read(s, mover, C::PointsBox, 3), read(s, tr, C::Property, 0, P::Value)});
+  span.finish(30);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  const double low[1] = {0.25}, high[1] = {0.75};
+  same_as_reference("expr-paths-low", *built, low);
+  same_as_reference("expr-paths-high", *built, high);
+}
+
 TEST(StaticPath, ThreeDContentAndAnInWorldCard) {
   // With a surface that waves, no frame holds; without it, frames outside the
   // tweens hold whole, Tier 1 and the view included.
