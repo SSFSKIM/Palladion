@@ -3,6 +3,8 @@
 //
 // For V1's read, in the order scene.cpp computes an instant:
 //
+// - Expressions: the package's graph (package_graph), each Sampled node bound to its
+//   table from the container's resources, as the scene evaluator binds it.
 // - Base values (Preparer::value): a Constant, or an expression kept as a program when
 //   it varies (Time or a read) and otherwise evaluated once; the same rule builds each
 //   Source here, so a constant is the evaluator's own double. A varying one is
@@ -28,6 +30,10 @@
 //   read reaches) and refuses what a range over it would refuse; trial_free refuses
 //   one that may read a node on trial; and bakes_available refuses one that reaches a
 //   Spring without its bake. A memo the evaluator gives none of is refused by name.
+//   Two need no scene evaluator: a start from a constant base (its own double), and a
+//   read-free clip's end (no live reads, no captures), end_value_of on point
+//   intervals, taken where every component is a point (a rule encloses every f64
+//   result, so a point is the evaluator's value), else the memo.
 // - Progress, clip-local seconds and time: one ulp outward at each end, then no
 //   further than their real values reach ([0, 1]; at or above 0).
 // - Runtime inputs: one in an expression is refused where that expression is used;
@@ -48,7 +54,9 @@
 //   the chain's Visible on the pieces between their tracks' steps; a footprint applies
 //   the snapshot's draw tests (opacity_shows, fill_shows, stroke_shows) to upper bounds
 //   and inflates by half the stroke's width; a function curve's footprint is chords
-//   sampled here (sample_curve), inflated by both sampling tolerances.
+//   sampled here (sample_curve), inflated by its own tolerance and a bound of the one
+//   playback selects (curve_chords states playback's branches); refused where playback
+//   may fall back to the unscaled tolerance through a stretch that is not finite.
 #include "palladion/eval/range.h"
 
 #include <algorithm>
@@ -527,6 +535,10 @@ struct RangeEvaluator::Impl {
     double slack = 0;
   };
   std::optional<Chords> curve_chords(std::uint32_t node, const Mat4i& w, ir::Diagnostics& d) const;
+  /// A read-free clip's end (no live reads, no captures) from its own content on point
+  /// inputs, as end_value_of computes it: the evaluator's value where every component
+  /// comes out a point (a rule encloses every f64 result), else nothing.
+  std::optional<Vec4> own_end(std::uint32_t k, std::uint32_t c, const Vec4& start) const;
   std::optional<Presence> visible(std::uint32_t node, std::int64_t a, std::int64_t b, ir::Diagnostics& d) const;
   bool range_ok(std::uint32_t node, std::int64_t t0, std::int64_t t1, ir::Diagnostics& d) const {
     if (node >= nodes.size()) return invalid(d, -1, "node " + std::to_string(node) + " is out of range");
@@ -804,8 +816,14 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
     for (const S::RuntimeInputSlot* s : *slots) inputs.push_back(s->default_value());
   for (double v : inputs) input_box.push_back(Interval::point(v));
 
-  // Expressions, reads and their order, as the build's validation checked them.
-  graph = from_schema(comp->expr());
+  // Expressions, reads and their order, as the build's validation checked them; the
+  // package's graph, each Sampled node's table bound from the package's resources
+  // (those the container holds: the build's so far), as the scene evaluator binds
+  // them.
+  const PackageResources resources{[&](std::uint32_t r) { return container->resource(r); },
+                                   std::uint32_t(container->resources.size())};
+  if (!check_sampled_expressions(*pkg, resources.count, resources.bytes, d)) return false;
+  graph = package_graph(*pkg, resources);
   std::string error;
   facts = validate(graph, std::uint32_t(inputs.size()), error);
   if (facts.empty() && !graph.nodes.empty()) return invalid(d, -1, error);
@@ -1171,6 +1189,11 @@ std::optional<Vec4> RangeEvaluator::Impl::start_point(std::uint32_t k, std::uint
   const Source& base = nodes[tr.node].base[std::size_t(tr.property)];
   if (base.input) return runtime_input(d, tr.node, "its base value"), std::nullopt;
   if (!base.captured.empty()) return invalid(d, tr.node, "a base value holds a captured read"), std::nullopt;
+  if (!base.v.program) {  // a constant base: the evaluator's own double (make_start reads it)
+    Vec4 out{};
+    std::copy(base.v.values.begin(), base.v.values.end(), out.begin());
+    return out;
+  }
   if (!trial_free(base.live, tr.node, d)) return std::nullopt;
   if (auto it = starts.find({k, c}); it != starts.end()) return it->second;
   const At at{ce.start, 2, self_of(k, c)};
@@ -1183,6 +1206,61 @@ std::optional<Vec4> RangeEvaluator::Impl::start_point(std::uint32_t k, std::uint
   Vec4 out{};
   std::copy(v->begin(), v->end(), out.begin());
   return starts.emplace(std::pair{k, c}, out).first->second;
+}
+
+std::optional<Vec4> RangeEvaluator::Impl::own_end(std::uint32_t k, std::uint32_t c, const Vec4& start) const {
+  // end_value_of (scene.cpp) on point intervals: time at the clip's end, progress 1,
+  // clip-local seconds its length, no reads.
+  const RangeTrack& tr = tracks[k].eval;
+  const RangeClip& ce = tr.clips[c];
+  const std::uint32_t dims = tr.components;
+  const Interval time = Interval::point(FrameGrid::seconds(ce.end));
+  Vec4i out;
+  switch (ce.kind) {
+    case S::ClipContent::Tween: {
+      Vec4i from, to;
+      auto value = [&](const RangeValue& v, Vec4i& into) {
+        if (v.program)
+          v.program->evaluate(Box{time, input_box, {}, {}}, std::span<Interval>(into.data(), dims));
+        else
+          into = points(v.values);
+      };
+      if (ce.from_current)
+        from = points(start);
+      else
+        value(ce.from, from);
+      value(ce.to, to);
+      Interval r = Interval::point(1);
+      if (ce.rate) {
+        const Interval one[1] = {Interval::point(1)};
+        ce.rate->evaluate(Box{time, input_box, one, {}}, std::span<Interval>(&r, 1));
+      }
+      for (std::uint32_t j = 0; j < dims; ++j) out[j] = add(from[j], mul(sub(to[j], from[j]), r));
+      break;
+    }
+    case S::ClipContent::ExprClip: {
+      const Interval local[1] = {Interval::point(FrameGrid::seconds(ce.end - ce.start))};
+      ce.expr->evaluate(Box{time, input_box, local, {}}, std::span<Interval>(out.data(), dims));
+      break;
+    }
+    case S::ClipContent::ProgressClip: {
+      Interval p[6];
+      p[0] = Interval::point(1);
+      for (std::uint32_t j = 0; j < dims; ++j) p[1 + j] = Interval::point(start[j]);
+      p[1 + dims] = Interval::point(FrameGrid::seconds(ce.end - ce.start));
+      ce.expr->evaluate(Box{time, input_box, std::span<const Interval>(p, 2 + dims), {}},
+                        std::span<Interval>(out.data(), dims));
+      break;
+    }
+    default:
+      return std::nullopt;
+  }
+  Vec4 v{};
+  for (std::uint32_t j = 0; j < dims; ++j) {
+    if (!out[j].is_point() || out[j].may_be_nan) return std::nullopt;
+    v[j] = out[j].lo;
+  }
+  return v;
 }
 
 std::optional<Vec4> RangeEvaluator::Impl::end_point(std::uint32_t k, std::uint32_t c, ir::Diagnostics& d) const {
@@ -1200,10 +1278,14 @@ std::optional<Vec4> RangeEvaluator::Impl::end_point(std::uint32_t k, std::uint32
   if (!trial_free(ci.live, tr.node, d)) return std::nullopt;
   // What it is computed from (make_end): its start and captures, and its live reads in
   // state 1 at its end (a step's in state 2), the clip itself left out.
-  if (ce.starts_current && !start_point(k, c, d)) return std::nullopt;
+  std::optional<Vec4> start;
+  if (ce.starts_current && !(start = start_point(k, c, d))) return std::nullopt;
   if (!ci.captured.empty() && !captures_point(k, c, d)) return std::nullopt;
   if (trial) trial_free_ends.insert(key);
   if (cached != ends.end()) return cached->second;
+  // Read-free: from its own content, with no scene evaluator, where that is exact.
+  if (ci.live.empty() && ci.captured.empty())
+    if (auto own = own_end(k, c, start ? *start : Vec4{})) return ends.emplace(key, *own).first->second;
   const At at{ce.end, ce.end > ce.start ? 1 : 2, self_of(k, c)};
   for (std::uint32_t r : ci.live)
     if (!instant_read(r, at, d)) return std::nullopt;
@@ -1963,11 +2045,37 @@ void RangeEvaluator::Impl::begin_trial(std::uint32_t node, const std::array<Inte
 std::optional<RangeEvaluator::Impl::Chords> RangeEvaluator::Impl::curve_chords(std::uint32_t node, const Mat4i& w,
                                                                               ir::Diagnostics& d) const {
   const NodeInfo& n = nodes[node];
-  // An upper bound of the world's largest stretch of local x and y over the range
-  // (Screen: its 2D affine): the Frobenius norm of that part.
-  const Interval f2 = add(add(mul(w[0], w[0]), mul(w[1], w[1])), add(mul(w[4], w[4]), mul(w[5], w[5])));
-  if (!finite(f2)) return unsupported(d, node, "its world's stretch may be unbounded over the range"), std::nullopt;
-  const double stretch = above(std::sqrt(std::max(0.0, f2.hi)));
+  // The tolerance playback selects (scene.cpp run_geometry, Screen content), per
+  // instant, from the world matrix w it draws through:
+  //   u = (w0, w1, 0 * w2), v = (w4, w5, 0 * w6); uu = u.u, vv = v.v, uv = u.v;
+  //   tr = uu + vv; det = uu * vv - uv * uv;
+  //   stretch = sqrt((tr + sqrt(max(0, tr * tr - 4 * det))) * 0.5);
+  //   local = curve_tolerance / stretch   where stretch > 0 and finite,
+  //         = curve_tolerance             otherwise (stretch 0, NaN or infinite);
+  //   tolerance = the largest power of two at most max(local, 2^-1000);
+  // and draws chords within `tolerance` (local units) of the curve, so within
+  // tolerance * sigma of it in frame units, sigma the true largest singular value of
+  // w's 2x2 part. Bounds of that, over the range:
+  // - The fallback with a stretch that is not finite (0 * w2 NaN, or tr * tr
+  //   overflowing) draws at the unscaled tolerance through an unbounded stretch: not
+  //   bounded here, refused by name. Below 2^510 for tr, nothing in it overflows.
+  // - Otherwise stretch >= sqrt(tr / 2) (the discriminant's root is at least 0), and
+  //   sigma <= sqrt(tr), so tolerance * sigma <= curve_tolerance * sqrt(2) (1 + 2^-40)
+  //   wherever the computed tr is within 2^-50 of the true one: wherever tr >= 2^-1000
+  //   (subnormal squares lose at most 2^-1072 in all).
+  // - Where tr < 2^-1000 (a scale through 0: a stretch of 0 takes the fallback too),
+  //   sigma < 2^-499.9: every point drawn, and every point of this node's chords, lies
+  //   within sigma * R of the translation, R a bound of the curve's local points
+  //   (Program::evaluate(Box) over its whole parameter range, enclosing every f64
+  //   evaluation): within 2^-498 * R of each other.
+  const Interval tr = add(add(mul(w[0], w[0]), mul(w[1], w[1])), add(mul(w[4], w[4]), mul(w[5], w[5])));
+  if (!finite(w[2]) || !finite(w[6]) || !finite(tr) || tr.hi > 0x1p510)
+    return unsupported(d, node,
+                       "its world's stretch may reach where playback's curve tolerance falls back to the unscaled "
+                       "one (a stretch that is not finite: tr * tr overflows past 2^1024, or a z entry is not "
+                       "finite), whose chords' distance from the curve is not bounded"),
+           std::nullopt;
+  const double stretch = above(std::sqrt(std::max(0.0, tr.hi)));
   // Sampled here at a power of two at most 16 drawn tolerances in local units (chords
   // within 2^-12 of the frame's height of the curve), one sampling per power.
   const double target = stretch > 0 ? 16 * curve_tolerance / stretch : 16 * curve_tolerance;
@@ -1982,11 +2090,24 @@ std::optional<RangeEvaluator::Impl::Chords> RangeEvaluator::Impl::curve_chords(s
                        "its curve's sampling at tolerance " + std::to_string(mine) +
                            " did not complete (an oscillation finer than the bisections reach)"),
            std::nullopt;
-  // A drawn point lies within the evaluator's tolerance of the curve, in frame units
-  // (its local tolerance, a power of two at most the frame's over the stretch it
-  // computes, which agrees with the true one to far within 2^-20), and the curve within
-  // `mine` of a chord here, `mine` times the stretch in frame units.
-  return Chords{slot, above(above(mine * stretch) + above(curve_tolerance * (1 + 0x1p-20)))};
+  // The curve lies within `mine` of a chord here (`mine` times the stretch in frame
+  // units), a drawn point within 1.5 curve tolerances of the curve, and where the
+  // scale may pass near 0, within 2^-498 R of every chord point.
+  double slack = above(above(mine * stretch) + above(curve_tolerance * 1.5));
+  if (tr.lo < 0x1p-1000) {
+    Interval xy[2];
+    const Interval t[1] = {Interval::of(std::min(n.t_min, n.t_max), std::max(n.t_min, n.t_max))};
+    n.curve->evaluate(Box{Interval::point(0), input_box, t, {}}, std::span<Interval>(xy, 2));
+    double r = 0;
+    for (const Interval& c : xy) r = finite(c) ? above(r + std::max(std::abs(c.lo), std::abs(c.hi))) : kInf;
+    if (!std::isfinite(r))
+      return unsupported(d, node,
+                         "its scale may pass through 0, and its curve's points are not bounded over its parameter "
+                         "range"),
+             std::nullopt;
+    slack = above(slack + above(r * 0x1p-498));
+  }
+  return Chords{slot, slack};
 }
 
 std::optional<std::vector<FootprintBox>> RangeEvaluator::Impl::footprint(std::uint32_t node, std::int64_t a,

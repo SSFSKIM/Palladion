@@ -116,7 +116,9 @@ class RangeEvaluator {
   /// On a built package so far (solved, resolved; its layout rows; springs need not be
   /// baked). Checks what every answer relies on: its expressions, reads and read order
   /// (PACKAGE_INVALID, EXPR_READ_CYCLE). Content an answer cannot enclose is refused
-  /// when an answer reaches it, not here. `so_far` must outlive the evaluator.
+  /// when an answer reaches it, not here. `so_far` must hold the package's resources
+  /// (a Sampled expression's table is bound from them, as SceneEvaluator::create
+  /// binds it) and must outlive the evaluator.
   static std::optional<RangeEvaluator> create(const ir::Container& so_far, ir::Diagnostics& diagnostics);
   RangeEvaluator(RangeEvaluator&&) noexcept;
   RangeEvaluator& operator=(RangeEvaluator&&) noexcept;

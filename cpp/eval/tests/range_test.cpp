@@ -21,6 +21,7 @@
 #include "palladion/eval/properties.h"
 #include "palladion/eval/range.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/resources.h"
 #include "scene_build.h"
 
 namespace palladion::eval::test {
@@ -61,6 +62,14 @@ std::uint32_t progress(Package& s, std::uint32_t node, P property, std::uint32_t
   S::ClipContentUnion u;
   u.Set(std::move(pc));
   return s.clip(node, property, interval, std::move(u), mode);
+}
+
+/// A sampled function of `x` (one component), added to the package as a resource.
+E sampled(Package& s, double lo, double hi, const std::vector<double>& v, E x) {
+  std::vector<std::uint8_t> bytes = sampled_function(lo, hi, 1, v);
+  const auto table = sampled_table(bytes);
+  const std::uint32_t r = s.resource(std::move(bytes));
+  return s.b.sampled(table ? std::make_shared<const SampledTable>(*table) : nullptr, r, x);
 }
 
 std::uint32_t text(Package& s, std::uint32_t parent) {
@@ -2000,16 +2009,27 @@ TEST(RangeEvaluator, FunctionCurveFootprint) {
   s.base(circle, P::FillOpacity, constant({1}));
   const auto fixed = s.curve(still, u * 0.1, sin(u * 20.0) * 0.05, -1, 1);
   s.base(fixed, P::StrokeWidth, constant({1e-9}));
+  // Turned and stretched unevenly (Angle 0 to 3 rad, Scale (3, 0.5) to (0.5, 3)); and
+  // grown from a scale of 0, where playback's stretch is 0 and takes its fallback
+  // (the unscaled tolerance), through scales below 2^-500.
+  const auto turn = s.group(), from_zero = s.group();
+  const auto turned = s.curve(turn, u, sin(u * 20.0) * 0.5, -1, 1);
+  s.base(turned, P::StrokeWidth, constant({1e-9}));
+  const auto grown = s.curve(from_zero, u, sin(u * 20.0) * 0.5, -1, 1);
+  s.base(grown, P::StrokeWidth, constant({1e-9}));
   const auto iv = s.frames(20);
   s.t().root = s.seq({iv, s.frames(3)});
   s.tween(grow, P::Scale, iv, constant({0.02, 0.02, 1}), constant({60, 60, 1}));
+  s.tween(turn, P::Angle, iv, constant({0}), constant({3}));
+  s.tween(turn, P::Scale, iv, constant({3, 0.5, 1}), constant({0.5, 3, 1}));
+  s.tween(from_zero, P::Scale, iv, constant({0, 0, 1}), constant({2, 2, 1}));
   Subject t(s);
   ASSERT_TRUE(t.ok());
   std::size_t checks = 0;
-  for (std::uint32_t n : {wave, parabola, circle, fixed}) {
+  for (std::uint32_t n : {wave, parabola, circle, fixed, turned, grown}) {
     const auto counts = realized_inside(t, n, s.frame, 23, checks);
     ASSERT_FALSE(counts.empty());
-    if (n != fixed) EXPECT_LT(counts.front(), counts.back()) << n << ": realized at one scale only";
+    if (n != fixed && n != turned) EXPECT_LT(counts.front(), counts.back()) << n << ": realized at one scale only";
   }
   EXPECT_GT(checks, 100000u);
   ir::Diagnostics d;
@@ -2038,6 +2058,186 @@ TEST(RangeRefusals, AFunctionCurveWhosePointsMoveIsRefused) {
   EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"ParametricCurve (node 3)", "a tracker"})) << messages(d);
   d = refusal([&](ir::Diagnostics& d) { return bool(t.r->footprint(input, 0, f, d)); });
   EXPECT_TRUE(says(d, "RUNTIME_INPUT_IN_BAKED_SINK", {"ParametricCurve (node 4)", "runtime input"})) << messages(d);
+}
+
+TEST(RangeRefusals, ACurveWherePlaybacksToleranceFallsBackIsRefused) {
+  // A nearly flat parabola under Scale (1e70, 1e80): playback's tr * tr overflows,
+  // its stretch is infinite, and it draws at the unscaled tolerance (a few chords,
+  // each far from the curve in frame units): refused by name. Under (1e70, 1e75) tr
+  // stays below 2^510 and the footprint holds playback's chords.
+  Package s;
+  const E u = s.b.param(0);
+  const auto far = s.group(), near = s.group();
+  s.base(far, P::Scale, constant({1e70, 1e80, 1}));
+  s.base(near, P::Scale, constant({1e70, 1e75, 1}));
+  const auto flat = s.curve(far, u, u * u * 1e-75, -1, 1);
+  const auto held = s.curve(near, u, u * u * 1e-72, -1, 1);
+  s.t().root = s.frames(3);
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  const auto d = refusal([&](ir::Diagnostics& d) { return bool(t.r->footprint(flat, 0, f, d)); });
+  EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"ParametricCurve (node 3)", "falls back to the unscaled"}))
+      << messages(d);
+  // Playback did fall back: a handful of chords for a curve 1e5 frame units deep.
+  const EvaluatedScene at0 = t.e->evaluate(0);
+  const EvaluatedNode& drawn = at0.nodes[flat];
+  ASSERT_TRUE(drawn.geometry.path);
+  EXPECT_LT(drawn.geometry.path->points.size(), 2000u);
+  std::size_t checks = 0;
+  realized_inside(t, held, f, 3, checks);
+  EXPECT_GT(checks, 0u);
+}
+
+TEST(RangeEvaluator, ASampledExpressionIsBoundFromThePackagesResources) {
+  // A sampled table of time on one node's opacity, unrelated to the query, and one on
+  // another node's x, in the query's own chain: the evaluator is created, the
+  // unrelated query answered, the chain's contained.
+  Package s;
+  const auto lit = s.path(0, unit_square());
+  s.base(lit, P::Opacity, expr({sampled(s, 0, 1, {0, 1, 0.25, 1}, s.b.time()).id}));
+  const auto slid = s.path(0, unit_square());
+  s.base(slid, P::Translation,
+         expr({sampled(s, 0, 0.5, {0, 3, -1, 2, 0.5}, s.b.time()).id, s.b.constant(0).id, s.b.constant(0).id}));
+  const auto other = s.path(0, unit_square());
+  const auto iv = s.frames(30);
+  s.t().root = s.seq({iv, s.frames(5)});
+  s.tween(other, P::Translation, iv, constant({0, 0, 0}), constant({1, 0, 0}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  ir::Diagnostics d;
+  EXPECT_TRUE(t.r->box(other, 0, 10 * s.frame, d)) << messages(d);
+  const auto x = t.r->property(slid, P::Translation, 0, 0, 35 * s.frame, d);
+  ASSERT_TRUE(x) << messages(d);
+  EXPECT_LE(x->lo, -1);
+  EXPECT_GE(x->hi, 3);
+  Tally tally;
+  t.check("sampled expressions", tally, {lit, slid, other});
+}
+
+TEST(RangeEvaluator, AReadFreeClipNeedsNoSceneEvaluator) {
+  // An unrelated Text without its typeset result: the scene evaluator refuses the
+  // package. A's ends are read-free (a tween, one from the current value, a progress
+  // clip of its start): answered as points; b's capture needs the scene evaluator and
+  // is refused, naming why.
+  Package s;
+  text(s, 0);
+  const auto a = s.path(0, unit_square());
+  const auto b = s.path(0, unit_square());
+  const auto one = s.frames(5), two = s.frames(5), three = s.frames(5);
+  s.t().root = s.seq({one, two, three, s.frames(5)});
+  s.tween(a, P::Translation, one, constant({0, 0, 0}), constant({2, 0, 0}));
+  s.tween(a, P::Translation, two, from_current(), constant({5, 1, 0}));
+  progress(s, a, P::Translation, three, {s.b.param(1) + s.b.param(0) * 0.5, s.b.param(2), s.b.param(3)});
+  progress(s, b, P::Translation, three, {captured(s, a, C::Property, 0) + s.b.param(0), s.b.param(2), s.b.param(3)});
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  ir::Diagnostics none;
+  EXPECT_FALSE(SceneEvaluator::create(*built->container, none));
+  auto r = ranges(*built);
+  ASSERT_TRUE(r);
+  const std::int64_t f = s.frame;
+  ir::Diagnostics d;
+  const auto held = r->property(a, P::Translation, 0, 16 * f, 20 * f, d);
+  ASSERT_TRUE(held) << messages(d);
+  EXPECT_TRUE(held->is_point()) << show(*held);
+  EXPECT_EQ(held->lo, 5.5);
+  const auto mid = r->property(a, P::Translation, 1, 11 * f, 15 * f, d);
+  ASSERT_TRUE(mid) << messages(d);
+  EXPECT_EQ(mid->lo, 1);
+  const auto refused =
+      refusal([&](ir::Diagnostics& d) { return bool(r->property(b, P::Translation, 0, 11 * f, 12 * f, d)); });
+  EXPECT_TRUE(says(refused, "BAKE_INPUT_UNAVAILABLE", {"scene evaluator refuses this package", "no typeset result"}))
+      << messages(refused);
+}
+
+TEST(RangeEvaluator, StepsThatCaptureWhatTheyWriteChainTheirValues) {
+  // Three steps on one property, each v := 2 * v + k of the value it captures: 1, then
+  // 3, 8, 19. Capturing the base each time gives 3, 4, 5; the hold before the previous
+  // step, 3, 4, 9.
+  Package s;
+  const auto y = tracker(s);
+  s.base(y, P::Value, constant({1, 0}));
+  const auto s1 = s.elastic(0), s2 = s.elastic(0), s3 = s.elastic(0);
+  s.t().root = s.seq({s.frames(5), s1, s.frames(5), s2, s.frames(5), s3, s.frames(5)});
+  double k = 1;
+  for (std::uint32_t step : {s1, s2, s3}) {
+    progress(s, y, P::Value, step, {captured(s, y, C::Property, 0, P::Value) * 2.0 + k, s.b.param(2)});
+    k += 1;
+  }
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  ir::Diagnostics d;
+  for (auto [t0, want] :
+       {std::pair{2 * f, 1.0}, std::pair{6 * f, 3.0}, std::pair{11 * f, 8.0}, std::pair{16 * f, 19.0}}) {
+    const auto v = t.r->property(y, P::Value, 0, t0, t0 + 2 * f, d);
+    ASSERT_TRUE(v) << messages(d);
+    EXPECT_TRUE(v->is_point()) << show(*v);
+    EXPECT_EQ(v->lo, want) << t0;
+    EXPECT_EQ(t.e->evaluate(t0).nodes[y][P::Value][0], want) << t0;
+  }
+  Tally tally;
+  t.check("a chain of steps that capture what they write", tally, {y});
+}
+
+TEST(RangeEvaluator, AStepCapturesWhatAnOverlappingClipWrites) {
+  // An additive tween adds 0 to 10 to y's value (base 1) over frames 0 to 10; a step at
+  // 5 sets it to 2 * v + 1 of the value it captures: 1 + 5 = 6, so 13, then 13 plus the
+  // tween's part. Capturing the base alone gives 3, the tween's part alone 11.
+  Package s;
+  const auto y = tracker(s);
+  s.base(y, P::Value, constant({1, 0}));
+  const auto add = s.frames(10), step = s.elastic(0);
+  s.t().root = s.seq({s.par({add, s.seq({s.frames(5), step})}), s.frames(5)});
+  s.tween(y, P::Value, add, constant({0, 0}), constant({10, 0}), S::ClipMode::Additive);
+  progress(s, y, P::Value, step, {captured(s, y, C::Property, 0, P::Value) * 2.0 + 1.0, s.b.param(2)});
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  ir::Diagnostics d;
+  const double at6 = t.e->evaluate(6 * f).nodes[y][P::Value][0];
+  EXPECT_DOUBLE_EQ(at6, 13 + 6);
+  const auto v = t.r->property(y, P::Value, 0, 6 * f, 6 * f + 1, d);
+  ASSERT_TRUE(v) << messages(d);
+  EXPECT_TRUE(v->contains(at6)) << show(*v);
+  EXPECT_LT(v->hi, 19.5) << show(*v);
+  EXPECT_GT(v->lo, 18.5) << show(*v);
+  const auto after = t.r->property(y, P::Value, 0, 11 * f, 13 * f, d);
+  ASSERT_TRUE(after) << messages(d);
+  EXPECT_TRUE(after->is_point()) << show(*after);
+  EXPECT_EQ(after->lo, 23);
+  Tally tally;
+  t.check("a step capturing an overlapping clip", tally, {y});
+}
+
+TEST(RangeEvaluator, StepsThatCaptureWhatTheyWriteBesideAnUnbakedSpring) {
+  // The chain of three steps, with a Spring elsewhere left unbaked: answered alike.
+  Package s;
+  const auto y = tracker(s);
+  s.base(y, P::Value, constant({1, 0}));
+  const auto spring = s.path(0, unit_square());
+  const auto s1 = s.elastic(0), s2 = s.elastic(0), s3 = s.elastic(0);
+  const auto bounce = s.frames(20);
+  s.t().root = s.par({bounce, s.seq({s.frames(5), s1, s.frames(5), s2, s.frames(5), s3, s.frames(5)})});
+  s.spring(spring, P::Translation, bounce, constant({3, 0, 0}), 40, 6);
+  double k = 1;
+  for (std::uint32_t step : {s1, s2, s3}) {
+    progress(s, y, P::Value, step, {captured(s, y, C::Property, 0, P::Value) * 2.0 + k, s.b.param(2)});
+    k += 1;
+  }
+  auto built = build_unbaked(s);
+  ASSERT_TRUE(built);
+  auto r = ranges(*built);
+  ASSERT_TRUE(r);
+  const std::int64_t f = s.frame;
+  ir::Diagnostics d;
+  for (auto [t0, want] : {std::pair{6 * f, 3.0}, std::pair{11 * f, 8.0}, std::pair{16 * f, 19.0}}) {
+    const auto v = r->property(y, P::Value, 0, t0, t0 + 2 * f, d);
+    ASSERT_TRUE(v) << messages(d);
+    EXPECT_TRUE(v->is_point()) << show(*v);
+    EXPECT_EQ(v->lo, want) << t0;
+  }
 }
 
 TEST(RangeEvaluator, ALongChainOfClipsCostsWhatItReaches) {
