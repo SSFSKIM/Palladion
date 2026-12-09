@@ -289,19 +289,31 @@ class Scene:
         adopted: list = []
         try:
             self._hand_over(adopted)
-            return wire(self)
-        except BaseException:  # a failed compile changes nothing: what this hand-over adopted is let go
-            self._let_go(adopted)
+            out = wire(self)
+        except BaseException as e:  # a failed compile changes nothing: what this hand-over adopted is let go
+            for err in self._let_go(adopted):
+                e.add_note(f"and undoing an adoption after it failed raised {err!r}")
             raise
+        for item in adopted:  # kept: an adoption's undo is for a compile that fails
+            item.__dict__.pop("_layout_undo", None)
+            item.__dict__.pop("_members_before", None)
+        return out
 
-    def _let_go(self, adopted: list) -> None:
+    def _let_go(self, adopted: list) -> list:
+        """Undoes every adoption of a failed hand-over, latest first, each whatever an
+        earlier one raised; returns what they raised, for the compile's own error."""
         from palladion.mobject.handle import settling
 
+        errors = []
         with settling():
             for item in reversed(adopted):
-                item._unadopt()
+                try:
+                    item._unadopt()
+                except Exception as err:
+                    errors.append(err)
             if adopted:
                 self._sync_root()
+        return errors
 
     def _hand_over(self, adopted: list | None = None) -> None:
         """Settles the scene's tree (every owner's members and the root's children, from

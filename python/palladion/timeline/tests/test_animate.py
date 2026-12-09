@@ -780,7 +780,35 @@ def test_a_failed_compile_runs_the_undo_its_own_adoption_returned_once() -> None
         assert [c for c in box.calls if c[0] == "undo"][-1] == ("undo", n)
         assert box.submobjects == [old]
     assert len([c for c in box.calls if c[0] == "undo"]) == 2
-    assert "_layout_undo" not in anim.__dict__ and anim.copy().__dict__.get("_layout_undo") is None
+    assert "_layout_undo" not in anim.__dict__
+
+
+def test_a_copy_of_an_adopted_chain_holds_no_undo() -> None:
+    box = UndoingContainer(square())
+    anim = box.animate.add(square(at=(2.0, 0.0)))
+    anim._adopt()
+    assert anim.__dict__.get("_layout_undo") is not None and "_layout_undo" not in anim.copy().__dict__
+
+
+def test_an_undo_that_raises_leaves_the_compiles_error_and_lets_go_of_the_rest() -> None:
+    class BadUndo(UndoingContainer):
+        def _layout_adopt(self, calls):
+            super()._layout_adopt(calls)
+
+            def undo():
+                raise RuntimeError("undo broke")
+            return undo
+
+    first_old, first_new = square(), square(at=(2.0, 0.0))
+    first, second = UndoingContainer(first_old), BadUndo(square(at=(0.0, 2.0)))
+    s = TL.Scene(fps=30)
+    s.add(first, second)
+    a, b = first.animate.add(first_new), second.animate.add(square(at=(2.0, 2.0)))
+    s.timeline = TL.Sequential(a, b)
+    with pytest.raises(NotImplementedError, match="layout poses") as e:
+        s.to_wire()
+    assert any("undo broke" in n for n in getattr(e.value, "__notes__", []))
+    assert first.submobjects == [first_old] and a._adopted is None and ("undo", 1) in first.calls
 
 
 def test_a_compile_that_succeeds_keeps_its_adoption() -> None:
@@ -792,9 +820,11 @@ def test_a_compile_that_succeeds_keeps_its_adoption() -> None:
     box = Posed(old)
     s = TL.Scene(fps=30)
     s.add(box)
-    s.timeline = TL.Sequential(box.animate.add(new))
+    anim = box.animate.add(new)
+    s.timeline = TL.Sequential(anim)
     s.to_wire()
     assert not any(c[0] == "undo" for c in box.calls) and any(m is new for m in box.submobjects)
+    assert "_layout_undo" not in anim.__dict__  # a compile that succeeded keeps no undo alive
 
 
 def test_a_later_call_of_the_chain_reaches_what_an_earlier_call_adopted() -> None:
