@@ -652,7 +652,8 @@ TEST(Warp, ACurveCapturedOutsideTheClipBoxAndWarpedInIsDrawn) {
 
 TEST(Warp, AWarpedCurveIsNotClipped) {
   // C3 V7 (curve_clip.h): a warp writes cubics, which the curve clip passes as they are,
-  // so a curve warped far out of the box reaches the renderer whole.
+  // so a curve warped far out of the box reaches the renderer whole: the drawn path
+  // (drawn_path, what the snapshot's writer narrows) is the whole cubic.
   Package s;
   const auto clip = s.frames(10);
   s.t().root = s.seq({clip});
@@ -663,7 +664,9 @@ TEST(Warp, AWarpedCurveIsNotClipped) {
   auto e = evaluator(*built);
   ASSERT_TRUE(e);
   const EvaluatedScene sc = e->evaluate(e->grid().frame_start(9));
-  const auto& g = geometry(sc, line);
+  const auto held = drawn_path(impl_of(*e), sc.nodes[line], line);  // what the writer draws
+  ASSERT_TRUE(held);
+  const auto& g = *held;
   EXPECT_EQ(g.verbs, (std::vector<std::uint8_t>{std::uint8_t(V::MoveTo), std::uint8_t(V::CubicTo)}));
   double reach = 0;
   for (std::size_t k = 0; k < g.points.size(); k += 2) reach = std::max(reach, std::abs(g.points[k]));
