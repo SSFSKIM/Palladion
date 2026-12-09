@@ -590,13 +590,20 @@ def test_a_value_set_after_the_timeline_took_the_number_is_refused_by_what_is_bu
     s.to_wire()
 
 
-def test_a_value_set_under_animate_is_refused(fake) -> None:
-    """Recorded: `.animate.set_value` is a following number (not built yet); today the
-    kernel's view refuses it at the first read of a glyph's points."""
+def test_a_value_set_through_a_view_is_refused_as_a_following_number(fake) -> None:
+    """`.animate.set_value` changes the value on the timeline, which is a following number
+    (not built yet): refused at the call, saying so, and the number is as it was."""
     d = Integer(12)
-    with pytest.raises(NotImplementedError):
-        d.animate.set_value(34)
+    for view in (d.animate, d.live):
+        with pytest.raises(NotImplementedError, match=r"Integer showing 12: `set_value` through a view: `\.live` and "
+                                                      r"`at_start` record no edit.*following number .*not built yet"):
+            view.set_value(34)
+    with pytest.raises(NotImplementedError, match="following number"):
+        d.animate.increment_value(1)
     assert d.get_value() == 12
+    boxed = Integer(1, include_background_rectangle=True)  # refuses `set_value` itself: no advice to call it
+    with pytest.raises(NotImplementedError, match=r"not built yet: show a second number"):
+        boxed.live.set_value(2)
 
 
 def test_a_number_whose_value_was_set_goes_on_the_timeline(fake) -> None:

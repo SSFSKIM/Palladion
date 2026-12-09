@@ -32,7 +32,7 @@ from palladion.core.properties import P
 from palladion.expr import call_site
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import frame_of
-from palladion.mobject.handle import Mobject, is_taken, settling, take_with
+from palladion.mobject.handle import Mobject, is_taken, is_view, settling, take_with
 from palladion.mobject.typeset import refuse_turned
 from palladion.mobject.values import fold
 from palladion.mobject.vector import VectorFamily
@@ -221,9 +221,8 @@ class TexSelection(VGroup):
         One copied or loaded beside its equation, already resolved, becomes the equation's
         selection here, so the list it hands out follows a later change of the source."""
         self._submobjects
-        # Only the selection itself: a view of it (`.animate`, `.live`) reads its members
-        # through the kernel's descriptor, not this class's, and is no selection of the equation.
-        if type(self)._submobjects is TexSelection._submobjects:
+        # Only the selection itself: a view of it (`.animate`, `.live`) is no selection of the equation.
+        if not is_view(self):
             self._equation._register(self)
         return super().submobjects
 

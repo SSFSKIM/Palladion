@@ -62,7 +62,7 @@ import numpy as np
 from palladion.expr import Expr, Type, call_site
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import frame_of
-from palladion.mobject.handle import is_taken
+from palladion.mobject.handle import is_taken, is_view
 from palladion.theme.constants import DEFAULT_FONT_SIZE, LEFT, RIGHT
 
 from .arrangement import GLYPHS, lay_out
@@ -280,6 +280,14 @@ class DecimalNumber(SingleStringMathTex):
         new parts while they are detached; the change of the tree is then made at once.
         Only that change can still refuse (an owner above it, or the conversion of what
         was added as it leaves), and then the number is put back as it was."""
+        if is_view(self):  # `.animate.set_value`: a value that changes on the timeline
+            raise NotImplementedError(
+                f"{type(self._real).__name__} showing {self._real._describe()}: `set_value` through a view: `.live` "
+                "and `at_start` record no edit, and `.animate.set_value`, a value that changes on the timeline, is a "
+                "following number (ChangingDecimal, ChangeDecimalToValue), not built yet: "
+                + ("" if self._real.include_background_rectangle else
+                   "set the number's own value before the timeline names it, or ")
+                + "show a second number and fade from one to the other")
         # Refused first, by what is true today: once the timeline has taken the number, or
         # a part, glyph or selection of it, a new value would show from the first frame,
         # and a value that changes on the timeline is a following number, not built yet.

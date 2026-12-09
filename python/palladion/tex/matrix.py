@@ -53,6 +53,7 @@ import itertools as it
 import numpy as np
 
 from palladion.mobject import VGroup
+from palladion.mobject.handle import is_view
 from palladion.theme.constants import DOWN, DR, LEFT, MED_SMALL_BUFF, RIGHT
 
 from .mathtex import MathTex, Tex
@@ -86,6 +87,22 @@ def key_for(constructor, key: str | None, /, *args, **kwargs) -> dict:
     return {"key": key}
 
 
+def refuse_on_view(handle, method: str, what: str, how: str) -> None:
+    """Refuses `method` called on a view (`.animate`, `.live`, `at_start`) of a table, a
+    matrix or a brace label: `.live` and `at_start` record no edit, and `.animate`
+    records no `what` (a change of members, not a value of progress); `how` is what
+    to write instead."""
+    if is_view(handle):
+        raise TypeError(f"`{method}` through a view of {handle._real!r}: `.live` and `at_start` record no edit, and "
+                        f"`.animate` records no {what}: {how}")
+
+
+def backgrounds_how(color: str | None = None) -> str:
+    """The rewrite of `add_background_to_entries` named when a view refuses it."""
+    return ("add the backgrounds before the timeline names it (an equation or a shape takes one; a `Text` entry not "
+            f"yet), or make each with `BackgroundRectangle(entry{'' if color is None else f', color={color}'})`, drawn "
+            "above what is behind it and "
+            "below the entry (a z_index between theirs), and introduce it with `FadeIn`")
 _NONE = object()  # an entry that had no `background_rectangle`
 
 
@@ -139,6 +156,10 @@ class KeyedGroup(VGroup):
 
 class Matrix(KeyedGroup):
     """Manim's `Matrix`: entries on a grid between two brackets."""
+
+    # One object made of pieces (V8's protocol): a layout container refuses it as an item until
+    # it has a node of its own, rather than laying its pieces out as separate items.
+    ONE_OBJECT = True
 
     def __init__(self, matrix, v_buff: float = 0.8, h_buff: float = 1.3, bracket_h_buff: float = MED_SMALL_BUFF,
                  bracket_v_buff: float = MED_SMALL_BUFF, add_background_rectangles_to_entries: bool = False,
@@ -247,6 +268,8 @@ class Matrix(KeyedGroup):
 
     def add_background_to_entries(self):
         """Manim's, all or none: an entry refusing leaves every entry as it was."""
+        refuse_on_view(self, "add_background_to_entries", "change of members (a rectangle per entry)",
+                       backgrounds_how())
         add_backgrounds(self.get_entries())
         return self
 

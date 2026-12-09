@@ -371,3 +371,25 @@ def test_a_label_the_timeline_took_is_not_replaced(fake, taken) -> None:
     assert b.label is old and len(b.submobjects) == n and b.brace is brace
     np.testing.assert_allclose(old.get_center(), at, atol=1e-12)
     s.to_wire()
+
+
+@pytest.mark.parametrize("call", [lambda v: v.change_label("y"), lambda v: v.shift_brace(Circle()),
+                                  lambda v: v.change_brace_label(Circle(), "y")],
+                         ids=["change_label", "shift_brace", "change_brace_label"])
+def test_a_brace_labels_change_through_a_view_is_refused_naming_the_rewrite(boxes, call) -> None:
+    """A new label or a brace measured for a label is a change of members, which no view
+    records as a value of progress: refused at the call, naming the rewrite."""
+    b = BraceLabel(Square(), "x")
+    brace, label = b.brace, b.label
+    for view in (b.animate, b.live):
+        with pytest.raises(TypeError, match=r"through a view of .*record no edit, and `\.animate` records no "
+                                            r".*: (change|shift) it before the timeline names the brace label"):
+            call(view)
+    assert (b.brace, b.label) == (brace, label) and b.submobjects == [brace, label]
+
+
+def test_a_matrixs_backgrounds_through_a_view_are_refused_naming_the_rewrite(boxes) -> None:
+    m = Matrix([["a", "b"]])
+    with pytest.raises(TypeError, match=r"`add_background_to_entries` through .*`BackgroundRectangle\(entry\)`"):
+        m.animate.add_background_to_entries()
+    assert all("background_rectangle" not in e.__dict__ for e in m.get_entries())
