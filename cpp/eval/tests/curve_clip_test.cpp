@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <numbers>
@@ -1938,6 +1939,56 @@ TEST(CurveClip, AStaticPlotIsCutOnceAFrame) {
     set_clip_reuse(true);
   }
   ir::set_self_check(checked);
+}
+
+TEST(CurveClip, DISABLED_TheClipsTimePerCall) {
+  // Not a test, and on a shared machine not a timing: the clip's own time per call on the
+  // displayed polyline of each plot bench_plot.py times per frame (its "beside a mover"
+  // rows), best of 50 calls, with the segments in and out. Run with
+  // --gtest_also_run_disabled_tests --gtest_filter=CurveClip.DISABLED_TheClipsTimePerCall.
+  // The writer enters the clip once a frame for these plots (AStaticPlotIsCutOnceAFrame),
+  // so this is their clip time per frame. clip_curve is the same function under the move,
+  // on the same input (the sampling, its local bounds, the world matrix), entered there
+  // once a frame by run_geometry (the static path copies the first step's cut).
+  struct Row {
+    const char* name;
+    E (*x)(E);
+    E (*y)(E);
+    double t0, t1, zoom;
+  };
+  const Row rows[] = {
+      {"1/x [-3, 3]", [](E t) { return t; }, [](E t) { return 1.0 / t; }, -3, 3, 1},
+      {"tan [-50, 50]", [](E t) { return t; }, [](E t) { return tan(t); }, -50, 50, 1},
+      {"1/x [-3, 3] at zoom 1000", [](E t) { return t; }, [](E t) { return 1.0 / t; }, -3, 3, 1000},
+  };
+  const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8});
+  auto line_tos = [](const EvaluatedPath& p) {
+    return std::size_t(std::count(p.verbs.begin(), p.verbs.end(), std::uint8_t(V::LineTo)));
+  };
+  for (const Row& r : rows) {
+    Package s;
+    const auto group = s.group();
+    s.base(group, P::Scale, constant({r.zoom, r.zoom, 1}));
+    const E t = s.b.param(0);
+    const auto plot = s.curve(group, r.x(t), r.y(t), r.t0, r.t1);
+    s.base(plot, P::StrokeWidth, constant({0.04}));
+    auto b = build(s);
+    ASSERT_TRUE(b);
+    auto e = evaluator(*b);
+    ASSERT_TRUE(e);
+    const EvaluatedScene sc = e->evaluate(0);
+    const EvaluatedNode& n = sc.nodes[plot];
+    ASSERT_TRUE(n.geometry.path && n.geometry.path->complete) << r.name;
+    std::shared_ptr<const EvaluatedPath> cut;
+    double best = INFINITY;
+    for (int k = 0; k < 50; ++k) {
+      const auto start = std::chrono::steady_clock::now();
+      cut = clip_curve(n.geometry.path, n.local_bounds, n.world, half);
+      best = std::min(best, std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count());
+    }
+    std::printf("CLIP %-26s %7zu segments in, %6zu out, best %9.1f us a call (of 50); not a timing\n", r.name,
+                line_tos(*n.geometry.path), line_tos(*cut), best);
+  }
 }
 
 }  // namespace

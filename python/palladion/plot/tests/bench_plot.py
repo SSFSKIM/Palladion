@@ -182,17 +182,26 @@ def main() -> int:
         s.add(curve(lambda t: (t, np.tan(t)), (-3.0, 3.0), varies=False),
               curve(lambda t: (t, t * np.sin(t)), (0.0, 100.0), varies=False),
               curve(lambda t: (t, k * np.sin(t)), (0.0, 2 * math.pi), varies=False))
-        timed("workload tan, t sin t, k sin x: frame time", build(s, d, "workload"), 3, trivial, a.runs)
+        timed("workload tan, t sin t, k sin x", build(s, d, "workload"), 3, trivial, a.runs)
         # A static pole plot, cut by the box where the tree clips, beside a node that moves
         # (its translation reads time), so a frame's shutter steps do not collapse to one:
-        # the frame time at 1 and at 8 steps.
-        for steps in (1, 8):
-            s = Scene(fps=60)
-            mover = curve(lambda t: (t, 0.0 * t), (0.0, 0.5), varies=False)
-            mover.translation = (X.time() * 0.1, 0.0, 0.0)
-            s.add(curve(lambda t: (t, 1.0 / t), (-3.0, 3.0), varies=False), mover)
-            timed(f"static 1/x beside a mover, {steps} step{'s' if steps > 1 else ''}", build(s, d, "beside"), 2,
-                  trivial, a.runs, steps)
+        # the frame time at 1 and at 8 steps; a long plot (tan on [-50, 50]) and one mostly
+        # outside the box (1/x at zoom 1000) beside it.
+        # The clip's own time per call on these plots: curve_clip_test.cpp's
+        # DISABLED_TheClipsTimePerCall, which prints it beside the segments in and out.
+        beside = {
+            "1/x [-3, 3]": (lambda t: (t, 1.0 / t), (-3.0, 3.0), 1.0),
+            "tan [-50, 50]": (lambda t: (t, np.tan(t)), (-50.0, 50.0), 1.0),
+            "1/x [-3, 3] zoom 1000": (lambda t: (t, 1.0 / t), (-3.0, 3.0), 1000.0),
+        }
+        for name, (fn, rng, zoom) in beside.items():
+            for steps in (1, 8):
+                s = Scene(fps=60)
+                mover = curve(lambda t: (t, 0.0 * t), (0.0, 0.5), varies=False)
+                mover.translation = (X.time() * 0.1, 0.0, 0.0)
+                s.add(curve(fn, rng, zoom, varies=False), mover)
+                timed(f"static {name} beside a mover, {steps} step{'s' if steps > 1 else ''}",
+                      build(s, d, "beside"), 2, trivial, a.runs, steps)
         # The antiderivative's sampling, without the process: the integral of k u^2 from 0
         # to x as 50 trapezoids, its k reading time so each frame samples it anew.
         k = 1.0 + X.time() * 1e-300
