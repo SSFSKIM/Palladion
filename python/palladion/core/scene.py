@@ -765,6 +765,8 @@ class _Emitter:
             fb.ClipAddContentType(b, ct)
             fb.ClipAddContent(b, co)
             fb.ClipAddProvenance(b, prov)
+            if c.release:  # only when set: a scene with no released clip keeps its bytes
+                fb.ClipAddRelease(b, True)
             offs.append(fb.ClipEnd(b))
         clips_vec = self.vector(fb.TrackStartClipsVector, offs)
         fb.TrackStart(b)

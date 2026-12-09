@@ -16,8 +16,8 @@
 //
 // A clip's end value, which the next clip's from_current() reads, is the value at its
 // end: a Tween's from + (to - from) * rate(1), with `to` and `from` at the end's
-// absolute time; an ExprClip's value at its clip-local length; a Spring's sample at
-// its length. Domains on different tracks are independent and bake in parallel; the
+// absolute time; an ExprClip's value at its clip-local length; a ProgressClip's value
+// at progress 1 from its current value (C3 AD7); a Spring's sample at its length. Domains on different tracks are independent and bake in parallel; the
 // bytes do not depend on the thread count.
 #pragma once
 #include <cstdint>
