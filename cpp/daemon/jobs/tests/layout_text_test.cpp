@@ -638,6 +638,62 @@ TEST(LayoutText, AColumnJustifiedInANarrowerGridTrackKeepsTheHeightTheTrackGaveI
   }
 }
 
+// A NAMED LIMIT, CSS's own result (not a library defect): a text in a wrapping column keeps the
+// height of the lines it was measured on when a sibling in its line overflows the column.
+//
+// A column Flex with `wrap` and `width` 7.5 and no height, so all its items share one flex line,
+// stretching a text of size 1 (a unit is the text's em), then a box 20 wide in the same line. CSS
+// measures the text at the 7.5 the column offers it (two lines, 1.666 tall) and fixes its height
+// there; the line is as wide as its widest item, 20, and the stretch widens the text to 20 without
+// measuring it again (CSS Flexbox 9.4: in a multi-line container a line is as wide as its widest
+// item, and a stretch sets the cross size without changing the main size). Set at 20 the text is
+// one line, 0.683 tall, so its box is 0.983 taller than its lines and the box below sits under the
+// two-line height. The author's remedy is a `width` on the text, or an alignment other than
+// stretch: either gives a box that agrees with its lines.
+TEST(LayoutText, AWrappingColumnsOverflowingSiblingWidensATextWithoutChangingItsHeight) {
+  const std::string source = "abcdefghijklmno a b c d e f g";
+  struct Case {
+    const char* name;
+    S::FlexAlign align;
+    bool width;
+    std::array<double, 4> text;  // min x, max x, min y, max y
+    double content_width, content_height;
+  };
+  const Case cases[] = {
+      {"stretched", S::FlexAlign::Stretch, false, {-3.75, 16.25, -0.333, 1.333}, 12.806, 0.683},
+      {"stretched, the text's width 7.5", S::FlexAlign::Stretch, true, {-3.75, 3.75, -0.333, 1.333}, 7.169, 1.666},
+      {"aligned Start", S::FlexAlign::Start, false, {-3.75, 3.419, -0.333, 1.333}, 7.169, 1.666},
+  };
+  for (const Case& c : cases) {
+    et::Package p;
+    const std::uint32_t col = jt::flex(p, 0, et::constant({0}), c.align, S::FlexDirection::Column);
+    flex_of(p, col).wrap = true;
+    flex_of(p, col).width = et::constant({7.5});
+    const std::uint32_t t = jt::text(p, col, source, 1);
+    if (c.width) item(p, t).width = et::constant({7.5});
+    const std::uint32_t wide = p.path(col, et::unit_square());
+    item(p, wide).width = et::constant({20});
+    item(p, wide).height = et::constant({1});
+    ir::Diagnostics d;
+    const auto l = build(p, d);
+    ASSERT_TRUE(l) << c.name << "\n" << et::messages(d);
+    const S::LayoutBox &b = *l->of(t).at(0), &w = *l->of(wide).at(0);
+    const S::TypesetResult& r = *l->typeset(t);
+    EXPECT_NEAR(b.min()->x(), c.text[0], 1e-5) << c.name;
+    EXPECT_NEAR(b.max()->x(), c.text[1], 1e-5) << c.name;
+    EXPECT_NEAR(b.min()->y(), c.text[2], 1e-5) << c.name;
+    EXPECT_NEAR(b.max()->y(), c.text[3], 1e-5) << c.name;
+    EXPECT_TRUE(set_alone_at(*l, t, source, 1, leaf_wrap(b, 1), false)) << c.name;
+    EXPECT_NEAR(r.width(), c.content_width, 1e-5) << c.name;
+    EXPECT_NEAR(r.height() + r.depth(), c.content_height, 1e-5) << c.name;
+    expect_at_top_left(b, r, 1, c.name);
+    // The wide box is the line's widest item, directly below the text's box.
+    EXPECT_NEAR(w.min()->x(), -3.75, 1e-5) << c.name;
+    EXPECT_NEAR(w.max()->x(), 16.25, 1e-5) << c.name;
+    EXPECT_NEAR(w.max()->y(), b.min()->y(), 1e-5) << c.name;
+  }
+}
+
 // One package per trigger, each holding one text a width reaches; `giver` is the node that states
 // the member.
 struct Trigger {
