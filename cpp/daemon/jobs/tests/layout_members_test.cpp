@@ -81,8 +81,8 @@ std::optional<jt::Laid> built(et::Package& p) {
 // 1fr the rest, 9 - w - 0.5. No row tracks are stated, so the areas' three rows are auto: the
 // title's height th, then the note's 1 and the caption's 0.5 (the equation, eh tall, fits in
 // 1 + 0.25 + 0.5, so it adds nothing). The grid is 0.5 + th + 0.25 + 1 + 0.25 + 0.5 + 0.5 tall,
-// centred, and each sized item sits at the start of its area (align and justify_items Start:
-// CSS's `normal`).
+// centred, and each sized item sits at the start of its area (align and justify_items at their
+// default, Stretch: CSS's `normal`, which leaves a sized item at its size).
 TEST(LayoutMembers, CardGridWithTracksAreasGapAndPadding) {
   et::Package p;
   const std::uint32_t g = jt::grid(p, 0, 0, 0, et::constant({0.5}), et::constant({0.25}));
@@ -908,6 +908,118 @@ TEST(LayoutMembers, ANestedWrappingRowIsNotWarned) {
   ASSERT_TRUE(l);
   expect_box(*l, inner, {-2.5, -2, 2.5, 2});
   expect_box(*l, third, {-2.5, -2, -0.5, 0});
+}
+
+}  // namespace
+
+namespace {
+
+// Fix round 2: a grid's align and justify_items default to Stretch, CSS's `normal`, which states
+// nothing; Start states `start`.
+
+// A 4 by 4 grid cell (one fixed column and row of 4, the grid centred) holding a nested row
+// (gap 0) of one 2 by 2 square, so the row's content is 2 by 2 and it has no size of its own. At
+// the default it stretches across the cell on both axes, [-2, 2]^2; justify_items Start keeps it
+// 2 wide at the cell's inline start, [-2, 0] x [-2, 2]; align Start keeps it 2 tall at the block
+// start, [-2, 2] x [0, 2]; both, [-2, 0] x [0, 2].
+TEST(LayoutMembers, AGridStretchesANestedContainerUnlessToldStart) {
+  struct Case {
+    S::FlexAlign align, justify;
+    std::array<double, 4> box;
+  };
+  for (const Case& k : {Case{S::FlexAlign::Stretch, S::FlexAlign::Stretch, {-2, -2, 2, 2}},
+                        Case{S::FlexAlign::Stretch, S::FlexAlign::Start, {-2, -2, 0, 2}},
+                        Case{S::FlexAlign::Start, S::FlexAlign::Stretch, {-2, 0, 2, 2}},
+                        Case{S::FlexAlign::Start, S::FlexAlign::Start, {-2, 0, 0, 2}}}) {
+    et::Package p;
+    const std::uint32_t g = jt::grid(p, 0, 0, 0, et::constant({0}), et::constant({0}));
+    S::GridContainerT& gc = grid_of(p, g);
+    track(gc.column_tracks, S::TrackSizing::Fixed, 4);
+    track(gc.row_tracks, S::TrackSizing::Fixed, 4);
+    gc.align = k.align;
+    gc.justify_items = k.justify;
+    const std::uint32_t row = jt::flex(p, g, et::constant({0}), S::FlexAlign::Start);
+    p.path(row, rect(2, 2));
+    p.t().root = p.seq({p.frames(1)});
+    auto l = built(p);
+    ASSERT_TRUE(l);
+    SCOPED_TRACE(std::string("align ") + S::EnumNameFlexAlign(k.align) + ", justify_items " +
+                 S::EnumNameFlexAlign(k.justify));
+    expect_box(*l, row, k.box);
+  }
+}
+
+// An item with a size of its own (a 1 by 1 square, a sized box) is not stretched: it sits at
+// the start of its 4 by 4 cell at its size, [-2, -1] x [1, 2], at the default and at Start alike.
+TEST(LayoutMembers, ASizedItemSitsAtTheStartUnderTheDefaultAndStart) {
+  for (const S::FlexAlign a : {S::FlexAlign::Stretch, S::FlexAlign::Start}) {
+    et::Package p;
+    const std::uint32_t g = jt::grid(p, 0, 0, 0, et::constant({0}), et::constant({0}));
+    S::GridContainerT& gc = grid_of(p, g);
+    track(gc.column_tracks, S::TrackSizing::Fixed, 4);
+    track(gc.row_tracks, S::TrackSizing::Fixed, 4);
+    gc.align = a;
+    gc.justify_items = a;
+    const std::uint32_t sq = p.path(g, rect(1, 1));
+    p.t().root = p.seq({p.frames(1)});
+    auto l = built(p);
+    ASSERT_TRUE(l);
+    SCOPED_TRACE(S::EnumNameFlexAlign(a));
+    expect_box(*l, sq, {-2, 1, -1, 2});
+  }
+}
+
+// The default is Stretch, and a Stretch stated explicitly is the default: the grid's request
+// states no align-items or justify-items for it, and Start states `start`.
+TEST(LayoutMembers, AStretchStatedIsTheDefault) {
+  EXPECT_EQ(S::GridContainerT{}.align, S::FlexAlign::Stretch);
+  EXPECT_EQ(S::GridContainerT{}.justify_items, S::FlexAlign::Stretch);
+  const lc::Values values = [](const lc::Input& in) { return in.constant; };
+  auto css = [&](S::FlexAlign align, S::FlexAlign justify) {
+    lc::Container c;
+    c.grid = true;
+    c.columns = 2;
+    c.align = align;
+    c.justify_items = justify;
+    lc::Faults faults;
+    std::string s = lc::container_css(c, values, 1, faults);
+    EXPECT_TRUE(faults.empty());
+    return s;
+  };
+  lc::Container defaults;
+  defaults.grid = true;
+  defaults.columns = 2;
+  lc::Faults faults;
+  const std::string stretch = css(S::FlexAlign::Stretch, S::FlexAlign::Stretch);
+  EXPECT_EQ(stretch, lc::container_css(defaults, values, 1, faults)) << "the stage's own default is Stretch";
+  EXPECT_EQ(stretch.find("align-items"), std::string::npos) << stretch;
+  EXPECT_EQ(stretch.find("justify-items"), std::string::npos) << stretch;
+  const std::string start = css(S::FlexAlign::Start, S::FlexAlign::Start);
+  EXPECT_NE(start.find("; align-items: start"), std::string::npos) << start;
+  EXPECT_NE(start.find("; justify-items: start"), std::string::npos) << start;
+  // On the wire: a grid stating Stretch builds the same bytes as one stating nothing.
+  auto bytes = [](bool state) {
+    et::Package p;
+    const std::uint32_t g = jt::grid(p, 0, 2, 0, et::constant({0.5}), et::constant({0}));
+    if (state) {
+      grid_of(p, g).align = S::FlexAlign::Stretch;
+      grid_of(p, g).justify_items = S::FlexAlign::Stretch;
+    }
+    const std::uint32_t row = jt::flex(p, g, et::constant({0}));
+    p.path(row, rect(2, 2));
+    p.path(g, rect(1, 3));
+    p.t().root = p.seq({p.frames(1)});
+    ir::Diagnostics d;
+    auto l = jt::build(p, d);
+    EXPECT_TRUE(l) << et::messages(d);
+    std::vector<double> out;
+    if (l)
+      for (const S::LayoutBox* b : *l->baked().layout())
+        out.insert(out.end(), {double(b->node()), b->min()->x(), b->min()->y(), b->max()->x(), b->max()->y(),
+                               b->origin()->x(), b->origin()->y(), b->baseline()});
+    return out;
+  };
+  EXPECT_EQ(bytes(true), bytes(false));
 }
 
 }  // namespace

@@ -198,8 +198,10 @@ std::string container_css(const Container& c, const Values& v, double k, Faults&
     if (!c.areas.empty() && out.count("GridContainer.areas", c.areas.size(), "rows") &&
         out.count("GridContainer.areas", cells_of(c.areas.front())->size(), "columns"))
       s += "; grid-template-areas: " + areas_css(c.areas);
-    if (c.align != S::FlexAlign::Start) s += std::string("; align-items: ") + grid_align(c.align);
-    if (c.justify_items != S::FlexAlign::Start) s += std::string("; justify-items: ") + grid_align(c.justify_items);
+    // Stretch, the default, is CSS's `normal`: stated as nothing, as a grid always was.
+    if (c.align != S::FlexAlign::Stretch) s += std::string("; align-items: ") + grid_align(c.align);
+    if (c.justify_items != S::FlexAlign::Stretch)
+      s += std::string("; justify-items: ") + grid_align(c.justify_items);
     if (c.padding.present) s += "; padding: " + out.length("GridContainer.padding", v(c.padding) * k);
     if (c.width.present) s += "; width: " + out.length("GridContainer.width", v(c.width) * k);
     if (c.height.present) s += "; height: " + out.length("GridContainer.height", v(c.height) * k);

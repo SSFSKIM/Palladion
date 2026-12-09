@@ -85,10 +85,11 @@
 //   it is placed by the lines of its checked rectangle (a name such as `auto` or `span` is CSS's
 //   keyword in grid-area). An item's `area`, else its `column` and `row` (1-based start lines, 0
 //   automatic) with their spans, place it; with none it is placed automatically, row-major.
-// - A grid's `align` and `justify_items` at Start, their default, state nothing, which is the
+// - A grid's `align` and `justify_items` at Stretch, their default, state nothing, which is the
 //   grid as it always was: CSS's `normal`, under which a sized item sits at the start of its
-//   cell and a nested container (which has no size of its own) stretches across it. Center, End,
-//   Stretch and Baseline are CSS's.
+//   cell (its size is definite) and a nested container (which has no size of its own)
+//   stretches across it. Start, Center, End and Baseline are CSS's: at Start a nested container
+//   keeps its content's size at the cell's start.
 // - An item's `width` and `height` are the border box it is given, in its container's
 //   coordinates (where its box is written), whatever its measured linear part: a turned or
 //   scaled item's measured extent sits in that box. In a box larger or smaller than its extent

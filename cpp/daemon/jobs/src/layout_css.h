@@ -30,14 +30,16 @@ struct Container {
   // Flex
   schema::FlexDirection direction = schema::FlexDirection::Row;
   bool wrap = false;
-  schema::FlexAlign align = schema::FlexAlign::Start;  // align-items, the grid's too
+  // align-items, the grid's too. Read from the package for either kind (a flex container's default
+  // is Start); a grid's default is Stretch, CSS's `normal`, which its request leaves unstated.
+  schema::FlexAlign align = schema::FlexAlign::Stretch;
   schema::FlexJustify justify = schema::FlexJustify::Start;
   // Grid
   std::uint32_t columns = 1, rows = 0;
   const flatbuffers::Vector<flatbuffers::Offset<schema::GridTrack>>* column_tracks = nullptr;
   const flatbuffers::Vector<flatbuffers::Offset<schema::GridTrack>>* row_tracks = nullptr;
   std::vector<std::string> areas;  // checked by check_areas
-  schema::FlexAlign justify_items = schema::FlexAlign::Start;
+  schema::FlexAlign justify_items = schema::FlexAlign::Stretch;  // the grid's default, unstated
   // gap, padding (flex) or column_gap, row_gap (grid); the grid's padding; the border box
   Input a, b, padding, width, height;
 };
