@@ -494,14 +494,14 @@ class ExprPath(_Path2D):
         # (256 is not MoveTo, 1.99 not LineTo): real integral values only, no bool.
         raw = np.asarray(verbs)
         if raw.dtype.kind not in "iuf" or (
-                not isinstance(verbs, np.ndarray) and any(isinstance(v, (bool, np.bool_)) for v in verbs)):
+                isinstance(verbs, (list, tuple)) and any(isinstance(v, (bool, np.bool_)) for v in verbs)):
             raise ValueError("verbs are PathVerb values")
         flat = raw.reshape(-1)
         if raw.dtype.kind == "f" and not bool(np.all(np.isfinite(flat) & (flat == np.floor(flat)))):
             raise ValueError("verbs are PathVerb values")
         if any(int(v) not in self._CONSUMES for v in flat):
             raise ValueError("verbs are PathVerb values")
-        self.verbs = _array(raw, np.uint8, "verbs")
+        self.verbs = _array(raw, np.uint8, "verbs").reshape(-1)  # a scalar is a stream of one
         if self.verbs.size and self.verbs[0] != fb.PathVerb.MoveTo:
             raise ValueError("the verbs start with MoveTo: a segment has no point to start from")
         pts = [tuple(p) for p in points]

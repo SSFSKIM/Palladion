@@ -427,3 +427,8 @@ def test_an_expression_path_whose_verbs_and_points_disagree_is_refused_in_python
     # Integral values of a real type are verbs, whatever the type.
     assert list(ExprPath(np.array([0.0, 1.0]), [(0, 0), (1, 1)]).verbs) == [V.MoveTo, V.LineTo]
     assert list(ExprPath(np.array([0, 1], dtype=np.uint16), [(0, 0), (1, 1)]).verbs) == [V.MoveTo, V.LineTo]
+    # A scalar verb is a stream of one.
+    for one in (V.MoveTo, np.uint8(0)):
+        assert list(ExprPath(one, [(0, 0)]).verbs) == [V.MoveTo]
+    with pytest.raises(ValueError, match="PathVerb values"):
+        ExprPath(True, [(0, 0)])

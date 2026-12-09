@@ -815,7 +815,8 @@ TEST(ExprPaths, ACurveLostToANonFiniteHandleLosesOnlyItself) {
 TEST(ExprPaths, AClosedSubpathThatLostACurveClosesToWhereItStarted) {
   // MoveTo A, CubicTo (NaN handle) to B, then either LineTo C, Close, LineTo D, or
   // Close at once. The closing edge goes to A, drawn as a line from where the pen is
-  // (the run starts at B, so a Close would draw C to B); after the Close the pen is at A.
+  // (the run starts at B, so a Close would draw C to B), and the subpath is one run
+  // from B; after the Close the pen is at A.
   for (bool close_at_once : {false, true}) {
     Package s;
     s.t().root = s.frames(4);
@@ -840,11 +841,11 @@ TEST(ExprPaths, AClosedSubpathThatLostACurveClosesToWhereItStarted) {
     const auto* draws = root(bytes).overlay()->steps()->Get(0)->draws();
     ASSERT_GT(draws->size(), 0u);
     const std::vector<std::uint8_t> want_verbs =
-        close_at_once ? verbs_of({V::MoveTo, V::MoveTo, V::LineTo})
-                      : verbs_of({V::MoveTo, V::MoveTo, V::LineTo, V::LineTo, V::MoveTo, V::LineTo});
+        close_at_once ? verbs_of({V::MoveTo, V::LineTo})
+                      : verbs_of({V::MoveTo, V::LineTo, V::LineTo, V::MoveTo, V::LineTo});
     const std::vector<std::pair<float, float>> want_points =
-        close_at_once ? std::vector<std::pair<float, float>>{{0, 0}, {2, 0}, {0, 0}}
-                      : std::vector<std::pair<float, float>>{{0, 0}, {2, 0}, {3, 1}, {0, 0}, {0, 0}, {4, 2}};
+        close_at_once ? std::vector<std::pair<float, float>>{{2, 0}, {0, 0}}
+                      : std::vector<std::pair<float, float>>{{2, 0}, {3, 1}, {0, 0}, {0, 0}, {4, 2}};
     for (std::uint32_t d = 0; d < draws->size(); ++d) {
       const auto* in = draws->Get(d)->geometry_as_InlinePath();
       ASSERT_TRUE(in);
@@ -854,6 +855,31 @@ TEST(ExprPaths, AClosedSubpathThatLostACurveClosesToWhereItStarted) {
       EXPECT_EQ(pts, want_points) << close_at_once;
     }
   }
+}
+
+TEST(ExprPaths, AClosedSubpathWithAGapIsOneRunFromTheGap) {
+  // MoveTo A, LineTo P, CubicTo (NaN handle) to B, LineTo P, Close: the suffix B -> P,
+  // the closing edge P -> A, then the prefix A -> P, as one run. Its implicit close
+  // P -> B retraces B -> P, so a fill covers nothing, as the path bounds nothing.
+  Package s;
+  s.t().root = s.frames(4);
+  const E z = s.b.constant(0);
+  const E nan = z / z;
+  auto k = [&](double v) { return s.b.constant(v); };
+  const auto p = expr_path(s, 0, {V::MoveTo, V::LineTo, V::CubicTo, V::LineTo, V::Close},
+                           {z, z, k(1), k(1), nan, k(2), k(2), k(2), k(2), z, k(1), k(1)});
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const auto bytes = snapshot_of(*e, 0);
+  const auto* in = root(bytes).overlay()->steps()->Get(0)->draws()->Get(0)->geometry_as_InlinePath();
+  ASSERT_TRUE(in);
+  EXPECT_EQ(std::vector<std::uint8_t>(in->verbs()->begin(), in->verbs()->end()),
+            verbs_of({V::MoveTo, V::LineTo, V::LineTo, V::LineTo}));
+  std::vector<std::pair<float, float>> pts;
+  for (const S::Vec2f* q : *in->points()) pts.emplace_back(q->x(), q->y());
+  EXPECT_EQ(pts, (std::vector<std::pair<float, float>>{{2, 0}, {1, 1}, {0, 0}, {1, 1}}));
 }
 
 TEST(ExprPaths, AClosedPathWithEveryPointFiniteKeepsItsClose) {
