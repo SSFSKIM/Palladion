@@ -13,6 +13,7 @@ from palladion_materializer.formats import (
     request_identity,
     submission_hash,
     validate_manifest,
+    validate_requests,
     write_manifest,
 )
 from conftest import example_manifest_text
@@ -255,3 +256,43 @@ def test_an_unsupported_rendition_is_refused_before_anything_is_reserved(tier, r
     with pytest.raises(MaterializerError) as e:
         validate_manifest(doc)
     assert e.value.code == MANIFEST_INVALID and "resolution" in str(e.value)
+
+
+# --- a bare list of requests (the SDK validates at the call, before it has a manifest) ---
+
+
+def test_validate_requests_takes_a_manifests_requests_and_returns_them(manifest):
+    requests = manifest["requests"]
+    assert validate_requests(requests) is requests
+    assert validate_requests([]) == []
+
+
+def _refusal(fn, *args, **kw):
+    with pytest.raises(MaterializerError) as e:
+        fn(*args, **kw)
+    return e.value.code, str(e.value)
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda rs: rs[1]["spec"].pop("prompt"),  # a field of the kind
+        lambda rs: rs[1].pop("tier"),  # an image or video names its tier
+        lambda rs: rs[1].update(attempt_cap=3),  # the cap of a tiered kind is an object
+        lambda rs: rs[1]["spec"].update(duration_s=1),  # a range
+        lambda rs: rs[1]["spec"].update(guidance=0.5),  # a float anywhere
+        lambda rs: rs.append(copy.deepcopy(rs[0])),  # an id twice in the list
+        lambda rs: rs[3]["conditioning"][0]["source"].update(id="gen/absent"),  # an asset source outside the list
+        lambda rs: rs[1]["conditioning"].append(copy.deepcopy(rs[1]["conditioning"][0])),  # a role twice
+    ],
+)
+def test_validate_requests_refuses_what_validate_manifest_refuses_in_the_same_words(manifest, edit):
+    edit(manifest["requests"])
+    by_manifest = _refusal(validate_manifest, manifest, file="scene.py")
+    assert _refusal(validate_requests, manifest["requests"], file="scene.py") == by_manifest
+    assert by_manifest[0] in (MANIFEST_INVALID, CONDITIONING_UNSUPPORTED)
+
+
+def test_validate_requests_wants_a_list_and_a_capability_table_applies(manifest):
+    assert _refusal(validate_requests, {"requests": []})[0] == MANIFEST_INVALID
+    assert _refusal(validate_requests, manifest["requests"], {})[0] == MANIFEST_INVALID  # no adapter for any model

@@ -18,10 +18,13 @@ from .lockfile import (
     honour_entry,
     lock_dir_for,
     read_lock,
+    read_tex,
     validate_entry,
     validate_header,
     validate_import,
+    write_tex,
 )
+from .tex import tex_key, validate_tex
 from .project import PROJECT_FILE, PROJECT_FORMAT, Project, find_project, project_of_directory
 from .status import BindingStatus, binding_status
 from .manifest import (
@@ -34,6 +37,7 @@ from .manifest import (
     sha256_id,
     submission_hash,
     validate_manifest,
+    validate_requests,
     write_manifest,
 )
 
@@ -42,11 +46,12 @@ SCHEMAS = {
     "lock": "palladion.lock-1.lock.schema.json",
     "asset": "palladion.lock-1.asset.schema.json",
     "import": "palladion.lock-1.import.schema.json",
+    "tex": "palladion.lock-1.tex.schema.json",
 }
 
 
 def schema_path(name: str) -> Path:
-    """Path of a published JSON Schema: ``requests``, ``lock``, ``asset`` or ``import``."""
+    """Path of a published JSON Schema: ``requests``, ``lock``, ``asset``, ``import`` or ``tex``."""
     return Path(__file__).with_name("schemas") / SCHEMAS[name]
 
 
@@ -73,15 +78,20 @@ __all__ = [
     "parse_manifest",
     "project_of_directory",
     "read_lock",
+    "read_tex",
     "request_hash",
     "request_identity",
     "schema_path",
     "sha256_id",
     "speech_requests",
     "submission_hash",
+    "tex_key",
     "validate_entry",
     "validate_header",
     "validate_import",
     "validate_manifest",
+    "validate_requests",
+    "validate_tex",
     "write_manifest",
+    "write_tex",
 ]
