@@ -1162,3 +1162,87 @@ TEST(LayoutMembers, AFactorsTextRoundTripsInSinglePrecision) {
 }
 
 }  // namespace
+
+namespace {
+
+// What an empty nested container (no item in its flow) does with a stated size and padding: the
+// library lays a childless node out as a leaf with its style, which takes its width, height and
+// padding (taffy's border-box sizing: a stated width and height are the border box, padding
+// inside them). As an item of a row aligned to the start, beside a 1 by 1 square, it takes a w by
+// h box and the square sits after it. Size and padding (3 by 2, padding 0.5): 3 by 2. Size only:
+// 3 by 2. Padding only (0.5): 1 by 1. Neither: 0 by 0. A flex container is emptied by taking its
+// one item out of the flow, a grid has no item at all. Pinned as the library lays it out today.
+TEST(LayoutMembers, AnEmptyNestedContainerTakesItsSizeAndPadding) {
+  struct Case {
+    bool size, padding;
+    double w, h;
+  };
+  for (const bool grid : {false, true})
+    for (const Case& k : {Case{true, true, 3, 2}, Case{true, false, 3, 2}, Case{false, true, 1, 1},
+                          Case{false, false, 0, 0}}) {
+      et::Package p;
+      const std::uint32_t row = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start);
+      std::uint32_t empty = 0;
+      if (grid) {
+        empty = jt::grid(p, row, 0, 0, et::constant({0}), et::constant({0}));
+        S::GridContainerT& gc = grid_of(p, empty);
+        if (k.size) gc.width = et::constant({3}), gc.height = et::constant({2});
+        if (k.padding) gc.padding = et::constant({0.5});
+      } else {
+        empty = jt::flex(p, row, et::constant({0}), S::FlexAlign::Start, S::FlexDirection::Row,
+                         et::constant({k.padding ? 0.5 : 0.0}));
+        if (k.size) flex_of(p, empty).width = et::constant({3}), flex_of(p, empty).height = et::constant({2});
+        const std::uint32_t gone = p.path(empty, rect(1, 1));
+        item(p, gone).in_flow = false;
+      }
+      const std::uint32_t sq = p.path(row, rect(1, 1));
+      p.t().root = p.seq({p.frames(1)});
+      auto l = built(p);
+      ASSERT_TRUE(l);
+      SCOPED_TRACE(std::string(grid ? "grid" : "flex") + (k.size ? " sized" : "") + (k.padding ? " padded" : ""));
+      const double width = k.w + 1, height = std::max(k.h, 1.0);
+      expect_box(*l, empty, {-width / 2, height / 2 - k.h, -width / 2 + k.w, height / 2});
+      expect_box(*l, sq, {-width / 2 + k.w, height / 2 - 1, width / 2, height / 2});
+    }
+}
+
+}  // namespace
+
+namespace {
+
+// A nested grid with no item in its flow that states column or row tracks is refused as a limit of
+// the layout library, which sizes a childless node as a leaf and so reserves no room for its
+// tracks: no item at all, or every item out of the flow; column tracks or row tracks. A root grid
+// (no box of its own), a count of columns (auto tracks, zero when empty) and areas alone (auto
+// tracks too) are no refusal.
+TEST(LayoutMembers, AnEmptyNestedGridWithTracksIsRefused) {
+  enum class Kind { NoItem, OutOfFlow, RowTracks, Root, Count, Areas };
+  for (const Kind kind : {Kind::NoItem, Kind::OutOfFlow, Kind::RowTracks, Kind::Root, Kind::Count, Kind::Areas}) {
+    et::Package p;
+    const bool root = kind == Kind::Root;
+    const std::uint32_t row = root ? 0 : jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start);
+    const std::uint32_t g = jt::grid(p, row, kind == Kind::Count ? 2 : 0, 0, et::constant({0.5}), et::constant({0}));
+    S::GridContainerT& gc = grid_of(p, g);
+    if (kind == Kind::RowTracks)
+      track(gc.row_tracks, S::TrackSizing::Fixed, 2);
+    else if (kind == Kind::Areas)
+      gc.areas = {"a b"};
+    else if (kind != Kind::Count)
+      track(gc.column_tracks, S::TrackSizing::Fixed, 2), track(gc.column_tracks, S::TrackSizing::Fixed, 3);
+    if (kind == Kind::OutOfFlow) item(p, p.path(g, rect(1, 1))).in_flow = false;
+    if (!root) p.path(row, rect(1, 1));
+    p.t().root = p.seq({p.frames(1)});
+    ir::Diagnostics d;
+    const bool refused = kind == Kind::NoItem || kind == Kind::OutOfFlow || kind == Kind::RowTracks;
+    SCOPED_TRACE(int(kind));
+    EXPECT_EQ(!jt::build(p, d), refused) << et::messages(d);
+    if (refused) {
+      const std::string m = et::messages(d);
+      EXPECT_NE(m.find("LAYOUT_UNSUPPORTED: Grid (node " + std::to_string(g) + ")"), std::string::npos) << m;
+      EXPECT_NE(m.find("layout library"), std::string::npos) << m;
+      EXPECT_NE(m.find("state the grid's width and height"), std::string::npos) << m;
+    }
+  }
+}
+
+}  // namespace

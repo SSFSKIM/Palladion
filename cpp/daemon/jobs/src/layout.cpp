@@ -135,7 +135,10 @@
 //   decimals (more under a nested scale below 1), so one under that resolution is sent as zero.
 //   And what the library's own sums overflow: a solved box that is not finite is refused, naming
 //   the node and the frame, and nothing of the package's layout is written.
-// - A limit of the layout library, refused rather than baked wrong: a flex container with a gap
+// - Limits of the layout library, refused rather than baked wrong (marked LAYOUT-LIBRARY-LIMIT
+//   in the code, deleted when the library's fix is on trunk). A nested grid with no item in its
+//   flow that states column or row tracks: the library sizes a childless node as a leaf, which
+//   takes its width, height and padding but no tracks. And a flex container with a gap
 //   on its main axis (as sent, at a pose) and two or more items in the flow, whose items' grow or
 //   shrink factors sum to more than 0 and less than 1 (with wrap: any one such factor), since the
 //   library then takes the gap from the free space twice (taffy 0.16.1, resolve_flexible_lengths).
@@ -361,7 +364,8 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
         }
       }
     }
-  // A limit of the pinned layout library (taffy 0.16.1, compute/flexbox.rs,
+  // LAYOUT-LIBRARY-LIMIT (deleted when the library's fix is on trunk). A limit of the pinned
+  // layout library (taffy 0.16.1, compute/flexbox.rs,
   // resolve_flexible_lengths): where the unfrozen flex factors of a line sum to a positive value
   // below 1, it takes the line's gaps from the free space a second time, so a flex container with
   // a gap on its main axis and two or more items in the flow lays such a line out wrongly. Without
@@ -577,6 +581,22 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
         if (const int c = container_of[node]; c >= 0) {
           const bool grid = containers[std::size_t(c)].grid;
           const Container& self_c = containers[std::size_t(c)];
+          // LAYOUT-LIBRARY-LIMIT (deleted when the library's fix is on trunk): the library's
+          // dispatch (rust/palladion_typeset/src/boxtree.rs, child_layout) lays a childless node
+          // out as a leaf, so a nested grid with no item in its flow reserves no room for the
+          // tracks it states. A count of columns or rows, or areas alone, are auto tracks, which
+          // an empty grid sizes to zero either way; a root grid has no box of its own.
+          if (self_c.grid && parent != PLD_TS_NONE && flow[node].empty() &&
+              ((self_c.column_tracks && self_c.column_tracks->size()) ||
+               (self_c.row_tracks && self_c.row_tracks->size())) &&
+              faulted.emplace(node, "empty grid tracks").second) {
+            at_node(d, pkg, node,
+                    "it states column or row tracks and has no item in its flow at frame " +
+                        std::to_string(t.frame) +
+                        ", and the layout library lays a nested grid with no item out as if it had no tracks (a "
+                        "limit of the library): state the grid's width and height, or keep an item in its flow");
+            ok = false;
+          }
           if (fractional[node] && std::strtod(layout::em(at(self_c.a) * k, k).c_str(), nullptr) != 0 &&
               faulted.emplace(node, "fractional factors").second) {
             at_node(d, pkg, node,
