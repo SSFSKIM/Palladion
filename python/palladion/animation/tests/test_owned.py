@@ -25,9 +25,24 @@ P_TRANSLATION = fb.PropertyId.Translation
 CASES = golden.load("v5_owned")
 
 
+def speedinfo(pairs) -> dict:  # the generator's `speedinfo`
+    return {float(k): float(v) for k, v in pairs}
+
+
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
 def test_the_evaluated_package_equals_manim_at_every_frame(case, pld_ir, tmp_path) -> None:
-    golden.compare(case, pld_ir, tmp_path)
+    golden.compare(case, pld_ir, tmp_path, extra={"speedinfo": speedinfo})
+
+
+MOVES = [c for c in CASES if c["name"].startswith("MoveAlongPath")]
+
+
+@pytest.mark.parametrize("case", MOVES, ids=[c["name"] for c in MOVES])
+def test_a_move_along_a_path_equals_manim_planned_as_the_compile_will_plan_it(case, pld_ir, tmp_path) -> None:
+    """Nothing moves the path during the move: the compile's plan (a stand-in for it
+    here) reads it once, at the move's start; the case above reads it at each instant,
+    as an unplanned move does."""
+    golden.compare(case, pld_ir, tmp_path, compiler=golden.Planner(False))
 
 
 # -- a part of an equation: Manim's formula on the part's points, as the model evaluates them ----

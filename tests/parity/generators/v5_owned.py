@@ -33,6 +33,30 @@ OWNED = [["new", "a", "Square", {"side_length": 1.0, "fill_opacity": 0.5, "strok
 BOTH = ["a", "b"]
 ON = ["box"]
 FRAME = ["f.animations.0.mobject"]
+POSE = [["do", "box", "scale", [1.5]], ["do", "box", "rotate", [0.4]], ["do", "box", "shift", [[-0.5, 0.25, 0.0]]]]
+# An arrow among the members (its own `scale` keeps its tips; GrowArrow scales them).
+OWNED_ARROW = [["new", "ar", "Arrow", [-1.0, -0.5, 0.0], [1.0, 0.5, 0.0]], ["new", "c", "Square", {"side_length": 0.5}],
+               ["do", "c", "shift", [[0.0, 1.0, 0.0]]], ["new", "box", "Owned", "$ar", "$c"]] + POSE
+# A path among the members, and a dot at the scene's root that moves along it. The owner is
+# posed about the origin: about its own centre, a curved member's box is the kernel's
+# question (an owner's box is not Manim's control-point box).
+OWNED_PATH = [["new", "p", "Arc", {"radius": 1.0, "start_angle": 0.25, "angle": 2.5}],
+              ["new", "c", "Square", {"side_length": 0.5}], ["do", "c", "shift", [[1.0, -1.0, 0.0]]],
+              ["new", "box", "Owned", "$p", "$c"], ["new", "d", "Dot"], ["do", "d", "shift", [[2.0, 2.0, 0.0]]],
+              ["do", "box", "scale", [1.5], {"about_point": [0.0, 0.0, 0.0]}],
+              ["do", "box", "rotate", [0.4], {"about_point": [0.0, 0.0, 0.0]}],
+              ["do", "box", "shift", [[-0.5, 0.25, 0.0]]]]
+LINE = [["new", "ln", "Line", [-1.0, -1.5, 0.0], [2.0, 1.0, 0.0]]]
+
+
+def speedinfo(pairs) -> dict:
+    return {float(k): float(v) for k, v in pairs}
+
+
+# ChangeSpeed's dict (string keys in a program; `v5_speedmodifier.py`'s), on both sides.
+EXTRA = {"speedinfo": speedinfo}
+# A held Rotate of 0.5 s whose speed goes from half to one and a half and back: total time 1.
+INFO = [["new", "info", "speedinfo", {"list": [[0.0, 0.5], [0.5, 1.5], [1.0, 0.5]]}, {}]]
 
 CASES = [
     # Recorded (`.animate`'s lowering of a member through its owner's frame).
@@ -76,6 +100,26 @@ CASES = [
     case("FocusOn a member", 15, OWNED, ["new", "f", "FocusOn", "$a", {"run_time": 0.5}], ["f.mobject"], add=ON),
     case("Broadcast of a member", 15, OWNED, ["new", "f", "Broadcast", "$a", {"n_mobs": 2, "run_time": 0.5}],
          ["f.animations.0.mobject", "f.animations.1.mobject"], add=ON),
+    # Each placement class on a member of its own (recorded through the kernel's lowering).
+    case("ShrinkToCenter of a member", 15, OWNED, ["new", "f", "ShrinkToCenter", "$a", {"run_time": 0.5}], BOTH,
+         add=ON),
+    case("GrowFromPoint of a member", 15, OWNED,
+         ["new", "f", "GrowFromPoint", "$a", [0.5, -1.0, 0.0], {"run_time": 0.5}], BOTH, add=ON),
+    case("GrowFromEdge of a member", 15, OWNED, ["new", "f", "GrowFromEdge", "$b", [0.0, -1.0, 0.0],
+                                                {"run_time": 0.5}], BOTH, add=ON),
+    case("GrowArrow of a member", 15, OWNED_ARROW, ["new", "f", "GrowArrow", "$ar", {"run_time": 0.5}], ["ar", "c"],
+         add=ON),
+    case("Rotating of a member about OUT", 15, OWNED, ["new", "f", "Rotating", "$a", {"angle": 1.0, "run_time": 0.5}],
+         BOTH, add=ON),
+    case("FadeIn of a member, shifted and scaled, its owner off the scene", 15, OWNED,
+         ["new", "f", "FadeIn", "$a", {"shift": [0.0, 1.0, 0.0], "scale": 0.5, "run_time": 0.5}], BOTH),
+    case("MoveAlongPath of a member along a line", 15, OWNED + LINE,
+         ["new", "f", "MoveAlongPath", "$a", "$ln", {"run_time": 0.5}], BOTH, add=ON + ["ln"]),
+    case("MoveAlongPath of a dot along a path that is a member", 15, OWNED_PATH,
+         ["new", "f", "MoveAlongPath", "$d", "$p", {"run_time": 0.5}], ["d", "p"], add=ON + ["d"]),
+    dict(case("ChangeSpeed of a Rotate of a member", 15, OWNED + INFO + [
+        ["new", "r", "Rotate", "$a", {"angle": 1.0, "run_time": 0.5}]], ["new", "f", "ChangeSpeed", "$r", "$info"],
+        BOTH, add=ON), extra=EXTRA),
 ]
 
 if __name__ == "__main__":
