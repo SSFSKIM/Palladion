@@ -85,6 +85,13 @@ class Scene:
         self._blob_store = store
 
     @property
+    def selected_blob_store(self):
+        """The store this scene selected (set through `blob_store`, or read by a narration's
+        binding), else None, where C6's default rule applies. Reading it selects nothing and
+        imports nothing (the runner reads it to know where blobs are checked)."""
+        return self._blob_store
+
+    @property
     def root(self) -> Node:
         return self.core.root
 
@@ -94,14 +101,30 @@ class Scene:
 
     def add(self, *mobjects) -> Scene:
         """Puts `mobjects` (each with its family; a collection's members) on screen from
-        frame 0, painted in this order after what is there; a handle added again moves
-        to the top, as in Manim. The scene keeps the handles, so its root's children
-        follow their families (`expand`): now, and again at the hand-over."""
+        frame 0, painted in this order after what is there. As Manim's
+        `restructure_mobjects(to_remove=mobjects)` before it appends them, what the scene
+        holds loses the new families: a handle among them leaves (one added again moves
+        to the top), and a collection holding one of them is dissolved into its other
+        members, in its place; an owner is not dissolved (its node draws its members).
+        The scene keeps the handles, so its root's children follow their families: now,
+        and again at the hand-over."""
         from palladion.mobject.handle import family_nodes
 
         family_nodes(mobjects, "Scene.add")  # handles only, at the author's line
-        return self._edit([h for h in self._handles if not any(h is m for m in mobjects)] + list(mobjects),
-                          "Scene.add")
+        gone = {id(f) for m in mobjects for f in m.get_family()}
+
+        def keep(handles) -> list:
+            out = []
+            for h in handles:
+                if id(h) in gone:
+                    continue
+                if h._owns_members() or not any(id(f) in gone for f in h.get_family()):
+                    out.append(h)
+                else:
+                    out.extend(keep(h._submobjects))
+            return out
+
+        return self._edit(keep(self._handles) + list(mobjects), "Scene.add")
 
     def remove(self, *mobjects) -> Scene:
         """Takes `mobjects` and their families off, as Manim's `restructure_mobjects`
@@ -122,9 +145,9 @@ class Scene:
                 if id(h) in seen:
                     continue
                 seen.add(id(h))
-                if any(id(m) in gone for m in h.submobjects):
-                    edits.append((h, h.submobjects))
-                stack.extend(m for m in h.submobjects if id(m) not in gone)
+                if any(id(m) in gone for m in h._submobjects):
+                    edits.append((h, h._submobjects))
+                stack.extend(m for m in h._submobjects if id(m) not in gone)
 
         def keep(handles) -> list:
             out = []
@@ -137,7 +160,7 @@ class Scene:
                     take_out(h)
                     out.append(h)
                 else:
-                    out.extend(keep(h.submobjects))
+                    out.extend(keep(h._submobjects))
             return out
 
         handles = keep(self._handles)
@@ -162,12 +185,12 @@ class Scene:
         layer = handles
         while layer:
             for h in layer:
-                members = h.submobjects
+                members = h._submobjects
                 for i, m in enumerate(members):
                     if m is old_mobject:
                         self._edit(handles, "Scene.replace", [(h, members[:i] + [new_mobject] + members[i + 1:])])
                         return
-            layer = [m for h in layer for m in h.submobjects]
+            layer = [m for h in layer for m in h._submobjects]
         raise ValueError(f"Could not find {old_mobject} in scene")
 
     def clear(self) -> Scene:
@@ -180,7 +203,7 @@ class Scene:
         old_handles, done = self._handles, []
         try:
             for h, new in members:
-                done.append((h, h.submobjects))
+                done.append((h, h._submobjects))
                 h.submobjects = new
             self._handles = handles
             self._sync_root(what)
@@ -250,12 +273,16 @@ class Scene:
         """Settles the scene's tree (every owner's members and the root's children, from
         the handles as they stand now), then what a handle leaves until it is needed (a
         typeset node's centring on its ink box), for every handle the scene was given
-        or the timeline names."""
+        or the timeline names; then refuses a depth an in-world plane would not draw."""
+        from palladion.mobject.embed import refuse_off_plane
         from palladion.mobject.membership import reachable
 
         self._sync_root()
-        for m in reachable(list(self._handles) + self._timeline_handles()):
+        handles = reachable(list(self._handles) + self._timeline_handles())
+        for m in handles:
             m._hand_over()
+        for m in handles:
+            refuse_off_plane(m)
 
     def write_wire(self, path) -> None:
         data = self.to_wire()

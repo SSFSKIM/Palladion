@@ -30,8 +30,10 @@ def copy_node(node: Node, memo: dict) -> Node:
     new._props = dict(node._props)
     new._clips = []
     for name, v in vars(node).items():
-        if isinstance(v, np.ndarray):
-            setattr(new, name, v.copy())
+        if name not in _LINKS:
+            got = _copy_resource(v)
+            if got is not v:
+                setattr(new, name, got)
     new.__dict__.pop("_palladion_owner", None)  # the copy's owner, if any, registers itself
     new.children = []
     for c in node.children:
@@ -39,6 +41,26 @@ def copy_node(node: Node, memo: dict) -> Node:
         child.parent = new
         new.children.append(child)
     return new
+
+
+_LINKS = frozenset({"parent", "children", "_props", "_clips", "_palladion_owner"})  # set apart in copy_node
+
+
+def _copy_resource(v):
+    """`v` with each array inside it copied (a mesh is a tuple of arrays), at any depth of
+    tuples, lists and dicts; `v` itself when it holds none (expressions, numbers and
+    strings are values, and stay shared)."""
+    if isinstance(v, np.ndarray):
+        return v.copy()
+    if isinstance(v, (tuple, list)):
+        items = [_copy_resource(x) for x in v]
+        if all(a is b for a, b in zip(items, v, strict=True)):
+            return v
+        return tuple(items) if isinstance(v, tuple) else items
+    if isinstance(v, dict):
+        items = {k: _copy_resource(x) for k, x in v.items()}
+        return v if all(items[k] is x for k, x in v.items()) else items
+    return v
 
 
 def _copy_value(v, memo: dict):
@@ -66,6 +88,8 @@ def copy_handle(handle, memo: dict):
     new = object.__new__(type(handle))  # no pickle restoration: it would link the original's members to it
     memo[id(handle)] = new
     for name, v in list(vars(handle).items()):
+        if name == "_members_view":  # the copy makes its own when read
+            continue
         if name == "_held_handles":  # keyed by node: the copies' nodes
             pairs = [(_copy_value(n, memo), _copy_value(h, memo)) for n, h in v.values()]
             new.__dict__[name] = {id(n): (n, h) for n, h in pairs}
@@ -77,6 +101,7 @@ def copy_handle(handle, memo: dict):
         from .membership import register_owner
 
         register_owner(new)
+    new._copied()
     return new
 
 

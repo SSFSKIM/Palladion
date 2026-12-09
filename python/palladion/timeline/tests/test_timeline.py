@@ -281,3 +281,18 @@ def test_a_copied_groups_anchors_point_inside_the_copy_and_outside_stay() -> Non
     s = Scene()
     s.timeline = Sequential(outside, c)
     s.to_wire()
+
+
+def test_fade_in_of_a_parent_and_its_selected_child_fades_the_subtree_once() -> None:
+    from palladion.mobject import InWorld, VMobject
+
+    p = VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0)])
+    w = InWorld(p)
+    tweened = []
+
+    class Recorder:
+        def tween(self, node, prop, **kw):
+            tweened.append((node, prop))
+
+    FadeIn(w, p).emit(Recorder(), None)
+    assert tweened == [(w.node, "opacity")]  # the child's opacity is its parent's times its own

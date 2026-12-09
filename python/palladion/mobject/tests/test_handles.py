@@ -291,3 +291,85 @@ def test_indexing_an_owner_reaches_its_members_as_a_groups_does() -> None:
     assert len(row) == 2 and row[1] is row.submobjects[1]
     p = tri("p").add(b)
     assert list(p) == [p, b] and len(VGroup(a, b)) == 2
+
+
+def test_surface_paint_is_its_materials_and_undrawn_paint_is_refused() -> None:
+    from palladion.core import Camera
+    from palladion.mobject import Group
+    from palladion.theme.colors import BLUE, RED, srgb_to_linear
+    from palladion.three_d import ParametricSurface
+
+    s = ParametricSurface(lambda u, v: (u, v, 0), color=BLUE)
+    assert s.get_color() == BLUE  # Manim's reads the colour it was made with
+    s.set_color(RED)
+    assert s.get_color() == RED and tuple(s.node.base_color) == srgb_to_linear(RED)
+    Group(s).set_color(BLUE).set_opacity(0.5)
+    assert tuple(s.node.base_color) == srgb_to_linear(BLUE) and s.node.opacity == 0.5
+    assert s.get_fill_opacity() == 0.5 and s.get_stroke_width() == 0
+    with pytest.raises(NotImplementedError, match="mesh lines"):
+        s.set_stroke(width=2)
+    with pytest.raises(NotImplementedError, match="no fill_color the package draws"):
+        Mobject(Camera()).set_color(RED)
+
+
+def test_a_varying_stroke_width_reads_clamped_as_a_constant_one() -> None:
+    from palladion import expr as X
+    from palladion.ir.schema_fb import ExprOp
+
+    p = VMobject().set_points_as_corners([ORIGIN, RIGHT])
+    p.set_stroke(width=-1)
+    assert p.get_stroke_width() == 0  # Manim's max(0, w)
+    p.set_stroke(width=X.time() - 1)  # -1 at t = 0
+    w = p.get_stroke_width()
+    assert w.op == ExprOp.Max and w.args[0].op == ExprOp.Const and w.args[0].value == 0
+
+
+def test_a_handles_z_index_is_its_nodes() -> None:
+    path = CorePath([], [])
+    path.z_index = 5
+    m = Mobject(path)
+    assert m.z_index == 5
+    m.node.z_index = 2  # a direct edit of the node
+    assert m.z_index == 2
+    g = Group(m).set_z_index(3)
+    assert g.z_index == 3 and m.z_index == 3 and path.z_index == 3
+
+
+def test_a_copy_copies_arrays_nested_in_its_nodes_fields() -> None:
+    from palladion.core import Surface
+
+    m = Mobject(Surface(positions=[[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices=[[0, 1, 2]]))
+    c = m.copy()
+    c.node.mesh[0][0] = 7
+    assert m.node.mesh[0][0] == 0
+
+
+def test_a_closed_stroke_width_of_zero_on_a_surface_is_zero() -> None:
+    from palladion import expr as X
+    from palladion.three_d import ParametricSurface
+
+    s = ParametricSurface(lambda u, v: (u, v, 0))
+    s.set_stroke(width=X.const(0))
+    s.set_stroke(width=X.const(1) - 1)
+    assert s.get_stroke_width() == 0
+    with pytest.raises(NotImplementedError, match="mesh lines"):
+        s.set_stroke(width=X.time())  # a width that varies may not be 0
+
+
+class _Keyed(VGroup):
+    def __init__(self, *members, key=None):
+        super().__init__(*members)
+        self._key = key
+
+    def _copied(self) -> None:
+        super()._copied()
+        self._key = None  # a copy is unkeyed, as a node's copy is
+
+
+def test_a_copy_lets_its_class_reset_what_a_copy_must_not_keep() -> None:
+    import pickle
+
+    k = _Keyed(tri(), key="T")
+    outer = VGroup(k)
+    assert k.copy()._key is None and outer.copy()[0]._key is None  # inside a copied group too
+    assert k._key == "T" and pickle.loads(pickle.dumps(k))._key == "T"  # a load is the same object, keyed

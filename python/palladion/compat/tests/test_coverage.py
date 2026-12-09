@@ -72,7 +72,8 @@ def _arrow_tip(cls):
 # How a counterpart constructs (or a function is called), where it needs arguments.
 SAMPLES = {
     "FadeIn": lambda cls: cls(VMobject()),
-    "MathTex": lambda cls: cls("x"),
+    # Measured once when made: its font size is read off its height, as Manim's.
+    "MathTex": _measured(lambda cls: (lambda eq: (eq.ink_box(), eq)[1])(cls("x"))),
     "SingleStringMathTex": lambda cls: cls("x"),
     "Tex": lambda cls: cls("x"),
     "Title": _structured(lambda cls: cls("x")),
@@ -255,8 +256,7 @@ def _op(row):
 # Methods the SDK has under Manim's name whose work another child builds: (receiver,
 # name) -> that child. Each raises NotImplementedError until then (a strict xfail, so a
 # built one passes the gate only once it leaves this list).
-DEFERRED = {("Mobject", "set_sheen"): "C2", ("Mobject", "set_cap_style"): "V1",
-            ("Mobject", "add_background_rectangle"): "V4"}
+DEFERRED = {("Mobject", "set_sheen"): "C2", ("Mobject", "set_cap_style"): "V1"}
 
 
 def _param(r):

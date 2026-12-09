@@ -1,0 +1,299 @@
+"""`membership.add_as_drawn`: an add that keeps each added piece where it reads in the
+scene, whatever owner it lands under (a highlighted cell, a replaced label, built from
+scene reads). A plain `add` into an in-world plane places in the plane's frame; this
+converts. It refuses, changing nothing, where the conversion has no form."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+import palladion.expr as X
+from palladion.core import Group
+from palladion.layout import Flex
+from palladion.mobject import Group as Collection, InWorld, VGroup, VMobject
+from palladion.mobject.membership import add_as_drawn
+from palladion.mobject.owner import Owner
+from palladion.theme import ORIGIN, PI, RIGHT, UP
+
+
+def tri(key=None) -> VMobject:
+    return VMobject(key=key).set_points_as_corners([ORIGIN, RIGHT, UP, ORIGIN])
+
+
+def placed(x) -> VMobject:
+    return tri("p").shift(x * RIGHT)
+
+
+def test_a_piece_added_under_a_moved_world_stays_where_it_was_built() -> None:
+    g = VGroup(tri("a"))
+    w = InWorld(g, key="w").shift(3 * RIGHT).scale(2, about_point=ORIGIN).rotate(PI / 2, about_point=ORIGIN)
+    p = placed(2.0)
+    before = p.get_center()
+    assert add_as_drawn(g, p) is g and p in g.submobjects and p.node.parent is w.node
+    assert np.allclose(p.get_center(), before)
+    q = placed(2.0)
+    g.add(q)  # a plain add places in the world's frame
+    assert not np.allclose(q.get_center(), before)
+
+
+def test_with_no_owner_it_is_an_add() -> None:
+    g = VGroup(tri("a"))
+    p = placed(2.0)
+    before = p.get_center()
+    add_as_drawn(g, p)
+    assert p in g.submobjects and np.allclose(p.get_center(), before)
+
+
+def test_a_collection_added_converts_its_drawn_members() -> None:
+    g = VGroup(tri("a"))
+    InWorld(g, key="w").shift(3 * RIGHT)
+    piece = VGroup(placed(1.0), placed(4.0))
+    centres = [m.get_center() for m in piece]
+    add_as_drawn(g, piece)
+    assert all(np.allclose(m.get_center(), c) for m, c in zip(piece, centres))
+
+
+def test_a_grouping_owner_added_keeps_its_members_where_drawn() -> None:
+    class Grouping(Owner):
+        RIGID = False
+
+        def __init__(self, *m):
+            super().__init__(Group(type_name="Grouping"), *m)
+
+    g = Collection(tri("a"))
+    InWorld(g, key="w").shift(3 * RIGHT)
+    inner = placed(2.0)
+    before = inner.get_center()
+    add_as_drawn(g, Grouping(inner))
+    assert np.allclose(inner.get_center(), before)
+
+
+def test_an_owner_that_keeps_its_members_placed_is_left_to_convert() -> None:
+    class Keeping(InWorld):
+        KEEPS_MEMBERS_PLACED = True  # its own hook converts (here: none, to see no second conversion)
+
+    g = VGroup(tri("a"))
+    Keeping(g, key="k").shift(3 * RIGHT)
+    p, q = placed(2.0), placed(2.0)
+    g.add(q)
+    add_as_drawn(g, p)
+    assert np.allclose(p.get_center(), q.get_center())
+
+
+def _refused(g, p, match) -> None:
+    members, pts = list(g.submobjects), p.points.copy()
+    with pytest.raises((ValueError, TypeError), match=match):
+        add_as_drawn(g, p)
+    assert g.submobjects == members and p.node.parent is None and np.allclose(p.points, pts)
+
+
+def test_a_collapsed_world_is_refused_and_nothing_changes() -> None:
+    g = VGroup(tri("a"))
+    w = InWorld(g, key="w")
+    w.node.scale = (0.0, 1.0, 1.0)
+    _refused(g, placed(2.0), "collapsed")
+
+
+def test_a_world_a_runtime_value_moves_is_refused() -> None:
+    g = VGroup(tri("a"))
+    w = InWorld(g, key="w")
+    w.node.translation = (X.time(), 0.0, 0.0)
+    _refused(g, placed(2.0), "varies")
+
+
+def test_a_world_turned_out_of_the_scenes_plane_is_refused() -> None:
+    g = VGroup(tri("a"))
+    InWorld(g, key="w").rotate(PI / 3, axis=UP, about_point=ORIGIN)
+    _refused(g, placed(2.0), "plane")
+
+
+def test_a_layout_container_is_refused() -> None:
+    g = VGroup(tri("a"))
+    Flex(g)
+    _refused(g, placed(2.0), "layout")
+
+
+def _tree(*nodes) -> list:
+    """Each node's parent and children, to compare the scene graph before and after."""
+    return [(n.parent, list(n.children)) for n in nodes]
+
+
+def test_a_refusal_of_one_piece_leaves_every_piece_as_it_was() -> None:
+    # The text's turn under the card's stretch is a shear its node cannot hold: refused
+    # after the square was converted, which is undone with the membership.
+    from palladion.geometry import Square
+    from palladion.mobject import RecordedBoxes, using_measure_provider
+    from palladion.text import Text
+
+    with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))):
+        g = VGroup()
+        w = InWorld(g, key="w")
+        w.node.scale = (2.0, 1.0, 1.0)
+        sq = Square().move_to(RIGHT)
+        t = Text("x")
+        t.node.angle = PI / 4
+        pts, props, tprops = sq.points.copy(), dict(sq.node._props), dict(t.node._props)
+        with pytest.raises(TypeError, match="shear"):
+            add_as_drawn(g, sq, t)
+        assert g.submobjects == [] and sq.node.parent is None and t.node.parent is None
+        assert np.array_equal(sq.points, pts) and sq.node._props == props and t.node._props == tprops
+
+
+def test_a_refusal_restores_the_members_their_order_and_the_nodes_parents() -> None:
+    from palladion.geometry import Square
+    from palladion.timeline import Scene
+
+    a, b = tri("a"), tri("b")
+    g = VGroup(a, b)
+    w = InWorld(g, key="w")
+    p = Square()
+    s = Scene()
+    s.add(w, p)  # p is on the scene's root
+    root = s.core.root
+    w.node.scale = (0.0, 1.0, 1.0)
+    before = _tree(root, w.node, a.node, b.node, p.node)
+    with pytest.raises(ValueError, match="collapsed"):
+        add_as_drawn(g, a, p, Square())
+    assert g.submobjects == [a, b] and _tree(root, w.node, a.node, b.node, p.node) == before
+    assert p.node.parent is root
+
+
+def test_the_result_is_checked_against_the_plane_not_the_map() -> None:
+    from palladion.geometry import Square
+    from palladion.theme import OUT
+    from palladion.timeline import Scene
+
+    g = VGroup(tri("a"))
+    w = InWorld(g, key="w").shift(OUT)
+    sq = Square().shift(OUT)  # on the card's plane once converted: its depth there is 0
+    add_as_drawn(g, sq)
+    assert np.allclose(sq.get_center(), OUT)
+    s = Scene()
+    s.add(w)
+    s._hand_over()
+    g2 = VGroup(tri("b"))
+    InWorld(g2, key="w2")
+    _refused(g2, Square().shift(OUT), "plane")  # its depth there is 1: refused now, not at the build
+
+
+def test_a_surface_keeps_its_depth_under_a_turned_plane() -> None:
+    from palladion.three_d import ParametricSurface
+
+    g = Collection()
+    w = InWorld(g, key="w").rotate(0.3, axis=UP, about_point=ORIGIN)
+    surface = ParametricSurface(lambda u, v: (u, v, 0))
+    add_as_drawn(g, surface)
+    assert surface.node.parent is w.node
+
+
+def test_a_piece_whose_placing_owner_stays_reads_no_frame() -> None:
+    from palladion.geometry import Square
+
+    p = Square()
+    f = Flex(p)
+    g = VGroup()
+    assert add_as_drawn(g, p) is g and p in g.submobjects and p.node.parent is f.node
+
+
+def test_a_small_uniform_scale_is_not_collapsed() -> None:
+    from palladion.geometry import Square
+
+    g = VGroup(tri("a"))
+    InWorld(g, key="w").node.scale = 1e-5
+    sq = Square().move_to(2 * RIGHT)
+    add_as_drawn(g, sq)
+    assert np.allclose(sq.get_center(), 2 * RIGHT) and sq.width == pytest.approx(2.0)
+
+
+def test_a_map_near_the_identity_is_applied() -> None:
+    from palladion.geometry import Square
+
+    g = VGroup(tri("a"))
+    InWorld(g, key="w").node.scale = 1.000009
+    sq = Square().move_to(1e6 * RIGHT)
+    add_as_drawn(g, sq)
+    assert sq.get_center()[0] == pytest.approx(1e6, rel=1e-12, abs=1e-6)
+
+
+def test_a_list_is_added_as_vgroup_add_takes_it() -> None:
+    from palladion.geometry import Circle, Square
+
+    g = VGroup(tri("a"))
+    InWorld(g, key="w").shift(3 * RIGHT)
+    pieces = [Square().move_to(UP), Circle().move_to(2 * UP)]
+    centres = [m.get_center() for m in pieces]
+    add_as_drawn(g, pieces)
+    assert g.submobjects[1:] == pieces
+    assert all(np.allclose(m.get_center(), c) for m, c in zip(pieces, centres))
+
+
+def test_a_handle_reached_by_two_paths_is_mapped_once() -> None:
+    from palladion.geometry import Square
+
+    b = VGroup(tri("a"))
+    InWorld(b, key="w").shift(3 * RIGHT)
+    q = Square().move_to(3 * RIGHT)
+    add_as_drawn(b, VGroup(VGroup(q), VGroup(q)))
+    assert np.allclose(q.get_center(), 3 * RIGHT)
+
+
+def test_a_member_whose_placing_owner_stays_is_not_moved_with_its_parent() -> None:
+    # Each handle's map is its own: the child stays under the world, so it is not mapped
+    # with the path that holds it.
+    from palladion.geometry import Square
+
+    child = Square(side_length=0.5)
+    g = VGroup()
+    w = InWorld(child, g, key="w").shift(3 * RIGHT)
+    p = Square().move_to(5 * RIGHT)
+    p.add(child)
+    own = p.points.copy()  # its own points, in the scene
+    add_as_drawn(g, p)
+    assert child.node.parent is w.node and p.node.parent is w.node
+    assert np.allclose(child.get_center(), 3 * RIGHT) and np.allclose(p.points, own)
+
+
+def test_a_refusal_of_any_kind_restores_the_scene_graph() -> None:
+    # A runtime input on an owner's turn: reading its map raises the core's diagnostic,
+    # not a ValueError, and the add is still undone.
+    from palladion.core import Scene as CoreScene
+    from palladion.geometry import Square
+
+    g = VGroup(tri("a"))
+    w = InWorld(g, key="w")
+    w.node.angle = CoreScene().runtime_input("k")
+    sq = Square()
+    before = _tree(w.node, sq.node)
+    with pytest.raises(Exception) as e:
+        add_as_drawn(g, sq)
+    assert type(e.value).__name__ == "DiagnosticError"
+    assert g.submobjects == [g[0]] and len(g.submobjects) == 1 and _tree(w.node, sq.node) == before
+
+
+def test_a_piece_newly_on_a_plane_is_checked_with_all_it_holds() -> None:
+    # The layout is the only handle mapped; the square it holds lands on the plane with it,
+    # at depth 1 there: refused now, with the add undone.
+    from palladion.geometry import Square
+    from palladion.theme import OUT
+
+    g = Collection()
+    w = InWorld(g, key="w").shift(RIGHT)
+    sq = Square().shift(OUT)
+    f = Flex(sq)
+    with pytest.raises(ValueError, match="plane"):
+        add_as_drawn(g, f)
+    assert g.submobjects == [] and f.node.parent is None and sq.node.parent is f.node
+    assert w.node.children == []
+
+
+@pytest.mark.parametrize("given", [lambda p: [("p", p)], lambda p: {"p": p}], ids=["pairs", "mapping"])
+def test_a_vdicts_values_are_converted(given) -> None:
+    from palladion.geometry import Square
+    from palladion.mobject import VDict
+
+    d = VDict()
+    InWorld(d, key="w").shift(RIGHT)
+    p = Square()
+    add_as_drawn(d, given(p))
+    assert d["p"] is p and np.allclose(p.get_center(), ORIGIN)

@@ -18,7 +18,10 @@ which lands with V1's schema.
 The node is a core `Path` whose verbs and 2D points are written from the control
 points on every edit: a move to each subpath's start, a cubic per curve, and a close
 where a subpath ends where it began, as Cairo is told. Reading `points` gives the
-constant array; assigning it is a Manim idiom (`MANIM_IDIOM`, compat/).
+constant array; assigning it is a Manim idiom (`MANIM_IDIOM`, compat/). On screen
+the depth is not drawn, as Manim's camera drops it; on an in-world plane, which
+draws its content flat, a path with depth is refused at the hand-over
+(`embed.refuse_off_plane`).
 
 **How a class declares itself (Z4).** A shape class subclasses `VMobject`, passes its
 style defaults to `super().__init__` as Manim's classes do, and builds its points
@@ -73,7 +76,9 @@ class VMobject(VectorFamily, Mobject):
     def __init__(self, fill_color=None, fill_opacity=None, stroke_color=None, stroke_opacity=None,
                  stroke_width=None, *, color=None, z_index=0, key: str | None = None):
         """Paint not given is the current theme's (Manim's defaults in the default theme:
-        white, no fill, strokes of width 4 at full opacity)."""
+        white, no fill, strokes of width 4 at full opacity). As in Manim (`init_colors`
+        after `generate_points`), the path's paint as it stands after `generate_points`
+        (which may have changed it) reaches the members it made."""
         theme = current_theme()
         Mobject.__init__(self, Path([], [], key=key, type_name=type(self).__name__))
         self._pts = np.zeros((0, 3))
@@ -86,6 +91,12 @@ class VMobject(VectorFamily, Mobject):
         if z_index:
             self.z_index = z_index
         self.generate_points()
+        if self._submobjects:
+            paint = {k: self._get_paint(k) for k in
+                     ("fill_color", "fill_opacity", "stroke_color", "stroke_width", "stroke_opacity")}
+            for s in self._submobjects:
+                s.set_fill(paint["fill_color"], paint["fill_opacity"])
+                s.set_stroke(paint["stroke_color"], paint["stroke_width"], paint["stroke_opacity"])
 
     def generate_points(self) -> None:
         """Builds the points of a shape class (Manim's hook); a plain path has none."""
@@ -358,6 +369,9 @@ class VMobject(VectorFamily, Mobject):
         self._T = tuple(T)
         self._lower_to_node()
 
+    def _own_depths(self) -> np.ndarray:
+        return self._pts[:, 2]
+
     def _repeat_points(self, count: int) -> None:
         self._set_points(np.concatenate([self._points] * count))
 
@@ -382,7 +396,7 @@ class VMobject(VectorFamily, Mobject):
         point = self._local(point)
         n_points = len(self._points)
         if n_points % 4 != 0:
-            last_anchor = self.get_start_anchors_local()[-1]
+            last_anchor = self._points[::4][-1]
             closure = [last_anchor] * (4 - (n_points % 4))
             return self._append_points(closure + [point])
         return self._append_points([point])
@@ -657,9 +671,6 @@ class VMobject(VectorFamily, Mobject):
 
     def get_anchors_and_handles(self) -> list:
         return [self._world(self._points[i::4]) for i in range(4)]
-
-    def get_start_anchors_local(self) -> np.ndarray:
-        return self._points[::4]
 
     def get_start_anchors(self):
         return self._world(self._points[::4])
