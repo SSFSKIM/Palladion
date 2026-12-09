@@ -227,8 +227,9 @@ Interval sum(const Interval& a, const Interval& b) { return Interval::of(a.lo + 
 /// holds, and only on a segment no wider than the tolerance), within a budget of
 /// kCurveBudget segment visits per piece (what 64 segments bisected 10 deep can
 /// visit). A segment still uncertified when one of these stops it (an oscillation
-/// finer than the budget reaches) leaves the path incomplete, as does a break search
-/// that ran out of budget. The visits are depth-first in a fixed order, so where the
+/// finer than the budget reaches) leaves the path incomplete, as does one met after
+/// the budget is spent, which is not probed, and a break search that ran out of
+/// budget. The visits are depth-first in a fixed order, so where the
 /// sampling stops is a function of the curve and the tolerance alone. A probe of the
 /// midpoint off the chord by more than the tolerance splits at once: no certificate
 /// can hold there.
@@ -320,13 +321,18 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
   PolylineWriter w{out};
   std::uint32_t visits = 0;  // segments visited in the current piece
   std::function<void(const Sample&, const Sample&, int)> segment = [&](const Sample& a, const Sample& b, int depth) {
+    if (visits == kCurveBudget) {  // the piece's budget is spent: nothing more is probed
+      out.complete = false;
+      w.point(b.xy[0], b.xy[1]);
+      return;
+    }
     ++visits;
     const Sample m = probe(a.t + (b.t - a.t) * 0.5);
     if (!(off(a, b, m) > tolerance) && certified(a, b)) {
       w.point(b.xy[0], b.xy[1]);
       return;
     }
-    if (depth < kCurveDepth && visits < kCurveBudget && a.t != m.t && m.t != b.t) {
+    if (depth < kCurveDepth && a.t != m.t && m.t != b.t) {
       segment(a, m, depth + 1);
       segment(m, b, depth + 1);
       return;

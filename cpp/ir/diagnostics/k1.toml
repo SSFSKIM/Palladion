@@ -66,5 +66,5 @@ fix = "Use the supported form the message names (a Screen or PlanarInWorld 2D no
 
 [PLOT_UNRESOLVED]
 severity = "error"
-summary = "A plotted curve was not resolved within the evaluator's sampling limits: more discontinuities than the break search's budget, or a stretch whose chords no bound certifies within the frame's tolerance before the bisections run out of their budget of segment visits or of parameter values to split (an oscillation finer than the budget reaches, or a function the interval evaluator encloses too loosely)."
+summary = "A plotted curve was not resolved within the evaluator's sampling limits: more discontinuities than the break search's budget, or a stretch whose chords no bound certifies within the frame's tolerance before the bisections stop at their budget of segment visits, at their depth, or with no parameter value left to split (an oscillation finer than the budget reaches, or a function the interval evaluator encloses too loosely)."
 fix = "Narrow the curve's parameter range, or plot a smoother function (an oscillation's envelope, a staircase as a few explicit pieces)."

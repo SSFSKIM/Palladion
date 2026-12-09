@@ -1511,7 +1511,9 @@ TEST(SceneEvaluation, APoleUnderZoomResolvesWithinTheTolerance) {
 TEST(SceneEvaluation, ACurveThatExhaustsTheBudgetIsRefusedTheSameEachTime) {
   // sin(2^20 pi t) on [0, 1] needs some 10^8 segments; the budget of 2^17 visits a
   // piece stops it, refused, after the same visits each time: two evaluators give
-  // the same bytes, and the polyline holds at most a point per visit.
+  // the same bytes. The polyline holds the piece's first point and one per segment
+  // left at the end: its 64, and one more for each bisection, which is a visit, so at
+  // most the budget plus 65.
   auto sampled = [] {
     return scaled_curve([](E t) { return std::pair{t, sin(t * std::ldexp(std::numbers::pi, 20))}; }, 0, 1, 1);
   };
