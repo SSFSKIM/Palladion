@@ -13,14 +13,16 @@
 //
 // A point that is not finite stays in the path, with no diagnostic: a pole is a
 // legitimate frame, as for a curve. Boxes (reads.cpp) skip a point not finite in
-// double precision; the snapshot, which narrows to float32, leaves out each segment
-// touching a point not finite there and starts the next drawn segment at the next
-// finite point. A closed subpath that lost a segment so is drawn open: its Close
-// becomes a line back to its first point, and the run after its last gap joins the
-// run from its first point, the runs between two gaps staying apart
-// (frame_snapshot.cpp); a fill closes each run across its gap. When the subpath's own
-// first point is not finite there is no point to draw back to, and the surviving
-// run is closed on itself.
+// double precision. In the snapshot, which narrows to float32 (package.fbs, ExprPath):
+// a point that is not finite in float32 is no error: each segment touching it is left
+// out and drawing resumes at the next finite point. A closed subpath that lost a
+// segment is drawn open: its Close stays a line back to its first point, so the run
+// after its last gap continues through it into the run that starts there; runs
+// between two gaps stay apart (frame_snapshot.cpp). (A fill closes each run as it
+// closes any open subpath, cpp/curve's flatten.) Where a subpath's first point is
+// itself not finite, its Close is among the segments left out and every run stays
+// open; after that Close the pen is at the same point, so a segment drawn next without
+// a MoveTo is left out too, and the subpath it begins starts there.
 #pragma once
 #include <cstdint>
 #include <functional>

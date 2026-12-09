@@ -200,13 +200,12 @@ class Realizer {
     bool run_is_sub = false;  // the open run starts at `sub`
     bool dropped = false;     // a segment of the current subpath was left out
     std::size_t at = 0;       // the next point
-    std::optional<S::Vec2f> sub, run_start, resume;
+    std::optional<S::Vec2f> sub, resume;
     // Where the subpath's first run starts and ends in `g` (verb, point), when it starts at `sub`.
     std::optional<std::pair<std::size_t, std::size_t>> prefix, prefix_end;
     auto move = [&](const S::Vec2f& q) {
       g.verbs.push_back(std::uint8_t(S::PathVerb::MoveTo));
       g.points.push_back(q);
-      run_start = q;
     };
     auto first_run = [&] {  // a run that starts at `sub` with nothing of the subpath left out
       prefix.emplace(g.verbs.size() - 1, g.points.size() - 1);
@@ -240,13 +239,16 @@ class Realizer {
               g.points.insert(g.points.end(), points.begin(), points.end());
             }
           }
-        } else if (open) {  // where the subpath started is not known: the run closes
-          g.verbs.push_back(std::uint8_t(verb));
         }
+        // Where the subpath started is not known (its first point was not finite, or a
+        // path with no MoveTo was first placed by a segment that was not), the Close is
+        // a segment back to that point: left out, as are the next subpath's segments
+        // from it: a finite segment only places the pen, and the start stays unknown
+        // until a finite MoveTo.
         open = false;
-        dropped = false;
+        dropped = !sub;
         prefix.reset();
-        resume = sub ? sub : run_start;
+        resume = sub;
         continue;
       }
       bool finite = true;
