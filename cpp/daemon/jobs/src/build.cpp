@@ -13,6 +13,8 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -121,14 +123,13 @@ std::optional<Job> job_of(const S::Node& n, std::uint32_t i, bool items) {
   return j;
 }
 
-// Whether node `i` has a Glyph child (validate_stage: parents come before their children).
-bool declares_glyphs(const S::ScenePackage& pkg, std::uint32_t i) {
-  const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
-  if (nodes == nullptr) return false;
-  for (std::uint32_t k = i + 1; k < nodes->size(); ++k)
-    if (const S::Node* n = nodes->Get(k); n->kind_type() == S::NodeKind::Glyph && n->parent() == std::int32_t(i))
-      return true;
-  return false;
+// Per node, whether it has a Glyph child: one pass over the nodes.
+std::vector<bool> glyph_parents(const flatbuffers::Vector<flatbuffers::Offset<S::Node>>& nodes) {
+  std::vector<bool> declares(nodes.size(), false);
+  for (std::uint32_t i = 0; i < nodes.size(); ++i)
+    if (const S::Node* n = nodes.Get(i); n->kind_type() == S::NodeKind::Glyph && n->parent() >= 0)
+      declares[std::uint32_t(n->parent())] = true;  // validate_stage: parents come first
+  return declares;
 }
 
 // Whether the stage sends the library a request for `j` (it refuses the rest before the call).
@@ -259,33 +260,54 @@ std::optional<TypesetAsk> typeset_ask(const S::ScenePackage& package, std::uint3
   return a;
 }
 
-bool rewrite_typeset_result(ir::PackageBuild& build, std::uint32_t node, const PldTsResults& arena,
-                            const PldTsContent& content, double units, ir::Diagnostics& diagnostics) {
-  std::optional<Job> j;
+bool rewrite_typeset_results(ir::PackageBuild& build, std::span<const TypesetRewrite> rewrites,
+                             ir::Diagnostics& diagnostics) {
+  if (rewrites.empty()) return true;  // the package is neither read nor marked changed
+  std::vector<Job> jobs;  // copied out of the package: object() below invalidates the view
+  jobs.reserve(rewrites.size());
+  std::set<std::uint32_t> named;
   {
     const S::ScenePackage& pkg = build.view();
     const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
-    if (nodes != nullptr && node < nodes->size()) j = job_of(*nodes->Get(node), node, declares_glyphs(pkg, node));
-  }
-  if (!j || !requested(*j)) {
-    diagnostics.add(ir::code("TYPESET_INTERNAL"), "node " + std::to_string(node) +
-                                                      " is not a text the typeset stage sets: its result cannot be "
-                                                      "rewritten");
-    return false;
+    const std::vector<bool> declares = nodes ? glyph_parents(*nodes) : std::vector<bool>();
+    for (const TypesetRewrite& r : rewrites) {
+      std::optional<Job> j;
+      if (nodes != nullptr && r.node < nodes->size())
+        j = job_of(*nodes->Get(r.node), r.node, declares[r.node]);
+      if (!j || !requested(*j)) {
+        diagnostics.add(ir::code("TYPESET_INTERNAL"), "node " + std::to_string(r.node) +
+                                                          " is not a text the typeset stage sets: its result cannot "
+                                                          "be rewritten");
+        return false;
+      }
+      if (!named.insert(r.node).second) {
+        note(diagnostics, ir::code("TYPESET_INTERNAL"), *j, "is rewritten twice in one batch");
+        return false;
+      }
+      jobs.push_back(std::move(*j));
+    }
   }
   S::ScenePackageT& pkg = build.object();
-  std::unique_ptr<S::TypesetResultT>* slot = nullptr;
+  std::map<std::uint32_t, std::unique_ptr<S::TypesetResultT>*> slot;
   if (pkg.baked)
     for (auto& r : pkg.baked->typeset)
-      if (r && r->node == node) slot = &r;
-  if (slot == nullptr) {
-    note(diagnostics, ir::code("TYPESET_INTERNAL"), *j, "has no typeset result to rewrite");
-    return false;
+      if (r && named.contains(r->node)) slot[r->node] = &r;
+  for (const Job& j : jobs)
+    if (!slot.contains(j.node)) {
+      note(diagnostics, ir::code("TYPESET_INTERNAL"), j, "has no typeset result to rewrite");
+      return false;
+    }
+  // Per arena, its outline -> the resource made for it (equal outlines merge again at finish()).
+  std::map<const PldTsResults*, std::map<std::uint32_t, std::uint32_t>> resource_of;
+  std::vector<std::unique_ptr<S::TypesetResultT>> made;
+  made.reserve(jobs.size());
+  for (std::size_t i = 0; i < jobs.size(); ++i) {
+    const TypesetRewrite& r = rewrites[i];
+    made.push_back(result_of(build, jobs[i], *r.arena, *r.content, r.units, resource_of[r.arena], diagnostics));
+    if (!made.back()) return false;
   }
-  std::map<std::uint32_t, std::uint32_t> resource_of;  // equal outlines merge again at finish()
-  std::unique_ptr<S::TypesetResultT> t = result_of(build, *j, arena, content, units, resource_of, diagnostics);
-  if (!t) return false;
-  *slot = std::move(t);  // the replaced result's resources stay unreferenced (typeset_call.h)
+  for (std::size_t i = 0; i < jobs.size(); ++i)
+    *slot[jobs[i].node] = std::move(made[i]);  // the replaced results' resources stay unreferenced
   return true;
 }
 
@@ -299,10 +321,7 @@ bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
     const S::ScenePackage& pkg = build.view();
     const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
     if (nodes == nullptr) return true;
-    std::vector<bool> declares(nodes->size(), false);
-    for (std::uint32_t i = 0; i < nodes->size(); ++i)
-      if (const S::Node* n = nodes->Get(i); n->kind_type() == S::NodeKind::Glyph && n->parent() >= 0)
-        declares[std::uint32_t(n->parent())] = true;  // validate_stage: parents come first
+    const std::vector<bool> declares = glyph_parents(*nodes);
     for (std::uint32_t i = 0; i < nodes->size(); ++i)
       if (std::optional<Job> j = job_of(*nodes->Get(i), i, declares[i])) jobs.push_back(std::move(*j));
   }
