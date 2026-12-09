@@ -83,8 +83,10 @@
 //   (the content's origin, at the box's top-left corner plus its height above that baseline) and
 //   `baseline` that origin's y, in its container's coordinates. Its content comes back in the
 //   tree's em, each length multiplied by the scale in single precision, and is written in its own
-//   frame units (em times font size, before s) by dividing out the scale as sent: each length
-//   and outline coordinate is the text set alone at that width within 2^-24 of its magnitude.
+//   frame units (em times font size, before s) by dividing out the scale as sent: against the
+//   text set alone at that width, each of width, height and depth is within 2^-24 of its own
+//   magnitude, and each outline coordinate (a x + c y + e of an item's transform) within 2^-24
+//   of the sum of its terms' magnitudes, not of the coordinate itself, which can cancel to zero.
 //   The scale is refused, naming the text, outside 2^-16 to 2^16 in single precision.
 // - Turned, stretched or mirrored: set again only where it states `width`, alone, at that width
 //   along its own axis (AD11: the width over its font size, in its own em, which neither its own
@@ -854,6 +856,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   std::vector<std::unique_ptr<S::LayoutBoxT>> boxes;
   std::vector<const S::LayoutBoxT*> last(count, nullptr);
   std::vector<std::size_t> first_tree(count, 0);  // where a leaf's kept setting was solved
+  std::vector<double> first_width(count, 0);       // and the width it was given there
   std::vector<bool> unsettled(count, false);
   for (std::size_t q = 0; q < requests.size(); ++q) {
     const PldTsResult& r = arena.r->results[q];
@@ -912,22 +915,32 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
         } else if (content[node] == nullptr) {
           content[node] = b.content;
           first_tree[node] = q;
+          first_width[node] = x1 - x0;
         } else if (!unsettled[node] && !layout::same_setting(*content[node], *b.content)) {
-          // One setting per text: name the swept input of its root that moved between the poses.
+          // One setting per text: name the width it was given at each pose, and every swept input of
+          // its root that differs between the two (which of them moved its width is the solve's).
           const Tree& f = trees[first_tree[node]];
-          std::string moved = "a length of the layout";
+          std::vector<std::string> moved;
           for (const int slot : root_slots[t.root])
             if (values[f.pose][std::size_t(slot)] != values[t.pose][std::size_t(slot)]) {
               const auto& [by, member_name] = owner[std::size_t(slot)];
-              moved = std::string("the ") + member_name + " of node " + std::to_string(by);
-              break;
+              moved.push_back(std::string("the ") + member_name + " of node " + std::to_string(by));
             }
+          std::string changed;
+          for (std::size_t m = 0; m < moved.size(); ++m)
+            changed += (m == 0 ? "" : m + 1 == moved.size() ? " and " : ", ") + moved[m];
+          char w0[32], w1[32];
+          std::snprintf(w0, sizeof w0, "%g", first_width[node]);
+          std::snprintf(w1, sizeof w1, "%g", x1 - x0);
           at_node(d, pkg, node,
-                  "the layout sets it on other lines at frame " + std::to_string(f.frame) + " than at frame " +
-                      std::to_string(t.frame) + ", where " + moved +
-                      " changes the width it is given, and a text has one setting in a scene (one TypesetResult): "
-                      "its wrapping cannot change inside one scene yet (C3 V8): keep that width where its lines "
-                      "stay the same, or show the two widths in two scenes");
+                  "the layout sets it on other lines at frame " + std::to_string(f.frame) +
+                      ", where it is given a width of " + w0 + ", than at frame " + std::to_string(t.frame) +
+                      ", where it is given " + w1 + " (between the two frames " +
+                      (moved.empty() ? std::string("a length of the layout changes")
+                                     : changed + (moved.size() > 1 ? " change" : " changes")) +
+                      "), and a text has one setting in a scene (one TypesetResult): its wrapping cannot change "
+                      "inside one scene yet (C3 V8): keep that width where its lines stay the same, or show the two "
+                      "widths in two scenes");
           unsettled[node] = true;
           ok = false;
         }

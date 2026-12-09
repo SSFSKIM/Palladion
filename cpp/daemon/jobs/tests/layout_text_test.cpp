@@ -524,6 +524,28 @@ TEST(LayoutText, EachTriggerSetsTheTextAtTheWidthItIsGiven) {
   }
 }
 
+// A grid's column tracks alone, with no width stated anywhere, set a text: a fixed track 3 wide,
+// narrower than the sentence's one line, wraps it at 3 (more than one line, the sentence set alone
+// at 3 frame units), and its box is the track's width, stretched across it.
+TEST(LayoutText, AGridsColumnTracksAloneSetATextAtTheTrackWidth) {
+  et::Package p;
+  const std::uint32_t g = jt::grid(p, 0, 0, 0, et::constant({0}), et::constant({0}));
+  track(grid_of(p, g).column_tracks, S::TrackSizing::Fixed, 3);
+  const std::uint32_t t = jt::text(p, g, kSentence);
+  ir::Diagnostics d;
+  const auto l = build(p, d);
+  ASSERT_TRUE(l) << et::messages(d);
+  const auto boxes = l->of(t);
+  ASSERT_EQ(boxes.size(), 1u);
+  const S::LayoutBox& b = *boxes[0];
+  const S::TypesetResult& r = *l->typeset(t);
+  EXPECT_NEAR(b.min()->x(), -1.5, 1e-5);
+  EXPECT_NEAR(b.max()->x(), 1.5, 1e-5);
+  EXPECT_GT(lines(r, kSentence, kEm), 1.5) << "wrapped by the track";
+  EXPECT_TRUE(set_alone_at(*l, t, kSentence, kEm, float(3.0) / float(kEm), false));
+  expect_at_top_left(b, r, 1, "in a fixed track");
+}
+
 // Stretched to its area by the grid's default (CSS's `normal`): a text with no stated size takes
 // its area's width, wider than its one line, which sits at the box's top-left corner.
 TEST(LayoutText, AGridsStretchSetsATextAcrossItsArea) {
@@ -759,8 +781,10 @@ TEST(LayoutText, AStatedWidthOfZeroOnATurnedTextIsRefused) {
 // A node has one TypesetResult, so a text has one setting in a scene. A width that changes over
 // time builds where every pose sets the text on the same lines (a short label in a column that
 // grows, or a turned one whose stated width grows), and is refused where two poses set it on
-// other lines, naming the text, the two frames and the member that moved its width. At 10 fps
-// over 14 frames, each width steps at frame 10.
+// other lines, naming the text, the two frames with the width it is given at each, and every swept
+// input of its root that differs between them, claiming none of them as the cause (a one-item
+// column whose gap grows with its width names both). At 10 fps over 14 frames, each width (and
+// the gap) steps at frame 10.
 TEST(LayoutText, ASweptWidthBuildsOnlyWhereEveryPoseSetsTheTextAlike) {
   struct Case {
     std::string name;
@@ -768,16 +792,20 @@ TEST(LayoutText, ASweptWidthBuildsOnlyWhereEveryPoseSetsTheTextAlike) {
     const char* source;
     double base, step;
     bool refused;
+    bool gap = false;  // the column's gap grows with its width
   };
   for (const Case& c : std::vector<Case>{
            {"a short label in a column that grows", false, kShort, 6, 1, false},
            {"a sentence in a column that grows", false, kSentence, 3, 3, true},
            {"a turned label whose width grows", true, kShort, 20, 1, false},
            {"a turned sentence whose width grows", true, kSentence, 3, 3, true},
+           {"a sentence in a one-item column whose gap grows with its width", false, kSentence, 3, 3, true, true},
        }) {
     et::Package p(10);
     const ev::E width = c.base + c.step * ev::floor(p.b.time());
-    const std::uint32_t col = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Stretch, S::FlexDirection::Column);
+    const std::uint32_t col =
+        jt::flex(p, 0, c.gap ? et::expr({(0.1 + 0.1 * ev::floor(p.b.time())).id}) : et::constant({0}),
+                 S::FlexAlign::Stretch, S::FlexDirection::Column);
     const std::uint32_t t = jt::text(p, col, c.source);
     if (c.turned) {
       p.base(t, S::PropertyId::Angle, et::constant({std::numbers::pi / 2}));
@@ -796,9 +824,17 @@ TEST(LayoutText, ASweptWidthBuildsOnlyWhereEveryPoseSetsTheTextAlike) {
       EXPECT_EQ(count_of(d, "LAYOUT_UNSUPPORTED"), 1u) << et::messages(d);
       EXPECT_TRUE(has(r[0], "frame 0")) << r[0];
       EXPECT_TRUE(has(r[0], "frame 10")) << r[0];
-      const std::string by =
-          c.turned ? "its own LayoutItem.width" : "the FlexContainer.width of node " + std::to_string(col);
-      EXPECT_TRUE(has(r[0], by)) << r[0];
+      const std::string node = std::to_string(col);
+      if (c.turned) {
+        EXPECT_TRUE(has(r[0], "its own LayoutItem.width is 3 at frame 0 and 6 at frame 10")) << r[0];
+      } else {
+        EXPECT_TRUE(has(r[0], "at frame 0, where it is given a width of 3, than at frame 10, where it is given 6"))
+            << r[0];
+        EXPECT_TRUE(has(r[0], c.gap ? "(between the two frames the FlexContainer.gap of node " + node +
+                                          " and the FlexContainer.width of node " + node + " change)"
+                                    : "(between the two frames the FlexContainer.width of node " + node + " changes)"))
+            << r[0];
+      }
       EXPECT_TRUE(has(r[0], "cannot change inside one scene")) << r[0];
       continue;
     }
