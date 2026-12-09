@@ -78,3 +78,16 @@ def test_another_checkout_of_the_project_is_the_same_lock_directory(m, tmp_path)
         outcomes = m.materialize(manifest(speech()), root / "riemann.lock").outcomes
         assert [o.outcome for o in outcomes] == (["locked"] if checkout == "a" else ["adopted"])
     assert len(_calls(m)) == 1
+
+
+def test_an_existing_lock_directory_without_lock_json_is_invalid(m, tmp_path):
+    root = _project(tmp_path / "proj")
+    (root / "riemann.lock" / "assets").mkdir(parents=True)
+    from palladion_materializer.codes import LOCK_INVALID
+
+    with pytest.raises(MaterializerError) as e:
+        m.materialize(manifest(speech()), root / "riemann.lock")
+    assert e.value.code == LOCK_INVALID and _calls(m) == [] and not (root / "riemann.lock" / "lock.json").exists()
+    with pytest.raises(MaterializerError) as e:  # an import or a prune checks its target too
+        m.lock_prune(root / "riemann.lock", "narr/intro")
+    assert e.value.code == LOCK_INVALID

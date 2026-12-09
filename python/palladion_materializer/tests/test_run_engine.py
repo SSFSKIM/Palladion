@@ -333,7 +333,8 @@ def test_steps_7_and_8_through_the_real_ports(world, tmp_path):
     package = root / "scene.out" / "scene.pldn"
     assert pin["key"] == PackageFrames(CLI, package, "preview", env).render_key({"v": 1, "frame": 25}, (1920, 1080))
     assert (pin["width"], pin["height"]) == (1920, 1080) and store.has(pin["blob"])
-    assert pin["frame"] == {"v": 1, "frame": 25} and "index" not in pin  # today's rows print no index
+    row = PackageFrames(CLI, package, "preview", env).frame_row({"v": 1, "frame": 25}, (1920, 1080))
+    assert pin["frame"] == {"v": 1, "frame": 25} and pin.get("index") == row.get("index")  # recorded when printed
 
     def status():
         b = builder.build()

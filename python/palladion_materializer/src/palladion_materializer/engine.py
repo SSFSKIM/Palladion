@@ -147,9 +147,10 @@ class ScriptBuilder:
         manifest = None
         if proc.returncode in (EXIT_OK, EXIT_UNBOUND):
             manifest = _read_manifest(self.out / "requests.json")
-        package = self.out / f"{self.script.stem}.pldn"
-        return Build(proc.returncode, manifest, report, package if proc.returncode == EXIT_OK and package.is_file() else None,
-                     _tail(proc.stderr))
+        # The package this build's report names (a file left by an earlier build is not this one's).
+        built = [j for j in report.get("jobs", []) if j.get("job") == "build" and j.get("ok") and j.get("package")]
+        package = Path(built[-1]["package"]) if proc.returncode == EXIT_OK and built else None
+        return Build(proc.returncode, manifest, report, package, _tail(proc.stderr))
 
 
 def _read_manifest(path: Path) -> Any:

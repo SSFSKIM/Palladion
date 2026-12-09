@@ -279,9 +279,9 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
 
 def _engine_env(args: argparse.Namespace, m: Materializer) -> dict:
     """The environment of an engine command or a scene build: the store this invocation uses."""
-    env = dict(os.environ)
-    env["PALLADION_HOME"] = str(m.home)
-    env["PALLADION_BLOB_ROOT"] = str(m.store.root)
+    env = dict(os.environ)  # absolute: the builder runs in the script's directory, the engine in /
+    env["PALLADION_HOME"] = str(Path(m.home).resolve())
+    env["PALLADION_BLOB_ROOT"] = str(Path(m.store.root).resolve())
     return env
 
 
@@ -293,14 +293,32 @@ def _package_ids(args: argparse.Namespace, m: Materializer) -> list[str]:
 
 
 def _run(args: argparse.Namespace, m: Materializer) -> int:
-    from .engine import PackageFrames, ScriptBuilder, palladion_cli, script_python
-    from .formats.lockfile import lock_dir_for
-    from .orchestrate import run
+    import fcntl
 
     script = Path(os.path.realpath(args.script))
     if not script.is_file():
         raise UsageError(f"no scene script at {args.script}")
     out = Path(args.out).resolve() if args.out else script.with_name(f"{script.stem}.out")
+    out.mkdir(parents=True, exist_ok=True)
+    # One run per output directory: its manifest, report and package authorize what the run
+    # spends, from the first build to the last step.
+    held = open(out / ".materialize.lock", "a")
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        held.close()
+        raise UsageError(f"another palladion-materializer run is using {out}; wait for it, or name another --out")
+    try:
+        return _run_locked(args, m, script, out)
+    finally:
+        held.close()
+
+
+def _run_locked(args: argparse.Namespace, m: Materializer, script: Path, out: Path) -> int:
+    from .engine import PackageFrames, ScriptBuilder, palladion_cli, script_python
+    from .formats.lockfile import lock_dir_for
+    from .orchestrate import run
+
     env = _engine_env(args, m)
     builder = ScriptBuilder(script, out, script_python(args.python), env)
 

@@ -122,7 +122,14 @@ def run(
     log = RunLog()
     drift = SpeechDrift()
     bound_here: dict[str, Outcome] = {}  # ids this run's speech steps found or made bound
+    blockers: list[str] = []  # the ids the last build reported unbound, which this run then bound
+    # Resume is free (C6-D9): open rows walk forward before the first build reads the lock, even
+    # when that build then needs nothing materialized.
+    walked = materializer.walk()
+    if walked.walked:
+        log.step("resume", outcomes=[o.as_json() for o in walked.walked])
     while True:
+        lock_before = set(LockDirectory(lock_dir).asset_ids())  # what this build's package can show
         b = builder.build()
         current = speech_requests(validate_manifest(b.manifest, materializer.capabilities)) if b.manifest else {}
         log.step("build", n=len(log.builds) + 1, status=b.status, complete=b.complete, speech=sorted(current),
@@ -131,6 +138,9 @@ def run(
             return log.stop(f"build {len(log.builds)} exited with status {b.status}; nothing was spent on it")
         if b.status == EXIT_UNBOUND and b.manifest is None:
             return log.stop(f"build {len(log.builds)} reported unbound speech but wrote no requests.json")
+        if b.status == EXIT_OK and b.package is None:
+            return log.stop(f"build {len(log.builds)} exited 0 with no package of its own: the script did not reach "
+                            "palladion.run")
         try:
             drift.check(current, complete=b.complete)
         except MaterializerError as e:
@@ -138,6 +148,10 @@ def run(
             return log.stop(f"{e.code}: {e.message}", list(e.ids))
         if b.status == EXIT_OK:
             break
+        dropped = [i for i in blockers if i not in current] if not b.complete else []
+        if dropped:  # a partial build advances past what stopped the last one; this one replaced it
+            return log.stop("the build no longer declares what stopped the previous one, which this run bound: the "
+                            "script declares other requests on each run, and would spend on every build", dropped)
         stuck = [i for i in b.unbound if i in bound_here]
         if stuck:
             return log.stop("the build reports unbound what this run's speech step bound: the script reads another "
@@ -151,6 +165,7 @@ def run(
             return log.stop("speech is not bound: a later run, or a person, has to act first",
                             [o.asset for o in open_], open_)
         bound_here.update({o.asset: o for o in rep.outcomes})
+        blockers = list(b.unbound)
 
     log.package = str(b.package) if b.package is not None else None
     lock = LockDirectory(lock_dir)
@@ -159,7 +174,7 @@ def run(
         o = bound_here.get(rid)
         item = {"id": rid, "cost": entry["provenance"]["cost"] if entry else None,
                 "attempt": entry["provenance"]["client_request_id"] if entry else None,
-                "paid_this_run": bool(o and o.attempt)}
+                "paid_this_run": bool(o and o.outcome == "locked" and o.attempt)}  # adopted: no call
         log.unused.append(item)
         log.step("unused", **item)
 
@@ -169,7 +184,7 @@ def run(
         if frames is not None:
             materializer.conditioner.frame_source = frames(b.package) if b.package is not None else None
         try:
-            rep = materializer.materialize(b.manifest, lock_dir, kinds=["image", "video"])
+            rep = materializer.materialize(b.manifest, lock_dir, kinds=["image", "video"], bound_before=lock_before)
         except MaterializerError as e:  # CONDITIONING_CYCLE, a project check: refused before anything is spent
             log.code = e.code
             return log.stop(f"{e.code}: {e.message}", list(e.ids))

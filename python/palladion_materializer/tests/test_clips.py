@@ -155,3 +155,14 @@ def test_a_cycle_stops_a_run_at_generation_with_nothing_spent(m, tmp_path):
               frames=lambda package: m.fs)
     assert not log.ok and log.code == CONDITIONING_CYCLE and log.ids == ["gen/a"]
     _nothing_happened(m, tmp_path)
+
+
+def test_a_clip_bound_after_the_frames_were_built_still_waits(m, tmp_path):
+    lock = tmp_path / "riemann.lock"
+    doc = manifest(clip("gen/b", within=["gen/a"]), clip("gen/a"))
+    (o,) = [o for o in m.materialize(doc, lock).outcomes if o.asset == "gen/a"]
+    m.approve("gen/a", o.blob, "owner", lock)
+    out = {o.asset: o for o in m.materialize(doc, lock, bound_before=set()).outcomes}  # built before the approval
+    assert out["gen/b"].outcome == "waiting" and "build again" in out["gen/b"].message
+    out = {o.asset: o for o in m.materialize(doc, lock, bound_before={"gen/a"}).outcomes}
+    assert out["gen/b"].outcome == "candidate"

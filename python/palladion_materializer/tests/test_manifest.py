@@ -165,7 +165,6 @@ def test_id_grammar_accepts():
         lambda m: m["requests"][1]["conditioning"][0].update(source={"kind": "url", "url": "https://x"}),
         lambda m: m["requests"][1]["conditioning"][0].update(source={"kind": "blob", "blob": "sha256:XYZ"}),
         lambda m: m["requests"][3]["conditioning"][0]["source"].update(id="gen/missing"),
-        lambda m: m["requests"][2].update(conditioning=[{"role": "reference", "source": {"kind": "asset", "id": "gen/nebula"}}]),
     ],
 )
 def test_structural_rejections(manifest, edit):
@@ -232,8 +231,9 @@ def test_supported_conditioning(manifest, index, conditioning):
 
 def test_asset_cycle_is_refused(manifest):
     manifest["requests"][2]["conditioning"] = [{"role": "reference", "source": {"kind": "asset", "id": "gen/nebula"}}]
-    with pytest.raises(MaterializerError, match="cycle: gen/nebula-sketch -> gen/nebula -> gen/nebula-sketch"):
+    with pytest.raises(MaterializerError, match="cycle: gen/nebula-sketch -> gen/nebula -> gen/nebula-sketch") as e:
         validate_manifest(manifest)
+    assert e.value.code == "CONDITIONING_CYCLE" and e.value.ids == ("gen/nebula", "gen/nebula-sketch")
 
 
 def test_extended_capabilities_register_a_model(manifest):

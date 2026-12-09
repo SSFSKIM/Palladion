@@ -41,6 +41,7 @@ from .codes import (
     APPROVAL_HASH_MISMATCH,
     ATTEMPT_CAP_EXCEEDED,
     CONDITIONING_CYCLE,
+    LOCK_INVALID,
     LOCK_WRITE_PENDING,
     PROJECT_MISMATCH,
     STALE_CONDITIONING,
@@ -628,6 +629,9 @@ class Materializer:
                 f"the manifest is for project {project}, but {found.root / PROJECT_FILE} names {found.id}; the "
                 "project file is the truth: build the scene again to write its manifest", str(path))
         lock = LockDirectory(path)
+        if os.path.lexists(path) and not lock.header_path.is_file():  # entries with no project of their own
+            raise MaterializerError(LOCK_INVALID, "an existing lock directory has no lock.json; restore it from git, "
+                                    "or remove the directory if it holds nothing", str(path))
         if lock.header_path.is_file():
             header = lock.header()
             if (header["project"], header["scene"]) != (project, scene):
@@ -677,9 +681,12 @@ class Materializer:
                 "others, so its input would be its own output; move the frame outside the clip's span, or break "
                 "the ring", ids=tuple(sorted(set(ring))))
 
-    def _unbound_shown(self, shows: Iterable[str], lock: LockDirectory) -> str | None:
-        """The first clip a request's frames show that is not bound in this checkout."""
+    def _unbound_shown(self, shows: Iterable[str], lock: LockDirectory, bound_before: set[str]) -> str | None:
+        """The first clip a request's frames show that is not bound in this checkout, or was not
+        when the frames' package was built (``bound_before``): its frame would show the plate."""
         for b in shows:
+            if b not in bound_before:
+                return b
             try:
                 self.conditioner._bound_blob(b, lock)
             except (ConditioningUnavailable, MaterializerError):
@@ -715,7 +722,7 @@ class Materializer:
             return replace(st, reason=str(e), inputs_unchecked=True, base=base)
 
     def _prepare(self, request: dict, lock: LockDirectory, project: str, scene: str, *, regenerate: bool, persist: bool,
-                 shows: Iterable[str] = ()) -> Outcome | tuple[L.Reservation, Adapter]:
+                 shows: Iterable[str] = (), bound_before: set[str] = frozenset()) -> Outcome | tuple[L.Reservation, Adapter]:
         rid, kind = request["id"], request["kind"]
         st = self.status(request, lock, hydrate_missing=persist, remember=persist)
         if st.status in S_REJECTED:
@@ -746,10 +753,10 @@ class Materializer:
                                "nothing reserved", tier=tier)
         model_caps = model.capabilities
         rendition = caps.effective_rendition(model_caps, request, tier)
-        waiting = self._unbound_shown(shows, lock)
+        waiting = self._unbound_shown(shows, lock, bound_before)
         if waiting is not None:  # frozen now, the frame would be the clip's plate (C6-D10)
-            return Outcome(rid, "waiting", message=f"its conditioning frame shows {waiting}, which is not bound yet",
-                           tier=tier)
+            return Outcome(rid, "waiting", message=f"its conditioning frame shows {waiting}, which was not bound when "
+                           "the frames were built; build again once it is", tier=tier)
         try:
             pins = self.conditioner.freeze(request, model_caps, lock, persist=persist)
         except ConditioningUnavailable as e:
@@ -792,8 +799,13 @@ class Materializer:
         ids: Iterable[str] | None = None,
         kinds: Iterable[str] | None = None,
         regenerate: bool = False,
+        bound_before: Iterable[str] | None = None,
     ) -> Report:
-        """Make what the manifest needs. ``regenerate`` asks for a new take of each of ``ids``."""
+        """Make what the manifest needs. ``regenerate`` asks for a new take of each of ``ids``.
+
+        ``bound_before``: the asset ids the lock directory bound when the frame source's package
+        was built (default: those it binds as this call starts). A request whose conditioning
+        frame shows a clip bound since then waits: the package shows that clip's plate."""
         manifest = self._validate(manifest)
         ids = set(ids) if ids is not None else None
         kinds = set(kinds) if kinds is not None else None
@@ -804,6 +816,7 @@ class Materializer:
             raise UsageError(f"not in the manifest: {', '.join(sorted(ids - known))}")
         project, scene = manifest["project"], manifest["scene"]
         self.scope(project, scene, lock_dir)
+        before = set(bound_before) if bound_before is not None else set(LockDirectory(lock_dir).asset_ids())
         shows: dict[str, list[str]] = {}
         if kinds is None or kinds & {"image", "video"}:
             shows = self.shows(manifest)
@@ -814,12 +827,13 @@ class Materializer:
             if (ids is not None and request["id"] not in ids) or (kinds is not None and request["kind"] not in kinds):
                 continue
             report.add(self._materialize_one(request, lock, project, scene, regenerate=regenerate,
-                                             shows=shows.get(request["id"], ())))
+                                             shows=shows.get(request["id"], ()), bound_before=before))
         return report
 
     def _materialize_one(self, request: dict, lock: LockDirectory, project: str, scene: str, *, regenerate: bool,
-                         shows: Iterable[str] = ()) -> Outcome:
-        prepared = self._prepare(request, lock, project, scene, regenerate=regenerate, persist=True, shows=shows)
+                         shows: Iterable[str] = (), bound_before: set[str] = frozenset()) -> Outcome:
+        prepared = self._prepare(request, lock, project, scene, regenerate=regenerate, persist=True, shows=shows,
+                                 bound_before=bound_before)
         if isinstance(prepared, Outcome):
             return prepared
         r, _adapter = prepared
@@ -875,7 +889,7 @@ class Materializer:
                 out.append(dict(item, would="refused", code=CONDITIONING_CYCLE))
                 continue
             prepared = self._prepare(request, lock, manifest["project"], manifest["scene"], regenerate=False, persist=False,
-                                     shows=shows.get(rid, ()))
+                                     shows=shows.get(rid, ()), bound_before=set(lock.asset_ids()) if exists else set())
             if isinstance(prepared, Outcome):
                 item["would"] = prepared.outcome
                 if prepared.code:
@@ -1105,7 +1119,10 @@ class Materializer:
             target.put_file(self.store.get(blob_id), expect=blob_id)
             hx = blob_id.split(":", 1)[1]
             lines.append(f"{hx}  sha256/{hx[:2]}/{hx}\n")
-        shutil.rmtree(out / "tmp", ignore_errors=True)
+        try:  # the store's staging directory, when its puts left it empty; never another writer's files
+            (out / "tmp").rmdir()
+        except OSError:
+            pass
         write_atomic(out / "MANIFEST.sha256", "".join(lines).encode())
         return ids
 
@@ -1130,6 +1147,8 @@ class Materializer:
         path = Path(os.path.expanduser(given))
         name = name or path.name.lower()
         lock = LockDirectory(lock_dir)
+        header = lock.header()  # LOCK_INVALID for a missing or headerless target, before anything is pushed
+        self.scope(header["project"], header["scene"], lock_dir)
         blob = self.store.put_file(path)
         push(self.store, self.remote, [blob])
         entry = {
@@ -1165,6 +1184,8 @@ class Materializer:
 
     def lock_prune(self, lock_dir: str | os.PathLike[str], asset: str) -> Path:
         lock = LockDirectory(lock_dir)
+        header = lock.header()
+        self.scope(header["project"], header["scene"], lock_dir)
         p = lock.asset_path(asset)
         p.unlink()
         fsync_dir(p.parent)

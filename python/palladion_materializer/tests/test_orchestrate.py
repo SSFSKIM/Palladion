@@ -147,3 +147,43 @@ def test_speech_that_is_not_bound_after_its_step_stops_before_the_next_build(tmp
         log = run(builder, m, lock)
     assert builder.builds == 1 and not log.ok
     assert [(o.asset, o.code) for o in log.outcomes] == [("narr/intro", "UNKNOWN_PENDING_RECONCILE")]
+
+
+def test_a_partial_build_that_replaces_what_stopped_the_last_one_stops_before_spending_again(tmp_path):
+    lock = tmp_path / "riemann.lock"
+    n = [0]
+
+    def script(bound):  # a fresh id on every run, its length read at module level: never complete
+        n[0] += 1
+        return [speech(f"narr/take{n[0]}", text=f"Take {n[0]}.")], False
+
+    with _materializer(tmp_path) as m:
+        log = run(FakeBuilder(script, lock), m, lock)
+        assert not log.ok and log.ids == ["narr/take1"] and len(log.builds) == 2
+        assert len(_calls(m)) == 1
+
+
+def test_a_build_that_exits_0_without_a_package_of_its_own_stops(tmp_path):
+    class NoRun:  # a script that never reaches palladion.run: status 0, no report, no package
+        def build(self):
+            return Build(0, None, {})
+
+    with _materializer(tmp_path) as m:
+        log = run(NoRun(), m, tmp_path / "riemann.lock")
+        assert not log.ok and "palladion.run" in log.stopped
+
+
+def test_a_second_run_on_the_same_output_directory_is_refused(tmp_path):
+    import fcntl
+    import subprocess
+    import sys
+
+    (tmp_path / "scene.py").write_text("")
+    out = tmp_path / "out"
+    out.mkdir()
+    with open(out / ".materialize.lock", "a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        p = subprocess.run([sys.executable, "-m", "palladion_materializer.cli", "--home", str(tmp_path / "home"),
+                            "--remote", "none", "run", str(tmp_path / "scene.py"), "--out", str(out)],
+                           capture_output=True, text=True)
+    assert p.returncode == 2 and "another palladion-materializer run" in p.stderr
