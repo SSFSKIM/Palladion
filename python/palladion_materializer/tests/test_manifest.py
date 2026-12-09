@@ -166,7 +166,6 @@ def test_id_grammar_accepts():
         lambda m: m["requests"][1]["conditioning"][0].update(source={"kind": "url", "url": "https://x"}),
         lambda m: m["requests"][1]["conditioning"][0].update(source={"kind": "blob", "blob": "sha256:XYZ"}),
         lambda m: m["requests"][3]["conditioning"][0]["source"].update(id="gen/missing"),
-        lambda m: m["requests"][2].update(conditioning=[{"role": "reference", "source": {"kind": "asset", "id": "gen/nebula"}}]),
     ],
 )
 def test_structural_rejections(manifest, edit):
@@ -233,8 +232,9 @@ def test_supported_conditioning(manifest, index, conditioning):
 
 def test_asset_cycle_is_refused(manifest):
     manifest["requests"][2]["conditioning"] = [{"role": "reference", "source": {"kind": "asset", "id": "gen/nebula"}}]
-    with pytest.raises(MaterializerError, match="cycle: gen/nebula-sketch -> gen/nebula -> gen/nebula-sketch"):
+    with pytest.raises(MaterializerError, match="cycle: gen/nebula-sketch -> gen/nebula -> gen/nebula-sketch") as e:
         validate_manifest(manifest)
+    assert e.value.code == "CONDITIONING_CYCLE" and e.value.ids == ("gen/nebula", "gen/nebula-sketch")
 
 
 def test_extended_capabilities_register_a_model(manifest):
@@ -284,13 +284,14 @@ def _refusal(fn, *args, **kw):
         lambda rs: rs.append(copy.deepcopy(rs[0])),  # an id twice in the list
         lambda rs: rs[3]["conditioning"][0]["source"].update(id="gen/absent"),  # an asset source outside the list
         lambda rs: rs[1]["conditioning"].append(copy.deepcopy(rs[1]["conditioning"][0])),  # a role twice
+        lambda rs: rs[2].update(conditioning=[{"role": "reference", "source": {"kind": "asset", "id": "gen/nebula"}}]),  # a ring
     ],
 )
 def test_validate_requests_refuses_what_validate_manifest_refuses_in_the_same_words(manifest, edit):
     edit(manifest["requests"])
     by_manifest = _refusal(validate_manifest, manifest, file="scene.py")
     assert _refusal(validate_requests, manifest["requests"], file="scene.py") == by_manifest
-    assert by_manifest[0] in (MANIFEST_INVALID, CONDITIONING_UNSUPPORTED)
+    assert by_manifest[0] in (MANIFEST_INVALID, CONDITIONING_UNSUPPORTED, "CONDITIONING_CYCLE")
 
 
 def test_validate_requests_wants_a_list_and_a_capability_table_applies(manifest):

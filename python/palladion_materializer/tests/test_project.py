@@ -16,6 +16,8 @@ from palladion_materializer.formats import LockDirectory, find_project
 
 from conftest import FIXTURE
 
+pytestmark = pytest.mark.own_project
+
 
 def _project_file(directory, project="calculus-series", **extra):
     directory.mkdir(parents=True, exist_ok=True)

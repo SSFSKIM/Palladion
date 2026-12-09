@@ -140,7 +140,9 @@ def test_accept_refuses_speech(world):
 
 def test_a_go_ahead_at_720p_does_not_release_a_1080p_final(world, tmp_path):
     m, doc, lock, *_ = world
-    lock2 = tmp_path / "other.lock"
+    (tmp_path / "other").mkdir()  # another checkout of the project
+    (tmp_path / "other" / "palladion.json").write_text('{"format": "palladion.project/1", "project": "demo"}')
+    lock2 = tmp_path / "other" / "riemann.lock"
     at_720 = manifest(_clip(prompt="a new shot"))
     m.go_ahead(at_720, "gen/clip", "owner")
     at_1080 = manifest(_clip(prompt="a new shot", final="1080p"))

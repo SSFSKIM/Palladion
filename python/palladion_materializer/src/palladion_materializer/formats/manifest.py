@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from typing import Any, Mapping
 
-from ..codes import CONDITIONING_UNSUPPORTED, MANIFEST_INVALID
+from ..codes import CONDITIONING_CYCLE, CONDITIONING_UNSUPPORTED, MANIFEST_INVALID, MaterializerError
 from ..durable import write_atomic
 from . import capabilities as caps
 from ._check import Checker
@@ -311,7 +311,10 @@ def _check_acyclic(ck: Checker, deps: dict[str, list[str]]) -> None:
         for nxt in deps.get(node, ()):
             if state.get(nxt) == 1:
                 cycle = trail[trail.index(nxt):] + [nxt]
-                raise ck.fail("$.requests", "conditioning assets form a cycle: " + " -> ".join(cycle))
+                # The ring diagnostic of C6-D10, whichever edges make it (here asset sources alone).
+                raise MaterializerError(CONDITIONING_CYCLE, "conditioning assets form a cycle: " + " -> ".join(cycle),
+                                        f"{ck.file}:$.requests" if ck.file else "$.requests",
+                                        ids=tuple(sorted(set(cycle))))
             if state.get(nxt) is None:
                 visit(nxt, trail + [nxt])
         state[node] = 2

@@ -9,8 +9,11 @@ different assets merge in git with no conflict.
 
 from __future__ import annotations
 
+import errno
 import os
 import re
+import secrets
+import shutil
 import stat
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -23,7 +26,7 @@ from ..codes import (
     LOCK_INVALID,
     MaterializerError,
 )
-from ..durable import write_atomic, write_new
+from ..durable import fsync_dir, make_dirs, write_atomic, write_new
 from . import capabilities as caps
 from ._check import CLIENT_ID_RE, Checker
 from .jsonio import JsonFormatError, canonical_bytes, dump_bytes, dumps, loads
@@ -150,11 +153,18 @@ def _conditioning(ck: Checker, entry: dict) -> None:
     for i, (pin, want) in enumerate(zip(pins, wanted, strict=True)):
         w = f"$.conditioning[{i}]"
         image = want["role"] in caps.IMAGE_ROLES
-        ck.obj(pin, w, required=("role", "kind", "key", "blob") + (("width", "height") if image else ()))
+        ck.obj(pin, w, required=("role", "kind", "key", "blob") + (("width", "height") if image else ()),
+               optional=("frame", "index") if want["kind"] == "render" else ())
         if (pin["role"], pin["kind"]) != (want["role"], want["kind"]):
             raise ck.fail(w, f"pin is {pin['role']}/{pin['kind']}, request has {want['role']}/{want['kind']}")
         ck.string(pin["key"], f"{w}.key")
         ck.blob_id(pin["blob"], f"{w}.blob")
+        # A render pin's record of its frame (C6-D7): the descriptor as given and the index it
+        # resolved to. No check compares them; neither is part of request identity.
+        if "frame" in pin:
+            ck.open_obj(pin["frame"], f"{w}.frame")
+        if "index" in pin:
+            ck.integer(pin["index"], f"{w}.index", lo=0)
         if image:
             ck.integer(pin["width"], f"{w}.width", lo=1)
             ck.integer(pin["height"], f"{w}.height", lo=1)
@@ -307,20 +317,86 @@ class LockDirectory:
 
     @classmethod
     def create(cls, path: str | os.PathLike[str], project: str, scene: str) -> "LockDirectory":
-        """Open the lock directory, writing ``lock.json`` if absent; an existing one must name the same scene."""
+        """Open the lock directory, writing ``lock.json`` if absent; an existing one must name the same scene.
+
+        A directory that does not exist yet appears with its ``lock.json`` already in it, so a
+        process that starts beside the one creating it never reads a lock directory without
+        its header (which every reader refuses as ``LOCK_INVALID``). An existing directory
+        with no header is adopted when it holds nothing (dot files apart: a hand-made
+        directory, or one an interrupted creation of an earlier build left) and refused when
+        it holds entries, whose project and scene nothing states.
+        """
         lock = cls(path)
-        header = validate_header({"format": FORMAT, "project": project, "scene": scene})
-        if lock.header_path.exists():
-            current = lock.header()
-            if (current["project"], current["scene"]) != (project, scene):
-                raise MaterializerError(
-                    LOCK_INVALID,
-                    f"lock directory is for {current['project']}/{current['scene']}, not {project}/{scene}",
-                    str(lock.header_path),
-                )
-        else:
-            write_atomic(lock.header_path, dump_bytes(header), durable_from=lock.path)
+        data = dump_bytes(validate_header({"format": FORMAT, "project": project, "scene": scene}))
+        if not _present(lock.path):
+            lock._appear(data)
+        if not _present(lock.header_path):
+            lock.refuse_headerless()
+            # Exclusive, as the rename is: of two adopters one writes the header and the other
+            # compares it below; a header is never replaced (entry writers lock its file).
+            write_new(lock.header_path, data, durable_from=lock.path)
+        current = lock.header()
+        if (current["project"], current["scene"]) != (project, scene):
+            raise MaterializerError(
+                LOCK_INVALID,
+                f"lock directory is for {current['project']}/{current['scene']}, not {project}/{scene}",
+                str(lock.header_path),
+            )
         return lock
+
+    def refuse_headerless(self) -> None:
+        """Refuse (``LOCK_INVALID``) what stands at the path with no ``lock.json`` unless it is a
+        directory holding nothing, dot files apart; absent or with a header, nothing happens.
+
+        A creation never shows such a directory (``_appear``), so it is one whose header was
+        deleted or never committed, and nothing states the project and scene of its entries.
+        """
+        if not _present(self.path) or self.header_path.is_file():
+            return
+        if self.path.is_symlink():
+            raise MaterializerError(LOCK_INVALID, "a symbolic link, and what it names has no lock.json", str(self.path))
+        if not self.path.is_dir():
+            raise MaterializerError(LOCK_INVALID, "not a directory", str(self.path))
+        try:
+            names = os.listdir(self.path)
+        except OSError as e:
+            raise MaterializerError(LOCK_INVALID, f"has no lock.json and cannot be listed: {e.strerror}", str(self.path)) from None
+        if self.header_path.is_file():  # a creator adopted it between the two looks
+            return
+        if "lock.json" in names:
+            raise MaterializerError(LOCK_INVALID, "not a regular file", str(self.header_path))
+        held = sorted(n for n in names if not n.startswith("."))
+        if held:
+            raise MaterializerError(
+                LOCK_INVALID,
+                f"this lock directory holds {', '.join(held)} and no lock.json, so nothing states its project and "
+                "scene: restore lock.json from git, or move the directory aside to start the scene's lock again",
+                str(self.path),
+            )
+
+    def _appear(self, header: bytes) -> None:
+        """Make the directory by renaming in one built beside it, ``lock.json`` included.
+
+        Another creator may get there first: its directory is not empty, the rename is
+        refused, and its header stands for the caller to compare. An empty directory that
+        appeared meanwhile is replaced, which is the adoption ``create`` would have made."""
+        parent = self.path.parent
+        make_dirs(parent)
+        tmp = parent / f".{self.path.name}.{secrets.token_hex(8)}.tmp"  # a name no other creator has
+        try:
+            os.mkdir(tmp)  # with the process's umask, as any directory of the checkout
+            write_atomic(tmp / "lock.json", header)
+            try:
+                os.rename(tmp, self.path)
+            except OSError as e:
+                if e.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+                    raise
+                shutil.rmtree(tmp)
+                return
+        except BaseException:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
+        fsync_dir(parent)
 
     def header(self) -> dict:
         return validate_header(self._read(self.header_path), file=str(self.header_path))
