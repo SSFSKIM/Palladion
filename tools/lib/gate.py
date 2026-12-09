@@ -736,7 +736,8 @@ def reap_here(root: Path, run_id: str, grace: float = 5.0) -> list[str]:
     elsewhere a process is confirmed again before each signal. Returns `<pid> <name>` per
     process ended."""
     def owned() -> dict[int, str]:
-        return {int(f[1]): f[2] for f in (x.split("\t") for x in procs_in_checkout(root) if on.own(x, run_id))}
+        rows = (x.split("\t") for x in procs_in_checkout(root) if on.own(x, run_id))
+        return {int(f[1]): f[2] for f in rows if f[1].isdigit() and int(f[1]) > 1}  # never a group or init
 
     first = owned()
     held: dict[int, int | None] = {}

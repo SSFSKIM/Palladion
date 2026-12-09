@@ -117,3 +117,18 @@ def test_a_process_is_a_runs_own_only_by_its_run_id_or_a_daemons_socket_in_its_r
     assert not on_mod.own(row("tail", "", tag), rid)  # a command that only names the directory
     assert not on_mod.own(row("palladiond", "", on_mod.run_tag("other")), rid)
     assert not on_mod.own(row("palladiond", "", tag), "")
+
+
+def test_a_gate_syncs_filter_agrees_with_own():
+    import sys
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import on as on_mod
+    rid = "20261209-000000-wt-abc-1"
+    tag = on_mod.run_tag(rid)
+    rows = [f"proc\t1\tsleep\t/c\t{rid}\t", "proc\t2\tsleep\t/c\t20261209-000000-wt-other-2\t",
+            f"proc\t3\tpalladiond\t/c\t\t{tag}", f"proc\t4\ttail\t/c\t\t{tag}",
+            f"proc\t5\tpalladiond\t/c\t\t{on_mod.run_tag('x')}", "proc\t6\tsleep\t/c\t\t", "scan-ok"]
+    for run in (rid, ""):
+        out = subprocess.run(["bash", "-c", on_mod.not_own_filter(run)], input="\n".join(rows) + "\n",
+                             capture_output=True, text=True, check=True).stdout.splitlines()
+        assert out == [r for r in rows if not (r.startswith("proc") and on_mod.own(r, run))], (run, out)

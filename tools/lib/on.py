@@ -79,8 +79,9 @@ LIVE_ENV = "PALLADION_GATE_LIVE_RUN"  # set by a gate run for its own syncs
 #   /proc/self/exe, so its command name is "exe", and a rebuilt binary's file is gone or
 #   renamed, as NFS's .nfsXXXX); on macOS lsof's command name;
 # - run id: the process's PALLADION_GATE_RUN_ID (Linux only: macOS shows no environment);
-# - run tag: the <tag> of a `--socket /tmp/pld-run-<tag>/...` argument, which a daemon a
-#   gate job started carries (tools/lib/gate.py runtime_dir), on either system.
+# - run tag (macOS only, where no environment can be read; empty on Linux, where the run id
+#   decides alone): the <tag> of a `--socket /tmp/pld-run-<tag>/...` argument, which a
+#   daemon a gate job started carries (tools/lib/gate.py runtime_dir).
 PROCS_SH = " ".join(line.strip() for line in r"""
 procs_under() { local root=$1 p c n r t;
   if [ -d /proc/self ]; then
@@ -88,10 +89,9 @@ procs_under() { local root=$1 p c n r t;
       case "$c/" in "$root"/*)
         n=$(tr '\0' '\n' < "$p/cmdline" 2>/dev/null | head -n 1); n=${n##*/};
         [ -n "$n" ] || { n=$(readlink "$p/exe" 2>/dev/null); n=${n%% (deleted)}; n=${n##*/}; };
-        [ -n "$n" ] || n=$(cat "$p/comm" 2>/dev/null);
+        [ -n "$n" ] || n=$(cat "$p/comm" 2>/dev/null); n=${n//[$'\t\r']/ };
         r=$(tr '\0' '\n' < "$p/environ" 2>/dev/null | sed -n 's/^PALLADION_GATE_RUN_ID=//p' | head -n 1);
-        t=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null | grep -o -- '--socket /tmp/pld-run-[0-9a-f]\{12\}/' | head -n 1);
-        t=${t#--socket /tmp/pld-run-}; printf 'proc\t%s\t%s\t%s\t%s\t%s\n' "${p#/proc/}" "$n" "$c" "$r" "${t%/}";;
+        printf 'proc\t%s\t%s\t%s\t%s\t\n' "${p#/proc/}" "$n" "$c" "${r//[$'\t\r']/ }";;
       esac;
     done;
   else
@@ -99,7 +99,7 @@ procs_under() { local root=$1 p c n r t;
     _l=$(printf '%s\n' "$_o" | awk -v root="$root/" '/^p/ { pid = substr($0, 2) } /^c/ { cmd = substr($0, 2) }
       /^n/ { n = substr($0, 2); if (index(n "/", root) == 1) printf "%s\t%s\t%s\n", pid, cmd, n }')
       || { echo scan-failed; return 1; };
-    while IFS=$'\t' read -r p n c; do [ -n "$p" ] || continue;
+    while IFS=$'\t' read -r p n c; do [ -n "$p" ] || continue; n=${n//[$'\r']/ };
       t=$(ps -ww -o command= -p "$p" 2>/dev/null | grep -o -- '--socket /tmp/pld-run-[0-9a-f]\{12\}/' | head -n 1);
       t=${t#--socket /tmp/pld-run-}; printf 'proc\t%s\t%s\t%s\t\t%s\n' "$p" "$n" "$c" "${t%/}";
     done <<< "$_l";
@@ -127,6 +127,14 @@ def own(line: str, run_id: str | None) -> bool:
         return f[4] == run_id
     # else only a daemon whose socket is in the run's runtime directory (macOS shows no environment)
     return f[2] == DAEMON and f[5] != "" and f[5] == run_tag(run_id)
+
+
+def not_own_filter(run_id: str | None) -> str:
+    """A shell pipeline stage keeping the `procs_under` lines that are not gate run `run_id`'s
+    own (`own`, in awk: strings compared as strings), and every line that is not a process."""
+    return (f"awk -F'\\t' -v id={shlex.quote(run_id or '')} -v tag={shlex.quote(run_tag(run_id) if run_id else '')} "
+            f"-v d={DAEMON} " + shlex.quote(
+                '$1 != "proc" || id == "" || ($5 != "" ? "x" $5 != "x" id : ($3 != d || $6 == "" || "x" $6 != "x" tag))'))
 
 
 def describe_procs(lines: list[str]) -> str:
@@ -187,7 +195,6 @@ def worktree_files() -> list[str]:
 def sync(target: str, commit: str | None) -> None:
     rdir = remote_dir()
     live = os.environ.get(LIVE_ENV) or ""
-    tag = run_tag(live) if live else ""
     with tempfile.TemporaryDirectory(prefix="pld-on-") as tmp:
         if commit:
             src = Path(tmp) / "tree"
@@ -211,9 +218,7 @@ def sync(target: str, commit: str | None) -> None:
         r = subprocess.run([*SSH, target, "bash -s"], input=PROCS_SH + (
             f"mkdir -p {shlex.quote(rdir)} && root=$(cd {shlex.quote(rdir)} && pwd -P) || exit 1\n"
             # a gate run's own sync passes over the run's own processes (a resume's leftovers)
-            f'out=$(procs_under "$root" | awk -F\'\\t\' -v id={shlex.quote(live or "")} -v tag={shlex.quote(tag)} '
-            '-v d={DAEMON} \'$1 != "proc" || id == "" || ($5 != "" ? "x" $5 != "x" id : '
-            '($3 != d || $6 == "" || "x" $6 != "x" tag))\'); '
+            f'out=$(procs_under "$root" | {not_own_filter(live)}); '
             'if printf \'%s\\n\' "$out" | grep -q \'^proc\'; then '
             'printf \'%s\\n\' "$out"; exit 3; fi\n'
             'printf \'%s\\n\' "$out" | grep -qx scan-ok || exit 4\n'
