@@ -52,6 +52,7 @@ import fcntl
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import signal
@@ -405,7 +406,9 @@ def write_status(d: Path, status: dict) -> None:
 
 FOREIGN_WAIT = "=== foreign-wait: "  # then the seconds a timed node waited for a foreign job
 RUN_SECONDS = "=== run-seconds: "  # then the node's own run time on its machine, after its slot
-RESULT = "=== result: "  # then its status: the node's last word, so its absence means a broken connection
+RESULT = "=== result "  # then the driver's token, ": " and the status: the node's last word, so its
+#   absence means a broken connection; the token (never in the job's environment) keeps a job's own
+#   output (a nested gate log, say) from standing in for it
 ARTIFACTS = "=== artifacts: "  # then the node's artifact bytes, after its job
 ARTIFACT_CAP_MIB = 64  # a node's artifacts, the most a run copies back from a machine
 
@@ -737,7 +740,10 @@ def cmd_exec(a) -> int:
                 if a.expect_commit and synced_commit() != a.expect_commit:
                     status, reason = "fail", "the checkout here was replaced by another sync while the job ran"
             run_s = time.time() - t0
-            log(f"{RUN_SECONDS}{run_s:.1f}\n{RESULT}{status}\n")
+            log(f"{RUN_SECONDS}{run_s:.1f}\n")
+            if a.token:
+                sys.stdout.write(f"{RESULT}{a.token}: {status}\n")  # to the driver only, never the log
+                sys.stdout.flush()
             log(f"=== {status} {reason}\n")
     write_status(d, {"job": a.job, "host": a.host, "machine": machine, "status": status, "reason": reason,
                      "seconds": run_s, "run_s": round(run_s, 1),
@@ -781,7 +787,7 @@ def cmd_hold(a) -> int:
             raise GateError(f"{' '.join(holder[:2]) or 'a gate run'} is using this worktree's checkouts; "
                             "wait for it to end")
         t0 = time.time()
-        proc = subprocess.Popen([str(ROOT / "tools/on"), spec["ssh"], line], start_new_session=True,
+        proc = subprocess.Popen([str(ROOT / "tools/on"), "=" + spec["ssh"], line], start_new_session=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 env={**os.environ, on.LIVE_ENV: run_id})
         try:
@@ -853,6 +859,15 @@ def ssh_lost(r: subprocess.CompletedProcess) -> bool:
     return r.returncode == on.SSH_LOST
 
 
+def refusal(text: str) -> str:
+    """The line in which ssh says the machine refused us for good (REFUSED), or ""."""
+    return next((x.strip() for x in text.splitlines() if REFUSED.search(x)), "")
+
+
+class Refused(Exception):
+    """The machine refused a connection for good mid-run: a failure, named, not a loss."""
+
+
 def last_line(text: str, default: str) -> str:
     return (text.strip().splitlines() or [default])[-1]
 
@@ -865,17 +880,24 @@ class Machine:
         self.ssh = ssh
         # what tools/on is given: the machine's name, which it resolves before any role (an
         # ssh alias equal to a role's name must not send a node to that role's machine)
-        self.reach = name
+        self.reach = f"={ssh}" if ssh else None  # tools/on looks nothing up again
         self.spec = spec or {}
         self.commit = commit  # sync this commit's files instead of the working tree
         self.synced = False
         self.contacted = False  # its preflight (or the pick's probe, which is one) has run
         self.lost = ""  # why it stopped answering, once it has
         self.free_gb = 0.0  # what its preflight found
+        self.contact_s = 0.0  # how long a first contact made before its worker started took (the pick's probe)
         self.used_gb: float | None = None  # our own directories there, on a machine with `budget_gb`
         self.blobs_there: set[str] = set()  # blobs this run found or put in the machine's store
         self.announced: dict[str, tuple[str, dict]] = {}  # announce_file -> (a host of this run, the spec naming it)
         self.holds: list[MachineHold] = []  # the run's holds on this machine (`hold_dir`)
+
+    def broke(self, what: str, text: str) -> Exception:
+        """What an ssh exit 255 mid-run is: a refusal retrying cannot change, or a loss."""
+        said = refusal(text)
+        return Refused(f"{self.name} refused the connection: {said}") if said else \
+            Lost(f"{what} (ssh exit 255: {last_line(text, 'no reason given')})")
 
     def mark_lost(self, why: str) -> None:
         """Nothing of this run contacts the machine again: its holds stop renewing and are
@@ -909,6 +931,13 @@ class Machine:
         failed on it), or processes of an earlier run still work in the checkout. With
         `probe` (the pick's), "busy" when none of its gate slots is free."""
         self.contacted = True
+        t_contact = time.time()
+        try:
+            return self._preflight(need_gb, host, lock_hash, probe, reach)
+        finally:
+            self.contact_s = time.time() - t_contact
+
+    def _preflight(self, need_gb: float, host: str, lock_hash: str, probe: bool, reach: str | None):
         if self.ssh is None:  # the volume the checkout, and so its build directories, live on
             free, installed, lines = shutil.disk_usage(ROOT).free, True, []  # CI bootstraps before the gate
         else:
@@ -926,8 +955,7 @@ class Machine:
                 h.noted(r)
                 h.start()
             lines = r.stdout.splitlines()
-            if ssh_lost(r) and (refusal := REFUSED.search(r.stderr)):  # retrying cannot change it
-                said = next((x for x in r.stderr.splitlines() if REFUSED.search(x)), refusal.group(0)).strip()
+            if ssh_lost(r) and (said := refusal(r.stderr)):  # retrying cannot change it
                 return "refused", f"{self.name} refused the connection: {said}"
             if r.returncode == 124:  # whatever it printed first, its report never finished
                 return "lost", f"{self.name} did not answer within {wake:g} s"
@@ -1005,7 +1033,7 @@ class Machine:
             r = bounded([*on_, *sync, "true"], TRANSFER_TIMEOUT)
             log(r.stdout + r.stderr)
             if ssh_lost(r):
-                raise Lost(f"the sync to {self.name} broke off (ssh exit 255: {last_line(r.stderr, '')})")
+                raise self.broke(f"the sync to {self.name} broke off", r.stderr)
             if r.returncode:
                 return "fail", f"could not sync to {self.name}: {last_line(r.stderr, f'exit {r.returncode}')}"
             self.synced = True
@@ -1020,12 +1048,14 @@ class Machine:
                 r = bounded(["rsync", "-a", "-e", " ".join(SSH), f"{src}/", f"{self.ssh}:{remote}/inputs/{j}/{h}/"],
                             TRANSFER_TIMEOUT)
             if ssh_lost(r):
-                raise Lost(f"sending {j}@{h}'s artifacts to {self.name} broke off (exit 255: {last_line(r.stderr, '')})")
+                raise self.broke(f"sending {j}@{h}'s artifacts to {self.name} broke off", r.stderr)
             if r.returncode:
                 log(r.stdout + r.stderr)
                 return "fail", f"could not send {j}@{h}'s artifacts to {self.name}"
         timeout = sum(e.timeout for e in node.entries) * 60 + 300
-        cmd = ["tools/gate", "exec", node.job, "--host", node.host, "--machine", self.name, "--run-id", run_id]
+        token = secrets.token_hex(8)
+        cmd = ["tools/gate", "exec", node.job, "--host", node.host, "--machine", self.name, "--run-id", run_id,
+               "--token", token]
         for g in sorted(node.groups or []):
             cmd += ["--group", g]
         if self.commit:
@@ -1061,8 +1091,9 @@ class Machine:
                 elif text.startswith(RUN_SECONDS):
                     with contextlib.suppress(ValueError):
                         node.run_s = float(text[len(RUN_SECONDS):])
-                elif text.startswith(RESULT):
-                    result = text[len(RESULT):].strip()
+                elif text.startswith(f"{RESULT}{token}: "):
+                    result = text[len(f"{RESULT}{token}: "):].strip()
+                    continue  # not the node's log
                 tail = (tail + [text])[-3:]
                 log(text)
             rc = proc.wait()
@@ -1072,8 +1103,7 @@ class Machine:
         if never_arrived.is_set():
             raise Lost(f"{self.name} did not start the node within {STARTUP_TIMEOUT} s")
         if rc == on.SSH_LOST and result is None:
-            raise Lost(f"the connection to {self.name} broke off (ssh exit 255: "
-                       f"{last_line(''.join(tail), 'no reason given')})")
+            raise self.broke(f"the connection to {self.name} broke off", "".join(tail))
         if rc == on.SSH_LOST:  # its job had finished: its verdict stands, the machine is gone
             self.mark_lost(f"the connection to {self.name} broke off after {node.job} finished")
             rc = 0 if result == "pass" else 1
@@ -1089,7 +1119,7 @@ class Machine:
                         TRANSFER_TIMEOUT + size / 1e6) if not self.lost else \
                 subprocess.CompletedProcess([], on.SSH_LOST, "", "the machine was lost")
             err = (r.stderr.strip() or f"rsync exit {r.returncode}") if r.returncode else ""
-            if ssh_lost(r) and rc == 0:  # the job's verdict stands; nothing more is asked of it
+            if ssh_lost(r):  # the job's verdict stands; nothing more is asked of the machine
                 self.mark_lost(f"fetching {node.job}'s artifacts from {self.name} broke off")
         except OSError as e:
             err = str(e)
@@ -1120,7 +1150,7 @@ class Machine:
                         TRANSFER_TIMEOUT)
             line = next((x for x in r.stdout.splitlines() if x.startswith("gate-blobs: ")), None)
             if ssh_lost(r):
-                raise Lost(f"reading {self.name}'s blob store broke off (ssh exit 255: {last_line(r.stderr, '')})")
+                raise self.broke(f"reading {self.name}'s blob store broke off", r.stderr)
             if r.returncode or line is None:
                 log(r.stdout + r.stderr)
                 return f"could not read {self.ssh}'s blob store"
@@ -1142,7 +1172,7 @@ class Machine:
                                 TRANSFER_TIMEOUT + size / 1e6, stdin=f)
                 log(r.stdout + r.stderr)
                 if ssh_lost(r):
-                    raise Lost(f"sending blobs to {self.name} broke off (ssh exit 255: {last_line(r.stderr, '')})")
+                    raise self.broke(f"sending blobs to {self.name} broke off", r.stderr)
         return "could not deliver blobs to " + self.ssh + ": " + ", ".join(wanted[b][0] for b in need)
 
 
@@ -1225,7 +1255,10 @@ def first_contact(ssh: str, cmd: str, say, on_demand: bool = False, run=None, sl
     Anything else is the answer."""
     limit = timeout or (CONTACT_LONGEST if on_demand else CONTACT_DEFAULT_S)  # the whole contact's
     start, attempt = clock(), 1
-    run = run or (lambda: bounded([*SSH, ssh, cmd], max(1.0, min(CONTACT_TIMEOUT, limit - (clock() - start)))))
+    def left() -> float:  # an attempt gets what is left of the budget (on_demand: at most CONTACT_TIMEOUT)
+        rest = max(0.1, limit - (clock() - start))
+        return min(CONTACT_TIMEOUT, rest) if on_demand else rest
+    run = run or (lambda: bounded([*SSH, ssh, cmd], left()))
     while True:
         t0 = clock()
         r = run()
@@ -1287,7 +1320,7 @@ class MachineHold:
         self.hold_dir, self.run_id, self.say, self.refresh = hold_dir, run_id, say, refresh
         self.name = f"{hold_name(run_id)}-{os.getpid()}"
         self.ssh = ""
-        self.told = self.absent = self.written = self.contacted = False
+        self.told = self.absent = self.written = self.contacted = self.abandoned = False
         self.stop = threading.Event()
         self.thread: threading.Thread | None = None
         self.proc: subprocess.Popen | None = None  # the renewal in flight
@@ -1355,7 +1388,7 @@ class MachineHold:
         hold already there lapses on its own."""
         with self.lock:
             self.stop.set()
-            self.contacted = False  # so remove() sends nothing
+            self.abandoned = True  # remove() sends nothing, whatever a renewal in flight reports
             p = self.proc
         if p is not None:
             with contextlib.suppress(ProcessLookupError):
@@ -1370,7 +1403,7 @@ class MachineHold:
         if p is not None:  # a renewal now could land after the removal
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(p.pid, signal.SIGKILL)
-        if not self.contacted or self.absent:  # never reached: nothing to remove, and no ssh that could wake it
+        if not self.contacted or self.absent or self.abandoned:  # nothing to remove, and no ssh that could wake it
             return
         try:
             r = self.ssh_run(self.command(self.ssh, remove=True), REMOVE_WAIT, keep=True)
@@ -1604,7 +1637,8 @@ def cmd_run(a) -> int:
         need = float(m.spec.get("min_free_gb", 0)) if m.ssh else \
             max((float(spec_of(n, mkey).get("min_free_gb", 0)) for n in mine_all), default=0)
         kind, why = "", ""
-        reached = time.time()  # the first node's wait includes bringing the machine up
+        reached = time.time() - m.contact_s  # the first node's wait includes bringing the machine up
+        m.contact_s = 0.0
         if mine_all and not m.contacted and (need or m.ssh):
             try:
                 first = mine_all[0].host
@@ -1639,7 +1673,8 @@ def cmd_run(a) -> int:
                         if bad:
                             n.status = "skip"
                             n.reason = "needs " + ", ".join(f"{j}@{h} ({nodes[(j, h)].status})" for j, h in bad)
-                            causes = {nodes[d].cause if nodes[d].status == "skip" else nodes[d].status for d in bad}
+                            causes = {nodes[d].cause or "fail" if nodes[d].status in ("skip", "unfetched")
+                                      else nodes[d].status for d in bad}
                             n.cause = "lost" if causes <= {"lost"} else "fail"
                             report(n)
                             cv.notify_all()
@@ -1662,12 +1697,16 @@ def cmd_run(a) -> int:
                 except Lost as e:
                     m.mark_lost(str(e))
                     status, reason = "lost", str(e)
-                    log(f"=== lost: {e}\n")
+                except Refused as e:
+                    status, reason = "fail", str(e)
+                    log(f"=== {e}\n")
                 except Exception as e:  # a tool failure is a job failure, never a hang
                     status, reason = "fail", f"gate error: {e!r}"
                     log(reason + "\n")
             with cv:
                 n.status, n.reason, n.seconds = status, reason, time.time() - t0
+                if status == "unfetched" and m.lost:  # its artifacts are cut off by the loss, not a failure
+                    n.cause = "lost"
                 write_status(d, {"job": n.job, "host": n.host, "machine": n.machine, "status": status,
                                  "reason": reason, "seconds": n.seconds, "run_s": n.run_s, "commit": head,
                                  "selection": selection_key(n.groups),
@@ -1712,7 +1751,10 @@ def cmd_run(a) -> int:
                     notes.append(f"reached in {time.monotonic() - t0:.0f} s; {disk}; install ok; a slot free")
                     rec.update(machine=name, how="probe", probe_s=round(time.monotonic() - t0, 1))
                     break
-                m.contacted = False  # not picked: its nodes, if it gets any later, check it again
+                if kind == "lost":
+                    m.mark_lost(why)  # nothing else in this run contacts it
+                else:
+                    m.contacted = False  # not picked: its nodes, if it gets any later, check it again
                 notes.append(f"{name}: not reachable without a prompt: {why}" if kind in ("lost", "refused") else
                              why if why.startswith(f"{name}:") else f"{name}: {why}")
             else:
@@ -2098,6 +2140,7 @@ def main(argv=None) -> int:
     p.add_argument("--group", action="append")
     p.add_argument("--expect-commit")
     p.add_argument("--machine")
+    p.add_argument("--token")
     p.set_defaults(fn=cmd_exec)
     p = sub.add_parser("hold", help="run one command on a host's machine under its gate slot and announcement "
                                     "(--timed: as a timed job, after the settle and any foreign job)")

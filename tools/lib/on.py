@@ -4,8 +4,8 @@
   tools/on <host> --no-sync <command...>
   tools/on <host> --commit <sha> <command...>
 
-<host> is a gate host from ci/hosts.toml (mac, mini, linux, l4, cross: each reaches
-its `machine`), a machine of that file, or an ssh alias. The worktree's files (tracked, plus untracked files that are not
+<host> is a machine of ci/hosts.toml, a gate host there (mac, mini, linux, l4, cross:
+each reaches its `machine`), or an ssh alias; `=<alias>` takes the alias as it is. The worktree's files (tracked, plus untracked files that are not
 ignored) are synced to ~/c1/<worktree name>/ on that machine, then the command
 runs there from that directory inside tools/env, so the machine's dependency
 install for this lock is on its paths. With --commit, the files of that commit
@@ -72,7 +72,8 @@ LIVE_ENV = "PALLADION_GATE_LIVE_RUN"  # set by a gate run for its own syncs
 # A bash function for the machine's side: `procs_under DIR` prints `proc<TAB>pid<TAB>
 # command name<TAB>working directory` for every process of this user whose working
 # directory is DIR or inside it (DIR resolved: pwd -P). Linux reads /proc, macOS lsof;
-# when lsof fails it prints `scan-failed` (and returns 1), so no caller reads it as idle.
+# it ends with `scan-ok` only when the scan completed (else `scan-failed`), so a caller
+# that deletes reads only a completed scan as idle.
 PROCS_SH = (  # one line, so it travels inside another command's line
     "procs_under() { local root=$1 p c; "
     "if [ -d /proc/self ]; then for p in /proc/[0-9]*; do c=$(readlink \"$p/cwd\" 2>/dev/null) || continue; "
@@ -81,7 +82,8 @@ PROCS_SH = (  # one line, so it travels inside another command's line
     "else _o=$(lsof -a -d cwd -u \"$(id -u)\" -Fpcn 2>/dev/null) || { echo scan-failed; return 1; }; "
     "printf '%s\\n' \"$_o\" | awk -v root=\"$root/\" "
     "'/^p/ { pid = substr($0, 2) } /^c/ { cmd = substr($0, 2) } /^n/ { n = substr($0, 2); "
-    "if (index(n \"/\", root) == 1) printf \"proc\\t%s\\t%s\\t%s\\n\", pid, cmd, n }'; fi; }\n")
+    "if (index(n \"/\", root) == 1) printf \"proc\\t%s\\t%s\\t%s\\n\", pid, cmd, n }' || "
+    "{ echo scan-failed; return 1; }; fi; echo scan-ok; }\n")
 DAEMON = "palladiond"
 
 
@@ -160,7 +162,8 @@ def sync(target: str, commit: str | None) -> None:
         # checking it sees any sync that has begun.
         r = subprocess.run([*SSH, target, "bash -s"], input=PROCS_SH + (
             f"mkdir -p {shlex.quote(rdir)} && root=$(cd {shlex.quote(rdir)} && pwd -P) || exit 1\n"
-            'out=$(procs_under "$root"); if [ -n "$out" ]; then printf \'%s\\n\' "$out"; exit 3; fi\n'
+            'out=$(procs_under "$root"); if printf \'%s\\n\' "$out" | grep -q \'^proc\'; then '
+            'printf \'%s\\n\' "$out"; exit 3; fi\n'
             f"echo syncing > {shlex.quote(rdir)}/.pld-sync-commit\n"), capture_output=True, text=True)
         if r.returncode == 3:
             raise SystemExit(f"tools/on: ~/{rdir} on {target} has processes working in it, so nothing was synced: "
@@ -197,7 +200,8 @@ def main(argv: list[str]) -> int:
             break
     if not rest:
         raise SystemExit("tools/on: no command")
-    target, spec = machine_spec(host)
+    # `=<ssh target>`: the gate's own calls, already resolved, so no name is looked up again
+    target, spec = (host[1:], {}) if host.startswith("=") else machine_spec(host)
     if do_sync:
         own = os.environ.get(LIVE_ENV)
         fd = None

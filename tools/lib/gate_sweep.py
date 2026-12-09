@@ -43,7 +43,7 @@ REMOVE_TIMEOUT = 15 * 60
 # The machine's half, in bash: `root` is ~/c1 resolved, `$1` (removal) a checked name.
 _BUSY = on.PROCS_SH + r'''
 busy() {  # "busy <name> <pid>" per process whose working directory is inside ~/c1/<name>
-  procs_under "$root" | awk -F'\t' -v r="$root/" '/^scan-failed/ { print; next }
+  procs_under "$root" | awk -F'\t' -v r="$root/" '/^scan-(failed|ok)/ { print; next }
     { n = substr($4 "/", length(r) + 1); sub(/\/.*/, "", n); if (n != "") printf "busy\t%s\t%s\n", n, $2 }'
 }
 '''
@@ -75,7 +75,7 @@ if [ "$2" != fresh ] && [ -n "$(find "$root/$n" -mmin -@FRESH_MIN@ -print -quit 
   printf 'fresh\t%s\n' "$n"; exit 0
 fi
 all=$(busy)
-case "$all" in *scan-failed*) printf 'unscanned\t%s\n' "$n"; exit 0;; esac
+case "$all" in *scan-ok*) ;; *) printf 'unscanned\t%s\n' "$n"; exit 0;; esac
 b=$(printf '%s\n' "$all" | awk -F'\t' -v n="$n" '$2 == n { print $3; exit }')
 if [ -n "$b" ]; then printf 'busy\t%s\t%s\n' "$n" "$b"; exit 0; fi
 rm -rf -- "$root/$n" && printf 'removed\t%s\n' "$n"
@@ -99,18 +99,21 @@ def parse_listing(machine: str, out: str) -> Listing:
         return lst
     if "end" not in lines:
         lst.error = "the machine's listing did not finish"
+    scanned = False
     for line in lines:
         f = line.split("\t")
         if f[0] == "free" and len(f) == 2 and f[1].isdigit():
             lst.free_kb = int(f[1])
         elif f[0] == "busy" and len(f) == 3:
             lst.busy.setdefault(f[1], f[2])
-        elif f[0] == "scan-failed":
-            lst.error = "could not list the processes there, so nothing can be judged idle"
+        elif f[0] == "scan-ok":
+            scanned = True
         elif f[0] == "other" and len(f) == 2:
             lst.other.append(f[1])
         elif f[0] == "dir" and len(f) == 5 and f[2].isdigit() and f[3].isdigit():
             lst.dirs[f[1]] = (int(f[2]), int(f[3]), f[4] == "fresh")
+    if not scanned and not lst.error:
+        lst.error = "could not list the processes there, so nothing can be judged idle"
     return lst
 
 

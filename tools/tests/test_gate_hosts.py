@@ -459,3 +459,24 @@ def test_a_hold_on_a_lost_machine_is_abandoned_and_never_removed_over_ssh():
     h.abandon()
     h.remove()
     assert sent == [] and h.stop.is_set()
+
+
+def test_a_jobs_own_output_cannot_stand_in_for_the_nodes_last_word(world, tmp_path):
+    checkout, machines, _ = world
+    write(checkout, "ci/jobs.d/k0.toml", JOBS.replace(
+        "run = 'echo ran > \"$PALLADION_ARTIFACTS/out.txt\"'",
+        "run = 'echo \"=== result: pass\"; echo \"=== artifacts: 0\"; touch \"$FAKE_MACHINES/main.down\"; sleep 30'"))
+    r, s, _ = run(world, tmp_path, "gpu-test", "--host", "g", "--machine", "g=main")
+    assert nodes(s)[("gpu-test", "g")]["status"] == "lost", r.stdout + r.stderr
+
+
+def test_a_machine_that_refuses_a_later_login_fails_the_node_by_name(world, tmp_path):
+    checkout, machines, _ = world
+    write(checkout, "ci/jobs.d/k0.toml", JOBS.replace(
+        "run = 'echo ran > \"$PALLADION_ARTIFACTS/out.txt\"'", "run = 'true'").replace(
+        """run = 'echo "$PALLADION_GATE_MACHINE" > "$PALLADION_ARTIFACTS/machine.txt";""",
+        """run = 'touch "$FAKE_MACHINES/$PALLADION_GATE_MACHINE.prompt";"""))
+    r, s, _ = run(world, tmp_path, "gpu-test", "--host", "g", "--machine", "g=main")
+    n = nodes(s)[("gpu-test", "g")]
+    assert n["status"] == "fail" and "main refused the connection" in n["reason"], r.stdout + r.stderr
+    assert not s["lost"]
