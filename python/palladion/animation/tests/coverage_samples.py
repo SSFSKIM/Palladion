@@ -39,3 +39,6 @@ def _change_speed(cls):
 
 
 SAMPLES["ChangeSpeed"] = _change_speed
+SAMPLES.update({  # V5's morph and warp pilots
+    "ReplacementTransform": lambda cls: cls(_path(), _path()),
+})

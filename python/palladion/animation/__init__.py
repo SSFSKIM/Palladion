@@ -13,6 +13,7 @@ from .specialized import Broadcast
 from .speedmodifier import ChangeSpeed
 from .spring import SpringTo
 from .transform import CyclicReplace, FadeToColor, ScaleInPlace, ShrinkToCenter, Swap
+from palladion.morph import ReplacementTransform
 
 __all__ = ["FadeIn", "FadeOut", "SpringTo", "Rotate", "Rotating", "Create",
            "GrowFromPoint", "GrowFromCenter", "GrowFromEdge", "GrowArrow", "SpinInFromNothing",
@@ -22,3 +23,4 @@ __all__ = ["FadeIn", "FadeOut", "SpringTo", "Rotate", "Rotating", "Create",
            "FocusOn", "Indicate", "Flash", "ShowPassingFlash", "ShowPassingFlashWithThinningStrokeWidth", "Wiggle",
            "Circumscribe", "Blink", "Broadcast",
            "MoveAlongPath", "ChangeSpeed"]
+__all__ += ["ReplacementTransform"]
