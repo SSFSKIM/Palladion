@@ -11,10 +11,17 @@ function at `x`, so an `x` that reads a tracker gives a point that follows it.
 
 **Regions are clipped as the curve is.** An area or a Riemann rectangle is a closed
 path; where the graph runs past the box the engine clips a plot to (2^8 frames about the
-frame's centre, `functions.py`), its vertices are clamped to that box at build, which for
-a region between a graph and a horizontal line is exact clipping. A region whose bounds
-or function read a tracker needs a path whose points are expressions, which lands with
-V1's expression paths: until then it raises, naming that.
+frame's centre, `functions.py`), the region's polygon is clipped to that box at build
+(Sutherland–Hodgman), so its edges keep their slopes. The box is taken about the scene's
+origin when the region is made: a region moved afterwards by more than about a thousand
+units is not cut again. A region whose bounds or function read a tracker needs a path
+whose points are expressions (an ExprPath), which the engine does not evaluate yet (V1's
+expression paths): until then it raises, naming that.
+
+**An area's colours.** Manim's default `get_area` colours (BLUE, GREEN), and any list of
+colours, are a gradient across the one shape, which the package does not paint yet: the
+area is drawn in one colour, the middle of that gradient by Manim's interpolation. The
+difference closes with the gradient paint.
 """
 
 from __future__ import annotations
@@ -63,21 +70,48 @@ def invert_color(color) -> Color:
     return Color(tuple(1.0 - float(c) for c in np.asarray(color, dtype=float)[:3]))
 
 
-def clamp_to_box(point) -> np.ndarray:
-    """A scene point clamped to the engine's clip box (2^8 frames about the frame's centre)."""
+def clip_to_box(polygon) -> list:
+    """A closed polygon of scene points clipped to the engine's clip box (2^8 frames about
+    the frame's centre), Sutherland–Hodgman against its four edges: the edges keep their
+    slopes, the cut points lie on the box."""
     theme = current_theme()
     hx, hy = _BOX_FRAMES * theme.frame_width, _BOX_FRAMES * theme.frame_height
-    p = np.array(point, dtype=float)
-    p[0] = min(max(p[0], -hx), hx)
-    p[1] = min(max(p[1], -hy), hy)
-    return p
+    pts = [np.array(p, dtype=float) for p in polygon]
+    for axis, sign, edge in ((0, -1, -hx), (0, 1, hx), (1, -1, -hy), (1, 1, hy)):
+        inside = (lambda q: q[axis] >= edge) if sign < 0 else (lambda q: q[axis] <= edge)
+        out = []
+        for k, cur in enumerate(pts):
+            prev = pts[k - 1]
+            if inside(cur) != inside(prev):
+                s = (edge - prev[axis]) / (cur[axis] - prev[axis])
+                cut = prev + s * (cur - prev)
+                cut[axis] = edge
+                out.append(cut)
+            if inside(cur):
+                out.append(cur)
+        pts = out
+        if not pts:
+            break
+    return pts
+
+
+def _midpoint_colour(colours) -> Color:
+    """The middle of Manim's gradient through `colours` (color_gradient, interpolate_color)."""
+    rgbs = [np.asarray(Color(c), dtype=float)[:3] for c in colours]
+    if len(rgbs) == 1:
+        return Color(tuple(rgbs[0]))
+    a = 0.5 * (len(rgbs) - 1)
+    i = min(int(a), len(rgbs) - 2)
+    return Color(tuple(mm.interpolate_color(rgbs[i], rgbs[i + 1], a - i)))
 
 
 def _numbers_only(values, what: str) -> None:
-    if contains_expr(values):
+    graphs = [v for v in values if isinstance(v, ParametricFunction)]
+    numbers = [v for v in values if v is not None and not isinstance(v, ParametricFunction)]
+    if contains_expr(numbers) or any(g._varies() for g in graphs):
         raise NotImplementedError(f"{what} whose bounds or function read a value that varies is a path whose points "
-                                  "are expressions, which lands with V1's expression paths (C3 AD6): until then give "
-                                  "it numbers")
+                                  "are expressions (an ExprPath), which the engine does not evaluate yet: it lands "
+                                  "with V1's expression paths (C3 AD6); until then give it numbers")
 
 
 class GraphMethods:
@@ -117,9 +151,9 @@ class GraphMethods:
     # -- graphing ----------------------------------------------------------------------------
     def _plot(self, function, x_range=None, use_vectorized: bool = False, colorscale=None, colorscale_axis: int = 1,
               samples: int | None = None, key: str | None = None, **kwargs) -> ParametricFunction:
-        t_range = np.array(self.x_range, dtype=float)
+        t_range = list(np.array(self.x_range, dtype=float))
         if x_range is not None:
-            t_range[: len(x_range)] = x_range
+            t_range[: len(x_range)] = list(x_range)  # an end may be an expression: the plot's reveal
         if x_range is None or len(x_range) < 3:
             # The third term of an axis's range is its tick step; for a function, a sample step.
             t_range[2] /= self.num_sampled_graph_points_per_tick
@@ -219,7 +253,7 @@ class GraphMethods:
             else:
                 x_range = [max(graph.t_min, bounded_graph.t_min), min(graph.t_max, bounded_graph.t_max)]
         x_range = [*x_range[:2], dx]
-        _numbers_only(x_range, "get_riemann_rectangles")
+        _numbers_only([*x_range, graph, bounded_graph], "get_riemann_rectangles")
         rectangles = VGroup()
         x_range_array = np.arange(*x_range)
         color = [Color(c) for c in color] if isinstance(color, (list, tuple)) and not isinstance(color, Color) \
@@ -235,15 +269,16 @@ class GraphMethods:
             else:
                 raise ValueError("Invalid input sample type")
             graph_point = self.input_to_graph_point(sample_input, graph)
-            _numbers_only(graph_point, "get_riemann_rectangles")
-            graph_point = clamp_to_box(graph_point)
             if bounded_graph is None:
                 y_point = self._origin_shift(self.y_range)
             else:
                 y_point = bounded_graph.underlying_function(x)
-            points = VGroup(*map(VectorizedPoint, [self.coords_to_point(x, y_point),
-                                                   self.coords_to_point(x + width_scale_factor * dx, y_point),
-                                                   graph_point]))
+            corners = [self.coords_to_point(x, y_point), self.coords_to_point(x + width_scale_factor * dx, y_point),
+                       graph_point]
+            # The rectangle Manim makes (the box of the three points), clipped whole to the box.
+            lo, hi = np.min(corners, axis=0), np.max(corners, axis=0)
+            box = clip_to_box([lo, (hi[0], lo[1], lo[2]), hi, (lo[0], hi[1], lo[2])])
+            points = VGroup(*map(VectorizedPoint, box or [np.zeros(3)]))
             rect = Rectangle().replace(points, stretch=True)
             rectangles.add(rect)
             # A rectangle below the axis is drawn in the inverted colour.
@@ -257,13 +292,16 @@ class GraphMethods:
 
     def get_area(self, graph, x_range=None, color=(BLUE, GREEN), opacity: float = 0.3, bounded_graph=None,
                  **kwargs):
+        """Manim's: the region under `graph` over `x_range`, or between it and
+        `bounded_graph`, clipped to the box (module docstring); a list of colours is
+        drawn as the middle of its gradient."""
         from palladion.geometry import Polygon
 
         if x_range is None:
             a, b = graph.t_min, graph.t_max
         else:
             a, b = x_range
-        _numbers_only((a, b), "get_area")
+        _numbers_only((a, b, graph, bounded_graph), "get_area")
         if bounded_graph is not None:
             if bounded_graph.t_min > b:
                 raise ValueError(f"Ranges not matching: {bounded_graph.t_min} < {b}")
@@ -279,8 +317,9 @@ class GraphMethods:
                 [g.function(a)] + [p for p in g.points if a <= self.p2c(p)[0] <= b] + [g.function(b)]
                 for g in (graph, bounded_graph))
             points = graph_points + bounded_graph_points[::-1]
-        _numbers_only(points, "get_area")
-        points = [clamp_to_box(p) for p in points]
+        points = clip_to_box(points)
+        if isinstance(color, (list, tuple)) and not isinstance(color, Color):
+            color = _midpoint_colour(color)
         return Polygon(*points, **kwargs).set_opacity(opacity).set_color(color)
 
     def angle_of_tangent(self, x, graph, dx: float = 1e-8):
@@ -294,19 +333,44 @@ class GraphMethods:
         return np.tan(self.angle_of_tangent(x, graph, **kwargs))
 
     def plot_derivative_graph(self, graph, color=GREEN, **kwargs) -> ParametricFunction:
+        """Manim's: the slope of the secant 1e-8 wide at each x. Of a graph that reads a
+        tracker, the same difference traced, so the derived curve follows the tracker; of
+        a constant graph, Manim's numbers, sampled at build."""
+        dx = 1e-8
+        varies = isinstance(graph, ParametricFunction) and graph._varies()
+
         def deriv(x):
+            if varies:
+                f = graph.underlying_function
+                return (f(x + dx) - f(x)) / dx
+            if contains_expr(x):
+                raise TypeError("a constant graph's derivative is sampled at build")
             return self.slope_of_tangent(x, graph)
 
         return self.plot(deriv, color=color, **kwargs)
 
     def plot_antiderivative_graph(self, graph, y_intercept: float = 0, samples: int = 50,
                                   use_vectorized: bool = False, **kwargs) -> ParametricFunction:
-        # The integral is Manim's trapezoid sum of `samples` values from 0 to x: it needs
-        # a number for x, so the plot is sampled at build (`samples` here is the sum's).
+        """Manim's: the trapezoid sum of `samples` values of the graph's function from 0 to
+        x. Of a graph that reads a tracker, the same sum traced (one loop), so the curve
+        follows the tracker; of a constant graph, Manim's numbers, sampled at build."""
+        from palladion.expr import summation
+
+        varies = isinstance(graph, ParametricFunction) and graph._varies()
+        f = graph.underlying_function
+
         def antideriv(x):
+            if varies:
+                h = x / (samples - 1)  # numpy.linspace's step, its last value x itself
+
+                def term(k):
+                    return h * (f(k * h) + f((k + 1) * h)) / 2
+
+                return summation(samples - 1, term) + y_intercept
+            if contains_expr(x):
+                raise TypeError("a constant graph's antiderivative is sampled at build")
             x_vals = np.linspace(0, x, samples, axis=1 if use_vectorized else 0)
-            f_vec = np.vectorize(graph.underlying_function)
-            y_vals = f_vec(x_vals)
+            y_vals = np.vectorize(f)(x_vals)
             return np.trapezoid(y_vals, x_vals) + y_intercept
 
         return self.plot(antideriv, use_vectorized=use_vectorized, **kwargs)

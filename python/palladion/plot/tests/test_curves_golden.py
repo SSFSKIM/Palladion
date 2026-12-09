@@ -1,7 +1,7 @@
 """Function graphs and what axes do with them against the pinned Manim's goldens (C3 V7,
 M2): Manim's control points for reads, areas and Riemann rectangles, lines and labels
 placed from a graph, within 1e-9 (a tangent within 1e-6), over the sweep registered in
-`tests/parity/generators/v7_curves.py`."""
+`tests/parity/generators/v7_curves.py` and `v7_regions.py`."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import pytest
 
 from .golden import golden, run_case
 
-CASES = golden("v7_curves")
+CASES = golden("v7_curves") + golden("v7_regions")
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])

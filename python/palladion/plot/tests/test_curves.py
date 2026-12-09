@@ -1,8 +1,8 @@
 """Function graphs beyond Manim's numbers (C3 V7, M2): a traced function is the engine's
 curve and an untraceable one a sampled curve split at its discontinuities; reads are
 Manim's points and refuse where there are none; a point on a graph follows a tracker;
-regions are clamped to the clip's box; what waits for another child says so; every
-kind builds a package. Manim's numbers are the goldens (`test_curves_golden.py`)."""
+regions are clipped to the clip's box as polygons; what waits for another child says so;
+every kind builds a package. Manim's numbers are the goldens (`test_curves_golden.py`)."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from palladion.core import SampledCurve, Tracker
 from palladion.geometry import Dot, Line
 from palladion.mobject import RecordedBoxes, Vector, using_measure_provider
 from palladion.plot import Axes, FunctionGraph, ImplicitFunction, ParametricCurve, ParametricFunction
-from palladion.theme.colors import BLUE
+from palladion.theme.colors import BLUE, GREEN
 from palladion.theme.default import current_theme
 from palladion.timeline import Scene
 
@@ -104,14 +104,74 @@ def test_a_graph_of_a_tracker_is_traced_and_its_points_are_not_numbers() -> None
         np.testing.assert_allclose(at(ax.i2gp(1.0, g), v), ax.c2p(1.0, v * math.sin(1.0)), atol=1e-12)
 
 
-def test_a_region_beyond_the_clip_box_is_clamped_to_it() -> None:
+def _frame_clip(points) -> np.ndarray:
+    """A polygon clipped to the frame, as the region a viewer sees."""
+    theme = current_theme()
+    pts = [np.array(p, dtype=float) for p in points]
+    for axis, edge in ((0, -theme.frame_width / 2), (0, theme.frame_width / 2), (1, -theme.frame_height / 2),
+                       (1, theme.frame_height / 2)):
+        inside = (lambda q: q[axis] >= edge) if edge < 0 else (lambda q: q[axis] <= edge)
+        out = []
+        for k, cur in enumerate(pts):
+            prev = pts[k - 1]
+            if inside(cur) != inside(prev):
+                out.append(prev + (edge - prev[axis]) / (cur[axis] - prev[axis]) * (cur - prev))
+            if inside(cur):
+                out.append(cur)
+        pts = out
+    return np.array(pts)
+
+
+def test_a_region_beyond_the_clip_box_is_clipped_as_a_polygon() -> None:
+    # Unit axes: y = 1e6 (0.4 - x) over (0, 1) crosses the axis at 0.4. Clipped as a
+    # polygon the region's edge keeps its slope, so it still crosses there; clamping its
+    # vertices would move the crossing to 0.5, inside the frame.
+    ax = Axes(x_range=(-1, 1, 1), y_range=(-1, 1, 1), x_length=2, y_length=2)
+    g = ax.plot(lambda x: 1e6 * (0.4 - x), x_range=(0, 1))
+    area = ax.get_area(g, x_range=(0, 1), color=BLUE)
+    box = 2**7 * current_theme().frame_height
+    pts = area.get_anchors()
+    assert np.abs(pts[:, 1]).max() == pytest.approx(box)
+    crossings = [a[0] + (b[0] - a[0]) * a[1] / (a[1] - b[1]) for a, b in zip(pts, np.roll(pts, -1, 0))
+                 if a[1] * b[1] <= 0 and a[1] != b[1]]
+    graph_crossings = [c for c in crossings if 0 < c < 1]  # not the region's sides at x = 0 and 1
+    assert graph_crossings and all(c == pytest.approx(0.4, abs=1e-9) for c in graph_crossings)
+    # A rectangle is clipped whole: a bounding graph at -1e6 does not reach -1e6.
+    low = ax.plot(lambda x: -1e6 + 0 * x, x_range=(0, 1))
+    rects = ax.get_riemann_rectangles(ax.plot(lambda x: 0.5 + 0 * x, x_range=(0, 1)), x_range=(0, 1), dx=0.5,
+                                      bounded_graph=low)
+    assert rects[0].get_bottom()[1] == pytest.approx(-box)
+    assert rects[0].get_top()[1] == pytest.approx(ax.c2p(0, 0.5)[1])
+
+
+def test_an_area_under_a_pole_is_the_unclipped_region_in_the_frame() -> None:
+    # 1/x on [1e-5, 2] reaches 75,000 units; clipped to the box (1,024), the part in the
+    # frame is the unclipped region's part in the frame.
     ax = Axes()
     g = ax.plot(lambda x: 1 / x, x_range=(1e-5, 7))
     area = ax.get_area(g, x_range=(1e-5, 2), color=BLUE)
     box = 2**7 * current_theme().frame_height
-    assert np.abs(area.points[:, 1]).max() == box  # 1/x reaches 75,000 units at 1e-5; drawn to the box
-    rects = ax.get_riemann_rectangles(g, x_range=(1e-5, 1), dx=0.25)
-    assert rects[0].get_top()[1] == pytest.approx(box)
+    assert np.abs(area.get_anchors()[:, 1]).max() == pytest.approx(box)
+    unclipped = ([ax.c2p(1e-5), g.function(1e-5)] + [p for p in g.points if 1e-5 <= ax.p2c(p)[0] <= 2]
+                 + [g.function(2), ax.c2p(2)])
+    seen, want = _frame_clip(area.get_anchors()), _frame_clip(unclipped)
+
+    def shoelace(q):
+        return 0.5 * abs(np.dot(q[:, 0], np.roll(q[:, 1], -1)) - np.dot(q[:, 1], np.roll(q[:, 0], -1)))
+
+    assert shoelace(seen) == pytest.approx(shoelace(want), rel=1e-12)
+    np.testing.assert_allclose([seen.min(0), seen.max(0)], [want.min(0), want.max(0)], atol=1e-12)
+
+
+def test_an_area_given_colours_is_the_middle_of_their_gradient() -> None:
+    ax = Axes()
+    g = ax.plot(np.sin)
+    # interpolate_color(BLUE, GREEN, 0.5) on the pinned Manim.
+    manim = [0.4294117647058823, 0.7627450980392156, 0.6352941176470588]
+    for area in (ax.get_area(g, x_range=(0, 2)), ax.get_area(g, x_range=(0, 2), color=[BLUE, GREEN])):
+        np.testing.assert_allclose(np.asarray(area.get_fill_color(), dtype=float)[:3], manim, atol=1e-12)
+    np.testing.assert_allclose(np.asarray(ax.get_area(g, x_range=(0, 2), color=BLUE).get_fill_color(),
+                                          dtype=float)[:3], np.asarray(BLUE, dtype=float)[:3])
 
 
 def test_what_waits_for_another_child_says_so() -> None:
@@ -121,14 +181,18 @@ def test_what_waits_for_another_child_says_so() -> None:
         ax.get_vertical_line(ax.i2gp(1.0, g))
     assert isinstance(ax.get_vertical_line(ax.i2gp(1.0, g), line_func=Line), Line)
     with pytest.raises(NotImplementedError, match="gradient"):
-        ax.get_area(g, x_range=(0, 2))  # Manim's default colours a gradient across one shape
-    with pytest.raises(NotImplementedError, match="gradient"):
         ax.plot(np.sin, colorscale=[BLUE, "#FF0000"])
+    # A region whose bound or function varies: the engine piece it waits for, never a
+    # read of the graph's points first.
     value = Tracker().read("value")
-    with pytest.raises(NotImplementedError, match="expression paths"):
-        ax.get_area(g, x_range=(0, value), color=BLUE)
-    with pytest.raises(NotImplementedError, match="expression paths"):
-        ax.get_riemann_rectangles(ax.plot(lambda x: value * x), x_range=(0, 2))
+    varying = ax.plot(lambda x: value * x)
+    for make in (lambda: ax.get_area(g, x_range=(0, value), color=BLUE),
+                 lambda: ax.get_area(varying, x_range=(0, 2), color=BLUE),
+                 lambda: ax.get_area(g, x_range=(0, 2), color=BLUE, bounded_graph=varying),
+                 lambda: ax.get_riemann_rectangles(varying, x_range=(0, 2)),
+                 lambda: ax.get_riemann_rectangles(g, x_range=(0, 2), bounded_graph=varying)):
+        with pytest.raises(NotImplementedError, match="ExprPath"):
+            make()
 
 
 def test_a_graph_label_with_a_dot_carries_it_at_the_point() -> None:
@@ -168,3 +232,116 @@ def test_every_kind_builds_a_package(pld_ir_build) -> None:
               ImplicitFunction(lambda x, y: x * y - 1, max_quads=200))
         p = pld_ir_build(s)
     assert p.returncode == 0, p.stderr
+
+
+class _At(X._Eval):
+    """A traced expression's value at curve parameter `t`, every varying leaf at `v`."""
+
+    def __init__(self, t: float, v: float) -> None:
+        super().__init__()
+        self.t, self.v = t, v
+
+    def value(self, e, frame):
+        from palladion.ir.schema_fb import ExprOp as Op
+
+        if e.op == Op.Param:
+            return np.float64(self.t)
+        if e.op in (Op.Read, Op.RuntimeInput, Op.Time):
+            return np.float64(self.v)
+        return super().value(e, frame)
+
+
+def _traced(curve, t: float, v: float) -> np.ndarray:
+    return np.array([float(_At(t, v).value(X.lift(c), None)) for c in curve.node.components[:2]])
+
+
+def test_a_range_end_that_varies_reveals_the_plot() -> None:
+    ax = Axes()
+    end = Tracker().read("value")
+    g = ax.plot(np.sin, x_range=(0, end))
+    assert isinstance(g.node, CoreCurve) and g.node.t_range == (0.0, 1.0)
+    for v in (1.0, 3.0):  # the curve's end follows the value
+        np.testing.assert_allclose(_traced(g, 1.0, v), ax.c2p(v, math.sin(v))[:2], atol=1e-12)
+    # At half the range the drawn curve is the first half of the range, uniform in it.
+    for u in (0.25, 0.5, 1.0):
+        np.testing.assert_allclose(_traced(g, u, 2.0), ax.c2p(4.0 * u / 2, math.sin(2.0 * u))[:2], atol=1e-12)
+    p = ParametricFunction(lambda t: np.array([t, t * t, 0.0]), t_range=(0, end))
+    np.testing.assert_allclose(_traced(p, 0.5, 2.0), (1.0, 1.0), atol=1e-12)
+    with pytest.raises(TypeError, match=r"axes\.i2gp"):
+        g.get_start()
+    with pytest.raises(NotImplementedError, match="range whose end varies"):
+        ax.plot(np.sin, x_range=(0, end), samples=16)
+
+
+def test_reads_are_the_construction_not_the_axes_as_they_are_now() -> None:
+    ax, twin = Axes(), Axes()
+    g, h = ax.plot(np.sin), twin.plot(np.sin)
+    ax.shift((1.0, 2.0, 0.0))  # the axes alone move, before the plot is first read; its node does not
+    np.testing.assert_allclose(g.get_start(), h.get_start())
+
+
+def test_points_go_through_the_owners() -> None:
+    from palladion.mobject import InWorld
+
+    g = FunctionGraph(np.sin, x_range=(0, 1))
+    InWorld(g).shift((3.0, 0.0, 0.0))
+    np.testing.assert_allclose(g.points[0], g.get_start())
+    np.testing.assert_allclose(g.get_start(), (3.0, 0.0, 0.0), atol=1e-12)
+    k = Tracker().read("value")
+    h = FunctionGraph(np.sin, x_range=(0, 1))
+    h.shift((k, 0.0, 0.0))
+    assert ev_x(h.points[0], 2.0) == pytest.approx(2.0)
+
+
+def ev_x(p, v: float) -> float:
+    return float(_At(0.0, v).value(X.lift(p[0]), None))
+
+
+def test_placement_counts_both_anchors_of_every_cubic() -> None:
+    # Two runs: the first ends at its top (0.9 x 0.99, at t = 1 - dt), an end anchor that a
+    # list of each cubic's start misses.
+    f = ParametricFunction(lambda t: np.array([t, 0.9 * t if t < 1 else 0.3, 0.0]), t_range=(0, 2, 0.5),
+                           discontinuities=[1.0], dt=0.01, use_smoothing=False)
+    assert f.get_top()[1] == pytest.approx(0.9 * 0.99)
+
+
+def test_a_vectorized_function_is_sampled_once_with_the_parameters() -> None:
+    calls = []
+
+    def f(t):
+        calls.append(np.shape(t))
+        return np.array([t, np.where(t > 0.5, 1.0, 0.0) * t, np.zeros_like(t)])
+
+    p = ParametricFunction(f, t_range=(0, 1), use_vectorized=True, samples=16)
+    assert isinstance(p.node, SampledCurve) and (16,) in calls
+    ax = Axes()
+    a = ax.plot_antiderivative_graph(ax.plot(lambda x: x), use_vectorized=True)
+    assert a.get_end()[1] == pytest.approx(ax.c2p(0, 0.5 * ax.x_range[1] ** 2)[1], rel=1e-6)
+
+
+def test_derived_graphs_of_a_tracker_follow_it() -> None:
+    ax = Axes()
+    k = Tracker().read("value")
+    g = ax.plot(lambda x: k * x * x)
+    d = ax.plot_derivative_graph(g)
+    a = ax.plot_antiderivative_graph(g, y_intercept=1.0)
+    for v in (0.5, 2.0):
+        for x in (-1.0, 2.0):
+            np.testing.assert_allclose(_traced(d, x, v), ax.c2p(x, 2 * v * x)[:2], atol=1e-6)
+            np.testing.assert_allclose(_traced(a, x, v), ax.c2p(x, v * x**3 / 3 + 1.0)[:2], rtol=1e-3)
+
+
+def test_a_descending_range_is_drawn_and_read_in_its_direction() -> None:
+    f = ParametricFunction(lambda t: (t, math.floor(t), 0.0), t_range=(2, 0, -0.25), discontinuities=[1.0],
+                           samples=8)
+    assert isinstance(f.node, SampledCurve)
+    rows = np.asarray(f.node.values).reshape(-1, 2)
+    assert tuple(rows[0]) == (2.0, 2.0) and tuple(rows[-1]) == (0.0, 0.0)
+    np.testing.assert_allclose(f.get_start(), (2.0, 2.0, 0.0))
+    np.testing.assert_allclose(f.get_end(), (0.0, 0.0, 0.0))
+
+
+def test_a_sampled_curve_with_a_z_is_refused() -> None:
+    with pytest.raises(NotImplementedError, match="Curve3D"):
+        ParametricFunction(lambda t: (t, t * t, 3), samples=2)
+

@@ -80,8 +80,11 @@ class ParametricFunction(Mobject):
         self.use_smoothing = use_smoothing
         self.use_vectorized = use_vectorized
         self.t_min, self.t_max, self.t_step = t_range
-        self._manim_points = None
-        super().__init__(self._curve_node(samples, key))
+        node = self._curve_node(samples, key)
+        # What placement reads, fixed now: a function that reads another handle (a plot's
+        # axes, through c2p) gives the points it gives at construction, as in Manim.
+        self._manim_points = self._generate_points()
+        super().__init__(node)
         self._init_style(**style)
 
     def _init_style(self, fill_color=None, fill_opacity=None, stroke_color=None, stroke_opacity=None,
@@ -97,20 +100,36 @@ class ParametricFunction(Mobject):
 
     # -- the node ------------------------------------------------------------------------
     def _boundary_times(self) -> list:
-        """Manim's pieces: the range, less `dt` either side of each discontinuity in it."""
+        """Manim's pieces: the range, less `dt` either side of each discontinuity in it, in
+        the direction the range is given."""
         if self.discontinuities is None:
             return [self.t_min, self.t_max]
-        inside = np.array([t for t in self.discontinuities if self.t_min <= t <= self.t_max])
-        times = np.array([self.t_min, self.t_max, *(inside - self.dt), *(inside + self.dt)])
+        lo, hi = sorted((self.t_min, self.t_max))
+        inside = np.array([t for t in self.discontinuities if lo <= t <= hi])
+        times = np.array([lo, hi, *(inside - self.dt), *(inside + self.dt)])
         times.sort()
-        return list(times)
+        return list(times if self.t_min <= self.t_max else times[::-1])
+
+    def _ranged(self) -> bool:
+        """Whether an end of the range is an expression (a tracker's value: the reveal)."""
+        return contains_expr((self.t_min, self.t_max))
 
     def _curve_node(self, samples, key):
         scale = self.scaling.function
+        name = type(self).__name__
+        if self._ranged():
+            # The range's ends are values that vary: the curve is traced over the unit
+            # parameter, mapped onto the range inside the function.
+            if samples is not None or self.discontinuities is not None:
+                raise NotImplementedError(f"{name}: a range whose end varies is traced over the range as it moves; "
+                                          "samples= and discontinuities= take a range of numbers")
+            a, b = self.t_min, self.t_max
+            return CoreCurve(lambda u: _components(self.function(scale(a + u * (b - a)))), (0.0, 1.0), key=key,
+                             type_name=name)
         if samples is None:
             try:
                 return CoreCurve(lambda u: _components(self.function(scale(u))), (self.t_min, self.t_max), key=key,
-                                 type_name=type(self).__name__)
+                                 type_name=name)
             except Exception:  # it needs a number (math, float(), a branch): sampled below; a real error shows there
                 pass
         n = DEFAULT_SAMPLES if samples is None else int(samples)
@@ -121,14 +140,22 @@ class ParametricFunction(Mobject):
         for t1, t2 in zip(times[0::2], times[1::2], strict=True):
             if rows:  # a break between pieces: the engine starts a new run after a point that is not finite
                 rows.append((np.nan, np.nan))
-            for t in np.linspace(t1, t2, n):
-                p = self.function(float(scale(t)))
+            ts = np.linspace(t1, t2, n)  # in the range's own direction
+            if self.use_vectorized:
+                x, y, *z = self.function(scale(ts))
+                points = list(zip(x, y, z[0] if z and isinstance(z[0], np.ndarray) else np.zeros(n), strict=True))
+            else:
+                points = [self.function(float(scale(t))) for t in ts]
+            for p in points:
                 if contains_expr(p):
                     raise TypeError("a curve whose function needs a number cannot also read a value that varies: "
                                     "write the function with numpy's functions so it traces")
-                rows.append(tuple(float(c) for c in np.asarray(p, dtype=float)[:2]))
-        return SampledCurve(lambda i: rows[int(i)], (0, len(rows) - 1), len(rows), key=key,
-                            type_name=type(self).__name__)
+                c = np.asarray(p, dtype=float)
+                if len(c) > 2 and c[2] != 0:
+                    raise NotImplementedError(f"{name}: a 3D curve (z set) needs Curve3D, which is not evaluated "
+                                              "yet")
+                rows.append((float(c[0]), float(c[1])))
+        return SampledCurve(lambda i: rows[int(i)], (0, len(rows) - 1), len(rows), key=key, type_name=name)
 
     # -- Manim's names ---------------------------------------------------------------------
     def get_function(self):
@@ -138,39 +165,52 @@ class ParametricFunction(Mobject):
         return self.function(t)
 
     # -- reads: Manim's control points -----------------------------------------------------
+    def _generate_points(self):
+        """Manim's `generate_points`, in the node's coordinates (where the curve is when
+        made); a string saying why there are none where the function or the range reads
+        a value that varies."""
+        varying = (f"{type(self).__name__}: its function or its range reads a value that varies, so its points "
+                   "are not numbers in Python: read a point of it as axes.i2gp(x, graph), which follows the value")
+        if self._ranged():
+            return varying
+        calc = VMobject()
+        times = self._boundary_times()
+        for t1, t2 in zip(times[0::2], times[1::2], strict=True):
+            step = abs(self.t_step) if t2 >= t1 else -abs(self.t_step)  # along the range's direction
+            t_range = np.array([*self.scaling.function(np.arange(t1, t2, step)), self.scaling.function(t2)])
+            if self.use_vectorized:
+                x, y, z = self.function(t_range)
+                if contains_expr((x, y, z)):
+                    return varying
+                if not isinstance(z, np.ndarray):
+                    z = np.zeros_like(x)
+                points = np.stack([x, y, z], axis=1)
+            else:
+                points = [self.function(t) for t in t_range]
+                if any(contains_expr(p) for p in points):
+                    return varying
+                points = np.array(points, dtype=float)
+            calc.start_new_path(points[0])
+            calc.add_points_as_corners(points[1:])
+        if self.use_smoothing:
+            calc.make_smooth()
+        return np.array(calc.points, dtype=float)
+
+    def _varies(self) -> bool:
+        """Whether the function or the range reads a value that varies (no constant points)."""
+        return isinstance(self._manim_points, str)
+
     def _construction_points(self) -> np.ndarray:
-        """Manim's `generate_points`, in the node's coordinates (where the curve is when made)."""
-        if self._manim_points is None:
-            calc = VMobject()
-            times = self._boundary_times()
-            for t1, t2 in zip(times[0::2], times[1::2], strict=True):
-                t_range = np.array([*self.scaling.function(np.arange(t1, t2, self.t_step)),
-                                    self.scaling.function(t2)])
-                if self.use_vectorized:
-                    x, y, z = self.function(t_range)
-                    if not isinstance(z, np.ndarray):
-                        z = np.zeros_like(x)
-                    points = np.stack([x, y, z], axis=1)
-                else:
-                    points = [self.function(t) for t in t_range]
-                    if any(contains_expr(p) for p in points):
-                        raise TypeError(f"{type(self).__name__}: its function reads a value that varies, so its "
-                                        "points are not numbers in Python: read a point of it as axes.i2gp(x, graph), "
-                                        "which follows the value")
-                    points = np.array(points, dtype=float)
-                calc.start_new_path(points[0])
-                calc.add_points_as_corners(points[1:])
-            if self.use_smoothing:
-                calc.make_smooth()
-            self._manim_points = np.array(calc.points, dtype=float)
+        if isinstance(self._manim_points, str):
+            raise TypeError(self._manim_points)
         return self._manim_points
 
     def _point_groups(self, anchors: bool) -> list:
         pts = self._construction_points()
         if len(pts) == 0:
             return []
-        if anchors:
-            pts = np.append(pts[::4], pts[-1:], 0)
+        if anchors and len(pts) > 1:  # each cubic's two anchors, as a VMobject's (vmobject.py _anchor_array)
+            pts = np.stack([pts[0::4], pts[3::4]], axis=1).reshape(-1, 3)
         return frame_of(self).map_groups([(pts, (None, None, None))])
 
     def _affine_own(self, func, L, about) -> None:
@@ -181,12 +221,8 @@ class ParametricFunction(Mobject):
 
     @property
     def points(self) -> np.ndarray:
-        """Manim's control points, where the curve now is."""
-        (pts, off), = self._point_groups(False) or [(np.zeros((0, 3)), (None,) * 3)]
-        if any(o is not None for o in off):
-            from palladion.mobject.values import point as make_point
-            return np.array([make_point([p[i] + (off[i] or 0.0) for i in range(3)]) for p in pts], dtype=object)
-        return pts
+        """Manim's control points, where the curve now is (its owners' transforms applied)."""
+        return self._own_points()
 
     @points.setter
     def points(self, value) -> None:
