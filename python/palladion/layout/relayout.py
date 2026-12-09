@@ -48,7 +48,8 @@ import weakref
 from palladion.core.nodes import layout_members
 from palladion.mobject import manim_math as mm
 from palladion.mobject.handle import Mobject
-from palladion.mobject.membership import held
+from palladion.mobject.handle import family_nodes
+from palladion.mobject.membership import held, owner_of
 
 from . import members as _members
 from .measure import flowing
@@ -135,42 +136,52 @@ def check_items(container, name: str, call: str, also=()) -> None:
     if name not in _INDEXED:
         return
     for m in (*container.submobjects, *also):
-        if m.node is None:
+        if _several(m):
+            what = "has no node of its own" if m.node is None else "does not own its members"
             raise ValueError(
-                f"{call}: {m!r}, a member of {_members.label(container)}, has no node of its own, so each of its "
-                "members is an item of the container and an index or an order over the members is not one over the "
-                "items: pass its members to the container directly, or put them in a nested Flex or Grid, which is "
-                "one item")
+                f"{call}: {m!r}, a member of {_members.label(container)}, {what}, so each of its members is an item "
+                "of the container and an index or an order over the members is not one over the items: pass its "
+                "members to the container directly, or put them in a nested Flex or Grid, which is one item")
+
+
+def _several(m) -> bool:
+    """Whether a member stands for items other than itself, by the membership's own walk
+    (`family_nodes`: through a collection with no node, and through a handle whose node
+    does not own its members)."""
+    return m.node is None or len(family_nodes([m], "a container's member")) > 1
 
 
 def check_held(container, name: str, call: str, xs) -> None:
     """Refuses a call that adds or removes members (`add`, `add_to_back`, `insert`,
-    `remove`) naming an item the container holds through a member with no node of its own:
-    naming it is not one edit of the members (Manim's would add it a second time, or remove
-    nothing), where a pose would move the item itself."""
+    `remove`) naming an item the container holds through another member (one with no node
+    of its own, or one that does not own its members): naming it is not one edit of the
+    members (Manim's would add it a second time, or remove nothing), where a pose would
+    move the item itself. Refuses a join of an item that a container inside this one owns:
+    the tree keeps it there, so it would not become this container's item."""
     if name not in (*_JOINING, "remove"):
         return
     for x in xs:
-        through = next((m for m in container.submobjects if m.node is None and _holds(m, x)), None)
+        if not isinstance(x, Mobject) or x.node is None:
+            continue
+        through = next((m for m in container.submobjects
+                        if m is not x and any(n is x.node for n in family_nodes([m], call))), None)
         if through is not None:
             raise ValueError(
-                f"{call}: {_members.label(x)} is an item of {_members.label(container)} through {through!r}, a member "
-                "with no node of its own, so adding or removing it by name is not one edit of the members: pass that "
-                "member's members to the container directly, or put them in a nested Flex or Grid, which is one item")
-
-
-def _holds(group, x) -> bool:
-    """Whether `x` is a member of `group` (a collection with no node of its own) or of one
-    nested in it, walking through such collections only: a member with a node of its own
-    (a container, a path) holds its members itself."""
-    stack = [group]
-    while stack:
-        for m in stack.pop().submobjects:
-            if m is x:
-                return True
-            if m.node is None:
-                stack.append(m)
-    return False
+                f"{call}: {_members.label(x)} is an item of {_members.label(container)} through {through!r}, whose "
+                "members are items of the container one by one, so adding or removing it by name is not one edit of "
+                "the members: pass that member's members to the container directly, or put them in a nested Flex or "
+                "Grid, which is one item")
+        if name in _JOINING and not any(x is h for h in held(container)):
+            inside = next((m for m in container.submobjects if m is not x and any(h is x for h in m.get_family())),
+                          None)
+            if inside is not None:
+                owner = owner_of(x) or inside
+                raise ValueError(
+                    f"{call}: {_members.label(x)} is an item of {_members.label(owner)}, inside "
+                    f"{_members.label(container)}, and stays that container's, so the join would not make it an item "
+                    f"of {_members.label(container)}: take it out of {_members.label(owner)} first "
+                    f"(`{_members.var(owner)}.remove(...)`), or write the change on that container "
+                    f"(`{_members.var(owner)}.animate...`)")
 
 
 def no_item(call: str, container) -> TypeError:
@@ -346,9 +357,11 @@ def adopt(container, calls):
     joining call names, and that is not already one of the container's items, an item of
     the container for the whole scene, out of the flow on the base (the pose puts it in).
     Refuses before changing anything. Returns the undo of what it wrote on the items (None
-    when it adopted nothing), which V3's builder keeps and runs if the compile after this
-    hand-over fails: each adopted item gets back the item members it had before. It lives
-    with the builder, so a nested compile sharing the container cannot disturb it."""
+    when it adopted nothing), which V3's builder keeps until the compile after this
+    hand-over ends: it drops it when the compile succeeds, and runs it once, after restoring
+    the members, when it fails (a nested compile sharing the container runs its own). Each
+    adopted item gets back the item members it had before, if it is under the parent it
+    had then."""
     new: list = []
     known: dict[int, tuple] = {}  # id -> (handle, in the flow), where the chain says so
     writes: list = []  # (the call's keywords, their checked form)
@@ -378,24 +391,29 @@ def adopt(container, calls):
         kwargs.update(checked)
     if not new:
         return None
-    had = [(weakref.ref(m), None if m.node.layout_item is None else dict(m.node.layout_item)) for m in new]
+    had = [(weakref.ref(m), None if m.node.layout_item is None else dict(m.node.layout_item),
+            None if m.node.parent is None else weakref.ref(m.node.parent)) for m in new]
     try:  # the writes on the items come last; one that fails undoes those made before it
         container.add(*new)
         for m in new:
             m.node.set_layout_item(in_flow=False)
     except BaseException:
-        _restore(had, detached_only=False)
+        _restore(had, after_undo=False)
         raise
-    return lambda: _restore(had, detached_only=True)
+    return lambda: _restore(had, after_undo=True)
 
 
-def _restore(had: list, *, detached_only: bool) -> None:
+def _restore(had: list, *, after_undo: bool) -> None:
     """Gives each adopted item still alive the item members its node had before the
-    adoption touched it; after V3's undo (`detached_only`), only an item the undo detached,
-    not one attached again since."""
-    for ref, members in had:
+    adoption touched it; after V3's undo, only an item under the parent it had then (none
+    when it was detached; its owner when it never left it), not one attached elsewhere
+    since."""
+    for ref, members, parent in had:
         m = ref()
-        if m is not None and m.node is not None and not (detached_only and m.node.parent is not None):
+        if m is None or m.node is None:
+            continue
+        was = None if parent is None else parent()
+        if not after_undo or m.node.parent is was:
             m.node.layout_item = members
 
 

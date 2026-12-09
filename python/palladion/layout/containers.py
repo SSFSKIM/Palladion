@@ -22,13 +22,15 @@ methods act on the flow (`relayout.Flow`, the one model a pose uses too): `inser
 counts the items in the flow; `reorder`, `sort`, `invert` and `shuffle` permute the items
 in the flow and leave one out of it at its index among the members, where `in_flow=True`
 finds it again; `add`, `add_to_back` and `insert` put their items in the flow. A named
-limit: while the container holds a member with no node of its own (a `VGroup`), each of
-whose members is an item, `insert`, `reorder`, `sort`, `invert` and `shuffle` are refused,
-on the base and on `.animate`, since an index or an order over the members is not one over
-the items; so is `add`, `add_to_back` or `remove` naming an item held through such a member,
-since naming it is not one edit of the members (Manim's would add it a second time, or
-remove nothing): pass that member's members to the container directly, or put them in a
-nested `Flex` or `Grid`, which is one item. Named differences from Manim: `shuffle` takes
+limit: while the container holds a member whose members are items one by one (one with no
+node of its own, a `VGroup`, or a path holding parts, which does not own its members),
+`insert`, `reorder`, `sort`, `invert` and `shuffle` are refused, on the base and on
+`.animate`, since an index or an order over the members is not one over the items; so is
+`add`, `add_to_back` or `remove` naming an item held through such a member, since naming it
+is not one edit of the members (Manim's would add it a second time, or remove nothing):
+pass that member's members to the container directly, or put them in a nested `Flex` or
+`Grid`, which is one item. A join of an item that a container inside this one owns is
+refused too: the tree keeps it there. Named differences from Manim: `shuffle` takes
 a seed, default 0, so every build gives the same order where Manim draws a new one each
 run; and `sort`'s key runs once, in Python, on base values (the default reads each item's
 centre from the finished layout), on the base and on `.animate` alike.

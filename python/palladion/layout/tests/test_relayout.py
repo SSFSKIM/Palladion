@@ -815,6 +815,88 @@ def test_an_item_of_a_container_nested_in_a_group_is_no_item_held_through_it() -
         s.to_wire()
 
 
+def _nested():
+    x = rect(key="x")
+    x.node.set_layout_item(grow=1.0)
+    inner = Flex(x, rect(key="y"), key="inner")
+    return x, inner, Flex(inner, rect(key="a"), key="outer")
+
+
+def test_a_join_of_an_item_a_nested_container_owns_is_refused_and_leaves_it_there() -> None:
+    """`outer.add(x)` where `x` is an item of `inner`, inside `outer`: the tree keeps `x`
+    under `inner`, so the join would not make it an item of `outer`. Refused before
+    anything is written, on the base and on `.animate`, naming where it is."""
+    message = r"VMobject 'x' is an item of Flex 'inner', inside Flex 'outer'.*inner\.remove\(\.\.\.\).*inner\.animate"
+    x, inner, outer = _nested()
+    with pytest.raises(ValueError, match=message):
+        outer.add(x)
+    assert outer.submobjects[0] is inner and len(outer.submobjects) == 2 and x.node.layout_item == {"grow": 1.0}
+    x, inner, outer = _nested()
+    s = TL.Scene(fps=30)
+    s.add(outer)
+    s.timeline = TL.Sequential(outer.animate.add(x))
+    with pytest.raises(ValueError, match=message):
+        s.to_wire()
+    assert len(outer.submobjects) == 2 and x.node.parent is inner.node and x.node.layout_item == {"grow": 1.0}
+    s.timeline = TL.Sequential(outer.animate.layout(gap=0.5))
+    assert Package(s.to_wire()).flow("inner") == ["x", "y"]  # in its owner's flow, as it was
+
+
+def test_an_undone_adoption_restores_an_item_that_never_left_its_owner(monkeypatch) -> None:
+    """The undo tells the parent an item had from one it was attached to since: an item
+    the adoption wrote on that stayed under its original owner is restored too."""
+    from palladion.layout import relayout
+
+    monkeypatch.setattr(relayout, "check_held", lambda *a: None)  # to reach the undo with such an item
+    x, inner, outer = _nested()
+    s = TL.Scene(fps=30)
+    s.add(outer)
+    s.timeline = TL.Sequential(outer.animate.add(x))
+    with pytest.raises(ValueError, match="not an item of Flex 'outer'"):
+        s.to_wire()
+    assert x.node.parent is inner.node and x.node.layout_item == {"grow": 1.0}
+
+
+def _path_with_a_part():
+    part = rect(key="c")
+    path = rect(key="p")
+    path.add(part)  # a path does not own its members: both are items of a container
+    return path, part
+
+
+def _in_a_vgroup(path):
+    from palladion.mobject import VGroup
+
+    return VGroup(path)
+
+
+@pytest.mark.parametrize("wrap", [lambda path: path, _in_a_vgroup], ids=["a path with a part", "in a VGroup"])
+@pytest.mark.parametrize("chain", [lambda row, c: row.remove(c), lambda row, c: row.add(c)], ids=["remove", "add"])
+def test_a_part_of_a_member_that_does_not_own_its_members_is_named_as_one_held_through_it(wrap, chain) -> None:
+    """The walk is the membership's own (`family_nodes`): through a collection with no
+    node, and through a handle with a node that does not own its members."""
+    path, part = _path_with_a_part()
+    member = wrap(path)
+    row = Flex(member, rect(key="q"), key="row")
+    message = r"VMobject 'c' is an item of Flex 'row' through .*one by one"
+    with pytest.raises(ValueError, match=message):
+        chain(row, part)
+    assert row.submobjects[0] is member and len(row.submobjects) == 2
+    s = TL.Scene(fps=30)
+    s.add(row)
+    s.timeline = TL.Sequential(chain(row.animate, part))
+    with pytest.raises(ValueError, match=message):
+        s.to_wire()
+    assert part.node.layout_item is None
+
+
+def test_an_index_is_refused_while_a_member_does_not_own_its_members() -> None:
+    path, part = _path_with_a_part()
+    row = Flex(path, rect(key="q"), key="row")
+    with pytest.raises(ValueError, match=r"VMobject key='p'.*does not own its members.*not one over the items"):
+        row.invert()
+
+
 def test_a_value_changed_after_the_hand_over_is_not_read_again() -> None:
     gap = np.array([0.5])
     row = Flex(*keyed("a", "b"), key="row")
