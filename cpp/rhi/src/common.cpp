@@ -513,13 +513,14 @@ Dependency releaseTables(std::span<BindGroup* const> groups, uint32_t shaderStag
         const uint32_t unsynced = shaderStages & ~tableCovered(*x, cmd.get());
         if (!unsynced) continue;
         if (!cmd) cmd = std::make_shared<TableSettle>();
-        // Bounded: past it the oldest is forgotten, which only delays the confirmation (a later settling of the
-        // same table confirms it as well). Frames in flight keep it to a few.
+        // Bounded: when full, the record just before the newest is forgotten. The oldest is kept, as its outcome is
+        // known first, so the stage is confirmed then however far the outcomes lag (one that failed is dropped and
+        // the next oldest takes over); the newest is kept for its own command buffer's coverage.
         constexpr size_t kPendingSettlings = 8;
         for (uint32_t i = 0; i < std::size(x->tableSettle); ++i)
             if (unsynced >> i & 1) {
                 auto& pending = x->tableSettle[i];
-                if (pending.size() == kPendingSettlings) pending.erase(pending.begin());
+                if (pending.size() == kPendingSettlings) pending.pop_back();  // the newest so far, before this one
                 pending.push_back(cmd);
             }
         for (const GroupResource& r : x->resources) {

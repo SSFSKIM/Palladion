@@ -1582,26 +1582,29 @@ TEST(SyncTables, AMetalTableSettledByASubmissionNotYetSucceededIsDeclaredAgain) 
 
 TEST(SyncTables, APipelineAheadOfTheOutcomesConfirmsTheFirstSuccess) {
     // Metal: compute writes the table's buffer; then submission after submission reads it through the table, the host
-    // seeing each complete (and succeed) two submissions behind. The first readers declare the table (no settling is
-    // known to have succeeded); once the first settling is, no later reader declares it again, though the latest
-    // settling is still pending then.
-    Recording r(kMetal, 0);
-    r.begin(false);
-    r.computeWrite(1);
-    r.submit();
-    std::vector<int> events;  // the readers' submissions
-    std::vector<bool> declared;
-    for (int k = 0; k < 6; ++k) {
-        if (k >= 2) r.observe(events[k - 2]);
+    // seeing each complete (and succeed) `lag` submissions behind. The first `lag` readers declare the table (no
+    // settling is known to have succeeded); once the first settling is, no later reader declares it again, though the
+    // latest are still pending then. A lag beyond the pending settlings kept (eight) included: the oldest is kept.
+    for (const auto [readers, lag] : {std::pair{6, 2}, std::pair{12, 10}}) {
+        Recording r(kMetal, 0);
         r.begin(false);
-        r.tableRead(true);
-        declared.push_back(r.tableDeclared);
+        r.computeWrite(1);
         r.submit();
-        events.push_back(int(r.recorded().events.size()) - 1);
+        std::vector<int> events;  // the readers' submissions
+        std::vector<bool> declared, want;
+        for (int k = 0; k < readers; ++k) {
+            if (k >= lag) r.observe(events[k - lag]);
+            r.begin(false);
+            r.tableRead(true);
+            declared.push_back(r.tableDeclared);
+            want.push_back(k < lag);
+            r.submit();
+            events.push_back(int(r.recorded().events.size()) - 1);
+        }
+        EXPECT_EQ(declared, want) << "outcomes " << lag << " behind";
+        const std::vector<sc::Violation> v = sc::check(r.recorded());
+        EXPECT_TRUE(v.empty()) << (v.empty() ? "" : v[0].what) << "\n" << sc::describe(r.recorded());
     }
-    EXPECT_EQ(declared, (std::vector<bool>{true, true, false, false, false, false}));
-    const std::vector<sc::Violation> v = sc::check(r.recorded());
-    EXPECT_TRUE(v.empty()) << (v.empty() ? "" : v[0].what) << "\n" << sc::describe(r.recorded());
 }
 
 TEST(SyncTransitions, KsFrameCycleIsOrderedWithOrWithoutWorkBetweenItsChanges) {
