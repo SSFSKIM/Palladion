@@ -153,6 +153,23 @@ struct EvaluatedScene {
 /// paragraph above).
 enum class InstantState { LeftLimit, StepsApplied };
 
+/// How SceneEvaluator::create takes a package.
+struct EvaluatorOptions {
+  /// For a build stage that runs before the spring bake (the layout stage), never for
+  /// a package that is rendered. A Spring clip without its bake is then accepted at
+  /// creation instead of refused (PACKAGE_INVALID), and each query whose result its
+  /// value can reach (reads.h NodeReach: the nodes queried, their ancestors and what
+  /// their values read) refuses it as BAKE_INPUT_UNAVAILABLE, naming the chain of
+  /// nodes from the query to the spring: `snapshot` (its draws, camera, lights and
+  /// cards), `bakes_available` (the nodes named), and `evaluate_in` (every node, which
+  /// reports each such spring). Nothing stands in for the missing bake: wherever the
+  /// spring would set its property the value is NaN in every component, and so is
+  /// whatever reaches it, in `evaluate` (which reports nothing) and in `evaluate_in`;
+  /// a caller of `evaluate` asks `bakes_available` for the nodes it reads before it
+  /// trusts their values.
+  bool defer_missing_bakes = false;
+};
+
 class SceneEvaluator {
  public:
   /// Prepares a built package: verifies it in full unless `package.verified` says
@@ -163,7 +180,7 @@ class SceneEvaluator {
   /// PACKAGE_INVALID, or EVAL_UNSUPPORTED for content evaluation does not support yet,
   /// and returns nothing on error. `package` and its bytes must outlive the evaluator.
   static std::optional<SceneEvaluator> create(const ir::Container& package, ir::Diagnostics& diagnostics,
-                                              std::span<const double> inputs = {});
+                                              std::span<const double> inputs = {}, EvaluatorOptions options = {});
   SceneEvaluator(SceneEvaluator&&) noexcept;
   SceneEvaluator& operator=(SceneEvaluator&&) noexcept;
   ~SceneEvaluator();
@@ -174,6 +191,8 @@ class SceneEvaluator {
   std::span<const double> inputs() const;
 
   /// The scene at `flicks`: S3, what a frame shows (the track-semantics paragraph above).
+  /// Under EvaluatorOptions::defer_missing_bakes, a node that reaches a Spring without
+  /// its bake holds NaN where that spring's value reaches it: check `bakes_available`.
   EvaluatedScene evaluate(std::int64_t flicks) const;
 
   /// The scene at `t` in S1 (LeftLimit) or S2 (StepsApplied), the states of an
@@ -189,6 +208,12 @@ class SceneEvaluator {
   /// two. Nothing is added for a property this state does not hold that way. The
   /// caller refuses what depends on a property reported.
   EvaluatedScene evaluate_in(std::int64_t t, InstantState state, ir::Diagnostics& diagnostics) const;
+
+  /// Whether the state of each of `nodes` (in range) can be evaluated: for each Spring
+  /// without a bake that one of them reaches (only under
+  /// EvaluatorOptions::defer_missing_bakes), adds BAKE_INPUT_UNAVAILABLE naming the
+  /// chain from one of them to the spring's node, and the spring. True when none does.
+  bool bakes_available(std::span<const std::uint32_t> nodes, ir::Diagnostics& diagnostics) const;
 
   /// The times of a frame's shutter steps: step s of n opens at
   /// frame_start(frame) + floor(s * frame length / n), so the steps spread evenly

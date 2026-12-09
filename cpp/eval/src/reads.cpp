@@ -551,6 +551,34 @@ std::optional<std::vector<std::uint32_t>> NodeReach::reached(std::uint32_t node,
   return out;
 }
 
+std::vector<std::uint32_t> NodeReach::chain(std::span<const std::uint32_t> from, std::uint32_t target) const {
+  // Breadth first from every node of `from` at once, each node's first visitor kept.
+  constexpr std::uint32_t kUnseen = 0xFFFFFFFFu, kStart = 0xFFFFFFFEu;
+  std::vector<std::uint32_t> by(parent_.size(), kUnseen);
+  std::vector<std::uint32_t> queue;
+  for (std::uint32_t n : from)
+    if (by[n] == kUnseen) {
+      by[n] = kStart;
+      queue.push_back(n);
+    }
+  for (std::size_t k = 0; k < queue.size() && by[target] == kUnseen; ++k) {
+    const std::uint32_t m = queue[k];
+    auto visit = [&](std::uint32_t x) {
+      if (by[x] != kUnseen) return;
+      by[x] = m;
+      queue.push_back(x);
+    };
+    if (parent_[m] >= 0) visit(std::uint32_t(parent_[m]));
+    if (!targets_.empty())
+      for (std::uint32_t x : targets_[m]) visit(x);
+  }
+  std::vector<std::uint32_t> out;
+  if (by[target] == kUnseen) return out;
+  for (std::uint32_t x = target; x != kStart; x = by[x]) out.push_back(x);
+  std::reverse(out.begin(), out.end());
+  return out;
+}
+
 std::array<double, 6> subtree_box(std::uint32_t node, bool anchors, const EvaluatedScene& scene,
                                   std::span<const std::vector<std::uint32_t>> children,
                                   const std::function<std::optional<LocalPath>(std::uint32_t)>& path) {

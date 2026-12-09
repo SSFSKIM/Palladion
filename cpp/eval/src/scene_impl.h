@@ -222,6 +222,23 @@ struct SceneEvaluator::Impl {
   std::array<bool, kPropertyCount> active{};               // properties evaluation computes (scene.cpp)
   EvaluatedNode blank;  // every property at its unset value: the start of each evaluated node
 
+  // Springs without their bake, accepted under EvaluatorOptions::defer_missing_bakes:
+  // each one's node, property, track and clip, the NaN bakes in their place (one
+  // sample), and what reaches what; the nodes a snapshot reads (its draws, camera,
+  // lights and cards). Empty when every spring has its bake.
+  bool defer_missing_bakes = false;
+  struct Unbaked {
+    std::uint32_t node = 0, track = 0, clip = 0;
+    S::PropertyId property = S::PropertyId::Translation;
+  };
+  std::vector<Unbaked> unbaked;
+  std::vector<std::vector<std::uint8_t>> nan_bakes;
+  std::optional<NodeReach> reach;
+  std::vector<std::uint32_t> snapshot_nodes;
+  /// For each unbaked spring one of `from` reaches, BAKE_INPUT_UNAVAILABLE naming the
+  /// chain; true when none does.
+  bool missing_bakes(std::span<const std::uint32_t> from, ir::Diagnostics& diagnostics) const;
+
   // Reads (C3 AD6, reads.h): the steps in order, what each read reads, and which
   // reads share a box (one subtree walk serves them all).
   struct ReadEntry {

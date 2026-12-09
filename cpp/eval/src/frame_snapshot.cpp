@@ -610,6 +610,8 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
                     "frame " + std::to_string(frame) + " is outside the Flicks range: its span does not fit in int64");
     return std::nullopt;
   }
+  // A spring without its bake that the frame reaches (EvaluatorOptions::defer_missing_bakes).
+  if (!impl_->unbaked.empty() && !impl_->missing_bakes(impl_->snapshot_nodes, diagnostics)) return std::nullopt;
   const std::vector<std::int64_t> times = step_times(frame, shutter_steps);
   const bool fast = g_static_path.load(std::memory_order_relaxed);
   Realized r = realize(*impl_, times, !fast);

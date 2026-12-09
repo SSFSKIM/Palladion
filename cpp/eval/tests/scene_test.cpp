@@ -470,6 +470,99 @@ TEST(SceneEvaluation, MalformedTravelsAreRefused) {
       << reads;
 }
 
+// ------------------------------------------------------------------ a spring not baked yet
+
+/// A scene of two squares, one tweened, then (with `tracker`) a Tracker whose Value
+/// follows a spring, last; `read` makes the second square's x read it. Built with the
+/// spring's bake removed: a package between the layout stage and the spring bake.
+std::unique_ptr<Built> unbaked_spring(bool tracker, bool read) {
+  Package s;
+  const auto iv = s.frames(12);
+  s.t().root = iv;
+  const auto a = s.path(0, unit_square());
+  s.tween(a, P::Translation, iv, constant({0, 0, 0}), constant({1, 0, 0}));
+  const auto b = s.path(0, unit_square());
+  if (read) {
+    auto r = std::make_unique<S::ReadT>();
+    r->node = b + 1;  // the tracker
+    r->channel = S::ReadChannel::Property;
+    r->property = P::Value;
+    s.pkg->composition->reads.push_back(std::move(r));
+    s.base(b, P::Translation, expr({s.b.read(0).id, s.b.constant(0).id, s.b.constant(0).id}));
+  } else {
+    s.base(b, P::Translation, constant({0, 2, 0}));
+  }
+  if (tracker) {
+    S::NodeKindUnion k;
+    k.Set(S::TrackerT{});
+    const auto t = s.add(std::move(k), 0, "Tracker");
+    s.base(t, P::Value, constant({0, 0}));
+    s.spring(t, P::Value, iv, constant({1, 0}), 120, 22);
+  }
+  return build(s, [](ir::PackageBuild& pb) { pb.object().baked->tracks.clear(); });
+}
+
+std::optional<SceneEvaluator> deferred(const Built& b) {
+  ir::Diagnostics d;
+  auto e = SceneEvaluator::create(*b.container, d, {}, EvaluatorOptions{.defer_missing_bakes = true});
+  EXPECT_TRUE(e) << messages(d);
+  return e;
+}
+
+TEST(SceneEvaluation, AMissingSpringBakeIsRefusedAtCreationByDefault) {
+  auto b = unbaked_spring(true, false);
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  EXPECT_FALSE(SceneEvaluator::create(*b->container, d, {}));
+  EXPECT_NE(messages(d).find("the Spring has no bake"), std::string::npos) << messages(d);
+}
+
+TEST(SceneEvaluation, AQueryReachingASpringNotBakedYetIsRefusedNamingTheChain) {
+  auto b = unbaked_spring(true, true);
+  ASSERT_TRUE(b);
+  auto e = deferred(*b);
+  ASSERT_TRUE(e);
+  const std::string chain =
+      "BAKE_INPUT_UNAVAILABLE: Path (node 2) reaches a value not baked yet, through Path (node 2) -> Tracker "
+      "(node 3): Tracker (node 3).value follows a Spring (Composition.tracks[1] clip 0) that is not baked yet: "
+      "springs are baked after this stage\n";
+  ir::Diagnostics d;
+  EXPECT_FALSE(e->snapshot(3, 1, d));
+  EXPECT_EQ(messages(d), chain);
+  ir::Diagnostics q;
+  const std::uint32_t reader[] = {2}, other[] = {1};
+  EXPECT_FALSE(e->bakes_available(reader, q));
+  EXPECT_EQ(messages(q), chain);
+  ir::Diagnostics none;
+  EXPECT_TRUE(e->bakes_available(other, none));
+  EXPECT_TRUE(none.items().empty());
+  // Nothing stands in for the bake: what reaches it is NaN, the rest is evaluated.
+  const EvaluatedScene sc = e->evaluate(3 * kFlicksPerSecond / 60);
+  EXPECT_TRUE(std::isnan(sc.nodes[2].world[12]));
+  EXPECT_EQ(sc.nodes[1].world[12], 0.25);
+  // evaluate_in holds every node: it reports the spring, on its own node.
+  ir::Diagnostics in;
+  (void)e->evaluate_in(0, InstantState::StepsApplied, in);
+  EXPECT_EQ(messages(in),
+            "BAKE_INPUT_UNAVAILABLE: Tracker (node 3).value follows a Spring (Composition.tracks[1] clip 0) that is "
+            "not baked yet: springs are baked after this stage\n");
+}
+
+TEST(SceneEvaluation, AFrameNotReachingASpringNotBakedYetIsTheFrameWithoutIt) {
+  auto with = unbaked_spring(true, false), without = unbaked_spring(false, false);
+  ASSERT_TRUE(with && without);
+  auto e = deferred(*with), f = deferred(*without);
+  ASSERT_TRUE(e && f);
+  for (std::uint32_t steps : {1u, 4u})
+    for (std::int64_t frame = 0; frame < 14; ++frame) {
+      ir::Diagnostics d;
+      const auto got = e->snapshot(frame, steps, d);
+      ASSERT_TRUE(got) << messages(d);
+      EXPECT_TRUE(d.items().empty()) << messages(d);
+      EXPECT_EQ(*got, snapshot_of(*f, frame, steps)) << frame << " " << steps;
+    }
+}
+
 TEST(SceneEvaluation, RotationTweensFollowTheShortestArcAtUnitLength) {
   // a: identity -> a half turn about Z, linear. b: a quarter turn about X from the
   // negated identity (the same rotation), so the shortest arc is the quarter turn.

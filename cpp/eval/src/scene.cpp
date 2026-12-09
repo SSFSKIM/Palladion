@@ -647,6 +647,17 @@ bool Preparer::run(std::span<const double> inputs) {
     }
   }
   if (!tracks()) return false;
+  if (!e_.unbaked.empty()) {
+    e_.reach = NodeReach::of(pkg, d_);
+    if (!e_.reach) return false;
+    for (std::uint32_t i = 0; i < count; ++i) {
+      const S::NodeKind k = e_.nodes[i].kind;
+      if ((k != S::NodeKind::Group && k != S::NodeKind::FlexContainer && k != S::NodeKind::GridContainer &&
+           k != S::NodeKind::Tracker) ||
+          e_.nodes[i].card == std::int32_t(i))
+        e_.snapshot_nodes.push_back(i);
+    }
+  }
 
   // Reads (C3 AD6): the order of evaluation's steps, and what each read reads.
   auto graph = read_graph(pkg, e_.graph, d_);
@@ -1107,12 +1118,24 @@ bool Preparer::tracks() {
         }
         case S::ClipContent::Spring: {
           auto it = bakes_.find({t, c});
-          if (it == bakes_.end())
+          if (it != bakes_.end()) {
+            if (it->second->dims() != out.components)
+              return invalid(what + ": its bake's dimensions", std::int32_t(tr.node()));
+            ce.baked = it->second;
+          } else if (e_.defer_missing_bakes) {
+            // Nothing stands in for the bake (EvaluatorOptions): NaN, refused where reached.
+            const std::vector<double> nan(out.components, std::numeric_limits<double>::quiet_NaN()),
+                zero(out.components, 0.0);
+            flatbuffers::FlatBufferBuilder fbb;
+            fbb.ForceDefaults(true);
+            fbb.Finish(S::CreateBakedTrackDataDirect(fbb, 1, out.components, &nan, &zero));
+            e_.nan_bakes.emplace_back(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+            ce.baked = flatbuffers::GetRoot<S::BakedTrackData>(e_.nan_bakes.back().data());
+            e_.unbaked.push_back({tr.node(), t, c, tr.property()});
+          } else {
             return invalid(what + ": the Spring has no bake; the package skipped the bake stage",
                            std::int32_t(tr.node()));
-          if (it->second->dims() != out.components)
-            return invalid(what + ": its bake's dimensions", std::int32_t(tr.node()));
-          ce.baked = it->second;
+          }
           auto r = resolved_.find({t, c});
           preds[c] = r == resolved_.end() ? -1 : r->second;
           break;
@@ -1589,9 +1612,10 @@ SceneEvaluator& SceneEvaluator::operator=(SceneEvaluator&&) noexcept = default;
 SceneEvaluator::~SceneEvaluator() = default;
 
 std::optional<SceneEvaluator> SceneEvaluator::create(const ir::Container& package, ir::Diagnostics& diagnostics,
-                                                     std::span<const double> inputs) {
+                                                     std::span<const double> inputs, EvaluatorOptions options) {
   auto impl = std::make_unique<Impl>();
   impl->container = &package;
+  impl->defer_missing_bakes = options.defer_missing_bakes;
   // Keys name resources by digest, so the bytes evaluated must be the bytes named:
   // a package not yet verified in full is verified here, once.
   if (package.verified != ir::Verify::Full && package.built()) {
@@ -1603,6 +1627,50 @@ std::optional<SceneEvaluator> SceneEvaluator::create(const ir::Container& packag
   impl->pkg = impl->container->package();
   if (!Preparer(*impl, diagnostics).run(inputs)) return std::nullopt;
   return SceneEvaluator(std::move(impl));
+}
+
+bool SceneEvaluator::Impl::missing_bakes(std::span<const std::uint32_t> from, ir::Diagnostics& d) const {
+  const auto* nodes = pkg->composition()->nodes();
+  auto name = [&](std::uint32_t i) {
+    const S::Node& n = *nodes->Get(i);
+    std::string s = n.type_name() ? n.type_name()->str() : "node";
+    if (n.key()) s += "[" + n.key()->str() + "]";
+    return s + " (node " + std::to_string(i) + ")";
+  };
+  bool ok = true;
+  for (const Unbaked& u : unbaked) {
+    const std::vector<std::uint32_t> chain = reach->chain(from, u.node);
+    if (chain.empty()) continue;
+    ok = false;
+    const PropertyInfo* info = property_info(u.property);
+    std::string message = name(u.node) + "." + std::string(info ? info->name : "?") +
+                          " follows a Spring (Composition.tracks[" + std::to_string(u.track) + "] clip " +
+                          std::to_string(u.clip) + ") that is not baked yet: springs are baked after this stage";
+    if (chain.size() > 1) {
+      std::string path;
+      for (std::uint32_t x : chain) path += (path.empty() ? "" : " -> ") + name(x);
+      message = name(chain.front()) + " reaches a value not baked yet, through " + path + ": " + message;
+    }
+    ir::Diagnostic& diag = d.add(ir::code("BAKE_INPUT_UNAVAILABLE"), std::move(message));
+    diag.node_id = nodes->Get(chain.front())->id();
+    const auto* clips = pkg->composition()->tracks()->Get(u.track)->clips();
+    if (const auto* p = clips->Get(u.clip)->provenance()) {
+      if (p->file()) diag.file = p->file()->str();
+      diag.line = p->line();
+    }
+  }
+  return ok;
+}
+
+bool SceneEvaluator::bakes_available(std::span<const std::uint32_t> nodes, ir::Diagnostics& diagnostics) const {
+  const Impl& e = *impl_;
+  for (std::uint32_t n : nodes)
+    if (n >= e.nodes.size()) {
+      diagnostics.add(ir::code("PACKAGE_INVALID"),
+                      "node " + std::to_string(n) + " does not exist (" + std::to_string(e.nodes.size()) + " nodes)");
+      return false;
+    }
+  return e.unbaked.empty() || e.missing_bakes(nodes, diagnostics);
 }
 
 const FrameGrid& SceneEvaluator::grid() const { return impl_->grid; }
@@ -1639,6 +1707,11 @@ EvaluatedScene SceneEvaluator::evaluate_in(std::int64_t t, InstantState state,
       diag.line = p->line();
     }
     diag.time_start = t;
+  }
+  if (!e.unbaked.empty()) {  // every node: each unbaked spring, on its own node
+    std::vector<std::uint32_t> all(e.nodes.size());
+    for (std::uint32_t i = 0; i < all.size(); ++i) all[i] = i;
+    e.missing_bakes(all, diagnostics);
   }
   return e.evaluate(t, activation);
 }

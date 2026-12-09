@@ -127,6 +127,12 @@ class NodeReach {
   /// for a node past the package's node count.
   std::optional<std::vector<std::uint32_t>> reached(std::uint32_t node, ir::Diagnostics& diagnostics) const;
 
+  /// A shortest chain from one of `from` to `target`, `target` last: each node reaches
+  /// the next through what `reached` follows (its parent, or a node its values' reads
+  /// target). Empty when none of `from` reaches `target`; one node when `from` holds it.
+  /// Every node is in range.
+  std::vector<std::uint32_t> chain(std::span<const std::uint32_t> from, std::uint32_t target) const;
+
  private:
   std::vector<std::int32_t> parent_;
   std::vector<std::vector<std::uint32_t>> targets_;  // per node: what its values' reads target; empty without reads
