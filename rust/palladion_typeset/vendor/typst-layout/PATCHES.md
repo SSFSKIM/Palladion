@@ -69,4 +69,19 @@ marked `Palladion:` in the source.
   scale. Typst went from the script glyph straight to the variants. The text-size glyph is
   centred on the current style's axis.
 
+- **`src/math/fragment/glyph.rs`, `src/lib.rs`: a glyph assembly is labelled.** When
+  `assemble` builds a glyph from its parts, `GlyphFragment::into_frame` places the text item
+  that holds the parts in a group labelled `ASSEMBLY_LABEL` (`palladion assembly`, exported
+  from `src/lib.rs`; the space keeps it out of a label literal, so markup cannot label another
+  group so), at the position the item had, so that the library draws the
+  assembly as one mark. Layout and geometry are unchanged.
+
+- **`src/math/fragment/glyph.rs`: the extender count of an assembly.** `assemble` stopped
+  adding extender repeats when `target <= full || repeat >= MAX_REPEATS` (upstream
+  line 701). Once the growable stretch covers the target, `ratio` is under 1 and `full`
+  equals the target in exact arithmetic, but in floating point it can land an ulp short,
+  and the loop then added repeats until rounding went its way (38 repeats of a part where
+  10 suffice). The loop now also stops when `ratio < 1.0`. The assembly's extent is the
+  same; it has fewer, less overlapped parts.
+
 These apply whatever math font is set; Palladion Math is the only one the library links.

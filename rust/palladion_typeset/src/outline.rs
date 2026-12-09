@@ -12,6 +12,16 @@ pub const QUAD: u8 = 2;
 pub const CUBIC: u8 = 3;
 pub const CLOSE: u8 = 4;
 
+/// A path's identity by value: its verbs and the bits of its points.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct ShapeKey(Vec<u8>, Vec<u32>);
+
+impl ShapeKey {
+    pub(crate) fn of(p: &Path) -> Self {
+        ShapeKey(p.verbs.clone(), p.points.iter().map(|v| v.to_bits()).collect())
+    }
+}
+
 /// A path: verbs, and their points as (x, y) pairs, in em with y up.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Path {
@@ -81,6 +91,20 @@ impl Path {
             };
         }
         b.map(|r| [r.x0, r.y0, r.x1, r.y1])
+    }
+
+    /// Paths, each mapped through its affine, as one path: their contours concatenated,
+    /// overlaps kept (not a union).
+    pub(crate) fn concat<'a>(parts: impl IntoIterator<Item = (&'a Path, [f64; 6])>) -> Self {
+        let mut out = Path::default();
+        for (p, [a, b, c, d, e, f]) in parts {
+            out.verbs.extend_from_slice(&p.verbs);
+            for q in p.points.chunks_exact(2) {
+                let (x, y) = (f64::from(q[0]), f64::from(q[1]));
+                out.points.extend([(a * x + c * y + e) as f32, (b * x + d * y + f) as f32]);
+            }
+        }
+        out.finish()
     }
 
     /// The path of a kurbo shape in some coordinate system, mapped through `m`.

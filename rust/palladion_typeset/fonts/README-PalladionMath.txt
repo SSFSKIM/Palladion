@@ -12,10 +12,10 @@ Licence. The original is distributed under the GUST Font License
 or later (LPPL-1.3c.txt), together with GUST's request that derived fonts and
 their files be renamed. This derived work is distributed under the same terms.
 
-Changes (the only ones; make_palladion_math.py makes them reproducibly). Each
-restores a metric of Computer Modern, the fonts classic LaTeX sets mathematics in,
-as TeX reads it: a value of its TFM files (read with tftopl) or a parameter of its
-METAFONT sources.
+Changes (the only ones; make_palladion_math.py makes them reproducibly). Each of
+1-7 restores a metric of Computer Modern, the fonts classic LaTeX sets mathematics
+in, as TeX reads it: a value of its TFM files (read with tftopl) or a parameter of
+its METAFONT sources.
   1. Four constants of the OpenType MATH table are set to the classic TeX values
      of cmsy10's font dimensions at 10 pt, display style, so that subscripts and
      superscripts sit where classic LaTeX puts them:
@@ -111,7 +111,14 @@ METAFONT sources.
      plus CHARIC: Typst takes an extended shape's advance to include its
      italic correction); PalladionMath-metrics.tsv lists them (family
      cmex). The metric is exact, the outline is not cmex7's design.
-  8. The font is renamed, as the GUST Font License requests: family
+  8. The contours of five glyph-assembly parts are reversed: divides.ex,
+     parallel.ex, parallel.tp, uni2980.ex and uni2980.tp (extenders and tops
+     of the stretched |, \mid, \|, \parallel and the triple bar U+2980) wound
+     the other way from the font's other 332 parts. Each glyph fills the
+     same region as before; an assembly drawn as one path, its parts
+     overlapping where they join, now fills the union of its parts under the
+     non-zero rule instead of leaving the overlaps empty.
+  9. The font is renamed, as the GUST Font License requests: family
      "Palladion Math", PostScript name "PalladionMath-Regular", file name
      PalladionMath-Regular.otf (name table records 1-6, 16, 17 and the CFF
      names; none of them names the original or its source, which the

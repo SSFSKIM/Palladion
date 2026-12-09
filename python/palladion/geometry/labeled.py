@@ -25,6 +25,7 @@ from palladion.text import Text
 from palladion.theme.colors import WHITE
 from palladion.theme.constants import DEFAULT_FONT_SIZE
 
+from ._params import classified
 from ._polylabel import polylabel
 from .line import Arrow, Line
 from .polygram import Polygram
@@ -38,6 +39,7 @@ class Label(VGroup):
     """A label (a string, typeset as `MathTex`, or a `MathTex` or `Text`) over a filled
     box and inside a frame, each `buff` wider than it."""
 
+    @classified(targets=("label",), inert=("label_config", "box_config", "frame_config", "key"))
     def __init__(self, label, label_config: dict | None = None, box_config: dict | None = None,
                  frame_config: dict | None = None, *, key: str | None = None, **kwargs) -> None:
         self._key = key
@@ -82,6 +84,12 @@ class LabeledLine(Line):
     """A line with a `Label` centred at `label_position` (0 its start, 1 its end); the
     line's own arguments follow the label's, as in Manim."""
 
+    @classified(
+        expression=("label_position",),
+        targets=("label",),
+        passed=("args",),
+        inert=("label_config", "box_config", "frame_config"),
+    )
     def __init__(self, label, label_position: float = 0.5, label_config: dict | None = None,
                  box_config: dict | None = None, frame_config: dict | None = None, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
@@ -98,6 +106,7 @@ class LabeledArrow(LabeledLine, Arrow):
     """An arrow with a `Label`: the tip is made first, and the label placed along the
     line from its start to the tip's base."""
 
+    @classified(passed=("args",))
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
 
@@ -105,6 +114,14 @@ class LabeledArrow(LabeledLine, Arrow):
 class LabeledPolygram(Polygram):
     """A polygram with a `Label` at its pole of inaccessibility, found to `precision`."""
 
+    @classified(
+        structural={
+            "vertex_groups": "where the label goes (its pole is found by a search)",
+            "precision": "where the label goes (its pole is found by a search)",
+        },
+        targets=("label",),
+        inert=("label_config", "box_config", "frame_config"),
+    )
     def __init__(self, *vertex_groups, label, precision: float = 0.01, label_config: dict | None = None,
                  box_config: dict | None = None, frame_config: dict | None = None, **kwargs) -> None:
         super().__init__(*vertex_groups, **kwargs)
