@@ -199,3 +199,129 @@ def test_two_builds(tmp_path, runtime):  # noqa: F811
     shutil.rmtree(script.with_name("scene.lock"))
     s, _ = narrating(script, store)
     assert runner.run(s, argv, script=script) == runner.EXIT_UNBOUND
+
+
+# ------------------------------------------------- what every build pins (without a daemon)
+
+def two_narrations(script: Path, store: BlobStore, *, extra: bool = True, cue_always: bool = False, tex: bool = False):
+    """`narrating`'s scene, with a second speech request (never materialized) when `extra`, the
+    square cued on the narration whatever its binding when `cue_always`, and an external-TeX
+    equation (refused at the hand-over) when `tex`."""
+    from palladion.tex import MathTex
+
+    s = Scene(fps=30)
+    s.lock_dir, s.blob_store = script.with_name(script.stem + ".lock"), store
+    n = s.narrate("narr/seams", TEXT, key="narration", **SPEC)
+    items = [n]
+    if extra:
+        items.append(s.narrate("narr/extra", "One more line.", key="extra", **SPEC))
+    sq = Square(side_length=1.0, key="sq")
+    if n.bound or cue_always:
+        items.append(FadeIn(sq).at(n.cue("signature")))
+    if tex:
+        s.add(MathTex("x", engine="tex", key="eq"))
+    s.timeline = Parallel(*items)
+    return s, n
+
+
+def ids(out: Path) -> list[str]:
+    return [r["id"] for r in load_manifest(out / "requests.json")["requests"]]
+
+
+def test_a_build_that_stops_unbound_leaves_the_current_manifest(tmp_path, recorder):
+    project(tmp_path)
+    store = BlobStore(tmp_path / "blobs")
+    script = tmp_path / "scene.py"
+    lock(script, entry=standin(store))
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "requests.json").write_text('{"left": "by an earlier run"}')
+    s, n = two_narrations(script, store)
+    assert n.bound
+    assert runner.run(s, ["--out", str(out)], script=script) == runner.EXIT_UNBOUND
+    assert ids(out) == ["narr/seams", "narr/extra"] and report(out)["unbound"] == ["narr/extra"] and not recorder
+
+
+def test_a_second_build_whose_script_dropped_a_request_lists_what_is_left_and_passes(tmp_path, recorder):
+    project(tmp_path)
+    store = BlobStore(tmp_path / "blobs")
+    script = tmp_path / "scene.py"
+    lock(script, entry=standin(store))
+    out = tmp_path / "out"
+    s, _ = two_narrations(script, store)
+    assert runner.run(s, ["--out", str(out)], script=script) == runner.EXIT_UNBOUND
+    first = load_manifest(out / "requests.json")
+    s, _ = two_narrations(script, store, extra=False)
+    assert runner.run(s, ["--out", str(out)], script=script) == runner.EXIT_OK
+    assert ids(out) == ["narr/seams"] and recorder
+    # The drift is the materializer driver's to refuse (orchestrate.py), from these two files.
+    with pytest.raises(Exception, match="SPEECH_REQUEST_DRIFT"):
+        check_speech_drift(speech_requests(first), load_manifest(out / "requests.json"))
+
+
+def test_a_build_that_fails_later_still_leaves_the_current_manifest(tmp_path, recorder):
+    project(tmp_path)
+    store = BlobStore(tmp_path / "blobs")
+    script = tmp_path / "scene.py"
+    lock(script, entry=standin(store))
+    out = tmp_path / "out"
+    s, _ = two_narrations(script, store, extra=False, tex=True)
+    assert runner.run(s, ["--out", str(out)], script=script) == runner.EXIT_ERROR
+    assert ids(out) == ["narr/seams"] and not recorder
+    assert report(out)["diagnostic"]["code"] == "TYPESET_INVALID"
+
+
+def test_a_lock_directory_other_than_the_scripts_own_is_refused(tmp_path, recorder):
+    project(tmp_path)
+    store = BlobStore(tmp_path / "blobs")
+    script = tmp_path / "scene.py"
+    # A valid lock directory of this project and scene name, elsewhere: its entry binds.
+    (tmp_path / "elsewhere").mkdir()
+    foreign = lock(tmp_path / "elsewhere" / "scene.py", entry=standin(store))
+    s = Scene(fps=30)
+    s.lock_dir, s.blob_store = foreign, store
+    n = s.narrate("narr/seams", TEXT, key="narration", **SPEC)
+    assert n.bound
+    s.timeline = Parallel(n)
+    out = tmp_path / "out"
+    assert runner.run(s, ["--out", str(out)], script=script) == runner.EXIT_USAGE
+    error = report(out)["requests_error"]
+    assert "PROJECT_MISMATCH" in error and str(foreign) in error, error
+    assert not recorder and not (out / "requests.json").exists()
+
+
+def test_a_blob_root_that_would_rebind_speech_is_refused_and_changes_nothing(tmp_path, recorder):
+    project(tmp_path)
+    scenes_store, selected = BlobStore(tmp_path / "scene-blobs"), BlobStore(tmp_path / "selected")
+    script = tmp_path / "scene.py"
+    lock(script, entry=standin(selected))
+    out = tmp_path / "out"
+
+    # The audio only in --blob-root's store, after the script saw the narration unbound.
+    s, n = two_narrations(script, scenes_store, extra=False, cue_always=True)
+    status = n.status
+    assert not n.bound and status.status == "LOCK_BLOB_MISSING"
+    assert runner.run(s, ["--out", str(out), "--blob-root", str(selected.root)], script=script) == runner.EXIT_USAGE
+    r = report(out)
+    assert r["blob_root_error"]["ids"] == ["narr/seams"] and "scene.blob_store" in r["blob_root_error"]["message"]
+    assert not n.bound and n.status is status, "the refused run changed the narration"
+    assert not recorder and ids(out) == ["narr/seams"]
+
+    # The same store selected before construction builds.
+    s, n = two_narrations(script, selected, extra=False, cue_always=True)
+    assert n.bound
+    assert runner.run(s, ["--out", str(out), "--blob-root", str(selected.root)], script=script) == runner.EXIT_OK
+    assert len(recorder) == 1
+
+
+def test_a_blob_root_that_changes_no_binding_builds(tmp_path, recorder):
+    project(tmp_path)
+    scenes_store, selected = BlobStore(tmp_path / "scene-blobs"), BlobStore(tmp_path / "selected")
+    script = tmp_path / "scene.py"
+    lock(script, entry=standin(scenes_store))
+    standin(selected)  # the same audio in both stores
+    s, n = two_narrations(script, scenes_store, extra=False)
+    assert n.bound
+    out = tmp_path / "out"
+    assert runner.run(s, ["--out", str(out), "--blob-root", str(selected.root)], script=script) == runner.EXIT_OK
+    assert recorder and "blob_root_error" not in report(out)

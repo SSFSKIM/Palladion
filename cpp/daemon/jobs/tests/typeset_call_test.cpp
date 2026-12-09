@@ -215,24 +215,42 @@ TEST(TypesetCall, ARewriteReplacesOnlyItsNodeAndRefusesWhatTheStageRefuses) {
   EXPECT_EQ(after[1], before[1]);
   EXPECT_EQ(after[2], before[2]);
 
-  // Refused as the stage refuses, naming the node: an item naming no outline, where the node
-  // is written by items; and a node the stage set no text for.
+  // Refused as the stage refuses, naming the node: an item naming no outline, both where the
+  // node is written by items and where it has no Glyph children (its outlines alone); and a node
+  // the stage set no text for. A refusal adds no resource and changes no result.
+  const std::size_t resources = b->resource_count();
+  auto out_of_range = [](const PldTsResults& r, std::vector<PldTsItem>& items) {
+    PldTsContent bad = r.results[0].content;
+    items.assign(bad.items, bad.items + bad.item_count);
+    items.back().outline = std::uint32_t(r.outline_count);  // the earlier items are good
+    bad.items = items.data();
+    return bad;
+  };
   const std::uint32_t items_node = 3;
   const auto ia = detail::typeset_ask(b->view(), items_node);
   ASSERT_TRUE(ia);
   detail::Arena ib;
   ASSERT_EQ(detail::typeset(&ia->request, 1, &ib.r), PLD_TS_OK);
-  PldTsContent bad = ib.r->results[0].content;
-  std::vector<PldTsItem> items(bad.items, bad.items + bad.item_count);
-  items[0].outline = std::uint32_t(ib.r->outline_count);
-  bad.items = items.data();
+  std::vector<PldTsItem> items;
+  ASSERT_GT(ib.r->results[0].content.item_count, 1u);
   ir::Diagnostics refused;
-  EXPECT_FALSE(detail::rewrite_typeset_result(*b, items_node, *ib.r, bad, ia->size, refused));
+  EXPECT_FALSE(detail::rewrite_typeset_result(*b, items_node, *ib.r, out_of_range(*ib.r, items), ia->size, refused));
   ASSERT_EQ(refused.items().size(), 1u);
   EXPECT_NE(et::messages(refused).find("node " + std::to_string(items_node)), std::string::npos)
       << et::messages(refused);
+  EXPECT_EQ(b->resource_count(), resources) << "a refused rewrite added a resource";
+
+  ASSERT_GT(arena.r->results[0].content.item_count, 1u);
+  ir::Diagnostics plain;
+  EXPECT_FALSE(detail::rewrite_typeset_result(*b, 1, *arena.r, out_of_range(*arena.r, items), ask->size, plain));
+  ASSERT_EQ(plain.items().size(), 1u) << "a node without Glyph children skipped the item";
+  EXPECT_NE(et::messages(plain).find("TYPESET_INTERNAL"), std::string::npos) << et::messages(plain);
+  EXPECT_NE(et::messages(plain).find("node 1"), std::string::npos) << et::messages(plain);
+  EXPECT_EQ(b->resource_count(), resources) << "a refused rewrite added a resource";
+
   ir::Diagnostics none;
   EXPECT_FALSE(detail::rewrite_typeset_result(*b, 0, *ib.r, ib.r->results[0].content, 1, none));
   EXPECT_EQ(none.items().size(), 1u);
-  EXPECT_EQ(results()[2], before[2]) << "a refused rewrite changes nothing";
+  EXPECT_EQ(b->resource_count(), resources);
+  EXPECT_EQ(results(), after) << "a refused rewrite changes nothing";
 }
