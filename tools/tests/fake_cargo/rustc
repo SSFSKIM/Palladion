@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "rustc 1.99.0 (fake)"; echo "host: x86_64-unknown-linux-gnu"
