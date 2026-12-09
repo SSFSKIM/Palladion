@@ -544,6 +544,12 @@ public:
     // that. writeTimestamp's ordering is the one queued wait in the backend. A timestamp whose bracket the time-out
     // broke (the next command buffer started on the GPU before the previous one ended, by their commit feedback) is
     // refused by readTimestamps, never returned.
+    // On Metal a commit's feedback can also arrive late: on the mini (an Apple M2 Pro, macOS 27.0; one run, both shader
+    // routes, under validation) a queued wait directly behind a commit withheld that commit's feedback until the wait
+    // passed, and an empty commit between the two let it through at once. So a split submission's failed piece fails
+    // the submission when Metal delivers its feedback (Device::wait): at once on every path the backend queues itself,
+    // whose only queued wait (writeTimestamp's) the queue signals just before it, and within the watchdog's bound on
+    // any other.
     // What a timestamp is checked against: every command buffer committed after it, of its own submission and of the
     // submissions committed before its own was seen to complete, with timestamps or without, each by the GPU start in
     // its commit feedback. A submission's last timestamp is checked like any other: with nothing committed after the
