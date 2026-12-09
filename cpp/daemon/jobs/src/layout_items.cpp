@@ -264,12 +264,10 @@ std::optional<Extent> Items::measure(std::uint32_t node, ir::Diagnostics& d) {
       e.oy = t->height() * *s;
       e.baseline = true;
       e.text = text;
+      e.scale = *s;
       return e;
     }
-    Bounds b;  // a sized box: the box of its transformed extent, with no baseline
-    for (const double x : {0.0, t->width()})
-      for (const double y : {-t->depth(), t->height()}) b.add(m, x, y);
-    Extent e = b.extent();
+    Extent e = sized(m, t->width(), t->height(), t->depth());
     e.text = text;
     return e;
   }
@@ -291,6 +289,24 @@ std::optional<Extent> Items::measure(std::uint32_t node, ir::Diagnostics& d) {
           "a layout item is a Text, an Equation, a Path with path data, a Group of those, or a flex or grid "
           "container, and this kind is not laid out yet: place it by its transform outside the container");
   return std::nullopt;
+}
+
+// A sized box: the box of a typeset extent under the linear part `m`, with no baseline.
+Extent Items::sized(const Affine& m, double width, double height, double depth) {
+  Bounds b;
+  for (const double x : {0.0, width})
+    for (const double y : {-depth, height}) b.add(m, x, y);
+  return b.extent();
+}
+
+std::optional<Extent> Items::measure_set(std::uint32_t node, double width, double height, double depth,
+                                         ir::Diagnostics& d) {
+  refused_ = false;
+  const Affine m = transform(node, false, d);
+  if (refused_) return std::nullopt;
+  Extent e = sized(m, width, height, depth);
+  e.text = pkg_.composition()->nodes()->Get(node)->kind_type() == S::NodeKind::Text;
+  return e;
 }
 
 std::optional<double> Items::container_scale(std::uint32_t node, ir::Diagnostics& d) {

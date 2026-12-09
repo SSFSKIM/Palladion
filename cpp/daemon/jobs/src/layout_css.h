@@ -96,8 +96,11 @@ std::string factor(double v);
 std::string container_css(const Container& c, const Values& v, double k, Faults& faults);
 
 /// An item's declarations in a container (`grid` when the container is a grid), its lengths
-/// multiplied by `k` (the container's coordinates' scale). `size` is a leaf's box in the
-/// request's em (already multiplied by k); a nested container has none, and sizes itself.
+/// multiplied by `k` (the container's coordinates' scale). `size` is a sized box's measured box in
+/// the request's em (already multiplied by k), which the item's own `width` and `height` replace
+/// where stated. Without one (a nested container, a typeset leaf) only a stated `width` and
+/// `height` are declared, and the rest sizes itself (a nested container never has them: they are
+/// not read for one).
 std::string item_css(const Member& m, bool grid, const std::optional<std::array<double, 2>>& size, const Values& v,
                      double k, Faults& faults);
 

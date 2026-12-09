@@ -1,6 +1,8 @@
 // Which texts a width can reach: layout_text.h.
 #include "layout_text.h"
 
+#include <bit>
+
 namespace palladion::daemon::jobs::layout {
 
 std::optional<Giver> own_width(std::uint32_t node, const Member& m, const Container& in) {
@@ -38,20 +40,28 @@ TextSetting text_setting(std::uint32_t node, const Extent& e, const Member& m, c
   return {};
 }
 
-std::string unbuilt_setting(std::uint32_t node, const TextSetting& s) {
-  const std::string by = s.by->node == node
-                             ? std::string("its own ") + s.by->member
-                             : std::string("the ") + s.by->member + " of node " + std::to_string(s.by->node);
-  if (s.setting == Setting::StatedWidth)
-    return "it is turned, stretched or mirrored and states " + by +
-           ", the width it is to be wrapped at along its own axis, and setting a text at a width is not built yet "
-           "(C3 V8): remove its LayoutItem.width, and it is placed by the box of its one-line setting under its "
-           "transform; an Equation is unaffected";
-  return "a width reaches this text through " + by +
-         ", and setting a text at the width the layout solves for it is not built yet (C3 V8), so it would be laid "
-         "out unwrapped: state none of the members that give it a width on the path to it (its own width, or its "
-         "grow, shrink or basis in a row; a container's width or a grid's column tracks above it; a grow, shrink "
-         "or basis of a nested container in a row above it); an Equation is unaffected";
+std::string named(std::uint32_t node, const Giver& by) {
+  return by.node == node ? std::string("its own ") + by.member
+                         : std::string("the ") + by.member + " of node " + std::to_string(by.node);
+}
+
+bool same_setting(const PldTsContent& a, const PldTsContent& b) {
+  auto bits = [](float v) { return std::bit_cast<std::uint32_t>(v); };
+  auto floats = [&](const float* x, const float* y, std::size_t n) {
+    for (std::size_t i = 0; i < n; ++i)
+      if (bits(x[i]) != bits(y[i])) return false;
+    return true;
+  };
+  if (bits(a.width) != bits(b.width) || bits(a.height) != bits(b.height) || bits(a.depth) != bits(b.depth) ||
+      !floats(a.ink, b.ink, 4) || a.item_count != b.item_count)
+    return false;
+  for (std::size_t i = 0; i < a.item_count; ++i) {
+    const PldTsItem &x = a.items[i], &y = b.items[i];
+    if (x.outline != y.outline || x.flags != y.flags || !floats(x.transform, y.transform, 6) || x.rgba != y.rgba ||
+        x.node != y.node || x.source_start != y.source_start || x.source_end != y.source_end)
+      return false;
+  }
+  return true;
 }
 
 }  // namespace palladion::daemon::jobs::layout

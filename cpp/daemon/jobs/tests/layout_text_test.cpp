@@ -1,24 +1,35 @@
-// Texts in the layout (src/layout_text.h): which texts a width can reach, and how each is to be
-// set. The classification is tested on its own over the stage's data, and through the stage,
-// which refuses every such text while setting a text at a width is not built, naming the text,
-// the member and the node that states it. A text no width can reach is laid out as before.
+// Texts in the layout (src/layout_text.h): which texts a width can reach, and how each is set.
+// The classification is tested on its own over the stage's data, and through the stage, which
+// sets every such text at the width the layout gives it: an upright text as a typeset leaf of the
+// layout at its solved width, a turned, stretched or mirrored one alone at the width it states.
+// Each re-set text keeps one TypesetResult, compared with the same text set alone by the library.
+// A text no width can reach is laid out as before.
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cmath>
 #include <functional>
+#include <memory>
 #include <numbers>
 #include <string>
 #include <tuple>
 #include <vector>
 
+#include <flatbuffers/flatbuffers.h>
+
 #include "layout_css.h"
 #include "layout_fixtures.h"
 #include "layout_items.h"
 #include "layout_text.h"
+#include "palladion/eval/glyph_nodes.h"
+#include "palladion_typeset.h"
+#include "typeset_call.h"
 
 namespace et = palladion::eval::test;
+namespace ev = palladion::eval;
 namespace ir = palladion::ir;
 namespace jobs = palladion::daemon::jobs;
+namespace detail = palladion::daemon::jobs::detail;
 namespace jt = palladion::daemon::jobs::test;
 namespace lc = palladion::daemon::jobs::layout;
 namespace S = palladion::schema;
@@ -188,6 +199,7 @@ TEST(LayoutText, TheSettingOfATypesetItem) {
   }
 }
 
+
 // ------------------------------------------------------------------ through the stage
 
 S::LayoutItemT& item(et::Package& p, std::uint32_t node) {
@@ -207,8 +219,13 @@ void track(std::vector<std::unique_ptr<S::GridTrackT>>& tracks, S::TrackSizing s
   t->value = value;
   tracks.push_back(std::move(t));
 }
+const std::string& source_of(et::Package& p, std::uint32_t text) {
+  return p.pkg->composition->nodes[text]->kind.AsText()->source;
+}
 
 constexpr const char* kSentence = "A short sentence that sets on several lines";
+constexpr const char* kShort = "Short words";
+constexpr double kEm = jt::kTextEm;
 
 std::optional<jt::Laid> build(et::Package& p, ir::Diagnostics& d) {
   p.t().root = p.seq({p.frames(1)});
@@ -233,12 +250,186 @@ std::size_t count_of(const ir::Diagnostics& d, std::string_view code) {
 
 bool has(const std::string& message, const std::string& part) { return message.find(part) != std::string::npos; }
 
-// One package per trigger, each holding one text a width reaches; `by` names what gives it the
-// width as the message does.
+// ------------------------------------------------------------------ the text set alone
+
+// `source` set alone by the typesetting library as the typeset stage asks for a Text of the
+// fixtures (the default face, weight 400, upright), at `wrap` em (0: on one line). A direct,
+// uncounted call, so the counts of the build's calls hold.
+std::unique_ptr<detail::Arena> set_alone(const std::string& source, float wrap) {
+  PldTsRequest q{};
+  q.kind = PLD_TS_TEXT;
+  q.source = {source.data(), source.size()};
+  q.weight = 400;
+  q.wrap_width = wrap;
+  auto a = std::make_unique<detail::Arena>();
+  if (pld_typeset(&q, 1, &a->r) != PLD_TS_OK || a->r->results[0].status != PLD_TS_OK) {
+    ADD_FAILURE() << "the library did not set \"" << source << "\" at " << wrap << " em";
+    pld_typeset_free(a->r);
+    a->r = nullptr;
+  }
+  return a;
+}
+
+// The bound between a leaf's TypesetResult and the same text set alone. The library returns a
+// leaf's content as the content set alone with every length (width, height, depth, each item's
+// transform) multiplied by the leaf's scale in single precision, one rounding each
+// (palladion_typeset.h, PLD_TS_NODE_SCALE), and the stage divides that same scale back out in
+// double. So each of width, height and depth is within 2^-24 of its own magnitude, and each
+// outline coordinate (three terms of an item's transform: a x + c y + e) within 2^-24 of the sum
+// of the terms' magnitudes; what is left is double rounding. A text set alone is written exactly.
+constexpr double kSingle = 0x1p-24;
+
+// Whether text `node`'s TypesetResult is `source` set alone at `wrap` em, in frame units of `size`
+// per em (the typeset stage's units): bit for bit where `exact` (a text set alone), else within
+// the leaf's bound. The outline is compared point by point, verbs and all.
+::testing::AssertionResult set_alone_at(const jt::Laid& l, std::uint32_t node, const std::string& source,
+                                        double size, float wrap, bool exact) {
+  const S::TypesetResult* r = l.typeset(node);
+  if (r == nullptr) return ::testing::AssertionFailure() << "node " << node << " has no TypesetResult";
+  const auto alone = set_alone(source, wrap);
+  if (alone->r == nullptr) return ::testing::AssertionFailure() << "not set alone";
+  const PldTsResults& a = *alone->r;
+  const PldTsContent& c = a.results[0].content;
+  auto off = [&](double got, double want, double magnitude) {
+    return exact ? got != want : !(std::abs(got - want) <= kSingle * magnitude * (1 + 1e-9) + 1e-14 * (1 + magnitude));
+  };
+  const std::array<std::tuple<const char*, double, float>, 3> lengths{
+      {{"width", r->width(), c.width}, {"height", r->height(), c.height}, {"depth", r->depth(), c.depth}}};
+  for (const auto& [name, got, em] : lengths)
+    if (const double want = size * double(em); off(got, want, std::abs(want)))
+      return ::testing::AssertionFailure() << name << " " << got << ", set alone " << want;
+  std::vector<std::uint8_t> verbs;
+  std::vector<double> want, magnitude;
+  for (std::size_t i = 0; i < c.item_count; ++i) {
+    const PldTsItem& it = c.items[i];
+    const PldTsOutline& o = a.outlines[it.outline];
+    const float* t = it.transform;
+    for (std::uint32_t v = 0; v < o.verb_count; ++v) verbs.push_back(a.verbs[o.first_verb + v]);
+    for (std::uint32_t k = 0; k < o.point_count; ++k) {
+      const double x = a.points[2 * (o.first_point + k)], y = a.points[2 * (o.first_point + k) + 1];
+      want.push_back(size * (double(t[0]) * x + double(t[2]) * y + double(t[4])));
+      magnitude.push_back(size * (std::abs(double(t[0]) * x) + std::abs(double(t[2]) * y) + std::abs(double(t[4]))));
+      want.push_back(size * (double(t[1]) * x + double(t[3]) * y + double(t[5])));
+      magnitude.push_back(size * (std::abs(double(t[1]) * x) + std::abs(double(t[3]) * y) + std::abs(double(t[5]))));
+    }
+  }
+  const auto bytes = l.c->resource(r->outlines()->index());
+  const S::PathData* path = flatbuffers::GetRoot<S::PathData>(bytes.data());
+  if (!path->verbs() || !path->points() || path->verbs()->size() != verbs.size() ||
+      path->points()->size() != want.size())
+    return ::testing::AssertionFailure() << "the outline is not the one set alone (" << want.size() / 2
+                                         << " points set alone)";
+  for (std::size_t v = 0; v < verbs.size(); ++v)
+    if (path->verbs()->Get(std::uint32_t(v)) != verbs[v]) return ::testing::AssertionFailure() << "verb " << v;
+  for (std::size_t k = 0; k < want.size(); ++k)
+    if (off(path->points()->Get(std::uint32_t(k)), want[k], magnitude[k]))
+      return ::testing::AssertionFailure() << "coordinate " << k << " is " << path->points()->Get(std::uint32_t(k))
+                                           << ", set alone " << want[k];
+  return ::testing::AssertionSuccess();
+}
+
+// A text's height and depth over those of its one-line setting: about its number of lines.
+double lines(const S::TypesetResult& r, const std::string& source, double size) {
+  const auto one = set_alone(source, 0);
+  if (one->r == nullptr) return 0;
+  const PldTsContent& c = one->r->results[0].content;
+  return (r.height() + r.depth()) / (size * (double(c.height) + double(c.depth)));
+}
+
+// The width the library sets a leaf at, in its own em: its solved content-box width in the
+// tree's em (its box, written in its container's coordinates, times `k`, the product of the
+// scales of the containers above it) over its scale (font size times its own scale `s` times
+// k), in single precision, as the stage sends the scale and the library divides.
+float leaf_wrap(const S::LayoutBox& b, double size, double s = 1, double k = 1) {
+  return float((b.max()->x() - b.min()->x()) * k) / float(size * s * k);
+}
+
+// A text's extent sits at the top-left corner of the box it is given: its origin (the left end
+// of its first baseline) is the corner plus its height above that baseline (times `s`, its own
+// scale, in its container's coordinates), and its baseline is that origin's.
+void expect_at_top_left(const S::LayoutBox& b, const S::TypesetResult& r, double s, const std::string& what) {
+  EXPECT_NEAR(b.origin()->x(), b.min()->x(), 1e-5) << what;
+  EXPECT_NEAR(b.origin()->y(), b.max()->y() - s * r.height(), 1e-5) << what;
+  EXPECT_DOUBLE_EQ(b.baseline(), b.origin()->y()) << what;
+}
+
+// Every Text and Equation node has exactly one TypesetResult.
+void expect_one_result_each(et::Package& p, const jt::Laid& l) {
+  std::vector<int> results(p.pkg->composition->nodes.size(), 0);
+  for (const S::TypesetResult* t : *l.baked().typeset()) ++results.at(t->node());
+  for (std::size_t i = 0; i < results.size(); ++i) {
+    const auto kind = p.pkg->composition->nodes[i]->kind.type;
+    EXPECT_EQ(results[i], kind == S::NodeKind::Text || kind == S::NodeKind::Equation ? 1 : 0) << "node " << i;
+  }
+}
+
+// A Glyph child for each item of `source` set alone on one line (the typeset stage's setting),
+// keyed as the glyph stage binds them.
+void declare_glyphs(et::Package& p, std::uint32_t text, const std::string& source) {
+  const auto a = set_alone(source, 0);
+  ASSERT_TRUE(a->r);
+  const PldTsContent& c = a->r->results[0].content;
+  std::vector<std::array<std::uint32_t, 2>> ranges;
+  for (std::size_t i = 0; i < c.item_count; ++i) ranges.push_back({c.items[i].source_start, c.items[i].source_end});
+  for (const ev::GlyphKey& key : ev::item_keys(ranges)) {
+    S::GlyphT g;
+    g.source_start = key.start;
+    g.source_end = key.end;
+    g.ordinal = key.ordinal;
+    S::NodeKindUnion k;
+    k.Set(std::move(g));
+    const std::uint32_t n = p.add(std::move(k), text, "Glyph");
+    p.pkg->composition->nodes[n]->key =
+        "g" + std::to_string(key.start) + "_" + std::to_string(key.end) + "_" + std::to_string(key.ordinal);
+  }
+}
+
+// ------------------------------------------------------------------ an upright text: a leaf
+
+// The design's test (C3 AD11): a column 4 wide, narrower than the sentence on one line, holds the
+// sentence and a 2 by 2 square. The text wraps at the column's width: its TypesetResult is the
+// sentence set alone at 4 frame units (several lines, within the leaf's bound), and the square
+// sits right below it. The library's leaf reports its longest line, not the width it was given
+// (CSS's fit-content): stretched across the column (align Stretch) its box is the column's
+// content width, and at the column's start it is its longest line. Either way the text sits at
+// its box's top-left corner.
+TEST(LayoutText, AContainersWidthReachesATextAndItIsSetAtTheSolvedWidth) {
+  for (const S::FlexAlign align : {S::FlexAlign::Stretch, S::FlexAlign::Start}) {
+    const bool stretch = align == S::FlexAlign::Stretch;
+    const std::string what = stretch ? "stretched across the column" : "at the column's start";
+    et::Package p;
+    const std::uint32_t col = jt::flex(p, 0, et::constant({0}), align, S::FlexDirection::Column);
+    flex_of(p, col).width = et::constant({4});
+    const std::uint32_t t = jt::text(p, col, kSentence);
+    const std::uint32_t square = p.path(col, et::unit_square());
+    ir::Diagnostics d;
+    const auto l = build(p, d);
+    ASSERT_TRUE(l) << what << "\n" << et::messages(d);
+    expect_one_result_each(p, *l);
+    const S::TypesetResult& r = *l->typeset(t);
+    EXPECT_TRUE(set_alone_at(*l, t, kSentence, kEm, float(4.0) / float(kEm), false)) << what;
+    EXPECT_GT(lines(r, kSentence, kEm), 1.5) << what << ": several lines";
+    EXPECT_LT(r.width(), 4) << what;
+    const auto tb = l->of(t), sb = l->of(square);
+    ASSERT_EQ(tb.size(), 1u) << what;
+    ASSERT_EQ(sb.size(), 1u) << what;
+    const S::LayoutBox& b = *tb[0];
+    EXPECT_NEAR(b.min()->x(), -2, 1e-5) << what;
+    EXPECT_NEAR(b.max()->x(), stretch ? 2 : -2 + r.width(), 1e-5) << what;
+    EXPECT_NEAR(b.max()->y() - b.min()->y(), r.height() + r.depth(), 1e-5) << what;
+    EXPECT_NEAR(b.max()->y(), (r.height() + r.depth() + 2) / 2, 1e-5) << what << ": the column is centred";
+    expect_at_top_left(b, r, 1, what);
+    EXPECT_NEAR(sb[0]->max()->y(), b.min()->y(), 1e-5) << what << ": the next item sits below the text";
+    EXPECT_NEAR(sb[0]->min()->y(), b.min()->y() - 2, 1e-5) << what;
+  }
+}
+
+// One package per trigger, each holding one text a width reaches; `giver` is the node that states
+// the member.
 struct Trigger {
   std::string name;
   std::function<std::uint32_t(et::Package&, std::uint32_t& giver)> make;
-  std::string member;  // the member; the message says "its own <member>" when the text states it
+  std::string member;
 };
 
 std::vector<Trigger> triggers() {
@@ -310,56 +501,328 @@ std::vector<Trigger> triggers() {
   };
 }
 
-// Each trigger refuses its text, once, naming the text, what gives it the width (its own member,
-// or the member and the node that states it), that the setting is not built, and what to write.
-TEST(LayoutText, EachTriggerRefusesTheTextNamingWhatGivesItAWidth) {
+// Each trigger makes its text a leaf, set at the width the layout gives it: its one TypesetResult
+// is the text set alone at its box's width (the width the library set it at), and it sits at its
+// box's top-left corner. Where the width is narrower than its one line, it wraps (and a word
+// longer than the width overflows its box to the right, as in CSS: "sentence" is 2.43 wide).
+TEST(LayoutText, EachTriggerSetsTheTextAtTheWidthItIsGiven) {
   for (const Trigger& t : triggers()) {
     et::Package p;
     std::uint32_t giver = 0;
     const std::uint32_t text = t.make(p, giver);
+    const std::string source = source_of(p, text);
     ir::Diagnostics d;
-    EXPECT_FALSE(build(p, d)) << t.name;
-    EXPECT_EQ(count_of(d, "LAYOUT_UNSUPPORTED"), 1u) << t.name << "\n" << et::messages(d);
-    const std::vector<std::string> r = refusals(d, text);
-    ASSERT_EQ(r.size(), 1u) << t.name << "\n" << et::messages(d);
-    const std::string by =
-        giver == text ? "its own " + t.member : "the " + t.member + " of node " + std::to_string(giver);
-    EXPECT_TRUE(has(r[0], "a width reaches this text through " + by + ",")) << t.name << "\n" << r[0];
-    EXPECT_TRUE(has(r[0], "not built yet")) << r[0];
-    EXPECT_TRUE(has(r[0], "state none of the members that give it a width")) << r[0];
-    EXPECT_TRUE(has(r[0], "an Equation is unaffected")) << r[0];
+    const auto l = build(p, d);
+    ASSERT_TRUE(l) << t.name << "\n" << et::messages(d);
+    expect_one_result_each(p, *l);
+    const auto boxes = l->of(text);
+    ASSERT_EQ(boxes.size(), 1u) << t.name;
+    const S::LayoutBox& b = *boxes[0];
+    const S::TypesetResult& r = *l->typeset(text);
+    EXPECT_TRUE(set_alone_at(*l, text, source, kEm, leaf_wrap(b, kEm), false)) << t.name;
+    expect_at_top_left(b, r, 1, t.name);
   }
 }
 
-// The second class: a turned, stretched or mirrored text that states a width, which it is to be
-// wrapped at along its own axis. Without a width of its own such a text is today's box, whatever
-// reaches it (its grow, its container's width).
-TEST(LayoutText, ATurnedOrStretchedTextWithAWidthIsRefused) {
+// Stretched to its area by the grid's default (CSS's `normal`): a text with no stated size takes
+// its area's width, wider than its one line, which sits at the box's top-left corner.
+TEST(LayoutText, AGridsStretchSetsATextAcrossItsArea) {
+  et::Package p;
+  const std::uint32_t g = jt::grid(p, 0, 0, 0, et::constant({0}), et::constant({0}));
+  grid_of(p, g).width = et::constant({6});
+  track(grid_of(p, g).column_tracks, S::TrackSizing::Fraction, 1);
+  const std::uint32_t t = jt::text(p, g, kShort);
+  ir::Diagnostics d;
+  const auto l = build(p, d);
+  ASSERT_TRUE(l) << et::messages(d);
+  const auto boxes = l->of(t);
+  ASSERT_EQ(boxes.size(), 1u);
+  const S::LayoutBox& b = *boxes[0];
+  const S::TypesetResult& r = *l->typeset(t);
+  EXPECT_NEAR(b.min()->x(), -3, 1e-5);
+  EXPECT_NEAR(b.max()->x(), 3, 1e-5);
+  EXPECT_LT(r.width(), 5) << "the box is wider than the text set in it";
+  EXPECT_LT(lines(r, kShort, kEm), 1.2) << "one line";
+  EXPECT_TRUE(set_alone_at(*l, t, kShort, kEm, leaf_wrap(b, kEm), false));
+  expect_at_top_left(b, r, 1, "stretched");
+}
+
+// A wrapped text aligns by its first baseline in a row aligned on baselines, beside a one-line
+// text: their baselines are the same, and the wrapped one is the taller box.
+TEST(LayoutText, AWrappedTextAlignsByItsFirstBaselineBesideAOneLineText) {
+  et::Package p;
+  const std::uint32_t row = jt::flex(p, 0, et::constant({0.5}), S::FlexAlign::Baseline);
+  flex_of(p, row).width = et::constant({12});
+  const std::uint32_t a = jt::text(p, row, kSentence);
+  item(p, a).width = et::constant({3});
+  const std::uint32_t b = jt::text(p, row, "One line");
+  ir::Diagnostics d;
+  const auto l = build(p, d);
+  ASSERT_TRUE(l) << et::messages(d);
+  const auto ab = l->of(a), bb = l->of(b);
+  ASSERT_EQ(ab.size(), 1u);
+  ASSERT_EQ(bb.size(), 1u);
+  const S::TypesetResult &ra = *l->typeset(a), &rb = *l->typeset(b);
+  EXPECT_GT(lines(ra, kSentence, kEm), 1.5);
+  EXPECT_LT(lines(rb, "One line", kEm), 1.2);
+  EXPECT_TRUE(set_alone_at(*l, a, kSentence, kEm, leaf_wrap(*ab[0], kEm), false));
+  EXPECT_NEAR(ab[0]->max()->x() - ab[0]->min()->x(), 3, 1e-5) << "its stated width";
+  EXPECT_NEAR(ab[0]->baseline(), bb[0]->baseline(), 1e-5);
+  EXPECT_GT(ab[0]->max()->y() - ab[0]->min()->y(), 1.5 * (bb[0]->max()->y() - bb[0]->min()->y()));
+}
+
+// A scaled text wraps at the width it is given in its own em, and its TypesetResult is in its own
+// frame units (em times its font size, before its scale): under its own uniform scale 2 in a
+// column 6 wide it is set at 3 of its own units; in a column 8 wide of its own coordinates, scaled
+// by 0.5 inside a row, at 8.
+TEST(LayoutText, AScaledTextWrapsInItsOwnEm) {
+  {
+    et::Package p;
+    const std::uint32_t col = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Stretch, S::FlexDirection::Column);
+    flex_of(p, col).width = et::constant({6});
+    const std::uint32_t t = jt::text(p, col, kSentence);
+    p.base(t, S::PropertyId::Scale, et::constant({2, 2, 2}));
+    ir::Diagnostics d;
+    const auto l = build(p, d);
+    ASSERT_TRUE(l) << et::messages(d);
+    const auto boxes = l->of(t);
+    ASSERT_EQ(boxes.size(), 1u);
+    const S::LayoutBox& b = *boxes[0];
+    const S::TypesetResult& r = *l->typeset(t);
+    EXPECT_NEAR(b.min()->x(), -3, 1e-5);
+    EXPECT_NEAR(b.max()->x(), 3, 1e-5);
+    EXPECT_TRUE(set_alone_at(*l, t, kSentence, kEm, leaf_wrap(b, kEm, 2), false));
+    EXPECT_EQ(leaf_wrap(b, kEm, 2), float(6.0) / float(2 * kEm));
+    EXPECT_GT(lines(r, kSentence, kEm), 1.5);
+    EXPECT_LT(r.width(), 3) << "in its own units, half the column's";
+    EXPECT_NEAR(b.max()->y() - b.min()->y(), 2 * (r.height() + r.depth()), 1e-5);
+    expect_at_top_left(b, r, 2, "scaled 2");
+  }
+  {
+    et::Package p;
+    const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
+    const std::uint32_t col = jt::flex(p, row, et::constant({0}), S::FlexAlign::Stretch, S::FlexDirection::Column);
+    flex_of(p, col).width = et::constant({8});
+    p.base(col, S::PropertyId::Scale, et::constant({0.5, 0.5, 0.5}));
+    const std::uint32_t t = jt::text(p, col, kSentence);
+    ir::Diagnostics d;
+    const auto l = build(p, d);
+    ASSERT_TRUE(l) << et::messages(d);
+    const auto boxes = l->of(t);
+    ASSERT_EQ(boxes.size(), 1u);
+    const S::LayoutBox& b = *boxes[0];
+    const S::TypesetResult& r = *l->typeset(t);
+    EXPECT_NEAR(b.min()->x(), -4, 1e-5) << "in the column's own coordinates";
+    EXPECT_NEAR(b.max()->x(), 4, 1e-5);
+    EXPECT_TRUE(set_alone_at(*l, t, kSentence, kEm, leaf_wrap(b, kEm, 1, 0.5), false));
+    EXPECT_EQ(leaf_wrap(b, kEm, 1, 0.5), float(4.0) / float(0.5 * kEm));
+    EXPECT_GT(lines(r, kSentence, kEm), 1.5);
+    EXPECT_LT(r.width(), 8);
+    expect_at_top_left(b, r, 1, "in a container scaled 0.5");
+  }
+}
+
+// A leaf's scale (its font size, times its own scale, times the scales of the containers above
+// it) is the request's single-precision scale, which the library takes from 2^-16 to 2^16:
+// outside it the text is refused, naming it, before the request is sent.
+TEST(LayoutText, ALeafWhoseScaleTheRequestCannotCarryIsRefused) {
+  for (const auto& [size, scale, product] : std::vector<std::tuple<double, double, std::string>>{
+           {2, 65536, "131072"},
+           {0.5, 1.0 / 65536, "7.62939e-06"},
+       }) {
+    et::Package p;
+    const std::uint32_t col = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Stretch, S::FlexDirection::Column);
+    flex_of(p, col).width = et::constant({4});
+    const std::uint32_t t = jt::text(p, col, "Big", size);
+    p.base(t, S::PropertyId::Scale, et::constant({scale, scale, 1}));
+    ir::Diagnostics d;
+    EXPECT_FALSE(build(p, d)) << product;
+    const std::vector<std::string> r = refusals(d, t);
+    ASSERT_EQ(r.size(), 1u) << et::messages(d);
+    EXPECT_TRUE(has(r[0], "multiply to " + product)) << r[0];
+    EXPECT_TRUE(has(r[0], "2^-16 to 2^16")) << r[0];
+  }
+}
+
+// ------------------------------------------------------------------ a turned text: set alone
+
+// A turned, stretched or mirrored text that states a width is set alone at that width along its
+// own axis (the second counted call), exactly as the typeset stage would set it at that width,
+// and the layout places the box of its transformed extent: turned a quarter, tall and narrow (its
+// lines, 6 long, stand on end).
+// Its grow moves its box and leaves its lines as they were.
+TEST(LayoutText, ATurnedOrStretchedTextIsSetAloneAtItsStatedWidth) {
   for (const auto& [name, id, value] : std::vector<std::tuple<std::string, S::PropertyId, std::vector<double>>>{
            {"turned", S::PropertyId::Angle, {std::numbers::pi / 2}},
            {"stretched", S::PropertyId::Scale, {2, 1, 1}},
            {"mirrored", S::PropertyId::Scale, {-1, 1, 1}},
        }) {
-    et::Package p;
-    const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
-    flex_of(p, row).width = et::constant({3});
-    const std::uint32_t t = jt::text(p, row, kSentence);
-    p.base(t, id, et::constant(value));
-    item(p, t).width = et::constant({2});
-    item(p, t).grow = 1;
-    ir::Diagnostics d;
-    EXPECT_FALSE(build(p, d)) << name;
-    const std::vector<std::string> r = refusals(d, t);
-    ASSERT_EQ(r.size(), 1u) << name << "\n" << et::messages(d);
-    EXPECT_TRUE(has(r[0], "it is turned, stretched or mirrored and states its own LayoutItem.width")) << r[0];
-    EXPECT_TRUE(has(r[0], "not built yet")) << r[0];
-    EXPECT_TRUE(has(r[0], "remove its LayoutItem.width")) << r[0];
+    std::vector<std::uint8_t> outline;
+    for (const bool grow : {false, true}) {
+      const std::string what = name + (grow ? ", grown" : "");
+      et::Package p;
+      const std::uint32_t row = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start);
+      flex_of(p, row).width = et::constant({20});
+      const std::uint32_t t = jt::text(p, row, kSentence);
+      p.base(t, id, et::constant(value));
+      item(p, t).width = et::constant({6});
+      if (grow) item(p, t).grow = 1;
+      ir::Diagnostics d;
+      const auto l = build(p, d);
+      ASSERT_TRUE(l) << what << "\n" << et::messages(d);
+      expect_one_result_each(p, *l);
+      const S::TypesetResult& r = *l->typeset(t);
+      EXPECT_TRUE(set_alone_at(*l, t, kSentence, kEm, float(6.0 / kEm), true)) << what;
+      EXPECT_GT(lines(r, kSentence, kEm), 1.5) << what;
+      const auto bytes = l->c->resource(r.outlines()->index());
+      if (grow)
+        EXPECT_EQ(std::vector<std::uint8_t>(bytes.begin(), bytes.end()), outline) << what << ": the same lines";
+      else
+        outline.assign(bytes.begin(), bytes.end());
+      const auto boxes = l->of(t);
+      ASSERT_EQ(boxes.size(), 1u) << what;
+      const S::LayoutBox& b = *boxes[0];
+      const double hd = r.height() + r.depth();
+      const double w = name == "turned" ? hd : name == "stretched" ? 2 * r.width() : r.width();
+      const double h = name == "turned" ? r.width() : hd;
+      EXPECT_NEAR(b.max()->x() - b.min()->x(), grow ? 20 : w, 1e-5) << what;
+      EXPECT_NEAR(b.max()->y() - b.min()->y(), h, 1e-5) << what;
+      if (name == "turned") EXPECT_GT(h, w) << "tall and narrow";
+    }
   }
 }
 
-// Every text a width reaches is reported in one build, one diagnostic each; the equation, the
-// path and the turned text without a width beside them are not.
-TEST(LayoutText, EveryTextAWidthReachesIsReportedOnce) {
+// A turned or stretched text with a width is wrapped along its own axis and placed by the box of
+// its transformed extent, so a height would lie in another frame than the width: refused, naming
+// width as the member that has a meaning there. Without a width, or upright, or for an equation,
+// the height is the box it is given, as before.
+TEST(LayoutText, AHeightBesideTheWidthOfATurnedTextIsRefused) {
+  struct Case {
+    std::string name;
+    bool turn, stretch, equation, width, height, refused;
+  };
+  const std::vector<Case> cases = {
+      {"turned, width and height", true, false, false, true, true, true},
+      {"stretched, width and height", false, true, false, true, true, true},
+      {"turned, width only", true, false, false, true, false, false},
+      {"turned, height only", true, false, false, false, true, false},
+      {"upright, width and height", false, false, false, true, true, false},
+      {"a turned equation, width and height", true, false, true, true, true, false},
+  };
+  for (const Case& c : cases) {
+    et::Package p;
+    const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
+    const std::uint32_t t = c.equation ? jt::equation(p, row, "x^2") : jt::text(p, row, kSentence);
+    if (c.turn) p.base(t, S::PropertyId::Angle, et::constant({std::numbers::pi / 2}));
+    if (c.stretch) p.base(t, S::PropertyId::Scale, et::constant({2, 1, 1}));
+    if (c.width) item(p, t).width = et::constant({2});
+    if (c.height) item(p, t).height = et::constant({3});
+    ir::Diagnostics d;
+    const auto l = build(p, d);
+    EXPECT_EQ(bool(l), !c.refused) << c.name << "\n" << et::messages(d);
+    const std::vector<std::string> r = refusals(d, t);
+    if (!c.refused) {
+      EXPECT_TRUE(r.empty()) << c.name << "\n" << et::messages(d);
+      continue;
+    }
+    ASSERT_EQ(r.size(), 1u) << c.name << "\n" << et::messages(d);
+    EXPECT_TRUE(has(r[0], "its LayoutItem.height is stated beside its LayoutItem.width")) << r[0];
+    EXPECT_TRUE(has(r[0], "state LayoutItem.width only")) << r[0];
+  }
+}
+
+// The library reads a wrap width of 0 as "one line", the opposite of what a width of 0 asks: a
+// turned text that states one is refused, naming it and the frame, at a constant and where a
+// swept width reaches 0.
+TEST(LayoutText, AStatedWidthOfZeroOnATurnedTextIsRefused) {
+  for (const bool swept : {false, true}) {
+    et::Package p(10);
+    const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
+    const std::uint32_t t = jt::text(p, row, kSentence);
+    p.base(t, S::PropertyId::Angle, et::constant({std::numbers::pi / 2}));
+    if (swept)
+      item(p, t).width = et::expr({(2.0 - 2.0 * ev::floor(p.b.time())).id});
+    else
+      item(p, t).width = et::constant({0});
+    p.t().root = p.seq({p.frames(14)});
+    ir::Diagnostics d;
+    EXPECT_FALSE(jt::build(p, d));
+    const std::vector<std::string> r = refusals(d, t);
+    ASSERT_EQ(r.size(), 1u) << et::messages(d);
+    EXPECT_TRUE(has(r[0], std::string("its LayoutItem.width is 0 at frame ") + (swept ? "10" : "0"))) << r[0];
+    EXPECT_TRUE(has(r[0], "state a positive width")) << r[0];
+  }
+}
+
+// ------------------------------------------------------------------ one setting per text
+
+// A node has one TypesetResult, so a text has one setting in a scene. A width that changes over
+// time builds where every pose sets the text on the same lines (a short label in a column that
+// grows, or a turned one whose stated width grows), and is refused where two poses set it on
+// other lines, naming the text, the two frames and the member that moved its width. At 10 fps
+// over 14 frames, each width steps at frame 10.
+TEST(LayoutText, ASweptWidthBuildsOnlyWhereEveryPoseSetsTheTextAlike) {
+  struct Case {
+    std::string name;
+    bool turned;
+    const char* source;
+    double base, step;
+    bool refused;
+  };
+  for (const Case& c : std::vector<Case>{
+           {"a short label in a column that grows", false, kShort, 6, 1, false},
+           {"a sentence in a column that grows", false, kSentence, 3, 3, true},
+           {"a turned label whose width grows", true, kShort, 20, 1, false},
+           {"a turned sentence whose width grows", true, kSentence, 3, 3, true},
+       }) {
+    et::Package p(10);
+    const ev::E width = c.base + c.step * ev::floor(p.b.time());
+    const std::uint32_t col = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Stretch, S::FlexDirection::Column);
+    const std::uint32_t t = jt::text(p, col, c.source);
+    if (c.turned) {
+      p.base(t, S::PropertyId::Angle, et::constant({std::numbers::pi / 2}));
+      item(p, t).width = et::expr({width.id});
+    } else {
+      flex_of(p, col).width = et::expr({width.id});
+    }
+    p.t().root = p.seq({p.frames(14)});
+    ir::Diagnostics d;
+    const std::uint64_t calls = jobs::typeset_calls();
+    const auto l = jt::build(p, d);
+    const std::vector<std::string> r = refusals(d, t);
+    if (c.refused) {
+      EXPECT_FALSE(l) << c.name;
+      ASSERT_EQ(r.size(), 1u) << c.name << "\n" << et::messages(d);
+      EXPECT_EQ(count_of(d, "LAYOUT_UNSUPPORTED"), 1u) << et::messages(d);
+      EXPECT_TRUE(has(r[0], "frame 0")) << r[0];
+      EXPECT_TRUE(has(r[0], "frame 10")) << r[0];
+      const std::string by =
+          c.turned ? "its own LayoutItem.width" : "the FlexContainer.width of node " + std::to_string(col);
+      EXPECT_TRUE(has(r[0], by)) << r[0];
+      EXPECT_TRUE(has(r[0], "cannot change inside one scene")) << r[0];
+      continue;
+    }
+    ASSERT_TRUE(l) << c.name << "\n" << et::messages(d);
+    EXPECT_EQ(jobs::typeset_calls() - calls, c.turned ? 3u : 2u) << c.name;
+    expect_one_result_each(p, *l);
+    const S::TypesetResult& res = *l->typeset(t);
+    EXPECT_LT(lines(res, c.source, kEm), 1.2) << c.name;
+    const auto boxes = l->of(t);
+    if (c.turned) {
+      EXPECT_TRUE(set_alone_at(*l, t, c.source, kEm, float(c.base / kEm), true)) << c.name;
+      EXPECT_EQ(boxes.size(), 1u) << c.name << ": its box does not move";
+    } else {
+      ASSERT_EQ(boxes.size(), 2u) << c.name << ": a box at each width";
+      EXPECT_EQ(boxes[1]->frame(), 10);
+      EXPECT_TRUE(set_alone_at(*l, t, c.source, kEm, leaf_wrap(*boxes[0], kEm), false)) << c.name;
+    }
+  }
+}
+
+// Every text a width reaches in one build is set, each keeping one TypesetResult; the equation,
+// the path and the turned text without a width beside them are set as before (the turned text on
+// one line, exactly the typeset stage's setting).
+TEST(LayoutText, EveryTextAWidthReachesIsSetAndKeepsOneResult) {
   et::Package p;
   const std::uint32_t col = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start, S::FlexDirection::Column);
   flex_of(p, col).width = et::constant({3});
@@ -374,18 +837,105 @@ TEST(LayoutText, EveryTextAWidthReachesIsReportedOnce) {
   track(grid_of(p, other).column_tracks, S::TrackSizing::Fraction, 1);
   const std::uint32_t c = jt::text(p, other, kSentence);
   ir::Diagnostics d;
-  EXPECT_FALSE(build(p, d));
-  EXPECT_EQ(count_of(d, "LAYOUT_UNSUPPORTED"), 3u) << et::messages(d);
-  EXPECT_EQ(refusals(d, a).size(), 1u);
-  EXPECT_EQ(refusals(d, b).size(), 1u);
-  EXPECT_TRUE(has(refusals(d, b).at(0), "its own LayoutItem.width")) << "its own member is the nearest";
-  EXPECT_EQ(refusals(d, c).size(), 1u);
-  EXPECT_TRUE(refusals(d, eq).empty());
-  EXPECT_TRUE(refusals(d, turned).empty());
+  const auto l = build(p, d);
+  ASSERT_TRUE(l) << et::messages(d);
+  expect_one_result_each(p, *l);
+  for (const auto& [node, source] : std::vector<std::pair<std::uint32_t, std::string>>{
+           {a, kSentence}, {b, "Another sentence"}, {c, kSentence}}) {
+    const auto boxes = l->of(node);
+    ASSERT_EQ(boxes.size(), 1u) << node;
+    EXPECT_TRUE(set_alone_at(*l, node, source, kEm, leaf_wrap(*boxes[0], kEm), false)) << node;
+  }
+  EXPECT_GT(lines(*l->typeset(a), kSentence, kEm), 1.5);
+  EXPECT_TRUE(set_alone_at(*l, turned, "Turned", kEm, 0, true));
+  ASSERT_EQ(l->of(eq).size(), 1u);
+  EXPECT_NEAR(l->of(eq)[0]->max()->x() - l->of(eq)[0]->min()->x(), l->typeset(eq)->width(), 1e-5);
 }
 
-// No trigger, no change: where nothing can give a text another width it builds, and its box is
-// the typeset stage's box (its width, and its height and depth), as before.
+// The build cannot remove a resource, so each re-set text leaves its one-line outline in the
+// package unreferenced: a column whose width wraps two texts holds exactly two resources more than
+// the same column without a width, and one TypesetResult per text.
+TEST(LayoutText, AReSetLeavesOneUnreferencedOutlinePerText) {
+  auto make = [](bool width) {
+    et::Package p;
+    const std::uint32_t col = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start, S::FlexDirection::Column);
+    if (width) flex_of(p, col).width = et::constant({4});
+    jt::text(p, col, kSentence);
+    jt::text(p, col, "Another sentence that wraps here");
+    return p;
+  };
+  et::Package wrapped = make(true), one_line = make(false);
+  ir::Diagnostics d;
+  const auto lw = build(wrapped, d), lo = build(one_line, d);
+  ASSERT_TRUE(lw && lo) << et::messages(d);
+  EXPECT_EQ(lw->baked().typeset()->size(), 2u);
+  EXPECT_EQ(lw->c->resources.size(), lo->c->resources.size() + 2);
+}
+
+// A text set again would bind its Glyph children to items of another setting; that binding is not
+// built (C3 V2), so such a text is refused, naming it and what gives it the width. The same text
+// with its glyphs and no trigger builds.
+TEST(LayoutText, GlyphChildrenOfATextSetAgainAreRefused) {
+  struct Case {
+    std::string name;
+    std::function<std::uint32_t(et::Package&, std::uint32_t& giver)> make;
+    std::string by;  // the giver as the message names it; empty: no trigger
+  };
+  const std::vector<Case> cases = {
+      {"its own width",
+       [](et::Package& p, std::uint32_t& giver) {
+         const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
+         giver = jt::text(p, row, kSentence);
+         item(p, giver).width = et::constant({2});
+         return giver;
+       },
+       "its own LayoutItem.width"},
+      {"a column's width",
+       [](et::Package& p, std::uint32_t& giver) {
+         giver = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start, S::FlexDirection::Column);
+         flex_of(p, giver).width = et::constant({2});
+         return jt::text(p, giver, kSentence);
+       },
+       "the FlexContainer.width of node "},
+      {"a turned text's own width",
+       [](et::Package& p, std::uint32_t& giver) {
+         const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
+         giver = jt::text(p, row, kSentence);
+         p.base(giver, S::PropertyId::Angle, et::constant({std::numbers::pi / 2}));
+         item(p, giver).width = et::constant({2});
+         return giver;
+       },
+       "its own LayoutItem.width"},
+      {"no trigger",
+       [](et::Package& p, std::uint32_t& giver) {
+         giver = jt::flex(p, 0, et::constant({0}));
+         return jt::text(p, giver, kSentence);
+       },
+       ""},
+  };
+  for (const Case& c : cases) {
+    et::Package p;
+    std::uint32_t giver = 0;
+    const std::uint32_t text = c.make(p, giver);
+    declare_glyphs(p, text, kSentence);
+    ir::Diagnostics d;
+    const auto l = build(p, d);
+    const std::vector<std::string> r = refusals(d, text);
+    if (c.by.empty()) {
+      EXPECT_TRUE(l) << c.name << "\n" << et::messages(d);
+      continue;
+    }
+    EXPECT_FALSE(l) << c.name;
+    ASSERT_EQ(r.size(), 1u) << c.name << "\n" << et::messages(d);
+    EXPECT_TRUE(has(r[0], "declares Glyph children")) << r[0];
+    const std::string by = c.by.back() == ' ' ? c.by + std::to_string(giver) : c.by;
+    EXPECT_TRUE(has(r[0], by)) << c.name << "\n" << r[0];
+  }
+}
+
+// No trigger, no change: where nothing can give a text another width it builds, its box is the
+// typeset stage's box (its width, and its height and depth), and its TypesetResult is the typeset
+// stage's, the text set alone on one line, bit for bit.
 TEST(LayoutText, WithoutATriggerATextIsTodaysBox) {
   const std::vector<std::pair<std::string, std::function<std::uint32_t(et::Package&)>>> cases = {
       {"a default grid with auto tracks",
@@ -453,6 +1003,7 @@ TEST(LayoutText, WithoutATriggerATextIsTodaysBox) {
     const auto l = build(p, d);
     ASSERT_TRUE(l) << name << "\n" << et::messages(d);
     const S::TypesetResult& t = *l->typeset(text);
+    EXPECT_TRUE(set_alone_at(*l, text, kSentence, kEm, 0, true)) << name;
     const auto boxes = l->of(text);
     ASSERT_EQ(boxes.size(), 1u) << name;
     EXPECT_NEAR(boxes[0]->max()->x() - boxes[0]->min()->x(), t.width(), 1e-5) << name;
@@ -463,11 +1014,11 @@ TEST(LayoutText, WithoutATriggerATextIsTodaysBox) {
 }
 
 // grow sizes an item's main axis, so in a column it gives a text height and no width: a text with
-// grow 1, alone in a column 10 tall aligned to the start, builds, its box the typeset width by the
+// grow 1, alone in a column 10 tall aligned to the start, is today's box, the typeset width by the
 // whole height ([-w/2, w/2] x [-5, 5], the column as wide as the text and centred), and its origin
 // (the left end of its first baseline) at the box's top-left corner plus the text's height above
-// that baseline, which is also its baseline. The same text with grow 1 in a row 20 wide is reached
-// by a width, and refused.
+// that baseline, which is also its baseline. The same text with grow 1 in a row 20 wide is given
+// the row's width, and set at it (on one line: it is shorter).
 TEST(LayoutText, GrowInAColumnGivesATextHeightAndNoWidth) {
   {
     et::Package p;
@@ -479,6 +1030,7 @@ TEST(LayoutText, GrowInAColumnGivesATextHeightAndNoWidth) {
     const auto l = build(p, d);
     ASSERT_TRUE(l) << et::messages(d);
     const S::TypesetResult& r = *l->typeset(t);
+    EXPECT_TRUE(set_alone_at(*l, t, kSentence, kEm, 0, true));
     const auto boxes = l->of(t);
     ASSERT_EQ(boxes.size(), 1u);
     const S::LayoutBox& b = *boxes[0];
@@ -487,9 +1039,7 @@ TEST(LayoutText, GrowInAColumnGivesATextHeightAndNoWidth) {
     EXPECT_NEAR(b.max()->x(), w / 2, 1e-5);
     EXPECT_NEAR(b.min()->y(), -5, 1e-5);
     EXPECT_NEAR(b.max()->y(), 5, 1e-5);
-    EXPECT_NEAR(b.origin()->x(), -w / 2, 1e-5);
-    EXPECT_NEAR(b.origin()->y(), 5 - r.height(), 1e-5);
-    EXPECT_DOUBLE_EQ(b.baseline(), b.origin()->y());
+    expect_at_top_left(b, r, 1, "grown in a column");
   }
   {
     et::Package p;
@@ -498,14 +1048,21 @@ TEST(LayoutText, GrowInAColumnGivesATextHeightAndNoWidth) {
     const std::uint32_t t = jt::text(p, row, kSentence);
     item(p, t).grow = 1;
     ir::Diagnostics d;
-    EXPECT_FALSE(build(p, d));
-    const std::vector<std::string> r = refusals(d, t);
-    ASSERT_EQ(r.size(), 1u) << et::messages(d);
-    EXPECT_TRUE(has(r[0], "a width reaches this text through its own LayoutItem.grow,")) << r[0];
+    const auto l = build(p, d);
+    ASSERT_TRUE(l) << et::messages(d);
+    const auto boxes = l->of(t);
+    ASSERT_EQ(boxes.size(), 1u);
+    const S::LayoutBox& b = *boxes[0];
+    EXPECT_NEAR(b.min()->x(), -10, 1e-5);
+    EXPECT_NEAR(b.max()->x(), 10, 1e-5);
+    EXPECT_TRUE(set_alone_at(*l, t, kSentence, kEm, leaf_wrap(b, kEm), false));
+    EXPECT_LT(lines(*l->typeset(t), kSentence, kEm), 1.2);
+    expect_at_top_left(b, *l->typeset(t), 1, "grown in a row");
   }
 }
 
-// An equation never wraps: with every trigger stated it builds, a box of the width it is given.
+// An equation never wraps: with every trigger stated it builds, a box of the width it is given,
+// and keeps its one result.
 TEST(LayoutText, AnEquationWithEveryTriggerBuilds) {
   et::Package p;
   const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
@@ -519,10 +1076,15 @@ TEST(LayoutText, AnEquationWithEveryTriggerBuilds) {
   track(grid_of(p, g).column_tracks, S::TrackSizing::Fraction, 1);
   const std::uint32_t e2 = jt::equation(p, g, "x^2");
   ir::Diagnostics d;
+  const std::uint64_t calls = jobs::typeset_calls();
   const auto l = build(p, d);
   ASSERT_TRUE(l) << et::messages(d);
+  EXPECT_EQ(jobs::typeset_calls() - calls, 2u);
+  expect_one_result_each(p, *l);
   EXPECT_EQ(l->of(e).size(), 1u);
-  EXPECT_EQ(l->of(e2).size(), 1u);
+  ASSERT_EQ(l->of(e2).size(), 1u);
+  EXPECT_NEAR(l->of(e2)[0]->max()->x() - l->of(e2)[0]->min()->x(), l->typeset(e2)->width(), 1e-5)
+      << "a sized box at the start of its area";
 }
 
 // ------------------------------------------------------------------ the box an item is given
@@ -588,13 +1150,12 @@ TEST(LayoutText, AnItemsExtentSitsAtTheTopLeftCornerOfTheBoxItIsGiven) {
 
 // ------------------------------------------------------------------ the count of library calls
 
-// One side of the count (the other, a build holding a turned text that states a width making
-// exactly one more, comes with setting a text at a width, beside it): a build with texts and
-// containers makes the calls it always made, the typeset stage's one and the layout's one, and
-// nothing in the stage adds one, whatever it holds (texts in a default grid and in a row, a turned
-// text that a width cannot reach, equations with every trigger, nested containers, two roots and a
-// swept length that gives a second pose).
-TEST(LayoutTextCalls, WithoutATurnedTextThatStatesAWidthABuildMakesTwoCalls) {
+// The build the count is pinned on: texts in a default grid and in a nested baseline row (no
+// trigger), an upright text a row's width reaches (a leaf, set inside the layout's own call), a
+// turned text that a width cannot reach (it states none), equations with every trigger, two roots,
+// and a swept gap that gives the row three poses. With `stated`, two turned texts that state a
+// width, in the two roots.
+et::Package calls_scene(bool stated) {
   et::Package p(10);
   const std::uint32_t g = jt::grid(p, 0, 2, 0, et::constant({0.25}), et::constant({0}));
   jt::text(p, g, kSentence);
@@ -603,6 +1164,7 @@ TEST(LayoutTextCalls, WithoutATurnedTextThatStatesAWidthABuildMakesTwoCalls) {
   jt::text(p, inner, "Inner");
   const std::uint32_t row = jt::flex(p, 0, et::expr({(0.25 + 0.25 * palladion::eval::floor(p.b.time())).id}));
   flex_of(p, row).width = et::constant({6});
+  jt::text(p, row, "Reached");
   const std::uint32_t turned = jt::text(p, row, "Turned");
   p.base(turned, S::PropertyId::Angle, et::constant({std::numbers::pi / 2}));
   item(p, turned).grow = 1;
@@ -610,13 +1172,38 @@ TEST(LayoutTextCalls, WithoutATurnedTextThatStatesAWidthABuildMakesTwoCalls) {
   item(p, e).width = et::constant({1});
   item(p, e).shrink = 1;
   item(p, e).basis = et::constant({1});
+  if (stated)
+    for (const std::uint32_t parent : {g, row}) {
+      const std::uint32_t t = jt::text(p, parent, kSentence);
+      p.base(t, S::PropertyId::Angle, et::constant({std::numbers::pi / 2}));
+      item(p, t).width = et::constant({3});
+    }
   p.t().root = p.seq({p.frames(25)});
+  return p;
+}
+
+// The count, both ways (the previous owner's condition for the second call): a build with no
+// turned or stretched text that states a width makes exactly the calls it always made, the typeset
+// stage's one and the layout's one, however many texts the layout sets as its leaves; a build with
+// such texts makes exactly one more, one batch for all of them, before the layout's call.
+TEST(LayoutTextCalls, WithoutATurnedTextThatStatesAWidthABuildMakesTwoCalls) {
+  et::Package p = calls_scene(false);
   ir::Diagnostics d;
   const std::uint64_t before = jobs::typeset_calls(), trees = jobs::layout_trees();
   const auto l = jt::build(p, d);
   ASSERT_TRUE(l) << et::messages(d);
   EXPECT_EQ(jobs::typeset_calls() - before, 2u);
   EXPECT_EQ(jobs::layout_trees() - trees, 4u) << "the grid once, the row at each of its three gaps";
+}
+
+TEST(LayoutTextCalls, WithTurnedTextsThatStateAWidthABuildMakesThreeCalls) {
+  et::Package p = calls_scene(true);
+  ir::Diagnostics d;
+  const std::uint64_t before = jobs::typeset_calls(), trees = jobs::layout_trees();
+  const auto l = jt::build(p, d);
+  ASSERT_TRUE(l) << et::messages(d);
+  EXPECT_EQ(jobs::typeset_calls() - before, 3u);
+  EXPECT_EQ(jobs::layout_trees() - trees, 4u);
 }
 
 }  // namespace

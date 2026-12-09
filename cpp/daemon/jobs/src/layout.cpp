@@ -21,8 +21,8 @@
 //   baseline, in frame units: em times TextStyle.font_size) times s, with its first baseline.
 //   Under any other measured linear part (a turn, a stretch, a mirror, a scale out of range) it
 //   is a sized box: its typeset box as the typeset stage set it, through the linear part, and
-//   it has no baseline of its own. Either way the text is not set again: its TypesetResult is
-//   the typeset stage's.
+//   it has no baseline of its own. Either way it keeps the typeset stage's setting unless a width
+//   can reach it (below).
 // - A Path2D with a PathData source: its control points through the linear part, strokes not
 //   included, as the evaluator's bounds are. Its own points only, as in K9's stage: a path
 //   item's children are drawn but not measured (a Group measures its subtree).
@@ -66,20 +66,48 @@
 // `basis` (grow, shrink and basis only in a row, where they size the width: in a column they size
 // the height and a grid does not read them; a grow or shrink of 0 is the default and no trigger),
 // or, on a container above it in its tree, a `width`, a grid's column tracks, or a member that
-// gives that container a width as an item of its parent (its grow, shrink or basis in a row). A column's height, a stretch (a grid's
-// default, a column's `align`) and a grid's count of auto columns are no trigger: none of them
-// can change the width a text is set at, and a package that states none of the new members bakes
-// as it always did. An Equation never wraps and is always a box. Such a text is to be set at
-// that width: upright (its own positive uniform scale), as a typeset leaf of the layout at its
-// solved width; turned, stretched or mirrored, only where it states `width`, set alone at that
-// width along its own axis. That setting is not built yet, so each such text is refused
-// (LAYOUT_UNSUPPORTED, one diagnostic per text, every one in the build reported), naming it, the
-// member and the node that states it: it is never laid out unwrapped in silence. Every text laid
-// out is the box the typeset stage set; the library sets no text in the layout (one counted call
-// per build for the stage, FD3).
+// gives that container a width as an item of its parent (its grow, shrink or basis in a row). A
+// column's height, a stretch (a grid's default, a column's `align`) and a grid's count of auto
+// columns are no trigger: none of them can change the width a text is set at, and a package that
+// states none of the new members bakes as it always did, `baked.typeset` included. An Equation
+// never wraps and is always a box. Such a text is set again, and its result replaces the node's
+// one TypesetResult (typeset_call.h; the replaced result's resources stay in the package
+// unreferenced, since a build cannot remove one):
+// - Upright (its own positive uniform scale s): a typeset leaf of the layout's request, the
+//   typeset stage's request for it with PLD_TS_NODE_SCALE at font size times s times k (k the
+//   scales of the nested containers above it), set by the library at its solved content-box width
+//   inside the layout's own call. It is CSS's box: it wraps at the width it is given, a stretch
+//   (a grid's default) stretches it, and with no stretch its box is its longest line
+//   (fit-content). Its stated `width` and `height` are its box; it has no measured size. Its
+//   `LayoutBox` is the border box the layout gave it, `origin` the left end of its first baseline
+//   (the content's origin, at the box's top-left corner plus its height above that baseline) and
+//   `baseline` that origin's y, in its container's coordinates. Its content comes back in the
+//   tree's em, each length multiplied by the scale in single precision, and is written in its own
+//   frame units (em times font size, before s) by dividing out the scale as sent: each length
+//   and outline coordinate is the text set alone at that width within 2^-24 of its magnitude.
+//   The scale is refused, naming the text, outside 2^-16 to 2^16 in single precision.
+// - Turned, stretched or mirrored: set again only where it states `width`, alone, at that width
+//   along its own axis (AD11: the width over its font size, in its own em, which neither its own
+//   scale nor a container's divides), exactly as the typeset stage sets a text, in one more
+//   counted call made only in a build that holds such a text (one batch for all of them, one
+//   request per value its width takes over the key poses, before the layout's request is
+//   composed). That setting's box through its linear part is its size in the layout, as for
+//   every turned text, with no baseline: its width is not its box, and its grow, shrink, basis
+//   and the containers' widths move its box and never its lines. A `height` beside that width is
+//   refused (the two lengths would lie in two frames), and so is a width of 0 (the library reads
+//   it as one line).
+// - A node has one TypesetResult, so a text has one setting in a scene: where two poses of its
+//   root set it on other lines (any difference in what its result would hold), it is refused,
+//   naming the text, the two frames and the swept member that moved its width.
+// - A text that declares Glyph children is refused where it would be set again (binding them to
+//   another setting is V2's, not built): the glyph stage bound them, before layout, to the typeset
+//   stage's setting.
+// So a build makes the typeset stage's call and the layout's call, and the second only where a
+// turned, stretched or mirrored text states a width (FD3's closure: every call is counted).
 //
 // The members (C3 V8; the CSS each becomes is in layout_css.cpp). They are CSS's, in a tree
-// whose leaves are sized boxes (a box with a width and a height and no content).
+// whose leaves are sized boxes (a box with a width and a height and no content) and the texts a
+// width reaches, which are typeset leaves (above).
 // - A container's `width` and `height` are its border box in its own coordinates; absent, that
 //   axis sizes to the items. A grid's `padding` is its padding on all four sides. A flex row
 //   wraps at its width (a column at its height), stated or given by its own container (a basis,
@@ -102,12 +130,14 @@
 //   keeps its content's size at the cell's start.
 // - An item's `width` and `height` are the border box it is given, in its container's
 //   coordinates (where its box is written), whatever its measured linear part: a turned or
-//   scaled item's measured extent sits in that box. In a box larger or smaller than its extent
+//   scaled item's measured extent sits in that box (a turned text's `width` is the width it is
+//   set at instead, above). In a box larger or smaller than its extent
 //   the extent sits at the box's start, its top-left corner on the box's (the origin keeps its
 //   offset from the top-left corner), as CSS places a start-aligned block's content, so it
 //   overflows to the right and down from a smaller box; a text's stated baseline stays as far
-//   below the top. An item is a sized box, so a stretch does not stretch it (its size is
-//   definite) and a shrink can take it below its extent (a box with no content has no minimum).
+//   below the top. A sized box is definite, so a stretch does not stretch it, and a shrink can
+//   take it below its extent (a box with no content has no minimum); a typeset leaf is CSS's
+//   text, which a stretch stretches and a shrink narrows as CSS's flex item.
 //   A nested container has no item `width` or `height` (the validator refuses them): its own
 //   size is its container's members, and it stretches and shrinks as CSS's container does.
 // - `grow`, `shrink` (0 by default, where CSS has 1: an item keeps its size unless told) and
@@ -196,6 +226,8 @@ struct Tree {
   std::vector<std::uint32_t> nodes;  // package node of each request node, root first
   std::vector<std::uint32_t> parent; // request node's parent, PLD_TS_NONE for the root
   std::vector<double> scale;         // lengths of the request in the node's own coordinates
+  std::size_t pose = 0;              // index into the key poses
+  std::size_t root = 0;              // index into the roots' swept inputs
 };
 
 // A size of the layout, checked finite and not negative at every key pose.
@@ -223,6 +255,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   std::vector<int> container_of(count, -1);  // index into `containers`
   std::vector<Container> containers;
   std::vector<std::uint32_t> outputs;  // the swept program's outputs, in slot order
+  std::vector<std::pair<std::uint32_t, const char*>> owner;  // each slot's node and member
   std::vector<Size> sizes;
   std::vector<bool> areas_refused(count, false);  // a grid whose areas are refused
   bool ok = true;
@@ -238,6 +271,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       if (o && o->size()) {
         in.slot = int(outputs.size());
         outputs.push_back(o->Get(0));
+        owner.emplace_back(node, member);
       }
     } else if (type != S::Value::NONE) {
       at_node(d, pkg, node, std::string(member) + " is a length: a constant or an expression of time");
@@ -388,10 +422,12 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       }
     }
   if (!ok) return false;
-  // The product of the scales from a root container down to each nested container stays in the
+  // The product of the scales from a root container down to each nested container (`product`, 1 at
+  // a root: what every length of the request is multiplied by in its coordinates) stays in the
   // typesetting interface's range for a scale: beyond it a request's lengths round to nothing
   // (or overflow) and the boxes divided back lose their offsets in the library's single
   // precision.
+  std::vector<double> product(count, 1);
   for (const Container& root : containers) {
     if (nested(root.node)) continue;
     auto walk = [&](std::uint32_t node, double k, auto& self) -> void {
@@ -410,6 +446,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
           ok = false;
           continue;
         }
+        product[i] = ki;
         self(i, ki, self);
       }
     };
@@ -417,9 +454,14 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   }
   if (!ok) return false;
 
-  // Which texts a width can reach (layout_text.h), from each root container down its flow. Setting
-  // a text at a width is not built yet, so each such text is refused, naming it and what gives it
-  // the width, rather than laid out unwrapped at the typeset stage's size.
+  // Which texts a width can reach (layout_text.h), from each root container down its flow, and how
+  // each is set again. What a re-set cannot honour is refused here, naming the text: Glyph
+  // children, a height beside a turned text's width, a leaf's scale the request cannot carry.
+  std::vector<layout::Setting> setting(count, layout::Setting::Box);
+  std::vector<std::uint32_t> reset;      // the texts set again, in node order
+  std::deque<detail::TypesetAsk> asks;   // never moved from: a leaf's request points into its ask
+  std::vector<int> ask_of(count, -1);
+  std::vector<float> leaf_scale(count, 0);  // a leaf's PLD_TS_NODE_SCALE, its em in the tree's
   std::vector<std::optional<layout::Giver>> reached(count);
   for (const Container& root : containers) {
     if (nested(root.node)) continue;
@@ -434,13 +476,58 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
         }
         const layout::TextSetting set = layout::text_setting(i, extent[i], member[i], c, reached[node]);
         if (set.setting == layout::Setting::Box) continue;
-        at_node(d, pkg, i, layout::unbuilt_setting(i, set));
-        ok = false;
+        if (std::any_of(children[i].begin(), children[i].end(),
+                        [&](std::uint32_t k) { return nodes->Get(k)->kind_type() == S::NodeKind::Glyph; })) {
+          at_node(d, pkg, i,
+                  "it declares Glyph children, and the build sets it again at the width " + layout::named(i, *set.by) +
+                      " gives it, which can put its glyphs on other lines than the ones they were declared from; "
+                      "binding Glyph children to a text set again is not built yet (C3 V2): remove its Glyph "
+                      "children, or the member that gives it a width");
+          ok = false;
+          continue;
+        }
+        if (set.setting == layout::Setting::StatedWidth && member[i].height.present) {
+          at_node(d, pkg, i,
+                  "its LayoutItem.height is stated beside its LayoutItem.width, and it is turned, stretched or "
+                  "mirrored (its measured linear part is no positive uniform scale): such a text is wrapped at its "
+                  "width along its own axis, before its transform, and placed by the box of its transformed extent, "
+                  "so a height would lie in another frame than the width: state LayoutItem.width only");
+          ok = false;
+          continue;
+        }
+        std::optional<detail::TypesetAsk> ask = detail::typeset_ask(pkg, i);
+        if (!ask) {  // the typeset stage set every Text it reached; this one it did not
+          at_node(d, pkg, i, "the typeset stage did not set it, so the layout cannot set it again at a width");
+          ok = false;
+          continue;
+        }
+        if (set.setting == layout::Setting::Leaf) {
+          const double em = ask->size * extent[i].scale * product[node];
+          const float sent = float(em);
+          if (!(double(sent) >= kMinScale && double(sent) <= kMaxScale)) {
+            char text[32];
+            std::snprintf(text, sizeof text, "%g", em);
+            at_node(d, pkg, i,
+                    std::string("its font size, its own scale and the scales of the containers above it multiply to ") +
+                        text +
+                        ", its em in the layout's request, outside the range the layout takes for a text's scale, "
+                        "2^-16 to 2^16 (the typesetting interface's range for a scale): set it at another font size "
+                        "or scale, or state none of the members that give it a width");
+            ok = false;
+            continue;
+          }
+          leaf_scale[i] = sent;
+        }
+        setting[i] = set.setting;
+        ask_of[i] = int(asks.size());
+        asks.push_back(*ask);
+        reset.push_back(i);
       }
     };
     walk(root.node, walk);
   }
   if (!ok) return false;
+  std::sort(reset.begin(), reset.end());
 
   // Key poses: frame 0 and every frame at which a swept input changes.
   std::vector<std::int64_t> poses{0};
@@ -485,6 +572,102 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       }
   if (!ok) return false;
 
+  // A turned, stretched or mirrored text that states a width is set alone at it, along its own
+  // axis, before the layout's request is composed (that setting's extent is its size there): one
+  // more counted call, made only in a build that holds such a text, one batch for all of them, one
+  // request per value its width takes over the key poses. Every value must set it alike.
+  detail::Arena alone;  // read until the rewrites at the end
+  std::vector<const PldTsContent*> content(count, nullptr);  // the setting each re-set text keeps
+  {
+    struct Asked {
+      std::uint32_t node;
+      std::size_t pose;
+      double width;
+    };
+    std::vector<Asked> asked;
+    std::vector<PldTsRequest> batch;
+    for (const std::uint32_t i : reset) {
+      if (setting[i] != layout::Setting::StatedWidth) continue;
+      const detail::TypesetAsk& a = asks[std::size_t(ask_of[i])];
+      const Input& w = member[i].width;
+      std::set<double> seen;
+      for (std::size_t pose = 0; pose < (w.slot >= 0 ? poses.size() : 1); ++pose) {
+        const double v = value(w, pose);
+        if (!seen.insert(v).second) continue;
+        const float wrap = float(v / a.size);  // in its own em
+        if (v == 0 || !(wrap > 0) || !std::isfinite(wrap)) {
+          char text[32];
+          std::snprintf(text, sizeof text, "%g", v);
+          const std::string at = std::string("its LayoutItem.width is ") + text + " at frame " +
+                                 std::to_string(poses[pose]) + ", and it is turned, stretched or mirrored, so it is "
+                                                               "set alone at that width along its own axis, ";
+          at_node(d, pkg, i,
+                  at + (v == 0 ? "where the typesetting library reads a width of 0 as one line: state a positive "
+                                 "width, or none"
+                               : "and that width over its font size is a wrap width the typesetting request cannot "
+                                 "carry in single precision: state another width, or none"));
+          ok = false;
+          break;
+        }
+        PldTsRequest q = a.request;
+        q.wrap_width = wrap;
+        batch.push_back(q);
+        asked.push_back({i, pose, v});
+      }
+    }
+    if (!ok) return false;
+    if (!batch.empty()) {
+      const std::int32_t status = detail::typeset(batch.data(), batch.size(), &alone.r);
+      if (status != PLD_TS_OK || alone.r == nullptr || alone.r->result_count != batch.size()) {
+        d.add(detail::code_of(status),
+              std::string("the batch of texts set at their stated widths failed: ") + detail::status_name(status));
+        return false;
+      }
+      std::vector<std::size_t> first(count, 0);
+      std::vector<bool> unsettled(count, false);
+      for (std::size_t q = 0; q < batch.size(); ++q) {
+        const PldTsResult& r = alone.r->results[q];
+        const Asked& x = asked[q];
+        if (r.status != PLD_TS_OK) {
+          at_node(d, pkg, x.node,
+                  std::string("the typesetting library did not set it at its LayoutItem.width (") +
+                      detail::status_name(r.status) +
+                      "): " + std::string(r.message.ptr ? r.message.ptr : "", r.message.len))
+              .code = &detail::code_of(r.status);
+          ok = false;
+        } else if (content[x.node] == nullptr) {
+          content[x.node] = &r.content;
+          first[x.node] = q;
+        } else if (!unsettled[x.node] && !layout::same_setting(*content[x.node], r.content)) {
+          const Asked& f = asked[first[x.node]];
+          char a[32], b[32];
+          std::snprintf(a, sizeof a, "%g", f.width);
+          std::snprintf(b, sizeof b, "%g", x.width);
+          at_node(d, pkg, x.node,
+                  std::string("its own LayoutItem.width is ") + a + " at frame " + std::to_string(poses[f.pose]) +
+                      " and " + b + " at frame " + std::to_string(poses[x.pose]) +
+                      ", which set it on other lines, and a text has one setting in a scene (one TypesetResult): its "
+                      "wrapping cannot change inside one scene yet (C3 V8): keep its width where its lines stay the "
+                      "same, or show the two widths in two scenes");
+          unsettled[x.node] = true;
+          ok = false;
+        }
+      }
+      if (!ok) return false;
+      for (const std::uint32_t i : reset) {
+        if (setting[i] != layout::Setting::StatedWidth) continue;
+        const double size = asks[std::size_t(ask_of[i])].size;
+        const PldTsContent& c = *content[i];
+        if (std::optional<Extent> e =
+                items.measure_set(i, size * double(c.width), size * double(c.height), size * double(c.depth), d))
+          extent[i] = *e;
+        else
+          ok = false;
+      }
+      if (!ok) return false;
+    }
+  }
+
   // The requests: per root container, one tree at each of its own key poses (frame 0 and each
   // pose at which a length of its own subtree changes); a root whose inputs hold still is solved
   // once, however many other roots move.
@@ -505,6 +688,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   std::deque<std::vector<PldTsLayoutNode>> trees_nodes;
   std::vector<PldTsRequest> requests;
   std::vector<Tree> trees;
+  std::vector<std::vector<int>> root_slots;  // per root, the swept inputs of its subtree
   for (const Container& root : containers) {
     if (nested(root.node)) continue;
     std::vector<int> slots;  // the swept inputs of this root's containers and their items
@@ -513,12 +697,16 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       for (const Input* in : {&c.a, &c.b, &c.padding, &c.width, &c.height})
         if (in->slot >= 0) slots.push_back(in->slot);
       for (const std::uint32_t k : flow[node]) {
+        // A text set alone at its stated width does not send that width: its setting is the same
+        // at every pose.
+        const bool sent = setting[k] != layout::Setting::StatedWidth;
         for (const Input* in : {&member[k].basis, &member[k].width, &member[k].height})
-          if (in->slot >= 0) slots.push_back(in->slot);
+          if (in->slot >= 0 && (sent || in != &member[k].width)) slots.push_back(in->slot);
         if (container_of[k] >= 0) self(k, self);
       }
     };
     gather(root.node, gather);
+    root_slots.push_back(slots);
     std::size_t kept = 0;
     for (std::size_t pose = 0; pose < poses.size(); ++pose) {
       if (pose > 0 && std::none_of(slots.begin(), slots.end(), [&](int s) {
@@ -529,6 +717,8 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       const layout::Values at = [&](const Input& in) { return value(in, pose); };
       Tree t;
       t.frame = poses[pose];
+      t.pose = pose;
+      t.root = root_slots.size() - 1;
       std::vector<PldTsLayoutNode>& ln = trees_nodes.emplace_back();
       // `k`: the product of the scales of the nested containers from the root down to this
       // node's own coordinates (a container's own scale included), by which every length of
@@ -540,7 +730,11 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
         t.parent.push_back(parent);
         t.scale.push_back(k);
         PldTsLayoutNode& l = ln.emplace_back(PldTsLayoutNode{parent, PldTsStr{s.data(), s.size()}, nullptr, 0, 0, 0});
-        if (container_of[node] < 0 && extent[node].baseline) {
+        if (leaf_scale[node] > 0) {  // a typeset leaf, set by the library at its solved width
+          l.leaf = &asks[std::size_t(ask_of[node])].request;
+          l.flags = PLD_TS_NODE_SCALE;
+          l.scale = leaf_scale[node];
+        } else if (container_of[node] < 0 && extent[node].baseline) {
           l.flags = PLD_TS_NODE_BASELINE;
           l.baseline = float(extent[node].oy * k);
         }
@@ -554,9 +748,19 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
                                 layout::item_css(member[i], grid, std::nullopt, at, k, faults);
               report(i, t.frame);
               self(i, me, std::move(css), ki, self);
+            } else if (setting[i] == layout::Setting::Leaf) {  // no measured size: the library's
+              std::string css = layout::item_css(member[i], grid, std::nullopt, at, k, faults);
+              report(i, t.frame);
+              self(i, me, std::move(css), k, self);
             } else {
               const std::array<double, 2> box{extent[i].w * k, extent[i].h * k};
-              std::string css = layout::item_css(member[i], grid, box, at, k, faults);
+              layout::Member unsized;  // a text set alone: its stated width is its wrap width, not its box
+              if (setting[i] == layout::Setting::StatedWidth) {
+                unsized = member[i];
+                unsized.width = {};
+              }
+              std::string css = layout::item_css(setting[i] == layout::Setting::StatedWidth ? unsized : member[i],
+                                                 grid, box, at, k, faults);
               report(i, t.frame);
               self(i, me, std::move(css), k, self);
             }
@@ -585,6 +789,8 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   }
   std::vector<std::unique_ptr<S::LayoutBoxT>> boxes;
   std::vector<const S::LayoutBoxT*> last(count, nullptr);
+  std::vector<std::size_t> first_tree(count, 0);  // where a leaf's kept setting was solved
+  std::vector<bool> unsettled(count, false);
   for (std::size_t q = 0; q < requests.size(); ++q) {
     const PldTsResult& r = arena.r->results[q];
     const Tree& t = trees[q];
@@ -613,6 +819,38 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       if (container_of[node] >= 0) {
         box->origin = std::make_unique<S::Vec2>((x0 + x1) / 2, (y0 + top) / 2);
         box->baseline = std::isnan(b.baseline) ? y0 : top - double(b.baseline) / ks;
+      } else if (leaf_scale[node] > 0) {
+        // A typeset leaf: its content's origin, the left end of its first baseline, is at
+        // (content_left, top + baseline) (PldTsLayoutBox).
+        const double oy = (cy - (double(b.top) + double(b.baseline))) / ks;
+        box->origin = std::make_unique<S::Vec2>((double(b.content_left) - cx) / ks, oy);
+        box->baseline = oy;
+        if (b.content == nullptr) {
+          at_node(d, pkg, node, "the library returned no content for it as a leaf of the layout").code =
+              &ir::code("TYPESET_INTERNAL");
+          ok = false;
+        } else if (content[node] == nullptr) {
+          content[node] = b.content;
+          first_tree[node] = q;
+        } else if (!unsettled[node] && !layout::same_setting(*content[node], *b.content)) {
+          // One setting per text: name the swept input of its root that moved between the poses.
+          const Tree& f = trees[first_tree[node]];
+          std::string moved = "a length of the layout";
+          for (const int slot : root_slots[t.root])
+            if (values[f.pose][std::size_t(slot)] != values[t.pose][std::size_t(slot)]) {
+              const auto& [by, member_name] = owner[std::size_t(slot)];
+              moved = std::string("the ") + member_name + " of node " + std::to_string(by);
+              break;
+            }
+          at_node(d, pkg, node,
+                  "the layout sets it on other lines at frame " + std::to_string(f.frame) + " than at frame " +
+                      std::to_string(t.frame) + ", where " + moved +
+                      " changes the width it is given, and a text has one setting in a scene (one TypesetResult): "
+                      "its wrapping cannot change inside one scene yet (C3 V8): keep that width where its lines "
+                      "stay the same, or show the two widths in two scenes");
+          unsettled[node] = true;
+          ok = false;
+        }
       } else {
         const Extent& e = extent[node];
         box->origin = std::make_unique<S::Vec2>(x0 + e.ox, top - e.oy);
@@ -635,7 +873,18 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   S::ScenePackageT& object = build.object();
   if (!object.baked) object.baked = std::make_unique<S::BakedT>();
   object.baked->layout = std::move(boxes);
-  return true;
+  // The re-set texts' results replace the typeset stage's (typeset_call.h), after the stage's last
+  // read of the package's view, which object() invalidated. A leaf's content is in the tree's em
+  // at its scale, so its frame units per unit are its font size over the scale as sent (its own
+  // rounding to single precision cancels); a text set alone is in em, at its font size.
+  for (const std::uint32_t i : reset) {
+    const double size = asks[std::size_t(ask_of[i])].size;
+    const bool leaf = setting[i] == layout::Setting::Leaf;
+    if (!detail::rewrite_typeset_result(build, i, leaf ? *arena.r : *alone.r, *content[i],
+                                        leaf ? size / double(leaf_scale[i]) : size, d))
+      ok = false;
+  }
+  return ok;
 }
 
 }  // namespace palladion::daemon::jobs
