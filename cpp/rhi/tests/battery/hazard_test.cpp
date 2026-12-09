@@ -785,9 +785,10 @@ TEST_F(Hazards, ATablesSettlingCoversItsCommandBufferUntilATimestampEndsIt) {
     ASSERT_TRUE(r.ok());
     Buffer* x = r.storage();
     Buffer* o = r.storage();
-    BindGroup* table = r.table(x, o);
     CommandEncoder* enc = r.d.beginCommands();
     r.dispatch(enc, r.writeBuffer, r.writer(r.uniform(37, 256, 2000), x), 0, 4);
+    // Made after the write was recorded: a buffer in a table is read-only to shaders, so the writer would be refused.
+    BindGroup* table = r.table(x, o);
     auto use = [&] {
         const SyncCounters before = r.d.syncCounters();
         BindGroup* gs[] = {table};
