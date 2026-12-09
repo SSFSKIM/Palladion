@@ -67,7 +67,7 @@ def test_a_moving_area_is_one_closed_polygon_along_the_graph() -> None:
         assert verbs[0] == V.MoveTo and verbs[-1] == V.Close and set(verbs[1:-1]) == {V.LineTo}
     # The bounds move, so the count is the graph's range over its sample step (Manim's density).
     n = math.ceil((g.t_max - g.t_min) / g.t_step)
-    pts = area._base_points()
+    pts = area._base_vertices()
     assert len(pts) == n + 3  # the axis below a, the edge's n + 1 vertices, the axis below b
     xs = [a + (i / n) * (b - a) for i in range(n + 1)]
     xs[-1] = b
@@ -77,7 +77,7 @@ def test_a_moving_area_is_one_closed_polygon_along_the_graph() -> None:
     # Between two graphs: the edge, then the other graph back at the same fractions, over
     # the bounds within the other graph's range (Manim's interval).
     lower = np.array([ax.c2p(x, 0.5 * math.cos(x) - 0.2 * k) for x in reversed(xs)])
-    np.testing.assert_allclose(between._base_points(), np.vstack([edge, lower]), atol=1e-12)
+    np.testing.assert_allclose(between._base_vertices(), np.vstack([edge, lower]), atol=1e-12)
 
 
 def test_the_count_is_fixed_at_build_from_the_widest_interval() -> None:
@@ -103,7 +103,7 @@ def test_moving_riemann_rectangles_are_manims_at_the_base_values() -> None:
         for m, c in zip(moving, manim, strict=True):
             assert isinstance(m, MovingRegion) and len(m.node.verbs) == 5
             # Rectangle's corners in its order (UR, UL, DL, DR), the box of Manim's corners.
-            np.testing.assert_allclose(m._base_points(), c.get_vertices(), atol=1e-12)
+            np.testing.assert_allclose(m._base_vertices(), c.get_vertices(), atol=1e-12)
             for paint in ("fill_color", "stroke_color"):  # inverted below the axis, blended into the stroke
                 np.testing.assert_allclose(np.asarray(m._get_paint(paint), dtype=float)[:3],
                                            np.asarray(c._get_paint(paint), dtype=float)[:3], atol=1e-12)
@@ -124,7 +124,7 @@ def test_a_range_that_varies_has_no_fixed_count_of_rectangles() -> None:
 def test_placement_reads_the_box_at_the_base_values() -> None:
     a, b, k = SETTINGS[1]
     _, ax, _, area, _, rects = _regions(a, b, k)
-    pts = area._base_points()
+    pts = area._base_vertices()
     lo, hi = pts.min(axis=0), pts.max(axis=0)
     np.testing.assert_allclose(area.get_center(), (lo + hi) / 2, atol=1e-12)
     np.testing.assert_allclose((area.width, area.height), (hi - lo)[:2], atol=1e-12)
@@ -171,6 +171,63 @@ def test_a_graph_that_needs_a_number_is_refused_at_moving_bounds() -> None:
         ax.get_area(g, x_range=(0, Tracker().read("value")))
 
 
+def _tracker(v: float) -> Tracker:
+    t = Tracker()
+    t.value = (v, 0.0)
+    return t
+
+
+def test_a_base_value_that_is_a_number_is_read_as_that_number() -> None:
+    # Two numeric bases in one expression: each read is its own number, never a value
+    # remembered for an object that is gone.
+    r1, r2 = _tracker(2.312).read("value"), _tracker(3.718).read("value")
+    ax = Axes()
+    area = ax.get_area(ax.plot(lambda x: r1 + r2 + 0 * x), x_range=(0, 1))
+    assert area.height == pytest.approx((2.312 + 3.718) * 0.75, abs=1e-12)
+
+
+def test_a_plain_placement_reads_the_transform_at_its_base_value_too() -> None:
+    t = _tracker(0.5)
+    k = t.read("value")
+    ax = Axes()
+    area = ax.get_area(ax.plot(np.sin), x_range=(0, _tracker(2.0).read("value")))
+    right = area.get_right()[0]
+    area.shift((k, 0.0, 0.0))
+    dot = Dot().next_to(area, RIGHT)
+    assert all(isinstance(c, float) for c in dot.get_center())  # placed once, nothing read live
+    assert dot.get_left()[0] == pytest.approx(right + 0.5 + 0.25, abs=1e-12)
+    lo, hi = area._base_box()  # its own box, where its points are: through its own transform
+    assert hi[0] == pytest.approx(right + 0.5, abs=1e-12)
+
+
+def test_reads_of_its_points_are_refused_and_its_ends_follow() -> None:
+    t = _tracker(2.0)
+    ax = Axes()
+    g = ax.plot(np.sin)
+    area = ax.get_area(g, x_range=(t.read("value"), 3))
+    for read in (lambda: area.get_all_points(), lambda: area.point_from_proportion(0.5),
+                 lambda: area.get_points_defining_boundary(), lambda: area.get_center_of_mass(),
+                 lambda: VGroup(area).get_all_points(), lambda: VGroup(area).get_center_of_mass(),
+                 lambda: VGroup(area, Dot()).get_points_defining_boundary()):
+        with pytest.raises(TypeError, match=r"\.live"):
+            read()
+    np.testing.assert_allclose(VGroup(area, Dot()).get_center(), VGroup(area, Dot()).get_center())  # reductions read
+    # The first vertex, where Manim's closed polygon starts and ends, as an expression.
+    start, end = area.get_start(), area.get_end()
+    assert any(isinstance(c, type(t.read("value"))) for c in start)
+    np.testing.assert_allclose(at_base(start, "t"), ax.c2p(2.0), atol=1e-12)
+    t.value = (2.5, 0.0)
+    np.testing.assert_allclose(at_base(end, "t"), ax.c2p(2.5), atol=1e-12)
+
+
+def test_a_region_is_revealed_by_its_trim_and_takes_a_paths_keywords() -> None:
+    k = _tracker(1.0).read("value")
+    ax = Axes()
+    area = ax.get_area(ax.plot(lambda x: k * x), x_range=(0, 1), expression_points=True)
+    (end,) = area._reveal(None, lambda p: p)
+    assert end.node is area.node and end.prop == "trim_end" and end.value(0.5, (1.0,)) == (0.5,)
+
+
 # -- through the engine -------------------------------------------------------------------
 def _fills(snap, step: int = 0) -> list:
     """The fill draws of inline paths, in draw order: (points, verbs, draw)."""
@@ -208,7 +265,7 @@ def test_the_engine_draws_each_region_as_python_evaluates_it(pld_ir_build) -> No
             assert len(fills) == len(shapes)
             for shape, (pts, verbs, draw) in zip(shapes, fills, strict=True):
                 assert verbs == list(shape.node.verbs)
-                _exact(pts, shape._base_points()[:, :2])  # the trackers' bases are the setting
+                _exact(pts, shape._base_vertices()[:, :2])  # the trackers' bases are the setting
                 _exact(np.array(_colour(draw)), np.asarray(shape.get_fill_color(), dtype=float)[:3])
 
 
@@ -254,7 +311,7 @@ def test_a_trim_draws_the_first_part_of_the_outline(pld_ir_build) -> None:
     p = pld_ir_build(s)
     assert p.returncode == 0, p.stderr
     (pts, verbs, _), = _fills(pld_ir_build.snapshot_json(0))
-    closed = area._base_points()[:, :2]
+    closed = area._base_vertices()[:, :2]
     closed = np.vstack([closed, closed[:1]])  # the closing segment counts
     half = (len(closed) - 1) / 2  # half the segments, by count (proportion)
     i = int(half)
