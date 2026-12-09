@@ -186,6 +186,16 @@ def test_a_base_value_that_is_a_number_is_read_as_that_number() -> None:
     assert area.height == pytest.approx((2.312 + 3.718) * 0.75, abs=1e-12)
 
 
+def test_a_poles_vertex_is_neither_drawn_nor_placed() -> None:
+    k = _tracker(1.0).read("value")
+    ax = Axes()
+    for f in (lambda x: k / x, lambda x: 1 / x * k):  # a number divided by the sample 0 too
+        area = ax.get_area(ax.plot(f), x_range=(-1, 1))
+        assert not np.all(np.isfinite(area._base_vertices()))  # vertex 21 is on the pole: the engine leaves it out
+        assert np.all(np.isfinite(area.get_center())) and np.isfinite(area.width) and np.isfinite(area.height)
+        assert area.width == pytest.approx(2 * 12 / 14, abs=1e-12)
+
+
 def test_a_plain_placement_reads_the_transform_at_its_base_value_too() -> None:
     t = _tracker(0.5)
     k = t.read("value")
@@ -226,6 +236,47 @@ def test_a_region_is_revealed_by_its_trim_and_takes_a_paths_keywords() -> None:
     area = ax.get_area(ax.plot(lambda x: k * x), x_range=(0, 1), expression_points=True)
     (end,) = area._reveal(None, lambda p: p)
     assert end.node is area.node and end.prop == "trim_end" and end.value(0.5, (1.0,)) == (0.5,)
+
+
+def test_a_bounded_interval_manim_refuses_is_refused_and_one_that_parts_later_draws_nothing() -> None:
+    ax = Axes()
+    bounded = ax.plot(np.cos, x_range=(2, 3))
+    with pytest.raises(ValueError, match="Ranges not matching"):
+        ax.get_area(ax.plot(np.sin), x_range=(0, _tracker(1.0).read("value")), bounded_graph=bounded)
+    t = _tracker(2.5)
+    area = ax.get_area(ax.plot(np.sin), x_range=(0, t.read("value")), bounded_graph=bounded)
+    pts = area._base_vertices()
+    assert pts[:, 0].min() == pytest.approx(ax.c2p(2)[0]) and pts[:, 0].max() == pytest.approx(ax.c2p(2.5)[0])
+    t.value = (1.0, 0.0)  # the interval [2, 1] is empty: every vertex one point, nothing drawn
+    assert len(np.unique(area._base_vertices(), axis=0)) == 1
+    # The count is the intersected interval's: [0.5, 1] at the plot's step of 0.1, not [0, 2]'s.
+    g = ax.plot(lambda x: t.read("value") * x)
+    edge = ax.get_area(g, x_range=(0, 2), bounded_graph=ax.plot(np.cos, x_range=(0.5, 1)))
+    assert g.t_step == pytest.approx(0.1) and len(edge._vertices) == 2 * (5 + 1)
+
+
+def test_an_edge_is_the_graph_as_placed() -> None:
+    ax = Axes()
+    g = ax.plot(lambda x: 1 + 0 * x).shift((0.0, 1.0, 0.0))  # moved after it was plotted
+    constant = ax.get_area(g, x_range=(0, 2))
+    moving = ax.get_area(g, x_range=(0, _tracker(2.0).read("value")))
+    assert moving.height == pytest.approx(constant.height) == pytest.approx(1.75)
+    np.testing.assert_allclose(moving.get_center(), constant.get_center(), atol=1e-12)
+
+
+def test_a_rectangles_sign_is_its_plotted_points_as_manims() -> None:
+    for k in (1.5, -2.0):
+        t = _tracker(k)
+        ax = Axes(y_range=(1, 5, 1)).shift((0.5, -1.0, 0.0))  # a base other than y = 0, the axes moved
+        rects = [ax.get_riemann_rectangles(ax.plot(lambda x, c=c: c * x + 3), x_range=(-2, 2), dx=0.5)
+                 for c in (t.read("value"), k)]
+        curves = [ax.plot_parametric_curve(lambda u, c=c: (u, c * u + 3, 0), t_range=(-2, 2)) for c in (t.read("value"), k)]
+        rects2 = [ax.get_riemann_rectangles(c, x_range=(-2, 2), dx=1) for c in curves]
+        for moving, manim in (rects, rects2):
+            for m, c in zip(moving, manim, strict=True):
+                np.testing.assert_allclose(m._base_vertices(), c.get_vertices(), atol=1e-12)
+                np.testing.assert_allclose(np.asarray(m.get_fill_color(), dtype=float)[:3],
+                                           np.asarray(c.get_fill_color(), dtype=float)[:3], atol=1e-12)
 
 
 # -- through the engine -------------------------------------------------------------------

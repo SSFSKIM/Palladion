@@ -32,8 +32,16 @@ Manim, named:
   step, so a narrower interval is denser than Manim's. A count that would pass 4096 is
   built at 4096, and its edge is then coarser than Manim's.
 - *A pole inside the interval* leaves its vertex out (the engine's rule for expression
-  paths), and the fill closes across the pole's two neighbours, where Manim's polygon runs
-  out along the pole and back.
+  paths): the fill closes across the pole's two neighbours and the outline is drawn open
+  there, where Manim's polygon runs out along the pole and back. Against the constant,
+  polygon-clipped form the difference is in the stroke only, in the pole's columns, and
+  the fill is equal (`cpp/eval/tests/plot_region_render_test.cpp`).
+
+A bounded area's interval is the bounds within the bounded graph's range, as Manim's; one
+Manim refuses at the base values is refused, and one that moves apart later draws nothing
+there (every vertex one point). The edges are the graphs' as placed (a graph shifted after
+it was plotted shifts its edge), and a rectangle's sign is its plotted point's coordinate
+against the base, as Manim's.
 
 Riemann rectangles of a moving graph keep their count and each x (the range and dx are
 numbers); each is a four-vertex polygon, Manim's `Rectangle` over the box of its corners,
@@ -62,7 +70,7 @@ from palladion.theme.default import current_theme
 
 from ._values import constant, contains_expr, varies
 from .functions import ImplicitFunction, ParametricFunction
-from .regions import MovingRegion
+from .regions import MovingRegion, at_base
 
 _BOX_FRAMES = 2 ** 7  # half the clip box, in frames: the engine's curve clip (cpp/eval curve_clip.h)
 _TRACED_DIFFERENCE = 1e-2  # half the width of a traced derivative's central difference
@@ -150,15 +158,36 @@ def _moving(*graphs) -> bool:
 
 
 def _traced(f, x, what: str):
-    """`f(x)` for an `x` that may be an expression: refused, naming why, where `f` needs a number."""
+    """`f(x)` for an `x` that may be an expression. A number `x` at which `f` divides by
+    zero (a fixed sample on a pole) is traced as a constant expression, as the plot traces
+    its function, so the pole reaches the engine as a vertex that is not finite. Refused,
+    naming why, where `f` needs a number at a moving input."""
     try:
         return f(x)
+    except (ZeroDivisionError, OverflowError, FloatingPointError):
+        if contains_expr(x):
+            raise
+        return f(X.lift(x))
     except Exception as e:  # noqa: BLE001 -- the function's own failure on an expression
         if not contains_expr(x):
             raise
         raise TypeError(f"{what}: a bound or a graph varies, so the graph's function is traced at moving inputs, and "
                         f"it needs a number ({type(e).__name__}: {e}): write it with numpy's functions so it "
                         "traces") from e
+
+
+def _placed_points(graph, points) -> np.ndarray:
+    """Points of `graph`'s function (where the curve is when made, as its control points
+    are) through its placement since, its node's transform and its owners', to the scene:
+    where its drawn points are, as the constant area's edge reads them."""
+    from palladion.mobject.frame import frame_of
+    from palladion.mobject.membership import to_scene
+    from palladion.mobject.placement import _stack
+
+    rows = np.empty((len(points), 3), dtype=object)
+    for i, p in enumerate(points):
+        rows[i] = list(np.asarray(p, dtype=object).reshape(-1)[:3])
+    return _stack(to_scene(graph, frame_of(graph).map_groups([(rows, (None, None, None))])))
 
 
 def _number_or_expr(v):
@@ -370,9 +399,9 @@ class GraphMethods:
         what = "get_riemann_rectangles"
         y_point = (self._origin_shift(self.y_range) if bounded_graph is None
                    else _traced(bounded_graph.underlying_function, x, what))
-        y_graph = _traced(graph.underlying_function, sample_input, what)
-        corners = [self.coords_to_point(x, y_point), self.coords_to_point(x + width, y_point),
-                   _traced(graph.function, sample_input, what)]
+        graph_point = _traced(lambda t: self.input_to_graph_point(t, graph), sample_input, what)
+        y_graph = self.p2c(graph_point)[1]  # Manim's sign: the plotted point's coordinate against the base
+        corners = [self.coords_to_point(x, y_point), self.coords_to_point(x + width, y_point), graph_point]
         lo = [reduce(lambda u, v: _ordered(u, v, True), [c[d] for c in corners]) for d in (0, 1)]
         hi = [reduce(lambda u, v: _ordered(u, v, False), [c[d] for c in corners]) for d in (0, 1)]
         rect = MovingRegion([(hi[0], hi[1]), (lo[0], hi[1]), (lo[0], lo[1]), (hi[0], lo[1])], type_name="Rectangle")
@@ -441,29 +470,46 @@ class GraphMethods:
             if g is not None and not isinstance(g, ParametricFunction):
                 raise TypeError(f"{what}: a bound or a graph varies, so the region is traced from the graphs' "
                                 f"functions, and {type(g).__name__} has none: give a plotted graph")
-        n = self._region_count(graph, a, b)
+        empty = None
         if bounded_graph is not None:  # Manim's interval: the bounds within the bounded graph's range
-            lo, hi = constant(bounded_graph.t_min), constant(bounded_graph.t_max)
-            if constant(b) is not None and lo is not None and lo > constant(b):
-                raise ValueError(f"Ranges not matching: {bounded_graph.t_min} < {b}")
-            if constant(a) is not None and hi is not None and hi < constant(a):
-                raise ValueError(f"Ranges not matching: {bounded_graph.t_max} > {a}")
-            a, b = _ordered(a, bounded_graph.t_min, False), _ordered(b, bounded_graph.t_max, True)
+            lo, hi = bounded_graph.t_min, bounded_graph.t_max
+            at = {k: float(at_base([v], what)[0]) for k, v in (("a", a), ("b", b), ("lo", lo), ("hi", hi))}
+            if at["lo"] > at["b"]:  # Manim's refusals, of the interval as it is built
+                raise ValueError(f"Ranges not matching: {at['lo']} < {at['b']}")
+            if at["hi"] < at["a"]:
+                raise ValueError(f"Ranges not matching: {at['hi']} > {at['a']}")
+            a, b = _ordered(a, lo, False), _ordered(b, hi, True)
+            if isinstance(a, X.Expr) or isinstance(b, X.Expr):
+                # An interval that moves apart later draws nothing there: the upper end held at
+                # the lower, and the bounded edge on the graph's, so every vertex is one point.
+                empty = _number_or_expr(b) < _number_or_expr(a)
+                b = _ordered(b, a, False)
+        n = self._region_count(graph, bounded_graph, a, b)
         xs = [a, *(a + (i / n) * (b - a) for i in range(1, n)), b]
-        edge = [_traced(graph.function, x, what) for x in xs]
+        edge = _placed_points(graph, [_traced(graph.function, x, what) for x in xs])
         if bounded_graph is None:
             points = [self.c2p(a), *edge, self.c2p(b)]
         else:
-            points = edge + [_traced(bounded_graph.function, x, what) for x in reversed(xs)]
+            other = _placed_points(bounded_graph, [_traced(bounded_graph.function, x, what) for x in reversed(xs)])
+            if empty is not None:
+                other = [[X.where(empty, e[c], o[c]) for c in range(2)] for e, o in zip(edge[::-1], other, strict=True)]
+            points = [*edge, *other]
         if _colour_sequence(color):
             color = _midpoint_colour(color)
         return MovingRegion(points, **kwargs).set_opacity(opacity).set_color(color)
 
-    def _region_count(self, graph, a, b) -> int:
+    def _region_count(self, graph, bounded_graph, a, b) -> int:
         """A moving area's edge intervals: Manim's density, one per sample step of the graph,
-        over the widest interval the region can take (module docstring), at most 4096."""
+        over the widest interval the region can take (module docstring), at most 4096: the
+        interval itself where its ends are numbers, else the range it lies in (the bounded
+        graph's within the graph's, the graph's, the x axis's)."""
         step = abs(constant(graph.t_step))
-        for lo, hi in ((a, b), (graph.t_min, graph.t_max), self.x_range[:2]):
+        ranges = [(a, b)]
+        if bounded_graph is not None:
+            ranges.append((_ordered(graph.t_min, bounded_graph.t_min, False),
+                           _ordered(graph.t_max, bounded_graph.t_max, True)))
+        ranges += [(graph.t_min, graph.t_max), tuple(self.x_range[:2])]
+        for lo, hi in ranges:
             lo, hi = constant(lo), constant(hi)
             if lo is not None and hi is not None:
                 return max(1, min(_REGION_VERTICES_MAX, int(np.ceil(abs(hi - lo) / step))))
