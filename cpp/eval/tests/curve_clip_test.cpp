@@ -1028,9 +1028,11 @@ TEST(CurveClip, AReturnedPathIsTheCallersOwnANaNIncluded) {
   // A path whose bounds lie in the box is returned itself, unread: the bounds skip a point
   // that is not finite, so a NaN between in-box points comes back as it was given
   // (curve_clip.h). The other half of the claim is the snapshot's writer, which leaves out
-  // a segment touching a point float32 does not hold (frame_snapshot.cpp `geometry()`;
-  // TheSnapshotLeavesOutASegmentFloat32CannotHold), and no producer writes a NaN to the
-  // clip (ASampledPlotReachesTheClipWithFinitePointsOnly).
+  // a segment touching a point float32 does not hold (frame_snapshot.cpp narrowed_path;
+  // TheSnapshotLeavesOutASegmentFloat32CannotHold). A sampling and a SampledCurve bring
+  // no NaN to the clip (ASampledPlotReachesTheClipWithFinitePointsOnly); a warp can, as
+  // a map such as sqrt(x - 1/2) gives, and the writer leaves it out
+  // (AWarpedPlotsPointThatIsNotFiniteIsLeftOutByTheSnapshot).
   const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8});
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const auto p = polyline({{V::MoveTo, {0, 0}}, {V::LineTo, {nan, 0}}, {V::LineTo, {1, 1}}});
