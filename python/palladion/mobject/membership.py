@@ -36,6 +36,8 @@ method, `Owner._member_groups`.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import weakref
 
 import numpy as np
@@ -61,6 +63,44 @@ def owner_of(handle):
     return None if p is None else getattr(p, _OWNER, None)
 
 
+_READ_IN: contextvars.ContextVar = contextvars.ContextVar("palladion_read_in", default=None)
+
+
+def _above(h):
+    """The owner whose coordinates `h`'s are mapped into next: `owner_of`, stopping at the
+    owner a `read_in` block reads in (whose members' coordinates are then the answer).
+    Inside such a block, a chain that reaches the scene without meeting it is refused."""
+    o, top = owner_of(h), _READ_IN.get()
+    if top is None:
+        return o
+    if o is top:
+        return None
+    if o is None:
+        raise ValueError(f"{h!r} is read in the coordinates {top!r} gives its members, but it is not under {top!r}")
+    return o
+
+
+@contextlib.contextmanager
+def read_in(owner):
+    """Inside the block, the kernel's reads of `owner`'s members (and theirs: points,
+    critical points, extents, the turned-box test) are in the coordinates `owner` gives
+    its members, not the scene's: what a collection under `owner` does Manim's
+    arithmetic in. For reads only; a handle read inside that is not under `owner` is
+    refused."""
+    token = _READ_IN.set(owner)
+    try:
+        yield owner
+    finally:
+        _READ_IN.reset(token)
+
+
+def points_in(owner, mobject, boundary: bool = False):
+    """`mobject`'s points in the coordinates `owner` gives its members: those defining its
+    boundary (Manim's `get_points_defining_boundary`) or all of them (`get_all_points`)."""
+    with read_in(owner):
+        return mobject.get_points_defining_boundary() if boundary else mobject.get_all_points()
+
+
 def member_read(handle) -> None:
     """Asks each owner up the chain above `handle` whether its member may be read now
     (`Owner._member_read`), before the member's own geometry is evaluated."""
@@ -74,7 +114,7 @@ def to_scene(handle, groups: list) -> list:
     """`handle`'s own point groups, in its owner's coordinates, mapped up the chain of
     owners above it to the scene's."""
     h = handle
-    while (o := owner_of(h)) is not None:
+    while (o := _above(h)) is not None:
         groups = o._member_groups(h, groups)
         h = o
     return groups
@@ -86,7 +126,7 @@ _PROBE = np.vstack([np.zeros(3), np.identity(3)])
 def scene_affine(handle):
     """`(A, b)` with `x_scene = A x + b` for `handle`'s own coordinates (`b` may hold
     expressions), read through the same chain as every read; None when no owner holds it."""
-    if owner_of(handle) is None:
+    if _above(handle) is None:
         return None
     from .frame import add
 
@@ -99,7 +139,7 @@ def scene_linear(handle):
     None when no owner holds it: what a vector needs, so a shift of a member of a layout
     still open moves it from its slot."""
     A, h = None, handle
-    while (o := owner_of(h)) is not None:
+    while (o := _above(h)) is not None:
         M = o._member_linear(h)
         A = M if A is None else M @ A
         h = o
@@ -544,5 +584,5 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
     return keep
 
 
-__all__ = ["settle", "reachable", "held", "last_held", "add_as_drawn", "drawn_through", "register_owner", "owner_of", "member_read", "to_scene", "scene_affine",
+__all__ = ["settle", "reachable", "held", "last_held", "add_as_drawn", "read_in", "points_in", "drawn_through", "register_owner", "owner_of", "member_read", "to_scene", "scene_affine",
            "scene_linear", "link", "follow"]
