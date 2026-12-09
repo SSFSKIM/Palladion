@@ -178,3 +178,20 @@ def test_fade_to_a_whole_equation() -> None:
     half = np.asarray(tuple(WHITE)) + 0.5 * (np.asarray(tuple(RED)) - np.asarray(tuple(WHITE)))
     for g in eq.declare_glyphs():
         np.testing.assert_allclose(pl.prop(g, P.FillColor, 30), half, atol=1e-6)
+
+
+def test_nothing_declares_once_the_clips_are_being_written() -> None:
+    """An invariant the paint emission rests on: a leaf that asks for an equation's glyphs
+    only while its clips are written would leave a paint clip written before it off them."""
+    class Late(TL.Animation):
+        def changes(self):
+            self.mobjects[0].declare_glyphs()
+            return []
+
+    eq = MathTex("x", "y")
+    s = TL.Scene(fps=30)
+    s.add(eq)
+    s.timeline = TL.Sequential(eq.animate.set_color(RED), Late(eq))
+    with pytest.raises(RuntimeError, match="declared before emission starts"):
+        s.to_wire()
+    assert not eq.glyphs_declared

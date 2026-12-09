@@ -171,6 +171,10 @@ class Mobject(Placement, StyleMixin):
         has taken the handle, its members are the timeline's too (the hand-over settles
         them, as the SDK's own)."""
         _guard_edit(self)
+        if _EMITTING[0]:
+            raise RuntimeError(f"internal: the members of {self!r} changed while the timeline's clips were being "
+                               "written; members (an equation's glyphs) are declared before emission starts, at "
+                               "the hand-over, so every clip written after sees them: what needs them asks there")
         from .membership import link
 
         old, self._submobjects = self._submobjects, members
@@ -188,10 +192,14 @@ class Mobject(Placement, StyleMixin):
         return []
 
     def _paint_nodes(self) -> list:
-        """The nodes that draw this handle's paint, asked when a `.animate` chain's paint
-        clips are written (after the hand-over): its own node by default; a lazy
-        equation's glyph nodes once they are declared. The chain writes its paint on its
-        own node and on each of these that no view of the chain writes itself."""
+        """The nodes that draw this handle's paint, asked while the clips are written
+        (after the hand-over, when nothing declares any more: `emitting`): its own node by
+        default; a lazy equation's glyph nodes once they are declared. A paint animation
+        of the handle (`.animate`, and any animation that paints a handle as a whole)
+        writes on each of these, each from its own value then, and also on the handle's
+        own node: that clip draws nothing once the glyphs draw, but keeps a later read of
+        the handle's own paint (a captured read, `fade_to`) true. Only paint goes there:
+        what the subtree carries (opacity, transforms, stroke scale) stays on the node."""
         return [self.node]
 
     def _resolve_for_view(self) -> None:
@@ -423,6 +431,21 @@ def settling():
         yield
     finally:
         _QUIET[0] -= 1
+
+
+_EMITTING = [0]  # > 0 while a scene's clips are written, after the hand-over settled its tree
+
+
+@contextlib.contextmanager
+def emitting():
+    """The compile writes clips: no handle's members change from here on (an invariant,
+    not the author's rule: `Mobject._paint_nodes` is asked during emission, and a
+    declaration inside it would leave the clips written before it off the new nodes)."""
+    _EMITTING[0] += 1
+    try:
+        yield
+    finally:
+        _EMITTING[0] -= 1
 
 
 def take(handles, item) -> None:

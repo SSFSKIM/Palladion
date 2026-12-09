@@ -284,12 +284,15 @@ class Scene:
         unbound = [n for n in self.narrations if not n.bound]
         if unbound:
             raise UnboundSpeech(unbound)
+        from palladion.mobject.handle import emitting
+
         from .compile import wire
 
         adopted: list = []
         try:
             self._hand_over(adopted)
-            out = wire(self)
+            with emitting():
+                out = wire(self)
         except BaseException as e:  # a failed compile changes nothing: what this hand-over adopted is let go
             for err in self._let_go(adopted):
                 e.add_note(f"and undoing an adoption after it failed raised {err!r}")
