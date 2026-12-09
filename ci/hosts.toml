@@ -125,7 +125,9 @@ wake_s = 2760
 [machine.palladion-cpu]
 description = "the CPU build machine (32 cores, no GPU), powered off after 30 idle minutes"
 slots = 2
-min_free_gb = 10
+# a cold release plus sanitize checkout here is 9.4 GB, and every lane's hand builds share
+# the disk: room for the run's checkout and two more cold ones beside it
+min_free_gb = 30
 wake_s = 600  # it starts on an ssh and answers in about two minutes
 build_load = 32  # its core count: hand builds of every lane share them
 
