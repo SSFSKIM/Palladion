@@ -197,6 +197,37 @@ requirements and never relaxes a plan.
    lock file is unlinked on exit and the next two writers lock different files):
    `lockf -k -t 300 "$(git rev-parse --path-format=absolute --git-common-dir)/palladion-land.lock" <command>`.
 
+## The L4 pauses itself
+
+Armed 2026-12-09. This section stands until the hold's branch lands `tools/l4`, whose verbs
+replace the raw commands below.
+
+- The L4 pauses itself after 20 minutes in which nothing of ours used it. The first
+  `ssh palladion-l4` after that resumes it: the command waits about a minute and then runs. A login
+  refused while the machine is going down shows a "palladion-l4 is pausing" line or a bare
+  connection close. Rerun it a minute later.
+- Before a gate run with jobs there, make the first contact a plain `ssh palladion-l4 true` and let
+  it return. The gate does not yet bring the machine up itself, so a run whose first sync meets a
+  paused machine can fail on its own time limit. Once a run is going it counts as use.
+- Before a `premerge`, the lander keeps it up with a hold sized to the run's deadline:
+  `ssh palladion-l4 'python3 /opt/palladion-l4/l4agent.py hold add --until $(( $(date +%s) + 4*3600 )) --reason "premerge <branch>" --by lander'`.
+  This prints the hold's id. After the merge, release it with
+  `ssh palladion-l4 python3 /opt/palladion-l4/l4agent.py hold release <id>`. A hold nobody releases
+  ends at its `--until`, at most 12 hours ahead. On a paused machine the same command resumes it
+  first.
+- What counts as use: an open ssh session and anything running inside it, the measurement lock
+  while it is held, a hold, GPU utilisation, and detached work under `~/c1`, under a gate run's
+  directory, or on the GPU. Anything else that is detached (a tmux or screen server, `nohup sleep`,
+  a process run as root) counts only while it uses CPU. When it sits idle, the machine pauses under
+  it and the process is gone.
+- A pause is a reboot. After a resume, `/run` is empty and `/tmp` probably is too. palladiond and
+  the compiler-cache server start cold; the cache itself is kept. The machine may come back on
+  other hardware, at a new address and always with new host keys. The alias follows on this Mac.
+  Never override a host-key error for `palladion-l4` (no `ssh-keygen -R`, no
+  `StrictHostKeyChecking=no`); stop and report it.
+- Timings across a pause are not comparable. Compare a before-and-after pair only when both halves
+  carry the same `cat /proc/sys/kernel/random/boot_id`.
+
 ## Public repository
 
 - No session approves a fork's workflow run. A fork controls its own copy of the
