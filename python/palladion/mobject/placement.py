@@ -64,11 +64,12 @@ class Placement:
         kids, skip = self._geo_kids(skip)
         return mm.remove_list_redundancies([self] + [m for s in kids for m in s._geometry_family(skip)])
 
-    def _carriers(self) -> list:
+    def _carriers(self, reads: bool = False) -> list:
         """The handles of the family whose own geometry an edit reaches, each once: one
         whose node a rigid owner in the selection draws (by settled node ancestry) moves
-        with that owner and gets no edit of its own."""
-        family = [m for m in self._geometry_family() if m._carries()]
+        with that owner and gets no edit of its own. With `reads`, those a placement read
+        reduces (`_reads_own`): a handle that gives a box counts with no points of its own."""
+        family = [m for m in self._geometry_family() if (m._reads_own() if reads else m._carries())]
         rigid = {id(m) for m in family if m._owns_members()}
         if not rigid:
             return family
@@ -89,6 +90,12 @@ class Placement:
         member_read(self)
         return to_scene(self, self._point_groups(anchors))
 
+    def _reads_own(self, anchors: bool = True) -> bool:
+        """Whether placement reads reduce this handle's own geometry: a carrier
+        (`_carries`), or a handle that gives a box (`_base_box`), whatever its points.
+        Edits and the point counts (`get_num_points`) go by `_carries` alone."""
+        return self._carries() or self._base_box("anchor" if anchors else "points") is not None
+
     def _placed_groups(self, anchors: bool) -> list:
         """What placement reads reduce for this handle, in scene coordinates: its own point
         groups (`_scene_groups`), or, where it gives a box (`_base_box`), the box's eight
@@ -103,13 +110,14 @@ class Placement:
 
     def _boundary_groups(self, carriers: list | None = None) -> list:
         if self._BOUNDARY_ANCHORS:  # a VMobject: the anchors of its family
-            return [g for m in (self._carriers() if carriers is None else carriers) for g in m._placed_groups(True)]
+            return [g for m in (self._carriers(reads=True) if carriers is None else carriers)
+                    for g in m._placed_groups(True)]
         return self._all_groups()
 
     def _all_groups(self, skip: frozenset = frozenset()) -> list:
         """Manim's `get_all_points`: own points, then each submobject's, a member reached
         twice counted twice (as `get_merged_array` counts it)."""
-        own = self._placed_groups(False) if self._carries() else []
+        own = self._placed_groups(False) if self._reads_own(False) else []
         kids, skip = self._geo_kids(skip)
         return own + [g for s in kids for g in s._all_groups(skip)]
 
@@ -129,7 +137,7 @@ class Placement:
         return not self.has_points()
 
     def _own_points(self) -> np.ndarray:
-        return _stack(self._placed_groups(False) if self._carries() else [])
+        return _stack(self._placed_groups(False) if self._reads_own(False) else [])
 
     def throw_error_if_no_points(self) -> None:
         if self.has_no_points():
@@ -147,7 +155,7 @@ class Placement:
 
         if is_view(self):
             return None, None
-        carriers = self._carriers()
+        carriers = self._carriers(reads=True)
         if not any(is_view(m) for m in carriers):
             return None, carriers
         anchors = bool(self._BOUNDARY_ANCHORS)
@@ -267,7 +275,7 @@ class Placement:
         """Manim's `reduce_across_dimension`: a leaf with no points contributes 0. A
         branch left with nothing only because the walk skipped what it held (another,
         rigid owner draws it) is absent (`None`), not an empty leaf."""
-        own = [g for g in (self._placed_groups(False) if self._carries() else []) if len(g[0])]
+        own = [g for g in (self._placed_groups(False) if self._reads_own(False) else []) if len(g[0])]
         kids, skip = self._geo_kids(skip)
         if not own and not self._geometry_children():
             return Lin(0.0)

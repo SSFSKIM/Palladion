@@ -712,7 +712,8 @@ class _View:
         self._vs._catch_up(self)
 
     # -- what reads see ----------------------------------------------------------------------
-    def _carriers(self) -> list:
+    def _carriers(self, reads: bool = False) -> list:
+        # a view reads boxes of what its edits reach (`_boxes`), not a handle's `_base_box`
         return [self._vs.view(m) for m in self._real._carriers()]
 
     def _carries(self) -> bool:

@@ -27,12 +27,24 @@ class Region(VMobject):
         return list(LO), list(HI)
 
 
+class EmptyRegion(VMobject):
+    """No points of its own at all: a box alone places it, though it carries nothing an
+    edit or a point count reaches."""
+
+    def _base_box(self, which):
+        return list(LO), list(HI)
+
+
+REGIONS = [Region, EmptyRegion]
+
+
 def reference():
     """An ordinary shape whose box is the region's."""
     return Polygon([1, 2, 0], [3, 2, 0], [3, 5, 0], [1, 5, 0])
 
 
-def test_the_box_places_the_region() -> None:
+@pytest.mark.parametrize("Region", REGIONS)
+def test_the_box_places_the_region(Region) -> None:
     r = Region()
     assert np.allclose(r.get_center(), [2.0, 3.5, 0.0])
     assert r.width == pytest.approx(2.0) and r.height == pytest.approx(3.0)
@@ -40,21 +52,24 @@ def test_the_box_places_the_region() -> None:
     assert r.get_x(RIGHT) == pytest.approx(3.0)
 
 
-def test_a_label_goes_next_to_the_region() -> None:
+@pytest.mark.parametrize("Region", REGIONS)
+def test_a_label_goes_next_to_the_region(Region) -> None:
     r, label = Region(), Square(side_length=0.5)
     label.next_to(r, RIGHT, buff=0.25)
     assert np.allclose(label.get_center(), [3.0 + 0.25 + 0.25, 3.5, 0.0])
 
 
-def test_a_group_combines_the_box_with_an_ordinary_shape() -> None:
+@pytest.mark.parametrize("Region", REGIONS)
+def test_a_group_combines_the_box_with_an_ordinary_shape(Region) -> None:
     g = VGroup(Region(), Square(side_length=2))  # the square spans [-1, 1] on both axes
     assert g.width == pytest.approx(4.0) and g.height == pytest.approx(6.0)
     assert np.allclose(g.get_center(), [1.0, 2.0, 0.0])
     assert np.allclose(g.get_corner(UR), [3.0, 5.0, 0.0])
 
 
+@pytest.mark.parametrize("Region", REGIONS)
 @pytest.mark.parametrize("turn", [0.0, PI / 6], ids=["shifted and scaled", "turned"])
-def test_under_an_owner_the_box_reads_as_its_points_would(turn) -> None:
+def test_under_an_owner_the_box_reads_as_its_points_would(turn, Region) -> None:
     r, ref = Region(), reference()
     for m in (r, ref):
         w = InWorld(VGroup(m), key="w")
@@ -64,3 +79,9 @@ def test_under_an_owner_the_box_reads_as_its_points_would(turn) -> None:
     assert np.allclose(r.get_corner(UR), ref.get_corner(UR))
     if not turn:
         assert np.allclose(r.get_center(), 2 * np.array([2.0, 3.5, 0.0]) + [2.0, 4.0, 0.0])
+
+
+def test_an_empty_region_still_has_no_points_to_count_or_edit() -> None:
+    r = EmptyRegion()
+    assert r.get_num_points() == 0 and not r.has_points() and not r._carries()
+    assert r._carriers() == [] and VGroup(r)._carriers() == []  # what an edit reaches

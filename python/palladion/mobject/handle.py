@@ -376,7 +376,8 @@ class Mobject(Placement, StyleMixin):
         """`(lo, hi)`, two 3-lists of numbers in this handle's own coordinates (where its
         points are), that placement reads take in place of its points (`which`: "anchor"
         for what `get_critical_point` reduces, "points" for every point), or None to read
-        the points. Consulted for a carrier (`_carries`) only. For one whose points Python cannot read (a region whose points
+        the points. A handle that gives one is read by it even with no points of its own
+        (`Placement._reads_own`); edits and point counts still go by its points. For one whose points Python cannot read (a region whose points
         are expressions of a tracker): the box at its base state, so `next_to` places
         against it once, as Manim's does where the line runs. The reads map its corners up
         the owners above as they map points: under a turned owner they take the box of
