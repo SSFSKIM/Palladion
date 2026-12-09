@@ -73,7 +73,10 @@
 //                    (a mesh, a path or an ExprGraph kernel missing or malformed), TIER1_KERNEL_GEOMETRY_INVALID (a
 //                    KernelGeometry the expression pre-pass refuses); on a frame with SceneReferred content (the only content whose pixels
 //                    read it): FRAME_VIEW_TRANSFORM_UNAVAILABLE, naming the view transform. A frame of
-//                    overlays, background and DisplayReferred draws renders under any view transform.
+//                    overlays, background and DisplayReferred draws renders under any view transform;
+//                    on the first frame with Tier-1 content, when Tier 1's pass is made:
+//                    TIER1_POOL_EXHAUSTED, the storage-binding limit (FrameOptions::limits, else the
+//                    device's) holds not even the node pool's sentinel, or for abuf_px_cs its list heads.
 //   at finish        TIER1_POOL_EXHAUSTED: the frame cannot be made exact within one storage binding;
 //                    TIER1_LAYERS_EXCEEDED: a pixel's transparency list is longer than 4096 fragments.
 // Every refusal at submit (a Refused thrown by submit itself; a capture's never escapes as one, see
