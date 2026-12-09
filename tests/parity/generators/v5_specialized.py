@@ -22,6 +22,10 @@ DISC = [["new", "s", "Square", {"side_length": 1.5, "fill_opacity": 0.6}], ["do"
         ["do", "s", "shift", [[-1.0, 0.5, 0.0]]]]
 
 
+# A vertical line has no width: Manim's resize to `initial_width` leaves it as it is.
+STICK = [["new", "s", "Line", [0.0, -1.0, 0.0], [0.0, 1.0, 0.0]], ["do", "s", "shift", [[1.0, 0.5, 0.0]]]]
+
+
 def copies(n: int) -> list:
     return [f"f.animations.{i}.mobject" for i in range(n)]
 
@@ -33,6 +37,10 @@ CASES = [
          ["new", "f", "Broadcast", "$s", {"focal_point": [1.0, -1.0, 0.0], "n_mobs": 3, "initial_opacity": 0.8,
                                           "final_opacity": 0.2, "initial_width": 0.5, "remover": False,
                                           "lag_ratio": 0.3, "run_time": 2, "rate_func": "$smooth"}], copies(3)),
+    case("Broadcast of a vertical line: no width to shrink from", 30, STICK,
+         ["new", "f", "Broadcast", "$s", {"n_mobs": 2, "run_time": 1}], copies(2)),
+    case("Broadcast of a vertical line from a width", 30, STICK,
+         ["new", "f", "Broadcast", "$s", {"n_mobs": 2, "run_time": 1, "initial_width": 0.5}], copies(2)),
 ]
 
 if __name__ == "__main__":

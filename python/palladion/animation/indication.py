@@ -113,7 +113,11 @@ def _top_level(node, what: str) -> None:
 class FocusOn(Animation):
     """Shrinks a spotlight onto `focus_point` (a point, or a mobject's centre, followed
     while it plays): a disc of `color` that covers the frame and is clear becomes a dot
-    of no size at `opacity`, and leaves the scene."""
+    of no size at `opacity`, and leaves the scene.
+
+    A mobject focus is read at each frame as it is drawn. Manim moves the dot's target
+    before an animation listed after `FocusOn` (or a scene updater) moves the focus, so
+    where one does, Manim's dot is one frame behind it."""
 
     def __init__(self, focus_point, opacity: float = 0.2, color=GREY, run_time=2, *, rate_func=smooth,
                  lag_ratio: float = 0.0, key: str | None = None):
@@ -214,7 +218,11 @@ class ShowPassingFlash(ShowPartial):
 class ShowPassingFlashWithThinningStrokeWidth(AnimationGroup):
     """`n_segments` passing flashes of copies of `vmobject`, from no stroke and the
     whole `time_width` to its own stroke width and no length: a flash that thins toward
-    its tail. The other keywords are the flashes' (`run_time`, `rate_func`, ...)."""
+    its tail. The other keywords are the flashes' (`run_time`, `rate_func`, ...).
+
+    The copies are of `vmobject` as it was before the timeline, where Manim copies it as
+    it stands when the line runs: a move, scale, turn or change of paint it was given on
+    the timeline before is not in them."""
 
     def __init__(self, vmobject, n_segments: int = 10, time_width: float = 0.1, remover: bool = True, *,
                  key: str | None = None, **kwargs):
@@ -302,14 +310,19 @@ class Wiggle(Animation):
     def _units(self) -> list[tuple]:
         """`(node, index, count)`: what each member's progress moves. Without a lag every
         member moves alike, so each node of the subjects' families takes the map (an
-        owner carries its members); under one, each drawn member at its own progress."""
-        members = self.mobjects[0].family_members_with_points()
-        if not self.lag_ratio or len(members) <= 1:
+        owner carries its members) and no member is asked for; under one, each drawn
+        member at its own progress, asked at the hand-over (`_prepare`)."""
+        if not self.lag_ratio:
+            return [(n, 0, 1) for n in self.subjects()]
+        members = prepared(self, "_members", self.mobjects[0].family_members_with_points)
+        if len(members) <= 1:
             return [(n, 0, 1) for n in self.subjects()]
         return [(m.node, i, len(members)) for i, m in enumerate(members)]
 
     def _prepare(self) -> None:
         self._pivot_centre = self._read_centre()
+        if self.lag_ratio:  # the drawn members, in Manim's order (an equation declares its glyphs here)
+            self._members = self.mobjects[0].family_members_with_points()
 
     def _read_centre(self):
         if self.scale_about_point is None or self.rotate_about_point is None:
@@ -385,8 +398,9 @@ def _placed(cls: type) -> type:
 
 
 class Circumscribe(Succession):
-    """Draws a frame around `mobject` for a moment: a `Rectangle` (`buff` from its box)
-    or a `Circle` (through its box's corners, `buff` wider), `color`, `stroke_width`;
+    """Draws a frame around `mobject` for a moment: a `Rectangle` (`buff` from its box,
+    or `(x_buff, y_buff)` along each axis) or a `Circle` (through its box's corners,
+    `buff` wider), `color`, `stroke_width`;
     a passing flash of `time_width` by default, faded in or out (drawn or undrawn
     otherwise) when `fade_in` or `fade_out` says so. The other keywords are the
     `Succession`'s.
@@ -396,7 +410,8 @@ class Circumscribe(Succession):
     and scale, which are exact for a rectangle and a circle."""
 
     def __init__(self, mobject, shape=Rectangle, fade_in: bool = False, fade_out: bool = False,
-                 time_width: float = 0.3, buff: float = C.SMALL_BUFF, color=PURE_YELLOW, run_time=1,
+                 time_width: float = 0.3, buff: float | tuple[float, float] = C.SMALL_BUFF, color=PURE_YELLOW,
+                 run_time=1,
                  stroke_width: float = C.DEFAULT_STROKE_WIDTH, *, key: str | None = None, **kwargs):
         _handles_only([mobject], type(self).__name__)
         if shape is Rectangle:  # Manim's SurroundingRectangle, of a unit box
@@ -406,6 +421,9 @@ class Circumscribe(Succession):
             frame = Circle(color=color, stroke_width=stroke_width, key=child_key(key, "frame"))
         else:
             raise ValueError("shape should be either Rectangle or Circle.")
+        if shape is Circle and isinstance(buff, tuple):  # Manim's scale by `(radius + buff) / radius` fails on it
+            raise ValueError("Circumscribe with a Circle takes one buff, not (x_buff, y_buff): the circle is scaled "
+                             "evenly")
         self.subject, self.frame, self.shape, self.buff = mobject, frame, shape, buff
         half = run_time / 2
         if fade_in and fade_out:
@@ -440,15 +458,16 @@ class Circumscribe(Succession):
     def _placement(self) -> list[Change]:
         """The frame's translation and scale from the subject's box at the start: Manim's
         frame is `SurroundingRectangle(m, buff)` (its points' width and height plus
-        `2 buff`, centred on its anchors' centre) or `Circle().surround(m)` scaled by
-        `(radius + buff) / radius`, `radius` half the diagonal of that box."""
+        twice the buffer along each, centred on its anchors' centre) or
+        `Circle().surround(m)` scaled by `(radius + buff) / radius`, `radius` half the
+        diagonal of that box."""
         w, h, c = prepared(self, "_box", self._read_box)
-        b = self.buff
         if self.shape is Rectangle:
-            k = (w + 2 * b, h + 2 * b, 1.0)
+            bx, by = self.buff if isinstance(self.buff, tuple) else (self.buff, self.buff)
+            k = (w + 2 * bx, h + 2 * by, 1.0)
         else:
             radius = X.sqrt(w * w + h * h) / 2
-            k = (radius + b, radius + b, 1.0)
+            k = (radius + self.buff, radius + self.buff, 1.0)
         node = self.frame.node
         return [Change(node, "translation", lambda p, cur: tuple(c[i] + k[i] * cur[i] for i in range(3))),
                 Change(node, "scale", lambda p, cur: tuple(k[i] * cur[i] for i in range(3)),

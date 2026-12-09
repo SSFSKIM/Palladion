@@ -7,8 +7,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from palladion import (Circle, Circumscribe, Dot, Flash, Rectangle, ShowPassingFlashWithThinningStrokeWidth, Square,
-                       SurroundingRectangle)
+from palladion import (Circle, Circumscribe, Dot, Flash, Rectangle, ShowPassingFlash,
+                       ShowPassingFlashWithThinningStrokeWidth, Square, SurroundingRectangle)
 from palladion.animation import creation
 from palladion.theme import constants as C
 from palladion.timeline import Scene, Sequential, Wait
@@ -89,3 +89,28 @@ def test_own_mobjects_are_keyed_under_the_animation_key() -> None:
 def test_circumscribe_takes_a_rectangle_or_a_circle() -> None:
     with pytest.raises(ValueError, match="either Rectangle or Circle"):
         Circumscribe(Square(), shape=Square)
+
+
+def test_circumscribe_with_a_circle_takes_one_buff() -> None:
+    """Manim's circle branch scales by `(radius + buff) / radius` and fails on a pair."""
+    with pytest.raises(ValueError, match="takes one buff"):
+        Circumscribe(Square(), Circle, buff=(0.4, 0.1))
+
+
+# Kernel finding for V3: Manim's `_setup_scene` adds an introducer's mobject only when it is
+# not in the scene, so a flash (or a Create, a FadeIn) of an object on screen keeps its place
+# in the paint order; the presence compile places it on top of its z_index band. Strict: the
+# mark goes when the compile keeps the place.
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="presence places an introduced node that is already on screen on top (V3)")
+def test_a_flash_of_an_object_on_screen_keeps_its_place_in_the_paint_order(pld_ir, tmp_path) -> None:
+    low, high = Square(side_length=2.0, key="low"), Square(side_length=2.0, key="high").shift([0.5, 0.5, 0.0])
+    s = Scene(fps=30)
+    s.add(low, high)
+    s.timeline = Sequential(Wait(1 / 30), ShowPassingFlash(low, key="f"), Wait(1 / 30))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    start, end = ev.spans["f"]
+    assert ev.prop("low", "z_index", 0) < ev.prop("high", "z_index", 0)
+    assert not ev.visible("low", end) and ev.prop("high", "z_index", end) == ev.prop("high", "z_index", 0)
+    for k in range(start, end):  # siblings paint by z_index, ranks folded in (AD5)
+        assert ev.prop("low", "z_index", k) < ev.prop("high", "z_index", k), f"frame {k}: the flashed path is on top"

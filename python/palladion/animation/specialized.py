@@ -11,12 +11,14 @@ states, as an affine map of progress on its nodes from the copy's box when the
 broadcast starts, with its opacity a tween.
 
 A copy is `copy()`'s: the subject's values before the timeline (AD2, the `copy` row),
-where Manim's is the subject as it stands when the line runs; only the place differs in
-what Manim would draw, and every copy is moved to the focal point.
+where Manim's is the subject as it stands when the line runs. Every copy is moved to
+the focal point, so an earlier move of the subject makes no difference; an earlier
+scale, turn or change of paint does.
 """
 
 from __future__ import annotations
 
+from palladion import expr as X
 from palladion.mobject import as_point
 from palladion.mobject.handle import family_nodes
 from palladion.theme import constants as C
@@ -57,9 +59,11 @@ class _Restore(Recorded):
         """Manim's points at progress a: `(1 - a) S0 + a S1`, `S1` the copy moved to the
         focal point `f` and `S0` that scaled by `k0 = initial_width / width` about `f`;
         of the copy's own points `x` (centre `c` at the start) that is `f + m (x - c)`,
-        `m = (1 - a) k0 + a`: on a node, `T -> f + m (T - c)` and the scale times m."""
+        `m = (1 - a) k0 + a`: on a node, `T -> f + m (T - c)` and the scale times m. A copy
+        of no width is not resized (Manim's `rescale_to_fit` leaves it): `k0 = 1`."""
         c, width = prepared(self, "_box", self._read_box)
-        k0 = 0.0 if self.initial_width == 0 else self.initial_width / width
+        flat = X.eq(width, 0.0)
+        k0 = X.where(flat, 1.0, self.initial_width / X.where(flat, 1.0, width))
         f = self.focal_point
 
         def m(p):
@@ -89,7 +93,12 @@ class Broadcast(LaggedStart):
     size there, one after another (`lag_ratio`), their opacity going from
     `initial_opacity` to `final_opacity` (fill and stroke for a filled subject, else the
     stroke's); taken off at the end when `remover`. The other keywords are the
-    `LaggedStart`'s."""
+    `LaggedStart`'s.
+
+    The copies are of `mobject` as it was before the timeline, where Manim copies it as it
+    stands when the line runs: a scale, turn or change of paint it was given on the
+    timeline before is not in them (an earlier move makes no difference: each copy goes to
+    `focal_point`)."""
 
     def __init__(self, mobject, focal_point=C.ORIGIN, n_mobs: int = 5, initial_opacity: float = 1,
                  final_opacity: float = 0, initial_width: float = 0.0, remover: bool = True, lag_ratio: float = 0.2,

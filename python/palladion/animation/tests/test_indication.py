@@ -121,3 +121,19 @@ def test_wiggle_of_a_group_member_moves_that_member_alone(pld_ir, tmp_path) -> N
     still = ev.points("a", 0)
     for k in range(31):
         np.testing.assert_array_equal(ev.points("a", 1 + k), still)
+
+
+def test_wiggle_asks_for_members_only_under_a_lag() -> None:
+    """Without a lag every member moves alike, so no member is asked for (a family walk
+    while the clips are written could make a lazy equation's parts resolve there); under
+    one, the drawn members are asked."""
+    asked = []
+    for lag in (0.0, 0.5):
+        g = VGroup(Square(), Square().shift([2.0, 0.0, 0.0]))
+        walk = g.family_members_with_points
+        g.family_members_with_points = lambda walk=walk, lag=lag: asked.append(lag) or walk()
+        s = Scene(fps=30)
+        s.add(g)
+        s.timeline = Sequential(Wiggle(g, lag_ratio=lag))
+        s.to_wire()
+    assert asked and set(asked) == {0.5}
