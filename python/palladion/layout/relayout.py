@@ -216,6 +216,13 @@ def bind(container, name: str, args, kwargs) -> dict:
             what = "has no node of its own" if isinstance(m, Mobject) else f"is a {type(m).__name__}"
             raise TypeError(f"{call}: {m!r} {what}: an item of a pose is a handle with a node of its own (name each "
                             "member of a collection)")
+    if name in (*_JOINING, "remove"):
+        for m in b["mobjects"]:
+            if _several(m):
+                raise ValueError(
+                    f"{call}: {m!r} does not own its members, so it and each of them are items of the container one "
+                    "by one, and a pose that joins or removes it would move only it: pass its members to the "
+                    "container one by one, or put them in a nested Flex or Grid, which is one item")
     return b
 
 

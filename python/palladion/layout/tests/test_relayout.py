@@ -982,3 +982,18 @@ def test_a_box_read_of_an_item_the_chain_adopts_after_the_containers_move_is_ref
     row = Flex(a, key="row")
     with pytest.raises(NotImplementedError, match=r"reads the box of <VMobject key='x'> after its owner <Flex"):
         row.animate.add(x).shift(RIGHT).next_to(ORIGIN, RIGHT, buff=0, index_of_submobject_to_align=1)
+
+
+@pytest.mark.parametrize("chain, member", [(lambda row, p: row.add(p), False), (lambda row, p: row.remove(p), True),
+                                           (lambda row, p: row.insert(0, p), False),
+                                           (lambda row, p: row.add_to_back(p), False)],
+                         ids=["add", "remove", "insert", "add_to_back"])
+def test_a_pose_refuses_to_join_or_remove_a_member_that_does_not_own_its_members(chain, member) -> None:
+    """Its parts are items one by one, so a pose naming the member would move only it
+    (the part would hold its room before the join, or stay in the flow after the
+    removal). Refused where the call is written, before anything is attached."""
+    path, part = _path_with_a_part()
+    row = Flex(rect(key="a"), *([path] if member else []), key="row")
+    with pytest.raises(ValueError, match=r"VMobject key='p'.*does not own its members.*nested Flex or Grid"):
+        chain(row.animate, path)
+    assert path.node.layout_item is None and part.node.layout_item is None
