@@ -44,7 +44,8 @@ def test_a_subject_moved_and_turned_earlier_is_warped_from_where_it_then_stands(
 def test_a_homotopy_that_cannot_be_traced_is_refused_with_the_reason() -> None:
     """Manim's own example branches on `t`: it is refused at the author's line, naming
     the tracer's reason, and never sampled."""
-    with pytest.raises(TypeError, match=r"cannot be traced into the warp's map.*domain parameter"):
+    with pytest.raises(TypeError, match=r"cannot be traced into the warp's map.*domain parameter.*stepped bake of the "
+                                        r"points, which does not exist yet"):
         Homotopy(H.wave, Square())
     import math
 
@@ -68,3 +69,31 @@ def test_the_defaults_are_manims() -> None:
 
     h = Homotopy(H.shear, Square())
     assert (h.run_time, h.rate_func, h.lag_ratio, h.apply_function_kwargs) == (3, smooth, 0.0, {})
+
+
+def test_a_homotopy_that_reads_a_tracker_puts_the_tracker_in_the_package(pld_ir, tmp_path) -> None:
+    """The map reads a tracker only inside the author's function: the read reaches the
+    package with the warp, and the frames are the shear's at the tracker's value."""
+    from palladion import ValueTracker
+
+    k = ValueTracker(0.6)
+
+    def tracked(x, y, z, t):
+        return (x + k.get_value() * t * y, y, z)
+
+    case = next(c for c in CASES if c["name"] == "a shear of a square by the defaults: three seconds, smooth")
+    golden.compare(case, pld_ir, tmp_path, extra={"homotopy_shear": lambda: tracked})
+
+
+def test_the_authors_function_runs_once(pld_ir, tmp_path) -> None:
+    """Traced once when the animation is written; each member's progress is bound into
+    the traced map, so the function is not called again per member."""
+    calls = []
+
+    def counted(x, y, z, t):
+        calls.append(t)
+        return H.bend(x, y, z, t)
+
+    case = next(c for c in CASES if c["name"] == "a group under a lag")
+    golden.compare(case, pld_ir, tmp_path, extra={"homotopy_bend": lambda: counted})
+    assert len(calls) == 1
