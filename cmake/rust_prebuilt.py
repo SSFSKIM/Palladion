@@ -122,12 +122,17 @@ def toolchain(crate: Path, cargo: str) -> bytes:
     return out
 
 
-def key_env(env=None) -> dict[str, str]:
-    env = os.environ if env is None else env
-    return {v: env[v] for v in sorted(env) if KEY_ENV_RE.fullmatch(v) and v not in KEY_ENV_IGNORED}
+def key_env() -> str:
+    """A digest of the environment the build reads (KEY_ENV_RE): recorded as a digest, never as
+    values, which may include a registry token."""
+    h = hashlib.sha256()
+    for v in sorted(os.environ):
+        if KEY_ENV_RE.fullmatch(v) and v not in KEY_ENV_IGNORED:
+            h.update(f"{v}\0{os.environ[v]}\0".encode())
+    return h.hexdigest()
 
 
-def key_of(crate: Path, profile: str, cargo: list[str], tests: bool, env: dict | None = None) -> str:
+def key_of(crate: Path, profile: str, cargo: list[str], tests: bool, env: str | None = None) -> str:
     """`env`: the build's key environment (key_env), when the key is recomputed elsewhere (ctest)."""
     env = key_env() if env is None else env
     h = hashlib.sha256()
@@ -146,8 +151,7 @@ def key_of(crate: Path, profile: str, cargo: list[str], tests: bool, env: dict |
     add("profile", profile.encode())
     add("tests", b"1" if tests else b"0")
     add("cargo", "\0".join(key_args(cargo)).encode())
-    for v, x in env.items():
-        add("env " + v, x.encode())
+    add("env", env.encode())
     return h.hexdigest()[:32]
 
 
@@ -243,7 +247,7 @@ def hit(store: Path, key: str, target: Path, tests: bool, build: dict) -> bool:
         return False
     if read_state(target).get("mode") == "hit" and read_state(target).get("key") == key:
         placed = read_state(target)["placed"]
-        if all((target / rel).is_file() for rel in placed):  # already this entry's files
+        if all(same(entry, rel, target) for rel in placed):  # still this entry's very files
             touch_used(store, key)
             say(f"{manifest['crate']} from the store (key {key[:12]}): no Cargo run")
             return True
@@ -270,6 +274,14 @@ def hit(store: Path, key: str, target: Path, tests: bool, build: dict) -> bool:
     write_state(target, {"mode": "hit", "key": key, "placed": placed, "tests": test_rels, "build": build})
     say(f"{manifest['crate']} from the store (key {key[:12]}): no Cargo run")
     return True
+
+
+def same(entry: Path, rel: str, target: Path) -> bool:
+    src = entry / (f"tests/{Path(rel).name}" if rel.startswith(TESTS_DIR) else f"out/{Path(rel).name}")
+    try:
+        return os.path.samefile(src, target / rel)
+    except OSError:
+        return False
 
 
 def touch_used(store: Path, key: str) -> None:
