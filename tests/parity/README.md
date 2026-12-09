@@ -29,5 +29,5 @@ repository or of any test.
 Every `goldens/<stem>.json` is made by `generators/<stem>.py`, and its `generator`
 field names that script. A generator that writes several goldens says so in
 `SHARED` of `python/palladion/mobject/tests/test_parity_harness.py` (today `v2_paths`:
-`v2_dash`, `v2_partial`, `v2_shape_key`; `v2_morph`: `v2_align`, `v2_warp`). That test (c3-sdk) enforces both, so adding
+`v2_dash`, `v2_partial`, `v2_shape_key`; `v2_morph`: `v2_align`, `v2_warp`; `v7_coords`: `v7_number_line`, `v7_axes`, `v7_polar_plane`). That test (c3-sdk) enforces both, so adding
 a golden needs no edit here.

@@ -32,6 +32,20 @@ constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::PropertyId::
 constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
                                             S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
                                             S::PropertyId::Geometry};
+/// What a Morph path computes from its MorphProgress besides its points: the style between its
+/// endpoints' (morph_bake.h). Each is that property's own step, after the progress's.
+constexpr S::PropertyId kMorphStyleProps[] = {S::PropertyId::FillColor, S::PropertyId::FillOpacity,
+                                              S::PropertyId::StrokeColor, S::PropertyId::StrokeOpacity,
+                                              S::PropertyId::StrokeWidth};
+
+bool is_morph(const S::Node& n) {
+  const S::Path2D* path = n.kind_as_Path2D();
+  return path && path->source_type() == S::PathSource::Morph;
+}
+/// Whether `p` of node `n` is a morph's style: a value of its MorphProgress.
+bool morph_style(const S::Node& n, S::PropertyId p) {
+  return is_morph(n) && std::find(std::begin(kMorphStyleProps), std::end(kMorphStyleProps), p) != std::end(kMorphStyleProps);
+}
 
 void append(std::vector<std::uint32_t>& out, const S::ExprRef* ref) {
   if (ref && ref->outputs()) out.insert(out.end(), ref->outputs()->begin(), ref->outputs()->end());
@@ -259,9 +273,14 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
         t.input |= facts[o].has_runtime_input;
       }
   };
-  auto of_property = [&](std::uint32_t node, S::PropertyId p, Taint& t) {
+  auto of_own = [&](std::uint32_t node, S::PropertyId p, Taint& t) {
     if (roots.tracked.count(Roots::key(node, p))) t.time = true;
     of_roots(roots.of(node, p), t);
+  };
+  auto of_property = [&](std::uint32_t node, S::PropertyId p, Taint& t) {
+    of_own(node, p, t);
+    // A morph's style is a value of its progress (and its own value, where no bake is read).
+    if (morph_style(*comp->nodes()->Get(node), p)) of_own(node, S::PropertyId::MorphProgress, t);
   };
   auto of_world = [&](std::uint32_t node, Taint& t) {
     for (std::int32_t m = std::int32_t(node); m >= 0; m = comp->nodes()->Get(std::uint32_t(m))->parent()) {
@@ -335,7 +354,9 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   bool warps = false;  // a Geometry track: its warps capture a part of the scene (captures.h)
   if (const auto* tracks = comp ? comp->tracks() : nullptr)
     for (const S::Track* tr : *tracks) warps = warps || tr->property() == S::PropertyId::Geometry;
-  if ((reads == nullptr || reads->size() == 0) && !warps) {  // node by node, as without reads
+  bool morphs = false;  // a Morph path: its style steps come after its progress's, a later property
+  for (std::uint32_t i = 0; i < count && !morphs; ++i) morphs = is_morph(*comp->nodes()->Get(i));
+  if ((reads == nullptr || reads->size() == 0) && !warps && !morphs) {  // node by node, as without reads
     out.order = std::move(natural);
     return out;
   }
@@ -366,7 +387,13 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   for (std::uint32_t r = 0; r < read_count; ++r) {
     const S::Read& e = *reads->Get(r);
     switch (e.channel()) {
-      case S::ReadChannel::Property: read_deps[r] = {prop(e.node(), e.property())}; break;
+      case S::ReadChannel::Property:
+        read_deps[r] = {prop(e.node(), e.property())};
+        // A morph's style with its progress: a walk that follows a tracked property's reads
+        // only (captures.cpp) then still runs the progress first.
+        if (morph_style(*comp->nodes()->Get(e.node()), e.property()))
+          read_deps[r].push_back(prop(e.node(), S::PropertyId::MorphProgress));
+        break;
       case S::ReadChannel::World: read_deps[r] = {transform(e.node())}; break;
       default: {
         std::vector<std::uint32_t> sub;
@@ -385,6 +412,9 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     }
     deps[geometry(i)].push_back(std::uint32_t(transform(i)));
     for (S::PropertyId p : kGeometryProps) deps[geometry(i)].push_back(std::uint32_t(prop(i, p)));
+    if (is_morph(*comp->nodes()->Get(i)))
+      for (S::PropertyId p : kMorphStyleProps)
+        deps[prop(i, p)].push_back(std::uint32_t(prop(i, S::PropertyId::MorphProgress)));
   }
   for (std::size_t s = 0; s < steps; ++s)
     for (std::uint32_t r : natural[s].reads) {

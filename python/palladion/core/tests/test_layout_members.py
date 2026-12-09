@@ -182,6 +182,22 @@ def test_a_containers_own_size_and_the_grids_members_are_emitted() -> None:
     assert f.Width() is None and value(None, f.GapType(), f.Gap()) == (0.5,)
 
 
+def test_a_grids_alignment_defaults_to_stretch() -> None:
+    # The schema's default for a grid's align and justify_items is Stretch (CSS's
+    # `normal`): an unset one is unwritten and reads as Stretch, so a grid that names no
+    # alignment emits the bytes it did. A stated one is written (the builder forces
+    # defaults), "start" included.
+    s = Scene()
+    s.add(Grid(Text("a"), columns=1), Grid(Text("b"), columns=1, align="stretch", justify_items="start"))
+    comp = package(s).Composition()
+    unset = as_(fb.GridContainer, comp.Nodes(1).Kind())
+    assert not present(unset, 15) and not present(unset, 16)
+    assert (unset.Align(), unset.JustifyItems()) == (fb.FlexAlign.Stretch, fb.FlexAlign.Stretch)
+    stated = as_(fb.GridContainer, comp.Nodes(3).Kind())
+    assert present(stated, 15) and present(stated, 16)
+    assert (stated.Align(), stated.JustifyItems()) == (fb.FlexAlign.Stretch, fb.FlexAlign.Start)
+
+
 def test_wrong_container_members_are_refused() -> None:
     with pytest.raises(ValueError, match="GridTrack.sizing"):
         GridTrack("1fr")

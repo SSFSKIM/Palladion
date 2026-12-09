@@ -1,0 +1,1178 @@
+"""`mob.animate`: Manim's builder of a change, as an animation of the timeline (C3 AD5, AD7; owner V3).
+
+`sq.animate.shift(UP).scale(2)` is an `Animation`: `run_time` 1, `rate_func` smooth,
+unless `sq.animate(run_time=..., rate_func=..., lag_ratio=...)` gives them, once,
+before the first method. It describes a change, not a target copy (AD5): each method
+runs when it is written, on a *view* of the handle's family whose reads are the
+engine's state when the animation starts (captured reads, AD7: before activation) and
+whose edits are recorded, not made. At the compile each node the edits reach gets
+progress clips: the composed map `x -> A x + b` of its edits applied to its current
+transform, so a chain needs no bookkeeping and two in sequence compose (a scale by 2
+then by 3 ends at 6), and each paint setter a tween from the current value.
+
+What Manim interpolates (points along straight lines from start to target) this
+equals for moves, scales and stretches. Differences, named:
+
+- A turn turns the object (`AD7`): Manim's `.animate.rotate` carries points along
+  chords. The turn is about the composed map's fixed point, so the ends are Manim's.
+- Manim builds the target when the line is written; here the reads are the state when
+  the animation starts (a `.animate` written before an earlier change of the same
+  object starts from that change's end, as a `Succession` of `ApplyMethod` does).
+- Reads that need the points themselves (`get_start`, `point_from_proportion`, a
+  boundary point) and a read after a turn in the same chain are refused: the engine
+  reads boxes, and the box of a turned shape is not the turn of its box. So are edits
+  of control points (a warp's, AD8), `z_index`, and a change of a collection's
+  members, which is not a value of progress (`Add`, `FadeIn`, `FadeOut`).
+
+A layout container (V8) declares, by `_layout_method(name)`, the methods it turns into
+one key pose of its own: the builder keeps those calls, in chain order, and hands
+them to the container at the hand-over (`_layout_adopt`, which may return the undo of
+that adoption, run if the compile after it fails), for presence
+(`_layout_presence`) and at the compile (`_layout_pose`, given the core scene the pose
+is declared on).
+
+The same views give `mob.live` (reads of the engine's state at each instant, AD6;
+edits refused) and `a.always.next_to(b, UP)`, which is `a.next_to(b.live, UP)`.
+"""
+
+from __future__ import annotations
+
+
+import copy
+import itertools
+
+import numpy as np
+
+from palladion import expr as X
+from palladion.compat import idioms
+from palladion.theme import constants as C
+from palladion.theme.colors import Color, srgb_to_linear
+from palladion.theme.colors import color as _color
+from palladion.timeline.animation import Animation, Change, _length
+
+from .frame import add, affine_vector
+from . import manim_math as mm
+from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward
+from .style import STROKE_WIDTH_UNIT, _one_value, _paint_color
+from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
+
+# The order of a chain's edits across its views: each recorded operation ends with the next
+# number, so a member's edit is placed after the owner's edits written before it
+# (`lowering._in_start_frame`). Compared only between the views of one chain.
+_SEQ = itertools.count()
+
+# Manim's methods that change a collection's members or their order.
+FAMILY_METHODS = ("add", "insert", "remove", "add_to_back", "sort", "invert", "shuffle", "submobjects",
+                  "add_background_rectangle")
+ANIMATION_ARGS = ("run_time", "rate_func", "lag_ratio", "key")
+# A handle's own bookkeeping, which a view sets itself or shares as it is (every other attribute
+# has its handles rebound to the chain's views, `_Views._make`).
+VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_style", "_background", "_pts", "_points",
+                              "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
+                              "_turned", "_members_seen", "_made_from", "_on_demand", "_drawn_whole",
+                              "_members_view"))
+# Manim's methods that place or transform the handle as a whole: on a container, its own node,
+# which carries its members (every other call of a chain is taken to edit the family).
+NODE_ONLY = frozenset((
+    "shift", "move_to", "next_to", "to_edge", "to_corner", "center", "align_on_border", "align_to", "set_coord",
+    "set_x", "set_y", "set_z", "match_coord", "match_x", "match_y", "match_z", "scale", "rotate",
+    "rotate_about_origin", "flip", "stretch", "stretch_about_point", "apply_matrix", "rescale_to_fit",
+    "scale_to_fit_width", "scale_to_fit_height", "scale_to_fit_depth", "stretch_to_fit_width",
+    "stretch_to_fit_height", "stretch_to_fit_depth", "set_width", "set_height", "set_depth", "match_dim_size",
+    "match_width", "match_height", "match_depth", "replace", "surround"))
+_TOL = 1e-12
+# A surface's fill is its material's (`StyleMixin._set_material`): the paint's name -> the node's property.
+MATERIAL_PAINT = {"fill_color": "base_color", "fill_opacity": "opacity"}
+
+
+class AnimationBuilder(Animation):
+    """`mob.animate`: records Manim's methods as one change of `mob`'s family."""
+
+    def __init__(self, mobject):
+        super().__init__(mobject)
+        self._views = _Views(captured=True, builder=self)
+        self._calls: list[tuple] = []  # every method of the chain, (name, args, kwargs)
+        self._layout_calls: list[tuple] = []  # those a layout container makes a key pose of
+        self._sealed = False  # animation arguments come once, before the first method
+        self._adopted: list | None = None  # the handles the container's adoption brought in
+        self._edits_family = False  # a call of the chain edits its handle's family (not NODE_ONLY)
+
+    # -- Manim's builder -----------------------------------------------------------------
+    def __call__(self, **kwargs) -> AnimationBuilder:
+        if self._sealed:
+            raise ValueError("Animation arguments must be passed before accessing methods and can only be passed once")
+        self._sealed = True
+        for k in kwargs:
+            if k not in ANIMATION_ARGS:
+                raise TypeError(f".animate({k}=...): `.animate(...)` takes {', '.join(ANIMATION_ARGS)}; {k} belongs to "
+                                "another animation (V5's vocabulary): write that animation instead")
+        if "run_time" in kwargs:
+            self.length = _length(kwargs["run_time"], ".animate.run_time")
+        if "rate_func" in kwargs:
+            self.rate_func = kwargs["rate_func"]
+        if "lag_ratio" in kwargs:
+            self.lag_ratio = kwargs["lag_ratio"]
+        if "key" in kwargs:
+            self.key = kwargs["key"]
+        return self
+
+    def __getattr__(self, name: str):
+        if name.startswith("_") or "_views" not in self.__dict__:
+            raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}", name=name, obj=self)
+        real = self.mobjects[0]
+        layout = getattr(real, "_layout_method", None)
+        if layout is not None and layout(name):
+            def pose(*args, **kwargs):
+                self._pose_members(name, args, kwargs)  # asks presence first: a refusal records nothing
+                self._layout_calls.append((name, args, kwargs))
+                self._calls.append((name, args, kwargs))
+                return self
+
+            self._sealed = True
+            return pose
+        if name in FAMILY_METHODS:
+            raise _membership(real, name)
+        if self.lag_ratio and "_order" not in self.__dict__:  # the family as Manim's target copy has it, for
+            # lag_ratio only: an equation's glyphs are not declared for a chain that does not stagger
+            _resolve_family(self._views.view(real))
+            self._order = [m._real for m in self._views.view(real).family_members_with_points()
+                           if not (m._real._owns_members() and m._real._carries())]  # drawn parts, no carrier
+        method = getattr(self._views.view(real), name)  # AttributeError, as Manim's getattr on the target
+        if not callable(method):
+            raise TypeError(f"`.animate.{name}`: {name} of {type(real).__name__} is not a method: call one of its "
+                            "methods")
+
+        def update(*args, **kwargs):
+            # The call's intent, before the method enumerates the members it has now: an edit
+            # of the family unless it is known to act on the handle's own node.
+            strokes = name == "scale" and (kwargs.get("scale_stroke") or (len(args) > 1 and args[1]))
+            if (name not in NODE_ONLY or strokes) and kwargs.get("family", True):
+                self._edits_family = True
+            method(*[self._views.viewed(a) for a in args], **{k: self._views.viewed(v) for k, v in kwargs.items()})
+            self._calls.append((name, args, kwargs))
+            return self
+
+        self._sealed = True
+        return update
+
+    def _pose_members(self, name: str, args, kwargs) -> None:
+        """The container's view takes the members a posed call brings in or takes out, so
+        a later call of the chain reaches them, as Manim's target copy holds them."""
+        ins, outs = self.mobjects[0]._layout_presence(name, args, kwargs)
+        v = self._views.view(self.mobjects[0])
+        members = [m for m in v.__dict__["_submobjects"] if not any(m._real is o for o in outs)]
+        members += [self._views.view(h) for h in ins if not any(m._real is h for m in members)]
+        v._set_member_views(members)
+        for m in members:  # the chain's own ownership edges, for a member's box read (`_owner_views`)
+            held = self._views.adopted_by.setdefault(id(m), [])
+            if not any(c is v for c in held):
+                held.append(v)
+
+    # -- presence and the layout seam (V8) ---------------------------------------------------
+    def _presence(self) -> tuple[list, list]:
+        real = self.mobjects[0]
+        last: dict[int, tuple] = {}  # each handle's last call in chain order wins: (handle, joins)
+        for name, args, kwargs in self._layout_calls:
+            i, o = real._layout_presence(name, args, kwargs)
+            for h in o:
+                last.pop(id(h), None)
+                last[id(h)] = (h, False)
+            for h in i:
+                last.pop(id(h), None)
+                last[id(h)] = (h, True)
+        return [h for h, joins in last.values() if joins], [h for h, joins in last.values() if not joins]
+
+    def _copy_tree(self, made: dict):
+        """A copy with the same values and its own recorded edits: each view copied with
+        what it recorded (operations, paints, values), its references to the chain's other
+        views mapped to their copies, so an edit of the copy leaves this one, and a later
+        change of an argument the author passed reaches neither."""
+        new = super()._copy_tree(made)
+        old = self._views
+        vs = _Views(captured=old.captured, builder=new)
+        fresh = {id(v): object.__new__(type(v)) for v in old.views.values()}
+
+        def remap(x):
+            if isinstance(x, _View) and id(x) in fresh:
+                return fresh[id(x)]
+            if type(x) is list:
+                return [remap(y) for y in x]
+            if type(x) is tuple:
+                return tuple(remap(y) for y in x)
+            if type(x) is dict:
+                return {k: remap(y) for k, y in x.items()}
+            if type(x) is set:
+                return set(x)
+            return x
+
+        for key, v in old.views.items():
+            nv = fresh[id(v)]
+            nv.__dict__.update({k: vs if k == "_vs" else remap(val) for k, val in v.__dict__.items()
+                                if k != "_members_view"})  # the copy binds its own list when read
+            vs.views[key] = nv
+        new.__dict__.update(_views=vs, _calls=list(self._calls), _layout_calls=list(self._layout_calls),
+                            _adopted=None)
+        if "_order" in self.__dict__:
+            new.__dict__["_order"] = list(self._order)
+        new.__dict__.pop("_members_before", None)
+        new.__dict__.pop("_layout_undo", None)
+        return new
+
+    def _changes_members(self) -> bool:
+        """Whether a posed call of this chain brings members into its container or takes
+        some out (V8's `_layout_presence`)."""
+        ins, outs = self._presence()
+        return bool(ins or outs)
+
+    def _edits_members_of(self, container) -> bool:
+        """Whether this chain, on `container` or a family holding it, edits a member of
+        `container` (at any depth): a call meant for the family (any but NODE_ONLY's and
+        `family=False`'s, whatever members it reached), or an edit recorded on a member.
+        Manim's target copy would apply it to the members the container has when the
+        chain's statement runs."""
+        if not any(h is container for h in self.mobjects[0].get_family()):
+            return False
+        if self._edits_family:  # an edit meant for the family, whatever members it reached as it was
+            return True
+        below = {id(h) for h in container.get_family() if h is not container}
+        return any(id(v._real) in below and (v._ops or v._paint or v._values) for v in self._views.views.values())
+
+    def introduces_at_end(self):
+        return [(h, None) for h in self._presence()[0]]
+
+    def removes(self):
+        return self._presence()[1]
+
+    def _handles(self) -> list:
+        real = self.mobjects[0]
+        named = [a for _, args, kwargs in self._calls for a in (*args, *kwargs.values())]
+        from .handle import Mobject
+
+        flat = []
+        for a in named:
+            flat.extend(a if isinstance(a, (list, tuple)) else [a])
+        return [real] + [a for a in flat if isinstance(a, Mobject) and a is not real]
+
+    def _adopt(self, on_scene=frozenset()) -> None:
+        """At the hand-over, before membership settles: a layout container takes the
+        members its posed calls name, for the whole scene (V8). Done once it succeeds; a
+        hook that fails leaves the container's members as they were, and is asked again
+        next time. What it brought in is structure, not presence: those handles are on
+        screen from the pose (`_presence`), not from frame 0, unless the scene already
+        had them on screen (`on_scene`, ids of the handles `scene.add` put there)."""
+        if not self._layout_calls or self._adopted is not None:
+            return
+        from .membership import reachable
+
+        real = self.mobjects[0]
+        before, members = reachable([real]), list(real.submobjects)
+        try:
+            undo = real._layout_adopt(list(self._layout_calls))
+        except BaseException:
+            real._set_members(members)
+            raise
+        seen = {id(h) for h in before}
+        self._adopted = [h for h in reachable([real]) if id(h) not in seen and id(h) not in on_scene]
+        self._members_before = members
+        self._layout_undo = undo  # this adoption's own undo of what it wrote on the items, or None
+
+    def _unadopt(self) -> None:
+        """Undoes this hand-over's adoption (the compile after it failed): the container's
+        members as they were, then the undo the adoption returned (what it wrote on the
+        items), to be adopted again next time."""
+        if self._adopted is None:
+            return
+        self.mobjects[0]._set_members(self.__dict__.pop("_members_before"))
+        self._adopted = None
+        undo = self.__dict__.pop("_layout_undo", None)
+        if undo is not None:
+            undo()
+
+    def _structural(self) -> list:
+        """The handles the hand-over attached as structure, not as authored presence."""
+        return list(self._adopted or ())
+
+    def _groupable(self) -> bool:
+        return not self._layout_calls
+
+    def emit(self, compiler, interval) -> None:
+        if self._layout_calls:
+            self.mobjects[0]._layout_pose(list(self._layout_calls), interval=interval, rate_func=self.rate_func,
+                                          site=self.site, scene=compiler.core)
+        super().emit(compiler, interval)
+
+    # -- the changes (AD7) -------------------------------------------------------------------
+    def changes(self) -> list[Change]:
+        ordered = self.__dict__.get("_order", [])
+        count = len(ordered)
+        out: list[Change] = []
+        painted = []  # (view, its index): views whose paint may be drawn by other nodes
+        for h in self._chain_order():
+            v = self._views.views[id(h)]
+            if self.lag_ratio and count > 1 and v._ops and h._owns_members() and h._carries() \
+                    and any(m is not h for m in h.get_family() if any(m is o for o in ordered)):
+                raise NotImplementedError(f"`.animate(lag_ratio=...)` staggers the members of {h!r}, whose node carries "
+                                          "them as one: one transform cannot stagger what it carries; animate it "
+                                          "without a lag_ratio, or stagger animations of its own members")
+            index = next((i for i, m in enumerate(ordered) if m is h), 0)
+            out.extend(v._changes(self, index, count))
+            if v._paint:
+                painted.append((v, index))
+        # A handle's paint drawn by other nodes (an equation declared at the hand-over draws
+        # with its glyph nodes): written on each of them that no view of the chain writes.
+        written = {(id(c.node), c.prop) for c in out}
+        for v, index in painted:
+            own = v._real.node
+            for n in v._real._paint_nodes():
+                if n is not own:
+                    out.extend(c for c in v._paint_changes(self, index, count, n)
+                               if (id(n), c.prop) not in written and c.prop in v._drawn_whole)
+        return out
+
+    def _chain_order(self) -> list:
+        """The handles whose views recorded edits, the family's order first."""
+        real = self.mobjects[0]
+        family = real.get_family()
+        seen = {id(h) for h in family}
+        views = self._views.views
+        rest = [v._real for k, v in views.items() if k not in seen]
+        return [h for h in family if id(h) in views] + rest
+
+    def __repr__(self) -> str:
+        chain = ".".join(f"{n}(...)" for n, _, _ in self._calls) or "(nothing)"
+        return f"<{self.mobjects[0]!r}.animate.{chain}>"
+
+
+def _members_as_they_stand(h) -> list:
+    """`h`'s members as its target copy holds them now (`membership.members_now`): an
+    equation's glyphs are not declared, nor a selection resolved, for a chain on it (that
+    would ask a provider at the author's line)."""
+    from .membership import members_now
+
+    return members_now(h)
+
+
+def _family_ids(real) -> set:
+    """The ids of `real`'s family as it stands, with what is taken with each (a lazy
+    equation's parts): the handles a view's private attributes hold as views."""
+    family, stack = set(), [real]
+    while stack:
+        h = stack.pop()
+        if id(h) not in family:
+            family.add(id(h))
+            stack.extend(_members_as_they_stand(h))
+            stack.extend(h._taken_with())
+    return family
+
+
+def _resolve_family(v) -> None:
+    """Every handle of a view's family that declares members on demand declares them (a
+    stagger orders the drawn members throughout the family)."""
+    stack, seen = [v], set()
+    while stack:
+        x = stack.pop()
+        if id(x) in seen:
+            continue
+        seen.add(id(x))
+        if x.__dict__["_on_demand"] or x._real.__dict__.get("_lazy"):
+            x._resolve_for_view()
+        stack.extend(x._submobjects)
+
+
+def _declares_on_demand(real) -> bool:
+    from .handle import Mobject
+
+    return type(real)._resolve_for_view is not Mobject._resolve_for_view
+
+
+def _membership(real, name: str, via: str = ".animate") -> Exception:
+    if name in ("add", "insert", "add_to_back", "add_background_rectangle"):
+        how = "introduce the new member with `Add(x)` (at once) or `FadeIn(x)`, after adding it to the collection " \
+              "before the timeline"
+    elif name == "remove":
+        how = "take it off screen with `Remove(x)` or `FadeOut(x)`"
+    else:
+        how = "set the order before the timeline names the collection"
+    return TypeError(f"`{via}.{name}(...)` on {real!r} changes its members, which is not a value that moves: {how}"
+                     " (a layout container animates its members' slots; a plain collection has none)")
+
+
+# -- views --------------------------------------------------------------------------------------
+class _Views:
+    """The views of one `.animate` chain (reads captured when it starts, edits recorded)
+    or of `mob.live` (reads of the engine's state at each instant, no edits): one view
+    per handle, so a chain's edits accumulate and a family's views are each other's."""
+
+    _CLASSES: dict[tuple, type] = {}
+
+    def __init__(self, *, captured: bool, builder: AnimationBuilder | None = None):
+        self.captured, self.builder = captured, builder
+        self.views: dict[int, object] = {}
+        self.turning: list = []  # the signed angle of a rotate being recorded
+        self.adopted_by: dict[int, list] = {}  # id(member view) -> container views a pose of the chain adds it to
+
+    def view(self, handle):
+        v = self.views.get(id(handle))
+        if v is None:
+            v = self._make(handle)
+        return v
+
+    def viewed(self, arg):
+        """An argument as a method of a view takes it: a handle (or a list of them) as its view."""
+        from .handle import Mobject
+
+        if isinstance(arg, Mobject) and not isinstance(arg, _View):
+            return self.view(arg)
+        if isinstance(arg, (list, tuple)) and any(isinstance(a, Mobject) for a in arg):
+            items = [self.viewed(a) for a in arg]
+            if type(arg) in (list, tuple):
+                return type(arg)(items)
+            if hasattr(arg, "_make"):  # a named tuple
+                return type(arg)._make(items)
+            return items if isinstance(arg, list) else tuple(items)  # a subclass (a handle's bound members): plain
+        return arg
+
+    def _make(self, real):
+        key = (type(real), self.builder is None)
+        cls = self._CLASSES.get(key)
+        if cls is None:
+            base = _View if self.builder is not None else _LiveView
+            cls = type(f"{type(real).__name__}{base.__name__}", (base, type(real)), {})
+            self._CLASSES[key] = cls
+        v = object.__new__(cls)
+        d = dict(real.__dict__)
+        d.pop("_taken_by", None)
+        d.pop("_members_view", None)  # the real handle's bound list: the view binds its own when read
+        for k in ("_style", "_background"):
+            if k in d:
+                d[k] = dict(d[k])
+        v.__dict__.update(d)
+        v.__dict__.update(_vs=self, _real=real, _ops=[], _paint={}, _values={}, _turned=False, _drawn_whole=set())
+        self.views[id(real)] = v
+        members = _members_as_they_stand(real)
+        v.__dict__.update(_submobjects=[self.view(m) for m in members], _members_seen=tuple(map(id, members)),
+                          _on_demand=_declares_on_demand(real))
+        self._bind(v, real, d, {})
+        return v
+
+    def _bind(self, v, real, d: dict, made: dict) -> None:
+        """The view's attributes from the real handle's `d`, each handle in them as its
+        view (named, nested and keyed members, `self.icon`, VDict's), but those unchanged
+        since `made` (what the view last copied)."""
+        family = _family_ids(real)
+        for k, val in d.items():
+            if k not in VIEW_BOOKKEEPING and (k not in made or made[k] is not val):
+                v.__dict__[k] = self._rebound(val, None if not k.startswith("_") else family)
+        v.__dict__["_made_from"] = dict(real.__dict__)
+
+    def _catch_up(self, v) -> None:
+        """A view of a handle whose members are declared on demand, after the real one
+        declared them (by the chain or by anything else): its members are the views of
+        the real one's as they now stand, and what the declaration set is bound again."""
+        real = v._real
+        members = _members_as_they_stand(real)
+        made = v.__dict__["_made_from"]
+        if tuple(map(id, members)) == v.__dict__["_members_seen"] and len(made) == len(real.__dict__) and all(
+                made.get(k, v) is val for k, val in real.__dict__.items()):  # nothing declared since (a part
+            return  # with no glyph changes only what it knows)
+        v._set_member_views([self.view(m) for m in members])
+        v.__dict__["_members_seen"] = tuple(map(id, members))
+        self._bind(v, real, dict(real.__dict__), v.__dict__["_made_from"])
+        for h in real._taken_with():  # views made of its parts before it declared: what it set on them
+            w = self.views.get(id(h))
+            if w is not None and w is not v and w.__dict__.get("_on_demand"):
+                self._catch_up(w)
+        # The paint this chain recorded on it while it drew itself is what the nodes that draw
+        # it now start from in this chain (`set_color(RED).fade_to(BLUE, 0.5)` blends from red).
+        drawn = {id(n) for n in real._paint_nodes()}
+        whole = {k: val for k, val in v._paint.items() if k in v._drawn_whole}
+        for w in list(self.views.values()):  # made now, or before it declared (a read of a glyph)
+            if whole and id(w._real.node) in drawn:
+                for k, val in whole.items():
+                    w._paint.setdefault(k, val)
+
+    def _rebound(self, val, only):
+        """An attribute's value with each handle in it as its view, through mappings,
+        sequences and sets at any depth (subclasses rebuilt as their own type), so a method
+        of the view never reaches a real member: every handle in a public attribute, a
+        family member's (`only`, ids) in a private one. A container that holds such a
+        handle and cannot be rebuilt is refused before the method runs."""
+        from collections.abc import Mapping, MutableMapping, MutableSequence, Sequence, Set
+
+        from .handle import Mobject
+
+        if isinstance(val, Mobject):
+            return val if isinstance(val, _View) or (only is not None and id(val) not in only) else self.view(val)
+        if isinstance(val, (str, bytes, bytearray)) or not isinstance(val, (Mapping, Sequence, Set)):
+            return val
+        if isinstance(val, Mapping):
+            items = [(k, self._rebound(x, only)) for k, x in val.items()]
+            changed = any(x is not val[k] for k, x in items)
+        else:
+            items = [self._rebound(x, only) for x in val]
+            changed = any(a is not b for a, b in zip(items, val, strict=True))
+        try:
+            if type(val) in (dict, list, tuple, set, frozenset):
+                return type(val)(items)
+            if isinstance(val, MutableMapping):
+                new = copy.copy(val)
+                for k, x in items:
+                    new[k] = x
+                return new
+            if isinstance(val, MutableSequence):
+                new = copy.copy(val)
+                new[:] = items
+                return new
+            if isinstance(val, tuple) and hasattr(val, "_make"):
+                return val._make(items)
+            new = type(val)(items)
+            got = list(new.items()) if isinstance(val, Mapping) else list(new)
+            if len(got) != len(items) or any((a[1] is not b[1]) if isinstance(val, Mapping) else (a is not b)
+                                             for a, b in zip(got, items, strict=False)):
+                raise TypeError("its constructor does not take its items")
+            return new
+        except Exception as e:
+            if not changed:
+                return val
+            raise NotImplementedError(f"`.animate` on a handle whose attribute holds its members in a "
+                                      f"{type(val).__name__}, which the chain cannot rebuild with its views ({e}): "
+                                      "keep the members in a list, tuple or dict (or a subclass the chain can "
+                                      "copy)") from e
+
+class _View:
+    """A handle as it is when the animation starts, whose edits are recorded."""
+
+    # -- members -------------------------------------------------------------------------------
+    @property
+    def _submobjects(self) -> list:
+        """The member views, as the real handle's members stand: a lazy one (a selection)
+        resolves when its members are first read, so a view never reaches a real member
+        through a class's own resolving `_submobjects`."""
+        d = self.__dict__
+        real = d["_real"]
+        if real.__dict__.get("_lazy"):
+            from .handle import settling
+
+            with settling():
+                real._resolve_for_view()
+        if d["_on_demand"]:
+            d["_vs"]._catch_up(self)
+        return d["_submobjects"]
+
+    @_submobjects.setter
+    def _submobjects(self, members) -> None:
+        self._set_member_views(members)
+
+    def _set_member_views(self, members: list) -> None:
+        """Every change of the view's members: the list `submobjects` bound to this view
+        (the kernel's `_Members`, made when first read) reads them too."""
+        d = self.__dict__
+        d["_submobjects"] = members
+        bound = d.get("_members_view")
+        if bound is not None and bound._handle is self:
+            list.__setitem__(bound, slice(None), members)
+
+    def _resolve_for_view(self) -> None:
+        """The real handle declares what the view's members need (`Mobject._resolve_for_view`),
+        and the view follows."""
+        from .handle import settling
+
+        with settling():
+            self._real._resolve_for_view()
+        self._vs._catch_up(self)
+
+    # -- what reads see ----------------------------------------------------------------------
+    def _carriers(self) -> list:
+        return [self._vs.view(m) for m in self._real._carriers()]
+
+    def _carries(self) -> bool:
+        return self._real._carries()
+
+    def _has_own_points(self) -> bool:
+        return self._real._has_own_points()
+
+    def _geometry_children(self) -> list:
+        return [self._vs.view(m) for m in self._real._geometry_children()]
+
+    def get_num_points(self) -> int:
+        return self._real.get_num_points()
+
+    def _point_groups(self, anchors: bool) -> list:
+        if self._vs.builder is None:  # `mob.live`
+            raise NotImplementedError(f"{_caller_name()} of {self._real!r}.live reads its points as the engine has "
+                                      "them at each instant, and the engine reads a node's box, not its points: read "
+                                      "the box (get_center, get_critical_point, width), and for several handles "
+                                      "read their group's (`VGroup(a, b).live`, not a group of live views)")
+        raise NotImplementedError(f"{_caller_name()} under `.animate` reads the points of {self._real!r} as they are "
+                                  "when the animation starts: the engine reads their box, not the points; write it "
+                                  "as an animation of its own (V5) or read the box (get_center, get_critical_point, "
+                                  "width)")
+
+    def _view(self):
+        raise NotImplementedError(f"{_caller_name()} under `.animate` reads or edits the control points of "
+                                  f"{self._real!r}: a change of the points is a warp (C3 AD8): write it with V5's "
+                                  "warp animations")
+
+    # A path's points and the translation beside them are written only by an edit of the
+    # points, refused on a view before the shared node is touched (the path's setters
+    # clear the node's transform before they lower the points).
+    def _refuse_points(self, *_args) -> None:
+        self._view()
+
+    @property
+    def _points(self):
+        return self._view()
+
+    @_points.setter
+    def _points(self, value) -> None:
+        self._refuse_points()
+
+    @property
+    def _T(self):
+        return self._view()
+
+    @_T.setter
+    def _T(self, value) -> None:
+        self._refuse_points()
+
+    def _clear_transform(self) -> None:
+        self._refuse_points()
+
+    def _box(self, which: str) -> tuple[list, list]:
+        """The box (`"anchor"` or `"points"`) of this carrier's node and descendants as the
+        chain has it so far: captured at the start, then the recorded edits, its own and the
+        moves of the owners it is drawn inside, in the order written."""
+        from .membership import owner_of
+
+        tree, h = set(), self._real
+        while (o := owner_of(h)) is not None:
+            tree.add(id(o))
+            h = o
+        ops = list(self._ops)
+        for ov in self._owner_views():  # an owner's move carries what it draws; a size or turn is not a box's
+            if id(ov._real) in tree and all(op[0] == "shift" for op in ov._ops):
+                ops.extend(ov._ops)
+            elif ov._ops:
+                raise NotImplementedError(f"{_caller_name()} under `.animate` reads the box of {self._real!r} after "
+                                          f"its owner {ov._real!r} was moved or sized in the same chain: write the "
+                                          "move that reads the member as an animation of its own after this one, "
+                                          "or read the owner's box")
+        node = self._real.node
+        for w in (self._vs.views.values() if node is not None and node.children else ()):
+            # a member's edit changes this box by the union of what the members became
+            if w is not self and w._ops and _drawn_below(w._real.node, node):
+                raise NotImplementedError(f"{_caller_name()} under `.animate` reads the box of {self._real!r} after "
+                                          f"its member {w._real!r} was moved or sized in the same chain: the box is "
+                                          "then the union of what its members became, which this read does not "
+                                          "hold; write the member's edit as an animation of its own after this one, "
+                                          "or read the member's box")
+        ops.sort(key=lambda op: op[-1])
+        if self._turned:
+            return self._turned_box(which, ops)
+        c = self._vs.captured
+        lo = [Lin.of(node.read_box(which, d, captured=c)) for d in range(3)]
+        hi = [Lin.of(node.read_box(which, d + 3, captured=c)) for d in range(3)]
+        for op in ops:
+            if op[0] == "shift":
+                v = op[1]
+                lo = [_lin_add(lo[d], v[d]) for d in range(3)]
+                hi = [_lin_add(hi[d], v[d]) for d in range(3)]
+                continue
+            L, about = op[1], op[2]
+            for d in range(3):
+                k = fold(L[d, d])
+                a, b = _lin_affine(lo[d], k, about[d]), _lin_affine(hi[d], k, about[d])
+                if is_expr(k):  # the factor's sign is known only when it is read: order by it there
+                    lo[d], hi[d] = (Lin.of(X.where(k >= 0, a.value(), b.value())),
+                                    Lin.of(X.where(k >= 0, b.value(), a.value())))
+                else:
+                    lo[d], hi[d] = (a, b) if k >= 0 else (b, a)
+        return lo, hi
+
+    def _owner_views(self) -> list:
+        """The chain's views of the owners above this one: by the scene's tree, and by the
+        chain's own adoptions (a container's view that holds this one, `_pose_members`)."""
+        from .membership import owner_of
+
+        out, seen, frontier = [], set(), [self]
+        while frontier:
+            x = frontier.pop()
+            o = owner_of(x._real)
+            parents = [self._vs.view(o)] if o is not None else []
+            parents += [p for p in self._vs.adopted_by.get(id(x), ())
+                        if any(m is x for m in p.__dict__.get("_submobjects", ()))]
+            for p in parents:
+                if id(p) not in seen:
+                    seen.add(id(p))
+                    out.append(p)
+                    frontier.append(p)
+        return out
+
+    def _turned_box(self, which: str, ops: list) -> tuple[list, list]:
+        """The box after a turn in the chain: the box of the turned points, never the turn
+        of the box. The points are the path's own, constant in its node's coordinates,
+        carried to the scene by the node's world transform captured at the start (any
+        clip before may have moved it), then through the chain's edits, and reduced."""
+        local = getattr(self._real, "_local_points", None)
+        if local is None:
+            raise NotImplementedError(
+                f"{_caller_name()} after a turn in one `.animate` chain reads the box of {self._real!r} turned, and "
+                "its geometry is the build's (not points Python holds): that needs the engine's read of a node's "
+                "bounds under an affine map at the capture, which is not in the package yet; write the turn as an "
+                "animation of its own before this one (a Succession)")
+        node = self._real.node
+        c = self._vs.captured
+        W = [[node.read_world(4 * col + row, captured=c) for col in range(4)] for row in range(3)]
+        pts = []
+        for p in np.asarray(local(which == "anchor"), dtype=float):
+            x = [add(add(add(W[i][0] * p[0] if p[0] else 0.0, W[i][1] * p[1] if p[1] else 0.0), 0.0), W[i][3])
+                 for i in range(3)]  # the path is planar in its node: z is the node's
+            for op in ops:
+                if op[0] == "shift":
+                    x = [add(x[d], op[1][d]) for d in range(3)]
+                else:
+                    x = affine_vector(op[1], x, op[2])
+            pts.append(x)
+        lo = [lin_reduce([Lin.of(q[d]) for q in pts], True) for d in range(3)]
+        hi = [lin_reduce([Lin.of(q[d]) for q in pts], False) for d in range(3)]
+        return lo, hi
+
+    def _boxes(self, which: str) -> list:
+        return [c._box(which) for c in self._carriers()]
+
+    def get_critical_point(self, direction):
+        from .placement import _direction
+
+        direction = _direction(direction)
+        boxes = self._boxes("anchor" if self._BOUNDARY_ANCHORS else "points")
+        if not boxes:
+            return np.zeros(3)
+        return point([_extremum(boxes, d, direction[d]).value() for d in range(3)])
+
+    def get_extremum_along_dim(self, points=None, dim: int = 0, key: float = 0):
+        if points is not None:
+            return super().get_extremum_along_dim(points, dim, key)
+        return _extremum(self._boxes("anchor" if self._BOUNDARY_ANCHORS else "points"), dim, key).value()
+
+    def _reduce_across_dimension(self, take_min: bool, dim: int, skip: frozenset = frozenset()):
+        values = [(lo if take_min else hi)[dim] for lo, hi in self._boxes("points")]
+        # Manim's reduce_across_dimension: a member with no points contributes 0
+        values += [Lin(0.0) for m in self._real._geometry_family()
+                   if not m._carries() and not m._geometry_children()]
+        return lin_reduce(values, take_min) if values else Lin(0.0)
+
+    # -- what edits do -----------------------------------------------------------------------
+    def _shift_in(self, v):
+        """A move is recorded in the scene's coordinates: what reads of the chain's box add,
+        and what the lowering takes into a part's own coordinates against its owners as
+        they stand at the move's start (`lowering._item_move`)."""
+        return v
+
+    def _affine_in(self, func, L, about):
+        """An edit about a point stays in the scene's coordinates, as a move does: the
+        chain's box reads are the scene's, and the lowering takes the composed map into a
+        member's own frame as it stands at the start (`lowering._member_changes`)."""
+        return func, L, about
+
+    def _shift_own(self, v) -> None:
+        self._ops.append(("shift", as_point(v, "shift"), next(_SEQ)))
+        _check_move(self)  # refused at the author's line if it cannot follow its owners' edits before it
+
+    def _affine_own(self, func, L, about) -> None:
+        if L is None:
+            raise NotImplementedError(f"{_caller_name()} under `.animate` maps the points of {self._real!r} by a "
+                                      "function that is not linear: that is a warp (C3 AD8): write it with V5's "
+                                      "ApplyPointwiseFunction")
+        turn = self._vs.turning[-1] if self._vs.turning else None
+        L = np.asarray(L)
+        if L.dtype == object:  # a size read at the start: along the axes only (`_sized`)
+            if turn is not None or any(is_expr(L[i, j]) or abs(L[i, j]) > _TOL
+                                       for i in range(3) for j in range(3) if i != j):
+                raise NotImplementedError(f"{_caller_name()} under `.animate` maps {self._real!r} by a length read "
+                                          "at the start, other than along the axes: write it as an animation of its "
+                                          "own")
+            self._ops.append(("affine", L, about, None, next(_SEQ)))
+            _composed(self)
+            return
+        L = L.astype(float)
+        if turn is None and np.any(np.abs(L - np.diag(np.diag(L))) > _TOL):
+            raise NotImplementedError(f"{_caller_name()} under `.animate` is a linear map that is neither a turn nor "
+                                      "a scale along the axes (a shear): write it as ApplyMatrix (a warp, C3 AD8)")
+        self._ops.append(("affine", L, about, turn, next(_SEQ)))
+        if turn is not None:
+            self._turned = True
+        _composed(self)  # refused at the author's line if a node's transform cannot follow
+
+    def _frame_edit(self, L, about, v) -> None:
+        if v is not None:
+            self._shift_own(v)
+        else:
+            self._affine_own(None, L, about)
+
+    def rotate(self, angle, axis=C.OUT, *, about_point=None, about_edge=None):
+        from .placement import _direction, _linear_number
+
+        a, axis_ = _linear_number(angle, "rotate"), _direction(axis)
+        if abs(axis_[0]) > _TOL or abs(axis_[1]) > _TOL or axis_[2] == 0:
+            raise NotImplementedError(f"`.animate.{_caller_name()}` of {self._real!r} about an axis other than OUT turns "
+                                      "it out of the plane, which Manim interpolates along chords: write Rotate "
+                                      "(V5's vocabulary)")
+        self._vs.turning.append(a if axis_[2] > 0 else -a)
+        try:
+            return super().rotate(angle, axis, about_point=about_point, about_edge=about_edge)
+        finally:
+            self._vs.turning.pop()
+
+    def scale(self, scale_factor, scale_stroke: bool = False, *, about_point=None, about_edge=None):
+        from .vector import VectorFamily
+
+        if scale_stroke and not isinstance(self._real, VectorFamily):
+            raise TypeError(f"scale() got an unexpected keyword argument 'scale_stroke': {type(self._real).__name__} "
+                            "is not a vector handle")
+        k = fold(scale_factor)
+        if not is_expr(k):
+            if scale_stroke:  # a vector handle's option (Manim's VMobject.scale): the stroke widths too
+                return super().scale(k, True, about_point=about_point, about_edge=about_edge)
+            return super().scale(k, about_point=about_point, about_edge=about_edge)
+        if scale_stroke:
+            self.set_stroke(width=abs(k) * self.get_stroke_width())
+        return self._sized(np.diag(np.array([k, k, k], dtype=object)), about_point, about_edge)
+
+    def stretch(self, factor, dim: int, *, about_point=None, about_edge=None):
+        f = fold(factor)
+        if not is_expr(f):
+            return super().stretch(f, dim, about_point=about_point, about_edge=about_edge)
+        L = np.identity(3).astype(object)
+        L[dim, dim] = f
+        return self._sized(L, about_point, about_edge)
+
+    def _sized(self, L, about_point, about_edge):
+        """A scale or stretch by a factor read from the state at the start (`scale_to_fit_width`,
+        `match_height`, ...): an expression of the captured box, along the axes."""
+        if self._vs.turning or self._turned:
+            raise NotImplementedError(f"`.animate.{_caller_name()}` of {self._real!r} sizes it by a length read at "
+                                      "the start after a turn in the same chain: write the turn as an animation of "
+                                      "its own after this one")
+        if about_point is None:
+            about_point = self.get_critical_point(C.ORIGIN if about_edge is None else about_edge)
+        about = as_point(about_point, "about_point")
+        for m in self._carriers():
+            m._affine_own(*m._affine_in(lambda points: points, L, about))
+        return self
+
+    def flip(self, axis=C.UP, *, about_point=None, about_edge=None):
+        """Manim's flip under `.animate` interpolates the points along chords: a flip about an
+        axis in the plane along x or y is a stretch by -1 across both other axes (z too, which
+        moves only what lies off the pivot's plane), and that motion."""
+        from .placement import _direction
+
+        a = _direction(axis)
+        if abs(a[2]) < _TOL and (abs(a[0]) < _TOL) != (abs(a[1]) < _TOL):
+            L = -np.identity(3)
+            L[0 if abs(a[1]) < _TOL else 1] *= -1
+
+            def func(points):
+                return points @ L.T
+
+            return self.apply_points_function_about_point(func, about_point, about_edge, linear=L)
+        return super().flip(axis, about_point=about_point, about_edge=about_edge)
+
+    def _set_members(self, members) -> None:
+        raise _membership(self._real, _caller_name())
+
+    def add_background_rectangle(self, *args, **kwargs):
+        """Adds a member (the rectangle): refused on either kind of view before anything
+        is read (a typeset's would centre its real node on its ink)."""
+        raise _membership(self._real, "add_background_rectangle", ".animate" if self._vs.builder is not None
+                          else ".live")
+
+    # A paint of the handle alone (`family=False`) on one whose members are declared on
+    # demand: Manim's has no points of its own, so it declares first and the paint stays
+    # its own, drawn by none of its members.
+    def set_fill(self, *args, **kwargs):
+        if self.__dict__["_on_demand"] and not kwargs.get("family", args[2] if len(args) > 2 else True):
+            self._resolve_for_view()
+        return super().set_fill(*args, **kwargs)
+
+    def set_stroke(self, *args, **kwargs):
+        if self.__dict__["_on_demand"] and not kwargs.get("family", args[4] if len(args) > 4 else True):
+            self._resolve_for_view()
+        return super().set_stroke(*args, **kwargs)
+
+    def _lower_to_node(self) -> None:
+        self._view()
+
+    def _get_paint(self, name: str):
+        if name in self._paint:
+            v = self._paint[name]
+            return v * (1 / STROKE_WIDTH_UNIT) if name == "stroke_width" else v  # recorded in engine units
+        material = self._material() and name in MATERIAL_PAINT  # a surface's fill is its material's
+        if not self._paints() and not material:
+            return self._style[name]
+        if name.endswith("color"):
+            raise NotImplementedError(f"{_caller_name()} under `.animate` reads the colour {self._real!r} has when "
+                                      "the animation starts, which a colour of the SDK cannot hold: set the colour "
+                                      "outright")
+        v = self._real.node.read(MATERIAL_PAINT[name] if material else name, 0, captured=self._vs.captured)
+        return v * (1 / STROKE_WIDTH_UNIT) if name == "stroke_width" else v
+
+    def fade_to(self, color, alpha, family: bool = True):
+        """Manim's `fade_to`: fill and stroke both become the blend, `alpha` of the way to
+        `color`, of the one colour Manim's `get_color` reads: the fill's, or the stroke's
+        when the fill is fully transparent. Each is the chain's own edit or the value the
+        animation starts with (read there, as an expression, and chosen there). A handle
+        whose members are declared on demand declares them first: each blends from its own."""
+        if self.__dict__["_on_demand"]:
+            self._resolve_for_view()
+        if self._has_own_points() and self._paints():
+            target = [float(c) for c in _paint_color(color)]
+            node = self._real.node
+
+            def now(name, i):
+                if name in self._paint:
+                    return self._paint[name][i] if name.endswith("color") else self._paint[name]
+                return node.read(name, i, captured=self._vs.captured)
+
+            clear = fold(now("fill_opacity", 0))
+            clear = clear == 0 if not is_expr(clear) else X.eq(clear, 0.0)
+            cur = [(now("stroke_color", i) if clear else now("fill_color", i)) if isinstance(clear, bool) else
+                   X.where(clear, now("stroke_color", i), now("fill_color", i)) for i in range(3)]
+            blend = tuple(add(c, alpha * add(t, -c)) for c, t in zip(cur, target, strict=True))
+            self._paint["fill_color"] = self._paint["stroke_color"] = blend
+        elif self._has_own_points() and self._material():  # a surface: the blend of its material's colour
+            # as `get_color`: the stroke's colour where the fill is clear, by the chain's fill opacity, else the
+            # handle's base one (its value at the chain's start), which must be a number to choose by
+            opacity = fold(self._paint["fill_opacity"] if "fill_opacity" in self._paint
+                           else self._real.node.base(MATERIAL_PAINT["fill_opacity"]))
+            if is_expr(opacity) or not isinstance(opacity, (int, float)):
+                raise NotImplementedError(f"`.animate.fade_to` on {self._real!r} chooses its fill's colour or its "
+                                          "stroke's by whether the fill is clear, and its fill opacity is not a "
+                                          "number (it varies with an expression): set the fill's opacity outright in "
+                                          "the chain first")
+            clear = opacity == 0
+            cur = self._style.get("stroke_color", self._paint.get("stroke_color")) if clear else self._paint.get(
+                "fill_color")  # a surface's stroke (width 0) is kept in the style
+            if cur is None:
+                raise NotImplementedError(f"`.animate.fade_to` reads the colour {self._real!r} has when the animation "
+                                          "starts, which a surface's material holds linear and a colour of the SDK "
+                                          "cannot hold as it varies: set the colour outright")
+            self._set_paint("fill_color", Color(mm.interpolate_color(cur, _color(color), alpha)))
+        if family:
+            for m in self.submobjects:
+                m.fade_to(color, alpha)
+        return self
+
+    def _set_paint(self, name: str, value) -> None:
+        """A paint target, as the handle's own setter (`StyleMixin._set_paint`) would
+        write it: on the node's paint, or a surface's fill on its material
+        (`MATERIAL_PAINT`); what the handle's setter refuses is refused here too."""
+        value = _paint_color(value) if name.endswith("color") else _one_value(value, name)
+        real = self._real
+        if self._paints() or (self._material() and name in MATERIAL_PAINT):
+            self._paint[name] = value * STROKE_WIDTH_UNIT if name == "stroke_width" else value
+            own = real.node
+            if all(n is own for n in real._paint_nodes()):  # it draws itself: the nodes that
+                self._drawn_whole.add(name)  # draw it at the hand-over start from this
+            else:
+                self._drawn_whole.discard(name)
+        elif self._material():
+            v = fold(value)
+            if name == "stroke_width" and (is_expr(v) or v != 0):
+                raise NotImplementedError(f"`.animate` strokes {real!r}: a surface's mesh lines (a stroke of width "
+                                          f"{value!r}) are not drawn by the package: draw lines over it, or leave the "
+                                          "width 0")
+            self._style[name] = value  # a stroke of width 0: its colour and opacity draw nothing
+        elif self.node is not None and not real._owns_members():
+            raise NotImplementedError(f"`.animate` paints {real!r}: a {self.node.type_name} node has no {name} the "
+                                      "package draws: paint the shapes it holds instead")
+        else:
+            self._style[name] = value
+
+    @property
+    def z_index(self):
+        return self._real.z_index  # the handle's getter: its node's, when it has one
+
+    @z_index.setter
+    def z_index(self, value) -> None:
+        raise NotImplementedError("`.animate.set_z_index(...)`: z_index is not interpolated (Manim sets it at once); "
+                                  "set it before the timeline names the object")
+
+    @property
+    def visible(self):
+        return self._real.visible
+
+    @visible.setter
+    def visible(self, value) -> None:
+        raise NotImplementedError(f"`.animate` sets visible on {self._real!r}: a change of presence is not a value "
+                                  "of progress; write it as an animation of presence (FadeOut / FadeIn, or a "
+                                  "Remove / Add of the object), or set visible before the timeline")
+
+    # A tracker's value (tracker.py): read when the animation starts, a target recorded.
+    def _get_tracked(self) -> tuple:
+        if "value" in self._values:
+            return self._values["value"]
+        node = self._real.node
+        return tuple(node.read("value", i, captured=self._vs.captured) for i in range(2))
+
+    def _set_tracked(self, components: tuple) -> None:
+        self._values["value"] = tuple(fold(c) for c in components)
+
+    # -- the clips ----------------------------------------------------------------------------
+    def _changes(self, builder: AnimationBuilder, index: int, count: int) -> list[Change]:
+        out = []
+        node = self._real.node
+
+        def r_of(p):
+            return builder.alpha(p, index, count)
+
+        if self._ops:
+            out.extend(_placement_changes(self, node, r_of))
+        return out + _toward_changes(builder, index, count, node, [*self._paint_targets(), *self._values.items()])
+
+    def _paint_targets(self) -> list[tuple]:
+        """Each recorded paint as `(node property, target components)`: a surface's fill
+        on its material (its colour linear, as `StyleMixin._set_material` writes it)."""
+        material = self._material()
+        out = []
+        for name, v in self._paint.items():
+            target = tuple(fold(c) for c in v) if name.endswith("color") else (fold(v),)
+            if material:
+                name = MATERIAL_PAINT[name]
+                if name == "base_color":
+                    target = tuple(srgb_to_linear(target))
+            out.append((name, target))
+        return out
+
+    def _paint_changes(self, builder: AnimationBuilder, index: int, count: int, node) -> list[Change]:
+        """The paint this view recorded, written on `node` (one that draws the handle's
+        paint, `Mobject._paint_nodes`), each from that node's own value at the start."""
+        return _toward_changes(builder, index, count, node, self._paint_targets())
+
+
+def _toward_changes(builder: AnimationBuilder, index: int, count: int, node, targets) -> list[Change]:
+    """A change of `node` toward each `(prop, target)`: a tween from the current value
+    where the target is numbers and nothing staggers, else a clip of progress."""
+    def r_of(p):
+        return builder.alpha(p, index, count)
+
+    out = []
+    for prop, target in targets:
+        numbers = all(isinstance(c, float) for c in target)
+        tween = None
+        if numbers and (count <= 1 or builder.lag_ratio == 0):
+            tween = (_from_current(), target if len(target) > 1 else target[0], builder.rate_func)
+        out.append(Change(node, prop, _toward(target, r_of), tween=tween))
+    return out
+
+
+class _LiveView(_View):
+    """`mob.live`: the handle read through the engine at each instant (AD6); its reads
+    are expressions, never numbers, and it is not edited."""
+
+    def _refuse(self, *_args, **_kwargs):
+        raise TypeError(f"{_caller_name()} edits {self._real!r}.live, which is a read of the engine's state: edit "
+                        f"{self._real!r} itself (before the timeline), or write its `.animate` form on the timeline")
+
+    _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _refuse_points = _refuse
+
+    def _set_paint(self, name: str, value) -> None:
+        self._refuse()
+
+    def rotate(self, angle, axis=C.OUT, *, about_point=None, about_edge=None):
+        self._refuse()
+
+    @property
+    def z_index(self):
+        return self._real.z_index
+
+    @z_index.setter
+    def z_index(self, value) -> None:
+        self._refuse()
+
+    @property
+    def visible(self):
+        return self._real.visible
+
+    @visible.setter
+    def visible(self, value) -> None:
+        self._refuse()
+
+    def __repr__(self) -> str:
+        return f"{self._real!r}.live"
+
+
+def _drawn_below(node, top) -> bool:
+    """Whether `node` is drawn inside `top`'s node (a strict descendant)."""
+    n = node.parent if node is not None else None
+    while n is not None:
+        if n is top:
+            return True
+        n = n.parent
+    return False
+
+
+def _lin_add(a: Lin, v) -> Lin:
+    e, c = split_constant(v)
+    if e is None:
+        return Lin(a.c + c, a.e)
+    return Lin.of(add(a.value(), v))
+
+
+def _lin_affine(a: Lin, k, about) -> Lin:
+    """`k (a - about) + about`, for a constant or expression factor `k`."""
+    if is_expr(k):
+        return Lin.of(add(k * add(a.value(), -about), about))
+    e, c = split_constant(about)
+    if e is None:
+        return Lin(k * (a.c - c) + c, None if a.e is None or k == 0 else (a.e if k == 1 else k * a.e))
+    return Lin.of(add(k * add(a.value(), -about) if k != 1 else add(a.value(), -about), about))
+
+
+def _extremum(boxes, dim: int, key) -> Lin:
+    if key < 0:
+        return lin_reduce([lo[dim] for lo, _ in boxes], True)
+    if key > 0:
+        return lin_reduce([hi[dim] for _, hi in boxes], False)
+    return lin_mid(lin_reduce([lo[dim] for lo, _ in boxes], True), lin_reduce([hi[dim] for _, hi in boxes], False))
+
+
+def _caller_name() -> str:
+    """The SDK method the author called on the view."""
+    from .handle import _authored_method
+
+    return _authored_method()
+
+
+def live(handle):
+    """`handle.live`: its view through the engine (`_LiveView`)."""
+    return _Views(captured=False).view(handle)
+
+
+class Always:
+    """`a.always.next_to(b, UP)`, Manim's name for continuous anchoring: the method runs
+    once, now, on `a` as a base edit, with each handle among its arguments read live
+    (`b.live`), so `a` follows `b` at every instant. `a`'s own reads are its base: it
+    keeps the offset from `b` that the method gives its base shape (Manim's updater
+    re-reads `a` each frame, which differs only if something else also changes `a`)."""
+
+    def __init__(self, handle):
+        self._handle = handle
+
+    def __getattr__(self, name: str):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        method = getattr(self._handle, name)
+        views = _Views(captured=False)
+
+        def update(*args, **kwargs):
+            method(*[views.viewed(a) for a in args], **{k: views.viewed(v) for k, v in kwargs.items()})
+            return self
+
+        return update
+
+
+# Manim's `.animate` names whose meaning is hidden state (`become`, `restore`, ...): each
+# raises MANIM_IDIOM, naming the form (compat/).
+idioms.install(AnimationBuilder, "animate")
+
+__all__ = ["AnimationBuilder", "Always", "FAMILY_METHODS", "live"]
