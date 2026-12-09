@@ -742,83 +742,191 @@ namespace {
 
 /// The value of an expression whose binding time is Constant, at build: its Read leaves taken from
 /// what they read where that is a constant too (a Property read of a node's base value, an
-/// expression's recursively, or the unset value), never from a world or box read, which needs the
+/// expression's in turn, or the unset value), never from a world or box read, which needs the
 /// layout and the typeset outlines that come after validation. Nothing when it cannot be resolved.
+/// Reads are resolved in a post-order walk with an explicit stack, into one buffer by read index
+/// (package-wide, and a resolved constant never changes), each expression compiled from the
+/// subgraph it reaches, so a chain of reads costs what it visits and no stack depth.
 class Constants {
  public:
-  Constants(const schema::ScenePackage& pkg, const Graph& graph) : pkg_(pkg), graph_(graph) {
+  Constants(const schema::ScenePackage& pkg, const Graph& graph)
+      : pkg_(pkg), graph_(graph), stamp_(graph.nodes.size(), 0), remap_(graph.nodes.size(), 0) {
     if (const auto* tracks = pkg.composition()->tracks())
       for (const schema::Track* tr : *tracks)
         if (tr->clips() && tr->clips()->size()) tracked_.insert({tr->node(), tr->property()});
+    const auto* reads = pkg.composition()->reads();
+    values_.assign(reads ? reads->size() : 0, std::numeric_limits<double>::quiet_NaN());
+    state_.assign(values_.size(), kUnseen);
   }
 
   std::optional<std::vector<double>> value(std::span<const std::uint32_t> outputs) {
-    const auto* reads = pkg_.composition()->reads();
-    std::vector<double> values(reads ? reads->size() : 0, std::numeric_limits<double>::quiet_NaN());
-    for (std::uint32_t r : reads_of(graph_, outputs)) {
-      const auto v = read(r);
-      if (!v) return std::nullopt;
-      values[r] = *v;
+    for (std::uint32_t r : reads_in(outputs))
+      if (!resolve(r)) return std::nullopt;
+    return evaluate(outputs);
+  }
+
+ private:
+  enum State : std::uint8_t { kUnseen, kOpen, kDone, kFailed };
+
+  /// The reads an expression reaches, with one stamp array for every walk (each a new mark).
+  std::vector<std::uint32_t> reads_in(std::span<const std::uint32_t> outputs) {
+    std::vector<std::uint32_t> out, stack(outputs.begin(), outputs.end());
+    const std::uint32_t mark = ++mark_;
+    while (!stack.empty()) {
+      const std::uint32_t x = stack.back();
+      stack.pop_back();
+      if (x >= graph_.nodes.size() || stamp_[x] == mark) continue;
+      stamp_[x] = mark;
+      const ExprNode& n = graph_.nodes[x];
+      if (n.op == ExprOp::Read) out.push_back(n.index);
+      for (std::uint32_t o : n.operands()) stack.push_back(o);
     }
+    return out;
+  }
+
+  /// The outputs' values, compiled from the subgraph they reach alone (Program::compile costs
+  /// the graph it is given: the whole graph's, once per read of a chain, would be quadratic).
+  std::optional<std::vector<double>> evaluate(std::span<const std::uint32_t> outputs) {
+    const std::size_t size = graph_.nodes.size();
+    std::vector<std::uint32_t> live, stack(outputs.begin(), outputs.end());
+    const std::uint32_t mark = ++mark_;
+    while (!stack.empty()) {
+      const std::uint32_t x = stack.back();
+      stack.pop_back();
+      if (x >= size) return std::nullopt;
+      if (stamp_[x] == mark) continue;
+      stamp_[x] = mark;
+      live.push_back(x);
+      for (std::uint32_t o : graph_.nodes[x].operands()) stack.push_back(o);
+    }
+    std::sort(live.begin(), live.end());  // source order: operands before their users
+    Graph sub;
+    sub.nodes.reserve(live.size());
+    for (std::uint32_t k = 0; k < live.size(); ++k) remap_[live[k]] = k;
+    for (std::uint32_t x : live) {
+      ExprNode n = graph_.nodes[x];
+      for (std::uint32_t* o : {&n.a, &n.b, &n.c})
+        if (*o != kNone) *o = remap_[*o];
+      for (std::uint32_t& o : n.args) o = remap_[o];
+      if (n.op == ExprOp::Sampled)
+        if (auto it = graph_.tables.find(n.resource); it != graph_.tables.end()) sub.tables.insert(*it);
+      sub.nodes.push_back(std::move(n));
+    }
+    std::vector<std::uint32_t> outs;
+    for (std::uint32_t o : outputs) outs.push_back(remap_[o]);
     std::string error;  // a runtime input (no slot here) or an unbound table does not compile
-    auto program = Program::compile(graph_, outputs, 0, 0, error);
+    auto program = Program::compile(sub, outs, 0, 0, error);
     if (!program) return std::nullopt;
     std::vector<double> out(outputs.size());
     Point at;
-    at.reads = values;
+    at.reads = values_;
     program->evaluate(at, out);
     return out;
   }
 
- private:
-  std::optional<double> read(std::uint32_t r) {
-    if (auto it = memo_.find(r); it != memo_.end()) return it->second;
-    if (!active_.insert(r).second) return std::nullopt;  // a cycle: read_graph names it
-    const std::optional<double> v = resolve(r);
-    active_.erase(r);
-    return memo_[r] = v;
-  }
-
-  std::optional<double> resolve(std::uint32_t r) {
+  /// What read `r` reads: its property's info and, when its base value is an expression, that
+  /// expression; nothing when it is not a constant this resolves.
+  struct Target {
+    const PropertyInfo* info = nullptr;
+    std::vector<double> value;               // a Constant or the unset value
+    std::span<const std::uint32_t> outputs;  // or an expression
+  };
+  std::optional<Target> target(std::uint32_t r) const {
     const schema::Read& e = *pkg_.composition()->reads()->Get(r);
     const auto* nodes = pkg_.composition()->nodes();
     if (e.channel() != schema::ReadChannel::Property || e.captured() || !nodes || e.node() >= nodes->size())
       return std::nullopt;
     const schema::Node& n = *nodes->Get(e.node());
     const schema::PropertyId id = e.property();
-    // A tracked property is no constant; a morph computes its style (morph_bake.h).
+    // A tracked property is no constant; a morph computes its fill and stroke from its progress
+    // (morph_bake.h morph_style), and its other properties are its own.
     if (tracked_.count({e.node(), id})) return std::nullopt;
     if (const schema::Path2D* path = n.kind_as_Path2D(); path && path->source_type() == schema::PathSource::Morph)
-      return std::nullopt;
-    const PropertyInfo* info = property_info(id);
-    if (!info || e.component() >= info->components) return std::nullopt;
-    std::vector<double> v(info->unset.begin(), info->unset.begin() + info->components);
+      switch (id) {
+        case schema::PropertyId::FillColor:
+        case schema::PropertyId::FillOpacity:
+        case schema::PropertyId::StrokeColor:
+        case schema::PropertyId::StrokeOpacity:
+        case schema::PropertyId::StrokeWidth: return std::nullopt;
+        default: break;
+      }
+    Target t;
+    t.info = property_info(id);
+    if (!t.info || e.component() >= t.info->components) return std::nullopt;
+    t.value.assign(t.info->unset.begin(), t.info->unset.begin() + t.info->components);
     if (const auto* props = n.properties())
       for (const schema::Property* p : *props) {
         if (p->id() != id) continue;
         if (const schema::Constant* c = p->value_as_Constant()) {
-          if (!c->values() || c->values()->size() != info->components) return std::nullopt;
-          v.assign(c->values()->begin(), c->values()->end());
+          if (!c->values() || c->values()->size() != t.info->components) return std::nullopt;
+          t.value.assign(c->values()->begin(), c->values()->end());
         } else if (const schema::ExprRef* ref = p->value_as_ExprRef(); ref && ref->outputs()) {
-          auto x = value({ref->outputs()->data(), ref->outputs()->size()});
-          if (!x || x->size() != info->components) return std::nullopt;
-          v = std::move(*x);
+          if (ref->outputs()->size() != t.info->components) return std::nullopt;
+          t.outputs = {ref->outputs()->data(), ref->outputs()->size()};
         } else {
           return std::nullopt;  // FromCurrent is no base value
         }
       }
-    if (id == schema::PropertyId::Rotation) {  // as evaluation takes it (scene.cpp)
-      const auto q = unit_quaternion({v[0], v[1], v[2], v[3]});
-      v.assign(q.begin(), q.end());
+    return t;
+  }
+
+  /// Read `r`'s value into values_, what it reads first: true when it is resolved.
+  bool resolve(std::uint32_t root) {
+    if (root >= state_.size()) return false;
+    std::vector<std::uint32_t> stack{root};
+    while (!stack.empty()) {
+      const std::uint32_t r = stack.back();
+      if (state_[r] == kDone || state_[r] == kFailed) {
+        stack.pop_back();
+        continue;
+      }
+      const auto t = target(r);
+      if (!t) {
+        state_[r] = kFailed;
+        continue;
+      }
+      if (state_[r] == kUnseen) {  // open it: what its expression reads goes first
+        state_[r] = kOpen;
+        for (std::uint32_t q : reads_in(t->outputs)) {
+          if (q >= state_.size() || state_[q] == kOpen) {  // a cycle: read_graph names it
+            state_[r] = kFailed;
+            break;
+          }
+          if (state_[q] == kUnseen) stack.push_back(q);
+        }
+        continue;
+      }
+      // Open, and what it reads is settled.
+      std::vector<double> v = t->value;
+      bool ok = true;
+      if (!t->outputs.empty()) {
+        for (std::uint32_t q : reads_in(t->outputs)) ok = ok && state_[q] == kDone;
+        std::optional<std::vector<double>> x;
+        if (ok) x = evaluate(t->outputs);
+        ok = ok && x.has_value();
+        if (ok) v = std::move(*x);
+      }
+      if (ok) {
+        if (pkg_.composition()->reads()->Get(r)->property() == schema::PropertyId::Rotation) {
+          const auto q = unit_quaternion({v[0], v[1], v[2], v[3]});  // as evaluation takes it (scene.cpp)
+          v.assign(q.begin(), q.end());
+        }
+        values_[r] = v[pkg_.composition()->reads()->Get(r)->component()];
+      }
+      state_[r] = ok ? kDone : kFailed;
+      stack.pop_back();
     }
-    return v[e.component()];
+    return state_[root] == kDone;
   }
 
   const schema::ScenePackage& pkg_;
   const Graph& graph_;
   std::set<std::pair<std::uint32_t, schema::PropertyId>> tracked_;
-  std::map<std::uint32_t, std::optional<double>> memo_;
-  std::set<std::uint32_t> active_;
+  std::vector<std::uint32_t> stamp_;
+  std::vector<std::uint32_t> remap_;  // a graph node's index in the subgraph being compiled
+  std::uint32_t mark_ = 0;
+  std::vector<double> values_;  // by read index: a resolved read's value, NaN until then
+  std::vector<State> state_;    // by read index
 };
 
 }  // namespace

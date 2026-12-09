@@ -338,6 +338,50 @@ TEST(GlyphChoice, AConstantThroughReadsOfConstantsIsCheckedAtBuild) {
   }
 }
 
+TEST(GlyphChoice, AMorphsOwnPropertiesAreConstantsAndItsStyleIsNot) {
+  // A morph's fill and stroke are computed from its progress (morph_bake.h): not resolved at
+  // validation. Its other properties are its own, read as any node's.
+  for (const auto& [property, refused] : {std::pair{P::Angle, true}, std::pair{P::FillOpacity, false}}) {
+    SCOPED_TRACE(int(property));
+    Choosing c;
+    const auto a = c.s.path(0, unit_square()), b = c.s.path(0, unit_square());
+    S::MorphT m;
+    m.source = a;
+    m.target = b;
+    m.interval = c.iv;
+    S::Path2DT path;
+    path.source.Set(std::move(m));
+    S::NodeKindUnion k;
+    k.Set(std::move(path));
+    const auto morph = c.s.add(std::move(k), 0, "Morph");
+    c.s.base(morph, property, constant({1.5}));
+    c.s.base(c.glyph, P::Choice, expr({read(c.s, morph, C::Property, 0, property).id}));
+    const ir::Diagnostics d = validated(c.s);
+    EXPECT_EQ(has(d, kConstant), refused) << messages(d);
+  }
+}
+
+TEST(GlyphChoice, ALongChainOfConstantReadsResolves) {
+  // 20000 trackers, each the one before plus 0, the first at 1.5: resolved through every read,
+  // with one buffer and no recursion (validate.cpp Constants).
+  constexpr std::uint32_t kChain = 20000;
+  Choosing c;
+  S::NodeKindUnion k;
+  k.Set(S::TrackerT{});
+  std::uint32_t prev = c.s.add(std::move(k), 0, "ValueTracker");
+  c.s.base(prev, P::Value, constant({1.5, 0}));
+  for (std::uint32_t i = 1; i < kChain; ++i) {
+    S::NodeKindUnion u;
+    u.Set(S::TrackerT{});
+    const auto t = c.s.add(std::move(u), 0, "ValueTracker");
+    c.s.base(t, P::Value, expr({(read(c.s, prev, C::Property, 0, P::Value) + 0.0).id, c.s.b.constant(0).id}));
+    prev = t;
+  }
+  c.s.base(c.glyph, P::Choice, expr({read(c.s, prev, C::Property, 0, P::Value).id}));
+  const ir::Diagnostics d = validated(c.s);
+  EXPECT_TRUE(has(d, "its choice is the constant 1.5")) << messages(d).substr(0, 2000);
+}
+
 TEST(GlyphChoice, AConstantFromASampledTableIsEvaluatedWithItsResource) {
   // Through the build (validate_stage hands validation the package's resources): the table
   // [0, 2] over [0, 1] gives 1 at 0.5 and 1.5 at 0.75.
