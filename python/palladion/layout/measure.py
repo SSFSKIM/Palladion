@@ -46,7 +46,8 @@ from palladion.core.nodes import ITEM_ALIGN
 from palladion.expr import Expr
 from palladion.ir import schema_fb as fb
 from palladion.mobject.membership import owner_of, reachable
-from palladion.mobject.typeset import RecordedBoxes, Typeset, TypesetRequest, measure_provider
+from palladion.mobject.typeset import (MeasureProviderUnset, RecordedBoxes, Typeset, TypesetRequest,
+                                       measure_provider)
 from palladion.mobject.values import fold
 
 _CONTAINERS = (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
@@ -337,7 +338,10 @@ def solve(container, subject: str) -> dict[int, LayoutBox]:
     for the message when there is no provider to ask."""
     root = chain(container)[-1]
     request, nodes = _describe(root)
-    provider = measure_provider()
+    try:
+        provider = measure_provider()
+    except MeasureProviderUnset:  # neither set nor registered: the refusal names the layout question
+        provider = None
     cached = _SOLVED.get(root)
     if cached is not None and cached[0] is provider and cached[1] == request:
         boxes = cached[2]
