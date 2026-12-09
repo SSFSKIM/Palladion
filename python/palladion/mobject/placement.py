@@ -677,22 +677,31 @@ class Placement:
         that now holds it (a member's points are its owner's)."""
         from palladion.geometry import BackgroundRectangle
 
-        from .frame import affine_vector
+        from .frame import add
         from .membership import scene_affine
-        from .values import point
+        from .values import split_constant
+
+        def less(v, w):
+            """`v - w` for the rectangle's offset `v` and the owners' `w`: the varying part
+            they share (the rectangle was made through those owners) is taken off as that
+            value, so a depth the owners give leaves none on the rectangle."""
+            core, c = split_constant(w)
+            if core is not None and v is core:
+                return -c
+            return add(0.0 if v is None else v, -w)
 
         rect = BackgroundRectangle(self, color=color, fill_opacity=opacity, **kwargs)
         self.add_to_back(rect)
-        chain = scene_affine(rect)
-        if chain is not None:  # its constant points and its offset (which may vary) each map in
-            try:
+        try:
+            chain = scene_affine(rect)
+            if chain is not None:  # x -> A^-1 (x - b): its offset, then its points and offset by A^-1
                 A, b = chain
                 Ai = np.linalg.inv(A)
+                rect._move_translation([less(rect._T[i], b[i]) for i in range(3)])
                 rect._affine_own(lambda p: p @ Ai.T, Ai, np.zeros(3))
-                rect._shift_own(point(affine_vector(Ai, [-c for c in b], np.zeros(3))))
-            except BaseException:
-                self.remove(rect)
-                raise
+        except BaseException:
+            self.remove(rect)
+            raise
         self.background_rectangle = rect
         return self
 

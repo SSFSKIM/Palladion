@@ -70,3 +70,31 @@ def test_a_background_rectangle_of_a_member_moved_by_an_expression_is_placed_in_
     x, y, z = rect.node.translation  # the square's offset, mapped in through the owner
     assert x.has_time and (y, z) == (0.0, 0.0)
     assert [float(c) for c in rect.get_center()[1:]] == pytest.approx([1.0, 0.0])
+
+
+def test_a_background_rectangle_under_an_owner_moved_in_depth_by_an_expression_stays_on_its_plane() -> None:
+    # The offset the rectangle was made at is the owner's own: taken off as the same value,
+    # it leaves the rectangle at depth 0 in the owner's frame.
+    from palladion import expr as X
+    from palladion.geometry import Square
+    from palladion.mobject import InWorld
+    from palladion.timeline import Scene
+
+    sq = Square()
+    w = InWorld(sq)
+    w.node.translation = (0.0, 0.0, X.time())
+    sq.add_background_rectangle()
+    rect = sq.background_rectangle
+    assert tuple(rect.node.translation) == (0.0, 0.0, 0.0) and np.allclose(rect._pts[:, 2], 0.0)
+    s = Scene()
+    s.add(w)
+    assert s.to_wire()[:4] == b"PLDN"
+
+
+def test_a_refused_background_rectangle_is_not_left_behind() -> None:
+    from palladion.layout import Flex
+
+    f = Flex()
+    with pytest.raises(TypeError, match="layout"):
+        f.add_background_rectangle(buff=0.5)
+    assert f.submobjects == [] and not hasattr(f, "background_rectangle")
