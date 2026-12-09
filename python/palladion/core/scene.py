@@ -14,11 +14,8 @@ import os
 import struct
 import re
 import sys
-<<<<<<< HEAD
 import weakref
-=======
 from collections.abc import Callable, Mapping
->>>>>>> cf465f3f
 from fractions import Fraction
 from typing import NamedTuple
 from pathlib import Path as FsPath
