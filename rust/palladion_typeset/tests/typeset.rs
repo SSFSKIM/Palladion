@@ -2041,3 +2041,49 @@ fn s2_layout_dump() {
     }
     std::fs::write(path, out).unwrap();
 }
+
+/// A leaf's box and the content set in it: (box width, box height, content width,
+/// content height plus depth).
+fn fit(b: &LayoutBox) -> (f32, f32, f32, f32) {
+    let c = b.content.as_ref().expect("a leaf's content");
+    (b.width, b.height, c.width, c.height + c.depth)
+}
+
+#[test]
+fn a_text_leaf_wider_than_its_wrap_reports_the_setting_its_box_gets() {
+    // a column 2 em wide, items at the start: the text's first word overflows 2 em, so
+    // its box is that word's width, and it is set at that width; the square below starts
+    // where the text's content ends (its size was the 2-em breaks' height with the
+    // overflowing width)
+    for scale in [None, Some(0.5)] {
+        let b = layout(vec![
+            LayoutNode { parent: None, style: "display: flex; flex-direction: column; align-items: flex-start; width: 2em", ..Default::default() },
+            LayoutNode { parent: Some(0), style: "", leaf: Some(text("abcdefghijklmno a b c d e f g")), scale, ..Default::default() },
+            LayoutNode { parent: Some(0), style: "width: 1em; height: 1em", ..Default::default() },
+        ]);
+        let (bw, bh, cw, chd) = fit(&b[1]);
+        assert!(bw > 2.0, "{scale:?}: the first word overflows the column: {bw}");
+        assert_eq!(bh, chd, "{scale:?}: the box is as tall as its content");
+        assert!((bw - cw).abs() < 1e-4, "{scale:?}: the content is as wide as its box: {bw} {cw}");
+        assert_eq!(b[2].top, b[1].top + b[1].height, "{scale:?}");
+        // the overflowing word and the rest of the text: the rest fits beside or below it,
+        // in fewer lines than the 2-em breaks gave
+        let one_line = layout(vec![LayoutNode { parent: None, style: "", leaf: Some(text("abcdefghijklmno")), scale, ..Default::default() }]);
+        assert!(bh < 4.0 * one_line[0].height, "{scale:?}: {bh} against a line of {}", one_line[0].height);
+    }
+    // the box's width given: stretched to the column, or stated; the text is set at that
+    // width and overflows it, as before
+    for style in ["", "width: 2em"] {
+        let root = if style.is_empty() { "display: flex; flex-direction: column; width: 2em" } else { "display: flex; flex-direction: column; align-items: flex-start; width: 2em" };
+        let b = layout(vec![
+            LayoutNode { parent: None, style: root, ..Default::default() },
+            LayoutNode { parent: Some(0), style, leaf: Some(text("abcdefghijklmno a b c d e f g")), ..Default::default() },
+            LayoutNode { parent: Some(0), style: "width: 1em; height: 1em", ..Default::default() },
+        ]);
+        let (bw, bh, cw, chd) = fit(&b[1]);
+        assert_eq!(bw, 2.0, "{style:?}");
+        assert!(cw > 2.0, "{style:?}: the word overflows its box: {cw}");
+        assert_eq!(bh, chd, "{style:?}");
+        assert_eq!(b[2].top, b[1].top + b[1].height, "{style:?}");
+    }
+}

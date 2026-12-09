@@ -22,6 +22,15 @@ fn typeset_leaf(leaf: &Leaf, wrap: Option<f32>) -> Result<Typeset, TsError> {
     }
 }
 
+/// A leaf's content set at a wrap width, once per key.
+fn set_leaf(measured: &mut HashMap<Key, Typeset>, index: usize, leaf: &Leaf, wrap: Option<f32>) -> Result<Key, TsError> {
+    let key = (index, wrap.map(f32::to_bits));
+    if !measured.contains_key(&key) {
+        measured.insert(key, typeset_leaf(leaf, wrap)?);
+    }
+    Ok(key)
+}
+
 /// A leaf's content set at the base em, magnified to `s` em of the tree: every length
 /// times `s` in f32, which is what Y6 promises a scaled leaf is.
 fn magnify(ts: &mut Typeset, s: f32) {
@@ -36,6 +45,11 @@ fn magnify(ts: &mut Typeset, s: f32) {
         }
     }
 }
+
+/// How far, in a leaf's own em, a text set at a wrap width may come out wider than the
+/// wrap and still count as fitting it: above Typst's own tolerance for a line that fits
+/// (1e-4 pt), below any piece of text.
+const FIT_SLACK: f32 = 1e-4;
 
 /// A wrap width of the tree in a leaf's own em; a width that overflows there (a tiny
 /// scale) does not bound the leaf, which is set unwrapped.
@@ -156,15 +170,30 @@ pub(crate) fn solve(nodes: &[LayoutNode]) -> Result<Vec<(LayoutBox, Option<Types
                         AvailableSpace::MaxContent => None,
                     },
                 };
-                let key = (index, wrap.map(f32::to_bits));
-                if !measured.contains_key(&key) {
-                    match typeset_leaf(leaf, wrap) {
-                        Ok(ts) => {
-                            measured.insert(key, ts);
-                        }
-                        Err(e) => {
-                            error = Some(e);
-                            return Size::ZERO;
+                let mut key = match set_leaf(&mut measured, index, leaf, wrap) {
+                    Ok(k) => k,
+                    Err(e) => {
+                        error = Some(e);
+                        return Size::ZERO;
+                    }
+                };
+                // A box whose width is not given takes the width of its content, and the
+                // final setting below breaks the text at that width. When the content set
+                // at the wrap comes out wider (an unbreakable piece overflows it, or the
+                // min-content probe's wrap of 0), those are not the breaks the final setting
+                // makes: CSS's fit-content box is max(min-content, available) wide and
+                // breaks at that width. So the text is set once more at its own width, and
+                // the size reported is that one setting's. The second setting is not
+                // repeated, whatever width it comes out at.
+                if let (None, Some(w)) = (known.width, wrap) {
+                    let own = measured[&key].content.width;
+                    if own > w + FIT_SLACK {
+                        match set_leaf(&mut measured, index, leaf, Some(own)) {
+                            Ok(k) => key = k,
+                            Err(e) => {
+                                error = Some(e);
+                                return Size::ZERO;
+                            }
                         }
                     }
                 }
