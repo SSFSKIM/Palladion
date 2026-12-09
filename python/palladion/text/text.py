@@ -37,6 +37,9 @@ after construction; here it is the string given.
 
 from __future__ import annotations
 
+import itertools
+import weakref
+
 from palladion.core import Text as CoreText
 from palladion.core import TextStyle
 from palladion.expr import call_site
@@ -59,8 +62,19 @@ class TextGlyph(TypesetGlyph):
         return super()._point_groups(anchors)
 
 
-_REMEDY = ("give the text no width (no `width`, `grow`, `shrink` or `basis` of its own, in containers that state "
-           "no `width` or column tracks), or read the letter of a text no layout width reaches")
+_REMEDY = ("remove or change what gives the width (named above), or read the letter of a text no layout width "
+           "reaches")
+
+# Each text by a token its copies inherit, so a copy (one a brace measures, say) reads for
+# the texts it was copied from: a weak map, so a text alone is not kept alive by it.
+_TEXTS: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
+_TOKENS = itertools.count()
+
+
+def _register(text) -> None:
+    token = next(_TOKENS)
+    text.__dict__["_reach_token"] = token
+    _TEXTS[token] = text
 
 
 def _where(site) -> str:
@@ -90,6 +104,8 @@ class Text(GlyphTypeset):
         self.text, self._font_size = text, font_size
         self._parts = []
         self._selections_hear = True
+        self._reach_sources = ()  # the tokens of the texts it is a copy of, the first copied first
+        _register(self)
 
     # -- the lazy base's seams (`palladion.glyphs.typeset`) ------------------------------------
     def _typeset_source(self) -> str:
@@ -105,12 +121,34 @@ class Text(GlyphTypeset):
         from palladion.layout.reach import width_reaches
 
         site = call_site()
-        giver = width_reaches(self)
-        if giver is not None:
-            raise ValueError(f"{_where(site)}: a letter of {self._typeset_label()} is read here, and {giver} "
-                             "reaches the text, so the build sets it on lines of that width, where its letters are "
-                             f"not where Python's single line has them: {_REMEDY}")
-        self.__dict__.setdefault("_letter_read_at", site)
+        texts = self._read_for()
+        for text in texts:
+            giver = width_reaches(text)
+            if giver is not None:
+                of = "" if text is self else " (a copy of it is read)"
+                raise ValueError(f"{_where(site)}: a letter of {text._typeset_label()} is read here{of}, and "
+                                 f"{giver} reaches the text, so the build sets it on lines of that width, where its "
+                                 f"letters are not where Python's single line has them: {_REMEDY}")
+        for text in texts:
+            text.__dict__.setdefault("_letter_read_at", site)
+
+    def _read_for(self) -> list:
+        """The texts a read of its letters reads for: itself, and the texts it is a copy
+        of that still exist (a copy measured for its original, as a brace measures one)."""
+        out = [self]
+        for token in self.__dict__.get("_reach_sources", ()):
+            t = _TEXTS.get(token)
+            if t is not None and all(t is not o for o in out):
+                out.append(t)
+        return out
+
+    def _copied(self) -> None:
+        """A copy starts with no read of its own, and reads for the texts it was copied from."""
+        super()._copied()
+        source = self.__dict__.get("_reach_token")
+        self._reach_sources = (*self.__dict__.get("_reach_sources", ()), *(() if source is None else (source,)))
+        self.__dict__.pop("_letter_read_at", None)
+        _register(self)
 
     def _refuse_reached(self, giver: str, when: str) -> None:
         site = self.__dict__.get("_letter_read_at")

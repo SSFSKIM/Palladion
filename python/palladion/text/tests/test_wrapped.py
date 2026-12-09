@@ -47,7 +47,7 @@ def test_a_letter_read_where_a_width_reaches_the_text_is_refused_at_the_read(lai
     t = Text("hello world", key="t")
     Flex(t, width=3.0, key="panel")
     with pytest.raises(ValueError, match=rf"^{HERE}:\d+: a letter of Text 'hello world' is read here, and the "
-                                         r"`width` of Flex 'panel' reaches the text.*give the text no width"):
+                                         r"`width` of Flex 'panel' reaches the text.*remove or change what gives the width"):
         t[0].get_center()
     with pytest.raises(ValueError, match=rf"^{HERE}:\d+: a letter of Text 'hello world' is read here"):
         Square().next_to(t[1])  # a placement relative to a letter reads it
@@ -68,7 +68,7 @@ def test_a_letter_read_before_a_width_reaches_the_text_is_refused_at_the_hand_ov
     t[0].get_center()  # no width reaches it yet
     panel = Flex(t, Rectangle(), width=3.0, key="panel")
     with pytest.raises(ValueError, match=rf"^Text 'hello world': a letter of it was read at {HERE}:\d+, and the "
-                                         r"`width` of Flex 'panel' reaches the text by the hand-over.*no width"):
+                                         r"`width` of Flex 'panel' reaches the text by the hand-over.*remove or change"):
         scene(panel).to_wire()
 
 
@@ -87,3 +87,35 @@ def test_a_letter_of_a_text_no_width_reaches_reads_and_builds(laid) -> None:
     row = Flex(t, Rectangle(), key="row")
     assert t[0].get_center() is not None
     scene(row, timeline=Sequential(FadeIn(t[0]))).to_wire()
+
+
+def test_a_brace_on_a_letter_measures_for_the_text_it_is_of(laid) -> None:
+    from palladion.geometry import Brace
+
+    t = Text("hello world", key="t")
+    Flex(t, width=1.0, key="panel")
+    with pytest.raises(ValueError, match=r"a letter of Text 'hello world' is read here \(a copy of it is read\), "
+                                         r"and the `width` of Flex 'panel'"):
+        Brace(t[-1])  # the brace measures a turned copy of the letter
+    u = Text("hello world", key="u")
+    Brace(u[-1])  # no width reaches it yet: the read is the original's
+    panel = Flex(u, Rectangle(), width=1.0, key="panel2")
+    with pytest.raises(ValueError, match=r"^Text 'hello world': a letter of it was read at .*by the hand-over"):
+        scene(panel).to_wire()
+
+
+def test_a_copy_of_a_text_starts_with_no_read_of_its_own(laid) -> None:
+    t = Text("hello world", key="t")
+    t[0].get_center()
+    c = t.copy()
+    scene(Flex(c, width=3.0, key="panel")).to_wire()  # the original's read is not the copy's
+
+
+def test_the_remedy_names_what_gives_the_width_whatever_it_is(laid) -> None:
+    t = Text("hello world", key="t")
+    inner = Flex(t, key="inner")
+    outer = Flex(inner, Rectangle(), key="outer")
+    outer.layout(inner, grow=1)
+    with pytest.raises(ValueError, match=r"the `grow` in row Flex 'outer' of Flex 'inner' reaches the text.*"
+                                         r"remove or change what gives the width \(named above\)"):
+        t[0].get_center()
