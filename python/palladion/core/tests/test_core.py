@@ -39,6 +39,19 @@ def test_arrays_must_be_numeric() -> None:
         Path([0, 1], np.array([object(), object()], dtype=object))
 
 
+@pytest.mark.parametrize("limit,shown", [(0.5, "0.5"), (0.9999999, "0.9999999"), (0, "0.0"), (-1.0, "-1.0"),
+                                         (float("nan"), "nan"), (float("inf"), "inf"), (float("-inf"), "-inf")])
+def test_a_miter_limit_below_one_or_not_finite_is_refused_at_authoring(limit, shown) -> None:
+    with pytest.raises(ValueError) as e:
+        Path([0, 1], [[0, 0], [1, 1]], miter_limit=limit)
+    assert str(e.value) == f"miter_limit is {shown}; it must be finite and >= 1"
+
+
+def test_a_miter_limit_of_one_or_more_is_kept() -> None:
+    assert Path([0, 1], [[0, 0], [1, 1]], miter_limit=1).miter_limit == 1.0
+    assert Path([0, 1], [[0, 0], [1, 1]], miter_limit=10, join="round").miter_limit == 10.0
+
+
 def test_properties_check_components_and_trace_expressions() -> None:
     g = Group()
     g.scale = 2.0
@@ -324,3 +337,36 @@ def test_a_progress_function_gets_elapsed_seconds_only_when_it_cannot_do_without
         s.add(a)
         clip = a.progress("opacity", fn, during=b)
         assert _params_read(clip.expr[0]) == params, name
+
+
+def test_release_is_written_only_when_set() -> None:
+    # Clip.release (C3 AD7): every clip method takes `release=`, false by default; the
+    # writer stores the field only when it is set, so a scene with no released clip
+    # keeps the bytes it had before the field existed (vtable slot 16: field id 6).
+    s = Scene(fps=30)
+    a = Path([0, 1], [[0, 0], [1, 0]], key="a")
+    s.add(a)
+    b1, b2, b3, b4, b5, b6 = (s.beat(1) for _ in range(6))
+    s.timeline = s.seq(b1, b2, b3, b4, b5, b6)
+    clips = [
+        a.tween("opacity", to=0.5, during=b1),
+        a.tween("opacity", to=0.2, during=b2, release=True),
+        a.follow("translation", lambda t: (t, 0.0, 0.0), during=b3, release=True),
+        a.progress("scale", lambda p, x, y, z: (x * p, y, z), during=b4, release=True),
+        a.spring("angle", target=1.0, during=b5, stiffness=100.0, damping=10.0, release=True),
+        a.warp(lambda p, x, y: (x + p, y), during=b6, release=True),
+    ]
+    assert [c.release for c in clips] == [False, True, True, True, True, True]
+    pkg, _ = package(s)
+    comp = pkg.Composition()
+    written = {}
+    for i in range(comp.TracksLength()):
+        tr = comp.Tracks(i)
+        for j in range(tr.ClipsLength()):
+            clip = tr.Clips(j)
+            written[(tr.Property(), clip.Interval())] = (clip.Release(), clip._tab.Offset(16) != 0)
+    assert written[(fb.PropertyId.Opacity, 0)] == (False, False)  # default: not on the wire
+    assert written[(fb.PropertyId.Opacity, 1)] == (True, True)
+    for prop, iv in [(fb.PropertyId.Translation, 2), (fb.PropertyId.Scale, 3), (fb.PropertyId.Angle, 4),
+                     (fb.PropertyId.Geometry, 5)]:
+        assert written[(prop, iv)] == (True, True), prop
