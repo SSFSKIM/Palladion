@@ -19,8 +19,10 @@ Each change is marked `Palladion:` in the source.
 
   subtracted the gaps again. Both now read `initial_free_space * sum_flex_grow` (and
   `_shrink`). Example: a row 10 wide holding two items 2 wide with a gap of 2, the first
-  growing by 0.5: CSS gives it 4; taffy gave it 2. A line whose factors sum to 1 or more, or
-  whose gap is 0, is laid out as before.
+  growing by 0.5: CSS gives it 4; taffy gave it 2. Shrinking, two 6-wide items in that row,
+  the first shrinking by 0.5 and the second not: CSS gives the first 4; taffy gave it 2. A
+  line whose factors sum to 1 or more, or whose gap is 0, is laid out as before. Upstream:
+  https://github.com/DioxusLabs/taffy/issues/1460.
 
   `distribute_remaining_free_space` (the same file, the justify-content step) counts the
   gaps once in its `used_space` and lets `compute_alignment_offset` add each gap to the
@@ -41,3 +43,4 @@ Each change is marked `Palladion:` in the source.
   Example: a flex row 1 tall with padding 0.5 (content box 0) stretches its item, a column
   flex with padding 0.1, to 0: CSS gives the item 0.2; taffy gave it 0, with or without
   children.
+  Upstream: https://github.com/DioxusLabs/taffy/issues/1461.
