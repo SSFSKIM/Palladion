@@ -3592,7 +3592,12 @@ def NodeEnd(builder):
 # first of `candidates` that it proves clear of every obstacle over the time that
 # choice determines, and bakes it as the node's LayoutBox origin, with a LayoutTravel
 # over a re-choice pose's span, as for an item of a container. The node is neither a
-# flex or grid container nor an item in one's flow.
+# flex or grid container nor an item in one's flow. Nodes that state `avoid` are
+# chosen in node order, each after the choices of the nodes before it are final: what
+# a choice reads may depend on an earlier avoiding node's placement, never on a later
+# one's (a node's descendants come later); no obstacle may read the node itself,
+# directly or through what it reads or what holds it, while the node's own presence is
+# evaluated at each candidate, as below.
 #
 # The choice is the first candidate, in order, for which the build proves the node's
 # actual origin over time under Z6 clear, the way there included: each travel over its
@@ -3608,8 +3613,8 @@ def NodeEnd(builder):
 # reads a Spring not yet baked, say), the build is refused with the reason the
 # evaluation without the trial origin gives. The proof is conservative, so a clear
 # candidate may be passed over (a tighter proof later is a build change, not a format
-# change); a pose at which none is proven clear fails the build. A runtime input reaching an obstacle or the node's placement is
-# refused at validation.
+# change); a pose at which none is proven clear fails the build. A runtime input
+# reaching an obstacle or the node's placement is refused at validation.
 class Avoid(object):
     __slots__ = ['_tab']
 
