@@ -39,3 +39,14 @@ def test_a_structural_parameter_that_varies_raises_at_the_authors_line(build) ->
         build(3 + X.floor(X.time()))
     assert e.value.code == "TIME_VARYING_READ" and e.value.file == __file__
 
+
+
+def test_a_structural_parameter_given_a_constant_expression_builds_from_its_number() -> None:
+    assert len(G.RegularPolygon(n=X.const(5.0) + 1).get_vertices()) == 6
+    assert len(G.Star(X.const(5.0), density=X.const(2.0)).get_vertices()) == 10
+
+
+def test_a_dashed_lines_count_follows_its_length_and_varying_it_waits_for_the_schema() -> None:
+    assert G.DashedLine((0, 0, 0), (3, 0, 0), dash_length=X.const(0.4), dashed_ratio=0.6).node.dash.count == 5
+    with pytest.raises(DiagnosticError, match="how many dashes"):
+        G.DashedLine((0, 0, 0), (3, 0, 0), dash_length=0.4 + X.time())

@@ -7,7 +7,8 @@ its own parameters exactly once:
   path, AD6), built by Manim's own arithmetic run on the expression.
 - `structural`: decides the construction's structure (a count of curves, vertices or
   dashes, or which branch Manim's construction takes), so it is fixed when the shape is
-  built. Given an expression that varies, it raises AD3's guard at the author's line.
+  built. Given an expression that varies, it raises AD3's guard at the author's line;
+  given a constant expression, it is passed on as the number it is.
 - `targets`: mobjects the shape is sized or placed from; a live read (`target.live`)
   makes the shape follow them (AD4 item 5).
 - `passed`: handed on to a superclass's constructor (or to the pieces the shape is
@@ -58,18 +59,31 @@ def _refuse(cls_name: str, name: str, decides: str, value: Expr) -> None:
                     "of a domain parameter or loop variable, which has none")
 
 
-def _varying(v):
-    """The first expression in `v` that does not fold to a number, else None."""
+def _number(v):
+    """A constant `v` (a number, or an expression that folds to one, or a sequence of
+    them) as numbers, integral values as `int`; raises AD3's guard through `_refuse`'s
+    caller where it varies. Returns `(value, changed)`."""
     if isinstance(v, Expr):
-        v = fold(v)
-        varies = isinstance(v, Expr) and (v.has_time or v.has_runtime_input or v.has_param or v.has_loop)
-        return v if varies else None
+        e = fold(v)
+        if isinstance(e, Expr):
+            if e.has_time or e.has_runtime_input or e.has_param or e.has_loop:
+                raise _Varies(e)
+            e = float(e)  # a constant expression: its read is allowed (I1)
+        return (int(e) if float(e).is_integer() else float(e)), True
     if isinstance(v, (list, tuple)) or (isinstance(v, np.ndarray) and v.dtype == object):
-        for x in (v.flat if isinstance(v, np.ndarray) else v):
-            found = _varying(x)
-            if found is not None:
-                return found
-    return None
+        items = [_number(x) for x in (v.flat if isinstance(v, np.ndarray) else v)]
+        if not any(changed for _, changed in items):
+            return v, False
+        values = [x for x, _ in items]
+        if isinstance(v, np.ndarray):
+            return np.array(values, dtype=float).reshape(v.shape), True
+        return type(v)(values), True
+    return v, False
+
+
+class _Varies(Exception):
+    def __init__(self, expr: Expr) -> None:
+        self.expr = expr
 
 
 def classified(*, expression=(), structural: dict[str, str] | None = None, targets=(), passed=(), inert=()):
@@ -86,13 +100,24 @@ def classified(*, expression=(), structural: dict[str, str] | None = None, targe
 
         @functools.wraps(init)
         def __init__(self, *args, **kwargs):
-            bound = sig.bind_partial(self, *args, **kwargs).arguments
+            ba = sig.bind_partial(self, *args, **kwargs)
+            changed = False
             for name, decides in params.structural.items():
-                if name in bound:
-                    found = _varying(bound[name])
-                    if found is not None:
-                        _refuse(type(self).__name__, name, decides, found)
-            init(self, *args, **kwargs)
+                if name in ba.arguments:
+                    try:
+                        value, c = _number(ba.arguments[name])
+                    except _Varies as v:
+                        varies = v.expr
+                    else:
+                        varies = None
+                    if varies is not None:  # raised outside the handler: no chained traceback
+                        _refuse(type(self).__name__, name, decides, varies)
+                    if c:
+                        ba.arguments[name], changed = value, True
+            if changed:  # a constant expression is passed on as the number it is
+                init(*ba.args, **ba.kwargs)
+            else:
+                init(self, *args, **kwargs)
 
         return __init__
 

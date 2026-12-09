@@ -15,12 +15,13 @@ from __future__ import annotations
 
 import numpy as np
 
+from palladion.expr import Expr
 from palladion.mobject import Mobject, VGroup, VMobject
 from palladion.theme.colors import WHITE
 from palladion.theme.constants import (DEFAULT_DASH_LENGTH, DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, DEGREES, LARGE_BUFF,
                                        LEFT, MED_SMALL_BUFF, ORIGIN, RIGHT, UP)
 
-from ._params import classified
+from ._params import _refuse, classified
 from ._space import angle_of_vector, line_intersection, normalize
 from .arc import Arc, ArcBetweenPoints, Dot, TipableVMobject
 from .dashed import _Dashed
@@ -132,12 +133,14 @@ class Line(TipableVMobject):
 
 class DashedLine(_Dashed, Line):
     """A line drawn in dashes of about `dash_length`, `dashed_ratio` of it dashed: Manim's
-    count, `max(2, ceil(length / dash_length · dashed_ratio))`, taken when it is built.
-    The engine draws the dashes (`dashed.py`); the reads Manim answers from its first
-    and last submobject (a dash, or a tip added later) are Manim's."""
+    count, `max(2, ceil(length / dash_length · dashed_ratio))`, which Manim takes anew each
+    time the line is built (so a line redrawn between moving points recounts). The
+    engine draws the dashes (`dashed.py`); the reads Manim answers from its first and last
+    submobject (a dash, or a tip added later) are Manim's."""
 
     @classified(
-        structural={"dash_length": "how many dashes it has", "dashed_ratio": "the dash pattern the engine draws"},
+        expression=("dash_length",),
+        structural={"dashed_ratio": "the dash pattern the engine draws"},
         passed=("args",),
     )
     def __init__(self, *args, dash_length: float = DEFAULT_DASH_LENGTH, dashed_ratio: float = 0.5,
@@ -147,8 +150,15 @@ class DashedLine(_Dashed, Line):
         super().__init__(*args, **kwargs)
         self._set_dash(self._calculate_num_dashes(), dashed_ratio, 0.0, True)
 
-    def _calculate_num_dashes(self) -> int:
-        return max(2, int(np.ceil((self.get_length() / self.dash_length) * self.dashed_ratio)))
+    def _calculate_num_dashes(self):
+        """Manim's count: a number, or an expression where the length or `dash_length` is."""
+        count = np.maximum(2, np.ceil((self.get_length() / self.dash_length) * self.dashed_ratio))
+        if not isinstance(count, Expr) or not (count.has_time or count.has_runtime_input or count.has_param
+                                                   or count.has_loop):
+            return int(float(count))
+        # The engine's dash count is a constant field until the schema takes an
+        # expression count (proposed to the schema owner); until then it is refused.
+        _refuse(type(self).__name__, "length", "how many dashes it has", count)
 
     def _first(self):
         """Manim's first submobject: its first dash (None with no dashes)."""

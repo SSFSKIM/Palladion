@@ -9,8 +9,10 @@ sampled value. The golden entry holds the program with the value in place (`step
 run as every V4 case is) and `sampled`: the template and the value, from which a test
 builds the shape once with an expression there and reads it at each value. The values
 run across the arithmetic's range (signs, a full turn, a target smaller and larger
-than the shape it sizes) and avoid the points at which Manim's construction branches
-(`_params.py` names those parameters structural).
+than the shape it sizes, a dashed line's count changing) and avoid the points at which
+Manim's construction branches (`_params.py` names those parameters structural), except
+an arc's angle of 0, where Manim draws a line and the expression path the line in the
+arc's curve count.
 
     ~/.local/share/palladion-spikes/s2/venv/bin/python -I tests/parity/generators/v4_expression.py
 """
@@ -59,7 +61,8 @@ SAMPLED: list[tuple[str, list, list]] = [
     ("Arc arc_center", shape("Arc", arc_center=at(0, [0.0, 0.5, 0.0])), [-2.0, 0.0, 1.5]),
     ("ArcBetweenPoints start", shape("ArcBetweenPoints", at(0, A), B), [-3.0, -1.0, 0.5]),
     ("ArcBetweenPoints end", shape("ArcBetweenPoints", A, at(1, B)), [-2.0, 1.0, 3.0]),
-    ("ArcBetweenPoints angle", shape("ArcBetweenPoints", A, B, angle=V), ANGLES),
+    # 0 is Manim's straight line; near it the arc's construction is checked for conditioning.
+    ("ArcBetweenPoints angle", shape("ArcBetweenPoints", A, B, angle=V), [*ANGLES, 0.0, 1e-3, -1e-3, 1e-6]),
     ("CurvedArrow end_point", shape("CurvedArrow", A, at(0, B)), [0.5, 2.0, 4.0]),
     ("CurvedDoubleArrow start_point", shape("CurvedDoubleArrow", at(1, A), B), [-1.5, 0.0, 2.5]),
     ("Circle radius", shape("Circle", radius=V), LENGTHS),
@@ -121,6 +124,11 @@ SAMPLED: list[tuple[str, list, list]] = [
     ("ArrowTriangleTip start_angle", shape("ArrowTriangleTip", start_angle=V), [0.0, 1.0, 3.14159]),
     ("ArrowCircleTip length", shape("ArrowCircleTip", length=V), [0.1, 0.35]),
     ("ArrowSquareTip length", shape("ArrowSquareTip", length=V), [0.1, 0.35]),
+    # The count, max(2, ceil(length / dash_length · ratio)), crosses several values.
+    ("DashedLine end", shape("DashedLine", [0.0, 0.0, 0.0], at(0, [1.0, 0.0, 0.0]), dash_length=0.5),
+     [0.3, 1.5, 2.2, 2.9, 3.6, 5.5]),
+    ("DashedLine start", shape("DashedLine", at(1, A), B, dash_length=0.3), [-3.0, -0.5, 1.0]),
+    ("DashedLine dash_length", shape("DashedLine", A, B, dash_length=V), [0.2, 0.35, 0.6, 1.5, 3.0]),
     ("DashedVMobject dash_offset", [new("c", "Circle", radius=1.5), new("m", "DashedVMobject", "$c", dash_offset=V)],
      [-0.3, 0.0, 0.25, 1.7]),
     ("SurroundingRectangle buff", [*SQUARE, new("m", "SurroundingRectangle", "$sq", buff=V)], [0.0, 0.1, 0.5]),
