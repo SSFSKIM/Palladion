@@ -997,30 +997,6 @@ bool check_choices(const schema::ScenePackage& pkg, const Graph& graph, std::spa
   return ok;
 }
 
-std::vector<std::uint32_t> deferred_choices(const schema::ScenePackage& pkg, const PackageResources& resources) {
-  std::vector<std::uint32_t> out;
-  const schema::Composition* comp = pkg.composition();
-  if (comp == nullptr || comp->nodes() == nullptr) return out;
-  // Only a glyph whose base Choice is an expression can be one: most packages stop here.
-  const bool any = std::any_of(comp->nodes()->begin(), comp->nodes()->end(), [](const schema::Node* n) {
-    if (!n->kind_as_Glyph() || !n->properties()) return false;
-    return std::any_of(n->properties()->begin(), n->properties()->end(), [](const schema::Property* p) {
-      return p->id() == schema::PropertyId::Choice && p->value_as_ExprRef();
-    });
-  });
-  if (!any) return out;
-  // The facts validate_expressions computed: the package passed it, so nothing is added here.
-  ir::Diagnostics scratch;
-  const Graph graph = from_schema(comp->expr());
-  std::string error;
-  const std::vector<NodeFacts> own = validate(graph, pkg.runtime_inputs() ? pkg.runtime_inputs()->size() : 0, error);
-  if (own.empty() && !graph.nodes.empty()) return out;
-  const auto through = facts_through_reads(pkg, graph, own, scratch);
-  if (!through) return out;
-  check_choices(pkg, graph, *through, scratch, &resources, &out);
-  return out;
-}
-
 bool check_deferred_choices(const ir::Container& package, std::span<const std::uint32_t> glyphs,
                             ir::Diagnostics& diagnostics) {
   const schema::ScenePackage& pkg = *package.package();
@@ -1054,7 +1030,8 @@ bool check_deferred_choices(const ir::Container& package, std::span<const std::u
 
 namespace {
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const SinkRule& is_sink,
-                          std::vector<NodeFacts>* through_out, const PackageResources* resources = nullptr);
+                          std::vector<NodeFacts>* through_out, const PackageResources* resources = nullptr,
+                          std::vector<std::uint32_t>* deferred = nullptr);
 }  // namespace
 
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics) {
@@ -1062,8 +1039,9 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
 }
 
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics,
-                          const PackageResources& resources) {
-  return validate_expressions(pkg, diagnostics, baked_sink_attribute, nullptr, &resources);
+                          const PackageResources& resources, std::vector<std::uint32_t>* deferred) {
+  if (deferred) deferred->clear();
+  return validate_expressions(pkg, diagnostics, baked_sink_attribute, nullptr, &resources, deferred);
 }
 
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics,
@@ -1078,7 +1056,8 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
 
 namespace {
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const SinkRule& is_sink,
-                          std::vector<NodeFacts>* through_out, const PackageResources* resources) {
+                          std::vector<NodeFacts>* through_out, const PackageResources* resources,
+                          std::vector<std::uint32_t>* deferred) {
   const schema::Composition* comp = pkg.composition();
   if (comp == nullptr) return true;
   // V2's checks, and the node kinds a trim or a choice may sit on (validate.h).
@@ -1108,7 +1087,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   if (!through || !read_graph(pkg, graph, diagnostics)) return false;
   const std::vector<NodeFacts>& facts = *through;
   if (through_out) *through_out = facts;
-  bool ok = check_choices(pkg, graph, facts, diagnostics, resources);
+  bool ok = check_choices(pkg, graph, facts, diagnostics, resources, deferred);
   // Per expression node, whether it reaches a captured read (C3 AD7: valid only where
   // a clip's start is), in one pass: operands precede their users (validate()).
   std::vector<char> holds_capture;

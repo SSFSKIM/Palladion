@@ -151,6 +151,30 @@ TEST(GlyphChoiceEval, AConstantChoiceThatReadsAWorldIsRefusedOnceTheBuildHasIt) 
   EXPECT_EQ(scene.nodes[slot.glyph()].geometry.kind, NodeGeometry::Kind::PathResource);
 }
 
+TEST(GlyphChoiceEval, OnlyAChoiceValidationDeferredIsCheckedAtTheBake) {
+  // Validation records the glyphs whose constant Choice it could not evaluate; the bake stage
+  // checks those alone, and none when there are none: a Choice that varies with time, a
+  // constant one, and no Choice at all leave the list empty; a World read fills it.
+  const Typeset ts(kDigits);
+  auto deferred = [&](int which) {
+    Digits slot(ts, true);
+    const auto g = slot.s.group();
+    if (which == 0) slot.s.base(slot.glyph(), P::Choice, expr({stepping(slot.s).id}));
+    if (which == 1) slot.s.base(slot.glyph(), P::Choice, expr({floor(read(slot.s, g, C::Property, 0) + 2.0).id}));
+    if (which == 3) slot.s.base(slot.glyph(), P::Choice, expr({read(slot.s, g, C::World, 12).id}));
+    ir::Diagnostics d;
+    const std::vector<std::uint8_t> wire = slot.s.wire();
+    auto pb = ir::PackageBuild::from_wire(wire, d);
+    EXPECT_TRUE(pb && ir::validate_stage(*pb, d)) << messages(d);
+    EXPECT_EQ(slot.glyph(), 2u);
+    return pb ? pb->deferred_choices : std::vector<std::uint32_t>{99};
+  };
+  EXPECT_TRUE(deferred(0).empty());  // floor(t * 20)
+  EXPECT_TRUE(deferred(1).empty());  // a constant validation evaluates
+  EXPECT_TRUE(deferred(2).empty());  // no Choice
+  EXPECT_EQ(deferred(3), std::vector<std::uint32_t>{2});  // the slot
+}
+
 // ------------------------------------------------------------------ what draws
 
 TEST(GlyphChoiceEval, ADigitSlotDrawsEachItemWhereTheTypesetterPlacedIt) {

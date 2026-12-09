@@ -281,7 +281,7 @@ bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
   // The resources bind Sampled tables where validation evaluates a constant (a Glyph's Choice).
   const eval::PackageResources bytes{[&](std::uint32_t i) { return build.resource(i); },
                                      std::uint32_t(build.resource_count())};
-  const bool expressions = eval::validate_expressions(build.view(), diagnostics, bytes);
+  const bool expressions = eval::validate_expressions(build.view(), diagnostics, bytes, &build.deferred_choices);
   const bool tracks = eval::check_tracks(build.view(), diagnostics);
   const bool resources = eval::check_geometry_resources(
       build.view(), std::uint32_t(build.resource_count()), [&](std::uint32_t i) { return build.resource(i); },
@@ -377,15 +377,13 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads)
 
   // A glyph's constant choice that reads a world or a box, which validation could not evaluate
   // (C3 AD9): on the package laid out and typeset, with the bakes written.
-  const eval::PackageResources resources{[&](std::uint32_t i) { return build.resource(i); },
-                                         std::uint32_t(build.resource_count())};
-  if (const auto glyphs = eval::deferred_choices(build.view(), resources); !glyphs.empty()) {
+  if (!build.deferred_choices.empty()) {
     const auto so_far = build.closed_so_far(diagnostics);
     if (!so_far) return false;
     std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
     if (!package) return false;
     package->verified = Verify::Full;  // its hashes were computed from these bytes just now
-    if (!eval::check_deferred_choices(*package, glyphs, diagnostics)) return false;
+    if (!eval::check_deferred_choices(*package, build.deferred_choices, diagnostics)) return false;
   }
   return true;
 }

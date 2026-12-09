@@ -40,9 +40,10 @@ namespace palladion::eval {
 /// Adds PACKAGE_INVALID or RUNTIME_INPUT_IN_BAKED_SINK diagnostics; true when none.
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 /// The same with the package's resources, which bind its Sampled tables where a value is
-/// evaluated at build (a constant Choice, check_choices).
+/// evaluated at build (a constant Choice, check_choices); with `deferred`, the glyphs whose
+/// constant Choice it could not evaluate there (check_choices), for check_deferred_choices.
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics,
-                          const PackageResources& resources);
+                          const PackageResources& resources, std::vector<std::uint32_t>* deferred = nullptr);
 /// The same, keeping in `through` the graph's facts through reads it computed
 /// (facts_through_reads; the evaluator's binding times, K1.e). Left empty when the
 /// package has no composition or fails before they are computed.
@@ -74,11 +75,7 @@ bool check_choices(const schema::ScenePackage& package, const Graph& graph, std:
                    ir::Diagnostics& diagnostics, const PackageResources* resources = nullptr,
                    std::vector<std::uint32_t>* deferred = nullptr);
 
-/// The glyphs whose constant Choice check_choices cannot evaluate at validation, in node order:
-/// it reads a world or a box. Of a package that passed validate_expressions.
-std::vector<std::uint32_t> deferred_choices(const schema::ScenePackage& package, const PackageResources& resources);
-
-/// The deferred constant choices of `glyphs` (deferred_choices), on `package` laid out and
+/// The deferred constant choices of `glyphs` (validate_expressions' `deferred`), on `package` laid out and
 /// typeset: each evaluated, and refused as check_choices refuses one at validation where it
 /// selects no item. A glyph the typeset stage has not bound is skipped (the entity stage refuses
 /// it). The build's bake stage calls it; true when it adds nothing.
