@@ -71,8 +71,8 @@ FAMILY_METHODS = ("add", "insert", "remove", "add_to_back", "sort", "invert", "s
 ANIMATION_ARGS = ("run_time", "rate_func", "lag_ratio", "key")
 # A handle's own bookkeeping, which a view sets itself or shares as it is (every other attribute
 # has its handles rebound to the chain's views, `_Views._make`).
-VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_style", "_background", "_pts", "_points",
-                              "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
+VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_read_only", "_style", "_background", "_pts",
+                              "_points", "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
                               "_turned", "_members_seen", "_made_from", "_on_demand", "_drawn_whole",
                               "_members_view"))
 # Manim's methods that place or transform the handle as a whole: on a container, its own node,
@@ -183,6 +183,10 @@ class AnimationBuilder(Animation):
         if name.startswith("_") or "_views" not in self.__dict__:
             raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}", name=name, obj=self)
         real = self.mobjects[0]
+        if "_read_only" in real.__dict__:
+            from .handle import refuse_read_only
+
+            refuse_read_only(real, f"`.animate.{name}`")
         layout = getattr(real, "_layout_method", None)
         if layout is not None and layout(name):
             def pose(*args, **kwargs):
@@ -507,6 +511,7 @@ class _Views:
         v = object.__new__(cls)
         d = dict(real.__dict__)
         d.pop("_taken_by", None)
+        d.pop("_read_only", None)  # its edits are recorded: a clip on a read-only node is the compile's to refuse
         d.pop("_members_view", None)  # the real handle's bound list: the view binds its own when read
         for k in ("_style", "_background"):
             if k in d:

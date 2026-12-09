@@ -88,6 +88,7 @@ class Compiler(PresenceMixin):
         self.places: dict[int, _Place] = {}
         self.items: list[Item] = []
         self.stood: dict[int, Item] = {}  # a wrapper's id -> the stand-in played in its place (`played`)
+        self.stands_for: dict[int, list] = {}  # a stand-in's id -> the items it is played for (`_owned_by`)
         if self.root_item is not None:
             self._index(self.root_item, None, 0)
         self.intervals: dict[int, T.Interval] = {}
@@ -128,6 +129,11 @@ class Compiler(PresenceMixin):
             self.places[id(x)] = _Place(parent, index)
         if stand is not item:  # the wrapper's place, anchors and interval are its stand-in's
             self.stood[id(item)] = stand
+            held, chain = item, []
+            while held is not None and held is not stand:  # the wrapper and what it holds, in turn
+                chain.append(held)
+                held = held._stands_for()
+            self.stands_for[id(stand)] = chain
             item = stand
         self.items.append(item)
         for k, c in enumerate(getattr(item, "items", ())):
@@ -918,7 +924,9 @@ class Compiler(PresenceMixin):
                chain: object = None, planar: bool = False, deepens: bool = False, by: tuple = ()) -> None:
         """Who writes a node's property, who turns a node and who stretches it: a stretch
         along the scene's axes of a node another animation turns is a shear, which its
-        transform cannot hold."""
+        transform cannot hold. A clip on a read-only handle's node by any item but its
+        owner is refused here (`handle.read_only`)."""
+        self._refuse_read_only(node, prop, by or (self.current,))
         self.leaf_writers.setdefault((id(node), prop), []).append(self.current)
         self.authors.setdefault((id(node), prop), []).extend(by or (self.current,))
         if prop in ("angle", "rotation"):
@@ -935,6 +943,41 @@ class Compiler(PresenceMixin):
             self.scene_turners.setdefault(id(node), []).append((self.current, chain))
         if deepens:
             self.deepeners.setdefault(id(node), []).append((self.current, chain))
+
+    def _refuse_read_only(self, node: Node, prop: str, writers: tuple) -> None:
+        """READ_ONLY_HANDLE, at the writer's line, when `node` is a read-only handle's
+        (`handle.read_only`) and a writer of its clip is not that handle's owner: the owner
+        itself, the stand-in played in its place, or an item it holds."""
+        ro = self.__dict__.get("_read_only_nodes")
+        if ro is None:  # the handles the timeline names, as they stand once the clips are written
+            from palladion.mobject.handle import family_nodes, read_only_by
+            from palladion.mobject.membership import reachable
+
+            ro = self._read_only_nodes = {}
+            handles = [m for it in self.items for m in it._handles()] + self._explicit_groups()
+            for h in reachable(handles):
+                if read_only_by(h) is not None:
+                    for n in family_nodes([h], "read_only"):
+                        ro.setdefault(id(n), h)
+        h = ro.get(id(node))
+        if h is None:
+            return
+        from palladion.mobject.handle import read_only_by, refuse_read_only
+
+        owner = read_only_by(h)[0]
+        for w in writers:
+            if w is not None and not self._owned_by(w, owner):
+                refuse_read_only(h, f"{type(w).__name__}'s clip on {prop}", site=w.site)
+
+    def _owned_by(self, w: Item, owner) -> bool:
+        """Whether `w` is `owner`, the stand-in played in its place, or an item either holds."""
+        x = w
+        while x is not None:
+            if x is owner or x is self.stood.get(id(owner)) or any(o is owner for o in self.stands_for.get(id(x), ())):
+                return True
+            place = self.places.get(id(x))
+            x = place.parent if place is not None else None
+        return False
 
     def _check_stretches(self) -> None:
         """Refuses an uneven stretch of a node another animation turns, unless the stretch
