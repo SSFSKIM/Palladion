@@ -1652,18 +1652,28 @@ def cmd_run(a) -> int:
     def ready(n: Node) -> bool:
         return all(nodes[d].status in ("pass", "fail", "skip", "unfetched", "lost") for d in n.deps)
 
+    crashed: list[str] = []  # a worker's own error: the run fails (exit 1), whatever its nodes say
+
     def worker(mkey: str, m: Machine) -> None:
         try:
-            work(mkey, m)
-        except BaseException as e:  # e.g. printing to a reader that went away: fail this machine's
-            with cv:                # nodes, so no other machine's worker waits on them for ever
-                for k in order:
-                    if machine_of[k] == mkey and nodes[k].status in ("pending", "running"):
-                        nodes[k].status, nodes[k].reason = "fail", f"gate error: {e!r}"
-                cv.notify_all()
+            try:
+                work(mkey, m)
+            except BaseException as e:  # e.g. printing to a reader that went away: fail this machine's
+                if isinstance(e, BrokenPipeError):  # nodes, so no other worker waits on them for ever;
+                    sys.stdout = open(os.devnull, "w")  # with no reader, the run's cleanup still runs
+                with cv:
+                    crashed.append(f"{m.name}: {e!r}")
+                    for k in order:
+                        if machine_of[k] == mkey and nodes[k].status in ("pending", "running"):
+                            nodes[k].status, nodes[k].reason = "fail", f"gate error: {e!r}"
+                    cv.notify_all()
+                raise
+            finally:  # the line stays from the run's first node on the machine to its last
+                m.release(ROOT, run_id, cfg.hosts)
+        except BaseException as e:
+            if not crashed or not crashed[-1].endswith(repr(e)):
+                crashed.append(f"{m.name}: {e!r}")
             raise
-        finally:  # the line stays from the run's first node on the machine to its last
-            m.release(ROOT, run_id, cfg.hosts)
 
     def spec_of(n: Node, mkey: str) -> dict:
         return cfg.machines.get(mkey) or cfg.machines.get(cfg.hosts[n.host].get("machine") or "") or cfg.hosts[n.host]
@@ -1882,7 +1892,7 @@ def cmd_run(a) -> int:
                 if json.loads(st.read_text()).get("status") == "pass":
                     st.unlink()
     summary = {"run_id": run_id, "commit": head, "dirty": dirty, "requested": a.names, "hosts": hosts, "as": here,
-               "picks": picks, "lost": lost,
+               "picks": picks, "lost": lost, "gate_errors": crashed,
                "left_out": [{"job": e.name, "entry": e.source, "hosts": e.hosts} for e in dropped],
                "nodes": [{"job": n.job, "host": n.host, "machine": n.machine, "status": n.status, "reason": n.reason,
                           "seconds": round(n.seconds, 1),
@@ -1908,6 +1918,9 @@ def cmd_run(a) -> int:
         print(f"gate: {len(dropped)} left out by --host ({left_says})", flush=True)
     if a.post:
         post_statuses(cfg, nodes, hosts, here, head, lost)
+    if crashed:
+        print(f"gate: gate error ({'; '.join(crashed)}): the run failed", flush=True)
+        return 1
     if failed or [n for n in unfetched if n.cause != "lost"] or (skipped and a.strict):
         return 1
     # a loss that left a node unrun (its artifacts cut off, or a consumer skipped for it) is run again

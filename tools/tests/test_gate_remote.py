@@ -132,7 +132,9 @@ def test_a_run_whose_reader_goes_away_still_ends(remote, tmp_path):
     try:
         assert p.stdout.readline().startswith(b"gate: run ")
         p.stdout.close()  # before any node reports
-        assert p.wait(timeout=120) != 0
+        assert p.wait(timeout=120) == 1  # a failure, never a pass or a loss
+        summary = json.loads((tmp_path / "run/summary.json").read_text())  # and the run still recorded itself
+        assert summary["gate_errors"] and "BrokenPipeError" in summary["gate_errors"][0]
     finally:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(p.pid, signal.SIGKILL)
