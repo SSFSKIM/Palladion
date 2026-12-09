@@ -62,6 +62,7 @@ from palladion.core import Group as CoreGroup
 from palladion.core import Morph, Path
 from palladion.ir import schema_fb as fb
 from palladion.mobject.handle import Mobject, family_nodes
+from palladion.mobject.membership import _is_root
 from palladion.theme.constants import OUT
 from palladion.timeline.animation import Change
 
@@ -202,6 +203,8 @@ class Morphing(ManimAnimation):
             self._nodes.append(Morph(_ANY, _ANY, during=None, path_arc=self._path_arc()))
         replaced = family_nodes([self._replaced()], what)
         band = replaced[0].base("z_index") if replaced else 0.0
+        if grouped:
+            self._one_band(replaced)
         if self._points is not None:  # the points of this hand-over only
             for g in list(self._points.node.children):
                 self._points.node.children.remove(g)
@@ -234,6 +237,33 @@ class Morphing(ManimAnimation):
                 self._single = Mobject(self._nodes[0])
             self._nodes[0].z_index = band
         return pairs
+
+    def _one_band(self, replaced: list) -> None:
+        """Refuses a replaced family drawn by scene objects (the root's children, or nodes
+        on no parent yet) in different `z_index` bands: the drawn group node paints in one
+        band among the scene's objects, so members on either side of another object's band
+        would both move to one side of it. Inside an owner the band orders the owner's
+        children only, and each pair's node keeps its member's."""
+        tops, seen = [], set()
+        for n in replaced:
+            while n.parent is not None and not _is_root(n.parent):  # up to a child of the root
+                n = n.parent
+            if id(n) not in seen:
+                seen.add(id(n))
+                tops.append(n)
+        bands = []
+        for n in tops:
+            z = n.base("z_index")
+            if not any(z is b or (isinstance(z, (int, float)) and isinstance(b, (int, float)) and z == b)
+                       for b in bands):
+                bands.append(z)
+        if len(bands) > 1:
+            raise NotImplementedError(
+                f"{type(self).__name__} at {self.site[0]}:{self.site[1]}: {self._replaced()!r} draws its members in "
+                f"{len(bands)} z_index bands ({', '.join(str(b) for b in bands)}), and the morph's drawn node paints "
+                "in one band among the scene's objects, so members on either side of another object would both move "
+                "to one side of it: morph each band separately (one morph per band's members, in an AnimationGroup), "
+                "or give the members one z_index")
 
     def _end_node(self, end: End):
         """The node the bake reads for `end`: the leaf's own, or the point's."""

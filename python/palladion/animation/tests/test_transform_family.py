@@ -134,16 +134,19 @@ def test_nothing_of_a_morph_with_points_is_left_in_a_package_that_does_not_play_
     assert wire(True) == wire(False)
 
 
-def test_each_pair_paints_in_its_members_z_index_among_the_pairs(pld_ir, tmp_path) -> None:
+def test_each_pair_paints_in_its_members_z_index_inside_an_owner(pld_ir, tmp_path) -> None:
     """Manim sorts the family's members by `z_index` (stably): a source whose first member
-    is raised paints it above the second while it morphs. Each pair's node takes its
-    member's `z_index`, which orders the pairs among themselves."""
+    is raised paints it above the second while it morphs. Inside an owner the band orders
+    its children only; each pair's node takes its member's `z_index`, which orders the
+    pairs among themselves the same way."""
     from palladion import Circle, ReplacementTransform, Square, Triangle, VGroup
     from palladion.timeline import Scene, Sequential, Wait
 
+    from .golden import Owned
+
     a0, a1 = Square(), Circle()
     a0.set_z_index(2)
-    a = VGroup(a0, a1)
+    a = Owned(a0, a1)
     scene = Scene(fps=30)
     scene.add(a)
     scene.timeline = Sequential(Wait(1 / 30), ReplacementTransform(a, VGroup(Triangle(), Square(0.5)), key="m"),
@@ -152,3 +155,32 @@ def test_each_pair_paints_in_its_members_z_index_among_the_pairs(pld_ir, tmp_pat
     for k in (1, 15, 30):
         z0, z1 = (ev.prop(f"m.morph.{i}", "z_index", k)[0] for i in (0, 1))
         assert z0 == 2.0 and z1 == 0.0, (k, z0, z1)
+
+
+def _straddled(z0: float, z1: float):
+    """A family of two scene objects at `z0` and `z1` beside an object at 1, morphing."""
+    from palladion import Circle, ReplacementTransform, Square, Triangle, VGroup
+    from palladion.timeline import Scene, Sequential, Wait
+
+    a0, a1, over = Square(), Circle(), Triangle()
+    a0.set_z_index(z0)
+    a1.set_z_index(z1)
+    over.set_z_index(1)
+    over.node.key = "over"
+    scene = Scene(fps=30)
+    scene.add(VGroup(a0, a1), over)
+    scene.timeline = Sequential(Wait(1 / 30), ReplacementTransform(VGroup(a0, a1), VGroup(Triangle(), Square(0.5)),
+                                                                   key="m"), Wait(1 / 30))
+    return scene
+
+
+def test_a_family_of_scene_objects_in_two_bands_is_refused_and_one_band_beside_another_object_builds(
+        pld_ir, tmp_path) -> None:
+    """The morph's drawn node paints in one band among the scene's objects: members of the
+    scene at 2 and 0 on either side of an object at 1 would both move to one side of it.
+    A family in one band beside that object keeps its side."""
+    with pytest.raises(NotImplementedError, match=r"in 2 z_index bands .*morph each band separately"):
+        _straddled(2, 0).to_wire()
+    ev = golden.Evaluated(pld_ir, _straddled(0, 0), tmp_path)
+    for k in (1, 15, 30):
+        assert ev.prop("m.morph", "z_index", k)[0] < ev.prop("over", "z_index", k)[0], k
