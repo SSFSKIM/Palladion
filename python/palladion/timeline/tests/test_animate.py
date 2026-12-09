@@ -1258,11 +1258,24 @@ def test_animate_set_visible_is_refused_before_it_writes_the_node() -> None:
     assert sq.node.visible == base and sq.visible is True
 
 
-def test_a_members_box_read_after_its_owners_edit_in_the_chain_is_refused() -> None:
+def test_a_members_box_read_after_its_owners_move_in_the_chain_is_where_the_move_left_it() -> None:
+    from .test_animate_members import Run
+
+    a, b = square(), square(at=(2.0, 0.0))
+    w = M.InWorld(a, b)
+    s = TL.Scene(fps=30)
+    s.add(w)
+    s.timeline = w.animate(rate_func=linear, key="move").shift(C.RIGHT).next_to(
+        C.ORIGIN, C.RIGHT, buff=0, index_of_submobject_to_align=0)
+    r = Run(s, [w, a, b], ["move"])
+    np.testing.assert_allclose(r.points(a, 30), r.points(a, 0) + np.array([0.0, -0.5, 0.0]), atol=1e-12)
+
+
+def test_a_members_box_read_after_its_owners_size_in_the_chain_is_refused() -> None:
     a, b = square(), square(at=(2.0, 0.0))
     w = M.InWorld(a, b)
     with pytest.raises(NotImplementedError, match="owner"):
-        w.animate.shift(C.RIGHT).next_to(C.ORIGIN, C.RIGHT, buff=0, index_of_submobject_to_align=0)
+        w.animate.scale(2).next_to(C.ORIGIN, C.RIGHT, buff=0, index_of_submobject_to_align=0)
 
 
 def test_a_stagger_over_a_rigid_owners_members_is_refused() -> None:

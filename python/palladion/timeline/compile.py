@@ -642,7 +642,9 @@ class Compiler(PresenceMixin):
         taken into that node's frame as it stands at its start, where it is the same map only
         while the frame does not turn or stretch the plane unevenly
         (`lowering._member_changes`). After it, the owner carries it as Manim's points are
-        carried. A clip of a member's own angle asks nothing of the scene's coordinates."""
+        carried. A clip of a member's own angle asks nothing of the scene's coordinates, and
+        one chain's edits of an owner and its member are ordered by its lowering
+        (`lowering._in_start_frame`)."""
         from palladion.mobject.lowering import _chain
 
         def refuse(inner, node, outer, owner, what):
@@ -657,13 +659,13 @@ class Compiler(PresenceMixin):
             for owner in _chain(node):
                 for _, s in self.stretchers.get(id(owner), ()):
                     for t in turns:
-                        if not self._before(t, s):
+                        if not self._before(t, s) and not _one_chain(t, s):
                             refuse(t, node, s, owner, ("turns {}", "stretches {} unevenly"))
         for nid, writers in self.stretchers.items():
             for node, a in writers:
                 for owner in _chain(node):
                     for t in self.turners.get(id(owner), ()):
-                        if not self._before(a, t):
+                        if not self._before(a, t) and not _one_chain(a, t):
                             refuse(a, node, t, owner, ("stretches {} unevenly", "turns {}"))
 
     def _check_member_targets(self) -> None:
@@ -734,6 +736,11 @@ class Compiler(PresenceMixin):
                 self.change(Change(c.node, c.prop, g.member_value(k, span, c), finish=_finish_of(c),
                                    stretches=c.stretches, from_scene=c.from_scene), iv)
         self.current = None
+
+
+def _one_chain(a: Item, b: Item) -> bool:
+    """Whether two writers are one leaf (one `.animate` chain), not a group of several."""
+    return a is b and not isinstance(a, AnimationGroup)
 
 
 def _unsequenced(g: AnimationGroup) -> list:

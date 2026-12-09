@@ -99,13 +99,18 @@ def _in_start_frame(v) -> list:
             if o_op[0] == "shift":
                 b = [add(b[i], o_op[1][i]) for i in range(3)]
             else:
-                A, b = _matmul(o_op[1], A), affine_vector(o_op[1], b, o_op[2])
+                L, about = o_op[1], o_op[2]
+                d = [add(b[j], -about[j]) for j in range(3)]
+                A = _matmul(L, A)
+                b = [add(_dot_mul([L[i, j] for j in range(3)], d), about[i]) for i in range(3)]
         out.append(_conjugated(v, op, A, b, before[-1][1]))
     return out
 
 
 def _conjugated(v, op, A, b, owner) -> tuple:
-    """`op` as `P^-1 op P`, `P = x -> A x + b`."""
+    """`op` as `P^-1 op P`, `P = x -> A x + b`, where that is exact: `A` numeric and
+    invertible, or a size read at the start (diagonal, `_sized`) that the edit commutes
+    with and that nothing is divided by (a read length may be 0)."""
     def refuse():
         verb = "turns" if op[0] == "affine" and op[3] is not None else "stretches"
         raise NotImplementedError(f"`.animate` {verb} {v._real!r} after its owner {owner!r} was turned or stretched "
@@ -113,35 +118,42 @@ def _conjugated(v, op, A, b, owner) -> tuple:
                                   "that is a shear, which the member's node cannot hold; write the member's edit "
                                   "before the owner's, or as an animation of its own")
 
-    if A.dtype == object:
+    symbolic = A.dtype == object
+    if symbolic:
         if any(_nonzero(A[i, j]) for i in range(3) for j in range(3) if i != j):
             refuse()
-        Ai = np.empty((3, 3), dtype=object)
-        Ai[:] = 0.0
-        for i in range(3):
-            Ai[i, i] = 1.0 / A[i, i]
     else:
-        if abs(np.linalg.det(A)) < 1e-300:
+        if abs(np.linalg.det(A)) <= 1e-12 * float(np.max(np.abs(A))) ** 3:
             raise NotImplementedError(f"`.animate` edits {v._real!r} after its owner {owner!r} was collapsed (a "
-                                      "scale of 0) in the same chain: the edit has no measure there")
+                                      "scale of 0) in the same chain: the edit has no measure there; write the "
+                                      "member's edit before the owner's, or as an animation of its own")
         Ai = np.linalg.inv(A)
 
     def back(x):  # A^-1 x
+        if not any(_nonzero(c) for c in x):
+            return [0.0, 0.0, 0.0]
+        if symbolic:
+            raise NotImplementedError(f"`.animate` edits {v._real!r} after its owner {owner!r} was sized by a length "
+                                      "read at the start in the same chain: in the owner's coordinates the edit is "
+                                      "divided by that length, which may be 0; write the member's edit before the "
+                                      "owner's, or as an animation of its own")
         return [_dot([Ai[i, j] for j in range(3)], x) for i in range(3)]
 
     if op[0] == "shift":
         return ("shift", back(op[1]), op[-1])
     L, about, turn = op[1], op[2], op[3]
-    L2 = _matmul(_matmul(Ai, L), A)
-    if L2.dtype != object:
-        scale = max(1.0, float(np.max(np.abs(L2))))
-        L2 = np.where(np.abs(L2) < 1e-12 * scale, 0.0, L2)
-    if turn is None:
-        if any(_nonzero(L2[i, j]) for i in range(3) for j in range(3) if i != j):
+    if symbolic:  # diagonal: a stretch along the axes commutes with it, a turn where it is even in the plane
+        if (turn is not None and _differs(A[0, 0], A[1, 1])) \
+                or (turn is None and any(_nonzero(L[i, j]) for i in range(3) for j in range(3) if i != j)):
             refuse()
+        L2 = L
     else:
-        if A.dtype == object:
-            if _differs(A[0, 0], A[1, 1]):
+        L2 = _matmul(_matmul(Ai, L), A)
+        if L2.dtype != object:
+            scale = max(1.0, float(np.max(np.abs(L2))))
+            L2 = np.where(np.abs(L2) < 1e-12 * scale, 0.0, L2)
+        if turn is None:
+            if any(_nonzero(L2[i, j]) for i in range(3) for j in range(3) if i != j):
                 refuse()
         else:
             A2 = A[:2, :2]
@@ -189,7 +201,7 @@ def _node_changes(v, node, A, b, theta, centre, k, r_of, local_point=None) -> li
             if stretch:
                 _unturned(node, v)
             elif _differs(d[0], d[2]):  # in depth only: a turn about OUT keeps it, a tilt does not
-                _unturned(node, v, angle_ok=True)
+                _untilted(node, v)
             out.append(Change(node, "scale", _scale_lines(d, r_of), stretches=stretch))
         return out
     _unturned(node, v, angle_ok=True)
@@ -344,6 +356,14 @@ def _world_linear(node, captured: bool) -> list:
     return [[node.read_world(4 * col + row, captured=captured) for row in range(3)] for col in range(3)]
 
 
+def _dot_mul(p, q):
+    """`p · q`, adding no node for a term by 0."""
+    out = 0.0
+    for x, y in zip(p, q, strict=True):
+        out = add(out, _mul(x, y))
+    return out
+
+
 def _dot(p, q):
     out = 0.0
     for x, y in zip(p, q, strict=True):
@@ -381,6 +401,17 @@ def _unturned(node, v, angle_ok: bool = False) -> None:
         raise NotImplementedError(f"`.animate` stretches {v._real!r}, whose node is turned: in the scene's "
                                   "coordinates that is a shear, which a node's transform cannot hold: stretch it "
                                   "before it is turned, or write the shear as a warp (ApplyMatrix, V5)")
+
+
+def _untilted(node, v) -> None:
+    """A stretch in depth alone is a node's scale where the node's base moves no axis out
+    of the plane: its turn, by `angle` or its quaternion, is about OUT."""
+    q = [fold(c) for c in node.base("rotation")]
+    if any(not isinstance(c, float) or abs(c) > _TOL for c in q[:2]):
+        raise NotImplementedError(f"`.animate` stretches {v._real!r} in depth, whose node is turned out of the "
+                                  "plane: in the scene's coordinates that is a shear, which a node's transform "
+                                  "cannot hold: stretch it before it is turned, or write the shear as a warp "
+                                  "(ApplyMatrix, V5)")
 
 
 def _translation_lines(d, b, r_of):
@@ -427,16 +458,7 @@ def _matmul(L, A) -> np.ndarray:
     if L.dtype != object and A.dtype != object:
         return L @ A
 
-    def mul(x, y):
-        x, y = fold(x), fold(y)
-        if not is_expr(x) and x == 0 or not is_expr(y) and y == 0:
-            return 0.0
-        if not is_expr(x) and x == 1:
-            return y
-        if not is_expr(y) and y == 1:
-            return x
-        return x * y
-
+    mul = _mul
     out = np.empty((3, 3), dtype=object)
     for i in range(3):
         for j in range(3):
@@ -445,6 +467,18 @@ def _matmul(L, A) -> np.ndarray:
                 acc = add(acc, mul(L[i, k], A[k, j]))
             out[i, j] = acc
     return out
+
+
+def _mul(x, y):
+    """`x * y`, adding no node for a product by 0 or 1."""
+    x, y = fold(x), fold(y)
+    if not is_expr(x) and x == 0 or not is_expr(y) and y == 0:
+        return 0.0
+    if not is_expr(x) and x == 1:
+        return y
+    if not is_expr(y) and y == 1:
+        return x
+    return x * y
 
 
 def _not_one(v) -> bool:

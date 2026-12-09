@@ -473,3 +473,96 @@ def test_an_owners_tiny_uneven_scale_is_uneven() -> None:
     s.timeline = a.animate.rotate(0.3)
     with pytest.raises(NotImplementedError, match="stretched unevenly"):
         s.to_wire()
+
+
+# -- the verification's cases (2c75c4b2..911c90d7) -----------------------------------------------------
+class Chained(Box):
+    def nudge_then_grow_about_centre(self):
+        self[0].shift(C.RIGHT)
+        self.scale(2)
+        return self
+
+    def size_by_height_then_nudge(self):
+        self.scale(self[0].height, about_point=C.ORIGIN)
+        self[0].shift(C.RIGHT)
+        return self
+
+    def move_then_grow_member(self):
+        self.shift(C.RIGHT)
+        self[0].scale(2)
+        return self
+
+    def turn_member_then_stretch(self):
+        self[0].rotate(0.3, about_point=C.ORIGIN)
+        self.stretch(2, 0, about_point=C.ORIGIN)
+        return self
+
+    def quarter_turn_then_stretch_member(self):
+        self.rotate(math.pi / 2, about_point=C.ORIGIN)
+        self[0].stretch(2, 0, about_point=C.ORIGIN)
+        return self
+
+    def size_by_width_then_turn_member(self):
+        self.scale(self[0].width, about_point=C.ORIGIN)
+        self[0].rotate(0.3, about_point=C.ORIGIN)
+        return self
+
+
+def test_an_owners_box_read_after_its_members_edit_is_refused() -> None:
+    """The owner's centre after a member moved is the union of what its members became,
+    which its own box read does not see."""
+    box = Chained(square())
+    with pytest.raises(NotImplementedError, match="after its member .* was moved or sized in the same chain"):
+        box.animate.nudge_then_grow_about_centre()
+
+
+def test_a_members_edit_after_its_owner_is_sized_by_a_read_length_is_refused() -> None:
+    """The owner's map may be singular (a flat line sized by its height): the member's
+    edit is never divided by it."""
+    box = Chained(M.VMobject().set_points_as_corners([[0, 0, 0], [1, 0, 0]]))
+    with pytest.raises(NotImplementedError, match="sized by a length read at the start"):
+        box.animate.size_by_height_then_nudge()
+
+
+def test_a_members_box_after_its_owners_moves_is_read_where_they_left_it() -> None:
+    a = square()
+    box = Chained(a)
+    r = run([box], [box, a], box.animate(rate_func=linear).move_then_grow_member())
+    S = r.points(a, 0) + C.RIGHT
+    c = _box_mid(S)
+    np.testing.assert_allclose(r.points(a, 30), c + 2 * (S - c), atol=1e-9)
+
+
+@pytest.mark.parametrize("method, end", [
+    ("turn_member_then_stretch", lambda S: (S @ _rz(0.3).T) * [2.0, 1.0, 1.0]),
+    ("quarter_turn_then_stretch_member", lambda S: (S @ _rz(math.pi / 2).T) * [2.0, 1.0, 1.0]),
+])
+def test_a_member_turn_and_an_owner_stretch_in_one_chain_end_where_manims_do(method, end) -> None:
+    a = square(at=(0.5, 0.25))
+    box = Chained(a)
+    r = run([box], [box, a], getattr(box.animate(rate_func=linear), method)())
+    np.testing.assert_allclose(r.points(a, 30), end(r.points(a, 0)), atol=1e-9)
+
+
+def test_a_member_turns_after_its_owner_is_scaled_by_a_read_length() -> None:
+    a = square(side=0.5, at=(0.5, 0.25))
+    box = Chained(a)
+    r = run([box], [box, a], box.animate(rate_func=linear).size_by_width_then_turn_member())
+    S = r.points(a, 0)
+    np.testing.assert_allclose(r.points(a, 30), (0.5 * S) @ _rz(0.3).T, atol=1e-9)
+
+
+def test_a_depth_stretch_of_a_node_turned_about_out_by_its_quaternion_compiles() -> None:
+    b = Box(square())
+    b.node.rotation = (0.0, 0.0, math.sin(0.2), math.cos(0.2))
+    s = _scene(b)
+    s.timeline = b.animate.stretch(2.0, 2, about_point=C.ORIGIN)
+    s.to_wire()
+
+
+def test_a_changes_finish_is_its_sixth_argument() -> None:
+    def fin(cur):
+        return cur
+
+    c = TL.Change(None, "opacity", lambda p, cur: cur, None, False, fin)
+    assert c.finish is fin and c.from_scene is False
