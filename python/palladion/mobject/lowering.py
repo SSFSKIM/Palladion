@@ -12,6 +12,7 @@ import math
 
 import numpy as np
 
+from palladion.core.nodes import FromCurrent
 from palladion.timeline.animation import Change
 
 from .frame import add, affine_vector
@@ -308,19 +309,23 @@ def _on_plane(v, node, A, b) -> None:
                                   "be drawn; move, scale and turn it along the plane by vectors and about points "
                                   "given as numbers, or animate the card")
 
-    frame = _base_frame(node.parent)
-    if frame is None:
-        refuse("by a map whose depth there cannot be proved to keep it on that plane (the plane is placed by "
-               "values read at the start)")
-    W, t = frame
-    n = np.linalg.inv(W)[2]  # the depth, in the node's frame, of a scene vector
+    W, t = _base_frame(node.parent)
+    if W is None:
+        refuse("by a map whose depth there cannot be proved to keep it on that plane (the plane is turned or "
+               "scaled by values that are not numbers)")
+    n = np.linalg.inv(W)[2]  # the depth, in the node's frame, of a scene vector: the linear part's alone
     depth = 0.0
     for i in range(3):
         if abs(n[i]) <= 1e-12:
             continue
         vi = b[i]
-        for j in range(3):
-            vi = add(vi, _mul(add(A[i, j], -1.0) if i == j else A[i, j], float(t[j])))
+        for j in range(3):  # the frame's origin enters only through what the map scales or turns (a pivot)
+            a = add(A[i, j], -1.0) if i == j else A[i, j]
+            if _nonzero(a):
+                if t is None:
+                    refuse("about a point whose depth there cannot be proved 0 (the plane is placed by values "
+                           "that are not numbers)")
+                vi = add(vi, _mul(a, float(t[j])))
         vi = fold(vi)
         if is_expr(vi):
             refuse("by an amount read at the start, which cannot be proved to keep it on that plane")
@@ -330,9 +335,10 @@ def _on_plane(v, node, A, b) -> None:
 
 
 def _base_frame(node):
-    """`(W, t)`, `node`'s world transform as its bases place it (numbers), or None where a
-    base is not one."""
-    from .frame import linear_of
+    """`(W, t)`, `node`'s world transform as its authored bases place it (beneath any
+    clips), each None where a base it needs is not a number: `W` the linear part, `t`
+    the translation."""
+    from .frame import authored, quaternion_matrix
 
     path = []
     while node is not None:
@@ -340,12 +346,24 @@ def _base_frame(node):
         node = node.parent
     W, t = np.identity(3), np.zeros(3)
     for n in reversed(path):
-        vals = [fold(c) for c in (*n.translation, *n.rotation, n.angle, *n.scale)]
-        if not all(isinstance(c, (int, float)) for c in vals):
-            return None
-        t = t + W @ np.array(vals[:3], dtype=float)
-        W = W @ linear_of(n)
+        lin = [authored(n, name) for name in ("rotation", "angle", "scale")]
+        if any(isinstance(x, FromCurrent) for x in lin):
+            return None, None
+        q, ang, sc = ([fold(c) for c in lin[0]], fold(lin[1] if not isinstance(lin[1], (tuple, list)) else lin[1][0]),
+                      [fold(c) for c in lin[2]])
+        if not all(isinstance(c, (int, float)) for c in (*q, ang, *sc)):
+            return None, None
+        tr = authored(n, "translation")
+        if t is not None:
+            tv = None if isinstance(tr, FromCurrent) else [fold(c) for c in tr]
+            t = (t + W @ np.array(tv, dtype=float)) if tv is not None and all(
+                isinstance(c, (int, float)) for c in tv) else None
+        c, s_ = math.cos(ang), math.sin(ang)
+        L = quaternion_matrix(q) @ np.array([[c, -s_, 0.0], [s_, c, 0.0], [0.0, 0.0, 1.0]]) @ np.diag(sc)
+        W = W @ L
     return W, t
+
+
 
 
 def _plane_turn_only(n) -> bool:
@@ -405,6 +423,7 @@ def _item_move(v, node, r_of) -> list[Change]:
                                   "which the layout places at build; turn or size it before the timeline, or animate "
                                   "the container")
     _uncollapsed(v, _chain(node))
+    _on_plane(v, node, A, b)
     local = _into(node.parent, b, v._vs.captured)
     return [Change(node, "translation", _translation_lines(np.ones(3), local, r_of), chain=v._vs.builder)]
 

@@ -790,3 +790,40 @@ def test_a_depth_stretch_after_a_tilt_by_a_clip_is_refused_and_a_turn_about_out_
     s.to_wire()
     s.timeline = TL.Sequential(TL.Animation(a), a.animate.rotate(0.3), a.animate.stretch(2.0, 2))
     s.to_wire()
+
+
+# -- the verification's card cases (b54688f0) ----------------------------------------------------------
+def test_a_layout_items_move_off_its_cards_plane_is_refused() -> None:
+    from palladion.layout.containers import Flex
+
+    sq = square()
+    card = M.InWorld(Flex(sq))
+    s = _scene(card)
+    s.timeline = sq.animate.shift(C.OUT)
+    with pytest.raises(NotImplementedError, match="off that plane"):
+        s.to_wire()
+    s.timeline = sq.animate.shift(C.UP)
+    s.to_wire()
+
+
+def test_a_members_move_after_its_card_is_moved_by_a_clip_converts() -> None:
+    sq = square()
+    card = M.InWorld(sq)
+    s = _scene(card)
+    s.timeline = TL.Sequential(card.animate.shift(C.RIGHT), sq.animate.shift(C.UP))
+    s.to_wire()
+
+
+def test_a_members_move_on_a_card_placed_by_an_expression_converts() -> None:
+    """A vector's depth is the card's linear part's to say, never its translation's."""
+    from palladion import expr as X
+
+    sq = square()
+    card = M.InWorld(sq)
+    card.node.translation = (X.time(), 0.0, 0.0)
+    s = _scene(card)
+    s.timeline = sq.animate.shift(C.UP)
+    s.to_wire()
+    s.timeline = sq.animate.scale(2, about_point=C.ORIGIN)  # a point needs the whole map: not a number here
+    with pytest.raises(NotImplementedError, match="cannot be proved"):
+        s.to_wire()
