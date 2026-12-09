@@ -1,15 +1,16 @@
 """Manim's point arithmetic, ported (C3 AD1, AD4: the same result needs the same arithmetic).
 
-Ported from Manim CE 0.20.1 (MIT, licence in MANIM-LICENSE.txt beside this file):
+Ported from Manim CE 0.20.1 (MIT: the licences of 3Blue1Brown and of the Manim Community
+developers, MANIM-LICENSE.txt and MANIM-LICENSE.community.txt beside this file):
 `manim/utils/bezier.py` (`bezier`, `partial_bezier_points`, `subdivide_bezier`,
 `bezier_remap`, `interpolate`, `integer_interpolate`, the smooth-handle solvers,
 `is_closed`, `proportions_along_bezier_curve_for_point`), `manim/utils/space_ops.py`
-(`normalize`, `rotation_matrix`, `angle_between_vectors`, `rotate_vector`,
-`shoelace`), `manim/utils/iterables.py` (`make_even`, `remove_list_redundancies`,
-`list_update`) and `manim/utils/color/core.py` (`color_gradient`,
-`interpolate_color`), operation for operation. `rotation_matrix` goes through
-SciPy's `Rotation.from_rotvec(...).as_matrix()` in Manim; its quaternion arithmetic
-is written out here, so SciPy is not a dependency.
+(`normalize`, `rotation_matrix`, `angle_between_vectors`, `rotate_vector`, `shoelace`),
+`manim/utils/iterables.py` (`make_even`, `remove_list_redundancies`, `list_update`) and
+`manim/utils/color/core.py` (`color_gradient`, `interpolate_color`), operation for
+operation. `rotation_matrix` goes through SciPy's
+`Rotation.from_rotvec(...).as_matrix()` in Manim; its quaternion arithmetic is written
+out here, so SciPy is not a dependency.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from functools import reduce
 import numpy as np
 
 OUT = np.array((0.0, 0.0, 1.0))
+DOWN = np.array((0.0, -1.0, 0.0))
 
 
 # -- space_ops -------------------------------------------------------------------------
@@ -61,6 +63,30 @@ def rotate_vector(vector, angle: float, axis=OUT) -> np.ndarray:
     return rotation_matrix(angle, axis) @ vector
 
 
+def get_unit_normal(v1, v2, tol: float = 1e-6) -> np.ndarray:
+    """Manim's `space_ops.get_unit_normal`: the unit normal of two vectors, with its
+    fallbacks for null and aligned ones."""
+    v1, v2 = np.asarray(v1), np.asarray(v2)
+    div1, div2 = max(np.abs(v1)), max(np.abs(v2))
+    if div1 == 0.0:
+        if div2 == 0.0:
+            return DOWN.copy()
+        u = v2 / div2
+    elif div2 == 0.0:
+        u = v1 / div1
+    else:
+        u1, u2 = v1 / div1, v2 / div2
+        cp = np.cross(u1, u2)
+        cp_norm = np.sqrt(np.dot(cp, cp))
+        if cp_norm > tol:
+            return cp / cp_norm
+        u = u1
+    if abs(u[0]) < tol and abs(u[1]) < tol:
+        return DOWN.copy()
+    cp = np.array([-u[0] * u[2], -u[1] * u[2], u[0] * u[0] + u[1] * u[1]])
+    return cp / np.sqrt(np.dot(cp, cp))
+
+
 def shoelace(x_y) -> float:
     return np.trapezoid(x_y[:, 1], x_y[:, 0])
 
@@ -86,8 +112,15 @@ def integer_interpolate(start: float, end: float, alpha: float) -> tuple[int, fl
 
 
 def bezier(points):
-    """The cubic (or lower) Bezier curve through `points` as a function of t."""
+    """The cubic (or lower) Bezier curve through `points` as a function of t. Points with
+    expressions are taken as a `Vector`: its arithmetic adds no node for a 0 or a 1, so
+    the curve at t = 0 and t = 1 is its end points' own objects, and a concrete read of
+    a point it gives keeps root I1's guard."""
     P = np.asarray(points)
+    if P.dtype == object:
+        from .values import Vector
+
+        P = P.view(Vector)
     degree = P.shape[0] - 1
     if degree == 0:
         return lambda t: np.ones_like(t) * P[0]
@@ -132,7 +165,26 @@ def partial_bezier_points(points, a: float, b: float) -> np.ndarray:
         [ma * mb2, a * mb2 + 2 * ma * mb * b, 2 * a * mb * b + ma * b2, a * b2],
         [mb3, 3 * mb2 * b, 3 * mb * b2, b3],
     ])
-    return portion_matrix @ points
+    return _matmul(portion_matrix, points)
+
+
+def _matmul(M: np.ndarray, P: np.ndarray) -> np.ndarray:
+    """`M @ P` for a constant matrix and points: numpy's for numbers; for points with
+    expressions (an expression path, C3 AD6) an object array with no node for a
+    coefficient 0 or 1, so a row that is one input point stays that point's objects."""
+    P = np.asarray(P)
+    if P.dtype != object:
+        return M @ P
+    from .frame import add, mul
+
+    out = np.empty((M.shape[0], P.shape[1]), dtype=object)
+    for i in range(M.shape[0]):
+        for d in range(P.shape[1]):
+            v = 0.0
+            for k in range(M.shape[1]):
+                v = add(v, mul(M[i, k], P[k, d]))
+            out[i, d] = v
+    return out
 
 
 _SUBDIVISION: dict[int, np.ndarray] = {}
@@ -172,7 +224,7 @@ def subdivide_bezier(points, n_divisions: int) -> np.ndarray:
         return points
     if points.shape[0] != 4:
         raise NotImplementedError("subdividing a cubic only")
-    return _cubic_subdivision_matrix(n_divisions) @ points
+    return _matmul(_cubic_subdivision_matrix(n_divisions), points)
 
 
 def bezier_remap(bezier_tuples, new_number_of_curves: int) -> np.ndarray:
@@ -181,7 +233,8 @@ def bezier_remap(bezier_tuples, new_number_of_curves: int) -> np.ndarray:
     repeat_indices = (np.arange(new_number_of_curves, dtype="i") * current) // new_number_of_curves
     split_factors = np.zeros(current, dtype="i")
     np.add.at(split_factors, repeat_indices, 1)
-    new_tuples = np.empty((new_number_of_curves, nppc, dim))
+    new_tuples = np.empty((new_number_of_curves, nppc, dim), dtype=bezier_tuples.dtype if bezier_tuples.dtype == object
+                          else float)
     index = 0
     for curve, sf in zip(bezier_tuples, split_factors, strict=True):
         new_tuples[index:index + sf] = subdivide_bezier(curve, sf).reshape(sf, nppc, dim)
@@ -189,8 +242,19 @@ def bezier_remap(bezier_tuples, new_number_of_curves: int) -> np.ndarray:
     return new_tuples
 
 
-def is_closed(points) -> bool:
+def is_closed(points, alias: frozenset = frozenset()) -> bool:
     start, end = points[0], points[-1]
+    if np.asarray(points).dtype == object:  # expressions: one object or an alias (C3 AD6), numbers as below
+        from palladion.expr import Expr
+
+        for d in range(3):
+            a, b = start[d], end[d]
+            if isinstance(a, Expr) or isinstance(b, Expr):
+                if a is not b and frozenset((a, b)) not in alias:
+                    return False
+            elif abs(b - a) > 1e-8 + 1e-5 * a:
+                return False
+        return True
     tolerance = 1e-8 + 1e-5 * start
     if abs(end[0] - start[0]) > tolerance[0]:
         return False
@@ -199,7 +263,7 @@ def is_closed(points) -> bool:
     return bool(abs(end[2] - start[2]) <= tolerance[2])
 
 
-def get_smooth_cubic_bezier_handle_points(anchors):
+def get_smooth_cubic_bezier_handle_points(anchors, alias: frozenset = frozenset()):
     anchors = np.asarray(anchors)
     n_anchors = anchors.shape[0]
     if n_anchors == 1:
@@ -208,7 +272,7 @@ def get_smooth_cubic_bezier_handle_points(anchors):
     if n_anchors == 2:
         val = interpolate(anchors[0], anchors[1], np.array([[1 / 3], [2 / 3]]))
         return (val[0], val[1])
-    if is_closed(anchors):
+    if is_closed(anchors, alias):  # `alias`: values an expression path knows as one (C3 AD6)
         return _smooth_closed(anchors)
     return _smooth_open(anchors)
 
@@ -233,10 +297,11 @@ def _smooth_closed(anchors):
     cp_last_division = 1 / (3 - cp[N - 2])
     up_last = cp_last_division * (1 - up[N - 2])
     q = np.empty((N, dim))
+    filled = object if A.dtype == object else float  # expressions among the anchors (C3 AD6)
     q[N - 1] = up_last
     for i in range(N - 2, -1, -1):
         q[i] = up[i] - cp[i] * q[i + 1]
-    Dp = np.empty((N, dim))
+    Dp = np.empty((N, dim), dtype=filled)
     AUX = 4 * A[:N] + 2 * A[1:]
     Dp[0] = AUX[0] / 3
     for i in range(1, N - 1):
@@ -246,7 +311,7 @@ def _smooth_closed(anchors):
     for i in range(N - 2, -1, -1):
         Y[i] = Dp[i] - cp[i] * Y[i + 1]
     H1 = Y - 1 / (1 + q[0] + q[N - 1]) * q * (Y[0] + Y[N - 1])
-    H2 = np.empty((N, dim))
+    H2 = np.empty((N, dim), dtype=filled)
     H2[0:N - 1] = 2 * A[1:N] - H1[1:N]
     H2[N - 1] = 2 * A[N] - H1[0]
     return H1, H2
@@ -266,7 +331,8 @@ def _smooth_open(anchors):
     N = A.shape[0] - 1
     dim = A.shape[1]
     cp = _open_memo(max(N - 1, 1))[:N - 1]
-    Dp = np.empty((N, dim))
+    filled = object if A.dtype == object else float  # expressions among the anchors (C3 AD6)
+    Dp = np.empty((N, dim), dtype=filled)
     Dp[0] = 0.5 * A[0] + A[1]
     AUX = 4 * A[1:N - 1] + 2 * A[2:N]
     for i in range(1, N - 1):
@@ -275,7 +341,7 @@ def _smooth_open(anchors):
     H1 = Dp
     for i in range(N - 2, -1, -1):
         H1[i] = Dp[i] - cp[i] * H1[i + 1]
-    H2 = np.empty((N, dim))
+    H2 = np.empty((N, dim), dtype=filled)
     H2[0:N - 1] = 2 * A[1:N] - H1[1:N]
     H2[N - 1] = 0.5 * (A[N] + H1[N - 1])
     return H1, H2

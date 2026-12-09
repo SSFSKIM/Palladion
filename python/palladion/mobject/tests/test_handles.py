@@ -61,7 +61,7 @@ def test_a_collection_has_no_node_and_the_scene_takes_its_members() -> None:
 def test_the_timeline_acts_on_a_collections_members() -> None:
     a, b = tri("a"), tri("b")
     fade = FadeIn(VGroup(a, b))
-    assert fade.introduces() == [a.node, b.node]
+    assert fade.subjects() == [a.node, b.node]
 
 
 def test_an_owner_brings_its_members_with_its_node() -> None:
@@ -74,9 +74,10 @@ def test_an_owner_brings_its_members_with_its_node() -> None:
     assert [n.key for n in world.node.children] == ["a", "b"]
     world.shift(RIGHT).rotate(np.pi / 2, about_point=ORIGIN)  # it places the plane
     assert np.allclose(world.node.translation, (0, 1, 0)) and world.node.angle == pytest.approx(np.pi / 2)
-    assert np.allclose(a.get_anchors()[1], (1, 0, 0))  # members keep their own coordinates
-    assert np.allclose(world.get_corner(DOWN + RIGHT), (0, 1, 0))  # reads map them
-    with pytest.raises(TypeError, match="solved at build"):
+    assert np.allclose(a.node.points[6:8], (1, 0))  # a member's node keeps its own coordinates
+    assert np.allclose(a.get_anchors()[1], (0, 2, 0))  # and every read is on screen (Z4)
+    assert np.allclose(world.get_corner(DOWN + RIGHT), (0, 1, 0))
+    with pytest.raises(TypeError, match="finished container"):
         row.get_center()
 
 
@@ -156,3 +157,235 @@ def test_matching_a_style_gives_the_same_full_style(kind) -> None:
             elif v is not None:
                 assert np.allclose(np.asarray(got[k], dtype=float), np.asarray(v, dtype=float)), k
     assert dst.get_fill_opacity() == 0.6 and dst.get_fill_opacities().shape == (1,)
+
+
+@pytest.mark.parametrize("owner_first", [False, True], ids=["member first", "owner first"])
+def test_a_copy_of_a_family_where_a_member_is_also_an_owners_keeps_one_node(owner_first) -> None:
+    from palladion.core import Group as CoreGroup
+    from palladion.mobject import Group, Owner, VMobject
+
+    child = VMobject().set_points_as_corners([[0, 0, 0], [1, 0, 0], [1, 1, 0]])
+    owner = Owner(CoreGroup(), child)
+    g = Group(owner, child) if owner_first else Group(child, owner)
+    c = g.copy()
+    c_owner, c_child = (c[0], c[1]) if owner_first else (c[1], c[0])
+    assert c_child.node is not child.node
+    assert c_child.node.parent is c_owner.node
+    assert c_owner.node.children == [c_child.node]
+
+
+def rect(x0, y0, x1, y1, key=None) -> VMobject:
+    return VMobject(key=key).set_points_as_corners([(x0, y0, 0), (x1, y0, 0), (x1, y1, 0), (x0, y1, 0), (x0, y0, 0)])
+
+
+def test_the_opengl_mobjects_supporting_reads_and_edits_keep_their_meaning() -> None:
+    """Names Manim's OpenGL Mobject and VMobject have (the classification's `group`,
+    `read`, `style` and `path` families), with their meaning on this one renderer."""
+    a, b = rect(0, 0, 2, 1), rect(3, -1, 4, 0)
+    assert np.allclose(a.get_bounding_box(), [[0, 0, 0], [1, 0.5, 0], [2, 1, 0]])
+    assert np.allclose(VGroup(a, b).get_bounding_box(), [[0, -1, 0], [2, 0, 0], [4, 1, 0]])
+
+    n = tri()
+    g = VGroup(a, b)
+    assert g.replace_submobject(1, n) is g and list(g) == [a, n]
+
+    grid = tri().get_grid(2, 3, buff=0.5)
+    assert len(grid) == 6 and isinstance(grid, VGroup)
+    by_hand = VGroup(*(tri() for _ in range(6))).arrange_in_grid(2, 3, buff=0.5)
+    assert np.allclose([m.get_center() for m in grid], [m.get_center() for m in by_hand])
+    assert np.isclose(tri().get_grid(2, 2, height=3).height, 3)
+
+    filled = rect(0, 0, 1, 1).set_fill(opacity=0.5).set_stroke(opacity=0.25)
+    assert filled.get_opacity() == 0.5 and filled.get_colors() == filled.get_stroke_colors()
+    unfilled = rect(0, 0, 1, 1).set_fill(opacity=0).set_stroke(opacity=0.25)
+    assert unfilled.get_opacity() == 0.25
+    bare = rect(0, 0, 1, 1).set_stroke(width=0)
+    assert bare.get_colors() == bare.get_fill_colors()
+
+    assert np.allclose(rect(0, 0, 1, 1).get_unit_normal(), [0, 0, 1])  # counter-clockwise
+    cw = VMobject().set_points_as_corners([(0, 0, 0), (0, 1, 0), (1, 1, 0), (1, 0, 0), (0, 0, 0)])
+    assert np.allclose(cw.get_unit_normal(), [0, 0, -1])
+    assert np.allclose(VMobject().get_unit_normal(), [0, 0, 1])  # too few points: OUT
+
+
+def test_vdict_and_curves_as_submobjects_keep_manims_rules() -> None:
+    from palladion.mobject import CurvesAsSubmobjects, VDict
+
+    a, b = tri("a"), tri("b")
+    d = VDict({"a": a})
+    d["b"] = b
+    assert list(d) == [a, b] and d["b"] is b and "b" in d
+    del d["b"]  # Manim's: the key goes, the member stays
+    assert "b" not in d and list(d) == [a, b]
+    with pytest.raises(KeyError, match="not present"):
+        d.remove("x")
+    with pytest.raises(TypeError, match="VMobject"):
+        d["g"] = Group(tri())
+
+    c = CurvesAsSubmobjects(rect(0, 0, 2, 1).set_stroke(width=6))
+    assert len(c) == 4 and all(part.get_stroke_width() == 6 for part in c)
+    with pytest.raises(ValueError, match="not between 0 and 1"):
+        c.point_from_proportion(1.5)
+
+
+def test_a_grouped_path_and_an_owner_pickle() -> None:
+    import pickle
+
+    g = pickle.loads(pickle.dumps(VGroup(tri("a"), tri("b"))))
+    assert [m.key for m in g] == ["a", "b"]
+    g.add(tri("c"))  # its members know it again
+    w = pickle.loads(pickle.dumps(InWorld(tri("p")).shift(RIGHT)))
+    assert w.submobjects[0].node.parent is w.node and np.allclose(w.submobjects[0].get_center(), (1.5, 0.5, 0))
+
+
+def test_visible_is_authored_on_a_node_and_distributed_by_a_collection() -> None:
+    from palladion import expr as X
+
+    a, b = tri("a"), tri("b")
+    assert a.visible is True
+    a.visible = False
+    assert a.visible is False and a.node.visible == 0.0
+    shown = X.time() > 1
+    g = VGroup(a, b)
+    g.visible = shown
+    assert g.visible is shown and a.visible is shown and b.visible is shown
+    assert isinstance(b.node.visible, X.Expr)
+    with pytest.raises(TypeError, match="bool or a boolean expression"):
+        a.visible = 0.5
+
+
+def test_the_compile_keeps_the_authored_visible_base(monkeypatch) -> None:
+    """`mob.visible` stores the authored base only. A node the timeline introduces is
+    hidden until its introduction by a constant presence step; a constant authored base
+    is ANDed into that step (exact), and an expression is combined by M3's live presence:
+    the steps go to a presence tracker, which the node's `visible` ANDs with the authored
+    predicate. The hand-over leaves every base as authored."""
+    from palladion import expr as X
+    from palladion.core import Node
+    from palladion.timeline import Sequential
+
+    a, b, c = tri("a"), tri("b"), tri("c")
+    a.visible = False
+    b.visible = False
+    shown = X.time() > 1
+    c.visible = shown
+    seen = {}
+    tween = Node.tween
+
+    def record(node, prop, **kw):
+        if prop == "visible":
+            seen[node.key] = (kw["start"], kw["to"])
+        return tween(node, prop, **kw)
+
+    monkeypatch.setattr(Node, "tween", record)
+    s = Scene()
+    s.add(a)
+    s.timeline = Sequential(FadeIn(b), FadeIn(c))
+    s.to_wire()
+    assert seen.get("b") == (0.0, 0.0) and "c" not in seen  # c's steps are its presence tracker's
+    assert a.node.visible == 0.0 and b.node.visible == 0.0 and c.node.visible is not None
+    assert isinstance(c.node.visible, X.Expr)  # the authored base, as it was
+
+
+def test_copies_leave_the_originals_parent_links_as_they_were() -> None:
+    a = tri("a")
+    g = VGroup(a)
+    before = dict(a._parents)
+    for _ in range(5):
+        g.copy()
+    assert a._parents == before
+
+
+def test_indexing_an_owner_reaches_its_members_as_a_groups_does() -> None:
+    """Manim's `__getitem__`, `__iter__` and `__len__` read `split()` (mobject.py:2433),
+    which lists the mobject itself only when it has points of its own: an owner's points
+    are its members', so it indexes as a group does; a path with members keeps itself first."""
+    a, b = tri("a"), tri("b")
+    w = InWorld(a, b)
+    assert w[0] is a and list(w) == [a, b] and len(w) == 2 and list(w[0:1]) == [a]
+    row = Flex(tri("c"), tri("d"))
+    assert len(row) == 2 and row[1] is row.submobjects[1]
+    p = tri("p").add(b)
+    assert list(p) == [p, b] and len(VGroup(a, b)) == 2
+
+
+def test_surface_paint_is_its_materials_and_undrawn_paint_is_refused() -> None:
+    from palladion.core import Camera
+    from palladion.mobject import Group
+    from palladion.theme.colors import BLUE, RED, srgb_to_linear
+    from palladion.three_d import ParametricSurface
+
+    s = ParametricSurface(lambda u, v: (u, v, 0), color=BLUE)
+    assert s.get_color() == BLUE  # Manim's reads the colour it was made with
+    s.set_color(RED)
+    assert s.get_color() == RED and tuple(s.node.base_color) == srgb_to_linear(RED)
+    Group(s).set_color(BLUE).set_opacity(0.5)
+    assert tuple(s.node.base_color) == srgb_to_linear(BLUE) and s.node.opacity == 0.5
+    assert s.get_fill_opacity() == 0.5 and s.get_stroke_width() == 0
+    with pytest.raises(NotImplementedError, match="mesh lines"):
+        s.set_stroke(width=2)
+    with pytest.raises(NotImplementedError, match="no fill_color the package draws"):
+        Mobject(Camera()).set_color(RED)
+
+
+def test_a_varying_stroke_width_reads_clamped_as_a_constant_one() -> None:
+    from palladion import expr as X
+    from palladion.ir.schema_fb import ExprOp
+
+    p = VMobject().set_points_as_corners([ORIGIN, RIGHT])
+    p.set_stroke(width=-1)
+    assert p.get_stroke_width() == 0  # Manim's max(0, w)
+    p.set_stroke(width=X.time() - 1)  # -1 at t = 0
+    w = p.get_stroke_width()
+    assert w.op == ExprOp.Max and w.args[0].op == ExprOp.Const and w.args[0].value == 0
+
+
+def test_a_handles_z_index_is_its_nodes() -> None:
+    path = CorePath([], [])
+    path.z_index = 5
+    m = Mobject(path)
+    assert m.z_index == 5
+    m.node.z_index = 2  # a direct edit of the node
+    assert m.z_index == 2
+    g = Group(m).set_z_index(3)
+    assert g.z_index == 3 and m.z_index == 3 and path.z_index == 3
+
+
+def test_a_copy_copies_arrays_nested_in_its_nodes_fields() -> None:
+    from palladion.core import Surface
+
+    m = Mobject(Surface(positions=[[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices=[[0, 1, 2]]))
+    c = m.copy()
+    c.node.mesh[0][0] = 7
+    assert m.node.mesh[0][0] == 0
+
+
+def test_a_closed_stroke_width_of_zero_on_a_surface_is_zero() -> None:
+    from palladion import expr as X
+    from palladion.three_d import ParametricSurface
+
+    s = ParametricSurface(lambda u, v: (u, v, 0))
+    s.set_stroke(width=X.const(0))
+    s.set_stroke(width=X.const(1) - 1)
+    assert s.get_stroke_width() == 0
+    with pytest.raises(NotImplementedError, match="mesh lines"):
+        s.set_stroke(width=X.time())  # a width that varies may not be 0
+
+
+class _Keyed(VGroup):
+    def __init__(self, *members, key=None):
+        super().__init__(*members)
+        self._key = key
+
+    def _copied(self) -> None:
+        super()._copied()
+        self._key = None  # a copy is unkeyed, as a node's copy is
+
+
+def test_a_copy_lets_its_class_reset_what_a_copy_must_not_keep() -> None:
+    import pickle
+
+    k = _Keyed(tri(), key="T")
+    outer = VGroup(k)
+    assert k.copy()._key is None and outer.copy()[0]._key is None  # inside a copied group too
+    assert k._key == "T" and pickle.loads(pickle.dumps(k))._key == "T"  # a load is the same object, keyed

@@ -1,0 +1,7 @@
+{
+  "comment": "Entity-id checks for examples/tools/picks.py (the examples and replay gate jobs): at each point of a frame (x right, y down, as fractions of the output's width and height, so a list holds at any --size; first found at 1920x1080), the node key that drew it, null for the background. The disc holds at (0, -1.5) from frame 30 to 44.",
+  "picks": [
+    {"frame": 40, "at": [0.50026, 0.6875], "key": "disc"},
+    {"frame": 40, "at": [0.00286, 0.00509], "key": null}
+  ]
+}

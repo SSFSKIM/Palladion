@@ -117,7 +117,12 @@ private:
         if (!s.serial) return;
         const SubmitSerial serial = s.serial;
         s.serial = 0;
-        dev_.wait(serial);  // done already in steady state: the renderer's frame slots waited for it
+        try {
+            dev_.wait(serial);  // done already in steady state: the renderer's frame slots waited for it
+        } catch (const SubmissionFailed& e) {  // C1 K2.g: nothing of the frame is delivered, and the stream fails
+            if (error_.empty()) error_ = "frame " + std::to_string(s.frame) + ": " + e.what();
+            return;
+        }
         const auto* p = static_cast<const uint8_t*>(dev_.mapRead(s.buffer));
         if (!p) {
             error_ = "a readback buffer could not be mapped";

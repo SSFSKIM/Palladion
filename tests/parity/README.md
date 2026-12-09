@@ -9,6 +9,10 @@ repository or of any test.
   An array of numbers is `{"f64le": "<base64>", "shape": [...]}`, little-endian
   float64, exact (a number is an array of shape `[1]`). Decode it with
   `numpy.frombuffer(base64.b64decode(v["f64le"]), "<f8").reshape(v["shape"])`.
+- `goldens/v10_composed.json` is the one exception to that encoding: its numbers are
+  decimal text at nine places, as registered (its hash is in the parity ledger on
+  `main`, so writing it as `f64le` arrays needs a new registration), and it has two
+  top-level keys beside the three above, `fps` and `pixel`.
 - `generators/<name>.py` makes `goldens/<name>.json` offline, under the pinned
   release's venv:
   `~/.local/share/palladion-spikes/s2/venv/bin/python -I tests/parity/generators/<name>.py`.
@@ -22,7 +26,8 @@ repository or of any test.
   material. Keep a file under about 1 MB; a larger one is a gate blob
   (`tools/gate blobs add`, `.doperpowers/repo-facts.md`).
 
-Goldens here: `rate_functions` (V3), `placement` (V3: the `place`, `read`, `path`,
-`style`, `group` and `copy` families, as programs both sides interpret),
-`typeset_em` (V3: the em of `MathTex` and `Text`), `theme` (V3: constants, colours
-and the default frame).
+Every `goldens/<stem>.json` is made by `generators/<stem>.py`, and its `generator`
+field names that script. A generator that writes several goldens says so in
+`SHARED` of `python/palladion/mobject/tests/test_parity_harness.py` (today `v2_paths`:
+`v2_dash`, `v2_partial`, `v2_shape_key`; `v2_morph`: `v2_align`, `v2_warp`; `v7_coords`: `v7_number_line`, `v7_axes`, `v7_polar_plane`). That test (c3-sdk) enforces both, so adding
+a golden needs no edit here.

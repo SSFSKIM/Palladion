@@ -76,8 +76,8 @@ private:
 
 // The built-in presets: "preview" (1920x1080, tape), "master-1080p" (1920x1080, kernel), "master-4k" (3840x2160,
 // kernel); all 4x, one shutter step, AgX to sRGB, Tier 0 hybrid64; with the registry's preference lines. Tuning:
-// three frames in flight, no copy queue, one worker thread per core (worker_threads 0). The copy queue is an opt-in
-// (DeviceOptions::copyQueue).
+// three frames in flight, the copy queue (DeviceOptions::copyQueue, where the device has one), one worker thread per
+// core (worker_threads 0).
 std::vector<std::string> builtinPresetNames();
 std::optional<schema::PresetT> builtinPreset(std::string_view name, const VariantRegistry&);
 

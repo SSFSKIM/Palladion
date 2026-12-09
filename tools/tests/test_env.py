@@ -38,3 +38,22 @@ def test_a_bash_started_as_if_by_sshd_keeps_the_install_first(tmp_path):
                                stdin=a, capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
         assert r.stdout.strip() == ours, extra
+
+
+def test_a_machines_own_file_sets_its_variables_and_a_machine_without_one_has_none(tmp_path):
+    machine = tmp_path / "machine.env"
+    machine.write_text("# this machine\nCMAKE_BUILD_PARALLEL_LEVEL=4\nCARGO_BUILD_JOBS=4\n"
+                       "PALLADION_LOAD_CEILING=30\nPALLADION_LOAD_STOP=60\n")
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("CMAKE_BUILD_PARALLEL_LEVEL", "CARGO_BUILD_JOBS") and not k.startswith("PALLADION_LOAD")}
+    probe = 'echo "$CMAKE_BUILD_PARALLEL_LEVEL $CARGO_BUILD_JOBS ${PALLADION_LOAD_CEILING:-} ${PALLADION_LOAD_STOP:-}"'
+
+    def seen(path, *args):
+        return subprocess.run([str(REPO / "tools/env"), *args], capture_output=True, text=True, check=True,
+                              env={**env, "PALLADION_MACHINE_ENV": str(path)}).stdout
+
+    assert seen(machine, "bash", "-c", probe).split() == ["4", "4", "30", "60"]
+    printed = seen(machine, "--print")
+    for line in ("export CMAKE_BUILD_PARALLEL_LEVEL=4", "export PALLADION_LOAD_STOP=60"):
+        assert line in printed.splitlines()
+    assert seen(tmp_path / "absent.env", "bash", "-c", probe).split() == []

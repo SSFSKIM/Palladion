@@ -1,9 +1,10 @@
 """Manim CE 0.20.1's colour constants, by value (C3 AD12; the full theme is V3's M2).
 
-Ported from `manim/utils/color/manim_colors.py` of Manim CE 0.20.1 (MIT, licence in
-MANIM-LICENSE.txt beside this file): the names and hex values only. A `Color` is
-sRGB-encoded red, green and blue in [0, 1], a tuple, so it is a property value as it
-stands: 2D paint blends in sRGB-encoded values (root I4, Manim parity).
+Ported from `manim/utils/color/manim_colors.py` of Manim CE 0.20.1 (MIT: the licences of
+3Blue1Brown and of the Manim Community developers, MANIM-LICENSE.txt and
+MANIM-LICENSE.community.txt beside this file): the names and hex values only. A `Color`
+is sRGB-encoded red, green and blue in [0, 1], a tuple where Manim's is a `ManimColor`
+object, so it is a property value as it stands: 2D paint blends in sRGB-encoded values (root I4, Manim parity).
 """
 
 from __future__ import annotations
@@ -45,6 +46,11 @@ def color(value) -> Color:
 def srgb_to_linear(c: Color) -> tuple[float, float, float]:
     """The sRGB transfer function inverted: for scene-referred (lit) materials."""
     return tuple(x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c)
+
+
+def linear_to_srgb(c) -> Color:
+    """The sRGB transfer function: a lit material's linear reflectance as a colour."""
+    return Color(tuple(12.92 * x if x <= 0.0031308 else 1.055 * x ** (1 / 2.4) - 0.055 for x in c))
 
 
 WHITE = Color("#FFFFFF")
@@ -138,4 +144,4 @@ LOGO_RED = Color("#E07A5F")
 LOGO_BLACK = Color("#343434")
 
 COLORS = {name: value for name, value in globals().items() if isinstance(value, Color)}
-__all__ = ["Color", "color", "srgb_to_linear", "COLORS", *COLORS]
+__all__ = ["Color", "color", "srgb_to_linear", "linear_to_srgb", "COLORS", *COLORS]

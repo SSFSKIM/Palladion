@@ -1,8 +1,9 @@
 """What Manim's `VMobject` does to its whole family, shared by every handle Manim calls a
 VMobject: a path, a `VGroup` and a typeset handle (C3 AD2, AD4; Z4).
 
-Ported from `manim/mobject/types/vectorized_mobject.py` of Manim CE 0.20.1 (MIT,
-licence in MANIM-LICENSE.txt beside this file). Manim's `VGroup` and `MathTex` are
+Ported from `manim/mobject/types/vectorized_mobject.py` of Manim CE 0.20.1 (MIT: the
+licences of 3Blue1Brown and of the Manim Community developers, MANIM-LICENSE.txt and
+MANIM-LICENSE.community.txt beside this file). Manim's `VGroup` and `MathTex` are
 VMobjects and inherit these: a scale that scales strokes, a turn that turns the sheen
 direction, and the edits of control points over `family_members_with_points()`
 (smoothing, handle scaling, a function of the points). A collection owns no geometry
@@ -21,22 +22,31 @@ import numpy as np
 from palladion.theme import constants as C
 
 from . import manim_math as mm
+from .frame import mul
 from .placement import _linear_number
+from .values import fold
 
 
 class VectorFamily:
     pre_function_handle_to_anchor_scale_factor = 0.01
     make_smooth_after_applying_functions = False
 
+    # The transform first, the style after: every refusal of the transform (an expression
+    # on a constant path, a captured operand) comes before anything is written.
     def scale(self, scale_factor, scale_stroke: bool = False, *, about_point=None, about_edge=None):
         if scale_stroke:
-            self.set_stroke(width=abs(scale_factor) * self.get_stroke_width())
-            self.set_stroke(width=abs(scale_factor) * self.get_stroke_width(background=True), background=True)
-        return super().scale(scale_factor, about_point=about_point, about_edge=about_edge)
+            k = abs(fold(scale_factor))
+            widths = mul(k, self.get_stroke_width()), mul(k, self.get_stroke_width(background=True))
+        super().scale(scale_factor, about_point=about_point, about_edge=about_edge)
+        if scale_stroke:
+            self.set_stroke(width=widths[0])
+            self.set_stroke(width=widths[1], background=True)
+        return self
 
     def rotate(self, angle, axis=C.OUT, *, about_point=None, about_edge=None):
-        self.rotate_sheen_direction(_linear_number(angle, "rotate"), axis)
-        return super().rotate(angle, axis, about_point=about_point, about_edge=about_edge)
+        a = _linear_number(angle, "rotate")
+        super().rotate(angle, axis, about_point=about_point, about_edge=about_edge)
+        return self.rotate_sheen_direction(a, axis)
 
     def rotate_sheen_direction(self, angle, axis=C.OUT, family: bool = True):
         for m in (self.get_family() if family else [self]):

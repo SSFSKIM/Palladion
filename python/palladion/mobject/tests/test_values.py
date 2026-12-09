@@ -44,7 +44,8 @@ def square(side: float = 1.0) -> VMobject:
 
 
 def test_a_constant_point_is_a_numpy_array_and_an_expression_point_a_vector() -> None:
-    assert type(point([1, 2, 3])) is np.ndarray and point([1, 2, 3]).dtype == float
+    c = point([1, 2, 3])  # numpy's, with only an expression index guarded (Static)
+    assert isinstance(c, np.ndarray) and not isinstance(c, Vector) and c.dtype == float
     v = point([R, 2, X.const(3.0)])
     assert isinstance(v, Vector) and v[1] == 2.0 and v[2] == 3.0  # constants stay numbers
     w = np.sin(v * 2 + (1, 0, 0))
@@ -180,3 +181,52 @@ def test_the_nodes_transform_is_the_state_reads_observe_and_edits_start_from() -
     other.get_center()
     other.shift(UP)
     assert np.array_equal(twin.points, other.points)
+
+
+def test_no_public_read_aliases_the_paths_own_points() -> None:
+    p = VMobject().set_points_as_corners([ORIGIN, RIGHT])
+    for read in ("get_start_anchors", "get_end_anchors", "get_anchors", "get_start_anchors_local"):
+        if hasattr(p, read):
+            getattr(p, read)()[0] = [5, 5, 0]  # a copy, never the path's own array
+            assert np.allclose(p.get_start(), ORIGIN), read
+    assert np.allclose(p.node.points[:2], [0, 0])
+
+
+def test_a_closed_expression_is_a_constant_however_it_is_built() -> None:
+    a = point([X.sin(X.const(0)), 0, 0])
+    assert type(a) is not Vector and a.dtype == float and np.array_equal(a, [0, 0, 0])
+    line = VMobject().set_points_as_corners([ORIGIN, RIGHT])
+    line.scale(X.const(1) + 1)  # a factor of 2, not a varying one
+    assert line.width == pytest.approx(2)
+    line.shift(point([X.time() + X.cos(X.const(0)), 0, 0]))
+    assert line.get_center()[0].op == Op.Add  # the time part stays an expression
+
+
+def test_splitting_a_shared_expression_visits_each_subexpression_once() -> None:
+    import time
+
+    from palladion.mobject.values import split_constant
+
+    x = X.time() + 1
+    for _ in range(22):  # 2**22 paths through the graph, 23 distinct sums (seconds, walked as a tree)
+        x = x + x
+    t0 = time.perf_counter()
+    core, c = split_constant(x)
+    assert time.perf_counter() - t0 < 0.5
+    assert c == 2.0 ** 22
+
+
+@pytest.mark.parametrize("q, end", [((0, 0, 1, 1), (0, 1, 0)), ((0, 0, 0, 0), (1, 0, 0)),
+                                    ((0, 0, math.inf, 1), (1, 0, 0))])
+def test_an_authored_rotation_is_normalized_as_the_evaluator_does(q, end) -> None:
+    line = VMobject().set_points_as_corners([ORIGIN, RIGHT])
+    line.node.rotation = q  # the evaluator draws the unit quaternion; zero or infinite length: none
+    assert np.allclose(line.get_end(), end)
+    line.shift(ORIGIN)  # folds what it reads into the points
+    assert np.allclose(line.points[-1], end)
+
+
+def test_the_boundary_point_of_nothing_is_refused_as_in_manim() -> None:
+    with pytest.raises(ValueError, match="argmax of an empty sequence"):
+        VMobject().get_boundary_point(RIGHT)
+    assert np.array_equal(VMobject().get_critical_point(RIGHT), ORIGIN)  # Manim's origin, legitimately

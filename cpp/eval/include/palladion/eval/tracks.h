@@ -8,13 +8,23 @@
 //   top and neither conflict nor are written over.
 // - PROPERTY_CONFLICT: two absolute clips of one (node, property) share a frame (no
 //   blend mode exists yet).
-// - `from_current()` (a Tween's `from`) and a Spring's start resolve to the end value
-//   of the latest writer that ends at or before the clip starts: the one with the
-//   latest end, and of those the latest start. AMBIGUOUS_PREDECESSOR when that is not
+// - `from_current()` (a Tween's `from`), a Spring's start and a ProgressClip's
+//   current value (C3 AD7) resolve to the end value of the latest writer that ends
+//   at or before the clip starts: the one with the latest end, and of those the
+//   latest start. A released clip (Clip.release) holds nothing after its end, so it
+//   is never a candidate; a zero-length one is refused (PACKAGE_INVALID).
+//   AMBIGUOUS_PREDECESSOR when that is not
 //   unique, which on frames that no two writers share means two zero-length writers
 //   at one instant, or a zero-length clip at the instant of another (the two are
-//   unordered); also when such a pair leaves the value held after them ambiguous. No
+//   unordered); also when such a pair leaves the value held after them ambiguous:
+//   when a frame shows their hold, which a later writer that holds its end (a
+//   step after them, or a clip spanning their instant) prevents; a released clip
+//   spanning it only defers it to its end. Zero-length writers at one instant that
+//   write the same value (equal steps, eval/src/equal_steps.h) are one write, not a
+//   pair: the predecessor is the first of them in the track's clip order. No
 //   writer before the clip: the property's base value (predecessor -1).
+// - Captures (captures.h): clips that need one another's captures or ends at one
+//   instant are EXPR_READ_CYCLE.
 // - A Spring's start is baked, so a start value that depends on a RuntimeInput,
 //   through any predecessor's end value or the base value, is refused
 //   (RUNTIME_INPUT_IN_BAKED_SINK). Its target is a `baked_sink` the binding-time
@@ -25,7 +35,8 @@
 //   properties.h says, `from_current()` only as an absolute Tween's `from`, springs
 //   absolute with positive stiffness and mass and non-negative damping; ProgressClips
 //   absolute, and WarpClips absolute with a 2-output map, on the Geometry track,
-//   which holds nothing else and has no base value (C3 AD7, AD8).
+//   which holds nothing else and has no base value, of a node with control points (a
+//   Path2D, Text, Equation or Glyph; C3 AD7, AD8).
 #pragma once
 #include <cstdint>
 #include <optional>

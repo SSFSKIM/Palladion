@@ -1,5 +1,56 @@
-# Diagnostic codes of C1.K9 (integration). One file per child (C1 FD5, contract Y2); the C++
-# and Python tables are generated from this directory.
+# Diagnostic codes of C1.K9 (integration: the build job's typesetting stage, the daemon's
+# jobs, lint). One file per child (C1 FD5, contract Y2); the C++ and Python tables are
+# generated from this directory.
+
+[TYPESET_INVALID]
+severity = "error"
+summary = "The typesetting library refused the request as malformed (bad UTF-8, an unknown text family or weight, an engine it does not run)."
+fix = "Correct the text, its style or its engine; the message names what the library refused."
+
+[TYPESET_CONVERT]
+severity = "error"
+summary = "The equation's LaTeX uses a command or construct the converter does not understand."
+fix = "Rewrite the named part with commands the typesetter supports, or set it as text."
+
+[TYPESET_COMPILE]
+severity = "error"
+summary = "The layout engine rejected the converted equation."
+fix = "Simplify the equation around the construct the message names."
+
+[TYPESET_LIMIT]
+severity = "error"
+summary = "The text or equation is over a typesetting limit: 64 KiB of source, nesting depth, or the macro expansion budget."
+fix = "Split it into several nodes, or reduce its nesting or macro use."
+
+[TYPESET_GLYPH]
+severity = "error"
+summary = "The text holds a character no linked font has a glyph for (the text face covers Latin scripts only)."
+fix = "Remove or replace the characters the message names."
+
+[TYPESET_INTERNAL]
+severity = "error"
+summary = "The typesetting library failed with a bug it caught; the daemon stays usable."
+fix = "Report the source string with the message; meanwhile rewrite the equation around it."
+
+[OFF_FRAME]
+severity = "warning"
+summary = "A visible Screen element lies wholly outside the frame for the time range given."
+fix = "Move it into the frame (its translation, or its container's), hide it for that range, or remove it."
+
+[LAYOUT_UNSUPPORTED]
+severity = "error"
+summary = "A flex or grid container holds an item, or asks for an alignment, that the build's layout does not lay out yet (it lays out Text, Equation, Path with path data, and nested containers, each as a box with no baseline)."
+fix = "Put the item in a form the layout takes (or place it by its transform outside the container), or align the items start, center, end or stretch; the message names the node."
+
+[FLEX_WRAP_NO_WIDTH]
+severity = "warning"
+summary = "A flex container asks to wrap but states no size on its main axis (a row's width, a column's height) and is no container's item, so nothing gives it one: it sizes to its items and nothing wraps."
+fix = "Give the container a width (a row) or a height (a column) to wrap at, or make it an item of a container that sizes it; or drop wrap=True."
+
+[PACKAGE_CHANGED]
+severity = "error"
+summary = "The package file no longer holds the package the request names by hash (it was rebuilt or replaced after the request was written)."
+fix = "Send the request again with the hash of the package the file now holds, or build the scene again."
 
 [NARRATION_OVERLAP]
 severity = "error"

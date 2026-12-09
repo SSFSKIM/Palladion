@@ -10,7 +10,7 @@ import pytest
 
 from palladion.animation import SpringTo
 from palladion.layout import Flex
-from palladion.mobject import InWorld, VGroup, VMobject
+from palladion.mobject import Group, InWorld, VGroup, VMobject
 from palladion.theme import DOWN, LEFT, ORIGIN, RIGHT, UP
 from palladion.timeline import Scene
 
@@ -102,25 +102,41 @@ def test_the_scene_follows_families_changed_after_add() -> None:
 
 
 def test_a_spring_of_several_nodes_is_not_available_yet() -> None:
+    from palladion.timeline import Sequential
+
+    def compiled(m):
+        s = Scene()
+        s.add(m)
+        s.timeline = Sequential(SpringTo(m, (1, 0), stiffness=100, damping=20))  # written: no family walk
+        s.to_wire()
+
+    with pytest.raises(NotImplementedError, match="VGroup.*is not available yet"):
+        compiled(VGroup(tri("a"), tri("b")))
     a, b = tri("a"), tri("b")
-    with pytest.raises(NotImplementedError, match="VGroup is not available yet"):
-        SpringTo(VGroup(a, b), (1, 0), stiffness=100, damping=20)
     a.add(b)
     with pytest.raises(NotImplementedError, match="not available yet"):
-        SpringTo(a, (1, 0), stiffness=100, damping=20)
-    SpringTo(InWorld(tri(), tri()), (1, 0), stiffness=100, damping=20)  # an owner is one node
+        compiled(a)
+    compiled(InWorld(tri(), tri()))  # an owner is one node
+    with pytest.raises(TypeError, match="Mobject\\(node\\)"):
+        SpringTo(a.node, (1, 0), stiffness=100, damping=20)
 
 
 def test_a_spring_is_checked_again_when_the_family_has_grown() -> None:
     from palladion.timeline import Sequential
 
+    from palladion.ir.diagnostics import DiagnosticError
+
     a, b = tri("a"), tri("b")
     s = Scene()
     s.add(a, b)
-    s.timeline = Sequential(SpringTo(a, (1, 0), stiffness=100, damping=20))
+    spring = SpringTo(a, (1, 0), stiffness=100, damping=20)
     a.add(b)  # live: the spring would now leave b behind
+    s.timeline = Sequential(spring)
     with pytest.raises(NotImplementedError, match="not available yet"):
         s.to_wire()
+    # once the timeline has the family, a change of its members is refused at its line
+    with pytest.raises(DiagnosticError, match=r"BASE_EDIT_AFTER_TIMELINE.*FadeIn\(x\)"):
+        a.add(tri("c"))
 
 def boxes():
     from palladion.mobject import RecordedBoxes
@@ -186,13 +202,13 @@ def test_an_owner_reads_what_its_node_holds() -> None:
 def test_a_grouping_owner_reads_each_drawn_point_once() -> None:
     from palladion.plot import Axes
 
-    axis = Axes(tips=False).x_axis
-    base = axis.get_all_points()
+    axes = Axes(tips=False)
+    base = axes.get_all_points()
     deco = VMobject().set_points_as_corners([(5, 1, 0), (6, 1, 0), (6, 2, 0)])  # eight points
-    axis.line.add(deco)
-    pts = axis.get_all_points()
+    axes.x_axis.add(deco)
+    pts = axes.get_all_points()
     assert len(pts) == len(base) + 8
-    assert np.allclose(axis.get_center_of_mass(), np.concatenate([base, deco.points]).mean(axis=0))
+    assert np.allclose(axes.get_center_of_mass(), np.concatenate([base, deco.points]).mean(axis=0))
 
 
 @pytest.mark.parametrize("alias", ["direct", "wrapped", "doubly wrapped"])
@@ -214,9 +230,395 @@ def test_a_grouping_owner_reads_a_shared_node_through_its_rigid_owner(alias) -> 
     assert (outer.width, outer.height, outer.depth) == (inner.width, inner.height, inner.depth) == (1.0, 1.0, 0.0)
     assert len(outer.get_all_points()) == len(inner.get_all_points())
     outer.shift(UP)  # moves the shared path once, through its owner
-    assert np.allclose(outer.get_center(), (4.5, 1.5, 0)) and np.allclose(path.get_center(), (0.5, 0.5, 0))
+    assert np.allclose(outer.get_center(), (4.5, 1.5, 0)) and np.allclose(path.get_center(), (4.5, 1.5, 0))  # Z4: on screen
 
 
 def test_a_genuinely_empty_leaf_still_counts_as_manims_zero() -> None:
     a = tri().shift(3 * RIGHT)
     assert VGroup(a, VGroup()).width == 4.0  # Manim: the empty VGroup's extent is 0 at the origin
+
+
+def test_scene_remove_takes_handles_and_their_families_off_as_in_manim() -> None:
+    a, b, c, d = tri("a"), tri("b"), tri("c"), tri("d")
+    s = Scene()
+    s.add(a, VGroup(b, c), d)
+    s.remove(a)
+    assert keys(s.root) == ["b", "c", "d"] and a.node.parent is None
+    s.remove(c)  # a member of an added group: the group dissolves into the rest (Manim's restructure)
+    assert keys(s.root) == ["b", "d"] and c.node.parent is None
+    s.remove(tri("x"))  # not on the scene: nothing happens
+    assert keys(s.root) == ["b", "d"]
+
+
+def test_scene_replace_keeps_the_place_at_the_top_or_inside_a_group() -> None:
+    a, b, c, n, m = tri("a"), tri("b"), tri("c"), tri("n"), tri("m")
+    g = VGroup(b, c)
+    s = Scene()
+    s.add(a, g)
+    s.replace(a, n)
+    assert keys(s.root) == ["n", "b", "c"] and a.node.parent is None
+    s.replace(c, m)  # inside the group: the group itself changes, as in Manim
+    assert list(g) == [b, m] and keys(s.root) == ["n", "b", "m"]
+    with pytest.raises(ValueError, match="Could not find"):
+        s.replace(tri("x"), tri("y"))
+    with pytest.raises(ValueError, match="cannot be None"):
+        s.replace(n, None)
+
+
+def test_scene_clear_empties_the_root() -> None:
+    s = Scene()
+    s.add(tri("a"), VGroup(tri("b")))
+    assert s.clear() is s and keys(s.root) == []
+
+
+def test_an_unreferenced_owner_and_its_subtree_are_collected() -> None:
+    import gc
+    import weakref
+
+    a = tri("a")
+    w = InWorld(a, VGroup(tri("b")), key="w")
+    refs = [weakref.ref(x) for x in (w, w.node, a, a.node)]
+    del w, a
+    gc.collect()
+    assert all(r() is None for r in refs)
+
+
+def test_a_retained_member_reads_through_its_otherwise_unbound_owner() -> None:
+    import gc
+
+    a = tri("a")
+    InWorld(a).shift(3 * RIGHT)
+    gc.collect()
+    assert np.allclose(a.get_center(), (3.5, 0.5, 0))
+
+
+def test_scene_remove_keeps_an_owner_and_takes_the_member_out_of_it() -> None:
+    from palladion.layout import Flex
+
+    a, b, c, d = tri("a"), tri("b"), tri("c"), tri("d")
+    w, row = InWorld(a, b, key="w"), Flex(c, d, key="row")
+    s = Scene()
+    s.add(w, row)
+    s.remove(a, c)
+    assert keys(s.root) == ["w", "row"] and keys(w.node) == ["b"] and keys(row.node) == ["d"]
+    assert w.submobjects == [b] and a.node.parent is None and c.node.parent is None
+    s.to_wire()
+
+
+def test_a_refused_scene_remove_leaves_every_owner_whole() -> None:
+    from palladion.ir.diagnostics import DiagnosticError
+    from palladion.timeline import Sequential
+
+    a, x, b, y = tri("a"), tri("x"), tri("b"), tri("y")
+    w1, w2 = InWorld(a, x, key="w1"), InWorld(b, y, key="w2")
+    s = Scene()
+    s.add(w1, w2)
+    s.timeline = Sequential(w2.animate.shift(UP))
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
+        s.remove(a, b)  # w1's edit comes first and succeeds; w2's is refused
+    assert w1.submobjects == [a, x] and keys(w1.node) == ["a", "x"]
+    assert w2.submobjects == [b, y] and keys(w2.node) == ["b", "y"]
+    s.to_wire()
+
+
+def test_a_failed_scene_replace_changes_nothing() -> None:
+    a, b, x = tri("a"), tri("b"), tri("x")
+    g = VGroup(a, x)
+    s = Scene()
+    s.add(g)
+    Scene().add(b)  # b is on another scene
+    with pytest.raises(ValueError, match="on another scene"):
+        s.replace(a, b)
+    assert list(g) == [a, x] and keys(s.root) == ["a", "x"] and b.node.parent is not s.root
+    s.to_wire()
+
+
+def test_scene_remove_of_a_nested_owner_leaves_it_whole_and_reusable() -> None:
+    a, b = tri("a"), tri("b")
+    child = InWorld(a, b, key="child")
+    outer = InWorld(child, tri("c"), key="outer")
+    s = Scene()
+    s.add(outer)
+    s.remove(child)
+    assert keys(outer.node) == ["c"] and child.submobjects == [a, b] and keys(child.node) == ["a", "b"]
+    assert child.node.parent is None
+    again = Scene()
+    again.add(child)
+    assert keys(again.root) == ["child"]
+    s.to_wire()
+
+
+def test_scene_remove_through_an_alias_leaves_the_removed_branch_whole() -> None:
+    p = tri("p")
+    g = VGroup(p)
+    child = InWorld(g, key="child")
+    outer = InWorld(child, g, tri("c"), key="outer")
+    s = Scene()
+    s.add(outer)
+    s.remove(child)
+    assert list(g) == [p] and child.submobjects == [g] and keys(child.node) == ["p"]
+    assert keys(outer.node) == ["c"]
+    s.to_wire()
+
+
+class Watching(InWorld):
+    """An owner that records what `settle` tells it before the links change."""
+
+    def __init__(self, *children, key=None, refuse=False):
+        self.calls, self.undone, self.refuse = [], 0, refuse
+        super().__init__(*children, key=key)
+
+    def _members_moving(self, entering, leaving):
+        # The links are still the old tree's while the owner is asked.
+        assert all(h.node.parent is not self.node for h, _ in entering)
+        assert all(h.node.parent is self.node for h, _ in leaving)
+        self.calls.append(([(h.node.key, None if o is None else o.node.key) for h, o in entering],
+                           [(h.node.key, None if o is None else o.node.key) for h, o in leaving]))
+        if self.refuse:
+            raise ValueError(f"{self.node.key} refuses")
+
+        def undo():
+            self.undone += 1
+        return undo
+
+
+def test_an_owner_is_told_what_enters_and_leaves_through_a_nested_collection() -> None:
+    p = tri("p")
+    g = VGroup()
+    w = Watching(g, key="w")
+    w.calls.clear()
+    g.add(p)
+    assert w.calls == [([("p", None)], [])] and p.node.parent is w.node
+    g.remove(p)
+    assert w.calls[1:] == [([], [("p", None)])] and p.node.parent is None
+
+
+def test_a_node_moving_between_owners_names_where_it_comes_from_and_goes() -> None:
+    a = tri("a")
+    inner = Watching(a, key="in")
+    outer = Watching(inner, VGroup(a), key="out")  # a's node is the inner owner's
+    assert a.node.parent is inner.node
+    inner.calls.clear(), outer.calls.clear()
+    inner.remove(a)
+    assert inner.calls == [([], [("a", "out")])] and outer.calls == [([("a", "in")], [])]
+    assert a.node.parent is outer.node
+
+
+def test_a_reorder_tells_no_owner() -> None:
+    a, b = tri("a"), tri("b")
+    w = Watching(a, b, key="w")
+    w.calls.clear()
+    w.invert()
+    assert w.calls == [] and keys(w.node) == ["b", "a"]
+
+
+def test_a_refusing_owner_aborts_the_settlement_and_the_others_undo() -> None:
+    a = tri("a")
+    inner = Watching(a, key="in", refuse=False)
+    outer = Watching(inner, VGroup(a), key="out")
+    inner.refuse = True  # a would leave the inner owner for the outer one
+    with pytest.raises(ValueError, match="in refuses"):
+        inner.remove(a)
+    assert a.node.parent is inner.node and inner.submobjects == [a] and keys(inner.node) == ["a"]
+    assert outer.calls[-1] == ([("a", "in")], []) and outer.undone == 1  # outermost first
+
+
+def test_a_copied_owner_is_told_what_leaves_it() -> None:
+    p = tri("p")
+    g = VGroup(p)
+    w = Watching(g, key="w")
+    w2 = w.copy()
+    g2 = w2.submobjects[0]
+    p2 = g2.submobjects[0]
+    w2.calls.clear()
+    g2.remove(p2)  # a copy has its own identity, so its nodes carry no key
+    assert w2.calls == [([], [(None, None)])] and w2.node.children == [] and p2.node.parent is None
+    assert keys(w.node) == ["p"]
+
+
+def test_an_empty_owner_entering_is_the_handle_the_hook_receives() -> None:
+    g = Group()
+    w = Watching(g, key="w")
+    empty = InWorld(key="e")  # an empty owner: a falsy handle, whose truth must not be asked
+    w.calls.clear()
+    seen = []
+    w._members_moving = lambda entering, leaving: seen.extend(h for h, _ in entering)
+    g.add(empty)
+    assert seen == [empty] and empty.node.parent is w.node
+
+
+def test_a_loaded_owner_is_told_what_leaves_it() -> None:
+    import pickle
+
+    p = tri("p")
+    g = VGroup(p)
+    w = Watching(g, key="w")
+    w2 = pickle.loads(pickle.dumps(w))
+    g2 = w2.submobjects[0]
+    p2 = g2.submobjects[0]
+    w2.calls.clear()
+    g2.remove(p2)  # p2 is no longer reached: only the owner's record names it
+    assert w2.calls == [([], [("p", None)])] and p2.node.parent is None
+
+
+def test_a_member_of_an_owner_round_trips_through_pickle_alone() -> None:
+    import pickle
+
+    a = tri("a")
+    inner = InWorld(a, key="in")
+    InWorld(inner, key="out")  # inner's node now names an owner above it: a cycle in the graph
+    loaded = pickle.loads(pickle.dumps(inner))
+    assert loaded.submobjects[0].node.key == "a" and loaded.submobjects[0].node.parent is loaded.node
+    pair = pickle.loads(pickle.dumps((a, inner)))
+    assert pair[0] is pair[1].submobjects[0]
+
+
+def test_last_held_is_what_the_last_settlement_placed_not_the_pending_members() -> None:
+    from palladion.mobject.membership import last_held
+
+    a, b = tri("a"), tri("b")
+    g = VGroup(a)
+    w = InWorld(g, key="w")
+    assert last_held(w) == [a]
+    g._submobjects.append(b)  # not settled: the record stays as the last settlement left it
+    assert last_held(w) == [a]
+    g.add()  # a membership change settles
+    assert last_held(w) == [a, b]
+
+
+def test_members_now_reads_what_is_there_without_declaring() -> None:
+    """`members_now`: what a handle holds now; an equation is not declared, a selection
+    is not resolved, and a plain group answers its members."""
+    from palladion.mobject.membership import members_now
+    from palladion.mobject.typeset import using_measure_provider
+    from palladion.tex import MathTex
+    from palladion.tex.tests.conftest import FakeStructures
+
+    a, b = VMobject(), VMobject()
+    assert members_now(VGroup(a, b)) == [a, b]
+    with using_measure_provider(FakeStructures()) as fake:
+        eq = MathTex("x", "y")
+        sel = eq.select_tex("y")
+        assert members_now(eq) == [] and members_now(sel) == []
+        assert not eq.glyphs_declared and not sel.resolved and not fake.asked
+        glyphs = eq.declare_glyphs()
+        assert members_now(eq) == list(eq._parts) and members_now(eq[0]) == [glyphs[0]]
+        assert members_now(sel) == [] and not sel.resolved
+
+
+def test_adding_a_family_restructures_what_the_scene_holds_as_manims_add() -> None:
+    a, b, c = (VMobject().set_points_as_corners([ORIGIN, RIGHT]) for _ in range(3))
+    s = Scene()
+    s.add(a)
+    g = VGroup(a, b)
+    s.add(g)
+    g.remove(a)  # Manim now draws only b: the earlier standalone a went with g's family
+    s._hand_over()
+    assert s.root.children == [b.node]
+    h = VGroup(b, c)
+    s.add(h, a)  # a collection on the scene holding a new handle is dissolved into its others
+    s._hand_over()
+    assert s.root.children == [b.node, c.node, a.node]
+    g.add(a)  # g was dissolved: its later members are not the scene's
+    h.remove(b)
+    s._hand_over()
+    assert s.root.children == [c.node, a.node]
+
+
+def _path():
+    return VMobject().set_points_as_corners([ORIGIN, RIGHT])
+
+
+def test_an_item_assignment_into_submobjects_is_a_membership_change() -> None:
+    a, b, c = _path(), _path(), _path()
+    g = VGroup(a, b)
+    s = Scene()
+    s.add(g)
+    members = g.submobjects
+    members[0] = c
+    assert g.submobjects == [c, b] and members == [c, b]
+    assert id(g) not in a._parents and id(g) in c._parents
+    s._hand_over()
+    assert s.root.children == [c.node, b.node]
+    del g.submobjects[0]
+    g.submobjects += [a]
+    assert g.submobjects == [b, a]
+
+
+def test_an_append_into_an_owners_submobjects_reaches_its_node() -> None:
+    a, b = _path(), _path()
+    w = InWorld(a)
+    w.submobjects.append(b)
+    assert b.node.parent is w.node and w.node.children == [a.node, b.node]
+    w.submobjects.pop(0)
+    assert a.node.parent is None and w.node.children == [b.node]
+
+
+def test_a_refused_in_place_edit_changes_neither_the_handle_nor_the_list(monkeypatch) -> None:
+    from palladion.mobject import Group
+
+    a, b = _path(), _path()
+    g = VGroup(a)
+    members = g.submobjects
+    with pytest.raises(TypeError, match="Only values of type VMobject"):
+        members.append(Group())
+    assert members == [a] and g.submobjects == [a]
+    outer = InWorld(a)
+    with pytest.raises(ValueError, match="cycle"):
+        a.submobjects.append(outer)  # an owner may not hold itself
+    assert a.submobjects == [] and outer.submobjects == [a]
+
+    def guard(self):  # a refusal in the membership path (as the timeline's edit guard will be)
+        raise RuntimeError("refused")
+
+    monkeypatch.setattr(VGroup, "_members_changed", guard)
+    members = g.submobjects
+    with pytest.raises(RuntimeError, match="refused"):
+        members[0] = b
+    assert members == [a] and g.submobjects == [a] and id(g) not in b._parents
+
+
+def test_a_kept_reference_to_submobjects_reads_the_current_members() -> None:
+    # Manim's submobjects is one list: an edit through one reference shows in another.
+    import copy
+    import pickle
+
+    a, b, c = _path(), _path(), _path()
+    g = VGroup(a)
+    members = g.submobjects
+    g.submobjects.append(b)
+    members.append(c)
+    assert g.submobjects == [a, b, c] and members == [a, b, c] and members is g.submobjects
+    g.remove(b)
+    assert members == [a, c]  # a method's change too
+    k = g.copy()
+    assert k.submobjects is not members and members == [a, c] and len(k.submobjects) == 2
+    k.submobjects.append(_path())
+    assert members == [a, c] and len(k.submobjects) == 3
+    assert type(copy.copy(members)) is list and type(pickle.loads(pickle.dumps(g)).submobjects) is not list
+
+
+def test_an_indexed_read_of_submobjects_does_not_copy_the_members() -> None:
+    g = VGroup(*(_path() for _ in range(50)))
+    assert g.submobjects is g.submobjects  # one list per handle, not a copy per read
+
+
+def test_the_membership_hook_reads_the_members_it_settles() -> None:
+    # A subclass's hook reads `submobjects` as the new members; one it refuses leaves the
+    # view and the members as they were.
+    class One(VGroup):
+        def _members_changed(self) -> None:
+            if len(self.submobjects) > 1:
+                raise ValueError("one member")
+            super()._members_changed()
+
+    a, b = _path(), _path()
+    g = One(a)
+    members = g.submobjects
+    with pytest.raises(ValueError, match="one member"):
+        g.add(b)
+    assert g.submobjects == [a] and members == [a] and g._submobjects == [a] and id(g) not in b._parents
+    h = One()
+    with pytest.raises(ValueError, match="one member"):
+        h.add(a, b)  # the view is made inside the hook
+    assert h.submobjects == [] and h._submobjects == []

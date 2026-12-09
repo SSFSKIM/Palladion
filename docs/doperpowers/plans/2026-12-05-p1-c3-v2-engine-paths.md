@@ -9,10 +9,13 @@ When `V2` is on trunk, the path operations Manim's animations stand on exist in 
 ## Progress
 
 - [ ] M1 — trim, dash and the shape key in `cpp/curve`; then trim and dash wired through the evaluator on `V1`'s schema.
-  - [x] (2026-12-07) The curve half: `spline` (float64 curves, Manim's partial arithmetic, arc length), `trim`, `dash`, `shape_key`, with goldens of Manim 0.20.1 under `tests/parity`; reviewed at `high` and fixed. Its own pull request.
-  - [ ] The evaluator half (`path_ops`), on `V1`'s first milestone; built and tested on a branch over `V1`'s head, waiting for `V1`'s call-site change (the node and a tracked flag) and its CMake lines.
-- [ ] M2 — glyph nodes (its own pull request, slotted by `C1` around `K9.b`).
-- [ ] M3 — warp and morph, on `V1`'s reads, captures and expression paths; whole-branch review at `high`.
+  - [x] (2026-12-07) The curve half: `spline`, `trim`, `dash`, `shape_key`, with goldens of Manim 0.20.1. #39, landed.
+  - [ ] (2026-12-08) The evaluator half (`path_ops`): #61, review-clean at `high`, merged with the sixth landing at e043eeaa; accepted for the eighth.
+- [x] (2026-12-08) M2 — glyph nodes. #42, landed with `V1`'s #40.
+- [ ] M3 — warp and morph.
+  - [x] (2026-12-08) The curve half: Manim's `align_points`, the topology-aware rule on the registered fixture set, the warp with carried handles. #50, landed.
+  - [ ] (2026-12-08) The evaluator half (morph stage, `WarpClip`, their refusals), on `V1`'s `evaluate_in` and `NodeReach` (#64): review-converged on the pinned `high` rung; its pull request, stacked on #64, awaits its slot.
+- [ ] The glyph-choice member's binding half (`AD9`, agreed 2026-12-08), after `V1`'s `release`, support read and step clip.
 
 ## Plan of Work
 

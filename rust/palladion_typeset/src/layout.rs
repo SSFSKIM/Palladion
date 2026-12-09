@@ -22,6 +22,46 @@ fn typeset_leaf(leaf: &Leaf, wrap: Option<f32>) -> Result<Typeset, TsError> {
     }
 }
 
+/// Whether node `i`'s box takes the width of its content (see `fits` in `solve`).
+fn fits_content(nodes: &[Node], parent: Option<usize>, i: usize) -> bool {
+    use taffy::{AlignItemsKeyword as K, Display, FlexDirection, Position};
+    let s = &nodes[i].style;
+    // auto, and the keywords that have the width measured as auto does (`fit-content`
+    // without a limit, `min-content`, `max-content`); not a length, a percentage, a
+    // limited fit-content or `stretch`, which give or bound it; no width bound; no ratio
+    // that can carry a height or a height bound across to the width
+    let w = s.size.width.into_raw();
+    let measured = w.is_auto() || w.is_min_content() || w.is_max_content() || w.tag() == taffy::CompactLength::FIT_CONTENT_KEYWORD_TAG;
+    let height_set = !s.size.height.is_auto() || !s.min_size.height.is_auto() || !s.max_size.height.is_auto();
+    if !measured || !s.min_size.width.is_auto() || !s.max_size.width.is_auto() || (s.aspect_ratio.is_some() && height_set) {
+        return false;
+    }
+    let stretched = |a: Option<taffy::AlignItems>| a.is_none_or(|a| matches!(a.keyword, K::Normal | K::Stretch));
+    let auto_margin = s.margin.left.is_auto() || s.margin.right.is_auto();
+    if s.position == Position::Absolute {
+        return s.inset.left.is_auto() || s.inset.right.is_auto() || !stretched(s.justify_self);
+    }
+    let Some(p) = parent else { return false };
+    let ps = &nodes[p].style;
+    match ps.display {
+        Display::Flex => {
+            matches!(ps.flex_direction, FlexDirection::Column | FlexDirection::ColumnReverse)
+                && (auto_margin || !stretched(Some(s.align_self.unwrap_or(ps.align_items))))
+        }
+        Display::Grid => auto_margin || !stretched(Some(s.justify_self.unwrap_or(ps.justify_items))),
+        _ => false,
+    }
+}
+
+/// A leaf's content set at a wrap width, once per key.
+fn set_leaf(measured: &mut HashMap<Key, Typeset>, index: usize, leaf: &Leaf, wrap: Option<f32>) -> Result<Key, TsError> {
+    let key = (index, wrap.map(f32::to_bits));
+    if !measured.contains_key(&key) {
+        measured.insert(key, typeset_leaf(leaf, wrap)?);
+    }
+    Ok(key)
+}
+
 /// A leaf's content set at the base em, magnified to `s` em of the tree: every length
 /// times `s` in f32, which is what Y6 promises a scaled leaf is.
 fn magnify(ts: &mut Typeset, s: f32) {
@@ -36,6 +76,7 @@ fn magnify(ts: &mut Typeset, s: f32) {
         }
     }
 }
+
 
 /// A wrap width of the tree in a leaf's own em; a width that overflows there (a tiny
 /// scale) does not bound the leaf, which is set unwrapped.
@@ -117,8 +158,15 @@ pub(crate) fn solve(nodes: &[LayoutNode]) -> Result<Vec<(LayoutBox, Option<Types
         hidden[i] = style.display == taffy::Display::None || n.parent.is_some_and(|p| hidden[p]);
         let mut t = Node::new(style);
         t.children = children[i].iter().map(|&k| NodeId::from(k)).collect();
+        t.measured = n.leaf.is_some() || n.baseline.is_some();
         tnodes.push(t);
     }
+    // A text leaf whose box takes the width of its content (CSS's fit-content): its width
+    // is not stated or bounded, and nothing stretches it: the cross axis of a column flex
+    // that does not stretch it, a grid area that does not stretch it, or an absolute box
+    // with a free side. Elsewhere its box's width is given, and the final setting breaks
+    // at that width.
+    let fits: Vec<bool> = (0..nodes.len()).map(|i| fits_content(&tnodes, nodes[i].parent, i)).collect();
     // Measured leaves, by node and wrap width; the first error stops the layout.
     let mut measured: HashMap<Key, Typeset> = HashMap::new();
     let mut error: Option<TsError> = None;
@@ -155,23 +203,48 @@ pub(crate) fn solve(nodes: &[LayoutNode]) -> Result<Vec<(LayoutBox, Option<Types
                         AvailableSpace::MaxContent => None,
                     },
                 };
-                let key = (index, wrap.map(f32::to_bits));
-                if !measured.contains_key(&key) {
-                    match typeset_leaf(leaf, wrap) {
-                        Ok(ts) => {
-                            measured.insert(key, ts);
-                        }
-                        Err(e) => {
-                            error = Some(e);
-                            return Size::ZERO;
+                let mut key = match set_leaf(&mut measured, index, leaf, wrap) {
+                    Ok(k) => k,
+                    Err(e) => {
+                        error = Some(e);
+                        return Size::ZERO;
+                    }
+                };
+                // A box that takes the width of its content (`fits`), when that width is not
+                // given, is as wide as the content reported here, and the final setting
+                // below breaks the text at that width. When the content set at the wrap
+                // comes out wider (an unbreakable piece overflows it, or the
+                // min-content probe's wrap of 0), those are not the breaks the final setting
+                // makes: CSS's fit-content box is max(min-content, available) wide and
+                // breaks at that width. So the text is set once more at its own width, and
+                // the size reported is that one setting's, as wide as its wrap. The second
+                // setting is not repeated, whatever width its content comes out at.
+                let mut reported = None;
+                if let (None, Some(w), true) = (known.width, wrap, fits[index]) {
+                    let own = measured[&key].content.width;
+                    if own > w && own <= w + crate::text::wrap_slack(w) {
+                        // within the slack the wrap gives every line: the box keeps the wrap's
+                        // width, so the final pass makes this same setting
+                        reported = Some(w);
+                    } else if own > w {
+                        reported = Some(own);
+                        match set_leaf(&mut measured, index, leaf, Some(own)) {
+                            Ok(k) => key = k,
+                            Err(e) => {
+                                error = Some(e);
+                                return Size::ZERO;
+                            }
                         }
                     }
                 }
                 let c = &measured[&key].content;
+                // the box is as wide as the wrap the second setting was made at, so that the
+                // final setting, made at the box's width, is that setting
+                let cw = reported.unwrap_or(c.width);
                 // the content as it will be set: magnified when the leaf has a scale
                 let (w, h, d) = match node.scale {
-                    Some(s) => (finite(c.width * s), finite(c.height * s), finite(c.depth * s)),
-                    None => (c.width, c.height, c.depth),
+                    Some(s) => (finite(cw * s), finite(c.height * s), finite(c.depth * s)),
+                    None => (cw, c.height, c.depth),
                 };
                 baseline = Some(h);
                 let hd = if node.scale.is_some() { finite(h + d) } else { h + d };
@@ -215,11 +288,8 @@ pub(crate) fn solve(nodes: &[LayoutNode]) -> Result<Vec<(LayoutBox, Option<Types
                     Leaf::Math(_) => None,
                     Leaf::Text(_) => own_em(l.content_box_width(), n.scale),
                 };
-                let key = (i, wrap.map(f32::to_bits));
-                let mut ts = match measured.remove(&key) {
-                    Some(ts) => ts,
-                    None => typeset_leaf(leaf, wrap)?,
-                };
+                let key = set_leaf(&mut measured, i, leaf, wrap)?;
+                let mut ts = measured.remove(&key).expect("set just above");
                 if let Some(s) = n.scale {
                     magnify(&mut ts, s);
                 }

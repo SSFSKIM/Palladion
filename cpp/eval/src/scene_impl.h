@@ -2,16 +2,22 @@
 // evaluation (scene.cpp) and snapshot realization (frame_snapshot.cpp).
 #pragma once
 #include <array>
+#include <atomic>
 #include <cstdint>
+#include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <utility>
 #include <vector>
 
+#include "palladion/eval/captures.h"
 #include "palladion/eval/expr_graph.h"
+#include "palladion/eval/expr_path.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/morph_bake.h"
@@ -32,45 +38,84 @@ struct ValueSource {
   Vec4 values{};
   std::shared_ptr<const Program> program;  // set when the value varies with time or reads
   bool reads = false;                      // it reads another node (C3 AD6)
+  bool time = false;  // it reads time, itself or through a read (facts_through_reads): it varies (K1.e)
 };
 
-/// A clip's start and end values, computed once when first asked: for a clip whose
-/// values read another node, which only the evaluator can take at its instants.
-/// Computing them never re-enters this flag: end_of runs only steps strictly before
-/// the clip's own in the order, and its predecessor clips on the same track, and
-/// read_graph (reads.cpp) refuses at creation, as EXPR_READ_CYCLE, any reads that
-/// would make a step wait on itself, so every such chain ends.
-struct LazyEnds {
-  std::once_flag once;
+/// What the evaluator computes once per clip, when first asked (captures.h): a
+/// clip's start and end values where they read another node, and its captures.
+/// Computing one never re-enters its flag: ClipGraph::check (captures.cpp) refuses
+/// at creation, as EXPR_READ_CYCLE, computations that need one another.
+struct ClipMemo {
+  std::once_flag start_once, end_once, capture_once;
+  std::atomic<bool> made[3] = {false, false, false};  // by Memo::Kind: computed
   Vec4 start{}, end{};
+  std::vector<double> captured;  // parallel to the clip's captured reads (ClipGraph::Clip)
+  // A WarpClip: the geometry at its start (local units) and the node's transform
+  // into its embedding then; its geometry after it.
+  std::shared_ptr<const EvaluatedPath> warp_start, warp_end;
+  Mat4 warp_frame{};
+  // A WarpClip whose map is fixed over the clip (ClipEval::warp_fixed): its one
+  // realization, made from the captures alone (fixed_warp).
+  std::once_flag fixed_once;
+  std::shared_ptr<const EvaluatedPath> warp_fixed;
+};
+
+struct ClipEval;
+/// The clips an evaluation leaves out (captures.h): none for a frame (state 3);
+/// for a computation at `before`, the clips that start then, zero-length steps
+/// included when `steps` is set (state 1), else those of positive length (state
+/// 2); and the reading clip `self`.
+struct Activation {
+  std::int64_t before = std::numeric_limits<std::int64_t>::min();
+  const ClipEval* self = nullptr;
+  bool steps = false;
+  bool leaves_out(const ClipEval& c) const;
 };
 
 struct ClipEval {
   std::int64_t start = 0, end = 0;  // Flicks, half-open
   bool absolute = true;
+  bool released = false;  // Clip.release: absent from its end (ClipIndex)
+  std::int32_t equal_step = -1;  // equal_steps.h: equal steps share an id (ClipIndex)
   S::ClipContent kind = S::ClipContent::NONE;
   // Tween
   bool from_current = false;
   ValueSource from, to;
   std::shared_ptr<const Program> rate;  // null: linear progress
-  // ExprClip: Param 0 = clip-local seconds
+  // ExprClip: Param 0 = clip-local seconds. ProgressClip: Param 0 = progress, then
+  // the current value's components. WarpClip (its map): progress, x, y (C3 AD7, AD8).
   std::shared_ptr<const Program> expr;
+  bool smooth_handles = false;  // WarpClip
+  // WarpClip: its map reads neither its progress, time nor a live read, so it gives the
+  // same points at every instant of the clip: realized once (fixed_warp).
+  bool warp_fixed = false;
   // Spring
   const S::BakedTrackData* baked = nullptr;
-  // Fixed for the evaluator: a from_current() Tween's start, and every clip's end value;
-  // or, when `lazy` is set, the evaluator's to compute (SceneEvaluator::Impl::end_of).
+  // Fixed for the evaluator: the start of a clip that starts from the current value,
+  // and every clip's end value; or, when `memo` is set, the evaluator's to compute
+  // (SceneEvaluator::Impl::start_of, end_of), with the clip's captures.
   Vec4 start_value{}, end_value{};
-  bool reads = false;            // its own values read another node
-  std::int32_t pred = -1;        // the clip a from_current() start reads, or -1 for the base
-  std::shared_ptr<LazyEnds> lazy;
+  bool reads = false;            // its own values read another node, live or captured
+  bool starts_current = false;   // it starts from the current value (has a start)
+  std::int32_t pred = -1;        // the clip that start is the end of, or -1 for the base
+  std::shared_ptr<ClipMemo> memo;
+  /// Its value holds while it runs (K1.e): a ProgressClip that reads neither time,
+  /// its progress nor its elapsed time (progress_clip_varies). Every other running
+  /// clip varies: a Tween, an ExprClip, a Spring's bake, a warp; a StepClip, when
+  /// it comes, holds.
+  bool holds = false;
 };
+
+inline bool Activation::leaves_out(const ClipEval& c) const {
+  return &c == self || (c.start == before && (steps || c.end > c.start));
+}
 
 struct TrackEval {
   std::uint32_t node = 0;
-  std::size_t step = 0;  // its property's step in SceneEvaluator::Impl::order
   S::PropertyId property = S::PropertyId::Translation;
   std::uint32_t components = 0;
   std::vector<ClipEval> clips;
+  ClipIndex index;  // of `clips`
 };
 
 /// An ExprIR surface as a kernel resource (snapshot.fbs KernelGeometry).
@@ -108,6 +153,7 @@ struct NodePrep {
   // per tolerance, in `samplings`.
   std::shared_ptr<const Program> curve;
   bool curve_varies = false;
+  bool curve_time = false;  // it reads time, itself or through a read (K1.e)
   double t_min = 0, t_max = 0;
   struct Sampling {
     std::shared_ptr<const EvaluatedPath> path;
@@ -118,9 +164,14 @@ struct NodePrep {
     std::map<int, Sampling> by_exponent;  // tolerance 2^exponent
   };
   std::shared_ptr<Samplings> samplings;
+  // An ExprPath (expr_path.h): realized into `geometry` once when `per_instant` is
+  // not set, else at each instant in run_geometry.
+  ExprPathPrep expr_path;
+  bool expr_path_time = false;  // its points read time, themselves or through a read (K1.e)
   // A ParametricSurface: its kernel, and its points over (u, v) for its bounds.
   std::shared_ptr<const Program> surface;
   bool surface_varies = false;
+  bool surface_time = false;  // it reads time, itself or through a read (K1.e)
   KernelInfo kernel;
 
   // C3 V2's path operations (path_ops.h), morph (morph_bake.h) and glyph item
@@ -132,6 +183,10 @@ struct NodePrep {
   GlyphPrep glyph_prep;
 
   S::FillRule fill_rule = S::FillRule::NonZero;
+  // A Path2D's stroke style (package.fbs Path2D); every other 2D draw strokes with the defaults.
+  S::LineJoin join = S::LineJoin::Miter;
+  S::LineCap cap = S::LineCap::Butt;
+  double miter_limit = 4.0;
   bool double_sided = false;
   S::Projection projection = S::Projection::Perspective;
   S::LightKind light = S::LightKind::Directional;
@@ -168,23 +223,144 @@ struct SceneEvaluator::Impl {
     S::ReadChannel channel = S::ReadChannel::Property;
     S::PropertyId property = S::PropertyId::Translation;
     std::uint32_t component = 0;
+    bool captured = false;  // read only by captures, at clip starts: never taken in a frame
   };
   std::vector<EvalStep> order;
   std::vector<ReadEntry> read_entries;
   std::map<std::pair<std::uint32_t, S::ReadChannel>, std::vector<std::uint32_t>> read_boxes;
   std::vector<std::vector<std::uint32_t>> children;
 
-  EvaluatedScene evaluate(std::int64_t t) const;
-  /// The scene at `t` with only the first `stop` steps of `order` run.
-  EvaluatedScene run(std::int64_t t, std::size_t stop) const;
+  // Captures (captures.h): the clips with the read graph's steps, and each of its
+  // steps' position in `order` (-1 for a property step evaluation drops). Set when
+  // the package has reads or a Geometry track.
+  std::optional<ClipGraph> clip_graph;
+  std::vector<std::int32_t> order_of;
+  // Scenes the computations of captures.h run their steps in, reused: a free one
+  // has every node blank and no read taken.
+  struct Scratch {
+    std::mutex mutex;
+    std::vector<std::unique_ptr<EvaluatedScene>> free;
+    std::vector<std::vector<char>> free_done;  // SharedState::done tables, all zero
+  };
+  mutable Scratch scratch;
+  // An instant's state (1 or 2: `steps`) that computations independent of their
+  // reader read, by (Flicks, steps): evaluated once for them, each running the steps
+  // it needs that no earlier one ran. The few latest used are kept (in_state).
+  struct SharedState {
+    std::mutex mutex;
+    std::unique_ptr<EvaluatedScene> scene;  // a scratch scene, back to `scratch` when dropped
+    // By index in `order`, whether it ran here; and those that did, to clear it
+    // (as few as a computation runs) before it goes back to `scratch`.
+    std::vector<char> done;
+    std::vector<std::uint32_t> ran;
+    std::set<std::shared_ptr<const ClipGraph::Walk>> complete;  // walks already run whole
+  };
+  struct SharedStates {
+    std::mutex mutex;
+    std::vector<std::pair<std::pair<std::int64_t, bool>, std::shared_ptr<SharedState>>> kept;  // latest first
+  };
+  mutable SharedStates states;
+
+  /// Every step at `t`, the clips `activation` leaves out left out (none for a frame).
+  EvaluatedScene evaluate(std::int64_t t, const Activation& activation = {}) const;
+
+  // The static path (K1.e, static_path.cpp): the steps of `order` that may vary
+  // within a frame, found at creation; `off` when a later shutter step cannot start
+  // from the first step's scene.
+  struct StaticPlan {
+    bool off = false;
+    std::vector<std::uint32_t> maybe;  // positions in `order`, ascending
+    struct Track {                     // parallel to `tracks`
+      std::vector<std::int64_t> bounds;                            // clip starts and ends, sorted, unique
+      std::vector<std::pair<std::int64_t, std::int64_t>> moving;  // [start, end) a moving clip runs, merged
+    };
+    std::vector<Track> tracks;
+  };
+  StaticPlan static_plan;
+  void plan_static_path();
+  /// The steps of `order` whose values change between instants t0 and t1 of one
+  /// frame (ascending): those whose own inputs change, and those that wait on one.
+  /// Not for a plan that is off.
+  std::vector<std::uint32_t> varying_steps(std::int64_t t0, std::int64_t t1) const;
+  /// The scene at each of a frame's shutter step `times`: the first in full, each
+  /// later one a copy of it with the varying steps run again; the first alone when
+  /// no step varies (the others would equal it). Each in full when the plan is off.
+  void evaluate_steps(std::span<const std::int64_t> times, std::vector<EvaluatedScene>& out) const;
+  /// A scene with every node blank and no read taken, for `run_step`.
+  EvaluatedScene blank_scene(std::int64_t t) const;
+  /// Runs step `s` of `order` at `t` in `scene`, the clips `activation` leaves out left out.
+  void run_step(EvaluatedScene& scene, std::size_t s, std::int64_t t, const Activation& activation) const;
+  /// Node i's geometry and bounds at `t`; its trim and dash only when `ops` is set.
+  void run_geometry(EvaluatedScene& scene, std::uint32_t i, std::int64_t t, const Activation& activation,
+                    bool ops) const;
   /// Takes the values of the reads `step` waits for into `scene`.
   void take_reads(const EvalStep& step, EvaluatedScene& scene) const;
-  /// The read values at `t` that step `step` of `order` takes.
-  std::vector<double> reads_before(std::int64_t t, std::size_t step) const;
-  /// A clip's start (from the current value) and end values, lazy ones computed once.
+  void take_reads(std::span<const std::uint32_t> reads, EvaluatedScene& scene) const;
+
+  // captures.cpp: what a clip computes once (captures.h).
+  /// A clip's start (from the current value) and end values.
   const Vec4& start_of(const TrackEval& tr, const ClipEval& c) const;
   const Vec4& end_of(const TrackEval& tr, const ClipEval& c) const;
+  /// A clip's captured read values, parallel to its ClipGraph::Clip::captured.
+  const ClipMemo& captures_of(const TrackEval& tr, const ClipEval& c) const;
+  /// A clip's captured reads (Composition.reads indices), empty when it has none.
+  const std::vector<std::uint32_t>& captured_reads(const TrackEval& tr, const ClipEval& c) const;
+  /// Takes into `scene` the live reads of clip `c` of `tr`, or of its base when `c`
+  /// is null: the reads of the value in force (ClipGraph::in_force).
+  void take_in_force(const TrackEval& tr, const ClipEval* c, EvaluatedScene& scene) const;
+  /// A WarpClip's geometry at `t` inside its span, its live reads taken into `scene`; and after it.
+  std::shared_ptr<const EvaluatedPath> warp_at(const TrackEval& tr, const ClipEval& c, std::int64_t t,
+                                               EvaluatedScene& scene) const;
+  std::shared_ptr<const EvaluatedPath> warp_end(const TrackEval& tr, const ClipEval& c) const;
+  /// A fixed-map warp's points (ClipEval::warp_fixed): one path for the clip and its
+  /// hold, from its captures, with no evaluation of the scene at another instant.
+  std::shared_ptr<const EvaluatedPath> fixed_warp(const TrackEval& tr, const ClipEval& c) const;
+  /// Computes `m` if it is not yet, and first everything it needs (not recursively).
+  void ensure(const Memo& m) const;
+  bool made(const Memo& m) const;
+  void make(const Memo& m) const;  // `m`, its needs made
+  void make_start(const TrackEval& tr, const ClipEval& c) const;
+  void make_end(const TrackEval& tr, const ClipEval& c) const;
+  void make_captures(const TrackEval& tr, const ClipEval& c) const;
+  void make_warp_end(const TrackEval& tr, const ClipEval& c) const;
+  /// A shared state dropped from `states`: its scene back to `scratch` when no
+  /// computation still holds it.
+  void recycle(std::shared_ptr<SharedState> st) const;
+  /// Runs computation `kind` of clip `c`: what it needs first, then its steps in
+  /// its state (a shared one when `share` allows), and `take` on that scene.
+  void in_state(const TrackEval& tr, const ClipEval& c, Memo::Kind kind, bool share,
+                const std::function<void(EvaluatedScene&, const Activation&)>& take) const;
+  Memo memo_of(const TrackEval& tr, const ClipEval& c, Memo::Kind kind) const;
 };
+
+/// A clip's captured values written over its captured reads in `reads` for the
+/// lifetime of this object, then the values there before restored.
+class CapturesIn {
+ public:
+  CapturesIn(const SceneEvaluator::Impl& e, const TrackEval& tr, const ClipEval& c, std::span<double> reads);
+  ~CapturesIn();
+  CapturesIn(const CapturesIn&) = delete;
+  CapturesIn& operator=(const CapturesIn&) = delete;
+
+ private:
+  std::span<double> reads_;
+  const std::vector<std::uint32_t>* captured_;
+  std::vector<double> saved_;
+};
+
+/// A clip's end value (bake.h's rule) from the value it starts from, with `reads`
+/// (its captures in place) at its end (scene.cpp).
+void end_value_of(const TrackEval& tr, const ClipEval& ce, const Vec4& start_value, std::span<const double> inputs,
+                  std::span<const double> reads, Vec4& out);
+/// A ValueSource at `t` (Flicks), with the scene's read values (scene.cpp).
+void read(const ValueSource& v, std::int64_t t, std::span<const double> inputs, std::span<const double> reads,
+          std::uint32_t components, Vec4& out);
+
+/// Whether SceneEvaluator::snapshot takes the static path (K1.e, on by default) or the
+/// reference path: every shutter step evaluated in full and the overlay's steps
+/// compared by canonical encoding, as before it. The same bytes and diagnostics
+/// either way; for tests (static_path_test.cpp), which compare the two.
+void set_static_path(bool on);
 
 /// The 2D affine [a b c d e f] of a world matrix's x and y (z dropped).
 std::array<double, 6> affine2(const Mat4& m);

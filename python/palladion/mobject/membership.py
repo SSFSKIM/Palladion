@@ -21,12 +21,264 @@ changed in, and it is validated whole before any link changes.
   refused, naming it: the author removes it there first.
 
 Nothing reads a node's parent to decide this; hooks that do (a typeset node asks
-whether a layout places it) run after the settlement.
+whether a layout places it) run after the settlement. Before any link changes, each
+owner whose direct children change is told what enters and leaves it, and from or to
+where (`Owner._members_moving`): an owner that keeps its members where they were drawn
+converts them then, and may refuse the settlement.
+
+**Every change settles.** A handle knows the handles whose members it is (`_parents`),
+so a change of any handle's members settles the owners above it at once (`follow`):
+the tree always stands as the rule places it, and a node's parent is its owner. Reads
+and edits go through that chain in scene coordinates (`to_scene`): a member's own
+points are in its owner's coordinates, and each owner maps its members' through one
+method, `Owner._member_groups`.
 """
 
 from __future__ import annotations
 
+import weakref
+
+import numpy as np
+
 from palladion.core import Node
+
+# An owner's node names its owner, so the chain of owners above a handle is its node's
+# parents. The link is part of the node and handle graph (a node and its owner hold each
+# other): an owner lives exactly as long as something reaches it, a member that is still
+# held included, and an unreferenced owner and its subtree are collected together.
+_OWNER = "_palladion_owner"
+
+
+def register_owner(owner) -> None:
+    setattr(owner.node, _OWNER, owner)
+
+
+def owner_of(handle):
+    """The owner whose node holds `handle`'s node, or None (on the scene's root, or not
+    placed). It agrees with `held`: both are the rule `settle` places nodes by."""
+    n = handle.node
+    p = None if n is None else n.parent
+    return None if p is None else getattr(p, _OWNER, None)
+
+
+def member_read(handle) -> None:
+    """Asks each owner up the chain above `handle` whether its member may be read now
+    (`Owner._member_read`), before the member's own geometry is evaluated."""
+    h = handle
+    while (o := owner_of(h)) is not None:
+        o._member_read(h)
+        h = o
+
+
+def to_scene(handle, groups: list) -> list:
+    """`handle`'s own point groups, in its owner's coordinates, mapped up the chain of
+    owners above it to the scene's."""
+    h = handle
+    while (o := owner_of(h)) is not None:
+        groups = o._member_groups(h, groups)
+        h = o
+    return groups
+
+
+_PROBE = np.vstack([np.zeros(3), np.identity(3)])
+
+
+def scene_affine(handle):
+    """`(A, b)` with `x_scene = A x + b` for `handle`'s own coordinates (`b` may hold
+    expressions), read through the same chain as every read; None when no owner holds it."""
+    if owner_of(handle) is None:
+        return None
+    from .frame import add
+
+    (a, off), = to_scene(handle, [(_PROBE.copy(), (None, None, None))])
+    return (a[1:] - a[0]).T, [a[0][i] if off[i] is None else add(off[i], a[0][i]) for i in range(3)]
+
+
+def scene_linear(handle):
+    """The linear part of the chain above `handle` (each owner's `_member_linear`), or
+    None when no owner holds it: what a vector needs, so a shift of a member of a layout
+    still open moves it from its slot."""
+    A, h = None, handle
+    while (o := owner_of(h)) is not None:
+        M = o._member_linear(h)
+        A = M if A is None else M @ A
+        h = o
+    return A
+
+
+def _targets(h) -> list:
+    """The handles whose own geometry places what `h` draws: a grouping owner keeps its
+    node at the identity, so its members' coordinates are its parent's."""
+    if h._owns_members() and not h.RIGID:
+        return [t for m in held(h) for t in _targets(m)]
+    return [h]
+
+
+def _placing_owner(h):
+    """The nearest owner above `h` that places it: grouping owners hold no transform."""
+    o = owner_of(h)
+    while o is not None and not o.RIGID:
+        o = owner_of(o)
+    return o
+
+
+def add_as_drawn(collection, *mobjects):
+    """`collection.add(*mobjects)`, keeping each added piece where it reads in the scene
+    now, whatever owner it lands under: for a piece built from scene reads (a highlighted
+    cell, a replaced label). A plain add into an in-world plane places in the plane's
+    frame; this maps each handle whose owner changed by the inverse of its new owners'
+    affine composed with its old. An owner that `KEEPS_MEMBERS_PLACED` converts in its own
+    hook and is left to. Refused where the map has no form (a collapsed or varying owner
+    chain, a layout container) or its result does (a piece drawn flat off its in-world
+    plane, a node transform that cannot hold it); a refusal leaves the scene graph and
+    every piece exactly as they were."""
+    from collections.abc import Iterable
+
+    from .collection import VDict
+    from .embed import _card_above, refuse_off_plane
+    from .handle import Mobject
+    from .owner import LayoutOwner
+    from .values import as_point, fold, is_expr
+
+    if isinstance(collection, VDict):  # its add takes a mapping or (key, value) pairs: the values are added
+        args = [dict(m) for m in mobjects]
+        pieces = [v for m in args for v in m.values() if isinstance(v, Mobject)]
+    else:  # a list among the pieces is taken as the collection's add takes it (VGroup's flattens one)
+        args = [m if isinstance(m, Mobject) or not isinstance(m, Iterable) else list(m) for m in mobjects]
+        pieces = [x for m in args for x in (m if isinstance(m, list) else [m]) if isinstance(x, Mobject)]
+    family = [h for h in reachable(pieces) if h.node is not None]
+    cards = {id(h): _card_above(h.node) for h in family}
+    handles = [t for h in family for t in _targets(h)]
+    handles = list({id(h): h for h in handles}.values())
+    before = {}
+    for h in handles:
+        try:  # read only if its placing owner changes: a layout's item may not be read now
+            old, err = scene_affine(h), None
+        except Exception as e:
+            old, err = None, e
+        before[id(h)] = (_placing_owner(h), old, err)
+    undo = _Undo(collection, pieces)
+    try:
+        collection.add(*args)
+        edits = []
+        for h in handles:
+            old_owner, old, err = before[id(h)]
+            new_owner = _placing_owner(h)
+            if new_owner is old_owner:
+                continue
+            if any(getattr(o, "KEEPS_MEMBERS_PLACED", False) for o in (old_owner, new_owner)):  # the hook converts (#62)
+                continue
+            if isinstance(new_owner, LayoutOwner):
+                raise TypeError(f"add_as_drawn: {h!r} would be an item of a layout container, which places its items "
+                                "at build: add it to a collection outside the layout")
+            if err is not None:
+                raise err
+            new = scene_affine(h)
+            S, s = old if old is not None else (np.identity(3), [0.0, 0.0, 0.0])
+            D, d = new if new is not None else (np.identity(3), [0.0, 0.0, 0.0])
+            off = [fold(v) for v in (*s, *d)]
+            if any(is_expr(v) for v in off):
+                raise ValueError(f"add_as_drawn: the owners above {h!r} place it by a value that varies; its place "
+                                 "in their frame has no number: build it in their frame and add it with add()")
+            sv = np.linalg.svd(D, compute_uv=False)
+            if not sv[0] > 0 or sv[-1] <= 1e-12 * sv[0]:
+                raise ValueError(f"add_as_drawn: an owner above {h!r} is collapsed (a zero scale): nothing maps back "
+                                 "into its frame")
+            Di = np.linalg.inv(D)
+            edits.append((h, Di @ S, Di @ (np.array(off[:3], float) - np.array(off[3:], float))))
+        for h, L, t in edits:
+            if not np.array_equal(L, np.identity(3)):
+                h._affine_own(lambda p, L=L: p @ L.T, L, np.zeros(3))
+            if np.any(t != 0):
+                h._shift_own(as_point(t))
+        # The result, as the hand-over will check it: what was mapped, and all the pieces
+        # hold that a new plane now draws.
+        checked = [h for h, _, _ in edits] + [h for h in family if _card_above(h.node) is not cards[id(h)]]
+        for h in {id(h): h for h in checked}.values():
+            try:
+                refuse_off_plane(h)
+            except ValueError as e:
+                raise ValueError(f"add_as_drawn: {e}") from None
+    except BaseException:
+        undo.restore()
+        raise
+    return collection
+
+
+class _Undo:
+    """What an add and the conversions after it may change, kept to put back whole: each
+    handle's state at or above the collection and in the pieces' families, and each node
+    in the trees their nodes are in (parent, children, properties)."""
+
+    def __init__(self, collection, pieces) -> None:
+        handles, stack = {}, [collection, *reachable(pieces), *reachable([collection])]
+        while stack:  # the handles whose members the collection is, as `follow` walks them
+            h = stack.pop()
+            if id(h) not in handles:
+                handles[id(h)] = h
+                stack.extend(p for ref in h._parents.values() if (p := ref()) is not None)
+        self.handles = [(h, {k: _kept(v) for k, v in vars(h).items() if k != "_members_view"})
+                        for h in handles.values()]
+        tops = {id(t): t for h in handles.values() if h.node is not None for t in [_top(h.node)]}
+        nodes, stack = [], list(tops.values())
+        while stack:
+            n = stack.pop()
+            nodes.append(n)
+            stack.extend(n.children)
+        self.nodes = [(n, list(n.children), dict(n._props), dict(vars(n))) for n in nodes]
+
+    def restore(self) -> None:
+        for n, children, props, state in self.nodes:
+            n.__dict__.update(state)  # its parent, and what was reassigned since
+            n.children[:] = children  # what was edited in place
+            n._props.clear()
+            n._props.update(props)
+        for h, state in self.handles:
+            view = h.__dict__.get("_members_view")
+            h.__dict__.clear()  # what a conversion set (a typeset's centring) goes too
+            h.__dict__.update(state)
+            if view is not None:
+                h._members_view = view
+                h._sync_members_view()
+
+
+def _kept(v):
+    """`v` apart from later in-place edits: an array, list or dict is copied (shallowly)."""
+    if isinstance(v, np.ndarray):
+        return v.copy()
+    if type(v) in (list, dict):
+        return type(v)(v)
+    return v
+
+
+def link(parent, old: list, new: list) -> None:
+    """Records `parent` among the parents of its new members and drops it from the
+    members it no longer has."""
+    keep = {id(m) for m in new}
+    for m in old:
+        if id(m) not in keep:
+            m._parents.pop(id(parent), None)
+    for m in new:
+        m._parents[id(parent)] = weakref.ref(parent)
+
+
+def follow(handle) -> None:
+    """Settles every owner at or above `handle` (through the handles whose members it
+    is), after its members changed."""
+    found, seen, stack = [], set(), [handle]
+    while stack:
+        h = stack.pop()
+        if id(h) in seen:
+            continue
+        seen.add(id(h))
+        if h._owns_members():
+            found.append(h)
+        for ref in list(h._parents.values()):
+            p = ref()
+            if p is not None and any(m is h for m in p._submobjects):
+                stack.append(p)
+    if found:
+        settle(found, what=type(handle).__name__)
 
 
 def _label(n: Node) -> str:
@@ -41,6 +293,16 @@ def _top(n: Node) -> Node:
     while n.parent is not None:
         n = n.parent
     return n
+
+
+def members_now(handle) -> list:
+    """The members `handle` holds now, without declaring or resolving anything: a lazy
+    equation answers what was added to it (its glyphs once declared), a lazy selection
+    answers none. `submobjects`, indexing, `len` and iteration may declare (an equation
+    asks its typeset provider there); this never does."""
+    if handle.__dict__.get("_lazy"):
+        return []
+    return list(handle._submobjects)  # the kernel's list (a resolved selection's own, read without resolving)
 
 
 def reachable(handles) -> list:
@@ -116,6 +378,13 @@ def held(owner) -> list:
     return [by_node[id(n)] for n in family_nodes(owner._submobjects, type(owner).__name__) if id(n) in by_node]
 
 
+def last_held(owner) -> list:
+    """The handles `owner`'s node held directly at its last settlement, in its children's
+    order (no walk of the members as they stand now): what an owner's `_members_moving`
+    compares against."""
+    return [h for _, h in getattr(owner, "_held_handles", {}).values() if h is not None]
+
+
 def drawn_through(owner) -> frozenset:
     """The ids of the handles reachable from `owner` whose nodes a rigid owner below it
     holds, by the rule `settle` places them with: geometry a walk of `owner`'s family
@@ -136,6 +405,50 @@ def drawn_through(owner) -> frozenset:
     return frozenset(out)
 
 
+def _first(reach_by_node: dict, n: Node, owner):
+    """The handle standing for `n`: the first one the settlement reached, else the one
+    `owner` recorded at the last settlement that placed it."""
+    h = reach_by_node.get(id(n))  # never a handle's truth: it is its length, which may declare it
+    if h is not None:
+        return h
+    held = getattr(owner, "_held_handles", {}).get(id(n))
+    return None if held is None else held[1]
+
+
+def _tell_owners(owners: dict, new_children: dict, proposed: dict, reach_by_node: dict) -> None:
+    """Asks each owner whose set of direct children changes (`Owner._members_moving`),
+    outermost first, while every link is still the old tree's. A hook may refuse by
+    raising: the hooks already run are undone, in reverse, and nothing changes."""
+    def depth(oid: int) -> int:
+        d, n = 0, owners[oid].node
+        while (n := proposed.get(id(n), n.parent)) is not None:
+            d += 1
+        return d
+
+    def owner_at(n: Node | None):
+        return None if n is None else getattr(n, _OWNER, None)
+
+    undos = []
+    try:
+        for oid in sorted(owners, key=depth):
+            h = owners[oid]
+            old = {id(c): c for c in h.node.children if c.parent is h.node}
+            new = {id(n): n for n in new_children[oid]}
+            entering = [(_first(reach_by_node, n, h), owner_at(n.parent)) for k, n in new.items() if k not in old]
+            leaving = [(_first(reach_by_node, c, h), owner_at(proposed.get(k))) for k, c in old.items()
+                       if k not in new]
+            entering = [(m, o) for m, o in entering if m is not None]
+            leaving = [(m, o) for m, o in leaving if m is not None]
+            if entering or leaving:
+                undo = h._members_moving(entering, leaving)
+                if undo is not None:
+                    undos.append(undo)
+    except BaseException:
+        for undo in reversed(undos):
+            undo()
+        raise
+
+
 def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset(), also=(), what: str) -> set:
     """Places the nodes `handles` (and `also`, reached for their owners only) stand for:
     each owner's members under its node, and with `root`, the rest of `handles`' family
@@ -143,7 +456,12 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
     Raises before changing anything; returns the root's children it placed."""
     from .handle import family_nodes
 
-    owners, claims, parent, nodes = _resolve(reachable(list(handles) + list(also)), what)
+    reach = reachable(list(handles) + list(also))
+    owners, claims, parent, nodes = _resolve(reach, what)
+    reach_by_node: dict[int, object] = {}
+    for h in reach:
+        if h.node is not None:
+            reach_by_node.setdefault(id(h.node), h)
 
     def owner_of(nid: int) -> Node:
         return owners[parent[nid]].node
@@ -199,8 +517,10 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
             else:
                 n = n.parent
 
-    # Apply: detach what moves or leaves, then attach.
     new_children = {oid: [n for n in claims[oid] if parent[id(n)] == oid] for oid in owners}
+    _tell_owners(owners, new_children, proposed, reach_by_node)
+
+    # Apply: detach what moves or leaves, then attach.
     by_id = {**nodes, **{id(n): n for n in on_root}}
     for oid, h in owners.items():
         keep = {id(n) for n in new_children[oid]}
@@ -217,6 +537,9 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
         h.node.children[:] = new_children[oid]
         for n in new_children[oid]:
             n.parent = h.node
+        # (node, handle) by the node's id: the node itself rides along, so a copy or a load
+        # re-keys the record by the nodes it now holds.
+        h._held_handles = {id(n): (n, _first(reach_by_node, n, h)) for n in new_children[oid]}
     if root is None:
         return set()
     keep = {id(n) for n in on_root}
@@ -231,4 +554,5 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
     return keep
 
 
-__all__ = ["settle", "reachable", "held", "drawn_through"]
+__all__ = ["settle", "members_now", "reachable", "held", "last_held", "add_as_drawn", "drawn_through", "register_owner", "owner_of", "member_read", "to_scene", "scene_affine",
+           "scene_linear", "link", "follow"]

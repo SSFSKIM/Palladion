@@ -10,17 +10,29 @@
 #   status         the commit-status context `tools/gate run premerge --post` sets
 #                  for this host when its jobs ran on its own ssh machine
 #   slots          how many gate jobs from all sessions run at once on the machine
-#   nice           the niceness (0-19) the host's gate jobs run at, everything they
-#                  start included, so they yield to other work on a shared machine;
-#                  a job entry with `timed = true` runs at normal priority
-#   quiet_file     a file on the machine whose lines are its quiet times: while one
-#                  is in force no gate job starts there (tools/lib/gate_quiet.py);
-#                  the machine's CI coordinator writes it, the gate only reads it
+#   announce_file  a file on the machine in which a run keeps one dated line from its
+#                  first node there to its last, so the machine's other CI yields to
+#                  it (tools/lib/gate_announce.py); needs slots = 1. The gate never
+#                  reads that file's directory. A node with a `timed` entry there
+#                  starts only once the run's line has been up 90 s (the other CI
+#                  reads it every 60 s; a job it planned just before can still start)
+#   foreign_job    a process pattern (pgrep -f) that is present while another
+#                  project's CI job runs on the machine. A timed node waits until
+#                  no process matches, keeping the run's line in force; the gate
+#                  only reads the process list
+#   foreign_wait_min  how long a timed node waits for that (default 45); past it
+#                  the node fails and nothing is measured
 #   min_free_gb    free space the machine's home disk needs before a run starts its
 #                  jobs there: a cold `release` plus `sanitize` build of one
 #                  checkout, with headroom (the run fails fast below it). Measured
 #                  cold: 5.8 GB on the mini, 6.5 GB on the L4 (which runs two
 #                  jobs at once)
+#
+# The mini is shared with other projects' CI, and Palladion's jobs come first
+# there (the owner's ruling of 2026-12-08): its gate jobs run at normal priority
+# and wait for no line of the mini's quiet file (~/.local/state/ci-quiet, another
+# project's; never read or written by the gate). Instead the gate announces each
+# run in the drop-in its CI reads and yields to.
 #
 # There are no self-hosted runners: the owner's machines are reached only over
 # ssh from a developer's gate run, never by a workflow.
@@ -31,8 +43,9 @@ ssh = "mini"
 status = "premerge (mac)"
 slots = 1
 min_free_gb = 15
-quiet_file = "~/.local/state/ci-quiet"
-nice = 10
+announce_file = "~/.local/state/ci-quiet.d/palladion"
+foreign_job = "Runner.Worker"
+foreign_wait_min = 45
 
 [host.mini]
 description = "the mini specifically (timed runs, the low-memory Mac)"
@@ -40,7 +53,9 @@ ssh = "mini"
 status = "premerge (mac)"
 slots = 1
 min_free_gb = 15
-quiet_file = "~/.local/state/ci-quiet"
+announce_file = "~/.local/state/ci-quiet.d/palladion"
+foreign_job = "Runner.Worker"
+foreign_wait_min = 45
 
 [host.linux]
 description = "Linux without a GPU: GitHub's hosted Ubuntu 22.04 in CI, the L4 in the local loop"

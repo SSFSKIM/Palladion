@@ -30,9 +30,13 @@ Device* device();  // null when the backend has no device here
 bool validating();  // the run's devices are validated (and so are the cases' own Vulkan devices)
 void recordConsumerErrors(uint32_t);  // a case's own device's validation errors, counted into the run's
 // Another device of the run's backend, with the run's validation and these options (sync mode, copy queue; with an
-// error sink, its errors go there instead of stderr).
+// error sink, its errors go there instead of stderr). Without the copy queue when the run has none (copyQueueWanted).
 std::unique_ptr<Device> makeDevice(DeviceOptions);
+// The run's devices have the copy queue where the device has one (its default), unless PALLADION_COPY_QUEUE=0: then
+// their copy-queue encoders run on the main queue, so the battery runs both ways.
+bool copyQueueWanted();
 bool requireCopyQueue();  // PALLADION_REQUIRE_COPY_QUEUE=1: the host has one (the L4), so its cases must not skip
+                          // (unless the run has none: copyQueueWanted)
 
 // Frames and measurements for the manifest.
 void recordGpuTime(const std::string& name, uint64_t ns);
@@ -82,8 +86,9 @@ private:
 
 // Errors of a deliberately wrong call, on its own device: the messages it reported.
 struct NegativeDevice {
-    std::unique_ptr<Device> dev;
+    // Declared before the device, so it outlives it: the device's destructor can still report (a drain that times out).
     std::vector<std::string> messages;
+    std::unique_ptr<Device> dev;
     bool create();
 };
 

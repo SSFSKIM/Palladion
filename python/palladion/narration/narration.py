@@ -23,6 +23,7 @@ import os
 
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import guards
 from palladion.timeline.animation import Item
 
 FLICKS_PER_SECOND = 705_600_000
@@ -38,15 +39,50 @@ def _norm(word: str) -> str:
     return word[i:j].casefold()
 
 
-class UnboundSpeech(ValueError):
+_MATERIALIZE = "materialize the scene's speech requests (`palladion-materializer materialize`), then build again"
+
+
+class UnboundSpeech(DiagnosticError, ValueError):
     """The scene needs speech assets its lock directory does not bind, or binds to a
-    blob that is not honoured (C1 FD3; C6-D7)."""
+    blob that is not honoured (C1 FD3; C6-D7): `UNMATERIALIZED_SPEECH_DURATION`, the
+    code of a speech duration with no bound asset (C3 AD3), naming every such narration."""
 
     def __init__(self, narrations):
         self.ids = tuple(n.asset_id for n in narrations)
         why = ", ".join(f"{n.asset_id} ({n.status.status}{': ' + n.status.reason if n.status.reason else ''})"
                         for n in narrations)
-        super().__init__(f"speech not bound: {why}. Materialize the scene's requests, then build again")
+        file, line = call_site()
+        super().__init__("UNMATERIALIZED_SPEECH_DURATION", f"speech not bound: {why}: {_MATERIALIZE}.", file, line)
+
+
+# The speech duration's guard (C3 AD3): held by the SDK, which raises it where the length
+# of a narration with no bound asset is read as a number.
+SPEECH_DURATION = guards.register(guards.Case(
+    "UNMATERIALIZED_SPEECH_DURATION", lambda c: isinstance(c, Narration) and not c.bound,
+    "is the length of a narration with no bound speech asset",
+    f"{_MATERIALIZE}; or place things by `narration.start`, `narration.end` and `narration.cue(...)` on the "
+    "timeline, which follow the audio once it is bound, instead of reading its length"))
+
+
+class _Malformed:
+    """The binding status of a narration whose lock entry could not be read."""
+
+    status, bound = "malformed", False
+
+    def __init__(self, reason: str):
+        self.reason = reason
+
+
+class MalformedLockEntry(DiagnosticError, ValueError):
+    """Lock entries the scene's narrations read that do not parse as `palladion.lock/1`:
+    C6's `LOCK_INVALID`, raised at the hand-over after the script ran on and listed its
+    requests, naming each entry by its path relative to the scene's directory."""
+
+    def __init__(self, narrations):
+        self.ids = tuple(n.asset_id for n in narrations)
+        file, line = call_site()
+        super().__init__("LOCK_INVALID", "lock entries the scene's narrations read are invalid: " +
+                         "; ".join(f"{n.asset_id} ({n.malformed})" for n in narrations) + ".", file, line)
 
 
 class NarrationCue:
@@ -78,9 +114,25 @@ class Narration(Item):
             self.request["origin"] = {"file": _relpath(file), "line": line}
         from palladion_materializer.formats import LockDirectory, binding_status
 
-        entry = LockDirectory(scene.lock_dir).read_asset(asset_id) if os.path.isdir(scene.lock_dir) else None
-        if entry is not None and entry.get("kind") != "speech":
-            raise ValueError(f"lock entry {asset_id!r} is a {entry.get('kind')} asset, not speech")
+        self.malformed = None
+        lock_dir = scene._lock_dir_read()
+        lock = LockDirectory(lock_dir)
+        from palladion_materializer.codes import MaterializerError
+
+        try:
+            entry = lock.read_asset(asset_id) if os.path.isdir(lock_dir) else None
+        except MaterializerError as e:  # an entry that is not palladion.lock/1 (an I/O error propagates):
+            if e.code != "LOCK_INVALID":  # recorded, raised at the hand-over, the script running on
+                raise
+            raw = str(lock.asset_path(asset_id))
+            where = os.path.relpath(os.path.abspath(raw), os.path.abspath(scene._dir))  # the entry, not a link's target
+            message = f"{e.where}: {e.message}" if e.where else e.message  # the field the validator names
+            for form in {raw, os.path.abspath(raw), os.path.realpath(raw)}:
+                message = message.replace(form, where)
+            self.malformed = message if message.startswith(where) else f"{where}: {message}"
+            self.status, self.entry = _Malformed(self.malformed), None
+            return
+        # An entry of another kind binds nothing: it was made for another request (unbound).
         # Bound means the entry was made for this request, its approval names its blob and
         # the blob is in the local store at its size (C6's binding status).
         self.status = binding_status(self.request, entry, scene.blob_store)
@@ -92,9 +144,16 @@ class Narration(Item):
 
     @property
     def duration_flicks(self) -> int:
+        """The audio's length in flicks; with no bound asset, `UNMATERIALIZED_SPEECH_DURATION`."""
         if self.entry is None:
-            raise UnboundSpeech([self])
+            guards.raise_case(SPEECH_DURATION, f"narration {self.asset_id!r} has no bound speech asset "
+                              f"({self.status.status}), so its length is not known: {SPEECH_DURATION.reactive}.")
         return self.entry["media"]["duration_flicks"]
+
+    @property
+    def duration(self) -> float:
+        """The audio's length in seconds, as `duration_flicks` reads it."""
+        return self.duration_flicks / FLICKS_PER_SECOND
 
     def cue(self, word_or_phrase: str, occurrence: int = 1) -> NarrationCue:
         """The time of the `occurrence`-th (from 1) appearance of a word or phrase in
@@ -131,4 +190,4 @@ def _relpath(file: str) -> str:
         return os.path.basename(file)
 
 
-__all__ = ["Narration", "NarrationCue", "UnboundSpeech"]
+__all__ = ["Narration", "NarrationCue", "UnboundSpeech", "MalformedLockEntry"]

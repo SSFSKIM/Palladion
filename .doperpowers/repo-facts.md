@@ -5,6 +5,9 @@ requirements and never relaxes a plan.
 
 ## Bootstrap (once per machine and lock)
 
+- Prerequisites, which `tools/bootstrap` checks before anything else and does not install:
+  a C toolchain (`cc`: Xcode's command line tools on macOS, `build-essential` on Ubuntu) and
+  rustup with the Rust that `rust-toolchain.toml` pins (`rustup toolchain install <version>`).
 - `tools/bootstrap` builds the dependency install for this checkout's lock
   (`deps.lock` plus `deps.d/*.lock`) at `~/.local/share/palladion-deps/<platform>/<lock hash>/`
   (root overridable with `$PALLADION_DEPS`). A second run prints the versions and does
@@ -25,6 +28,16 @@ requirements and never relaxes a plan.
   It puts the install, the venv's `python3`/`pytest`, the pinned `cmake`/`ninja` (Linux),
   `slangc`, `flatc`, `ffmpeg` and `$VULKAN_SDK` on the paths, and puts `python/` and
   `python/palladion_materializer/src` on `PYTHONPATH`.
+- Last, it reads the machine's own file, `~/.config/palladion/machine.env` (`NAME=value`
+  lines, outside the repository). A machine without the file is uncapped.
+  - This Mac's file caps builds at 4 jobs (`CMAKE_BUILD_PARALLEL_LEVEL`, `CARGO_BUILD_JOBS`).
+  - It also sets the load limits that GPU test binaries obey (`cmake/gpu_test_guard.cpp`):
+    such a binary does not start while the one-minute load is above `PALLADION_LOAD_CEILING`
+    (30), and stops itself if the load rises above `PALLADION_LOAD_STOP` (60). Either one is a
+    failure that names the load; rerun when the machine is quieter.
+  - The guard is in every test labelled `gpu` and in the RHI battery. The shell and Python GPU
+    programs (`run_gpu.sh`, `perf/tools/pdl/gpu_check.py`) do not carry it: on this Mac start
+    them only under a load of 30, and stop them above 60.
 - Release `ctest` runs with `PALLADION_SELF_CHECK=1` (the test preset sets it; debug and
   sanitizer builds have it always): every snapshot is checked in full where it is produced,
   and every canonical encoding the frame key's plan writes is compared with the reflective
@@ -45,6 +58,9 @@ requirements and never relaxes a plan.
   Build directories are `build/<preset>/`.
 - Test: `tools/env ctest --preset release` and `tools/env python3 -m pytest -q`.
   GPU tests carry the label `gpu`. They skip without a device unless `PALLADION_REQUIRE_GPU=1`.
+  `PALLADION_REQUIRE_METAL_TOOLCHAIN=1` makes `pld_render_tier1_tile_pixel_rate` (labelled `gpu`, macOS
+  only) fail when its AIR step cannot run for want of `xcrun metal`, instead of skipping that step;
+  `gpu-smoke` sets it beside `PALLADION_REQUIRE_GPU=1`, and the mini has the toolchain (Gate, below).
 - Each directory's `CMakeLists.txt` uses `pld_library`, `pld_test` and
   `pld_rust_staticlib` (`cmake/Palladion.cmake`). Children never edit the top-level
   `CMakeLists.txt` or `cmake/`.
@@ -63,7 +79,8 @@ requirements and never relaxes a plan.
   - `PALLADION_BUILD_EPOCH` in `cmake/Palladion.cmake`, when raised, makes every build directory
     recompile everything on its next build and makes older cache entries miss. Nobody needs to
     delete build directories by hand.
-- Linux builds and CPU tests run on the L4: `tools/on l4 '<command line>'`. It syncs this
+- Linux builds and CPU tests run off this Mac, on the CPU build machine (`palladion-cpu`) or the L4:
+  `tools/on l4 '<command line>'` (`tools/on` takes a host or any ssh alias). It syncs this
   worktree to `~/c1/<worktree>/` there and runs the line inside `tools/env`. The same
   works for `tools/on mini` (the Metal Mac).
 
@@ -71,6 +88,16 @@ requirements and never relaxes a plan.
 
 - `tools/gate list` shows the jobs. `tools/gate run <job|group>... [--host h1,h2]` runs them.
   Logs and artifacts go to `~/.local/share/palladion-gate/runs/<id>/`, never into the repository.
+- A node's artifacts are capped at 64 MiB. Over the cap the node fails, naming the size, and
+  nothing is copied back. Keep raw frames and scratch output out of `$PALLADION_ARTIFACTS`.
+- A job that passed and whose artifacts could not be copied back is `unfetched`, not failed.
+  The run exits non-zero, and a consumer of those artifacts on another host is skipped. The
+  host's commit status counts the job as passed on that commit and names it in the
+  description.
+- While a gate run uses other machines, `tools/on` from a worktree of the same name refuses
+  to sync to those machines. It still syncs to any other machine, and `--no-sync` always
+  works. A second gate run from the same worktree is refused. Look at the run's machines with
+  plain `ssh` meanwhile.
 - Hosts (`ci/hosts.toml`):
   - `mac`: the mini over ssh.
   - `mini`: the same machine, for runs that must happen there.
@@ -78,20 +105,41 @@ requirements and never relaxes a plan.
     After a reboot, someone logs back in.
   - If `gpu-smoke` reports no Metal device, the mini is logged out. A session does not touch the
     mini's login settings; it reports it.
+  - The mini has Apple's Metal Toolchain component (`xcodebuild -downloadComponent MetalToolchain`,
+    about 840 MB), so `xcrun metal` compiles there: `pld_render_tier1_tile_pixel_rate` needs it for
+    its AIR step. After an Xcode update, check that `xcrun metal` still runs.
   - `linux`: GitHub's hosted Ubuntu 22.04 in CI, the L4 in the local loop.
-  - The mini is shared. Its gate jobs run at `nice 10` (`timed = true` in a job entry opts out).
-    Before each job there the gate itself reads its quiet file on the mini (`quiet_file` in
-    `ci/hosts.toml`, `~/.local/state/ci-quiet`; another session's, never written) and waits out
-    any line in force, re-reading while it waits.
-  - By hand (`tools/on mini …`), read that file first
-    (`ssh mini 'date -u +%FT%RZ; cat ~/.local/state/ci-quiet'`) and start nothing while a line is in
-    force, unless every such line carries `niced-ok` and you run under
-    `PALLADION_SCCACHE_NICE=10 nice -n 10 …` (the variable sends compiles to a niced sccache server).
+  - The mini is shared with other projects' CI, and Palladion's jobs come first there (the
+    owner's ruling of 2026-12-08). The gate's jobs run at normal priority and wait for no line
+    of the mini's quiet file (`~/.local/state/ci-quiet`).
+  - Instead, the gate announces itself so that the other projects' CI yields to it. From a
+    run's first node on the mini to its last, the gate keeps one line in
+    `~/.local/state/ci-quiet.d/palladion` (`announce_file` in `ci/hosts.toml`,
+    `tools/lib/gate_announce.py`). The line is in force for 25 minutes and is refreshed every
+    5 while a node runs, up to that node's timeout. The file is removed when the run has no
+    more nodes on the mini, or when the gate's own process on a node dies of an exception or a
+    signal; a job that fails or times out leaves it. A killed run's line expires on its own.
+    The gate never reads `ci-quiet.d`.
+  - A timed node there starts only after the run's line has been up 90 s. It then waits
+    while another project's CI job runs (`foreign_job` in `ci/hosts.toml`), up to
+    `foreign_wait_min` (45). Past that it fails and nothing is measured. The wait is shown
+    on the console and recorded as `foreign_wait_s` in the node's `status.json`.
+  - A by-hand run on the mini (`tools/on mini …`) waits for no quiet line either. It is not
+    announced, so the other projects' CI may run beside it. On the mini, run anything timed
+    or longer than a few minutes as a gate job, or under
+    `tools/gate hold mac [--timed] [--timeout MIN] -- '<command>'`. That command takes the
+    mini's slot, writes and removes the run's line, and with `--timed` applies the 90 s and
+    the foreign-job wait. Nobody writes the drop-in by hand.
+  - Never write `~/.local/state/ci-quiet`. Leave the other project's processes and app on the
+    mini alone.
+  - The measurement lock and the mini's one gate slot are unchanged.
   - `l4`: the L4's GPU.
   - `cross`: comparisons over other hosts' artifacts, on the L4.
   - Before a run starts jobs on a machine, the gate checks its free disk against
     `min_free_gb`. A machine below it fails at once with `host <h> has N GB free, needs M`.
-    Free space there before running again.
+    Free space there before running again. In the same check, a machine without the
+    dependency install for the run's lock fails at once. The message names the
+    `tools/on <h> tools/bootstrap` to run.
 - Jobs are `[[job]]` entries in your own `ci/jobs.d/<child>.toml`. Several files may add
   entries to one job name. Group membership is set with `groups = ["premerge"]` or
   `["xbackend"]`. A cross-host comparison is a job on `cross` with
@@ -120,7 +168,10 @@ requirements and never relaxes a plan.
 - `examples` runs every scene in `examples/SUPPORTED` as
   `python3 examples/<dir>/scene.py --all --preset preview --out <dir>`. Add a line there,
   not a job.
-- A timed job takes the machine's measurement lock (`~/locks/measure`) and records the load average.
+- A timed job runs under `tools/measure <command>`, which serialises Palladion's own timed runs on
+  that machine and nothing else (other projects take their own locks), and records the load average
+  beside its rows. Calls do not nest: a script that holds it across a matrix runs the benchmarks
+  directly.
 
 ## Landing
 
@@ -137,6 +188,9 @@ requirements and never relaxes a plan.
    - a head missing any green premerge context;
    - a head that lacks a commit of `origin/main` touching anything outside `docs/`.
    It merges with a merge commit pinned to the tested head.
+   If `tools/land` stops at `ci/hosts.toml: bad host … or keys ['announce_file']`,
+   the checkout predates the gate's announcement on the mini. Merge `main`, which landing needs
+   anyway.
 4. When the L4 is down, `--owe l4` lands without that context. The debt is written on the
    pull request and must be cleared before the child closes.
 5. Documents go to `main` directly under the same lock, always with `-k` (without it the
@@ -148,5 +202,5 @@ requirements and never relaxes a plan.
 - No session approves a fork's workflow run. A fork controls its own copy of the
   workflow, and an approval gives it the hosted runners' compute.
 - Nothing the gate posts, and nothing a workflow prints or uploads, carries a machine's
-  hostname or address (beyond the aliases `mini` and `palladion-l4`), a token, an account
+  hostname or address (beyond the aliases `mini`, `palladion-l4`, `l40s` and `palladion-cpu`), a token, an account
   identifier or the environment.

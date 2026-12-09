@@ -1,21 +1,204 @@
 #include "palladion/eval/path_ops.h"
 
-#include "palladion/eval/validate.h"
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <mutex>
+#include <stdexcept>
+
+#include "palladion/curve/warp.h"
 
 namespace palladion::eval {
 
-bool check_path_ops(const schema::ScenePackage& package, ir::Diagnostics& diagnostics) {
-  return refuse_path_ops_members(package, diagnostics);
+namespace S = schema;
+
+namespace {
+
+bool invalid(ir::Diagnostics& d, std::string message, std::uint64_t node_id) {
+  d.add(ir::code("PACKAGE_INVALID"), std::move(message)).node_id = node_id;
+  return false;
 }
-bool prepare_path_ops(const schema::Path2D&, const schema::Node&, bool, PathOpsPrep& out, const std::string&,
-                      std::int32_t, ir::Diagnostics&) {
-  out = {};  // check_path_ops refused any trim or dash
+
+constexpr std::uint32_t kMaxManimDashes = std::uint32_t(1) << 20;  // curve::manim_dashes' limit
+
+// Only the representation the dash uses is read: a nonempty pattern, else Manim's count and ratio.
+std::string dash_problem(const S::Dash& dash) {
+  if (const auto* p = dash.pattern(); p && p->size()) {
+    for (double v : *p)
+      if (!std::isfinite(v) || v < 0) return "its dash pattern holds a length that is negative or not finite";
+    return {};
+  }
+  if (!std::isfinite(dash.ratio())) return "its dash ratio is not finite";
+  if (dash.count() > kMaxManimDashes) return "its dash count is above 2^20";
+  return {};
+}
+
+// An undeclared trim mode never gets here: parse_container's enum walk refuses it
+// at load, for the wire and the package alike.
+std::string path_ops_problem(const S::Path2D& path) {
+  return path.dash() ? dash_problem(*path.dash()) : std::string{};
+}
+
+// Bit equality: a cached result is served only for inputs that yield the same bytes.
+bool same_bits(double x, double y) { return std::bit_cast<std::uint64_t>(x) == std::bit_cast<std::uint64_t>(y); }
+bool same_bits(const std::vector<double>& x, const std::vector<double>& y) {
+  return x.size() == y.size() && (x.empty() || std::memcmp(x.data(), y.data(), x.size() * sizeof(double)) == 0);
+}
+
+}  // namespace
+
+bool check_path_ops(const S::ScenePackage& pkg, ir::Diagnostics& d) {
+  bool ok = true;
+  const S::Composition* comp = pkg.composition();
+  if (!comp) return true;
+  if (const auto* nodes = comp->nodes())
+    for (std::uint32_t i = 0; i < nodes->size(); ++i) {
+      const S::Path2D* path = nodes->Get(i)->kind_as_Path2D();
+      if (!path) continue;
+      if (auto why = path_ops_problem(*path); !why.empty())
+        ok = invalid(d, "node " + std::to_string(i) + ": " + why, nodes->Get(i)->id()) && ok;
+    }
+  return ok;
+}
+
+struct PathOpsPrep::Cache {
+  std::mutex mutex;
+  std::shared_ptr<const EvaluatedPath> source, result;
+  double a = 0, b = 0, offset = 0;
+};
+
+bool prepare_path_ops(const S::Path2D& path, const S::Node& node, bool tracked, PathOpsPrep& out,
+                      const std::string& node_name, std::int32_t, ir::Diagnostics& diagnostics) {
+  out = {};
+  out.mode = path.trim_mode() == S::TrimMode::ArcLength ? curve::TrimMode::ArcLength : curve::TrimMode::Proportion;
+  bool trim_set = false;
+  if (const auto* props = node.properties())
+    for (const S::Property* p : *props)
+      if (p->id() == S::PropertyId::TrimStart || p->id() == S::PropertyId::TrimEnd) trim_set = true;
+  if (auto why = path_ops_problem(path); !why.empty()) return invalid(diagnostics, node_name + ": " + why, node.id());
+  if (const S::Dash* dash = path.dash()) {
+    out.dash = true;
+    if (dash->pattern() && dash->pattern()->size()) {
+      out.manim = false;
+      out.pattern.assign(dash->pattern()->begin(), dash->pattern()->end());
+    } else {
+      out.manim_dash.count = dash->count();
+      out.manim_dash.ratio = dash->ratio();
+      out.manim_dash.equal_lengths = dash->equal_lengths();
+    }
+  }
+  out.any = out.dash || trim_set || tracked;
+  if (out.any) out.cache = std::make_shared<PathOpsPrep::Cache>();
   return true;
 }
-std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep&, const EvaluatedPath&, const EvaluatedNode&) {
-  return nullptr;
+
+namespace {
+
+std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const EvaluatedPath& source, double a, double b,
+                                            double offset) {
+  auto out = std::make_shared<EvaluatedPath>();
+  if (std::isnan(a) || std::isnan(b) || b < a) return out;  // nothing visible, whatever the source
+  if (ops.dash && ops.manim && ops.manim_dash.count == 0) return out;  // no dashes: likewise
+  out->complete = source.complete;
+  curve::PathD path{source.verbs, source.points};
+  if (!ops.dash) {
+    curve::PathD t = curve::trim(path, a, b, ops.mode);
+    out->verbs = std::move(t.verbs);
+    out->points = std::move(t.points);
+    return out;
+  }
+  const curve::Spline spline = curve::Spline::of(path);
+  if (spline.size() == 0) {
+    *out = source;
+    return out;
+  }
+  std::optional<curve::Span> span;
+  const bool need_lengths = ops.mode == curve::TrimMode::ArcLength || !ops.manim || ops.manim_dash.equal_lengths;
+  std::optional<curve::ArcLengths> lengths;
+  if (need_lengths) lengths.emplace(spline);
+  const curve::ArcLengths* l = lengths ? &*lengths : nullptr;
+  if (!(a <= 0 && b >= 1)) span = curve::trim_span(spline, l, a, b, ops.mode);
+  try {
+    std::vector<curve::Dash> dashes;
+    if (ops.manim) {
+      curve::ManimDash d = ops.manim_dash;
+      d.offset = std::isfinite(offset) ? offset : 0;
+      dashes = curve::manim_dashes(spline, l, d);
+    } else {
+      dashes = curve::pattern_dashes(spline, *l, curve::DashPattern{ops.pattern, std::isfinite(offset) ? offset : 0});
+    }
+    curve::PathD drawn;
+    curve::draw_dashes(spline, dashes, span ? &*span : nullptr, drawn);
+    out->verbs = std::move(drawn.verbs);
+    out->points = std::move(drawn.points);
+  } catch (const std::length_error&) {
+    out->verbs.clear();
+    out->points.clear();
+    out->complete = false;
+  }
+  return out;
 }
-EvaluatedPath evaluated_path(const schema::PathData&) { return {}; }
-EvaluatedPath apply_warp(const EvaluatedPath&, const Mat4&, const WarpMap&, bool) { return {}; }
+
+}  // namespace
+
+std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep& ops,
+                                                    const std::shared_ptr<const EvaluatedPath>& shared,
+                                                    const EvaluatedNode& node) {
+  const EvaluatedPath& source = *shared;
+  const double a = node[S::PropertyId::TrimStart][0], b = node[S::PropertyId::TrimEnd][0];
+  const double offset = ops.dash ? node[S::PropertyId::DashOffset][0] : 0.0;
+  if (ops.cache) {
+    std::lock_guard lock(ops.cache->mutex);
+    const auto& c = *ops.cache;
+    // The same source object (a resource's path, held across steps) is the same source; a
+    // source realized anew is compared by its bits.
+    if (c.result && same_bits(c.a, a) && same_bits(c.b, b) && same_bits(c.offset, offset) &&
+        (c.source == shared || (c.source->verbs == source.verbs && same_bits(c.source->points, source.points) &&
+                                c.source->complete == source.complete)))
+      return c.result;
+  }
+  auto result = compute(ops, source, a, b, offset);
+  if (ops.cache) {
+    std::lock_guard lock(ops.cache->mutex);
+    ops.cache->source = shared;  // immutable: kept, not copied
+    ops.cache->result = result;
+    ops.cache->a = a, ops.cache->b = b, ops.cache->offset = offset;
+  }
+  return result;
+}
+
+EvaluatedPath evaluated_path(const S::PathData& data) {
+  EvaluatedPath p;
+  if (data.verbs()) p.verbs.assign(data.verbs()->begin(), data.verbs()->end());
+  if (data.points()) p.points.assign(data.points()->begin(), data.points()->end());
+  return p;
+}
+
+EvaluatedPath apply_warp(const EvaluatedPath& start, const Mat4& m, const WarpMap& map, bool smooth_handles) {
+  // The 2D affine of the node's transform into its embedding, the x and y rows of the matrix
+  // (scene_impl.h's affine2): X = a x + c y + e, Y = b x + d y + f.
+  const double a = m[0], b = m[1], c = m[4], d = m[5], e = m[12], f = m[13];
+  const double det = a * d - b * c;
+  EvaluatedPath out;
+  // A transform that cannot be inverted has no way back from the embedding: no geometry.
+  if (det == 0 || !std::isfinite(det)) return out;
+  out.complete = start.complete;
+  curve::PathD in{start.verbs, start.points};
+  for (std::size_t k = 0; k + 1 < in.points.size(); k += 2) {
+    const double x = in.points[k], y = in.points[k + 1];
+    in.points[k] = a * x + c * y + e;
+    in.points[k + 1] = b * x + d * y + f;
+  }
+  curve::PathD warped = curve::warp(in, map, smooth_handles);
+  // Back by the inverse of the same affine: with no transform, the warped points themselves.
+  for (std::size_t k = 0; k + 1 < warped.points.size(); k += 2) {
+    const double x = warped.points[k] - e, y = warped.points[k + 1] - f;
+    warped.points[k] = (d * x - c * y) / det;
+    warped.points[k + 1] = (a * y - b * x) / det;
+  }
+  out.verbs = std::move(warped.verbs);
+  out.points = std::move(warped.points);
+  return out;
+}
 
 }  // namespace palladion::eval

@@ -23,6 +23,10 @@ FIXTURE = MATERIALIZER / "fixtures" / "s4-narration"
 FLICKS = 705_600_000
 
 
+def ONE(t):  # a rate function that is at its end from the start, so a fade draws at once
+    return 1.0
+
+
 def square(key: str) -> Mobject:
     p = CorePath([0, 1, 1, 1, 4], [(0, 0), (1, 0), (1, 1), (0, 1)], key=key)
     p.fill_opacity, p.stroke_width = 1.0, 0.0  # one draw per square
@@ -138,35 +142,51 @@ def test_fade_in_runs_its_rate_function(pld_ir) -> None:
 def test_the_wire_is_the_same_each_time_and_the_scene_is_left_as_it_was() -> None:
     s = Scene(fps=30)
     a = square("a")
+    a.node.opacity = 0.5
     s.timeline = Sequential(FadeIn(a), Wait(1))
-    props, children, clips = dict(a.node._props), s.root.children, a.node._clips
     first = s.to_wire()
-    assert a.node.parent is None and not clips and a.node._props == props and children == []
+    # Nothing the compile wrote stays: no parent, no clip (an animated property would
+    # read as Tracked), the authored base as it was.
+    assert a.node.parent is None and s.root.children == []
+    assert a.node.opacity == 0.5 and a.node.visible == 1.0
     assert s.to_wire() == first
 
 
-def test_which_animation_introduces_a_node_first_is_known_before_the_solve() -> None:
-    s = Scene(fps=30)
-    a = square("a")
-    s.timeline = Parallel(FadeIn(a).at(5.0), FadeIn(a).at(1.0))
-    with pytest.raises(ValueError, match="either of two parallel animations"):
-        s.to_wire()
-    s.add(a)  # on screen from frame 0, so neither introduces it
-    s.to_wire()
+def test_a_node_two_parallel_animations_introduce_is_on_screen_from_the_earlier(pld_ir) -> None:
+    for first, second in ((5.0, 1.0), (1.0, 5.0)):
+        s = Scene(fps=30)
+        a = square("a")
+        s.timeline = Parallel(FadeIn(a, run_time=0.5, rate_func=ONE).at(first),
+                              FadeIn(a, run_time=0.5, rate_func=ONE).at(second))
+        p = pld_ir.build(s)
+        assert p.returncode == 0, p.stderr
+        assert len(pld_ir.entities(29)) == 0 and len(pld_ir.entities(30)) == 1
+        assert len(pld_ir.entities(149)) == 1 and len(pld_ir.entities(200)) == 1
+
+
+def test_an_item_and_its_owner_introduced_in_either_order(pld_ir) -> None:
     from palladion.layout import Flex
 
-    child = square("child")
-    row = Flex(child)
-    for order in ((FadeIn(row).at(3.0), FadeIn(child).at(1.0)), (FadeIn(child).at(1.0), FadeIn(row).at(3.0))):
-        s1 = Scene(fps=30)
-        s1.timeline = Parallel(*order)
-        with pytest.raises(ValueError, match="either of two parallel animations"):
-            s1.to_wire()
-    s2 = Scene(fps=30)
+    for item_at, row_at in ((1.0, 3.0), (3.0, 1.0)):
+        child, other = square("child"), square("other")
+        row = Flex(child, other, key="row")
+        s = Scene(fps=30)
+        s.timeline = Parallel(FadeIn(row, run_time=0.5, rate_func=ONE).at(row_at),
+                              FadeIn(child, run_time=0.5, rate_func=ONE).at(item_at))
+        p = pld_ir.build(s)
+        assert p.returncode == 0, p.stderr
+        assert len(pld_ir.entities(29)) == 0
+        # The item first: the row comes on as a frame only, its other item off until the row's own introduction.
+        assert len(pld_ir.entities(45)) == (1 if item_at < row_at else 2)
+        assert len(pld_ir.entities(95)) == 2
+
+
+def test_an_animation_of_a_node_never_on_screen_is_refused() -> None:
+    s = Scene(fps=30)
     b = square("b")
-    s2.timeline = Sequential(SpringTo(b, (1, 0), stiffness=100, damping=20))
+    s.timeline = Sequential(SpringTo(b, (1, 0), stiffness=100, damping=20))
     with pytest.raises(ValueError, match="never on screen"):
-        s2.to_wire()
+        s.to_wire()
 
 
 def test_the_fixture_scene_builds_with_its_cues_as_constants(pld_ir) -> None:
@@ -254,3 +274,217 @@ def test_a_word_half_a_frame_past_a_frame_pins_to_the_later_frame(pld_ir, tmp_pa
     assert p.returncode == 0, p.stderr
     got = by_label(pld_ir.spans())
     assert got[req["id"]][0] == 30 and got["A"][0] == 30 + 8
+
+
+# -- the implicit hold before a pin (the three timing cases shipped with M1, issue #2) ------------
+def spring(a, key="S"):
+    return SpringTo(a, (1, 0), stiffness=100, damping=20, run_time=(1.0, None), key=key)
+
+
+def test_a_pin_to_an_item_pinned_at_a_time_stretches_the_content_before_it(pld_ir) -> None:
+    # (a): `.at(x.start)` where x is pinned at 3 s behaves as `.at(3.0)`: the spring stretches.
+    for chained in (False, True):
+        s = Scene(fps=30)
+        a = square("a")
+        s.add(a)
+        x = Wait(1, key="X").at(3.0)
+        y = Wait(1, key="Y").at(x.end)
+        follower = Wait(1, key="F").at(y.end if chained else x.start)
+        s.timeline = Parallel(Sequential(spring(a), follower), x, y)
+        p = pld_ir.build(s)
+        assert p.returncode == 0, p.stderr
+        got = by_label(pld_ir.spans())
+        assert got["S"] == ((0, 150) if chained else (0, 90))
+        assert got["F"][0] == got["S"][1]
+
+
+def test_a_pin_never_changes_the_item_it_follows(pld_ir) -> None:
+    # A chain placed by an anchor that can move holds rather than stretch, so the anchor keeps its length.
+    s = Scene(fps=30)
+    a = square("a")
+    s.add(a)
+    s2 = spring(a, key="S2")
+    s.timeline = Parallel(s2, Sequential(spring(a), Wait(1, key="F").at(3.0)).at(s2.end))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    got = by_label(pld_ir.spans())
+    assert got["S2"] == (0, 30) and got["S"] == (30, 60) and got["F"] == (90, 120)
+
+
+def test_a_follower_that_outlasts_its_branch_leaves_the_source_stretched_to_its_pin(pld_ir) -> None:
+    # (b): the spring should stretch to the pin at 5 s (150 frames); the solve gives 135.
+    s = Scene(fps=30)
+    a = square("a")
+    s.add(a)
+    sp = spring(a)
+    s.timeline = Parallel(Sequential(sp, Wait(1, key="W").at(5.0)), Wait(1.5, key="F").at(sp.end))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    assert by_label(pld_ir.spans())["S"] == (0, 150)
+
+
+def narrated(tmp_path):
+    req = json.loads((FIXTURE / "riemann.requests.json").read_text())["requests"][0]
+    s = Scene(fps=30)
+    s.lock_dir, s.blob_store = FIXTURE / "riemann.lock", BlobStore(tmp_path / "blobs")
+    entry = json.loads((FIXTURE / "riemann.lock" / "assets" / "narr" / "seg1.json").read_text())
+    blob = s.blob_store.path(entry["blob"])
+    blob.parent.mkdir(parents=True, exist_ok=True)
+    with open(blob, "wb") as f:  # the audio's size where the binding check reads it
+        f.truncate(entry["size"])
+    n = s.narrate(req["id"], req["spec"]["text"], **{k: v for k, v in req["spec"].items() if k != "text"}, key="N")
+    return s, n, entry
+
+
+def test_a_cue_of_a_narration_placed_elastically_moves_nothing(pld_ir, tmp_path) -> None:
+    # (c): a follower at a word of a narration whose place is elastic leaves the narration where
+    # `.at(n.start)` leaves it, and starts the word's offset after it.
+    got = {}
+    for variant in ("cue", "start"):
+        s, n, entry = narrated(tmp_path)
+        a = square("a")
+        s.add(a)
+        pin = n.cue("curve") if variant == "cue" else n.start
+        s.timeline = Parallel(Sequential(Wait((1, None), key="E"), n, Wait(1, key="W").at(65.0)),
+                              Sequential(spring(a), Wait(1, key="F").at(pin)))
+        p = pld_ir.build(s, variant)
+        assert p.returncode == 0, p.stderr
+        got[variant] = by_label(pld_ir.spans(variant))
+    assert got["cue"]["N"] == got["start"]["N"] and got["cue"]["E"] == got["start"]["E"]
+    assert got["cue"]["W"] == (1950, 1980)  # the narration ends where the pin at 65 s needs it
+    word = next(w["t0"] for w in entry["speech"]["words"] if w["w"].strip(",.").lower() == "curve")
+    frame = FLICKS // 30
+    assert got["cue"]["F"][0] == got["cue"]["N"][0] + (2 * word + frame) // (2 * frame)
+
+
+def test_a_node_is_drawn_where_it_is_present_and_its_authored_visible_holds(pld_ir) -> None:
+    from palladion.mobject import ValueTracker
+    from palladion.rate import linear
+
+    t = ValueTracker(0)
+    a = square("a")
+    a.node.visible = t.get_value() > 0.5  # authored: shown once the tracker passes 0.5
+    s = Scene(fps=30)
+    s.timeline = Sequential(Wait(1), FadeIn(a, run_time=1, rate_func=ONE),
+                            t.animate(run_time=2, rate_func=linear).set_value(1))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    # absent before the fade; present from it, but hidden until the tracker passes 0.5 at frame 90
+    assert [len(pld_ir.entities(k)) for k in (10, 40, 70, 89)] == [0, 0, 0, 0]
+    assert [len(pld_ir.entities(k)) for k in (91, 110, 130)] == [1, 1, 1]
+
+
+def test_an_authored_visible_of_zero_keeps_an_introduced_node_hidden(pld_ir) -> None:
+    a = square("a")
+    a.node.visible = 0.0
+    s = Scene(fps=30)
+    s.timeline = Sequential(FadeIn(a, run_time=1, rate_func=ONE), Wait(1))
+    assert pld_ir.build(s).returncode == 0
+    assert len(pld_ir.entities(45)) == 0
+
+
+def _branching(t):
+    return 2 * t if t < 0.5 else 1.0
+
+
+def test_a_rate_func_that_branches_is_refused_naming_where() -> None:
+    s = Scene(fps=30)
+    s.timeline = Sequential(FadeIn(square("a"), rate_func=_branching))
+    with pytest.raises(TypeError, match=r"_branching does not trace.*where\(condition, a, b\).*K1\.h"):
+        s.to_wire()
+
+
+@pytest.mark.xfail(strict=True, reason="a rate function that does not trace is sampled at build once K1.h's Sampled "
+                                       "lands (C3 AD13), and never refused")
+def test_a_rate_func_that_branches_compiles() -> None:
+    s = Scene(fps=30)
+    s.timeline = Sequential(FadeIn(square("a"), rate_func=_branching))
+    s.to_wire()
+
+
+def test_a_rate_func_of_plain_arithmetic_traces(pld_ir) -> None:
+    s = Scene(fps=30)
+    s.timeline = Sequential(FadeIn(square("a"), run_time=1, rate_func=lambda t: t * t * (3 - 2 * t)))
+    assert pld_ir.build(s).returncode == 0
+    assert _opacity(pld_ir, 15) == pytest.approx(0.5, abs=1e-6)
+    assert _opacity(pld_ir, 6) == pytest.approx(0.2 * 0.2 * 2.6, abs=1e-6)
+
+
+def test_a_copy_of_an_item_is_a_new_item_on_the_same_mobjects() -> None:
+    """Manim's `Animation.copy`: the same values with an identity of its own, so a copy
+    is placed on the timeline as a second leaf; it animates the same handles."""
+    a = square("a")
+    fade = FadeIn(a, run_time=2).at(1.0)
+    twin = fade.copy()
+    assert twin is not fade and twin.mobjects == fade.mobjects and twin.mobjects[0] is a
+    assert (twin.length, twin._at) == (fade.length, fade._at)
+    seq = Sequential(fade, Wait(1))
+    other = seq.copy()
+    assert other.items[0] is not fade and other.items[0].mobjects[0] is a and len(other.items) == 2
+    seq.add(Wait(2))
+    assert len(other.items) == 2
+
+
+def test_a_copied_groups_anchors_point_inside_the_copy_and_outside_stay() -> None:
+    outside = Wait(3)
+    a = Wait(1)
+    g = Sequential(a, Wait(2).at(a.end), Wait(1).at(outside.start))
+    c = g.copy()
+    assert c.items[1]._at.item is c.items[0] and c.items[1]._at.which == "end"
+    assert c.items[2]._at.item is outside
+    s = Scene()
+    s.timeline = Sequential(outside, c)
+    s.to_wire()
+
+
+def test_fade_in_of_a_parent_and_its_selected_child_fades_the_subtree_once() -> None:
+    from palladion.mobject import InWorld, VMobject
+
+    p = VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0)])
+    w = InWorld(p)
+    changed = [(c.node, c.prop) for c in FadeIn(w, p).changes()]
+    assert changed == [(w.node, "opacity")]  # the child's opacity is its parent's times its own
+
+
+def test_a_copy_remaps_its_until_anchors_and_copies_an_animation_groups_members() -> None:
+    from palladion.timeline import AnimationGroup
+
+    x, y = Wait(1), Wait(2)
+    c = Sequential(x.until(y.start), y).copy()
+    assert c.items[0]._until.item is c.items[1] and c.items[0]._until.which == "start"
+    a = square("a")
+    g = AnimationGroup(FadeIn(a))
+    twin = g.copy()
+    assert twin.animations[0] is not g.animations[0] and twin.animations[0].mobjects[0] is a
+    inner = Wait(1)
+    h = AnimationGroup(Wait(2), Wait(1))
+    seq = Sequential(inner, Sequential(h).copy())
+    assert seq.items[1].items[0].animations[1] is not h.animations[1]
+    s = Scene(fps=30)
+    s.timeline = Sequential(g, twin)
+    s.to_wire()
+
+
+def test_manims_animation_settings_keep_their_names() -> None:
+    from palladion.rate import linear
+
+    a = square("a")
+    fade = FadeIn(a).set_rate_func(linear)
+    assert fade.rate_func is linear and fade.mobject is a and Wait(1).mobject is None
+    FadeIn.set_default(run_time=3)
+    try:
+        assert FadeIn(a).run_time == 3 and FadeIn(a, run_time=1).run_time == 1
+    finally:
+        FadeIn.set_default()
+    assert FadeIn(a).run_time == 1
+
+
+def test_a_mobject_class_default_is_set_and_restored() -> None:
+    from palladion.mobject import VMobject
+
+    VMobject.set_default(stroke_width=9)
+    try:
+        assert VMobject().get_stroke_width() == 9
+    finally:
+        VMobject.set_default()
+    assert VMobject().get_stroke_width() != 9

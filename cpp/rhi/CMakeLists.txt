@@ -28,6 +28,9 @@ target_compile_options(pld_rhi_sync_test PRIVATE "-fmacro-prefix-map=${CMAKE_SOU
 
 add_subdirectory(tests/battery)
 
+# The Vulkan drivers stay loaded between devices (a GPU test, in a process of its own).
+pld_test(pld_rhi_driver_pin_test SOURCES tests/pin/driver_pin_test.cpp DEPS pld_rhi LABELS gpu)
+
 # Pass variants and the render preset (FD8): resolution and the preset key, which needs K1's schema and canonical hash.
 pld_library(pld_rhi_preset SOURCES src/preset.cpp PUBLIC_DEPS pld_rhi pld_ir)
 pld_test(pld_rhi_preset_test SOURCES tests/preset_test.cpp DEPS pld_rhi_preset)
@@ -41,6 +44,11 @@ if(APPLE)
   pld_test(pld_rhi_pools_test SOURCES tests/pools/pools_test.cpp DEPS pld_rhi_pools_shaders LABELS gpu)
   target_compile_options(pld_rhi_pools_test PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
   target_link_libraries(pld_rhi_pools_test PRIVATE "-framework CoreFoundation")
+  # Under the debug layer each pass binds through an argument table of its own (a GPU test; Metal only).
+  pld_test(pld_rhi_debug_tables_test SOURCES tests/tables/debug_tables_test.mm DEPS pld_rhi LABELS gpu)
+  target_compile_options(pld_rhi_debug_tables_test PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+  set_source_files_properties(tests/tables/debug_tables_test.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_link_libraries(pld_rhi_debug_tables_test PRIVATE "-framework Metal")
 endif()
 
 # pld-frame-measure: a measurement tool, not a test (ctest does not run it): GPU time and synchronisation counts per
