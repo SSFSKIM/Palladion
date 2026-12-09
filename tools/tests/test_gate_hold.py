@@ -244,10 +244,10 @@ def test_first_contact_with_a_resume_the_hook_gives_up_on_fails_with_its_reason(
 
 
 def test_first_contact_stops_trying_after_its_window():
-    c = Contact([(1, 255, FENCED)] * 40)
+    c = Contact([(1, 255, FENCED)] * 40)  # up to about T+1000: an agent that died with its fence up
     assert c().returncode == 255 and gate.CONTACT_RETRY_S <= c.now < gate.CONTACT_RETRY_S + 62 and c.calls < 40
     bound = gate.CONTACT_RETRY_S + gate.CONTACT_FAST_S + gate.CONTACT_GAP_S + gate.CONTACT_TIMEOUT
-    assert bound == 2640
+    assert bound == 2760
 
 
 def test_first_contact_with_a_resuming_machine_waits_for_its_admission():

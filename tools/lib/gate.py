@@ -917,12 +917,14 @@ def preflight_command(lock_hash: str) -> str:
 # pausing, its agent refuses new logins for a few minutes ("run your command again in a
 # minute"), so a contact that fails fast is tried again into the resume.
 CONTACT_TIMEOUT = 1560  # one attempt on such a machine: above the hook's own 1500 s (others: 120 s)
-CONTACT_RETRY_S = 900  # a refused or dropped login is tried again for this long: the agent's
-#   fence stands through its pause call (up to 180 s, then a 3 min settle on an unclear
-#   outcome, or 600 s on an accepted pause still online) and until the next minute's tick
+CONTACT_RETRY_S = 1020  # a login turned away is tried again for this long: the agent's fence
+#   can outlive the agent that raised it. Fence up at T, its in-flight marker written by about
+#   T+35 (5 s grace, up to 30 s drain); the timer unit removes a fence whose marker is 900 s
+#   old at its next tick (up to 60 s later): about T+1000. Every other case ends sooner (an
+#   unclear outcome about T+280, an accepted pause that never happens about T+700).
 CONTACT_FAST_S = 120  # only an attempt that failed sooner than this is tried again
 CONTACT_GAP_S = 60
-# so the longest first contact is CONTACT_RETRY_S + CONTACT_FAST_S + CONTACT_GAP_S + CONTACT_TIMEOUT = 2640 s
+# so the longest first contact is CONTACT_RETRY_S + CONTACT_FAST_S + CONTACT_GAP_S + CONTACT_TIMEOUT = 2760 s
 # What ssh says when a machine in transition turns a login away: the agent's fence (its
 # /run/nologin, tagged), or the connection dropped, refused or unanswered while it pauses or
 # boots (the hook's TCP probe can pass just before the provider cuts the machine). A
