@@ -50,8 +50,9 @@ std::optional<TypesetAsk> typeset_ask(const schema::ScenePackage& package, std::
 /// `units` is frame units per unit of `content` (the font size for a content set alone). False,
 /// with a diagnostic naming the node, where the stage would refuse, or where the node is not a
 /// text the stage set. Touches no other node's result and makes no library call. The replaced
-/// result's resources stay in the build unreferenced: finish() merges equal resources by hash
-/// but keeps every one, so a package with no re-set text bakes the bytes it always did.
+/// result's resources stay in the build unreferenced; what finish() does with an unreferenced
+/// resource is its own rule (palladion/ir/build.h). A package with no re-set text bakes the bytes
+/// it always did.
 bool rewrite_typeset_result(ir::PackageBuild& build, std::uint32_t node, const PldTsResults& arena,
                             const PldTsContent& content, double units, ir::Diagnostics& diagnostics);
 

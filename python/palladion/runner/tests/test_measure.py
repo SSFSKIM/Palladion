@@ -8,9 +8,10 @@ import json
 import pytest
 
 from palladion import runner
-from palladion.client import Client, DaemonError, Math, Roots, Text
+from palladion.client import Client, DaemonError, Math, ProtocolError, Roots, Text
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.mobject.typeset import RecordedBoxes, TypesetRequest, measure_provider, using_measure_provider
+from palladion.mobject.typeset import (RecordedBoxes, TypesetRequest, current_measure_provider, measure_provider,
+                                       using_measure_provider)
 from palladion.runner.measure import DaemonMeasure
 from palladion.tex import MathTex
 from palladion.timeline import Scene
@@ -61,9 +62,9 @@ def equation():
 @needs_daemon
 def test_run_measures_typeset_handles_through_its_daemon(tmp_path, runtime):  # noqa: F811
     s, m = equation()
-    assert measure_provider() is None
+    assert current_measure_provider() is None
     assert runner.run(s, ["--out", str(tmp_path / "out")], script=tmp_path / "probe.py") == runner.EXIT_OK
-    assert measure_provider() is None  # set for the run only
+    assert current_measure_provider() is None  # set for the run only
     with Client(roots=Roots.for_project(tmp_path)) as c:
         [r] = c.measure([Math(r"\int_0^1 x\,dx")])
     em = m.node.style.font_size
@@ -92,7 +93,7 @@ def test_a_diagnostic_at_the_hand_over_is_the_failed_runs_report(tmp_path, monke
     d = json.loads((out / "report.json").read_text())["diagnostic"]
     assert d["code"] == "TYPESET_INVALID" and 'engine="tex"' in d["message"], d
     assert d["file"] and d["line"] > 0, d
-    assert measure_provider() is None
+    assert current_measure_provider() is None
 
     # A transport failure while measuring keeps its own status.
     def unreachable(self):
@@ -103,3 +104,30 @@ def test_a_diagnostic_at_the_hand_over_is_the_failed_runs_report(tmp_path, monke
     s.add(MathTex("x", key="eq"))
     assert runner.run(s, ["--out", str(out)], script=tmp_path / "probe.py") == runner.EXIT_DAEMON
     assert "daemon_error" in json.loads((out / "report.json").read_text())
+
+
+def test_a_box_the_scripts_provider_could_not_give_fails_the_run_naming_the_node(tmp_path):
+    class Broken(RecordedBoxes):
+        def ink_box(self, request):
+            return (0.0, 0.0, float("nan"), 1.0)
+
+    s, _ = equation()
+    out = tmp_path / "out"
+    with using_measure_provider(Broken()):
+        assert runner.run(s, ["--out", str(out)], script=tmp_path / "probe.py") == runner.EXIT_ERROR
+    error = json.loads((out / "report.json").read_text())["measure_error"]
+    assert "MathTex" in error and "not an ink box" in error, error
+
+
+@pytest.mark.parametrize("failure", [PermissionError("the daemon is not executable"),
+                                     ProtocolError("a reply that does not parse")], ids=["os", "protocol"])
+def test_a_daemon_that_cannot_answer_a_measure_is_the_daemons_status(tmp_path, monkeypatch, failure):
+    """Starting, reaching or reading the daemon while measuring: the daemon's status, not the scene's."""
+    def broken(self):
+        raise failure
+
+    monkeypatch.setattr(runner.Runner, "connect", broken)
+    s, _ = equation()
+    out = tmp_path / "out"
+    assert runner.run(s, ["--out", str(out)], script=tmp_path / "probe.py") == runner.EXIT_DAEMON
+    assert str(failure) in json.loads((out / "report.json").read_text())["daemon_error"]
