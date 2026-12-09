@@ -1105,66 +1105,35 @@ class Compiler(PresenceMixin):
         self.current = None
 
     def _refuse_read_in_fold(self, g, run: list, changes: dict) -> None:
-        """Refuses a member of a folded run whose emitted values (its value and its finish,
-        which the step writes) read, captured at the step's start, what another member of
-        the run writes, earlier or later: the engine captures a step of no length after
-        every step at its instant, where Manim's member reads what the members before it
-        left. A property read is matched to a write of that property of that node; a box
-        or world read to a write of the geometry or the transform of that node, a node
-        drawing it, or (a box) one it draws."""
+        """Refuses a member of a folded run whose finish, which the step writes, reads a
+        node captured at the step's start (a box, a world transform, a property): the
+        engine captures a step of no length after every step at its instant, where
+        Manim's member reads what the members before it left, and which of the run's
+        writes such a read depends on is the engine's to know. A finish that chains
+        through the value before it (a relative edit) or is a constant folds."""
         from palladion import expr as X
         from palladion.ir.schema_fb import ExprOp as Op
-
-        shaping = {"translation", "rotation", "angle", "scale", "geometry"}
-        writes: dict[tuple, int] = {}  # (node id, property name) -> the member index that writes it
-        for index, a, _ in run:
-            for c in changes[id(a)]:
-                writes.setdefault((id(c.node), c.prop), index)
-
-        def writer(r, channel: str, pid: int, index: int):
-            if channel == "property":
-                return next((j for (nid, prop), j in writes.items() if j != index and nid == id(r)
-                             and getattr(type(r), prop).pid == pid), None)
-            related = {id(r)}
-            p = r.parent
-            while p is not None:
-                related.add(id(p))
-                p = p.parent
-            if channel != "world":
-                below = list(r.children)
-                while below:
-                    d = below.pop()
-                    related.add(id(d))
-                    below.extend(d.children)
-            return next((j for (nid, prop), j in writes.items() if j != index and nid in related
-                         and prop in shaping), None)
 
         for index, a, _ in run:
             for c in changes[id(a)]:
                 n = getattr(type(c.node), c.prop).components
-                cur = tuple(X.param(i + 1) for i in range(n))
-                outs = list(c.value(X.param(0), cur)) + list(_finish_of(c)(cur))
-                stack, seen = [x for x in outs if isinstance(x, X.Expr)], set()
+                stack = [x for x in _finish_of(c)(tuple(X.param(i) for i in range(n))) if isinstance(x, X.Expr)]
+                seen = set()
                 while stack:
                     e = stack.pop()
                     if id(e) in seen:
                         continue
                     seen.add(id(e))
                     stack.extend(e.args)
-                    if e.op != Op.Read or not e.owner.captured:
-                        continue
-                    r = e.owner.node
-                    j = writer(r, e.owner.channel, e.owner.property, index)
-                    if j is not None:
-                        other = type(run[[i for i, *_ in run].index(j)][1]).__name__
+                    if e.op == Op.Read and e.owner.captured:
                         raise NotImplementedError(
                             f"{g.key or 'Succession'}: members {run[0][0] + 1} to {run[-1][0] + 1} finish at one "
                             f"frame (Manim finishes them there in member order), and member {index + 1} "
-                            f"({type(a).__name__}) reads {_name(r)} as it is when that step starts, which member "
-                            f"{j + 1} ({other}) writes in the step: one step cannot read the state between their "
-                            "finishes. Write their edits as one `.animate` chain in member order "
-                            "(`a.animate.shift(...).move_to(...)`), which reads each edit's result, or give the "
-                            "members windows of their own (a lag_ratio of 1)")
+                            f"({type(a).__name__}) ends on a value that reads {_name(e.owner.node)} captured when "
+                            "that step starts, which is not the state the members before it leave. Write their "
+                            "edits as one `.animate` chain in member order (`a.animate.shift(...).move_to(...)`), "
+                            "which reads each edit's result, or give the members windows of their own (a "
+                            "lag_ratio of 1)")
 
     def emit_leaves(self) -> None:
         for a, _ in self.leaves:

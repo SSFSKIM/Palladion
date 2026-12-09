@@ -1068,7 +1068,7 @@ def test_a_folded_finish_that_reads_what_an_earlier_one_moved_is_refused() -> No
     s.add(a)
     s.timeline = TL.Succession(TL.Wait(1), a.animate.shift(C.RIGHT), a.animate.move_to((5.5, 0.5, 0.0)),
                                lag_ratio=0)
-    with pytest.raises(NotImplementedError, match=r"member 3 .*reads .*member 2"):
+    with pytest.raises(NotImplementedError, match=r"member 3 .*reads .*captured"):
         s.to_wire()
 
 
@@ -1097,7 +1097,7 @@ def test_a_folded_finish_that_reads_what_a_later_one_moves_is_refused() -> None:
     s = TL.Scene(fps=10)
     s.add(a, b)
     s.timeline = TL.Succession(TL.Wait(1), b.animate.move_to(a), a.animate.shift(C.RIGHT), lag_ratio=0)
-    with pytest.raises(NotImplementedError, match=r"member 2 .*reads .*member 3"):
+    with pytest.raises(NotImplementedError, match=r"member 2 .*reads .*captured"):
         s.to_wire()
 
 
@@ -1121,7 +1121,44 @@ def test_a_folded_finish_that_reads_captured_state_is_checked_on_its_finish() ->
     s = TL.Scene(fps=10)
     s.add(a, b)
     s.timeline = TL.Succession(TL.Wait(1), a.animate.shift(C.RIGHT), OpacityFromX(b, a), lag_ratio=0)
-    with pytest.raises(NotImplementedError, match=r"member 3 .*reads .*member 2"):
+    with pytest.raises(NotImplementedError, match=r"member 3 .*reads .*captured"):
+        s.to_wire()
+
+
+class OpacityWhileX(Animation):
+    """Reads another node's x while it plays and ends at a constant: a read its finish,
+    which a step of no length writes, does not hold."""
+
+    def __init__(self, mob, other, **kw):
+        super().__init__(mob, rate_func=linear, **kw)
+        self.other = other
+
+    def changes(self):
+        x = self.other.node.read("translation", 0, captured=True)
+        return [Change(n, "opacity", lambda p, cur: (x * (1 - p) + p,), finish=lambda cur: (1.0,))
+                for n in self.subjects()]
+
+
+def test_a_folded_member_that_reads_only_while_it_plays_folds() -> None:
+    from .test_animate import square
+
+    a, b = square(), square(at=(0.0, 2.0))
+    s = TL.Scene(fps=10)
+    s.add(a, b)
+    s.timeline = TL.Succession(TL.Wait(1), a.animate.shift(C.RIGHT), OpacityWhileX(b, a), lag_ratio=0)
+    s.to_wire()
+
+
+def test_a_folded_finish_that_reads_its_own_object_is_refused_whatever_the_others_write() -> None:
+    # a paint edit then a move_to (which reads the box): refused although paint moves no box
+    from .test_animate import square
+
+    a = square()
+    s = TL.Scene(fps=10)
+    s.add(a)
+    s.timeline = TL.Succession(TL.Wait(1), a.animate.set_fill(opacity=0.5), a.animate.move_to((3.0, 0.0, 0.0)),
+                               lag_ratio=0)
+    with pytest.raises(NotImplementedError, match=r"member 3 .*reads .*captured.*lag_ratio"):
         s.to_wire()
 
 
