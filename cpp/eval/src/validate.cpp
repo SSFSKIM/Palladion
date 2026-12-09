@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
+#include <charconv>
 #include <limits>
 #include <optional>
 #include <string_view>
@@ -342,10 +342,10 @@ bool check_stroke_styles(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   each_path(pkg, [&](std::uint32_t i, const schema::Path2D& p) {
     const double limit = p.miter_limit();
     if (std::isfinite(limit) && limit >= 1) return;
-    char value[32];
-    std::snprintf(value, sizeof value, "%g", limit);
+    char value[32];  // the shortest form that reads back as `limit`, nan and inf included
+    const auto end = std::to_chars(value, value + sizeof value, limit).ptr;
     ir::Diagnostic& x = d.add(ir::code("PACKAGE_INVALID"), "node " + std::to_string(i) + ": a Path2D's miter_limit is " +
-                                                               value + "; it is finite and >= 1");
+                                                               std::string(value, end) + "; it must be finite and >= 1");
     Context ctx;
     ctx.node = i;
     locate(x, pkg, ctx);

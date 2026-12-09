@@ -597,11 +597,14 @@ TEST(FrameSnapshot, AMiterLimitNoJoinReadsChangesNoByte) {
 }
 
 TEST(FrameSnapshot, APathStatingNoStrokeStyleGivesTheStrokeItAlwaysGave) {
-  // Before the Path2D's style reached the snapshot, every stroke was written as a
-  // fresh Stroke with its width: Miter, Butt and the default limit. A package that
-  // states nothing gives those bytes still.
+  // Before the Path2D's style reached the snapshot (trunk c3fdac9a), every stroke was
+  // written as a fresh Stroke with its width: Miter, Butt and the default limit. A
+  // package that states nothing gives those bytes still: the fixture's snapshot as
+  // c3fdac9a wrote it. A later change to the snapshot that moves these bytes on
+  // purpose re-pins the digest; the rest of the test still checks the stroke.
   const auto bytes = stroked();
   ASSERT_FALSE(bytes.empty());
+  EXPECT_EQ(ir::blake3(bytes).hex(), "31302868970fb91a17283bc382b8d25bd66ac50dd770e975728925070fcb6716");
   std::unique_ptr<S::FrameSnapshotT> snap(root(bytes).UnPack());
   auto pack = [&] {
     flatbuffers::FlatBufferBuilder fbb;

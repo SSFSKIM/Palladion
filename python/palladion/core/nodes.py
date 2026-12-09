@@ -453,7 +453,7 @@ class _Path2D(_Shape):
         self.miter_limit = float(miter_limit)
         # Cairo's and SVG's range: a limit below 1 means nothing there.
         if not (math.isfinite(self.miter_limit) and self.miter_limit >= 1):
-            raise ValueError(f"miter_limit is {miter_limit!r}; it is finite and >= 1")
+            raise ValueError(f"miter_limit is {self.miter_limit!r}; it must be finite and >= 1")
         self.trim_mode = TRIM_MODES[trim_mode]
         if dash is not None and not isinstance(dash, Dash):
             raise TypeError("dash= is a Dash")

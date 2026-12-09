@@ -345,7 +345,8 @@ TEST(StrokeStyle, EveryJoinCapAndMiterLimitOfOneOrMoreIsAccepted) {
 
 TEST(StrokeStyle, AMiterLimitBelowOneOrNotFiniteIsInvalid) {
   const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
-  for (auto [limit, shown] : {std::pair{0.5, "0.5"}, {nan, "nan"}, {inf, "inf"}, {-inf, "-inf"}}) {
+  for (auto [limit, shown] :
+       {std::pair{0.5, "0.5"}, {0.9999999, "0.9999999"}, {nan, "nan"}, {inf, "inf"}, {-inf, "-inf"}}) {
     for (S::LineJoin join : {S::LineJoin::Miter, S::LineJoin::Round}) {  // whatever the join
       Pkg p;
       p.node(group(), 1);
@@ -357,7 +358,7 @@ TEST(StrokeStyle, AMiterLimitBelowOneOrNotFiniteIsInvalid) {
       ASSERT_EQ(d.items().size(), 1u) << limit;
       const ir::Diagnostic& x = d.items()[0];
       EXPECT_EQ(std::string_view(x.code->code), "PACKAGE_INVALID");
-      EXPECT_EQ(x.message, std::string("node 1: a Path2D's miter_limit is ") + shown + "; it is finite and >= 1");
+      EXPECT_EQ(x.message, std::string("node 1: a Path2D's miter_limit is ") + shown + "; it must be finite and >= 1");
       EXPECT_EQ(x.line, 7u);
     }
   }
