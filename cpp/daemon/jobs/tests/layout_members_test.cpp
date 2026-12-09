@@ -75,8 +75,9 @@ std::optional<jt::Laid> built(et::Package& p) {
 
 // The card grid: columns `auto 1fr`, areas "title title" / "eq note" / "eq caption" (the title
 // across both columns, the equation down two rows), width 10, padding 0.5, column gap 0.5, row
-// gap 0.25; the title a Text, the equation an Equation, the note a 1 by 1 and the caption a 2 by
-// 0.5 rectangle. CSS: the content box is 9 wide; the auto column takes the equation's width w
+// gap 0.25; the title and the equation Equations (a Text under the grid's width is set at its
+// solved width, which is not built yet: layout_text_test.cpp), the note a 1 by 1 and the caption a
+// 2 by 0.5 rectangle. CSS: the content box is 9 wide; the auto column takes the equation's width w
 // (the only item in it alone; the title spans the flexible column, so it does not size it), and
 // 1fr the rest, 9 - w - 0.5. No row tracks are stated, so the areas' three rows are auto: the
 // title's height th, then the note's 1 and the caption's 0.5 (the equation, eh tall, fits in
@@ -92,7 +93,7 @@ TEST(LayoutMembers, CardGridWithTracksAreasGapAndPadding) {
   track(gc.column_tracks, S::TrackSizing::Auto);
   track(gc.column_tracks, S::TrackSizing::Fraction, 1);
   gc.areas = {"title title", "eq    note", "eq caption"};
-  const std::uint32_t title = jt::text(p, g, "Gauss");
+  const std::uint32_t title = jt::equation(p, g, "\\text{Gauss}");
   const std::uint32_t eq = jt::equation(p, g, "x^2");
   const std::uint32_t note = p.path(g, rect(1, 1));
   const std::uint32_t caption = p.path(g, rect(2, 0.5));
