@@ -646,9 +646,7 @@ class Materializer:
                 f"the manifest is for project {project}, but {found.root / PROJECT_FILE} names {found.id}; the "
                 "project file is the truth: build the scene again to write its manifest", str(path))
         lock = LockDirectory(path)
-        if os.path.lexists(path) and not lock.header_path.is_file():  # entries with no project of their own
-            raise MaterializerError(LOCK_INVALID, "an existing lock directory has no lock.json; restore it from git, "
-                                    "or remove the directory if it holds nothing", str(path))
+        lock.refuse_headerless()  # entries with no project of their own; an empty directory is adopted at the first write
         if lock.header_path.is_file():
             header = lock.header()
             if (header["project"], header["scene"]) != (project, scene):

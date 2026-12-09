@@ -88,9 +88,20 @@ def test_an_existing_lock_directory_without_lock_json_is_invalid(m, tmp_path):
     with pytest.raises(MaterializerError) as e:
         m.materialize(manifest(speech()), root / "riemann.lock")
     assert e.value.code == LOCK_INVALID and _calls(m) == [] and not (root / "riemann.lock" / "lock.json").exists()
+    assert "holds assets and no lock.json" in e.value.message and "restore lock.json from git" in e.value.message
     with pytest.raises(MaterializerError) as e:  # an import or a prune checks its target too
         m.lock_prune(root / "riemann.lock", "narr/intro")
     assert e.value.code == LOCK_INVALID
+
+
+def test_an_empty_lock_directory_left_without_its_header_is_adopted(m, tmp_path):
+    """What an interrupted creation of an earlier build left (a directory, perhaps a temporary) holds nothing."""
+    root = _project(tmp_path / "proj")
+    (root / "riemann.lock").mkdir()
+    (root / "riemann.lock" / ".lock.json.x1.tmp").write_text("{")
+    report = m.materialize(manifest(speech()), root / "riemann.lock")
+    assert [o.outcome for o in report.outcomes] == ["locked"] and len(_calls(m)) == 1
+    assert LockDirectory(root / "riemann.lock").header()["scene"] == "riemann"
 
 
 def test_prune_and_import_refuse_a_lock_directory_whose_header_names_another_scene(m, tmp_path):
