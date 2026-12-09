@@ -229,8 +229,9 @@ replace the raw commands below.
   it and the process is gone.
 - A pause is a reboot. After a resume, `/run` is empty and `/tmp` probably is too. palladiond and
   the compiler-cache server start cold; the cache itself is kept. The machine may come back on
-  other hardware, at a new address and always with new host keys. The alias follows on this Mac.
-  Never override a host-key error for `palladion-l4` (no `ssh-keygen -R`, no
+  other hardware and at a new address; the alias follows on this Mac. Its ssh host keys are kept
+  across a resume (the key files were untouched by the armed resume of 2026-12-09), so a host-key
+  error for `palladion-l4` means something is wrong. Never override it (no `ssh-keygen -R`, no
   `StrictHostKeyChecking=no`); stop and report it.
 - Timings across a pause are not comparable. Compare a before-and-after pair only when both halves
   carry the same `cat /proc/sys/kernel/random/boot_id`.
