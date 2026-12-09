@@ -638,7 +638,7 @@ class _Emitter:
         sets_vec = self.vector(fb.LayoutPoseStartSetsVector, sets)
         prov = self.provenance(p.site)
         fb.LayoutPoseStart(b)
-        fb.LayoutPoseAddContainer(b, self.node_index[id(p.container)])
+        fb.LayoutPoseAddNode(b, self.node_index[id(p.container)])
         fb.LayoutPoseAddInterval(b, self.interval_index[id(p.during)])
         fb.LayoutPoseAddRate(b, Graph.NONE if p.rate is None else self.expr_index(p.rate))
         fb.LayoutPoseAddSets(b, sets_vec)

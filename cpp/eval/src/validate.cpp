@@ -537,12 +537,12 @@ void check_set(const schema::ScenePackage& pkg, const schema::LayoutPose& pose, 
   const std::uint32_t count = nodes ? nodes->size() : 0;
   if (set.node() >= count) return fail("node " + std::to_string(set.node()) + " does not exist");
   const schema::Node& n = *nodes->Get(set.node());
-  const schema::Node& c = *nodes->Get(pose.container());
+  const schema::Node& c = *nodes->Get(pose.node());
   schema::LayoutState expected = schema::LayoutState::LayoutItem;
-  if (set.node() == pose.container())
+  if (set.node() == pose.node())
     expected = c.kind_type() == schema::NodeKind::FlexContainer ? schema::LayoutState::FlexContainer
                                                                 : schema::LayoutState::GridContainer;
-  else if (n.parent() != std::int32_t(pose.container()))
+  else if (n.parent() != std::int32_t(pose.node()))
     return fail("node " + std::to_string(set.node()) + " is neither the pose's container nor one of its children");
   const auto kind = [](schema::LayoutState s) { return std::string(schema::EnumNameLayoutState(s)); };
   if (set.state() == nullptr) return fail("it has no state");
@@ -624,9 +624,9 @@ bool check_layout(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     for (std::uint32_t k = 0; k < poses->size(); ++k) {
       const schema::LayoutPose& pose = *poses->Get(k);
       const std::string name = "Composition.layout_poses[" + std::to_string(k) + "]";
-      const auto fail = [&](const std::string& why) { at(pose.container(), pose.provenance(), name + ": " + why); };
-      if (pose.container() >= count || !is_container(*nodes->Get(pose.container()))) {
-        fail("its container, node " + std::to_string(pose.container()) + ", is not a flex or grid container");
+      const auto fail = [&](const std::string& why) { at(pose.node(), pose.provenance(), name + ": " + why); };
+      if (pose.node() >= count || !is_container(*nodes->Get(pose.node()))) {
+        fail("its container, node " + std::to_string(pose.node()) + ", is not a flex or grid container");
         continue;
       }
       if (!intervals || pose.interval() >= intervals->size())
@@ -634,7 +634,7 @@ bool check_layout(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       for (std::uint32_t j = 0; pose.sets() && j < pose.sets()->size(); ++j) {
         const schema::LayoutSet& set = *pose.sets()->Get(j);
         check_set(pkg, pose, set, [&](const std::string& why) {
-          at(set.node() < count ? std::int64_t(set.node()) : std::int64_t(pose.container()), pose.provenance(),
+          at(set.node() < count ? std::int64_t(set.node()) : std::int64_t(pose.node()), pose.provenance(),
              name + ".sets[" + std::to_string(j) + "]: " + why);
         });
       }

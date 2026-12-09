@@ -410,6 +410,45 @@ table Node {
   label:string (id: 10, non_semantic);
   /// What the node states as an item of its parent container (C3 V8).
   layout_item:LayoutItem (id: 11);
+  /// Where the build places the node by avoidance (C3 V8), when present.
+  avoid:Avoid (id: 12);
+}
+
+/// A node placed by avoidance (C3 V8 M4, AD11): at frame 0 and at each re-choice pose
+/// declared on it (a LayoutPose with no `sets`), the build's layout stage chooses the
+/// first of `candidates` that it proves clear of every obstacle over the time that
+/// choice determines, and bakes it as the node's LayoutBox origin, with a LayoutTravel
+/// over a re-choice pose's span, as for an item of a container. The node is neither a
+/// flex or grid container nor an item in one's flow.
+///
+/// The choice is the first candidate, in order, for which the build proves the node's
+/// actual origin over time under Z6 clear, the way there included: each travel over its
+/// frames [start, until) from the point it leaves from, and each stay. The proof is
+/// conservative, so a clear candidate may be passed over (a tighter proof later is a
+/// build change, not a format change); a pose at which none is proven clear fails the
+/// build. A runtime input reaching an obstacle or the node's placement is refused at
+/// validation.
+table Avoid {
+  /// Layout origins in the parent's coordinates, in order of preference: at least one,
+  /// each finite. The node's own authored transform composes with the chosen origin
+  /// exactly as for any node with a LayoutBox.
+  candidates:[Vec2] (id: 0);
+  /// Nodes, none of them the node, its ancestor or its descendant. Each obstructs, at
+  /// the instants it may be visible, by what it may draw: a path that cannot show a fill
+  /// by the hull box of each of its segments, a path whose fill may show by its whole
+  /// box, a sampled or function curve that does not vary in time by its chords, each
+  /// inflated by half the stroke's width where a stroke may draw; a node with no drawing
+  /// of its own by what is drawn beneath it.
+  obstacles:[uint] (id: 1);
+  /// The margin, in frame units: finite and positive. A candidate is clear only where
+  /// the node's box keeps at least this distance from every obstacle's inflated
+  /// footprint at every instant at which both may be visible. Two build hosts choose
+  /// alike unless, over some range the build tests, a candidate's proven clearance (the
+  /// gap between the facing edges of the two boxes, rounded down) lies within 16 ulps of
+  /// this margin, ulps of the sum of the magnitudes of the terms that make those edges;
+  /// where only +, -, * and / place both (tweens, layout origins and travels, constant
+  /// transforms) they choose alike always.
+  clearance:double (id: 2);
 }
 
 // ---------------------------------------------------------------- time
@@ -589,16 +628,22 @@ table LayoutSet {
   fields:[ushort] (id: 3);
 }
 
-/// A declared key pose of a container, and its span (C3 AD11, contract Z6). From the
-/// solved end E of `interval` on, the container's layout is its layout before E with
-/// `sets` applied; poses apply in the order of E, and at one E in this vector's order.
-/// When `interval` has positive length [S, E) it is the pose's span: each node the
-/// pose moves (one whose origin at E differs from what it would be with this pose
-/// left unapplied) travels to its slot of pose E over it, as Baked.layout_travel
-/// records. An interval of zero length is a pose that steps. A span adds nothing to
-/// the timing solve.
+/// A declared key pose and its span (C3 AD11, contract Z6). Its purpose is told by its
+/// `sets`: with sets it is a container's re-layout; with none it is a re-choice, valid
+/// only on a node that states `avoid` (a pose with no sets on a container is refused).
+/// A re-layout: from the solved end E of `interval` on, the container's layout is its
+/// layout before E with `sets` applied; poses apply in the order of E, and at one E in
+/// this vector's order. A re-choice: from E on, the node stands at the candidate the
+/// build chooses there (Avoid). When `interval` has positive length [S, E) it is the
+/// pose's span: each node the pose moves (one whose origin at E differs from what it
+/// would be with this pose left unapplied) travels to its slot of pose E over it, as
+/// Baked.layout_travel records. An interval of zero length is a pose that steps. A span
+/// adds nothing to the timing solve.
 table LayoutPose {
-  container:uint (id: 0);
+  /// A flex or grid container, whose `sets` the pose applies, or a node that states
+  /// `avoid`, which chooses again at the pose (its `sets` empty; a positive interval is
+  /// the span its travel takes).
+  node:uint (id: 0);
   interval:uint (id: 1);
   /// The span's rate function: an ExprGraph node of Param 0 = linear progress in
   /// [0, 1], as Tween.rate; `none` is linear. No runtime input: travels are baked.
@@ -762,6 +807,11 @@ table TypesetResult {
 /// transform composes its parent's world transform, a translation by `origin`, then
 /// the node's authored transform about its local origin. A node with no box is
 /// placed by its authored transform alone.
+///
+/// A node placed by avoidance (Avoid) has a box at frame 0 and at each re-choice pose
+/// whose choice differs from the one before: `origin` is the candidate chosen, in its
+/// parent's coordinates, and `min`, `max` and `baseline` are its extent at that origin,
+/// by the rules above for a box of its extent.
 table LayoutBox {
   node:uint (id: 0);
   frame:long (id: 1);
@@ -784,8 +834,10 @@ table MorphBake {
 /// evaluated at t itself (every shutter step), in place of its box's origin. `start`,
 /// `end` and `until` are frames, start < until <= end: `end` is the span's pose, and
 /// `until` is where a span that ends later takes the node over, from where this one
-/// had carried it. A node's travels are sorted by `start` and disjoint in
-/// [start, until). `rate` is the span's rate function, as Tween.rate; `none` is linear.
+/// had carried it. `from` is the node's layout origin in force at `start`, or the
+/// point a travel still governing it has carried it to there. A node's travels are
+/// sorted by `start` and disjoint in [start, until). `rate` is the span's rate
+/// function, as Tween.rate; `none` is linear.
 table LayoutTravel {
   node:uint (id: 0);
   start:long (id: 1);
