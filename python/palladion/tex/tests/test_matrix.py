@@ -140,9 +140,14 @@ def test_an_authors_explicit_key_is_passed_once_and_wins(boxes) -> None:
 
 
 def test_add_background_to_entries_refused_by_one_entry_leaves_every_entry_as_it_was(boxes) -> None:
-    from palladion.text import Text
+    """The entry refused is a typeset whose ink is one node (the kernel's own refusal of a
+    background, `Typeset.add_background_rectangle`): the square before it loses its
+    rectangle again."""
+    from palladion.core import Text as CoreText
+    from palladion.core import TextStyle
+    from palladion.mobject import Typeset
 
-    m = MobjectMatrix([[Square(), Text("b")]])
+    m = MobjectMatrix([[Square(), Typeset(CoreText("b", style=TextStyle(font_size=48 / 72)))]])
     a, b = m.get_entries()
     with pytest.raises(NotImplementedError, match="add_background_rectangle"):
         m.add_background_to_entries()
