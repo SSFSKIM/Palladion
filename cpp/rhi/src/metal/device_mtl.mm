@@ -640,7 +640,8 @@ public:
         std::map<SubmitSerial, Tracked> tracked;
     };
     std::shared_ptr<Feedback> feedback = std::make_shared<Feedback>();
-    void drainFeedback(SubmitSerial upTo) {
+    // False when a feedback did not arrive within 10 s (reported).
+    bool drainFeedback(SubmitSerial upTo) {
         std::vector<std::string> gpuErrors;
         bool arrived;
         {
@@ -651,6 +652,7 @@ public:
         for (const std::string& e : gpuErrors) errors.report("metal command buffer: %s", e.c_str());
         if (!arrived)
             errors.report("metal: commit feedback for submissions up to %llu did not arrive", (unsigned long long)upTo);
+        return arrived;
     }
 
     const Caps& caps() const override { return caps_; }
@@ -797,8 +799,9 @@ public:
         if (out.empty()) return true;
         // The bracket check (rhi.h, writeTimestamp), on the feedback of every submission that has completed. The
         // submission's own is kept as long as its timestamps are, so it is missing only when a feedback never
-        // arrived, which drainFeedback has reported.
-        drainFeedback(std::min<SubmitSerial>(event.signaledValue, lastSerial));
+        // arrived, which drainFeedback has reported. A feedback that did not arrive is an error counted, so every entry
+        // reads 0 (rhi.h), not kTimestampNotYet.
+        if (!drainFeedback(std::min<SubmitSerial>(event.signaledValue, lastSerial))) return false;
         settleBrackets();
         std::lock_guard lock(feedback->mutex);
         const auto t = feedback->tracked.find(s);
