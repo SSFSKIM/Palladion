@@ -83,9 +83,8 @@ std::string build_id_of(const fs::path& daemon);
 fs::path runtime_dir();
 fs::path socket_path(const std::string& build_id, const fs::path& directory = {});
 
-class Client;
 namespace testing {
-void on_stop_expired(Client&, std::function<void()>);  // src/testing.h: the probe's, not the product's
+struct Seam;  // src/testing.h: the probe's, not the product's
 }
 
 class Client {
@@ -140,7 +139,7 @@ class Client {
   Reply await(const std::string& job, std::uint64_t request);
   void report(const std::string& line) const;
 
-  friend void testing::on_stop_expired(Client&, std::function<void()>);
+  friend struct testing::Seam;
   std::function<void()> stop_expired_;  // testing::on_stop_expired's barrier; empty in the product
 
   ClientOptions o_;
