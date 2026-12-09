@@ -457,6 +457,139 @@ TEST(TimingHold, AParallelTieNamesTheFirstChild) {
   EXPECT_EQ(s[b], (Span{0, 4}));
 }
 
+// The SDK's lowering of `.at(...)` (C3 AD5): a pinned item is preceded by an implicit
+// hold, a group without children when its pin cannot move and a free leaf of weight 0
+// when it can; in a Parallel the hold and the item are a Sequential of their own.
+struct Lowered {
+  Timeline tl{30};
+  std::int64_t sec(double s) const { return std::int64_t(s * double(kFlicksPerSecond)); }
+  /// An elastic animation of at least `s` seconds (SpringTo(run_time=(s, None))).
+  std::uint32_t spring(double s, std::string label) {
+    return tl.interval(sec(s), sec(s), kUnboundedHi, 1.0, S::IntervalGroup::Leaf, {}, std::move(label));
+  }
+  std::uint32_t wait(double s, std::string label) { return tl.fixed(sec(s), std::move(label)); }
+  /// The hold before an item pinned at a fixed time, and the pin.
+  std::uint32_t fixed_hold(std::uint32_t item, double at) {
+    tl.constrain(cue_at(tl.cue("t", sec(at))), start(item), 0, 0);
+    return tl.seq({}, "hold");
+  }
+  /// The hold before an item pinned to a point that can move, and the pin.
+  std::uint32_t free_hold(std::uint32_t item, S::TimeAnchor at) {
+    tl.constrain(at, start(item), 0, 0);
+    return tl.interval(0, 0, kUnboundedHi, 0.0, S::IntervalGroup::Leaf, {}, "hold");
+  }
+};
+
+TEST(TimingHold, AFollowerThatOutlastsItsBranchLeavesTheSourceStretchedToItsPin) {
+  // Parallel(Sequential(sp, Wait(1).at(5.0)), Wait(1.5).at(sp.end)) at 30 fps: the
+  // spring stretches to the pin at 5 s; the follower then plays past the first
+  // branch's end, which is no hold of that branch.
+  Lowered l;
+  const auto sp = l.spring(1, "S"), w = l.wait(1, "W");
+  const auto a = l.tl.seq({sp, l.fixed_hold(w, 5.0), w}, "Sequential");
+  const auto f = l.wait(1.5, "F");
+  const auto b = l.tl.seq({l.free_hold(f, end(sp)), f}, "hold");
+  const auto p = l.tl.par({a, b}, "Parallel");
+  l.tl.t().root = p;
+  ir::Diagnostics d;
+  const auto s = l.tl.solve(d);
+  ASSERT_TRUE(s) << (d.items().empty() ? "" : d.items()[0].message);
+  EXPECT_EQ(spans(*s)[sp], (Span{0, 150}));
+  EXPECT_EQ(spans(*s)[f], (Span{150, 195}));
+  EXPECT_EQ(spans(*s)[p], (Span{0, 195}));
+}
+
+TEST(TimingHold, AFollowerPinnedToTheNamedChildsEndIsSequencedAfterIt) {
+  // The fill rule (C3 AD5 names both): Parallel(Sequential(sp), F(3).at(sp.end),
+  // W(1).at(5)) at 30 fps. The follower's branch is the named child (the latest
+  // preferred end); the spring stretches until that branch reaches the pin's end.
+  // Without the follower the first branch is named, and it stretches to the group's end.
+  for (bool follower : {true, false}) {
+    Lowered l;
+    const auto sp = l.spring(1, "S");
+    std::vector<std::uint32_t> children{l.tl.seq({sp}, "Sequential")};
+    if (follower) {
+      const auto f = l.wait(3, "F");
+      children.push_back(l.tl.seq({l.free_hold(f, end(sp)), f}, "hold"));
+    }
+    const auto w = l.wait(1, "W");
+    children.push_back(l.tl.seq({l.fixed_hold(w, 5.0), w}, "hold"));
+    l.tl.t().root = l.tl.par(children, "Parallel");
+    ir::Diagnostics d;
+    const auto s = l.tl.solve(d);
+    ASSERT_TRUE(s) << (d.items().empty() ? "" : d.items()[0].message);
+    EXPECT_EQ(spans(*s)[sp], (Span{0, follower ? 90 : 180})) << follower;
+    EXPECT_EQ(spans(*s)[w], (Span{150, 180})) << follower;
+  }
+}
+
+TEST(TimingHold, APinInALaterParallelDoesNotDelayItsUnpinnedSibling) {
+  // Sequential(G, Parallel(c(0.5), W(1).at(5))) at 30 fps, G a group of fixed content
+  // ending at 2 s: c starts when G's content ends; the wait before the pin is the
+  // pin's, not G's hold.
+  for (bool parallel : {false, true}) {
+    Lowered l;
+    const auto a = l.wait(2, "a"), b = l.wait(1, "b");
+    const auto g = parallel ? l.tl.par({a, b}, "G") : l.tl.seq({a}, "G");
+    const auto c = l.wait(0.5, "c"), w = l.wait(1, "W");
+    const auto q = l.tl.par({c, l.tl.seq({l.fixed_hold(w, 5.0), w}, "hold")}, "Parallel");
+    l.tl.t().root = l.tl.seq({g, q}, "Sequential");
+    ir::Diagnostics d;
+    const auto s = l.tl.solve(d);
+    ASSERT_TRUE(s) << (d.items().empty() ? "" : d.items()[0].message);
+    EXPECT_EQ(spans(*s)[g], (Span{0, 60})) << parallel;
+    EXPECT_EQ(spans(*s)[c], (Span{60, 75})) << parallel;
+    EXPECT_EQ(spans(*s)[w], (Span{150, 180})) << parallel;
+  }
+}
+
+TEST(TimingHold, AWaitAfterAParallelIsFilledFromItsNamedChild) {
+  // Sequential(Parallel(sp, F.at(sp.end)), wait, X(1).at(5)) at 30 fps, the wait a
+  // group without children. The content before the wait is the Parallel's named
+  // child, followed down its named children. With F of 1.5 s its branch is named and
+  // ends last: the spring stretches until F ends at the pin. With F of 0.5 s the
+  // spring is named although F ends later: the wait is measured from the spring's
+  // end, F's play counts as the Parallel's hold, and the spring stretches as far as F
+  // still ends by the pin.
+  for (double follower : {1.5, 0.5}) {
+    Lowered l;
+    const auto sp = l.spring(1, "S"), f = l.wait(follower, "F");
+    const auto p = l.tl.par({sp, l.tl.seq({l.free_hold(f, end(sp)), f}, "hold")}, "Parallel");
+    const auto x = l.wait(1, "X");
+    l.tl.t().root = l.tl.seq({p, l.fixed_hold(x, 5.0), x}, "Sequential");
+    ir::Diagnostics d;
+    const auto s = l.tl.solve(d);
+    ASSERT_TRUE(s) << (d.items().empty() ? "" : d.items()[0].message);
+    const std::int64_t e = follower > 1 ? 105 : 135;
+    EXPECT_EQ(spans(*s)[sp], (Span{0, e})) << follower;
+    EXPECT_EQ(spans(*s)[f], (Span{e, 150})) << follower;
+    EXPECT_EQ(spans(*s)[p], (Span{0, 150})) << follower;
+    EXPECT_EQ(spans(*s)[x], (Span{150, 180})) << follower;
+  }
+}
+
+TEST(TimingHold, ARigidNamedChildIsNotStartedLateToMeetItsGroupsEnd) {
+  // Sequential(Parallel(a(1), b(2)), Parallel(c, W(1).at(5))) at 30 fps. With c of
+  // 2 s, c is the second Parallel's named child and W plays past it: c still starts
+  // when a and b end, and the Parallel holds; the first Parallel does not hold to
+  // start c late. A wait's own length is no hold (counting it paid the solve to start
+  // late: c at 120).
+  for (double c_len : {2.0, 0.5}) {
+    Lowered l;
+    const auto a = l.wait(1, "a"), b = l.wait(2, "b");
+    const auto g = l.tl.par({a, b}, "G");
+    const auto c = l.wait(c_len, "c"), w = l.wait(1, "W");
+    const auto q = l.tl.par({c, l.tl.seq({l.fixed_hold(w, 5.0), w}, "hold")}, "Parallel");
+    l.tl.t().root = l.tl.seq({g, q}, "Sequential");
+    ir::Diagnostics d;
+    const auto s = l.tl.solve(d);
+    ASSERT_TRUE(s) << (d.items().empty() ? "" : d.items()[0].message);
+    EXPECT_EQ(spans(*s)[g], (Span{0, 60})) << c_len;
+    EXPECT_EQ(spans(*s)[c], (Span{60, 60 + std::int64_t(c_len * 30)})) << c_len;
+    EXPECT_EQ(spans(*s)[q], (Span{60, 180})) << c_len;
+  }
+}
+
 TEST(TimingSolve, ACueMapsToTheNearestFrame) {
   Timeline tl(10);
   const auto a = tl.elastic(tl.frame), b = tl.fixed(tl.frame);
@@ -635,6 +768,9 @@ TEST(TimingOptimize, MatchesExhaustiveSearch) {
     const int holds = int(rng() % 3);  // within [0, h]^n, so bounded below
     for (int k = 0; k < holds; ++k)
       p.holds.push_back({std::uint32_t(rng() % p.variables), std::uint32_t(rng() % p.variables)});
+    const int waits = int(rng() % 3);
+    for (int k = 0; k < waits; ++k)
+      p.waits.push_back({std::uint32_t(rng() % p.variables), std::uint32_t(rng() % p.variables)});
     const Brute b = brute(p, h);
     const auto start = timing::earliest(p);
     ASSERT_EQ(b.any, start.has_value()) << "trial " << trial;
@@ -700,8 +836,10 @@ void random_timeline(Timeline& tl, std::mt19937_64& rng, std::int64_t h) {
 }
 
 /// Brute force over every anchor in [0, h] frames, from the semantics of timing.h
-/// written out again here: the least optimum's intervals, or nothing.
-std::optional<Spans> brute_package(const Timeline& tl, std::int64_t h) {
+/// written out again here: the least optimum's intervals, or nothing. `two_ranks`,
+/// when given, receives the least optimum of the objective before K1.i (no waits; an
+/// empty group's length a hold), so a test can count the instances K1.i decides.
+std::optional<Spans> brute_package(const Timeline& tl, std::int64_t h, Spans* two_ranks = nullptr) {
   const S::TimingT& t = *tl.pkg->composition->timing;
   const FrameGrid grid(tl.pkg->frame_rate->num(), tl.pkg->frame_rate->den());
   const std::uint32_t n = std::uint32_t(t.intervals.size());
@@ -775,35 +913,71 @@ std::optional<Spans> brute_package(const Timeline& tl, std::int64_t h) {
     if (iv.children.empty()) return iv.preferred;
     return iv.group == S::IntervalGroup::Sequential ? sum : longest;
   };
-  std::vector<std::pair<std::uint32_t, std::uint32_t>> holds;  // (from, to) anchors
-  for (std::uint32_t i = 0; i < n; ++i) {
+  auto named_child = [&](std::uint32_t i) -> std::int64_t {
     const S::IntervalT& iv = *t.intervals[i];
-    if (iv.group == S::IntervalGroup::Leaf) continue;
-    if (iv.children.empty()) {  // an empty group holds from its start
-      holds.emplace_back(st(i), en(i));
-      continue;
-    }
+    if (iv.group == S::IntervalGroup::Leaf || iv.children.empty()) return -1;
     std::uint32_t named = iv.children.back();
     if (iv.group == S::IntervalGroup::Parallel) {
       named = iv.children[0];
       for (std::uint32_t c : iv.children)
         if (preferred(c) > preferred(named)) named = c;
     }
-    holds.emplace_back(en(named), en(i));
+    return named;
+  };
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> holds, waits, empties;  // (from, to) anchors
+  for (std::uint32_t i = 0; i < n; ++i) {
+    const S::IntervalT& iv = *t.intervals[i];
+    if (iv.group == S::IntervalGroup::Leaf) continue;
+    const std::int64_t named = named_child(i);
+    if (named >= 0) {
+      holds.emplace_back(en(std::uint32_t(named)), en(i));
+      continue;
+    }
+    empties.emplace_back(st(i), en(i));  // a hold before K1.i
+    // An empty group is no hold: it waits from the end of what precedes it, the
+    // previous sibling of its branch in the nearest sequence, down named children.
+    std::uint32_t from = st(i), cur = i;
+    for (bool found = false; !found;) {
+      std::int64_t up = -1;
+      for (std::uint32_t j = 0; j < n && up < 0; ++j)
+        for (std::uint32_t c : t.intervals[j]->children)
+          if (c == cur) up = j;
+      if (up < 0) break;
+      const S::IntervalT& p = *t.intervals[std::size_t(up)];
+      const auto at = std::find(p.children.begin(), p.children.end(), cur);
+      if (p.group == S::IntervalGroup::Sequential && at != p.children.begin()) {
+        std::uint32_t g = *(at - 1);
+        for (std::int64_t m = named_child(g); m >= 0; m = named_child(g)) g = std::uint32_t(m);
+        from = en(g);
+        found = true;
+      }
+      cur = std::uint32_t(up);
+    }
+    waits.emplace_back(from, en(i));
   }
   std::vector<std::int64_t> x(cue_anchor + 1, 0);
   x[cue_anchor] = cue_frame;
   bool any = false;
-  timing::Cost best;
-  std::vector<std::int64_t> least;
+  timing::Cost best, best2;
+  std::vector<std::int64_t> least, least2;
   std::function<void(std::uint32_t)> rec = [&](std::uint32_t k) {
     if (k == order.size()) {
-      timing::Cost f;  // the total hold first, then the weighted deviations
+      timing::Cost f;  // the total wait, then the total hold, then the weighted deviations
+      for (auto [from, to] : waits) f.wait += x[to] - x[from];
       for (auto [from, to] : holds) f.hold += x[to] - x[from];
       for (std::uint32_t i = 0; i < n; ++i) {
         const S::IntervalT& iv = *t.intervals[i];
         const Int128 dev = Int128(x[en(i)] - x[st(i)]) * q - Int128(iv.preferred) * r;
         f.stretch += Int128(std::llround(iv.weight * 65536.0)) * dev * dev;
+      }
+      timing::Cost f2 = f;  // before K1.i: no waits, and an empty group's length a hold
+      f2.wait = 0;
+      for (auto [from, to] : empties) f2.hold += x[to] - x[from];
+      if (!any || f2 < best2) {
+        best2 = f2;
+        least2 = x;
+      } else if (f2 == best2) {
+        for (std::size_t i = 0; i < x.size(); ++i) least2[i] = std::min(least2[i], x[i]);
       }
       if (!any || f < best) {
         any = true;
@@ -832,6 +1006,10 @@ std::optional<Spans> brute_package(const Timeline& tl, std::int64_t h) {
   if (!any) return std::nullopt;
   Spans out;
   for (std::uint32_t i = 0; i < n; ++i) out.emplace_back(least[st(i)], least[en(i)]);
+  if (two_ranks) {
+    two_ranks->clear();
+    for (std::uint32_t i = 0; i < n; ++i) two_ranks->emplace_back(least2[st(i)], least2[en(i)]);
+  }
   return out;
 }
 
@@ -875,12 +1053,85 @@ TEST(TimingSolve, PackagesMatchExhaustiveSearch) {
   EXPECT_GT(pulls, 50) << "trials where a parallel child stretches to its group's end";
 }
 
+/// C3 AD5's shapes, at 10 fps within `h` frames, with random lengths, weights and
+/// child orders: elastic content, then a wait (a group without children) before a beat
+/// pinned to a frame; a fixed follower pinned to that content's end in a sibling
+/// branch; and, around it, a group before the wait or after it.
+void random_pinned_timeline(Timeline& tl, std::mt19937_64& rng, std::int64_t h) {
+  const std::int64_t f = tl.frame;
+  auto frames = [&](std::int64_t lo, std::int64_t hi) { return (lo + std::int64_t(rng() % std::uint64_t(hi - lo + 1))) * f; };
+  auto leaf = [&]() {
+    const std::int64_t pref = frames(0, 3);
+    return rng() % 3 == 0 ? tl.fixed(pref) : tl.interval(rng() % 2 ? pref : 0, pref, kUnboundedHi, 0.5 * double(1 + rng() % 4));
+  };
+  auto group = [&](std::vector<std::uint32_t> children) {
+    if (rng() % 2) std::reverse(children.begin(), children.end());
+    return rng() % 2 ? tl.seq(std::move(children)) : tl.par(std::move(children));
+  };
+  auto wait = [&]() { return rng() % 2 ? tl.seq({}) : tl.par({}); };
+  auto pinned = [&](std::uint32_t beat) {
+    tl.constrain(scene_start(), start(beat), 0, 0, {}, 400);
+    tl.t().constraints.back()->lo = tl.t().constraints.back()->hi = frames(2, h - 2);
+  };
+  const auto content = leaf();
+  std::vector<std::uint32_t> chain;
+  if (rng() % 3 == 0) chain.push_back(leaf());
+  chain.push_back(content);
+  const auto beat = tl.fixed(frames(0, 2));
+  chain.push_back(wait());
+  chain.push_back(beat);
+  pinned(beat);
+  std::uint32_t top = tl.seq(chain);
+  if (rng() % 2) {  // a follower of the content in a sibling branch
+    const auto follower = tl.fixed(frames(1, 4));
+    tl.constrain(end(content), start(follower), 0, 0, {}, 401);
+    const std::uint32_t branch = rng() % 2 ? tl.seq({tl.interval(0, 0, kUnboundedHi, 0.0), follower}) : follower;
+    top = rng() % 2 ? tl.par({top, branch}) : tl.par({branch, top});
+  }
+  switch (rng() % 3) {
+    case 0: top = tl.seq({group({leaf(), leaf()}), top}); break;  // a group before it
+    case 1: {  // a group, then a parallel with a pinned beat after a wait
+      const auto later = tl.fixed(frames(0, 2));
+      pinned(later);
+      top = tl.seq({top, group({leaf(), tl.seq({wait(), later})})});
+      break;
+    }
+    default: break;
+  }
+  tl.t().root = top;
+  tl.constrain(scene_start(), end(top), kUnboundedLo, h * f);
+}
+
+TEST(TimingSolve, PinnedShapesMatchExhaustiveSearch) {
+  std::mt19937_64 rng(20261208);
+  int solved = 0, waits = 0;
+  for (int trial = 0; trial < 1000; ++trial) {
+    Timeline tl(10);
+    const std::int64_t h = 8;
+    random_pinned_timeline(tl, rng, h);
+    ir::Diagnostics d;
+    const auto s = tl.solve(d);
+    Spans two_ranks;
+    const auto b = brute_package(tl, h, &two_ranks);
+    ASSERT_EQ(s.has_value(), b.has_value()) << "trial " << trial << (d.items().empty() ? "" : ": " + d.items()[0].message);
+    if (!s) continue;
+    ++solved;
+    ASSERT_EQ(spans(*s), *b) << "trial " << trial;
+    waits += two_ranks != *b;
+  }
+  EXPECT_GT(solved, 400);
+  EXPECT_GT(waits, 20) << "trials K1.i's ranks decide";
+}
+
 TEST(TimingSolve, InvariantUnderInputOrder) {
   std::mt19937_64 rng(11);
   int compared = 0;
   for (int trial = 0; trial < 1000; ++trial) {
     Timeline tl(10);
-    random_timeline(tl, rng, 6);
+    if (trial % 2)
+      random_pinned_timeline(tl, rng, 8);  // waits, whose measure walks the groups
+    else
+      random_timeline(tl, rng, 6);
     ir::Diagnostics d1;
     const auto s1 = tl.solve(d1);
     // Permute the intervals (renumbering every reference) and the constraints. A
