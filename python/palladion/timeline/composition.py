@@ -347,6 +347,11 @@ class Succession(AnimationGroup):
     def _groupable(self) -> bool:
         return False
 
+    def _suspends_nodes(self) -> list:
+        """None of its own: Manim's `Succession.begin` begins only its first member, and
+        each member suspends its own nodes from its start to its hand-off (its own leaf)."""
+        return []
+
     def _stops_short(self) -> bool:
         """Whether its rate function, never decreasing, ends before the group's time
         reaches the end of a member before the last (Manim never begins the members after

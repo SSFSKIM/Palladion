@@ -39,7 +39,7 @@ from palladion.core import timing as T
 from palladion.ir.schema_fb import ExprOp
 
 from .animation import _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, played
-from .composition import AnimationGroup, Succession, _finish_of, _unsequenced
+from .composition import AnimationGroup, Succession, _finish_of
 from .presence import PresenceMixin, _Event, _name
 
 INT64_MAX = T.INT64_MAX
