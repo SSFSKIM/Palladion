@@ -133,6 +133,10 @@ pub struct Item {
     pub node: u32,
     /// Provenance: byte range in the request's source, or (`NONE`, `NONE`).
     pub source: (u32, u32),
+    /// x0, y0, x1, y1 of this item's ink in the content's frame, exact (the extrema of its
+    /// placed outline, the values the content's `ink` is the union of); NaN, all four,
+    /// when it draws nothing.
+    pub ink: [f32; 4],
     /// A glyph's shaped advance in em (kerning included); 0 for a rule or an assembly. Rust-side only,
     /// for the layout measures: not part of the C interface.
     pub advance: f32,
@@ -207,6 +211,7 @@ pub(crate) struct Typeset {
     pub content: Content,
     refs: Vec<OutlineRef>,
     glyphs: HashMap<outline::GlyphKey, u32>,
+    shapes: HashMap<outline::ShapeKey, u32>,
 }
 
 impl Typeset {
@@ -215,6 +220,7 @@ impl Typeset {
             content: Content { width: width as f32, height: height as f32, depth: depth as f32, ..Default::default() },
             refs: Vec::new(),
             glyphs: HashMap::new(),
+            shapes: HashMap::new(),
         }
     }
 
@@ -230,14 +236,19 @@ impl Typeset {
                 });
                 (idx, path)
             }
+            // equal shapes and assemblies (outlines free of position) share an entry
             frame::Ink::Shape(path) | frame::Ink::Assembly(path) => {
-                self.refs.push(OutlineRef::Shape(path.clone()));
-                (self.refs.len() as u32 - 1, path)
+                let n = self.refs.len() as u32;
+                let idx = *self.shapes.entry(outline::ShapeKey::of(&path)).or_insert_with(|| {
+                    self.refs.push(OutlineRef::Shape(path.clone()));
+                    n
+                });
+                (idx, path)
             }
         };
-        if let Some(b) = frame::item_bounds(&path, &item.transform) {
+        let bounds = frame::item_bounds(&path, &item.transform).map(|b| b.map(|v| v as f32));
+        if let Some(b) = bounds {
             let ink = &mut self.content.ink;
-            let b = b.map(|v| v as f32);
             *ink = if self.content.items.is_empty() {
                 b
             } else {
@@ -251,6 +262,7 @@ impl Typeset {
             rgba: item.rgba,
             node,
             source: source.unwrap_or((NONE, NONE)),
+            ink: bounds.unwrap_or([f32::NAN; 4]),
             advance: item.advance as f32,
         });
     }
@@ -322,6 +334,7 @@ fn batch(requests: &[Request]) -> Batch {
 fn assemble(partials: Vec<Result<Partial, TsError>>) -> Batch {
     let mut outlines: Vec<Outline> = Vec::new();
     let mut glyphs: HashMap<outline::GlyphKey, u32> = HashMap::new();
+    let mut shapes: HashMap<outline::ShapeKey, u32> = HashMap::new();
     let mut finish = |ts: Typeset| -> Content {
         let map: Vec<u32> = ts
             .refs
@@ -331,10 +344,10 @@ fn assemble(partials: Vec<Result<Partial, TsError>>) -> Batch {
                     outlines.push(Outline { glyph: Some(key.glyph), font: Some(g.font_name.clone()), path: g.path.clone() });
                     outlines.len() as u32 - 1
                 }),
-                OutlineRef::Shape(path) => {
+                OutlineRef::Shape(path) => *shapes.entry(outline::ShapeKey::of(&path)).or_insert_with(|| {
                     outlines.push(Outline { glyph: None, font: None, path });
                     outlines.len() as u32 - 1
-                }
+                }),
             })
             .collect();
         let mut c = ts.content;

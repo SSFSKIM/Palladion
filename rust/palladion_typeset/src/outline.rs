@@ -12,6 +12,16 @@ pub const QUAD: u8 = 2;
 pub const CUBIC: u8 = 3;
 pub const CLOSE: u8 = 4;
 
+/// A path's identity by value: its verbs and the bits of its points.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct ShapeKey(Vec<u8>, Vec<u32>);
+
+impl ShapeKey {
+    pub(crate) fn of(p: &Path) -> Self {
+        ShapeKey(p.verbs.clone(), p.points.iter().map(|v| v.to_bits()).collect())
+    }
+}
+
 /// A path: verbs, and their points as (x, y) pairs, in em with y up.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Path {
