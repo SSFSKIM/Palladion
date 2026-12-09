@@ -63,8 +63,8 @@ class Clock:
     animation on a clock of its own has the window (0, 1). `frames` is the whole number
     of frames the interval spans at the scene's rate, None where its authored length is not
     whole frames (the core then places the beat on the nearer frame at build) or is solved
-    at build; a lagged group's clock counts as whole only where the group's run time is
-    whole frames. A lagged group's member runs on
+    at build; a lagged group's clock counts as whole only where the group's length is
+    fixed and whole frames. A lagged group's member runs on
     the group's clock, as `AnimationGroup.begin` begins every member at the group's start:
     what it captures is captured there, and its progress is Manim's member alpha.
     `Compiler.warp` and `Compiler.tween` take one as `during` (a morph's progress clip is
@@ -464,7 +464,9 @@ class Compiler(PresenceMixin):
         M = Fraction(g.max_end_time)
         R = Fraction(g.run_time)
         N = (2 * T.to_flicks(R) + f) // (2 * f)  # the group's clock: its run time in whole frames
-        whole = N if T.to_flicks(R) == N * f else None  # `Clock.frames`: N only where R is whole frames
+        # `Clock.frames`: N only where the group's length is fixed and whole frames (an
+        # elastic group's run time is its lower bound)
+        whole = N if g.length[0] == "fixed" and T.to_flicks(R) == N * f else None
 
         def frame_at(x) -> int:  # a time of the group's own, as a frame of its clock
             return min(N, (2 * T.to_flicks(Fraction(x) / M * R) + f) // (2 * f)) if M else 0

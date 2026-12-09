@@ -913,3 +913,7 @@ def test_a_clock_counts_its_whole_frames() -> None:
     s.timeline = TL.Sequential(TL.AnimationGroup(ga, gb, lag_ratio=0.5))  # 1.25 s: 37.5 frames
     s.to_wire()
     assert ga.clock.frames is gb.clock.frames is None
+    ea, eb = Slide(a, run_time=0.5), Slide(b, run_time=0.5)
+    s.timeline = TL.Sequential(TL.AnimationGroup(ea, eb, lag_ratio=1, run_time=(1, 2)))  # elastic: 1 s is a bound
+    s.to_wire()
+    assert ea.clock.frames is eb.clock.frames is None
