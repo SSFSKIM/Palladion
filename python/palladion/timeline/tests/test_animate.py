@@ -480,15 +480,17 @@ def test_a_layout_items_move_in_a_container_the_timeline_introduces_is_converted
     np.testing.assert_allclose(pl.prop(a, P.Translation, 60), base + 0.5 * C.RIGHT, atol=1e-12)
 
 
-def test_a_move_of_a_part_of_an_owner_the_timeline_introduces_stays_refused() -> None:
+def test_a_move_of_a_part_of_an_owner_the_timeline_introduces_is_converted() -> None:
     from palladion.animation import FadeIn
 
     a = square()
     w = M.InWorld(a)
+    w.node.scale = (2.0, 2.0, 2.0)
+    a.node.key, w.node.key = "a", "w"  # found by key: the timeline puts them on the scene
     s = TL.Scene(fps=30)
-    s.timeline = TL.Sequential(FadeIn(w), a.animate.shift(C.RIGHT))
-    with pytest.raises(NotImplementedError, match="not available yet"):
-        s.to_wire()
+    s.timeline = TL.Sequential(FadeIn(w, key="in"), a.animate(rate_func=linear, key="move").shift(C.RIGHT))
+    pl = _watching_container(Played(s, "in", "move").watch(a), w)
+    np.testing.assert_allclose(pl.prop(a, P.Translation, 45), 0.25 * C.RIGHT, atol=1e-12)
 
 
 def test_a_move_inside_a_collapsed_container_is_refused() -> None:
@@ -524,14 +526,15 @@ def test_a_turn_or_scale_of_a_layout_item_under_animate_stays_refused() -> None:
         s.to_wire()
 
 
-def test_a_move_of_a_part_inside_another_owner_stays_refused() -> None:
+def test_a_move_of_a_part_inside_another_owner_is_converted() -> None:
     a = square()
     w = M.InWorld(a)
+    w.node.scale = (2.0, 2.0, 2.0)
     s = TL.Scene(fps=30)
     s.add(w)
-    s.timeline = a.animate.shift(C.RIGHT)
-    with pytest.raises(NotImplementedError, match="not available yet"):
-        s.to_wire()
+    s.timeline = a.animate(rate_func=linear, key="move").shift(C.RIGHT)
+    pl = _watching_container(Played(s, "move").watch(a), w)
+    np.testing.assert_allclose(pl.prop(a, P.Translation, 30), 0.5 * C.RIGHT, atol=1e-12)
 
 
 # -- trackers, live reads, always ----------------------------------------------------------------

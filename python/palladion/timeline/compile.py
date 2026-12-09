@@ -630,6 +630,37 @@ class Compiler(PresenceMixin):
                         "it: along the scene's axes the stretch of a turned node is a shear, which a node's transform "
                         "cannot hold. Stretch it before the timeline (a base edit), or write the shear as a warp "
                         "(ApplyMatrix, V5)")
+        self._check_member_turns()
+
+    def _check_member_turns(self) -> None:
+        """Refuses a member's turn while a node it is drawn inside is stretched unevenly, and
+        a member's uneven stretch while one is turned, unless the member's change is proved
+        to come first: its map is taken into that node's frame as it stands at its start,
+        where it is the same map only while the frame does not turn or stretch the plane
+        unevenly (`lowering._member_changes`). After it, the owner carries it as Manim's
+        points are carried."""
+        from palladion.mobject.lowering import _chain
+
+        def refuse(inner, node, outer, owner, what):
+            raise NotImplementedError(
+                f"{type(inner).__name__} {what[0].format(_name(node))}, drawn inside {_name(owner)}, and "
+                f"{type(outer).__name__} {what[1].format(_name(owner))}: through the owner's transform the member's "
+                "change is a shear, which its node cannot hold. Change the member first in a Sequential, or animate "
+                "the owner")
+
+        for nid, turns in self.turners.items():
+            node = turns and self.touched[nid][0]
+            for owner in _chain(node) if turns else ():
+                for _, s in self.stretchers.get(id(owner), ()):
+                    for t in turns:
+                        if not self._before(t, s):
+                            refuse(t, node, s, owner, ("turns {}", "stretches {} unevenly"))
+        for nid, writers in self.stretchers.items():
+            for node, a in writers:
+                for owner in _chain(node):
+                    for t in self.turners.get(id(owner), ()):
+                        if not self._before(a, t):
+                            refuse(a, node, t, owner, ("stretches {} unevenly", "turns {}"))
 
     def _check_member_targets(self) -> None:
         """Refuses a `.animate` chain that edits the members of a layout container which a

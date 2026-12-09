@@ -75,13 +75,25 @@ def _placement_changes(v, node, r_of) -> list[Change]:
     from .membership import _is_root
 
     if node.parent is not None and not _is_root(node.parent):  # an owner's, attached or still to be introduced
-        if not _in_layouts(node):
+        chain = _chain(node)
+        if any(getattr(n, _owner_attr(), None) is None for n in chain):
             raise NotImplementedError(f"`.animate` moves {v._real!r}, whose node is drawn inside another's "
-                                      f"({node.parent.type_name}): a move in the scene's coordinates through its "
-                                      "owner's transform is not available yet; animate the owner, or move the part "
-                                      "before the timeline")
-        return _item_move(v, node, r_of)
-    A, b, theta, centre, k = _composed(v)
+                                      f"({node.parent.type_name}), which no owner stands for: a move in the scene's "
+                                      "coordinates through its transform is not available yet; animate the owner, "
+                                      "or move the part before the timeline")
+        # A layout item stays a move only. A turn or scale of one would follow from the
+        # same frame reading as a member's (the slot is a translation before the node's
+        # local transform, read at the clip's start); it is left out here, untested, not
+        # because the engine lacks it.
+        if isinstance(getattr(node.parent, _owner_attr(), None), _layout_owner()):
+            return _item_move(v, node, r_of)
+        return _member_changes(v, node, chain, r_of)
+    return _node_changes(v, node, *_composed(v), r_of)
+
+
+def _node_changes(v, node, A, b, theta, centre, k, r_of, local_point=None) -> list[Change]:
+    """`x -> A x + b` as the node's translation, angle and scale, in the coordinates the
+    node is drawn in; `local_point` takes a scene point there (None at the scene's root)."""
     out = []
     if centre is None:  # no turn: Manim's straight lines (a stretch of an unturned node)
         d = np.diag(A).copy()
@@ -102,13 +114,78 @@ def _placement_changes(v, node, r_of) -> list[Change]:
              for i in range(2)]
         e = [0.0, 0.0]
     else:  # whole turns: about the first turn's point, and what is left a move along a line
-        c = centre[:2]
+        c = (centre if local_point is None else local_point(centre))[:2]
         e = [add(add(add(A2[i, 0] * c[0], A2[i, 1] * c[1]), b[i]), -c[i]) for i in range(2)]
     out.append(Change(node, "translation", _translation_turn(theta, k, kz, c, e, b[2], r_of)))
     out.append(Change(node, "angle", lambda p, cur: (add(cur[0], r_of(p) * theta),)))
     if abs(k - 1) > _TOL or abs(kz - 1) > _TOL:
         out.append(Change(node, "scale", _scale_lines(np.array([k, k, kz]), r_of)))
     return out
+
+
+def _member_changes(v, node, chain, r_of) -> list[Change]:
+    """A member drawn inside owners' nodes. Its node is drawn in a frame `y -> W y + t`:
+    the parent's world, with whatever the engine places before the node's own transform
+    (a glyph's origin), so `t` is read as the node's world translation less `W` times its
+    own, both at the clip's start. There the scene map is `y -> W^-1 A W y + W^-1((A - I)
+    t + b)`, the same map with `b` taken in when `A` commutes with `W`: always for a
+    uniform scale, for a turn when the chain is turned only about OUT and scaled evenly
+    in its plane, for an uneven stretch when the chain is not turned. Bases are checked
+    here; a clip that breaks it is the compile's to refuse. An owner that moves during
+    the clip carries the member's change with it."""
+    A, b, theta, centre, k = _composed(v)
+    if centre is not None:
+        for n in chain:
+            if not _plane_turn_only(n):
+                raise NotImplementedError(
+                    f"`.animate` turns {v._real!r}, drawn inside {getattr(n, _owner_attr())!r}, which is stretched "
+                    "unevenly or turned out of the plane: through its transform the turn is a shear, which the "
+                    "member's node cannot hold; animate the owner, or turn the member before the timeline")
+    elif _differs(A[0, 0], A[1, 1]) or _differs(A[0, 0], A[2, 2]):
+        for n in chain:
+            if not _not_turned(n):
+                raise NotImplementedError(
+                    f"`.animate` stretches {v._real!r} unevenly, drawn inside {getattr(n, _owner_attr())!r}, which is "
+                    "turned: along the scene's axes the stretch is a shear in its coordinates, which the member's "
+                    "node cannot hold; animate the owner, or stretch the member before the timeline")
+    _uncollapsed(v, chain)
+    captured = v._vs.captured
+    W = _world_linear(node.parent, captured)
+    t = None
+
+    def frame_t():
+        nonlocal t
+        if t is None:
+            world = [node.read_world(12 + i, captured=captured) for i in range(3)]
+            own = [node.read("translation", i, captured=captured) for i in range(3)]
+            t = [add(world[i], -_dot([W[j][i] for j in range(3)], own)) for i in range(3)]
+        return t
+
+    v_ = list(b)
+    if any(_not_one(A[i, i]) or (i != j and _nonzero(A[i, j])) for i in range(3) for j in range(3)):
+        tf = frame_t()
+        for i in range(3):
+            for j in range(3):
+                a = add(A[i, j], -1.0) if i == j else A[i, j]
+                if _nonzero(a):
+                    v_[i] = add(v_[i], a * tf[j])
+    local = _solve(W, v_)
+    return _node_changes(v, node, A, local, theta, centre, k, r_of,
+                         local_point=lambda p: _solve(W, [add(p[i], -frame_t()[i]) for i in range(3)]))
+
+
+def _plane_turn_only(n) -> bool:
+    """Whether a node's base is turned only about OUT and scaled evenly in its plane."""
+    s = [fold(c) for c in n.base("scale")]
+    q = [fold(c) for c in n.base("rotation")]
+    return (all(isinstance(c, float) for c in (s[0], s[1], q[0], q[1]))
+            and abs(s[0] - s[1]) <= _TOL * max(1.0, abs(s[0])) and abs(q[0]) <= _TOL and abs(q[1]) <= _TOL)
+
+
+def _not_turned(n) -> bool:
+    a = fold(n.base("angle"))
+    q = [fold(c) for c in n.base("rotation")]
+    return all(isinstance(c, float) and abs(c) <= _TOL for c in (a, *q[:3]))
 
 
 def _in_layouts(node) -> bool:
@@ -156,41 +233,57 @@ def _item_move(v, node, r_of) -> list[Change]:
                                   "move is available, as a turn or scale about the item's own centre needs its slot, "
                                   "which the layout places at build; turn or size it before the timeline, or animate "
                                   "the container")
-    for n in _chain(node):
-        if any(not is_expr(c) and c == 0 for c in (fold(x) for x in n.base("scale"))):
-            raise NotImplementedError(f"`.animate` moves {v._real!r} inside {getattr(n, _owner_attr())!r}, which is "
-                                      "collapsed (a scale of 0): a move has no measure in its coordinates; move it "
-                                      "once the container has its size, or move the container")
+    _uncollapsed(v, _chain(node))
     local = _into(node.parent, b, v._vs.captured)
     return [Change(node, "translation", _translation_lines(np.ones(3), local, r_of))]
 
 
+def _uncollapsed(v, chain) -> None:
+    for n in chain:
+        if any(not is_expr(c) and c == 0 for c in (fold(x) for x in n.base("scale"))):
+            raise NotImplementedError(f"`.animate` moves {v._real!r} inside {getattr(n, _owner_attr())!r}, which is "
+                                      "collapsed (a scale of 0): a move has no measure in its coordinates; move it "
+                                      "once the container has its size, or move the container")
+
+
 def _into(parent, b, captured: bool) -> list:
     """The scene vector `b` in `parent`'s coordinates: W^-1 b, W the linear part of its
-    world transform (read, column-major), by the rows of the adjugate (W's column cross
-    products) over the determinant. A W a clip has collapsed when it is read has no
-    inverse: the move is then none, not a non-finite one."""
+    world transform (read, column-major)."""
     if not any(_nonzero(x) for x in b):
         return [0.0, 0.0, 0.0]
-    W = [[parent.read_world(4 * col + row, captured=captured) for row in range(3)] for col in range(3)]
+    return _solve(_world_linear(parent, captured), b)
+
+
+def _world_linear(node, captured: bool) -> list:
+    """The linear part of `node`'s world transform, read: its columns."""
+    return [[node.read_world(4 * col + row, captured=captured) for row in range(3)] for col in range(3)]
+
+
+def _dot(p, q):
+    out = 0.0
+    for x, y in zip(p, q, strict=True):
+        if _nonzero(x) and _nonzero(y):
+            out = add(out, x * y)
+    return out
+
+
+def _solve(W, b) -> list:
+    """W^-1 b, W given by its columns, by the rows of the adjugate (W's column cross
+    products) over the determinant. A W a clip has collapsed when it is read has no
+    inverse: the result is then none, not a non-finite one."""
+    if not any(_nonzero(x) for x in b):
+        return [0.0, 0.0, 0.0]
 
     def cross(p, q):
         return [add(p[1] * q[2], -(p[2] * q[1])), add(p[2] * q[0], -(p[0] * q[2])), add(p[0] * q[1], -(p[1] * q[0]))]
 
-    def dot(p, q):
-        out = 0.0
-        for x, y in zip(p, q, strict=True):
-            if _nonzero(y):
-                out = add(out, x * y)
-        return out
-
     rows = [cross(W[1], W[2]), cross(W[2], W[0]), cross(W[0], W[1])]
-    det = dot(W[0], rows[0])
+    det = _dot(W[0], rows[0])
     from palladion import expr as X
 
     singular = X.eq(det, 0.0)
     safe = X.where(singular, 1.0, det)
-    return [X.where(singular, 0.0, dot(r, b) / safe) for r in rows]
+    return [X.where(singular, 0.0, _dot(r, b) / safe) for r in rows]
 
 
 def _unturned(node, v, angle_ok: bool = False) -> None:

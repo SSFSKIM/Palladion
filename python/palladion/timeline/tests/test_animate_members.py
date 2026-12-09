@@ -1,0 +1,377 @@
+"""`.animate` on a member drawn inside an owner's node (C3 AD7; V3): the scene map of the
+chain, `x -> A x + b`, is taken into the coordinates the member's node is drawn in
+(its owner's frame, a glyph's placed origin with it), read at the clip's start; where
+`A` commutes with that frame's linear part it is the same map there. Checked against
+Manim's arithmetic on the member's points in the scene, at every frame of the run."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from palladion import mobject as M
+from palladion import timeline as TL
+from palladion.core import Group
+from palladion.core.nodes import UNSET
+from palladion.ir import schema_fb as fb
+from palladion.mobject.frame import quaternion_matrix
+from palladion.mobject.owner import Owner
+from palladion.mobject.typeset import using_measure_provider
+from palladion.rate import linear
+from palladion.tex import MathTex, TexGlyph
+from palladion.theme import constants as C
+
+from .test_animate import LayoutStub, Played, square
+
+P = fb.PropertyId
+FRAMES = range(0, 31)
+
+
+@pytest.fixture(autouse=True)
+def fake():
+    from palladion.tex.tests.conftest import FakeStructures
+
+    with using_measure_provider(FakeStructures()) as p:
+        yield p
+
+
+class Box(Owner):
+    """A rigid owner of a plain core group: its members' nodes are its node's children."""
+
+    def __init__(self, *members, key: str | None = None):
+        super().__init__(Group(key=key, type_name="Box"), *members)
+
+
+def _rz(a: float) -> np.ndarray:
+    return np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1.0]])
+
+
+class Run:
+    """A scene's wire evaluated as the engine does it: each node's world is its parent's
+    times `T · R · Rz(angle) · S` (a glyph's with its placed origin before it), and a
+    handle's points are its local points under its node's world."""
+
+    def __init__(self, scene: TL.Scene, handles, keys, spans=None):
+        self.pl = Played(scene, *keys) if spans is None else Played(scene)
+        if spans is not None:
+            self.pl.spans = {self.pl.model.labels.index(k): span for k, span in zip(keys, spans, strict=True)}
+        self.pl._reads = self._reads
+        self.handles = {h.node: h for h in handles}
+        self.local = {id(h): self._local_points(h) for h in handles}
+
+    @staticmethod
+    def _local_points(h) -> np.ndarray:
+        if isinstance(h, TexGlyph):  # its ink box's corners about its placed origin
+            em, it = h._em(), h.item
+            x0, y0, x1, y1 = (v * em for v in it.ink)
+            o = np.array([it.origin[0] * em, it.origin[1] * em, 0.0])
+            return np.array([[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]]) - o
+        return h._pts.copy() if "_pts" in h.__dict__ else None
+
+    def _prop(self, node, prop, frame, left):
+        return self.pl.model.value(self.pl.order.index(node), prop, frame, self.pl.spans, unset=UNSET[prop],
+                                   reads=self._reads, left=left)
+
+    def world(self, node, frame, left=False) -> np.ndarray:
+        out = np.identity(4)
+        path = []
+        while node is not None:
+            path.append(node)
+            node = node.parent
+        for n in reversed(path):
+            t = np.array(self._prop(n, P.Translation, frame, left))
+            q = self._prop(n, P.Rotation, frame, left)
+            a = self._prop(n, P.Angle, frame, left)[0]
+            s = np.array(self._prop(n, P.Scale, frame, left))
+            L = np.identity(4)
+            L[:3, :3] = quaternion_matrix(q) @ _rz(a) @ np.diag(s)
+            L[:3, 3] = t
+            h = self.handles.get(n)
+            if isinstance(h, TexGlyph):
+                L[:2, 3] += np.array(h.item.origin) * h._em()
+            out = out @ L
+        return out
+
+    def points(self, h, frame, left=False) -> np.ndarray:
+        W = self.world(h.node, frame, left)
+        return self.local[id(h)] @ W[:3, :3].T + W[:3, 3]
+
+    def _reads(self, frame, node, channel, prop, comp, captured, left=False):
+        n = self.pl.order[node]
+        if channel == fb.ReadChannel.Property:
+            return self._prop(n, prop, frame, left)[comp]
+        if channel == fb.ReadChannel.World:
+            return self.world(n, frame, left)[comp % 4, comp // 4]
+        assert channel in (fb.ReadChannel.AnchorBox, fb.ReadChannel.PointsBox)
+        p = np.concatenate([self.points(h, frame, left) for m, h in self.handles.items()
+                            if _under(m, n) and self.local[id(h)] is not None])
+        return (p.min(axis=0) if comp < 3 else p.max(axis=0))[comp % 3]
+
+
+def _under(node, top) -> bool:
+    while node is not None:
+        if node is top:
+            return True
+        node = node.parent
+    return False
+
+
+def _box_mid(p: np.ndarray) -> np.ndarray:
+    return (p.min(axis=0) + p.max(axis=0)) / 2
+
+
+def _scene(*top) -> TL.Scene:
+    s = TL.Scene(fps=30)
+    s.add(*top)
+    return s
+
+
+def run(top, handles, *anims) -> Run:
+    """`anims` back to back, each keyed in order."""
+    s = _scene(*top)
+    keys = [f"a{i}" for i in range(len(anims))]
+    for a, k in zip(anims, keys, strict=True):
+        a.key = k
+    s.timeline = TL.Sequential(*anims)
+    return Run(s, handles, keys)
+
+
+# -- Manim's picture of each edit, at progress r --------------------------------------------------
+def _shift(S, r, c):
+    return S + r * C.UP
+
+
+def _scale_own(S, r, c):  # about the centre of what is animated, Manim's straight lines
+    return S + r * ((c + 1.5 * (S - c)) - S)
+
+
+def _scale_point(S, r, c):
+    q = np.array([1.0, -1.0, 0.0])
+    return S + r * ((q + 0.5 * (S - q)) - S)
+
+
+def _rotate(S, r, c):  # the kernel turns about the centre (Manim ends there, cutting the chord)
+    return c + (S - c) @ _rz(r * math.pi / 4).T
+
+
+EDITS = {
+    "shift": (lambda h: h.animate(rate_func=linear).shift(C.UP), _shift),
+    "scale": (lambda h: h.animate(rate_func=linear).scale(1.5), _scale_own),
+    "scale about a point": (lambda h: h.animate(rate_func=linear).scale(0.5, about_point=(1.0, -1.0, 0.0)),
+                            _scale_point),
+    "rotate": (lambda h: h.animate(rate_func=linear).rotate(math.pi / 4), _rotate),
+}
+
+
+def _posed(owner, pose: str):
+    if pose == "moved, scaled and turned":
+        owner.scale(1.5).rotate(0.4).shift(C.LEFT + 0.5 * C.DOWN)
+    return owner
+
+
+def agrees(r: Run, drawn, manim, frames=FRAMES, ride=None) -> None:
+    """Each of `drawn`'s points at every frame are Manim's from where they start (the
+    centre of all of them, at frame 0, is the about-point); `ride(S, frame)` carries a
+    picture with an owner's own animation."""
+    starts = [r.points(h, 0) for h in drawn]
+    c = _box_mid(np.concatenate(starts))
+    for f in frames:
+        for h, S in zip(drawn, starts, strict=True):
+            want = manim(S, f / 30, c)
+            if ride is not None:
+                want = ride(want, f)
+            np.testing.assert_allclose(r.points(h, f), want, atol=1e-9, err_msg=f"{h!r} at frame {f}")
+
+
+# -- owner by owner --------------------------------------------------------------------------------
+@pytest.mark.parametrize("pose", ["as made", "moved, scaled and turned"])
+@pytest.mark.parametrize("edit", list(EDITS))
+def test_a_part_of_an_equation(edit, pose) -> None:
+    eq = _posed(MathTex("x", "y"), pose)
+    write, manim = EDITS[edit]
+    anim = write(eq[1])
+    (g,) = eq[1].submobjects
+    r = run([eq], [eq, g], anim)
+    np.testing.assert_allclose(_box_mid(r.points(g, 0)), eq[1].get_center(), atol=1e-12)  # the model is the SDK's
+    agrees(r, [g], manim)
+
+
+@pytest.mark.parametrize("edit", list(EDITS))
+def test_a_declared_glyph(edit) -> None:
+    eq = _posed(MathTex("x", "+y"), "moved, scaled and turned")
+    g = eq.declare_glyphs()[2]
+    write, manim = EDITS[edit]
+    r = run([eq], [eq, g], write(g))
+    agrees(r, [g], manim)
+
+
+@pytest.mark.parametrize("pose", ["as made", "moved, scaled and turned"])
+@pytest.mark.parametrize("edit", list(EDITS))
+def test_a_member_of_a_plain_group_under_an_owner(edit, pose) -> None:
+    a, b = square(at=(1.0, 0.5)), M.VMobject().set_points_as_corners([[3, 0, 0], [4.5, 0, 0], [3.5, 1, 0]])
+    grp = M.VGroup(a, b)
+    box = _posed(Box(grp), pose)
+    write, manim = EDITS[edit]
+    r = run([box], [box, a, b], write(grp))
+    agrees(r, [a, b], manim)
+
+
+@pytest.mark.parametrize("edit", list(EDITS))
+def test_a_member_under_axes(edit) -> None:
+    from palladion.plot import Axes
+
+    ax = Axes(x_range=(-2, 2, 1), y_range=(-1, 1, 1), x_length=4, y_length=2)
+    ax.scale(1.5).rotate(0.4).shift(C.LEFT)
+    tip = ax.x_axis.tip
+    write, manim = EDITS[edit]
+    r = run([ax], [ax, tip], write(tip))
+    agrees(r, [tip], manim)
+
+
+@pytest.mark.parametrize("pose", ["as made", "moved, scaled and turned"])
+def test_a_chain_reads_a_members_box_as_its_scale_left_it(pose) -> None:
+    """Every edit of a member's chain is recorded in the scene's coordinates, so a read
+    after a scale (`next_to`) sees the box the scale left, as Manim's would."""
+    eq = _posed(MathTex("x", "y"), pose)
+    other = square(at=(2.0, 1.0))
+    anim = eq[1].animate(rate_func=linear).scale(2).next_to(other, C.RIGHT)
+    (g,) = eq[1].submobjects
+    r = run([eq, other], [eq, *eq.declare_glyphs(), other], anim)
+    S = r.points(g, 0)
+    c = _box_mid(S)
+    T = c + 2 * (S - c)
+    o = r.points(other, 0)
+    target = np.array([o[:, 0].max(), _box_mid(o)[1], 0.0]) + C.DEFAULT_MOBJECT_TO_MOBJECT_BUFFER * C.RIGHT
+    T = T + (target - np.array([T[:, 0].min(), _box_mid(T)[1], 0.0]))
+    for f in FRAMES:
+        np.testing.assert_allclose(r.points(g, f), S + (f / 30) * (T - S), atol=1e-9, err_msg=f"frame {f}")
+
+
+# -- the owner moving while the member does -------------------------------------------------------
+@pytest.mark.parametrize("owner_edit", ["shift", "rotate"])
+def test_a_members_change_rides_its_owner_moved_beside_it(owner_edit) -> None:
+    """The member's map is fixed in its owner's coordinates at the clip's start, so the
+    owner's own animation carries it. (Manim instead lets whichever animation comes last
+    in the group write the member's points.)"""
+    eq = _posed(MathTex("x", "y"), "moved, scaled and turned")
+    (g,) = eq[1].submobjects
+    c_eq = eq.get_center()
+    if owner_edit == "shift":
+        own = eq.animate(rate_func=linear, key="own").shift(C.RIGHT)
+
+        def ride(p, f):
+            return p + (f / 30) * C.RIGHT
+    else:
+        own = eq.animate(rate_func=linear, key="own").rotate(0.6)
+
+        def ride(p, f):
+            return c_eq + (p - c_eq) @ _rz(0.6 * f / 30).T
+    part = eq[1].animate(rate_func=linear, key="part").scale(1.5)
+    s = _scene(eq)
+    s.timeline = TL.Parallel(own, part)
+    r = Run(s, [eq, *eq.declare_glyphs()], ["own", "part"], spans=[(0, 30), (0, 30)])
+    agrees(r, [g], _scale_own, ride=ride)
+
+
+def test_a_member_turned_before_its_owner_is_stretched_keeps_manims_picture() -> None:
+    a = square(at=(1.0, 0.5))
+    box = Box(a)
+    turn = a.animate(rate_func=linear).rotate(math.pi / 4)
+    stretch = box.animate(rate_func=linear).stretch(2.0, 0, about_point=C.ORIGIN)
+    r = run([box], [box, a], turn, stretch)
+    S = r.points(a, 0)
+    c = _box_mid(S)
+    turned = _rotate(S, 1.0, c)
+    np.testing.assert_allclose(r.points(a, 30), turned, atol=1e-9)
+    np.testing.assert_allclose(r.points(a, 60), turned * [2.0, 1.0, 1.0], atol=1e-9)
+
+
+# -- refusals ----------------------------------------------------------------------------------------
+def test_a_turn_under_an_owner_stretched_unevenly_is_refused() -> None:
+    eq = MathTex("x", "y").stretch(2.0, 0)
+    s = _scene(eq)
+    s.timeline = eq[1].animate.rotate(0.3)
+    with pytest.raises(NotImplementedError, match=r"turns .* stretched unevenly.*animate the owner"):
+        s.to_wire()
+
+
+def test_an_uneven_stretch_under_a_turned_owner_is_refused() -> None:
+    a = square()
+    box = Box(a).rotate(0.4)
+    s = _scene(box)
+    s.timeline = a.animate.stretch(2.0, 0)
+    with pytest.raises(NotImplementedError, match=r"stretches .* unevenly.*turned.*animate the owner"):
+        s.to_wire()
+
+
+@pytest.mark.parametrize("order", ["beside", "after the owner's stretch"])
+def test_a_member_turn_with_an_owner_stretched_by_a_clip_is_refused(order) -> None:
+    eq = MathTex("x", "y")
+    s = _scene(eq)
+    stretch, turn = eq.animate.stretch(2.0, 0), eq[1].animate.rotate(0.3)
+    s.timeline = TL.Parallel(stretch, turn) if order == "beside" else TL.Sequential(stretch, turn)
+    with pytest.raises(NotImplementedError, match=r"turns Glyph, drawn inside MathTex, and AnimationBuilder stretches MathTex unevenly"):
+        s.to_wire()
+
+
+def test_a_member_stretch_with_an_owner_turned_by_a_clip_is_refused() -> None:
+    a = square()
+    box = Box(a)
+    s = _scene(box)
+    s.timeline = TL.Parallel(box.animate.rotate(0.3), a.animate.stretch(2.0, 0))
+    with pytest.raises(NotImplementedError, match=r"stretches VMobject unevenly, drawn inside Box, and AnimationBuilder turns Box"):
+        s.to_wire()
+
+
+def test_a_layout_items_scale_stays_refused() -> None:
+    a = square()
+    row = LayoutStub(a)
+    s = _scene(row)
+    s.timeline = a.animate.scale(2.0)
+    with pytest.raises(NotImplementedError, match="an item of a layout container: only a move is available"):
+        s.to_wire()
+
+
+# -- the engine --------------------------------------------------------------------------------------
+def test_the_engine_scales_a_member_through_its_owners_frame(pld_ir) -> None:
+    """The proof that the engine honours an animated member's node and the captured
+    reads of its frame: its draws agree with the model at every frame given."""
+    from .test_animate import _draws, engine_agrees
+
+    a, b = square(at=(1.0, 0.5)), square(at=(-2.0, 0.0))
+    box = Box(a, b)
+    box.scale(1.5).rotate(0.4).shift(C.LEFT)
+    s = _scene(box)
+    grow = a.animate(rate_func=linear, key="grow").scale(2.0).shift(C.UP)
+    s.timeline = grow
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    r = Run(s, [box, a, b], ["grow"])
+    keys = _keys(pld_ir)
+    assert len({k["overlay"] for k in keys[:31]}) == 31  # every frame of the change draws a different picture
+    r.pl.local = r.local
+    r.pl.points = r.points
+    engine_agrees(pld_ir, r.pl, [a, b], (0, 10, 15, 30))
+    assert _draws(pld_ir, 30)  # drawn at its end
+
+
+@pytest.mark.xfail(strict=True, reason="pld-ir build binds no glyph until K9.b (the daemon's build does)")
+def test_the_engine_moves_a_part_of_an_equation(pld_ir) -> None:
+    eq = MathTex("x", "y", key="eq")
+    s = _scene(eq)
+    s.timeline = eq[1].animate(rate_func=linear, key="move").shift(C.UP)
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    keys = _keys(pld_ir)
+    assert keys[0]["overlay"] != keys[15]["overlay"] != keys[30]["overlay"]
+
+
+def _keys(pld_ir) -> list[dict]:
+    import json
+    import subprocess
+
+    out = subprocess.run([pld_ir.exe, "keys", str(pld_ir.tmp / "scene.pldn")], capture_output=True, text=True,
+                         check=True)
+    return [json.loads(line) for line in out.stdout.splitlines() if line.strip()]

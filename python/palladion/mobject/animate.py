@@ -690,6 +690,12 @@ class _View:
         they stand at the move's start (`lowering._item_move`)."""
         return v
 
+    def _affine_in(self, func, L, about):
+        """An edit about a point stays in the scene's coordinates, as a move does: the
+        chain's box reads are the scene's, and the lowering takes the composed map into a
+        member's own frame as it stands at the start (`lowering._member_changes`)."""
+        return func, L, about
+
     def _shift_own(self, v) -> None:
         self._ops.append(("shift", as_point(v, "shift")))
 
