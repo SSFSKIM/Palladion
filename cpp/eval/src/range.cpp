@@ -599,7 +599,9 @@ struct RangeEvaluator::Impl {
   }
   /// The trial's dependence (Trial::value, Trial::box) for a node on trial, made once.
   void begin_trial(std::uint32_t node, const std::array<Interval, 2>& origin) const;
-  /// The nodes whose values (first) and boxes (second) may depend on `node`'s origin, made once.
+  /// The nodes whose values (first) and boxes (second) may depend on `node`'s origin.
+  std::pair<std::vector<char>, std::vector<char>> reach_sets(std::uint32_t node) const;
+  /// reach_sets, made once per node and kept for its trials.
   const std::pair<std::vector<char>, std::vector<char>>& reach_of(std::uint32_t node) const;
   /// Whether `origin` may stand in for `node`'s own (finite; no Glyph), else refused.
   bool trial_ok(std::uint32_t node, const std::array<Interval, 2>& origin, ir::Diagnostics& d) const {
@@ -710,6 +712,9 @@ bool RangeEvaluator::Impl::travel(std::uint32_t node, std::int64_t start, std::i
   if (from == nullptr || to == nullptr) return invalid(d, node, what + " has no from or to");
   if (!(start < until && until <= end) || !grid.frame_in_range(start) || !grid.frame_in_range(end))
     return invalid(d, node, what + ": its frames are out of order or out of range");
+  std::int64_t length = 0;  // t(end) - t(start), the divisor of its progress (scene.cpp's check)
+  if (__builtin_sub_overflow(grid.frame_start(end), grid.frame_start(start), &length))
+    return invalid(d, node, what + ": its span does not fit in int64 Flicks");
   if (!std::isfinite(from->x()) || !std::isfinite(from->y()) || !std::isfinite(to->x()) || !std::isfinite(to->y()))
     return invalid(d, node, what + ": its from or to is not finite");
   out.start = start;
@@ -2145,21 +2150,23 @@ std::optional<SweptBox> RangeEvaluator::Impl::box(std::uint32_t node, std::int64
   return boxes.emplace(key, out).first->second;
 }
 
+std::pair<std::vector<char>, std::vector<char>> RangeEvaluator::Impl::reach_sets(std::uint32_t node) const {
+  // A value depends on the node's origin where it is the node's or reaches the node (its
+  // ancestors, what its reads target: NodeReach); a box where its subtree holds such a
+  // node (parents precede children).
+  const std::uint32_t count = std::uint32_t(nodes.size());
+  const std::uint32_t target[1] = {node};
+  std::vector<char> value = reach->reaching(target), box(count, 0);
+  for (std::uint32_t m = count; m-- > 0;) {
+    box[m] = box[m] || value[m];
+    if (box[m] && nodes[m].parent >= 0) box[std::size_t(nodes[m].parent)] = 1;
+  }
+  return {std::move(value), std::move(box)};
+}
+
 const std::pair<std::vector<char>, std::vector<char>>& RangeEvaluator::Impl::reach_of(std::uint32_t node) const {
   auto it = trial_reach.find(node);
-  if (it == trial_reach.end()) {
-    // A value depends on the node's origin where it is the node's or reaches the node
-    // (its ancestors, what its reads target: NodeReach); a box where its subtree holds
-    // such a node (parents precede children).
-    const std::uint32_t count = std::uint32_t(nodes.size());
-    const std::uint32_t target[1] = {node};
-    std::vector<char> value = reach->reaching(target), box(count, 0);
-    for (std::uint32_t m = count; m-- > 0;) {
-      box[m] = box[m] || value[m];
-      if (box[m] && nodes[m].parent >= 0) box[std::size_t(nodes[m].parent)] = 1;
-    }
-    it = trial_reach.emplace(node, std::pair{std::move(value), std::move(box)}).first;
-  }
+  if (it == trial_reach.end()) it = trial_reach.emplace(node, reach_sets(node)).first;
   return it->second;
 }
 
@@ -2171,8 +2178,12 @@ void RangeEvaluator::Impl::begin_trial(std::uint32_t node, const std::array<Inte
 }
 
 void RangeEvaluator::Impl::forget(std::uint32_t node) const {
-  // The sets a trial of the node uses: a placed origin changes what a trial one would.
-  const auto& [value, box] = reach_of(node);
+  // The sets a trial of the node uses (a placed origin changes what a trial one would):
+  // a trial's, where one has made them; else made for this call and dropped, so that
+  // placing many nodes holds no set per node.
+  std::optional<std::pair<std::vector<char>, std::vector<char>>> made;
+  const auto held = trial_reach.find(node);
+  const auto& [value, box] = held != trial_reach.end() ? held->second : *(made = reach_sets(node));
   const auto by = [](const std::vector<char>& set, auto& map, auto node_of) {
     std::erase_if(map, [&](const auto& x) { return set[node_of(x)] != 0; });
   };
@@ -2537,6 +2548,7 @@ std::optional<SweptBox> RangeEvaluator::box(std::uint32_t node, std::int64_t t0,
 RangeWork RangeEvaluator::work() const {
   RangeWork w = impl_->work;
   w.frames_held = impl_->last_state ? 1 : 0;
+  w.reach_sets_held = impl_->trial_reach.size();
   return w;
 }
 
