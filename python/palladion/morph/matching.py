@@ -191,9 +191,9 @@ class TransformMatchingShapes(ManimAnimation):
             lone = next((k.handle for k in shapes if isinstance(k, _Unkeyed)), None)
             if lone is not None:
                 raise NotImplementedError(
-                    f"{what}: {lone!r} has no shape key: its points are not numbers Python holds (an expression "
-                    "path's vary). Pair it in key_map by its handle (key_map={source_part: target_part}), or morph "
-                    "it with ReplacementTransform")
+                    f"{what}: {lone!r} has no shape key: its points are not numbers Python holds ({_unread(lone)}). "
+                    "Pair it in key_map by its handle (key_map={source_part: target_part}), or morph it with "
+                    "ReplacementTransform")
         common = [k for k in source if k in target]
         left_s = [k for k in source if k not in target]
         left_t = [k for k in target if k not in source]
@@ -333,6 +333,16 @@ class TransformMatchingShapes(ManimAnimation):
                 a._check_as(compiler, self)
             elif getattr(a, "_target_copy", False):  # so is the copy of what is left of the target
                 check_copied(compiler, self, a._originals)
+
+
+def _unread(h) -> str:
+    """Why Python does not hold `h`'s points: the read's own refusal, else an expression
+    path's, which vary."""
+    try:
+        np.asarray(h.points, dtype=float)
+    except (TypeError, ValueError, AttributeError, DiagnosticError) as e:
+        return str(e)
+    return "an expression path's vary"
 
 
 def _outermost(parts: list) -> list:
