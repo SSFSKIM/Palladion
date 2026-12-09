@@ -226,3 +226,46 @@ def test_a_list_is_added_as_vgroup_add_takes_it() -> None:
     add_as_drawn(g, pieces)
     assert g.submobjects[1:] == pieces
     assert all(np.allclose(m.get_center(), c) for m, c in zip(pieces, centres))
+
+
+def test_a_handle_reached_by_two_paths_is_mapped_once() -> None:
+    from palladion.geometry import Square
+
+    b = VGroup(tri("a"))
+    InWorld(b, key="w").shift(3 * RIGHT)
+    q = Square().move_to(3 * RIGHT)
+    add_as_drawn(b, VGroup(VGroup(q), VGroup(q)))
+    assert np.allclose(q.get_center(), 3 * RIGHT)
+
+
+def test_a_member_whose_placing_owner_stays_is_not_moved_with_its_parent() -> None:
+    # Each handle's map is its own: the child stays under the world, so it is not mapped
+    # with the path that holds it.
+    from palladion.geometry import Square
+
+    child = Square(side_length=0.5)
+    g = VGroup()
+    w = InWorld(child, g, key="w").shift(3 * RIGHT)
+    p = Square().move_to(5 * RIGHT)
+    p.add(child)
+    own = p.points.copy()  # its own points, in the scene
+    add_as_drawn(g, p)
+    assert child.node.parent is w.node and p.node.parent is w.node
+    assert np.allclose(child.get_center(), 3 * RIGHT) and np.allclose(p.points, own)
+
+
+def test_a_refusal_of_any_kind_restores_the_scene_graph() -> None:
+    # A runtime input on an owner's turn: reading its map raises the core's diagnostic,
+    # not a ValueError, and the add is still undone.
+    from palladion.core import Scene as CoreScene
+    from palladion.geometry import Square
+
+    g = VGroup(tri("a"))
+    w = InWorld(g, key="w")
+    w.node.angle = CoreScene().runtime_input("k")
+    sq = Square()
+    before = _tree(w.node, sq.node)
+    with pytest.raises(Exception) as e:
+        add_as_drawn(g, sq)
+    assert type(e.value).__name__ == "DiagnosticError"
+    assert g.submobjects == [g[0]] and len(g.submobjects) == 1 and _tree(w.node, sq.node) == before
