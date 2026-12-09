@@ -321,3 +321,36 @@ def test_an_animations_own_group_attribute_is_not_a_handle() -> None:
     s.add(sq)
     s.timeline = a
     s.to_wire()
+
+
+def test_an_item_asks_for_members_at_the_hand_over() -> None:
+    """`Item._prepare`: what an animation needs of its subjects' members it asks at the
+    hand-over, before the clips are written (where a declaration is refused)."""
+    class Reveal(TL.Animation):
+        def _prepare(self):
+            self.glyphs = self.mobjects[0].declare_glyphs()
+
+        def changes(self):
+            return []
+
+    eq = MathTex("x", "y")
+    s = TL.Scene(fps=30)
+    s.add(eq)
+    r = Reveal(eq)
+    s.timeline = TL.Sequential(r)
+    s.to_wire()
+    assert eq.glyphs_declared and r.glyphs == eq.declare_glyphs()
+
+
+def test_a_views_member_list_follows_the_members_it_declares() -> None:
+    from palladion.mobject.handle import Mobject
+    from palladion.tex import SingleStringMathTex, TexGlyph
+
+    eq = SingleStringMathTex("ab")
+    v = eq.live
+    members = Mobject.submobjects.fget(v)  # bound before the glyphs are declared: none yet
+    assert members == []
+    eq.declare_glyphs()
+    assert Mobject.submobjects.fget(v) is members
+    assert [type(m._real) for m in members] == [TexGlyph, TexGlyph]
+

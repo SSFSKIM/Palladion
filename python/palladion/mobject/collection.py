@@ -41,7 +41,7 @@ class Group(Mobject):
         return []
 
     def __repr__(self) -> str:
-        return f"{type(self).__name__}({', '.join(repr(m) for m in self.submobjects)})"
+        return f"{type(self).__name__}({', '.join(repr(m) for m in self._submobjects)})"
 
 
 class VGroup(VectorFamily, Group):
@@ -65,13 +65,13 @@ class VGroup(VectorFamily, Group):
         return VGroup
 
     def __add__(self, vmobject) -> VGroup:
-        return VGroup(*self.submobjects, vmobject)
+        return VGroup(*self._submobjects, vmobject)
 
     def __iadd__(self, vmobject) -> VGroup:
         return self.add(vmobject)
 
     def __sub__(self, vmobject) -> VGroup:
-        out = VGroup(*self.submobjects)
+        out = VGroup(*self._submobjects)
         out.remove(vmobject)
         return out
 
@@ -155,10 +155,10 @@ class CurvesAsSubmobjects(VGroup):
         """The point at proportion `alpha` of the parts' total arc length."""
         if alpha < 0 or alpha > 1:
             raise ValueError(f"Alpha {alpha} not between 0 and 1.")
-        if len(self.submobjects) == 0:
+        if len(self._submobjects) == 0:
             raise Exception("Cannot call CurvesAsSubmobjects.point_from_proportion for a CurvesAsSubmobject with no "
                             "submobjects")
-        parts = tuple(p for p in self.submobjects if len(p.points) > 0)
+        parts = tuple(p for p in self._submobjects if len(p.points) > 0)
         if not parts:
             raise Exception("Cannot call CurvesAsSubmobjects.point_from_proportion for a CurvesAsSubmobject whose "
                             "submobjects have no points")

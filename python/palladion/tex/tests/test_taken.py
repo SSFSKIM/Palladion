@@ -94,17 +94,24 @@ def test_a_paint_animation_under_a_taken_equation_compiles(fake, resolved, which
 
 
 @pytest.mark.parametrize("which", [w for w in ANIMATED if w != "equation"])
-def test_a_move_of_a_part_on_the_timeline_is_refused_by_the_kernel_for_now(fake, which) -> None:
-    """A glyph's node is drawn inside its equation's: the kernel does not yet move such a
-    node on the timeline, and says so when the scene is compiled. The whole equation
-    moves."""
+def test_a_part_on_the_timeline_moves_through_its_equation(fake, which) -> None:
+    """A glyph's node is drawn inside its equation's: a move of a part on the timeline
+    is a move of its glyphs' nodes, taken into the equation's coordinates."""
+    import numpy as np
+
+    from palladion.ir import schema_fb as fb
+    from palladion.timeline.tests.test_animate import Played
+
     eq = MathTex("a", "+b")
     s = taken(eq)
-    s.timeline = Sequential(Animation(eq), eq.animate.shift(UP))
-    s.to_wire()
-    s.timeline = Sequential(Animation(eq), ANIMATED[which](eq).animate.shift(UP))
-    with pytest.raises(NotImplementedError, match=r"TexGlyph.*drawn inside another's \(MathTex\)"):
-        s.to_wire()
+    part = ANIMATED[which](eq)
+    s.timeline = Sequential(Animation(eq, key="hold"), part.animate(key="move").shift(UP))
+    pl = Played(s, "hold", "move")
+    pl.by_node = {pl.index(eq): eq}  # the move is taken in through the equation's world
+    moved = {id(g) for g in part.family_members_with_points()}
+    for g in eq.declare_glyphs():
+        end = pl.prop(g, fb.PropertyId.Translation, 60)
+        np.testing.assert_allclose(end, UP if id(g) in moved else (0.0, 0.0, 0.0), atol=1e-12)
 
 
 def test_a_selection_saved_before_the_take_is_taken_with_its_equation(fake) -> None:
@@ -234,3 +241,55 @@ def test_a_view_of_an_equation_never_evaluates_a_selection_that_was_not_used(fak
         s.timeline = Sequential(eq.animate.set_color(RED))
         s.to_wire()
         assert not unused.resolved and unused._taken_with() == []
+
+
+AUTHOR_EDITS = {
+    "arrange": lambda eq: eq.arrange(),
+    "arrange_in_grid": lambda eq: eq.arrange_in_grid(),
+    "space_out_submobjects": lambda eq: eq.space_out_submobjects(),
+    "add_background_rectangle": lambda eq: eq.add_background_rectangle(),
+    "add_to_back": lambda eq: eq.add_to_back(Square(0.2)),
+    "insert": lambda eq: eq.insert(0, Square(0.2)),
+    "sort": lambda eq: eq.sort(),
+    "shuffle": lambda eq: eq.shuffle(),
+    "invert": lambda eq: eq.invert(),
+    "sort_alphabetically": lambda eq: eq.sort_alphabetically(),
+    "submobjects =": lambda eq: setattr(eq, "submobjects", [Square(0.2)]),
+    "gradient": lambda eq: eq.set_color_by_gradient(RED, "#00FF00"),
+    "match_style of a lazy part": lambda eq: eq.match_style(MathTex("y")[0]),
+    "match_style, not the family": lambda eq: eq.match_style(Square(0.2), family=False),
+}
+
+
+@pytest.mark.parametrize("provider", [False, True], ids=["no provider", "provider"])
+@pytest.mark.parametrize("which", list(AUTHOR_EDITS))
+def test_an_author_edit_of_a_lazy_taken_equation_is_refused_naming_it_before_it_declares(fakes, provider,
+                                                                                         which) -> None:
+    from palladion.animation import FadeIn
+    from palladion.mobject import using_measure_provider
+
+    with using_measure_provider(fakes()) if provider else _no_provider():
+        eq = MathTex("x", "y", key="eq")
+        s = Scene(fps=30)
+        s.add(eq)
+        s.timeline = FadeIn(eq)
+        with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE") as e:
+            AUTHOR_EDITS[which](eq)
+        assert "MathTex key='eq'" in str(e.value)  # the equation, not one of its parts
+        assert not eq.glyphs_declared  # refused before it declares: no provider asked
+
+
+def _no_provider():
+    import contextlib
+
+    from palladion.mobject import set_measure_provider
+
+    @contextlib.contextmanager
+    def none():
+        previous = set_measure_provider(None)
+        try:
+            yield
+        finally:
+            set_measure_provider(previous)
+
+    return none()

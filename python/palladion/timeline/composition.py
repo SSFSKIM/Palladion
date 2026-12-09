@@ -179,7 +179,9 @@ class AnimationGroup(Animation):
             for k, c in ws:
                 self._holds(k, c)
             out.append(Change(node, prop, self._composed(ws), finish=_finish_of(ws[-1][1]),
-                              stretches=any(c.stretches for _, c in ws)))
+                              stretches=any(c.stretches for _, c in ws), from_scene=any(c.from_scene for _, c in ws),
+                              deepens=any(c.deepens for _, c in ws),
+                              chain=_one_chain_of(ws)))
         return out
 
     def _turns_after_stretch(self, writers: dict) -> None:
@@ -439,3 +441,10 @@ def _reads_live(exprs) -> bool:
 
 
 __all__ = ["AnimationGroup", "LaggedStart", "LaggedStartMap", "Succession", "DEFAULT_LAGGED_START_LAG_RATIO"]
+
+
+def _one_chain_of(ws) -> object:
+    """The chain every one of a node's merged changes came from, else None (several)."""
+    chain = ws[0][1].chain
+    return chain if all(c.chain is chain for _, c in ws) else None
+

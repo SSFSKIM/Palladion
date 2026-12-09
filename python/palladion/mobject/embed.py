@@ -2,19 +2,102 @@
 
 Its children lie on its plane, placed by its transform (the schema's PlanarInWorld
 embedding): it owns them, as a core group node, and is a rigid owner, so its base
-edits place the plane. Any 2D content outside an `InWorld` is Screen content: drawn
+edits place the plane. The evaluator draws what a plane holds flat: each node under
+it by the x and y of its transform, then the plane's. A depth in the plane's
+coordinates (a path's points, a node's translation or a turn out of the plane) is not
+drawn, so the hand-over refuses it (`refuse_off_plane`), naming the rewrite: an
+`InWorld` of its own placed at that depth. Any 2D content outside an `InWorld` is Screen content: drawn
 in frame units over the scene and display-referred, which is the core's default.
 """
 
 from __future__ import annotations
 
-from palladion.core import Group
+import numpy as np
 
+from palladion.core import Group, Node
+from palladion.core.nodes import FromCurrent
+from palladion.ir import schema_fb as fb
+
+from .frame import authored, quaternion_matrix
 from .handle import Mobject
 from .owner import Owner
+from .values import fold, is_expr
+
+_INHERIT, _PLANAR_IN_WORLD = Node.EMBEDDINGS["inherit"], Node.EMBEDDINGS["planar_in_world"]
+_FLAT_KINDS = frozenset({fb.NodeKind.Path2D, fb.NodeKind.Text, fb.NodeKind.Equation, fb.NodeKind.Glyph})
 
 
 class InWorld(Owner):
     def __init__(self, *children: Mobject, key: str | None = None):
         super().__init__(Group(key=key, type_name="InWorld",
                                embedding="planar_in_world"), *children)
+
+
+def _card_above(node):
+    """The in-world card whose plane `node` lies on, or None: the nearest node above it
+    that sets PlanarInWorld, unless the node or one between sets another embedding (a
+    node that sets PlanarInWorld itself is a card, placed in 3D; one set to Screen or
+    Curve3D is drawn so, with what it holds)."""
+    if node.embedding != _INHERIT:
+        return None
+    n = node.parent
+    while n is not None:
+        if n.embedding != _INHERIT:
+            return n if n.embedding == _PLANAR_IN_WORLD else None
+        n = n.parent
+    return None
+
+
+def _draws_flat(node) -> bool:
+    """Whether `node`, or a node under it that inherits its embedding, is 2D content the
+    plane draws flat (a path, a text, an equation, a glyph): a surface or a light is drawn
+    in 3D, by its whole transform."""
+    return node.KIND in _FLAT_KINDS or any(c.embedding == _INHERIT and _draws_flat(c) for c in node.children)
+
+
+def _out_of_plane(q):
+    """Whether the turn `q` takes the plane's z into x or y: True, False, or None when it
+    varies with an expression (a turn about Z alone, x and y components 0, never does)."""
+    x, y = fold(q[0]), fold(q[1])
+    if not is_expr(x) and not is_expr(y) and x == 0 and y == 0:
+        return False
+    if any(is_expr(fold(c)) for c in q):
+        return None
+    R = quaternion_matrix(q)
+    return abs(R[2, 0]) > 1e-12 or abs(R[2, 1]) > 1e-12
+
+
+def refuse_off_plane(handle) -> None:
+    """At the hand-over: refuses a handle drawn flat on an in-world plane whose own points,
+    or whose node's authored transform (beneath any clips: what a clip reaches is its own
+    to say), have a depth in the plane's coordinates, which the evaluator would not draw
+    while every read measures it."""
+    node = handle.node
+    card = None if node is None else _card_above(node)
+    if card is None or not _draws_flat(node):
+        return
+    q, t, sc = authored(node, "rotation"), authored(node, "translation"), authored(node, "scale")
+    if isinstance(q, FromCurrent) or isinstance(t, FromCurrent) or isinstance(sc, FromCurrent):
+        return  # a base given as the clips' current value: theirs to say
+    out = _out_of_plane(q)
+    tz, sz = fold(t[2]), fold(sc[2])
+    pz = handle._own_depths()
+    deep = bool(np.any(pz))  # a scale scales no depth into points that have none
+    if out:
+        why = "its node is turned out of the plane"
+    elif out is None:
+        why = "its node's turn out of the plane varies with an expression"
+    elif is_expr(tz) or (deep and is_expr(sz)):
+        why = "its depth varies with an expression"
+    else:
+        z = np.array([tz])
+        if deep:  # a turn about Z alone keeps z, whatever its angle
+            Rzz = 1.0 if any(is_expr(fold(c)) for c in q) else quaternion_matrix(q)[2, 2]
+            z = Rzz * float(sz) * pz + tz
+        if not np.any(np.abs(z) > 1e-9):
+            return
+        why = f"its depth runs from {np.min(z):g} to {np.max(z):g}" if np.ptp(z) > 1e-9 else f"its depth is {z[0]:g}"
+    raise ValueError(f"{handle!r} lies on the in-world plane of {card.type_name} {card.key or ''}".rstrip()
+                     + f", and {why} there: a plane draws what it holds flat (each node by its x and y), so that "
+                     "depth would not be drawn: put it in an InWorld of its own, placed at that depth, with its "
+                     "points and its node's translation at depth 0")

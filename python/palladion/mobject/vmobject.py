@@ -18,7 +18,10 @@ which lands with V1's schema.
 The node is a core `Path` whose verbs and 2D points are written from the control
 points on every edit: a move to each subpath's start, a cubic per curve, and a close
 where a subpath ends where it began, as Cairo is told. Reading `points` gives the
-constant array; assigning it is a Manim idiom (`MANIM_IDIOM`, compat/).
+constant array; assigning it is a Manim idiom (`MANIM_IDIOM`, compat/). On screen
+the depth is not drawn, as Manim's camera drops it; on an in-world plane, which
+draws its content flat, a path with depth is refused at the hand-over
+(`embed.refuse_off_plane`).
 
 **How a class declares itself (Z4).** A shape class subclasses `VMobject`, passes its
 style defaults to `super().__init__` as Manim's classes do, and builds its points
@@ -73,9 +76,13 @@ class VMobject(VectorFamily, Mobject):
     def __init__(self, fill_color=None, fill_opacity=None, stroke_color=None, stroke_opacity=None,
                  stroke_width=None, *, color=None, z_index=0, key: str | None = None):
         """Paint not given is the current theme's (Manim's defaults in the default theme:
-        white, no fill, strokes of width 4 at full opacity)."""
+        white, no fill, strokes of width 4 at full opacity, mitred at a limit of 10 with
+        butt caps, as Cairo leaves them). As in Manim (`init_colors` after
+        `generate_points`), the path's paint as it stands after `generate_points` (which
+        may have changed it) reaches the members it made."""
         theme = current_theme()
-        Mobject.__init__(self, Path([], [], key=key, type_name=type(self).__name__))
+        Mobject.__init__(self, Path([], [], join=theme.line_join, cap=theme.line_cap, miter_limit=theme.miter_limit,
+                                    key=key, type_name=type(self).__name__))
         self._pts = np.zeros((0, 3))
         fill_opacity = theme.fill_opacity if fill_opacity is None else fill_opacity
         stroke_opacity = theme.stroke_opacity if stroke_opacity is None else stroke_opacity
@@ -86,6 +93,12 @@ class VMobject(VectorFamily, Mobject):
         if z_index:
             self.z_index = z_index
         self.generate_points()
+        if self._submobjects:
+            paint = {k: self._get_paint(k) for k in
+                     ("fill_color", "fill_opacity", "stroke_color", "stroke_width", "stroke_opacity")}
+            for s in self._submobjects:
+                s.set_fill(paint["fill_color"], paint["fill_opacity"])
+                s.set_stroke(paint["stroke_color"], paint["stroke_width"], paint["stroke_opacity"])
 
     def generate_points(self) -> None:
         """Builds the points of a shape class (Manim's hook); a plain path has none."""
@@ -302,9 +315,25 @@ class VMobject(VectorFamily, Mobject):
         return (np.array([v for vs in verbs for v in vs], dtype=np.uint8),
                 np.concatenate(out).reshape(-1) if out else np.zeros(0))
 
+    def _reveal(self, start, end) -> list:
+        """A path shows a part of itself by its visible range (`Mobject._reveal`): the
+        node's trim, Manim's proportion of curves (`pointwise_become_partial`), for the
+        ends given."""
+        from palladion.timeline.animation import Change
+
+        if self.node.trim_mode == fb.TrimMode.ArcLength:
+            raise NotImplementedError(f"a reveal of {self!r}, whose trim is measured in ArcLength mode: Manim reveals a "
+                                      "path by its proportion of curves, which that trim does not measure; reveal it "
+                                      "with the node's trim in Proportion mode, or animate trim_start and trim_end")
+        ends = (("trim_start", start), ("trim_end", end))
+        return [Change(self.node, prop, lambda p, cur, f=f: (f(p),)) for prop, f in ends if f is not None]
+
     # -- the primitives of placement ---------------------------------------------------
-    def _carries(self) -> bool:
-        return len(self._points) > 0
+    def _carries(self) -> bool:  # the path's own points: a clip on the node does not change how many
+        return len(self._pts) > 0
+
+    def _has_own_points(self) -> bool:
+        return len(self._pts) > 0
 
     def _point_groups(self, anchors: bool) -> list:
         if len(self._points) == 0:
@@ -373,6 +402,9 @@ class VMobject(VectorFamily, Mobject):
         self._T = tuple(T)
         self._lower_to_node()
 
+    def _own_depths(self) -> np.ndarray:
+        return self._pts[:, 2]
+
     def _repeat_points(self, count: int) -> None:
         self._set_points(np.concatenate([self._points] * count))
 
@@ -405,7 +437,7 @@ class VMobject(VectorFamily, Mobject):
         point = self._local(point)
         n_points = len(self._points)
         if n_points % 4 != 0:
-            last_anchor = self.get_start_anchors_local()[-1]
+            last_anchor = self._points[::4][-1]
             closure = [last_anchor] * (4 - (n_points % 4))
             return self._append_points(closure + [point])
         return self._append_points([point])
@@ -680,9 +712,6 @@ class VMobject(VectorFamily, Mobject):
 
     def get_anchors_and_handles(self) -> list:
         return [self._world(self._points[i::4]) for i in range(4)]
-
-    def get_start_anchors_local(self) -> np.ndarray:
-        return self._points[::4]
 
     def get_start_anchors(self):
         return self._world(self._points[::4])

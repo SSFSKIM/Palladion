@@ -63,9 +63,10 @@ class _Fade(Recorded):
 
     def _faded(self) -> list[tuple]:
         """`(node, index, count)` of each node whose opacity fades: the subjects' nodes
-        together, or under a lag each drawn member's in Manim's order."""
+        together (those no other subject holds: opacity multiplies down the tree), or
+        under a lag each drawn member's in Manim's order."""
         if not self.lag_ratio:
-            return [(n, 0, 1) for n in self.subjects()]
+            return [(n, 0, 1) for n in self.outermost_subjects()]
         members = self.__dict__.get("_members") or self.mobjects[0].family_members_with_points()
         return [(m.node, i, len(members)) for i, m in enumerate(members)]
 
