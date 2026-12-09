@@ -886,13 +886,14 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       return prepare_morph(*e_.container, i, *path.source_as_Morph(), p.morph_prep, name, d_);
     case S::PathSource::ExprPath: {  // C3 AD6 (expr_path.h)
       const S::ExprPath& src = *path.source_as_ExprPath();
-      const S::ResourceRef* ref = src.verbs();
-      if (!resource<S::PathVerbs>(ref, "verbs", i)) return false;
+      if (auto why = expr_path_refusal(src, std::uint32_t(e_.container->resources.size()),
+                                       [&](std::uint32_t r) { return e_.container->resource(r); });
+          !why.empty())
+        return invalid(name + ": " + why, std::int32_t(i));
       ExprPathPrep& x = p.expr_path;
       if (const auto* o = src.points() ? src.points()->outputs() : nullptr) x.points.assign(o->begin(), o->end());
-      if (auto why = expr_path_problem(e_.container->resource(ref->index()), x.points.size()); !why.empty())
-        return invalid(name + ": its ExprPath " + why, std::int32_t(i));
-      const auto* verbs = flatbuffers::GetRoot<S::PathVerbs>(e_.container->resource(ref->index()).data())->verbs();
+      const auto bytes = e_.container->resource(src.verbs()->index());
+      const auto* verbs = flatbuffers::GetRoot<S::PathVerbs>(bytes.data())->verbs();
       if (verbs) x.verbs.assign(verbs->begin(), verbs->end());
       x.program = compile(x.points, 0, name + "'s points", std::int32_t(i));
       if (!x.program) return false;

@@ -28,6 +28,16 @@ std::string expr_path_problem(std::span<const std::uint8_t> bytes, std::size_t o
   return {};
 }
 
+std::string expr_path_refusal(const S::ExprPath& path, std::uint32_t count,
+                              const std::function<std::span<const std::uint8_t>(std::uint32_t)>& resource) {
+  const S::ResourceRef* ref = path.verbs();
+  if (ref == nullptr || ref->index() >= count) return "its verbs resource is missing or out of range";
+  const auto* outputs = path.points() ? path.points()->outputs() : nullptr;
+  if (auto why = expr_path_problem(resource(ref->index()), outputs ? outputs->size() : 0); !why.empty())
+    return "its ExprPath " + why;
+  return {};
+}
+
 bool expr_path_varies(std::span<const NodeFacts> facts, std::span<const std::uint32_t> points) {
   for (std::uint32_t o : points)
     if (o < facts.size() && facts[o].has_time) return true;

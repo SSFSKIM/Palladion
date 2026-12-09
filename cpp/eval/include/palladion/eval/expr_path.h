@@ -14,6 +14,7 @@
 // and boxes skip it, as for a curve.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -38,6 +39,13 @@ struct ExprPathPrep {
 /// PathVerbs buffer, every verb a PathVerb, the first (if any) MoveTo, and two
 /// outputs per point its verbs consume.
 std::string expr_path_problem(std::span<const std::uint8_t> bytes, std::size_t outputs);
+
+/// The refusal (PACKAGE_INVALID) of a node's ExprPath, after the node's name and a
+/// colon, or empty when it is well formed: one wording for the build's resource
+/// check (resources.h) and for evaluation, so a package fails the same way whichever
+/// catches it. `resource(i)` is resource i's bytes, for i below `count`.
+std::string expr_path_refusal(const schema::ExprPath& path, std::uint32_t count,
+                              const std::function<std::span<const std::uint8_t>(std::uint32_t)>& resource);
 
 /// Whether an ExprPath's points vary with time: some output in `points` reads time
 /// in `facts`. With validate()'s facts a read leaf is not time by itself; with

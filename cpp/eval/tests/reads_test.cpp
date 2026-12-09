@@ -670,9 +670,10 @@ TEST(ExprPaths, APathReadingItsOwnBoxIsACycleAndItsOwnWorldIsNot) {
   EXPECT_DOUBLE_EQ(e->evaluate(0).nodes[q].geometry.path->points[2], 0.75);
 }
 
-TEST(ExprPaths, AMalformedPathIsInvalidWhereItIsEvaluated) {
+TEST(ExprPaths, AMalformedPathIsRefusedByTheBuildAndByEvaluation) {
   // Verbs that consume two points over the outputs of three; a verb no path has; a
-  // stream that does not start with MoveTo.
+  // stream that does not start with MoveTo. The build refuses each (resources.h), and
+  // an evaluator refuses the same package, built without that check, in the same words.
   const std::vector<std::pair<std::vector<std::uint8_t>, std::size_t>> cases = {
       {{std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo)}, 3},
       {{std::uint8_t(V::MoveTo), 9}, 1},
@@ -681,14 +682,24 @@ TEST(ExprPaths, AMalformedPathIsInvalidWhereItIsEvaluated) {
   for (const auto& [verbs, points] : cases) {
     Package s;
     s.t().root = s.frames(10);
-    s.expr_path(0, path_verbs(verbs), std::vector<E>(2 * points, s.b.constant(0)));
+    const E c = s.b.constant(0);
+    s.expr_path(0, path_verbs(verbs), std::vector<E>(2 * points, c));
+    ir::Diagnostics by_build;
+    EXPECT_FALSE(ir::build_package(s.wire(), by_build)) << points;
+    ASSERT_TRUE(by_build.contains("PACKAGE_INVALID")) << messages(by_build);
+    // The same package past the validation stage's resource check: the evaluator's own.
     ir::Diagnostics d;
-    auto built = ir::build_package(s.wire(), d);
+    auto pb = ir::PackageBuild::from_wire(s.wire(), d);
+    ASSERT_TRUE(pb && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) && ir::bake_stage(*pb, d) &&
+                ir::entity_stage(*pb, d))
+        << messages(d);
+    auto built = pb->finish(d);
     ASSERT_TRUE(built) << messages(d);
     auto container = ir::parse_container(built->file, ir::Verify::Full, d);
     ASSERT_TRUE(container) << messages(d);
-    EXPECT_FALSE(SceneEvaluator::create(*container, d)) << points;
-    EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+    ir::Diagnostics by_evaluator;
+    EXPECT_FALSE(SceneEvaluator::create(*container, by_evaluator));
+    EXPECT_EQ(messages(by_evaluator), messages(by_build));
   }
 }
 

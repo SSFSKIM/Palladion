@@ -2,6 +2,8 @@
 
 #include <cmath>
 
+#include "palladion/eval/expr_path.h"
+
 namespace palladion::eval {
 
 namespace S = palladion::schema;
@@ -71,13 +73,8 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
   bool ok = true;
   for (std::uint32_t i = 0; i < nodes->size(); ++i) {
     const S::Node& n = *nodes->Get(i);
-    auto check = [&](const S::ResourceRef* ref, const char* what, std::string (*problem)(std::span<const std::uint8_t>)) {
-      std::string p = ref == nullptr || ref->index() >= count ? std::string("is missing or out of range")
-                                                              : problem(resource(ref->index()));
-      if (p.empty()) return;
-      ir::Diagnostic& d = diagnostics.add(ir::code("PACKAGE_INVALID"), (n.type_name() ? n.type_name()->str() : "node") +
-                                                                           " (node " + std::to_string(i) + "): its " +
-                                                                           what + " resource " + p);
+    auto refuse = [&](const std::string& message) {
+      ir::Diagnostic& d = diagnostics.add(ir::code("PACKAGE_INVALID"), message);
       d.node_id = n.id();
       if (const auto* pv = n.provenance()) {
         if (pv->file()) d.file = pv->file()->str();
@@ -85,8 +82,19 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
       }
       ok = false;
     };
+    auto check = [&](const S::ResourceRef* ref, const char* what, std::string (*problem)(std::span<const std::uint8_t>)) {
+      std::string p = ref == nullptr || ref->index() >= count ? std::string("is missing or out of range")
+                                                              : problem(resource(ref->index()));
+      if (!p.empty())
+        refuse((n.type_name() ? n.type_name()->str() : "node") + " (node " + std::to_string(i) + "): its " + what +
+               " resource " + p);
+    };
     if (const S::Path2D* path = n.kind_as_Path2D()) {
       if (const auto* r = path->source_as_PathResource()) check(r->data(), "path", path_data_problem);
+      if (const auto* e = path->source_as_ExprPath())  // as evaluation words it (expr_path.h), the key in the name
+        if (auto why = expr_path_refusal(*e, count, resource); !why.empty())
+          refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +
+                 " (node " + std::to_string(i) + "): " + why);
       if (const auto* c = path->source_as_SampledCurve()) check(c->data(), "sampled function", sampled_function_problem);
     } else if (const S::Surface* s = n.kind_as_Surface()) {
       if (const auto* m = s->source_as_MeshResource()) check(m->data(), "mesh", mesh_data_problem);

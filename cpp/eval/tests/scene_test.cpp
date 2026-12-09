@@ -1585,6 +1585,19 @@ TEST(BuildStages, AMalformedGeometryResourceIsRefusedByTheBuild) {
   EXPECT_NE(mesh.find("index past its vertices"), std::string::npos) << mesh;
 }
 
+TEST(BuildStages, AnExpressionPathWhoseVerbsAndPointsDisagreeIsRefusedByTheBuild) {
+  // MoveTo, LineTo over the outputs of three points (C3 AD6, expr_path.h): refused
+  // before a package is written, in the words evaluation uses.
+  Package s;
+  const E c = s.b.constant(0);
+  s.expr_path(0, path_verbs({V::MoveTo, V::LineTo}), {c, c, c, c, c, c});
+  ir::Diagnostics d;
+  EXPECT_FALSE(ir::build_package(s.wire(), d));
+  EXPECT_NE(messages(d).find("PACKAGE_INVALID: ExprPath (node 1): its ExprPath has verbs that consume 2 points"),
+            std::string::npos)
+      << messages(d);
+}
+
 TEST(SceneEvaluation, UnsupportedContentIsNamed) {
   {
     Package s;
