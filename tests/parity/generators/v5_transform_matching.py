@@ -4,12 +4,26 @@ member of the source goes to which of the target by shape, what fades, and the
 mismatch options.
 
     ~/.local/share/palladion-spikes/s2/venv/bin/python -I tests/parity/generators/v5_transform_matching.py
+
+**Hash order.** The release iterates the two families' keys through sets of hashes, so
+which of two keys comes first (a square's and a circle's, under a lag) follows
+`PYTHONHASHSEED`. The generator re-runs itself under one pinned seed (without `-I`,
+which would drop the variable; `-s -P` keep its isolation from the user's site and the
+working directory), so the golden records one order: seed 2, under which the release
+iterates the keys in the source's order, the order this side pairs and lags them in (a
+named difference; under seed 0 the two lagged cases' first two keys come the other way).
 """
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
+
+SEED = "2"
+if os.environ.get("PYTHONHASHSEED") != SEED:
+    os.execve(sys.executable, [sys.executable, "-s", "-P", __file__, *sys.argv[1:]],
+              {**os.environ, "PYTHONHASHSEED": SEED})
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
