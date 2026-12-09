@@ -269,3 +269,31 @@ def test_a_refusal_of_any_kind_restores_the_scene_graph() -> None:
         add_as_drawn(g, sq)
     assert type(e.value).__name__ == "DiagnosticError"
     assert g.submobjects == [g[0]] and len(g.submobjects) == 1 and _tree(w.node, sq.node) == before
+
+
+def test_a_piece_newly_on_a_plane_is_checked_with_all_it_holds() -> None:
+    # The layout is the only handle mapped; the square it holds lands on the plane with it,
+    # at depth 1 there: refused now, with the add undone.
+    from palladion.geometry import Square
+    from palladion.theme import OUT
+
+    g = Collection()
+    w = InWorld(g, key="w").shift(RIGHT)
+    sq = Square().shift(OUT)
+    f = Flex(sq)
+    with pytest.raises(ValueError, match="plane"):
+        add_as_drawn(g, f)
+    assert g.submobjects == [] and f.node.parent is None and sq.node.parent is f.node
+    assert w.node.children == []
+
+
+@pytest.mark.parametrize("given", [lambda p: [("p", p)], lambda p: {"p": p}], ids=["pairs", "mapping"])
+def test_a_vdicts_values_are_converted(given) -> None:
+    from palladion.geometry import Square
+    from palladion.mobject import VDict
+
+    d = VDict()
+    InWorld(d, key="w").shift(RIGHT)
+    p = Square()
+    add_as_drawn(d, given(p))
+    assert d["p"] is p and np.allclose(p.get_center(), ORIGIN)

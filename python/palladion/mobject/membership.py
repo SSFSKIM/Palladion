@@ -131,15 +131,21 @@ def add_as_drawn(collection, *mobjects):
     every piece exactly as they were."""
     from collections.abc import Iterable
 
-    from .embed import refuse_off_plane
+    from .collection import VDict
+    from .embed import _card_above, refuse_off_plane
     from .handle import Mobject
     from .owner import LayoutOwner
     from .values import as_point, fold, is_expr
 
-    # A list among the pieces is taken as the collection's add takes it (VGroup's flattens one).
-    args = [m if isinstance(m, Mobject) or not isinstance(m, Iterable) else list(m) for m in mobjects]
-    pieces = [x for m in args for x in (m if isinstance(m, list) else [m]) if isinstance(x, Mobject)]
-    handles = [t for h in reachable(pieces) if h.node is not None for t in _targets(h)]
+    if isinstance(collection, VDict):  # its add takes a mapping or (key, value) pairs: the values are added
+        args = [dict(m) for m in mobjects]
+        pieces = [v for m in args for v in m.values() if isinstance(v, Mobject)]
+    else:  # a list among the pieces is taken as the collection's add takes it (VGroup's flattens one)
+        args = [m if isinstance(m, Mobject) or not isinstance(m, Iterable) else list(m) for m in mobjects]
+        pieces = [x for m in args for x in (m if isinstance(m, list) else [m]) if isinstance(x, Mobject)]
+    family = [h for h in reachable(pieces) if h.node is not None]
+    cards = {id(h): _card_above(h.node) for h in family}
+    handles = [t for h in family for t in _targets(h)]
     handles = list({id(h): h for h in handles}.values())
     before = {}
     for h in handles:
@@ -182,7 +188,10 @@ def add_as_drawn(collection, *mobjects):
                 h._affine_own(lambda p, L=L: p @ L.T, L, np.zeros(3))
             if np.any(t != 0):
                 h._shift_own(as_point(t))
-        for h, _, _ in edits:  # the result, as the hand-over will check it
+        # The result, as the hand-over will check it: what was mapped, and all the pieces
+        # hold that a new plane now draws.
+        checked = [h for h, _, _ in edits] + [h for h in family if _card_above(h.node) is not cards[id(h)]]
+        for h in {id(h): h for h in checked}.values():
             try:
                 refuse_off_plane(h)
             except ValueError as e:
