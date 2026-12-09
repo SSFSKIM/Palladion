@@ -207,8 +207,17 @@ public:
     };
     int tableRead(bool ran, Settling settling = Settling::Confirmed);
     bool tableDeclared = false;  // the last tableRead declared the table's uses
-    // Metal: the compute stage's settlings of the table still kept (GroupBase::tableSettle), and whether it is synced.
-    size_t tablePending() const { return table.tableSettle[2].size(); }
+    // Metal: the compute stage's pending settling submissions (GroupBase::tablePending), the storage they hold, and
+    // whether it is synced.
+    size_t tablePending() const { return table.tablePending[2].size(); }
+    size_t tablePendingStorage() const { return table.tablePending[2].capacity(); }
+    // A timestamp ends the open encoder's command buffer, and the encoder goes on in a new one (Metal).
+    void split() { open->cmd = ++cmdIds; }
+    // The open encoder is discarded, never submitted (with its device).
+    void abandon() {
+        if (open->settle) open->settle->abandoned = true;
+        open.reset();
+    }
     bool tableSynced() const { return table.tableSynced & kStageCompute; }
     int idleNativeCopySource();  // an empty native pass declaring the colour texture a copy source
     int clearOther();            // a render pass that clears the other colour texture and draws nothing
@@ -257,7 +266,8 @@ private:
         std::vector<sc::Command> cmds;
         std::vector<QueueWait> waits;
         bool usedTexture = false;
-        std::shared_ptr<TableSettle> settle;  // Metal: the command buffer's settling of tables
+        uint64_t cmd = 0;                     // Metal: the command buffer being recorded (a device-wide id)
+        std::shared_ptr<TableSettle> settle;  // Metal: the submission's settling of tables
     };
     std::optional<Enc> open;
     struct PendingUpload {
@@ -269,9 +279,17 @@ private:
     uint64_t uploadBatch = 0;
     UploadSync uploadSync;
     std::vector<Transition> uploadTransitions;
-    uint64_t batchIds = 0, scopes = 0;
+    uint64_t batchIds = 0, scopes = 0, cmdIds = 0;
     SubmitSerial lastSerial = 0, completed = 0;
     std::set<SubmitSerial> failedSerials;
+
+public:
+    // Metal: submissions whose outcome has not arrived though the host saw them complete (their feedback is late, so a
+    // later one's outcome can arrive first).
+    std::set<SubmitSerial> lateOutcomes;
+    SubmitSerial lastSubmitted() const { return lastSerial; }
+
+private:
     std::vector<SubmitSerial> serialOf;  // per event (0: an observation)
     int passes = 0;
 
@@ -780,6 +798,7 @@ void Recording::begin(bool copyOnly) {
     e.id = ++batchIds;
     e.copyOnly = copyOnly;
     e.queue = copyOnly && vk && cfg.copyQueue ? 1 : 0;
+    e.cmd = ++cmdIds;
     open = std::move(e);
 }
 int Recording::computeWrite(int b) {
@@ -852,19 +871,19 @@ int Recording::tableRead(bool ran, Settling settling) {
     BindGroup* groups[] = {&table};
     if (!vk)
         confirmTables(groups, [&](SubmitSerial s) {
-            return s > completed            ? SettleOutcome::Pending
-                   : failedSerials.count(s) ? SettleOutcome::Failed
-                                            : SettleOutcome::Succeeded;
+            return s > completed || lateOutcomes.count(s) ? SettleOutcome::Pending
+                   : failedSerials.count(s)              ? SettleOutcome::Failed
+                                                         : SettleOutcome::Succeeded;
         });
     std::vector<Use> uses;
-    appendGroupUses(uses, table, kStageCompute, vk ? nullptr : open->settle.get());
+    appendGroupUses(uses, table, kStageCompute, vk ? 0 : open->cmd);
     Part p{uses.empty() ? declared(&buf[1], kUseComputeShader, kAccShaderRead, false) : uses[0], 1,
            {shaderPlace(kComputeShading, true, false, false)}};
     p.declared = tableDeclared = !uses.empty();
     if (vk) {
         markTablesSynced(groups, kStageCompute);
     } else {
-        const Dependency d = releaseTables(groups, kStageCompute, stateOf, open->settle);
+        const Dependency d = releaseTables(groups, kStageCompute, stateOf, open->cmd, open->settle);
         if (settling != Settling::Confirmed) markTablesSynced(groups, kStageCompute);
         if (settling != Settling::NoBarrier && d.srcStages)
             afterBarrier =
@@ -1584,48 +1603,136 @@ TEST(SyncTables, AMetalTableSettledByASubmissionNotYetSucceededIsDeclaredAgain) 
 }
 
 TEST(SyncTables, APipelineAheadOfTheOutcomesConfirmsTheFirstSuccessToArrive) {
-    // Metal: compute writes the table's buffer; then reader after reader, each in a submission of its own, reads it
-    // through the table, the host seeing each submission's outcome `lag` submissions behind; some of the first `lag`
-    // readers' submissions fail. The rule, at every lag from 1 to 24 and every failure pattern:
-    // - the stage is synced exactly when the first reader whose submission succeeded has its outcome seen (it is the
-    //   first success to arrive), so a reader declares the table until then and never after;
-    // - it is never synced on a failed submission (a failure seen first changes nothing);
-    // - the settlings kept are never more than the submissions whose outcome is not yet seen, the one being recorded
-    //   included (lag);
+    // Metal: compute writes the table's buffer; then reader after reader, one submission each, reads it through the
+    // table, the host seeing each submission complete `lag` submissions behind. Sampled coverage of the outcomes'
+    // arrival, at every lag from 1 to 24: no failure, the oldest, a middle, the newest of those in flight when the first
+    // outcome arrives, those three, the older half, all; with every outcome in order, with the oldest's late (it
+    // arrives two submissions after its completion, after the next one's), and with the oldest's and a middle one's
+    // late; with each reader one command buffer, or split by a timestamp (it reads, a timestamp ends its command
+    // buffer, it reads again). At every read, exactly:
+    // - the stage is synced, and no read declares the table, from the first read after the first success arrives
+    //   (the first to arrive confirms), and never before it, so never on a failure;
+    // - before it, every read declares the table, the second piece of a split one too (coverage is the command
+    //   buffer's), and the pending set holds one serial per submission whose outcome is not yet known, this one
+    //   included (a split adds none); after it, none, its storage freed;
     // - the checker finds every read ordered and made visible.
     for (int lag = 1; lag <= 24; ++lag) {
         const int mid = lag / 2, last = lag - 1;
-        std::vector<std::set<int>> patterns = {{}, {0}, {mid}, {last}, {0, mid, last}};
+        std::vector<std::set<int>> failing = {{}, {0}, {mid}, {last}, {0, mid, last}};
         std::set<int> half, all;
-        for (int j = 0; j < lag; ++j) (j <= mid ? half : all).insert(j), all.insert(j);
-        patterns.push_back(half);  // the oldest ones, past any fixed number of them kept
-        patterns.push_back(all);   // every one in flight when the first outcome arrives
-        for (const std::set<int>& fails : patterns) {
-            int first = 0;  // the first reader whose submission succeeds
-            while (fails.count(first)) ++first;
-            const int readers = 2 * lag + 3;
-            std::string where = "lag " + std::to_string(lag) + ", failing";
-            for (int j : fails) where += " " + std::to_string(j);
-            Recording r(kMetal, 0);
-            r.begin(false);
-            r.computeWrite(1);
-            r.submit();
-            std::vector<int> events;  // the readers' submissions
-            for (int k = 0; k < readers; ++k) {
-                if (k >= lag) r.observe(events[k - lag]);  // readers up to k - lag have their outcome seen
-                r.begin(false);
-                r.tableRead(true);
-                const bool confirmed = k >= first + lag;
-                ASSERT_EQ(r.tableDeclared, !confirmed) << where << ", reader " << k;
-                ASSERT_EQ(r.tableSynced(), confirmed) << where << ", reader " << k;
-                ASSERT_LE(r.tablePending(), size_t(lag)) << where << ", reader " << k;
-                r.submit(fails.count(k) != 0);
-                events.push_back(int(r.recorded().events.size()) - 1);
-            }
-            const std::vector<sc::Violation> v = sc::check(r.recorded());
-            ASSERT_TRUE(v.empty()) << where << ": " << (v.empty() ? "" : v[0].what) << "\n" << sc::describe(r.recorded());
+        for (int j = 0; j < lag; ++j) {
+            if (j <= mid) half.insert(j);
+            all.insert(j);
         }
+        failing.push_back(half);
+        failing.push_back(all);
+        const std::vector<std::set<int>> lateness = {{}, {0}, {0, mid}};
+        for (const std::set<int>& fails : failing)
+            for (const std::set<int>& late : lateness)
+                for (const bool split : {false, true}) {
+                    // Reader j's outcome is known at reader k once the host saw it complete and its feedback is in.
+                    auto known = [&](int j, int k) { return k >= j + lag + (late.count(j) ? 2 : 0); };
+                    std::string where = "lag " + std::to_string(lag) + (split ? ", split" : "") + ", failing";
+                    for (int j : fails) where += " " + std::to_string(j);
+                    where += ", late";
+                    for (int j : late) where += " " + std::to_string(j);
+                    Recording r(kMetal, 0);
+                    r.begin(false);
+                    r.computeWrite(1);
+                    r.submit();
+                    std::vector<int> events;  // the readers' submissions
+                    std::vector<SubmitSerial> serials;
+                    const int readers = 2 * lag + 5;
+                    for (int k = 0; k < readers; ++k) {
+                        if (k >= lag) r.observe(events[k - lag]);
+                        for (int j : late)
+                            if (j < k && known(j, k)) r.lateOutcomes.erase(serials[j]);
+                        bool confirmed = false;
+                        size_t pending = 1;  // this submission
+                        for (int j = 0; j < k; ++j) {
+                            confirmed = confirmed || (known(j, k) && !fails.count(j));
+                            pending += !known(j, k);
+                        }
+                        const std::string at = where + ", reader " + std::to_string(k);
+                        for (int piece = 0; piece < (split ? 2 : 1); ++piece) {
+                            if (piece == 0) r.begin(false);
+                            else r.split();
+                            r.tableRead(true);
+                            ASSERT_EQ(r.tableDeclared, !confirmed) << at << ", piece " << piece;
+                            ASSERT_EQ(r.tableSynced(), confirmed) << at;
+                            ASSERT_EQ(r.tablePending(), confirmed ? 0 : pending) << at << ", piece " << piece;
+                            if (confirmed) ASSERT_EQ(r.tablePendingStorage(), 0u) << at;
+                        }
+                        r.submit(fails.count(k) != 0);
+                        events.push_back(int(r.recorded().events.size()) - 1);
+                        serials.push_back(r.lastSubmitted());
+                        if (late.count(k)) r.lateOutcomes.insert(serials[k]);
+                    }
+                    const std::vector<sc::Violation> v = sc::check(r.recorded());
+                    ASSERT_TRUE(v.empty()) << where << ": " << (v.empty() ? "" : v[0].what) << "\n"
+                                           << sc::describe(r.recorded());
+                }
     }
+}
+
+TEST(SyncTables, AnIdleGroupConfirmsWhenBoundAgainAndAnAbandonedSettlingAddsNoSerial) {
+    // Metal. Idle: two readers settle the table (two serials pending); the group is unused across five submissions
+    // whose outcomes, and the readers', all arrive. Its set is not touched meanwhile (no registry: two still pending);
+    // bound again, it is confirmed before its uses are appended: no declaration, nothing pending, storage freed. With
+    // both readers failed, bound again it declares, and only its own serial is pending.
+    for (const bool fails : {false, true}) {
+        Recording r(kMetal, 0);
+        r.begin(false);
+        r.computeWrite(1);
+        r.submit();
+        for (int k = 0; k < 2; ++k) {
+            r.begin(false);
+            r.tableRead(true);
+            EXPECT_TRUE(r.tableDeclared);
+            EXPECT_EQ(r.tablePending(), size_t(k + 1));
+            r.submit(fails);
+        }
+        for (int k = 0; k < 5; ++k) {
+            r.begin(false);
+            r.computeRead(0);
+            r.submit();
+        }
+        r.observe(int(r.recorded().events.size()) - 1);
+        EXPECT_EQ(r.tablePending(), 2u) << "an idle group's set is touched only when it is bound";
+        r.begin(false);
+        r.tableRead(true);
+        EXPECT_EQ(r.tableDeclared, fails);
+        EXPECT_EQ(r.tableSynced(), !fails);
+        EXPECT_EQ(r.tablePending(), fails ? 1u : 0u);
+        if (!fails) EXPECT_EQ(r.tablePendingStorage(), 0u);
+        r.submit();
+        const std::vector<sc::Violation> v = sc::check(r.recorded());
+        EXPECT_TRUE(v.empty()) << (v.empty() ? "" : v[0].what) << "\n" << sc::describe(r.recorded());
+    }
+    // Abandoned: an encoder settles the table and is discarded, never submitted (pending, with no serial). The next
+    // reader's encoder declares the table (another command buffer) and its record replaces the abandoned one: one
+    // pending. Once its outcome arrives, a reader confirms.
+    Recording r(kMetal, 0);
+    r.begin(false);
+    r.computeWrite(1);
+    r.submit();
+    r.begin(false);
+    r.tableRead(true);
+    EXPECT_EQ(r.tablePending(), 1u);
+    r.abandon();
+    r.begin(false);
+    r.tableRead(true);
+    EXPECT_TRUE(r.tableDeclared);
+    EXPECT_EQ(r.tablePending(), 1u) << "the abandoned settling still counted";
+    r.submit();
+    r.observe(int(r.recorded().events.size()) - 1);
+    r.begin(false);
+    r.tableRead(true);
+    EXPECT_FALSE(r.tableDeclared);
+    EXPECT_EQ(r.tablePending(), 0u);
+    r.submit();
+    const std::vector<sc::Violation> v = sc::check(r.recorded());
+    EXPECT_TRUE(v.empty()) << (v.empty() ? "" : v[0].what) << "\n" << sc::describe(r.recorded());
 }
 
 TEST(SyncTransitions, KsFrameCycleIsOrderedWithOrWithoutWorkBetweenItsChanges) {
