@@ -186,6 +186,10 @@ class Change:
     # stretched unevenly, so the compile refuses it beside such a stretch. A clip of the
     # node's own angle is not one.
     from_scene: bool = False  # after finish: a Change's positional arguments stay as they were
+    # The `.animate` chain that wrote it (its builder), None for any other: one chain orders
+    # its owner and member edits itself, so the compile weighs only changes of two chains
+    # against each other.
+    chain: object = None
 
 
 class Animation(Item):

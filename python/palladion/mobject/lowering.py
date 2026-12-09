@@ -77,6 +77,12 @@ def _in_start_frame(v) -> list:
     edits did so far: their clips then carry the member through `P` as they move its
     frame. Refused where that is not a move, a turn or a stretch along the axes (an edit
     after an owner's turn or uneven stretch that the two do not commute through)."""
+    prior = _owner_ops(v)
+    return [_one_in_start_frame(v, op, prior) for op in v._ops] if prior else v._ops
+
+
+def _owner_ops(v) -> list:
+    """`(op, owner)` of the chain's edits of the owners above the view, in the order written."""
     from .membership import owner_of
 
     prior, h = [], v._real
@@ -85,26 +91,32 @@ def _in_start_frame(v) -> list:
         if ov is not None:
             prior.extend((op, o) for op in ov._ops)
         h = o
-    if not prior:
-        return v._ops
     prior.sort(key=lambda x: x[0][-1])
-    out = []
-    for op in v._ops:
-        before = [x for x in prior if x[0][-1] < op[-1]]
-        if not before:
-            out.append(op)
-            continue
-        A, b = np.identity(3), [0.0, 0.0, 0.0]
-        for o_op, _ in before:
-            if o_op[0] == "shift":
-                b = [add(b[i], o_op[1][i]) for i in range(3)]
-            else:
-                L, about = o_op[1], o_op[2]
-                d = [add(b[j], -about[j]) for j in range(3)]
-                A = _matmul(L, A)
-                b = [add(_dot_mul([L[i, j] for j in range(3)], d), about[i]) for i in range(3)]
-        out.append(_conjugated(v, op, A, b, before[-1][1]))
-    return out
+    return prior
+
+
+def _one_in_start_frame(v, op, prior) -> tuple:
+    before = [x for x in prior if x[0][-1] < op[-1]]
+    if not before:
+        return op
+    A, b = np.identity(3), [0.0, 0.0, 0.0]
+    for o_op, _ in before:
+        if o_op[0] == "shift":
+            b = [add(b[i], o_op[1][i]) for i in range(3)]
+        else:
+            L, about = o_op[1], o_op[2]
+            d = [add(b[j], -about[j]) for j in range(3)]
+            A = _matmul(L, A)
+            b = [add(_dot_mul([L[i, j] for j in range(3)], d), about[i]) for i in range(3)]
+    return _conjugated(v, op, A, b, before[-1][1])
+
+
+def _check_move(v) -> None:
+    """At the author's line, the view's last edit (a move) in the start frame: refused
+    there if it cannot be; nothing to do for a handle no owner holds."""
+    prior = _owner_ops(v)
+    if prior:
+        _one_in_start_frame(v, v._ops[-1], prior)
 
 
 def _conjugated(v, op, A, b, owner) -> tuple:
@@ -192,17 +204,18 @@ def _node_changes(v, node, A, b, theta, centre, k, r_of, local_point=None) -> li
     node is drawn in; `local_point` takes a scene point there (None at the scene's root,
     where nothing above the node turns or stretches what it draws)."""
     member = local_point is not None
+    chain = v._vs.builder
     out = []
     if centre is None:  # no turn: Manim's straight lines (a stretch of an unturned node)
         d = np.diag(A).copy()
-        out.append(Change(node, "translation", _translation_lines(d, b, r_of)))
+        out.append(Change(node, "translation", _translation_lines(d, b, r_of), chain=chain))
         if any(_not_one(x) for x in d):
             stretch = _differs(d[0], d[1])
             if stretch:
                 _unturned(node, v)
             elif _differs(d[0], d[2]):  # in depth only: a turn about OUT keeps it, a tilt does not
                 _untilted(node, v)
-            out.append(Change(node, "scale", _scale_lines(d, r_of), stretches=stretch))
+            out.append(Change(node, "scale", _scale_lines(d, r_of), stretches=stretch, chain=chain))
         return out
     _unturned(node, v, angle_ok=True)
     A2 = A[:2, :2]
@@ -216,10 +229,10 @@ def _node_changes(v, node, A, b, theta, centre, k, r_of, local_point=None) -> li
     else:  # whole turns: about the first turn's point, and what is left a move along a line
         c = (centre if local_point is None else local_point(centre))[:2]
         e = [add(add(add(A2[i, 0] * c[0], A2[i, 1] * c[1]), b[i]), -c[i]) for i in range(2)]
-    out.append(Change(node, "translation", _translation_turn(theta, k, kz, c, e, b[2], r_of)))
-    out.append(Change(node, "angle", lambda p, cur: (add(cur[0], r_of(p) * theta),), from_scene=member))
+    out.append(Change(node, "translation", _translation_turn(theta, k, kz, c, e, b[2], r_of), chain=chain))
+    out.append(Change(node, "angle", lambda p, cur: (add(cur[0], r_of(p) * theta),), from_scene=member, chain=chain))
     if abs(k - 1) > _TOL or abs(kz - 1) > _TOL:
-        out.append(Change(node, "scale", _scale_lines(np.array([k, k, kz]), r_of)))
+        out.append(Change(node, "scale", _scale_lines(np.array([k, k, kz]), r_of), chain=chain))
     return out
 
 
@@ -332,7 +345,7 @@ def _item_move(v, node, r_of) -> list[Change]:
                                   "the container")
     _uncollapsed(v, _chain(node))
     local = _into(node.parent, b, v._vs.captured)
-    return [Change(node, "translation", _translation_lines(np.ones(3), local, r_of))]
+    return [Change(node, "translation", _translation_lines(np.ones(3), local, r_of), chain=v._vs.builder)]
 
 
 def _uncollapsed(v, chain) -> None:

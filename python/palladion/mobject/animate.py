@@ -49,7 +49,7 @@ from palladion.theme import constants as C
 from palladion.timeline.animation import Animation, Change, _length
 
 from .frame import add, affine_vector
-from .lowering import _composed, _from_current, _placement_changes, _toward
+from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward
 from .style import STROKE_WIDTH_UNIT, _one_value, _paint_color
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
 
@@ -722,7 +722,7 @@ class _View:
 
     def _shift_own(self, v) -> None:
         self._ops.append(("shift", as_point(v, "shift"), next(_SEQ)))
-        _composed(self)  # refused at the author's line if it cannot follow its owners' edits before it
+        _check_move(self)  # refused at the author's line if it cannot follow its owners' edits before it
 
     def _affine_own(self, func, L, about) -> None:
         if L is None:

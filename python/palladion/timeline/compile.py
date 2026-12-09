@@ -152,7 +152,9 @@ class Compiler(PresenceMixin):
         self.touched: dict[int, tuple] = {}  # node id -> (node, the animation that writes it)
         self.turners: dict[int, list] = {}  # node id -> the animations that turn it
         self.stretchers: dict[int, list] = {}  # node id -> (node, animation) that stretch it unevenly
-        self.scene_turners: dict[int, list] = {}  # node id -> the animations that turn it from the scene's coordinates
+        self.scene_turners: dict[int, list] = {}  # node id -> (animation, chain) that turn it from the scene's coordinates
+        self.frame_turners: dict[int, list] = {}  # node id -> (animation, chain) that turn it
+        self.frame_stretchers: dict[int, list] = {}  # node id -> (node, animation, chain) that stretch it unevenly
         self.extra_exprs: list = []  # expressions of the clips written, for the trackers they read
         if root is None:  # a still scene: what it reads must still be on it
             self.trackers()
@@ -562,7 +564,7 @@ class Compiler(PresenceMixin):
         where it suspends a followed property."""
         node = c.node
         self._touch(node)
-        self._wrote(node, c.prop, c.stretches, c.from_scene)
+        self._wrote(node, c.prop, c.stretches, c.from_scene, c.chain)
         release = self.released(node, c.prop, interval)
         if release is None:
             return
@@ -608,7 +610,8 @@ class Compiler(PresenceMixin):
     def _touch(self, node: Node) -> None:
         self.touched.setdefault(id(node), (node, self.current))
 
-    def _wrote(self, node: Node, prop: str, stretches: bool = False, from_scene: bool = False) -> None:
+    def _wrote(self, node: Node, prop: str, stretches: bool = False, from_scene: bool = False,
+               chain: object = None) -> None:
         """Who turns a node and who stretches it: a stretch along the scene's axes of a node
         another animation turns is a shear, which its transform cannot hold."""
         self.writers.setdefault((id(node), prop), []).append(self.current)
@@ -616,8 +619,12 @@ class Compiler(PresenceMixin):
             self.turners.setdefault(id(node), []).append(self.current)
         if stretches:
             self.stretchers.setdefault(id(node), []).append((node, self.current))
+        if prop in ("angle", "rotation"):
+            self.frame_turners.setdefault(id(node), []).append((self.current, chain))
+        if stretches:
+            self.frame_stretchers.setdefault(id(node), []).append((node, self.current, chain))
         if from_scene:
-            self.scene_turners.setdefault(id(node), []).append(self.current)
+            self.scene_turners.setdefault(id(node), []).append((self.current, chain))
 
     def _check_stretches(self) -> None:
         """Refuses an uneven stretch of a node another animation turns, unless the stretch
@@ -657,15 +664,15 @@ class Compiler(PresenceMixin):
         for nid, turns in self.scene_turners.items():
             node = self.touched[nid][0]
             for owner in _chain(node):
-                for _, s in self.stretchers.get(id(owner), ()):
-                    for t in turns:
-                        if not self._before(t, s) and not _one_chain(t, s):
+                for _, s, s_chain in self.frame_stretchers.get(id(owner), ()):
+                    for t, t_chain in turns:
+                        if not self._before(t, s) and not _one_chain(t_chain, s_chain):
                             refuse(t, node, s, owner, ("turns {}", "stretches {} unevenly"))
-        for nid, writers in self.stretchers.items():
-            for node, a in writers:
+        for nid, writers in self.frame_stretchers.items():
+            for node, a, a_chain in writers:
                 for owner in _chain(node):
-                    for t in self.turners.get(id(owner), ()):
-                        if not self._before(a, t) and not _one_chain(a, t):
+                    for t, t_chain in self.frame_turners.get(id(owner), ()):
+                        if not self._before(a, t) and not _one_chain(a_chain, t_chain):
                             refuse(a, node, t, owner, ("stretches {} unevenly", "turns {}"))
 
     def _check_member_targets(self) -> None:
@@ -734,13 +741,13 @@ class Compiler(PresenceMixin):
             for c in a.changes():
                 # it ends on its finish, not on the last sample of the group's clock
                 self.change(Change(c.node, c.prop, g.member_value(k, span, c), finish=_finish_of(c),
-                                   stretches=c.stretches, from_scene=c.from_scene), iv)
+                                   stretches=c.stretches, from_scene=c.from_scene, chain=c.chain), iv)
         self.current = None
 
 
-def _one_chain(a: Item, b: Item) -> bool:
-    """Whether two writers are one leaf (one `.animate` chain), not a group of several."""
-    return a is b and not isinstance(a, AnimationGroup)
+def _one_chain(a: object, b: object) -> bool:
+    """Whether two changes came from one `.animate` chain (`Change.chain`), wherever they sit."""
+    return a is not None and a is b
 
 
 def _unsequenced(g: AnimationGroup) -> list:

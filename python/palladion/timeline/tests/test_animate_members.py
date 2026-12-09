@@ -502,6 +502,12 @@ class Chained(Box):
         self[0].stretch(2, 0, about_point=C.ORIGIN)
         return self
 
+    def move_then_nudge_member(self, n):
+        self.shift(C.RIGHT)
+        for _ in range(n):
+            self[0].shift(0.01 * C.UP)
+        return self
+
     def size_by_width_then_turn_member(self):
         self.scale(self[0].width, about_point=C.ORIGIN)
         self[0].rotate(0.3, about_point=C.ORIGIN)
@@ -566,3 +572,45 @@ def test_a_changes_finish_is_its_sixth_argument() -> None:
 
     c = TL.Change(None, "opacity", lambda p, cur: cur, None, False, fin)
     assert c.finish is fin and c.from_scene is False
+
+
+# -- the verification's cases (51666cdd) ------------------------------------------------------------
+def test_one_chain_in_a_group_is_still_one_chain() -> None:
+    a = square(at=(0.5, 0.25))
+    box = Chained(a)
+    s = _scene(box)
+    s.timeline = TL.AnimationGroup(box.animate.turn_member_then_stretch())
+    s.to_wire()
+
+
+def test_two_chains_one_custom_animation_returns_are_two_chains() -> None:
+    a = square()
+    box = Box(a)
+    turn, stretch = a.animate.rotate(0.3), box.animate.stretch(2.0, 0)
+
+    class Both(TL.Animation):
+        def changes(self):
+            return turn.changes() + stretch.changes()
+
+    s = _scene(box)
+    s.timeline = Both(a, box)
+    with pytest.raises(NotImplementedError, match="stretches Box unevenly"):
+        s.to_wire()
+
+
+def test_a_chain_of_moves_composes_nothing_on_the_scene_and_once_per_move_under_an_owner(monkeypatch) -> None:
+    from palladion.mobject import animate as A
+    from palladion.mobject import lowering
+
+    calls = []
+    real_composed, real_conjugated = A._composed, lowering._conjugated
+    monkeypatch.setattr(A, "_composed", lambda v: calls.append("composed") or real_composed(v))
+    monkeypatch.setattr(lowering, "_conjugated", lambda *a: calls.append("conjugated") or real_conjugated(*a))
+    chain = square().animate
+    for _ in range(64):
+        chain.shift(0.01 * C.RIGHT)
+    assert calls == []
+    a = square()
+    box = Chained(a)
+    box.animate.move_then_nudge_member(64)
+    assert calls.count("conjugated") == 64 and "composed" not in calls
