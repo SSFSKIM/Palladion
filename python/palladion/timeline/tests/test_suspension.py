@@ -284,7 +284,7 @@ def test_a_member_that_does_not_suspend_writes_where_another_suspends_its_node(w
     a, b = _followed_trim()
     s = TL.Scene(fps=30)
     s.add(a, b)
-    s.timeline = (TL.LaggedStart(SteadyTrim(a), Fade(b)) if where == "group"
+    s.timeline = (TL.AnimationGroup(SteadyTrim(a), Fade(b)) if where == "group"
                   else TL.Parallel(SteadyTrim(a), Fade(a)))  # the group, or the sibling, suspends a
     model = Model(s.to_wire())
     clips = model.clips(Played(s).order.index(a.node), P.TrimEnd)
@@ -316,3 +316,43 @@ def test_a_warp_of_a_path_whose_points_follow_an_expression_is_released() -> Non
     s.add(a)
     s.timeline = TL.Sequential(Bend(a))
     assert releases(s, a, P.Geometry) == [True]
+
+
+class SteadyStart(SteadyTrim):
+    def _write_clips(self, compiler, interval) -> None:
+        compiler.tween(self.mobject.node, "trim_start", to=(0.1,), during=interval)
+
+
+def _tween_releases(s, a, prop) -> list:
+    model = Model(s.to_wire())
+    return [c.release for c in model.clips(Played(s).order.index(a.node), prop) if c.kind == "tween"]
+
+
+def test_the_effective_suspension_is_asked_once_per_write_and_twice_is_fine() -> None:
+    a, b = _followed_trim()
+    a.node.trim_start = a.node.trim_end * 0.0  # follows the tracker too
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Parallel(SteadyTrim(a), SteadyStart(a), Fade(a))
+    assert _tween_releases(s, a, P.TrimEnd) == [True] and _tween_releases(s, a, P.TrimStart) == [True]
+
+
+def test_a_sibling_the_tree_does_not_start_with_the_writer_does_not_suspend_its_node() -> None:
+    a, b = _followed_trim()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Parallel(SteadyTrim(a), Fade(a).at(5.0))  # a pin: they need not overlap
+    assert _tween_releases(s, a, P.TrimEnd) == []
+
+
+@pytest.mark.parametrize("timeline", [
+    lambda a, b: TL.LaggedStart(SteadyTrim(a), Fade(b)),  # the group suspends a after the member's clip
+    lambda a, b: TL.Parallel(SteadyTrim(a), Fade(a, run_time=2))],  # the sibling outlasts it
+    ids=["lagged member", "longer sibling"])
+def test_a_clip_on_a_followed_property_inside_a_longer_suspension_is_refused(timeline) -> None:
+    a, b = _followed_trim()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = timeline(a, b)
+    with pytest.raises(NotImplementedError, match="suspends"):
+        s.to_wire()

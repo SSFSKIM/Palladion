@@ -366,3 +366,27 @@ def test_writers_lists_only_what_was_written() -> None:
     s.timeline = TL.Sequential(Steady(a, 0.2, seen))
     s.to_wire()
     assert seen["writers"] == []
+
+
+def test_held_after_a_compiler_tween_with_the_default_rate_and_a_turn_under_a_half_rate() -> None:
+    class Plain(Animation):
+        def emit(self, compiler, interval) -> None:
+            compiler.tween(self.mobject.node, "trim_end", to=(0.3,), during=interval)
+
+    class HalfTurn(Animation):
+        def emit(self, compiler, interval) -> None:
+            compiler.tween(self.mobject.node, "rotation", to=(0.0, 0.0, 1.0, 0.0), during=interval,
+                           rate=lambda p: p / 2)
+
+    class Reads(Animation):
+        def _check(self, compiler) -> None:
+            node = self.mobject.node
+            self.got = (compiler.held(node, "trim_end", at=self), compiler.held(node, "rotation", at=self))
+
+    a = path("a")
+    s = TL.Scene(fps=30)
+    s.add(a)
+    r = Reads(a)
+    s.timeline = TL.Sequential(Plain(a), HalfTurn(a), r)
+    s.to_wire()
+    assert r.got == ((0.3,), None)  # linear by default: its target; a turn's halfway is a slerp, not a lerp

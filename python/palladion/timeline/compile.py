@@ -169,6 +169,7 @@ class Compiler(PresenceMixin):
         self.leaves: list = []  # (animation, interval) whose emit writes its clips
         self.remapped: list = []  # a Succession's members under a rate function other than linear
         self.member_clips: list = []  # (member, its own interval): a lagged group's member that writes its own clips
+        self.member_span: dict[int, tuple] = {}  # member id -> (first frame, end frame, the group's frames)
         self.item_of: dict[int, Item] = {}  # core interval id -> the item it is
         iv = self.item(root)
         if root._at is not None:
@@ -348,6 +349,7 @@ class Compiler(PresenceMixin):
             self.intervals[id(a)] = ivm
             self.item_of[id(ivm)] = a
             self.member_clips.append((a, ivm))
+            self.member_span[id(a)] = (b0, b1, N)
             branches.append(self.core.seq(wait, ivm, label="lagged member", site=a.site))
         return self.core.par(*branches, label=g.key or type(g).__name__, site=g.site)
 
@@ -550,26 +552,65 @@ class Compiler(PresenceMixin):
         property it does not suspend)."""
         if self.current is None or prop == "z_index" or not _follows(node, prop):
             return False
-        if not self._suspends_while(node, self.current):
+        by = self._suspended_by(node, self.current)
+        if not by:
             return None  # Manim's updater runs after the animation's frame: the expression keeps it
+        self._refuse_uncovered(node, prop, self.current, by)
         return None if id(interval) in self.brief else True
 
-    def _suspends_while(self, node: Node, item: Item) -> bool:
-        """Whether `node`'s updating is suspended while `item` writes it: `item` suspends
-        it, or a suspending leaf the tree does not order against `item` does (the group
-        that holds it, which suspends its whole group, or a sibling beside it on the node):
-        the node's effective suspension, not the writer's flag alone. Beside a sibling
-        that overlaps it only in part, its clip holds the property over all of its own
-        interval (a named difference: Manim's updater wins outside the overlap)."""
-        if id(node) in {id(n) for n in self.suspended(item)}:
-            return True
-        cache = self.__dict__.setdefault("_suspends_while", {})
+    def _suspended_by(self, node: Node, item: Item) -> list:
+        """What suspends `node`'s updating while `item` writes it, as `(how, leaf)`: `item`
+        itself ("self"), a suspending leaf that holds it ("group": a lagged group suspends
+        its whole group), or one the tree starts at `item`'s instant ("sibling": a
+        Parallel's member on the node). The node's effective suspension, not the writer's
+        flag alone; a leaf the tree does not prove to start with `item` (a pin) need not
+        overlap it, and is not counted."""
+        cache = self.__dict__.setdefault("_suspension_cache", {})
         key = (id(node), id(item))
         if key not in cache:
-            cache[key] = any(other is not item and not self._before(other, item) and not self._before(item, other)
-                             and id(node) in {id(n) for n in self.suspended(other)}
-                             for other, _ in self.suspending)
+            def suspends(x) -> bool:
+                return id(node) in {id(n) for n in self.suspended(x)}
+
+            out = [("self", item)] if suspends(item) else []
+            leaves = {id(a): a for a, _ in self.suspending}
+            x = self.places[id(item)].parent
+            while x is not None:
+                if id(x) in leaves and suspends(x):
+                    out.append(("group", x))
+                x = self.places[id(x)].parent
+            if id(item) in self.intervals:
+                at = self._start_instant(item)
+                out += [("sibling", o) for o in leaves.values() if o is not item and not self._holds(item, o)
+                        and not self._holds(o, item) and suspends(o) and id(o) in self.intervals
+                        and self._start_instant(o) == at]
+            cache[key] = out
         return cache[key]
+
+    def _start_instant(self, item: Item) -> tuple:
+        return self._instant_of(item, "start")
+
+    def _refuse_uncovered(self, node: Node, prop: str, item: Item, by: list) -> None:
+        """Refuses a clip of a followed property written inside a suspension that outlasts
+        it: a lagged group's member whose own interval is not the group's whole window,
+        or a sibling that may end after it. Its clip is released (from its end the
+        expression is back) where Manim holds the property until the suspension ends,
+        and the suspender's hold is not written beside a writer it does not order."""
+        for how, other in by:
+            if how == "self":
+                continue
+            if how == "group":
+                span = self.member_span.get(id(item))
+                if span is not None and span[0] == 0 and span[1] == span[2]:
+                    continue
+            elif item.length[0] == other.length[0] == "fixed" \
+                    and T.to_flicks(other.length[1]) <= T.to_flicks(item.length[1]):
+                continue
+            raise NotImplementedError(
+                f"{type(item).__name__} writes {_name(node)}'s {prop}, which follows an expression, while "
+                f"{type(other).__name__} suspends its updating for longer (its "
+                f"{'group' if how == 'group' else 'sibling'}): after the clip the property would follow the "
+                "expression again where Manim holds it until the suspension ends. Give the writer the whole "
+                "window of what suspends the node (a member spanning its group, a sibling no longer than it)")
 
     def freeze_unwritten(self) -> None:
         """Holds the followed properties a suspending leaf's frozen nodes have and it does
@@ -630,7 +671,7 @@ class Compiler(PresenceMixin):
             start, end, rate = c.tween
             clip = node.tween(c.prop, start=start, to=end, during=interval, rate=rate, release=release, site=site)
             self._exprs(clip)
-            self._clip_written(node, c.prop, c.by, None if release else _tween_end(start, end, rate))
+            self._clip_written(node, c.prop, c.by, None if release else _tween_end(start, end, rate, c.prop))
             return
         prop = getattr(type(node), c.prop)
         n = prop.components
@@ -658,7 +699,7 @@ class Compiler(PresenceMixin):
         self._wrote(node, prop, planar=_about_out(kw.get("start", FROM_CURRENT)) and _about_out(kw.get("to")))
         clip = self._exprs(node.tween(prop, site=self.current.site, release=release, **kw))
         self._clip_written(node, prop, (), None if release or kw.get("additive")
-                           else _tween_end(clip.start, clip.end, kw.get("rate")))
+                           else _tween_end(clip.start, clip.end, kw.get("rate"), prop))
         return clip
 
     def spring(self, node: Node, prop: str, **kw):
@@ -1000,18 +1041,25 @@ def _about_out(q) -> bool:
             and all(isinstance(c, (int, float)) and c == 0 for c in q[:2]))
 
 
-def _tween_end(start, end, rate):
+def _tween_end(start, end, rate, prop: str):
     """`end(current)` of a tween clip: where the engine holds it, its value at its rate's end,
-    `start + (end - start) · rate(1)` (`start` FROM_CURRENT reads the current value)."""
+    `start + (end - start) · rate(1)` (`start` FROM_CURRENT reads the current value; no rate
+    is linear). A turn (`rotation`) that stops short of its target is the engine's slerp,
+    not that blend: not known here (a TypeError, which `held` reads as None)."""
     def at_end(cur):
-        r = 1.0 if rate is None else _numbers(rate(1.0), 1)
-        if r is None:
-            raise TypeError("a rate whose end is not a number at compile")
-        r = r[0]
+        if rate is None:
+            r = 1.0
+        else:
+            got = _numbers(rate(1.0), 1)
+            if got is None:
+                raise TypeError("a rate whose end is not a number at compile")
+            r = got[0]
         s = cur if isinstance(start, FromCurrent) else start
         s, e = (tuple(v) if isinstance(v, tuple) else (v,) for v in (s, end))
         if r == 1.0:
             return e
+        if prop == "rotation":
+            raise TypeError("a turn stopped short of its target is a slerp")
         return tuple(a + (b - a) * r for a, b in zip(s, e, strict=True))
 
     return at_end
