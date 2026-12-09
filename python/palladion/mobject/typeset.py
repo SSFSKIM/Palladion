@@ -21,6 +21,7 @@ layout (AD11): it is not centred, and its box is the layout's to read (V8).
 from __future__ import annotations
 
 import contextlib
+import itertools
 import math
 import threading
 from dataclasses import dataclass
@@ -181,7 +182,7 @@ class Typeset(VectorFamily, Mobject):
             try:
                 got = measure_provider().ink_box(self._request())
                 if not isinstance(got, (str, bytes)):
-                    got = tuple(got)  # any iterable of four, an unsized one included
+                    got = tuple(itertools.islice(got, 5))  # any iterable of four; a fifth item refuses it
                 if not isinstance(got, tuple) or len(got) != 4:
                     raise ValueError(f"the provider gave {got!r}, not an ink box (x0, y0, x1, y1)")
                 x0, y0, x1, y1 = (float(c) for c in got)
