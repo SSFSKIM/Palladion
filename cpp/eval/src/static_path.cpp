@@ -178,12 +178,13 @@ void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, s
   if (times.size() == 1) return;
   const std::vector<std::uint32_t> rerun = varying_steps(times.front(), times.back());
   if (rerun.empty()) return;  // held: every step's scene is the first's
+  // R in a frame is the first step's: no copy inherits it.
+  out[0].in_frame.clear();
   for (std::size_t k = 1; k < times.size(); ++k) {
     EvaluatedScene scene = out[0];
     scene.time = times[k];
     // Each step that runs again takes its reads anew, as at the first step.
     std::fill(scene.has_read.begin(), scene.has_read.end(), 0);
-    scene.in_frame.clear();
     for (std::uint32_t s : rerun) run_step(scene, s, times[k], {});
     out.push_back(std::move(scene));
   }

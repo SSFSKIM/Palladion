@@ -669,9 +669,17 @@ bool Preparer::run(std::span<const double> inputs) {
     for (std::uint32_t r = 0; r < reads->size(); ++r) {
       const S::Read& e = *reads->Get(r);
       e_.read_entries.push_back({e.node(), e.channel(), e.property(), e.component(), e.captured(), e.frame()});
-      if (e.channel() == S::ReadChannel::AnchorBox || e.channel() == S::ReadChannel::PointsBox ||
-          (e.channel() == S::ReadChannel::World && e.frame() != kWorldFrame))
+      const bool box = e.channel() == S::ReadChannel::AnchorBox || e.channel() == S::ReadChannel::PointsBox;
+      if (box || (e.channel() == S::ReadChannel::World && e.frame() != kWorldFrame))
         e_.read_groups[{e.node(), e.channel(), e.frame()}].push_back(r);
+      if (box && e.frame() != kWorldFrame)
+        for (std::vector<std::uint32_t> stack{e.node()}; !stack.empty();) {
+          const std::uint32_t m = stack.back();
+          stack.pop_back();
+          if (e_.nodes[m].in_framed_box) continue;  // its subtree is marked
+          e_.nodes[m].in_framed_box = true;
+          stack.insert(stack.end(), e_.children[m].begin(), e_.children[m].end());
+        }
     }
 
   bool three_d = false;
@@ -1547,11 +1555,13 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
     // world x, y and z (a card turned about X stretches the curve along Z).
     const double z = p.embedding == S::Embedding::Screen ? 0.0 : 1.0;
     Mat4 linear = n.world;
-    if (!std::isfinite(linear[0]) || !std::isfinite(linear[1]) || !std::isfinite(linear[2]) ||
-        !std::isfinite(linear[4]) || !std::isfinite(linear[5]) || !std::isfinite(linear[6])) {
+    if (p.in_framed_box &&
+        (!std::isfinite(linear[0]) || !std::isfinite(linear[1]) || !std::isfinite(linear[2]) ||
+         !std::isfinite(linear[4]) || !std::isfinite(linear[5]) || !std::isfinite(linear[6]))) {
       // A translation that is not finite makes the world product's translation * 0 NaN
-      // in the linear columns: the stretch is the linear parts' alone, so that it
-      // follows only what reads.h counts for a curve (rotation, angle and scale).
+      // in the linear columns: under a box read in a frame, the stretch is the linear
+      // parts' alone, so that the box follows only what reads.h counts for a curve
+      // (rotation, angle and scale). Elsewhere the stretch is what it always was.
       std::vector<std::uint32_t> chain;
       for (std::int32_t m = std::int32_t(i); m >= 0; m = nodes[std::size_t(m)].parent) chain.push_back(std::uint32_t(m));
       auto linear_of = [&](std::uint32_t m) {

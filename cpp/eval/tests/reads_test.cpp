@@ -797,8 +797,8 @@ TEST(ReadFrame, ReachStopsBelowTheFrame) {
   // reaches stops below the view, but a curve's box brings every ancestor of the curve,
   // and a warp on the screen's every ancestor of the warped node (it captured its world).
   // A read in its own node's frame brings none of the node's ancestors: a world one
-  // nothing at all, a box its subtree.
-  for (int which = 0; which < 7; ++which) {
+  // nothing at all, a box its subtree, without what its node's own place reads.
+  for (int which = 0; which < 8; ++which) {
     Package s;
     s.t().root = s.frames(10);
     const auto top = s.group();
@@ -835,6 +835,15 @@ TEST(ReadFrame, ReachStopsBelowTheFrame) {
         s.base(m, P::Opacity, expr({framed(s, g, C::PointsBox, 3, g).id}));
         want = {0, g, sq};
         break;
+      case 6: {
+        const auto placer = s.group(), painter = s.group();
+        s.base(g, P::Translation,
+               expr({read(s, placer, C::Property, 0, P::Opacity).id, s.b.constant(0).id, s.b.constant(0).id}));
+        s.base(g, P::Opacity, expr({read(s, painter, C::Property, 0, P::Opacity).id}));
+        s.base(m, P::Opacity, expr({framed(s, g, C::PointsBox, 3, g).id}));
+        want = {0, g, sq, painter};
+        break;
+      }
       default:
         warp(s, sq, s.t().root);
         s.base(m, P::Opacity, expr({framed(s, g, C::PointsBox, 3, view).id}));
@@ -881,18 +890,24 @@ TEST(ReadFrame, ABoxInItsOwnFrameReadsNothingOfItsOwnTransform) {
 TEST(ReadFrame, AWarpsCapturedPlacementIsInAFramedBoxsBindingTime) {
   // A runtime input moves a group above the view; a square under the view warps on the
   // screen, through the world transform it captures at its start, which the input moves.
-  // Its box in the view's coordinates carries the input; a plain square's does not.
+  // Its box in the view's coordinates carries the input; a plain square's does not. So
+  // does a warped curve's, though a curve's sampling follows only the linear part above
+  // the view, which the input does not touch (a plain curve's box does not carry it).
   Package s;
   const auto iv = s.frames(10);
   s.t().root = iv;
   const auto top = s.group();
-  s.base(top, P::Translation, expr({s.slider("k").id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.base(top, P::Translation, expr({s.b.constant(0).id, s.slider("k").id, s.b.constant(0).id}));
   const auto view = s.group(top);
   const auto warped = s.path(view, unit_square());
   warp(s, warped, iv);
   const auto plain = s.path(view, unit_square());
+  const E t = s.b.param(0);
+  const auto warped_curve = s.curve(view, t, sin(t * 3.0), 0, 2), plain_curve = s.curve(view, t, sin(t * 3.0), 0, 2);
+  warp(s, warped_curve, iv);
   const E a = framed(s, warped, C::PointsBox, 3, view), b = framed(s, plain, C::PointsBox, 3, view);
-  take_all(s, {a, b});
+  const E c = framed(s, warped_curve, C::PointsBox, 4, view), pc = framed(s, plain_curve, C::PointsBox, 4, view);
+  take_all(s, {a, b, c, pc});
   const S::ScenePackage& pkg = s.pack();
   const Graph gr = from_schema(pkg.composition()->expr());
   std::string err;
@@ -903,6 +918,8 @@ TEST(ReadFrame, AWarpsCapturedPlacementIsInAFramedBoxsBindingTime) {
   ASSERT_TRUE(through) << messages(d);
   EXPECT_TRUE((*through)[a.id].has_runtime_input);
   EXPECT_FALSE((*through)[b.id].has_runtime_input);
+  EXPECT_TRUE((*through)[c.id].has_runtime_input);
+  EXPECT_FALSE((*through)[pc.id].has_runtime_input);
 }
 
 TEST(ReadFrame, AnInWorldCardFollowsAWarpedBoxInItsOwnCoordinates) {
@@ -982,6 +999,31 @@ TEST(ReadFrame, ACurvesBoxInAFrameDoesNotFollowATranslationAbove) {
   EXPECT_EQ(later.nodes[plot].geometry.path->points, first.nodes[plot].geometry.path->points);
   for (std::uint32_t r : reads)
     EXPECT_EQ(std::bit_cast<std::uint64_t>(later.reads[r]), std::bit_cast<std::uint64_t>(first.reads[r])) << r;
+}
+
+TEST(ReadFrame, ACurveUnderNoBoxInAFrameIsSampledAsBeforeUnderATranslationOutOfRange) {
+  // The same curve and translation without a read in a frame: its world's linear columns
+  // are not finite at the later instant, and its sampling is what it always was there,
+  // the unstretched tolerance's (the same curve's points with no transform), not its
+  // 64-fold stretch's (as it is at the first instant, where the world is finite).
+  Package s;
+  s.t().root = s.frames(10);
+  const auto top = s.group();
+  s.base(top, P::Translation, expr({(s.b.time() * 1e308 * 1e308).id, s.b.constant(0).id, s.b.constant(0).id}));
+  const auto view = s.group(top);
+  s.base(view, P::Scale, constant({64, 64, 1}));
+  const E t = s.b.param(0);
+  const auto plot = s.curve(view, t, sin(t * 3.0), 0, 2);
+  const auto bare = s.curve(0, t, sin(t * 3.0), 0, 2);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene first = e->evaluate(0), later = e->evaluate(3 * s.frame);
+  ASSERT_FALSE(std::isfinite(later.nodes[plot].world[0]));
+  ASSERT_TRUE(later.nodes[plot].geometry.path && later.nodes[bare].geometry.path && first.nodes[plot].geometry.path);
+  EXPECT_EQ(later.nodes[plot].geometry.path->points, later.nodes[bare].geometry.path->points);
+  EXPECT_NE(first.nodes[plot].geometry.path->points, later.nodes[bare].geometry.path->points);
 }
 
 TEST(ReadFrame, CapturesInAFrameAtManyInstantsEachTakeTheirOwn) {

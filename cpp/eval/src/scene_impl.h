@@ -155,6 +155,7 @@ struct NodePrep {
   std::shared_ptr<const Program> curve;
   bool curve_varies = false;
   bool curve_time = false;  // it reads time, itself or through a read (K1.e)
+  bool in_framed_box = false;  // under a box read in a frame (Read.frame): run_geometry's stretch
   double t_min = 0, t_max = 0;
   struct Sampling {
     std::shared_ptr<const EvaluatedPath> path;

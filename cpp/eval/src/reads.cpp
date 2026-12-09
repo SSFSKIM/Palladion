@@ -178,26 +178,33 @@ std::uint32_t higher(const S::Composition& comp, std::uint32_t a, std::uint32_t 
 
 }  // namespace
 
-std::vector<std::uint32_t> point_frames(const S::Composition& comp) {
+std::vector<std::uint32_t> warp_frames(const S::Composition& comp) {
   const std::uint32_t count = comp.nodes() ? comp.nodes()->size() : 0;
   std::vector<std::uint32_t> out(count, kOwnPoints);
-  std::vector<char> warped(count, 0);
   if (const auto* tracks = comp.tracks())
-    for (const S::Track* tr : *tracks)
-      if (tr->property() == S::PropertyId::Geometry && tr->node() < count && tr->clips() && tr->clips()->size())
-        warped[tr->node()] = 1;
-  for (std::uint32_t i = 0; i < count; ++i) {
-    if (is_curve(*comp.nodes()->Get(i))) {
-      out[i] = kWorldFrame;
-    } else if (warped[i]) {
+    for (const S::Track* tr : *tracks) {
+      const std::uint32_t i = tr->node();
+      if (tr->property() != S::PropertyId::Geometry || i >= count || !tr->clips() || !tr->clips()->size()) continue;
       // Its embedding: the nearest node from it up that sets one (scene.cpp Preparer::node).
       std::uint32_t m = i;
       while (comp.nodes()->Get(m)->embedding() == S::Embedding::Inherit && comp.nodes()->Get(m)->parent() >= 0)
         m = std::uint32_t(comp.nodes()->Get(m)->parent());
       out[i] = comp.nodes()->Get(m)->embedding() == S::Embedding::PlanarInWorld ? m : kWorldFrame;
     }
-  }
   return out;
+}
+
+std::vector<std::uint32_t> point_frames(const S::Composition& comp, bool warps) {
+  std::vector<std::uint32_t> out = warps ? warp_frames(comp) : std::vector<std::uint32_t>{};
+  const std::uint32_t count = comp.nodes() ? comp.nodes()->size() : 0;
+  out.resize(count, kOwnPoints);
+  for (std::uint32_t i = 0; i < count; ++i)
+    if (is_curve(*comp.nodes()->Get(i))) out[i] = kWorldFrame;
+  return out;
+}
+
+bool places(S::PropertyId p) {
+  return std::find(std::begin(kTransformProps), std::end(kTransformProps), p) != std::end(kTransformProps);
 }
 
 void read_targets(const S::Composition& comp, const S::Read& read, std::span<const std::vector<std::uint32_t>> children,
@@ -324,7 +331,7 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
 
   const Roots roots(*comp);
   const auto children = children_of(*comp);
-  const std::vector<std::uint32_t> placed = point_frames(*comp);
+  const std::vector<std::uint32_t> warped = warp_frames(*comp);
   struct Taint {
     bool time = false, input = false;
     bool operator==(const Taint&) const = default;
@@ -390,10 +397,10 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
             for (S::PropertyId p : kGeometryProps) of_property(m, p, t);
             of_roots(roots.of_geometry(m), t);
             of_world(m, e.frame(), t);
-            const bool c = is_curve(*comp->nodes()->Get(m));
-            curve = curve || c;
-            // A warp's points went through the transform into its embedding it captured.
-            if (!c && placed[m] != kOwnPoints) of_world(m, placed[m], t);
+            curve = curve || is_curve(*comp->nodes()->Get(m));
+            // A warp's points went through the transform into its embedding it captured
+            // (a curve's too: that placement is not its sampling's linear part).
+            if (warped[m] != kOwnPoints) of_world(m, warped[m], t);
           }
           // A curve's points in a frame follow the linear part above it too.
           if (curve && e.frame() != kWorldFrame)
@@ -565,7 +572,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     for (std::uint32_t r = 0; r < read_count; ++r)
       for (std::size_t dep : read_deps[r]) out.read_steps[r].push_back(out.position[dep]);
     // An unplaced warp's start capture: its placement in its embedding (captures.cpp).
-    const std::vector<std::uint32_t> placed = out.unplaced.empty() ? std::vector<std::uint32_t>{} : point_frames(*comp);
+    const std::vector<std::uint32_t> placed = out.unplaced.empty() ? std::vector<std::uint32_t>{} : warp_frames(*comp);
     for (std::uint32_t i = 0; i < placed.size(); ++i) {
       if (!out.unplaced[i] || placed[i] == kOwnPoints) continue;
       if (out.warp_waits.empty()) out.warp_waits.resize(count);
@@ -636,6 +643,7 @@ std::optional<NodeReach> NodeReach::of(const S::ScenePackage& pkg, ir::Diagnosti
   const Roots roots(*comp);
   const auto children = children_of(*comp);
   out.targets_.resize(count);
+  out.place_.resize(count);
   out.depth_.resize(count);
   for (std::uint32_t i = 0; i < count; ++i)
     out.depth_[i] = out.parent_[i] >= 0 ? out.depth_[std::size_t(out.parent_[i])] + 1 : 0;  // parents precede
@@ -643,23 +651,28 @@ std::optional<NodeReach> NodeReach::of(const S::ScenePackage& pkg, ir::Diagnosti
   std::vector<std::uint32_t> stamp(graph.nodes.size(), 0), stack;
   for (std::uint32_t m = 0; m < count; ++m) {
     const std::uint32_t mark = m + 1;
-    stack = roots.of_geometry(m);
-    for (std::uint32_t k = 0; k < kProps; ++k) {
-      const auto& rs = roots.of(m, S::PropertyId(k));
-      stack.insert(stack.end(), rs.begin(), rs.end());
+    // What makes its points and paint first, then what only places it (an expression
+    // node in both counts once, with the first).
+    for (const bool placing : {false, true}) {
+      stack = placing ? std::vector<std::uint32_t>{} : roots.of_geometry(m);
+      for (std::uint32_t k = 0; k < kProps; ++k) {
+        if (places(S::PropertyId(k)) != placing) continue;
+        const auto& rs = roots.of(m, S::PropertyId(k));
+        stack.insert(stack.end(), rs.begin(), rs.end());
+      }
+      auto& t = placing ? out.place_[m] : out.targets_[m];
+      while (!stack.empty()) {
+        const std::uint32_t x = stack.back();
+        stack.pop_back();
+        if (x >= graph.nodes.size() || stamp[x] == mark) continue;
+        stamp[x] = mark;
+        const ExprNode& n = graph.nodes[x];
+        if (n.op == ExprOp::Read) read_targets(*comp, *reads->Get(n.index), children, placed, t);  // in range
+        for (std::uint32_t o : n.operands()) stack.push_back(o);
+      }
+      std::sort(t.begin(), t.end());
+      t.erase(std::unique(t.begin(), t.end()), t.end());
     }
-    auto& t = out.targets_[m];
-    while (!stack.empty()) {
-      const std::uint32_t x = stack.back();
-      stack.pop_back();
-      if (x >= graph.nodes.size() || stamp[x] == mark) continue;
-      stamp[x] = mark;
-      const ExprNode& n = graph.nodes[x];
-      if (n.op == ExprOp::Read) read_targets(*comp, *reads->Get(n.index), children, placed, t);  // in range
-      for (std::uint32_t o : n.operands()) stack.push_back(o);
-    }
-    std::sort(t.begin(), t.end());
-    t.erase(std::unique(t.begin(), t.end()), t.end());
   }
   return out;
 }
@@ -702,6 +715,8 @@ std::optional<std::vector<std::uint32_t>> NodeReach::reached(std::uint32_t node,
     if (m.node != m.frame && parent_[m.node] >= 0 && std::uint32_t(parent_[m.node]) != m.frame)
       visit({std::uint32_t(parent_[m.node]), m.frame});
     for (const ReadTarget& x : targets_[m.node]) visit(x);
+    if (m.node != m.frame)  // the frame's own place is not in it
+      for (const ReadTarget& x : place_[m.node]) visit(x);
   }
   std::sort(out.begin(), out.end());
   return out;

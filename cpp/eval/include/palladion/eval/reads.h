@@ -145,15 +145,27 @@ struct ReadTarget {
 /// point_frames' value for a node whose points are its own, whatever its placement.
 inline constexpr std::uint32_t kOwnPoints = 0xFFFFFFFEu;
 
+/// Per node, the frame its warp's start captures its placement in (captures.cpp
+/// embedding_frame): for a warped node (a Geometry track with clips) the root of the card
+/// it lies on, or kWorldFrame on the screen; kOwnPoints for a node without a warp.
+std::vector<std::uint32_t> warp_frames(const schema::Composition& comp);
+
 /// Per node, how far up its own points follow its placement (the header): kWorldFrame
-/// for a curve; for a warped node (a Geometry track with clips) the root of the card it
-/// lies on, or kWorldFrame on the screen; kOwnPoints for any other.
-std::vector<std::uint32_t> point_frames(const schema::Composition& comp);
+/// for a curve (its sampling's stretch); with `warps`, the higher of that and its warp
+/// frame for a warped node (at any instant, so that one of its warps may hold); kOwnPoints
+/// for any other. Without `warps`, for a reader that follows a warp's capture at its start.
+std::vector<std::uint32_t> point_frames(const schema::Composition& comp, bool warps = true);
+
+/// Whether `p` places a node in its parent (its transform's own factors): a node in its
+/// own frame (a box read whose frame is its node) follows none of them.
+bool places(schema::PropertyId p);
 
 /// Appends what `read` targets: its node, and for a box read every node under it, each
 /// with the read's frame, or a higher one where the node's points follow placement
 /// further (`frames`: point_frames). A World read in its own node's frame targets
-/// nothing (it is the identity). NodeReach and morph_bake.cpp's SampleReach follow it.
+/// nothing (it is the identity). A target that is its own frame brings what makes its
+/// points, nothing of what places it (places). NodeReach and morph_bake.cpp's
+/// SampleReach follow it.
 void read_targets(const schema::Composition& comp, const schema::Read& read,
                   std::span<const std::vector<std::uint32_t>> children, std::span<const std::uint32_t> frames,
                   std::vector<ReadTarget>& out);
@@ -193,6 +205,7 @@ class NodeReach {
   std::vector<std::int32_t> parent_;
   std::vector<std::uint32_t> depth_;               // per node: its ancestors' count
   std::vector<std::vector<ReadTarget>> targets_;  // per node: what its values' reads target; empty without reads
+  std::vector<std::vector<ReadTarget>> place_;    // per node: those of its placing values' only (places)
 };
 
 /// A node's path geometry in local units, for box reads: verbs and x, y per point.
