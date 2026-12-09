@@ -33,6 +33,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from fractions import Fraction
 
+from palladion import expr as X
 from palladion.core import FROM_CURRENT, Node
 from palladion.core.nodes import FromCurrent
 from palladion.core import timing as T
@@ -257,6 +258,7 @@ class Compiler(PresenceMixin):
         self.member_clips: list = []  # (member, its own interval): a lagged group's member that writes its own clips
         self.member_span: dict[int, tuple] = {}  # member id -> (first frame, end frame, the group's frames)
         self.member_clock: dict[int, Clock] = {}  # member id -> the outermost lagged group's clock, its window
+        self.clocked: dict[tuple, Item] = {}  # (clock interval id, node id, property) -> the member writing it there
         self.item_of: dict[int, Item] = {}  # core interval id -> the item it is
         iv = self.item(root)
         root = played(root)
@@ -679,17 +681,20 @@ class Compiler(PresenceMixin):
             return False
         item = self.current
         suspenders = self._suspenders(node)
+        # A clip on its lagged group's clock (`clock`) covers the group's whole window.
+        clock = self.member_clock.get(id(item))
+        spans = self._spans(item) or (clock is not None and interval is clock.interval)
         if id(node) in self._suspended_ids(item):  # it suspends the node itself
             ids = self._suspender_ids(node)
             groups = [x for x in self._ancestors(item) if id(x) in ids]
-            if groups and not self._spans(item):
+            if groups and not spans:
                 self._refuse_uncovered(node, prop, item, groups[0])
         else:  # a writer that does not suspend: only inside a suspension proved to span it
             overlapping = [o for o in suspenders if o is not item and not self._before(o, item)
                            and not self._before(item, o)]
             if not overlapping:
                 return None  # Manim's updater runs after the animation's frame: the expression keeps it
-            if not self._spans(item) or not all(self._holds(o, item) for o in overlapping):
+            if not spans or not all(self._holds(o, item) for o in overlapping):
                 self._refuse_uncovered(node, prop, item, overlapping[0])
         return None if id(interval) in self.brief else True
 
@@ -831,7 +836,10 @@ class Compiler(PresenceMixin):
         interval, its rate given the animation's progress there (`Clock.progress`)."""
         if isinstance(kw["during"], Clock):
             clock = kw["during"]
-            kw["during"], kw["rate"] = clock.interval, _rate_on(clock, kw.get("rate"))
+            rate = kw.get("rate")
+            self._on_clock(clock, node, prop, [*_values(kw.get("start")), *_values(kw.get("to")),
+                                               *([] if rate is None else _values(rate(X.param(0))))])
+            kw["during"], kw["rate"] = clock.interval, _rate_on(clock, rate)
         if _draws_nothing(node):
             return None
         self._touch(node)
@@ -868,6 +876,7 @@ class Compiler(PresenceMixin):
         the animation's progress there (`Clock.progress`)."""
         if isinstance(during, Clock):
             clock, during = during, during.interval
+            self._on_clock(clock, node, "geometry", _values(fn(X.param(0), X.param(1), X.param(2))))
             fn = _on(clock, fn)
         if not hasattr(node, "warp"):
             raise TypeError(f"{type(self.current).__name__}: a {node.type_name} node has no geometry to warp")
@@ -881,6 +890,35 @@ class Compiler(PresenceMixin):
         clip = self._exprs(node.warp(fn, during=during, release=release, site=self.current.site, **kw))
         self._clip_written(node, "geometry", (), None)
         return clip
+
+    def _on_clock(self, clock: Clock, node: Node, prop: str, exprs) -> None:
+        """Refuses what a clip on a lagged group's clock cannot show. A clip whose window
+        is not the whole clock reading live state (a read not captured, the scene's time,
+        among `exprs`): Manim holds what the member wrote outside its window, which a clip
+        over the group's interval evaluating its reads at every instant cannot read back,
+        as a group's change refuses (`AnimationGroup._holds`). Two members' clips of one
+        property on one clock: each covers the clock's whole interval, so they overlap
+        whatever their windows."""
+        from .composition import _reads_live
+
+        item = self.current
+        if (clock.start, clock.end) != (0, 1) and _reads_live(exprs):
+            raise NotImplementedError(
+                f"{type(item).__name__} writes {_name(node)}'s {prop} on its lagged group's clock from state it reads "
+                "live, and Manim holds what a member wrote outside its window (before it, what it wrote at the "
+                "group's start; after, what it wrote last), which a clip over the group's interval cannot read back: "
+                "read the value captured (`node.read(prop, component, captured=True)`, its value at the group's "
+                "start), or give the member the group's whole window, or put it beside the group in a Parallel")
+        if clock.interval is self.intervals.get(id(item)):
+            return
+        key = (id(clock.interval), id(node), prop)
+        other = self.clocked.setdefault(key, item)
+        if other is not item:
+            raise NotImplementedError(
+                f"{type(other).__name__} and {type(item).__name__}, members of one lagged group, both write "
+                f"{_name(node)}'s {prop} on the group's clock, where each clip covers the group's whole interval "
+                "whatever their windows: play them one after the other in a Succession or a Sequential, so each "
+                "has its own interval")
 
     def _assign_during(self) -> None:
         """Each animation's own interval (`Animation.during`), before any is asked anything."""
@@ -1353,6 +1391,15 @@ class Compiler(PresenceMixin):
             self.current = a
             a._write_clips(self, iv)
         self.current = None
+
+
+def _values(v) -> list:
+    """The expressions among a clip's values (an expression, or components of one)."""
+    from palladion import expr as X
+
+    if isinstance(v, (tuple, list)):
+        return [x for x in v if isinstance(x, X.Expr)]
+    return [v] if isinstance(v, X.Expr) else []
 
 
 def _on(clock: Clock, fn):

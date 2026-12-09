@@ -682,3 +682,99 @@ def test_a_lagged_members_own_clips_run_on_the_groups_clock_at_a_fractional_lag(
             assert alpha == 0.0  # before its window: its map at progress 0, shown from the group's start
         opacity = model.value(model.node("c"), fb.PropertyId.Opacity, frame, solved, unset=(1.0,))
         assert opacity[0] == pytest.approx(1.0 - 0.5 * alpha, abs=1e-6), frame
+
+
+def _follows_a_tracker():
+    from palladion.mobject import ValueTracker, VMobject
+
+    t = ValueTracker(1.0)
+    return t, VMobject(expression_points=True).set_points_as_corners([[0, 0, 0], [t.get_value(), 0, 0], [1, 1, 0]])
+
+
+def test_a_clocked_warp_of_followed_geometry_is_checked_on_the_clock_it_writes_on() -> None:
+    """The second member's warp of a path whose points follow a tracker is written over
+    the group's whole interval, which spans the group's suspension: released, not refused
+    as its own shorter window would be."""
+    from palladion.ir import schema_fb as fb
+
+    from .wiremodel import Model
+
+    _, a = _follows_a_tracker()
+    b = path("b")
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.LaggedStart(Slide(b), Slide(a), lag_ratio=0.5, key="g")
+    model = Model(s.to_wire())
+    (clip,) = model.clips(_index_of(s, a), fb.PropertyId.Geometry)
+    assert model.labels[clip.interval] == "g" and clip.release
+    # a member that does not use the clock is still checked on its own window
+    _, a2 = _follows_a_tracker()
+    b2 = path("b2")
+    s = TL.Scene(fps=30)
+    s.add(a2, b2)
+    s.timeline = TL.LaggedStart(Bend(b2), Bend(a2), lag_ratio=0.5)
+    with pytest.raises(NotImplementedError, match="suspends its updating"):
+        s.to_wire()
+
+
+def _index_of(s, mob) -> int:
+    from .test_animate import Played
+
+    return Played(s).order.index(mob.node)
+
+
+class SlideBy(Animation):
+    """Warps its subject by `x + f() + p` on its clock, `f` read when the map is traced."""
+
+    def __init__(self, mob, f, **kw):
+        super().__init__(mob, rate_func=linear, **kw)
+        self.f = f
+
+    def _write_clips(self, compiler, interval) -> None:
+        compiler.warp(self.mobject.node, lambda p, x, y: (x + self.f() + p, y), during=compiler.clock(self))
+
+
+class DimTo(Animation):
+    """Tweens its subject's opacity to `f()` on its clock."""
+
+    def __init__(self, mob, f, **kw):
+        super().__init__(mob, rate_func=linear, **kw)
+        self.f = f
+
+    def _write_clips(self, compiler, interval) -> None:
+        compiler.tween(self.mobject.node, "opacity", to=(self.f(),), during=compiler.clock(self))
+
+
+@pytest.mark.parametrize("member", [SlideBy, DimTo], ids=["a warp's map", "a tween's end"])
+def test_a_clocked_clip_that_reads_live_state_outside_the_groups_window_is_refused(member) -> None:
+    """Manim holds a lagged member's value outside its window (before it, what its begin()
+    wrote at the group's start; after, what it wrote last), where a clip over the group's
+    interval reads the tracker at every instant: refused, naming the captured read. A
+    member with the group's whole window, and a captured read, are written."""
+    from palladion.mobject import ValueTracker
+
+    def scene(make_member, lag_ratio=1.0):
+        t = ValueTracker(0.0)
+        a, b = path("a"), path("b")
+        s = TL.Scene(fps=30)
+        s.add(a, b, t)
+        group = TL.AnimationGroup(Slide(b), make_member(t, a), lag_ratio=lag_ratio)  # the member from 1 s
+        s.timeline = TL.Parallel(group, t.animate.set_value(1.0))
+        return s
+
+    with pytest.raises(NotImplementedError, match="captured"):
+        scene(lambda t, a: member(a, t.get_value)).to_wire()
+    scene(lambda t, a: member(a, lambda: t.node.read("value", 0, captured=True))).to_wire()
+    scene(lambda t, a: member(a, t.get_value), lag_ratio=0.0).to_wire()  # the group's whole window
+
+
+def test_two_clocked_writes_of_one_property_are_refused_naming_both() -> None:
+    """Disjoint windows on one clock are still two clips over the group's interval."""
+    a = path("a")
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.AnimationGroup(Slide(a, key="first"), Slide(a, key="second"), lag_ratio=1)
+    with pytest.raises(NotImplementedError, match=r"(?s)Slide.*Slide.*Succession"):
+        s.to_wire()
+    s.timeline = TL.Succession(Slide(a), Slide(a))
+    s.to_wire()
