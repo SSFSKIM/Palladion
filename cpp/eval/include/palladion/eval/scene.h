@@ -110,7 +110,7 @@ struct NodeGeometry {
   enum class Kind : std::uint8_t {
     None,          // a group, container, camera or light
     PathResource,  // a PathData resource of the package: a Path2D's, or a Text's or Equation's outlines
-    Path,          // evaluated for this instant: a ParametricCurve or a SampledCurve
+    Path,          // evaluated for this instant: a ParametricCurve, a SampledCurve or an ExprPath
     Mesh,          // a MeshData resource of the package
     Kernel,        // a ParametricSurface: an ExprGraph resource the evaluator derived (resource())
   };

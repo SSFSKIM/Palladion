@@ -422,3 +422,27 @@ TEST(TypesetC, NodeFlagsAreCheckedAndOnlyTheirValuesRead) {
   }
   pld_typeset_free(out);
 }
+
+// A text leaf whose first word overflows its 2-em column, at the column's start: its
+// box is as wide as its content and as tall as the content set at that width, so the
+// box below it starts where the text ends.
+TEST(TypesetC, OverflowingTextLeafBoxHoldsItsContent) {
+  PldTsRequest leaf = text("abcdefghijklmno a b c d e f g");
+  const PldTsLayoutNode nodes[3] = {
+      node(PLD_TS_NONE, "display: flex; flex-direction: column; align-items: flex-start; width: 2em", nullptr),
+      node(0, "", &leaf),
+      node(0, "width: 1em; height: 1em", nullptr),
+  };
+  PldTsRequest req = layout_of(nodes, 3);
+  PldTsResults* out = nullptr;
+  ASSERT_EQ(pld_typeset(&req, 1, &out), PLD_TS_OK);
+  const PldTsResult& r = out->results[0];
+  ASSERT_EQ(r.status, PLD_TS_OK) << view(r.message);
+  const PldTsLayoutBox& t = r.boxes[1];
+  ASSERT_NE(t.content, nullptr);
+  EXPECT_GT(t.width, 2.0f);
+  EXPECT_NEAR(t.width, t.content->width, 1e-4);
+  EXPECT_EQ(t.height, t.content->height + t.content->depth);
+  EXPECT_EQ(r.boxes[2].top, t.top + t.height);
+  pld_typeset_free(out);
+}

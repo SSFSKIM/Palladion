@@ -8,7 +8,8 @@
 //   solve_stage(*build, d);                         // 4. the timing solve
 //   resolve_stage(*build, d);                       // 5. tracks on solved times
 //   //   K3/K9: lay out key poses
-//   bake_stage(*build, d, threads);                 // 7. stateful domains
+//   bake_stage(*build, d, threads);                 // 7. the bakes: stateful domains, then
+//                                                   //    morphs on the scene so far (C3 AD8)
 //   //   K9: check every named blob
 //   entity_stage(*build, d);                        //    the entity table (FD5)
 //   build->finish(d);                               // 8. the .pldn bytes
@@ -49,14 +50,21 @@ class PackageBuild {
   schema::ScenePackageT& object();
   /// The package packed with every default stored (repacked after object()).
   const schema::ScenePackage& view();
-  /// Adds a resource and returns the index a ResourceRef names it by until finish(),
-  /// which sorts the resources by hash, merges equal ones and rewrites every reference.
+  /// Adds a resource and returns the index a ResourceRef names it by in this build; a closed package (closed_so_far, finish) has its own indices.
   std::uint32_t add_resource(std::vector<std::uint8_t> bytes);
   /// The resources a ResourceRef names until finish(): the wire's, then added ones.
   std::size_t resource_count() const { return resources_.size(); }
   std::span<const std::uint8_t> resource(std::uint32_t i) const { return resources_[i]; }
 
-  /// Stage 8: hashes and sorts the resources, hashes the IR, lays out the container.
+  /// The package as built so far, closed: the resources nothing refers to dropped, the rest
+  /// hashed, sorted by hash and equal ones merged, every reference rewritten, the IR hashed
+  /// and the container laid out. For a stage that evaluates the scene it is building (the
+  /// morph bakes); it makes none of finish()'s checks, and the build keeps its package and
+  /// its resource indices and goes on.
+  std::optional<BuiltPackage> closed_so_far(Diagnostics& diagnostics);
+
+  /// Stage 8: the package closed (closed_so_far), once it holds what the stages owe it.
+  /// PACKAGE_INVALID for a Morph node with no bake: the build did not run the bake stage.
   std::optional<BuiltPackage> finish(Diagnostics& diagnostics);
 
  private:
@@ -76,8 +84,15 @@ bool validate_stage(PackageBuild& build, Diagnostics& diagnostics);
 bool solve_stage(PackageBuild& build, Diagnostics& diagnostics);
 /// Stage 5: resolves tracks on `baked.solved` (tracks.h); writes `baked.resolved_from`.
 bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics);
-/// Stage 7: bakes every stateful domain (bake.h); writes `baked.tracks` and their
-/// resources. `threads` 0 uses the hardware's concurrency; the bytes never depend on it.
+/// Stage 7: every bake made on the laid-out scene, in this order, each on the package with the
+/// ones before it written:
+///   1. the stateful domains (cpp/eval's bake.h); writes `baked.tracks` and their resources.
+///   2. the morphs (C3 AD8; cpp/eval's morph_bake.h): in the order of what their endpoints
+///      reach, evaluates each Morph's source at its interval's solved start and its target at
+///      its end on the package built so far, aligns them and writes `baked.morphs` with their
+///      MorphData resources. Nothing to do without a Morph.
+/// A build that sequences the stages itself gets every bake by this one call. `threads` 0 uses
+/// the hardware's concurrency; the bytes never depend on it.
 bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads = 0);
 
 /// The entity table (FD5) as far as evaluation needs it: entry 0 the null entity,
