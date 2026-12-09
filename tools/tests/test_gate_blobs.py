@@ -61,7 +61,8 @@ def env_for(tmp_path, **extra):
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("PALLADION_GATE", "PALLADION_BLOB", "PALLADION_HOME")) and k != "GITHUB_ACTIONS"}
     env.update(PATH=f"{tmp_path / 'bin'}:{env['PATH']}", FAKE_REMOTE_HOME=str(tmp_path / "remote-home"),
-               PALLADION_BLOB_ROOT=str(tmp_path / "local-store"), PALLADION_GATE_SLOTS_DIR=str(tmp_path / "slots"))
+               PALLADION_BLOB_ROOT=str(tmp_path / "local-store"), PALLADION_GATE_SLOTS_DIR=str(tmp_path / "slots"),
+               PALLADION_GATE_LIVE_DIR=str(tmp_path / "live"))  # every test checkout is `wt`
     env.update(extra)
     return env
 
@@ -75,6 +76,8 @@ def run(root, tmp_path, job, **extra):
     rd = tmp_path / "run"
     shutil.rmtree(rd, ignore_errors=True)
     r = gate(root, tmp_path, "run", job, "--as", "a", "--run-dir", str(rd), **extra)
+    assert (rd / "summary.json").is_file(), \
+        f"the run left no summary (exit {r.returncode}):\n{r.stdout}\n{r.stderr}"
     summary = json.loads((rd / "summary.json").read_text())
     return r, {n["host"]: n for n in summary["nodes"]}, rd
 

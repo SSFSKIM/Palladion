@@ -20,6 +20,7 @@ description = "where comparisons run"
 def gate(root, *args, check=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith("PALLADION_GATE")}
     env["PALLADION_GATE_SLOTS_DIR"] = str(root / ".slots")  # never wait on the machine's real slots
+    env["PALLADION_GATE_LIVE_DIR"] = str(root / ".live")  # nor contend for its live-run locks
     return subprocess.run([str(root / "tools/gate"), *args], cwd=root, capture_output=True, text=True, env=env,
                           check=check)
 

@@ -60,8 +60,10 @@ LIVE_ENV = "PALLADION_GATE_LIVE_RUN"  # set by a gate run for its own syncs
 def live_lock() -> Path:
     """Held by a gate run that reaches other machines, for the whole run, and by a sync
     while it writes; the holder writes `run <id> <machine>...` or `sync <pid> <machine>`.
-    Named like the remote directory, which is the thing shared."""
-    d = Path.home() / ".local/share/palladion-gate/live"
+    Named like the remote directory, which is the thing shared. $PALLADION_GATE_LIVE_DIR puts
+    it elsewhere (the gate's own tests: their checkouts are all named `wt`, and two test runs on
+    one machine must not refuse each other)."""
+    d = Path(os.environ.get("PALLADION_GATE_LIVE_DIR") or Path.home() / ".local/share/palladion-gate/live")
     d.mkdir(parents=True, exist_ok=True)
     return d / f"{ROOT.name}.lock"
 
