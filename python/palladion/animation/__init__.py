@@ -12,6 +12,7 @@ from .specialized import Broadcast
 from .spring import SpringTo
 from .transform import CyclicReplace, FadeToColor, ScaleInPlace, ShrinkToCenter, Swap
 from palladion.morph import ReplacementTransform
+from .movement_warp import Homotopy
 
 __all__ = ["FadeIn", "FadeOut", "SpringTo", "Rotate", "Rotating", "Create",
            "GrowFromPoint", "GrowFromCenter", "GrowFromEdge", "GrowArrow", "SpinInFromNothing",
@@ -20,4 +21,4 @@ __all__ = ["FadeIn", "FadeOut", "SpringTo", "Rotate", "Rotating", "Create",
            "ShowSubmobjectsOneByOne",
            "FocusOn", "Indicate", "Flash", "ShowPassingFlash", "ShowPassingFlashWithThinningStrokeWidth", "Wiggle",
            "Circumscribe", "Blink", "Broadcast"]
-__all__ += ["ReplacementTransform"]
+__all__ += ["ReplacementTransform", "Homotopy"]

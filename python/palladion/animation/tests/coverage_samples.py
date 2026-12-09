@@ -31,4 +31,5 @@ SAMPLES.update({name: _one for name in ("FocusOn", "Indicate", "Flash", "ShowPas
                                          "Broadcast")})
 SAMPLES.update({  # V5's morph and warp pilots
     "ReplacementTransform": lambda cls: cls(_path(), _path()),
+    "Homotopy": lambda cls: cls(lambda x, y, z, t: (x + t * y, y, z), _path()),
 })
