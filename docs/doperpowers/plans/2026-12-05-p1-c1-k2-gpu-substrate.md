@@ -17,6 +17,8 @@ When `K2` is on trunk, a pass written once against `cpp/rhi/` runs on the hand-w
   - **Checker.** It was read against Vulkan 1.4.363 and the Metal 4 header. It finds no transition finding of any class over 3 × 3000 programs, and holds no assumption taken from an informative note.
   - **GPU generator.** Its fixed seeds run in `rhi-battery`, with `rhi-fuzz` on demand. DeclaredWriteReplaces and LateUpload show on Metal, and H3 on the L4. The rest rest on the checker's witnesses.
   - **Real workload.** `K6.a`'s `f12` frame on the L4 is within the run-to-run spread of the narrower rule.
+- [ ] M5 — mutant differential against synchronisation validation; the copy queue's default (gate `K2.e`; added 2026-12-07 by the `C1` design session).
+- [ ] M6 — parameter blocks a Metal entry point declares, checked at pipeline creation (own pull request; after #34).
 
 ## Plan of Work
 
@@ -59,6 +61,24 @@ When `K2` is on trunk, a pass written once against `cpp/rhi/` runs on the hand-w
   - One test-only mutation per known hole, of the kind `DropBarriers` already is, must make the fixed seeds fail. That is the standing proof that the generator reaches the class.
 - **Scope boundary:** no port to `K2.b`'s code. A fourth hole the generator finds is fixed here and reported to the `C1` design session at once.
 - **Edges:** after `K2.c` on trunk. `K6.a` lands after `K2.d`; `K7` and `K8` do not wait for it.
+
+### M5 — Mutant differential against synchronisation validation; the copy queue's default (gate `K2.e`)
+
+- **Why it was added:** the checker is the only witness for the stricter class and for whatever validation cannot see. Its verdicts run on the same scope and access machinery in which reading rounds kept finding unsound rules. One calibration against an independent implementation, synchronisation validation, bounds that, and no reading round follows it. The `C1` design session ruled it on 2026-12-07.
+- **Goal and observable result:** random single mutants of the derivation's output, each dropping one emitted dependency or wait or narrowing one stage or access mask, are run on the L4 under synchronisation validation and through the checker.
+  - The cell where validation reports a hazard and the checker reports none is empty. Each entry found is a model defect, fixed with a test. If a fix exposes a derivation hazard, the `C1` session is told at once.
+  - The opposite cell is reported as counts by hazard class, with no relaxation switches.
+  - Size it to what is cheap: thousands of mutants if a run is fast, hundreds if not.
+  - Then the copy queue's default goes to the `C1` session as one ruling. The evidence for it: the checker, the generator's fixed seeds and the L4 run under validation, all with the copy queue on, and `G3`'s identity between on and off.
+- **Scope boundary:** no change to the derivation's rule beyond what a model defect forces. The mutation hook stays test-only.
+
+### M6 — Parameter blocks a Metal entry point declares (own pull request)
+
+- **Goal and observable result:**
+  - `pld_shaderc` records, for each entry point, the groups its Metal function declares (`[[buffer(g)]]`, or `spvDescriptorSetBuffer<g>` on the SPIRV-Cross route) in `ShaderEntryPoint`. Pipeline creation on every backend refuses a layout that leaves out a declared group, naming the entry point and the group.
+  - The generator reports declared-but-unused groups without failing the build. `tier1_build`'s `vsMesh` is correct code of that kind.
+  - A finding on whether clearing or poisoning stale bindings between passes in the debug configuration is cheap. Metal keeps one compute argument table per device, which is how every test missed the class.
+- **Edges:** it lands after #34 (`K6`'s fix of the second instance, in `shaders/tier0/tier0_resolve.slang`), or it fails the build.
 
 ## Notes and pitfalls (advisory, provisional)
 

@@ -462,9 +462,12 @@ class DeviceBase : public Device {
 public:
     void wait(SubmitSerial s) final {
         if (!s) return;
-        settle(s);
+        awaitOutcome(s);
         if (std::optional<std::string> f = failure(s)) throw SubmissionFailed(s, *f);
     }
+    // Blocks until completed(s), or until s is known to have failed, whichever comes first (Metal: the first error
+    // feedback of any of its command buffers; the rest may still be running). Ordering is settle's, not this.
+    virtual void awaitOutcome(SubmitSerial s) { settle(s); }
     // After completed(s): its failure's message (already reported through Errors), or nullopt if it completed. On Metal
     // this waits, bounded, for the submission's commit feedback; feedback that never arrives counts as a failure.
     virtual std::optional<std::string> failure(SubmitSerial) = 0;
@@ -499,7 +502,8 @@ std::unique_ptr<Device> createMetalDevice(const DeviceOptions&);
 class TimestampHistory {
 public:
     static constexpr size_t kKeep = 256;
-    void add(SubmitSerial, std::vector<uint64_t> ns);
+    // Returns the serial whose timestamps it drops to make room (0 when none).
+    SubmitSerial add(SubmitSerial, std::vector<uint64_t> ns);
     bool read(SubmitSerial, std::span<uint64_t> out) const;
 
 private:

@@ -78,9 +78,8 @@ private:
 // kernel), each with the registry's preference lines; "shared" (preview's settings), under which every backend
 // resolves every pass to its shared-source variant (one registered for every backend), ignoring the registry's lines:
 // a fixture that reaches the renderer by preset name renders the same implementation on both backends. All 4x, one
-// shutter step, AgX to sRGB, Tier 0 hybrid64. Tuning:
-// three frames in flight, no copy queue, one worker thread per core (worker_threads 0). The copy queue is an opt-in
-// (DeviceOptions::copyQueue).
+// shutter step, AgX to sRGB, Tier 0 hybrid64. Tuning: three frames in flight, the copy queue
+// (DeviceOptions::copyQueue, where the device has one), one worker thread per core (worker_threads 0).
 std::vector<std::string> builtinPresetNames();
 std::optional<schema::PresetT> builtinPreset(std::string_view name, const VariantRegistry&);
 

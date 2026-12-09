@@ -4,10 +4,12 @@
 #include "palladion/rhi/testing.h"
 
 #include <fcntl.h>
+#include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -1256,12 +1258,20 @@ void stallAbort(const char* format, ...) {
     va_end(args);
     // Written only where the write cannot wait on a reader: a regular file (a log, a test's capture: O_NONBLOCK does
     // not apply, and no reader holds it back), or anything else once fd 2 is made non-blocking. A destination that
-    // cannot be made so (fcntl failed) gets no diagnostic; the abort happens regardless.
+    // cannot be made so (fcntl failed) gets no diagnostic; the abort happens regardless. A reader that has gone (a
+    // closed pipe) would raise SIGPIPE, whose default ends the process before the abort: blocked on this thread from
+    // here to the abort, so the write only fails.
+    sigset_t sigpipe;
+    sigemptyset(&sigpipe);
+    sigaddset(&sigpipe, SIGPIPE);
+    (void)pthread_sigmask(SIG_BLOCK, &sigpipe, nullptr);
     struct stat st{};
     const bool regular = fstat(STDERR_FILENO, &st) == 0 && S_ISREG(st.st_mode);
     const int flags = regular ? -1 : fcntl(STDERR_FILENO, F_GETFL);
     const bool nonBlocking = flags != -1 && fcntl(STDERR_FILENO, F_SETFL, flags | O_NONBLOCK) != -1;
     if (n > 0 && (regular || nonBlocking)) (void)!write(STDERR_FILENO, text, std::min<size_t>(size_t(n), sizeof text - 1));
+    // fd 2's file status is shared with whatever else holds the open file (a parent shell, a pipe's writer): put it back.
+    if (nonBlocking) (void)fcntl(STDERR_FILENO, F_SETFL, flags);
     std::abort();
 }
 
@@ -1283,13 +1293,15 @@ void noteReadbackWrites(std::vector<Buffer*>& out, std::span<const Use> merged) 
             out.push_back(u.buffer);
 }
 
-void TimestampHistory::add(SubmitSerial s, std::vector<uint64_t> ns) {
+SubmitSerial TimestampHistory::add(SubmitSerial s, std::vector<uint64_t> ns) {
     if (ring_.size() < kKeep) {
         ring_.emplace_back(s, std::move(ns));
-        return;
+        return 0;
     }
+    const SubmitSerial dropped = ring_[next_].first;
     ring_[next_] = {s, std::move(ns)};
     next_ = (next_ + 1) % kKeep;
+    return dropped;
 }
 
 bool TimestampHistory::read(SubmitSerial s, std::span<uint64_t> out) const {

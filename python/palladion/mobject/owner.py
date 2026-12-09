@@ -16,32 +16,84 @@ build (AD11), so its extent is read from the finished container (V8).
 A **grouping** owner (`rigid=False`) keeps its node's transform at the identity and
 passes every edit to its members, as a Manim `VGroup` does: the axes and their
 number lines, whose node only scopes their identities.
+
+Whatever an owner is, its members are read and edited in scene coordinates through one
+method, `_member_groups(member, groups)`: every read of a member (and of the owner's
+own extent) maps the member's groups through it, and an edit's about-point comes back
+through the affine map it defines (`membership.scene_affine`).
 """
 
 from __future__ import annotations
+
+import numpy as np
 
 from palladion.core import Node
 
 from .frame import frame_of
 from .handle import Mobject
-from .membership import drawn_through, held, settle
+from .membership import _PROBE, drawn_through, held, register_owner
 
 _CONTAINERS = ("FlexContainer", "GridContainer")
 
 
 class Owner(Mobject):
     RIGID = True
+    # Set by an owner whose members stay where they were drawn as they come and go (a
+    # Manim mobject's points are absolute): it converts them in `_members_moving`.
+    KEEPS_MEMBERS_PLACED = False
 
     def __init__(self, node: Node, *members: Mobject):
         super().__init__(node)
+        register_owner(self)
         self.add(*members)
 
-    def _members_changed(self) -> None:
-        """The node's children are the members' nodes, in paint order (`membership.settle`):
-        a member added by any of `add`, `insert`, `add_to_back`, an assignment or a
-        reorder is attached, and a node is detached only when no member stands for it."""
-        settle([self], what=type(self).__name__)
+    def _member_groups(self, member: Mobject, groups: list) -> list:
+        """Maps `groups`, point groups of `member` (a handle whose node this owner's node
+        holds) in this owner's coordinates, to the coordinates this owner's node is drawn
+        in: a list of `(array, offset)` as `_point_groups` gives, an offset's components
+        `None` or expressions.
 
+        The one place an owner says where its members are: every read of a member, of a
+        collection of members and of this owner's own extent goes through it, and an
+        edit's vectors and about-points are mapped back through the affine map it defines.
+        A rigid owner maps through its node's transform; a grouping owner, whose node holds
+        no transform, returns `groups` as they are. An owner whose members' places are not
+        known in Python yet raises here, naming when they will be."""
+        return frame_of(self).map_groups(groups) if self.RIGID else groups
+
+    def _member_read(self, member: Mobject) -> None:
+        """Called before any read of `member` (a handle whose node this owner's node holds)
+        evaluates its own geometry, owner by owner up the chain; not for a vector edit (a
+        shift). An owner whose members cannot be read yet raises here, so the refusal
+        comes before a member asks for what it cannot have (a typeset member's ink)."""
+
+    def _members_moving(self, entering: list, leaving: list):
+        """Called by a settlement that changes which nodes this owner's node holds
+        directly, however it came (this owner's members, a collection among them, or an
+        owner above), after the settlement is validated and before any link changes, so
+        `to_scene`, `owner_of` and `_member_groups` read the tree as it was. `entering` is
+        `(handle, from_owner)` and `leaving` `(handle, to_owner)`, the other owner None
+        for the scene's root, detached, or not yet placed; a reorder alone does not call
+        it. Owners are asked outermost first.
+
+        It may edit the moving handles' own geometry (not `follow` or `settle`) and returns
+        None or an undo; raising aborts the settlement, undoing the hooks already run, and
+        nothing changes. For an owner that `KEEPS_MEMBERS_PLACED`, a node moving between
+        two such owners is converted once, by the owner it leaves, into the coordinates of
+        the owner it goes to; the owner it enters converts only one coming from an owner
+        that does not keep its members placed."""
+        return None
+
+    def _member_linear(self, member: Mobject) -> np.ndarray:
+        """The linear part of `_member_groups` for `member`, read through it: what a
+        vector (a shift) needs."""
+        (a, _), = self._member_groups(member, [(_PROBE.copy(), (None, None, None))])
+        return (a[1:] - a[0]).T
+
+    # A change of the members settles this owner and those above it (`Mobject._members_changed`):
+    # the node's children are the members' nodes, in paint order, whichever of `add`,
+    # `insert`, `add_to_back`, an assignment or a reorder made it, and a node is detached
+    # only when no member stands for it.
     def _owns_members(self) -> bool:
         return True
 
@@ -60,31 +112,50 @@ class Owner(Mobject):
         nodes): that owner reads and moves it, through its transform."""
         return skip if self.RIGID else skip | drawn_through(self)
 
-    def _held_groups(self, anchors: bool) -> list:
-        """The point groups of what this owner's node holds, in its own coordinates."""
+    def _drawn_groups(self, anchors: bool) -> list:
+        """The point groups of what this owner's node holds, each mapped through
+        `_member_groups`: in the coordinates this owner is drawn in."""
         out = []
         for h in held(self):
-            if h._owns_members() and not h.RIGID:
-                out.extend(h._held_groups(anchors))
-            elif h._carries():
-                out.extend(h._point_groups(anchors))
+            if not (h._owns_members() and not h.RIGID) and not h._carries():
+                continue
+            out.extend(self._read_member(h, anchors))
         return out
 
+    def _read_member(self, member: Mobject, anchors: bool) -> list:
+        """The guarded read of a member's geometry this owner draws: `_member_read` first,
+        then its point groups (a grouping owner's, what it draws), through `_member_groups`."""
+        self._member_read(member)
+        if member._owns_members() and not member.RIGID:
+            groups = member._drawn_groups(anchors)
+        else:
+            groups = member._point_groups(anchors)
+        return self._member_groups(member, groups)
+
     def _point_groups(self, anchors: bool) -> list:
-        if not self.RIGID:
-            return []
-        return frame_of(self).map_groups(self._held_groups(anchors))
+        return self._drawn_groups(anchors) if self.RIGID else []
 
     def _has_own_points(self) -> bool:
         return self.RIGID and any(h._carriers() for h in held(self))
 
 
 class LayoutOwner(Owner):
-    """A layout container: its items are placed at build."""
+    """A layout container: its items are placed at build, each in a slot the layout
+    translates it to."""
 
-    def _point_groups(self, anchors: bool) -> list:
-        raise TypeError(f"{type(self).__name__}: a container's extent is solved at build; read it from the finished "
-                        "container (V8's layout measurement)")
+    def _member_groups(self, member: Mobject, groups: list) -> list:
+        raise TypeError(f"{member!r} is an item of a layout container, which places it at build: read where it is "
+                        f"from the finished container (V8's layout measurement)")
+
+    def _member_read(self, member: Mobject) -> None:
+        """Called before any read of `member` (a handle whose node this owner's node holds)
+        evaluates its own geometry, owner by owner up the chain; not for a vector edit (a
+        shift). An owner whose members cannot be read yet raises here, so the refusal
+        comes before a member asks for what it cannot have (a typeset member's ink)."""
+
+    def _member_linear(self, member: Mobject) -> np.ndarray:
+        """A slot is a translation: a vector maps through the container's node alone."""
+        return frame_of(self).M
 
     def _has_own_points(self) -> bool:
         return bool(self.submobjects)

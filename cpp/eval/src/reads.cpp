@@ -7,6 +7,7 @@
 #include <queue>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "palladion/eval/properties.h"
 #include "palladion/eval/scene.h"
@@ -144,6 +145,16 @@ std::string node_name(const S::Composition& comp, std::uint32_t i) {
 
 }  // namespace
 
+std::size_t step_index(std::uint32_t node, EvalStep::Kind kind, S::PropertyId property) {
+  const std::size_t base = std::size_t(node) * kStepsPerNode;
+  switch (kind) {
+    case EvalStep::Kind::Property: return base + std::size_t(property);
+    case EvalStep::Kind::Transform: return base + kProps;
+    case EvalStep::Kind::Paint: return base + kProps + 1;
+    default: return base + kProps + 2;
+  }
+}
+
 std::uint32_t read_components(S::ReadChannel channel, S::PropertyId property) {
   switch (channel) {
     case S::ReadChannel::Property: {
@@ -172,6 +183,31 @@ std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uin
   std::sort(out.begin(), out.end());
   out.erase(std::unique(out.begin(), out.end()), out.end());
   return out;
+}
+
+bool progress_clip_varies(const S::ScenePackage& package, const Graph& graph, std::span<const NodeFacts> facts,
+                          std::span<const std::uint32_t> outputs, std::uint32_t components) {
+  // By the leaves that bring time in (expr_graph.cpp: Time; reads.cpp: a Read's
+  // taint), not by the transitive facts, which a captured read taints too.
+  const auto* reads = package.composition() ? package.composition()->reads() : nullptr;
+  std::vector<std::uint32_t> stack(outputs.begin(), outputs.end());
+  std::vector<char> seen(graph.nodes.size(), 0);
+  while (!stack.empty()) {
+    const std::uint32_t x = stack.back();
+    stack.pop_back();
+    if (x >= graph.nodes.size() || seen[x]) continue;
+    seen[x] = 1;
+    const ExprNode& n = graph.nodes[x];
+    if (n.op == ExprOp::Time) return true;
+    if (n.op == ExprOp::Read) {  // a capture is fixed over the clip; a live read as what it reads
+      const bool captured = reads && n.index < reads->size() && reads->Get(n.index)->captured();
+      if (!captured && x < facts.size() && facts[x].has_time) return true;
+      continue;
+    }
+    if (n.op == ExprOp::Param && (n.index == 0 || n.index == components + 1)) return true;
+    for (std::uint32_t o : n.operands()) stack.push_back(o);
+  }
+  return false;
 }
 
 std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage& pkg, const Graph& graph,
@@ -296,10 +332,14 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
                                                             {}};
   }
   const auto* reads = comp ? comp->reads() : nullptr;
-  if (reads == nullptr || reads->size() == 0) {  // node by node, as without reads
+  bool warps = false;  // a Geometry track: its warps capture a part of the scene (captures.h)
+  if (const auto* tracks = comp ? comp->tracks() : nullptr)
+    for (const S::Track* tr : *tracks) warps = warps || tr->property() == S::PropertyId::Geometry;
+  if ((reads == nullptr || reads->size() == 0) && !warps) {  // node by node, as without reads
     out.order = std::move(natural);
     return out;
   }
+  const std::uint32_t read_count = reads ? reads->size() : 0;
 
   // The live reads of each step's expressions.
   const Roots roots(*comp);
@@ -322,8 +362,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   auto paint = [](std::uint32_t node) { return std::size_t(node) * kStepsPerNode + kProps + 1; };
   auto geometry = [](std::uint32_t node) { return std::size_t(node) * kStepsPerNode + kProps + 2; };
   std::vector<std::vector<std::uint32_t>> deps(steps);
-  std::vector<std::vector<std::size_t>> read_deps(reads->size());
-  for (std::uint32_t r = 0; r < reads->size(); ++r) {
+  std::vector<std::vector<std::size_t>> read_deps(read_count);
+  for (std::uint32_t r = 0; r < read_count; ++r) {
     const S::Read& e = *reads->Get(r);
     switch (e.channel()) {
       case S::ReadChannel::Property: read_deps[r] = {prop(e.node(), e.property())}; break;
@@ -369,15 +409,25 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     if (pending[s] == 0) ready.push(std::uint32_t(s));
   std::vector<char> done(steps, 0);
   out.order.reserve(steps);
+  out.position.assign(steps, 0);
   while (!ready.empty()) {
     const std::uint32_t s = ready.top();
     ready.pop();
     done[s] = 1;
+    out.position[s] = std::uint32_t(out.order.size());
     out.order.push_back(natural[s]);
     for (std::uint32_t u : users[s])
       if (--pending[u] == 0) ready.push(u);
   }
-  if (out.order.size() == steps) return out;
+  if (out.order.size() == steps) {
+    out.waits.resize(steps);
+    for (std::size_t s = 0; s < steps; ++s)
+      for (std::uint32_t dep : deps[s]) out.waits[out.position[s]].push_back(out.position[dep]);
+    out.read_steps.resize(read_count);
+    for (std::uint32_t r = 0; r < read_count; ++r)
+      for (std::size_t dep : read_deps[r]) out.read_steps[r].push_back(out.position[dep]);
+    return out;
+  }
 
   // A cycle: walk waiting dependencies from a waiting step until one repeats.
   std::uint32_t s = 0;
@@ -409,6 +459,90 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     diag.line = p->line();
   }
   return std::nullopt;
+}
+
+std::optional<NodeReach> NodeReach::of(const S::ScenePackage& pkg, ir::Diagnostics& d) {
+  NodeReach out;
+  const S::Composition* comp = pkg.composition();
+  if (comp == nullptr) return out;
+  const std::uint32_t count = comp->nodes() ? comp->nodes()->size() : 0;
+  for (std::uint32_t i = 0; i < count; ++i) out.parent_.push_back(comp->nodes()->Get(i)->parent());
+  // The checks the build runs before read_graph (check_captures): the expressions,
+  // the read entries and Read leaves, and parent order.
+  const Graph graph = from_schema(comp->expr());
+  std::string error;
+  const std::vector<NodeFacts> facts = validate(graph, pkg.runtime_inputs() ? pkg.runtime_inputs()->size() : 0, error);
+  if (facts.empty() && !graph.nodes.empty()) {
+    d.add(ir::code("PACKAGE_INVALID"), error);
+    return std::nullopt;
+  }
+  if (!facts_through_reads(pkg, graph, facts, d)) return std::nullopt;
+  const auto* reads = comp->reads();
+  if (!reads || reads->size() == 0) return out;  // nothing targets anything: queries follow parents
+  if (!read_graph(pkg, graph, d)) return std::nullopt;
+  // Each node's read targets, its expressions walked with one stamp array for the
+  // whole pass (a node stamped for this node is seen), so nothing is cleared per node.
+  const Roots roots(*comp);
+  const auto children = children_of(*comp);
+  out.targets_.resize(count);
+  std::vector<std::uint32_t> stamp(graph.nodes.size(), 0), stack;
+  for (std::uint32_t m = 0; m < count; ++m) {
+    const std::uint32_t mark = m + 1;
+    stack = roots.of_geometry(m);
+    for (std::uint32_t k = 0; k < kProps; ++k) {
+      const auto& rs = roots.of(m, S::PropertyId(k));
+      stack.insert(stack.end(), rs.begin(), rs.end());
+    }
+    auto& t = out.targets_[m];
+    while (!stack.empty()) {
+      const std::uint32_t x = stack.back();
+      stack.pop_back();
+      if (x >= graph.nodes.size() || stamp[x] == mark) continue;
+      stamp[x] = mark;
+      const ExprNode& n = graph.nodes[x];
+      if (n.op == ExprOp::Read) {  // in range: facts_through_reads
+        const S::Read& e = *reads->Get(n.index);
+        if (e.channel() == S::ReadChannel::AnchorBox || e.channel() == S::ReadChannel::PointsBox)
+          subtree(e.node(), children, t);
+        else
+          t.push_back(e.node());
+      }
+      for (std::uint32_t o : n.operands()) stack.push_back(o);
+    }
+    std::sort(t.begin(), t.end());
+    t.erase(std::unique(t.begin(), t.end()), t.end());
+  }
+  return out;
+}
+
+std::optional<std::vector<std::uint32_t>> NodeReach::reached(std::uint32_t node, ir::Diagnostics& d) const {
+  if (node >= parent_.size()) {
+    d.add(ir::code("PACKAGE_INVALID"),
+          "node " + std::to_string(node) + " does not exist (" + std::to_string(parent_.size()) + " nodes)");
+    return std::nullopt;
+  }
+  std::vector<std::uint32_t> out;
+  if (targets_.empty()) {  // no reads: the ancestors
+    for (std::int32_t p = parent_[node]; p >= 0; p = parent_[std::uint32_t(p)]) out.push_back(std::uint32_t(p));
+    std::sort(out.begin(), out.end());
+    return out;
+  }
+  std::unordered_set<std::uint32_t> seen{node};  // what this query visits, no more
+  std::vector<std::uint32_t> queue{node};
+  auto visit = [&](std::uint32_t m) {
+    if (seen.insert(m).second) {
+      queue.push_back(m);
+      out.push_back(m);
+    }
+  };
+  while (!queue.empty()) {
+    const std::uint32_t m = queue.back();
+    queue.pop_back();
+    if (parent_[m] >= 0) visit(std::uint32_t(parent_[m]));
+    for (std::uint32_t x : targets_[m]) visit(x);
+  }
+  std::sort(out.begin(), out.end());
+  return out;
 }
 
 std::array<double, 6> subtree_box(std::uint32_t node, bool anchors, const EvaluatedScene& scene,

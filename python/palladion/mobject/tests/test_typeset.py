@@ -151,10 +151,13 @@ def test_a_failed_measurement_is_asked_again_and_then_centres() -> None:
 def test_a_container_item_taken_out_is_centred_beneath_its_edits(boxes) -> None:
     eq = MathTex("a+b")
     row = Flex(eq)
-    eq.scale(2, about_point=ORIGIN).shift(RIGHT)  # edits while the layout places it: not centred
+    eq.shift(RIGHT)  # an offset from its slot, while the layout places it: not centred
+    with pytest.raises(TypeError, match="finished container"):
+        eq.scale(2, about_point=ORIGIN)  # a point on screen, against a slot not placed yet (V8)
     row.remove(eq)
     assert np.allclose(eq.get_center(), RIGHT)  # as if centred when made, as Manim does
-    assert eq.width == pytest.approx(4 * eq.node.style.font_size)
+    eq.scale(2, about_point=RIGHT)
+    assert eq.width == pytest.approx(4 * eq.node.style.font_size) and np.allclose(eq.get_center(), RIGHT)
 
 
 def test_a_provider_answers_one_method_per_question() -> None:

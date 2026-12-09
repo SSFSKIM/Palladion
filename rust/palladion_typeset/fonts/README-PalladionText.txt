@@ -31,7 +31,12 @@ Changes (the only ones; make_palladion_text.py makes them reproducibly):
      -BoldItalic, file names PalladionText-*.otf (name table records 1-6,
      16-18, on both platforms, and the CFF names). The copyright notice (name
      record 0) is unchanged; no other record names Latin Modern.
-Glyph outlines, metrics and every other table are untouched.
+  3. The middle dot (U+00B7, periodcentered) advances 278 thousandths of an
+     em in every face, cmr10's period, where Latin Modern gives it a figure's
+     width (778 to 894); its outline moves left by a whole number of units so
+     that its ink is centred in the new advance, and its charstring is written
+     again without hints. The bullet (U+2022) is unchanged.
+Every other glyph outline, metric and table is untouched.
 
 The kerns are read from Computer Modern's TFM files, which Knuth distributes
 under his terms (CTAN's "knuth" licence): they may be freely used and copied

@@ -47,7 +47,15 @@ fr::CpuFrame render(rhi::Device& dev, const w3d::Workload& w, uint32_t frame, st
     return it == res->end() ? std::span<const uint8_t>() : std::span<const uint8_t>(it->second);
   };
   in.entity = true;
-  return r.read(r.render(in));
+  // Metal reports a GPU error only when its feedback is drained (errorCount, device_mtl.mm), so each
+  // render and read is looked after, by the frame and variant (the caller's SCOPED_TRACE).
+  uint32_t seen = dev.errorCount();
+  const fr::FrameOutput out = r.render(in);
+  EXPECT_EQ(dev.errorCount(), seen) << "device error(s) new after the render";
+  seen = dev.errorCount();
+  fr::CpuFrame f = r.read(out);
+  EXPECT_EQ(dev.errorCount(), seen) << "device error(s) new after the read";
+  return f;
 }
 
 }  // namespace
@@ -63,12 +71,22 @@ TEST(W3dGpu, DerivedMatchesOracleAndTheVariantsAgree) {
   o.frames = 40;
   const w3d::Workload w(o);
   for (uint32_t f : {0u, 37u}) {
-    const fr::CpuFrame a = render(*dev, w, f, palladion::render::tier1::kAbufPxCs);
-    const fr::CpuFrame b = render(*oracle, w, f, palladion::render::tier1::kAbufPxCs);
+    const std::string frame = "frame " + std::to_string(f);
+    const fr::CpuFrame a = [&] {
+      SCOPED_TRACE(frame + ", abuf_px_cs");
+      return render(*dev, w, f, palladion::render::tier1::kAbufPxCs);
+    }();
+    const fr::CpuFrame b = [&] {
+      SCOPED_TRACE(frame + ", abuf_px_cs, oracle mode");
+      return render(*oracle, w, f, palladion::render::tier1::kAbufPxCs);
+    }();
     EXPECT_EQ(a.rgba8, b.rgba8) << "frame " << f << ": derived against oracle";
     EXPECT_EQ(a.entity, b.entity) << "frame " << f;
     if (host_backend() != rhi::Backend::Metal) continue;
-    const fr::CpuFrame t = render(*dev, w, f, palladion::render::tier1::kTile);
+    const fr::CpuFrame t = [&] {
+      SCOPED_TRACE(frame + ", tile");
+      return render(*dev, w, f, palladion::render::tier1::kTile);
+    }();
     int most = 0;
     for (size_t i = 0; i < a.rgba8.size(); ++i) most = std::max(most, std::abs(int(a.rgba8[i]) - int(t.rgba8[i])));
     EXPECT_LE(most, 1) << "frame " << f << ": tile against abuf_px_cs";
