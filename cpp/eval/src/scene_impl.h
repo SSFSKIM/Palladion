@@ -161,6 +161,10 @@ struct NodePrep {
   GlyphPrep glyph_prep;
 
   S::FillRule fill_rule = S::FillRule::NonZero;
+  // A Path2D's stroke style (package.fbs Path2D); every other 2D draw strokes with the defaults.
+  S::LineJoin join = S::LineJoin::Miter;
+  S::LineCap cap = S::LineCap::Butt;
+  double miter_limit = 4.0;
   bool double_sided = false;
   S::Projection projection = S::Projection::Perspective;
   S::LightKind light = S::LightKind::Directional;

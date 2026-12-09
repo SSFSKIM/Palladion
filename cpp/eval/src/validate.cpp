@@ -1,6 +1,8 @@
 #include "palladion/eval/validate.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <limits>
 #include <optional>
 #include <string_view>
@@ -329,9 +331,25 @@ bool refuse_v1_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     const std::string node = "node " + std::to_string(i);
     if (p.source_type() == schema::PathSource::ExprPath)
       ok = unimplemented(d, node + ": an ExprPath is not evaluated yet (C3 V1, M4)") && ok;
-    if (p.join() != schema::LineJoin::Miter || p.cap() != schema::LineCap::Butt || p.miter_limit() != 4.0)
-      ok = unimplemented(d, node + ": a Path2D's join, cap and miter limit other than Miter, Butt and 4 are not "
-                                   "evaluated yet (C3 V1, M4)") && ok;
+  });
+  return ok;
+}
+
+/// A Path2D's miter limit is finite and at least 1, Cairo's and SVG's range (below 1
+/// means nothing there). Its join and cap are enums, walked at load (reflect.cpp).
+bool check_stroke_styles(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  bool ok = true;
+  each_path(pkg, [&](std::uint32_t i, const schema::Path2D& p) {
+    const double limit = p.miter_limit();
+    if (std::isfinite(limit) && limit >= 1) return;
+    char value[32];
+    std::snprintf(value, sizeof value, "%g", limit);
+    ir::Diagnostic& x = d.add(ir::code("PACKAGE_INVALID"), "node " + std::to_string(i) + ": a Path2D's miter_limit is " +
+                                                               value + "; it is finite and >= 1");
+    Context ctx;
+    ctx.node = i;
+    locate(x, pkg, ctx);
+    ok = false;
   });
   return ok;
 }
@@ -399,6 +417,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   if (comp == nullptr) return true;
   // C3's members not evaluated yet: each refused by name (validate.h).
   bool members = refuse_v1_members(pkg, diagnostics);
+  members = check_stroke_styles(pkg, diagnostics) && members;
   members = check_path_ops(pkg, diagnostics) && members;
   members = check_morphs(pkg, diagnostics) && members;
   members = check_glyph_nodes(pkg, diagnostics) && members;
