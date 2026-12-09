@@ -19,9 +19,10 @@
 // segment is drawn open: its Close stays a line back to its first point, so the run
 // after its last gap continues through it into the run that starts there; runs
 // between two gaps stay apart (frame_snapshot.cpp). (A fill closes each run as it
-// closes any open subpath, cpp/curve's flatten.) When the subpath's own first point
-// is not finite there is no point to draw back to, and the surviving run is closed on
-// itself.
+// closes any open subpath, cpp/curve's flatten.) Where a subpath's first point is
+// itself not finite, its Close is among the segments left out and every run stays
+// open; after that Close the pen is at the same point, so a segment drawn next without
+// a MoveTo is left out too, and the subpath it begins starts there.
 #pragma once
 #include <cstdint>
 #include <functional>
