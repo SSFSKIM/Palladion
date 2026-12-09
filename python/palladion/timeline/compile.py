@@ -152,6 +152,7 @@ class Compiler(PresenceMixin):
         self.touched: dict[int, tuple] = {}  # node id -> (node, the animation that writes it)
         self.turners: dict[int, list] = {}  # node id -> the animations that turn it
         self.stretchers: dict[int, list] = {}  # node id -> (node, animation) that stretch it unevenly
+        self.scene_turners: dict[int, list] = {}  # node id -> the animations that turn it from the scene's coordinates
         self.extra_exprs: list = []  # expressions of the clips written, for the trackers they read
         if root is None:  # a still scene: what it reads must still be on it
             self.trackers()
@@ -561,7 +562,7 @@ class Compiler(PresenceMixin):
         where it suspends a followed property."""
         node = c.node
         self._touch(node)
-        self._wrote(node, c.prop, c.stretches)
+        self._wrote(node, c.prop, c.stretches, c.from_scene)
         release = self.released(node, c.prop, interval)
         if release is None:
             return
@@ -607,7 +608,7 @@ class Compiler(PresenceMixin):
     def _touch(self, node: Node) -> None:
         self.touched.setdefault(id(node), (node, self.current))
 
-    def _wrote(self, node: Node, prop: str, stretches: bool = False) -> None:
+    def _wrote(self, node: Node, prop: str, stretches: bool = False, from_scene: bool = False) -> None:
         """Who turns a node and who stretches it: a stretch along the scene's axes of a node
         another animation turns is a shear, which its transform cannot hold."""
         self.writers.setdefault((id(node), prop), []).append(self.current)
@@ -615,6 +616,8 @@ class Compiler(PresenceMixin):
             self.turners.setdefault(id(node), []).append(self.current)
         if stretches:
             self.stretchers.setdefault(id(node), []).append((node, self.current))
+        if from_scene:
+            self.scene_turners.setdefault(id(node), []).append(self.current)
 
     def _check_stretches(self) -> None:
         """Refuses an uneven stretch of a node another animation turns, unless the stretch
@@ -633,12 +636,13 @@ class Compiler(PresenceMixin):
         self._check_member_turns()
 
     def _check_member_turns(self) -> None:
-        """Refuses a member's turn while a node it is drawn inside is stretched unevenly, and
-        a member's uneven stretch while one is turned, unless the member's change is proved
-        to come first: its map is taken into that node's frame as it stands at its start,
-        where it is the same map only while the frame does not turn or stretch the plane
-        unevenly (`lowering._member_changes`). After it, the owner carries it as Manim's
-        points are carried."""
+        """Refuses a member's turn taken from the scene's coordinates (`Change.from_scene`)
+        while a node it is drawn inside is stretched unevenly, and a member's uneven stretch
+        while one is turned, unless the member's change is proved to come first: its map is
+        taken into that node's frame as it stands at its start, where it is the same map only
+        while the frame does not turn or stretch the plane unevenly
+        (`lowering._member_changes`). After it, the owner carries it as Manim's points are
+        carried. A clip of a member's own angle asks nothing of the scene's coordinates."""
         from palladion.mobject.lowering import _chain
 
         def refuse(inner, node, outer, owner, what):
@@ -648,7 +652,7 @@ class Compiler(PresenceMixin):
                 "change is a shear, which its node cannot hold. Change the member first in a Sequential, or animate "
                 "the owner")
 
-        for nid, turns in self.turners.items():
+        for nid, turns in self.scene_turners.items():
             node = self.touched[nid][0]
             for owner in _chain(node):
                 for _, s in self.stretchers.get(id(owner), ()):
@@ -728,7 +732,7 @@ class Compiler(PresenceMixin):
             for c in a.changes():
                 # it ends on its finish, not on the last sample of the group's clock
                 self.change(Change(c.node, c.prop, g.member_value(k, span, c), finish=_finish_of(c),
-                                   stretches=c.stretches), iv)
+                                   stretches=c.stretches, from_scene=c.from_scene), iv)
         self.current = None
 
 

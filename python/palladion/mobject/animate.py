@@ -39,6 +39,7 @@ from __future__ import annotations
 
 
 import copy
+import itertools
 
 import numpy as np
 
@@ -51,6 +52,11 @@ from .frame import add, affine_vector
 from .lowering import _composed, _from_current, _placement_changes, _toward
 from .style import STROKE_WIDTH_UNIT, _one_value, _paint_color
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
+
+# The order of a chain's edits across its views: each recorded operation ends with the next
+# number, so a member's edit is placed after the owner's edits written before it
+# (`lowering._in_start_frame`). Compared only between the views of one chain.
+_SEQ = itertools.count()
 
 # Manim's methods that change a collection's members or their order.
 FAMILY_METHODS = ("add", "insert", "remove", "add_to_back", "sort", "invert", "shuffle", "submobjects")
@@ -696,7 +702,7 @@ class _View:
         return func, L, about
 
     def _shift_own(self, v) -> None:
-        self._ops.append(("shift", as_point(v, "shift")))
+        self._ops.append(("shift", as_point(v, "shift"), next(_SEQ)))
 
     def _affine_own(self, func, L, about) -> None:
         if L is None:
@@ -711,14 +717,14 @@ class _View:
                 raise NotImplementedError(f"{_caller_name()} under `.animate` maps {self._real!r} by a length read "
                                           "at the start, other than along the axes: write it as an animation of its "
                                           "own")
-            self._ops.append(("affine", L, about, None))
+            self._ops.append(("affine", L, about, None, next(_SEQ)))
             _composed(self)
             return
         L = L.astype(float)
         if turn is None and np.any(np.abs(L - np.diag(np.diag(L))) > _TOL):
             raise NotImplementedError(f"{_caller_name()} under `.animate` is a linear map that is neither a turn nor "
                                       "a scale along the axes (a shear): write it as ApplyMatrix (a warp, C3 AD8)")
-        self._ops.append(("affine", L, about, turn))
+        self._ops.append(("affine", L, about, turn, next(_SEQ)))
         if turn is not None:
             self._turned = True
         _composed(self)  # refused at the author's line if a node's transform cannot follow

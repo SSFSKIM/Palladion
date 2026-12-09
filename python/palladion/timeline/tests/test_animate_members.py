@@ -384,3 +384,92 @@ def _keys(pld_ir) -> list[dict]:
     out = subprocess.run([pld_ir.exe, "keys", str(pld_ir.tmp / "scene.pldn")], capture_output=True, text=True,
                          check=True)
     return [json.loads(line) for line in out.stdout.splitlines() if line.strip()]
+
+
+# -- a review's cases (5c3ab3ca..bb5ba7e1) -----------------------------------------------------------
+class Pair(Box):
+    def grow_then_nudge(self):
+        self.scale(2, about_point=C.ORIGIN)
+        self.submobjects[0].shift(C.RIGHT)
+        return self
+
+    def nudge_then_grow(self):
+        self.submobjects[0].shift(C.RIGHT)
+        self.scale(2, about_point=C.ORIGIN)
+        return self
+
+    def stretch_then_turn(self):
+        self.stretch(2, 0, about_point=C.ORIGIN)
+        self.submobjects[0].rotate(0.3, about_point=C.ORIGIN)
+        return self
+
+    def turn_then_stretch(self):
+        self.rotate(0.3, about_point=C.ORIGIN)
+        self.submobjects[0].stretch(2, 0, about_point=C.ORIGIN)
+        return self
+
+
+@pytest.mark.parametrize("order", ["grow_then_nudge", "nudge_then_grow"])
+def test_an_owners_and_a_members_edits_in_one_chain_keep_their_order(order) -> None:
+    """Manim edits the points in the order written: a member's move after its owner's
+    scale is not scaled by it."""
+    a = square()
+    box = Pair(a)
+    r = run([box], [box, a], getattr(box.animate(rate_func=linear), order)())
+    S = r.points(a, 0)
+    end = 2 * S + C.RIGHT if order == "grow_then_nudge" else 2 * (S + C.RIGHT)
+    np.testing.assert_allclose(r.points(a, 30), end, atol=1e-9)
+
+
+@pytest.mark.parametrize("order, match", [("stretch_then_turn", "turns"), ("turn_then_stretch", "stretches")])
+def test_a_members_edit_its_owners_earlier_edit_makes_a_shear_of_is_refused(order, match) -> None:
+    a = square()
+    box = Pair(a)
+    with pytest.raises(NotImplementedError, match=rf"{match} .* after its owner .* in the same chain"):
+        getattr(box.animate, order)()
+
+
+def test_a_local_turn_of_a_member_beside_an_owners_stretch_compiles() -> None:
+    """A clip that writes a member's own angle asks nothing of the scene's coordinates."""
+    class LocalTurn(TL.Animation):
+        def changes(self):
+            return [TL.Change(self.mobjects[0].node, "angle", lambda p, cur: (cur[0] + 0.3 * p,))]
+
+    a = square()
+    box = Box(a)
+    s = _scene(box)
+    s.timeline = TL.Sequential(box.animate.stretch(2.0, 0), LocalTurn(a))
+    s.to_wire()
+
+
+@pytest.mark.parametrize("where", ["a member", "on the scene"])
+def test_a_depth_stretch_of_a_node_tilted_by_itself_is_refused(where) -> None:
+    inner = Box(square())
+    inner.rotate(math.pi / 2, axis=C.RIGHT)
+    top = Box(inner) if where == "a member" else inner
+    s = _scene(top)
+    s.timeline = inner.animate.stretch(2.0, 2, about_point=C.ORIGIN)
+    with pytest.raises(NotImplementedError, match="whose node is turned"):
+        s.to_wire()
+
+
+def test_a_member_turns_under_an_owner_scaled_by_one_expression() -> None:
+    from palladion import expr as X
+
+    a = square()
+    box = Box(a)
+    k = 1 + X.time()
+    box.node.scale = (k, k, k)
+    s = _scene(box)
+    s.timeline = a.animate.rotate(0.3)
+    s.to_wire()
+
+
+def test_an_owners_tiny_uneven_scale_is_uneven() -> None:
+    a = square()
+    box = Box(a)
+    box.node.scale = (1e-13, 2e-13, 1.0)
+    s = _scene(box)
+    s.timeline = a.animate.rotate(0.3)
+    with pytest.raises(NotImplementedError, match="stretched unevenly"):
+        s.to_wire()

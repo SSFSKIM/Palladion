@@ -179,7 +179,7 @@ class AnimationGroup(Animation):
             for k, c in ws:
                 self._holds(k, c)
             out.append(Change(node, prop, self._composed(ws), finish=_finish_of(ws[-1][1]),
-                              stretches=any(c.stretches for _, c in ws)))
+                              stretches=any(c.stretches for _, c in ws), from_scene=any(c.from_scene for _, c in ws)))
         return out
 
     def _turns_after_stretch(self, writers: dict) -> None:
