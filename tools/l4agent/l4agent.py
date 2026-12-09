@@ -312,7 +312,7 @@ def sweep_holds(paths: Paths, now: float) -> None:
         return
     for f in paths.holds.glob("*.json"):
         h = load_hold(f, paths.max_hold_s)
-        if not h or h["until"] <= now:
+        if not h or not (h["until"] > now):  # NaN included: it is no hold, so it goes
             try:
                 f.unlink()
             except OSError:

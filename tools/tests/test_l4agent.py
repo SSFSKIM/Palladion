@@ -637,3 +637,13 @@ def test_the_hold_ceiling_runs_from_when_the_file_was_written_whoever_wrote_it(b
     [h] = l4agent.holds(box.paths, T0 + 360)
     assert h["until"] == T0 + 300 + ceiling
     assert l4agent.holds(box.paths, T0 + 300 + ceiling) == []
+
+
+def test_a_hold_without_a_real_expiry_neither_keeps_the_machine_up_nor_lingers(box):
+    box.paths.holds.mkdir(parents=True)
+    f = box.paths.holds / "20261209-070000-nan.json"
+    f.write_text('{"until": NaN, "reason": "a writer that wrote NaN"}')  # Python's json reads it as a float
+    os.utime(f, (T0, T0))
+    assert l4agent.holds(box.paths, T0) == []
+    l4agent.sweep_holds(box.paths, T0)
+    assert not f.exists()
