@@ -20,10 +20,22 @@
 // along the chord it falls is exact to the spacing of doubles at the chord's world ends
 // (2^-52 of the coordinate). While the ends lie within about 1e18 units of the box's
 // centre, that spacing stays under the box's margin over the frame (about 1,020 units),
-// so the part of the chord in the frame is covered exactly. Everywhere, for any finite
-// input, every point the clip writes is finite and lies in the closed box (world
-// coordinates, to the rounding of the matrix product); beyond the domain a chord may be
-// drawn or dropped where the doubles of its ends put it.
+// so the part of the chord in the frame is covered exactly. A chord whose local ends
+// differ by more than a double holds is not drawn. Everywhere, for any finite input,
+// every point the clip writes is finite and lies in the closed box (world coordinates,
+// to the rounding of the matrix product); beyond the domain a chord may be drawn or
+// dropped where the doubles of its ends put it.
+//
+// Displacement: a cut's exact image lies within 4 units of the edge it is cut on,
+// measured along that edge's axis k, where a unit at local point (x, y) is the spacing
+// of doubles at max(|x|, |y|) times |w_k| + |w_(4+k)|, plus the spacing of doubles at
+// |w_k x| + |w_(4+k) y| + |w_(12+k)| (the local doubles' spacing through the matrix, and
+// the image's own rounding). Measured along the edge's axis because along the chord a
+// grazing crossing is ill-conditioned. Nothing in view is dropped: the part of the exact
+// chord in the box, less 5 such units and twice the rounding of its ends' images (where
+// the clip's decisions, taken on those images, can put the chord) on every side, lies
+// within what is written; the box's edge is 128 frames out of view (curve_clip_test's
+// sweep states both on every input).
 //
 // What the clip reads is the node's world matrix, the polyline as displayed (the cached
 // sampling, or its warp at this time) with its local bounds, and the half extents (from
@@ -61,12 +73,17 @@ namespace palladion::eval {
 /// is taken as the 8-unit-high frame the evaluator's curve tolerance falls back to.
 std::array<double, 2> curve_clip_half_extents(const std::array<double, 2>& frame_size);
 
+/// What a clip did, for tests: the most Cohen–Sutherland rounds any segment took.
+struct CurveClipStats {
+  int max_rounds = 0;
+};
+
 /// `path` cut to the box. `local_bounds` are `path`'s bounds (held with it): when
 /// their corners lie in the box through `world`, `path` itself is returned. An
 /// incomplete path (PLOT_UNRESOLVED) is returned as it is: the clip never makes one
 /// drawable. A run that leaves the box and comes back becomes two runs.
 std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const EvaluatedPath>& path,
                                                 const Bounds& local_bounds, const Mat4& world,
-                                                const std::array<double, 2>& half);
+                                                const std::array<double, 2>& half, CurveClipStats* stats = nullptr);
 
 }  // namespace palladion::eval

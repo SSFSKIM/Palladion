@@ -6,6 +6,8 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <cstdio>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -290,15 +292,134 @@ TEST(CurveClip, ADecisionIsAComparisonOfWorldCoordinates) {
   }
 }
 
-/// The adversarial sweep: every chord between points of a set of world coordinates,
-/// through several matrices. For each: (i) what is written is finite and in the box (as
-/// the clip computes world images: x' = w0 x + w4 y + w12 in binary64, no slack);
+// ---- the widened sweep (fix wave 4) ---------------------------------------------------
+
+/// A double-double: hi + lo, about 106 bits. The sweep's reference arithmetic: exact
+/// images of local doubles (each product split by a fused multiply-add) and the exact
+/// crossing parameters of a chord with a box, far below the bound they check.
+struct DD {
+  double hi = 0, lo = 0;
+};
+DD two_sum(double a, double b) {
+  const double s = a + b, bb = s - a;
+  return {s, (a - (s - bb)) + (b - bb)};
+}
+DD norm(double hi, double lo) { return two_sum(hi, lo); }
+DD add(DD a, DD b) {
+  const DD s = two_sum(a.hi, b.hi);
+  return norm(s.hi, s.lo + a.lo + b.lo);
+}
+double value_of(DD a) { return a.hi + a.lo; }
+DD neg(DD a) { return {-a.hi, -a.lo}; }
+DD sub(DD a, DD b) { return add(a, neg(b)); }
+DD mul(DD a, double b) {
+  const double p = a.hi * b;
+  return norm(p, std::fma(a.hi, b, -p) + a.lo * b);
+}
+DD div(DD a, DD b) {
+  const double q1 = a.hi / b.hi;
+  const DD r = sub(a, add(mul(DD{b.hi, 0}, q1), mul(DD{b.lo, 0}, q1)));
+  return norm(q1, r.hi / b.hi);
+}
+bool less(DD a, DD b) { return value_of(sub(a, b)) < 0; }
+DD prod(double a, double b) {
+  const double p = a * b;
+  return {p, std::fma(a, b, -p)};
+}
+/// The exact image (to 2^-104) of local (x, y) on world axis k.
+DD image(const Mat4& m, int k, double x, double y) {
+  return add(add(prod(m[std::size_t(k)], x), prod(m[std::size_t(4 + k)], y)), DD{m[std::size_t(12 + k)], 0});
+}
+
+double spacing_at(double x) {
+  const double a = std::abs(x);
+  return std::nextafter(a, std::numeric_limits<double>::infinity()) - a;
+}
+
+/// The clip's displacement unit on world axis k at local point (x, y): the spacing of the
+/// local doubles there through the matrix's row, plus the spacing of the world doubles
+/// the image is rounded to. The bound the clip states is kBound of these (curve_clip.h).
+double unit(const Mat4& m, int k, double x, double y) {
+  const double a = m[std::size_t(k)], c = m[std::size_t(4 + k)], e = m[std::size_t(12 + k)];
+  return spacing_at(std::max(std::abs(x), std::abs(y))) * (std::abs(a) + std::abs(c)) +
+         spacing_at(std::abs(a * x) + std::abs(c * y) + std::abs(e));
+}
+constexpr double kBound = 4;
+
+/// The parameter of the chord a -> b's exact crossing interval with the box of half
+/// extents `h` (Liang–Barsky in double-double on the exact images), or nothing.
+std::optional<std::array<DD, 2>> visible(const Mat4& m, const std::array<double, 2>& a, const std::array<double, 2>& b,
+                                         const std::array<double, 2>& h) {
+  if (!(h[0] > 0 && h[1] > 0)) return std::nullopt;  // a margin wider than the box: nothing to cover
+  DD t_in{0, 0}, t_out{1, 0};
+  for (int k = 0; k < 2; ++k) {
+    const DD ia = image(m, k, a[0], a[1]), ib = image(m, k, b[0], b[1]);
+    const DD d = sub(ib, ia);
+    const DD lo{-h[std::size_t(k)], 0}, hi{h[std::size_t(k)], 0};
+    if (value_of(d) == 0) {
+      if (less(ia, lo) || less(hi, ia)) return std::nullopt;
+      continue;
+    }
+    DD t1 = div(sub(lo, ia), d), t2 = div(sub(hi, ia), d);
+    if (less(t2, t1)) std::swap(t1, t2);
+    if (less(t_in, t1)) t_in = t1;
+    if (less(t2, t_out)) t_out = t2;
+  }
+  if (!less(t_in, t_out)) return std::nullopt;
+  return std::array<DD, 2>{t_in, t_out};
+}
+
+/// The parameter of local point p along a -> b, by the coordinate the chord moves most in.
+DD parameter(const std::array<double, 2>& a, const std::array<double, 2>& b, const std::array<double, 2>& p) {
+  const int j = std::abs(b[1] - a[1]) > std::abs(b[0] - a[0]) ? 1 : 0;
+  return div(two_sum(p[std::size_t(j)], -a[std::size_t(j)]), two_sum(b[std::size_t(j)], -a[std::size_t(j)]));
+}
+
+TEST(CurveClip, AStepThatLeavesTheImageUnmovedStillReachesTheEdge) {
+  // W1: a shear (world x = x - y, y = x - 5y + 40000) under which the chord from local
+  // (10000, 10000) to (15000, 11000) images exactly (0, 0) -> (4000, 0). A step of both
+  // local coordinates by one double leaves x - y where it was; the repair moves along
+  // the chord, so the piece in the box runs to the edge at x = half.
+  const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8});
+  Mat4 m = kIdentity;
+  m[0] = 1, m[4] = -1, m[1] = 1, m[5] = -5, m[13] = 40000;
+  const auto p = polyline({{V::MoveTo, {10000, 10000}}, {V::LineTo, {15000, 11000}}});
+  CurveClipStats stats;
+  const auto out = clip_curve(p, bounds_of(*p), m, half, &stats);
+  ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo}));
+  EXPECT_EQ(out->points[0], 10000);
+  EXPECT_EQ(out->points[1], 10000);
+  const double x = value_of(image(m, 0, out->points[2], out->points[3]));
+  EXPECT_LE(x, half[0]);
+  EXPECT_LE(half[0] - x, kBound * unit(m, 0, out->points[2], out->points[3]));
+}
+
+TEST(CurveClip, EndsFartherApartThanADoubleHoldsAreNotDrawn) {
+  // W2: local (-1e308, 0) -> (1e308, 0) under x' = 1e-304 x images (-10000, 0) ->
+  // (10000, 0), but the ends' difference is not a double: nothing of it is written (the
+  // domain's clause, curve_clip.h), and nothing that is not a number is.
+  const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8});
+  Mat4 m = kIdentity;
+  m[0] = 1e-304;
+  const auto p = polyline({{V::MoveTo, {-1e308, 0}}, {V::LineTo, {1e308, 0}}, {V::LineTo, {1e308, 10}}});
+  const auto out = clip_curve(p, bounds_of(*p), m, half);
+  EXPECT_TRUE(out->verbs.empty());
+}
+
+/// The adversarial sweep: every chord, equal ends included, between local points whose
+/// images are (near) a set of world coordinates, through twenty matrices: diagonal ones,
+/// rotations (45 degrees, and 0.3 rad), the shear above, a reflection, a rotation with
+/// unequal scales; each new one also scaled by 1000 and under a far translation undone
+/// by a local offset. Local points through the full affine inverse. On every input:
+/// (i) what is written is finite and in the box as the clip computes images (no slack);
 /// (ii) on the original chord; (iii) nothing where both ends lie beyond one edge;
-/// (iv) where the truth is a comparison (an end in the box, an axis-parallel chord), the
-/// chord's part in the frame is covered.
+/// (iv) displacement: every written point that is not an original end images, exactly,
+/// within kBound units of an edge (`unit`); (v) nothing in view dropped: the part of the
+/// exact chord in the box shrunk by kBound + 1 units, and by twice the rounding of its
+/// ends' images (where the clip's decisions can put it), lies within what is written;
+/// (vi) the round cap is never reached.
 TEST(CurveClip, TheSweepHoldsEveryProperty) {
   const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8});
-  const std::array<double, 2> frame = {4.0 * 16 / 9, 4.0};
   std::vector<double> xs = {0, 1, half[0], std::nextafter(half[0], 0.0), std::nextafter(half[0], 1e300), 2 * half[0],
                             1e4, 1e9, 1e15, 6000, 1e20};
   std::vector<double> ys = {0, 1, half[1], std::nextafter(half[1], 0.0), std::nextafter(half[1], 1e300), 2 * half[1],
@@ -308,7 +429,7 @@ TEST(CurveClip, TheSweepHoldsEveryProperty) {
     for (std::size_t k = 1; k < n; ++k) v->push_back(-(*v)[k]);
   }
   struct Case {
-    const char* name;
+    std::string name;
     Mat4 m;
   };
   std::vector<Case> cases;
@@ -326,69 +447,147 @@ TEST(CurveClip, TheSweepHoldsEveryProperty) {
     m[12] = -1e12, m[13] = -1e12;
     cases.push_back({"local offset", m});
   }
+  auto linear = [](double a, double b, double c, double d) {  // x' = a x + c y, y' = b x + d y
+    Mat4 m = kIdentity;
+    m[0] = a, m[1] = b, m[4] = c, m[5] = d;
+    return m;
+  };
+  const double r = std::sqrt(0.5), t = 0.3, f = 1.4, q = 0.4;
+  const std::vector<std::pair<std::string, Mat4>> linears = {
+      {"rotation 45", linear(r, r, -r, r)},
+      {"rotation 0.3", linear(std::cos(t), std::sin(t), -std::sin(t), std::cos(t))},
+      {"shear", linear(1, 1, -1, -5)},
+      {"reflection", linear(std::cos(f), std::sin(f), std::sin(f), -std::cos(f))},
+      {"rotation, unequal scales", linear(3 * std::cos(q), 3 * std::sin(q), -0.2 * std::sin(q), 0.2 * std::cos(q))}};
+  for (const auto& [name, l] : linears) {
+    cases.push_back({name, l});
+    Mat4 s = l;
+    for (int k : {0, 1, 4, 5}) s[std::size_t(k)] *= 1000;
+    cases.push_back({name + " x1000", s});
+    Mat4 o = l;  // a far translation undone by a local offset of (1e12, -7e11)
+    o[12] = -(l[0] * 1e12 + l[4] * -7e11), o[13] = -(l[1] * 1e12 + l[5] * -7e11);
+    cases.push_back({name + ", local offset", o});
+  }
   std::size_t segments = 0;
+  int max_rounds = 0;
+  double worst_displacement = 0;  // in units, over every cut written
   for (const Case& c : cases) {
     const Mat4& m = c.m;
     auto wx = [&](double x, double y) { return m[0] * x + m[4] * y + m[12]; };
     auto wy = [&](double x, double y) { return m[1] * x + m[5] * y + m[13]; };
-    // Local points whose world images are (near) the set's: through the inverse, which
-    // is exact for these matrices but for the scale's division.
+    auto code = [&](double x, double y) {
+      return (!(x >= -half[0]) ? 1 : 0) | (!(x <= half[0]) ? 2 : 0) | (!(y >= -half[1]) ? 4 : 0) |
+             (!(y <= half[1]) ? 8 : 0);
+    };
+    const double det = m[0] * m[5] - m[4] * m[1];
+    auto local = [&](double x, double y) -> std::array<double, 2> {
+      const double u = x - m[12], v = y - m[13];
+      return {(m[5] * u - m[4] * v) / det, (-m[1] * u + m[0] * v) / det};
+    };
+    // The local size of the box's corners: where every cut lies, so the unit of (v)'s shrink.
+    double reach = 0;
+    for (double sx : {-1.0, 1.0})
+      for (double sy : {-1.0, 1.0}) {
+        const auto p = local(sx * half[0], sy * half[1]);
+        reach = std::max({reach, std::abs(p[0]), std::abs(p[1])});
+      }
+    // (v)'s margin, per axis: kBound units and one more (a written point lies off the exact
+    // chord by the rounding of its local doubles, one unit, so the chord's point at its
+    // parameter may lie that much farther in; in the box, |local| is largest at a corner,
+    // |local| being convex), plus where the clip's decisions can put the chord: its ends'
+    // images are rounded, by up to the spacing of doubles at the sum of their terms, and
+    // every point of the chord is placed between them (curve_clip.h's domain).
+    auto shrunk_for = [&](const std::array<double, 2>& a, const std::array<double, 2>& b) {
+      std::array<double, 2> h{};
+      for (int k = 0; k < 2; ++k) {
+        double rounding = 0;
+        for (const auto& e : {a, b})
+          rounding = std::max(rounding, spacing_at(std::abs(m[std::size_t(k)] * e[0]) +
+                                                   std::abs(m[std::size_t(4 + k)] * e[1]) +
+                                                   std::abs(m[std::size_t(12 + k)])));
+        h[std::size_t(k)] = half[std::size_t(k)] - (kBound + 1) * unit(m, k, reach, reach) - 2 * rounding;
+      }
+      return h;
+    };
     std::vector<std::array<double, 2>> pts;
     for (double x : xs)
-      for (double y : ys) pts.push_back({(x - m[12]) / m[0], (y - m[13]) / m[5]});
+      for (double y : ys) pts.push_back(local(x, y));
     for (const auto& a : pts)
       for (const auto& b : pts) {
-        if (a == b) continue;
         ++segments;
         const auto p = polyline({{V::MoveTo, a}, {V::LineTo, b}});
-        const auto out = clip_curve(p, bounds_of(*p), m, half);
-        const double w[4] = {wx(a[0], a[1]), wy(a[0], a[1]), wx(b[0], b[1]), wy(b[0], b[1])};
-        auto code = [&](double x, double y) {
-          return (x < -half[0] ? 1 : x > half[0] ? 2 : 0) | (y < -half[1] ? 4 : y > half[1] ? 8 : 0);
-        };
-        const int c0 = code(w[0], w[1]), c1 = code(w[2], w[3]);
+        CurveClipStats stats;
+        const auto out = clip_curve(p, bounds_of(*p), m, half, &stats);
+        max_rounds = std::max(max_rounds, stats.max_rounds);
+        const int c0 = code(wx(a[0], a[1]), wy(a[0], a[1])), c1 = code(wx(b[0], b[1]), wy(b[0], b[1]));
         auto where = [&] {
-          return std::string(c.name) + " (" + std::to_string(a[0]) + ", " + std::to_string(a[1]) + ") -> (" +
-                 std::to_string(b[0]) + ", " + std::to_string(b[1]) + ")";
+          char s[256];
+          std::snprintf(s, sizeof s, "%s (%.17g, %.17g) -> (%.17g, %.17g)", c.name.c_str(), a[0], a[1], b[0], b[1]);
+          return std::string(s);
         };
-        // (i) finite and in the box, with no slack.
+        const double dx = b[0] - a[0], dy = b[1] - a[1];
+        const double len = std::hypot(dx, dy);
+        const double scale = std::max({std::abs(a[0]), std::abs(a[1]), std::abs(b[0]), std::abs(b[1])});
         for (std::size_t i = 0; i < out->points.size(); i += 2) {
           const double x = out->points[i], y = out->points[i + 1];
+          // (i) finite and in the box, with no slack.
           ASSERT_TRUE(std::isfinite(x) && std::isfinite(y)) << where();
           ASSERT_EQ(code(wx(x, y), wy(x, y)), 0) << where() << " point " << i / 2;
-          // (ii) on the chord: its parameter in [0, 1], off it by no more than the rounding
-          // of a point of this size (16 units in the last place of the largest coordinate).
-          const double dx = b[0] - a[0], dy = b[1] - a[1];
-          const double len = std::hypot(dx, dy);
-          const double t = ((x - a[0]) * dx + (y - a[1]) * dy) / (len * len);
-          ASSERT_GE(t, -1e-12) << where();
-          ASSERT_LE(t, 1 + 1e-12) << where();
-          const double scale = std::max({std::abs(a[0]), std::abs(a[1]), std::abs(b[0]), std::abs(b[1])});
-          ASSERT_LE(std::abs((x - a[0]) * dy - (y - a[1]) * dx) / len, 16 * 0x1p-52 * scale) << where();
+          if (len > 0) {  // (ii) on the chord, to the rounding of a point of this size
+            const double tp = ((x - a[0]) * dx + (y - a[1]) * dy) / (len * len);
+            ASSERT_GE(tp, -1e-12) << where();
+            ASSERT_LE(tp, 1 + 1e-12) << where();
+            ASSERT_LE(std::abs((x - a[0]) * dy - (y - a[1]) * dx) / len, 16 * 0x1p-52 * scale) << where();
+          } else {
+            ASSERT_TRUE(x == a[0] && y == a[1]) << where();
+          }
+          // (iv) a cut lies within kBound units of an edge, its image taken exactly.
+          const std::array<double, 2> pt = {x, y};
+          if (pt == a || pt == b) continue;
+          double nearest = std::numeric_limits<double>::infinity();
+          for (int k = 0; k < 2; ++k) {
+            const double w = value_of(image(m, k, x, y)), h = half[std::size_t(k)];
+            nearest = std::min(nearest, std::min(std::abs(w - h), std::abs(w + h)) / unit(m, k, x, y));
+          }
+          worst_displacement = std::max(worst_displacement, nearest);
+          ASSERT_LE(nearest, kBound) << where() << " point " << i / 2;
         }
         // (iii) no false stroke.
         if (c0 & c1) {
           ASSERT_TRUE(out->verbs.empty()) << where();
           continue;
         }
-        // (iv) nothing visible dropped where the truth is a comparison.
         if (c0 == 0 || c1 == 0) ASSERT_FALSE(out->verbs.empty()) << where();
-        const bool horizontal = w[1] == w[3], vertical = w[0] == w[2];
-        if (!(horizontal || vertical)) continue;
-        const int k = horizontal ? 0 : 1;  // the axis it runs along
-        const double across = horizontal ? w[1] : w[0];
-        if (std::abs(across) > frame[std::size_t(1 - k)]) continue;  // not in the frame
-        const double lo = std::max(std::min(w[k], w[2 + k]), -frame[std::size_t(k)]);
-        const double hi = std::min(std::max(w[k], w[2 + k]), frame[std::size_t(k)]);
-        if (!(lo < hi)) continue;
+        // (v) the exact chord's part in the shrunk box lies within what is written.
+        if (len == 0) continue;
+        const auto shrunk = shrunk_for(a, b);
+        const auto in = visible(m, a, b, shrunk);
+        if (!in) continue;
         ASSERT_EQ(out->verbs.size(), 2u) << where();
-        const double o0 = k == 0 ? wx(out->points[0], out->points[1]) : wy(out->points[0], out->points[1]);
-        const double o1 = k == 0 ? wx(out->points[2], out->points[3]) : wy(out->points[2], out->points[3]);
-        ASSERT_LE(std::min(o0, o1), lo) << where();
-        ASSERT_GE(std::max(o0, o1), hi) << where();
+        DD t0 = parameter(a, b, {out->points[0], out->points[1]}), t1 = parameter(a, b, {out->points[2], out->points[3]});
+        if (less(t1, t0)) std::swap(t0, t1);
+        auto describe = [&] {
+          char s[512];
+          const double x0 = out->points[0], y0 = out->points[1], x1 = out->points[2], y1 = out->points[3];
+          std::snprintf(s, sizeof s,
+                        " out (%.17g, %.17g)->(%.17g, %.17g) images (%.17g, %.17g)->(%.17g, %.17g) units (%.3g, %.3g) "
+                        "dt %.3g shrunk (%.17g, %.17g)",
+                        x0, y0, x1, y1, value_of(image(m, 0, x0, y0)), value_of(image(m, 1, x0, y0)),
+                        value_of(image(m, 0, x1, y1)), value_of(image(m, 1, x1, y1)), unit(m, 0, x0, y0),
+                        unit(m, 1, x0, y0), value_of(sub(t0, (*in)[0])), shrunk[0], shrunk[1]);
+          return std::string(s);
+        };
+        ASSERT_FALSE(less((*in)[0], t0)) << where() << " starts late" << describe();
+        ASSERT_FALSE(less(t1, (*in)[1])) << where() << " ends early" << describe();
       }
   }
-  EXPECT_GT(segments, 960000u);  // 969,138: every pair of distinct local points, five matrices
+  // (vi) never at the cap.
+  EXPECT_LE(max_rounds, 4);
+  EXPECT_EQ(cases.size(), 20u);
+  EXPECT_GT(segments, 3800000u);
+  RecordProperty("segments", std::to_string(segments));
+  RecordProperty("max_rounds", max_rounds);
+  RecordProperty("worst_displacement_units", std::to_string(worst_displacement));
 }
 
 // ------------------------------------------------------------------ through the evaluator
