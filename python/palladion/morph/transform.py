@@ -14,19 +14,28 @@ node's parent space) and which the evaluator interpolates by `morph_progress`:
 - **Presence and slot** (AD5). At the start the morph node replaces the source: the
   source goes off screen and the morph node comes on in its paint slot (the kernel's
   `replaces`). At the end the target comes on in the morph node's slot, and the morph
-  node goes off. So the source's slot passes to the target through the morph node.
-- **Change.** One clip: `morph_progress` is Manim's alpha (the rate function of
-  progress, `alpha(p)`), so frame `k` of `n` draws Manim's `interpolate(k / n)`.
+  node goes off. So the source's slot passes to the target through the morph node,
+  which paints in the source's `z_index` band (its authored value, copied at the
+  hand-over). A chain inside one `Succession` (`a` into `b`, then `b` into `c`) is
+  refused by the kernel, naming the `Sequential` that plays it as Manim's two plays do:
+  Manim cleans a group's members up at its end, so `b` would come back after the second
+  morph.
+- **Change.** `morph_progress` is Manim's alpha (the rate function of progress,
+  `alpha(p)`), so frame `k` of `n` draws Manim's `interpolate(k / n)`. The bake holds
+  fill and stroke paint, not a node's own `opacity`; where the source's or the target's
+  `opacity` is not the constant 1 (a fade cut short), the morph node's `opacity` runs
+  from the source's at the start (captured) to the target's, on the same alpha. Where
+  both are 1, nothing more is written.
 - **The node** is made at the hand-over (`_prepare`, where the subjects' families are
-  walked), once per animation and re-pointed at each hand-over, keyed `<key>.morph`
-  under the animation's `key=` (Z4's `child_key`); its interval is the animation's,
-  given when its clip is written. Its stroke's join, cap and miter limit and its fill
-  rule are the source's (the bake carries colours, opacities and width only).
+  walked), once per place on the timeline (a copy makes its own) and re-pointed at each
+  hand-over, keyed `<key>.morph` under the animation's `key=` (Z4's `child_key`); its
+  interval is the animation's, given when its clip is written. Its stroke's join, cap
+  and miter limit and its fill rule are the source's (the bake carries colours,
+  opacities and width only).
 
-What the source's readers see differs from Manim, a named difference: Manim's source
-is the object that morphs, so a mobject that follows it (`always_next_to`) follows the
-morph; here the source stays where it was, off screen, and the morph node is another
-node.
+A `ReplacementTransform` cannot be a member of a lagged group yet (`AnimationGroup`,
+`LaggedStart`): its morph node needs the interval its clips span, which the kernel does
+not give a member.
 
 Single paths only: a source or target with members of their own is Manim's family
 alignment (`Transform` pairs the two families' members), which is M3's.
@@ -80,8 +89,20 @@ def _one_path(handle, role: str, what: str):
     return handle.node
 
 
+class KernelLacksReplaces(NotImplementedError):
+    """The kernel cannot put a morph node in its source's paint slot at the start."""
+
+
 class ReplacementTransform(ManimAnimation):
-    """Morphs `mobject` into `target_mobject` and leaves the target in its place."""
+    """Morphs `mobject` into `target_mobject` and leaves the target in its place.
+
+    Differences from Manim: the target is read where it stands at the morph's end, where
+    Manim copies it at the start; the two differ only if the target moves during the
+    morph. Something that follows the source (`always_next_to(source)`) does not follow
+    the morph, since the source stays still, off screen: make it follow the target. Where
+    the source's or the target's node opacity is below 1 and the fill or stroke opacity
+    differs too, the drawn opacity is the product of two interpolations, where Manim's
+    is one."""
 
     def __init__(self, mobject, target_mobject, *, path_func=None, path_arc: float = 0,
                  path_arc_axis=OUT, path_arc_centers=None, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
@@ -112,7 +133,7 @@ class ReplacementTransform(ManimAnimation):
         source = _one_path(self.mobject, "source", what)
         target = _one_path(self.target_mobject, "target", what)
         if not _kernel_replaces():
-            raise NotImplementedError(f"{what}: the kernel cannot put the morph node in its source's paint slot at the "
+            raise KernelLacksReplaces(f"{what}: the kernel cannot put the morph node in its source's paint slot at the "
                                       "animation's start, nor take the source off screen there (V3's "
                                       "`Animation.replaces`, not on this base)")
         if self.morph is None:
@@ -123,6 +144,12 @@ class ReplacementTransform(ManimAnimation):
         for attr in ("fill_rule", "join", "cap", "miter_limit"):  # the stroke the bake does not carry
             if hasattr(source, attr):
                 setattr(node, attr, getattr(source, attr))
+        node.z_index = source.base("z_index")  # the source's band: the slot passes a rank, not a band
+
+    def _copy_tree(self, made: dict):
+        new = super()._copy_tree(made)
+        new.morph = None  # each place on the timeline owns its morph node
+        return new
 
     def _handles(self) -> list:
         return [*self.mobjects, self.target_mobject, *([self.morph] if self.morph is not None else [])]
@@ -148,7 +175,27 @@ class ReplacementTransform(ManimAnimation):
         super().emit(compiler, interval)
 
     def changes(self) -> list[Change]:
-        return [Change(self.morph.node, "morph_progress", lambda p, cur: (self.alpha(p),))]
+        node = self.morph.node
+        out = [Change(node, "morph_progress", lambda p, cur: (self.alpha(p),))]
+        source, target = node.source, node.target
+        if not (_opaque(source) and _opaque(target)):
+            start = source.read("opacity", captured=True)  # the source's at the start
+            end = target.read("opacity")  # the target's, held from the left limit of the end
+
+            def opacity(p, cur):
+                a = self.alpha(p)
+                return ((1 - a) * start + a * end,)
+
+            out.append(Change(node, "opacity", opacity))
+        return out
+
+
+def _opaque(node) -> bool:
+    """Whether `node`'s own opacity is the constant 1 as far as the compile has written:
+    its authored base 1 and no clip of it (a fade). A clip a later leaf writes is not yet
+    seen (V3's `may_change_during` will say)."""
+    base = node.base("opacity")
+    return isinstance(base, (int, float)) and base == 1 and not any(c.prop.name == "opacity" for c in node._clips)
 
 
 __all__ = ["ReplacementTransform"]
