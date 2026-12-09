@@ -980,13 +980,22 @@ std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package,
   for (std::uint32_t k = 0; k < level.size(); ++k) {
     const S::Morph& m = *morph_of(*nodes->Get(level[k]));
     curve::Aligned aligned;
-    // Against a glyph at the empty choice every contour of the other end meets its one point,
-    // as Manim's rule has it: the topology rule's box map has no scale to carry from a point, and
-    // would leave each contour its own offset from the point (C3 AD9).
-    const bool topology = m.rule() == S::MorphRule::Topology && !ends[k][0].point && !ends[k][1].point;
+    const bool topology = m.rule() == S::MorphRule::Topology;
     try {
       aligned = curve::align(ends[k][0].points, ends[k][1].points,
                              topology ? curve::MorphRule::Topology : curve::MorphRule::Manim);
+      // Against a glyph at the empty choice every contour of the other end meets its one point
+      // (C3 AD9). Manim's rule does so; the topology rule's box map has no scale to carry from a
+      // point, so each contour would keep its own offset from it: its empty end is set to the
+      // point, the other end left as the rule aligns it.
+      for (int end = 0; end < 2 && topology; ++end)
+        if (ends[k][end].point && !ends[k][1 - end].point) {
+          std::vector<double>& side = end == 0 ? aligned.source : aligned.target;
+          for (std::size_t c = 0; c + 1 < side.size(); c += 2) {
+            side[c] = ends[k][end].points[0];
+            side[c + 1] = ends[k][end].points[1];
+          }
+        }
     } catch (const std::invalid_argument& error) {
       invalid(d, comp, level[k], name_of(comp, level[k]) + ": its endpoints do not align (" + error.what() + ")");
       return std::nullopt;

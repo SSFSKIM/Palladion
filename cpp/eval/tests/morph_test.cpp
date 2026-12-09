@@ -1156,29 +1156,39 @@ TEST(Morph, AGlyphAtTheEmptyChoiceIsAPointAtChoiceZerosPlacement) {
 
 TEST(Morph, UnderTheTopologyRuleEveryContourMeetsTheEmptyChoicesPoint) {
   // Glyph 2 holds two closed contours, placed at T(2, 0) * L(0.5). Against the empty choice the
-  // topology rule would carry each contour by a box map with no scale from a point, so each
-  // would shrink to its own offset from it: the bake aligns by Manim's rule there, and every
-  // point of the empty end is the placement (to rounding, as above).
-  HideAndShow topology(-1, 2, S::MorphRule::Topology), manim(-1, 2, S::MorphRule::Manim);
+  // topology rule's box map has no scale to carry from a point, so each contour would shrink to
+  // its own offset from it: the bake keeps the rule's alignment of the glyph's contours (verbs and
+  // that end as curve::align gives them) and sets every point of the empty end to the placement.
+  HideAndShow f(-1, 2, S::MorphRule::Topology);
   ir::Diagnostics d;
-  auto bt = topology.build(d);
+  auto built = f.build(d);
   SKIP_UNTIL_THE_PICK(d);
-  auto bm = manim.build(d);
-  ASSERT_TRUE(bt && bm) << messages(d);
-  for (const auto [node, empty_is_target] : {std::pair{topology.out, true}, std::pair{topology.back, false}}) {
-    const auto bake = bake_of(*bt, node);
+  ASSERT_TRUE(built) << messages(d);
+  // Item 2 at its placement, as the renderer reads it: two closed subpaths.
+  const std::vector<double> point = {2, 0, 2, 0, 2, 0, 2, 0};
+  const S::PathData* item = flatbuffers::GetRoot<S::PathData>(f.h.outlines[2].data());
+  curve::PathD glyph{{item->verbs()->begin(), item->verbs()->end()}, {item->points()->begin(), item->points()->end()}};
+  glyph = moved(glyph, 0.5, 0.5, 2, 0);
+  for (const bool empty_is_target : {true, false}) {
+    SCOPED_TRACE(empty_is_target);
+    const auto bake = bake_of(*built, empty_is_target ? f.out : f.back);
     ASSERT_TRUE(bake);
+    const curve::Aligned rule = empty_is_target
+                                    ? curve::align(curve::manim_points(glyph), point, curve::MorphRule::Topology)
+                                    : curve::align(point, curve::manim_points(glyph), curve::MorphRule::Topology);
+    EXPECT_EQ(bake->verbs, rule.verbs);
+    EXPECT_EQ(empty_is_target ? bake->source : bake->target, empty_is_target ? rule.source : rule.target);
     const std::vector<double>& empty = empty_is_target ? bake->target : bake->source;
-    ASSERT_FALSE(empty.empty());
+    const std::vector<double>& unset = empty_is_target ? rule.target : rule.source;
+    ASSERT_EQ(empty.size(), unset.size());
     for (std::size_t k = 0; k + 1 < empty.size(); k += 2) {
-      EXPECT_NEAR(empty[k], 2.0, 1e-15) << k;
-      EXPECT_NEAR(empty[k + 1], 0.0, 1e-15) << k;
+      EXPECT_EQ(empty[k], 2.0) << k;
+      EXPECT_EQ(empty[k + 1], 0.0) << k;
     }
-    const auto same = bake_of(*bm, empty_is_target ? manim.out : manim.back);
-    ASSERT_TRUE(same);
-    EXPECT_EQ(bake->verbs, same->verbs);
-    EXPECT_EQ(bake->source, same->source);
-    EXPECT_EQ(bake->target, same->target);
+    // The rule alone would not have met the point everywhere: what the bake sets is needed.
+    bool apart = false;
+    for (std::size_t k = 0; k + 1 < unset.size(); k += 2) apart = apart || unset[k] != 2.0 || unset[k + 1] != 0.0;
+    EXPECT_TRUE(apart);
   }
 }
 
