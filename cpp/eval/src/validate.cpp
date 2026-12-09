@@ -236,27 +236,6 @@ std::optional<std::uint32_t> runtime_input_of(const Graph& g, std::uint32_t root
 
 // ------------------------------------------------------------------ C3's members
 
-/// Whether a node sets property `id`, a track holding a clip writes it (a track without one
-/// states nothing) or a read reads it, and where.
-std::string uses_property(const schema::ScenePackage& pkg, schema::PropertyId id) {
-  const schema::Composition* comp = pkg.composition();
-  if (comp == nullptr) return {};
-  if (const auto* nodes = comp->nodes())
-    for (std::uint32_t i = 0; i < nodes->size(); ++i)
-      if (const auto* props = nodes->Get(i)->properties())
-        for (const schema::Property* p : *props)
-          if (p->id() == id) return "node " + std::to_string(i);
-  if (const auto* tracks = comp->tracks())
-    for (std::uint32_t t = 0; t < tracks->size(); ++t)
-      if (tracks->Get(t)->property() == id && tracks->Get(t)->clips() && tracks->Get(t)->clips()->size())
-        return "track " + std::to_string(t);
-  if (const auto* reads = comp->reads())
-    for (std::uint32_t r = 0; r < reads->size(); ++r)
-      if (reads->Get(r)->channel() == schema::ReadChannel::Property && reads->Get(r)->property() == id)
-        return "Composition.reads[" + std::to_string(r) + "]";
-  return {};
-}
-
 /// Calls `visit(node index, Path2D)` on every Path2D node.
 template <class F>
 void each_path(const schema::ScenePackage& pkg, F&& visit) {
@@ -264,15 +243,6 @@ void each_path(const schema::ScenePackage& pkg, F&& visit) {
   if (nodes == nullptr) return;
   for (std::uint32_t i = 0; i < nodes->size(); ++i)
     if (const schema::Path2D* p = nodes->Get(i)->kind_as_Path2D()) visit(i, *p);
-}
-
-/// Refuses the property by name when the package uses it.
-bool refuse_property(const schema::ScenePackage& pkg, schema::PropertyId id, const char* owner,
-                     ir::Diagnostics& d) {
-  const std::string where = uses_property(pkg, id);
-  if (where.empty()) return true;
-  return unimplemented(d, where + ": the property " + std::string(property_info(id)->name) +
-                              " is not evaluated yet (" + owner + ")");
 }
 
 /// A spring's bake evaluates its track's values without the scene: a read on a
@@ -1128,9 +1098,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
     }
   }, is_sink);
   walker.table(ir::object_of<schema::ScenePackage>(), reinterpret_cast<const flatbuffers::Table&>(pkg), Context{});
-  // A Glyph's Choice is valid from here; refused by name until the evaluator draws it (C3 V1, AD9).
-  const bool chosen = refuse_property(pkg, schema::PropertyId::Choice, "C3 V1, AD9", diagnostics);
-  return ok && refuse_spring_reads(pkg, diagnostics) && laid_out && chosen;
+  return ok && refuse_spring_reads(pkg, diagnostics) && laid_out;
 }
 }  // namespace
 

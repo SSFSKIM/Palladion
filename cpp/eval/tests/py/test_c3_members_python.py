@@ -400,16 +400,11 @@ def one(member: str) -> Scene:
         g = Glyph((0, 1))
         g.warp(lambda p, x, y: (x, y * (1 + p)), during=b)
         s.add(Equation("x", g))
-    elif member == "choice":
-        g = Glyph((0, 1), alternates=[((1, 2), 0)])
-        g.choice = 1
-        s.add(Equation("xy", g))
     return s
 
 
 @pytest.mark.parametrize("member,named", [
     ("Glyph", "Glyph"), ("glyph_warp", "Glyph"),  # a warp is evaluated; the glyph it maps waits for its binding
-    ("choice", "choice"),
 ])
 def test_the_build_refuses_each_member_not_evaluated_yet(tmp_path: FsPath, member: str, named: str) -> None:
     out = build_fails(tmp_path, one(member))

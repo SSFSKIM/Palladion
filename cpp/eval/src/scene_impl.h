@@ -202,6 +202,40 @@ struct NodePrep {
   MorphPrep morph_prep;
   bool glyph = false;
   std::vector<GlyphPrep> glyph_prep;  // per choice: [0] its own item, [k] alternates[k - 1]'s
+  /// A Glyph that chooses (C3 AD9): one with alternates, or whose Choice is set or tracked. Its
+  /// item at an instant is its Choice's (chosen()), each with what `geometry`, `local_bounds`,
+  /// `path_data` and `ops_source` hold for a glyph that does not choose, which hold choice 0's.
+  bool chooses = false;
+  struct GlyphItem {
+    ir::Hash hash;  // its outline's
+    Bounds local_bounds;
+    const S::PathData* path_data = nullptr;
+    std::shared_ptr<const EvaluatedPath> ops_source;  // with `ops` on the resource
+  };
+  std::vector<GlyphItem> choice_items;  // per choice, for a glyph that chooses
+
+  /// A Glyph's number of choices, and choice k's item (`glyph_prep`'s layout behind these two).
+  std::size_t glyph_choices() const { return glyph_prep.size(); }
+  const GlyphPrep& glyph_item(std::uint32_t k) const { return glyph_prep[k]; }
+  /// The choice drawn at an instant whose evaluated node is `n`: k, or nothing at the empty
+  /// choice (glyph_nodes.h glyph_choice); 0 for a node that does not choose.
+  std::optional<std::uint32_t> chosen(const EvaluatedNode& n) const {
+    if (!chooses) return 0;
+    return glyph_choice(n[S::PropertyId::Choice][0], glyph_choices());
+  }
+  /// The points a box read or a capture takes of its path resource at that instant.
+  const S::PathData* path_data_at(const EvaluatedNode& n) const {
+    if (!chooses) return path_data;
+    const auto k = chosen(n);
+    return k ? choice_items[*k].path_data : nullptr;
+  }
+  /// The resource's points its path operations cut at that instant (`ops_source`).
+  const std::shared_ptr<const EvaluatedPath>& ops_source_at(const EvaluatedNode& n) const {
+    static const std::shared_ptr<const EvaluatedPath> none;
+    if (!chooses) return ops_source;
+    const auto k = chosen(n);
+    return k ? choice_items[*k].ops_source : none;
+  }
 
   S::FillRule fill_rule = S::FillRule::NonZero;
   // A Path2D's stroke style (package.fbs Path2D); every other 2D draw strokes with the defaults.
