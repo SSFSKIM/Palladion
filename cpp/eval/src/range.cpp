@@ -85,6 +85,9 @@
 #include "palladion/eval/resources.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/time.h"
+// The evaluator's own equal-step classification, a private header of this library (one
+// definition with tracks.cpp, captures.cpp, scene.cpp). Asked of V1: a public accessor;
+// the include stays until then.
 #include "equal_steps.h"
 
 namespace palladion::eval {
@@ -120,15 +123,17 @@ double below(double v) { return std::isfinite(v) ? std::nextafter(v, -kInf) : v;
 double above(double v) { return std::isfinite(v) ? std::nextafter(v, kInf) : v; }
 
 /// std::cos or std::sin of the angle as local_transform takes them: the table's rule
-/// over an interval; at a point, the libm value, widened by one ulp except at 0 (a
-/// library may compute both through sincos, which need not round alike).
+/// over an interval; at a point, the value playback computes, std::cos and std::sin of
+/// that double in this library's build (local_transform's two calls), so that a
+/// constant turn is the evaluator's matrix itself (range.h: a point where everything
+/// is constant). The test ConstantTurnsAreTheEvaluatorsMatrix holds the two equal.
 Interval trig(const Interval& angle, bool is_sin) {
-  const Interval r = rule(is_sin ? ExprOp::Sin : ExprOp::Cos, angle);
-  if (!angle.is_point() || angle.lo == 0 || r.empty()) return r;
-  Interval w = r;
-  w.lo = below(r.lo);
-  w.hi = above(r.hi);
-  return w;
+  if (angle.is_point() && !angle.may_be_nan) {
+    Interval r = Interval::point(is_sin ? std::sin(angle.lo) : std::cos(angle.lo));
+    r.may_jump = angle.may_jump;
+    return r;
+  }
+  return rule(is_sin ? ExprOp::Sin : ExprOp::Cos, angle);
 }
 
 /// The hull of two enclosures, marks carried; an empty one (no value) adds none.
@@ -137,6 +142,22 @@ Interval hull(const Interval& a, const Interval& b) {
   r.may_jump = a.may_jump || b.may_jump;
   r.may_be_nan = a.may_be_nan || b.may_be_nan;
   return r;
+}
+
+/// Whether two pieces' enclosures are provably one value over both: the same number
+/// throughout, or NaN throughout (is_point alone compares only the numbers, so a piece
+/// that may be NaN beside one that is 1 would read as one value).
+bool same_value(const Interval& a, const Interval& b) {
+  if (a.empty() || b.empty()) return a.empty() && b.empty() && a.may_be_nan && b.may_be_nan;
+  return a.is_point() && b.is_point() && a.lo == b.lo && !a.may_be_nan && !b.may_be_nan;
+}
+
+/// Two pieces of a range joined (a selection, a pose or a travel that changes between
+/// them): their hull, a possible jump unless they are provably one value.
+Interval joined(const Interval& a, const Interval& b) {
+  Interval h = hull(a, b);
+  h.may_jump = h.may_jump || !same_value(a, b);
+  return h;
 }
 
 bool finite(const Interval& v) {
@@ -249,6 +270,7 @@ struct RangeTrack {
 struct TrackInfo {
   RangeTrack eval;
   std::vector<ClipInfo> info;
+  std::vector<std::int64_t> bounds;  // every clip's start and end, sorted, unique: where a range is cut
 };
 
 /// Where a node's points come from, for a box read and a footprint.
@@ -364,7 +386,16 @@ struct RangeEvaluator::Impl {
   mutable std::optional<SceneEvaluator> scene;
   mutable bool scene_tried = false;
   mutable std::vector<ir::Diagnostic> scene_failure;
-  mutable std::map<std::int64_t, EvaluatedScene> states;  // frames, for a trimmed path's points
+  // A trimmed path's points from the evaluator, kept per (node, range start): the node's
+  // trim as the scene holds it and its path, not the scene. One evaluated frame is kept
+  // (the last), so a stage pass asking many nodes at one start evaluates it once.
+  struct Trimmed {
+    std::array<double, 3> trim{};  // TrimStart, TrimEnd, DashOffset in the scene
+    NodeGeometry::Kind kind = NodeGeometry::Kind::None;
+    std::shared_ptr<const EvaluatedPath> path;
+  };
+  mutable std::map<std::pair<std::uint32_t, std::int64_t>, Trimmed> trimmed_paths;
+  mutable std::optional<std::pair<std::int64_t, EvaluatedScene>> last_state;
 
   // A trial origin (box() with an origin): the node on trial and its origin, and which
   // nodes' values (`value`) and boxes (`box`) may depend on its origin: the node, what
@@ -567,6 +598,14 @@ struct RangeEvaluator::Impl {
   /// through the same point kernels: the evaluator's value bit for bit; nothing for NaN.
   std::optional<Vec4> own_end(std::uint32_t k, std::uint32_t c, const Vec4& start) const;
   std::optional<Presence> visible(std::uint32_t node, std::int64_t a, std::int64_t b, ir::Diagnostics& d) const;
+  /// The track's clip boundaries strictly inside (a, b), appended in order: a binary
+  /// search of its sorted bounds, so that cutting a range costs what it holds.
+  void cut_between(const TrackInfo& tr, std::int64_t a, std::int64_t b, std::vector<std::int64_t>& out) const {
+    const auto lo = std::upper_bound(tr.bounds.begin(), tr.bounds.end(), a);
+    const auto hi = std::lower_bound(lo, tr.bounds.end(), b);
+    work.boundaries += std::uint64_t(hi - lo);
+    out.insert(out.end(), lo, hi);
+  }
   bool range_ok(std::uint32_t node, std::int64_t t0, std::int64_t t1, ir::Diagnostics& d) const {
     if (node >= nodes.size()) return invalid(d, -1, "node " + std::to_string(node) + " is out of range");
     if (!(t0 < t1))
@@ -581,7 +620,8 @@ struct RangeEvaluator::Impl {
     captures.clear();
     footprints.clear();
     checked.clear();
-    states.clear();
+    trimmed_paths.clear();
+    last_state.reset();
     scene.reset();
     scene_tried = false;
     scene_failure.clear();
@@ -1072,6 +1112,9 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
       for (std::size_t c = 0; c < tr.clips.size(); ++c) tr.clips[c].equal_step = equal[c];
     }
     tr.index = ClipIndex::of(tr.clips);
+    for (const RangeClip& ce : tr.clips) ti.bounds.insert(ti.bounds.end(), {ce.start, ce.end});
+    std::sort(ti.bounds.begin(), ti.bounds.end());
+    ti.bounds.erase(std::unique(ti.bounds.begin(), ti.bounds.end()), ti.bounds.end());
     for (std::size_t k = 1; k < tr.index.by_start.size(); ++k)
       if (tr.clips[tr.index.by_start[k]].start < tr.clips[tr.index.by_start[k - 1]].end)
         return invalid(d, tr.node, where + ": absolute clips overlap");
@@ -1128,9 +1171,11 @@ void RangeEvaluator::Impl::forward(const ir::Diagnostics& why, ir::Diagnostics& 
 const EvaluatedScene* RangeEvaluator::Impl::state(std::int64_t t, ir::Diagnostics& d) const {
   const SceneEvaluator* e = evaluator(d);
   if (!e) return nullptr;
-  auto it = states.find(t);
-  if (it == states.end()) it = states.emplace(t, e->evaluate(t)).first;
-  return &it->second;
+  if (!last_state || last_state->first != t) {
+    last_state.reset();
+    last_state.emplace(t, e->evaluate(t));
+  }
+  return &last_state->second;
 }
 
 std::optional<std::vector<double>> RangeEvaluator::Impl::memo(Memo::Kind kind, std::uint32_t k, std::uint32_t c,
@@ -1629,12 +1674,9 @@ std::optional<Vec4i> RangeEvaluator::Impl::generic(std::uint32_t node, S::Proper
   if (t < 0) return source(base, info.components, node, what, a, b, d);
   // track_value: cut where a clip starts or ends, so each piece selects one way.
   const TrackInfo& tr = tracks[std::size_t(t)];
-  std::vector<std::int64_t> cuts = {a, b};
-  for (const RangeClip& c : tr.eval.clips)
-    for (std::int64_t x : {c.start, c.end})
-      if (a < x && x < b) cuts.push_back(x);
-  std::sort(cuts.begin(), cuts.end());
-  cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+  std::vector<std::int64_t> cuts = {a};
+  cut_between(tr, a, b, cuts);
+  cuts.push_back(b);
   std::optional<Vec4i> acc;
   for (std::size_t p = 0; p + 1 < cuts.size(); ++p) {
     const std::int64_t pa = cuts[p], pb = cuts[p + 1];
@@ -1671,12 +1713,8 @@ std::optional<Vec4i> RangeEvaluator::Impl::generic(std::uint32_t node, S::Proper
       acc = v;
       continue;
     }
-    for (std::uint32_t j = 0; j < info.components; ++j) {
-      Interval h = hull((*acc)[j], (*v)[j]);
-      // A selection that changes inside the range may jump there.
-      h.may_jump = h.may_jump || !h.is_point();
-      (*acc)[j] = h;
-    }
+    // A selection that changes inside the range may jump there.
+    for (std::uint32_t j = 0; j < info.components; ++j) (*acc)[j] = joined((*acc)[j], (*v)[j]);
   }
   return acc;
 }
@@ -1824,11 +1862,8 @@ std::optional<std::array<Interval, 2>> RangeEvaluator::Impl::origin(std::uint32_
     std::size_t k = at == poses.begin() ? 0 : std::size_t(at - poses.begin()) - 1;
     std::array<Interval, 2> out = {Interval::point(poses[k].second[0]), Interval::point(poses[k].second[1])};
     for (++k; k < poses.size() && poses[k].first <= f1; ++k)
-      for (std::size_t j = 0; j < 2; ++j) {
-        Interval h = hull(out[j], Interval::point(poses[k].second[j]));
-        h.may_jump = h.may_jump || !h.is_point();  // a pose changes at a frame: a step
-        out[j] = h;
-      }
+      for (std::size_t j = 0; j < 2; ++j)  // a pose changes at a frame: a step
+        out[j] = joined(out[j], Interval::point(poses[k].second[j]));
     return out;
   };
   const std::int64_t last = grid.frame_at(b - 1);
@@ -1851,11 +1886,8 @@ std::optional<std::array<Interval, 2>> RangeEvaluator::Impl::origin(std::uint32_
     if (!out) {
       out = v;
     } else {
-      for (std::size_t j = 0; j < 2; ++j) {
-        Interval h = hull((*out)[j], v[j]);
-        h.may_jump = h.may_jump || !h.is_point();  // a travel starts or hands over at a frame
-        (*out)[j] = h;
-      }
+      for (std::size_t j = 0; j < 2; ++j)  // a travel starts or hands over at a frame
+        (*out)[j] = joined((*out)[j], v[j]);
     }
     f = upto + 1;
   }
@@ -1945,18 +1977,27 @@ bool RangeEvaluator::Impl::path_of(std::uint32_t node, std::int64_t a, std::int6
   // The evaluator's own trimmed points at the range's start, once no unbaked spring
   // reaches the node; its trim is compared below.
   if (!baked_nodes({node}, d)) return false;
-  const EvaluatedScene* sc = state(a, d);
-  if (!sc) return false;
-  k = 0;
-  for (S::PropertyId id : {S::PropertyId::TrimStart, S::PropertyId::TrimEnd, S::PropertyId::DashOffset})
-    if (sc->nodes[node][id][0] != held[std::size_t(k++)])
+  auto at = trimmed_paths.find({node, a});
+  if (at == trimmed_paths.end()) {
+    const EvaluatedScene* sc = state(a, d);
+    if (!sc) return false;
+    Trimmed x;
+    k = 0;
+    for (S::PropertyId id : {S::PropertyId::TrimStart, S::PropertyId::TrimEnd, S::PropertyId::DashOffset})
+      x.trim[std::size_t(k++)] = sc->nodes[node][id][0];
+    x.kind = sc->nodes[node].geometry.kind;
+    x.path = sc->nodes[node].geometry.path;
+    at = trimmed_paths.emplace(std::pair{node, a}, std::move(x)).first;
+  }
+  const Trimmed& x = at->second;
+  for (std::size_t j = 0; j < 3; ++j)
+    if (x.trim[j] != held[j])
       return unsupported(d, node,
                          "its trim in the scene differs from the range's (its trim reads a value on trial), and a "
                          "trimmed box is enclosed only from the evaluator's own trimmed path");
-  const NodeGeometry& g = sc->nodes[node].geometry;
-  if (g.kind == NodeGeometry::Kind::Path && g.path)
-    out = LocalPath{g.path->verbs, g.path->points};
-  else if (g.kind == NodeGeometry::Kind::PathResource)
+  if (x.kind == NodeGeometry::Kind::Path && x.path)
+    out = LocalPath{x.path->verbs, x.path->points};
+  else if (x.kind == NodeGeometry::Kind::PathResource)
     out = LocalPath{n.verbs, n.points};
   else
     out = {};
@@ -2355,9 +2396,7 @@ std::optional<Presence> RangeEvaluator::Impl::visible(std::uint32_t node, std::i
   for (std::int64_t i = node; i >= 0; i = nodes[std::size_t(i)].parent) {
     path.push_back(std::uint32_t(i));
     if (const std::int32_t k = nodes[std::size_t(i)].track[std::size_t(S::PropertyId::Visible)]; k >= 0)
-      for (const RangeClip& c : tracks[std::size_t(k)].eval.clips)
-        for (std::int64_t x : {c.start, c.end})
-          if (a < x && x < b) cuts.push_back(x);
+      cut_between(tracks[std::size_t(k)], a, b, cuts);
   }
   std::sort(cuts.begin(), cuts.end());
   cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
@@ -2427,7 +2466,11 @@ std::optional<SweptBox> RangeEvaluator::box(std::uint32_t node, std::int64_t t0,
   return e.box(node, t0, t1, false, d);
 }
 
-RangeWork RangeEvaluator::work() const { return impl_->work; }
+RangeWork RangeEvaluator::work() const {
+  RangeWork w = impl_->work;
+  w.frames_held = impl_->last_state ? 1 : 0;
+  return w;
+}
 
 /// The test's seam (range.h's friend): a clip's end as answers take it, for the
 /// bit-for-bit comparison with clip_memo, which alone decides whether it ever holds.

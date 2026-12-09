@@ -19,6 +19,7 @@
 #include <sstream>
 
 #include "palladion/eval/captures.h"
+#include "palladion/eval/morph_bake.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/range.h"
 #include "palladion/eval/reads.h"
@@ -2542,6 +2543,160 @@ TEST(RangeEvaluator, EqualStepsAtOneInstantAreOneWrite) {
   Tally tally;
   t.check("equal steps", tally, {y, n, c});
   EXPECT_EQ(tally.refused, 0u);
+}
+
+TEST(RangeEvaluator, ANaNBeforeAStepIsAJump) {
+  // a's opacity is NaN (sqrt(-1), evaluated once) until a step to 1 at frame 10. Over a
+  // range across the step the enclosure holds both, and the value may jump: NaN to a
+  // number is a change, though the numbers alone ([1, 1]) are one point. Its footprint
+  // carries the jump. On one side alone no jump; NaN beside NaN is one value too.
+  Package s;
+  const auto a = s.path(0, unit_square());
+  s.base(a, P::Opacity, expr({sqrt(s.b.constant(-1)).id}));
+  const auto b = s.path(0, unit_square());
+  s.base(b, P::Opacity, expr({sqrt(s.b.constant(-1)).id}));
+  const auto step = s.elastic(0);
+  s.t().root = s.seq({s.frames(10), step, s.frames(10)});
+  s.tween(a, P::Opacity, step, constant({1}), constant({1}));
+  s.tween(b, P::Opacity, step, constant({0}), constant({0}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  ir::Diagnostics d;
+  const auto across = t.r->property(a, P::Opacity, 0, 5 * f, 15 * f, d);
+  ASSERT_TRUE(across) << messages(d);
+  EXPECT_TRUE(across->may_be_nan);
+  EXPECT_TRUE(across->may_jump);
+  const auto drawn = t.r->footprint(a, 5 * f, 15 * f, d);
+  ASSERT_TRUE(drawn) << messages(d);
+  ASSERT_FALSE(drawn->empty());
+  for (const FootprintBox& x : *drawn) EXPECT_TRUE(x.may_jump);
+  const auto before = t.r->property(a, P::Opacity, 0, 0, 10 * f, d), after = t.r->property(a, P::Opacity, 0, 10 * f, 15 * f, d);
+  ASSERT_TRUE(before && after) << messages(d);
+  EXPECT_FALSE(before->may_jump);
+  EXPECT_FALSE(after->may_jump);
+  // b steps to 0: NaN beside 0, a jump as well.
+  const auto zero = t.r->property(b, P::Opacity, 0, 5 * f, 15 * f, d);
+  ASSERT_TRUE(zero) << messages(d);
+  EXPECT_TRUE(zero->may_jump);
+  Tally tally;
+  t.check("NaN before a step", tally, {a, b});
+}
+
+TEST(RangeEvaluator, ConstantTurnsAreTheEvaluatorsMatrix) {
+  // A node turned by a constant angle: its box is a point, the evaluator's own, for
+  // angles small and large; and a trim that reads such a node's world is constant, so
+  // the trimmed box is answered (not refused as varying).
+  Package s;
+  std::vector<std::uint32_t> turned;
+  for (double angle : {0.5, 1.0, 2.0, 3.0, -2.5, 100.0, 1e6, 1e-300, std::numbers::pi / 3})
+    turned.push_back(s.path(0, unit_square())), s.base(turned.back(), P::Angle, constant({angle}));
+  const auto cut = s.path(0, every_verb());
+  s.base(cut, P::TrimEnd, expr({(read(s, turned[1], C::World, 0) * 0.5).id}));
+  s.t().root = s.frames(10);
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  Oracle o(*t.built, *t.e);
+  const auto truth_at = [&](std::uint32_t n) { return o.box(o.at(0), n); };
+  ir::Diagnostics d;
+  for (const std::uint32_t n : turned) {
+    const auto bx = t.r->box(n, 0, 10 * f, d);
+    ASSERT_TRUE(bx) << messages(d);
+    const auto truth = truth_at(n);
+    for (std::size_t k = 0; k < 6; ++k) {
+      EXPECT_TRUE(bx->components[k].is_point()) << n << " " << k;
+      EXPECT_EQ(bx->components[k].lo, truth[k]) << n << " " << k;
+    }
+  }
+  const auto trimmed = t.r->box(cut, 0, 10 * f, d);
+  ASSERT_TRUE(trimmed) << messages(d);
+  const auto truth = truth_at(cut);
+  for (std::size_t k = 0; k < 6; ++k) EXPECT_EQ(trimmed->components[k].lo, truth[k]) << k;
+  Tally tally;
+  t.check("constant turns", tally, {turned.begin(), turned.end()});
+}
+
+TEST(RangeEvaluator, TrimmedBoxesAtManyStartsHoldOneFrame) {
+  // A trimmed path's points come from the evaluator's frame at the range's start: asked
+  // at 40 starts, the answers are the evaluator's, and at most one whole frame is held.
+  Package s;
+  std::vector<std::uint32_t> cut;
+  const auto iv = s.frames(40);
+  s.t().root = iv;
+  for (int k = 0; k < 4; ++k) {
+    cut.push_back(s.path(0, every_verb()));
+    s.base(cut.back(), P::TrimEnd, constant({0.25 + 0.125 * k}));
+    s.tween(cut.back(), P::Translation, iv, constant({0, 0, 0}), constant({double(k), 1, 0}));
+  }
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  Oracle o(*t.built, *t.e);
+  ir::Diagnostics d;
+  for (std::int64_t k = 0; k < 40; ++k)
+    for (const std::uint32_t n : cut) {
+      const auto bx = t.r->box(n, k * f, k * f + 1, d);
+      ASSERT_TRUE(bx) << messages(d);
+      const auto truth = o.box(o.at(k * f), n);
+      for (std::size_t j = 0; j < 6; ++j) EXPECT_TRUE(bx->components[j].contains(truth[j])) << n << " " << k;
+    }
+  EXPECT_LE(t.r->work().frames_held, 1u);
+}
+
+TEST(RangeEvaluator, CuttingARangeCostsWhatItHolds) {
+  // 400 one-frame steps of Visible on a node under a group: presence over the whole
+  // range cuts it at each step once; each piece's property looks only at the steps
+  // inside it (none), not at the track's whole length again.
+  Package s;
+  const auto g = s.group();
+  const auto a = s.path(g, unit_square());
+  constexpr int kSteps = 400;
+  std::vector<std::uint32_t> ivs;
+  for (int k = 0; k < kSteps; ++k) ivs.push_back(s.frames(1));
+  s.t().root = s.seq(ivs);
+  for (int k = 0; k < kSteps; ++k) s.tween(a, P::Visible, ivs[std::size_t(k)], constant({double(k % 2)}), constant({double(k % 2)}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  ir::Diagnostics d;
+  const std::uint64_t before = t.r->work().boundaries;
+  const auto pr = t.r->visible(a, 0, kSteps * f, d);
+  ASSERT_TRUE(pr) << messages(d);
+  EXPECT_TRUE(pr->may);
+  EXPECT_FALSE(pr->always);
+  EXPECT_LE(t.r->work().boundaries - before, std::uint64_t(2 * kSteps));
+}
+
+TEST(RangeEvaluator, AMorphsStyleIsTheBakesList) {
+  // The properties this file refuses on a Morph as its style are exactly those the
+  // evaluator takes from the bake (morph_bake.h morph_style, on a baked morph).
+  Package s;
+  const auto a = s.path(0, unit_square()), z = s.path(0, every_verb());
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv, s.frames(5)});
+  const auto m = morph(s, 0, a, z, iv);
+  s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto r = ranges(*built);
+  ASSERT_TRUE(r);
+  const S::Node& node = *built->container->package()->composition()->nodes()->Get(m);
+  MorphPrep prep;
+  ir::Diagnostics d;
+  ASSERT_TRUE(prepare_morph(*built->container, m, *node.kind_as_Path2D()->source_as_Morph(), prep, "Morph", d))
+      << messages(d);
+  ASSERT_TRUE(prep.data);
+  std::size_t styles = 0;
+  for (const PropertyInfo& info : properties()) {
+    std::array<double, 4> out{};
+    const bool bake = morph_style(prep, info.id, 0.5, out);
+    ir::Diagnostics q;
+    (void)r->property(m, info.id, 0, 0, s.frame, q);
+    EXPECT_EQ(bake, says(q, "BAKE_INPUT_UNAVAILABLE", {"is a Morph's style"})) << info.name << "\n" << messages(q);
+    styles += bake;
+  }
+  EXPECT_GT(styles, 0u);
 }
 
 TEST(RangeEvaluator, ALongChainOfClipsCostsWhatItReaches) {
