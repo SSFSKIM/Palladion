@@ -638,6 +638,7 @@ class Materializer:
         scene)``, compared relative to the project root, so that checkouts of one project
         share it and a second place inside one is refused (``PROJECT_MISMATCH``). With
         ``record``, the first lock directory of a scene is remembered."""
+        LockDirectory(lock_dir).refuse_headerless()  # as given: the path a write will create at, before anything is recorded
         path = Path(os.path.realpath(lock_dir))
         found = project_of_directory(path.parent)
         if found.id != project:

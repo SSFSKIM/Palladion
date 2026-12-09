@@ -409,3 +409,56 @@ def test_an_existing_directory_without_a_header_is_adopted_only_when_it_holds_no
         LockDirectory.create(held, "p", "riemann")
     assert e.value.code == LOCK_INVALID and "assets" in e.value.message
     assert not (held / "lock.json").exists() and os.listdir(held.parent) == ["riemann.lock"]
+
+
+def test_adopting_an_empty_directory_never_replaces_a_header_written_meanwhile(tmp_path, monkeypatch):
+    """Two adopters of one empty directory: one writes the header, the other compares it."""
+    from palladion_materializer.formats import lockfile
+
+    real = lockfile.write_new
+    for rival_scene, mine in (("riemann", "riemann"), ("taylor", "riemann")):
+        lock_dir = tmp_path / rival_scene / "riemann.lock"
+        lock_dir.mkdir(parents=True)
+
+        def rival_first(path, data, *args, **kw):
+            real(path, dump_bytes({"format": "palladion.lock/1", "project": "p", "scene": rival_scene}), *args, **kw)
+            return real(path, data, *args, **kw)
+
+        monkeypatch.setattr(lockfile, "write_new", rival_first)
+        if rival_scene == mine:
+            assert LockDirectory.create(lock_dir, "p", mine).header()["scene"] == mine
+        else:
+            with pytest.raises(MaterializerError) as e:
+                LockDirectory.create(lock_dir, "p", mine)
+            assert e.value.code == LOCK_INVALID and "is for p/taylor" in e.value.message
+        monkeypatch.undo()
+        assert LockDirectory(lock_dir).header()["scene"] == rival_scene and os.listdir(lock_dir) == ["lock.json"]
+
+
+def test_the_headerless_check_takes_a_header_that_arrives_while_it_looks(tmp_path, monkeypatch):
+    from palladion_materializer.formats import lockfile
+
+    lock_dir = tmp_path / "riemann.lock"
+    lock_dir.mkdir()
+    real = os.listdir
+
+    def adopted_meanwhile(path):
+        names = real(path)
+        (lock_dir / "lock.json").write_bytes(dump_bytes({"format": "palladion.lock/1", "project": "p", "scene": "riemann"}))
+        return names + ["lock.json"]
+
+    monkeypatch.setattr(lockfile.os, "listdir", adopted_meanwhile)
+    LockDirectory(lock_dir).refuse_headerless()  # no refusal: the directory has its header now
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any directory")
+def test_a_headerless_directory_that_cannot_be_listed_is_invalid(tmp_path):
+    lock_dir = tmp_path / "riemann.lock"
+    lock_dir.mkdir()
+    os.chmod(lock_dir, 0o300)
+    try:
+        with pytest.raises(MaterializerError) as e:
+            LockDirectory(lock_dir).refuse_headerless()
+    finally:
+        os.chmod(lock_dir, 0o755)
+    assert e.value.code == LOCK_INVALID and "cannot be listed" in e.value.message

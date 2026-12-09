@@ -114,3 +114,18 @@ def test_prune_and_import_refuse_a_lock_directory_whose_header_names_another_sce
     with pytest.raises(MaterializerError) as e:
         m.import_file(root / "f.txt", root / "riemann.lock", "owner")
     assert e.value.code == PROJECT_MISMATCH and not (root / "riemann.lock" / "imports").exists()
+
+
+def test_a_link_to_a_headerless_directory_is_refused_before_anything_is_recorded(m, tmp_path):
+    """Refused at the path as given, so the place it names is not remembered as the scene's lock directory."""
+    from palladion_materializer.codes import LOCK_INVALID
+
+    root = _project(tmp_path / "proj")
+    (root / "other.lock").mkdir()
+    (root / "riemann.lock").symlink_to(root / "other.lock", target_is_directory=True)
+    with pytest.raises(MaterializerError) as e:
+        m.materialize(manifest(speech()), root / "riemann.lock")
+    assert e.value.code == LOCK_INVALID and _calls(m) == []
+    (root / "riemann.lock").unlink()
+    report = m.materialize(manifest(speech()), root / "riemann.lock")  # not PROJECT_MISMATCH against other.lock
+    assert [o.outcome for o in report.outcomes] == ["locked"]

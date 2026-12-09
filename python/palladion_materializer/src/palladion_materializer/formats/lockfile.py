@@ -327,20 +327,21 @@ class LockDirectory:
         it holds entries, whose project and scene nothing states.
         """
         lock = cls(path)
-        header = validate_header({"format": FORMAT, "project": project, "scene": scene})
+        data = dump_bytes(validate_header({"format": FORMAT, "project": project, "scene": scene}))
         if not _present(lock.path):
-            lock._appear(dump_bytes(header))
-        if lock.header_path.exists():
-            current = lock.header()
-            if (current["project"], current["scene"]) != (project, scene):
-                raise MaterializerError(
-                    LOCK_INVALID,
-                    f"lock directory is for {current['project']}/{current['scene']}, not {project}/{scene}",
-                    str(lock.header_path),
-                )
-        else:
+            lock._appear(data)
+        if not _present(lock.header_path):
             lock.refuse_headerless()
-            write_atomic(lock.header_path, dump_bytes(header), durable_from=lock.path)
+            # Exclusive, as the rename is: of two adopters one writes the header and the other
+            # compares it below; a header is never replaced (entry writers lock its file).
+            write_new(lock.header_path, data, durable_from=lock.path)
+        current = lock.header()
+        if (current["project"], current["scene"]) != (project, scene):
+            raise MaterializerError(
+                LOCK_INVALID,
+                f"lock directory is for {current['project']}/{current['scene']}, not {project}/{scene}",
+                str(lock.header_path),
+            )
         return lock
 
     def refuse_headerless(self) -> None:
@@ -352,9 +353,19 @@ class LockDirectory:
         """
         if not _present(self.path) or self.header_path.is_file():
             return
-        if self.path.is_symlink() or not self.path.is_dir():
+        if self.path.is_symlink():
+            raise MaterializerError(LOCK_INVALID, "a symbolic link, and what it names has no lock.json", str(self.path))
+        if not self.path.is_dir():
             raise MaterializerError(LOCK_INVALID, "not a directory", str(self.path))
-        held = sorted(n for n in os.listdir(self.path) if not n.startswith("."))
+        try:
+            names = os.listdir(self.path)
+        except OSError as e:
+            raise MaterializerError(LOCK_INVALID, f"has no lock.json and cannot be listed: {e.strerror}", str(self.path)) from None
+        if self.header_path.is_file():  # a creator adopted it between the two looks
+            return
+        if "lock.json" in names:
+            raise MaterializerError(LOCK_INVALID, "not a regular file", str(self.header_path))
+        held = sorted(n for n in names if not n.startswith("."))
         if held:
             raise MaterializerError(
                 LOCK_INVALID,
@@ -371,9 +382,9 @@ class LockDirectory:
         appeared meanwhile is replaced, which is the adoption ``create`` would have made."""
         parent = self.path.parent
         make_dirs(parent)
-        tmp = parent / f".{self.path.name}.{secrets.token_hex(8)}.tmp"
-        os.mkdir(tmp)  # with the process's umask, as any directory of the checkout
+        tmp = parent / f".{self.path.name}.{secrets.token_hex(8)}.tmp"  # a name no other creator has
         try:
+            os.mkdir(tmp)  # with the process's umask, as any directory of the checkout
             write_atomic(tmp / "lock.json", header)
             try:
                 os.rename(tmp, self.path)
