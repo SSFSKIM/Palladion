@@ -128,6 +128,11 @@ bool checkTextureDesc(Errors& err, const TextureDesc& d, const Caps& caps) {
         err.report("texture '%s': a format, a size and a usage are required", d.label);
         return false;
     }
+    if (std::max(d.width, d.height) > caps.maxTextureDimension2D) {  // Metal aborts the process on such a descriptor
+        err.report("texture '%s': %ux%u exceeds the device's %u a side", d.label, d.width, d.height,
+                   caps.maxTextureDimension2D);
+        return false;
+    }
     if (!(caps.sampleCounts & d.sampleCount) || (d.sampleCount & (d.sampleCount - 1))) {
         err.report("texture '%s': sample count %u is not in the device's counts (0x%x)", d.label, d.sampleCount,
                    caps.sampleCounts);
@@ -1183,13 +1188,15 @@ bool checkEntryBindings(Errors& err, const char* pipeline, const ShaderEntryPoin
     return true;
 }
 
-void TimestampHistory::add(SubmitSerial s, std::vector<uint64_t> ns) {
+SubmitSerial TimestampHistory::add(SubmitSerial s, std::vector<uint64_t> ns) {
     if (ring_.size() < kKeep) {
         ring_.emplace_back(s, std::move(ns));
-        return;
+        return 0;
     }
+    const SubmitSerial dropped = ring_[next_].first;
     ring_[next_] = {s, std::move(ns)};
     next_ = (next_ + 1) % kKeep;
+    return dropped;
 }
 
 bool TimestampHistory::read(SubmitSerial s, std::span<uint64_t> out) const {
