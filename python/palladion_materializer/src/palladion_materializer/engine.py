@@ -140,16 +140,19 @@ class ScriptBuilder:
         proc = subprocess.run([self.python, str(self.script), "--build", "--out", str(self.out), *self.args],
                               env=dict(self.env) if self.env is not None else None, cwd=self.script.parent,
                               capture_output=True, text=True)
-        report = _read_json(self.out / "report.json") or {}
+        try:  # the runner's report (its timings are JSON floats), not a C6 format
+            report = json.loads((self.out / "report.json").read_text())
+        except FileNotFoundError:
+            report = {}
         manifest = None
         if proc.returncode in (EXIT_OK, EXIT_UNBOUND):
-            manifest = _read_json(self.out / "requests.json")
+            manifest = _read_manifest(self.out / "requests.json")
         package = self.out / f"{self.script.stem}.pldn"
         return Build(proc.returncode, manifest, report, package if proc.returncode == EXIT_OK and package.is_file() else None,
                      _tail(proc.stderr))
 
 
-def _read_json(path: Path) -> Any:
+def _read_manifest(path: Path) -> Any:
     try:
         return loads(path.read_bytes(), "MANIFEST_INVALID", str(path))
     except FileNotFoundError:
