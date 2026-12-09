@@ -290,23 +290,38 @@ def test_a_lock_directory_other_than_the_scripts_own_is_refused(tmp_path, record
     assert not recorder and not (out / "requests.json").exists()
 
 
-def test_the_blob_root_is_the_store_speech_is_bound_against(tmp_path, recorder):
+def test_a_blob_root_that_would_rebind_speech_is_refused_and_changes_nothing(tmp_path, recorder):
     project(tmp_path)
     scenes_store, selected = BlobStore(tmp_path / "scene-blobs"), BlobStore(tmp_path / "selected")
     script = tmp_path / "scene.py"
     lock(script, entry=standin(selected))
     out = tmp_path / "out"
 
-    # The audio only in --blob-root's store: bound there, and a cue taken unbound is taken again.
+    # The audio only in --blob-root's store, after the script saw the narration unbound.
     s, n = two_narrations(script, scenes_store, extra=False, cue_always=True)
-    assert not n.bound and n.status.status == "LOCK_BLOB_MISSING"
-    assert runner.run(s, ["--out", str(out), "--blob-root", str(selected.root)], script=script) == runner.EXIT_OK
-    assert n.bound and recorder and "unbound" not in report(out)
+    status = n.status
+    assert not n.bound and status.status == "LOCK_BLOB_MISSING"
+    assert runner.run(s, ["--out", str(out), "--blob-root", str(selected.root)], script=script) == runner.EXIT_USAGE
+    r = report(out)
+    assert r["blob_root_error"]["ids"] == ["narr/seams"] and "scene.blob_store" in r["blob_root_error"]["message"]
+    assert not n.bound and n.status is status, "the refused run changed the narration"
+    assert not recorder and ids(out) == ["narr/seams"]
 
-    # The audio only in the scene's store: unbound in the one the build reads.
-    standin(scenes_store)
+    # The same store selected before construction builds.
+    s, n = two_narrations(script, selected, extra=False, cue_always=True)
+    assert n.bound
+    assert runner.run(s, ["--out", str(out), "--blob-root", str(selected.root)], script=script) == runner.EXIT_OK
+    assert len(recorder) == 1
+
+
+def test_a_blob_root_that_changes_no_binding_builds(tmp_path, recorder):
+    project(tmp_path)
+    scenes_store, selected = BlobStore(tmp_path / "scene-blobs"), BlobStore(tmp_path / "selected")
+    script = tmp_path / "scene.py"
+    lock(script, entry=standin(scenes_store))
+    standin(selected)  # the same audio in both stores
     s, n = two_narrations(script, scenes_store, extra=False)
     assert n.bound
-    empty = tmp_path / "empty"
-    assert runner.run(s, ["--out", str(out), "--blob-root", str(empty)], script=script) == runner.EXIT_UNBOUND
-    assert report(out)["unbound"] == ["narr/seams"]
+    out = tmp_path / "out"
+    assert runner.run(s, ["--out", str(out), "--blob-root", str(selected.root)], script=script) == runner.EXIT_OK
+    assert recorder and "blob_root_error" not in report(out)
