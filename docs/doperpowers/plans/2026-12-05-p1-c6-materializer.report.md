@@ -138,4 +138,6 @@ Review (whole branch, `high`, base `fa2dbe3`).
 
 Owner scan: one hit in `examples/circle_area/scene.py`, judged generic by the design session and recorded in `judged.txt`.
 
+Final head checks. The local suite at `9a8d6f1` under `tools/env` gives 495 passed, 1 skipped, 12 deselected (the engine tests included). Gate run `20261209-075145-c6-8163cf9-93874` at `8163cf9` (mac only, since the L4 is reserved for C3's timed block): `materializer@mac` and `build@mac` passed, and `materializer-engine@mac` was queued for the mini's one gate slot when this report was written. Not pushed yet: the owner-scan hit below waits for a ruling.
+
 Machines: the mini and the L4 each have this worktree synced at `~/c1/c6/`, with the release build from the gate's `build` job; nothing is running. Locally, the release build is in `build/release/` of the worktree.
