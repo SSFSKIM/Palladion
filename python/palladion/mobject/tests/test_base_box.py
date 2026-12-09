@@ -85,3 +85,68 @@ def test_an_empty_region_still_has_no_points_to_count_or_edit() -> None:
     r = EmptyRegion()
     assert r.get_num_points() == 0 and not r.has_points() and not r._carries()
     assert r._carriers() == [] and VGroup(r)._carriers() == []  # what an edit reaches
+
+
+@pytest.mark.parametrize("Region", REGIONS)
+@pytest.mark.parametrize("turn", [0.0, PI / 6], ids=["shifted and scaled", "turned"])
+def test_a_rigid_owner_reads_its_members_box(turn, Region) -> None:
+    # The owner's own reads (its extent is its members') take the region's box too.
+    r, ref = Region(), reference()
+    owners = []
+    for m in (r, ref):
+        w = InWorld(VGroup(m), key="w")
+        w.shift(RIGHT + 2 * UP).scale(2, about_point=ORIGIN).rotate(turn, axis=OUT, about_point=ORIGIN)
+        owners.append(w)
+    w, wref = owners
+    assert np.allclose(w.get_center(), wref.get_center())
+    assert w.width == pytest.approx(wref.width) and w.height == pytest.approx(wref.height)
+    assert np.allclose(w.get_corner(UR), wref.get_corner(UR))
+    assert w.get_num_points() == (0 if Region is EmptyRegion else r.get_num_points())  # counts stay on points
+
+
+@pytest.mark.parametrize("read", ["get_all_points", "get_boundary_point"])
+def test_a_live_view_does_not_read_the_base_box(read) -> None:
+    # `.live` reads the engine's geometry; a point read it cannot follow keeps its refusal.
+    args = (RIGHT,) if read == "get_boundary_point" else ()
+    with pytest.raises(NotImplementedError, match="engine"):
+        getattr(Region().live, read)(*args)
+
+
+@pytest.mark.parametrize("Region", REGIONS)
+def test_replace_surround_and_a_surrounding_rectangle_take_the_box(Region) -> None:
+    from palladion.geometry import SurroundingRectangle
+
+    sq = Square(side_length=1).replace(Region(), stretch=True)
+    assert np.allclose(sq.get_center(), [2.0, 3.5, 0.0]) and sq.width == pytest.approx(2.0)
+    sq = Square(side_length=1).surround(Region(), buff=0.5)
+    assert np.allclose(sq.get_center(), [2.0, 3.5, 0.0]) and sq.width == pytest.approx(2.5)
+    rect = SurroundingRectangle(Region(), buff=0.1)
+    assert np.allclose(rect.get_center(), [2.0, 3.5, 0.0])
+    assert rect.width == pytest.approx(2.2) and rect.height == pytest.approx(3.2)
+
+
+def test_a_points_box_counts_in_a_group_beside_a_view() -> None:
+    from palladion.mobject import Group
+
+    class PointsOnly(EmptyRegion):
+        def _base_box(self, which):
+            return (list(LO), list(HI)) if which == "points" else None
+
+    g = Group(PointsOnly(), Square(side_length=2).live)  # a plain Group reduces every point
+    boxes, _ = g._view_boxes()  # the boxes its reads combine (the view's is the engine's, an expression)
+    assert len(boxes) == 2 and ([v.value() for v in boxes[0][0]], [v.value() for v in boxes[0][1]]) == (LO, HI)
+
+
+def test_a_grouping_owner_that_gives_a_box_keeps_its_members_in_its_reads() -> None:
+    from palladion.core import Group as CoreGroup
+    from palladion.mobject import Owner
+
+    class Grouping(Owner):
+        RIGID = False
+
+        def _base_box(self, which):
+            return list(LO), list(HI)
+
+    g = Grouping(CoreGroup(), Square(side_length=2).move_to(10 * RIGHT))  # the square spans x 9..11
+    assert g.width == pytest.approx(10.0) and g.get_right()[0] == pytest.approx(11.0)
+    assert np.allclose(g.get_center(), [6.0, 2.0, 0.0])  # y over the box (2..5) and the square (-1..1)

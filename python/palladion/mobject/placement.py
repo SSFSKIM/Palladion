@@ -64,13 +64,15 @@ class Placement:
         kids, skip = self._geo_kids(skip)
         return mm.remove_list_redundancies([self] + [m for s in kids for m in s._geometry_family(skip)])
 
-    def _carriers(self, reads: bool = False) -> list:
+    def _carriers(self, reads: bool = False, anchors: bool = True) -> list:
         """The handles of the family whose own geometry an edit reaches, each once: one
         whose node a rigid owner in the selection draws (by settled node ancestry) moves
         with that owner and gets no edit of its own. With `reads`, those a placement read
-        reduces (`_reads_own`): a handle that gives a box counts with no points of its own."""
-        family = [m for m in self._geometry_family() if (m._reads_own() if reads else m._carries())]
-        rigid = {id(m) for m in family if m._owns_members()}
+        of `anchors` (or of every point) reduces (`_reads_own`): a handle that gives a box
+        counts with no points of its own, and a grouping owner that gives one hides none
+        of its members (only a rigid owner reads them through its own geometry)."""
+        family = [m for m in self._geometry_family() if (m._reads_own(anchors) if reads else m._carries())]
+        rigid = {id(m) for m in family if m._owns_members() and m.RIGID}
         if not rigid:
             return family
 
@@ -96,17 +98,30 @@ class Placement:
         Edits and the point counts (`get_num_points`) go by `_carries` alone."""
         return self._carries() or self._base_box("anchor" if anchors else "points") is not None
 
-    def _placed_groups(self, anchors: bool) -> list:
-        """What placement reads reduce for this handle, in scene coordinates: its own point
-        groups (`_scene_groups`), or, where it gives a box (`_base_box`), the box's eight
-        corners mapped through the same chain."""
+    def _placed_local_groups(self, anchors: bool) -> list:
+        """What placement reads reduce for this handle in its own coordinates: where it
+        gives a box (`_base_box`), the box's eight corners; else its point groups (a rigid
+        owner's, its members' read the same way: `Owner._point_groups(placed=True)`)."""
         box = self._base_box("anchor" if anchors else "points")
         if box is None:
-            return self._scene_groups(anchors)
+            return self._point_groups(anchors)
         lo, hi = (np.asarray(v, dtype=float) for v in box)
-        corners = np.array([[(lo, hi)[i >> k & 1][k] for k in range(3)] for i in range(8)])
+        return [(np.array([[(lo, hi)[i >> k & 1][k] for k in range(3)] for i in range(8)]), (None, None, None))]
+
+    def _placed_groups(self, anchors: bool) -> list:
+        """What placement reads reduce for this handle, in scene coordinates: its own point
+        groups (`_scene_groups`), or, where it or what it draws gives a box, those groups
+        read by the box (`_placed_local_groups`), mapped through the same chain."""
+        if not self._gives_boxes():
+            return self._scene_groups(anchors)
         member_read(self)
-        return to_scene(self, [(corners, (None, None, None))])
+        return to_scene(self, self._placed_local_groups(anchors))
+
+    def _gives_boxes(self) -> bool:
+        """Whether a placement read of this handle's own geometry consults a box: it gives
+        one, or it is a rigid owner one of whose drawn members does. A view reads its own
+        way (`.live` the engine's box) and never does."""
+        return self._base_box("points") is not None or self._base_box("anchor") is not None
 
     def _boundary_groups(self, carriers: list | None = None) -> list:
         if self._BOUNDARY_ANCHORS:  # a VMobject: the anchors of its family
@@ -155,10 +170,10 @@ class Placement:
 
         if is_view(self):
             return None, None
-        carriers = self._carriers(reads=True)
+        anchors = bool(self._BOUNDARY_ANCHORS)
+        carriers = self._carriers(reads=True, anchors=anchors)
         if not any(is_view(m) for m in carriers):
             return None, carriers
-        anchors = bool(self._BOUNDARY_ANCHORS)
         out = []
         for m in carriers:
             if is_view(m):
@@ -574,7 +589,7 @@ class Placement:
         return self
 
     def replace(self, mobject, dim_to_match: int = 0, stretch: bool = False) -> Placement:
-        if not mobject.get_num_points() and not mobject._submobjects:
+        if not mobject.get_num_points() and not mobject._submobjects and not mobject._reads_own(False):
             raise Warning("Attempting to replace mobject with no points")
         if stretch:
             self.stretch_to_fit_width(mobject.width)

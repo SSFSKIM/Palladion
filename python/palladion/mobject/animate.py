@@ -712,9 +712,17 @@ class _View:
         self._vs._catch_up(self)
 
     # -- what reads see ----------------------------------------------------------------------
-    def _carriers(self, reads: bool = False) -> list:
+    def _carriers(self, reads: bool = False, anchors: bool = True) -> list:
         # a view reads boxes of what its edits reach (`_boxes`), not a handle's `_base_box`
         return [self._vs.view(m) for m in self._real._carriers()]
+
+    def _base_box(self, which: str):
+        """None: a view reads its own way (`.live` the engine's geometry), never the
+        handle's base box, and a point read it cannot follow keeps its refusal."""
+        return None
+
+    def _gives_boxes(self) -> bool:
+        return False
 
     def _carries(self) -> bool:
         return self._real._carries()

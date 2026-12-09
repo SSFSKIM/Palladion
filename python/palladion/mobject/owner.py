@@ -115,28 +115,39 @@ class Owner(Mobject):
         nodes): that owner reads and moves it, through its transform."""
         return skip if self.RIGID else skip | drawn_through(self)
 
-    def _drawn_groups(self, anchors: bool) -> list:
+    def _drawn_groups(self, anchors: bool, placed: bool = False) -> list:
         """The point groups of what this owner's node holds, each mapped through
-        `_member_groups`: in the coordinates this owner is drawn in."""
+        `_member_groups`: in the coordinates this owner is drawn in. `placed`: as
+        placement reads take them, a member that gives a box (`_base_box`) by its box."""
         out = []
         for h in held(self):
-            if not (h._owns_members() and not h.RIGID) and not h._carries():
+            if not (h._owns_members() and not h.RIGID) and not (h._reads_own(anchors) if placed else h._carries()):
                 continue
-            out.extend(self._read_member(h, anchors))
+            out.extend(self._read_member(h, anchors, placed))
         return out
 
-    def _read_member(self, member: Mobject, anchors: bool) -> list:
+    def _read_member(self, member: Mobject, anchors: bool, placed: bool = False) -> list:
         """The guarded read of a member's geometry this owner draws: `_member_read` first,
-        then its point groups (a grouping owner's, what it draws), through `_member_groups`."""
+        then its point groups (a grouping owner's, what it draws; `placed`, as placement
+        reads take them), through `_member_groups`."""
         self._member_read(member)
         if member._owns_members() and not member.RIGID:
-            groups = member._drawn_groups(anchors)
+            groups = member._drawn_groups(anchors, placed)
         else:
-            groups = member._point_groups(anchors)
+            groups = member._placed_local_groups(anchors) if placed else member._point_groups(anchors)
         return self._member_groups(member, groups)
 
     def _point_groups(self, anchors: bool) -> list:
         return self._drawn_groups(anchors) if self.RIGID else []
+
+    def _placed_local_groups(self, anchors: bool) -> list:
+        if self._base_box("anchor" if anchors else "points") is not None:
+            return super()._placed_local_groups(anchors)
+        return self._drawn_groups(anchors, placed=True) if self.RIGID else []
+
+    def _gives_boxes(self) -> bool:
+        """Its own box, or one a member it draws gives (through grouping owners)."""
+        return super()._gives_boxes() or any(h._gives_boxes() for h in held(self))
 
     def _has_own_points(self) -> bool:
         return self.RIGID and any(h._carriers() for h in held(self))
