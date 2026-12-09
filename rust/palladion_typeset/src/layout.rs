@@ -26,17 +26,20 @@ fn typeset_leaf(leaf: &Leaf, wrap: Option<f32>) -> Result<Typeset, TsError> {
 fn fits_content(nodes: &[Node], parent: Option<usize>, i: usize) -> bool {
     use taffy::{AlignItemsKeyword as K, Display, FlexDirection, Position};
     let s = &nodes[i].style;
-    // a stated length or percentage gives the width; a keyword (fit-content and the
-    // like) has it measured as auto does; any bound, or a ratio that can carry a height
-    // bound across, may clamp it
+    // auto, and the keywords that have the width measured as auto does (`fit-content`
+    // without a limit, `min-content`, `max-content`); not a length, a percentage, a
+    // limited fit-content or `stretch`, which give or bound it; no width bound; no ratio
+    // that can carry a height or a height bound across to the width
     let w = s.size.width.into_raw();
-    if w.is_length_or_percentage() || !s.min_size.width.is_auto() || !s.max_size.width.is_auto() || s.aspect_ratio.is_some() {
+    let measured = w.is_auto() || w.is_min_content() || w.is_max_content() || w.tag() == taffy::CompactLength::FIT_CONTENT_KEYWORD_TAG;
+    let height_set = !s.size.height.is_auto() || !s.min_size.height.is_auto() || !s.max_size.height.is_auto();
+    if !measured || !s.min_size.width.is_auto() || !s.max_size.width.is_auto() || (s.aspect_ratio.is_some() && height_set) {
         return false;
     }
     let stretched = |a: Option<taffy::AlignItems>| a.is_none_or(|a| matches!(a.keyword, K::Normal | K::Stretch));
     let auto_margin = s.margin.left.is_auto() || s.margin.right.is_auto();
     if s.position == Position::Absolute {
-        return s.inset.left.is_auto() || s.inset.right.is_auto() || !stretched(s.justify_self) || auto_margin;
+        return s.inset.left.is_auto() || s.inset.right.is_auto() || !stretched(s.justify_self);
     }
     let Some(p) = parent else { return false };
     let ps = &nodes[p].style;
@@ -74,8 +77,6 @@ fn magnify(ts: &mut Typeset, s: f32) {
     }
 }
 
-/// A setting no wider than its wrap plus the slack every wrap gets fits the wrap.
-const FIT_SLACK: f32 = crate::text::WRAP_SLACK as f32;
 
 /// A wrap width of the tree in a leaf's own em; a width that overflows there (a tiny
 /// scale) does not bound the leaf, which is set unwrapped.
@@ -221,7 +222,11 @@ pub(crate) fn solve(nodes: &[LayoutNode]) -> Result<Vec<(LayoutBox, Option<Types
                 let mut reported = None;
                 if let (None, Some(w), true) = (known.width, wrap, fits[index]) {
                     let own = measured[&key].content.width;
-                    if own > w + FIT_SLACK {
+                    if own > w && own <= w + crate::text::wrap_slack(w) {
+                        // within the slack the wrap gives every line: the box keeps the wrap's
+                        // width, so the final pass makes this same setting
+                        reported = Some(w);
+                    } else if own > w {
                         reported = Some(own);
                         match set_leaf(&mut measured, index, leaf, Some(own)) {
                             Ok(k) => key = k,

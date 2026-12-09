@@ -2080,6 +2080,27 @@ fn a_text_leaf_wider_than_its_wrap_reports_the_setting_its_box_gets() {
     let (bw, bh, cw, chd) = fit(&b[1]);
     assert!(bw > 2.0 && (bw - cw).abs() < 1e-4 && bh == chd, "grid: {:?}", fit(&b[1]));
     assert_eq!(b[2].top, b[1].top + b[1].height);
+    // a ratio with no height to carry across does not give the width; an explicit
+    // `stretch` does
+    for (style, given) in [("aspect-ratio: 100", false), ("width: stretch", true)] {
+        let b = layout(vec![
+            LayoutNode { parent: None, style: "display: flex; flex-direction: column; align-items: flex-start; width: 2em", ..Default::default() },
+            LayoutNode { parent: Some(0), style, leaf: Some(text("abcdefghijklmno a b c d e f g")), ..Default::default() },
+            LayoutNode { parent: Some(0), style: "width: 1em; height: 1em", ..Default::default() },
+        ]);
+        let (bw, bh, _, chd) = fit(&b[1]);
+        assert_eq!(bw == 2.0, given, "{style}: {bw}");
+        assert_eq!(bh, chd, "{style}");
+        assert_eq!(b[2].top, b[1].top + b[1].height, "{style}");
+    }
+    // a setting that passes its wrap by less than the slack keeps the wrap's width, so the
+    // final setting is that one (a no-break space can shrink to fit the wrap)
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; flex-direction: column; align-items: flex-start; width: 4.61685em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "", leaf: Some(text("word\u{00a0}word word word")), ..Default::default() },
+    ]);
+    let (_, bh, _, chd) = fit(&b[1]);
+    assert_eq!(bh, chd, "{:?}", fit(&b[1]));
     // the box's width given: stretched to the column, or stated; the text is set at that
     // width and overflows it, as before
     for style in ["", "width: 2em"] {
