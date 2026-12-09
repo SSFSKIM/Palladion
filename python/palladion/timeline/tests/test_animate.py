@@ -758,6 +758,45 @@ def test_a_failing_adoption_leaves_the_members_as_they_were_and_fails_again() ->
         assert box.submobjects == [old]
 
 
+class UndoingContainer(StubContainer):
+    """Its adoption returns the undo of that adoption (V8's layout settings on the items)."""
+
+    def _layout_adopt(self, calls):
+        super()._layout_adopt(calls)
+        n = len([c for c in self.calls if c[0] == "adopt"])
+        return lambda: self.calls.append(("undo", n))
+
+
+def test_a_failed_compile_runs_the_undo_its_own_adoption_returned_once() -> None:
+    old, new = square(), square(at=(2.0, 0.0))
+    box = UndoingContainer(old)
+    s = TL.Scene(fps=30)
+    s.add(box)
+    anim = box.animate.add(new)
+    s.timeline = TL.Sequential(anim)
+    for n in (1, 2):
+        with pytest.raises(NotImplementedError, match="layout poses"):
+            s.to_wire()
+        assert [c for c in box.calls if c[0] == "undo"][-1] == ("undo", n)
+        assert box.submobjects == [old]
+    assert len([c for c in box.calls if c[0] == "undo"]) == 2
+    assert "_layout_undo" not in anim.__dict__ and anim.copy().__dict__.get("_layout_undo") is None
+
+
+def test_a_compile_that_succeeds_keeps_its_adoption() -> None:
+    old, new = square(), square(at=(2.0, 0.0))
+
+    class Posed(UndoingContainer):
+        posed = True
+
+    box = Posed(old)
+    s = TL.Scene(fps=30)
+    s.add(box)
+    s.timeline = TL.Sequential(box.animate.add(new))
+    s.to_wire()
+    assert not any(c[0] == "undo" for c in box.calls) and any(m is new for m in box.submobjects)
+
+
 def test_a_later_call_of_the_chain_reaches_what_an_earlier_call_adopted() -> None:
     x, y = square(), square(at=(2.0, 0.0))
     x.node.key, y.node.key = "x", "y"
