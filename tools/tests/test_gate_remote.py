@@ -1,0 +1,118 @@
+"""tools/gate over "ssh": the remote path end to end, with ssh and rsync replaced by
+stand-ins (fake_remote/) for which the remote machine is this one at a temporary $HOME."""
+
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+from conftest import write
+
+FAKES = Path(__file__).resolve().parent / "fake_remote"
+HOSTS = """
+[host.r]
+description = "a machine reached over ssh"
+ssh = "fakehost"
+[host.c]
+description = "this machine"
+"""
+
+
+@pytest.fixture
+def remote(checkout, tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    write(checkout, "ci/hosts.toml", HOSTS)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PALLADION", "FAKE_"))}
+    env.update(HOME=str(home), PATH=f"{FAKES}:{env['PATH']}", FAKE_REAL_RSYNC=shutil.which("rsync"),
+               PALLADION_GATE_SLOTS_DIR=str(tmp_path / "slots"))
+    sh = lambda *a: subprocess.run([str(checkout / "tools/env"), *a], cwd=checkout, env=env,  # noqa: E731
+                                   capture_output=True, text=True, check=True).stdout.strip()
+    install = home / ".local/share/palladion-deps" / sh("--platform") / sh("--lock-hash")
+    install.mkdir(parents=True)
+    (install / "env.sh").write_text("")
+    return checkout, home, env, install
+
+
+def run(checkout, tmp_path, env, *names, **extra):
+    rd = tmp_path / "run"
+    r = subprocess.run([str(checkout / "tools/gate"), "run", *names, "--as", "c", "--run-dir", str(rd)],
+                       cwd=checkout, env={**env, **extra}, capture_output=True, text=True, timeout=300)
+    summary = json.loads((rd / "summary.json").read_text()) if (rd / "summary.json").exists() else {"nodes": []}
+    return r, {(n["job"], n["host"]): (n["status"], n["reason"]) for n in summary["nodes"]}, rd
+
+
+JOBS = """
+[[job]]
+name = "x"
+hosts = ["r"]
+run = 'echo made > "$PALLADION_ARTIFACTS/out.txt"'
+[[job]]
+name = "same-host"
+hosts = ["r"]
+needs = ["x"]
+run = 'test -f "$PALLADION_ARTIFACTS/../../x/artifacts/out.txt"'
+[[job]]
+name = "consumer"
+hosts = ["c"]
+consumes = [{ job = "x", hosts = ["r"] }]
+run = 'cat "$PALLADION_GATE_INPUTS/x/r/out.txt"'
+"""
+
+
+def test_a_remote_job_runs_and_its_artifacts_come_back(remote, tmp_path):
+    checkout, home, env, _ = remote
+    write(checkout, "ci/jobs.d/k0.toml", JOBS)
+    r, status, rd = run(checkout, tmp_path, env, "consumer", "same-host")
+    assert {k: s for k, (s, _) in status.items()} == {("x", "r"): "pass", ("same-host", "r"): "pass",
+                                                      ("consumer", "c"): "pass"}, r.stdout + r.stderr
+    assert (rd / "r/x/artifacts/out.txt").read_text() == "made\n"
+
+
+def test_a_passed_job_whose_artifacts_do_not_come_back_is_unfetched(remote, tmp_path):
+    checkout, home, env, _ = remote
+    write(checkout, "ci/jobs.d/k0.toml", JOBS)
+    r, status, rd = run(checkout, tmp_path, env, "consumer", "same-host", FAKE_RSYNC_FAIL_FETCH="1")
+    assert status[("x", "r")][0] == "unfetched", r.stdout + r.stderr
+    assert "its job passed; its artifacts (0.0 MiB) could not be fetched from fakehost" in status[("x", "r")][1]
+    assert status[("same-host", "r")][0] == "unfetched"  # it ran: x's artifacts are on that machine
+    assert status[("consumer", "c")] == ("skip", "needs x@r (unfetched)")
+    assert r.returncode == 1 and "[UNFETCHED] x@r" in r.stdout and ", 2 unfetched;" in r.stdout, r.stdout
+
+
+def test_artifacts_over_the_cap_fail_the_node_before_any_copy(remote, tmp_path):
+    checkout, home, env, _ = remote
+    write(checkout, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "big"
+        hosts = ["r", "c"]
+        run = 'truncate -s 65M "$PALLADION_ARTIFACTS/frames.raw"; printf "a last line without its newline"'
+    """)
+    r, status, rd = run(checkout, tmp_path, env, "big")
+    why = "its artifacts are 65.0 MiB, over the cap of 64 MiB, so none are copied"
+    assert status == {("big", "r"): ("fail", why), ("big", "c"): ("fail", why)}, r.stdout + r.stderr
+    assert "/artifacts/" not in (home / "rsync.log").read_text()
+    assert list((rd / "c/big/artifacts").iterdir()) == []  # nothing left for CI to upload
+
+
+def test_a_machine_without_the_install_for_the_lock_runs_nothing(remote, tmp_path):
+    checkout, home, env, install = remote
+    (install / "env.sh").unlink()
+    write(checkout, "ci/jobs.d/k0.toml", JOBS)
+    r, status, rd = run(checkout, tmp_path, env, "x")
+    assert status[("x", "r")][0] == "fail" and "no dependency install for this lock" in status[("x", "r")][1]
+    assert "tools/on r tools/bootstrap" in status[("x", "r")][1]
+    assert not (home / "c1").joinpath("wt").exists()  # nothing synced, nothing run
+
+
+def test_the_runs_own_syncs_pass_under_its_hold_and_the_hold_ends_with_it(remote, tmp_path):
+    checkout, home, env, _ = remote
+    write(checkout, "ci/jobs.d/k0.toml", JOBS)
+    r, status, rd = run(checkout, tmp_path, env, "x")
+    assert status[("x", "r")][0] == "pass", r.stdout + r.stderr
+    lock = home / ".local/share/palladion-gate/live/wt.lock"
+    assert lock.read_text().split()[0] == "run" and lock.read_text().split()[2:] == ["fakehost"]
+    r = subprocess.run([str(checkout / "tools/on"), "r", "true"], cwd=checkout, env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr  # free once the run ended
