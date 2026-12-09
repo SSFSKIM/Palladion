@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -23,6 +24,20 @@ struct Input {
   int slot = -1;
 };
 
+/// A named area's rectangle in its grid's areas: rows r0 to r1 and columns c0 to c1, 0-based and
+/// inclusive.
+struct Area {
+  std::uint32_t r0 = 0, r1 = 0, c0 = 0, c1 = 0;
+};
+
+/// A grid's checked areas (check_areas): its rows and columns, the value the request states for
+/// grid-template-areas, and each name's rectangle, so placement reads what the check read.
+struct Areas {
+  std::size_t rows = 0, columns = 0;
+  std::string css;
+  std::map<std::string, Area, std::less<>> named;
+};
+
 /// A flex or grid container's members.
 struct Container {
   std::uint32_t node = 0;
@@ -38,17 +53,12 @@ struct Container {
   std::uint32_t columns = 1, rows = 0;
   const flatbuffers::Vector<flatbuffers::Offset<schema::GridTrack>>* column_tracks = nullptr;
   const flatbuffers::Vector<flatbuffers::Offset<schema::GridTrack>>* row_tracks = nullptr;
-  std::vector<std::string> areas;  // checked by check_areas
+  Areas areas;  // checked by check_areas; none where `rows` is 0
   schema::FlexAlign justify_items = schema::FlexAlign::Stretch;  // the grid's default, unstated
   // gap, padding (flex) or column_gap, row_gap (grid); the grid's padding; the border box
   Input a, b, padding, width, height;
 };
 
-/// A named area's rectangle in its grid's areas: rows r0 to r1 and columns c0 to c1, 0-based and
-/// inclusive.
-struct Area {
-  std::uint32_t r0 = 0, r1 = 0, c0 = 0, c1 = 0;
-};
 
 /// The tracks the library holds on an axis from the grid's first line (taffy's MAX_GRID_TRACKS):
 /// a line, a span, a count of tracks or of area rows or columns beyond it is clamped there.
@@ -61,10 +71,10 @@ struct Fault {
 };
 using Faults = std::vector<Fault>;
 
-/// Why the library cannot carry `v` as it is: a length after the nested scale (`length`) that is
-/// not finite in its single precision, or a factor that is not finite there or that is nonzero
-/// and rounds to zero there; nothing when it can. (A length under the request's text resolution
-/// is sent as zero, as it always was.)
+/// Why the library cannot carry `v` as it is: a length after the nested scale (`length`) beyond
+/// the range of its single precision (above the largest float in magnitude, so not taken as it
+/// is), or a factor beyond that range or nonzero and rounding to zero there; nothing when it can.
+/// (A length under the request's text resolution is sent as zero, as it always was.)
 std::optional<std::string> uncarried(double v, bool length);
 
 /// An item's members (Node.layout_item; the defaults where it has none).
@@ -87,8 +97,9 @@ using Values = std::function<double(const Input&)>;
 /// that resolution is sent as zero, as it always was.
 std::string em(double v, double k);
 
-/// A factor with no unit (flex-grow, flex-shrink, fr), fixed-point with nine decimals, and more
-/// where a nonzero value would print as zero; 0 is "0".
+/// A factor with no unit (flex-grow, flex-shrink, fr), fixed-point (the library reads a letter
+/// after the digits as a unit, so never an exponent): nine decimals, and more where nine do not
+/// read back to the same single-precision value; 0 is "0".
 std::string factor(double v);
 
 /// The container's own declarations, its lengths multiplied by `k` (its own coordinates' scale).
@@ -106,16 +117,13 @@ std::string item_css(const Member& m, bool grid, const std::optional<std::array<
 
 /// Checks the rows of a grid's `areas` against CSS grid-template-areas: each row is names and
 /// `.` cells separated by spaces, every row has the same number of cells, and every name covers
-/// one rectangle. Returns what is wrong, or nothing. A name is a letter or `_`, then letters,
-/// digits, `_` and `-` (ASCII); a run of dots is one empty cell: nothing else reaches the
-/// request's CSS.
-std::optional<std::string> check_areas(std::span<const std::string> rows);
+/// one rectangle. Returns what is wrong, or nothing, having filled `out`. A name is a letter or
+/// `_`, then letters, digits, `_` and `-` (ASCII); a run of dots is one empty cell: nothing else
+/// reaches the request's CSS.
+std::optional<std::string> check_areas(std::span<const std::string> rows, Areas& out);
 
 /// Whether `name` is a name `check_areas` accepts (an item's `area`).
 bool area_name(std::string_view name);
 
-/// The rectangle of `name` in a grid whose `areas` are `rows` (already checked); nothing where it
-/// names no such area.
-std::optional<Area> area_of(std::span<const std::string> rows, std::string_view name);
 
 }  // namespace palladion::daemon::jobs::layout

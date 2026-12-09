@@ -441,23 +441,32 @@ TEST(LayoutMembers, AnItemsSizeIsTheBoxItIsGiven) {
 // condition): CSS's rows of names and dots.
 TEST(LayoutMembers, CssAreaRowsAreAccepted) {
   const std::vector<std::string> rows{"title title", "eq note", "eq  caption"};
-  EXPECT_EQ(lc::check_areas(rows), std::nullopt);
-  const std::optional<lc::Area> caption = lc::area_of(rows, "caption");
-  ASSERT_TRUE(caption);
-  EXPECT_EQ(caption->r0, 2u);
-  EXPECT_EQ(caption->r1, 2u);
-  EXPECT_EQ(caption->c0, 1u);
-  EXPECT_EQ(caption->c1, 1u);
-  const std::optional<lc::Area> eq = lc::area_of(rows, "eq");
-  ASSERT_TRUE(eq);
-  EXPECT_EQ(eq->r0, 1u);
-  EXPECT_EQ(eq->r1, 2u);
-  EXPECT_FALSE(lc::area_of(rows, "foot"));
-  EXPECT_EQ(lc::check_areas(std::vector<std::string>{"a . b", "a ... b"}), std::nullopt);
+  lc::Areas areas;
+  EXPECT_EQ(lc::check_areas(rows, areas), std::nullopt);
+  EXPECT_EQ(areas.rows, 3u);
+  EXPECT_EQ(areas.columns, 2u);
+  EXPECT_EQ(areas.css, "\"title title\" \"eq note\" \"eq caption\"");
+  ASSERT_TRUE(areas.named.contains("caption"));
+  const lc::Area caption = areas.named.find("caption")->second;
+  EXPECT_EQ(caption.r0, 2u);
+  EXPECT_EQ(caption.r1, 2u);
+  EXPECT_EQ(caption.c0, 1u);
+  EXPECT_EQ(caption.c1, 1u);
+  ASSERT_TRUE(areas.named.contains("eq"));
+  const lc::Area eq = areas.named.find("eq")->second;
+  EXPECT_EQ(eq.r0, 1u);
+  EXPECT_EQ(eq.r1, 2u);
+  EXPECT_FALSE(areas.named.contains("foot"));
+  lc::Areas dots;
+  EXPECT_EQ(lc::check_areas(std::vector<std::string>{"a . b", "a ... b"}, dots), std::nullopt);
+  EXPECT_EQ(dots.css, "\"a . b\" \"a . b\"");
 }
 
 TEST(LayoutMembers, WhatCssRefusesInAreasIsRefusedWithWhatIsWrong) {
-  auto bad = [](std::vector<std::string> rows) { return lc::check_areas(rows).value_or(""); };
+  auto bad = [](std::vector<std::string> rows) {
+    lc::Areas areas;
+    return lc::check_areas(rows, areas).value_or("");
+  };
   EXPECT_NE(bad({"a b", "a"}).find("every row names every column"), std::string::npos);
   EXPECT_NE(bad({"a b", "b a"}).find("not one rectangle"), std::string::npos);
   EXPECT_NE(bad({"a a", "a b"}).find("not one rectangle"), std::string::npos);
@@ -699,7 +708,7 @@ TEST(LayoutMembers, ALengthBeyondSinglePrecisionIsRefused) {
   item(p, a).width = et::constant({1e39});
   const std::string m = refusal(p);
   EXPECT_NE(m.find("Path (node " + std::to_string(a) + "): its LayoutItem.width"), std::string::npos) << m;
-  EXPECT_NE(m.find("single precision"), std::string::npos) << m;
+  EXPECT_NE(m.find("beyond the range of the layout's single precision"), std::string::npos) << m;
 }
 
 // After the nested scale: a gap of 1e36 is carried at scale 1, and not in a row scaled 2^10.
@@ -1051,6 +1060,253 @@ TEST(LayoutMembers, AStretchStatedIsTheDefault) {
     return out;
   };
   EXPECT_EQ(bytes(true), bytes(false));
+}
+
+}  // namespace
+
+namespace {
+
+// The branch review's fix wave 1.
+
+// A fractional flex factor beside a gap can be laid out wrongly by the pinned library (taffy
+// 0.16.1 takes the line's gaps from the free space a second time when the unfrozen factors sum
+// below 1, and items freeze during the solve), so any grow or shrink strictly between 0 and 1 on
+// an item of a flex container with a gap and two or more items in the flow is refused, naming the
+// container as a limit of the layout library.
+std::string flex_limit(double gap, std::vector<double> grow, std::vector<double> shrink, double width, bool wrap,
+                       std::uint32_t& row) {
+  et::Package p;
+  row = jt::flex(p, 0, et::constant({gap}), S::FlexAlign::Start);
+  flex_of(p, row).width = et::constant({width});
+  flex_of(p, row).wrap = wrap;
+  for (std::size_t i = 0; i < grow.size(); ++i) {
+    const std::uint32_t a = p.path(row, rect(2, 2));
+    if (grow[i] != 0) item(p, a).grow = grow[i];
+    if (shrink[i] != 0) item(p, a).shrink = shrink[i];
+  }
+  p.t().root = p.seq({p.frames(1)});
+  ir::Diagnostics d;
+  const std::uint64_t trees = jobs::layout_trees();
+  if (jt::build(p, d)) return "";
+  EXPECT_EQ(jobs::layout_trees(), trees) << "refused before the request";
+  return et::messages(d);
+}
+
+TEST(LayoutMembers, AFractionalFactorBesideAGapIsRefused) {
+  std::uint32_t row = 0;
+  // grow 0.5 on one of two 2-wide items in a row 10 wide with a gap of 2 (CSS gives it 4, the
+  // library 2).
+  std::string m = flex_limit(2, {0.5, 0}, {0, 0}, 10, false, row);
+  EXPECT_NE(m.find("LAYOUT_UNSUPPORTED: Flex (node " + std::to_string(row) + ")"), std::string::npos) << m;
+  EXPECT_NE(m.find("layout library"), std::string::npos) << m;
+  EXPECT_NE(m.find("whole factors (0, or 1 and above)"), std::string::npos) << m;
+  // Two halves sum to 1 and never freeze, so the library lays them out rightly; the guard refuses
+  // them all the same (it is wider than the fault, for the one landing it lives).
+  EXPECT_NE(flex_limit(2, {0.5, 0.5}, {0, 0}, 10, false, row), "");
+  // Shrink, and wrap, alike.
+  EXPECT_NE(flex_limit(1, {0, 0}, {0.5, 0}, 3, false, row), "");
+  EXPECT_NE(flex_limit(1, {0.5, 0.6}, {0, 0}, 10, true, row), "");
+}
+
+// The reviewer's freezing case: in a row 12 wide with a gap of 2, a nested grid (one fixed 4-wide
+// track and an item in its flow) with basis 0 and shrink 0.5 beside a 10-wide path with shrink 0.5.
+// The grid freezes at its min-content width, the unfrozen sum falls to 0.5, and CSS shrinks the
+// path to 8 where the library gives 6. The factors total 1, which a guard by sums let through.
+TEST(LayoutMembers, AFractionalFactorThatFreezesIsRefused) {
+  et::Package p;
+  const std::uint32_t row = jt::flex(p, 0, et::constant({2}), S::FlexAlign::Start);
+  flex_of(p, row).width = et::constant({12});
+  const std::uint32_t g = jt::grid(p, row, 0, 0, et::constant({0}), et::constant({0}));
+  track(grid_of(p, g).column_tracks, S::TrackSizing::Fixed, 4);
+  p.path(g, rect(1, 1));
+  item(p, g).basis = et::constant({0});
+  item(p, g).shrink = 0.5;
+  const std::uint32_t path = p.path(row, rect(10, 1));
+  item(p, path).shrink = 0.5;
+  p.t().root = p.seq({p.frames(1)});
+  ir::Diagnostics d;
+  EXPECT_FALSE(jt::build(p, d));
+  EXPECT_NE(et::messages(d).find("LAYOUT_UNSUPPORTED: Flex (node " + std::to_string(row) + ")"), std::string::npos)
+      << et::messages(d);
+}
+
+// What the guard leaves alone is laid out as CSS has it:
+// - whole factors with a gap: grow 1 and 2 on two 2-wide items, row 10 wide, gap 2: the free 4
+//   goes 4/3 and 8/3, so [-5, -5/3] and [1/3, 5];
+// - a fractional factor with gap 0: grow 0.5 alone, the free 6 times 0.5 is 3: [-5, 0], [0, 2];
+// - a fractional factor on the only item in the flow, gap 2: the free 8 times 0.5 is 4: [-5, 1].
+TEST(LayoutMembers, WholeFactorsOrNoGapOrOneItemAreLaidOut) {
+  struct Case {
+    double gap;
+    std::vector<double> grow;
+    std::vector<std::array<double, 4>> boxes;
+  };
+  for (const Case& k : {Case{2, {1, 2}, {{-5, -1, -5.0 / 3, 1}, {1.0 / 3, -1, 5, 1}}},
+                        Case{0, {0.5, 0}, {{-5, -1, 0, 1}, {0, -1, 2, 1}}}, Case{2, {0.5}, {{-5, -1, 1, 1}}}}) {
+    et::Package p;
+    const std::uint32_t row = jt::flex(p, 0, et::constant({k.gap}), S::FlexAlign::Start);
+    flex_of(p, row).width = et::constant({10});
+    std::vector<std::uint32_t> items;
+    for (const double g : k.grow) {
+      items.push_back(p.path(row, rect(2, 2)));
+      if (g != 0) item(p, items.back()).grow = g;
+    }
+    p.t().root = p.seq({p.frames(1)});
+    auto l = built(p);
+    ASSERT_TRUE(l);
+    SCOPED_TRACE(k.gap);
+    for (std::size_t i = 0; i < items.size(); ++i) expect_box(*l, items[i], k.boxes[i]);
+  }
+}
+
+// A solved box that is not finite is never written: a grid whose padding of 2e38 a side fits
+// single precision, but whose two sides together overflow it in the library, is refused, naming
+// the grid and the frame.
+TEST(LayoutMembers, ASolvedBoxThatIsNotFiniteIsRefused) {
+  et::Package p;
+  const std::uint32_t g = jt::grid(p, 0, 1, 0, et::constant({0}), et::constant({0}));
+  grid_of(p, g).padding = et::constant({2e38});
+  p.path(g, rect(1, 1));
+  p.t().root = p.seq({p.frames(1)});
+  ir::Diagnostics d;
+  EXPECT_FALSE(jt::build(p, d));
+  const std::string m = et::messages(d);
+  EXPECT_NE(m.find("LAYOUT_UNSUPPORTED: Grid (node " + std::to_string(g) + ")"), std::string::npos) << m;
+  EXPECT_NE(m.find("at frame 0"), std::string::npos) << m;
+  EXPECT_NE(m.find("overflowed"), std::string::npos) << m;
+}
+
+// A factor's text reads back to the same single-precision value: 5.1e-10 is not sent as
+// 0.000000001. Every factor of the stage's fixtures keeps the text it had.
+TEST(LayoutMembers, AFactorsTextRoundTripsInSinglePrecision) {
+  for (const double v : {5.1e-10, 4e-10, 1.0 / 3, 0.6, 1e-20, 2e38, 123456.789}) {
+    const std::string text = lc::factor(v);
+    EXPECT_EQ(text.find_first_of("eE"), std::string::npos) << text;
+    EXPECT_EQ(std::strtof(text.c_str(), nullptr), float(v)) << text;
+  }
+  for (const auto& [v, text] : {std::pair{0.5, "0.500000000"}, std::pair{1.0, "1.000000000"},
+                                std::pair{3.0, "3.000000000"}, std::pair{1.5, "1.500000000"}})
+    EXPECT_EQ(lc::factor(v), text);
+  EXPECT_EQ(lc::factor(0), "0");
+}
+
+}  // namespace
+
+namespace {
+
+// What an empty nested container (no item in its flow) does with a stated size and padding: the
+// library lays a childless node out as a leaf with its style, which takes its width, height and
+// padding (taffy's border-box sizing: a stated width and height are the border box, padding
+// inside them). As an item of a row aligned to the start, beside a 1 by 1 square, it takes a w by
+// h box and the square sits after it. Size and padding (3 by 2, padding 0.5): 3 by 2. Size only:
+// 3 by 2. Padding only (0.5): 1 by 1. Neither: 0 by 0. A flex container is emptied by taking its
+// one item out of the flow, a grid has no item at all. Pinned as the library lays it out today.
+TEST(LayoutMembers, AnEmptyNestedContainerTakesItsSizeAndPadding) {
+  struct Case {
+    bool size, padding;
+    double w, h;
+  };
+  for (const bool grid : {false, true})
+    for (const Case& k : {Case{true, true, 3, 2}, Case{true, false, 3, 2}, Case{false, true, 1, 1},
+                          Case{false, false, 0, 0}}) {
+      et::Package p;
+      const std::uint32_t row = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start);
+      std::uint32_t empty = 0;
+      if (grid) {
+        empty = jt::grid(p, row, 0, 0, et::constant({0}), et::constant({0}));
+        S::GridContainerT& gc = grid_of(p, empty);
+        if (k.size) gc.width = et::constant({3}), gc.height = et::constant({2});
+        if (k.padding) gc.padding = et::constant({0.5});
+      } else {
+        empty = jt::flex(p, row, et::constant({0}), S::FlexAlign::Start, S::FlexDirection::Row,
+                         et::constant({k.padding ? 0.5 : 0.0}));
+        if (k.size) flex_of(p, empty).width = et::constant({3}), flex_of(p, empty).height = et::constant({2});
+        const std::uint32_t gone = p.path(empty, rect(1, 1));
+        item(p, gone).in_flow = false;
+      }
+      const std::uint32_t sq = p.path(row, rect(1, 1));
+      p.t().root = p.seq({p.frames(1)});
+      auto l = built(p);
+      ASSERT_TRUE(l);
+      SCOPED_TRACE(std::string(grid ? "grid" : "flex") + (k.size ? " sized" : "") + (k.padding ? " padded" : ""));
+      const double width = k.w + 1, height = std::max(k.h, 1.0);
+      expect_box(*l, empty, {-width / 2, height / 2 - k.h, -width / 2 + k.w, height / 2});
+      expect_box(*l, sq, {-width / 2 + k.w, height / 2 - 1, width / 2, height / 2});
+    }
+}
+
+}  // namespace
+
+namespace {
+
+// A nested grid with no item in its flow that states column or row tracks is refused as a limit of
+// the layout library, which sizes a childless node as a leaf and so reserves no room for its
+// tracks: no item at all, or every item out of the flow; column tracks or row tracks. A root grid
+// (no box of its own), a count of columns (auto tracks, zero when empty) and areas alone (auto
+// tracks too) are no refusal.
+TEST(LayoutMembers, AnEmptyNestedGridWithTracksIsRefused) {
+  enum class Kind { NoItem, OutOfFlow, RowTracks, Root, Count, Areas };
+  for (const Kind kind : {Kind::NoItem, Kind::OutOfFlow, Kind::RowTracks, Kind::Root, Kind::Count, Kind::Areas}) {
+    et::Package p;
+    const bool root = kind == Kind::Root;
+    const std::uint32_t row = root ? 0 : jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start);
+    const std::uint32_t g = jt::grid(p, row, kind == Kind::Count ? 2 : 0, 0, et::constant({0.5}), et::constant({0}));
+    S::GridContainerT& gc = grid_of(p, g);
+    if (kind == Kind::RowTracks)
+      track(gc.row_tracks, S::TrackSizing::Fixed, 2);
+    else if (kind == Kind::Areas)
+      gc.areas = {"a b"};
+    else if (kind != Kind::Count)
+      track(gc.column_tracks, S::TrackSizing::Fixed, 2), track(gc.column_tracks, S::TrackSizing::Fixed, 3);
+    if (kind == Kind::OutOfFlow) item(p, p.path(g, rect(1, 1))).in_flow = false;
+    if (!root) p.path(row, rect(1, 1));
+    p.t().root = p.seq({p.frames(1)});
+    ir::Diagnostics d;
+    const bool refused = kind == Kind::NoItem || kind == Kind::OutOfFlow || kind == Kind::RowTracks;
+    SCOPED_TRACE(int(kind));
+    EXPECT_EQ(!jt::build(p, d), refused) << et::messages(d);
+    if (refused) {
+      const std::string m = et::messages(d);
+      EXPECT_NE(m.find("LAYOUT_UNSUPPORTED: Grid (node " + std::to_string(g) + ")"), std::string::npos) << m;
+      EXPECT_NE(m.find("layout library"), std::string::npos) << m;
+      EXPECT_NE(m.find(kind == Kind::RowTracks ? "state the grid's height" : "state the grid's width"),
+                std::string::npos)
+          << m;
+    }
+  }
+}
+
+// Per axis: where an empty nested grid states the size of each axis it states tracks on, the
+// library's leaf layout takes that size and its box is right, so it builds. Both sizes with
+// tracks on both axes: its 3 by 2 box, beside a 1 by 1 square in a row aligned to the start (4
+// wide, 2 tall: [-2, 1] x [-1, 1]). Column tracks with a width and no row tracks: built. Column
+// tracks without a width: refused, naming the width; adding the width clears it.
+TEST(LayoutMembers, AnEmptyNestedGridThatStatesItsSizeIsLaidOut) {
+  enum class Kind { Both, ColumnsWithWidth, ColumnsWithoutWidth };
+  for (const Kind kind : {Kind::Both, Kind::ColumnsWithWidth, Kind::ColumnsWithoutWidth}) {
+    et::Package p;
+    const std::uint32_t row = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start);
+    const std::uint32_t g = jt::grid(p, row, 0, 0, et::constant({0}), et::constant({0}));
+    S::GridContainerT& gc = grid_of(p, g);
+    track(gc.column_tracks, S::TrackSizing::Fixed, 2);
+    if (kind != Kind::ColumnsWithoutWidth) gc.width = et::constant({3});
+    if (kind == Kind::Both) {
+      track(gc.row_tracks, S::TrackSizing::Fixed, 5);
+      gc.height = et::constant({2});
+    }
+    p.path(row, rect(1, 1));
+    p.t().root = p.seq({p.frames(1)});
+    ir::Diagnostics d;
+    auto l = jt::build(p, d);
+    SCOPED_TRACE(int(kind));
+    if (kind == Kind::ColumnsWithoutWidth) {
+      EXPECT_FALSE(l);
+      EXPECT_NE(et::messages(d).find("state the grid's width"), std::string::npos) << et::messages(d);
+      continue;
+    }
+    ASSERT_TRUE(l) << et::messages(d);
+    if (kind == Kind::Both) expect_box(*l, g, {-2, -1, 1, 1});
+  }
 }
 
 }  // namespace
