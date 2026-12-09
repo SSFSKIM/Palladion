@@ -53,12 +53,7 @@ that is also a piece of an object the container holds is refused (a handle has o
 An object another container holds is refused, naming it; one another
 owner holds, by the kernel's one-parent rule; so is `scene.add(obj)` while its container
 is not on that scene (beside it, the object is drawn once, with the container, as any
-owner's member is). A named limit: a pose that joins an object already on the scene
-(`.animate.add`, `insert`, `add_to_back`) is refused at the hand-over, since the timeline would
-hide it until the pose; add it before the timeline, or remove it from the scene and let the
-pose bring it on (`relayout.check_not_on_screen`). Another, the kernel's: `add_as_drawn` refuses a piece a layout
-places, so `Table.add_highlighted_cell` and `BraceLabel.change_label` are refused on an
-object a container holds (nothing changes); `add`, `add_to_back` and `remove` on it are not.
+owner's member is).
 
 **On `.animate`** the same methods, `layout` and `reorder` are a key pose of the
 container whose span is the animation's interval and whose rate is its rate function

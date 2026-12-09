@@ -181,8 +181,6 @@ def test_a_brace_labels_label_changed_by_its_membership_steps_moves_under_the_gr
     assert p.children("bl") == ["bl.brace", "bl.label.2"]
 
 
-@pytest.mark.xfail(strict=True, raises=TypeError,
-                   reason="Ask: add_as_drawn (membership.py) refuses a piece whose placing owner is a layout container")
 def test_add_highlighted_cell_on_a_table_a_container_holds() -> None:
     t = table()
     row = Flex(rect(key="a"), t, key="row")
@@ -190,23 +188,12 @@ def test_add_highlighted_cell_on_a_table_a_container_holds() -> None:
     assert pieces(t)[0] == "t.highlight.1.1" and row.node.children[1].key == "t"
 
 
-@pytest.mark.xfail(strict=True, raises=TypeError,
-                   reason="Ask: add_as_drawn (membership.py) refuses a piece whose placing owner is a layout container")
 def test_change_label_on_a_brace_label_a_container_holds() -> None:
     b = brace_label()
     Flex(rect(key="a"), b, key="row")
     b.change_label("y")
     assert b.label.node.parent.key == "bl"
 
-
-def test_until_then_a_refused_add_as_drawn_changes_nothing() -> None:
-    t, b = table(), brace_label()
-    row = Flex(t, b, key="row")
-    before = [(n.key, [c.key for c in n.children]) for n in row.node.children]
-    for edit in (lambda: t.add_highlighted_cell((1, 1)), lambda: b.change_label("y")):
-        with pytest.raises(TypeError, match="add_as_drawn"):
-            edit()
-    assert [(n.key, [c.key for c in n.children]) for n in row.node.children] == before
 
 
 # -- the object as one item: layout, poses, and the flow's methods -----------------------------------------
@@ -476,24 +463,14 @@ def test_f3_an_object_on_the_scene_beside_its_container_is_adopted_as_a_plain_it
     assert Package(s.to_wire()).children("t") == pieces(t)
 
 
-def test_f3_an_object_on_screen_joined_on_animate_is_refused_until_v3s_adoption_keeps_it_drawn() -> None:
-    """A named limit: the hand-over would hide it until the pose (see the strict xfail
-    below), so the join is refused at the hand-over, before anything changes."""
+def test_f3_an_object_on_screen_joined_on_animate_stays_drawn_over_the_wait() -> None:
     for join in (lambda row, t: row.animate.add(t), lambda row, t: row.animate.insert(0, t),
                  lambda row, t: row.animate.add_to_back(t)):
         t, a = table(), rect(key="a")
         row = Flex(a, key="row")
-        s = TL.Scene(fps=30)
-        s.add(row, t)
-        s.timeline = TL.Sequential(TL.Wait(1), join(row, t))
-        with pytest.raises(TypeError, match=r"Table 't' is on the scene already.*hide it until the pose.*"
-                                            r"`row.add\(obj\)`.*scene.remove\(obj\)"):
-            s.to_wire()
-        assert row.submobjects == [a] and _groups_of(t) == [] and [n.key for n in row.node.children] == ["a"]
-        assert [n.key for n in s.core.root.children] == ["row", *pieces(t)]
-        s.remove(t)  # the way through: off the scene, and the pose brings it on
-        p = Package(s.to_wire())
-        assert p.children("row") in (["a", "t"], ["t", "a"]) and p.children("") == ["row"]
+        p, w = emitted(row, t, timeline=TL.Sequential(TL.Wait(1), join(row, t)))
+        assert sorted(p.children("row")) == ["a", "t"] and p.children("") == ["row"]
+        assert _visible(w, "t") == (None, []) and _visible(w, "t.entry.1.1") == (None, [])
 
 
 def test_f4_a_member_that_is_also_a_piece_of_an_object_is_refused() -> None:
@@ -584,9 +561,6 @@ def test_r1_a_plain_item_on_screen_joined_on_animate_stays_drawn() -> None:
     assert _visible(w, "x") == (None, [])  # on screen from frame 0, before the pose and after it
 
 
-@pytest.mark.xfail(strict=True, reason="Ask (V3): AnimationBuilder._adopt counts the new grouping owner as "
-                                       "structure, so its subtree is absent until the pose; until then the join is "
-                                       "refused (relayout.check_not_on_screen)")
 def test_r1_an_object_on_screen_joined_on_animate_stays_drawn_as_a_plain_item_does() -> None:
     t, a = table(), rect(key="a")
     row = Flex(a, key="row")
@@ -635,18 +609,17 @@ def test_r4_an_alias_of_an_objects_piece_is_refused_by_its_node() -> None:
     assert _groups_of(t) == []
 
 
-def test_f3_the_refusal_reads_what_is_on_the_scene_now_not_the_last_settlement() -> None:
-    """An object put on screen inside a collection on the scene after its last settlement
-    is refused, as the kernel's adoption (`on_scene`) would hide it."""
+def test_f3_an_object_put_on_screen_since_its_last_settlement_stays_drawn_when_joined() -> None:
+    """(a): on screen through a collection the scene holds, added after its last settlement."""
     t, a, g = table(), rect(key="a"), VGroup()
     row = Flex(a, key="row")
     s = TL.Scene(fps=30)
     s.add(row, g)
-    g.add(t)  # on screen through g: its nodes are not under the root until the hand-over
+    g.add(t)
     s.timeline = TL.Sequential(TL.Wait(1), row.animate.add(t))
-    with pytest.raises(TypeError, match="Table 't' is on the scene already"):
-        s.to_wire()
-    assert row.submobjects == [a] and _groups_of(t) == []
+    w = s.to_wire()
+    assert Package(w).children("row") == ["a", "t"]
+    assert _visible(w, "t") == (None, []) and _visible(w, "t.entry.1.1") == (None, [])
 
 
 def test_f3_an_object_taken_off_the_scene_since_its_last_settlement_joins_on_animate() -> None:
@@ -662,13 +635,16 @@ def test_f3_an_object_taken_off_the_scene_since_its_last_settlement_joins_on_ani
     assert _visible(w, "t2.entry.1.1") == ((0.0,), [(1.0,)])  # off until the pose, then on
 
 
-def test_f3_an_alias_on_the_scene_of_an_objects_piece_counts_as_on_screen() -> None:
+def test_f3_an_object_joined_while_an_alias_of_its_piece_is_on_the_scene_is_shown_as_a_plain_item_is() -> None:
+    """V3's adoption judges what is on screen by handle: a plain item whose node only an
+    alias put on the scene comes on at the pose, and so does an object's piece (parity)."""
     from palladion.mobject import Mobject
 
-    t, a = table(), rect(key="a")
-    row = Flex(a, key="row")
-    s = TL.Scene(fps=30)
-    s.add(row, Mobject(t.get_entries((1, 1)).node))
-    s.timeline = TL.Sequential(TL.Wait(1), row.animate.add(t))
-    with pytest.raises(TypeError, match="Table 't' is on the scene already"):
-        s.to_wire()
+    x = rect(key="x")
+    row = Flex(rect(key="a"), key="row")
+    _, plain = emitted(row, Mobject(x.node), timeline=TL.Sequential(TL.Wait(1), row.animate.add(x)))
+    t = table()
+    row = Flex(rect(key="a"), key="row")
+    p, w = emitted(row, Mobject(t.get_entries((1, 1)).node), timeline=TL.Sequential(TL.Wait(1), row.animate.add(t)))
+    assert p.children("row") == ["a", "t"]
+    assert _visible(w, "t.entry.1.1") == _visible(plain, "x") == ((0.0,), [(1.0,)])
