@@ -1923,6 +1923,438 @@
    ]
   },
   {
+   "name": "key_map_frac",
+   "options": {
+    "key_map": {
+     "\\frac{a}{b}": "xyz"
+    }
+   },
+   "outcomes": [
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        1
+       ],
+       "t": [
+        0,
+        1
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        2
+       ],
+       "t": [
+        0,
+        2
+       ],
+       "vanishes": false
+      }
+     ]
+    }
+   ],
+   "source": [
+    "\\frac{a}{b}"
+   ],
+   "source_boxes": [
+    {
+     "f64le": "AEZqkDiavL9KQsezcP7MP5pJGSd0zb0/5Zax/FTw3D9nmSPQBdrAv83NupBYnIM/Z5kj0AXawD+08PW1LjWeP81YjLrWXrW/5Zax/FTw3L80gWVbvI65P3SEHRAy2rm/",
+     "shape": [
+      3,
+      4
+     ]
+    }
+   ],
+   "source_glyphs": [
+    3
+   ],
+   "source_keys": [
+    "\\frac{a}{b}"
+   ],
+   "target": [
+    "xyz"
+   ],
+   "target_boxes": [
+    {
+     "f64le": "9KkvAa562L/LvNNTmoOwvxrgDoqcNMG/Hg2yG2ygxD+aXHaq1wi5vz4NshtsoMS/s98WdmLgwD8eDbIbbKDEPxp6a09/7MU/y7zTU5qDsL/0qy8BrnrYPx4NshtsoMQ/",
+     "shape": [
+      3,
+      4
+     ]
+    }
+   ],
+   "target_glyphs": [
+    3
+   ],
+   "target_keys": [
+    "xyz"
+   ]
+  },
+  {
+   "name": "key_map_sqrt_index",
+   "options": {
+    "key_map": {
+     "\\sqrt[3]{x}": "wxyz"
+    }
+   },
+   "outcomes": [
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        1
+       ],
+       "t": [
+        0,
+        1
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        2
+       ],
+       "t": [
+        0,
+        2
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        3
+       ],
+       "t": [
+        0,
+        3
+       ],
+       "vanishes": false
+      }
+     ]
+    }
+   ],
+   "source": [
+    "\\sqrt[3]{x}"
+   ],
+   "source_boxes": [
+    {
+     "f64le": "ABukO+PWzr+gQr8ADBWjPzTxahTthby/8oumDk20yj80spcS7jrVvx/URQpl4c+/mjXxaakXrT8f1EUKZeHPP5oZoq/FE6g/Hyi37XtUzT80spcS7jrVP1g5ajtc4c8/zVBC+jd5rz8lZYuk3WjEvwCEcLuGz9M/vQwhQrfysD8=",
+     "shape": [
+      4,
+      4
+     ]
+    }
+   ],
+   "source_glyphs": [
+    4
+   ],
+   "source_keys": [
+    "\\sqrt[3]{x}"
+   ],
+   "target": [
+    "wxyz"
+   ],
+   "target_boxes": [
+    {
+     "f64le": "7buuBPco4r/LvNNTmoOwv7RA5Zgsbs6/Hg2yG2ygxD8awAPy20bJv8u801Oag7C/zc4yGY7nqT8eDbIbbKDEP5rKQHYoVLY/Pg2yG2ygxL+nOTlDcUfUPx4NshtsoMQ/9Ibjr3/N1j/LvNNTmoOwv+26rgT3KOI/Hg2yG2ygxD8=",
+     "shape": [
+      4,
+      4
+     ]
+    }
+   ],
+   "target_glyphs": [
+    4
+   ],
+   "target_keys": [
+    "wxyz"
+   ]
+  },
+  {
+   "name": "key_map_sum_limits",
+   "options": {
+    "key_map": {
+     "\\sum_{i=1}^{n} i": "abcdef"
+    }
+   },
+   "outcomes": [
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        1
+       ],
+       "t": [
+        0,
+        1
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        2
+       ],
+       "t": [
+        0,
+        2
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        3
+       ],
+       "t": [
+        0,
+        3
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        4
+       ],
+       "t": [
+        0,
+        4
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": true,
+       "s": [
+        0,
+        5
+       ],
+       "t": [
+        0,
+        5
+       ],
+       "vanishes": false
+      }
+     ]
+    }
+   ],
+   "source": [
+    "\\sum_{i=1}^{n} i"
+   ],
+   "source_boxes": [
+    {
+     "f64le": "ZxBu1/AZzr/bNXxmpNngPwD47Mp4pZa/mfRSDOvh5T9nfyPLk3Xdv9+IOOfxRdS/NGbfcHryyT+CBvbzAVzYP5qIsfEF0tu/mfRSDOvh5b+a2sTJ/Q7Vv/9Bf/wAv9y/szPPW4ZJ0r9ZX25BAHrkv83MQpZgzJ2/duuQ9pp54b9n1lNQ9juhPw4YJH1axeW/mqv+rQmOxD8/G7luSrncvwCzJhb4CtU/ByH+BpIcub9nfyPLk3XdP0QhAg6hSs4/",
+     "shape": [
+      6,
+      4
+     ]
+    }
+   ],
+   "source_glyphs": [
+    6
+   ],
+   "source_keys": [
+    "\\sum_{i=1}^{n} i"
+   ],
+   "target": [
+    "abcdef"
+   ],
+   "target_boxes": [
+    {
+     "f64le": "tAkO1M4F57+rUml6P6TAv4AvO3qycd+/sDFllvN7uD80Haz/c/jcv6tSaXo/pMC/s6YvOg890b/oGOt2UU/MP5rqev2k9c6/q1Jpej+kwL9ncr9DUaCov7AxZZbze7g/ACCpdGZxm7+rUml6P6TAv5p+Lr9468o/6BjrdlFPzD/Nc+/hkiPOP6tSaXo/pMC/tFIqPMNP2z+wMWWW83u4P2eBdocUI94/goExbN4Czb+0CQ7UzgXnP4KBMWzeAs0/",
+     "shape": [
+      6,
+      4
+     ]
+    }
+   ],
+   "target_glyphs": [
+    6
+   ],
+   "target_keys": [
+    "abcdef"
+   ]
+  },
+  {
+   "name": "frac_part_by_key",
+   "options": {},
+   "outcomes": [
+    {
+     "fade_in": [],
+     "fade_out": [],
+     "pairs": [
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        0,
+        0
+       ],
+       "t": [
+        2,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        0,
+        1
+       ],
+       "t": [
+        2,
+        1
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        0,
+        2
+       ],
+       "t": [
+        2,
+        2
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        1,
+        0
+       ],
+       "t": [
+        1,
+        0
+       ],
+       "vanishes": false
+      },
+      {
+       "appears": false,
+       "fade": false,
+       "s": [
+        2,
+        0
+       ],
+       "t": [
+        0,
+        0
+       ],
+       "vanishes": false
+      }
+     ]
+    }
+   ],
+   "source": [
+    "\\frac{a}{b}",
+    "+",
+    "c"
+   ],
+   "source_glyphs": [
+    3,
+    1,
+    1
+   ],
+   "source_keys": [
+    "\\frac{a}{b}",
+    "+",
+    "c"
+   ],
+   "target": [
+    "c",
+    "+",
+    "\\frac{a}{b}"
+   ],
+   "target_glyphs": [
+    1,
+    1,
+    3
+   ],
+   "target_keys": [
+    "c",
+    "+",
+    "\\frac{a}{b}"
+   ]
+  },
+  {
    "name": "fade_in_only",
    "options": {},
    "outcomes": [

@@ -467,10 +467,7 @@ def test_tool_scripts_in_either_order_match_as_one_term(tool) -> None:
     assert {p.rule for p in m.pairs} == {"subtree"} and len(m.pairs) == 3 and not m.fade_out
 
 
-@pytest.mark.xfail(strict=False, reason="K3: a script after a text run takes the whole run as its base: in `a+x^{2}_{i}` "
-                   "the `_{i}` attaches to ClauseArgument `a+x^{2}` (witness out2.txt), so `x+x^2_i` has no node "
-                   "`x^2_i` and its x pairs with the wrong x")
-def test_defect_a_scripted_term_after_a_run_goes_to_its_namesake(tool) -> None:
+def test_tool_a_scripted_term_after_a_run_goes_to_its_namesake(tool) -> None:
     s, t = MatchSide.of(MathTex("x_i^2+x")), MatchSide.of(MathTex("x+x^2_i"))
     m = match_tex(s, t)
     x_s = [k for k, it in enumerate(s.structure.items) if s.source[it.source[0]:it.source[1]] == "x"]
@@ -591,9 +588,6 @@ def test_tool_words_of_text_are_terms(tool) -> None:
     assert "subtree" not in {p.rule for p in match_tex(s, t).pairs}
 
 
-@pytest.mark.xfail(strict=False, reason="the typesetting library's text ranges: the glyphs of a text run all carry "
-                   "the run's range and node (`\\text{no where}`: seven items on ItemText [6, 14)), so no letter of one "
-                   "phrase is keyed as a letter")
 def test_tool_letters_of_text_pair_by_letter(tool) -> None:
     s, t = MatchSide.of(MathTex(r"\text{no where}")), MatchSide.of(MathTex(r"\text{now here}"))
     m = match_tex(s, t)
@@ -749,3 +743,40 @@ def test_tool_a_terminal_row_break_does_not_change_a_term(tool) -> None:
     s = MatchSide.of(MathTex(r"\begin{pmatrix} a & b \\ \end{pmatrix}"))
     t = MatchSide.of(MathTex(r"\begin{pmatrix} a & b \end{pmatrix}"))
     assert {p.rule for p in match_tex(s, t).pairs} == {"subtree"}
+
+
+# -- onto the stack: items with a node and no range (K3.f) ------------------------------------
+
+
+def _expansion(letters: str) -> MatchSide:
+    """`\\ab` for a macro that expands to `letters`, as the library reports it: the
+    macro's ItemText node at its call, and under it, made by the expansion, a TokenWord
+    and a Char per letter whose ranges are unknown; the items have nodes and no range."""
+    src = r"\ab"
+    U = UNKNOWN
+    syntax = [SyntaxNode(None, 0, 3, "ScopeRoot"), SyntaxNode(0, 0, 3, "ItemText"), SyntaxNode(1, U, U, "TokenWord")]
+    items = []
+    for k, c in enumerate(letters):
+        syntax.append(SyntaxNode(2, U, U, "Char"))
+        items.append(Item(source=None, node=3 + k, ink=(0.5 * k, 0.0, 0.5 * k + 0.4, 0.45), origin=(0.5 * k, 0.0),
+                          glyph=ord(c), font="Fake"))
+    return MatchSide(Structure(tuple(items), tuple(syntax)), src, ((src, tuple(range(len(letters)))),))
+
+
+def test_items_without_a_range_are_keyed_by_what_they_draw() -> None:
+    s, t = _expansion("ab"), _expansion("ba")
+    m = match_tex(MatchSide(s.structure, s.source), MatchSide(t.structure, t.source))
+    glyph = (lambda side_, k: side_.structure.items[k].glyph)
+    assert sorted((glyph(s, p.source), glyph(t, p.target)) for p in m.pairs) == [(97, 97), (98, 98)]
+    assert not m.fade_out and not m.fade_in
+
+
+def test_items_without_a_range_under_shuffles() -> None:
+    s, t = _expansion("abc"), _expansion("cab")
+    s, t = MatchSide(s.structure, s.source), MatchSide(t.structure, t.source)
+    want = canonical(match_tex(s, t))
+    rng = random.Random(5)
+    for _ in range(30):
+        s2, ps = shuffled(s, rng)
+        t2, pt = shuffled(t, rng)
+        assert back(match_tex(s2, t2), ps, pt) == want

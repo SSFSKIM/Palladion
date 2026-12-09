@@ -51,7 +51,7 @@ import manim  # noqa: E402
 from manim import FadeIn, FadeOut, MathTex, Transform, TransformMatchingTex  # noqa: E402
 from manim.animation.transform import FadeTransformPieces  # noqa: E402
 
-from _golden import write  # noqa: E402
+from _golden import f64, write  # noqa: E402
 
 QUIET, MAX_SEEDS = 40, 400
 
@@ -85,6 +85,18 @@ CASES = [
     {"name": "mismatch_three", "source": ["a", "b", "c"], "target": ["d", "e", "f"],
      "options": {"transform_mismatches": True}, "seeds": True},
     {"name": "mismatch_source_only", "source": ["a", "b"], "target": ["a"], "options": {"transform_mismatches": True}},
+    # The order within a part decides a key_map between differently shaped strings:
+    # TeX's output order, a fraction's bar between its arguments, a radical's index
+    # before its sign, a sum's upper limit before the sign. Boxes recorded, so a test
+    # can place its own glyphs on Manim's.
+    {"name": "key_map_frac", "source": [r"\frac{a}{b}"], "target": ["xyz"],
+     "options": {"key_map": {r"\frac{a}{b}": "xyz"}}, "boxes": True},
+    {"name": "key_map_sqrt_index", "source": [r"\sqrt[3]{x}"], "target": ["wxyz"],
+     "options": {"key_map": {r"\sqrt[3]{x}": "wxyz"}}, "boxes": True},
+    {"name": "key_map_sum_limits", "source": [r"\sum_{i=1}^{n} i"], "target": ["abcdef"],
+     "options": {"key_map": {r"\sum_{i=1}^{n} i": "abcdef"}}, "boxes": True},
+    # A fraction in a part matched by its key: equal keys pair alike in any order.
+    {"name": "frac_part_by_key", "source": [r"\frac{a}{b}", "+", "c"], "target": ["c", "+", r"\frac{a}{b}"]},
     {"name": "fade_in_only", "source": [r"\quad"], "target": ["a"]},
     {"name": "mismatch_empty_part", "source": [r"\quad", "x"], "target": ["a", "b"],
      "options": {"transform_mismatches": True}, "seeds": True},
@@ -106,6 +118,12 @@ def tag(eq: MathTex, side: str) -> MathTex:
         for k, leaf in enumerate(part.family_members_with_points()):
             leaf._pld = (side, p, k)
     return eq
+
+
+def part_boxes(eq) -> list:
+    """Per part, its glyphs' boxes `(left, bottom, right, top)` in Manim's order."""
+    return [f64([[float(g.get_left()[0]), float(g.get_bottom()[1]), float(g.get_right()[0]), float(g.get_top()[1])]
+                 for g in part.family_members_with_points()]) for part in eq.submobjects]
 
 
 def ref(m) -> list | None:
@@ -133,6 +151,7 @@ def run(case: dict) -> dict:
     s = tag(MathTex(*case["source"], **case.get("source_kwargs", {})), "s")
     t = tag(MathTex(*case["target"], **case.get("target_kwargs", {})), "t")
     rec = {"source_glyphs": [len(p.family_members_with_points()) for p in s.submobjects],
+           **({"source_boxes": part_boxes(s), "target_boxes": part_boxes(t)} if case.get("boxes") else {}),
            "target_glyphs": [len(p.family_members_with_points()) for p in t.submobjects],
            "source_keys": [p.tex_string for p in s.submobjects], "target_keys": [p.tex_string for p in t.submobjects]}
     leaves = {id(x): x for x in s.family_members_with_points()}

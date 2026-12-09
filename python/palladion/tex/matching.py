@@ -37,18 +37,15 @@ of strings, which changes with `PYTHONHASHSEED` (measured); here they
 pair in the order their first part appears. (2) `FadeTransformPieces` aligns only the
 top level and then zips the two families strictly, so a `key_map` entry or a leftover
 whose glyph counts differ raises `ValueError` there, or pairs a group with a glyph;
-here the pieces are aligned as `Transform` aligns them. (3) Within a part, glyphs are
-in the normalised tree's order (below): a node's own marks before its members, and an
-attach's nucleus, then its superscripts (primes first), then its subscripts. For
-scripts that is Manim's order, which is TeX's output order (measured: `x_i^2` and
-`x^2_i` are both x, 2, i), so a `key_map` between them keeps each script in its role.
-For stacked constructs it is not (measured): Manim has `\\frac{a}{b}` as a, bar, b
-(this: bar, a, b), `\\sqrt[3]{x}` as 3, sign, bar, x (this: sign, bar, 3, x), and
-`\\sum_{i=1}^{n}` as n, the sign, i, =, 1 (this: the sign, n, i, =, 1). The order shows
-only where `key_map` or a mismatch option pairs two different strings glyph by glyph
-(`key_map={"\\frac{a}{b}": "xyz"}`: Manim sends a, bar, b to x, y, z; this sends the
-bar to x); equal keys pair alike in any order, and by default the tree stage pairs
-before the leftovers do. Without a syntax tree a part keeps the order it was given.
+here the pieces are aligned as `Transform` aligns them. (3) Not a difference: within a
+part, glyphs are in TeX's output order (`Structure.order`, as the equation's members go), which is the
+order Manim holds them in: a scripted term's nucleus, superscripts, subscripts (`x_i^2`
+and `x^2_i` are both x, 2, i), a fraction's numerator, bar, denominator, a radical's
+index before its sign, a display operator's upper limit before it (golden cases
+`key_map_frac`, `key_map_sqrt_index`, `key_map_sum_limits`, where a `key_map` pairs
+such a part glyph by glyph with a flat run). Where that order differs from Manim's
+is named in `palladion.tex.structure`'s docstring. Without a syntax tree a part keeps
+the order it was given.
 Recorded, not ported: when a `key_map` target key is also a common key and a mismatch
 option is on with unequal counts, Manim's later animation receives the family the
 common `Transform` already expanded, so it splits a different repeat than this does
@@ -95,7 +92,10 @@ text is in no term's signature (`\\text{a,b}` and `\\text{a, b}` are equal subtr
 two expansions of a macro argument that tie in range, kind and every drawn field
 (`\\newcommand{\\sq}[1]{#1\\hspace{-.5em}#1}\\sq{1}`: one glyph twice at one place) are
 interchangeable, so which pairs with which follows the node table: nothing drawn differs,
-and telling them apart would need an occurrence ordinal from the typesetting library. Also
+and telling them apart would need an occurrence ordinal from the typesetting library
+(the library knows no range for such items or their nodes; an item whose node's range
+is unknown is keyed by the glyph it draws, and read after the items whose range is
+known). Also
 recorded: the grid is read as written, so two spellings of one array that draw alike are
 different terms (a last cell left out against written empty, `a&b\\\\c` and `a&b\\\\c&`; a
 last row holding only `{}`; a `\\\\` inside an ordinary group, where TeX draws no row).
@@ -115,7 +115,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
-from .structure import Structure
+from .structure import UNKNOWN, Structure
 
 # -- the value --------------------------------------------------------------------------
 
@@ -168,15 +168,16 @@ class MatchSide:
     @classmethod
     def of(cls, eq) -> MatchSide:
         """The side of a `MathTex`, `Tex` or `SingleStringMathTex` (one part, its whole
-        string). Asks the structure without declaring glyph nodes."""
+        string), each part's items in TeX's output order as the equation's members go.
+        Asks the structure without declaring glyph nodes."""
         from .structure import ask_structure
 
         eq._check_source()
         st = eq._structure if eq._structure is not None else ask_structure(eq._request())
-        n = len(st.items)
         if not eq._PARTS:
-            return cls(st, eq.node.source, ((eq.tex_string, tuple(range(n))),))
-        parts = tuple((s, tuple(items)) for s, items in zip(eq.tex_strings, eq._assign_parts(st), strict=True))
+            return cls(st, eq.node.source, ((eq.tex_string, st.order),))
+        parts = tuple((s, tuple(st.in_order(items)))
+                      for s, items in zip(eq.tex_strings, eq._assign_parts(st), strict=True))
         isolated = []
         for per_part in eq._isolated:
             for text, span in per_part:
@@ -268,15 +269,18 @@ _MARKS = {"TokenCaret": "sup", "TokenUnderscore": "sub"}
 
 def _content(st: Structure, k: int) -> tuple:
     """An item's content, which orders items that share a place: everything the
-    structure says of it, so the order never falls back to the order of the items."""
+    structure says of it, so the order never falls back to the order of the items.
+    The glyph and font ids are what this provider gives; on the daemon's `measure` the
+    item's shape signature (`Item.shape`, AD8) takes their place. Under either a base
+    letter and its script-size copy are different glyphs."""
     it = st.items[k]
     return (it.rule, it.origin, -1 if it.glyph is None else it.glyph, it.source or (-1, -1), it.font or "",
             it.ink or (), it.shape or b"")
 
 
 def _reading(st: Structure, k: int) -> tuple:
-    """Reading order: an item's source range (its node's when it has none), then its
-    content."""
+    """Reading order: an item's source range (its node's when it has none, as an item
+    made inside a macro has; unknown ranges last), then its content."""
     it = st.items[k]
     if it.source is not None:
         at = it.source
@@ -328,28 +332,25 @@ class _View:
         self._textual: set[int] = set()  # command names are read before it is known
         self._textual = self._text_nodes()
         # An item's key: its node's label, its rule flag and its ordinal among the items
-        # of that node with the same flag (content order, so independent of item order).
+        # of that node with the same label and flag (content order, so independent of
+        # item order). A node whose range is unknown (inside a macro's expansion) has no
+        # text, so each of its items is labelled by what it draws.
         self.key: dict[int, tuple[str, bool, int]] = {}
         for n, ks in on.items():
-            seen: dict[bool, int] = {}
-            lab = self._label(n)
+            seen: dict[tuple, int] = {}
+            known = syn[n].start != UNKNOWN and syn[n].end != UNKNOWN
+            lab = self._label(n) if known else None
             for k in ks:
-                r = st.items[k].rule
-                self.key[k] = (lab, r, seen.get(r, 0))
-                seen[r] = seen.get(r, 0) + 1
+                it = st.items[k]
+                here = lab if known else f"glyph {it.glyph} {it.font}"
+                self.key[k] = (here, it.rule, seen.get((here, it.rule), 0))
+                seen[(here, it.rule)] = seen.get((here, it.rule), 0) + 1
         roots = []
         for r in self._kids.get(None, []):
             roots.extend(self._norm(r))
         self.root = _VNode("root", "", 0, children=_grid(roots), candidate=False)
         self.nodes: list[_VNode] = []
         self._finish(self.root, ())
-        # The order of items within a part: the normalised tree's (a node's own marks,
-        # then its members; an attach's nucleus, superscripts, subscripts, which is the
-        # order TeX ships them), then items outside the tree in reading order.
-        rank = {k: i for i, k in enumerate(self.root.items)}
-        rest = sorted((k for k in range(len(st.items)) if k not in rank), key=self.reading)
-        rank.update((k, len(rank) + i) for i, k in enumerate(rest))
-        self.rank = rank
 
     def reading(self, k: int) -> tuple:
         return _reading(self.structure, k)
@@ -393,6 +394,8 @@ class _View:
         """A node's source: spaces dropped in mathematics (where TeX ignores them),
         each run of them one space in typeset text (where they part words)."""
         s = self.structure.syntax[n]
+        if s.start == UNKNOWN or s.end == UNKNOWN:
+            return ""
         words = self.src[s.start:s.end].decode(errors="replace").split()
         return " ".join(words) if n in self._textual else "".join(words)
 
@@ -567,19 +570,19 @@ def match_tex(source: MatchSide, target: MatchSide, *, key_map: Mapping[str, str
     vs = _View(source) if source.structure.syntax else None
     vt = _View(target) if target.structure.syntax else None
 
-    def order(view: _View | None):
-        # The normalised tree's order where there is a tree (the in-process engine's).
-        return (lambda k: k) if view is None else view.rank.__getitem__
+    def ordered(side: MatchSide, items) -> list[int]:
+        # TeX's output order (`Structure.order`), which is Manim's, where the structure
+        # has a tree (the in-process engine's); without one the order the part was
+        # given: the producer's, which is Manim's for an equation Manim's own TeX run set.
+        return side.structure.in_order(items) if side.structure.syntax else list(items)
 
-    def key_groups(side: MatchSide, view: _View | None) -> dict[str, list[list[int]]]:
-        # Without a tree, a part keeps the order it was given: the producer's, which is
-        # Manim's for an equation Manim's own TeX run set.
+    def key_groups(side: MatchSide) -> dict[str, list[list[int]]]:
         groups: dict[str, list[list[int]]] = {}
         for key, items in side.parts:
-            groups.setdefault(key, []).append(sorted(items, key=order(view)) if view else list(items))
+            groups.setdefault(key, []).append(ordered(side, items))
         return groups
 
-    smap, tmap = key_groups(source, vs), key_groups(target, vt)
+    smap, tmap = key_groups(source), key_groups(target)
     # key_map first (what Manim draws: its later animation drives these glyphs).
     for k1, k2 in (key_map or {}).items():
         if k1 in smap and k2 in tmap:
@@ -598,19 +601,19 @@ def match_tex(source: MatchSide, target: MatchSide, *, key_map: Mapping[str, str
         _atoms(vs, vt, free_s, free_t, many, "atom", out)
 
     if transform_mismatches or fade_transform_mismatches:
-        def leftover(groups: dict[str, list[list[int]]], free: set[int], view: _View | None) -> list:
+        def leftover(groups: dict[str, list[list[int]]], free: set[int], side: MatchSide) -> list:
             # A part empty from the outset stays a group, as Manim keeps it (one end of its
             # alignment is a point); a part the tree emptied leaves. Items in no part (a
             # side given without parts) are one more group.
             grouped = {k for parts in groups.values() for p in parts for k in p}
             out_groups = [[[k for k in p if k in free] for p in parts if not p or free.intersection(p)]
                           for parts in groups.values()]
-            loose = sorted((k for k in free if k not in grouped), key=order(view))
+            loose = ordered(side, sorted(k for k in free if k not in grouped))
             if loose:
                 out_groups.append([loose])
             return [g for g in out_groups if g]
 
-        a, b = leftover(smap, free_s, vs), leftover(tmap, free_t, vt)
+        a, b = leftover(smap, free_s, source), leftover(tmap, free_t, target)
         if a or b:
             _align(a, b, out, "mismatch", not transform_mismatches)
             free_s.clear()
