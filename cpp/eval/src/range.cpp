@@ -24,17 +24,32 @@
 //   captures are taken in state 2 at its start; its end is end_value_of (scene.cpp)
 //   from its start and captures with its live reads in state 1 at its end (a step's in
 //   state 2). Each read is computed from SceneEvaluator::evaluate_in's scene, as
-//   take_reads does (subtree_box for a box). The state leaves the reading clip in where
-//   captures.cpp leaves it out; that differs only for a zero-length step whose captures
-//   reach the property it writes, which is refused.
+//   take_reads does (subtree_box for a box), on the package with every row place()
+//   wrote baked in; before that, instant_read walks what the read depends on in that
+//   state (the clips selected there, the geometry and transforms it reaches) and
+//   refuses what a range over it would refuse. The state leaves the reading clip in
+//   where captures.cpp leaves it out; that differs only for a zero-length step whose
+//   captures reach the property it writes, which is refused. Everything of this
+//   reconstruction is behind start_point, end_point and captures_point.
+// - Progress, clip-local seconds and time: one ulp outward at each end, then no
+//   further than their real values reach ([0, 1]; at or above 0).
+// - Runtime inputs: one in an expression is refused where that expression is used;
+//   one reached through reads, where the read leads, so the diagnostic names the node
+//   and property that hold it with the chain of reads from the query.
 // - The transform (run_step): local_transform's T * R * Rz(angle) * S, a layout
-//   origin added to its translation (the pose in force at each frame of the range),
-//   world = parent world * local, all mirrored op for op through the table's rules.
+//   origin added to its translation (the pose in force at each frame of the range, or
+//   a trial's origin), world = parent world * local, all mirrored op for op through
+//   the table's rules. A trial origin reaches everything that reads the node on trial;
+//   what may depend on it is cached apart (Impl::Trial).
 // - Geometry and box reads (run_geometry, subtree_box): a path resource's points; a
-//   sampled curve's polyline, and a trimmed or dashed path's points where its trim is
-//   constant over the range, from the evaluator's own scene. Every control point (or
-//   anchor) through its world interval, min and max per axis. Everything else that
-//   draws is refused by name.
+//   sampled curve's polyline from its resource, as Preparer::geometry realizes it; a
+//   trimmed or dashed path's points where its trim is constant over the range, from the
+//   evaluator's own scene. Every control point (or anchor) through its world interval,
+//   min and max per axis. Everything else that draws is refused by name.
+// - Paint (the paint step, frame_snapshot.cpp's draws): presence is the conjunction of
+//   the chain's Visible on the pieces between their tracks' steps; a footprint applies
+//   the caller's draw tests (RangeOptions) to upper bounds and inflates by the stroke's
+//   reach.
 #include "palladion/eval/range.h"
 
 #include <algorithm>
@@ -53,6 +68,7 @@
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/resources.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/time.h"
 #include "scene_impl.h"
@@ -107,8 +123,10 @@ bool finite(const Interval& v) {
 }
 
 /// Seconds over [a, b]: FrameGrid::seconds at each end, one ulp outward.
+/// Never below 0 where the range starts at or after 0 (seconds(0) is 0 exactly).
 Interval seconds_over(std::int64_t a, std::int64_t b) {
-  return Interval::of(below(FrameGrid::seconds(a)), above(FrameGrid::seconds(b)));
+  const double lo = below(FrameGrid::seconds(a));
+  return Interval::of(a >= 0 ? std::max(0.0, lo) : lo, above(FrameGrid::seconds(b)));
 }
 
 using Mat4i = std::array<Interval, 16>;
@@ -166,15 +184,15 @@ Mat4i local_transform(const Vec4i& t, const Vec4i& q, const Interval& angle, con
 struct Source {
   ValueSource v;
   std::vector<std::uint32_t> live, captured;  // the reads it reaches (Composition.reads)
-  bool input = false;                         // a runtime input reaches it, through reads too
+  bool input = false;    // a runtime input in its own expression: refused where it is used
+  bool through = false;  // one reached through its reads: refused where that read leads
 };
 
 /// What a clip's own expressions reach.
 struct ClipInfo {
   std::vector<std::uint32_t> live, captured;
-  bool input = false;
+  bool input = false, through = false;
   std::string what;  // "Node (node 3).translation clip 1"
-  const S::Clip* clip = nullptr;
 };
 
 struct TrackInfo {
@@ -186,7 +204,7 @@ struct TrackInfo {
 enum class Geo : std::uint8_t {
   None,      // no geometry: a group, container, tracker, camera or light; a typeset node drawn by glyphs
   Resource,  // path data of the package: a Path2D's PathResource, a Text's or Equation's outlines
-  Sampled,   // a SampledCurve: the polyline the evaluator realizes from its resource
+  Sampled,   // a SampledCurve: the polyline of its SampledFunction resource
   Refused,   // geometry this file does not enclose: `refusal` says why
 };
 
@@ -199,12 +217,12 @@ struct NodeInfo {
   std::array<Source, kPropertyCount> base{};
   std::array<std::int32_t, kPropertyCount> track{};
   std::vector<std::pair<std::int64_t, std::array<double, 2>>> poses;  // by frame
-  bool placed = false;  // place() wrote poses the scene evaluator does not hold
   Geo geo = Geo::None;
   const ir::DiagnosticCode* refusal_code = nullptr;
   std::string refusal;
-  std::span<const std::uint8_t> verbs;  // Resource
+  std::span<const std::uint8_t> verbs;  // Resource: the package's; Sampled: `polyline`'s
   std::span<const double> points;
+  EvaluatedPath polyline;  // Sampled
   bool ops = false;  // a trim or dash is declared: a box read takes what apply_path_ops leaves
 };
 
@@ -240,12 +258,27 @@ const char* channel_name(S::ReadChannel c) {
   return "unknown channel";
 }
 
+/// What is cached per (node, range): with a trial origin, what depends on the node
+/// on trial is kept apart (RangeEvaluator::Impl::Trial).
+struct Answers {
+  std::map<std::tuple<std::uint32_t, std::uint32_t, std::int64_t, std::int64_t>, Vec4i> props;
+  std::map<RangeKey, Mat4i> locals, worlds;
+  std::map<std::tuple<std::uint32_t, bool, std::int64_t, std::int64_t>, SweptBox> boxes;
+  void clear() {
+    props.clear();
+    locals.clear();
+    worlds.clear();
+    boxes.clear();
+  }
+};
+
 }  // namespace
 
 struct RangeEvaluator::Impl {
   const ir::Container* container = nullptr;
   const S::ScenePackage* pkg = nullptr;
   const S::Composition* comp = nullptr;
+  RangeOptions options;
   FrameGrid grid{1, 1};
   std::vector<double> inputs;  // each slot's default: the values a SceneEvaluator takes
   std::vector<Interval> input_box;
@@ -260,21 +293,40 @@ struct RangeEvaluator::Impl {
   std::optional<NodeReach> reach;
   bool unbaked_spring = false;
 
-  // Point evaluation, made when first needed.
+  // Point evaluation, made when first needed, on the package with every row place()
+  // wrote baked into it (`placed`: the package unpacked, the rows added, packed again).
+  std::unique_ptr<S::ScenePackageT> placed;
+  std::vector<std::uint8_t> placed_ir;
+  std::optional<ir::Container> placed_container;
   mutable std::optional<SceneEvaluator> scene;
   mutable bool scene_tried = false;
   mutable std::vector<ir::Diagnostic> scene_failure;
   mutable std::map<std::pair<std::int64_t, int>, EvaluatedScene> states;  // 0 frame, 1 left limit, 2 steps applied
-  mutable std::map<std::uint32_t, std::shared_ptr<const EvaluatedPath>> sampled;
+
+  // A trial origin (box() with an origin): the node on trial and its origin, and which
+  // nodes' values (`value`) and boxes (`box`) may depend on its origin: the node, what
+  // reaches it (NodeReach), and a box over any of those.
+  struct Trial {
+    std::uint32_t node = 0;
+    std::array<Interval, 2> origin{};
+    const std::vector<char>* value = nullptr;
+    const std::vector<char>* box = nullptr;
+  };
+  mutable std::optional<Trial> trial;
+  mutable std::map<std::uint32_t, std::pair<std::vector<char>, std::vector<char>>> trial_reach;
 
   // Answers, by (node, range); place() clears them.
-  mutable std::map<std::tuple<std::uint32_t, std::uint32_t, std::int64_t, std::int64_t>, Vec4i> props;
-  mutable std::map<RangeKey, Mat4i> locals, worlds;
-  mutable std::map<std::tuple<std::uint32_t, bool, std::int64_t, std::int64_t>, SweptBox> boxes;
+  mutable Answers plain, tried;
   mutable std::map<std::pair<std::uint32_t, std::uint32_t>, Vec4> starts, ends;
   mutable std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<double>> captures;
-  mutable std::set<std::tuple<int, std::uint32_t, std::uint32_t, std::int64_t, std::int64_t>> busy;
+  mutable std::map<RangeKey, std::vector<FootprintBox>> footprints;
+  mutable std::set<std::tuple<int, std::uint32_t, std::uint32_t, std::int64_t, std::int64_t>> busy, checked;
   mutable std::vector<std::string> chain;
+
+  Answers& value_answers(std::uint32_t node) const {
+    return trial && (*trial->value)[node] ? tried : plain;
+  }
+  Answers& box_answers(std::uint32_t node) const { return trial && (*trial->box)[node] ? tried : plain; }
 
   // ---------------------------------------------------------------- refusals
 
@@ -331,9 +383,12 @@ struct RangeEvaluator::Impl {
     return std::make_shared<const Program>(std::move(*p));
   }
   void reached(std::span<const std::uint32_t> outputs, std::vector<std::uint32_t>& live,
-               std::vector<std::uint32_t>& captured, bool& input) const {
+               std::vector<std::uint32_t>& captured, bool& input, bool& input_through) const {
     for (std::uint32_t r : reads_of(graph, outputs)) (reads[r].captured ? captured : live).push_back(r);
-    for (std::uint32_t o : outputs) input = input || through[o].has_runtime_input;
+    for (std::uint32_t o : outputs) {
+      input = input || facts[o].has_runtime_input;
+      input_through = input_through || through[o].has_runtime_input;
+    }
   }
   void geometry(std::uint32_t i, const TypesetIndex& typeset, const std::set<std::uint32_t>& warped,
                 const std::set<std::uint32_t>& trim_tracked, const std::set<std::int32_t>& glyph_parents);
@@ -342,12 +397,28 @@ struct RangeEvaluator::Impl {
 
   const SceneEvaluator* evaluator(ir::Diagnostics& d) const;
   /// The scene evaluator's state `which` at `t` (0 a frame, 1 the left limit, 2 the
-  /// steps applied), for computations of `reader`; refused where `reader` may read a
-  /// node place() moved, which the scene evaluator does not hold (`placed` false: the
-  /// caller guards what it reads itself).
-  const EvaluatedScene* state(std::int64_t t, int which, std::uint32_t reader, ir::Diagnostics& d,
-                              bool placed = true) const;
+  /// steps applied).
+  const EvaluatedScene* state(std::int64_t t, int which, ir::Diagnostics& d) const;
+  /// The values read `rs` take in state `which` at `t`, each first checked to reach
+  /// only what a range encloses (instant_read), and none on trial (trial_free); `rd`
+  /// holds them by read index.
+  bool read_points(std::span<const std::uint32_t> rs, std::int64_t t, int which, std::vector<double>& rd,
+                   ir::Diagnostics& d) const;
   std::optional<double> read_value(const EvaluatedScene& sc, std::uint32_t r, ir::Diagnostics& d) const;
+  /// Whether what a value read in state `which` at `t` depends on is what a range
+  /// over it would enclose, with the same refusals: the clips selected there (a
+  /// Spring, a warp, a runtime input, a tie), the geometry and transforms a box or
+  /// world read reaches. Values are not compared: at an instant they are the evaluator's.
+  bool instant_read(std::uint32_t r, std::int64_t t, int which, ir::Diagnostics& d) const;
+  bool instant_property(std::uint32_t node, S::PropertyId id, std::int64_t t, int which, ir::Diagnostics& d) const;
+  bool instant_source(const Source& s, std::uint32_t node, const std::string& what, std::int64_t t, int which,
+                      ir::Diagnostics& d) const;
+  bool instant_clip(std::uint32_t k, std::uint32_t c, std::int64_t t, int which, ir::Diagnostics& d) const;
+  bool instant_world(std::uint32_t node, std::int64_t t, int which, ir::Diagnostics& d) const;
+  bool instant_box(std::uint32_t node, std::int64_t t, int which, ir::Diagnostics& d) const;
+  /// Under a trial origin, whether reads `rs` (a value a clip takes once) may depend
+  /// on it: refused by name, since no scene holds a trial.
+  bool trial_free(std::span<const std::uint32_t> rs, std::uint32_t reader, ir::Diagnostics& d) const;
   std::optional<Vec4> start_point(std::uint32_t k, std::uint32_t c, ir::Diagnostics& d) const;
   std::optional<Vec4> end_point(std::uint32_t k, std::uint32_t c, ir::Diagnostics& d) const;
   std::optional<std::vector<double>> captures_point(std::uint32_t k, std::uint32_t c, ir::Diagnostics& d) const;
@@ -369,13 +440,20 @@ struct RangeEvaluator::Impl {
   std::optional<Interval> read_range(std::uint32_t r, std::int64_t a, std::int64_t b, ir::Diagnostics& d) const;
   std::optional<std::array<Interval, 2>> origin(std::uint32_t node, std::int64_t a, std::int64_t b) const;
   std::optional<Mat4i> authored(std::uint32_t node, std::int64_t a, std::int64_t b, ir::Diagnostics& d) const;
-  std::optional<Mat4i> local(std::uint32_t node, std::int64_t a, std::int64_t b, ir::Diagnostics& d,
-                             const std::array<Interval, 2>* override_origin = nullptr) const;
+  std::optional<Mat4i> local(std::uint32_t node, std::int64_t a, std::int64_t b, ir::Diagnostics& d) const;
   std::optional<Mat4i> world(std::uint32_t node, std::int64_t a, std::int64_t b, ir::Diagnostics& d) const;
   bool path_of(std::uint32_t node, std::int64_t a, std::int64_t b, bool trimmed, LocalPath& out,
                ir::Diagnostics& d) const;
   std::optional<SweptBox> box(std::uint32_t node, std::int64_t a, std::int64_t b, bool anchors,
-                              const std::array<Interval, 2>* override_origin, ir::Diagnostics& d) const;
+                              ir::Diagnostics& d) const;
+  bool has_points(std::uint32_t node) const {
+    return (nodes[node].geo == Geo::Resource || nodes[node].geo == Geo::Sampled) && nodes[node].points.size() >= 2;
+  }
+  /// The trial's dependence (Trial::value, Trial::box) for a node on trial, made once.
+  void begin_trial(std::uint32_t node, const std::array<Interval, 2>& origin) const;
+  std::optional<std::vector<FootprintBox>> footprint(std::uint32_t node, std::int64_t a, std::int64_t b,
+                                                     ir::Diagnostics& d) const;
+  std::optional<Presence> visible(std::uint32_t node, std::int64_t a, std::int64_t b, ir::Diagnostics& d) const;
   bool range_ok(std::uint32_t node, std::int64_t t0, std::int64_t t1, ir::Diagnostics& d) const {
     if (node >= nodes.size()) return invalid(d, -1, "node " + std::to_string(node) + " is out of range");
     if (!(t0 < t1))
@@ -383,13 +461,17 @@ struct RangeEvaluator::Impl {
     return true;
   }
   void clear() const {
-    props.clear();
-    locals.clear();
-    worlds.clear();
-    boxes.clear();
+    plain.clear();
+    tried.clear();
     starts.clear();
     ends.clear();
     captures.clear();
+    footprints.clear();
+    checked.clear();
+    states.clear();
+    scene.reset();
+    scene_tried = false;
+    scene_failure.clear();
   }
 };
 
@@ -426,7 +508,7 @@ bool RangeEvaluator::Impl::make_source(S::Value type, const void* v, std::uint32
         if (x >= graph.nodes.size()) return invalid(d, node, what + ": an expression node out of range");
       auto program = compile(outputs, params, what, node, d);
       if (!program) return false;
-      reached(outputs, out.live, out.captured, out.input);
+      reached(outputs, out.live, out.captured, out.input, out.through);
       bool varies = false;  // Preparer::varies: Time or a read, from the graph's own facts
       for (std::uint32_t x : outputs) {
         varies = varies || facts[x].has_time || facts[x].has_read;
@@ -434,7 +516,9 @@ bool RangeEvaluator::Impl::make_source(S::Value type, const void* v, std::uint32
       }
       if (varies)
         out.v.program = std::move(program);
-      else  // evaluated once, as the evaluator does (a runtime input is refused where it is used)
+      else if (out.input)  // never a slot's default: NaN, and refused wherever it is used
+        out.v.values.fill(std::numeric_limits<double>::quiet_NaN());
+      else  // evaluated once, as the evaluator does
         program->evaluate(Point{0.0, inputs, {}, {}}, std::span<double>(out.v.values.data(), components));
       return true;
     }
@@ -491,9 +575,40 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
       switch (path.source_type()) {
         case S::PathSource::PathResource:
           return resource(path.source_as_PathResource()->data(), "path");
-        case S::PathSource::SampledCurve:
+        case S::PathSource::SampledCurve: {
+          // The polyline scene.cpp realizes (Preparer::geometry): sample k at
+          // numpy.linspace's k * step + min (the last at max), y = f(x) or (x, y), a
+          // non-finite sample lifting the pen. Restated, and held to the evaluator's
+          // points by the differential test; the ask is a declared function.
+          const S::ResourceRef* ref = path.source_as_SampledCurve()->data();
+          if (ref == nullptr || ref->index() >= container->resources.size())
+            return refused(ir::code("PACKAGE_INVALID"), "its sampled function resource is missing or out of range");
+          const auto bytes = container->resource(ref->index());
+          if (auto why = sampled_function_problem(bytes); !why.empty())
+            return refused(ir::code("PACKAGE_INVALID"), "its sampled function resource " + why);
+          const auto* f = flatbuffers::GetRoot<S::SampledFunction>(bytes.data());
+          const std::uint32_t dims = f->dims();
+          const std::uint32_t samples = std::uint32_t(f->values()->size() / dims);
+          const double step = (f->domain_max() - f->domain_min()) / double(samples - 1);
+          bool open = false;
+          for (std::uint32_t k = 0; k < samples; ++k) {
+            const double x = dims == 1 ? (k == samples - 1 ? f->domain_max() : (double(k) * step) + f->domain_min())
+                                       : f->values()->Get(2 * k);
+            const double y = dims == 1 ? f->values()->Get(k) : f->values()->Get(2 * k + 1);
+            if (!std::isfinite(x) || !std::isfinite(y)) {
+              open = false;
+              continue;
+            }
+            p.polyline.verbs.push_back(std::uint8_t(open ? S::PathVerb::LineTo : S::PathVerb::MoveTo));
+            p.polyline.points.push_back(x);
+            p.polyline.points.push_back(y);
+            open = true;
+          }
           p.geo = Geo::Sampled;
+          p.verbs = p.polyline.verbs;
+          p.points = p.polyline.points;
           return;
+        }
         case S::PathSource::ParametricCurve:
           return refused(ir::code("LAYOUT_UNSUPPORTED"),
                          "a function curve (ParametricCurve) is realized at a tolerance its transform sets, and its "
@@ -661,7 +776,6 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
       const S::SolvedInterval& span = *baked->solved()->Get(sc.interval());
       ClipEval ce;
       ClipInfo ci;
-      ci.clip = &sc;
       ci.what = where + " clip " + std::to_string(c);
       ce.start = grid.frame_start(span.start());
       ce.end = grid.frame_start(span.end());
@@ -700,13 +814,14 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
             ci.live.insert(ci.live.end(), s->live.begin(), s->live.end());
             ci.captured.insert(ci.captured.end(), s->captured.begin(), s->captured.end());
             ci.input = ci.input || s->input;
+            ci.through = ci.through || s->through;
           }
           if (tw.rate() != kNone) {
             if (tw.rate() >= graph.nodes.size()) return invalid(d, tr.node, ci.what + ": its rate is out of range");
             const std::uint32_t rate[1] = {tw.rate()};
             ce.rate = compile(rate, 1, ci.what + " rate", tr.node, d);
             if (!ce.rate) return false;
-            reached(rate, ci.live, ci.captured, ci.input);
+            reached(rate, ci.live, ci.captured, ci.input, ci.through);
           }
           break;
         }
@@ -723,7 +838,7 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
             if (x >= graph.nodes.size()) return invalid(d, tr.node, ci.what + ": an expression node out of range");
           ce.expr = compile(outputs, progress ? 2 + tr.components : 1, ci.what, tr.node, d);
           if (!ce.expr) return false;
-          reached(outputs, ci.live, ci.captured, ci.input);
+          reached(outputs, ci.live, ci.captured, ci.input, ci.through);
           if (progress && !resolve()) return false;
           break;
         }
@@ -765,7 +880,7 @@ const SceneEvaluator* RangeEvaluator::Impl::evaluator(ir::Diagnostics& d) const 
   if (!scene_tried) {
     scene_tried = true;
     ir::Diagnostics why;
-    scene = SceneEvaluator::create(*container, why);
+    scene = SceneEvaluator::create(placed_container ? *placed_container : *container, why);
     if (!scene) scene_failure = why.items();
   }
   if (scene) return &*scene;
@@ -774,7 +889,7 @@ const SceneEvaluator* RangeEvaluator::Impl::evaluator(ir::Diagnostics& d) const 
     what += std::string(what.empty() ? "" : "; ") + std::string(x.code->code) + ": " + x.message;
   refuse(d, ir::code("BAKE_INPUT_UNAVAILABLE"), -1,
          "this answer needs a value at an instant (a clip's start, captures or held end that reads another node, or "
-         "geometry the evaluator realizes), and the scene evaluator refuses this package (" + what + ")" +
+         "a trimmed path's points), and the scene evaluator refuses this package (" + what + ")" +
              (unbaked_spring ? "; it refuses any package with an unbaked Spring, which a range at layout has: this "
                                "waits for SceneEvaluator::create to defer that refusal to a query that reaches the "
                                "spring"
@@ -782,28 +897,14 @@ const SceneEvaluator* RangeEvaluator::Impl::evaluator(ir::Diagnostics& d) const 
   return nullptr;
 }
 
-const EvaluatedScene* RangeEvaluator::Impl::state(std::int64_t t, int which, std::uint32_t reader,
-                                                  ir::Diagnostics& d, bool placed) const {
-  // The scene evaluator holds the package as built: a pose place() wrote is not in it.
-  for (std::uint32_t i = 0; placed && i < nodes.size(); ++i) {
-    if (!nodes[i].placed) continue;
-    bool reached = i == reader;
-    if (!reached) {
-      ir::Diagnostics none;
-      if (auto r = reach->reached(reader, none)) reached = std::binary_search(r->begin(), r->end(), i);
-    }
-    if (reached)
-      return unavailable(d, reader,
-                         "a value at an instant that may read " + name(i) +
-                             ", which the layout stage placed after this evaluator was made"),
-             nullptr;
-  }
+const EvaluatedScene* RangeEvaluator::Impl::state(std::int64_t t, int which, ir::Diagnostics& d) const {
   const SceneEvaluator* e = evaluator(d);
   if (!e) return nullptr;
   auto it = states.find({t, which});
   if (it == states.end()) {
-    // A tie that state holds is the build's AMBIGUOUS_PREDECESSOR wherever a clip's
-    // computation reads it (ClipGraph::check at creation), so none read here is one.
+    // A tie that state holds is refused by instant_read wherever a value read there
+    // depends on it, and is the build's AMBIGUOUS_PREDECESSOR wherever a clip's
+    // computation reads it (ClipGraph::check).
     ir::Diagnostics ties;
     EvaluatedScene sc = which == 0   ? e->evaluate(t)
                         : which == 1 ? e->evaluate_in(t, InstantState::LeftLimit, ties)
@@ -811,6 +912,35 @@ const EvaluatedScene* RangeEvaluator::Impl::state(std::int64_t t, int which, std
     it = states.emplace(std::pair{t, which}, std::move(sc)).first;
   }
   return &it->second;
+}
+
+bool RangeEvaluator::Impl::read_points(std::span<const std::uint32_t> rs, std::int64_t t, int which,
+                                       std::vector<double>& rd, ir::Diagnostics& d) const {
+  if (rs.empty()) return true;
+  for (std::uint32_t r : rs)
+    if (!instant_read(r, t, which, d)) return false;
+  const EvaluatedScene* sc = state(t, which, d);
+  if (!sc) return false;
+  for (std::uint32_t r : rs) {
+    auto v = read_value(*sc, r, d);
+    if (!v) return false;
+    rd[r] = *v;
+  }
+  return true;
+}
+
+bool RangeEvaluator::Impl::trial_free(std::span<const std::uint32_t> rs, std::uint32_t reader,
+                                      ir::Diagnostics& d) const {
+  if (!trial) return true;
+  for (std::uint32_t r : rs) {
+    const ReadInfo& e = reads[r];
+    const bool box = e.channel == S::ReadChannel::AnchorBox || e.channel == S::ReadChannel::PointsBox;
+    if ((box ? *trial->box : *trial->value)[e.node])
+      return unsupported(d, reader,
+                         "a value it takes once (at an instant) may read " + name(trial->node) +
+                             ", whose origin is on trial, and no scene holds a trial origin");
+  }
+  return true;
 }
 
 std::optional<double> RangeEvaluator::Impl::read_value(const EvaluatedScene& sc, std::uint32_t r,
@@ -892,11 +1022,12 @@ bool RangeEvaluator::Impl::reaches_step(std::span<const std::uint32_t> rs, std::
 
 std::optional<std::vector<double>> RangeEvaluator::Impl::captures_point(std::uint32_t k, std::uint32_t c,
                                                                         ir::Diagnostics& d) const {
-  if (auto it = captures.find({k, c}); it != captures.end()) return it->second;
   const TrackInfo& tr = tracks[k];
   const ClipEval& ce = tr.eval.clips[c];
   const ClipInfo& ci = tr.info[c];
   const Link link(chain, "the captures of " + ci.what);
+  if (!trial_free(ci.captured, tr.eval.node, d)) return std::nullopt;
+  if (auto it = captures.find({k, c}); it != captures.end()) return it->second;
   // State 2 at its start, the reading clip left out (captures.h). evaluate_in leaves out
   // every clip of positive length that starts then, this one included; a zero-length
   // step it holds applied, which matters only where what it captures reaches it.
@@ -905,57 +1036,41 @@ std::optional<std::vector<double>> RangeEvaluator::Impl::captures_point(std::uin
                        ci.what + " is a step that captures what it writes; that state (the step left out of its own "
                                  "instant) is not one the scene evaluator gives"),
            std::nullopt;
-  const EvaluatedScene* sc = state(ce.start, 2, tr.eval.node, d);
-  if (!sc) return std::nullopt;
+  std::vector<double> rd(reads.size(), 0.0);
+  if (!read_points(ci.captured, ce.start, 2, rd, d)) return std::nullopt;
   std::vector<double> out;
-  for (std::uint32_t r : ci.captured) {
-    auto v = read_value(*sc, r, d);
-    if (!v) return std::nullopt;
-    out.push_back(*v);
-  }
+  for (std::uint32_t r : ci.captured) out.push_back(rd[r]);
   return captures.emplace(std::pair{k, c}, std::move(out)).first->second;
 }
 
 std::optional<Vec4> RangeEvaluator::Impl::start_point(std::uint32_t k, std::uint32_t c, ir::Diagnostics& d) const {
-  if (auto it = starts.find({k, c}); it != starts.end()) return it->second;
   const TrackInfo& tr = tracks[k];
   const ClipEval& ce = tr.eval.clips[c];
   const Link link(chain, "the value " + tr.info[c].what + " starts from");
+  if (ce.pred >= 0) return end_point(k, std::uint32_t(ce.pred), d);
+  // The base value at its start, its live reads in state 2 there (make_start).
+  const Source& base = nodes[tr.eval.node].base[std::size_t(tr.eval.property)];
+  if (base.input) return runtime_input(d, tr.eval.node, "its base value"), std::nullopt;
+  if (!base.captured.empty()) return invalid(d, tr.eval.node, "a base value holds a captured read"), std::nullopt;
+  if (!trial_free(base.live, tr.eval.node, d)) return std::nullopt;
+  if (auto it = starts.find({k, c}); it != starts.end()) return it->second;
+  std::vector<double> rd(reads.size(), 0.0);
+  if (!read_points(base.live, ce.start, 2, rd, d)) return std::nullopt;
   Vec4 out{};
-  if (ce.pred >= 0) {
-    auto e = end_point(k, std::uint32_t(ce.pred), d);
-    if (!e) return std::nullopt;
-    out = *e;
-  } else {
-    // The base value at its start, its live reads in state 2 there (make_start).
-    const Source& base = nodes[tr.eval.node].base[std::size_t(tr.eval.property)];
-    if (base.input) return runtime_input(d, tr.eval.node, "its base value"), std::nullopt;
-    if (!base.captured.empty())
-      return invalid(d, tr.eval.node, "a base value holds a captured read"), std::nullopt;
-    std::vector<double> rd(reads.size(), 0.0);
-    if (!base.live.empty()) {
-      const EvaluatedScene* sc = state(ce.start, 2, tr.eval.node, d);
-      if (!sc) return std::nullopt;
-      for (std::uint32_t r : base.live) {
-        auto v = read_value(*sc, r, d);
-        if (!v) return std::nullopt;
-        rd[r] = *v;
-      }
-    }
-    read(base.v, ce.start, inputs, rd, tr.eval.components, out);
-  }
+  read(base.v, ce.start, inputs, rd, tr.eval.components, out);
   return starts.emplace(std::pair{k, c}, out).first->second;
 }
 
 std::optional<Vec4> RangeEvaluator::Impl::end_point(std::uint32_t k, std::uint32_t c, ir::Diagnostics& d) const {
-  if (auto it = ends.find({k, c}); it != ends.end()) return it->second;
   const TrackInfo& tr = tracks[k];
   const ClipEval& ce = tr.eval.clips[c];
   const ClipInfo& ci = tr.info[c];
   const Link link(chain, "the end value of " + ci.what);
   if (!kind_enclosed(k, c, d)) return std::nullopt;
+  if (!trial_free(ci.live, tr.eval.node, d)) return std::nullopt;
   // make_end: from its start and captures, its live reads in state 1 at its end (a
-  // step's in state 2), through end_value_of, the evaluator's own rule.
+  // step's in state 2), through end_value_of, the evaluator's own rule. Start and
+  // captures are asked first: under a trial they say whether they may depend on it.
   Vec4 start{};
   if (ce.starts_current) {
     auto s = start_point(k, c, d);
@@ -968,18 +1083,179 @@ std::optional<Vec4> RangeEvaluator::Impl::end_point(std::uint32_t k, std::uint32
     if (!caps) return std::nullopt;
     for (std::size_t j = 0; j < ci.captured.size(); ++j) rd[ci.captured[j]] = (*caps)[j];
   }
-  if (!ci.live.empty()) {
-    const EvaluatedScene* sc = state(ce.end, ce.end > ce.start ? 1 : 2, tr.eval.node, d);
-    if (!sc) return std::nullopt;
-    for (std::uint32_t r : ci.live) {
-      auto v = read_value(*sc, r, d);
-      if (!v) return std::nullopt;
-      rd[r] = *v;
-    }
-  }
+  if (auto it = ends.find({k, c}); it != ends.end()) return it->second;
+  if (!read_points(ci.live, ce.end, ce.end > ce.start ? 1 : 2, rd, d)) return std::nullopt;
   Vec4 out{};
   end_value_of(tr.eval, ce, start, inputs, rd, out);
   return ends.emplace(std::pair{k, c}, out).first->second;
+}
+
+// ------------------------------------------------------------------ what a value at an instant depends on
+
+bool RangeEvaluator::Impl::instant_read(std::uint32_t r, std::int64_t t, int which, ir::Diagnostics& d) const {
+  const ReadInfo& e = reads[r];
+  const Link link(chain, "read " + std::to_string(r) + " (the " + channel_name(e.channel) + " of " + name(e.node) +
+                             ")");
+  switch (e.channel) {
+    case S::ReadChannel::Property: {
+      const PropertyInfo* info = property_info(e.property);
+      if (info == nullptr || e.component >= info->components) break;
+      return instant_property(e.node, e.property, t, which, d);
+    }
+    case S::ReadChannel::World:
+      if (e.component >= 16) break;
+      return instant_world(e.node, t, which, d);
+    case S::ReadChannel::AnchorBox:
+    case S::ReadChannel::PointsBox:
+      if (e.component >= 6) break;
+      return instant_box(e.node, t, which, d);
+  }
+  return invalid(d, e.node, "read " + std::to_string(r) + " has a channel or component this file does not know");
+}
+
+bool RangeEvaluator::Impl::instant_source(const Source& s, std::uint32_t node, const std::string& what,
+                                          std::int64_t t, int which, ir::Diagnostics& d) const {
+  if (s.input) return runtime_input(d, node, what);
+  if (!s.captured.empty()) return invalid(d, node, what + " holds a captured read outside a clip");
+  for (std::uint32_t r : s.live)
+    if (!instant_read(r, t, which, d)) return false;
+  if (s.through) return runtime_input(d, node, what + " (through its reads)");
+  return true;
+}
+
+bool RangeEvaluator::Impl::instant_clip(std::uint32_t k, std::uint32_t c, std::int64_t t, int which,
+                                        ir::Diagnostics& d) const {
+  const TrackInfo& tr = tracks[k];
+  const ClipInfo& ci = tr.info[c];
+  const Link link(chain, ci.what);
+  if (!kind_enclosed(k, c, d)) return false;
+  for (std::uint32_t r : ci.live)
+    if (!instant_read(r, t, which, d)) return false;
+  if (tr.eval.clips[c].starts_current && !start_point(k, c, d)) return false;
+  if (!ci.captured.empty() && !captures_point(k, c, d)) return false;
+  if (ci.through) return runtime_input(d, tr.eval.node, ci.what + " (through its reads)");
+  return true;
+}
+
+bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id, std::int64_t t, int which,
+                                            ir::Diagnostics& d) const {
+  const auto key = std::tuple{0, node, std::uint32_t(id), t, std::int64_t(which)};
+  if (checked.count(key)) return true;
+  const PropertyInfo* info = property_info(id);
+  if (info == nullptr) return invalid(d, node, "an unknown property");
+  const NodeInfo& n = nodes[node];
+  const std::string what = n.name + "." + std::string(info->name);
+  const Link link(chain, what + " at " + std::to_string(t));
+  const Source& base = n.base[std::size_t(id)];
+  const std::int32_t k = n.track[std::size_t(id)];
+  bool ok = false, known = false;  // the cases of property(), at an instant
+  switch (id) {
+    case S::PropertyId::Translation:
+    case S::PropertyId::Angle:
+    case S::PropertyId::Scale:
+    case S::PropertyId::Opacity:
+    case S::PropertyId::Visible:
+    case S::PropertyId::ZIndex:
+    case S::PropertyId::FillColor:
+    case S::PropertyId::FillOpacity:
+    case S::PropertyId::StrokeColor:
+    case S::PropertyId::StrokeOpacity:
+    case S::PropertyId::StrokeWidth:
+    case S::PropertyId::BaseColor:
+    case S::PropertyId::Metalness:
+    case S::PropertyId::Roughness:
+    case S::PropertyId::Emission:
+    case S::PropertyId::LightColor:
+    case S::PropertyId::Illuminance:
+    case S::PropertyId::VerticalFov:
+    case S::PropertyId::OrthoHeight:
+    case S::PropertyId::NearClip:
+    case S::PropertyId::FarClip:
+    case S::PropertyId::ExposureEv100:
+    case S::PropertyId::Value:
+    case S::PropertyId::StrokeScale:
+    case S::PropertyId::TrimStart:
+    case S::PropertyId::TrimEnd:
+    case S::PropertyId::DashOffset:
+    case S::PropertyId::MorphProgress: {
+      known = true;
+      if (k < 0) {
+        ok = instant_source(base, node, what, t, which, d);
+        break;
+      }
+      // track_value's selection in that state: what it leaves out (Activation).
+      const TrackInfo& tr = tracks[std::size_t(k)];
+      const Activation activation{which == 0 ? std::numeric_limits<std::int64_t>::min() : t, nullptr, which == 1};
+      const auto out = [&](std::uint32_t c) { return activation.leaves_out(tr.eval.clips[c]); };
+      const ClipIndex::Selection sel = tr.eval.index.select(tr.eval.clips, t, out);
+      if (sel.active < 0 && sel.tie >= 0) {
+        refuse(d, ir::code("AMBIGUOUS_PREDECESSOR"), node,
+               what + ": clips " + std::to_string(sel.held) + " and " + std::to_string(sel.tie) +
+                   " set it at one instant and neither comes first, and a value read there holds theirs");
+        break;
+      }
+      ok = sel.active >= 0 ? instant_clip(std::uint32_t(k), std::uint32_t(sel.active), t, which, d)
+           : sel.held >= 0 ? bool(end_point(std::uint32_t(k), std::uint32_t(sel.held), d))
+                           : instant_source(base, node, what, t, which, d);
+      for (std::uint32_t c : tr.eval.index.additive) {
+        if (!ok) break;
+        const ClipEval& ce = tr.eval.clips[c];
+        if (t < ce.start || (ce.released && t >= ce.end) || out(c)) continue;
+        ok = t < ce.end ? instant_clip(std::uint32_t(k), c, t, which, d) : bool(end_point(std::uint32_t(k), c, d));
+      }
+      break;
+    }
+    case S::PropertyId::Rotation:
+      known = true;
+      ok = base.input ? runtime_input(d, node, what)
+           : k >= 0   ? unsupported(d, node, "a Rotation track is not enclosed (a turn in the plane animates Angle)")
+           : base.v.program ? unsupported(d, node, "a Rotation that is an expression is not enclosed")
+                            : true;
+      break;
+    case S::PropertyId::Geometry:
+      known = true;
+      ok = unsupported(d, node, "Geometry has no value: only a WarpClip writes it");
+      break;
+  }
+  if (!known) ok = unsupported(d, node, "a property this file does not know");
+  if (ok) checked.insert(key);
+  return ok;
+}
+
+bool RangeEvaluator::Impl::instant_world(std::uint32_t node, std::int64_t t, int which, ir::Diagnostics& d) const {
+  const auto key = std::tuple{1, node, 0u, t, std::int64_t(which)};
+  if (checked.count(key)) return true;
+  const Link link(chain, "the world transform of " + name(node));
+  if (nodes[node].kind == S::NodeKind::Glyph)
+    return unsupported(d, node, "a Glyph's placement is its typeset item's, which is not enclosed yet");
+  for (S::PropertyId id : {S::PropertyId::Translation, S::PropertyId::Rotation, S::PropertyId::Angle,
+                           S::PropertyId::Scale})
+    if (!instant_property(node, id, t, which, d)) return false;
+  if (nodes[node].parent >= 0 && !instant_world(std::uint32_t(nodes[node].parent), t, which, d)) return false;
+  checked.insert(key);
+  return true;
+}
+
+bool RangeEvaluator::Impl::instant_box(std::uint32_t node, std::int64_t t, int which, ir::Diagnostics& d) const {
+  const auto key = std::tuple{2, node, 0u, t, std::int64_t(which)};
+  if (checked.count(key)) return true;
+  const Link link(chain, "the box of " + name(node));
+  std::vector<std::uint32_t> sub;
+  subtree_of(node, children, sub);
+  for (std::uint32_t m : sub) {
+    const NodeInfo& n = nodes[m];
+    if (n.geo == Geo::Refused) return refuse(d, *n.refusal_code, m, n.name + ": " + n.refusal);
+    if (!has_points(m)) continue;
+    if (n.embedding != S::Embedding::Screen)
+      return unsupported(d, m, std::string("it is ") + S::EnumNameEmbedding(n.embedding) +
+                                   " content; answers are in the Screen frame");
+    if (!instant_world(m, t, which, d)) return false;
+    if (n.ops)
+      for (S::PropertyId id : {S::PropertyId::TrimStart, S::PropertyId::TrimEnd, S::PropertyId::DashOffset})
+        if (!instant_property(m, id, t, which, d)) return false;
+  }
+  checked.insert(key);
+  return true;
 }
 
 // ------------------------------------------------------------------ properties over a range
@@ -998,11 +1274,14 @@ bool RangeEvaluator::Impl::live_reads(std::span<const std::uint32_t> live, std::
 std::optional<Vec4i> RangeEvaluator::Impl::source(const Source& s, std::uint32_t components, std::uint32_t node,
                                                   const std::string& what, std::int64_t a, std::int64_t b,
                                                   ir::Diagnostics& d) const {
+  // A runtime input in its own expression is refused here; one its reads reach, where
+  // the read leads (the node and property that hold it, this one in the chain).
   if (s.input) return runtime_input(d, node, what), std::nullopt;
   if (!s.v.program) return points(s.v.values);
   if (!s.captured.empty()) return invalid(d, node, what + " holds a captured read outside a clip"), std::nullopt;
   std::vector<Interval> rd;
   if (!live_reads(s.live, a, b, rd, d)) return std::nullopt;
+  if (s.through) return runtime_input(d, node, what + " (through its reads)"), std::nullopt;
   Vec4i out;
   s.v.program->evaluate(Box{seconds_over(a, b), input_box, {}, rd}, std::span<Interval>(out.data(), components));
   return out;
@@ -1018,12 +1297,22 @@ std::optional<Vec4i> RangeEvaluator::Impl::clip(std::uint32_t k, std::uint32_t c
   if (!kind_enclosed(k, c, d)) return std::nullopt;
   std::vector<Interval> rd;
   if (!live_reads(ci.live, a, b, rd, d)) return std::nullopt;
-  // clip_value at every t of [a, b): clip-local Flicks first, then progress and
-  // seconds, each one ulp outward at the ends.
+  // clip_value at every t of [a, b) (inside the clip's [start, end)): clip-local Flicks
+  // first, then progress and seconds, each one ulp outward at the ends and no further
+  // than they reach: progress stays in [0, 1] and the clip's seconds at or above 0, so
+  // a rate or an expression defined there (sqrt(p), sqrt(1 - p)) stays defined.
   const double length = double(ce.end - ce.start);
-  const Interval progress = Interval::of(below(double(a - ce.start) / length), above(double(b - ce.start) / length));
+  const Interval progress = Interval::of(std::max(0.0, below(double(a - ce.start) / length)),
+                                         std::min(1.0, above(double(b - ce.start) / length)));
   const Interval time = seconds_over(a, b);
   const Interval local = seconds_over(a - ce.start, b - ce.start);
+  // A progress clip's captures in place of their reads while it evaluates (CapturesIn).
+  if (ce.kind == S::ClipContent::ProgressClip && !ci.captured.empty()) {
+    auto caps = captures_point(k, c, d);
+    if (!caps) return std::nullopt;
+    for (std::size_t j = 0; j < ci.captured.size(); ++j) rd[ci.captured[j]] = Interval::point((*caps)[j]);
+  }
+  if (ci.through) return runtime_input(d, tr.eval.node, ci.what + " (through its reads)"), std::nullopt;
   Vec4i out;
   switch (ce.kind) {
     case S::ClipContent::Tween: {
@@ -1058,11 +1347,6 @@ std::optional<Vec4i> RangeEvaluator::Impl::clip(std::uint32_t k, std::uint32_t c
     case S::ClipContent::ProgressClip: {
       auto current = start_point(k, c, d);
       if (!current) return std::nullopt;
-      if (!ci.captured.empty()) {
-        auto caps = captures_point(k, c, d);
-        if (!caps) return std::nullopt;
-        for (std::size_t j = 0; j < ci.captured.size(); ++j) rd[ci.captured[j]] = Interval::point((*caps)[j]);
-      }
       Interval p[6];
       p[0] = progress;
       for (std::uint32_t j = 0; j < dims; ++j) p[1 + j] = Interval::point((*current)[j]);
@@ -1144,6 +1428,7 @@ std::optional<Vec4i> RangeEvaluator::Impl::generic(std::uint32_t node, S::Proper
 std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::PropertyId id, std::int64_t a,
                                                     std::int64_t b, ir::Diagnostics& d) const {
   const auto key = std::tuple{node, std::uint32_t(id), a, b};
+  auto& props = value_answers(node).props;
   if (auto it = props.find(key); it != props.end()) return it->second;
   const PropertyInfo* info = property_info(id);
   if (info == nullptr) return invalid(d, node, "an unknown property"), std::nullopt;
@@ -1193,7 +1478,9 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
       // enclosed, normalized as run_step normalizes it.
       const Source& base = n.base[std::size_t(id)];
       known = true;
-      if (n.track[std::size_t(id)] >= 0)
+      if (base.input)
+        runtime_input(d, node, n.name + ".rotation");
+      else if (n.track[std::size_t(id)] >= 0)
         unsupported(d, node, "a Rotation track is not enclosed (a turn in the plane animates Angle)");
       else if (base.v.program)
         unsupported(d, node, "a Rotation that is an expression is not enclosed");
@@ -1235,7 +1522,7 @@ std::optional<Interval> RangeEvaluator::Impl::read_range(std::uint32_t r, std::i
     case S::ReadChannel::AnchorBox:
     case S::ReadChannel::PointsBox: {
       if (e.component >= 6) break;
-      auto bx = box(e.node, a, b, e.channel == S::ReadChannel::AnchorBox, nullptr, d);
+      auto bx = box(e.node, a, b, e.channel == S::ReadChannel::AnchorBox, d);
       if (!bx) return std::nullopt;
       return bx->components[e.component];
     }
@@ -1249,7 +1536,8 @@ std::optional<Interval> RangeEvaluator::Impl::read_range(std::uint32_t r, std::i
 std::optional<std::array<Interval, 2>> RangeEvaluator::Impl::origin(std::uint32_t node, std::int64_t a,
                                                                      std::int64_t b) const {
   // The pose in force at each frame of [a, b): the latest at or before the frame, the
-  // first before any (run_step).
+  // first before any (run_step); on trial, the trial's origin in its place.
+  if (trial && node == trial->node) return trial->origin;
   const auto& poses = nodes[node].poses;
   if (poses.empty()) return std::nullopt;
   const std::int64_t f0 = grid.frame_at(a), f1 = grid.frame_at(b - 1);
@@ -1281,26 +1569,24 @@ std::optional<Mat4i> RangeEvaluator::Impl::authored(std::uint32_t node, std::int
 }
 
 std::optional<Mat4i> RangeEvaluator::Impl::local(std::uint32_t node, std::int64_t a, std::int64_t b,
-                                                 ir::Diagnostics& d,
-                                                 const std::array<Interval, 2>* override_origin) const {
+                                                 ir::Diagnostics& d) const {
   const RangeKey key{node, a, b};
-  if (!override_origin)
-    if (auto it = locals.find(key); it != locals.end()) return it->second;
+  auto& locals = value_answers(node).locals;
+  if (auto it = locals.find(key); it != locals.end()) return it->second;
   auto m = authored(node, a, b, d);
   if (!m) return std::nullopt;
   // T(origin) * local: the origin added to the translation (run_step).
-  const std::optional<std::array<Interval, 2>> o = override_origin ? *override_origin : origin(node, a, b);
-  if (o) {
+  if (const auto o = origin(node, a, b)) {
     (*m)[12] = add((*m)[12], (*o)[0]);
     (*m)[13] = add((*m)[13], (*o)[1]);
   }
-  if (!override_origin) locals.emplace(key, *m);
-  return m;
+  return locals.emplace(key, *m).first->second;
 }
 
 std::optional<Mat4i> RangeEvaluator::Impl::world(std::uint32_t node, std::int64_t a, std::int64_t b,
                                                  ir::Diagnostics& d) const {
   const RangeKey key{node, a, b};
+  auto& worlds = value_answers(node).worlds;
   if (auto it = worlds.find(key); it != worlds.end()) return it->second;
   const Link link(chain, "the world transform of " + name(node));
   auto m = local(node, a, b, d);
@@ -1318,19 +1604,6 @@ std::optional<Mat4i> RangeEvaluator::Impl::world(std::uint32_t node, std::int64_
 bool RangeEvaluator::Impl::path_of(std::uint32_t node, std::int64_t a, std::int64_t b, bool trimmed, LocalPath& out,
                                    ir::Diagnostics& d) const {
   const NodeInfo& n = nodes[node];
-  auto from_scene = [&](const EvaluatedScene& sc) {
-    const NodeGeometry& g = sc.nodes[node].geometry;
-    if (g.kind == NodeGeometry::Kind::Path && g.path) {
-      out = LocalPath{g.path->verbs, g.path->points};
-      return true;
-    }
-    if (g.kind == NodeGeometry::Kind::PathResource) {
-      out = LocalPath{n.verbs, n.points};
-      return true;
-    }
-    out = {};
-    return true;
-  };
   switch (n.geo) {
     case Geo::None:
       out = {};
@@ -1341,52 +1614,46 @@ bool RangeEvaluator::Impl::path_of(std::uint32_t node, std::int64_t a, std::int6
     case Geo::Sampled:
       break;
   }
-  if (trimmed && n.ops) {
-    // A trimmed or dashed path's points are what apply_path_ops leaves (run_geometry):
-    // the evaluator's own, where trim and dash offset are constant over the range.
-    std::array<double, 3> held{};
-    int k = 0;
-    for (S::PropertyId id : {S::PropertyId::TrimStart, S::PropertyId::TrimEnd, S::PropertyId::DashOffset}) {
-      auto v = property(node, id, a, b, d);
-      if (!v) return false;
-      if (!(*v)[0].is_point() || (*v)[0].may_be_nan)
-        return unsupported(d, node,
-                           "its " + std::string(property_info(id)->name) +
-                               " varies over the range, and a trimmed box is enclosed only where the trim is constant");
-      held[std::size_t(k++)] = (*v)[0].lo;
-    }
-    const EvaluatedScene* sc = state(a, 0, node, d, false);  // its trim is compared below
-    if (!sc) return false;
-    k = 0;
-    for (S::PropertyId id : {S::PropertyId::TrimStart, S::PropertyId::TrimEnd, S::PropertyId::DashOffset})
-      if (sc->nodes[node][id][0] != held[std::size_t(k++)])
-        return unavailable(d, node, "the evaluator's trim differs from the range's (a pose placed after it was made)");
-    return from_scene(*sc);
-  }
-  if (n.geo == Geo::Resource) {
+  if (!(trimmed && n.ops)) {
     out = LocalPath{n.verbs, n.points};
     return true;
   }
-  // A sampled curve's polyline is fixed at preparation: any instant's is its own.
-  if (!trimmed && n.ops)
-    return unsupported(d, node, "an untrimmed sampled curve under a trim is not held apart from its trimmed path");
-  auto it = sampled.find(node);
-  if (it == sampled.end()) {
-    const EvaluatedScene* sc = state(a, 0, node, d, false);  // fixed at the evaluator's preparation
-    if (!sc) return false;
-    it = sampled.emplace(node, sc->nodes[node].geometry.path).first;
+  // A trimmed or dashed path's points are what apply_path_ops leaves (run_geometry):
+  // the evaluator's own, where trim and dash offset are constant over the range.
+  std::array<double, 3> held{};
+  int k = 0;
+  for (S::PropertyId id : {S::PropertyId::TrimStart, S::PropertyId::TrimEnd, S::PropertyId::DashOffset}) {
+    auto v = property(node, id, a, b, d);
+    if (!v) return false;
+    if (!(*v)[0].is_point() || (*v)[0].may_be_nan)
+      return unsupported(d, node,
+                         "its " + std::string(property_info(id)->name) +
+                             " varies over the range, and a trimmed box is enclosed only where the trim is constant");
+    held[std::size_t(k++)] = (*v)[0].lo;
   }
-  if (!it->second) return unsupported(d, node, "the evaluator realized no polyline for its sampled curve");
-  out = LocalPath{it->second->verbs, it->second->points};
+  const EvaluatedScene* sc = state(a, 0, d);  // its trim is compared below
+  if (!sc) return false;
+  k = 0;
+  for (S::PropertyId id : {S::PropertyId::TrimStart, S::PropertyId::TrimEnd, S::PropertyId::DashOffset})
+    if (sc->nodes[node][id][0] != held[std::size_t(k++)])
+      return unsupported(d, node,
+                         "its trim in the scene differs from the range's (its trim reads a value on trial), and a "
+                         "trimmed box is enclosed only from the evaluator's own trimmed path");
+  const NodeGeometry& g = sc->nodes[node].geometry;
+  if (g.kind == NodeGeometry::Kind::Path && g.path)
+    out = LocalPath{g.path->verbs, g.path->points};
+  else if (g.kind == NodeGeometry::Kind::PathResource)
+    out = LocalPath{n.verbs, n.points};
+  else
+    out = {};
   return true;
 }
 
 std::optional<SweptBox> RangeEvaluator::Impl::box(std::uint32_t node, std::int64_t a, std::int64_t b, bool anchors,
-                                                  const std::array<Interval, 2>* override_origin,
                                                   ir::Diagnostics& d) const {
   const auto key = std::tuple{node, anchors, a, b};
-  if (!override_origin)
-    if (auto it = boxes.find(key); it != boxes.end()) return it->second;
+  auto& boxes = box_answers(node).boxes;
+  if (auto it = boxes.find(key); it != boxes.end()) return it->second;
   const Link link(chain, std::string(anchors ? "the anchor box" : "the box") + " of " + name(node));
   const auto busy_key = std::tuple{1, node, std::uint32_t(anchors), a, b};
   if (!busy.insert(busy_key).second)
@@ -1397,25 +1664,9 @@ std::optional<SweptBox> RangeEvaluator::Impl::box(std::uint32_t node, std::int64
     ~Release() { s.erase(k); }
   } release{busy, busy_key};
 
-  // The world of a node of the subtree that has points: with an override, the root's
-  // origin replaced and each world below composed again. A node without points needs
-  // none (a camera's 3D turn does not stop a box it adds nothing to).
-  std::map<std::uint32_t, Mat4i> under;
-  std::function<std::optional<Mat4i>(std::uint32_t)> world_of = [&](std::uint32_t m) -> std::optional<Mat4i> {
-    if (!override_origin) return world(m, a, b, d);
-    if (auto it = under.find(m); it != under.end()) return it->second;
-    std::optional<Mat4i> wm = local(m, a, b, d, m == node ? override_origin : nullptr);
-    if (!wm) return std::nullopt;
-    if (nodes[m].parent >= 0) {
-      const std::uint32_t parent = std::uint32_t(nodes[m].parent);
-      auto p = m == node ? world(parent, a, b, d) : world_of(parent);
-      if (!p) return std::nullopt;
-      wm = multiply(*p, *wm);
-    }
-    return under.emplace(m, *wm).first->second;
-  };
-
-  // subtree_box: every control point (or anchor) through its node's world transform.
+  // subtree_box: every control point (or anchor) through its node's world transform. A
+  // node without points needs no world (a camera's 3D turn does not stop a box it adds
+  // nothing to).
   std::vector<std::uint32_t> sub;
   subtree_of(node, children, sub);
   SweptBox out;
@@ -1429,7 +1680,7 @@ std::optional<SweptBox> RangeEvaluator::Impl::box(std::uint32_t node, std::int64
       return unsupported(d, m, std::string("it is ") + S::EnumNameEmbedding(nodes[m].embedding) +
                                    " content; answers are in the Screen frame"),
              std::nullopt;
-    const std::optional<Mat4i> world_m = world_of(m);
+    const std::optional<Mat4i> world_m = world(m, a, b, d);
     if (!world_m) return std::nullopt;
     const Mat4i& wm = *world_m;
     bool ok = true;
@@ -1491,7 +1742,242 @@ std::optional<SweptBox> RangeEvaluator::Impl::box(std::uint32_t node, std::int64
       out.may_jump = out.may_jump || lo[j].may_jump || hi[j].may_jump;
     }
   }
-  if (!override_origin) boxes.emplace(key, out);
+  return boxes.emplace(key, out).first->second;
+}
+
+void RangeEvaluator::Impl::begin_trial(std::uint32_t node, const std::array<Interval, 2>& origin) const {
+  auto it = trial_reach.find(node);
+  if (it == trial_reach.end()) {
+    // A value depends on the node's origin where it is the node's or reaches the node
+    // (its ancestors, what its reads target: NodeReach); a box where its subtree holds
+    // such a node (parents precede children).
+    const std::uint32_t count = std::uint32_t(nodes.size());
+    std::vector<char> value(count, 0), box(count, 0);
+    for (std::uint32_t m = 0; m < count; ++m) {
+      ir::Diagnostics none;
+      const auto r = reach->reached(m, none);
+      value[m] = m == node || !r || std::binary_search(r->begin(), r->end(), node);
+    }
+    for (std::uint32_t m = count; m-- > 0;) {
+      box[m] = box[m] || value[m];
+      if (box[m] && nodes[m].parent >= 0) box[std::size_t(nodes[m].parent)] = 1;
+    }
+    it = trial_reach.emplace(node, std::pair{std::move(value), std::move(box)}).first;
+  }
+  tried.clear();
+  trial = Trial{node, origin, &it->second.first, &it->second.second};
+}
+
+// ------------------------------------------------------------------ footprints and presence
+
+std::optional<std::vector<FootprintBox>> RangeEvaluator::Impl::footprint(std::uint32_t node, std::int64_t a,
+                                                                         std::int64_t b, ir::Diagnostics& d) const {
+  const RangeKey key{node, a, b};
+  if (auto it = footprints.find(key); it != footprints.end()) return it->second;
+  const Link link(chain, "the footprint of " + name(node));
+  const DrawTests& tests = options.draws;
+  // An upper bound to a draw test: NaN where the value can only be NaN (a test that
+  // is monotone in its input answers for every value up to it).
+  auto top = [](const Interval& v) { return v.empty() ? std::numeric_limits<double>::quiet_NaN() : v.hi; };
+  std::vector<std::uint32_t> sub;
+  subtree_of(node, children, sub);
+  std::vector<FootprintBox> out;
+  std::map<std::uint32_t, Interval> opacity;  // each node's effective opacity: its parent's times its own
+  for (std::uint32_t m : sub) {
+    const NodeInfo& n = nodes[m];
+    if (n.geo == Geo::Refused) return refuse(d, *n.refusal_code, m, n.name + ": " + n.refusal), std::nullopt;
+    if (!has_points(m)) continue;
+    if (n.embedding != S::Embedding::Screen)
+      return unsupported(d, m, std::string("it is ") + S::EnumNameEmbedding(n.embedding) +
+                                   " content; answers are in the Screen frame"),
+             std::nullopt;
+    auto value = [&](std::uint32_t at, S::PropertyId id) -> std::optional<Interval> {
+      auto v = property(at, id, a, b, d);
+      return v ? std::optional<Interval>((*v)[0]) : std::nullopt;
+    };
+    if (tests.node) {
+      // scene.cpp's paint step: opacity = parent opacity * Opacity, down from the root.
+      std::vector<std::uint32_t> path;
+      for (std::int64_t i = m; i >= 0; i = nodes[std::size_t(i)].parent) path.push_back(std::uint32_t(i));
+      std::optional<Interval> o;
+      for (auto i = path.rbegin(); i != path.rend(); ++i) {
+        if (auto it = opacity.find(*i); it != opacity.end()) {
+          o = it->second;
+          continue;
+        }
+        auto own = value(*i, S::PropertyId::Opacity);
+        if (!own) return std::nullopt;
+        o = o ? mul(*o, *own) : *own;
+        opacity.emplace(*i, *o);
+      }
+      if (!tests.node(top(*o))) continue;
+    }
+    bool fill = true, stroke = true;
+    if (tests.fill) {
+      auto f = value(m, S::PropertyId::FillOpacity);
+      if (!f) return std::nullopt;
+      fill = tests.fill(top(*f));
+    }
+    auto width = value(m, S::PropertyId::StrokeWidth);
+    if (!width) return std::nullopt;
+    if (tests.stroke) {
+      auto so = value(m, S::PropertyId::StrokeOpacity);
+      if (!so) return std::nullopt;
+      stroke = tests.stroke(top(*width), top(*so));
+    }
+    if (!fill && !stroke) continue;
+    // A stroke reaches half its width (as the snapshot narrows it, float) from the path,
+    // and a mitred corner up to the miter limit times that (the snapshot strokes with
+    // Miter joins at the schema's default limit); in frame units, whatever the transform.
+    double reach = 0;
+    if (stroke && width->hi > 0) {
+      if (!finite(*width))
+        return unsupported(d, m, "its stroke width may be NaN or unbounded over the range"), std::nullopt;
+      const double limit = std::max(1.0, double(S::StrokeT{}.miter_limit));
+      reach = above(above(std::max(width->hi, double(float(width->hi))) * 0.5) * limit);
+      if (!std::isfinite(reach))
+        return unsupported(d, m, "its stroke's reach over the range is not finite"), std::nullopt;
+    }
+    auto w = world(m, a, b, d);
+    if (!w) return std::nullopt;
+    const bool jump = width->may_jump || std::any_of(w->begin(), w->end(), [](const Interval& v) { return v.may_jump; });
+    // Boxes of the world points of local points [first, last), each inflated by the reach.
+    bool ok = true;
+    auto emit = [&](std::span<const std::size_t> at) {
+      FootprintBox f{m, {kInf, kInf}, {-kInf, -kInf}, jump};
+      for (std::size_t k : at) {
+        const double x = n.points[2 * k], y = n.points[2 * k + 1];
+        if (!std::isfinite(x) || !std::isfinite(y)) continue;  // a non-finite point is never drawn
+        for (std::size_t j = 0; j < 2; ++j) {
+          const Interval v = add(add(mul((*w)[j], Interval::point(x)), mul((*w)[4 + j], Interval::point(y))),
+                                 (*w)[12 + j]);
+          if (!finite(v)) {
+            ok = unsupported(d, m, "a point of its geometry may be NaN or leave the finite range over the range");
+            return;
+          }
+          f.min[j] = std::min(f.min[j], v.lo);
+          f.max[j] = std::max(f.max[j], v.hi);
+        }
+      }
+      if (f.min[0] > f.max[0]) return;  // no finite point
+      for (std::size_t j = 0; j < 2 && reach > 0; ++j) {
+        f.min[j] = below(f.min[j] - reach);
+        f.max[j] = above(f.max[j] + reach);
+        if (!std::isfinite(f.min[j]) || !std::isfinite(f.max[j])) {
+          ok = unsupported(d, m, "its footprint inflated by its stroke leaves the finite range");
+          return;
+        }
+      }
+      out.push_back(f);
+    };
+    const std::size_t count = n.points.size() / 2;
+    std::vector<std::size_t> at;
+    if (fill) {
+      // A fill covers what its outline encloses, inside the hull of every point.
+      for (std::size_t k = 0; k < count; ++k) at.push_back(k);
+      emit(at);
+    } else if (n.geo == Geo::Sampled) {
+      // A polyline's chords in runs of kChordsPerRun, a run ending where the pen lifts.
+      constexpr std::size_t kChordsPerRun = 8;
+      for (std::size_t k = 0; k < count && ok; ++k) {
+        if (n.verbs[k] == std::uint8_t(S::PathVerb::MoveTo) && !at.empty()) {
+          emit(at);
+          at.clear();
+        }
+        if (at.size() == kChordsPerRun + 1) {
+          emit(at);
+          at = {at.back()};
+        }
+        at.push_back(k);
+      }
+      if (ok && !at.empty()) emit(at);
+    } else {
+      // A segment's hull: the pen and the points its verb takes; a Close, the chord back
+      // to where its subpath started. A subpath with a point that is not finite (the
+      // snapshot resumes it elsewhere) is one hull of all its points.
+      std::vector<std::vector<std::size_t>> segments;
+      std::size_t next = 0, pen = 0, start = 0;
+      bool broken = false;
+      std::vector<std::size_t> subpath;
+      auto close_subpath = [&]() {
+        if (broken || segments.empty()) {  // a lone point draws a dot: its own box
+          if (!subpath.empty()) emit(subpath);
+        } else {
+          for (const auto& sgm : segments) emit(sgm);
+        }
+        segments.clear();
+        subpath.clear();
+        broken = false;
+      };
+      for (std::uint8_t v : n.verbs) {
+        std::size_t take = 4;  // stays 4 for a verb appended to the schema: refused below
+        switch (S::PathVerb(v)) {
+          case S::PathVerb::Close: take = 0; break;
+          case S::PathVerb::MoveTo:
+          case S::PathVerb::LineTo: take = 1; break;
+          case S::PathVerb::QuadTo: take = 2; break;
+          case S::PathVerb::CubicTo: take = 3; break;
+        }
+        if (take == 4)
+          return unsupported(d, m, "a path verb this file does not know (" + std::to_string(v) + ")"), std::nullopt;
+        if (next + take > count) break;  // a malformed tail draws nothing
+        if (S::PathVerb(v) == S::PathVerb::MoveTo) {
+          close_subpath();
+          pen = start = next;
+        } else if (S::PathVerb(v) == S::PathVerb::Close) {
+          segments.push_back({pen, start});
+          pen = start;
+        } else {
+          std::vector<std::size_t> sgm = {pen};
+          for (std::size_t j = 0; j < take; ++j) sgm.push_back(next + j);
+          segments.push_back(std::move(sgm));
+          pen = next + take - 1;
+        }
+        for (std::size_t j = 0; j < take; ++j) {
+          subpath.push_back(next + j);
+          broken = broken || !std::isfinite(n.points[2 * (next + j)]) || !std::isfinite(n.points[2 * (next + j) + 1]);
+        }
+        next += take;
+      }
+      close_subpath();
+    }
+    if (!ok) return std::nullopt;
+  }
+  return footprints.emplace(key, std::move(out)).first->second;
+}
+
+std::optional<Presence> RangeEvaluator::Impl::visible(std::uint32_t node, std::int64_t a, std::int64_t b,
+                                                      ir::Diagnostics& d) const {
+  // The paint step: visible where the parent is and its own Visible is not 0 (NaN is
+  // not 0, so it shows). The chain's values are taken together on the pieces between
+  // the steps of their tracks, so that a parent hiding where its child shows is never
+  // read as both shown.
+  std::vector<std::uint32_t> path;
+  std::vector<std::int64_t> cuts = {a, b};
+  for (std::int64_t i = node; i >= 0; i = nodes[std::size_t(i)].parent) {
+    path.push_back(std::uint32_t(i));
+    if (const std::int32_t k = nodes[std::size_t(i)].track[std::size_t(S::PropertyId::Visible)]; k >= 0)
+      for (const ClipEval& c : tracks[std::size_t(k)].eval.clips)
+        for (std::int64_t x : {c.start, c.end})
+          if (a < x && x < b) cuts.push_back(x);
+  }
+  std::sort(cuts.begin(), cuts.end());
+  cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+  Presence out{false, true, false};
+  for (std::size_t p = 0; p + 1 < cuts.size(); ++p) {
+    bool may = true, always = true;
+    for (std::uint32_t i : path) {
+      auto v = property(i, S::PropertyId::Visible, cuts[p], cuts[p + 1], d);
+      if (!v) return std::nullopt;
+      const Interval& x = (*v)[0];
+      may = may && (x.may_be_nan || (!x.empty() && !(x.lo == 0 && x.hi == 0)));
+      always = always && (x.empty() ? x.may_be_nan : !(x.lo <= 0 && 0 <= x.hi));
+      out.may_jump = out.may_jump || x.may_jump;
+    }
+    out.may = out.may || may;
+    out.always = out.always && always;
+  }
+  out.may_jump = out.may_jump || (out.may && !out.always);
   return out;
 }
 
@@ -1502,9 +1988,11 @@ RangeEvaluator::RangeEvaluator(RangeEvaluator&&) noexcept = default;
 RangeEvaluator& RangeEvaluator::operator=(RangeEvaluator&&) noexcept = default;
 RangeEvaluator::~RangeEvaluator() = default;
 
-std::optional<RangeEvaluator> RangeEvaluator::create(const ir::Container& so_far, ir::Diagnostics& diagnostics) {
+std::optional<RangeEvaluator> RangeEvaluator::create(const ir::Container& so_far, ir::Diagnostics& diagnostics,
+                                                     RangeOptions options) {
   auto impl = std::make_unique<Impl>();
   impl->container = &so_far;
+  impl->options = std::move(options);
   if (!impl->prepare(diagnostics)) return std::nullopt;
   return RangeEvaluator(std::move(impl));
 }
@@ -1525,82 +2013,34 @@ std::optional<SweptBox> RangeEvaluator::box(std::uint32_t node, std::int64_t t0,
                                             ir::Diagnostics& d, const std::array<Interval, 2>* origin) const {
   const Impl& e = *impl_;
   if (!e.range_ok(node, t0, t1, d)) return std::nullopt;
-  if (origin && (!finite((*origin)[0]) || !finite((*origin)[1])))
+  if (!origin) return e.box(node, t0, t1, false, d);
+  if (!finite((*origin)[0]) || !finite((*origin)[1]))
     return e.unsupported(d, node, "the origin given in place of its own is not finite"), std::nullopt;
-  return e.box(node, t0, t1, false, origin, d);
+  if (e.nodes[node].kind == S::NodeKind::Glyph)
+    return e.unsupported(d, node, "a Glyph is placed by its typeset item, not by a layout origin"), std::nullopt;
+  e.begin_trial(node, *origin);
+  struct End {
+    const Impl& e;
+    ~End() {
+      e.trial.reset();
+      e.tried.clear();
+    }
+  } end{e};
+  return e.box(node, t0, t1, false, d);
 }
 
 std::optional<std::vector<FootprintBox>> RangeEvaluator::footprint(std::uint32_t node, std::int64_t t0,
                                                                    std::int64_t t1, ir::Diagnostics& d) const {
   const Impl& e = *impl_;
   if (!e.range_ok(node, t0, t1, d)) return std::nullopt;
-  const Link link(e.chain, "the footprint of " + e.name(node));
-  std::vector<std::uint32_t> sub;
-  subtree_of(node, e.children, sub);
-  std::vector<FootprintBox> out;
-  for (std::uint32_t m : sub) {
-    LocalPath p;
-    if (!e.path_of(m, t0, t1, false, p, d)) return std::nullopt;
-    if (p.points.size() < 2) continue;
-    if (e.nodes[m].embedding != S::Embedding::Screen)
-      return e.unsupported(d, m, std::string("it is ") + S::EnumNameEmbedding(e.nodes[m].embedding) +
-                                     " content; answers are in the Screen frame"),
-             std::nullopt;
-    auto w = e.world(m, t0, t1, d);
-    if (!w) return std::nullopt;
-    auto width = e.property(m, S::PropertyId::StrokeWidth, t0, t1, d);
-    if (!width) return std::nullopt;
-    const Interval sw = (*width)[0];
-    if (!finite(sw))
-      return e.unsupported(d, m, "its stroke width may be NaN or unbounded over the range"), std::nullopt;
-    // Half the widest stroke, as the snapshot narrows it (float), one ulp outward.
-    const double half = sw.hi > 0 ? above(std::max(sw.hi, double(float(sw.hi))) * 0.5) : 0.0;
-    FootprintBox f;
-    f.node = m;
-    f.min = {kInf, kInf};
-    f.max = {-kInf, -kInf};
-    bool any = false;
-    for (std::size_t k = 0; 2 * k + 1 < p.points.size(); ++k) {
-      const double x = p.points[2 * k], y = p.points[2 * k + 1];
-      if (!std::isfinite(x) || !std::isfinite(y)) continue;
-      for (std::size_t j = 0; j < 2; ++j) {
-        const Interval v = add(add(mul((*w)[j], Interval::point(x)), mul((*w)[4 + j], Interval::point(y))),
-                               (*w)[12 + j]);
-        if (!finite(v))
-          return e.unsupported(d, m, "a point of its geometry may be NaN or leave the finite range over the range"),
-                 std::nullopt;
-        f.min[j] = std::min(f.min[j], v.lo);
-        f.max[j] = std::max(f.max[j], v.hi);
-      }
-      any = true;
-    }
-    if (!any) continue;
-    for (std::size_t j = 0; j < 2; ++j) {
-      f.min[j] = below(f.min[j] - half);
-      f.max[j] = above(f.max[j] + half);
-    }
-    out.push_back(f);
-  }
-  return out;
+  return e.footprint(node, t0, t1, d);
 }
 
 std::optional<Presence> RangeEvaluator::visible(std::uint32_t node, std::int64_t t0, std::int64_t t1,
                                                 ir::Diagnostics& d) const {
   const Impl& e = *impl_;
   if (!e.range_ok(node, t0, t1, d)) return std::nullopt;
-  // The paint step: visible where the parent is and its own Visible is not 0 (NaN is
-  // not 0, so it shows).
-  Presence out{true, true};
-  for (std::int64_t i = node; i >= 0; i = e.nodes[std::size_t(i)].parent) {
-    auto v = e.property(std::uint32_t(i), S::PropertyId::Visible, t0, t1, d);
-    if (!v) return std::nullopt;
-    const Interval& x = (*v)[0];
-    const bool may = x.may_be_nan || (!x.empty() && !(x.lo == 0 && x.hi == 0));
-    const bool always = x.empty() ? x.may_be_nan : !(x.lo <= 0 && 0 <= x.hi);
-    out.may = out.may && may;
-    out.always = out.always && always;
-  }
-  return out;
+  return e.visible(node, t0, t1, d);
 }
 
 bool RangeEvaluator::place(std::uint32_t node, std::span<const PlacedPose> poses, ir::Diagnostics& d) {
@@ -1608,17 +2048,48 @@ bool RangeEvaluator::place(std::uint32_t node, std::span<const PlacedPose> poses
   if (node >= e.nodes.size()) return e.invalid(d, -1, "node " + std::to_string(node) + " is out of range");
   if (e.nodes[node].kind == S::NodeKind::Glyph)
     return e.unsupported(d, node, "a Glyph is placed by its typeset item, not by a layout pose");
+  // The whole batch is checked before any row is published.
   auto& list = e.nodes[node].poses;
+  std::set<std::int64_t> frames;
+  for (const auto& q : list) frames.insert(q.first);
   for (const PlacedPose& p : poses) {
     if (!std::isfinite(p.origin[0]) || !std::isfinite(p.origin[1]))
       return e.invalid(d, node, "a placed origin is not finite");
-    for (const auto& q : list)
-      if (q.first == p.frame) return e.invalid(d, node, "two layout boxes at frame " + std::to_string(p.frame));
+    if (!frames.insert(p.frame).second)
+      return e.invalid(d, node, "two layout boxes at frame " + std::to_string(p.frame));
+  }
+  if (poses.empty()) return true;
+  // The package with the rows baked: what point evaluation reads from now on. Its
+  // bytes were verified in full (by the caller's parse, or here once); the rows added
+  // change no resource.
+  if (!e.placed) {
+    std::optional<ir::Container> full;
+    if (e.container->verified != ir::Verify::Full) {
+      full = ir::parse_container(e.container->file, ir::Verify::Full, d);
+      if (!full) return false;
+    }
+    e.placed.reset(e.pkg->UnPack());
+    e.placed_container = full ? *full : *e.container;
+  }
+  if (!e.placed->baked) e.placed->baked = std::make_unique<S::BakedT>();
+  for (const PlacedPose& p : poses) {
+    auto row = std::make_unique<S::LayoutBoxT>();
+    row->node = node;
+    row->frame = p.frame;
+    row->origin = std::make_unique<S::Vec2>(p.origin[0], p.origin[1]);
+    row->min = std::make_unique<S::Vec2>(p.origin[0], p.origin[1]);
+    row->max = std::make_unique<S::Vec2>(p.origin[0], p.origin[1]);
+    e.placed->baked->layout.push_back(std::move(row));
     list.push_back({p.frame, p.origin});
   }
   std::stable_sort(list.begin(), list.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-  e.nodes[node].placed = true;
-  e.clear();  // whatever reads the node, transitively, may change
+  e.clear();  // whatever reads the node, transitively, may change; the scene is made again
+  flatbuffers::FlatBufferBuilder fbb(e.container->ir.size() + 1024);
+  fbb.ForceDefaults(true);
+  fbb.Finish(S::ScenePackage::Pack(fbb, e.placed.get()), S::ScenePackageIdentifier());
+  e.placed_ir.assign(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+  e.placed_container->ir = e.placed_ir;
+  e.placed_container->verified = ir::Verify::Full;
   return true;
 }
 

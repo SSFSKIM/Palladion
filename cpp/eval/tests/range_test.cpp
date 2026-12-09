@@ -251,6 +251,10 @@ std::string show(const Interval& v) {
 void contain(const Built& b, const SceneEvaluator& e, const RangeEvaluator& r, const std::string& label, Tally& tally,
              const std::set<std::uint32_t>& must = {}) {
   Oracle o(b, e);
+  ir::Diagnostics none;
+  const std::optional<RangeEvaluator> segments =
+      RangeEvaluator::create(*b.container, none, {{nullptr, [](double) { return false; }, nullptr}});
+  ASSERT_TRUE(segments) << messages(none);
   const std::vector<std::int64_t> bounds = boundaries(b, e);
   const std::uint32_t count = std::uint32_t(o.children.size());
   ++tally.packages;
@@ -323,30 +327,39 @@ void contain(const Built& b, const SceneEvaluator& e, const RangeEvaluator& r, c
           }
         }
       }
-      {
+      // Footprints, whole (every draw test may) and by segment (no fill shows): every
+      // node of the subtree the evaluator draws a point of has a box, and each drawn
+      // point lies in one of its node's boxes.
+      for (const RangeEvaluator* fr : {&r, &*segments}) {
         ir::Diagnostics d;
-        const auto fp = r.footprint(n, t0, t1, d);
+        const auto fp = fr->footprint(n, t0, t1, d);
         if (!fp) {
           refused(n, d, "footprint");
-        } else {
-          ++tally.answers;
-          for (const FootprintBox& f : *fp)
-            for (std::int64_t t : ts) {
-              const EvaluatedScene& sc = o.at(t);
-              const auto p = o.path(sc, f.node);
-              if (!p) continue;
-              const Mat4& w = sc.nodes[f.node].world;
-              for (std::size_t k = 0; 2 * k + 1 < p->points.size(); ++k) {
-                const double x = p->points[2 * k], y = p->points[2 * k + 1];
-                if (!std::isfinite(x) || !std::isfinite(y)) continue;
-                const double wx = w[0] * x + w[4] * y + w[12], wy = w[1] * x + w[5] * y + w[13];
-                ++tally.checks;
-                if (!(f.min[0] <= wx && wx <= f.max[0] && f.min[1] <= wy && wy <= f.max[1]))
-                  ADD_FAILURE() << where(f.node, t) << ": a drawn point (" << wx << ", " << wy
-                                << ") outside its footprint";
-              }
-            }
+          continue;
         }
+        ++tally.answers;
+        std::vector<std::uint32_t> sub = {n};
+        for (std::size_t k = 0; k < sub.size(); ++k)
+          for (std::uint32_t c : o.children[sub[k]]) sub.push_back(c);
+        for (std::uint32_t m : sub)
+          for (std::int64_t t : ts) {
+            const EvaluatedScene& sc = o.at(t);
+            const auto p = o.path(sc, m);
+            if (!p) continue;
+            const Mat4& w = sc.nodes[m].world;
+            for (std::size_t k = 0; 2 * k + 1 < p->points.size(); ++k) {
+              const double x = p->points[2 * k], y = p->points[2 * k + 1];
+              if (!std::isfinite(x) || !std::isfinite(y)) continue;
+              const double wx = w[0] * x + w[4] * y + w[12], wy = w[1] * x + w[5] * y + w[13];
+              ++tally.checks;
+              bool inside = false;
+              for (const FootprintBox& f : *fp)
+                inside = inside || (f.node == m && f.min[0] <= wx && wx <= f.max[0] && f.min[1] <= wy && wy <= f.max[1]);
+              if (!inside)
+                ADD_FAILURE() << where(m, t) << ": a drawn point (" << wx << ", " << wy << ") in no box of its node"
+                              << (fr == &r ? "" : " (by segment)");
+            }
+          }
       }
     }
   }
@@ -1284,7 +1297,7 @@ TEST(RangeEnums, EveryKindIsEnclosedOrRefusedByName) {
   // ProgressClip; the path sources PathResource and SampledCurve; the read channels
   // Property, World, AnchorBox and PointsBox; the values Constant, ExprRef and
   // FromCurrent; both clip modes; every path verb; the node kinds Group, Path2D, Text,
-  // FlexContainer and Tracker, and Camera and Light here. Refused, above: Spring,
+  // FlexContainer and Tracker, and Camera, Light, GridContainer and Equation here. Refused, above: Spring,
   // WarpClip, ParametricCurve, Morph, PlanarInWorld, Surface. The rest here, each
   // written into a package at layout after validation, as a later stage's output or a
   // member the schema appends would arrive. (A value past an enum's members, such as a
@@ -1353,34 +1366,54 @@ TEST(RangeEnums, EveryKindIsEnclosedOrRefusedByName) {
     EXPECT_TRUE(found) << c.label << ":\n" << messages(d);
   }
   // A camera and a light hold no points: a box over them is its other nodes', and a
-  // camera's 3D turn (a Rotation track, not enclosed) does not stop it.
+  // camera's 3D turn (a Rotation track, not enclosed) does not stop it. A grid
+  // container holds its child; an equation draws its typeset outlines.
   Package s;
   const auto g = s.group();
   const auto cam = s.camera(g);
   s.light(g);
   s.path(g, unit_square());
+  S::NodeKindUnion grid;
+  grid.Set(S::GridContainerT{});
+  const auto gc = s.add(std::move(grid), g, "Grid");
+  const auto in_grid = s.path(gc, unit_square());
+  s.base(in_grid, P::Translation, constant({3, 0, 0}));
+  S::EquationT eq;
+  eq.source = "x";
+  S::NodeKindUnion ek;
+  ek.Set(std::move(eq));
+  const auto en = s.add(std::move(ek), g, "Equation");
+  s.base(en, P::Translation, constant({0, -4, 0}));
   const auto iv = s.frames(10);
   s.t().root = s.seq({iv, s.frames(2)});
   s.tween(cam, P::Rotation, iv, constant({0, 0, 0, 1}), constant({0, 1, 0, 1}));
-  Subject t(s);
+  s.tween(gc, P::Translation, iv, constant({0, 0, 0}), constant({1, 1, 0}));
+  Subject t(s, typeset(en, every_verb()));
   ASSERT_TRUE(t.ok());
   Tally tally;
-  t.check("a camera and a light", tally, {0, g});
+  t.check("a camera, a light, a grid and an equation", tally, {0, g, gc, in_grid, en});
+  ir::Diagnostics d;
+  const auto eb = t.r->box(en, 0, s.frame, d);
+  ASSERT_TRUE(eb) << messages(d);
+  EXPECT_FALSE(eb->empty);  // its outlines, not the glyphs it has none of
 }
 
 // ------------------------------------------------------------------ an unrelated spring
 
 TEST(RangeEvaluator, AnUnrelatedSpringDoesNotStopAQueryThatReachesNone) {
   // At layout the spring is not baked: the scene evaluator refuses the package, and a
-  // query that needs no value at an instant from it is answered.
+  // query that needs no value at an instant from it is answered, a sampled curve's box
+  // included (its polyline is its resource's).
   Package s;
   const auto a = s.path(0, unit_square());
   const auto spring = s.path(0, unit_square());
   const auto curve = s.sampled(0, -1, 1, 1, {0, 1, 0});
+  const auto b = s.path(0, unit_square());
   const auto iv = s.frames(20);
   s.t().root = s.seq({iv, s.frames(5)});
   s.tween(a, P::Translation, iv, constant({0, 0, 0}), constant({2, 0, 0}));
   s.spring(spring, P::Translation, iv, constant({3, 0, 0}), 40, 6);
+  progress(s, b, P::Translation, iv, {captured(s, a, C::Property, 0) + s.b.param(0), s.b.param(2), s.b.param(3)});
   auto built = build_unbaked(s);
   ASSERT_TRUE(built);
   ir::Diagnostics none;
@@ -1392,91 +1425,391 @@ TEST(RangeEvaluator, AnUnrelatedSpringDoesNotStopAQueryThatReachesNone) {
   ASSERT_TRUE(box) << messages(d);
   EXPECT_LE(box->components[0].lo, -1 + 2.0 * 5 / 20);
   EXPECT_GE(box->components[3].hi, 1 + 2.0 * 6 / 20);
-  // The spring itself, and a sampled curve, whose polyline the scene evaluator realizes,
-  // are refused by name.
+  const auto cb = r->box(curve, 0, s.frame, d);
+  ASSERT_TRUE(cb) << messages(d);
+  EXPECT_EQ(cb->components[0].lo, -1);
+  EXPECT_EQ(cb->components[4].hi, 1);
+  // The spring itself is refused by name; a capture, which needs the scene evaluator,
+  // names the deferral it waits for.
   auto refused = refusal([&](ir::Diagnostics& d) { return bool(r->box(spring, 0, s.frame, d)); });
   EXPECT_TRUE(says(refused, "BAKE_INPUT_UNAVAILABLE", {"Path (node 2)", "Spring"})) << messages(refused);
-  refused = refusal([&](ir::Diagnostics& d) { return bool(r->box(curve, 0, s.frame, d)); });
+  refused = refusal([&](ir::Diagnostics& d) { return bool(r->box(b, 0, s.frame, d)); });
   EXPECT_TRUE(says(refused, "BAKE_INPUT_UNAVAILABLE", {"unbaked Spring", "defer"})) << messages(refused);
 }
 
-// ------------------------------------------------------------------ placement, footprints, presence
+// ------------------------------------------------------------------ placement and trials
 
-TEST(RangeEvaluator, APlacedPoseIsAnsweredAsABakedOne) {
-  // A pose placed after creation gives the box a package with the same baked pose gives.
-  auto square = [](Package& s) {
-    const auto a = s.path(0, unit_square());
-    s.t().root = s.frames(30);
-    return a;
-  };
-  Package plain, baked;
-  const auto a = square(plain);
-  square(baked);
-  Subject p(plain), b(baked, poses({{a, 0, 5, 0}, {a, 10, 6, 1}}));
-  ASSERT_TRUE(p.ok() && b.ok());
-  const std::int64_t f = plain.frame;
-  ir::Diagnostics d;
-  const PlacedPose placed[2] = {{0, {5, 0}}, {10, {6, 1}}};
-  ASSERT_TRUE(p.r->place(a, placed, d)) << messages(d);
-  for (auto [t0, t1] : {std::pair{0 * f, 10 * f}, std::pair{9 * f, 11 * f}, std::pair{10 * f, 30 * f}}) {
-    const auto x = p.r->box(a, t0, t1, d), y = b.r->box(a, t0, t1, d);
-    ASSERT_TRUE(x && y) << messages(d);
-    for (std::size_t k = 0; k < 6; ++k) {
-      EXPECT_EQ(x->components[k].lo, y->components[k].lo) << k;
-      EXPECT_EQ(x->components[k].hi, y->components[k].hi) << k;
+/// Every property component, the box and presence of every node over `spans`, equal in
+/// both evaluators to the bit (refused alike), and the footprints alike.
+void same_answers(const RangeEvaluator& x, const RangeEvaluator& y, std::uint32_t count,
+                  std::initializer_list<std::pair<std::int64_t, std::int64_t>> spans, const std::string& label) {
+  for (auto [t0, t1] : spans)
+    for (std::uint32_t n = 0; n < count; ++n) {
+      const std::string at = label + ": node " + std::to_string(n) + " over [" + std::to_string(t0) + ", " +
+                             std::to_string(t1) + ")";
+      for (const PropertyInfo& info : properties())
+        for (std::uint32_t j = 0; j < info.components; ++j) {
+          ir::Diagnostics dx, dy;
+          const auto vx = x.property(n, info.id, j, t0, t1, dx), vy = y.property(n, info.id, j, t0, t1, dy);
+          ASSERT_EQ(bool(vx), bool(vy)) << at << " " << info.name << messages(dx) << messages(dy);
+          if (vx) {
+            EXPECT_EQ(std::bit_cast<std::uint64_t>(vx->lo), std::bit_cast<std::uint64_t>(vy->lo)) << at << info.name;
+            EXPECT_EQ(std::bit_cast<std::uint64_t>(vx->hi), std::bit_cast<std::uint64_t>(vy->hi)) << at << info.name;
+          }
+        }
+      ir::Diagnostics dx, dy;
+      const auto bx = x.box(n, t0, t1, dx), by = y.box(n, t0, t1, dy);
+      ASSERT_EQ(bool(bx), bool(by)) << at << messages(dx) << messages(dy);
+      if (bx)
+        for (std::size_t k = 0; k < 6; ++k) {
+          EXPECT_EQ(bx->components[k].lo, by->components[k].lo) << at << " box " << k;
+          EXPECT_EQ(bx->components[k].hi, by->components[k].hi) << at << " box " << k;
+        }
+      const auto fx = x.footprint(n, t0, t1, dx), fy = y.footprint(n, t0, t1, dy);
+      ASSERT_EQ(bool(fx), bool(fy)) << at;
+      if (fx) {
+        ASSERT_EQ(fx->size(), fy->size()) << at;
+        for (std::size_t k = 0; k < fx->size(); ++k) {
+          EXPECT_EQ((*fx)[k].min, (*fy)[k].min) << at;
+          EXPECT_EQ((*fx)[k].max, (*fy)[k].max) << at;
+        }
+      }
     }
-  }
-  EXPECT_FALSE(p.r->place(a, std::span(placed, 1), d));  // a frame that has a pose
-  // The origin a candidate stands at, in place of the node's own.
-  const std::array<Interval, 2> trial = {Interval::of(1, 2), Interval::point(0)};
-  const auto at = p.r->box(a, 0, f, d, &trial);
-  ASSERT_TRUE(at) << messages(d);
-  EXPECT_EQ(at->min()[0], 0);
-  EXPECT_EQ(at->max()[0], 3);
 }
 
-TEST(RangeEvaluator, APlacedNodeACaptureReadsIsRefusedNotStale) {
-  // b captures a's box when its clip starts; the scene evaluator that computes the
-  // capture does not hold a pose placed after creation.
-  Package s;
+/// a, a square the layout stage places; b captures a's box when its clip starts at
+/// frame 5; c tweens to a's world x over frames 0-5 and holds that end, read at the
+/// left limit of frame 5; d's base reads a's world x live.
+std::uint32_t placed_scene(Package& s) {
   const auto a = s.path(0, unit_square());
   const auto b = s.path(0, unit_square());
-  const auto iv = s.frames(10);
-  s.t().root = s.seq({s.frames(5), iv});
+  const auto c = s.path(0, unit_square());
+  const auto d = s.group();
+  const auto lead = s.frames(5), iv = s.frames(10);
+  s.t().root = s.seq({lead, iv, s.frames(15)});
   progress(s, b, P::Translation, iv, {captured(s, a, C::PointsBox, 3) + s.b.param(0), s.b.param(2), s.b.param(3)});
-  Subject t(s);
-  ASSERT_TRUE(t.ok());
-  ir::Diagnostics d;
-  const PlacedPose placed[1] = {{0, {4, 0}}};
-  ASSERT_TRUE(t.r->place(a, placed, d));
-  const auto refused =
-      refusal([&](ir::Diagnostics& d) { return bool(t.r->property(b, P::Translation, 0, 6 * s.frame, 7 * s.frame, d)); });
-  EXPECT_TRUE(says(refused, "BAKE_INPUT_UNAVAILABLE", {"Path (node 1)", "placed"})) << messages(refused);
+  s.tween(c, P::Translation, lead, constant({0, 0, 0}),
+          expr({read(s, a, C::World, 12).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.base(d, P::Translation, expr({(read(s, a, C::World, 12) * 0.5).id, s.b.constant(0).id, s.b.constant(0).id}));
+  return a;
 }
 
-TEST(RangeEvaluator, AFootprintIsEachDrawnNodesBoxInflatedByHalfItsStroke) {
+TEST(RangeEvaluator, APlacedPoseIsAnsweredAsABakedOne) {
+  // Rows placed after creation give every answer a package with the same rows baked
+  // gives, the values clips take once included (b's capture, c's held end); a batch
+  // with a bad row places none of it.
+  Package plain, baked;
+  const auto a = placed_scene(plain);
+  placed_scene(baked);
+  Subject p(plain), b(baked, poses({{a, 0, 5, 0}, {a, 3, 6, 1}, {a, 12, 2, 2}}));
+  ASSERT_TRUE(p.ok() && b.ok());
+  const std::int64_t f = plain.frame;
+  const std::uint32_t count = 5;
+  ir::Diagnostics d;
+  // Answers before placement, cached, must not survive it.
+  ASSERT_TRUE(p.r->property(1, P::Translation, 0, 6 * f, 7 * f, d)) << messages(d);
+  const PlacedPose first[2] = {{0, {5, 0}}, {3, {6, 1}}}, second[1] = {{12, {2, 2}}};
+  ASSERT_TRUE(p.r->place(a, first, d)) << messages(d);
+  ASSERT_TRUE(p.r->place(a, second, d)) << messages(d);
+  const auto spans = {std::pair{0 * f, 5 * f}, std::pair{4 * f, 6 * f}, std::pair{5 * f, 15 * f},
+                      std::pair{11 * f, 13 * f}, std::pair{15 * f, 30 * f}, std::pair{0 * f, 30 * f}};
+  same_answers(*p.r, *b.r, count, spans, "placed");
+  // All or nothing: a good row and a frame that has a pose, then a good row and a
+  // non-finite origin; neither batch changes an answer.
+  const PlacedPose dup[2] = {{20, {9, 9}}, {3, {1, 1}}}, nan[2] = {{20, {9, 9}}, {21, {std::nan(""), 0}}};
+  EXPECT_FALSE(p.r->place(a, dup, d));
+  EXPECT_FALSE(p.r->place(a, nan, d));
+  EXPECT_TRUE(says(d, "PACKAGE_INVALID", {"two layout boxes at frame 3"})) << messages(d);
+  EXPECT_TRUE(says(d, "PACKAGE_INVALID", {"not finite"})) << messages(d);
+  same_answers(*p.r, *b.r, count, spans, "after refused batches");
+  // And the scene evaluator's own values agree: c's held end is a's world x at frame 4.
+  EXPECT_EQ(b.e->evaluate(20 * f).nodes[3][P::Translation][0], 6);
+}
+
+/// p, a square the layout stage tries at candidate origins; q, outside p's subtree,
+/// follows p's world x; c, inside it, reads p's world x and q's x; k, inside it,
+/// holds a box of its own.
+struct TrialScene {
+  std::uint32_t p, q, c, k;
+};
+TrialScene trial_scene(Package& s) {
+  TrialScene t;
+  t.p = s.path(0, unit_square());
+  t.q = s.group();
+  s.base(t.q, P::Translation, expr({(read(s, t.p, C::World, 12) + 2.0).id, s.b.constant(0).id, s.b.constant(0).id}));
+  t.c = s.path(t.p, unit_square());
+  s.base(t.c, P::Translation,
+         expr({(read(s, t.p, C::World, 12) * 0.5).id, (read(s, t.q, C::Property, 0) * 0.25).id, s.b.constant(0).id}));
+  t.k = s.path(t.p, unit_square());
+  s.base(t.k, P::Translation, constant({0, 3, 0}));
+  return t;
+}
+
+TEST(RangeEvaluator, ATrialOriginReachesEveryReadOfTheNode) {
+  // The box of p's subtree with p tried at an origin is the box of a package with that
+  // origin baked: c moves by its own read of p's world and through q's.
+  const std::int64_t f = Package().frame;
+  Package plain;
+  const TrialScene t = trial_scene(plain);
+  plain.t().root = plain.frames(20);
+  Subject x(plain);
+  ASSERT_TRUE(x.ok());
+  ir::Diagnostics d;
+  const auto before = x.r->box(t.p, 0, f, d);
+  ASSERT_TRUE(before) << messages(d);
+  for (double at : {5.0, -3.0}) {
+    Package baked;
+    trial_scene(baked);
+    baked.t().root = baked.frames(20);
+    Subject y(baked, poses({{t.p, 0, at, 1}}));
+    ASSERT_TRUE(y.ok());
+    const std::array<Interval, 2> point = {Interval::point(at), Interval::point(1)};
+    const auto tried = x.r->box(t.p, 0, f, d, &point), want = y.r->box(t.p, 0, f, d);
+    ASSERT_TRUE(tried && want) << messages(d);
+    for (std::size_t k = 0; k < 6; ++k) {
+      EXPECT_EQ(tried->components[k].lo, want->components[k].lo) << at << " " << k;
+      EXPECT_EQ(tried->components[k].hi, want->components[k].hi) << at << " " << k;
+    }
+    // The evaluator's box at that origin lies in a trial around it.
+    const std::array<Interval, 2> around = {Interval::of(at - 1, at + 1), Interval::of(0, 2)};
+    const auto wide = x.r->box(t.p, 0, f, d, &around);
+    ASSERT_TRUE(wide) << messages(d);
+    Oracle o(*y.built, *y.e);
+    const auto truth = o.box(o.at(f / 2), t.p);
+    for (std::size_t k = 0; k < 6; ++k) EXPECT_TRUE(wide->components[k].contains(truth[k])) << at << " " << k;
+  }
+  // A trial leaves the answers without one as they were.
+  const auto after = x.r->box(t.p, 0, f, d);
+  ASSERT_TRUE(after) << messages(d);
+  for (std::size_t k = 0; k < 6; ++k) {
+    EXPECT_EQ(after->components[k].lo, before->components[k].lo) << k;
+    EXPECT_EQ(after->components[k].hi, before->components[k].hi) << k;
+  }
+}
+
+TEST(RangeEvaluator, AValueTakenOnceThatReadsATrialIsRefused) {
+  // m, in p's subtree, captures q's x when its clip starts; q follows p's world: no
+  // scene holds p at a trial origin, so the capture is refused by name, and the box
+  // without a trial is answered.
   Package s;
-  const auto g = s.group();
-  const auto a = s.path(g, unit_square());
-  const auto b = s.path(g, unit_square());
-  s.base(a, P::StrokeWidth, constant({0.5}));
-  s.base(b, P::Translation, constant({4, 0, 0}));
+  const TrialScene t = trial_scene(s);
+  const auto m = s.path(t.p, unit_square());
   const auto iv = s.frames(10);
-  s.t().root = s.seq({iv, s.frames(2)});
-  s.tween(b, P::StrokeWidth, iv, constant({0}), constant({1}));
+  s.t().root = s.seq({s.frames(5), iv, s.frames(5)});
+  progress(s, m, P::Translation, iv, {captured(s, t.q, C::Property, 0) + s.b.param(0), s.b.param(2), s.b.param(3)});
+  Subject x(s);
+  ASSERT_TRUE(x.ok());
+  const std::int64_t f = s.frame;
+  const std::array<Interval, 2> trial = {Interval::point(4), Interval::point(0)};
+  const auto d = refusal([&](ir::Diagnostics& d) { return bool(x.r->box(t.p, 6 * f, 7 * f, d, &trial)); });
+  EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"on trial", "the captures of"})) << messages(d);
+  ir::Diagnostics ok;
+  EXPECT_TRUE(x.r->box(t.p, 6 * f, 7 * f, ok)) << messages(ok);
+  EXPECT_TRUE(x.r->box(t.p, 0, f, ok, &trial)) << messages(ok);  // before the clip: nothing taken once
+}
+
+// ------------------------------------------------------------------ what a clip takes once
+
+TEST(RangeRefusals, AValueTakenOnceIsRefusedWhereARangeIs) {
+  // b captures a function curve's box, c a spring's held end, e a runtime input: each
+  // value the scene evaluator would give is refused as the range over it is.
+  Package s;
+  const E u = s.b.param(0);
+  const auto curve = s.curve(0, u, u * u, -1, 1);
+  const auto spring = s.path(0, unit_square());
+  const E slider = s.slider("k");
+  const auto input = s.group();
+  s.base(input, P::Translation, expr({(slider * 2.0).id, s.b.constant(0).id, s.b.constant(0).id}));
+  const auto b = s.path(0, unit_square()), c = s.path(0, unit_square()), e = s.path(0, unit_square());
+  const auto bounce = s.frames(5), iv = s.frames(10);
+  s.t().root = s.seq({bounce, iv, s.frames(5)});
+  s.spring(spring, P::Translation, bounce, constant({3, 0, 0}), 40, 6);
+  progress(s, b, P::Translation, iv, {captured(s, curve, C::PointsBox, 3) + s.b.param(0), s.b.param(2), s.b.param(3)});
+  progress(s, c, P::Translation, iv, {captured(s, spring, C::Property, 0) + s.b.param(0), s.b.param(2), s.b.param(3)});
+  progress(s, e, P::Translation, iv, {captured(s, input, C::World, 12) + s.b.param(0), s.b.param(2), s.b.param(3)});
+  Subject x(s);
+  ASSERT_TRUE(x.ok());
+  const std::int64_t f = s.frame;
+  auto d = refusal([&](ir::Diagnostics& d) { return bool(x.r->property(b, P::Translation, 0, 6 * f, 7 * f, d)); });
+  EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"ParametricCurve (node 1)", "function curve", "the captures of"}))
+      << messages(d);
+  d = refusal([&](ir::Diagnostics& d) { return bool(x.r->property(c, P::Translation, 0, 6 * f, 7 * f, d)); });
+  EXPECT_TRUE(says(d, "BAKE_INPUT_UNAVAILABLE", {"Path (node 2)", "Spring", "the captures of"})) << messages(d);
+  d = refusal([&](ir::Diagnostics& d) { return bool(x.r->property(e, P::Translation, 0, 6 * f, 7 * f, d)); });
+  EXPECT_TRUE(says(d, "RUNTIME_INPUT_IN_BAKED_SINK", {"Group (node 3).translation", "the captures of"}))
+      << messages(d);
+}
+
+// ------------------------------------------------------------------ runtime inputs
+
+TEST(RangeRefusals, ARuntimeInputIsRefusedWhereItEntersWithTheChain) {
+  // a's x is a slider's; b's opacity reads a's world, c's reads b's opacity: each is
+  // refused naming a's translation, with the reads that reached it. A rotation of a
+  // slider alone (evaluated once, as a constant would be) is refused, not its default.
+  Package s;
+  const E slider = s.slider("k");
+  const auto a = s.path(0, unit_square());
+  s.base(a, P::Translation, expr({(slider * 2.0).id, s.b.constant(0).id, s.b.constant(0).id}));
+  const auto b = s.group();
+  s.base(b, P::Opacity, expr({(read(s, a, C::World, 12) * 0.1).id}));
+  const auto c = s.group();
+  s.base(c, P::Opacity, expr({(read(s, b, C::Property, 0, P::Opacity) * 0.5).id}));
+  const auto turned = s.path(0, unit_square());
+  s.base(turned, P::Rotation,
+         expr({s.b.constant(0).id, s.b.constant(0).id, (slider * 0.5).id, s.b.constant(1).id}));
+  s.t().root = s.frames(10);
   Subject t(s);
   ASSERT_TRUE(t.ok());
-  ir::Diagnostics d;
-  const auto fp = t.r->footprint(g, 0, 10 * s.frame, d);
-  ASSERT_TRUE(fp) << messages(d);
-  ASSERT_EQ(fp->size(), 2u);
-  EXPECT_EQ((*fp)[0].node, a);
-  EXPECT_LE((*fp)[0].min[0], -1.25);
-  EXPECT_GT((*fp)[0].min[0], -1.25 - 1e-12);
-  EXPECT_EQ((*fp)[1].node, b);
-  EXPECT_LE((*fp)[1].max[0], 5.5 + 1e-12);  // the widest stroke over the range, 1
-  EXPECT_GE((*fp)[1].max[0], 5.5);
+  auto d = refusal([&](ir::Diagnostics& d) { return bool(t.r->property(c, P::Opacity, 0, 0, s.frame, d)); });
+  EXPECT_TRUE(says(d, "RUNTIME_INPUT_IN_BAKED_SINK",
+                   {"Path (node 1): Path (node 1).translation depends on a runtime input", "Group (node 3).opacity",
+                    "read 1 (the property of Group (node 2))", "Group (node 2).opacity",
+                    "read 0 (the world transform of Path (node 1))"}))
+      << messages(d);
+  d = refusal([&](ir::Diagnostics& d) { return bool(t.r->box(turned, 0, s.frame, d)); });
+  EXPECT_TRUE(says(d, "RUNTIME_INPUT_IN_BAKED_SINK", {"Path (node 4).rotation"})) << messages(d);
 }
+
+// ------------------------------------------------------------------ progress at a clip's ends
+
+TEST(RangeEvaluator, ARateDefinedOnlyInsideTheClipIsAnsweredAtItsEnds) {
+  // sqrt(p) is defined at a clip's start, sqrt(1 - p) at its end, sqrt of the clip's
+  // seconds at its start and sqrt of time at 0: a range touching either end is answered,
+  // with no NaN, and contains the evaluator's values.
+  Package s;
+  const auto a = s.path(0, unit_square()), b = s.path(0, unit_square()), c = s.path(0, unit_square());
+  const auto g = s.group();
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv, s.frames(5)});
+  s.tween(a, P::Translation, iv, constant({0, 0, 0}), constant({4, 0, 0}), S::ClipMode::Absolute, 0,
+          sqrt(s.b.param(0)).id);
+  s.tween(b, P::Translation, iv, constant({0, 0, 0}), constant({4, 0, 0}), S::ClipMode::Absolute, 0,
+          (1.0 - sqrt(1.0 - s.b.param(0))).id);
+  s.expr_clip(c, P::Translation, iv, {sqrt(s.b.param(0)).id, s.b.constant(0).id, s.b.constant(0).id});
+  s.base(g, P::Opacity, expr({sqrt(s.b.time()).id}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  for (auto [t0, t1] : {std::pair{0 * f, f}, std::pair{9 * f, 10 * f}, std::pair{10 * f - 1, 10 * f}, std::pair{0l, 1l}})
+    for (std::uint32_t n : {a, b, c, g}) {
+      ir::Diagnostics d;
+      const auto v = t.r->property(n, n == g ? P::Opacity : P::Translation, 0, t0, t1, d);
+      ASSERT_TRUE(v) << messages(d);
+      EXPECT_FALSE(v->may_be_nan) << n << " over [" << t0 << ", " << t1 << ")" << show(*v);
+      if (n != g) EXPECT_TRUE(t.r->box(n, t0, t1, d)) << messages(d);
+    }
+  Tally tally;
+  t.check("a rate defined inside its clip", tally, {0, a, b, c, g});
+}
+
+// ------------------------------------------------------------------ footprints
+
+TEST(RangeEvaluator, AFootprintTakesTheDrawTestsAndTheStrokesReach) {
+  // A V of two chords meeting at 1/3.5 of a right angle's sine: its mitred tip reaches
+  // 3.5 times the half width past the vertex, inside the miter limit of 4.
+  Package s;
+  const double half = std::asin(1 / 3.5);  // half the corner's angle
+  const double dx = std::cos(half), dy = std::sin(half);
+  using V = S::PathVerb;
+  const auto v = s.path(0, path_data({V::MoveTo, V::LineTo, V::LineTo}, {-2 * dx, 2 * dy, 0, 0, -2 * dx, -2 * dy}));
+  s.base(v, P::StrokeWidth, constant({0.5}));
+  const auto sq = s.path(0, unit_square());
+  s.base(sq, P::Translation, constant({5, 0, 0}));
+  s.base(sq, P::StrokeWidth, constant({0.2}));
+  const auto curve = s.sampled(0, 0, 20, 1, std::vector<double>(21, 0.0));
+  s.base(curve, P::Translation, constant({0, 10, 0}));
+  const auto mover = s.path(0, unit_square());
+  const auto huge = s.path(0, unit_square());
+  s.base(huge, P::StrokeWidth, constant({1e308}));
+  const auto step = s.elastic(0);
+  s.t().root = s.seq({s.frames(5), step, s.frames(5)});
+  s.tween(mover, P::Translation, step, constant({0, -9, 0}), constant({0, -9, 0}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  const auto tip_x = 0.25 * 3.5;  // the tip, along the bisector (+x) from the vertex at 0
+  auto boxes_of = [](const std::vector<FootprintBox>& fp, std::uint32_t n) {
+    std::vector<FootprintBox> out;
+    for (const FootprintBox& b : fp)
+      if (b.node == n) out.push_back(b);
+    return out;
+  };
+  // Every test may: each node whole, inflated by its stroke's reach (limit 4 x half).
+  ir::Diagnostics d;
+  {
+    const auto fp = t.r->footprint(v, 0, f, d);
+    ASSERT_TRUE(fp) << messages(d);
+    ASSERT_EQ(fp->size(), 1u);
+    EXPECT_GE((*fp)[0].max[0], tip_x);
+    EXPECT_LT((*fp)[0].max[0], 4 * 0.25 + 1e-12);
+  }
+  // A huge stroke's reach is not finite: refused by name.
+  auto refused = refusal([&](ir::Diagnostics& d) { return bool(t.r->footprint(huge, 0, f, d)); });
+  EXPECT_TRUE(says(refused, "LAYOUT_UNSUPPORTED", {"Path (node 5)", "not finite"})) << messages(refused);
+  // A step inside the range: its box may jump.
+  const auto moved = t.r->footprint(mover, 4 * f, 6 * f, d);
+  ASSERT_TRUE(moved && moved->size() == 1) << messages(d);
+  EXPECT_TRUE((*moved)[0].may_jump);
+  EXPECT_LE((*moved)[0].min[1], -9.5);
+  const auto still = t.r->footprint(mover, 0, f, d);
+  ASSERT_TRUE(still && still->size() == 1);
+  EXPECT_FALSE((*still)[0].may_jump);
+  // No fill shows: a box per segment (the V's two chords, the square's three and its
+  // close), a box per run of 8 chords of the sampled curve (20 chords: 3 runs).
+  const DrawTests no_fill{nullptr, [](double) { return false; }, nullptr};
+  auto r2 = RangeEvaluator::create(*t.built->container, d, {no_fill});
+  ASSERT_TRUE(r2) << messages(d);
+  {
+    const auto fp = r2->footprint(0, 0, f, d);
+    ASSERT_FALSE(fp) << "the huge stroke is in the scene";
+    for (auto [n, want] : {std::pair{v, 2u}, std::pair{sq, 4u}, std::pair{curve, 3u}}) {
+      const auto one = r2->footprint(n, 0, f, d);
+      ASSERT_TRUE(one) << messages(d);
+      EXPECT_EQ(boxes_of(*one, n).size(), want) << n;
+    }
+    const auto vb = *r2->footprint(v, 0, f, d);
+    bool tip = false;
+    for (const FootprintBox& b : vb) tip = tip || (b.max[0] >= tip_x && b.min[1] <= 0 && 0 <= b.max[1]);
+    EXPECT_TRUE(tip) << "the mitred tip lies in a segment's box";
+    const auto runs = *r2->footprint(curve, 0, f, d);
+    EXPECT_LE(runs.front().min[0], 0);
+    EXPECT_GE(runs.back().max[0], 20);
+  }
+  // No stroke draws either: nothing; the node itself may not draw: nothing.
+  auto none = RangeEvaluator::create(*t.built->container, d,
+                                     {{nullptr, [](double) { return false; }, [](double, double) { return false; }}});
+  ASSERT_TRUE(none);
+  EXPECT_TRUE(none->footprint(v, 0, f, d)->empty());
+  auto hidden = RangeEvaluator::create(*t.built->container, d, {{[](double) { return false; }, nullptr, nullptr}});
+  ASSERT_TRUE(hidden);
+  EXPECT_TRUE(hidden->footprint(sq, 0, f, d)->empty());
+  // A fill that shows and no stroke: the whole box, not inflated.
+  auto fill_only = RangeEvaluator::create(*t.built->container, d, {{nullptr, nullptr, [](double, double) { return false; }}});
+  ASSERT_TRUE(fill_only);
+  const auto fo = fill_only->footprint(sq, 0, f, d);
+  ASSERT_TRUE(fo && fo->size() == 1) << messages(d);
+  EXPECT_EQ((*fo)[0].min[0], 4);
+  EXPECT_EQ((*fo)[0].max[0], 6);
+  // The draw tests are asked of upper bounds: the effective opacity (0.5 * 0.5 here).
+  Package o;
+  const auto g = o.group();
+  o.base(g, P::Opacity, constant({0.5}));
+  const auto in = o.path(g, unit_square());
+  o.base(in, P::Opacity, constant({0.5}));
+  o.t().root = o.frames(5);
+  Subject u(o);
+  ASSERT_TRUE(u.ok());
+  double asked = -1;
+  auto ask = RangeEvaluator::create(*u.built->container, d, {{[&](double x) {
+                                                               asked = x;
+                                                               return true;
+                                                             },
+                                                             nullptr, nullptr}});
+  ASSERT_TRUE(ask && ask->footprint(in, 0, o.frame, d)) << messages(d);
+  EXPECT_EQ(asked, 0.25);
+}
+
+// ------------------------------------------------------------------ presence
 
 TEST(RangeEvaluator, PresenceFollowsVisibleAndTheAncestors) {
   Package s;
@@ -1499,6 +1832,35 @@ TEST(RangeEvaluator, PresenceFollowsVisibleAndTheAncestors) {
   EXPECT_EQ(at(10 * f, 20 * f), (std::pair{false, false}));
   EXPECT_EQ(at(9 * f, 11 * f), (std::pair{true, false}));
   EXPECT_EQ(at(20 * f, 30 * f), (std::pair{true, true}));
+}
+
+TEST(RangeEvaluator, AParentHidingWhereItsChildShowsIsNeverPresent) {
+  // At frame 10 the group hides and its child shows: over any range around it the
+  // child is never visible (before, it is hidden; after, its parent is).
+  Package s;
+  const auto g = s.group();
+  const auto a = s.path(g, unit_square());
+  s.base(a, P::Visible, constant({0}));
+  const auto swap = s.elastic(0);
+  s.t().root = s.seq({s.frames(10), swap, s.frames(10)});
+  s.tween(g, P::Visible, swap, constant({0}), constant({0}));
+  s.tween(a, P::Visible, swap, constant({1}), constant({1}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  for (auto [t0, t1] : {std::pair{5 * f, 15 * f}, std::pair{10 * f - 1, 10 * f + 1}, std::pair{0 * f, 20 * f}}) {
+    ir::Diagnostics d;
+    const auto p = t.r->visible(a, t0, t1, d);
+    ASSERT_TRUE(p) << messages(d);
+    EXPECT_FALSE(p->may) << t0 << ", " << t1;
+    EXPECT_FALSE(p->always);
+  }
+  ir::Diagnostics d;
+  const auto parent = t.r->visible(g, 5 * f, 15 * f, d);
+  ASSERT_TRUE(parent);
+  EXPECT_TRUE(parent->may && !parent->always && parent->may_jump);
+  Tally tally;
+  t.check("complementary steps", tally, {0, g, a});
 }
 
 TEST(RangeEvaluator, ATravelIsOneMoreLayoutRow) {

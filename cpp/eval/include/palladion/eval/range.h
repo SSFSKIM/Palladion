@@ -33,11 +33,13 @@
 //   an unbounded or default answer. Every schema enum it reads is switched over in
 //   full, and a value it does not know is refused.
 //
-// Answers are cached by (node, range); place() clears them. Not thread-safe: one
+// Answers are cached by (node, range); place() clears them, and a trial origin keeps
+// its own. Not thread-safe: one
 // stage pass asks it.
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -62,18 +64,25 @@ struct SweptBox {
   std::array<double, 2> max() const { return {components[3].hi, components[4].hi}; }
 };
 
-/// A drawn node's footprint over a range, in world x and y: the outer box of its
-/// untrimmed control points, inflated by half the largest stroke width it may have.
+/// A box of what a drawn node may cover over a range, in world x and y: its whole
+/// outer box where a fill may show, otherwise one per segment of its path (the hull of
+/// the segment's control points) or per run of a sampled curve's chords; inflated by
+/// the reach of its stroke where a stroke may draw. `may_jump` when a value it is made
+/// of may be discontinuous over the range.
 struct FootprintBox {
   std::uint32_t node = 0;
   std::array<double, 2> min{}, max{};
+  bool may_jump = false;
 };
 
 /// Whether a node may be visible at some instant of a range, and whether it is at
-/// every instant (its own Visible and every ancestor's; opacity does not count).
+/// every instant (its own Visible and every ancestor's, taken together on the pieces
+/// between the steps of their tracks; opacity does not count). `may_jump` when its
+/// visibility may change inside the range.
 struct Presence {
   bool may = false;
   bool always = false;
+  bool may_jump = false;
 };
 
 /// A layout pose the stage writes after creation (LayoutBox's frame and origin).
@@ -82,13 +91,31 @@ struct PlacedPose {
   std::array<double, 2> origin{};
 };
 
+/// The engine's draw tests, asked of upper bounds over a range (each is monotone in
+/// its inputs, so false at the upper bounds is false throughout). Each one unset
+/// answers that it may draw: the conservative default, until the engine's own tests
+/// are callable here and replace these.
+struct DrawTests {
+  /// Whether the node may draw at its effective opacity (its own times its ancestors').
+  std::function<bool(double opacity)> node;
+  /// Whether its fill may show at its FillOpacity.
+  std::function<bool(double fill_opacity)> fill;
+  /// Whether its stroke may draw at its StrokeWidth and StrokeOpacity.
+  std::function<bool(double stroke_width, double stroke_opacity)> stroke;
+};
+
+struct RangeOptions {
+  DrawTests draws;
+};
+
 class RangeEvaluator {
  public:
   /// On a built package so far (solved, resolved; its layout rows; springs need not be
   /// baked). Checks what every answer relies on: its expressions, reads and read order
   /// (PACKAGE_INVALID, EXPR_READ_CYCLE). Content an answer cannot enclose is refused
-  /// when an answer reaches it, not here.
-  static std::optional<RangeEvaluator> create(const ir::Container& so_far, ir::Diagnostics& diagnostics);
+  /// when an answer reaches it, not here. `so_far` must outlive the evaluator.
+  static std::optional<RangeEvaluator> create(const ir::Container& so_far, ir::Diagnostics& diagnostics,
+                                              RangeOptions options = {});
   RangeEvaluator(RangeEvaluator&&) noexcept;
   RangeEvaluator& operator=(RangeEvaluator&&) noexcept;
   ~RangeEvaluator();
@@ -100,15 +127,19 @@ class RangeEvaluator {
 
   /// The PointsBox of `node`'s subtree over [t0, t1): what a box read of it takes (a
   /// trimmed path's trimmed points). With `origin`, the node's layout origin is that
-  /// interval per axis in place of its own (a trial candidate, or a travel's enclosure).
-  /// Refused where a value may be NaN or a point may leave the finite range.
+  /// interval per axis in place of its own (a trial candidate, or a travel's enclosure),
+  /// for every value the answer reaches: a read of the node's world or box, in its
+  /// subtree or anywhere the subtree reads, sees the trial too; a value a clip takes
+  /// once that may read it is refused (no scene holds a trial). Refused where a value
+  /// may be NaN or a point may leave the finite range.
   std::optional<SweptBox> box(std::uint32_t node, std::int64_t t0, std::int64_t t1, ir::Diagnostics& diagnostics,
                               const std::array<Interval, 2>* origin = nullptr) const;
 
-  /// What `node`'s subtree may draw over [t0, t1), as one box per drawn node: an
-  /// obstacle's footprint. A path counts by its untrimmed points (the caller's proxy for
-  /// what it draws), whole: per-segment boxes for a path that cannot show a fill wait
-  /// for the engine's fill test to be callable here.
+  /// What `node`'s subtree may draw over [t0, t1): an obstacle's footprint, as
+  /// FootprintBoxes. A path counts by its untrimmed points (a trimmed or dashed piece
+  /// lies in the hull of the segment it is cut from); the draw tests (RangeOptions)
+  /// decide whether a node, its fill and its stroke may draw. A stroke reaches half its
+  /// width from the path, and at a mitred corner up to the miter limit times that.
   std::optional<std::vector<FootprintBox>> footprint(std::uint32_t node, std::int64_t t0, std::int64_t t1,
                                                      ir::Diagnostics& diagnostics) const;
 
@@ -117,9 +148,11 @@ class RangeEvaluator {
                                   ir::Diagnostics& diagnostics) const;
 
   /// Layout poses the stage wrote after creation (an avoiding node just placed), so
-  /// that later answers include them. A travel (LayoutTravel) joins as another kind of
-  /// row when the schema has it. PACKAGE_INVALID for a node out of range or a frame
-  /// that already has a pose; a Glyph's placement is its item's and is refused.
+  /// that later answers are those of a package with the same rows baked, the values
+  /// clips take once included. A travel (LayoutTravel) joins as another kind of row
+  /// when the schema has it. All or nothing: PACKAGE_INVALID, and no row placed, for a
+  /// node out of range, an origin that is not finite or a frame that already has a pose
+  /// (in the package or the batch); a Glyph's placement is its item's and is refused.
   bool place(std::uint32_t node, std::span<const PlacedPose> poses, ir::Diagnostics& diagnostics);
 
   struct Impl;
