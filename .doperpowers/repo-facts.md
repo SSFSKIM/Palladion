@@ -83,6 +83,13 @@ requirements and never relaxes a plan.
   `tools/on l4 '<command line>'` (`tools/on` takes a host or any ssh alias). It syncs this
   worktree to `~/c1/<worktree>/` there and runs the line inside `tools/env`. The same
   works for `tools/on mini` (the Metal Mac).
+  - `palladion-cpu` (32 cores) is shared by every session's builds, so three rules hold there.
+    A build passes ninja a load limit, `cmake --build --preset <p> -- -l 32`: without it a dozen
+    builds at once each take ten times as long. One build or test run per checkout at a time:
+    ninja does not lock a build directory, and a remote run outlives a local command that timed
+    out or was stopped, so look for processes under your checkout first and wait for them or
+    stop them by pid. Never stop processes by a pattern that lacks your own checkout's path
+    (`pkill -f` on a command name matches every session's).
 
 ## Gate
 
@@ -226,12 +233,13 @@ requirements and never relaxes a plan.
   - `tools/l4 token` prints the uptime token (the kernel's boot id).
   - A timed run records the token beside its figures.
   - A before-and-after pair is valid only when both halves carry the same token.
-- A host-key error for `palladion-l4` is never overridden (no `ssh-keygen -R`, no
-  `StrictHostKeyChecking=no`): a paused machine's address passes to other customers, so the error may
-  mean the alias points at a stranger's machine. Stop and report it.
-- A resume is a real boot (seen 2026-12-09: new boot id, `/run` cleared, new address, always with
-  new host keys). `/tmp` is probably empty too, and palladiond and the compiler-cache server start
-  cold; the cache itself is kept.
+- The L4's ssh host keys are kept across a resume, so a host-key error for `palladion-l4` means
+  something is wrong. Never override it (no `ssh-keygen -R`, no `StrictHostKeyChecking=no`): a paused
+  machine's address passes to other customers, so the error may mean the alias points at a
+  stranger's machine. Stop and report it.
+- A resume is a real boot (seen 2026-12-09: new boot id, `/run` cleared, new address). `/tmp` is
+  probably empty too, and palladiond and the compiler-cache server start cold; the cache itself is
+  kept.
 - The client probes port 22 with a bare TCP connection before each ssh, so the L4's sshd and
   fail2ban must not count a connection that closes before authentication as a failed login.
   fail2ban's `normal` mode does not; its `aggressive` and `ddos` modes, and sshd's
