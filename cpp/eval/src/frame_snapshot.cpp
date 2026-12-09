@@ -127,7 +127,8 @@ class Realizer {
     bool open = false;
     std::size_t at = 0;  // the next point
     // After a Close, a segment that does not move first starts where the closed
-    // subpath started (where the pen is); after a dropped segment, at its own end.
+    // subpath started (where the pen is); after a dropped segment, at the dropped
+    // segment's end when that point holds (a curve lost to a handle), else at its own.
     std::optional<S::Vec2f> start, resume;
     for (std::size_t k = 0; k < p.verbs.size(); ++k) {
       const auto verb = S::PathVerb(p.verbs[k]);
@@ -151,7 +152,11 @@ class Realizer {
       at += count;
       if (!finite) {
         open = false;
-        resume.reset();
+        const S::Vec2f& end = pts[count - 1];
+        if (std::isfinite(end.x()) && std::isfinite(end.y()))
+          resume = end;
+        else
+          resume.reset();
         continue;
       }
       if (verb == S::PathVerb::MoveTo || (!open && !resume)) {
@@ -159,7 +164,7 @@ class Realizer {
         g.points.push_back(pts[count - 1]);
         start = pts[count - 1];
       } else {
-        if (!open) {  // after a Close: the pen is at the closed subpath's start
+        if (!open) {  // after a Close or a dropped curve: the pen is at `resume`
           g.verbs.push_back(std::uint8_t(S::PathVerb::MoveTo));
           g.points.push_back(*resume);
           start = resume;

@@ -35,7 +35,8 @@ struct ExprPathPrep {
 
 /// What is wrong with an ExprPath whose PathVerbs resource is `bytes` and whose
 /// points hold `outputs` expression outputs, or empty when they agree: a verified
-/// PathVerbs buffer, every verb a PathVerb, and two outputs per point its verbs consume.
+/// PathVerbs buffer, every verb a PathVerb, the first (if any) MoveTo, and two
+/// outputs per point its verbs consume.
 std::string expr_path_problem(std::span<const std::uint8_t> bytes, std::size_t outputs);
 
 /// Whether an ExprPath's points vary with time: some output in `points` reads time

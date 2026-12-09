@@ -5,7 +5,9 @@
 // whose points are expressions (expr_path.h).
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <numbers>
+#include <string_view>
 #include <thread>
 
 #include "palladion/eval/reads.h"
@@ -454,24 +456,8 @@ TEST(NodesReached, ANodePastTheCountIsInvalid) {
 using V = S::PathVerb;
 
 /// A Path2D whose points are expressions: x and y per point, interleaved.
-std::uint32_t expr_path(Package& s, std::uint32_t parent, const std::vector<V>& verbs, const std::vector<E>& xy,
-                        std::vector<std::uint8_t> resource = {}) {
-  if (resource.empty()) {
-    flatbuffers::FlatBufferBuilder fbb;
-    fbb.ForceDefaults(true);
-    std::vector<std::uint8_t> v;
-    for (V x : verbs) v.push_back(std::uint8_t(x));
-    resource = finish(fbb, S::CreatePathVerbsDirect(fbb, &v));
-  }
-  S::ExprPathT e;
-  e.verbs = std::make_unique<S::ResourceRef>(s.ref(std::move(resource)));
-  e.points = std::make_unique<S::ExprRefT>();
-  for (const E& c : xy) e.points->outputs.push_back(c.id);
-  S::Path2DT p;
-  p.source.Set(std::move(e));
-  S::NodeKindUnion k;
-  k.Set(std::move(p));
-  return s.add(std::move(k), parent, "ExprPath");
+std::uint32_t expr_path(Package& s, std::uint32_t parent, const std::vector<V>& verbs, const std::vector<E>& xy) {
+  return s.expr_path(parent, path_verbs(verbs), xy);
 }
 
 std::vector<std::uint8_t> verbs_of(const std::vector<V>& verbs) {
@@ -600,24 +586,33 @@ TEST(ExprPaths, PointsReadOtherNodesLiveIncludingABoxAndWhatACaptureDrives) {
   // A square moves right over frames [0, 20); a tracker u advances by the value a
   // second tracker had when its clip started (a capture) over [20, 40). The path's
   // first point is at the square's points-box right edge and u's value, its second at
-  // the square's world y; a group follows the path's anchor box.
+  // the square's world y; a group follows the path's anchor box. Each is declared
+  // before what it reads (follower, path, then the square and trackers), so an order
+  // that follows declaration evaluates every read before its target.
   Package s;
   const auto a = s.frames(20), b = s.frames(20);
   s.t().root = s.seq({a, b});
+  const std::uint32_t first = std::uint32_t(s.pkg->composition->nodes.size());
+  const std::uint32_t path_at = first + 1, sq_at = first + 2, t1_at = first + 3, u_at = first + 4;
+  const auto follower = s.group();
+  s.base(follower, P::Translation, expr({read(s, path_at, C::AnchorBox, 0).id, read(s, path_at, C::AnchorBox, 4).id,
+                                         s.b.constant(0).id}));
+  const auto path = expr_path(s, 0, {V::MoveTo, V::LineTo},
+                              {read(s, sq_at, C::PointsBox, 3), read(s, u_at, C::Property, 0, P::Value),
+                               s.b.constant(-2), read(s, sq_at, C::World, 13)});
   const auto sq = s.path(0, unit_square());
-  s.tween(sq, P::Translation, a, constant({0, 0.5, 0}), constant({4, 0.5, 0}));
   const auto t1 = tracker(s), u = tracker(s);
+  ASSERT_EQ(follower, first);
+  ASSERT_EQ(path, path_at);
+  ASSERT_EQ(sq, sq_at);
+  ASSERT_EQ(t1, t1_at);
+  ASSERT_EQ(u, u_at);
+  s.tween(sq, P::Translation, a, constant({0, 0.5, 0}), constant({4, 0.5, 0}));
   s.base(t1, P::Value, constant({0, 0}));
   s.tween(t1, P::Value, a, from_current(), constant({2, 0}));
   s.base(u, P::Value, constant({1, 0}));
   progress(s, u, P::Value, b,
            {s.b.param(1) + s.b.param(0) * captured(s, t1, C::Property, 0, P::Value), s.b.param(2)});
-  const auto path = expr_path(s, 0, {V::MoveTo, V::LineTo},
-                              {read(s, sq, C::PointsBox, 3), read(s, u, C::Property, 0, P::Value),
-                               s.b.constant(-2), read(s, sq, C::World, 13)});
-  const auto follower = s.group();
-  s.base(follower, P::Translation, expr({read(s, path, C::AnchorBox, 0).id, read(s, path, C::AnchorBox, 4).id,
-                                         s.b.constant(0).id}));
   auto built = build(s);
   ASSERT_TRUE(built);
   auto e = evaluator(*built);
@@ -676,26 +671,23 @@ TEST(ExprPaths, APathReadingItsOwnBoxIsACycleAndItsOwnWorldIsNot) {
 }
 
 TEST(ExprPaths, AMalformedPathIsInvalidWhereItIsEvaluated) {
-  // Verbs that consume two points over the outputs of three, and a verb no path has.
-  for (int which : {0, 1}) {
+  // Verbs that consume two points over the outputs of three; a verb no path has; a
+  // stream that does not start with MoveTo.
+  const std::vector<std::pair<std::vector<std::uint8_t>, std::size_t>> cases = {
+      {{std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo)}, 3},
+      {{std::uint8_t(V::MoveTo), 9}, 1},
+      {{std::uint8_t(V::CubicTo)}, 3},
+  };
+  for (const auto& [verbs, points] : cases) {
     Package s;
     s.t().root = s.frames(10);
-    const E c = s.b.constant(0);
-    std::vector<std::uint8_t> resource;
-    if (which == 1) {
-      flatbuffers::FlatBufferBuilder fbb;
-      fbb.ForceDefaults(true);
-      std::vector<std::uint8_t> v{std::uint8_t(V::MoveTo), 9};
-      resource = finish(fbb, S::CreatePathVerbsDirect(fbb, &v));
-    }
-    expr_path(s, 0, {V::MoveTo, V::LineTo}, which == 0 ? std::vector<E>{c, c, c, c, c, c} : std::vector<E>{c, c},
-              std::move(resource));
+    s.expr_path(0, path_verbs(verbs), std::vector<E>(2 * points, s.b.constant(0)));
     ir::Diagnostics d;
     auto built = ir::build_package(s.wire(), d);
     ASSERT_TRUE(built) << messages(d);
     auto container = ir::parse_container(built->file, ir::Verify::Full, d);
     ASSERT_TRUE(container) << messages(d);
-    EXPECT_FALSE(SceneEvaluator::create(*container, d)) << which;
+    EXPECT_FALSE(SceneEvaluator::create(*container, d)) << points;
     EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
   }
 }
@@ -710,8 +702,13 @@ TEST(ExprPaths, TrimCutsAnExpressionPathAsItCutsTheSamePointsStatic) {
   ir::Diagnostics d;
   auto wire = tp.s.wire();
   auto pkg = ir::build_package(wire, d);
-  if (!pkg && d.contains("SCHEMA_MEMBER_UNIMPLEMENTED") && messages(d).find("C3 V2") != std::string::npos)
-    GTEST_SKIP() << "trim is not evaluated on this base (C3 V2's path operations): " << messages(d);
+  // Skipped only while trim is refused as not evaluated yet and nothing else is wrong.
+  const bool only_trim_refused =
+      !pkg && !d.items().empty() && std::all_of(d.items().begin(), d.items().end(), [](const ir::Diagnostic& x) {
+        return std::string_view(x.code->code) == "SCHEMA_MEMBER_UNIMPLEMENTED" &&
+               x.message.find("the property trim_end is not evaluated yet (C3 V2)") != std::string::npos;
+      });
+  if (only_trim_refused) GTEST_SKIP() << "trim is not evaluated on this base (C3 V2's path operations): " << messages(d);
   ASSERT_TRUE(pkg) << messages(d);
   auto container = ir::parse_container(pkg->file, ir::Verify::Full, d);
   ASSERT_TRUE(container) << messages(d);
@@ -772,6 +769,35 @@ TEST(ExprPaths, FramesAreTheSameBytesInAnyOrderOnAnyThreadWithOrWithoutTheSelfCh
   auto e = evaluator(*built);
   ASSERT_TRUE(e);
   EXPECT_DOUBLE_EQ(e->evaluate(39 * tp.s.frame).nodes[follower].world[12], 3);
+}
+
+TEST(ExprPaths, ACurveLostToANonFiniteHandleLosesOnlyItself) {
+  // MoveTo A, CubicTo (NaN handle) to B, LineTo C, QuadTo (NaN handle) to D, LineTo E:
+  // each curve is left out, and the line after it starts at its end, which holds.
+  Package s;
+  s.t().root = s.frames(4);
+  const E z = s.b.constant(0);
+  const E nan = z / z;
+  auto k = [&](double v) { return s.b.constant(v); };
+  const auto p = expr_path(s, 0, {V::MoveTo, V::CubicTo, V::LineTo, V::QuadTo, V::LineTo},
+                           {z, z, nan, k(1), k(1), k(1), k(2), z, k(3), k(1), k(4), nan, k(5), z, k(6), k(1)});
+  s.base(p, P::StrokeWidth, constant({0.04}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const auto bytes = snapshot_of(*e, 0);
+  const auto* draws = root(bytes).overlay()->steps()->Get(0)->draws();
+  ASSERT_GT(draws->size(), 0u);
+  for (std::uint32_t d = 0; d < draws->size(); ++d) {
+    const auto* in = draws->Get(d)->geometry_as_InlinePath();
+    ASSERT_TRUE(in);
+    EXPECT_EQ(std::vector<std::uint8_t>(in->verbs()->begin(), in->verbs()->end()),
+              verbs_of({V::MoveTo, V::MoveTo, V::LineTo, V::MoveTo, V::LineTo}));
+    std::vector<std::pair<float, float>> pts;
+    for (const S::Vec2f* q : *in->points()) pts.emplace_back(q->x(), q->y());
+    EXPECT_EQ(pts, (std::vector<std::pair<float, float>>{{0, 0}, {2, 0}, {3, 1}, {5, 0}, {6, 1}}));
+  }
 }
 
 }  // namespace

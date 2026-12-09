@@ -8,6 +8,8 @@ std::string expr_path_problem(std::span<const std::uint8_t> bytes, std::size_t o
   flatbuffers::Verifier verifier(bytes.data(), bytes.size());
   if (!verifier.VerifyBuffer<S::PathVerbs>(nullptr)) return "is not a PathVerbs buffer";
   const S::PathVerbs& v = *flatbuffers::GetRoot<S::PathVerbs>(bytes.data());
+  if (v.verbs() && v.verbs()->size() && S::PathVerb(v.verbs()->Get(0)) != S::PathVerb::MoveTo)
+    return "does not start with MoveTo";  // a segment has no point to start from (cpp/curve's paths)
   std::size_t used = 0;
   if (v.verbs())
     for (std::uint8_t verb : *v.verbs()) {

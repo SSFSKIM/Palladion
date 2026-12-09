@@ -414,9 +414,20 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   const auto through = facts_through_reads(pkg, graph, own, diagnostics);
   if (!through || !read_graph(pkg, graph, diagnostics)) return false;
   const std::vector<NodeFacts>& facts = *through;
-  bool captured = false;  // any captured read (C3 AD7): valid only where a clip's start is
-  if (const auto* reads = comp->reads())
-    for (const schema::Read* r : *reads) captured = captured || r->captured();
+  // Per expression node, whether it reaches a captured read (C3 AD7: valid only where
+  // a clip's start is), in one pass: operands precede their users (validate()).
+  std::vector<char> holds_capture;
+  if (const auto* reads = comp->reads(); reads && std::any_of(reads->begin(), reads->end(), [](const schema::Read* r) {
+        return r->captured();
+      })) {
+    holds_capture.assign(graph.nodes.size(), 0);
+    for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
+      const ExprNode& n = graph.nodes[i];
+      char h = n.op == ExprOp::Read && n.index < reads->size() && reads->Get(n.index)->captured();
+      for (std::uint32_t o : n.operands()) h = h || holds_capture[o];
+      holds_capture[i] = h;
+    }
+  }
   bool ok = true;
   Walker walker([&](std::span<const std::uint32_t> outputs, const Context& ctx) {
     auto invalid = [&](const std::string& what) {
@@ -427,9 +438,10 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
     for (std::uint32_t o : outputs)
       if (o >= graph.nodes.size()) return invalid("expression node " + std::to_string(o) + " does not exist");
     // A misplaced capture in any output first: invalid, before any member gate below.
-    if (captured && !ctx.captures)
+    if (!holds_capture.empty() && !ctx.captures)
       for (std::uint32_t o : outputs) {
-        const std::uint32_t root[1] = {o};
+        if (!holds_capture[o]) continue;
+        const std::uint32_t root[1] = {o};  // the offending read, named
         for (std::uint32_t r : reads_of(graph, root))
           if (comp->reads()->Get(r)->captured())
             return invalid("expression node " + std::to_string(o) + " holds Composition.reads[" + std::to_string(r) +

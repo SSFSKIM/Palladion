@@ -414,3 +414,11 @@ def test_an_expression_path_from_the_sdk_replays_without_python(tmp_path: FsPath
 def test_an_expression_path_whose_verbs_and_points_disagree_is_refused_in_python() -> None:
     with pytest.raises(ValueError, match="consume 4 points"):
         ExprPath([V.MoveTo, V.CubicTo], [(0, 0), (1, 1)])
+    # Each verb as given, before it is narrowed to a byte: 256 would become MoveTo, 1.99 LineTo.
+    for verbs in ([256, V.LineTo], [V.MoveTo, 1.99], [V.MoveTo, float("nan")], [V.MoveTo, 9]):
+        with pytest.raises(ValueError, match="PathVerb values"):
+            ExprPath(verbs, [(0, 0), (1, 1)])
+    # A segment needs a point to start from; an empty path needs none.
+    with pytest.raises(ValueError, match="start with MoveTo"):
+        ExprPath([V.CubicTo], [(0, 0), (1, 1), (2, 0)])
+    assert ExprPath([], []).verbs.size == 0
