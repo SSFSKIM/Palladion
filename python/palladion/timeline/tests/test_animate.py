@@ -504,7 +504,9 @@ def test_a_move_inside_a_collapsed_container_is_refused() -> None:
         s.to_wire()
 
 
-def test_a_move_inside_a_container_collapsed_by_a_clip_stays_finite() -> None:
+def test_a_move_inside_a_container_collapsed_by_a_clip_is_refused_naming_it() -> None:
+    # through the container's singular map the move has no measure: never a silent 0 (nor
+    # a non-finite one)
     a, b = square(), square(at=(2.0, 0.0))
     row = LayoutStub(a, b)
     s = TL.Scene(fps=30)
@@ -512,8 +514,8 @@ def test_a_move_inside_a_container_collapsed_by_a_clip_stays_finite() -> None:
     squash = row.animate(rate_func=linear, key="squash").stretch(0.0, 0, about_point=C.ORIGIN)
     move = a.animate(rate_func=linear, key="move").shift(C.RIGHT)
     s.timeline = TL.Sequential(squash, move)
-    pl = _watching_container(Played(s, "squash", "move").watch(a, b), row)
-    assert np.all(np.isfinite(pl.prop(a, P.Translation, 60)))
+    with pytest.raises(NotImplementedError, match="collapsed to a scale of 0 by AnimationBuilder 'squash'"):
+        s.to_wire()
 
 
 def test_a_turn_or_scale_of_a_layout_item_under_animate_stays_refused() -> None:

@@ -43,7 +43,7 @@ from dataclasses import dataclass, field
 from palladion.core import Node
 from palladion.core import timing as T
 
-from .animation import Item, Parallel, Sequential
+from .animation import Item, Parallel, Sequential, played
 from .composition import AnimationGroup, Succession
 
 
@@ -82,6 +82,7 @@ class PresenceMixin:
         `clean_up_from_scene` run."""
         from palladion.narration.narration import Narration
 
+        item = played(item)
         if isinstance(item, (Sequential, Parallel)):
             for c in item.items:
                 self._walk_presence(c, cleanup)
@@ -112,7 +113,7 @@ class PresenceMixin:
     def _group_presence(self, g: AnimationGroup, iv, end_iv) -> None:
         """A lagged group's members begin with it (nested groups' too); a Succession among
         them makes its own intervals."""
-        for a in g.animations:
+        for a in g._played():
             if isinstance(a, Succession):
                 self._walk_presence(a, end_iv)
             elif isinstance(a, AnimationGroup):
@@ -566,10 +567,13 @@ class PresenceMixin:
         def v(x):
             return value[x] if len(on) > 1 else value[x][0]
 
-        merged: dict[tuple, _Event] = {}
-        for ev in sorted(evs, key=lambda e: (e.which == "start", e.order)):
-            key = self.canonical(ev)
-            merged[key] = ev
+        buckets: dict[tuple, list] = {}
+        for ev in sorted(evs, key=lambda e: e.order):
+            buckets.setdefault(self.canonical(ev), []).append(ev)
+        # at a tie (one item's edge removes and introduces the node: a replacement whose target
+        # shares it) the removal comes first, so the introduction holds
+        merged = {key: max(at, key=lambda e, at=at: (*self._presence_rank(e, at), e.value))
+                  for key, at in buckets.items()}
         f = self.core.frame
         for key, ev in merged.items():
             self.current = ev.item
@@ -583,7 +587,47 @@ class PresenceMixin:
             node.tween(prop, start=v(ev.value), to=v(ev.value), during=step, site=ev.item.site)
         self.current = None
 
+    def _presence_rank(self, ev: _Event, at: list) -> tuple:
+        """Where `ev` comes among the writes `at` that one instant merges (the last one
+        holds): what ends before what begins, but at an interval of length 0 (members
+        finishing at one frame) the timeline's order; and a group's cleanup of a member
+        (Manim's `clean_up_from_scene` when the play ends, `end_iv` not the member's own)
+        after every introduction and finish there of the members of the group it cleans."""
+        group = self.item_of.get(id(ev.interval)) if ev.which == "end" else None
+        if group is not None and group is not ev.item and self.intervals.get(id(ev.item)) is not ev.interval:
+            inside = [x.order for x in at if x is not ev and id(x.interval) in self.instant_ivs
+                      and (x.item is group or self._holds(group, x.item))]
+            if inside:
+                return (True, max(inside), 1, ev.order)
+        return (ev.which == "start" or id(ev.interval) in self.instant_ivs, ev.order, 0, 0)
+
     def canonical(self, ev: _Event) -> tuple:
+        """The instant the tree places `ev` at (`_canonical`), one name for the start and
+        the end of an interval of length 0, so writes there merge (two steps of one
+        property at one instant have no order the engine can take)."""
+        alias = self.__dict__.get("_instant_alias")
+        if alias is None:
+            alias = self.__dict__["_instant_alias"] = {}
+
+            def find(k):
+                while k in alias:
+                    k = alias[k]
+                return k
+
+            for iv in self.instant_ivs.values():
+                item = self.item_of.get(id(iv))
+                if item is None:
+                    continue
+                a = find(self._canonical(_Event(1.0, iv, "start", item, 0)))
+                b = find(self._canonical(_Event(1.0, iv, "end", item, 0)))
+                if a != b:
+                    alias[b] = a
+        k = self._canonical(ev)
+        while k in alias:
+            k = alias[k]
+        return k
+
+    def _canonical(self, ev: _Event) -> tuple:
         """An instant the tree places `ev` at, named so that events the tree puts at one
         instant share it: a start follows its chain back (a Sequential child starts where
         the one before it ends, a group or not, and a Succession's member likewise; a

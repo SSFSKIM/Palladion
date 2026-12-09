@@ -106,7 +106,10 @@ class AnimationBuilder(Animation):
         """A line's ends (`put_start_and_end_on`, `set_angle`) are read from its own points
         under its node's transform captured at the start: refused where a writer of the
         node's geometry (a warp) is not proved to come after this chain, since the points
-        it moved are not where the read looks."""
+        it moved are not where the read looks. A member's edit is taken into its owners'
+        frame as it stands at the start: refused where a clip the tree proves before it
+        left a node it is drawn inside at a scale of 0 (`_collapsed_owners`)."""
+        self._collapsed_owners(compiler)
         for node in dict.fromkeys(self._ends_nodes):
             for w in compiler.writers(node, "geometry"):
                 if w is not self and not compiler.before(self, w):
@@ -115,6 +118,47 @@ class AnimationBuilder(Animation):
                         f"`.animate.put_start_and_end_on` (or `set_angle`) of {self.mobjects[0]!r} reads its ends from "
                         f"its own points, and {type(w).__name__}{where} writes its geometry before it or beside it: "
                         "the ends it read are not where the line is. Write the ends' change before the geometry's")
+
+    def _collapsed_owners(self, compiler) -> None:
+        """Refuses an edit of a member whose owners' map is singular when it starts: a node
+        it is drawn inside holds a scale with a component 0 there, left by a clip the tree
+        proves before this chain (`Compiler.held`), refused naming the clip that took it to 0. Through that map the edit has no
+        measure in the member's coordinates (the lowering's solve would give none), where
+        Manim moves the member's points wherever the owner left them. A base of 0 is the
+        lowering's to refuse (`lowering._uncollapsed`); a scale that is not a number known
+        at compile is not decided here."""
+        from .lowering import _chain, _owner_attr
+        from .membership import _is_root
+
+        for v in self._views.views.values():
+            node = v._real.node
+            if not v._ops or v._ops[0][0] == "ends" or node is None or node.parent is None \
+                    or _is_root(node.parent):
+                continue
+            for n in _chain(node):
+                held = compiler.held(n, "scale", at=self)
+                if held is None or all(c != 0 for c in held):
+                    continue
+                # the writer that took a component from nonzero to 0, in the tree's order
+                before = [w for w in compiler.writers(n, "scale") if w is not self and compiler.before(w, self)]
+                snapshot = list(before)  # a list being sorted reads as empty to its key
+                before.sort(key=lambda w: sum(1 for o in snapshot if o is not w and compiler.before(o, w)))
+                values = [compiler.held(n, "scale", at=w) for w in before] + [held]  # at each start, then now
+                culprit = None
+                for w, v0, v1 in zip(before, values, values[1:]):
+                    if v0 is not None and v1 is not None and any(x != 0 and y == 0 for x, y in zip(v0, v1)):
+                        culprit = w  # the latest such writer: a later one may have restored and collapsed again
+                by = ""
+                if culprit is not None:
+                    w = culprit
+                    name = type(w).__name__ + (f" {w.key!r}" if w.key is not None else "")
+                    by = f" by {name}" + (f" (at {w.site[0]}:{w.site[1]})" if w.site[1] > 0 else "")
+                owner = getattr(n, _owner_attr(), None)
+                inside = repr(owner) if owner is not None else n.type_name
+                raise NotImplementedError(
+                    f"`.animate` edits {v._real!r} inside {inside}, collapsed to a scale of 0{by} before it: "
+                    "through that map the edit has no measure in the member's coordinates. Edit the member before "
+                    "the collapse, or edit the owner")
 
     # -- Manim's builder -----------------------------------------------------------------
     def __call__(self, **kwargs) -> AnimationBuilder:
@@ -635,8 +679,8 @@ class _View:
         if self._vs.builder is None:  # `mob.live`
             raise NotImplementedError(f"{_caller_name()} of {self._real!r}.live reads its points as the engine has "
                                       "them at each instant, and the engine reads a node's box, not its points: read "
-                                      "the box (get_center, get_critical_point, width), and for several handles "
-                                      "read their group's (`VGroup(a, b).live`, not a group of live views)")
+                                      "the box (get_center, get_critical_point, width); a group's box is its members' "
+                                      "(`VGroup(a.live, b.live)` or `VGroup(a, b).live`)")
         raise NotImplementedError(f"{_caller_name()} under `.animate` reads the points of {self._real!r} as they are "
                                   "when the animation starts: the engine reads their box, not the points; write it "
                                   "as an animation of its own (V5) or read the box (get_center, get_critical_point, "
@@ -1338,11 +1382,9 @@ def _lin_affine(a: Lin, k, about) -> Lin:
 
 
 def _extremum(boxes, dim: int, key) -> Lin:
-    if key < 0:
-        return lin_reduce([lo[dim] for lo, _ in boxes], True)
-    if key > 0:
-        return lin_reduce([hi[dim] for _, hi in boxes], False)
-    return lin_mid(lin_reduce([lo[dim] for lo, _ in boxes], True), lin_reduce([hi[dim] for _, hi in boxes], False))
+    from .placement import _box_extremum
+
+    return _box_extremum(boxes, dim, key)
 
 
 def scales_plainly(handle) -> bool:

@@ -521,7 +521,9 @@ def _dot(p, q):
 def _solve(W, b) -> list:
     """W^-1 b, W given by its columns, by the rows of the adjugate (W's column cross
     products) over the determinant. A W a clip has collapsed when it is read has no
-    inverse: the result is then none, not a non-finite one."""
+    inverse: an edit under a collapse the compile can prove is refused, naming the clip
+    (`AnimationBuilder._collapsed_owners`); one it cannot (a scale read from an
+    expression, a clip it does not order) gives none here, not a non-finite one."""
     if not any(_nonzero(x) for x in b):
         return [0.0, 0.0, 0.0]
 
