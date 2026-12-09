@@ -450,7 +450,7 @@ class Preparer {
     if (varies(outputs)) {
       out.program = std::move(program);
     } else {
-      program->evaluate(Point{0.0, e_.inputs, {}}, std::span<double>(out.values.data(), components));
+      program->evaluate(Point{0.0, e_.inputs, {}, {}}, std::span<double>(out.values.data(), components));
     }
     return true;
   }
@@ -515,8 +515,12 @@ bool Preparer::run(std::span<const double> inputs) {
   for (const PropertyInfo& info : properties()) e_.blank.properties[std::size_t(info.id)] = info.unset;
 
   // Expressions and track shapes: what the build's validation stage checked.
-  if (!validate_expressions(pkg, d_) || !check_tracks(pkg, d_)) return false;
-  e_.graph = from_schema(comp_->expr());
+  const PackageResources resources{[&](std::uint32_t r) { return e_.container->resource(r); },
+                                   std::uint32_t(e_.container->resources.size())};
+  if (!validate_expressions(pkg, d_) || !check_tracks(pkg, d_) ||
+      !check_sampled_expressions(pkg, resources.count, resources.bytes, d_))
+    return false;
+  e_.graph = package_graph(pkg, resources);
   std::string error;
   facts_ = validate(e_.graph, std::uint32_t(slots), error);
   if (facts_.empty() && !e_.graph.nodes.empty()) return invalid(error);
@@ -563,12 +567,14 @@ bool Preparer::run(std::span<const double> inputs) {
 
   // Nodes, in order: parents before children.
   const std::size_t count = comp_->nodes() ? comp_->nodes()->size() : 0;
-  if (const auto* tracks = comp_->tracks())
-    for (const S::Track* tr : *tracks)
+  if (const auto* tracks = comp_->tracks()) {
+    for (const S::Track* tr : *tracks) {
       if (tr->property() == S::PropertyId::TrimStart || tr->property() == S::PropertyId::TrimEnd)
         path_ops_tracked_.insert(tr->node());  // a dash offset matters only with a dash, declared below
       else if (tr->property() == S::PropertyId::Geometry && tr->clips() && tr->clips()->size())
         warped_.insert(tr->node());
+    }
+  }
   typeset_.emplace(pkg);
   for (std::uint32_t i = 0; i < count; ++i)
     if (comp_->nodes()->Get(i)->kind_type() == S::NodeKind::Glyph) glyph_parents_.insert(comp_->nodes()->Get(i)->parent());

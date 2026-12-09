@@ -52,7 +52,8 @@ enum class TapeOp : std::uint8_t {
   Mov = 60,        // dst = register a, every channel
   LoopEnd = 61,    // ++counter[a]; if counter[a] < c, jump to b
   Out = 62,        // output dst (0, 1, 2 = x, y, z) = register a
-  None = 255,      // the op needs no instruction (its value is a register already held)
+  None = 255,      // the op needs no instruction (its value is a register already held), or has no
+                   // GPU form at all (a CpuOnly row)
 };
 
 /// How an op appears in SPIR-V.
@@ -62,6 +63,7 @@ enum class SpirvForm : std::uint8_t {
   Glsl,       // one GLSL.std.450 extended instruction, `spirv` its number
   Composite,  // a short sequence of instructions (the row's `note` says which)
   Control,    // structured control flow or a variable (loops)
+  CpuOnly,    // no GPU form: `lower` refuses a graph whose live part holds it (`note` says why)
 };
 
 struct LowerRow {

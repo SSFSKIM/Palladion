@@ -249,7 +249,8 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   std::vector<std::vector<double>> values(1);
   if (!outputs.empty()) {
     std::string error;
-    const eval::Graph graph = eval::from_schema(pkg.composition()->expr());
+    const eval::Graph graph = eval::package_graph(
+        pkg, {[&](std::uint32_t r) { return build.resource(r); }, std::uint32_t(build.resource_count())});
     std::optional<eval::Program> program = eval::Program::compile(graph, outputs, 0, 0, error);
     if (!program) {
       at_node(d, pkg, containers.front().node, "a container's gap or padding does not compile: " + error);

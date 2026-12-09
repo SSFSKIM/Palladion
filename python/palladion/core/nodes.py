@@ -13,8 +13,11 @@ Python callable is never stored: trace it into an Expr, or sample it at build ti
 
 from __future__ import annotations
 
+import functools
 import inspect
 import math
+import operator
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -289,6 +292,28 @@ class Node:
                 a = a.parent
             c.parent = self
             self.children.append(c)
+        return self
+
+    # -- as an item of a layout container (C3 V8) ------------------------------------
+    # What the node states as an item of its parent flex or grid container (package.fbs
+    # LayoutItem): member name -> value, as `layout_members` coerces them. None (the class's)
+    # when it states nothing, so a node that never states any writes none.
+    layout_item: dict | None = None
+
+    def set_layout_item(self, **members) -> Node:
+        """Sets members of what the node states as an item of its parent container
+        (package.fbs LayoutItem; read only when the parent is a flex or grid container):
+        `in_flow`, `order`, `grow`, `shrink`, `basis`, `align_self`, `justify_self`, `area`,
+        `column`, `row`, `column_span`, `row_span`, `width`, `height`, as `layout_members`
+        takes them. None makes a member absent again (`basis`, `area`, `width`, `height`);
+        the others keep their last value. Returns self."""
+        item = dict(self.layout_item or {})
+        for name, v in layout_members("LayoutItem", members, self).items():
+            if v is None:
+                item.pop(name, None)
+            else:
+                item[name] = v
+        self.layout_item = item or None
         return self
 
     def _prop(self, name: str) -> Prop:
@@ -586,31 +611,274 @@ class Tracker(Node):
     value = Prop(P.Value, 2)
 
 
-class Flex(Node):
-    """A flex container: its children are its items, laid out at build."""
+class _Container(Node):
+    """What a flex and a grid container share: their members as `layout_members` names
+    them, the base set at construction or by `set_layout`."""
+
+    TABLE = ""
+
+    def set_layout(self, **members) -> _Container:
+        """Sets base members of the container (package.fbs FlexContainer or
+        GridContainer), each as `layout_members` takes it; None makes an optional member
+        absent. Returns self."""
+        for name, v in layout_members(self.TABLE, members, self).items():
+            setattr(self, name, v)
+        return self
+
+
+class Flex(_Container):
+    """A flex container: its children are its items, laid out at build. `width` and
+    `height` are its own border box in frame units (None: sized to its items)."""
 
     KIND = fb.NodeKind.FlexContainer
+    TABLE = "FlexContainer"
     DIRECTIONS = {"row": fb.FlexDirection.Row, "column": fb.FlexDirection.Column}
     ALIGN = {"start": 0, "center": 1, "end": 2, "stretch": 3, "baseline": 4}
     JUSTIFY = {"start": 0, "center": 1, "end": 2, "space_between": 3, "space_around": 4, "space_evenly": 5}
 
     def __init__(self, *children: Node, direction: str = "row", wrap: bool = False, align: str = "start",
-                 justify: str = "start", gap=0.0, padding=0.0, **kw):
+                 justify: str = "start", gap=0.0, padding=0.0, width=None, height=None, **kw):
+        # Checked before the children are adopted, so a refused keyword leaves them free.
+        members = layout_members(self.TABLE, dict(direction=direction, wrap=wrap, align=align, justify=justify,
+                                                  gap=gap, padding=padding, width=width, height=height), self)
         super().__init__(*children, **kw)
-        self.direction, self.wrap = self.DIRECTIONS[direction], bool(wrap)
-        self.align, self.justify = self.ALIGN[align], self.JUSTIFY[justify]
-        self.gap = coerce(gap, 1, "Flex.gap")
-        self.padding = coerce(padding, 1, "Flex.padding")
+        for name, v in members.items():
+            setattr(self, name, v)
 
 
-class Grid(Node):
+TRACK_SIZING = {"auto": 0, "fixed": 1, "fraction": 2, "min_content": 3, "max_content": 4}
+
+
+@dataclass(frozen=True)
+class GridTrack:
+    """A grid track (package.fbs GridTrack): `sizing` "auto", "fixed" (`value` in frame
+    units), "fraction" (`value` in fr), "min_content" or "max_content" (`value` unread)."""
+
+    sizing: str = "auto"
+    value: float = 0.0
+
+    def __post_init__(self):
+        if self.sizing not in TRACK_SIZING:
+            raise ValueError(f"GridTrack.sizing is one of {', '.join(TRACK_SIZING)}, not {self.sizing!r}")
+        v = float(self.value)  # bounded only where the sizing reads it
+        if self.sizing == "fixed" and not (math.isfinite(v) and v >= 0):
+            raise ValueError(f"GridTrack.value of a fixed track is a length, finite and >= 0, not {v}")
+        if self.sizing == "fraction" and not (math.isfinite(v) and v > 0):
+            raise ValueError(f"GridTrack.value of a fraction track is finite and > 0, not {v}")
+        object.__setattr__(self, "value", v)
+
+
+class Grid(_Container):
+    """A grid container, children placed row-major unless they state a place. `width`,
+    `height` and `padding` are frame units (None: absent); `column_tracks` and
+    `row_tracks` are GridTracks (None: `columns`, `rows` tracks of auto); `areas` one
+    string per row, CSS's grid-template-areas; `align` and `justify_items` as Flex's
+    align (None: start)."""
+
     KIND = fb.NodeKind.GridContainer
+    TABLE = "GridContainer"
 
-    def __init__(self, *children: Node, columns: int, rows: int = 0, column_gap=0.0, row_gap=0.0, **kw):
+    def __init__(self, *children: Node, columns: int, rows: int = 0, column_gap=0.0, row_gap=0.0, width=None,
+                 height=None, padding=None, column_tracks=None, row_tracks=None, areas=None, align=None,
+                 justify_items=None, **kw):
+        # Checked before the children are adopted, so a refused keyword leaves them free.
+        aligned = {k: v for k, v in (("align", align), ("justify_items", justify_items)) if v is not None}
+        members = layout_members(self.TABLE, dict(columns=columns, rows=rows, column_gap=column_gap,
+                                                  row_gap=row_gap, width=width, height=height, padding=padding,
+                                                  column_tracks=column_tracks, row_tracks=row_tracks, areas=areas,
+                                                  **aligned), self)
         super().__init__(*children, **kw)
-        self.columns, self.rows = int(columns), int(rows)
-        self.column_gap = coerce(column_gap, 1, "Grid.column_gap")
-        self.row_gap = coerce(row_gap, 1, "Grid.row_gap")
+        self.align = self.justify_items = None  # unwritten: the schema's default, start
+        for name, v in members.items():
+            setattr(self, name, v)
+
+
+ITEM_ALIGN = {"auto": 0, "start": 1, "center": 2, "end": 3, "stretch": 4, "baseline": 5}
+
+
+def _named(table: dict):
+    def to(v, what):
+        if v not in table:
+            raise ValueError(f"{what} is one of {', '.join(table)}, not {v!r}")
+        return table[v]
+    return to
+
+
+def _integer(lo: int, hi: int):
+    def to(v, what):
+        if isinstance(v, Expr) and v.type != fb.ExprType.Bool:
+            # A number expression's guarded conversion: a whole constant reads, a varying one raises
+            # TIME_VARYING_READ (or RUNTIME_INPUT_READ) at the author's line.
+            try:
+                v = operator.index(v)
+            except TypeError as e:
+                raise TypeError(f"{what} is a whole number: {e}") from None
+        elif isinstance(v, bool) or not isinstance(v, (int, np.integer)):
+            raise TypeError(f"{what} is a whole number, not {type(v).__name__}")
+        if not lo <= int(v) <= hi:
+            raise ValueError(f"{what} is in [{lo}, {hi}], not {v}")
+        return int(v)
+    return to
+
+
+def _length(v, what):
+    """A Value of one component, as Flex.gap: a number or an Expr. Never FROM_CURRENT, which is a
+    clip's start (valid only as Tween.from)."""
+    if isinstance(v, FromCurrent):
+        raise TypeError(f"{what}: FROM_CURRENT is a clip's start, never a layout value")
+    return coerce(v, 1, what)
+
+
+def _string(v, what):
+    if not isinstance(v, str):
+        raise TypeError(f"{what} is a str, not {type(v).__name__}")
+    return v
+
+
+def _strings(v, what):
+    if isinstance(v, (str, bytes)):
+        raise TypeError(f"{what} is a sequence of str, one per row, not one str")
+    return tuple(_string(x, f"{what}[{i}]") for i, x in enumerate(v))
+
+
+def _tracks(v, what):
+    if isinstance(v, GridTrack):
+        raise TypeError(f"{what} is a sequence of GridTrack, not one")
+    out = tuple(v)
+    for i, t in enumerate(out):
+        if not isinstance(t, GridTrack):
+            raise TypeError(f"{what}[{i}] is a GridTrack, not {type(t).__name__}")
+    return out
+
+
+_U32, _I32 = (0, 2**32 - 1), (-(2**31), 2**31 - 1)
+
+
+def _BOOL(v, what):
+    if isinstance(v, Expr) and v.type == fb.ExprType.Bool:
+        return bool(v)  # the guarded conversion: TIME_VARYING_READ for a varying one, at the author's line
+    if not isinstance(v, (bool, np.bool_)):
+        raise TypeError(f"{what} is a bool, not {type(v).__name__}")
+    return bool(v)
+
+
+_AREA_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
+
+
+def _area(v, what):
+    """A grid area's name (package.fbs LayoutItem.area): a letter or `_`, then letters, digits,
+    `_` and `-` (ASCII). Never empty, which the package could not tell from absent."""
+    v = _string(v, what)
+    if not _AREA_NAME.fullmatch(v):
+        raise ValueError(f"{what} is a name: a letter or _, then letters, digits, _ and - (ASCII), not {v!r}")
+    return v
+
+
+def _share(v, what):
+    """An item's growth or shrink (CSS flex-grow, flex-shrink): finite and >= 0, as the build bounds it."""
+    v = float(v)
+    if not (math.isfinite(v) and v >= 0):
+        raise ValueError(f"{what} is finite and >= 0, not {v}")
+    return v
+
+
+# Each state table's members, in field order: name -> (what the package holds: "scalar", "value"
+# (a Value union), "tracks", "strings" or "string"; the coercion; whether None makes it absent).
+# The names are the schema's fields; `field_id` takes each one's id from schema_fb.
+LAYOUT_TABLES: dict[str, dict[str, tuple]] = {
+    "FlexContainer": {
+        "direction": ("scalar", _named(Flex.DIRECTIONS), False), "wrap": ("scalar", _BOOL, False),
+        "align": ("scalar", _named(Flex.ALIGN), False), "justify": ("scalar", _named(Flex.JUSTIFY), False),
+        "gap": ("value", _length, False), "padding": ("value", _length, False),
+        "width": ("value", _length, True), "height": ("value", _length, True),
+    },
+    "GridContainer": {
+        "columns": ("scalar", _integer(*_U32), False), "rows": ("scalar", _integer(*_U32), False),
+        "column_gap": ("value", _length, False), "row_gap": ("value", _length, False),
+        "width": ("value", _length, True), "height": ("value", _length, True), "padding": ("value", _length, True),
+        "column_tracks": ("tracks", _tracks, True), "row_tracks": ("tracks", _tracks, True),
+        "areas": ("strings", _strings, True),
+        "align": ("scalar", _named(Flex.ALIGN), False), "justify_items": ("scalar", _named(Flex.ALIGN), False),
+    },
+    "LayoutItem": {
+        "in_flow": ("scalar", _BOOL, False), "order": ("scalar", _integer(*_I32), False),
+        "grow": ("scalar", _share, False), "shrink": ("scalar", _share, False), "basis": ("value", _length, True),
+        "align_self": ("scalar", _named(ITEM_ALIGN), False), "justify_self": ("scalar", _named(ITEM_ALIGN), False),
+        "area": ("string", _area, True), "column": ("scalar", _integer(*_U32), False),
+        "row": ("scalar", _integer(*_U32), False), "column_span": ("scalar", _integer(1, _U32[1]), False),
+        "row_span": ("scalar", _integer(1, _U32[1]), False),
+        "width": ("value", _length, True), "height": ("value", _length, True),
+    },
+}
+
+
+def layout_members(table: str, members: dict, node: Node, *, pose: bool = False) -> dict:
+    """`members` of `table` ("FlexContainer", "GridContainer" or "LayoutItem") as a package
+    stores them, for `node`: enums by their names as the constructors take them
+    (`direction="column"`, `align_self="center"`), lengths as Flex.gap (a number or an
+    Expr), whole numbers, strings, GridTracks; None for a member that may be absent
+    (`width`, `basis`, `area`, the tracks, ...), and in a pose's set (`pose`) for any Value
+    member (`gap=None` too). An unknown member, a value of the wrong kind, FROM_CURRENT,
+    and a LayoutItem width or height on a container (which has its own) raise."""
+    spec = LAYOUT_TABLES[table]
+    kind = type(node).__name__
+    out = {}
+    for name, v in members.items():
+        if name not in spec:
+            raise ValueError(f"{kind}: {table} has no member {name!r} (its members: {', '.join(spec)})")
+        kind_of, to, optional = spec[name]
+        optional = optional or (pose and kind_of == "value")
+        what = f"{kind} {table}.{name}"
+        if v is None and not optional:
+            raise ValueError(f"{what} cannot be absent")
+        if table == "LayoutItem" and name in ("width", "height") and v is not None and isinstance(node, _Container):
+            raise ValueError(f"{what}: {kind} is a container, whose own {name} is {kind}.{name}")
+        out[name] = None if v is None else to(v, what)
+    return out
+
+
+class _SlotRecorder:
+    """A stand-in builder: any method records its first argument, the slot (the field id)
+    a generated Add<Field> passes."""
+
+    slot: int
+
+    def __getattr__(self, name):
+        def record(slot, *_):
+            self.slot = slot
+        return record
+
+
+def _camel(member: str) -> str:
+    """A schema field's name as the generated module spells it (`column_tracks`: ColumnTracks)."""
+    return "".join(w.capitalize() for w in member.split("_"))
+
+
+@functools.cache
+def field_id(table: str, member: str) -> int:
+    """The schema's field id of `table`'s `member`, from the generated module: the slot
+    `<table>Add<Member>` writes (a union member's is its value's id, as LayoutSet.fields
+    names it). Nothing parses the schema."""
+    add = getattr(fb, f"{table}Add{_camel(member)}")
+    r = _SlotRecorder()
+    add(r, 0)
+    return r.slot
+
+
+@dataclass(frozen=True, eq=False)
+class LayoutPose:
+    """A declared key pose of a container and its span (package.fbs LayoutPose; C3 Z6), as
+    `Scene.layout_pose` makes it: from the solved end of `during` on, each node of `sets`
+    (the container, or one of its children) has the members given set; with positive
+    length `during` is the span the moved nodes travel over, shaped by `rate` (None:
+    linear). `sets` is ((node, table, ((member, value), ...)), ...), the members in field
+    order."""
+
+    container: Node
+    during: object  # timing.Interval
+    rate: Expr | None
+    sets: tuple
+    site: tuple
 
 
 class Surface(Node):
@@ -677,5 +945,5 @@ def _text(source) -> str:
 
 
 __all__ = ["Node", "Group", "Path", "ExprPath", "Morph", "Dash", "ParametricCurve", "SampledCurve", "Text",
-           "Equation", "TextStyle", "Glyph", "Tracker", "Flex", "Grid", "Surface", "Camera", "Light", "FROM_CURRENT",
-           "Clip", "Prop", "ReadTarget"]
+           "Equation", "TextStyle", "Glyph", "Tracker", "Flex", "Grid", "GridTrack", "LayoutPose", "Surface", "Camera",
+           "Light", "FROM_CURRENT", "Clip", "Prop", "ReadTarget"]
