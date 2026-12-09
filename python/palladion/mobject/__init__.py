@@ -16,8 +16,9 @@ from .embed import InWorld
 from .handle import Mobject, family_nodes
 from .owner import LayoutOwner, Owner
 from .style import STROKE_WIDTH_UNIT, apply_style
-from .typeset import (MeasureProvider, RecordedBoxes, Typeset, TypesetRequest, measure_provider,
-                      set_measure_provider, using_measure_provider)
+from .typeset import (MeasureProvider, MeasureProviderUnavailable, MeasureProviderUnset, RecordedBoxes, Typeset,
+                      TypesetMeasureError, TypesetRequest, current_measure_provider, measure_provider,
+                      register_default_measure_provider, set_measure_provider, using_measure_provider)
 from .values import Vector, as_point, point
 from .vmobject import VectorizedPoint, VMobject
 

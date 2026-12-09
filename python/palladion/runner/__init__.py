@@ -528,6 +528,25 @@ def _exit(status: int) -> NoReturn:
     raise SystemExit(status)
 
 
+def _measure_failed(runner: Runner, e: Exception) -> int:
+    """The status of a typeset node's measurement refused at the hand-over: C3 wraps the
+    provider's error in one that names the node's line and source (kept as the message), and
+    the wrapped error decides the status, as `run`'s own handlers decide it."""
+    cause, text = e.__cause__, str(e)
+    print(f"palladion: {text}", file=sys.stderr)
+    if isinstance(cause, DiagnosticError):
+        runner.report["diagnostic"] = {"code": cause.code, "message": text, "file": cause.file, "line": cause.line}
+        return EXIT_ERROR
+    if isinstance(cause, JobFailed):  # the daemon answered: the job's error
+        runner.report["job_error"] = text
+        return EXIT_ERROR
+    if isinstance(cause, (DaemonError, VerifyError)):
+        runner.report["daemon_error"] = text
+        return EXIT_DAEMON
+    runner.report["measure_error"] = text  # the script's own provider, or a box it gave
+    return EXIT_ERROR
+
+
 def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | None = None) -> int:
     """Builds `scene` through the daemon and makes the artifacts the command line asks for;
     exits the process with the run's status (returns it when `argv` is given, for tests)."""
@@ -551,9 +570,9 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                     needs_blobs=bool(core.blobs))
     runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size)})
     status = EXIT_OK
-    from palladion.mobject.typeset import measure_provider, set_measure_provider
+    from palladion.mobject.typeset import TypesetMeasureError, current_measure_provider, set_measure_provider
 
-    provide = measure_provider() is None  # a provider the script set stays in place
+    provide = current_measure_provider() is None  # a provider the script set stays in place
     try:
         out.mkdir(parents=True, exist_ok=True)
         if not _requests(runner, scene, script_path, out, _other_store(flags, scene)):
@@ -577,6 +596,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 status = EXIT_ERROR
     except _Stop as e:
         status = e.status
+    except TypesetMeasureError as e:  # a measurement refused while the scene was handed over
+        status = _measure_failed(runner, e)
     except _materializer_error() as e:  # C6 refused the project, the manifest or a lock entry
         print(f"palladion: {e}", file=sys.stderr)
         runner.report["requests_error"] = str(e)
