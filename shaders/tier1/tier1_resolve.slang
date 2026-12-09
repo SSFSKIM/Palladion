@@ -23,7 +23,8 @@ ParameterBlock<ResolveParams> gRes;
 
 // ---- the fused resolve ------------------------------------------------------------------------
 
-static const int kReg = 8;         // lists up to this length sort in registers; longer ones by repeated selection
+static const int kReg = 8;
+static const int kLocalE5 = 16;         // lists up to this length sort in registers; longer ones by repeated selection
 
 bool readNode(uint n, uint s, out Frag f, out uint next) {
     uint b = n * 8;
@@ -45,8 +46,9 @@ uint compositeList(uint head, uint s, inout Acc acc, out bool cut) {
     uint layers = 0;
     cut = false;
     if (head == 0) return 0;
-    Frag a[kReg];
-    [ForceUnroll] for (int k = 0; k < kReg; ++k) { a[k].z = 0; a[k].id = 0; a[k].rg = 0; a[k].ba = 0; }
+    // K6.d E5 (measurement only): S3's resolveListCounted (abuffer_sort.slang at 516e22b), an insertion
+    // sort into 16 dynamically indexed entries, repeated selection only past 16.
+    Frag local[kLocalE5];
     int n = 0;
     bool overflow = false;
     uint cur = head;
@@ -56,17 +58,18 @@ uint compositeList(uint head, uint s, inout Acc acc, out bool cut) {
         bool mine = readNode(cur, s, f, next);
         cur = next;
         if (!mine) continue;
-        if (n == kReg) { overflow = true; break; }
-        int pos = 0;
-        [ForceUnroll] for (int k = 0; k < kReg; ++k) if (k < n && inFront(a[k], f)) ++pos;
-        [ForceUnroll] for (int j = kReg - 1; j > 0; --j) if (j > pos && j <= n) a[j] = a[j - 1];
-        [ForceUnroll] for (int j = 0; j < kReg; ++j) if (j == pos) a[j] = f;
+        if (n == kLocalE5) { overflow = true; break; }
+        int j = n;
+        while (j > 0 && inFront(f, local[j - 1])) { local[j] = local[j - 1]; --j; }
+        local[j] = f;
         ++n;
     }
     if (!overflow) {
         if (cur != 0) { cut = true; return 0; }
-        [ForceUnroll] for (int k = 0; k < kReg; ++k) {
-            if (k < n && (k == 0 || !sameKey(a[k], a[k - 1]))) { under(acc, a[k]); ++layers; }
+        for (int k = 0; k < n; ++k) {
+            if (k > 0 && sameKey(local[k], local[k - 1])) continue;
+            under(acc, local[k]);
+            ++layers;
         }
         return layers;
     }
