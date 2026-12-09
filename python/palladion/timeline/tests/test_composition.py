@@ -1209,3 +1209,43 @@ def test_a_member_shared_by_a_replaced_group_and_its_replacement_stays_on_screen
     model = Model(s.to_wire())
     ends = {k: [cl.end for cl in model.clips(model.node(k), P.Visible)][-1:] for k in "abc"}
     assert ends == {"a": [(0.0,)], "b": [(1.0,)], "c": [(1.0,)]}
+
+
+class Const(Animation):
+    """Sets its subjects' opacity to a number."""
+
+    def __init__(self, mob, v: float, **kw):
+        super().__init__(mob, rate_func=linear, **kw)
+        self.v = v
+
+    def changes(self):
+        return [Change(n, "opacity", lambda p, cur, v=self.v: (v,)) for n in self.subjects()]
+
+
+class CopyIfZero(Animation):
+    """Ends with its subject's opacity at another node's, read captured, only where the
+    opacity it starts from is the number 0: a finish whose read only the value before it
+    in a fold reaches."""
+
+    def __init__(self, mob, other, **kw):
+        super().__init__(mob, rate_func=linear, **kw)
+        self.other = other
+
+    def changes(self):
+        y = self.other.node
+
+        def finish(cur):
+            if isinstance(cur[0], float) and cur[0] == 0.0:
+                return (y.read("opacity", 0, captured=True),)
+            return cur
+
+        return [Change(n, "opacity", lambda p, cur: cur, finish=finish) for n in self.subjects()]
+
+
+def test_a_fold_is_checked_on_the_value_it_emits() -> None:
+    x, y = subject("x"), subject("y")
+    s = TL.Scene(fps=10)
+    s.add(x, y)
+    s.timeline = TL.Succession(TL.Wait(1), Const(x, 0.0), CopyIfZero(x, y), Const(y, 0.25), lag_ratio=0)
+    with pytest.raises(NotImplementedError, match=r"member 3 \(CopyIfZero\) .*reads .*captured"):
+        s.to_wire()

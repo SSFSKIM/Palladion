@@ -1080,60 +1080,68 @@ class Compiler(PresenceMixin):
         whose windows close on one frame: per node and property, one step on the interval
         of the last member that writes it, its value each writer's finish in member order
         from the value before (Manim's `finish()` of each, in turn); a property one member
-        writes is its own. A member that reads, captured, what an earlier one of the run
-        changes is refused (`_refuse_read_in_fold`)."""
-        self._refuse_read_in_fold(g, run, changes)
+        writes is its own. A step whose value reads captured state is refused
+        (`_refuse_read_in_fold`)."""
         writers: dict[tuple, list] = {}
-        for _, a, iv in run:
+        for index, a, iv in run:
             for c in changes[id(a)]:
-                writers.setdefault((id(c.node), c.prop), []).append((a, iv, c))
+                writers.setdefault((id(c.node), c.prop), []).append((index, a, iv, c))
         for ws in writers.values():
-            a, iv, last = ws[-1]
-            finishes = [_finish_of(c) for _, _, c in ws]
+            _, a, iv, last = ws[-1]
+            finishes = [_finish_of(c) for *_, c in ws]
 
             def composed(cur, finishes=finishes):
                 for fin in finishes:
                     cur = tuple(fin(cur))
                 return cur
 
+            self._refuse_read_in_fold(g, run, ws)
             self.current = a
             self.change(Change(last.node, last.prop, lambda p, cur, fn=composed: fn(cur), finish=composed,
                                stretches=any(c.stretches for *_, c in ws), from_scene=any(c.from_scene for *_, c in ws),
                                chain=last.chain if all(c.chain is last.chain for *_, c in ws) else None,
                                deepens=any(c.deepens for *_, c in ws),
-                               by=tuple(dict.fromkeys(m for x, _, c in ws for m in (c.by or (x,))))), iv)
+                               by=tuple(dict.fromkeys(m for _, x, _, c in ws for m in (c.by or (x,))))), iv)
         self.current = None
 
-    def _refuse_read_in_fold(self, g, run: list, changes: dict) -> None:
-        """Refuses a member of a folded run whose finish, which the step writes, reads a
-        node captured at the step's start (a box, a world transform, a property): the
-        engine captures a step of no length after every step at its instant, where
-        Manim's member reads what the members before it left, and which of the run's
-        writes such a read depends on is the engine's to know. A finish that chains
-        through the value before it (a relative edit) or is a constant folds."""
+    def _refuse_read_in_fold(self, g, run: list, ws: list) -> None:
+        """Refuses the step of one property that a folded run writes (its writers `ws`,
+        `(index, member, interval, change)` in member order) where the value it emits reads
+        a node captured at the step's start (a box, a world transform, a property): the
+        engine captures a step of no length after every step at its instant, where Manim's
+        member reads what the members before it left, and which of the run's writes such a
+        read depends on is the engine's to know. The value is composed as the step emits
+        it, each finish from what the one before returned, and the member whose finish
+        brings the read in is named. A finish that chains through the value before it (a
+        relative edit) or is a constant folds."""
         from palladion import expr as X
         from palladion.ir.schema_fb import ExprOp as Op
 
-        for index, a, _ in run:
-            for c in changes[id(a)]:
-                n = getattr(type(c.node), c.prop).components
-                stack = [x for x in _finish_of(c)(tuple(X.param(i) for i in range(n))) if isinstance(x, X.Expr)]
-                seen = set()
-                while stack:
-                    e = stack.pop()
-                    if id(e) in seen:
-                        continue
-                    seen.add(id(e))
-                    stack.extend(e.args)
-                    if e.op == Op.Read and e.owner.captured:
-                        raise NotImplementedError(
-                            f"{g.key or 'Succession'}: members {run[0][0] + 1} to {run[-1][0] + 1} finish at one "
-                            f"frame (Manim finishes them there in member order), and member {index + 1} "
-                            f"({type(a).__name__}) ends on a value that reads {_name(e.owner.node)} captured when "
-                            "that step starts, which is not the state the members before it leave. Write their "
-                            "edits as one `.animate` chain in member order (`a.animate.shift(...).move_to(...)`), "
-                            "which reads each edit's result, or give the members windows of their own (a "
-                            "lag_ratio of 1)")
+        def captured(values):
+            stack, seen = [x for x in values if isinstance(x, X.Expr)], set()
+            while stack:
+                e = stack.pop()
+                if id(e) in seen:
+                    continue
+                seen.add(id(e))
+                if e.op == Op.Read and e.owner.captured:
+                    return e.owner.node
+                stack.extend(e.args)
+            return None
+
+        c0 = ws[0][3]
+        cur = tuple(X.param(i) for i in range(getattr(type(c0.node), c0.prop).components))
+        for index, a, _, c in ws:
+            cur = tuple(_finish_of(c)(cur))
+            node = captured(cur)
+            if node is not None:
+                raise NotImplementedError(
+                    f"{g.key or 'Succession'}: members {run[0][0] + 1} to {run[-1][0] + 1} finish at one frame "
+                    f"(Manim finishes them there in member order), and member {index + 1} ({type(a).__name__}) "
+                    f"ends on a value that reads {_name(node)} captured when that step starts, which is not the "
+                    "state the members before it leave. Write their edits as one `.animate` chain in member order "
+                    "(`a.animate.shift(...).move_to(...)`), which reads each edit's result, or give the members "
+                    "windows of their own (a lag_ratio of 1)")
 
     def emit_leaves(self) -> None:
         for a, _ in self.leaves:
