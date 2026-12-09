@@ -314,8 +314,8 @@ void Solver::build() {
     if (w == 0 || var_[start_of(i)] == var_[end_of(i)]) continue;
     problem_.terms.push_back({var_[start_of(i)], var_[end_of(i)], w, Int128(iv.preferred()) * r_});
   }
-  // A group holds from its named child's end; an empty group (its children absent
-  // or empty, alike) from its own start, so all of its length is hold.
+  // A group with children holds from its named child's end. An empty group (its
+  // children absent or empty, alike) is a wait, measured below, and no hold.
   const std::vector<std::int64_t> named = named_children();
   // An empty group is also a wait, from the end of the content before it: the item
   // its branch follows in the nearest Sequential ancestor in which it has a previous
@@ -344,9 +344,11 @@ void Solver::build() {
     content[*it] = named[*it] >= 0 ? content[std::uint32_t(named[*it])] : *it;
   for (std::uint32_t i = 0; i < n; ++i) {
     if (interval(i).group() == S::IntervalGroup::Leaf) continue;
-    const std::uint32_t from = named[i] >= 0 ? var_[end_of(std::uint32_t(named[i]))] : var_[start_of(i)];
-    if (from != var_[end_of(i)]) problem_.holds.push_back({from, var_[end_of(i)]});
-    if (named[i] >= 0) continue;
+    if (named[i] >= 0) {
+      const std::uint32_t from = var_[end_of(std::uint32_t(named[i]))];
+      if (from != var_[end_of(i)]) problem_.holds.push_back({from, var_[end_of(i)]});
+      continue;
+    }
     const std::uint32_t at = before[i] >= 0 ? end_of(content[std::uint32_t(before[i])]) : start_of(i);
     if (var_[at] != var_[end_of(i)]) problem_.waits.push_back({var_[at], var_[end_of(i)]});
   }

@@ -8,7 +8,7 @@
 // child's end (a Sequential group's last child; a Parallel group's child with the
 // latest preferred end, the first such in order), or later where a requirement
 // holds it, the gap being its hold. A group without children (an absent children
-// vector or an empty one, alike) ends at its start unless held, all its length hold. A child's preferred end is its preferred
+// vector or an empty one, alike) ends at its start unless held, all its length a wait (below). A child's preferred end is its preferred
 // duration (a group's: its children's, summed for Sequential, the longest for
 // Parallel). Every time is at or after the scene start, every interval ends no
 // earlier than it starts, the root interval starts at the scene start, and a cue
@@ -24,20 +24,26 @@
 //     without children (with no such ancestor, the wait's own start): it is the
 //     named child even where a sibling of it ends later, as a follower pinned to its
 //     end does, and that sibling's play counts as its group's hold. Then the total
-//     hold, in frames, over every group, a wait's own length included. Then the sum
+//     hold, in frames, which counts the holds of groups with children and no others:
+//     a wait's length is what the author asked for, measured once, by the first rank
+//     (counting it again would pay the solve to start content late). Then the sum
 //     over intervals of weight * (duration - preferred)^2, durations in whole frames
 //     and `preferred` exact in frames, each weight exactly as stored: 0, or a whole
 //     number of 1/65536 up to 256 (other weights are refused). So the content before
 //     a wait stretches into it before anything else is weighed, even where that
 //     keeps a sibling playing past its group's named child; a group before a wait
-//     gains nothing in the first rank by holding into it; and children stretch
-//     before a group holds, whatever their weights: a group holds only when no child
-//     can stretch to meet what holds it. Shorter siblings of a Parallel group's
-//     named child finish early; when a requirement keeps a sibling later than the
-//     named child, the group ends with that sibling and the named child, if it can
-//     stretch, stretches to the group's end. These hold among the placements with
-//     the least total wait: a requirement tying a wait to a named child (its end to
-//     the child's end, say) can keep that child short and its group holding.
+//     gains nothing by holding into it; and children stretch before a group holds,
+//     whatever their weights: a group holds only when no child can stretch to meet
+//     what holds it. Shorter siblings of a Parallel group's named child finish
+//     early; when a requirement keeps a sibling later than the named child, the
+//     group ends with that sibling and the named child, if it can stretch, stretches
+//     to the group's end. These hold among the placements with the least total wait:
+//     a requirement tying a wait to a named child (its end to the child's end, say)
+//     can keep that child short and its group holding. A named limit: a Parallel's
+//     hold is measured from its named child, so the time a sibling plays past it is
+//     charged as hold, and where a nested Parallel charges one play twice, a hold in
+//     one group can still be bought with half as much dead hold in another; a
+//     measure of dead time that removes this is not convex.
 //   - Consequence (stated behaviour): each duration is chosen on its own, so a chain
 //     of beats of fractional length that nothing anchors drifts from its nominal
 //     time by up to half a frame per beat (the SDK's beat(d) spans the whole frames

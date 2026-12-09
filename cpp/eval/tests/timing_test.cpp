@@ -568,6 +568,28 @@ TEST(TimingHold, AWaitAfterAParallelIsFilledFromItsNamedChild) {
   }
 }
 
+TEST(TimingHold, ARigidNamedChildIsNotStartedLateToMeetItsGroupsEnd) {
+  // Sequential(Parallel(a(1), b(2)), Parallel(c, W(1).at(5))) at 30 fps. With c of
+  // 2 s, c is the second Parallel's named child and W plays past it: c still starts
+  // when a and b end, and the Parallel holds; the first Parallel does not hold to
+  // start c late. A wait's own length is no hold (counting it paid the solve to start
+  // late: c at 120).
+  for (double c_len : {2.0, 0.5}) {
+    Lowered l;
+    const auto a = l.wait(1, "a"), b = l.wait(2, "b");
+    const auto g = l.tl.par({a, b}, "G");
+    const auto c = l.wait(c_len, "c"), w = l.wait(1, "W");
+    const auto q = l.tl.par({c, l.tl.seq({l.fixed_hold(w, 5.0), w}, "hold")}, "Parallel");
+    l.tl.t().root = l.tl.seq({g, q}, "Sequential");
+    ir::Diagnostics d;
+    const auto s = l.tl.solve(d);
+    ASSERT_TRUE(s) << (d.items().empty() ? "" : d.items()[0].message);
+    EXPECT_EQ(spans(*s)[g], (Span{0, 60})) << c_len;
+    EXPECT_EQ(spans(*s)[c], (Span{60, 60 + std::int64_t(c_len * 30)})) << c_len;
+    EXPECT_EQ(spans(*s)[q], (Span{60, 180})) << c_len;
+  }
+}
+
 TEST(TimingSolve, ACueMapsToTheNearestFrame) {
   Timeline tl(10);
   const auto a = tl.elastic(tl.frame), b = tl.fixed(tl.frame);
@@ -815,8 +837,8 @@ void random_timeline(Timeline& tl, std::mt19937_64& rng, std::int64_t h) {
 
 /// Brute force over every anchor in [0, h] frames, from the semantics of timing.h
 /// written out again here: the least optimum's intervals, or nothing. `two_ranks`,
-/// when given, receives the least optimum without the waits' rank (the objective
-/// before K1.i), so a test can count the instances the waits decide.
+/// when given, receives the least optimum of the objective before K1.i (no waits; an
+/// empty group's length a hold), so a test can count the instances K1.i decides.
 std::optional<Spans> brute_package(const Timeline& tl, std::int64_t h, Spans* two_ranks = nullptr) {
   const S::TimingT& t = *tl.pkg->composition->timing;
   const FrameGrid grid(tl.pkg->frame_rate->num(), tl.pkg->frame_rate->den());
@@ -902,7 +924,7 @@ std::optional<Spans> brute_package(const Timeline& tl, std::int64_t h, Spans* tw
     }
     return named;
   };
-  std::vector<std::pair<std::uint32_t, std::uint32_t>> holds, waits;  // (from, to) anchors
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> holds, waits, empties;  // (from, to) anchors
   for (std::uint32_t i = 0; i < n; ++i) {
     const S::IntervalT& iv = *t.intervals[i];
     if (iv.group == S::IntervalGroup::Leaf) continue;
@@ -911,9 +933,9 @@ std::optional<Spans> brute_package(const Timeline& tl, std::int64_t h, Spans* tw
       holds.emplace_back(en(std::uint32_t(named)), en(i));
       continue;
     }
-    holds.emplace_back(st(i), en(i));  // an empty group holds from its start
-    // ... and waits from the end of what precedes it: the previous sibling of its
-    // branch in the nearest sequence, down named children.
+    empties.emplace_back(st(i), en(i));  // a hold before K1.i
+    // An empty group is no hold: it waits from the end of what precedes it, the
+    // previous sibling of its branch in the nearest sequence, down named children.
     std::uint32_t from = st(i), cur = i;
     for (bool found = false; !found;) {
       std::int64_t up = -1;
@@ -948,8 +970,9 @@ std::optional<Spans> brute_package(const Timeline& tl, std::int64_t h, Spans* tw
         const Int128 dev = Int128(x[en(i)] - x[st(i)]) * q - Int128(iv.preferred) * r;
         f.stretch += Int128(std::llround(iv.weight * 65536.0)) * dev * dev;
       }
-      timing::Cost f2 = f;
+      timing::Cost f2 = f;  // before K1.i: no waits, and an empty group's length a hold
       f2.wait = 0;
+      for (auto [from, to] : empties) f2.hold += x[to] - x[from];
       if (!any || f2 < best2) {
         best2 = f2;
         least2 = x;
@@ -1097,7 +1120,7 @@ TEST(TimingSolve, PinnedShapesMatchExhaustiveSearch) {
     waits += two_ranks != *b;
   }
   EXPECT_GT(solved, 400);
-  EXPECT_GT(waits, 20) << "trials the waits' rank decides";
+  EXPECT_GT(waits, 20) << "trials K1.i's ranks decide";
 }
 
 TEST(TimingSolve, InvariantUnderInputOrder) {
