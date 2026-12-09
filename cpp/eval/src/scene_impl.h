@@ -69,6 +69,7 @@ struct Activation {
 struct ClipEval {
   std::int64_t start = 0, end = 0;  // Flicks, half-open
   bool absolute = true;
+  bool released = false;  // Clip.release: absent from its end (ClipIndex)
   S::ClipContent kind = S::ClipContent::NONE;
   // Tween
   bool from_current = false;
@@ -235,7 +236,8 @@ struct SceneEvaluator::Impl {
   };
   mutable SharedStates states;
 
-  EvaluatedScene evaluate(std::int64_t t) const;
+  /// Every step at `t`, the clips `activation` leaves out left out (none for a frame).
+  EvaluatedScene evaluate(std::int64_t t, const Activation& activation = {}) const;
   /// A scene with every node blank and no read taken, for `run_step`.
   EvaluatedScene blank_scene(std::int64_t t) const;
   /// Runs step `s` of `order` at `t` in `scene`, the clips `activation` leaves out left out.

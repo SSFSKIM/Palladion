@@ -49,7 +49,7 @@ __all__ = [
     "Expr", "Op", "Type", "time", "param", "runtime_input", "const", "lift", "call_site", "where", "select", "eq", "logical_not",
     "logical_and", "logical_or", "sin", "cos", "tan", "arcsin", "arccos", "arctan", "arctan2", "sinh",
     "cosh", "tanh", "exp", "log", "sqrt", "floor", "ceil", "minimum", "maximum", "trace", "Graph", "loop",
-    "summation", "read", "leaves", "add_escape_case", "set_reactive_form",
+    "summation", "read", "leaves", "add_escape_case", "set_reactive_form", "mod", "floor_divide",
 ]
 
 _PKG = str(Path(__file__).resolve().parents[1])
@@ -229,6 +229,12 @@ class Expr:
     def __abs__(self): return _unary(Op.Abs, self)
     def __floor__(self): return _unary(Op.Floor, self)
     def __ceil__(self): return _unary(Op.Ceil, self)
+    def __mod__(self, o): return mod(self, o)
+    def __rmod__(self, o): return mod(o, self)
+    def __floordiv__(self, o): return floor_divide(self, o)
+    def __rfloordiv__(self, o): return floor_divide(o, self)
+    def __divmod__(self, o): return floor_divide(self, o), mod(self, o)
+    def __rdivmod__(self, o): return floor_divide(o, self), mod(o, self)
     def __lt__(self, o): return _compare(Op.Lt, self, o)
     def __le__(self, o): return _compare(Op.Le, self, o)
     def __gt__(self, o): return _compare(Op.Lt, o, self)
@@ -260,7 +266,7 @@ class Expr:
             raise TypeError(f"numpy.{ufunc.__name__} ({method}) has no ExprIR form; traced ufuncs: "
                             f"{', '.join(sorted(u.__name__ for u in UFUNCS))}")
         if any(isinstance(x, np.ndarray) and x.ndim > 0 for x in inputs):
-            return np.vectorize(fn, otypes=[object])(*inputs)
+            return np.vectorize(fn, otypes=[object] * ufunc.nout)(*inputs)
         return fn(*inputs)
 
     def __array_function__(self, func, types, args, kwargs):
@@ -417,6 +423,53 @@ def minimum(a, b) -> Expr: return _binary(Op.Min, a, b)
 def maximum(a, b) -> Expr: return _binary(Op.Max, a, b)
 
 
+def mod(a, b) -> Expr:
+    """`a % b` as Python computes it on floats, which is NumPy's np.mod: the result has
+    the sign of `b` (ExprIR's Mod): fmod, exact where a and b share a sign, plus b rounded
+    once where they differ (-1e-20 % 1.0 is 1.0). A zero divisor gives NaN, as
+    NumPy's does: `float(c % 0.0)` of a constant is NaN where Python's float raises
+    ZeroDivisionError, a deliberate difference (the renderer has no exception to raise)."""
+    return _binary(Op.Mod, a, b)
+
+
+def floor_divide(a, b) -> Expr:
+    """`a // b` as Python computes it on floats (CPython's float_floor_div, NumPy's
+    npy_divmod), built from Mod and existing ops so a constant gives Python's answer bit
+    for bit (`1.0 // 0.1` is 9.0, where floor(1.0 / 0.1) is 10.0). A zero divisor gives
+    a / b (+-inf, or NaN), as NumPy's does, where Python's float raises
+    ZeroDivisionError; a NaN result's sign bit is not specified.
+
+    Where |a / b| < 2^49 and b is finite, Python's answer is the floor Q of the real
+    quotient (its roundings stay below half a unit there), a zero signed as a / b: Q is
+    floor(a / b), less 1 where a / b rounded up to that integer (then fmod is nonzero and
+    the remainder is more than half a period from zero). That form keeps an enclosure
+    exact between multiples, so a plot of `x // 3` has its steps. Elsewhere it is
+    CPython's own steps: the quotient (a - fmod(a, b)) / b, less 1 where fmod's sign is
+    not b's, snapped to the nearest integer (halves down)."""
+    a, b = _f64(a), _f64(b)
+    q = a / b
+    signed_zero = where(1.0 / q < 0, -0.0, 0.0)  # copysign(0, a / b): 1 / q has q's sign
+    # Near: the floor of the real quotient.
+    q0 = floor(q)
+    m = mod(a, b)
+    rounded_up = logical_and(eq(q, q0), abs(b) < 2.0 * abs(m))
+    near = where(rounded_up, q0 - 1.0, q0)
+    near = where(eq(near, 0.0), signed_zero, near)
+    # Far: CPython's float_floor_div.
+    f = mod(abs(a), abs(b))  # fmod(|a|, |b|): Mod with no sign step
+    fm = where(a < 0, -f, f)  # fmod(a, b), exact (its zero's sign is not read)
+    step = logical_and(logical_not(eq(fm, 0.0)), where(b < 0, logical_not(fm < 0), fm < 0))
+    div = (a - fm) / b
+    div = where(step, div - 1.0, div)
+    fl = floor(div)
+    snapped = where(0.5 < div - fl, fl + 1.0, fl)
+    far = where(eq(b, 0.0), q, where(eq(div, 0.0), signed_zero, snapped))
+    # 0 b is 0 exactly where b is finite, NaN where not: no infinite constant (f32's error
+    # bound would have none, and the expression with it), and one occurrence of b, so an
+    # enclosure decides it (b - b over a box would hold nonzero values).
+    return where(logical_and(abs(q) < 2.0 ** 49, eq(0.0 * b, 0.0)), near, far)
+
+
 def where(cond, if_true, if_false) -> Expr:
     """`if_true` where `cond` holds, else `if_false` (ExprIR's Select)."""
     t, f = lift(if_true), lift(if_false)
@@ -451,6 +504,9 @@ UFUNCS: dict[np.ufunc, Callable] = {
     np.arctan2: arctan2, np.sinh: sinh, np.cosh: cosh, np.tanh: tanh, np.exp: exp, np.log: log,
     np.sqrt: sqrt, np.floor: floor, np.ceil: ceil, np.minimum: minimum, np.maximum: maximum,
     np.square: _square,
+    np.remainder: mod,  # np.mod is np.remainder; np.fmod (C's sign) is not traced
+    np.floor_divide: floor_divide,
+    np.divmod: lambda a, b: (floor_divide(a, b), mod(a, b)),  # divmod(np.float64(5), x) dispatches here
     np.less: lambda a, b: _compare(Op.Lt, a, b),
     np.less_equal: lambda a, b: _compare(Op.Le, a, b),
     np.greater: lambda a, b: _compare(Op.Lt, b, a),
@@ -605,6 +661,18 @@ def _max(a, b):
     return a if a > b or (a == b and not np.signbit(a)) else b
 
 
+# The table's Mod (cpp/eval expr_ops mod_natural): C's fmod, exact, then the sign of b.
+def _mod(a, b):
+    a, b = _f(a), _f(b)
+    m = np.fmod(a, b)
+    if m != 0:  # NaN included, as in C
+        if (b < 0) != (m < 0):
+            m = m + b
+    else:
+        m = np.copysign(_f(0.0), b)
+    return m
+
+
 def _libm() -> dict[int, Callable]:
     """The C library's functions, which the table's value rules call: NumPy's own
     vector paths differ from them in corners (x86 np.power gives NaN for (-inf, 0.5)
@@ -632,7 +700,7 @@ _EVAL = {
     Op.Sqrt: np.sqrt, Op.Abs: np.fabs, Op.Floor: np.floor, Op.Ceil: np.ceil, Op.Min: _min, Op.Max: _max,
     Op.Lt: lambda a, b: _f(a < b), Op.Le: lambda a, b: _f(a <= b), Op.Eq: lambda a, b: _f(a == b),
     Op.Not: lambda a: _f(a == 0), Op.And: lambda a, b: _f(a != 0 and b != 0),
-    Op.Or: lambda a, b: _f(a != 0 or b != 0),
+    Op.Or: lambda a, b: _f(a != 0 or b != 0), Op.Mod: _mod,
 }
 
 

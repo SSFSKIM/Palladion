@@ -40,6 +40,8 @@ class Resolver {
     return {s.start(), s.end()};
   }
   bool absolute(std::uint32_t t, std::uint32_t c) const { return clip(t, c).mode() == S::ClipMode::Absolute; }
+  /// An absolute clip that holds its end value: not released (Clip.release).
+  bool holds(std::uint32_t t, std::uint32_t c) const { return absolute(t, c) && !clip(t, c).release(); }
   /// Whether the clip starts from the current value: a Tween from from_current(), a
   /// Spring, or a ProgressClip (C3 AD7).
   bool reads_current(const S::Clip& c) const {
@@ -56,6 +58,7 @@ class Resolver {
   bool check_value(std::uint32_t t, std::uint32_t c, S::Value type, const void* value, const char* what);
   bool node_invalid(std::uint32_t node, const std::string& what);
   void conflicts(std::uint32_t t);
+  void zero_length_releases(std::uint32_t t);
   /// The predecessor, -1 for the base value, or nothing (reported) when ambiguous.
   std::optional<std::int32_t> predecessor(std::uint32_t t, std::uint32_t c);
   void held_ambiguity(std::uint32_t t);
@@ -286,6 +289,18 @@ bool Resolver::check_structure() {
   return ok;
 }
 
+void Resolver::zero_length_releases(std::uint32_t t) {
+  for (std::uint32_t c = 0; c < track(t).clips()->size(); ++c)
+    if (clip(t, c).release() && span(t, c).empty()) {
+      ir::Diagnostic& diag =
+          add(ir::code("PACKAGE_INVALID"), t, c,
+              subject(t) + ": " + where(t, c) +
+                  " is released and solves to zero length: a released clip is absent from its end, which here is its "
+                  "start, so it would set nothing. Give it a positive length, or do not release it.");
+      diag.time_start = grid_.frame_start(span(t, c).start);
+    }
+}
+
 void Resolver::conflicts(std::uint32_t t) {
   std::vector<std::uint32_t> abs;
   for (std::uint32_t c = 0; c < track(t).clips()->size(); ++c)
@@ -318,7 +333,7 @@ std::optional<std::int32_t> Resolver::predecessor(std::uint32_t t, std::uint32_t
   std::int64_t best = -1;
   std::vector<std::uint32_t> tied;
   for (std::uint32_t w = 0; w < track(t).clips()->size(); ++w) {
-    if (w == c || !absolute(t, w)) continue;
+    if (w == c || !holds(t, w)) continue;  // a released clip resolves past
     const Span s = span(t, w);
     if (s.end > me.start) continue;
     if (me.empty() && s.empty() && s.start == me.start) {  // simultaneous with c: unordered
@@ -354,18 +369,40 @@ void Resolver::held_ambiguity(std::uint32_t t) {
     if (absolute(t, c) && span(t, c).empty()) instants[span(t, c).start].push_back(c);
   for (const auto& [at, clips] : instants) {
     if (clips.size() < 2) continue;
-    bool covered = false;  // another writer's span holds the frame
-    for (std::uint32_t w = 0; w < track(t).clips()->size() && !covered; ++w) {
-      const Span s = span(t, w);
-      covered = absolute(t, w) && s.start <= at && at < s.end;
+    // The pair holds from `at` until a later writer that holds its end supersedes
+    // it: a step after `at`, or a clip spanning the instant the walk stands at. A
+    // released clip spanning it hides the pair only while it runs, and hands the
+    // property back at its end, where the walk goes on. Positive-length absolute
+    // clips do not overlap (conflicts), so at most one spans any instant. This is
+    // what frames show; a writer starting at an instant does not supersede the pair
+    // in that instant's left limit or, for a clip of positive length, with its steps
+    // applied: the readers of those states are ClipGraph::check's (captures.h).
+    std::int64_t now = at;
+    bool shown = false;
+    for (;;) {
+      bool superseded = false;
+      std::int64_t spanning = -1;
+      for (std::uint32_t w = 0; w < track(t).clips()->size(); ++w) {
+        if (!absolute(t, w)) continue;
+        const Span s = span(t, w);
+        superseded = superseded || (holds(t, w) && at < s.end && s.end <= now);
+        if (s.start <= now && now < s.end) spanning = w;
+      }
+      if (superseded || (spanning >= 0 && holds(t, std::uint32_t(spanning)))) break;
+      if (spanning < 0) {
+        shown = true;
+        break;
+      }
+      now = span(t, std::uint32_t(spanning)).end;
     }
-    if (covered) continue;
+    if (!shown) continue;
     ir::Diagnostic& diag =
         add(ir::code("AMBIGUOUS_PREDECESSOR"), t, clips[1],
             subject(t) + ": " + where(t, clips[0]) + " and " + where(t, clips[1]) +
-                " set the property at the same instant, so the value held from frame " + std::to_string(at) +
+                " set the property at the same instant, so the value held from frame " + std::to_string(now) +
+                (now == at ? std::string() : " (where the released clips spanning their instant have ended)") +
                 " has two latest writers.");
-    diag.time_start = grid_.frame_start(at);
+    diag.time_start = grid_.frame_start(now);
   }
 }
 
@@ -453,6 +490,7 @@ std::optional<std::vector<Predecessor>> Resolver::run() {
   const std::size_t before = d_.items().size();
   for (std::uint32_t t = 0; t < comp_.tracks()->size(); ++t) {
     if (!track(t).clips()) continue;
+    zero_length_releases(t);
     conflicts(t);
     held_ambiguity(t);
     for (std::uint32_t c = 0; c < track(t).clips()->size(); ++c) {
