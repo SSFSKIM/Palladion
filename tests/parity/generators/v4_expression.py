@@ -142,8 +142,8 @@ SAMPLED: list[tuple[str, list, list]] = [
     # The target sampled: the shape follows a target that moves or resizes (item 5).
     *((f"{cls} of a square resized", [new("sq", "Square", side_length=V), new("m", cls, "$sq")], [0.2, 1.0, 3.0])
       for cls in ("SurroundingRectangle", "BackgroundRectangle", "Cross", "Underline", "Brace")),
-    *((f"{cls} of a square moved", [new("sq", "Square", side_length=1.0), ["do", "sq", "shift", [at(0, [0.0, 0.5, 0.0])],
-                                                                         {}], new("m", cls, "$sq")],
+    *((f"{cls} of a square moved", [new("sq", "Square", side_length=1.0),
+                                     ["do", "sq", "shift", [at(0, [0.0, 0.5, 0.0])], {}], new("m", cls, "$sq")],
        [-2.0, 0.0, 1.5]) for cls in ("SurroundingRectangle", "BackgroundRectangle", "Cross", "Underline", "Brace")),
     ("Brace of a rectangle stretched", [new("r", "Rectangle", width=V, height=1.0),
                                         new("m", "Brace", "$r", direction=[1.0, 0.0, 0.0])], [0.5, 2.0, 6.0]),
