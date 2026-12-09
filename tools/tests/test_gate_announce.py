@@ -296,3 +296,236 @@ def test_the_remote_half_removes_the_file_and_stops_its_job_when_it_is_stopped(c
                 time.sleep(0.05)
             else:
                 raise AssertionError(f"job {pid} still runs")
+
+
+# ------------------------------------------------------------------ timed nodes: settle and foreign jobs
+
+class SlotClock:
+    """Time for holding_slot: sleeping advances it; the foreign job ends at `foreign_until`."""
+
+    def __init__(self, t, foreign_until=None):
+        self.t, self.foreign_until, self.slept = t, foreign_until, []
+
+    def now(self):
+        return self.t
+
+    def sleep(self, s):
+        self.slept.append(s)
+        self.t += timedelta(seconds=s)
+
+    def foreign(self, pattern):
+        return [4242] if self.foreign_until and self.t < self.foreign_until else []
+
+
+def timed_entry(timed=True, timeout=10):
+    import gate
+    return gate.Entry(name="m", run="true", hosts=["a"], needs=[], consumes=[], groups=[], timeout=timeout,
+                      source="t", timed=timed)
+
+
+@pytest.fixture
+def slot_env(tmp_path, monkeypatch):
+    import gate
+    monkeypatch.setenv("PALLADION_GATE_SLOTS_DIR", str(tmp_path / "slots"))
+    monkeypatch.setattr(gate, "RUNS_ROOT", tmp_path / "runs")
+    return gate, tmp_path / "ci-quiet.d" / "palladion"
+
+
+def test_a_timed_node_waits_for_the_line_to_settle_and_other_nodes_do_not(slot_env):
+    gate, path = slot_env
+    path.parent.mkdir()
+    spec = {"announce_file": str(path), "slots": 1}
+    clock = SlotClock(at("2026-12-08T03:10:00"))
+    said = []
+    with gate.holding_slot(spec, [timed_entry(timed=False)], "r1", said.append, now=clock.now, sleep=clock.sleep,
+                           foreign=clock.foreign) as held:
+        assert held == {} and clock.slept == []
+    clock.t += timedelta(seconds=30)  # the run's next node, a timed one, 30 s after the line went up
+    with gate.holding_slot(spec, [timed_entry()], "r1", said.append, now=clock.now, sleep=clock.sleep,
+                           foreign=clock.foreign) as held:
+        assert held == {} and clock.slept == [60.0]
+    assert any("waiting 60 s for the line to settle" in s for s in said)
+    clock.t += timedelta(minutes=5)  # long settled: no wait
+    clock.slept.clear()
+    with gate.holding_slot(spec, [timed_entry()], "r1", pytest.fail, now=clock.now, sleep=clock.sleep,
+                           foreign=clock.foreign):
+        assert clock.slept == []
+
+
+def test_a_timed_node_waits_out_a_foreign_job_with_the_line_kept_true(slot_env):
+    gate, path = slot_env
+    path.parent.mkdir()
+    spec = {"announce_file": str(path), "slots": 1, "foreign_job": "Runner.Worker", "foreign_wait_min": 45}
+    start = at("2026-12-08T03:10:00")
+    clock = SlotClock(start, foreign_until=start + timedelta(minutes=17))
+    said = []
+    with gate.holding_slot(spec, [timed_entry(timeout=10)], "r1", said.append, now=clock.now, sleep=clock.sleep,
+                           foreign=clock.foreign) as held:
+        # the settle (90 s) first, then the foreign job's remaining time, polled every 15 s
+        assert "refused" not in held and 17 * 60 - 90 <= held["foreign_wait_s"] < 17 * 60 - 90 + 15
+        _, until, reason = stamps(path.read_text())
+        assert reason == "palladion run r1"
+    assert any("a foreign job runs here (Runner.Worker)" in s for s in said)
+    assert any("the foreign job ended after" in s for s in said)
+    assert all(s <= 90 for s in clock.slept)  # polled, never one long sleep
+
+
+def test_past_the_ceiling_a_timed_node_runs_nothing_and_keeps_the_line(slot_env):
+    gate, path = slot_env
+    path.parent.mkdir()
+    spec = {"announce_file": str(path), "slots": 1, "foreign_job": "Runner.Worker", "foreign_wait_min": 2}
+    start = at("2026-12-08T03:10:00")
+    clock = SlotClock(start, foreign_until=start + timedelta(hours=3))
+    with gate.holding_slot(spec, [timed_entry()], "r1", lambda s: None, now=clock.now, sleep=clock.sleep,
+                           foreign=clock.foreign) as held:
+        assert held["refused"] == "a foreign job (Runner.Worker) held this machine for 2 min; no measurement was taken"
+        assert 120 <= held["foreign_wait_s"] < 120 + 15
+    assert stamps(path.read_text())[2] == "palladion run r1"  # the run's later nodes still hold the machine
+
+
+def test_a_host_without_a_foreign_job_pattern_waits_for_none(slot_env):
+    gate, path = slot_env
+    spec = {"announce_file": str(path), "slots": 1}
+    path.parent.mkdir()
+    start = at("2026-12-08T03:10:00")
+    clock = SlotClock(start, foreign_until=start + timedelta(hours=3))
+    with gate.holding_slot(spec, [timed_entry()], "r1", lambda s: None, now=clock.now, sleep=clock.sleep,
+                           foreign=clock.foreign) as held:
+        assert held == {} and clock.slept == [90.0]
+
+
+def test_the_waiting_line_is_refreshed_past_the_nodes_own_timeout(tmp_path):
+    """The refresher's deadline covers the ceiling while the node waits (a 10-minute job
+    behind a 40-minute foreign job keeps its line), and is tightened when the wait ends."""
+    path = tmp_path / "palladion"
+    start = at("2026-12-08T03:10:30")
+    clock = Clock(start, start + timedelta(minutes=40))
+    a = gate_announce.Announcement(str(path), "palladion run x", say=pytest.fail, now=clock.now,
+                                   deadline=start + timedelta(minutes=15 + 45))
+    a.write()
+    a.keep(clock.wait)
+    _, until, _ = stamps(path.read_text())
+    assert until > start + timedelta(minutes=40)
+
+
+def test_the_foreign_job_probe_reads_processes_and_signals_none(tmp_path, monkeypatch):
+    import gate
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "Runner.Worker-standin"],
+                         start_new_session=True)
+    time.sleep(0.3)
+    try:
+        assert p.pid in gate.foreign_jobs("Runner.Worker-standin")
+        assert gate.foreign_jobs("no-such-process-pattern-k0f") == []
+        assert p.poll() is None
+    finally:
+        p.kill()
+        p.wait()
+
+
+def test_hold_runs_a_command_under_the_slot_and_the_line_and_removes_it(checkout, tmp_path):
+    path = tmp_path / "d" / "palladion"
+    path.parent.mkdir()
+    write(checkout, "ci/hosts.toml", hosts_with(path))
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PALLADION_GATE")}
+    env.update(HOME=str(tmp_path / "home"), PALLADION_GATE_SLOTS_DIR=str(checkout / ".slots"))
+    r = subprocess.run([str(checkout / "tools/gate"), "hold", "--here", "a", "--", f'cp "{path}" "{tmp_path}/seen"'],
+                       cwd=checkout, env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stdout + r.stderr
+    _, _, reason = stamps((tmp_path / "seen").read_text())
+    assert reason.startswith("palladion run ") and "-hold-" in reason
+    assert not path.exists()
+    r = subprocess.run([str(checkout / "tools/gate"), "hold", "--here", "a", "--", "exit 3"],
+                       cwd=checkout, env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 1 and not path.exists()
+
+
+def test_a_timed_node_measures_nothing_when_its_line_could_not_be_written(slot_env, tmp_path):
+    gate, _ = slot_env
+    spec = {"announce_file": str(tmp_path / "gone" / "palladion"), "slots": 1}
+    clock = SlotClock(at("2026-12-08T03:10:00"))
+    with gate.holding_slot(spec, [timed_entry()], "r1", lambda s: None, now=clock.now, sleep=clock.sleep,
+                           foreign=clock.foreign) as held:
+        assert held["refused"].startswith("the run's line could not be written") and clock.slept == []
+    with gate.holding_slot(spec, [timed_entry(timed=False)], "r1", lambda s: None, now=clock.now,
+                           sleep=clock.sleep, foreign=clock.foreign) as held:
+        assert held == {}  # an untimed node runs, as before
+
+
+def test_a_line_that_lapsed_settles_again(slot_env):
+    gate, path = slot_env
+    path.parent.mkdir()
+    spec = {"announce_file": str(path), "slots": 1}
+    clock = SlotClock(at("2026-12-08T03:10:00"))
+    with gate.holding_slot(spec, [timed_entry(timed=False)], "r1", lambda s: None, now=clock.now,
+                           sleep=clock.sleep, foreign=clock.foreign):
+        pass
+    clock.t += timedelta(minutes=40)  # the run's line expired before its next node
+    with gate.holding_slot(spec, [timed_entry()], "r1", lambda s: None, now=clock.now, sleep=clock.sleep,
+                           foreign=clock.foreign):
+        assert clock.slept == [90.0]
+
+
+def test_the_ceiling_is_kept_even_when_the_foreign_job_ends_just_after_it(slot_env):
+    gate, path = slot_env
+    path.parent.mkdir()
+    spec = {"announce_file": str(path), "slots": 1, "foreign_job": "Runner.Worker", "foreign_wait_min": 1}
+    start = at("2026-12-08T03:10:00")
+    clock = SlotClock(start, foreign_until=start + timedelta(seconds=90 + 61))  # ends 1 s past the ceiling
+    with gate.holding_slot(spec, [timed_entry()], "r1", lambda s: None, now=clock.now, sleep=clock.sleep,
+                           foreign=clock.foreign) as held:
+        assert held.get("refused") and held["foreign_wait_s"] == 60
+
+
+def test_a_process_probe_that_fails_refuses_the_timed_node(slot_env):
+    gate, path = slot_env
+    path.parent.mkdir()
+    spec = {"announce_file": str(path), "slots": 1, "foreign_job": "("}
+    clock = SlotClock(at("2026-12-08T03:10:00"))
+
+    def broken(pattern):
+        raise OSError("pgrep -f '(' failed (exit 2)")
+
+    with gate.holding_slot(spec, [timed_entry()], "r1", lambda s: None, now=clock.now, sleep=clock.sleep,
+                           foreign=broken) as held:
+        assert held["refused"].startswith("could not read the process list")
+    with pytest.raises(OSError):
+        gate.foreign_jobs("(")  # a real bad pattern: pgrep exits 2, which is not "idle"
+
+
+def test_hold_takes_its_options_before_the_command(checkout, tmp_path):
+    path = tmp_path / "d" / "palladion"
+    path.parent.mkdir()
+    write(checkout, "ci/hosts.toml", hosts_with(path))
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PALLADION_GATE")}
+    env.update(HOME=str(tmp_path / "home"), PALLADION_GATE_SLOTS_DIR=str(checkout / ".slots"))
+    r = subprocess.run([str(checkout / "tools/gate"), "hold", "--here", "a", "--timeout", "0.02", "--",
+                        "sleep 30; echo", "--timed"], cwd=checkout, env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 1 and "timed out after 0.02 min" in r.stdout, r.stdout + r.stderr
+    assert not path.exists()
+
+
+def test_idle_seen_only_after_the_deadline_still_refuses(slot_env):
+    gate, path = slot_env
+    path.parent.mkdir()
+    spec = {"announce_file": str(path), "slots": 1, "foreign_job": "Runner.Worker", "foreign_wait_min": 1}
+    start = at("2026-12-08T03:10:00")
+    clock = SlotClock(start, foreign_until=start + timedelta(seconds=90 + 59))
+
+    def slow_probe(pattern):  # each look takes 5 s, so the last one returns past the deadline
+        busy = clock.foreign(pattern)
+        clock.t += timedelta(seconds=5)
+        return busy
+
+    with gate.holding_slot(spec, [timed_entry()], "r1", lambda s: None, now=clock.now, sleep=clock.sleep,
+                           foreign=slow_probe) as held:
+        assert held.get("refused")
+
+
+def test_a_drop_in_path_that_cannot_be_read_does_not_stop_an_untimed_node(slot_env, tmp_path):
+    gate, _ = slot_env
+    d = tmp_path / "is-a-directory"
+    d.mkdir()
+    clock = SlotClock(at("2026-12-08T03:10:00"))
+    with gate.holding_slot({"announce_file": str(d), "slots": 1}, [timed_entry(timed=False)], "r1", lambda s: None,
+                           now=clock.now, sleep=clock.sleep, foreign=clock.foreign) as held:
+        assert held == {}

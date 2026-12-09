@@ -1,6 +1,6 @@
-"""Axes (C3 AD12): Manim's placement of linear axes, their tips and ticks, and plots
-traced or sampled. Values are Manim CE 0.20.1's for these inputs, read off the pinned
-release; V3's M2 commits them as goldens."""
+"""Axes (C3 AD12, V7 M1): the axes are a grouping owner whose conversions follow it, and
+plots traced or sampled (the fixture's `plot`, M2's to grow). Manim's numbers for the
+furniture are the goldens (`test_goldens.py`)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from palladion.core import ParametricCurve, SampledCurve
-from palladion.plot import Axes
+from palladion.plot import Axes, NumberLine
 
 
 def test_coordinates_map_as_manims() -> None:
@@ -20,27 +20,11 @@ def test_coordinates_map_as_manims() -> None:
     assert np.allclose(a.p2c(a.c2p(1.5, 2.5)), (1.5, 2.5))
 
 
-def anchors(path) -> np.ndarray:
-    return path.get_anchors()[:, :2]
-
-
-def test_axis_lines_tips_and_ticks_sit_where_manims_do() -> None:
+def test_the_axes_hold_their_number_lines_and_move_as_a_group() -> None:
     a = Axes(x_range=(-1, 5, 1), y_range=(-2, 3, 1), x_length=6, y_length=4)
-    line, tip, ticks = a.x_axis.line, a.x_axis.tip, a.x_axis.ticks
-    assert np.allclose(anchors(line), ((-3, -0.4), (2.65, -0.4)))
-    assert np.allclose(anchors(tip)[::2], ((3, -0.4), (2.65, -0.225), (2.65, -0.575)))
-    assert np.allclose(anchors(ticks)[::2, 0], (-3, -1, 0, 1, 2))  # 0 excluded, 5 under the tip
-    assert np.allclose(anchors(ticks)[:2], ((-3, -0.5), (-3, -0.3)))
-    line, ticks = a.y_axis.line, a.y_axis.ticks
-    assert np.allclose(anchors(line), ((-2, -2), (-2, 1.65)))
-    assert np.allclose(anchors(ticks)[::2, 1], (-2, -1.2, 0.4, 1.2))
-    assert line.node.stroke_width == pytest.approx(0.02)
-    assert [n.type_name for n in a.node.children] == ["NumberLine", "NumberLine"]
-    assert [n.type_name for n in a.x_axis.node.children] == ["VMobject"] * 3
-
-
-def test_the_axes_move_as_a_group_and_their_coordinates_follow() -> None:
-    a = Axes(x_range=(-1, 5, 1), y_range=(-2, 3, 1), x_length=6, y_length=4)
+    assert isinstance(a.x_axis, NumberLine) and a.axes.submobjects == [a.x_axis, a.y_axis]
+    assert a.node.children[0] is a.x_axis.node and a.x_axis.node.parent is a.node
+    assert a.x_axis.node.stroke_width == pytest.approx(0.02)
     before = a.c2p(1, 2)
     a.shift((1, 0.5, 0)).scale(2, about_point=(0, 0, 0))
     assert np.allclose(a.c2p(1, 2), 2 * (before + (1, 0.5, 0)))
@@ -55,16 +39,9 @@ def test_a_plot_is_traced_and_falls_back_to_sampling() -> None:
     assert traced.stroke_width == pytest.approx(0.04)
     sampled = a.plot(lambda x: math.sqrt(x)).node
     assert isinstance(sampled, SampledCurve) and sampled.values.shape == (1024,)
-    assert sampled.x_range == (-2.0, 2.0) and sampled.values[-1] == pytest.approx(a.c2p(0, 2)[1])
+    assert sampled.x_range == pytest.approx((-2.0, 2.0), abs=1e-12)
+    assert sampled.values[-1] == pytest.approx(a.c2p(0, 2)[1])
     assert isinstance(a.plot(lambda x: x, samples=11).node, SampledCurve)
-
-
-def test_ticks_across_zero_run_outward_from_it() -> None:
-    a = Axes(x_range=(-0.5, 2, 1), y_range=(-3, -1, 1), x_length=5, y_length=2)
-    ticks = anchors(a.x_axis.ticks)[::2, 0]
-    assert np.allclose(ticks, a.c2p(1, 0)[0])  # Manim: one tick, at 1
-    ys = anchors(a.y_axis.ticks)[::2, 1]
-    assert np.allclose(ys, [a.c2p(0, -3)[1], a.c2p(0, -2)[1]])  # wholly negative: from the lower bound
 
 
 def test_a_function_that_needs_a_number_is_sampled() -> None:
@@ -79,3 +56,4 @@ def test_a_descending_sampled_plot_keeps_its_order() -> None:
     node = Axes(x_range=(-1, 1, 1), y_range=(-1, 1, 1), x_length=2, y_length=2).plot(
         lambda x: float(x), x_range=(1, -1), samples=3).node
     assert list(node.values) == [1.0, 0.0, -1.0]
+

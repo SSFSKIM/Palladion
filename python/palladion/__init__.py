@@ -2,7 +2,17 @@
 
 Importable from the source tree with no build step: tools/env puts `python/` and
 `python/palladion_materializer/src` on PYTHONPATH.
+
+Importing the package installs an exit hook (`sys.excepthook`, in front of the one already
+there). It ends a scene script that raised a diagnostic at module level, before it reached
+`palladion.run`, as the run ends a build with that diagnostic: `requests.json` first, then the
+diagnostic at its `file:line` and the run's exit status (`palladion.runner.exit_on_diagnostic`).
+Every other exception, and any exception of a process whose `__main__` is not the script
+`sys.argv[0]` names, holds no live scene, or is already inside `run`, goes to the earlier hook unchanged.
 """
+
+import os as _os
+import sys as _sys
 
 from palladion.vocabulary import *  # noqa: E402,F401,F403 (C3's export list, AD1)
 from palladion.vocabulary import __all__ as _vocabulary_all  # noqa: E402
@@ -15,3 +25,59 @@ def run(scene, argv=None, **kw):
     from palladion.runner import run as _run
 
     return _run(scene, argv, **kw)
+
+
+# ------------------------------------------------------------------------- the exit hook
+
+def _interactive_stdin() -> bool:
+    """Whether CPython opens its prompt after the script (it needs a terminal on stdin, or `-i`)."""
+    try:
+        return _sys.flags.interactive or _os.isatty(0)
+    except OSError:
+        return False
+
+
+def _escaped_main(tb) -> bool:
+    """Whether the traceback passes through `__main__`, and `__main__` is the file
+    `sys.argv[0]` names (not `-c`, a REPL or `-i`, which goes on after the exception)."""
+    main = _sys.modules.get("__main__")
+    path = getattr(main, "__file__", None)
+    if not path or not _sys.argv or not _sys.argv[0] or _sys.flags.inspect:
+        return False
+    if _os.environ.get("PYTHONINSPECT") and not _sys.flags.ignore_environment and _interactive_stdin():
+        return False  # set by the script: Python's prompt still follows the traceback
+    try:
+        if not _os.path.samefile(path, _sys.argv[0]):
+            return False
+    except OSError:
+        return False
+    names = vars(main)
+    while tb is not None:
+        if tb.tb_frame.f_globals is names:
+            return True
+        tb = tb.tb_next
+    return False
+
+
+def _install_exit_hook() -> None:
+    from palladion.core import scene as _core
+    from palladion.ir.diagnostics import DiagnosticError
+    from palladion.timeline import scene as _timeline
+
+    previous = _sys.excepthook
+
+    def excepthook(kind, error, tb):
+        runner = _sys.modules.get("palladion.runner")
+        if isinstance(error, DiagnosticError) and not getattr(runner, "in_control", False):
+            # The scenes still alive, each registered at the end of its __init__.
+            scenes = [*_timeline.scenes(), *_core.scenes()]
+            if scenes and _escaped_main(tb):
+                from palladion.runner import exit_on_diagnostic
+
+                exit_on_diagnostic(error, scenes)  # does not return
+        previous(kind, error, tb)
+
+    _sys.excepthook = excepthook
+
+
+_install_exit_hook()

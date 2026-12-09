@@ -11,6 +11,7 @@
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/time.h"
+#include "equal_steps.h"
 
 namespace palladion::eval {
 
@@ -27,7 +28,7 @@ class Resolver {
  public:
   Resolver(const S::ScenePackage& pkg, std::span<const S::SolvedInterval> solved, ir::Diagnostics& d)
       : pkg_(pkg), comp_(*pkg.composition()), solved_(solved), d_(d),
-        grid_(pkg.frame_rate()->num(), pkg.frame_rate()->den()) {}
+        grid_(pkg.frame_rate()->num(), pkg.frame_rate()->den()), equal_(comp_) {}
 
   std::optional<std::vector<Predecessor>> run();
   bool check_structure();
@@ -73,6 +74,7 @@ class Resolver {
   std::span<const S::SolvedInterval> solved_;
   ir::Diagnostics& d_;
   FrameGrid grid_;
+  EqualSteps equal_;
   Graph graph_;
   std::vector<NodeFacts> facts_;
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> resolved_;
@@ -354,10 +356,16 @@ std::optional<std::int32_t> Resolver::predecessor(std::uint32_t t, std::uint32_t
       tied.push_back(w);
     }
   }
-  if (!tied.empty()) {
+  // Equal steps (equal_steps.h) are one write: the first of them in clip order. Tied
+  // clips of positive length share frames (PROPERTY_CONFLICT) and stay ambiguous.
+  const bool steps = best >= 0 && span(t, std::uint32_t(best)).empty();
+  const auto other = std::find_if(tied.begin(), tied.end(), [&](std::uint32_t w) {
+    return !steps || !equal_(clip(t, std::uint32_t(best)), clip(t, w));
+  });
+  if (other != tied.end()) {
     add(ir::code("AMBIGUOUS_PREDECESSOR"), t, c,
         subject(t) + ": " + where(t, c) + " starts from the current value, but " + where(t, std::uint32_t(best)) +
-            " and " + where(t, tied.front()) + " both end last before it and neither comes first.");
+            " and " + where(t, *other) + " both end last before it and neither comes first.");
     return std::nullopt;
   }
   return std::int32_t(best);
@@ -368,7 +376,11 @@ void Resolver::held_ambiguity(std::uint32_t t) {
   for (std::uint32_t c = 0; c < track(t).clips()->size(); ++c)
     if (absolute(t, c) && span(t, c).empty()) instants[span(t, c).start].push_back(c);
   for (const auto& [at, clips] : instants) {
-    if (clips.size() < 2) continue;
+    // Equal steps (equal_steps.h) are one write; otherwise the first that differs
+    // from the first is the second writer named.
+    const auto other = std::find_if(clips.begin() + 1, clips.end(),
+                                    [&](std::uint32_t w) { return !equal_(clip(t, clips[0]), clip(t, w)); });
+    if (other == clips.end()) continue;
     // The pair holds from `at` until a later writer that holds its end supersedes
     // it: a step after `at`, or a clip spanning the instant the walk stands at. A
     // released clip spanning it hides the pair only while it runs, and hands the
@@ -397,8 +409,8 @@ void Resolver::held_ambiguity(std::uint32_t t) {
     }
     if (!shown) continue;
     ir::Diagnostic& diag =
-        add(ir::code("AMBIGUOUS_PREDECESSOR"), t, clips[1],
-            subject(t) + ": " + where(t, clips[0]) + " and " + where(t, clips[1]) +
+        add(ir::code("AMBIGUOUS_PREDECESSOR"), t, *other,
+            subject(t) + ": " + where(t, clips[0]) + " and " + where(t, *other) +
                 " set the property at the same instant, so the value held from frame " + std::to_string(now) +
                 (now == at ? std::string() : " (where the released clips spanning their instant have ended)") +
                 " has two latest writers.");

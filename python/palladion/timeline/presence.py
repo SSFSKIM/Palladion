@@ -1,0 +1,592 @@
+"""Presence and paint order (C3 AD3, AD5; owner V3): the part of the timeline's compile
+(`compile.py`) that writes who is on screen when, and in which order nodes paint.
+
+**Presence** (AD5): per node, from each animation's `introduces`, `introduces_at_end`
+and `removes`: a node is on screen from frame 0 if `scene.add` put it there, else from
+its first introduction; introducing a collection or an owner introduces its members;
+introducing an item of an owner that is not on screen brings the owner on as a frame
+only. Each change is a write of `visible`: a removal a step at the remover's end, an
+introduction a step at its start (where the node is also removed, a span of its frame,
+so a removal at that instant comes first), events that the tree places at one
+instant merged in Manim's order (what ends, then what begins).
+
+**Paint order** (AD5): at every frame, `z_index` first, then the tree order of each
+node's latest placement at or before the frame. A placement is what `scene.add` put on
+screen (in its order), an introduction (again, or of what is on screen: Manim's `add`
+moves it to the top), a bring to front or back (`Item.places`); a morph's target takes its
+source's rank. The scene's foreground mobjects paint above the rest of their `z_index`.
+Ranks never depend on a pin's value or on solved times. The root's children
+are in the order of first placement; where a node is placed twice, ranks are written into
+`z_index` (`placement_ranks`). Named differences: a later member of a `Succession` inside
+a group keeps its tree place (Manim sets it up when it becomes active, above the group's
+other introductions); inside an owner (the glyphs of a typeset node) `z_index` orders
+among that owner's children only; and an item introduced while its owner is on screen
+stays in its owner's order. Manim's counterpart: `Scene.add` of the member makes it a
+top-level object placed at that moment, drawn above everything on screen, so something
+introduced between two of an owner's members can paint between them; here the members
+paint together, in their owner's place.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from palladion.core import Node
+from palladion.core import timing as T
+
+from .animation import Item, Parallel, Sequential
+from .composition import AnimationGroup, Succession
+
+
+def _name(n: Node) -> str:
+    return n.type_name if n.key is None else f"{n.type_name} {n.key!r}"
+
+
+@dataclass
+class _Event:
+    """A write of `visible` on a node: `value` at `point` (an interval's start or end,
+    `which`), from `item` (whose interval a span would cover), `order` in the timeline."""
+
+    value: float
+    interval: object
+    which: str
+    item: Item
+    order: int
+    span: bool = False  # an introduction at a start: a span of its frame where the node is also removed
+
+
+@dataclass
+class _Presence:
+    events: list = field(default_factory=list)
+
+
+class PresenceMixin:
+    """The compiler's presence: it reads `items`, `places`, `intervals`, `item_of`,
+    `touched`, `extra_exprs`, `order` and `core` from the compiler."""
+
+    def _walk_presence(self, item: Item, cleanup) -> None:
+        """Each item's presence in the timeline's order: (item, interval its introductions
+        start, interval its removals and end introductions end, the two orders). A lagged
+        group's members appear at its start and leave at its end, and a Succession's
+        members begin at their own starts and are cleaned up at its end (or at the end of
+        the outermost group that holds it), as Manim's `_setup_scene` and
+        `clean_up_from_scene` run."""
+        from palladion.narration.narration import Narration
+
+        if isinstance(item, (Sequential, Parallel)):
+            for c in item.items:
+                self._walk_presence(c, cleanup)
+            return
+        if isinstance(item, Narration):
+            return
+        iv = self.intervals[id(item)]
+        if isinstance(item, Succession):
+            end_iv = cleanup or iv
+            for a in item.animations:
+                self._walk_presence(a, end_iv)
+            return
+        if isinstance(item, AnimationGroup):
+            self._group_walk(item, iv, cleanup or iv)
+            return
+        self._presence_of(item, iv, cleanup or iv)
+
+    def _group_walk(self, g: AnimationGroup, iv, end_iv) -> None:
+        """A group's members, each with its own cleanup in member order (as Manim's
+        `clean_up_from_scene`), then what the group adds of its own (an override of
+        `introduces`, `introduces_at_end`, `removes` or `places`), layered on top."""
+        self._group_presence(g, iv, end_iv)
+        extra = _own_presence(g)
+        if extra:
+            self._presence_of(g, iv, end_iv)
+            self.presence_methods[id(g)] = extra
+
+    def _group_presence(self, g: AnimationGroup, iv, end_iv) -> None:
+        """A lagged group's members begin with it (nested groups' too); a Succession among
+        them makes its own intervals."""
+        for a in g.animations:
+            if isinstance(a, Succession):
+                self._walk_presence(a, end_iv)
+            elif isinstance(a, AnimationGroup):
+                self._group_walk(a, iv, end_iv)
+            else:
+                self._presence_of(a, iv, end_iv)
+
+    def _presence_of(self, a: Item, start_iv, end_iv) -> None:
+        self.order += 1
+        start_order = self.order
+        self.order += 1
+        self.presence_items.append((a, start_iv, end_iv, start_order, self.order))
+
+    def _present_now(self) -> set[int]:
+        """The nodes on screen from frame 0: under the root now, less what the hand-over
+        attached as structure (a member a layout container adopted for a later pose)."""
+        from palladion.mobject.handle import family_nodes
+
+        structural = set()
+        for it in self.items:
+            for n in family_nodes(getattr(it, "_structural", list)(), type(it).__name__):
+                structural.update(id(x) for x in _subtree(n))
+        out, stack = set(), list(self.core.root.children)
+        while stack:
+            n = stack.pop()
+            if id(n) in structural:
+                continue
+            out.add(id(n))
+            stack.extend(n.children)
+        return out
+
+    def presence(self) -> None:
+        """AD5's presence and paint slots (see the module's docstring)."""
+        from palladion.mobject.handle import family_nodes
+
+        events: dict[int, _Presence] = {}
+        nodes: dict[int, Node] = {}
+        slots: dict[int, tuple] = {}  # a node's paint slot: (order, tie) of its last introduction
+        after: dict[int, Node] = {}  # a morph's target -> the source whose slot it takes
+        frame_only: dict[int, None] = {}
+        removed: set[int] = set()
+
+        def add(n: Node, ev: _Event) -> None:
+            nodes[id(n)] = n
+            events.setdefault(id(n), _Presence()).events.append(ev)
+
+        # A member a layout container adopts for a pose is structure until that pose: it keeps
+        # its own presence (below), and an introduction of its owner brings it on only where
+        # the tree proves the introduction follows the pose (time decides, not tree order).
+        posed_by: dict[int, list] = {}  # node id -> the poses that bring it on
+        joined_by: dict[int, list] = {}  # node id -> the poses that add it to a container
+        released_by: dict[int, list] = {}  # node id -> the poses that take it out of one
+        posed_tops: set[int] = set()
+        for item, *_ in self.presence_items:
+            for n in family_nodes(getattr(item, "_structural", list)(), type(item).__name__):
+                posed_tops.add(id(n))
+                for x in _subtree(n):
+                    posed_by.setdefault(id(x), []).append(item)
+            if getattr(item, "_layout_calls", None):
+                joins, leaves = item._presence()
+                for hs, into in ((joins, joined_by), (leaves, released_by)):
+                    for n in family_nodes(hs, type(item).__name__):  # the membership edge: the top node
+                        into.setdefault(id(n), []).append(item)
+
+        def released_before(nid: int, item: Item) -> bool:
+            """Whether a pose the tree orders before `item` took the node out of its
+            container, and no pose between them put it back. A release the tree does not
+            order against the introduction is refused: which comes first is the solve's."""
+            for r in released_by.get(nid, ()):
+                if r is not item and not self._before(r, item) and not self._before(item, r):
+                    raise NotImplementedError(f"{r!r} takes a member out of its container, and {item!r} brings the "
+                                              "container on at a time the timeline's structure does not order against "
+                                              "it: write the two in a Sequential, so the introduction knows which "
+                                              "members the container has")
+            return any(self._before(r, item) and not any(self._before(r, j) and self._before(j, item)
+                                                         for j in joined_by.get(nid, ()))
+                       for r in released_by.get(nid, ()))
+
+        # Placements (paint order, AD5): (order in the tree, node under the root, "top", "back"
+        # or the source whose rank a morph's target takes, event); those before the timeline
+        # first, in `scene.add`'s order.
+        placements: list[tuple] = [(-1, c, "top", None) for c in self.core.root.children if id(c) in self.present]
+
+        def place(n: Node, how, item: Item, iv, which: str, order: int) -> None:
+            placements.append((order, n, how, _Event(0.0, iv, which, item, order)))
+
+        def introduce(h, item: Item, iv, which: str, order: int, source=None) -> None:
+            for top in family_nodes([h], type(item).__name__):
+                if top.parent is None or top.parent is self.core.root:
+                    src = family_nodes([source], type(item).__name__) if source is not None else []
+                    place(top, src[0] if src else "top", item, iv, which, order)
+                skip: set[int] = set()
+                for n in _subtree(top):  # introducing a node introduces what it owns
+                    if id(n) in skip:
+                        continue
+                    if n is not top and id(n) in posed_by and not any(self._before(pose, item)
+                                                                         for pose in posed_by[id(n)]):
+                        continue
+                    if n is not top and released_before(id(n), item):  # a member no longer, with its family
+                        skip.update(id(x) for x in _subtree(n))
+                        continue
+                    add(n, _Event(1.0, iv, which, item, order, span=which == "start"))
+                slots.setdefault(id(top), (order, len(slots)))
+                if source is not None:
+                    src = family_nodes([source], type(item).__name__)
+                    if src:
+                        after[id(top)] = src[0]
+                a = top.parent
+                while a is not None and a is not self.core.root:  # an item's owner: a frame only
+                    add(a, _Event(1.0, iv, which, item, order, span=which == "start"))
+                    frame_only[id(a)] = None
+                    top_a = a
+                    a = a.parent
+                    if a is None or a is self.core.root:
+                        if id(top_a) not in slots and id(top_a) not in self.present:  # its first placement only
+                            place(top_a, "top", item, iv, which, order)
+                        slots.setdefault(id(top_a), (order, len(slots)))
+
+        def remove(h, item: Item, iv, order: int) -> None:
+            for top in family_nodes([h], type(item).__name__):
+                for n in _subtree(top):  # what an owner draws leaves with it: a later frame-only
+                    add(n, _Event(0.0, iv, "end", item, order))  # return of the owner brings none of it
+                    removed.add(id(n))
+
+        def of(item, name: str) -> list:
+            only = self.presence_methods.get(id(item))
+            return getattr(item, name)() if only is None or name in only else []
+
+        for item, start_iv, end_iv, start_order, end_order in self.presence_items:
+            for h in of(item, "introduces"):
+                introduce(h, item, start_iv, "start", start_order)
+            for h, source in of(item, "introduces_at_end"):
+                introduce(h, item, end_iv, "end", end_order, source)
+            for h in of(item, "removes"):
+                remove(h, item, end_iv, end_order)
+            for h, how in of(item, "places"):
+                for n in family_nodes([h], type(item).__name__):
+                    while n.parent is not None and n.parent is not self.core.root:
+                        n = n.parent
+                    place(n, "top" if how == "front" else "back", item, start_iv, "start", start_order)
+
+        # Which nodes keep their own visibility: an introduced top node, a removed node,
+        # and every member of an owner brought on as a frame only (each waits for its own
+        # introduction or its owner's whole one). The rest follow their parent.
+        own: dict[int, None] = {}  # in the order the timeline names the nodes: the wire is stable
+        for nid, n in nodes.items():
+            if id(n) in self.present and nid not in removed:
+                continue  # on screen from frame 0, never removed: nothing to write
+            p = n.parent
+            if nid in removed or p is None or p is self.core.root or id(p) in frame_only or nid in posed_tops \
+                    or id(p) in self.present and id(n) not in self.present:
+                own[nid] = None
+        # A node is drawn where it is present and its authored `visible` holds (AD3): read
+        # the authored value before presence writes anything.
+        authored = {nid: _authored_visible(nodes[nid]) for nid in own}
+        targets: dict[int, tuple] = {}
+        for nid in list(own):
+            n = nodes[nid]
+            if n.parent is None:
+                self.core.root.add(n)  # attached in its slot below
+            targets[nid] = self.presence_target(n, authored[nid], id(n) in self.present)
+        # Members of a frame-only owner that nothing introduces stay off.
+        for oid in frame_only:
+            for c in nodes[oid].children:
+                if id(c) not in own and id(c) not in self.present:
+                    c.visible = 0.0
+        for nid in own:
+            self.write_presence(targets[nid], events[nid].events, nid in removed)
+        self.paint_order(slots, after)
+        self.placement_ranks(placements)
+        self.core.root.add(*self.presence_trackers)
+
+    def placement_ranks(self, placements: list) -> None:
+        """Paint order at every frame (AD5): `z_index` first, then the tree order of each
+        node's latest placement at or before the frame (an introduction, an introduction
+        again, an introduction of what is on screen, a bring to front or back). Where no
+        node is placed twice, the order of the root's children says it (`paint_order`).
+        Else each placement takes a rank in the tree's order (to the back below every rank
+        before it; a morph's target its source's), and a node's `z_index` is written as
+        `index · (placements + 1) + rank` with `index` its authored `z_index` among the
+        scene's distinct ones: the base value, then a step at each later placement. The
+        engine sorts siblings by `z_index`, stably over the root's children."""
+        from palladion import expr as X
+
+        placements.sort(key=lambda p: p[0])  # stable: in the tree's order
+        placed = {id(p[1]) for p in placements}  # whatever order the tree visits a morph and its source in
+        backs = sum(1 for p in placements if p[2] == "back")
+        ranks: dict[int, list] = {}  # node id -> (rank, event, source whose rank it takes at its instant)
+        nodes: dict[int, Node] = {}
+        tops, low = backs, backs
+        k = 0
+        while k < len(placements):
+            order, n, how, ev = placements[k]
+            if how == "back":  # a batch to the back keeps its authored order, below every rank so far
+                j = k
+                while j < len(placements) and placements[j][2] == "back" and placements[j][0] == order \
+                        and placements[j][3].item is ev.item:
+                    j += 1
+                low -= j - k
+                for i, (_, m, _, e) in enumerate(placements[k:j]):
+                    nodes[id(m)] = m
+                    ranks.setdefault(id(m), []).append((low + i, e, None))
+                k = j
+                continue
+            src = how if isinstance(how, Node) and id(how) in placed else None
+            if src is None:  # a placement at the top
+                r = tops
+                tops += 1
+            else:  # a morph's target: its source's rank at the hand-off, resolved below
+                r = None
+            nodes[id(n)] = n
+            ranks.setdefault(id(n), []).append((r, ev, src))
+            k += 1
+
+        def fixed(src, seen=()):
+            """The one rank a source ever has, or None where time decides it."""
+            if src is None or len(ranks[id(src)]) != 1 or id(src) in seen:
+                return None
+            r, _, s2 = ranks[id(src)][0]
+            return r if s2 is None else fixed(s2, (*seen, id(src)))
+
+        for nid, writes in ranks.items():  # a target whose source has one rank takes it
+            ranks[nid] = [(fixed(src), ev, None) if src is not None and fixed(src) is not None else (r, ev, src)
+                          for r, ev, src in writes]
+        if all(len(v) == 1 for v in ranks.values()):
+            return
+        z = {}
+        for nid, n in nodes.items():
+            v = n.base("z_index")
+            if isinstance(v, X.Expr) and v.op != X.Op.Const:
+                raise NotImplementedError(
+                    f"{_name(n)}: its z_index is an expression, and the scene places a node again (an introduction "
+                    "again, an introduction of what is on screen, a bring to front or back): its place among nodes "
+                    "of equal z_index is written into z_index, which an expression's value would cross. Give it a "
+                    "number, or introduce each node once")
+            z[nid] = float(v.value if isinstance(v, X.Expr) else v)
+        fg = self.foreground()  # above the rest of their z_index: a band of their own
+        band = {nid: (z[nid], nid in fg) for nid in z}
+        index = {v: k for k, v in enumerate(sorted(set(band.values())))}
+        width = len(placements) + 1
+
+        def offset(nid):
+            return index[band[nid]] * width
+
+        for nid, writes in ranks.items():
+            n = nodes[nid]
+            by_instant: dict = {}
+            for r, ev, src in writes:  # one write per instant the tree names: the latest in the tree
+                key = ("before", None) if ev is None else self.canonical(ev)
+                by_instant.pop(key, None)
+                by_instant[key] = (r, ev, src)
+            first = next(iter(by_instant.values()))[0]
+            n.z_index = float(offset(nid) + (first if first is not None else 0))
+            for r, ev, src in by_instant.values():  # every timed placement steps, its tree order whatever the time
+                if ev is None:
+                    continue
+                self.current = ev.item
+                point = ev.interval.start if ev.which == "start" else ev.interval.end
+                step = self.core.beat(0, label="placement", site=ev.item.site)
+                self.core.constrain(point, step.start, lo=0, hi=0, label="placement", site=ev.item.site)
+                if src is not None:
+                    # a morph's target takes the rank its source has at the hand-off, which time decides
+                    shift = float(offset(nid) - offset(id(src)))
+                    n.progress("z_index", lambda p, cur, src=src, shift=shift: (src.read("z_index", 0, captured=True)
+                                                                                + shift,),
+                               during=step, site=ev.item.site)
+                else:
+                    v = float(offset(nid) + r)
+                    n.tween("z_index", start=v, to=v, during=step, site=ev.item.site)
+            self.current = None
+
+    def presence_target(self, node: Node, authored, present: bool) -> tuple:
+        """Where `node`'s presence is written, as `(node, property, value of present,
+        value of absent)`. With an authored `visible` that is a number, its own `visible`:
+        present and authored, both. With one that is an expression, a tracker of its own
+        holds presence and `visible` is that expression and a read of it, so the
+        expression is read live at every instant (a step's value is held from its
+        instant, which would fix the expression's value there)."""
+        from palladion import expr as X
+        from palladion.core import Tracker
+
+        if not isinstance(authored, X.Expr):
+            on = 1.0 if authored != 0 else 0.0
+            if not present:
+                node.visible = 0.0
+            return node, "visible", (on,), (0.0,)
+        t = Tracker(label=f"presence of {_name(node)}")
+        t.site = node.site  # its provenance is the node's, whichever line asked for the wire
+        t.value = (1.0 if present else 0.0, 0.0)
+        # the author's predicate in a tracker of its own, so a suspension freezes it alone
+        # and presence stays live
+        holds = authored if authored.type == X.Type.Bool else X.logical_not(X.eq(authored, 0.0))
+        pred = Tracker(label=f"visibility of {_name(node)}")
+        pred.site = node.site
+        pred.value = (X.where(holds, 1.0, 0.0), 0.0)
+        self.predicates[id(node)] = pred
+        self.presence_trackers.extend([t, pred])
+        node.visible = X.where(X.logical_and(pred.read("value", 0) > 0.5, t.read("value", 0) > 0.5), 1.0, 0.0)
+        return t, "value", (1.0, 0.0), (0.0, 0.0)
+
+    def write_presence(self, target: tuple, evs: list, removed: bool) -> None:
+        """The node's writes of presence (`presence_target`): merged where the tree puts
+        them at one instant (what ends there before what begins), each a step, an
+        introduction a span of its frame where the node is also removed."""
+        node, prop, on, off = target
+        value = {1.0: on, 0.0: off}
+
+        def v(x):
+            return value[x] if len(on) > 1 else value[x][0]
+
+        merged: dict[tuple, _Event] = {}
+        for ev in sorted(evs, key=lambda e: (e.which == "start", e.order)):
+            key = self.canonical(ev)
+            merged[key] = ev
+        f = self.core.frame
+        for key, ev in merged.items():
+            self.current = ev.item
+            point = ev.interval.start if ev.which == "start" else ev.interval.end
+            # an introduction where the node is also removed holds its own frame: a removal
+            # at that instant (a step) comes before it, one at the next frame after it, and
+            # two introductions at different frames never share one
+            length = T.Flicks(f) if ev.span and removed and ev.value == 1.0 else 0
+            step = self.core.beat(length, label="presence", site=ev.item.site)
+            self.core.constrain(point, step.start, lo=0, hi=0, label="presence", site=ev.item.site)
+            node.tween(prop, start=v(ev.value), to=v(ev.value), during=step, site=ev.item.site)
+        self.current = None
+
+    def canonical(self, ev: _Event) -> tuple:
+        """An instant the tree places `ev` at, named so that events the tree puts at one
+        instant share it: a start follows its chain back (a Sequential child starts where
+        the one before it ends, a Parallel child with its group) to a pin, named by its
+        anchor and offset. Introductions the tree cannot place at one instant (two pins
+        to different anchors that the solve puts together) stay two steps, each writing
+        the same constant."""
+        iv, which = ev.interval, ev.which
+        if which == "start":
+            item = self.item_of.get(id(iv))
+            while item is not None and item._at is None:
+                place = self.places.get(id(item))
+                if place is None or place.parent is None:
+                    break
+                parent = place.parent
+                if isinstance(parent, Sequential) and place.index > 0:
+                    prev = parent.items[place.index - 1]
+                    if prev._until is None and id(prev) in self.intervals and not _is_group(prev):
+                        return ("end", id(self.intervals[id(prev)]))
+                    break
+                if isinstance(parent, (Sequential, Parallel)) and id(parent) in self.intervals:
+                    item = parent
+                    iv = self.intervals[id(parent)]
+                    continue
+                break
+            if item is not None and item._at is not None:  # pinned: one instant per anchor and offset
+                return ("pin", *self.anchor_key(item._at, item.site))
+        return (which, id(iv))
+
+    def paint_order(self, slots: dict, after: dict) -> None:
+        root = self.core.root
+        first = [c for c in root.children if id(c) in self.present]
+        kept = {id(c) for c in first}
+        late = [c for c in root.children if id(c) not in kept]
+        late.sort(key=lambda c: slots.get(id(c), (self.order + 1, 0)))
+        on_root = {id(c) for c in root.children}
+        # a morph's target takes its source's slot whichever the tree visits first: the
+        # others in order, then each target after its source (a chain after its own source)
+        targets = [c for c in late if after.get(id(c)) is not None and id(after[id(c)]) in on_root]
+        order = list(first) + [c for c in late if not any(c is t for t in targets)]
+        while targets:
+            ready = [t for t in targets if any(x is after[id(t)] for x in order)]
+            if not ready:  # sources that wait on one another: none is anchored, so in slot order
+                order.extend(targets)
+                break
+            for t in ready:
+                src = after[id(t)]
+                order.insert(next(i for i, x in enumerate(order) if x is src) + 1, t)
+            targets = [t for t in targets if not any(t is r for r in ready)]
+        fg = self.foreground()
+        root.children[:] = [c for c in order if id(c) not in fg] + [c for c in order if id(c) in fg]
+
+    def foreground(self) -> set[int]:
+        """Ids of the top nodes of the scene's foreground mobjects (Manim's: painted above
+        the rest of their z_index, whatever is added or introduced later)."""
+        from palladion.mobject.handle import family_nodes
+
+        out = set()
+        for n in family_nodes(self.s.foreground_mobjects, "Scene.add_foreground_mobjects"):
+            while n.parent is not None and n.parent is not self.core.root:
+                n = n.parent
+            out.add(id(n))
+        return out
+
+    def never_on_screen(self) -> None:
+        from palladion.core import Tracker
+
+        for node, item in self.touched.values():
+            if isinstance(node, Tracker):
+                continue  # no presence: put on the scene with what reads it (`trackers`)
+            top = node
+            while top.parent is not None:
+                top = top.parent
+            if top is not self.core.root:
+                raise ValueError(f"{type(item).__name__} acts on {_name(node)}, which is never on screen: add it with "
+                                 "scene.add, or introduce it first (FadeIn, ...)")
+
+    def trackers(self) -> None:
+        """Puts on the scene every value tracker the scene reads or animates that is not on
+        it: a tracker has no geometry and no presence, and a read names a node of the scene."""
+        from palladion.core import Tracker
+
+        reads = _reads_in_scene(self.core.root, self.extra_exprs)
+        stack = [r.node for r in reads] + [n for n, _ in self.touched.values()]
+        seen = set()
+        while stack:
+            n = stack.pop()
+            if id(n) in seen or not isinstance(n, Tracker):
+                continue
+            seen.add(id(n))
+            top = n
+            while top.parent is not None:
+                top = top.parent
+            if top is not self.core.root:
+                if top.parent is None and top.type_name == "Scene":
+                    raise ValueError(f"this scene reads tracker {n.key or n.type_name!r}, which is on another scene: "
+                                     "a scene reads only its own trackers; make one for this scene (or set its "
+                                     "value from the other's before the timeline)")
+                self.core.root.add(top)
+                stack.extend(r.node for r in _reads_in_scene(top, ()))
+
+
+def _own_presence(g: AnimationGroup) -> frozenset:
+    """The presence methods a group overrides: what it adds beyond its members'."""
+    return frozenset(k for k in ("introduces", "introduces_at_end", "removes", "places")
+                     if getattr(type(g), k) is not getattr(AnimationGroup, k))
+
+
+def _is_group(item: Item) -> bool:
+    return isinstance(item, (Sequential, Parallel, Succession)) or (
+        isinstance(item, AnimationGroup) and bool(item._successions()))
+
+
+def _authored_visible(node: Node):
+    """The `visible` an author gave the node (a number or an expression), unset as 1."""
+    v = node.base("visible")
+    from palladion import expr as X
+
+    if isinstance(v, X.Expr):
+        return v.value if v.op == X.Op.Const else v
+    return float(v)
+
+
+def _subtree(n: Node) -> list[Node]:
+    out, stack = [], [n]
+    while stack:
+        x = stack.pop()
+        out.append(x)
+        stack.extend(x.children)
+    return out
+
+
+def _reads_in_scene(root: Node, extra) -> list:
+    """The read targets of every expression held by the nodes under `root` (their
+    authored properties and geometry) and of `extra`."""
+    from palladion.core.nodes import Prop
+    from palladion.expr import Expr
+    from palladion.ir.schema_fb import ExprOp
+
+    exprs = list(extra)
+    for n in _subtree(root):
+        for name in dir(type(n)):
+            if isinstance(getattr(type(n), name, None), Prop):
+                v = n.base(name)
+                exprs.extend(x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr))
+        for attr in ("points", "components"):
+            v = getattr(n, attr, None)
+            if isinstance(v, tuple):
+                exprs.extend(x for x in v if isinstance(x, Expr))
+    out, seen, stack = [], set(), exprs
+    while stack:
+        e = stack.pop()
+        if id(e) in seen:
+            continue
+        seen.add(id(e))
+        if e.op == ExprOp.Read:
+            out.append(e.owner)
+        stack.extend(e.args)
+    return out

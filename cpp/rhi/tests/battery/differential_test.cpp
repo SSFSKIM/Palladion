@@ -6,7 +6,8 @@
 // draw, the vertex stage, vertex fetch, the fragment stage and a resource table; copy-queue encoders; hand-off,
 // take-back and re-import; up to three submissions in flight and waits on them), run under derived synchronisation and
 // in oracle mode, every read's capture compared. Writers spin before they write, so a reader that does not wait finds
-// the old contents.
+// the old contents. The recordings write no timestamps: a timestamp orders all of its queue's later work after all of
+// its earlier work (rhi.h), which would hide the holes the generator exists to find (it hid the late upload on Metal).
 //
 // A fixed seed set runs in the battery; PALLADION_DIFFERENTIAL_SEEDS and PALLADION_DIFFERENTIAL_FIRST_SEED widen it
 // (the rhi-fuzz job). Each SyncMode::Mutation* reinstates one known hole of the derivation, and the fixed seeds must
@@ -553,7 +554,6 @@ struct Outcome {
     std::vector<uint32_t> words;
     std::vector<int> from;
     bool complete = false;  // every output was read back
-    uint64_t gpuNs = 0;     // main-queue encoders, first to last timestamp, summed (0 without timestamps)
 };
 
 // A test-only pause after every submit (ms), to show that a witness does not lean on host timing.
@@ -727,10 +727,9 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed, mutants::Trace* tr = 
     }
 
     std::vector<SubmitSerial> serials;
-    std::vector<std::pair<SubmitSerial, bool>> timed;  // (serial, has timestamps)
     CommandEncoder* enc = nullptr;
     bool copyEncoder = false;
-    const bool timestamps = d.caps().timestamps;
+    // No timestamps (the file's header comment).
     const uint32_t pause = pauseAfterSubmit();
     for (size_t i = 0; i < script.size(); ++i) {
         const Step& st = script[i];
@@ -806,12 +805,9 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed, mutants::Trace* tr = 
                     d.wait(serials[serials.size() - 3]);
                 copyEncoder = st.op == Op::BeginCopy;
                 enc = d.beginCommands(copyEncoder ? Queue::Copy : Queue::Main);
-                if (timestamps && !copyEncoder) enc->writeTimestamp();
                 break;
             case Op::Submit:
-                if (timestamps && !copyEncoder) enc->writeTimestamp();
                 serials.push_back(d.submit(enc));
-                timed.push_back({serials.back(), timestamps && !copyEncoder});
                 enc = nullptr;
                 if (pause) std::this_thread::sleep_for(std::chrono::milliseconds(pause));
                 break;
@@ -1058,10 +1054,6 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed, mutants::Trace* tr = 
         out.words.insert(out.words.end(), w + g * kWords, w + (g + finals) * kWords);
         out.from.insert(out.from.end(), finals, -1);
     }
-    for (auto [serial, has] : timed) {
-        uint64_t ns[2] = {};
-        if (has && d.readTimestamps(serial, ns)) out.gpuNs += ns[1] - ns[0];
-    }
     for (auto it = cleanup.rbegin(); it != cleanup.rend(); ++it) (*it)();
     return out;
 }
@@ -1231,12 +1223,10 @@ TEST_F(Differential, FixedSeedsGiveTheOraclesResults) {
     ASSERT_TRUE(queue.empty()) << queue;
     Rig rig(*dd);
     ASSERT_TRUE(rig.ok());
-    uint64_t gpuNs = 0;
     for (uint32_t k = 0; k < win.count; ++k) {
         const uint32_t seed = win.first + k;
         const Script script = generate(seed);
         const Outcome got = run(rig, script, seed);
-        gpuNs += got.gpuNs;
         const uint32_t deviceErrors = dd->errorCount();  // drains the command buffers' feedback too
         const Outcome want = oracleOutcome(seed);
         ASSERT_TRUE(want.complete) << "the oracle ran nothing, seed " << seed;
@@ -1258,7 +1248,6 @@ TEST_F(Differential, FixedSeedsGiveTheOraclesResults) {
     recordObservation("differential.layout-transitions", std::to_string(k.layoutTransitions));
     recordObservation("differential.layout-barriers", std::to_string(k.layoutBarriers));
     recordObservation("differential.queue-waits", std::to_string(k.queueWaits));
-    if (gpuNs) recordGpuTime("differential", gpuNs);
 }
 
 std::string firstOf(const std::vector<std::string>& v) { return v.empty() ? "" : v.front().substr(0, 300); }

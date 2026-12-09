@@ -61,8 +61,8 @@ FAMILY_CHILD = {
     ("methods", "tracker"): "V3-M3",
     ("methods", "layers"): "V3-M3",  # paint order by z_index, then by introduction: M3's paint slots
     ("methods", "scene-tree"): "V3",
-    ("methods", "sections"): "V3-M3",
-    ("methods", "sound"): "V3-M3",
+    ("methods", "sections"): "V3-marks",
+    ("methods", "sound"): "V3-marks",
     ("methods", "anim"): "V3-M3",
     ("methods", "camera2d"): "V7",
     ("methods", "background"): "V7",
@@ -71,8 +71,8 @@ FAMILY_CHILD = {
     ("cameras", "MovingCamera: auto-zoom"): "V7",
     ("scenes", "Scene: tree"): "V3",
     ("scenes", "Scene: layers"): "V3-M3",
-    ("scenes", "Scene: marks"): "V3-M3",
-    ("scenes", "Scene: sound"): "V3-M3",
+    ("scenes", "Scene: marks"): "V3-marks",  # sections, sounds, subcaptions: marks and assets M3 did not build
+    ("scenes", "Scene: sound"): "V3-marks",
     ("scenes", "VectorScene: vectors"): "V7",
     ("scenes", "LinearTransformationScene: transforms"): "V7",
     ("animate", "animate-place"): "V3-M3",
@@ -93,7 +93,7 @@ FAMILY_CHILD = {
     ("names", "paths"): "V5",
     ("names", "labels-debug"): "V6",
     ("names", "det-text"): "V6",
-    ("names", "sections-types"): "V3-M3",
+    ("names", "sections-types"): "V3-marks",
 }
 
 # A name whose child is not its family's (or its receiver class's).
@@ -109,6 +109,24 @@ NAME_CHILD = {
     "always": "V3-M3",
     # Graph layouts are V8's (the layout functions under V9's rows).
     "change_layout": "V8",
+}
+
+# A row whose child is not its name's or its receiver's: (receiver, name) -> (child, reason).
+ROW_CHILD = {
+    # `.animate`'s rows that M3's lowering does not build (review of M3, 2026-12-07).
+    ("animate", "apply_function"): ("V5", "a pointwise map under `.animate` is a warp (AD8), V5's"),
+    ("animate", "apply_complex_function"): ("V5", "a pointwise map under `.animate` is a warp (AD8), V5's"),
+    ("animate", "put_start_and_end_on"): ("V5", "it reads a path's start and end points at the start, which the "
+                                                "engine does not capture: V5's animation of a line's ends"),
+    ("animate", "set_angle"): ("V4", "a method of Line, V4's"),
+    ("animate", "set_color_by_tex"): ("V6", "a method of MathTex's parts, V6's"),
+    ("animate", "set_opacity_by_tex"): ("V6", "a method of MathTex's parts, V6's"),
+    ("animate", "set_stroke_width"): ("C2+C5", "the method's own row is C2+C5's (OpenGL's stroke)"),
+    ("animate", "change_bar_values"): ("V9", "a method of BarChart, V9's"),
+    ("animate", "add_edges"): ("V9", "a method of Graph, V9's"),
+    ("Animation", "path_arc"): ("V5", "a Transform's path, V5's"),
+    ("Animation", "path_func"): ("V5", "a Transform's path, V5's"),
+    ("Animation", "starting_mobject"): ("V5", "the copy a Transform interpolates from, V5's"),
 }
 
 # Camera and scene classes, which have no families: their child, and where their own

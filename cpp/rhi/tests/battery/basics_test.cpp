@@ -353,11 +353,17 @@ TEST_F(Basics, SubmitDoesNotBlockAndCompletionIsNotifiedInOrder) {
     const SubmitSerial s1 = dev().submit(enc);
     const auto submitTime = std::chrono::steady_clock::now() - before;
     const bool doneAtReturn = dev().completed(s1);
-    dev().notifyCompleted(s1, [&] { note(1); });
+    dev().notifyCompleted(s1, [&](SubmitOutcome o) {
+        EXPECT_EQ(o, SubmitOutcome::Completed);
+        note(1);
+    });
     enc = dev().beginCommands();
     enc->clearBuffer(values, 4, 4);
     const SubmitSerial s2 = dev().submit(enc);
-    dev().notifyCompleted(s2, [&] { note(2); });
+    dev().notifyCompleted(s2, [&](SubmitOutcome o) {
+        EXPECT_EQ(o, SubmitOutcome::Completed);
+        note(2);
+    });
     EXPECT_GT(s2, s1);
     dev().wait(s2);
     const double busyMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - before).count();

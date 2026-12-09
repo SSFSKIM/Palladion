@@ -12,6 +12,13 @@
 //   frame entry point (palladion/render/frame/frame.h), which renders 2D-only and Tier-1
 //   frames alike (FD9: one composite).
 //
+// The Tier-1 half (K9.b) is the same path: a snapshot's Tier-1 section (lit draws of meshes and
+// of ExprIR surfaces as kernel geometry, in-world cards, lights, the view) goes to the entry
+// point as it is, and resources() serves what it names: the package's meshes and paths, and the
+// ExprGraph kernels the evaluator derived. The preset fixes the rest: `tier1.transparency`
+// (`abuf_px_cs`, or `tile` on Metal) and the expression evaluator (`tape` in `preview`, `kernel`
+// in `master-1080p` and `master-4k`), both in its key.
+//
 // render_frames joins the two for a list of frames, with the delegate's frames in flight,
 // and reuses a frame whose frame key equals the one rendered before it (FD6: a static
 // interval is a run of equal frame keys, rendered once).
@@ -63,15 +70,11 @@ std::optional<rhi::ResolvedPreset> resolve_builtin(std::string_view name, const 
 /// is a fixed, domain-tagged value that says so.
 ir::Hash shader_pack_hash();
 
-/// The colour configuration hash of FD6's render epoch, provisionally: the names and
-/// definitions of K6's view transforms (which name the OpenColorIO version, config and view),
-/// standing in for K6.b's colour_configuration_hash() until that is on trunk.
-ir::Hash colour_config_hash();
-
 ir::DeviceFingerprint fingerprint(const rhi::Caps& device);
 
 /// FD6's render epoch for frames this process's delegate renders on `device`, where
-/// `engine_build_id` is the image of the process that renders (palladiond's, or a tool's own).
+/// `engine_build_id` is the image of the process that renders (palladiond's, or a tool's own);
+/// its colour configuration is K6.b's frame::colour_configuration_hash().
 ir::Hash render_epoch(const ir::Hash& engine_build_id, const rhi::Caps& device);
 
 // ------------------------------------------------------------------ the package side

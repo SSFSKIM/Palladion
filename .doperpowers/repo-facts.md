@@ -79,7 +79,7 @@ requirements and never relaxes a plan.
   - `PALLADION_BUILD_EPOCH` in `cmake/Palladion.cmake`, when raised, makes every build directory
     recompile everything on its next build and makes older cache entries miss. Nobody needs to
     delete build directories by hand.
-- Linux builds and CPU tests run off this Mac, on the CPU build machine or the L4:
+- Linux builds and CPU tests run off this Mac, on the CPU build machine (`palladion-cpu`) or the L4:
   `tools/on l4 '<command line>'` (`tools/on` takes a host or any ssh alias). It syncs this
   worktree to `~/c1/<worktree>/` there and runs the line inside `tools/env`. The same
   works for `tools/on mini` (the Metal Mac).
@@ -120,9 +120,16 @@ requirements and never relaxes a plan.
     more nodes on the mini, or when the gate's own process on a node dies of an exception or a
     signal; a job that fails or times out leaves it. A killed run's line expires on its own.
     The gate never reads `ci-quiet.d`.
+  - A timed node there starts only after the run's line has been up 90 s. It then waits
+    while another project's CI job runs (`foreign_job` in `ci/hosts.toml`), up to
+    `foreign_wait_min` (45). Past that it fails and nothing is measured. The wait is shown
+    on the console and recorded as `foreign_wait_s` in the node's `status.json`.
   - A by-hand run on the mini (`tools/on mini …`) waits for no quiet line either. It is not
-    announced, so the other projects' CI may run beside it. Run anything longer than a few
-    minutes, and anything timed, as a gate job.
+    announced, so the other projects' CI may run beside it. On the mini, run anything timed
+    or longer than a few minutes as a gate job, or under
+    `tools/gate hold mac [--timed] [--timeout MIN] -- '<command>'`. That command takes the
+    mini's slot, writes and removes the run's line, and with `--timed` applies the 90 s and
+    the foreign-job wait. Nobody writes the drop-in by hand.
   - Never write `~/.local/state/ci-quiet`. Leave the other project's processes and app on the
     mini alone.
   - The measurement lock and the mini's one gate slot are unchanged.
@@ -195,5 +202,5 @@ requirements and never relaxes a plan.
 - No session approves a fork's workflow run. A fork controls its own copy of the
   workflow, and an approval gives it the hosted runners' compute.
 - Nothing the gate posts, and nothing a workflow prints or uploads, carries a machine's
-  hostname or address (beyond the aliases `mini` and `palladion-l4`), a token, an account
+  hostname or address (beyond the aliases `mini`, `palladion-l4`, `l40s` and `palladion-cpu`), a token, an account
   identifier or the environment.

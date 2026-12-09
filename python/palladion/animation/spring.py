@@ -8,9 +8,9 @@ subject is on screen already (`scene.add`, or an animation that introduces it).
 It springs one node's translation, the handle's own (`mobject.node`). A spring of a
 collection, or of a handle whose members have nodes of their own, moves every member
 by one shared displacement so that the centre arrives at the target (AD2: one
-about-point for all); that is not available yet (V5 builds it), and both are refused,
-at the author's line and again when the scene is compiled, since a family is live
-and may have gained members since.
+about-point for all); that is not available yet (V5 builds it), and both are refused
+when the scene is compiled, at the spring's line (a family is live, so it is walked
+then, not when the spring is written).
 """
 
 from __future__ import annotations
@@ -22,7 +22,6 @@ from palladion.timeline.animation import Animation
 class SpringTo(Animation):
     def __init__(self, mobject, target, *, stiffness: float, damping: float, mass: float = 1.0,
                  run_time=(1.0, None), key: str | None = None):
-        _one_node(mobject)
         super().__init__(mobject, run_time=run_time, key=key)
         target = tuple(target)
         if len(target) == 2:

@@ -1,0 +1,432 @@
+"""`DecimalNumber`, `Integer` and `Variable` (C3 AD3, AD9, AD10; V6 M2).
+
+Ported from `manim/mobject/text/numbers.py` of Manim CE 0.20.1 (MIT, licence in
+MANIM-LICENSE.txt beside this file): the signatures, the formatting options and the
+arrangement (`arrangement.py`), with the digits computed by `digits.py`.
+
+**A constant number** is one equation node whose source is its string, a glyph node
+per character (each in its own group, so its own item), each translated from where
+the build set it to where Manim's arrangement puts its ink box: Manim arranges ink
+boxes with its own buff and aligns bottoms, which is not where a typesetter sets
+digits, so a number is never one whole node. Its members are its characters (the
+ellipsis and the unit one member each, `unit_sign` the unit), as Manim's are.
+`set_value(number)` rebuilds the characters under the same node and keeps the critical
+point of `edge_to_fix` where it was; as in Manim, what was added to the number is
+dropped, and the new glyphs take the number's own paint.
+
+**A number given an expression** (a tracker's value, time, a runtime input, any F64
+`Expr`) shows the value at every frame (`following.py`); that waits for the glyph
+choice member of `AD9` and `K1.g`, and until both are on trunk the constructor and
+`set_value` raise saying so, at the author's line.
+
+Named differences from Manim 0.20.1:
+- a number keeps its turn and stretch across value changes: the new value is laid out
+  in the number's own coordinates, where Manim rebuilds it upright and sizes it by
+  its height;
+- `value_range=(lo, hi)` declares what a number that follows a value can show
+  (default |v| < 10^6, negatives included); outside it, the number shows a comparison
+  sign with all nines, or with the smallest value (`digits.py`). A constant shows its
+  own digits, up to 15 with the decimal places;
+- `mob_class` other than `MathTex` (Manim's `Text` digits), complex values and NaN or
+  infinite values are not available, nor is `set_value` on a number made with
+  `include_background_rectangle` (Manim makes the new rectangle in the same rebuild,
+  which here would join its one change of the tree). The constructor option is Manim's,
+  quirk included: its constructor paints the family after adding the rectangle, so the
+  rectangle takes the number's paint (white and opaque by default).
+
+Recorded and not fixed (review of M2):
+- after a character is moved (`d[2].shift(UP)`), Manim's `set_value` reads a larger
+  font size off the enlarged family and sets the new value larger; here the new value
+  keeps the size the number has;
+- an `np.float32` value has its sign decided in binary64, where Manim rounds in
+  float32 (`np.float32(-0.05)` at one place: "0.1" there, "-0.1" here);
+- an expression-valued offset given to a character is lost by `set_value`, which reads
+  the family's constant points;
+- the edge `set_value` keeps is kept in x and y, not in depth: with a member added
+  toward the camera, Manim keeps the edge at that depth, and here it is at 0;
+- a selection that is not one of an equation's parts, copied or unpickled alongside its
+  equation, does not take the copy's later whole-equation paint on its own reported
+  record, as the original's selections take the original's (the copied glyphs it
+  selects are painted);
+- a `set_value` reached again from inside its own rebuild (a subclass's `_place`
+  calling it) breaks the rebuild's guard; no author's code reaches it.
+"""
+
+from __future__ import annotations
+
+import math
+import numbers
+
+import numpy as np
+
+from palladion.expr import Expr, Type, call_site
+from palladion.mobject.collection import VGroup
+from palladion.mobject.frame import frame_of
+from palladion.mobject.handle import is_taken
+from palladion.theme.constants import DEFAULT_FONT_SIZE, LEFT, RIGHT
+
+from .arrangement import GLYPHS, lay_out
+from .digits import MAX_DIGITS, NUMBERS, NumberFormat, check_range, digits_needed, slots_for_range
+from .following import CHOICE, TEXT, group
+from .mathtex import MathTex, SingleStringMathTex, _part_finder, _restore, _snapshot
+from .parts import TexSelection
+from .source import Source
+
+_NAN_BOX = (math.nan, math.nan)
+
+
+def _constant(value):
+    """The number a value is, or None for an expression that varies (time, a runtime
+    input, a read, a parameter). A value is a real number (Python's or NumPy's) or a
+    numeric expression; anything else is refused by name."""
+    if isinstance(value, Expr):
+        if value.type != Type.F64:
+            raise TypeError(f"a number shows a numeric value, not a boolean expression ({value!r}): give "
+                            "where(condition, a, b)")
+        if value.has_time or value.has_runtime_input or value.has_param or value.has_loop:
+            return None
+        return float(value)
+    if isinstance(value, (complex, np.complexfloating)):
+        raise NotImplementedError("a complex DecimalNumber (two digit fields and i) is not available yet")
+    if not isinstance(value, (numbers.Real, np.integer, np.floating, np.bool_)):
+        raise TypeError(f"a number shows a real number or a numeric expression, not a {type(value).__name__} "
+                        f"({value!r})")
+    return float(value)
+
+
+def _text(p) -> str:
+    """The TeX of a shown glyph (`arrangement.Placed`)."""
+    if p.role == "digit":
+        return str(int(p.state))
+    if p.role in ("sign", "mark"):
+        return TEXT[p.role, p.state]
+    return TEXT[p.role]
+
+
+class DecimalNumber(SingleStringMathTex):
+    """Manim's `DecimalNumber`: a number shown with `num_decimal_places` places. One made
+    with `include_background_rectangle=True` refuses `set_value`: make a new number instead."""
+
+    _PARTS = True
+
+    def __init__(self, number: float = 0, num_decimal_places: int = 2, mob_class=MathTex, include_sign: bool = False,
+                 group_with_commas: bool = True, digit_buff_per_font_unit: float = 0.001, show_ellipsis: bool = False,
+                 unit: str | None = None, unit_buff_per_font_unit: float = 0,
+                 include_background_rectangle: bool = False, edge_to_fix=LEFT, font_size: float = DEFAULT_FONT_SIZE,
+                 stroke_width: float = 0, fill_opacity: float = 1.0, *, value_range=None, **kwargs):
+        if mob_class not in (MathTex, SingleStringMathTex):
+            raise NotImplementedError(f"DecimalNumber(mob_class={getattr(mob_class, '__name__', mob_class)}): digits "
+                                      "set as text are not available yet; the digits are MathTex")
+        self.num_decimal_places = num_decimal_places
+        self.mob_class = mob_class
+        self.include_sign = include_sign
+        self.group_with_commas = group_with_commas
+        self.digit_buff_per_font_unit = digit_buff_per_font_unit
+        self.show_ellipsis = show_ellipsis
+        self.unit = unit
+        self.unit_buff_per_font_unit = unit_buff_per_font_unit
+        self.include_background_rectangle = include_background_rectangle
+        self.edge_to_fix = edge_to_fix
+        self.value_range = check_range(value_range)  # its slots are computed only for a value that follows
+        self._font_size = font_size
+        number, value = self._value_of(number)
+        self.number = number
+        shown = self._shown(value)
+        self._setup([group(t) for _, t in shown], "", None, font_size=font_size, stroke_width=stroke_width,
+                    fill_opacity=fill_opacity, **kwargs)
+        self._waive_centring()  # the glyphs are placed where Manim's constructor puts them
+        self._place(value, shown, None)
+        if include_background_rectangle:
+            self.add_background_rectangle()
+            # Manim's constructor then paints its whole family (`init_colors`), the rectangle
+            # included: in the pinned release the rectangle takes the number's paint (white,
+            # opaque by default), kept as Manim does it.
+            rect = self.background_rectangle
+            rect.set_fill(self.get_fill_color(), self.get_fill_opacity(), family=False)
+            rect.set_stroke(self.get_stroke_color(), self.get_stroke_width(), self.get_stroke_opacity(), family=False)
+
+    # -- the value ----------------------------------------------------------------------------
+    def _format(self, int_slots: int, negatives: bool, unit: bool = True) -> NumberFormat:
+        return NumberFormat(places=self.num_decimal_places, int_slots=int_slots, negatives=negatives,
+                            include_sign=self.include_sign, group_with_commas=self.group_with_commas,
+                            show_ellipsis=self.show_ellipsis, unit=self.unit if unit else None)
+
+    def _value_of(self, number) -> tuple:
+        """`(number, value)`: what the number holds (as given; a constant expression
+        folded to its number, root I1's concrete read) and the float it shows. An
+        expression that varies goes to the following form's encoding, which raises until
+        it can be emitted."""
+        value = _constant(number)
+        if value is None:
+            CHOICE.emit(self, number, self._format(*slots_for_range(self.value_range, self.num_decimal_places)))
+        if not math.isfinite(value):
+            raise ValueError(f"{type(self).__name__} shows a finite number, not {value!r}")
+        return (value if isinstance(number, Expr) else number), value
+
+    def _constant_format(self, value: float, unit: bool = True) -> NumberFormat:
+        places = self.num_decimal_places
+        need = digits_needed(value, places)
+        if need + places > MAX_DIGITS:
+            raise ValueError(f"{value!r} at {places} decimal places is {need + places} digits; a number shows at most "
+                             f"{MAX_DIGITS}, where its digits are exact")
+        return self._format(need, True, unit)
+
+    def _buffs(self) -> tuple[float, float]:
+        """Manim's: the digits' buff and the unit's gap, at the font size it was made at."""
+        f = self._font_size
+        return self.digit_buff_per_font_unit * f, (self.unit_buff_per_font_unit + self.digit_buff_per_font_unit) * f
+
+    def _shown(self, value: float) -> list[tuple[str, str]]:
+        """Each glyph Manim makes for `value`, in order, as its role and its TeX: each
+        shown character, the ellipsis, the unit."""
+        layout = lay_out(NUMBERS, value, self._constant_format(value), dict.fromkeys(GLYPHS, (0.0, 0.0)), buff=0.0)
+        return [(p.role, self.unit if p.role == "unit" else _text(p)) for p in layout.placed if p.shown]
+
+    def _place(self, value: float, shown: list[tuple[str, str]], anchor, *, foreign: bool = True) -> None:
+        """Declares the glyphs and moves each character's ink box to where Manim's
+        arrangement puts it: at the origin (`anchor` None) or with the critical point
+        of `edge_to_fix` at `anchor`, in the number's own coordinates. A unit with no ink
+        (`unit=""`, a space) takes no place, as in Manim, where it has no points. What
+        can fail (the provider, a character's paint, one drawn with no ink) fails before
+        the glyphs are settled into the tree; `foreign=False` drops what was added (`set_value`)."""
+        plans: list = []
+
+        def prepare() -> None:  # on the new parts, before they are in the tree
+            for part, (_, text) in zip(self._parts, shown, strict=True):
+                part.tex_string = text
+                # Manim's characters are mobjects its init_colors paints (unlike an equation's parts): a
+                # character's own paint is the number's, after the constructor and after set_value.
+                part.match_style(self, family=False)
+            plans.append(self._arrange(value, shown, anchor))
+
+        self._declare(foreign=foreign, before_members=prepare)
+        for part, offset in plans[0]:
+            for g in part.submobjects:
+                frame_of(g).edit(np.identity(3), None, offset)
+        self.unit_sign = self._parts[-1] if self.unit is not None else None
+        _, _, b, t = self._own_box()
+        self._initial_height = t - b  # Manim's `initial_height`, taken when the characters are arranged
+
+    @property
+    def font_size(self) -> float:
+        """Manim's `DecimalNumber.font_size`: the size it was made at times its height now
+        over its height when its characters were last arranged (at construction and at
+        each `set_value`, whose font-size setter then keeps the old size, as Manim's
+        does); setting it scales about the centre."""
+        if self._initial_height == 0:
+            raise ValueError(f"{type(self).__name__} has no height, so it has no font size to read (Manim divides "
+                             "by its height when made)")
+        return self._font_size * float(self.height) / self._initial_height
+
+    @font_size.setter
+    def font_size(self, value) -> None:
+        if value <= 0:
+            raise ValueError("font_size must be greater than 0.")
+        self.scale(value / self.font_size)
+
+    def _arrange(self, value: float, shown: list[tuple[str, str]], anchor) -> list:
+        """Each drawn character and the offset that moves its ink box where Manim's
+        arrangement puts it; reads the glyphs, changes nothing."""
+        em = self.node.style.font_size
+        inks = []
+        for part, (role, text) in zip(self._parts, shown, strict=True):
+            boxes = [g.item.ink for g in part.submobjects if g.item.ink is not None]
+            if not boxes and role != "unit":
+                raise ValueError(f"{type(self).__name__}: the typesetter drew nothing for {text!r}")
+            inks.append((min(b[0] for b in boxes) * em, min(b[1] for b in boxes) * em,
+                         max(b[2] for b in boxes) * em, max(b[3] for b in boxes) * em) if boxes else None)
+        drawn = [(part, (role, text), ink) for part, (role, text), ink in zip(self._parts, shown, inks, strict=True)
+                 if ink is not None]
+        measured = dict.fromkeys(GLYPHS, _NAN_BOX)  # a glyph this value does not show is never measured
+        for _, (role, text), ink in drawn:
+            key = role if role in ("dots", "unit") else text
+            if math.isnan(measured[key][0]):
+                measured[key] = (ink[2] - ink[0], ink[3] - ink[1])
+        buff, gap = self._buffs()
+        fmt = self._constant_format(value, unit=self.unit is not None and inks[-1] is not None)
+        layout = lay_out(NUMBERS, value, fmt, measured, buff=buff, unit_gap=gap, anchor=anchor, edge=self.edge_to_fix)
+        placed = [p for p in layout.placed if p.shown]
+        return [(part, [p.x - ink[0], p.y - ink[1], 0.0]) for (part, _, ink), p in zip(drawn, placed, strict=True)]
+
+    def _own_box(self) -> tuple[float, float, float, float]:
+        """The box of its family as it stands, in its own coordinates: its glyphs and what
+        was added to it (Manim's `set_value` reads the whole family's edge)."""
+        groups = [g for gl in self._glyphs if gl.item.ink is not None for g in gl._local_groups()]
+        for h in self._foreign():  # what was added, drawn in its coordinates (`_read_member` less the map)
+            self._member_read(h)
+            if h._owns_members() and not h.RIGID:
+                groups += h._drawn_groups(True)
+            elif h._carries():
+                groups += h._point_groups(True)
+        pts = np.vstack([a for a, _ in groups]).astype(float)
+        return float(pts[:, 0].min()), float(pts[:, 0].max()), float(pts[:, 1].min()), float(pts[:, 1].max())
+
+    def _describe(self) -> str:
+        return repr(self.number)
+
+    def set_value(self, number):
+        """Shows `number` from now on, keeping the critical point of `edge_to_fix`
+        where it is; the number keeps its size, turn and stretch. What was added to it is
+        dropped, as in Manim.
+
+        Its glyphs and parts are replaced, so nothing else may hold one of them: a group,
+        an owner or another equation holding an old glyph or part (`VGroup(d[0])`,
+        `InWorld(d, d[0][0])`) is refused before anything changes; take it out first. A
+        selection by TeX or by term is not replaced: wherever it is held, it selects
+        again in the new value (and holds nothing where the new value has no match), and
+        a list already taken from its `submobjects` holds what it selects.
+
+        Everything that can fail is checked before its one change of the tree, on the
+        new parts while they are detached; the change of the tree is then made at once.
+        Only that change can still refuse (an owner above it, or the conversion of what
+        was added as it leaves), and then the number is put back as it was."""
+        # Refused first, by what is true today: once the timeline has taken the number, or
+        # a part, glyph or selection of it, a new value would show from the first frame,
+        # and a value that changes on the timeline is a following number, not built yet.
+        taken = next((h for h in (self, *self._companions(), *(self._glyphs or ())) if is_taken(h)), None)
+        if taken is not None:
+            raise NotImplementedError(
+                f"{type(self).__name__} showing {self._describe()}: its value is set after the timeline took "
+                f"{'it' if taken is self else repr(taken)}, which would show the new value from the first frame; a "
+                "number whose value changes on the timeline (ChangingDecimal, ChangeDecimalToValue, "
+                "`.animate.set_value`) is not built yet: set its value before the timeline names it, or show a "
+                "second number and fade from one to the other")
+        # What was added to the number is dropped with the old characters: not one the
+        # timeline has taken, which would then never be on screen. Each handle answers for
+        # what is taken with it (an added equation's parts, declared or not).
+        dropped = next((h for a in self._submobjects if not self._is_own(a) for m in a.get_family()
+                        for h in (m, *m._taken_with()) if is_taken(h)), None)
+        if dropped is not None:
+            raise ValueError(
+                f"{type(self).__name__} showing {self._describe()}: set_value drops what was added to the number, "
+                f"as Manim's does, and the timeline has taken {dropped!r}: set the value before the timeline names "
+                "it, or keep it beside the number in a VGroup")
+        # Manim makes a new rectangle around the new characters in the same rebuild, which
+        # here would have to join the one change of the tree (not built yet).
+        if self.include_background_rectangle:
+            raise NotImplementedError(f"{type(self).__name__}.set_value with include_background_rectangle: the new "
+                                      "rectangle around the new characters is not built yet; make a new number instead")
+        number, value = self._value_of(number)
+        self._refuse_other_holders()
+        l, r, b, t = self._own_box()
+        e = self.edge_to_fix
+        anchor = (l if e[0] < 0 else r if e[0] > 0 else (l + r) / 2, b if e[1] < 0 else t if e[1] > 0 else (b + t) / 2)
+        self._check_source()
+        shown = self._shown(value)
+        parts = [group(t) for _, t in shown]
+        saved = _snapshot(self)  # the handle and its node, for a refusal of the change of the tree itself
+        old = self._revision
+        try:
+            with self._rebuilding():  # its glyphs are replaced as a set, the one route by which they leave
+                self._revision = old + 1
+                self.number = number
+                self._source = Source(parts, "")
+                self.node.source = self._source.source
+                self.__dict__.pop("_ink", None)
+                self._structure, self._glyphs = None, None
+                replaced = self._parts
+                self._parts = [TexSelection(self, _part_finder(i), tex_string=s, what=f"part {i} {s!r}")
+                               for i, s in enumerate(parts)]
+                self.tex_strings = parts
+                self.tex_string = self._source.author
+                # What was added is dropped in the same settlement, as Manim rebuilds its family.
+                self._place(value, shown, anchor, foreign=False)
+        except BaseException:
+            _restore(saved)
+            self._fresh_revision(old, old + 2)
+            self._select_again()  # one that selected in the refused value selects in the restored one
+            raise
+        for part in replaced:
+            # It selects nothing any more: whatever still holds it (an attribute an animation's
+            # view copies) finds no member to read, and a read of it says it was replaced.
+            part.__dict__["_lazy"] = True
+        self._select_again()
+        return self
+
+    def _select_again(self) -> None:
+        """Every live selection by a query that last selected in another source resolves
+        in the source as it is now, so a list taken from its `submobjects` holds what it
+        selects. One current already is left alone (a query never read is not evaluated)."""
+        for ref in list(self._registry().refs.values()):
+            sel = ref()
+            if sel is not None and sel._requery is not None and sel.__dict__.get("_revision") != self._revision:
+                sel._submobjects
+
+    def _fresh_revision(self, old: int, fresh: int) -> None:
+        """A revision number is never reused: the restored source takes a fresh one, so a
+        selection that resolved during the refused change resolves again; a selection
+        current at `old` (its parts among them) is current at `fresh`."""
+        self._revision = fresh
+        for ref in list(self._registry().refs.values()):
+            sel = ref()
+            if sel is not None and sel.__dict__.get("_revision") == old:
+                sel.__dict__["_revision"] = fresh
+
+    def _refuse_other_holders(self) -> None:
+        """Refuses, before anything changes, a holder of one of its glyphs or parts other
+        than itself and its own selections: `set_value` replaces them all."""
+        what = f"{type(self).__name__} {self.tex_string!r}"
+        for h in [*(self._glyphs or ()), *self._parts]:
+            for ref in list(h._parents.values()):
+                p = ref()
+                if p is None or p is self or (isinstance(p, TexSelection) and p._equation is self):
+                    continue
+                if any(m is h for m in p._submobjects):
+                    raise ValueError(f"{what}: {h!r} is held by the {type(p).__name__}, and set_value replaces the "
+                                     f"number's glyphs and parts: take it out of the {type(p).__name__} first, then "
+                                     "set the value (a selection by TeX, select_tex, follows the new value)")
+
+    def get_value(self):
+        return self.number
+
+    def increment_value(self, delta_t: float = 1) -> None:
+        self.set_value(self.get_value() + delta_t)
+
+    def _get_num_string(self, number) -> str:
+        _, value = self._value_of(number)
+        layout = lay_out(NUMBERS, value, self._constant_format(value), dict.fromkeys(GLYPHS, (0.0, 0.0)), buff=0.0)
+        return "".join(_text(p) for p in layout.placed if p.shown and p.role not in ("dots", "unit"))
+
+
+class Integer(DecimalNumber):
+    """Manim's `Integer`: a `DecimalNumber` with no decimal places."""
+
+    def __init__(self, number: float = 0, num_decimal_places: int = 0, **kwargs):
+        super().__init__(number=number, num_decimal_places=num_decimal_places, **kwargs)
+
+    def get_value(self) -> int:
+        return int(np.round(super().get_value()))
+
+
+class Variable(VGroup):
+    """Manim's `Variable`: `label = value`, the label a `MathTex` when given as a
+    string, an "=" added to it, the value placed to its right. The value is a constant
+    `DecimalNumber` (or `Integer`) until a number can follow a tracker: `tracker` waits
+    for that, and for the value tracker of the timeline. Style keywords are accepted
+    and, as in Manim, change nothing that is drawn."""
+
+    def __init__(self, var: float, label, var_type=DecimalNumber, num_decimal_places: int = 2, **kwargs):
+        super().__init__()
+        # The value first: a value that is refused leaves the caller's label untouched.
+        if var_type is DecimalNumber:
+            self.value = DecimalNumber(var, num_decimal_places=num_decimal_places)
+        elif var_type is Integer:
+            self.value = Integer(var)
+        else:
+            raise TypeError(f"Variable's var_type is DecimalNumber or Integer, not {var_type!r}")
+        self.label = MathTex(label) if isinstance(label, str) else label
+        equals = MathTex("=").next_to(self.label, RIGHT)
+        self.label.add(equals)
+        self.value.next_to(self.label, RIGHT)
+        self.add(self.label, self.value)
+
+    @property
+    def tracker(self):
+        file, line = call_site()
+        raise NotImplementedError(f"{file}:{line}: Variable.tracker is a value tracker its value follows; that "
+                                  "waits for the timeline's value tracker and for a number that follows a value (the "
+                                  "glyph choice member of AD9, K1.g's Mod). Until then make a new Variable for a new "
+                                  "value.")
+
+
+__all__ = ["DecimalNumber", "Integer", "Variable"]

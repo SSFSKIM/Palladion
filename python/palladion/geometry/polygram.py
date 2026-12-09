@@ -4,7 +4,8 @@ Ported from `manim/mobject/geometry/polygram.py` of Manim CE 0.20.1 (MIT; licenc
 this directory, NOTICE.md), operation for operation: a vertex group is a subpath that
 starts at its first vertex and runs through each vertex back to the first, one cubic
 curve per side; `round_corners` replaces each corner by an `ArcBetweenPoints` and joins
-the arcs with straight curves. A `Rectangle`'s grid lines are keyed
+the arcs with straight curves (on an expression path the corner's turn and its sign are
+expressions, the sign by `where`). A `Rectangle`'s grid lines are keyed
 `child_key("grid_x<i>")` and `child_key("grid_y<i>")` (Z4).
 
 A `ConvexHull` is Manim's QuickHull (`_qhull.py`) walked into one vertex cycle, with
@@ -21,16 +22,19 @@ from math import ceil
 import numpy as np
 
 from palladion.mobject import VGroup, VMobject
+from palladion.mobject.values import pack
 from palladion.theme.colors import BLUE, WHITE
 from palladion.theme.constants import DL, DOWN, DR, RIGHT, TAU, UL, UR
 
-from ._space import adjacent_n_tuples, adjacent_pairs, angle_between_vectors, normalize, regular_vertices
+from ._params import classified
+from ._space import adjacent_n_tuples, adjacent_pairs, angle_between, cross, regular_vertices, sign, times, unit
 from .arc import ArcBetweenPoints
 
 
 class Polygram(VMobject):
     """One closed subpath per vertex group."""
 
+    @classified(expression=("vertex_groups",), inert=("color",))
     def __init__(self, *vertex_groups, color=BLUE, **kwargs):
         super().__init__(color=color, **kwargs)
         for vertices in vertex_groups:
@@ -58,6 +62,7 @@ class Polygram(VMobject):
             return self
         new_points: list = []
         for vertex_group in self.get_vertex_groups():
+            vertex_group = pack(vertex_group)  # numbers as float64; with an expression, a `Vector`
             arcs = []
             # A list of radii is repeated to the number of vertices.
             if isinstance(radius, (int, float)):
@@ -67,16 +72,16 @@ class Polygram(VMobject):
             for current_radius, (v1, v2, v3) in zip(radius_list, adjacent_n_tuples(vertex_group, 3), strict=True):
                 vect1 = v2 - v1
                 vect2 = v3 - v2
-                unit_vect1 = normalize(vect1)
-                unit_vect2 = normalize(vect2)
-                angle = angle_between_vectors(vect1, vect2)
+                unit_vect1 = unit(vect1)
+                unit_vect2 = unit(vect2)
+                angle = angle_between(vect1, vect2)
                 # A negative radius turns the arc inward.
                 angle *= np.sign(current_radius)
                 # Length cut off each side, and which way to turn.
                 cut_off_length = current_radius * np.tan(angle / 2)
-                sign = np.sign(np.cross(vect1, vect2)[2])
-                arc = ArcBetweenPoints(v2 - unit_vect1 * cut_off_length, v2 + unit_vect2 * cut_off_length,
-                                       angle=sign * angle, num_components=components_per_rounded_corner)
+                turn_sign = sign(cross(vect1, vect2)[2])
+                arc = ArcBetweenPoints(v2 - times(unit_vect1, cut_off_length), v2 + times(unit_vect2, cut_off_length),
+                                       angle=turn_sign * angle, num_components=components_per_rounded_corner)
                 arcs.append(arc)
             if evenly_distribute_anchors:
                 # Arcs of zero length have no curves worth counting.
@@ -103,11 +108,16 @@ class Polygram(VMobject):
 
 
 class Polygon(Polygram):
+    @classified(expression=("vertices",))
     def __init__(self, *vertices, **kwargs) -> None:
         super().__init__(vertices, **kwargs)
 
 
 class RegularPolygram(Polygram):
+    @classified(
+        expression=("radius", "start_angle"),
+        structural={"num_vertices": "how many vertices it has", "density": "which vertices its sides join"},
+    )
     def __init__(self, num_vertices: int, *, density: int = 2, radius: float = 1, start_angle: float | None = None,
                  **kwargs) -> None:
         # A star polygon may be several polygons ("gons") of equal density.
@@ -137,11 +147,16 @@ class RegularPolygram(Polygram):
 
 
 class RegularPolygon(RegularPolygram):
+    @classified(structural={"n": "how many vertices it has"})
     def __init__(self, n: int = 6, **kwargs) -> None:
         super().__init__(n, density=1, **kwargs)
 
 
 class Star(Polygon):
+    @classified(
+        expression=("outer_radius", "inner_radius", "start_angle"),
+        structural={"n": "how many points it has", "density": "which vertices its sides join"},
+    )
     def __init__(self, n: int = 5, *, outer_radius: float = 1, inner_radius: float | None = None, density: int = 2,
                  start_angle: float | None = TAU / 4, **kwargs) -> None:
         inner_angle = TAU / (2 * n)
@@ -162,11 +177,17 @@ class Star(Polygon):
 
 
 class Triangle(RegularPolygon):
+    @classified()
     def __init__(self, **kwargs) -> None:
         super().__init__(n=3, **kwargs)
 
 
 class Rectangle(Polygon):
+    @classified(
+        expression=("height", "width"),
+        structural={"grid_xstep": "how many grid lines it has", "grid_ystep": "how many grid lines it has"},
+        inert=("color", "mark_paths_closed", "close_new_points"),
+    )
     def __init__(self, color=WHITE, height: float = 2.0, width: float = 4.0, grid_xstep: float | None = None,
                  grid_ystep: float | None = None, mark_paths_closed: bool = True, close_new_points: bool = True,
                  **kwargs):
@@ -197,6 +218,7 @@ class Rectangle(Polygon):
 
 
 class Square(Rectangle):
+    @classified(expression=("side_length",))
     def __init__(self, side_length: float = 2.0, **kwargs) -> None:
         super().__init__(height=side_length, width=side_length, **kwargs)
 
@@ -210,6 +232,9 @@ class Square(Rectangle):
 
 
 class RoundedRectangle(Rectangle):
+    @classified(
+        structural={"corner_radius": "whether the corners are rounded (at 0 Manim keeps the four sharp corners)"},
+    )
     def __init__(self, corner_radius: float | list[float] = 0.5, **kwargs):
         super().__init__(**kwargs)
         self.corner_radius = corner_radius
@@ -219,6 +244,12 @@ class RoundedRectangle(Rectangle):
 class Cutout(VMobject):
     """A shape with holes: each further shape is appended turning the other way."""
 
+    @classified(
+        structural={
+            "main_shape": "which way each hole turns (Manim reverses a hole that turns the main shape's way)",
+            "mobjects": "which way each hole turns (Manim reverses a hole that turns the main shape's way)",
+        },
+    )
     def __init__(self, main_shape, *mobjects, **kwargs) -> None:
         super().__init__(**kwargs)
         self._append_points(main_shape.points)
@@ -232,6 +263,12 @@ class ConvexHull(Polygram):
     point, counter-clockwise from the lexicographically smallest; a point within
     `tolerance` of an edge is inside."""
 
+    @classified(
+        structural={
+            "points": "which points are the hull's vertices",
+            "tolerance": "which points are the hull's vertices",
+        },
+    )
     def __init__(self, *points, tolerance: float = 1e-05, **kwargs) -> None:
         from ._qhull import QuickHull, canonical_cycle
 

@@ -23,6 +23,7 @@ PALLADION_REQUIRE_PLD_IR=1 PALLADION_REQUIRE_TYPESET_TOOL=1 python3 -m pytest -q
   python/palladion/animation \
   python/palladion/three_d \
   python/palladion/geometry \
+  tests/parity \
 """
 groups = ["premerge"]
 timeout = 10

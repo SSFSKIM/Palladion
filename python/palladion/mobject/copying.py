@@ -9,35 +9,34 @@ does. Expressions are values and are shared.
 
 from __future__ import annotations
 
-import copy
 import weakref
 
 import numpy as np
 
 from palladion.core import Node
-from palladion.expr import call_site
 
 
 def copy_node(node: Node, memo: dict) -> Node:
+    """The core's copy of `node` (`Node.copy()`: detached, unkeyed, no clips, its children
+    copied in order), each node of it recorded in `memo` against its original, so a
+    handle met again in the family (an owner's member) finds its node's copy."""
     got = memo.get(id(node))
     if got is not None:
         return got
-    new = copy.copy(node)
+    new = node.copy()
     memo[id(node)] = new
-    new.key = None
-    new.parent = None
-    new.site = call_site()
-    new._props = dict(node._props)
-    new._clips = []
-    for name, v in vars(node).items():
-        if isinstance(v, np.ndarray):
-            setattr(new, name, v.copy())
     new.__dict__.pop("_palladion_owner", None)  # the copy's owner, if any, registers itself
-    new.children = []
-    for c in node.children:
-        child = copy_node(c, memo)
-        child.parent = new
-        new.children.append(child)
+    stack = list(zip(node.children, new.children, strict=True))
+    while stack:
+        a, b = stack.pop()
+        got = memo.get(id(a))
+        if got is not None:  # copied before (a member first, in one deep copy): that copy goes here
+            b.parent.children[b.parent.children.index(b)] = got
+            got.parent = b.parent
+            continue
+        memo[id(a)] = b
+        b.__dict__.pop("_palladion_owner", None)
+        stack.extend(zip(a.children, b.children, strict=True))
     return new
 
 
@@ -59,25 +58,63 @@ def _copy_value(v, memo: dict):
     return v
 
 
+_NODES_FIRST = "palladion: nodes copied"  # a memo key no id can equal
+
+
 def copy_handle(handle, memo: dict):
+    if _NODES_FIRST not in memo:
+        memo[_NODES_FIRST] = True
+        _copy_top_nodes(handle, memo)
     got = memo.get(id(handle))
     if got is not None:
         return got
     new = object.__new__(type(handle))  # no pickle restoration: it would link the original's members to it
     memo[id(handle)] = new
+    new.__dict__["_parents"] = {}  # first: a copy reached again through its own values links to it
     for name, v in list(vars(handle).items()):
+        if name == "_members_view":  # the copy makes its own when read
+            continue
+        if name == "_taken_by":  # a copy is a new handle the timeline has not taken
+            new.__dict__.pop(name, None)
+            continue
         if name == "_held_handles":  # keyed by node: the copies' nodes
             pairs = [(_copy_value(n, memo), _copy_value(h, memo)) for n, h in v.values()]
             new.__dict__[name] = {id(n): (n, h) for n, h in pairs}
             continue
-        new.__dict__[name] = {} if name == "_parents" else _copy_value(v, memo)
+        if name != "_parents":
+            new.__dict__[name] = _copy_value(v, memo)
+    from .typeset import Typeset
+
+    c = handle.__dict__.get("_correction") if isinstance(handle, Typeset) else None
+    if c is not None:  # a typeset's centring is marked by the translation its node stores (identity): the copy's
+        from .frame import authored  # node stores its own, so the mark follows it when it was current
+
+        current = c[1] is authored(handle.node, "translation")
+        new.__dict__["_correction"] = (_copy_value(c[0], memo), authored(new.node, "translation")) if current else None
     for m in new.__dict__.get("_submobjects", ()):
         m._parents[id(new)] = weakref.ref(new)
     if new.node is not None and new._owns_members():
         from .membership import register_owner
 
         register_owner(new)
+    new._copied()
     return new
+
+
+def _copy_top_nodes(handle, memo: dict) -> None:
+    """Copies, before any handle, the largest subtrees the family's nodes form (an owner's
+    node with its members'), so a member reached as a handle of its own, before or after
+    its owner, finds its node inside the owner's copy rather than a second, detached one."""
+    from .membership import reachable
+
+    nodes = [h.node for h in reachable([handle]) if getattr(h, "node", None) is not None]
+    ids = {id(n) for n in nodes}
+    for n in nodes:
+        a = n.parent
+        while a is not None and id(a) not in ids:
+            a = a.parent
+        if a is None:
+            copy_node(n, memo)
 
 
 def copy_placed(handle, memo: dict | None = None):

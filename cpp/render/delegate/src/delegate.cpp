@@ -95,15 +95,6 @@ ir::Hash shader_pack_hash() {
   return tagged("palladion.shader-pack.v1", parts);
 }
 
-ir::Hash colour_config_hash() {
-  std::vector<std::string_view> parts;
-  for (const frame::ViewTransformEntry& e : frame::view_transforms()) {
-    parts.push_back(e.name);
-    parts.push_back(e.definition);
-  }
-  return tagged("palladion.colour-config.v1", parts);
-}
-
 ir::DeviceFingerprint fingerprint(const rhi::Caps& device) {
   ir::DeviceFingerprint f;
   f.backend = device.backend == rhi::Backend::Metal ? schema::Backend::Metal : schema::Backend::Vulkan;
@@ -119,10 +110,8 @@ ir::Hash render_epoch(const ir::Hash& engine_build_id, const rhi::Caps& device) 
   // hashes, so the shader pack is a fixed tagged value. A pack that ships apart from the image
   // (a file read at run time, a downloaded cache) puts its own hash here.
   in.shader_pack = shader_pack_hash();
-  // Provisional: a stand-in until K6.b's frame::colour_configuration_hash() is on trunk, which
-  // replaces this call one for one (same signature). Keys made with the stand-in are simply
-  // never hit again after the swap.
-  in.colour_config = colour_config_hash();
+  // K6.b's: every OpenColorIO view's config, its generated GPU code and its tables.
+  in.colour_config = frame::colour_configuration_hash();
   in.device = fingerprint(device);
   return ir::render_epoch(in);
 }

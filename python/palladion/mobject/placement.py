@@ -27,7 +27,7 @@ from palladion.theme import constants as C
 from palladion.theme.default import current_theme
 
 from . import manim_math as mm
-from .frame import add, affine_vector
+from .frame import add, affine_vector, matmul3, mul
 from .membership import member_read, owner_of, scene_affine, scene_linear, to_scene
 from .values import (Lin, Vector, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, pack, point,
                      split_constant, static)
@@ -115,7 +115,7 @@ class Placement:
 
     # -- reads (the `read` family) -------------------------------------------------------
     def get_extremum_along_dim(self, points=None, dim: int = 0, key: float = 0):
-        groups = self._boundary_groups() if points is None else [(np.asarray(points, dtype=float), (None,) * 3)]
+        groups = self._boundary_groups() if points is None else [(_point_rows(points), (None,) * 3)]
         return _extremum(groups, dim, key).value()
 
     def get_critical_point(self, direction):
@@ -142,10 +142,12 @@ class Placement:
     def get_center_of_mass(self):
         groups = [g for g in self._all_groups() if len(g[0])]
         n = sum(len(a) for a, _ in groups)
-        if all(all(e is None for e in off) for _, off in groups):
+        if all(all(e is None for e in off) for _, off in groups) and all(a.dtype != object for a, _ in groups):
             return np.apply_along_axis(np.mean, 0, _stack(groups))
-        return point([sum((np.sum(a[:, d]) + (0 if off[d] is None else len(a) * off[d]) for a, off in groups)) / n
-                      for d in range(3)])
+        # Expressions among the points or the translations: the mean as a sum and a division.
+        return point([fold(reduce(add, [add(reduce(add, list(a[:, d]), 0.0),
+                                            0.0 if off[d] is None else mul(len(a), off[d])) for a, off in groups],
+                                  0.0) / n) for d in range(3)])
 
     def get_boundary_point(self, direction):
         """Manim's: the first of the boundary points farthest along `direction`. Points
@@ -153,29 +155,36 @@ class Placement:
         moved by different expressions the choice is an expression (`where`)."""
         direction = _direction(direction)
         groups = [g for g in self._boundary_groups() if len(g[0])]
-        if not groups:
-            return np.zeros(3)
+        if not groups:  # Manim's argmax over no points raises
+            raise ValueError(f"{type(self).__name__}.get_boundary_point: attempt to get argmax of an empty sequence "
+                             "(it has no points, so no point is farthest along the direction)")
         dirs: dict[tuple, object] = {}
         best = best_score = None
         for a, off in groups:
-            dots = np.dot(a, direction)
-            i = int(np.argmax(dots))
             k = tuple(id(e) for e in off)
             if k not in dirs:
                 terms = [off[d] * direction[d] for d in range(3) if off[d] is not None and direction[d] != 0]
                 dirs[k] = reduce(lambda x, y: x + y, terms) if terms else None
-            score = Lin(float(dots[i]), dirs[k])
-            cand = [a[i][d] if off[d] is None else fold(off[d] + a[i][d]) for d in range(3)]
-            if best is None:
-                best, best_score = cand, score
-                continue
-            if score.e is best_score.e:
-                if score.c > best_score.c:
+            if a.dtype == object:  # control points that are expressions: each row a candidate, in order
+                rows = [(i, _lin(reduce(add, [mul(a[i][d], direction[d]) for d in range(3)], 0.0)))
+                        for i in range(len(a))]
+            else:
+                dots = np.dot(a, direction)
+                i = int(np.argmax(dots))
+                rows = [(i, Lin(float(dots[i])))]
+            for i, dot in rows:
+                score = Lin(dot.c, dirs[k] if dot.e is None else (dot.e if dirs[k] is None else dot.e + dirs[k]))
+                cand = [a[i][d] if off[d] is None else fold(off[d] + a[i][d]) for d in range(3)]
+                if best is None:
                     best, best_score = cand, score
-                continue
-            take = score.value() > best_score.value()
-            best = [fold(X.where(take, cand[d], best[d])) for d in range(3)]
-            best_score = Lin.of(X.where(take, score.value(), best_score.value()))
+                    continue
+                if score.e is best_score.e:
+                    if score.c > best_score.c:
+                        best, best_score = cand, score
+                    continue
+                take = score.value() > best_score.value()
+                best = [fold(X.where(take, cand[d], best[d])) for d in range(3)]
+                best_score = Lin.of(X.where(take, score.value(), best_score.value()))
         return point(best)
 
     def get_midpoint(self):
@@ -303,6 +312,7 @@ class Placement:
 
     # -- base edits (the `place` family) -------------------------------------------------
     def shift(self, *vectors) -> Placement:
+        _guard_family(self)
         total = reduce(lambda a, b: a + b, [as_point(v, "shift") for v in vectors])
         for m in self._carriers():
             m._shift_own(m._shift_in(total))
@@ -325,26 +335,29 @@ class Placement:
         Ai = np.linalg.inv(A)
         local_about = point(affine_vector(Ai, [add(about[i], -b[i]) for i in range(3)], np.zeros(3)))
         local_func = (lambda points: func(points @ A.T) @ Ai.T)
-        return local_func, (None if L is None else Ai @ L @ A), local_about
+        return local_func, (None if L is None else matmul3(matmul3(Ai, L), A)), local_about
 
     def apply_points_function_about_point(self, func, about_point=None, about_edge=None, *, linear=None):
         """Applies `func` (of an n×3 array of points) about a point to the family's points.
         `linear` is its constant 3×3 linear part, which carries an expression translation."""
+        _guard_family(self)
         if about_point is None:
             if about_edge is None:
                 about_edge = C.ORIGIN
             about_point = self.get_critical_point(about_edge)
         about = as_point(about_point, "about_point")
         about = about.copy() if about.dtype != object else about
-        L = np.asarray(linear, dtype=float) if linear is not None else None
+        L = None if linear is None else np.asarray(linear)
+        if L is not None and L.dtype != object:
+            L = L.astype(float)
         for m in self._carriers():
             m._affine_own(*m._affine_in(func, L, about))
         return self
 
     def scale(self, scale_factor, *, about_point=None, about_edge=None) -> Placement:
-        k = _linear_number(scale_factor, "scale")
-        return self.apply_points_function_about_point(lambda points: k * points, about_point, about_edge,
-                                                      linear=k * np.identity(3))
+        k = _linear_factor(self, scale_factor, "scale")
+        L = k * np.identity(3) if not is_expr(k) else np.diag(np.array([k, k, k], dtype=object))
+        return self.apply_points_function_about_point(lambda points: k * points, about_point, about_edge, linear=L)
 
     def rotate_about_origin(self, angle, axis=C.OUT) -> Placement:
         return self.rotate(angle, axis, about_point=C.ORIGIN)
@@ -358,13 +371,13 @@ class Placement:
         return self.rotate(C.TAU / 2, axis, about_point=about_point, about_edge=about_edge)
 
     def stretch(self, factor, dim: int, *, about_point=None, about_edge=None) -> Placement:
-        f = _linear_number(factor, "stretch")
+        f = _linear_factor(self, factor, "stretch")
 
         def func(points):
             points[:, dim] *= f
             return points
 
-        L = np.identity(3)
+        L = np.identity(3) if not is_expr(f) else np.identity(3).astype(object)
         L[dim, dim] = f
         return self.apply_points_function_about_point(func, about_point, about_edge, linear=L)
 
@@ -374,8 +387,12 @@ class Placement:
         full_matrix = np.identity(3)
         matrix = np.array(matrix)
         if matrix.dtype == object:
-            raise TypeError("apply_matrix: a matrix of expressions changes the points with time; write them as "
-                            "expressions (an expression path, C3 AD6), which lands with V1's schema")
+            matrix = np.vectorize(fold, otypes=[object])(matrix)
+            if any(is_expr(v) for v in matrix.reshape(-1)):
+                _expression_carriers(self, "apply_matrix", "a matrix of expressions")
+                full_matrix = full_matrix.astype(object)
+            else:
+                matrix = matrix.astype(float)
         full_matrix[: matrix.shape[0], : matrix.shape[1]] = matrix
         return self.apply_points_function_about_point(lambda points: np.dot(points, full_matrix.T), about_point,
                                                       about_edge, linear=full_matrix)
@@ -421,17 +438,25 @@ class Placement:
         else:
             aligner = self
         point_to_align = aligner.get_critical_point(np_aligned_edge - np_direction)
-        self.shift((target_point - point_to_align + buff * np_direction) * np.asarray(coor_mask))
+        # Componentwise, so an expression buff adds nothing along a direction or mask of 0 (no depth from a
+        # horizontal move): `mul` keeps 0 * x = 0
+        d, mask = target_point - point_to_align, np.broadcast_to(np.asarray(coor_mask), (3,))  # as numpy broadcasts
+        self.shift(point([mul(add(d[i], mul(np_direction[i], buff)), mask[i]) for i in range(3)]))
         return self
 
     def rescale_to_fit(self, length, dim: int, stretch: bool = False, **kwargs) -> Placement:
         old_length = fold(self.length_over_dim(dim))
-        if not is_expr(old_length) and old_length == 0:
-            return self
+        if not is_expr(old_length):
+            if old_length == 0:  # Manim leaves a shape of no extent as it is
+                return self
+            factor = length / old_length
+        else:  # the extent is known when it is read (an earlier clip may have collapsed it): the same rule there
+            empty = X.eq(old_length, 0.0)
+            factor = X.where(empty, 1.0, length / X.where(empty, 1.0, old_length))
         if stretch:
-            self.stretch(length / old_length, dim, **kwargs)
+            self.stretch(factor, dim, **kwargs)
         else:
-            self.scale(length / old_length, **kwargs)
+            self.scale(factor, **kwargs)
         return self
 
     def scale_to_fit_width(self, width, **kwargs) -> Placement:
@@ -470,7 +495,7 @@ class Placement:
 
     def space_out_submobjects(self, factor: float = 1.5, **kwargs) -> Placement:
         self.scale(factor, **kwargs)
-        for s in self.submobjects:
+        for s in self._submobjects:
             s.scale(1.0 / factor)
         return self
 
@@ -485,7 +510,7 @@ class Placement:
         return self
 
     def replace(self, mobject, dim_to_match: int = 0, stretch: bool = False) -> Placement:
-        if not mobject.get_num_points() and not mobject.submobjects:
+        if not mobject.get_num_points() and not mobject._submobjects:
             raise Warning("Attempting to replace mobject with no points")
         if stretch:
             self.stretch_to_fit_width(mobject.width)
@@ -502,18 +527,57 @@ class Placement:
         return self
 
     def put_start_and_end_on(self, start, end) -> Placement:
+        for m in self._carriers():  # every operand checked before the first of its edits writes
+            check = getattr(m, "_refuse_captured_operands", None)
+            if check is not None:
+                check(as_point(start, "start"), as_point(end, "end"))
         curr_start, curr_end = self.get_start_and_end()
-        curr_start, curr_end = _numbers(curr_start, "put_start_and_end_on"), _numbers(curr_end, "put_start_and_end_on")
+        ends = [as_point(curr_start, "put_start_and_end_on"), as_point(curr_end, "put_start_and_end_on"),
+                as_point(start, "start"), as_point(end, "end")]  # a number stays one; an Expr makes a Vector
+        if any(is_expr(c) for p in ends for c in p):
+            return self._put_start_and_end_on_expressions(*ends)
+        curr_start, curr_end, start, end = (np.asarray(p, dtype=float) for p in ends)
         curr_vect = curr_end - curr_start
         if np.all(curr_vect == 0):
             raise ValueError("put_start_and_end_on: the start and the end coincide, so there is no direction "
                              "to turn (Manim collapses the points to the start)")
-        start, end = as_point(start, "start"), as_point(end, "end")
         target_vect = _numbers(end - start, "put_start_and_end_on")
         axis = (mm.normalize(np.cross(curr_vect, target_vect))
                 if np.linalg.norm(np.cross(curr_vect, target_vect)) != 0 else C.OUT)
         self.scale(np.linalg.norm(target_vect) / np.linalg.norm(curr_vect), about_point=curr_start)
         self.rotate(mm.angle_between_vectors(curr_vect, target_vect), about_point=curr_start, axis=axis)
+        self.shift(start - curr_start)
+        return self
+
+    def _put_start_and_end_on_expressions(self, curr_start, curr_end, start, end) -> Placement:
+        """Manim's scale about the start, turn and shift, where an end or the path is an
+        expression (an expression path, AD6): in the plane, the scale and turn that take
+        the current vector `c` to the target `t` are one linear map, the complex product
+        by `t / c`, whose entries are expressions, and Manim's uniform scale `|t| / |c|`
+        along z. A vector off the plane would turn about an axis that varies, and is
+        refused."""
+        c = [_sub(curr_end[d], curr_start[d]) for d in range(3)]
+        t = [_sub(end[d], start[d]) for d in range(3)]
+        if any(is_expr(v) or v != 0 for v in (c[2], t[2])):
+            raise TypeError("put_start_and_end_on: an end that is an expression is placed in the plane of the screen "
+                            "(the turn about an axis that varies has no linear form); give the start and the end "
+                            "the same z as the path's")
+        cc = add(mul(c[0], c[0]), mul(c[1], c[1]))
+        if not is_expr(cc) and cc == 0:
+            raise ValueError("put_start_and_end_on: the start and the end coincide, so there is no direction "
+                             "to turn (Manim collapses the points to the start)")
+        tt = add(mul(t[0], t[0]), mul(t[1], t[1]))
+        # Where the path's own vector is 0 (a varying length reaching 0) Manim returns early,
+        # a branch a varying length cannot take: the scale is 1 there, and the turn the identity.
+        k = _unit_part(_sqrt(tt), _sqrt(cc), 1.0)
+        # The turn's cosine and sine, (t · c, t × c) / (|t| |c|): where t is 0 the scale has
+        # collapsed the path and any turn leaves it so (the identity, never 0 / 0).
+        norm = _sqrt(mul(tt, cc))
+        cos, sin = (_unit_part(v, norm, fallback) for v, fallback in (
+            (add(mul(t[0], c[0]), mul(t[1], c[1])), 1.0), (add(mul(t[1], c[0]), mul(-1.0, mul(t[0], c[1]))), 0.0)))
+        self.scale(k, about_point=curr_start)  # the class's own scale, as Manim's (an arrow keeps its tips)
+        self.apply_matrix(np.array([[cos, mul(-1.0, sin), 0.0], [sin, cos, 0.0], [0.0, 0.0, 1.0]], dtype=object),
+                          about_point=curr_start)
         self.shift(start - curr_start)
         return self
 
@@ -554,7 +618,7 @@ class Placement:
 
     def arrange(self, direction=C.RIGHT, buff=C.DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, center: bool = True,
                 **kwargs) -> Placement:
-        for m1, m2 in zip(self.submobjects[:-1], self.submobjects[1:], strict=True):
+        for m1, m2 in zip(self._submobjects[:-1], self._submobjects[1:], strict=True):
             m2.next_to(m1, direction, buff, **kwargs)
         if center:
             self.center()
@@ -563,7 +627,7 @@ class Placement:
     def arrange_in_grid(self, rows=None, cols=None, buff=C.MED_SMALL_BUFF, cell_alignment=C.ORIGIN,
                         row_alignments=None, col_alignments=None, row_heights=None, col_widths=None,
                         flow_order: str = "rd", **kwargs) -> Placement:
-        mobs = self.submobjects.copy()
+        mobs = list(self._submobjects)
         start_pos = self.get_center()
         cell_alignment = _direction(cell_alignment)
 
@@ -650,6 +714,7 @@ class Placement:
         """The family's members with points, for an edit of their control points: each
         must be a path. One whose outlines the build draws (a typeset node, a wrapped
         node) is refused before any member changes: that edit is not available yet."""
+        _guard_family(self)
         members = self.family_members_with_points()
         for m in members:
             if not getattr(m, "_PATH", False):
@@ -667,8 +732,47 @@ class Placement:
             m._reverse_points()
         return self
 
-    def add_background_rectangle(self, color=None, opacity: float = 0.75, **kwargs):
-        raise NotImplementedError("add_background_rectangle stands on BackgroundRectangle, which V4 builds")
+    def add_background_rectangle(self, color=None, opacity: float = 0.75, **kwargs) -> Placement:
+        """Manim's: a `BackgroundRectangle` around this mobject, kept as
+        `background_rectangle` and added behind the other members (`add_to_back`); its
+        paint order among this mobject's own points is Manim's too (the mobject's own
+        path, then the rectangle). The rectangle is made around where this mobject is
+        on screen, so once a member it is put back there, in the coordinates of the owner
+        that now holds it (a member's points are its owner's); an owner that
+        `KEEPS_MEMBERS_PLACED` converts it on entry itself."""
+        from palladion.geometry import BackgroundRectangle
+
+        from .frame import add
+        from .membership import _placing_owner, scene_affine
+        from .values import split_constant
+
+        def less(v, w):
+            """`v - w` for the rectangle's offset `v` and the owners' `w`: the varying part
+            they share (the rectangle was made through those owners) is taken off as that
+            value, so a depth the owners give leaves none on the rectangle."""
+            core, c = split_constant(w)
+            if core is not None and v is core:
+                return -c
+            return add(0.0 if v is None else v, -w)
+
+        rect = BackgroundRectangle(self, color=color, fill_opacity=opacity, **kwargs)
+        self.add_to_back(rect)
+        if getattr(_placing_owner(rect), "KEEPS_MEMBERS_PLACED", False):  # its hook converted it (#62), as
+            # `add_as_drawn` reads it: the nearest owner that places it, through any grouping owners
+            self.background_rectangle = rect
+            return self
+        try:
+            chain = scene_affine(rect)
+            if chain is not None:  # x -> A^-1 (x - b): its offset, then its points and offset by A^-1
+                A, b = chain
+                Ai = np.linalg.inv(A)
+                rect._move_translation([less(rect._T[i], b[i]) for i in range(3)])
+                rect._affine_own(lambda p: p @ Ai.T, Ai, np.zeros(3))
+        except BaseException:
+            self.remove(rect)
+            raise
+        self.background_rectangle = rect
+        return self
 
     def set(self, **kwargs) -> Placement:
         for attr, value in kwargs.items():
@@ -709,27 +813,106 @@ def _direction(d) -> np.ndarray:
     return a
 
 
+def _sub(a, b):
+    """`a - b`, exactly 0 (or the difference of the constants) where both share one
+    expression: two points at one symbolic height are level."""
+    (ea, ca), (eb, cb) = split_constant(a), split_constant(b)
+    if ea is eb:
+        return ca - cb
+    return add(a, mul(-1.0, b))
+
+
+def _div(a, b):
+    a, b = fold(a), fold(b)
+    if not is_expr(a) and a == 0:
+        return 0.0
+    if not is_expr(b) and b == 1:
+        return a
+    return fold(a / b)
+
+
+def _unit_part(v, norm, fallback: float):
+    """`v / norm`, or `fallback` where `norm` is 0."""
+    v, norm = fold(v), fold(norm)
+    if not is_expr(norm):
+        return fallback if norm == 0 else _div(v, norm)
+    return X.where(norm > 0.0, v / norm, fallback)
+
+
+def _sqrt(v):
+    v = fold(v)
+    return X.sqrt(v) if is_expr(v) else float(np.sqrt(v))
+
+
+def _point_rows(points) -> np.ndarray:
+    """Points an author passes (any sequence of 2 or 3 components each), n×3: float64, or
+    an object array where an expression is among them."""
+    rows = [as_point(p) for p in np.asarray(points, dtype=object).reshape(len(points), -1)]
+    if any(r.dtype == object for r in rows):
+        out = np.empty((len(rows), 3), dtype=object)
+        for i, r in enumerate(rows):
+            out[i] = list(r)
+        return out
+    return np.array(rows, dtype=float).reshape(-1, 3)
+
+
 def _numbers(p, what: str) -> np.ndarray:
     if isinstance(p, np.ndarray) and p.dtype != object:
         return p
     return np.array([constant(c, what) for c in p])
 
 
+_EXPRESSION_PATH = ("build the path from expressions on an expression path (C3 AD6), constructed with "
+                    "`expression_points=True` (or a class whose `expression_points` is True), where scale, stretch "
+                    "and apply_matrix take expressions; or animate the change on the timeline")
+
+
 def _linear_number(v, what: str) -> float:
-    """A factor or an angle of a base edit: it changes the points, so it is a number.
-    An expression there is a path whose points vary: the expression path (AD6)."""
+    """A factor or an angle of a base edit that must be a number: an expression there
+    makes the points vary, which only an expression path (AD6) holds."""
     v = fold(v)
     if isinstance(v, (int, float, np.integer, np.floating)):
         return float(v)
-    if hasattr(v, "has_time"):
-        raise TypeError(f"{what} by an expression ({v!r}) makes the points vary: write the points as expressions "
-                        "(an expression path, C3 AD6), which lands with V1's schema, or animate it on the timeline")
+    if is_expr(v):
+        turn = (" (a turn by an expression is `apply_matrix([[cos(a), -sin(a)], [sin(a), cos(a)]], about_point=...)` "
+                "there, which leaves the sheen direction as it is)") if what == "rotate" else ""
+        raise TypeError(f"{what} by an expression ({v._shown()}) makes the points vary: {_EXPRESSION_PATH}{turn}")
     raise TypeError(f"{what}: a number, not {type(v).__name__}")
+
+
+def _expression_carriers(handle, what: str, by) -> None:
+    """Refuses, before anything changes, an edit by an expression of a family whose points
+    are not all an expression path's (AD6: the node class is chosen at construction).
+    `by` is what the edit is by: words, or the expression (shown bounded, on refusal only)."""
+    for m in handle._carriers():
+        if not getattr(m, "_expression_path", False):
+            by = f"an expression ({by._shown()})" if is_expr(by) else by
+            raise TypeError(f"{what} by {by} makes the points of {m!r} vary, and its points are numbers (a constant "
+                            f"path, chosen when it was made): {_EXPRESSION_PATH}")
+
+
+def _linear_factor(handle, v, what: str):
+    """A scale or stretch factor: a number, or an expression when every path it reaches
+    is an expression path (whose points are then polynomial in its leaves)."""
+    v = fold(v)
+    if is_expr(v) and not v.has_param and not v.has_loop:
+        _expression_carriers(handle, what, v)
+        return v
+    return _linear_number(v, what)
 
 
 def _end(a: np.ndarray, off, dim: int, take_min: bool) -> Lin:
     col = a[:, dim]
-    return Lin(np.min(col) if take_min else np.max(col), off[dim])
+    if col.dtype != object:
+        return Lin(np.min(col) if take_min else np.max(col), off[dim])
+    # An expression path's points: exact among values that share an expression, by
+    # expression min/max across the rest; the translation added to each.
+    o = off[dim]
+    values = []
+    for v in col:
+        e, c = split_constant(v)
+        values.append(Lin(c, o if e is None else (e if o is None else e + o)))
+    return lin_reduce(values, take_min)
 
 
 def _lin(v) -> Lin:
@@ -766,8 +949,9 @@ def _stack(groups) -> np.ndarray:
     if not groups:
         return static(np.zeros((0, 3)))
     if all(all(e is None for e in off) for _, off in groups):
-        return static(np.concatenate([np.asarray(a) for a, _ in groups]) if len(groups) > 1
-                      else np.array(groups[0][0]))
+        out = (np.concatenate([np.asarray(a) for a, _ in groups]) if len(groups) > 1
+               else np.array(groups[0][0]))
+        return out.view(Vector) if out.dtype == object else static(out)
     rows = []
     for a, off in groups:
         for p in a:
@@ -782,3 +966,8 @@ def _row(groups, index: int):
     pts = _stack(groups)
     return point(list(pts[index])) if pts.dtype == object else np.array(pts[index])
 
+
+def _guard_family(handle) -> None:
+    from .handle import guard_family
+
+    guard_family(handle)

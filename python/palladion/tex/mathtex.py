@@ -64,9 +64,9 @@ scene coordinates, through the equation and the owners above it.
 The supported surface, a design decision. A foreign mobject is added to an equation
 itself or to a group the equation holds. Every owner between the two sides of a move,
 up to the transform they share, is a placed transform in the picture plane. Membership
-is changed by `add`, `add_to_back`, `insert`, `remove` and assignment to `submobjects`;
-a `submobjects` list edited in place is not seen by the equation, so nothing added that
-way is converted or refused. Everything else is refused at the call with the rewrite
+is changed by `add`, `add_to_back`, `insert`, `remove` and assignment to `submobjects`,
+and an in-place edit of `submobjects` (`append`, `remove`, item assignment) is such an
+assignment (the kernel's bound list). Everything else is refused at the call with the rewrite
 named, leaving no trace (points, tree, the equation's centring and its parts' lazy
 state are as they were): a mobject added into a part or a glyph (`VGroup(part,
 mobject)`); a part or glyph of another equation (`VGroup(recipient, donor[0])`); an
@@ -108,6 +108,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import weakref
 
 import numpy as np
 
@@ -116,6 +117,7 @@ from palladion.expr import call_site
 from palladion.ir.schema_fb import ExprOp
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import add, affine_vector
+from palladion.mobject.handle import _guard_edit, guard_family, is_taken, settling, take_with
 from palladion.mobject.membership import _PROBE, last_held, owner_of, register_owner
 from palladion.mobject.owner import LayoutOwner, Owner
 from palladion.mobject.style import apply_style
@@ -265,6 +267,25 @@ def _restore(snap) -> None:
     node._props = props
 
 
+class _Selections:
+    """Weak references to an equation's selections, by identity, each removed when its
+    selection dies. Transient: it is neither copied nor pickled (a copy shares the object,
+    which names its owner, and an unpickled one names none), so a copy or a loaded
+    equation starts with an empty registry, which it fills from what it holds (`_registry`)."""
+
+    __slots__ = ("_owner", "refs")
+
+    def __init__(self, owner=None):
+        self._owner = None if owner is None else weakref.ref(owner)
+        self.refs: dict[int, weakref.ref] = {}
+
+    def of(self, equation) -> bool:
+        return self._owner is not None and self._owner() is equation
+
+    def __reduce__(self):
+        return (_Selections, ())
+
+
 class SingleStringMathTex(Typeset):
     """One TeX string as one equation node; its members, once declared, are its glyphs.
     A mobject added to it: the supported surface is stated in the module docstring."""
@@ -283,7 +304,7 @@ class SingleStringMathTex(Typeset):
                     organize_left_to_right=organize_left_to_right, tex_environment=tex_environment,
                     tex_template=tex_template, font_size=font_size, color=color, engine=engine, key=key, **kwargs)
         if organize_left_to_right:
-            self._declare()
+            self._resolve_for_view()
             self.sort(lambda p: p[0])
 
     # -- construction ---------------------------------------------------------------------
@@ -299,6 +320,13 @@ class SingleStringMathTex(Typeset):
             raise ValueError("tex_template: a LaTeX preamble is honoured as written only by engine='tex'; the "
                              "in-process engine takes its font and macro choices from the theme")
         self._source = Source(strings, separator, text_mode=self._TEXT_MODE, prefixes=prefixes)
+        # What a selection made now starts from (`TexSelection`), and its selections
+        # (`_registry`); the constructor's own paint reaches neither, as in Manim.
+        self._selection_paint = VGroup()
+        self._selection_paint._record_of = self  # a copy's names the copy; a view shares the real one
+        self._selections = _Selections(self)
+        self._selections_hear = False
+        self._revision = 0  # raised when its source changes (a number's set_value)
         node = Equation(self._source.source, style=TextStyle(font_size=font_size * EM_PER_FONT_SIZE), engine=engine,
                         key=key, type_name=type(self).__name__)
         super().__init__(apply_style(node, color=color, fill_opacity=1.0, stroke_width=0.0))
@@ -322,13 +350,14 @@ class SingleStringMathTex(Typeset):
         if z_index:
             self.z_index = z_index
         if not should_center:
-            self._centred = True
+            self._waive_centring()
         # Manim's move_into_position, then its font size: a given height is kept; a given
         # width is scaled by font_size / 960 after it (as the pinned release executes it).
         if height is not None:
             self.height = height
         if width is not None:
             self.width = width if height is not None else width * font_size / 960
+        self._selections_hear = True
 
     # -- members and structure --------------------------------------------------------------
     @property
@@ -359,15 +388,16 @@ class SingleStringMathTex(Typeset):
         declares the glyphs. A paint walk of the whole equation (`_whole`) reads only what
         exists, so paint, like a transform of the whole, stays lazy."""
         if not self.__dict__.get("_paint_walk"):
-            self._declare()
-        return self._submobjects
+            self._resolve_for_view()
+        return super().submobjects  # the kernel's bound list: an in-place edit is an assignment
 
     @submobjects.setter
     def submobjects(self, value) -> None:
+        _guard_edit(self, membership=True)  # an author's edit is refused before anything is declared
         value = list(value)
         self._assert_valid_submobjects(value)
         self._keeps_its_own(value)  # before anything is declared
-        self._declare()
+        self._resolve_for_view()
         Typeset.submobjects.fset(self, value)
 
     def _keeps_its_own(self, proposed: list) -> None:
@@ -403,17 +433,47 @@ class SingleStringMathTex(Typeset):
         finally:
             self.__dict__["_paint_walk"] = previous
 
-    def set_fill(self, *args, **kwargs):
+    def set_fill(self, color=None, opacity=None, family: bool = True):
+        reached = self._reached(family)
         with self._whole():
-            return super().set_fill(*args, **kwargs)
+            super().set_fill(color, opacity, family)
+        self._paint_selections(reached, "set_fill", color, opacity)
+        return self
 
-    def set_stroke(self, *args, **kwargs):
+    def set_stroke(self, color=None, width=None, opacity=None, background: bool = False, family: bool = True):
+        reached = self._reached(family)
         with self._whole():
-            return super().set_stroke(*args, **kwargs)
+            super().set_stroke(color, width, opacity, background, family)
+        self._paint_selections(reached, "set_stroke", color, width, opacity, background)
+        return self
 
-    def fade(self, *args, **kwargs):
+    def fade(self, darkness: float = 0.5, family: bool = True):
+        reached = self._reached(family)
         with self._whole():
-            return super().fade(*args, **kwargs)
+            super().fade(darkness, family)
+        self._paint_selections(reached, "fade", darkness)
+        return self
+
+    def _reached(self, family: bool):
+        """The handles a paint walk of the whole equation reaches as members (None when
+        it walks no family): its declared parts, and what was added to it."""
+        if not family:
+            return None
+        with self._whole():
+            return {id(m) for m in self.get_family()}
+
+    def _paint_selections(self, reached, method: str, *args) -> None:
+        """Paint set on the whole equation reaches every selection's own record, as
+        Manim's family walk reaches its parts, without declaring the glyphs: each
+        selection the walk did not reach as a member takes it on its own record only."""
+        if reached is None or not self._selections_hear:
+            return
+        if self._selection_paint.__dict__.get("_record_of") is not self:
+            return  # a view: an animation being prepared records nothing on the real equation's selections
+        registry = self._registry().refs  # a copy's or a loaded equation's is filled from what it holds
+        for s in [self._selection_paint, *(r() for r in list(registry.values()))]:
+            if s is not None and id(s) not in reached:
+                getattr(s, method)(*args, family=False)
 
     def fade_to(self, *args, **kwargs):
         with self._whole():
@@ -428,6 +488,7 @@ class SingleStringMathTex(Typeset):
         equation with no glyph declared and nothing added, or a mobject with no members)
         paints this equation as a whole, which declares nothing; a source whose members
         may differ is matched member by member, which declares this equation's glyphs."""
+        _guard_edit(self)  # refused before the source is read: a refusal declares and asks nothing
         if not family:
             uniform = True  # Manim's non-recursive match reads only the source's own style
         elif isinstance(vmobject, SingleStringMathTex):
@@ -438,17 +499,49 @@ class SingleStringMathTex(Typeset):
             with self._whole():
                 self.set_style(**vmobject.get_style(), family=family)
             return self
+        guard_family(self)
+        self._resolve_for_view()
+        vmobject._resolve_for_view()  # matched member by member: the source's glyphs are its members too
         return super().match_style(vmobject, family)
 
-    # Operations on the members' order see the logical members.
+    # Operations on the members' order see the logical members (the kernel's own
+    # walks read the declared members only, so each declares first). Each is an author's
+    # edit: refused on a taken equation before it declares (a refusal asks no provider).
+    def arrange(self, *args, **kwargs):
+        guard_family(self)
+        self._resolve_for_view()
+        return super().arrange(*args, **kwargs)
+
+    def arrange_in_grid(self, *args, **kwargs):
+        guard_family(self)
+        self._resolve_for_view()
+        return super().arrange_in_grid(*args, **kwargs)
+
+    def space_out_submobjects(self, *args, **kwargs):
+        guard_family(self)
+        self._resolve_for_view()
+        return super().space_out_submobjects(*args, **kwargs)
+
     def insert(self, index: int, mobject) -> None:
+        _guard_edit(self, membership=True)
         self._assert_valid_submobjects([mobject])
-        self._declare()
+        self._resolve_for_view()
         return super().insert(index, mobject)
 
+    # The kernel refuses a member at the back of a typeset whose glyphs are one node
+    # (`Typeset.add_to_back`: it would be drawn over the ink). An equation's ink is its
+    # glyph nodes, its members, once declared, so a member at the back is drawn beneath
+    # them, as Manim's is: the answer declares, and the kernel's own methods apply.
+    def _glyphs_are_members(self) -> bool:
+        self._resolve_for_view()
+        return True
+
     def add_to_back(self, *mobjects):
+        if not mobjects:  # Manim's: adding none changes nothing
+            return self
+        _guard_edit(self, membership=True)
         self._assert_valid_submobjects(mobjects)
-        self._declare()
+        self._resolve_for_view()
         return super().add_to_back(*mobjects)
 
     def remove(self, *mobjects):
@@ -459,15 +552,18 @@ class SingleStringMathTex(Typeset):
         return super().remove(*mobjects)
 
     def sort(self, *args, **kwargs):
-        self._declare()
+        _guard_edit(self, membership=True)
+        self._resolve_for_view()
         return super().sort(*args, **kwargs)
 
     def shuffle(self, recursive: bool = False) -> None:
-        self._declare()
+        _guard_edit(self, membership=True)
+        self._resolve_for_view()
         return super().shuffle(recursive)
 
     def invert(self, recursive: bool = False) -> None:
-        self._declare()
+        _guard_edit(self, membership=True)
+        self._resolve_for_view()
         return super().invert(recursive)
 
     def get_group_class(self):
@@ -497,16 +593,17 @@ class SingleStringMathTex(Typeset):
         those of the owner it goes to, composed only up to the transform the two share
         (owners above it cancel). Between two owners that keep members placed, the one
         left converts. Its own glyphs enter only as it declares them, drawn in its
-        coordinates from the start, and never leave. Outside the bound in the module
-        docstring it refuses, and a refusal, here or in a later owner's hook, leaves no
+        coordinates from the start, and leave only in its own rebuild (`_rebuilding`),
+        unconverted. Outside the bound in the module docstring it refuses, and a
+        refusal, here or in a later owner's hook, leaves no
         trace: nothing is edited before every check has passed, and the undo restores
         the converted handles and any equation a chain centred.
 
         It reads the frames of the owners as they stand. That assumes one settlement
         never both converts an equation entering or leaving another and changes what
         that equation holds, which holds for the calls that change membership (`add`,
-        `add_to_back`, `insert`, `remove`, assignment to `submobjects`): each settles at
-        once. A `submobjects` list edited in place breaks it, and is outside the surface.
+        `add_to_back`, `insert`, `remove`, assignment to `submobjects`, an in-place edit
+        of that list): each settles at once.
 
         A refused `add_to_back`, `insert` or `remove` on an undeclared equation can leave
         its glyphs declared: declaration draws the same picture as glyph nodes and is not
@@ -520,6 +617,15 @@ class SingleStringMathTex(Typeset):
             if isinstance(h, TexGlyph) and not own(h):
                 raise TypeError(f"{what}: {h!r} is a glyph of another equation, and an equation draws only its own "
                                 "(C3 AD9)")
+        replaced = self.__dict__.get("_replaced", {})  # its own rebuild's old glyphs (`_rebuilding`)
+        for h, dst in leaving:
+            if replaced.get(id(h)) is h and dst is not None:
+                was = self.__dict__["_replaced_as"]  # named as it was before the rebuild began
+                raise ValueError(f"{was}: {h!r} would go to the {type(dst).__name__}, which holds it (or "
+                                 f"a part or group holding it), when its glyphs are replaced; an equation's glyph "
+                                 f"stays in it (C3 AD9): take it out of the {type(dst).__name__} first, then set the "
+                                 "value")
+        leaving = [(h, dst) for h, dst in leaving if replaced.get(id(h)) is not h]  # discarded
         for h, _ in leaving:
             if own(h):
                 raise ValueError(f"{what}: {h!r} would leave it, " + _KEEP_ALL)
@@ -544,7 +650,7 @@ class SingleStringMathTex(Typeset):
         try:
             for h, src, dst, _ in plans:  # an equation a chain centres is put back by the undo
                 for o in {id(x): x for x in _owners_up(src) + _owners_up(dst)}.values():
-                    if isinstance(o, Typeset) and not o.__dict__.get("_centred"):
+                    if isinstance(o, Typeset) and o._centring_pending():
                         saved.append(_snapshot(o))
             edits = []
             for h, src, dst, shared in plans:
@@ -566,6 +672,20 @@ class SingleStringMathTex(Typeset):
             raise
         return lambda: _undo(saved)
 
+    @contextlib.contextmanager
+    def _rebuilding(self):
+        """Its own rebuild (a number's `set_value`), the one route by which its own glyphs
+        leave it: the glyphs it has on entry are replaced as a set by those it declares
+        inside, and leave its node unconverted, since nothing draws them again. The caller
+        has refused any other holder of them first; one that another owner would still
+        keep is refused here too, as is every other caller's removal of an own glyph."""
+        self.__dict__["_replaced"] = {id(g): g for g in self._glyphs or ()}
+        self.__dict__["_replaced_as"] = f"{type(self).__name__} {self.tex_string!r}"
+        try:
+            yield
+        finally:
+            del self.__dict__["_replaced"], self.__dict__["_replaced_as"]
+
     def _foreign(self) -> list:
         """What was added to it that its node holds directly (the kernel's record of the
         last settlement), its own glyphs aside."""
@@ -577,8 +697,71 @@ class SingleStringMathTex(Typeset):
                              f"behind its handle (to {self.node.source!r}); a handle does not follow edits of its "
                              f"core node: make a new {type(self).__name__}")
 
-    def _declare(self) -> None:
-        """Asks for the structure and declares a glyph node per item (AD9: all or none)."""
+    def _registry(self) -> _Selections:
+        """Its selections; a copy, or an equation read back from a pickle, starts with
+        none of the original's."""
+        registry = self.__dict__.get("_selections")
+        if registry is None or not registry.of(self):
+            registry = self.__dict__["_selections"] = _Selections(self)
+            # A copy or a loaded equation: the selections that came with it (its parts, and
+            # any it keeps among its own attributes, in whatever list, tuple, set or dict)
+            # are its selections from the start.
+            seen: set[int] = set()
+            stack = list(self.__dict__.values())
+            while stack:
+                value = stack.pop()
+                if isinstance(value, TexSelection):
+                    if value.__dict__.get("_equation") is self:
+                        self._register(value)
+                elif isinstance(value, (list, tuple, set, frozenset, dict)) and id(value) not in seen:
+                    seen.add(id(value))
+                    stack.extend(value.values() if isinstance(value, dict) else value)
+        return registry
+
+    def _register(self, selection) -> None:
+        """Keeps a weak reference to `selection`, which drops out of the registry when the
+        selection dies (a number's old parts, a query no one holds)."""
+        registry, key = self._registry().refs, id(selection)
+
+        def drop(ref, registry=registry, key=key):
+            if registry.get(key) is ref:
+                registry.pop(key, None)
+
+        registry[key] = weakref.ref(selection, drop)
+
+    def _companions(self) -> list:
+        """Its parts, then every other selection of it that is still held (one saved before
+        the timeline took the equation is the equation's glyphs under another name). A
+        part a number's `set_value` replaced is none of them, however long it lives."""
+        parts = {id(p) for p in self._parts}
+        live = [r() for r in list(self._registry().refs.values())]
+        return [*self._parts, *(s for s in live if s is not None and id(s) not in parts and not s._replaced())]
+
+    def _taken_with(self) -> list:
+        """Its parts, its other live selections and its declared glyphs are the timeline's
+        with it: they exist beside its members while it is lazy, and under lazy parts once
+        declared. No provider is asked."""
+        return [*self._companions(), *(self._glyphs or ())]
+
+    def _paint_nodes(self) -> list:
+        """The nodes that draw this equation's paint: its glyph nodes once they are
+        declared (each carries the paint, and the equation's node draws nothing), else
+        its own node. The timeline asks at the hand-over, so a paint animation of the
+        whole equation reaches the glyphs whenever they were declared."""
+        return [self.node] if self._glyphs is None else [g.node for g in self._glyphs]
+
+    def _resolve_for_view(self) -> None:
+        """Declares the glyphs. Every method of the equation that needs its members asks
+        through this name, so on a view of the equation (`.animate`, `.live`) the kernel's
+        view answers and declares the real equation, never the view."""
+        self._declare()
+
+    def _declare(self, *, foreign: bool = True, before_members=None) -> None:
+        """Asks for the structure and declares a glyph node per item (AD9: all or none).
+        Declaring is not an edit of the picture, so a taken equation declares too; what it
+        declares is taken with it. `foreign=False` drops what was added to it in the same
+        settlement; `before_members` runs once the glyphs and parts exist, before they
+        are placed in the tree (what can fail there fails before anything is settled)."""
         if self._glyphs is not None:
             return
         self._check_source()
@@ -595,7 +778,11 @@ class SingleStringMathTex(Typeset):
                 members = list(self._parts)
             else:
                 members = [glyphs[i] for i in structure.order]
-            self._set_members(members + [m for m in self._submobjects if not self._is_own(m)])
+            if before_members is not None:
+                before_members()
+            with settling():  # the same picture as glyph nodes: structural, never the author's edit
+                self._set_members(members + ([m for m in self._submobjects if not self._is_own(m)] if foreign else []))
+            take_with(self, *self._parts, *glyphs)  # declared under a taken equation: taken with it
         except BaseException:
             # The glyphs are discarded: every part and selection resolved on them goes back
             # to lazy, with nothing cached.
@@ -608,6 +795,14 @@ class SingleStringMathTex(Typeset):
             raise
         finally:
             del self.__dict__["_resolving"]
+        # A part or a selection the timeline took on its own while the equation was lazy
+        # had no glyph to pass its mark to: it does now, so a glyph reached another way is
+        # the taken selection's glyph too. When the equation itself is taken every glyph
+        # already is, and no selection's query is evaluated for it.
+        if not is_taken(self):
+            for sel in self._companions():
+                if is_taken(sel):
+                    take_with(sel, *sel._submobjects)
 
     def _assign_parts(self, structure: Structure) -> list[list[int]]:
         """Each part's items: those whose range starts in its span (an inserted span's
@@ -629,7 +824,7 @@ class SingleStringMathTex(Typeset):
 
     def _select(self, selection: TexSelection) -> list:
         """A selection's members, in TeX's output order (`Structure.order`)."""
-        self._declare()
+        self._resolve_for_view()
         self._check_source()
         if "_resolving" in self.__dict__:
             self.__dict__["_resolving"].append(selection)
@@ -657,20 +852,22 @@ class SingleStringMathTex(Typeset):
         arg_separator="")` walks x, i, 2, and inverted, 2, i, x. The family walk, the
         glyph nodes under the equation's and a gradient go in the same sequence. It is
         what a per-glyph animation (`Write`, V5) asks of an equation at the hand-over."""
-        self._declare()
+        self._resolve_for_view()
         return self._in_order()
 
     def set_submobject_colors_by_gradient(self, *colors):
         if len(colors) > 1:
-            self._declare()  # Manim grades the colours across the glyphs
+            guard_family(self)
+            self._resolve_for_view()  # Manim grades the colours across the glyphs
         return super().set_submobject_colors_by_gradient(*colors)
 
     def split(self) -> list:
-        if self._glyphs is None:
-            if not self._PARTS:
-                self._declare()
-            else:
-                return list(self._parts) + list(self._submobjects)
+        members = list(self._submobjects)  # read first: on a view this read catches up with the real equation
+        if self._glyphs is not None:
+            return members
+        if self._PARTS:
+            return list(self._parts) + members
+        self._resolve_for_view()
         return list(self._submobjects)
 
     # -- reads --------------------------------------------------------------------------------
@@ -714,13 +911,19 @@ class SingleStringMathTex(Typeset):
             if not 1 <= occurrence <= len(spans):
                 raise ValueError(f"{tex!r} occurs {len(spans)} time(s) in {self.tex_string!r}, not {occurrence}")
             spans = [spans[occurrence - 1]]
-        return TexSelection(self, _tex_finder(spans, first=False), tex_string=tex, what=f"tex {tex!r}")
+        return TexSelection(self, _tex_finder(spans, first=False), tex_string=tex, what=f"tex {tex!r}",
+                            requery=_tex_requery(tex, occurrence))
 
     def select_term(self, term: str, occurrence: int | None = None) -> TexSelection:
         """The glyphs under the syntax node whose source text is `term`, spaces aside (or
         only its `occurrence`-th, from 1, in source order), resolved when first needed."""
-        return TexSelection(self, _term_finder(term, occurrence, call_site()), tex_string=term,
-                            what=f"term {term!r}")
+        site = call_site()
+        return TexSelection(self, _term_finder(term, occurrence, site), tex_string=term, what=f"term {term!r}",
+                            requery=_term_requery(term, occurrence, site))
+
+    def _describe(self) -> str:
+        """What it shows, for a message about a change of it."""
+        return repr(self._source.author)
 
     def get_tex_string(self) -> str:
         return self.tex_string
@@ -753,7 +956,7 @@ class MathTex(SingleStringMathTex):
         self._isolated = self._source.isolated(self.substrings_to_isolate)
         self.set_color_by_tex_to_color_map(self.tex_to_color_map)
         if organize:
-            self._declare()
+            self._resolve_for_view()
             self.sort(lambda p: p[0])
 
     def _prefixes(self, strings: list[str]):
@@ -821,7 +1024,8 @@ class MathTex(SingleStringMathTex):
         return next(i for i, p in enumerate(split_self) if p is part)
 
     def sort_alphabetically(self) -> None:
-        self._declare()
+        _guard_edit(self, membership=True)
+        self._resolve_for_view()
         self._set_members(sorted(self._submobjects, key=lambda m: m.get_tex_string()))
 
 
@@ -900,14 +1104,38 @@ def term_nodes(structure: Structure, source: str, term: str) -> list[int]:
     return sorted((i for i in found if not nested(i)), key=lambda i: (structure.syntax[i].start, i))
 
 
-def _term_finder(term: str, occurrence: int | None, site):
-    return functools.partial(_find_term, term, occurrence, site)
+def _tex_requery(tex: str, occurrence: int | None):
+    """`select_tex`'s finder again, in the equation's source as it is now: no glyph where
+    the substring (or its `occurrence`-th) no longer occurs."""
+    return functools.partial(_requery_tex, tex, occurrence)
 
 
-def _find_term(term: str, occurrence: int | None, site, eq) -> list[int]:
+def _requery_tex(tex: str, occurrence: int | None, eq):
+    spans = eq._source.occurrences(tex)
+    if occurrence is not None:
+        spans = spans[occurrence - 1:occurrence]
+    return _tex_finder(spans, first=False)
+
+
+def _term_finder(term: str, occurrence: int | None, site, missing_ok: bool = False):
+    return functools.partial(_find_term, term, occurrence, site, missing_ok)
+
+
+def _term_requery(term: str, occurrence: int | None, site):
+    """`select_term`'s finder again, in the equation's source as it is now."""
+    return functools.partial(_requery_term, term, occurrence, site)
+
+
+def _requery_term(term: str, occurrence: int | None, site, eq):
+    return _term_finder(term, occurrence, site, missing_ok=True)
+
+
+def _find_term(term: str, occurrence: int | None, site, missing_ok: bool, eq) -> list[int]:
     st = eq._structure
     nodes = term_nodes(st, eq.node.source, term)
     where = f"{site[0]}:{site[1]}: " if site else ""
+    if missing_ok and (not nodes or (occurrence is not None and not 1 <= occurrence <= len(nodes))):
+        return []
     if not nodes:
         raise LookupError(f"{where}no syntax node of {term!r} in {type(eq).__name__} {eq.tex_string!r}: a run of "
                           "sibling terms is selected by TeX (select_tex)")

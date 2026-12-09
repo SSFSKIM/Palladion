@@ -11,7 +11,11 @@ target_include_directories(pld_render_delegate_test PRIVATE "${CMAKE_SOURCE_DIR}
 # The delegate on every backend this host has, under its validation: a package built from a
 # composed scene rendered twice (replay identity), a hold rendered once, derived synchronisation
 # against oracle mode, 1, 2 and 3 frames in flight. Run by K0's gpu-smoke (ctest -L gpu).
-pld_test(pld_render_delegate_gpu_test SOURCES tests/delegate_gpu_test.cpp DEPS pld_render_delegate pld_ir_build LABELS gpu)
+# Its Tier-1 half (tier1_gpu_test): K9.b's Tier-1 elements built by the daemon's build
+# (pld_daemon_build, for their text), each expression evaluator by preset, both transparency
+# variants, entity ids under a scrambled node order.
+pld_test(pld_render_delegate_gpu_test SOURCES tests/delegate_gpu_test.cpp tests/tier1_gpu_test.cpp
+  DEPS pld_render_delegate pld_ir_build pld_daemon_build pld_typeset LABELS gpu)
 target_include_directories(pld_render_delegate_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 if(APPLE)
   set_tests_properties(pld_render_delegate_gpu_test PROPERTIES ENVIRONMENT

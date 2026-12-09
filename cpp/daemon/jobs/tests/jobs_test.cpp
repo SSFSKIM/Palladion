@@ -5,9 +5,13 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <vector>
 
 #include <flatbuffers/flatbuffers.h>
 
+#include "frame_files.h"
 #include "jobs_fixture.h"
 
 namespace {
@@ -103,4 +107,33 @@ TEST(Jobs, AnOversizedSheetIsRefusedBeforeItIsAllocated) {
   EXPECT_FALSE(fs::exists(out));
 }
 
+// A reused frame is another name of the frame it repeats; a frame listed twice is already that
+// file; and where no link can be made, the frame's own bytes are written in its place.
+TEST(Jobs, AReusedFrameIsALinkOrItsOwnBytes) {
+  Daemon daemon;
+  namespace detail = palladion::daemon::jobs::detail;
+  auto read = [](const fs::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(f), {});
+  };
+  const std::vector<std::uint8_t> bytes = {1, 2, 3, 4, 5, 6, 7, 8};
+  const fs::path first = daemon.dir / "000000.rgba";
+  std::ofstream(first, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()),
+                                               static_cast<std::streamsize>(bytes.size()));
+
+  detail::link_frame(first, daemon.dir / "000001.rgba", bytes);
+  EXPECT_TRUE(fs::equivalent(first, daemon.dir / "000001.rgba"));
+
+  detail::link_frame(first, first, bytes);  // `--frames 0,0`
+  EXPECT_EQ(read(first), bytes);
+  EXPECT_FALSE(fs::exists(daemon.dir / "000000.rgba.link.tmp")) << "a frame listed twice left its temporary name";
+
+  // A link that cannot be made (here: its target is gone) falls back to the frame's bytes.
+  detail::link_frame(daemon.dir / "missing.rgba", daemon.dir / "000002.rgba", bytes);
+  EXPECT_EQ(read(daemon.dir / "000002.rgba"), bytes);
+  EXPECT_FALSE(fs::equivalent(first, daemon.dir / "000002.rgba"));
+  EXPECT_FALSE(fs::exists(daemon.dir / "000002.rgba.link.tmp"));
+}
+
 }  // namespace
+

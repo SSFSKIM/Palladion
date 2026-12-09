@@ -86,8 +86,9 @@ private:
 
 // Errors of a deliberately wrong call, on its own device: the messages it reported.
 struct NegativeDevice {
-    std::unique_ptr<Device> dev;
+    // Declared before the device, so it outlives it: the device's destructor can still report (a drain that times out).
     std::vector<std::string> messages;
+    std::unique_ptr<Device> dev;
     bool create();
 };
 

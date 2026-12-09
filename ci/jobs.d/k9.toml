@@ -17,3 +17,31 @@ needs = ["build"]
 run = 'cmake --build --preset release --target palladion palladiond > /dev/null && python3 examples/tools/replay_check.py --out "$PALLADION_ARTIFACTS/replay"'
 groups = ["premerge"]
 timeout = 20
+
+[[job]]
+# The fixture's narration audio (examples/foundation_seams: C6's s4 entry under the fixture's
+# id). The scene binds its speech only when the audio is in the host's blob store, so this
+# entry of the `examples` job has the gate put it there; the scenes themselves run in K0's
+# entry, over examples/SUPPORTED.
+name = "examples"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'true'
+blobs = "ci/blobs/k9.json"
+groups = ["premerge"]
+
+[[job]]
+# G5 on the fixture (FD15: the fixture's 2D layer against the exact-area reference, PSNR at least
+# 48 dB): one 2D-only frame of examples/foundation_seams rendered by the daemon, Metal on the mini
+# and Vulkan on the L4, against K4's pld-exact of the same frame's evaluated overlay, converted
+# to PDL by pld-overlay-pdl, which links the evaluator and nothing of the renderer
+# (examples/tools/reference_check.py). The build binds the narration, so the job carries its blob.
+# Raw frames stay in a scratch directory on the host; the artifacts are the comparison's JSON,
+# small PNGs and the display list.
+name = "reference"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'cmake --build --preset release --target palladion palladiond pld-overlay-pdl pld-exact pld-compare > /dev/null && python3 examples/tools/reference_check.py --out "$PALLADION_ARTIFACTS/k9-reference"'
+blobs = "ci/blobs/k9.json"
+groups = ["premerge"]
+timeout = 20

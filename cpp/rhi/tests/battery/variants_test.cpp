@@ -183,7 +183,8 @@ VariantFrames render(Device& d, std::string_view variant, uint32_t slots, uint64
             CommandEncoder* enc = d.beginCommands();
             v->record(enc, slot[k].g, slot[k].u);
             enc->copyTextureToBuffer(s.out, slot[k].readback, 0, kRowBytes);
-            fs.release(k, d.submit(enc), [&run, &retired, f, bytes = slot[k].bytes] {
+            fs.release(k, d.submit(enc), [&run, &retired, f, bytes = slot[k].bytes](SubmitOutcome o) {
+                EXPECT_EQ(o, SubmitOutcome::Completed);
                 run.frames[f].assign(bytes, bytes + kFrameBytes);
                 retired.fetch_add(1);
             });

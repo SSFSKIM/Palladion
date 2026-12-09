@@ -5,18 +5,24 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <optional>
+#include <set>
+#include <span>
 #include <string>
 #include <vector>
 
 #include <flatbuffers/flatbuffers.h>
 
 #include "palladion/curve/shape_key.h"
+#include "palladion/daemon/core/item_outline.h"
+#include "palladion/eval/glyph_nodes.h"
 #include "palladion_typeset.h"
 #include "typeset_call.h"
 
@@ -81,7 +87,66 @@ struct Job {
   bool italic = false;
   double size = 1;  // frame units per em
   bool tex_engine = false;
+  bool items = false;  // declares Glyph children: its items go into the package (C3 AD9)
 };
+
+// Node `i`'s job, or nothing for a node that is not a Text or an Equation. `items` is whether it
+// declares Glyph children.
+std::optional<Job> job_of(const S::Node& n, std::uint32_t i, bool items) {
+  const S::TextStyle* style = nullptr;
+  Job j;
+  if (const S::Equation* e = n.kind_as_Equation()) {
+    j.math = true;
+    j.source = e->source() ? e->source()->str() : "";
+    style = e->style();
+    j.tex_engine = e->engine() == S::TexEngine::Tex;
+  } else if (const S::Text* t = n.kind_as_Text()) {
+    j.source = t->source() ? t->source()->str() : "";
+    style = t->style();
+  } else {
+    return std::nullopt;
+  }
+  j.node = i;
+  j.items = items;
+  j.node_id = n.id();
+  j.type_name = n.type_name() ? n.type_name()->str() : "node";
+  if (const S::Provenance* p = n.provenance()) {
+    j.file = p->file() ? p->file()->str() : "";
+    j.line = p->line();
+  }
+  if (style) {
+    j.font = style->font_family() ? style->font_family()->str() : "";
+    j.weight = style->weight();
+    j.italic = style->italic();
+    j.size = style->font_size();
+  }
+  return j;
+}
+
+// Per node, whether it has a Glyph child: one pass over the nodes.
+std::vector<bool> glyph_parents(const flatbuffers::Vector<flatbuffers::Offset<S::Node>>& nodes) {
+  std::vector<bool> declares(nodes.size(), false);
+  for (std::uint32_t i = 0; i < nodes.size(); ++i)
+    if (const S::Node* n = nodes.Get(i); n->kind_type() == S::NodeKind::Glyph && n->parent() >= 0)
+      declares[std::uint32_t(n->parent())] = true;  // validate_stage: parents come first
+  return declares;
+}
+
+// Whether the stage sends the library a request for `j` (it refuses the rest before the call).
+bool requested(const Job& j) { return !j.tex_engine && j.size > 0 && std::isfinite(j.size); }
+
+// The stage's request for `j`, pointing into `j`'s strings.
+PldTsRequest request_of(const Job& j) {
+  PldTsRequest r{};
+  r.kind = j.math ? PLD_TS_MATH : PLD_TS_TEXT;
+  r.flags = (!j.math && j.italic) ? PLD_TS_TEXT_ITALIC : 0;
+  r.source = {j.source.data(), j.source.size()};
+  if (!j.math) {
+    r.font = {j.font.data(), j.font.size()};
+    r.weight = j.weight;
+  }
+  return r;
+}
 
 ir::Diagnostic& note(ir::Diagnostics& d, const ir::DiagnosticCode& c, const Job& j, std::string message) {
   ir::Diagnostic& x = d.add(c, j.type_name + " (node " + std::to_string(j.node) + "): " + std::move(message));
@@ -91,14 +156,34 @@ ir::Diagnostic& note(ir::Diagnostics& d, const ir::DiagnosticCode& c, const Job&
   return x;
 }
 
+// One node's items as TypesetResult.items, in the library's emission order (the order the keys'
+// ordinals count in): each item's own outline as a resource (item_outline, shared by every item
+// of the batch that draws the same outline), placed by its transform scaled to frame units.
+// Every item names an outline of the batch (result_of checks this first).
+void items(ir::PackageBuild& build, const PldTsResults& arena, const PldTsContent& content, double size,
+           std::map<std::uint32_t, std::uint32_t>& resource_of, std::vector<S::TypesetItem>& out) {
+  std::vector<std::array<std::uint32_t, 2>> ranges;
+  for (std::size_t i = 0; i < content.item_count; ++i)
+    ranges.push_back({content.items[i].source_start, content.items[i].source_end});
+  const std::vector<eval::GlyphKey> keys = eval::item_keys(ranges);
+  for (std::size_t i = 0; i < content.item_count; ++i) {
+    const PldTsItem& it = content.items[i];
+    auto [slot, fresh] = resource_of.try_emplace(it.outline, 0);
+    if (fresh) slot->second = build.add_resource(daemon::item_outline(arena, it));
+    std::array<double, 6> m;
+    for (std::size_t k = 0; k < 6; ++k) m[k] = size * double(it.transform[k]);
+    out.emplace_back(S::ResourceRef(slot->second), flatbuffers::span<const double, 6>(m.data(), 6), it.source_start,
+                     it.source_end, keys[i].ordinal, it.flags);
+  }
+}
+
 // One node's outlines in frame units: each item's outline through its transform (em, y up),
-// scaled by the font size.
+// scaled by the font size. Every item names an outline of the batch (result_of checks this first).
 std::vector<std::uint8_t> outlines(const PldTsResults& arena, const PldTsContent& content, double size) {
   std::vector<std::uint8_t> verbs;
   std::vector<double> points;
   for (std::size_t i = 0; i < content.item_count; ++i) {
     const PldTsItem& item = content.items[i];
-    if (item.outline >= arena.outline_count) continue;
     const PldTsOutline& o = arena.outlines[item.outline];
     const float* t = item.transform;
     for (std::uint32_t v = 0; v < o.verb_count; ++v) verbs.push_back(arena.verbs[o.first_verb + v]);
@@ -115,7 +200,118 @@ std::vector<std::uint8_t> outlines(const PldTsResults& arena, const PldTsContent
   return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
 }
 
+// What the stage writes for `j` had the library returned `content`: `units` frame units per
+// unit of `content` (the font size for a content set alone). Null, with TYPESET_INTERNAL naming
+// the node, for an item that names no outline of `arena`: checked for every item before any
+// resource is added, with or without Glyph children, so a refusal leaves `build` as it was.
+std::unique_ptr<S::TypesetResultT> result_of(ir::PackageBuild& build, const Job& j, const PldTsResults& arena,
+                                             const PldTsContent& content, double units,
+                                             std::map<std::uint32_t, std::uint32_t>& resource_of,
+                                             ir::Diagnostics& diagnostics) {
+  for (std::size_t i = 0; i < content.item_count; ++i)
+    if (content.items[i].outline >= arena.outline_count) {
+      note(diagnostics, ir::code("TYPESET_INTERNAL"), j,
+           "the typesetting library returned an item that names no outline");
+      return nullptr;
+    }
+  auto t = std::make_unique<S::TypesetResultT>();
+  t->node = j.node;
+  t->outlines = std::make_unique<S::ResourceRef>(build.add_resource(outlines(arena, content, units)));
+  t->width = units * double(content.width);
+  t->height = units * double(content.height);
+  t->depth = units * double(content.depth);
+  if (j.items) items(build, arena, content, units, resource_of, t->items);
+  return t;
+}
+
 }  // namespace
+
+namespace detail {
+
+TypesetAsk::TypesetAsk(const TypesetAsk& o) : source(o.source), font(o.font), request(o.request), size(o.size) {
+  point();
+}
+
+TypesetAsk& TypesetAsk::operator=(const TypesetAsk& o) {
+  source = o.source;
+  font = o.font;
+  request = o.request;
+  size = o.size;
+  point();
+  return *this;
+}
+
+void TypesetAsk::point() {
+  request.source = {source.data(), source.size()};
+  if (request.font.len > 0 || request.font.ptr != nullptr) request.font = {font.data(), font.size()};
+}
+
+std::optional<TypesetAsk> typeset_ask(const S::ScenePackage& package, std::uint32_t node) {
+  const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
+  if (nodes == nullptr || node >= nodes->size()) return std::nullopt;
+  const std::optional<Job> j = job_of(*nodes->Get(node), node, false);
+  if (!j || !requested(*j)) return std::nullopt;
+  TypesetAsk a;
+  a.source = j->source;
+  a.font = j->font;
+  a.request = request_of(*j);
+  a.size = j->size;
+  a.point();
+  return a;
+}
+
+bool rewrite_typeset_results(ir::PackageBuild& build, std::span<const TypesetRewrite> rewrites,
+                             ir::Diagnostics& diagnostics) {
+  if (rewrites.empty()) return true;  // the package is neither read nor marked changed
+  std::vector<Job> jobs;  // copied out of the package: object() below invalidates the view
+  jobs.reserve(rewrites.size());
+  std::set<std::uint32_t> named;
+  {
+    const S::ScenePackage& pkg = build.view();
+    const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
+    const std::vector<bool> declares = nodes ? glyph_parents(*nodes) : std::vector<bool>();
+    for (const TypesetRewrite& r : rewrites) {
+      std::optional<Job> j;
+      if (nodes != nullptr && r.node < nodes->size())
+        j = job_of(*nodes->Get(r.node), r.node, declares[r.node]);
+      if (!j || !requested(*j)) {
+        diagnostics.add(ir::code("TYPESET_INTERNAL"), "node " + std::to_string(r.node) +
+                                                          " is not a text the typeset stage sets: its result cannot "
+                                                          "be rewritten");
+        return false;
+      }
+      if (!named.insert(r.node).second) {
+        note(diagnostics, ir::code("TYPESET_INTERNAL"), *j, "is rewritten twice in one batch");
+        return false;
+      }
+      jobs.push_back(std::move(*j));
+    }
+  }
+  S::ScenePackageT& pkg = build.object();
+  std::map<std::uint32_t, std::unique_ptr<S::TypesetResultT>*> slot;
+  if (pkg.baked)
+    for (auto& r : pkg.baked->typeset)
+      if (r && named.contains(r->node)) slot[r->node] = &r;
+  for (const Job& j : jobs)
+    if (!slot.contains(j.node)) {
+      note(diagnostics, ir::code("TYPESET_INTERNAL"), j, "has no typeset result to rewrite");
+      return false;
+    }
+  // Per arena, its outline -> the resource made for it (equal outlines merge again at finish()).
+  std::map<const PldTsResults*, std::map<std::uint32_t, std::uint32_t>> resource_of;
+  std::vector<std::unique_ptr<S::TypesetResultT>> made;
+  made.reserve(jobs.size());
+  for (std::size_t i = 0; i < jobs.size(); ++i) {
+    const TypesetRewrite& r = rewrites[i];
+    made.push_back(result_of(build, jobs[i], *r.arena, *r.content, r.units, resource_of[r.arena], diagnostics));
+    if (!made.back()) return false;
+  }
+  for (std::size_t i = 0; i < jobs.size(); ++i)
+    *slot[jobs[i].node] = std::move(made[i]);  // the replaced results' resources stay unreferenced
+  return true;
+}
+
+}  // namespace detail
 
 std::uint64_t typeset_calls() { return g_typeset_calls.load(std::memory_order_relaxed); }
 
@@ -125,36 +321,9 @@ bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
     const S::ScenePackage& pkg = build.view();
     const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
     if (nodes == nullptr) return true;
-    for (std::uint32_t i = 0; i < nodes->size(); ++i) {
-      const S::Node* n = nodes->Get(i);
-      const S::TextStyle* style = nullptr;
-      Job j;
-      if (const S::Equation* e = n->kind_as_Equation()) {
-        j.math = true;
-        j.source = e->source() ? e->source()->str() : "";
-        style = e->style();
-        j.tex_engine = e->engine() == S::TexEngine::Tex;
-      } else if (const S::Text* t = n->kind_as_Text()) {
-        j.source = t->source() ? t->source()->str() : "";
-        style = t->style();
-      } else {
-        continue;
-      }
-      j.node = i;
-      j.node_id = n->id();
-      j.type_name = n->type_name() ? n->type_name()->str() : "node";
-      if (const S::Provenance* p = n->provenance()) {
-        j.file = p->file() ? p->file()->str() : "";
-        j.line = p->line();
-      }
-      if (style) {
-        j.font = style->font_family() ? style->font_family()->str() : "";
-        j.weight = style->weight();
-        j.italic = style->italic();
-        j.size = style->font_size();
-      }
-      jobs.push_back(std::move(j));
-    }
+    const std::vector<bool> declares = glyph_parents(*nodes);
+    for (std::uint32_t i = 0; i < nodes->size(); ++i)
+      if (std::optional<Job> j = job_of(*nodes->Get(i), i, declares[i])) jobs.push_back(std::move(*j));
   }
   if (jobs.empty()) return true;
 
@@ -175,15 +344,7 @@ bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
       ok = false;
       continue;
     }
-    PldTsRequest r{};
-    r.kind = j.math ? PLD_TS_MATH : PLD_TS_TEXT;
-    r.flags = (!j.math && j.italic) ? PLD_TS_TEXT_ITALIC : 0;
-    r.source = {j.source.data(), j.source.size()};
-    if (!j.math) {
-      r.font = {j.font.data(), j.font.size()};
-      r.weight = j.weight;
-    }
-    requests.push_back(r);
+    requests.push_back(request_of(j));
     sent.push_back(k);
   }
   if (!ok) return false;
@@ -197,6 +358,7 @@ bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
   }
 
   std::vector<std::unique_ptr<S::TypesetResultT>> results;
+  std::map<std::uint32_t, std::uint32_t> resource_of;  // the batch's outline -> its resource
   for (std::size_t q = 0; q < requests.size(); ++q) {
     const Job& j = jobs[sent[q]];
     const PldTsResult& r = arena.r->results[q];
@@ -206,18 +368,70 @@ bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
       ok = false;
       continue;
     }
-    auto t = std::make_unique<S::TypesetResultT>();
-    t->node = j.node;
-    t->outlines = std::make_unique<S::ResourceRef>(build.add_resource(outlines(*arena.r, r.content, j.size)));
-    t->width = j.size * double(r.content.width);
-    t->height = j.size * double(r.content.height);
-    t->depth = j.size * double(r.content.depth);
+    std::unique_ptr<S::TypesetResultT> t = result_of(build, j, *arena.r, r.content, j.size, resource_of, diagnostics);
+    if (!t) {
+      ok = false;
+      continue;
+    }
     results.push_back(std::move(t));
   }
   if (!ok) return false;
   S::ScenePackageT& pkg = build.object();
   if (!pkg.baked) pkg.baked = std::make_unique<S::BakedT>();
   pkg.baked->typeset = std::move(results);
+  return true;
+}
+
+// ------------------------------------------------------------------ glyphs
+
+bool glyph_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
+  struct Parent {
+    std::vector<std::uint32_t> glyphs;  // its Glyph children, in node order
+    std::vector<eval::GlyphKey> declared;
+  };
+  std::map<std::uint32_t, Parent> parents;
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> bound;  // (glyph node, item)
+  bool ok = true;
+  {
+    const S::ScenePackage& pkg = build.view();
+    const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
+    if (nodes == nullptr) return true;
+    for (std::uint32_t i = 0; i < nodes->size(); ++i)
+      if (const S::Glyph* g = nodes->Get(i)->kind_as_Glyph(); g && nodes->Get(i)->parent() >= 0) {
+        Parent& p = parents[std::uint32_t(nodes->Get(i)->parent())];
+        p.glyphs.push_back(i);
+        p.declared.push_back({g->source_start(), g->source_end(), g->ordinal()});
+      }
+    if (parents.empty()) return true;
+    const eval::TypesetIndex typeset(pkg);
+    for (const auto& [parent, p] : parents) {
+      const S::Node* n = nodes->Get(parent);
+      const std::string name = (n->type_name() ? n->type_name()->str() : std::string("node")) + " (node " +
+                               std::to_string(parent) + ")";
+      std::vector<eval::GlyphKey> keys;
+      if (const S::TypesetResult* r = typeset.of(parent); r && r->items())
+        for (const S::TypesetItem* it : *r->items()) keys.push_back({it->source_start(), it->source_end(), it->ordinal()});
+      ir::Diagnostics why;
+      const auto items = eval::bind_glyphs(p.declared, keys, eval::GlyphBinding::Declared, name, why);
+      if (!items) {
+        // The binding names the typeset node; the report carries its id and source line.
+        for (const ir::Diagnostic& x : why.items()) {
+          ir::Diagnostic& y = diagnostics.add(*x.code, x.message);
+          y.node_id = n->id();
+          if (const S::Provenance* pv = n->provenance()) {
+            y.file = pv->file() ? pv->file()->str() : "";
+            y.line = pv->line();
+          }
+        }
+        ok = false;
+        continue;
+      }
+      for (std::size_t k = 0; k < p.glyphs.size(); ++k) bound.emplace_back(p.glyphs[k], (*items)[k]);
+    }
+  }
+  if (!ok) return false;
+  auto& nodes = build.object().composition->nodes;
+  for (const auto& [glyph, item] : bound) nodes[glyph]->kind.AsGlyph()->item = item;
   return true;
 }
 
@@ -344,6 +558,7 @@ std::optional<ir::BuiltPackage> build_package(std::span<const std::uint8_t> wire
   if (!build) return std::nullopt;
   if (!ir::validate_stage(*build, d)) return std::nullopt;
   if (!typeset_stage(*build, d)) return std::nullopt;
+  if (!glyph_stage(*build, d)) return std::nullopt;
   if (!ir::solve_stage(*build, d)) return std::nullopt;
   if (!ir::resolve_stage(*build, d)) return std::nullopt;
   if (!layout_stage(*build, d)) return std::nullopt;

@@ -7,7 +7,8 @@ texts are beside this file: `MANIM-LICENSE.txt` (3Blue1Brown LLC) and
 | Here | Ported from (Manim CE 0.20.1) | What changed |
 |---|---|---|
 | `arc.py` | `manim/mobject/geometry/arc.py` | Written on Palladion's `VMobject` (`palladion.mobject`); tips a path makes are keyed from its key |
-| `line.py` | `manim/mobject/geometry/line.py` | As above; `DashedLine` comes later; `Vector.coordinate_label` needs a `Matrix` in the SDK |
+| `line.py` | `manim/mobject/geometry/line.py` | As above; `Vector.coordinate_label` needs a `Matrix` in the SDK |
+| `dashed.py` | `DashedVMobject` of `manim/mobject/types/vectorized_mobject.py` (with `DashedLine` in `line.py`) | The engine draws the dashes from the parameters on the node; Manim's placement is kept for the reads Manim answers from its dashes |
 | `tips.py` | `manim/mobject/geometry/tips.py` | As above |
 | `polygram.py` | `manim/mobject/geometry/polygram.py` | As above; a `Rectangle`'s grid lines are keyed from its key |
 | `shape_matchers.py` | `manim/mobject/geometry/shape_matchers.py` | `BackgroundRectangle`'s default colour is the theme's background; a `Cross` takes `key=` and keys its lines |

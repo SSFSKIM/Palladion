@@ -5,6 +5,7 @@
 #include <tuple>
 
 #include "palladion/render/delegate/delegate.h"
+#include "palladion/render/frame/view_transform.h"
 #include "skeleton_package.h"
 
 namespace dl = palladion::render::delegate;
@@ -32,7 +33,15 @@ TEST(Delegate, RenderEpochNamesBuildAndDevice) {
   EXPECT_NE(dl::render_epoch(a, m), dl::render_epoch(a, caps(rhi::Backend::Metal, "GPU2", "1")));
   EXPECT_NE(dl::render_epoch(a, m), dl::render_epoch(a, caps(rhi::Backend::Metal, "GPU", "2")));
   EXPECT_FALSE(dl::shader_pack_hash().is_zero());
-  EXPECT_FALSE(dl::colour_config_hash().is_zero());
+  // The epoch's inputs are the shader pack, K6.b's colour configuration and the device.
+  ir::RenderEpochInputs in;
+  in.engine_build_id = a;
+  in.shader_pack = dl::shader_pack_hash();
+  in.colour_config = palladion::render::frame::colour_configuration_hash();
+  in.device = dl::fingerprint(m);
+  EXPECT_EQ(dl::render_epoch(a, m), ir::render_epoch(in));
+  in.colour_config.bytes[0] ^= 1;
+  EXPECT_NE(dl::render_epoch(a, m), ir::render_epoch(in));
 }
 
 TEST(Delegate, UnknownPresetIsNamed) {

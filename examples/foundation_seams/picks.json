@@ -1,0 +1,13 @@
+{
+  "comment": "Entity-id checks for examples/tools/picks.py (the examples and replay gate jobs): at each point of a frame (x right, y down, as fractions of the output's width and height, so a list holds at any --size; first found at 1920x1080; the label's point, on a thick stroke, hits at 640x360, 1280x720 and 1920x1080), the node key that drew it, null for the background. Frame 0: the dot at the axes' origin. Frame 1695, the last: the dot sprung to the curve's end, s4 (the table's sum for four strips, placed by the layout), the lit surface (Tier 1), the in-world card's backing and its equation (Tier 1's cards), and the screen label. Checked on Metal and on Vulkan.",
+  "picks": [
+    {"frame": 0, "at": [0.05026, 0.88194], "key": "dot"},
+    {"frame": 0, "at": [0.00286, 0.00509], "key": null},
+    {"frame": 1695, "at": [0.40234, 0.32083], "key": "dot"},
+    {"frame": 1695, "at": [0.65755, 0.28935], "key": "s4"},
+    {"frame": 1695, "at": [0.81328, 0.75046], "key": "bowl"},
+    {"frame": 1695, "at": [0.88568, 0.46806], "key": "backing"},
+    {"frame": 1695, "at": [0.85234, 0.46528], "key": "card_eq"},
+    {"frame": 1695, "at": [0.774, 0.953], "key": "label"}
+  ]
+}

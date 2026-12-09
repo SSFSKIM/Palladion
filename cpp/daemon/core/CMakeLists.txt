@@ -24,6 +24,12 @@ set_target_properties(palladiond PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BI
 
 pld_test(pld_daemon_core_test SOURCES tests/core_test.cpp DEPS pld_daemon_core pld_typeset BLAKE3::blake3)
 
+# A typeset item's outline as resource bytes (item_outline.h): written by K9's typeset stage,
+# hashed by the measure job (C3 AD9). Its own library, so the build stage links it without
+# the daemon.
+pld_library(pld_daemon_item_outline SOURCES src/item_outline.cpp DEPS pld_ir PUBLIC_DEPS pld_typeset)
+pld_test(pld_daemon_item_outline_test SOURCES tests/item_outline_test.cpp DEPS pld_daemon_item_outline pld_ir)
+
 # K3.c's tests: the daemon through the Python client, as separate processes
 # (tests/py/test_daemon.py). They run in this build's daemon, so the sanitize build
 # runs them under AddressSanitizer and UndefinedBehaviorSanitizer.

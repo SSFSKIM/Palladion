@@ -33,11 +33,14 @@ def test_a_typeset_target_is_left_where_it_was() -> None:
     with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 2.0, 0.75))):
         target = MathTex("a + b").shift((1.0, 0.5, 0.0))
         center, width, height = target.get_center(), target.width, target.height
-        brace = G.Brace(target, (1.0, -1.0, 0.0))
+        brace = G.Brace(target, (1.0, 0.0, 0.0))  # a quarter turn: a turned box reads only by quarters
         np.testing.assert_array_equal(target.get_center(), center)
         assert (target.width, target.height) == (width, height)
         assert tuple(target.node.rotation) == (0.0, 0.0, 0.0, 1.0)
-        assert np.linalg.norm(brace.get_direction() - np.array([1.0, -1.0, 0.0]) / np.sqrt(2)) < 1e-9
+        assert np.linalg.norm(brace.get_direction() - np.array([1.0, 0.0, 0.0])) < 1e-9
+        with pytest.raises(NotImplementedError, match="not by a quarter turn"):
+            G.Brace(target, (1.0, -1.0, 0.0))  # Manim reads the glyphs' outlines turned an eighth
+        np.testing.assert_array_equal(target.get_center(), center)
 
 
 def test_a_brace_on_a_member_of_a_shifted_owner_is_where_the_member_is_drawn() -> None:

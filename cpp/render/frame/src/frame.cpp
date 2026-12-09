@@ -56,6 +56,19 @@ static_assert(sizeof(CompositeUniforms) == 64);
   throw Refused(std::move(d));
 }
 
+// A frame refused for a failed submission (frame.h, Device failures).
+[[noreturn]] void frame_failed(const std::string& message) {
+  ir::Diagnostics d;
+  d.add(ir::code("FRAME_SUBMISSION_FAILED"), message);
+  throw FrameFailed(std::move(d));
+}
+// The same from inside the catch of the device's SubmissionFailed, which it nests.
+[[noreturn]] void submission_failed(const std::string& what, const rhi::SubmissionFailed& e) {
+  ir::Diagnostics d;
+  d.add(ir::code("FRAME_SUBMISSION_FAILED"), what + ": " + e.what());
+  std::throw_with_nested(FrameFailed(std::move(d)));
+}
+
 // The formula entry, then the build's OpenColorIO views (ocio_views.h) in shader-id order.
 const std::vector<ViewTransformEntry>& views() {
   static const std::vector<ViewTransformEntry> v = [] {
@@ -161,6 +174,9 @@ double reinhard_w4(double x) { return std::clamp(x * (1.0 + x / 16.0) / (1.0 + x
 
 struct FrameRenderer::Impl {
   Device& dev;
+  // The device's last serial when the renderer was made: a failed submission after it spends the renderer
+  // (frame.h, Device failures). First, so the uploads the construction queues fall inside the window.
+  SubmitSerial made;
   S::PresetSettingsT settings;
   std::string variant;
   uint32_t width, height, steps;
@@ -224,6 +240,7 @@ struct FrameRenderer::Impl {
 
   Impl(Device& d, const ResolvedPreset& p, const FrameOptions& o)
       : dev(d),
+        made(d.lastSubmitted()),
         opt(o),
         pool(threads_of(p, o)),
         builder(pool),
@@ -515,7 +532,9 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
     I.write_uniforms(s);
     I.record_frame(*enc, index, s);
   } catch (...) {
-    I.frame_slots.release(index, I.dev.submit(enc));
+    // What was recorded may have written the slot's target: its serial is the slot's last (read's window).
+    s.serial = I.dev.submit(enc);
+    I.frame_slots.release(index, s.serial);
     s.prepared.reset();
     s.capture = nullptr;
     throw;
@@ -535,17 +554,25 @@ FrameOutput FrameRenderer::finish(Ticket t) {
   if (t.slot >= I.slot.size()) throw std::invalid_argument("FrameRenderer::finish: no such slot");
   Impl::Slot& s = I.slot[t.slot];
   if (s.finished || s.frame != t.frame) throw std::logic_error("FrameRenderer::finish: the ticket was finished already or is stale");
-  I.dev.wait(s.serial);
   // The ticket ends here whatever happens: the slot drops the frame's pins and capture.
   auto end = [&] {
     s.finished = true;
     s.prepared.reset();
     s.capture = nullptr;
   };
-  if (s.stats.tier1) {
-    try {
+  // A frame is returned only if no submission on the device failed with a serial after the renderer was made and up
+  // to the frame's last one (frame.h, Device failures). Its own submission's failure throws from wait, with the
+  // device's error nested; any other in the window, from failedBetween.
+  try {
+    I.dev.wait(s.serial);
+    if (s.stats.tier1) {
       for (;;) {
-        const tier1::Usage u = I.tier1->check(t.slot);
+        tier1::Usage u;
+        try {
+          u = I.tier1->check(t.slot);
+        } catch (const std::runtime_error& e) {  // the device refused the counters' readback (Refused passes)
+          frame_failed("frame " + std::to_string(t.frame) + ": " + e.what());
+        }
         s.stats.nodes = u.nodes;
         s.stats.unresolved = u.unresolved;
         s.stats.max_layers = u.max_layers;
@@ -557,17 +584,26 @@ FrameOutput FrameRenderer::finish(Ticket t) {
           I.tier1->prepass(*enc, *s.prepared);  // a new submission records the pre-pass again
           I.record_frame(*enc, t.slot, s);
         } catch (...) {
-          I.dev.wait(I.dev.submit(enc));
+          // Ends what was recorded, which may have written the slot's target: its serial is the slot's last, so a
+          // later frame's window and read's cover its outcome.
+          s.serial = I.dev.submit(enc);
+          I.dev.settle(s.serial);
           throw;
         }
         s.ts_last = I.profile ? enc->writeTimestamp() : ~0u;
         s.serial = I.dev.submit(enc);
         I.dev.wait(s.serial);
       }
-    } catch (...) {
-      end();
-      throw;
     }
+    if (I.dev.failedBetween(I.made, s.serial))
+      frame_failed("frame " + std::to_string(t.frame) + ": a submission on the device failed since the renderer was "
+                   "made, and the uploads it cached across frames may have ridden it; make a new renderer");
+  } catch (const rhi::SubmissionFailed& e) {
+    end();
+    submission_failed("frame " + std::to_string(t.frame), e);
+  } catch (...) {
+    end();
+    throw;
   }
   end();
   if (I.profile && s.ts_first != ~0u && s.ts_last != ~0u) {
@@ -607,16 +643,34 @@ CpuFrame FrameRenderer::read(const FrameOutput& o) {
   CommandEncoder* enc = I.dev.beginCommands();
   enc->copyTextureToBuffer(o.target, I.read_rgba, 0, row);
   if (o.entity) enc->copyBufferToBuffer(o.entity, 0, I.read_entity, 0, entity_bytes);
-  I.dev.wait(I.dev.submit(enc));
+  const SubmitSerial copy = I.dev.submit(enc);
+  try {
+    I.dev.wait(copy);
+  } catch (const rhi::SubmissionFailed& e) {
+    submission_failed("FrameRenderer::read's copy", e);
+  }
+  // The bytes copied are those of the last frame submitted on the output's slot, finished or not (a stale output
+  // reads its replacement): the window (finish) closes at that frame's serial; the copy's own outcome is wait's.
+  SubmitSerial through = copy;
+  for (const Impl::Slot& s : I.slot)
+    if (s.target == o.target) through = s.serial;
+  if (I.dev.failedBetween(I.made, through))
+    frame_failed("FrameRenderer::read: a submission on the device failed since the renderer was made, at or before the "
+                 "output's slot's last frame; make a new renderer");
   CpuFrame f;
   f.width = o.width;
   f.height = o.height;
   f.rgba8.resize(size_t(o.width) * o.height * 4);
   const uint8_t* p = static_cast<const uint8_t*>(I.dev.mapRead(I.read_rgba));
+  const void* e = o.entity ? I.dev.mapRead(I.read_entity) : nullptr;
+  // A refusal by mapRead: a failed earlier write to the read buffer that this copy did not cover whole (rhi.h).
+  if (!p || (o.entity && !e))
+    frame_failed("FrameRenderer::read: the device refused the read buffer, which a failed submission wrote; make a new "
+                 "renderer");
   for (uint32_t y = 0; y < o.height; ++y) std::memcpy(&f.rgba8[size_t(y) * o.width * 4], p + size_t(y) * row, size_t(o.width) * 4);
   if (o.entity) {
     f.entity.resize(size_t(o.width) * o.height);
-    std::memcpy(f.entity.data(), I.dev.mapRead(I.read_entity), entity_bytes);
+    std::memcpy(f.entity.data(), e, entity_bytes);
   }
   return f;
 }

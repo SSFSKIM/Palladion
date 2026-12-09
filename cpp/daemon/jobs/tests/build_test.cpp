@@ -3,17 +3,23 @@
 // source line, and the call counter FD3's closure is shown by.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <set>
 #include <span>
 #include <string_view>
 #include <unistd.h>
 
 #include "palladion/curve/shape_key.h"
+#include "palladion/daemon/core/item_outline.h"
 #include "palladion/daemon/jobs/build.h"
+#include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/scene.h"
 #include "palladion/ir/container.h"
+#include "palladion_typeset.h"
 #include "scene_build.h"
 
 namespace jobs = palladion::daemon::jobs;
@@ -112,6 +118,193 @@ TEST(BuildJob, SceneWithoutTextMakesNoCall) {
   const std::uint64_t before = jobs::typeset_calls();
   EXPECT_TRUE(build(p, d)) << et::messages(d);
   EXPECT_EQ(jobs::typeset_calls(), before);
+}
+
+// ------------------------------------------------------------------ glyph nodes (C3 AD9)
+
+// What the library returns for one request, read here directly (the build's own call is the
+// counted one): the reference the package's items are checked against.
+struct Library {
+  PldTsResults* r = nullptr;
+  Library(const std::string& source, bool math) {
+    PldTsRequest q{};
+    q.kind = math ? PLD_TS_MATH : PLD_TS_TEXT;
+    q.source = {source.data(), source.size()};
+    if (pld_typeset(&q, 1, &r) != PLD_TS_OK || r->results[0].status != PLD_TS_OK)
+      throw std::runtime_error("the library refused " + source);
+  }
+  ~Library() { pld_typeset_free(r); }
+  const PldTsContent& content() const { return r->results[0].content; }
+  std::vector<palladion::eval::GlyphKey> keys() const {
+    std::vector<std::array<std::uint32_t, 2>> ranges;
+    for (std::size_t i = 0; i < content().item_count; ++i)
+      ranges.push_back({content().items[i].source_start, content().items[i].source_end});
+    return palladion::eval::item_keys(ranges);
+  }
+};
+
+void filled(et::Package& p, std::uint32_t n) {
+  p.base(n, S::PropertyId::FillColor, et::constant({0.9, 0.8, 0.2}));
+  p.base(n, S::PropertyId::FillOpacity, et::constant({1}));
+  p.base(n, S::PropertyId::StrokeWidth, et::constant({0}));
+}
+
+// A Glyph child of `parent` declaring `key`.
+std::uint32_t glyph(et::Package& p, std::uint32_t parent, const palladion::eval::GlyphKey& key) {
+  S::GlyphT g;
+  g.source_start = key.start;
+  g.source_end = key.end;
+  g.ordinal = key.ordinal;
+  S::NodeKindUnion k;
+  k.Set(std::move(g));
+  const std::uint32_t n = p.add(std::move(k), parent, "Glyph");
+  p.pkg->composition->nodes[n]->key =
+      "g" + std::to_string(key.start) + "_" + std::to_string(key.end) + "_" + std::to_string(key.ordinal);
+  filled(p, n);
+  return n;
+}
+
+const std::string kGlyphTex = "x + \\frac{x}{b}";  // two x's: one outline resource
+constexpr double kSize = 0.5;
+
+// An equation declaring a Glyph per item in `order` (indices into the library's items), or none.
+et::Package glyph_scene(const Library& lib, const std::vector<std::size_t>& order, std::uint32_t line = 7) {
+  et::Package p;
+  const std::uint32_t eq = typeset_node(p, true, kGlyphTex, kSize, line);
+  filled(p, eq);
+  const auto keys = lib.keys();
+  for (std::size_t i : order) glyph(p, eq, keys[i]);
+  p.t().root = p.seq({p.frames(1)});
+  return p;
+}
+
+TEST(GlyphStage, ADeclaringNodeIsTypesetByItemsAndEachGlyphNamesTheItemOfItsKey) {
+  const Library lib(kGlyphTex, true);
+  const std::size_t n = lib.content().item_count;
+  ASSERT_GE(n, 5u);
+  std::vector<std::size_t> order;  // declared in another order than the items'
+  for (std::size_t i = n; i-- > 0;) order.push_back(i);
+  et::Package p = glyph_scene(lib, order);
+  ir::Diagnostics d;
+  const std::uint64_t before = jobs::typeset_calls();
+  auto built = build(p, d);
+  ASSERT_TRUE(built) << et::messages(d);
+  EXPECT_EQ(jobs::typeset_calls(), before + 1) << "still one batch a build";
+  auto c = ir::parse_container(built->file, ir::Verify::Full, d);
+  ASSERT_TRUE(c);
+  const S::ScenePackage& pkg = *c->package();
+
+  // Every item the library emits, in its order, with its key, flags and placement in frame units.
+  const S::TypesetResult* r = pkg.baked()->typeset()->Get(0);
+  ASSERT_TRUE(r->items());
+  ASSERT_EQ(r->items()->size(), n);
+  const auto keys = lib.keys();
+  std::map<std::uint32_t, std::uint32_t> resource_of;  // the library's outline -> the package's resource
+  for (std::uint32_t i = 0; i < n; ++i) {
+    const S::TypesetItem& it = *r->items()->Get(i);
+    const PldTsItem& want = lib.content().items[i];
+    EXPECT_EQ(it.source_start(), want.source_start);
+    EXPECT_EQ(it.source_end(), want.source_end);
+    EXPECT_EQ(it.ordinal(), keys[i].ordinal);
+    EXPECT_EQ(it.flags(), want.flags);
+    for (int k = 0; k < 6; ++k) EXPECT_EQ(it.transform()->Get(k), kSize * double(want.transform[k])) << i << " " << k;
+    // The outline is the library's as returned (no transform, no size): item_outline's bytes.
+    const auto bytes = c->resource(it.outline().index());
+    const auto expected = palladion::daemon::item_outline(*lib.r, want);
+    EXPECT_TRUE(std::equal(bytes.begin(), bytes.end(), expected.begin(), expected.end())) << "item " << i;
+    const auto slot = resource_of.try_emplace(want.outline, it.outline().index()).first;
+    EXPECT_EQ(slot->second, it.outline().index()) << "one outline, one resource";
+  }
+  std::set<std::uint32_t> resources;
+  for (const auto& [outline, resource] : resource_of) resources.insert(resource);
+  EXPECT_EQ(resources.size(), resource_of.size()) << "one resource, one outline";
+  EXPECT_LT(resource_of.size(), n) << "the two x's share their outline";
+
+  // Each Glyph names the item of its key; its entity is the glyph's sub-element.
+  const auto* nodes = pkg.composition()->nodes();
+  for (std::size_t k = 0; k < order.size(); ++k) {
+    const std::uint32_t node = 2 + std::uint32_t(k);
+    ASSERT_EQ(nodes->Get(node)->kind_type(), S::NodeKind::Glyph);
+    EXPECT_EQ(nodes->Get(node)->kind_as_Glyph()->item(), order[k]);
+    EXPECT_EQ(pkg.entities()->Get(node + 1)->sub_element(), std::int32_t(order[k]));
+  }
+
+  // The package loads (the evaluator checks the glyphs against the items again) and draws each
+  // glyph once, the equation itself not at all.
+  auto e = palladion::eval::SceneEvaluator::create(*c, d);
+  ASSERT_TRUE(e) << et::messages(d);
+  const auto snap = e->snapshot(0, 1, d);
+  ASSERT_TRUE(snap) << et::messages(d);
+  const auto* draws = flatbuffers::GetRoot<S::FrameSnapshot>(snap->data())->overlay()->steps()->Get(0)->draws();
+  ASSERT_EQ(draws->size(), n);
+  for (const S::Draw2D* dr : *draws) EXPECT_GE(dr->entity(), 3u) << "a glyph's entity, not the equation's";
+  // The glyphs together cover what the equation alone covers.
+  const palladion::eval::EvaluatedScene s = e->evaluate(0);
+  std::array<double, 2> lo{1e9, 1e9}, hi{-1e9, -1e9};
+  for (std::uint32_t g = 2; g < s.nodes.size(); ++g)
+    for (int a = 0; a < 2; ++a) {
+      lo[a] = std::min(lo[a], s.nodes[g].bounds.min[a]);
+      hi[a] = std::max(hi[a], s.nodes[g].bounds.max[a]);
+    }
+  et::Package whole = glyph_scene(lib, {});
+  auto wb = build(whole, d);
+  ASSERT_TRUE(wb) << et::messages(d);
+  auto wc = ir::parse_container(wb->file, ir::Verify::Full, d);
+  auto we = palladion::eval::SceneEvaluator::create(*wc, d);
+  ASSERT_TRUE(we) << et::messages(d);
+  const auto ws = we->evaluate(0);
+  for (int a = 0; a < 2; ++a) {
+    EXPECT_NEAR(lo[a], ws.nodes[1].bounds.min[a], 1e-9);
+    EXPECT_NEAR(hi[a], ws.nodes[1].bounds.max[a], 1e-9);
+  }
+  // Without Glyph children the node is one path, with no items.
+  const auto* wr = wc->package()->baked()->typeset()->Get(0);
+  EXPECT_TRUE(!wr->items() || wr->items()->size() == 0);
+}
+
+TEST(GlyphStage, TextGlyphsBindByTheirShapedBytes) {
+  const std::string text = "Tea, tea";
+  const Library lib(text, false);
+  et::Package p;
+  const std::uint32_t t = typeset_node(p, false, text, kSize);
+  filled(p, t);
+  for (const auto& k : lib.keys()) glyph(p, t, k);
+  p.t().root = p.seq({p.frames(1)});
+  ir::Diagnostics d;
+  auto built = build(p, d);
+  ASSERT_TRUE(built) << et::messages(d);
+  auto c = ir::parse_container(built->file, ir::Verify::Full, d);
+  ASSERT_TRUE(c && palladion::eval::SceneEvaluator::create(*c, d)) << et::messages(d);
+  const auto* items = c->package()->baked()->typeset()->Get(0)->items();
+  ASSERT_EQ(items->size(), lib.content().item_count);
+  for (std::uint32_t i = 0; i < items->size(); ++i)
+    EXPECT_EQ(c->package()->composition()->nodes()->Get(2 + i)->kind_as_Glyph()->item(), i);
+}
+
+TEST(GlyphStage, AStaleDeclarationIsRefusedNamingTheTypesetNodeAndLine) {
+  const Library lib(kGlyphTex, true);
+  std::vector<std::size_t> all;
+  for (std::size_t i = 0; i < lib.content().item_count; ++i) all.push_back(i);
+  {
+    // An item left undeclared.
+    std::vector<std::size_t> missing(all.begin(), all.end() - 1);
+    et::Package p = glyph_scene(lib, missing, 31);
+    ir::Diagnostics d;
+    EXPECT_FALSE(build(p, d));
+    ASSERT_TRUE(d.contains("GLYPH_STRUCTURE_STALE")) << et::messages(d);
+    const ir::Diagnostic& x = d.items().front();
+    EXPECT_EQ(x.line, 31u);
+    EXPECT_NE(x.node_id, 0u);
+    EXPECT_NE(x.message.find("MathTex (node 1)"), std::string::npos) << x.message;
+  }
+  {
+    // A key no item has: the source edited after the glyphs were declared.
+    et::Package p = glyph_scene(lib, all);
+    glyph(p, 1, {0, 1, 5});
+    ir::Diagnostics d;
+    EXPECT_FALSE(build(p, d));
+    EXPECT_TRUE(d.contains("GLYPH_STRUCTURE_STALE")) << et::messages(d);
+  }
 }
 
 using Digest = std::array<std::uint8_t, 32>;

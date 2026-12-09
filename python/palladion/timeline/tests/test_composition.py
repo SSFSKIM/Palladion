@@ -1,0 +1,624 @@
+"""Manim's groups beyond the goldens (C3 AD5): two members of a lagged group on one
+property, what a member may not be anchored to, paint slots and `.until`, as the wire
+says them (`wiremodel.py`; spans from `pld-ir` where the solve decides them)."""
+
+from __future__ import annotations
+
+import pytest
+
+from palladion import mobject as M
+from palladion import timeline as TL
+from palladion.core import Path as CorePath
+from palladion.core import Tracker
+from palladion.ir import schema_fb as fb
+from palladion.rate import linear
+from palladion.timeline.animation import Animation, Change
+
+from .test_animate import Played
+from .wiremodel import Model
+
+P = fb.PropertyId
+
+
+class Write(Animation):
+    """A member that writes `10 · tag + p` to its subjects' opacity (p before its rate function)."""
+
+    def __init__(self, mob, tag: int, prop: str = "opacity", **kw):
+        super().__init__(mob, rate_func=linear, **kw)
+        self.tag, self.prop = tag, prop
+
+    def changes(self):
+        return [Change(n, self.prop, lambda p, cur, t=self.tag: (10 * t + p,)) for n in self.subjects()]
+
+
+def subject(key: str) -> M.Mobject:
+    return M.Mobject(Tracker(key=key))
+
+
+def group_values(g, subject_handle, frames: int, prop=P.Opacity) -> list:
+    s = TL.Scene(fps=30)
+    s.add(subject_handle)
+    g.key = "g"
+    s.timeline = g
+    pl = Played(s, "g")
+    return [pl.model.value(pl.index(subject_handle), prop, k, pl.spans, unset=(1.0,))[0] for k in range(frames + 1)]
+
+
+def test_two_members_on_one_property_show_the_last_listed_inside_its_window() -> None:
+    x = subject("x")
+    got = group_values(TL.LaggedStart(Write(x, 1), Write(x, 2), lag_ratio=0.5), x, 45)
+    # A over [0, 30], B over [15, 45]: A alone, then B (last listed) where both are open
+    assert got[0] == pytest.approx(10.0) and got[10] == pytest.approx(10 + 10 / 30)
+    assert got[15] == pytest.approx(20.0) and got[30] == pytest.approx(20.5)
+    assert got[45] == pytest.approx(21.0)
+
+
+def test_between_windows_the_value_last_written_holds() -> None:
+    x = subject("x")
+    got = group_values(TL.LaggedStart(Write(x, 1), Write(x, 2), lag_ratio=1.5), x, 75)
+    assert got[30] == pytest.approx(11.0) and got[40] == pytest.approx(11.0)  # A ended, B not begun
+    assert got[45] == pytest.approx(20.0) and got[75] == pytest.approx(21.0)
+
+
+def test_members_on_different_properties_of_one_object_both_apply() -> None:
+    x = M.Mobject(CorePath([0, 1, 1, 4], [(0, 0), (1, 0), (1, 1)], key="x"))
+    s = TL.Scene(fps=30)
+    s.add(x)
+    g = TL.AnimationGroup(Write(x, 1), Write(x, 2, prop="fill_opacity"), key="g")
+    s.timeline = g
+    pl = Played(s, "g")
+    assert pl.model.value(pl.index(x), P.Opacity, 30, pl.spans, unset=(1.0,))[0] == pytest.approx(11.0)
+    assert pl.model.value(pl.index(x), P.FillOpacity, 30, pl.spans, unset=(1.0,))[0] == pytest.approx(21.0)
+
+
+def test_a_member_of_a_lagged_group_has_no_start_or_end_to_anchor_to() -> None:
+    x, y = subject("x"), subject("y")
+    a = Write(x, 1)
+    s = TL.Scene(fps=30)
+    s.add(x, y)
+    s.timeline = TL.Sequential(TL.LaggedStart(a, Write(x, 2)), Write(y, 3).at(a.end))
+    with pytest.raises(ValueError, match="Sequential or Parallel"):
+        s.to_wire()
+    s.timeline = TL.Sequential(TL.LaggedStart(Write(x, 1).at(1.0), Write(x, 2)))
+    with pytest.raises(ValueError, match="anchor the group"):
+        s.to_wire()
+
+
+# -- paint slots (AD5) ------------------------------------------------------------------------
+class Morphish(Animation):
+    """Stands for a morph: `target` takes `source`'s slot at its end, `source` leaves."""
+
+    def __init__(self, source, target, **kw):
+        super().__init__(source, target, **kw)
+        self.source, self.target = source, target
+
+    def introduces_at_end(self):
+        return [(self.target, self.source)]
+
+    def removes(self):
+        return [self.source]
+
+
+class Show(Animation):
+    def introduces(self):
+        return list(self.mobjects)
+
+
+class Hide(Animation):
+    def removes(self):
+        return list(self.mobjects)
+
+
+def root_order(s: TL.Scene) -> list:
+    model = Model(s.to_wire())
+    return [model.keys[i] for i in range(model.comp.NodesLength()) if model.parents[i] == 0]
+
+
+def test_a_morphs_target_takes_its_sources_slot() -> None:
+    a, src, b, tgt = (subject(k) for k in ("a", "src", "b", "tgt"))
+    s = TL.Scene(fps=30)
+    s.add(a, src, b)
+    s.timeline = TL.Sequential(Morphish(src, tgt))
+    assert root_order(s) == ["a", "src", "tgt", "b"]
+
+
+def test_a_morph_listed_before_its_source_takes_its_sources_slot() -> None:
+    a, b, c, d = (subject(k) for k in ("a", "b", "c", "d"))
+    s = TL.Scene(fps=30)
+    s.add(d)
+    s.timeline = TL.Parallel(Morphish(a, b).at(3.0), Show(c).at(2.0), Show(a).at(1.0))
+    assert root_order(s) == ["d", "c", "a", "b"]
+
+
+def test_the_scenes_layer_methods_order_the_root_as_manims() -> None:
+    a, b, c, d = (subject(k) for k in ("a", "b", "c", "d"))
+    s = TL.Scene(fps=30)
+    s.add(a, b, c)
+    s.bring_to_back(c, b)
+    assert root_order(s) == ["c", "b", "a"]
+    s.bring_to_front(c)
+    assert root_order(s) == ["b", "a", "c"]
+    s.add_foreground_mobject(b)
+    s.add(d)  # a later add stays under the foreground
+    assert root_order(s) == ["a", "c", "d", "b"] and s.foreground_mobjects == [b]
+    s.remove_foreground_mobject(b)
+    s.add(a)
+    assert root_order(s) == ["c", "d", "b", "a"] and s.foreground_mobjects == []
+
+
+def test_the_layer_methods_reach_into_a_collection_as_manims_restructure() -> None:
+    def fresh():
+        return [subject(k) for k in ("a", "b", "c", "d")], TL.Scene(fps=30)
+
+    (a, b, c, d), s = fresh()
+    s.add(M.Group(a, b, c), d)
+    s.bring_to_back(c)  # the group dissolves into its other members, in its place, before c goes first
+    assert root_order(s) == ["c", "a", "b", "d"]
+    (a, b, c, d), s = fresh()
+    s.add(M.Group(a, b, c), d)
+    s.bring_to_front(a)
+    assert root_order(s) == ["b", "c", "d", "a"]
+    (a, b, c, d), s = fresh()
+    s.add(a, d)
+    s.bring_to_back(M.Group(d, b))  # a collection moved takes its family out of the list first
+    assert root_order(s) == ["d", "b", "a"]
+
+
+def test_remove_and_clear_take_what_leaves_out_of_the_foreground() -> None:
+    a, b, c = (subject(k) for k in ("a", "b", "c"))
+    s = TL.Scene(fps=30)
+    s.add_foreground_mobjects(a)
+    s.remove(a)
+    s.add(a, b)
+    assert root_order(s) == ["a", "b"] and s.foreground_mobjects == []
+    s.add_foreground_mobjects(c)
+    s.clear()
+    s.add(c, b)
+    assert root_order(s) == ["c", "b"] and s.foreground_mobjects == []
+    g = M.Group(a, b)
+    s.add_foreground_mobjects(g)
+    s.remove(a)  # Manim's remove dissolves the foreground list as it does the scene's
+    assert s.foreground_mobjects == [b]
+
+
+def test_a_remove_that_fails_keeps_the_foreground() -> None:
+    a, b = (subject(k) for k in ("a", "b"))
+    s = TL.Scene(fps=30)
+    s.add_foreground_mobjects(a, b)
+    before = s.foreground_mobjects
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("settle failed")
+
+    s._sync_root = boom
+    with pytest.raises(RuntimeError):
+        s.remove(a)
+    with pytest.raises(RuntimeError):
+        s.clear()
+    assert s.foreground_mobjects == before
+
+
+def test_bring_to_back_takes_a_foreground_object_out_of_the_foreground() -> None:
+    a, b, c, d = (subject(k) for k in ("a", "b", "c", "d"))
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.add_foreground_mobjects(b)
+    s.add(c)
+    assert root_order(s) == ["a", "c", "b"]
+    s.bring_to_back(b)  # Manim: removed from both lists, then put first
+    assert root_order(s) == ["b", "a", "c"] and s.foreground_mobjects == []
+    s.add(d)
+    assert root_order(s) == ["b", "a", "c", "d"]
+
+
+def test_removing_a_member_of_a_foreground_collection_dissolves_it_as_manim() -> None:
+    a, b, c, d = (subject(k) for k in ("a", "b", "c", "d"))
+    s = TL.Scene(fps=30)
+    s.add_foreground_mobjects(M.Group(a, b))
+    s.add(c)
+    assert root_order(s) == ["c", "a", "b"]
+    s.remove_foreground_mobjects(a)
+    assert s.foreground_mobjects == [b] and root_order(s) == ["c", "a", "b"]
+    s.add(d)  # the foreground (b) goes back on top, out of its collection
+    assert root_order(s) == ["c", "a", "d", "b"]
+
+
+def test_a_foreground_object_stays_above_what_the_timeline_introduces() -> None:
+    a, b, c = (subject(k) for k in ("a", "b", "c"))
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.add_foreground_mobjects(b)
+    s.timeline = TL.Sequential(Show(c))
+    assert root_order(s) == ["a", "c", "b"]
+
+
+def test_paint_order_is_the_order_of_first_introduction_in_the_tree() -> None:
+    x, y, z, w = subject("x"), subject("y"), subject("z"), subject("w")
+    s = TL.Scene(fps=30)
+    s.add(x, y)
+    # w is pinned before z in time but comes after it in the tree
+    s.timeline = TL.Sequential(TL.Parallel(Show(z).at(3.0), Show(w).at(1.0)))
+    assert root_order(s) == ["x", "y", "z", "w"]
+
+
+# -- paint order on re-placement (AD5): z_index first, then the tree order of each node's
+# latest placement --------------------------------------------------------------------------
+class BringToBack(Animation):
+    """A placement at the bottom, as Manim's `Scene.bring_to_back` (V5 names the item)."""
+
+    def __init__(self, *mobjects, **kw):
+        super().__init__(*mobjects, run_time=0, **kw)
+
+    def places(self):
+        return [(m, "back") for m in self.mobjects]
+
+
+def painted(color):
+    from .test_animate import square
+
+    return square().set_fill(color, opacity=1.0).set_stroke(width=0)
+
+
+def paint_order(pld_ir, frame: int) -> list[str]:
+    """The colours the engine draws at `frame`, bottom first, by their strongest channel."""
+    import json
+    import struct
+    import subprocess
+
+    out = subprocess.run([pld_ir.exe, "snapshot", str(pld_ir.tmp / "scene.pldn"), "--frame", str(frame)],
+                         capture_output=True, text=True, check=True)
+    names = []
+    for d in json.loads(out.stdout)["overlay"]["steps"][0]["draws"]:
+        c = d["paint"]["value"]["color"]
+        rgb = [struct.unpack(">f", bytes.fromhex(c[k].removeprefix("f32:")))[0] for k in "xyz"]
+        names.append("rgb"[rgb.index(max(rgb))])
+    return names
+
+
+def z_writes(model, key: str) -> tuple:
+    i = model.node(key)
+    return model.base.get((i, P.ZIndex), (0.0,))[0], [c.end[0] for c in model.clips(i, P.ZIndex)]
+
+
+def test_a_node_placed_again_writes_its_new_rank_at_that_instant() -> None:
+    x, y = subject("x"), subject("y")
+    s = TL.Scene(fps=30)
+    s.add(x, y)
+    s.timeline = TL.Sequential(TL.Wait(1), Show(x))
+    model = Model(s.to_wire())
+    (x0, xs), (y0, ys) = z_writes(model, "x"), z_writes(model, "y")
+    assert x0 < y0 and ys == [] and len(xs) == 1 and xs[0] > y0
+    assert x.z_index == 0  # the handle reads back what its author wrote
+
+
+def test_a_scene_placed_once_writes_no_ranks() -> None:
+    x, y = subject("x"), subject("y")
+    s = TL.Scene(fps=30)
+    s.add(x)
+    s.timeline = TL.Sequential(Show(y))
+    model = Model(s.to_wire())
+    assert all((model.node(k), P.ZIndex) not in model.base and not model.clips(model.node(k), P.ZIndex)
+               for k in ("x", "y"))
+
+
+def test_placing_again_a_node_whose_z_index_is_an_expression_is_refused() -> None:
+    t = M.ValueTracker(0)
+    x, y = subject("x"), subject("y")
+    x.node.z_index = t.value
+    s = TL.Scene(fps=30)
+    s.add(x, y)
+    s.timeline = TL.Sequential(TL.Wait(1), Show(y))
+    with pytest.raises(NotImplementedError, match="z_index"):
+        s.to_wire()
+
+
+@pytest.mark.parametrize("case", ["again", "after removal", "z_index", "to back", "tree order", "batch to back",
+                                  "timed placements", "morph hand-off", "morph before its source",
+                                  "morph before its source, placed once", "foreground"])
+def test_the_engine_paints_in_the_order_of_latest_placement(pld_ir, case) -> None:
+    from palladion.theme.colors import BLUE, GREEN, RED
+
+    r, g, b = painted(RED), painted(GREEN), painted(BLUE)
+    s = TL.Scene(fps=30)
+    if case == "again":  # adding what is on screen moves it to the top
+        s.add(r, g)
+        s.timeline = TL.Sequential(TL.Wait(1), Show(r), TL.Wait(1))
+        want = {15: "rg", 29: "rg", 30: "gr", 45: "gr"}
+    elif case == "after removal":
+        s.add(r, g)
+        s.timeline = TL.Sequential(TL.Wait(1), Hide(r), Show(r), TL.Wait(1))
+        want = {15: "rg", 45: "rg", 60: "gr", 75: "gr"}  # Hide removes at its end, where Show begins
+    elif case == "z_index":  # z_index sorts first, whatever the placements
+        b.set_z_index(-1)
+        s.add(r, g, b)
+        s.timeline = TL.Sequential(TL.Wait(1), Show(r), Show(b), TL.Wait(1))
+        want = {15: "brg", 45: "bgr", 75: "bgr"}
+    elif case == "to back":
+        s.add(r, g, b)
+        s.timeline = TL.Sequential(TL.Wait(1), BringToBack(b), TL.Wait(1), Show(b), TL.Wait(1))
+        want = {15: "rgb", 30: "brg", 45: "brg", 75: "rgb"}
+    elif case == "tree order":  # ranks follow the tree, not the solved times
+        s.add(g, r)
+        s.timeline = TL.Sequential(TL.Parallel(Show(r).at(2.0), Show(g).at(1.0)), TL.Wait(1))
+        want = {15: "gr", 45: "rg", 75: "rg"}
+    elif case == "batch to back":  # Manim prepends the batch in its order
+        s.add(r, g, b)
+        s.timeline = TL.Sequential(TL.Wait(1), BringToBack(g, b), TL.Wait(1))
+        want = {15: "rgb", 45: "gbr"}
+    elif case == "timed placements":  # r is placed at 1 s (tree rank 4) and at 3 s (tree rank 2)
+        s.add(g, b)
+        s.timeline = TL.Parallel(Show(r).at(3.0), Show(g).at(2.0), Show(r).at(1.0))
+        want = {15: "gb", 45: "gbr", 75: "bgr", 105: "brg"}
+    elif case == "morph before its source":  # g takes r's slot, whatever the order the tree visits them in
+        s.add(b)
+        s.timeline = TL.Parallel(Morphish(r, g).at(3.0), Show(b).at(2.0), Show(r).at(1.0))
+        want = {15: "b", 45: "br", 75: "br", 135: "bg"}
+    elif case == "morph before its source, placed once":  # no ranks: the root's order says it
+        s.add(b)
+        s.timeline = TL.Parallel(Morphish(r, g).at(3.0), Show(r).at(1.0))
+        want = {15: "b", 45: "br", 135: "bg"}
+    elif case == "foreground":  # r stays above g placed again, and above b introduced
+        s.add(g)
+        s.add_foreground_mobjects(r)
+        s.timeline = TL.Sequential(TL.Wait(1), Show(g), Show(b), TL.Wait(1))
+        want = {15: "gr", 45: "gr", 75: "gbr"}
+    else:  # g takes r's rank at the hand-off (2 s), not the rank r takes later in the tree (at 5 s)
+        s.add(r, b)
+        s.timeline = TL.Parallel(Show(r).at(5.0), Morphish(r, g).at(1.0))
+        want = {15: "rb", 75: "gb", 165: "gbr"}
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    assert {f: "".join(paint_order(pld_ir, f)) for f in want} == want
+    assert b.z_index == (-1 if case == "z_index" else 0)
+
+
+def test_until_stretches_elastic_content_to_its_point(pld_ir) -> None:
+    from palladion.animation import SpringTo
+
+    a = M.Mobject(CorePath([0, 1, 1, 1, 4], [(0, 0), (1, 0), (1, 1), (0, 1)], key="a"))
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Sequential(SpringTo(a, (1, 0), stiffness=100, damping=20, run_time=(1.0, None),
+                                        key="S").until(2.5))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    spans = {label: (x, y) for label, x, y in pld_ir.spans()}
+    assert spans["S"] == (0, 75)
+
+
+def test_introductions_at_one_pinned_instant_write_one_step() -> None:
+    a = subject("a")
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Parallel(Show(a).at(1.0), Show(a).at(1.0))
+    model = Model(s.to_wire())
+    assert len(model.clips(model.node("a"), P.Visible)) == 1
+
+
+def test_introductions_at_one_frame_spelled_differently_write_one_step() -> None:
+    a = subject("a")
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Parallel(Show(a).at(1), Show(a).at(1.0))
+    model = Model(s.to_wire())
+    assert len(model.clips(model.node("a"), P.Visible)) == 1
+
+
+def test_introductions_pinned_to_two_items_ends_write_two_steps() -> None:
+    a = subject("a")
+    x, y = TL.Wait(0).at(1.0), TL.Wait(0).at(3.0)
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Parallel(x, y, Show(a).at(y.end), Show(a).at(x.end))
+    model = Model(s.to_wire())
+    assert len(model.clips(model.node("a"), P.Visible)) == 2
+
+
+def test_overlapping_introductions_of_a_node_that_is_removed_build(pld_ir) -> None:
+    from .test_animate import square
+
+    a = square()
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Parallel(Show(a), Show(a).at(0.5), Hide(a, run_time=2))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    assert [len(pld_ir.entities(f)) for f in (0, 20, 59, 60, 70)] == [1, 1, 1, 0, 0]
+
+
+def test_a_removal_inside_a_long_introduction_hides_the_node(pld_ir) -> None:
+    from .test_animate import square
+
+    a = square()
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Parallel(Show(a, run_time=3), Hide(a, run_time=2))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    assert [len(pld_ir.entities(f)) for f in (0, 59, 60, 89, 95)] == [1, 1, 0, 0, 0]
+
+
+def _scene_for_bytes():
+    from palladion.animation import FadeIn
+
+    t = M.ValueTracker(0)
+    a, b = subject("a"), subject("b")
+    a.node.visible = t.get_value() > 0.5
+    s = TL.Scene(fps=30)
+    s.add(b)
+    s.timeline = TL.Sequential(FadeIn(a), Hide(b).at(2.0), t.animate.set_value(1), Show(b).at(5.0))
+    return s
+
+
+def test_the_wire_is_the_same_whichever_line_asks_for_it() -> None:
+    s = _scene_for_bytes()
+    first = s.to_wire()
+    second = s.to_wire()  # another line
+    assert first == second
+    assert _scene_for_bytes().to_wire() == first
+
+
+def test_a_succession_nested_in_groups_is_placed_at_its_offset() -> None:
+    from palladion.theme import constants as C
+
+    from .test_animate import square
+
+    x, sq = subject("x"), square()
+    sq.node.key = "sq"
+    s = TL.Scene(fps=30)
+    s.add(x, sq)
+    inner = TL.AnimationGroup(TL.Wait(0.5), TL.Succession(sq.animate.shift(C.RIGHT), key="S"), lag_ratio=1)
+    s.timeline = TL.AnimationGroup(Write(x, 1), inner, lag_ratio=1)
+    model = Model(s.to_wire())
+    assert model.clips(model.node("sq"), P.Translation), "the nested Succession wrote nothing"
+    t = model.comp.Timing()
+    lags = [t.Intervals(i).Preferred() for i, lab in enumerate(model.labels) if lab == "lag"]
+    assert lags == [45 * 705_600_000 // 30]  # 1 s of x, then 0.5 s of the inner wait
+
+
+def test_a_succession_two_groups_deep_is_not_dropped() -> None:
+    from palladion.theme import constants as C
+
+    from .test_animate import square
+
+    sq = square()
+    sq.node.key = "sq"
+    s = TL.Scene(fps=30)
+    s.add(sq)
+    s.timeline = TL.AnimationGroup(TL.AnimationGroup(TL.Succession(sq.animate.shift(C.RIGHT))))
+    model = Model(s.to_wire())
+    assert model.clips(model.node("sq"), P.Translation)
+
+
+def test_a_succession_runs_its_declared_time_on_one_clock() -> None:
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Succession(*(TL.Wait(1, key=f"w{i}") for i in range(7)), run_time=1)
+    model = Model(s.to_wire())
+    t = model.comp.Timing()
+    frames = [t.Intervals(model.labels.index(f"w{i}")).Preferred() * 30 // 705_600_000 for i in range(7)]
+    assert sum(frames) == 30 and frames == [5, 4, 4, 5, 4, 4, 4]  # from frame ceil(30 k / 7)
+
+
+def test_a_member_that_reads_live_state_and_ends_before_its_group_is_refused() -> None:
+    from palladion.theme import constants as C
+
+    from .test_animate import square
+
+    t = M.ValueTracker(0)
+    sq, other = square(), square(at=(3.0, 0.0))
+    s = TL.Scene(fps=30)
+    s.add(sq, other)
+    s.timeline = TL.AnimationGroup(sq.animate.set_fill(opacity=t.value), other.animate(run_time=2).shift(C.UP))
+    with pytest.raises(NotImplementedError, match="reads live"):
+        s.to_wire()
+
+
+def test_a_live_writer_whose_group_rate_leaves_its_window_is_refused() -> None:
+    from .test_animate import square
+
+    t = M.ValueTracker(0)
+    sq = square()
+    s = TL.Scene(fps=30)
+    s.add(sq)
+    group = TL.AnimationGroup(sq.animate(rate_func=linear).set_fill(opacity=t.value), rate_func=lambda p: 2 * p)
+    s.timeline = TL.Parallel(group, t.animate.set_value(1))
+    with pytest.raises(NotImplementedError, match="reads live"):
+        s.to_wire()
+
+
+class Clock(Animation):
+    """A member that writes the scene's time to its subjects' opacity."""
+
+    def changes(self):
+        from palladion import expr as X
+
+        return [Change(n, "opacity", lambda p, cur: (X.time() + 0 * p,)) for n in self.subjects()]
+
+
+def test_a_member_that_reads_the_scene_time_and_ends_before_its_group_is_refused() -> None:
+    x, y = subject("x"), subject("y")
+    s = TL.Scene(fps=30)
+    s.add(x, y)
+    s.timeline = TL.AnimationGroup(Clock(x, run_time=1), Write(y, 1, run_time=2))
+    with pytest.raises(NotImplementedError, match="reads live"):
+        s.to_wire()
+
+
+def test_a_delayed_member_that_reads_live_state_is_refused() -> None:
+    # before its window Manim holds what its begin() wrote at the group's start; a clip
+    # of the group would follow the tracker there
+    from .test_animate import square
+
+    t = M.ValueTracker(0)
+    sq, y = square(), subject("y")
+    s = TL.Scene(fps=30)
+    s.add(sq, y)
+    s.timeline = TL.LaggedStart(Write(y, 1), sq.animate.set_fill(opacity=t.value), lag_ratio=0.5)
+    with pytest.raises(NotImplementedError, match="reads live"):
+        s.to_wire()
+
+
+def test_a_succession_member_of_a_tenth_of_a_second_is_its_own_leaf() -> None:
+    from palladion.animation import FadeIn
+
+    a, b = subject("a"), subject("b")
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Succession(FadeIn(a, run_time=0.1), FadeIn(b, run_time=0.1))
+    model = Model(s.to_wire())
+    assert [c.kind for c in model.clips(model.node("a"), P.Opacity)] == ["tween"]
+
+
+def test_succession_boundaries_are_found_in_the_emitters_flicks() -> None:
+    from palladion.animation import SpringTo
+
+    a = M.Mobject(CorePath([0, 1, 1, 1, 4], [(0, 0), (1, 0), (1, 1), (0, 1)], key="a"))
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Succession(SpringTo(a, (1, 0), stiffness=100, damping=20, run_time=0.1, key="sp"),
+                               TL.Wait(1, key="w"))
+    model = Model(s.to_wire())  # a spring is its own leaf only where the boundary is its run time
+    t = model.comp.Timing()
+    assert [t.Intervals(model.labels.index(k)).Preferred() * 30 // 705_600_000 for k in ("sp", "w")] == [3, 30]
+
+
+def test_a_succession_too_long_for_the_engine_is_refused_before_it_is_sampled() -> None:
+    import time
+
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Succession(TL.Wait(1), TL.Wait(1), run_time=5e5)  # past the engine's 2^48 Flicks
+    t0 = time.perf_counter()
+    with pytest.raises(ValueError, match="longer than"):
+        s.to_wire()
+    assert time.perf_counter() - t0 < 1.0
+
+
+def test_a_long_succession_finds_its_hand_offs_without_a_table_of_its_frames() -> None:
+    import tracemalloc
+
+    s = TL.Scene(fps=60)
+    s.timeline = TL.Succession(TL.Wait(1, key="w0"), TL.Wait(2, key="w1"), run_time=3e5)  # 1.8e7 frames
+    tracemalloc.start()
+    model = Model(s.to_wire())
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert peak < 50e6
+    t = model.comp.Timing()
+    assert t.Intervals(model.labels.index("w0")).Preferred() == 6_000_000 * 705_600_000 // 60
+
+
+def test_restructuring_reads_the_kernels_members_not_a_classs_declaring_list() -> None:
+    class Declaring(M.Group):
+        """A class whose public `submobjects` declares on demand (as a lazy equation's
+        does, asking a provider): the scene's own walks read the kernel's list."""
+
+        @property
+        def submobjects(self):
+            raise RuntimeError("declares its members: asks a provider")
+
+        @submobjects.setter
+        def submobjects(self, value):
+            M.Group.submobjects.fset(self, value)
+
+    a, b, c, d = (subject(k) for k in ("a", "b", "c", "d"))
+    s = TL.Scene(fps=30)
+    s.add(Declaring(a, b, c), d)
+    s.remove(a)  # the collection dissolves into its other members, in its place
+    assert root_order(s) == ["b", "c", "d"]
+    s.add_foreground_mobjects(Declaring(b, c))
+    s.bring_to_back(c)
+    assert root_order(s) == ["c", "d", "b"]

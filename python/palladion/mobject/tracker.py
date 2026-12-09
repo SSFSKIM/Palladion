@@ -1,0 +1,174 @@
+"""Value trackers (C3 AD6; owner V3): Manim's `ValueTracker` and `ComplexValueTracker`.
+
+A tracker is a handle over the core's `Tracker` node: one property, `value`, and no
+geometry. `tracker.get_value()` (and `tracker.value`) is a read of it, an expression
+the engine evaluates at each instant, never a number in Python; `tracker.base` is the
+number it starts from. `set_value` and `increment_value` (and `+=`, `-=`, ...) edit
+the base; on the timeline `tracker.animate.set_value(v)` moves it from its value when
+the animation starts (AD7), so `tracker.animate.increment_value(1)` twice ends 2 above
+where it began. A tracker the scene reads is put on the scene at the compile.
+"""
+
+from __future__ import annotations
+
+import operator
+
+from palladion.core import Tracker
+
+from .handle import Mobject
+from .values import fold
+
+
+class ValueTracker(Mobject):
+    """Manim's `ValueTracker`: a number the scene's expressions read."""
+
+    def __init__(self, value=0, *, key: str | None = None):
+        super().__init__(Tracker(key=key))
+        self._set_tracked(self._components(value))
+
+    # -- the two primitives a view overrides (animate.py) ----------------------------------
+    def _get_tracked(self) -> tuple:
+        node = self.node
+        return tuple(node.read("value", i) for i in range(2))
+
+    def _set_tracked(self, components: tuple) -> None:
+        from .handle import _guard_edit
+
+        _guard_edit(self)
+        self.node.value = tuple(components)
+
+    # -- Manim's names -----------------------------------------------------------------------
+    @staticmethod
+    def _components(value) -> tuple:
+        return (fold(value), 0.0)
+
+    def _of(self, components: tuple):
+        return components[0]
+
+    def get_value(self):
+        """The tracker's value as the engine evaluates it at each instant (an expression)."""
+        return self._of(self._get_tracked())
+
+    @property
+    def value(self):
+        return self.get_value()
+
+    @property
+    def base(self):
+        """The number the tracker starts from (its base value, whatever clips move it)."""
+        return self._of(tuple(fold(c) for c in self.node.base("value")))
+
+    def set_value(self, value):
+        self._set_tracked(self._components(value))
+        return self
+
+    def increment_value(self, d_value):
+        current = self._get_tracked() if _is_view(self) else tuple(fold(c) for c in self.node.base("value"))
+        self.set_value(self._of(current) + d_value)
+        return self
+
+    def _apply(self, op, other):
+        current = self._get_tracked() if _is_view(self) else tuple(fold(c) for c in self.node.base("value"))
+        return self.set_value(op(self._of(current), other))
+
+    def __iadd__(self, d_value):
+        return self._apply(operator.add, d_value)
+
+    def __isub__(self, d_value):
+        return self._apply(operator.sub, d_value)
+
+    def __imul__(self, d_value):
+        return self._apply(operator.mul, d_value)
+
+    def __itruediv__(self, d_value):
+        return self._apply(operator.truediv, d_value)
+
+    def __ifloordiv__(self, d_value):
+        return self._apply(operator.floordiv, d_value)
+
+    def __imod__(self, d_value):
+        return self._apply(operator.mod, d_value)
+
+    def __ipow__(self, d_value):
+        return self._apply(operator.pow, d_value)
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}({self.base!r})"
+
+
+class ComplexValueTracker(ValueTracker):
+    """Manim's `ComplexValueTracker`: the value's real and imaginary parts are the
+    property's two components; `get_value()` is a `ComplexValue` of the two reads."""
+
+    @staticmethod
+    def _components(value) -> tuple:
+        if isinstance(value, ComplexValue):
+            return (fold(value.real), fold(value.imag))
+        z = complex(value) if isinstance(value, (int, float, complex)) else value
+        if isinstance(z, complex):
+            return (z.real, z.imag)
+        return (fold(z), 0.0)
+
+    def _of(self, components: tuple):
+        re, im = components
+        if isinstance(re, float) and isinstance(im, float):
+            return complex(re, im)
+        return ComplexValue(re, im)
+
+
+class ComplexValue:
+    """A complex value whose parts may be expressions: `.real`, `.imag`, and the
+    arithmetic Manim's scenes do on a tracker's value."""
+
+    __slots__ = ("real", "imag")
+
+    def __init__(self, real, imag=0.0):
+        self.real, self.imag = fold(real), fold(imag)
+
+    @staticmethod
+    def of(v) -> ComplexValue:
+        if isinstance(v, ComplexValue):
+            return v
+        if isinstance(v, complex):
+            return ComplexValue(v.real, v.imag)
+        return ComplexValue(v, 0.0)
+
+    def __add__(self, other):
+        o = ComplexValue.of(other)
+        return ComplexValue(self.real + o.real, self.imag + o.imag)
+
+    __radd__ = __add__
+
+    def __sub__(self, other):
+        o = ComplexValue.of(other)
+        return ComplexValue(self.real - o.real, self.imag - o.imag)
+
+    def __rsub__(self, other):
+        return ComplexValue.of(other) - self
+
+    def __mul__(self, other):
+        o = ComplexValue.of(other)
+        return ComplexValue(self.real * o.real - self.imag * o.imag, self.real * o.imag + self.imag * o.real)
+
+    __rmul__ = __mul__
+
+    def __neg__(self):
+        return ComplexValue(-self.real, -self.imag)
+
+    def conjugate(self):
+        return ComplexValue(self.real, -self.imag)
+
+    def __abs__(self):
+        return (self.real * self.real + self.imag * self.imag) ** 0.5
+
+    def __repr__(self) -> str:
+        return f"ComplexValue({self.real!r}, {self.imag!r})"
+
+
+def _is_view(h) -> bool:
+    from .animate import _View
+
+    return isinstance(h, _View)
+
+
+__all__ = ["ValueTracker", "ComplexValueTracker", "ComplexValue"]

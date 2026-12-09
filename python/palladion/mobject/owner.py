@@ -104,7 +104,7 @@ class Owner(Mobject):
         """What a base edit reaches through its own geometry: nothing for a rigid owner
         (its node's transform carries its members), else its members, walked as Manim
         walks a VGroup's family (`_geo_skip` leaves out what an inner rigid owner draws)."""
-        return [] if self.RIGID else self.submobjects
+        return [] if self.RIGID else self._submobjects
 
     def _geo_skip(self, skip: frozenset) -> frozenset:
         """A walk of a grouping owner's family leaves out each handle whose node a rigid
@@ -158,7 +158,7 @@ class LayoutOwner(Owner):
         return frame_of(self).M
 
     def _has_own_points(self) -> bool:
-        return bool(self.submobjects)
+        return bool(self._submobjects)
 
 
 __all__ = ["Owner", "LayoutOwner"]

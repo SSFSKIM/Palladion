@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace palladion::rhi {
@@ -30,17 +31,25 @@ public:
 
     ~FrameSlots();  // drains
 
-    // The next slot in rotation, once the frame that last held it has completed and its `retired` callback returned.
-    // The one call here that may block, and only while every slot is in flight.
+    // The next slot in rotation, once the frame that last held it has completed (or failed: reuse needs only its end,
+    // Device::settle) and its `retired` callback returned. The one call here that may block, and only while every
+    // slot is in flight. Never throws.
     uint32_t acquire();
     // Ends the frame holding `slot`: `last` is its last submission, on either queue (every submission of the frame
-    // comes before it). `retired`, if given, runs once that submission has completed, on the device's notification
-    // thread (Device::notifyCompleted: it must not call into the Device); it may read the slot's resources (the
-    // pointer of a readback buffer taken earlier with mapRead), which no later frame touches before it returns.
-    void release(uint32_t slot, SubmitSerial last, std::function<void()> retired = {});
+    // comes before it). `retired`, if given, runs once that submission has completed, with its outcome, on the
+    // device's notification thread (Device::notifyCompleted: it must not call into the Device); on
+    // SubmitOutcome::Completed it may read the slot's resources (the pointer of a readback buffer taken earlier with
+    // mapRead), which no later frame touches before it returns; on Failed nothing the frame wrote may be used.
+    void release(uint32_t slot, SubmitSerial last, std::function<void(SubmitOutcome)> retired = {}) {
+        release(slot, std::span<const SubmitSerial>(&last, 1), std::move(retired));
+    }
+    // The same for a frame of several submissions (`serials` in increasing order, the last its last): the outcome
+    // `retired` gets is Failed if any of them failed (a failed render followed by a good copy on the copy queue
+    // included).
+    void release(uint32_t slot, std::span<const SubmitSerial> serials, std::function<void(SubmitOutcome)> retired = {});
     // The last submission of the frame that last held `slot` (0: none yet).
     SubmitSerial serial(uint32_t slot) const { return serials_[slot]; }
-    // Blocks until every frame released so far has completed and its callback returned.
+    // Blocks until every frame released so far has ended and its callback returned. Never throws.
     void drain();
 
 private:

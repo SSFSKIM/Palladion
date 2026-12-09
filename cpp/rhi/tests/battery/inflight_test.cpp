@@ -165,7 +165,10 @@ Frames render(Device& d, const Config& cfg) {
                 c->copyTextureToBuffer(s.post, s.readback, 0, kRowBytes);
                 last = d.submit(c);
             }
-            fs.release(k, last, [&run, &retired, f, bytes = s.bytes] {
+            const SubmitSerial frame[] = {timed[k], last};  // the render, and the copy when on the copy queue
+            const std::span<const SubmitSerial> serials(frame, cfg.copyQueue ? 2 : 1);
+            fs.release(k, serials, [&run, &retired, f, bytes = s.bytes](SubmitOutcome o) {
+                EXPECT_EQ(o, SubmitOutcome::Completed);
                 run.frames[f].assign(bytes, bytes + kFrameBytes);
                 retired.fetch_add(1);
             });

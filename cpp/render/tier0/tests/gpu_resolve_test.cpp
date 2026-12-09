@@ -473,7 +473,8 @@ TEST_P(GpuResolveTest, FramesInFlightAreBitIdenticalToOracleMode) {
     const void* po = dev_->mapRead(ro[slot]);
     const void* pe = ent ? dev_->mapRead(re[slot]) : nullptr;
     Readback* dst = &got[f];
-    slots.release(slot, dev_->submit(enc), [dst, po, pe, ob, eb] {
+    slots.release(slot, dev_->submit(enc), [dst, po, pe, ob, eb](rhi::SubmitOutcome o) {
+      EXPECT_EQ(o, rhi::SubmitOutcome::Completed);
       dst->overlay.resize(ob / 4);
       std::memcpy(dst->overlay.data(), po, ob);
       if (pe) {

@@ -47,6 +47,22 @@ def line(now: datetime, reason: str) -> str:
     return f"{start:%Y-%m-%dT%H:%MZ} {start + WINDOW:%Y-%m-%dT%H:%MZ} {reason}\n"
 
 
+def carries(path: str, reason: str, now: datetime) -> bool:
+    """Whether the drop-in holds the line of `reason`, in force at `now`."""
+    try:
+        with open(os.path.expanduser(path)) as f:
+            parts = f.read().split(" ", 2)
+    except OSError:  # missing or unreadable: nothing of ours to reuse
+        return False
+    if parts[2:] != [reason + "\n"]:
+        return False
+    try:
+        start, until = (datetime.strptime(x, "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc) for x in parts[:2])
+    except ValueError:
+        return False
+    return start <= now < until
+
+
 def remove_if_ours(path: str, reason: str) -> bool:
     """Remove the drop-in if its line carries `reason`. Call it only while holding the
     machine's slot, so no gate writes it meanwhile."""
@@ -80,10 +96,12 @@ class Announcement:
         self.thread: threading.Thread | None = None
 
     def write(self) -> None:
+        self.published = False
         try:
             with open(self.tmp, "w") as f:
                 f.write(line(self.now(), self.reason))
             os.replace(self.tmp, self.file)
+            self.published = True
         except OSError as e:  # the strerror only: the exception's text names the expanded path
             msg = (f"could not announce this run in {self.path}: {e.strerror or type(e).__name__}; "
                    "the machine's other CI will not yield to it")
