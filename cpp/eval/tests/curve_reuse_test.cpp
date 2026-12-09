@@ -7,10 +7,15 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <thread>
 #include <vector>
 
+#include "../src/scene_impl.h"
+#include "palladion/ir/self_check.h"
 #include "scene_build.h"
 
 namespace palladion::eval::test {
@@ -51,11 +56,11 @@ struct Spans {
   }
 };
 
-/// A plot revealed through its parameter range: (2 t r, sin(6 t r)) on t in [0, 1],
+/// A plot revealed through its parameter range: (2 t r, sin(k t r)) on t in [0, 1],
 /// r a value in [0, 1] it reads.
-std::uint32_t revealed(Package& s, std::uint32_t parent, E r) {
+std::uint32_t revealed(Package& s, std::uint32_t parent, E r, double k = 6.0) {
   const E t = s.b.param(0);
-  return s.curve(parent, t * r * 2.0, sin(t * r * 6.0), 0, 1);
+  return s.curve(parent, t * r * 2.0, sin(t * r * k), 0, 1);
 }
 
 std::shared_ptr<const EvaluatedPath> path_at(const SceneEvaluator& e, std::uint32_t node, std::int64_t frame) {
@@ -85,6 +90,14 @@ std::vector<bool> reuse_by_frame(const Built& built, std::uint32_t node, std::in
   return reused;
 }
 
+/// The slot switched off (set_curve_reuse) for this object's lifetime.
+struct ReuseOff {
+  ReuseOff() { set_curve_reuse(false); }
+  ~ReuseOff() { set_curve_reuse(true); }
+  ReuseOff(const ReuseOff&) = delete;
+  ReuseOff& operator=(const ReuseOff&) = delete;
+};
+
 /// Frames [from, to) reused the frame before's sampling, or none of them did.
 void expect_reuse(const std::vector<bool>& reused, std::int64_t from, std::int64_t to, bool want, const char* what) {
   for (std::int64_t f = from; f < to && f < std::int64_t(reused.size()); ++f)
@@ -106,6 +119,30 @@ TEST(CurveReuse, ALiveReadOfATrackerResamplesWhileItMovesAndReusesOnceHeld) {
   expect_reuse(reused, 1, 6, true, "before the tween");   // frame 5 is the tween's start: still 0.25
   expect_reuse(reused, 6, 16, false, "during the tween");  // frame 15 is its end: 1, new
   expect_reuse(reused, 16, 30, true, "held");
+}
+
+TEST(CurveReuse, SwitchedOffItSamplesAtEveryInstantToTheSameBytes) {
+  // set_curve_reuse(false), the cost row's "off" (CurveReuseCost below): the held
+  // plot samples at every frame, as before the slot, and every frame is the same
+  // bytes as with the slot.
+  Package s;
+  Spans span{s, {}};
+  const auto r = tracker(s);
+  s.base(r, P::Value, constant({0.25, 0}));
+  s.tween(r, P::Value, span(5, 10), from_current(), constant({1, 0}));
+  span.finish(30);
+  const auto plot = revealed(s, 0, read(s, r, C::Property, 0, P::Value));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto on = evaluator(*built);
+  ASSERT_TRUE(on);
+  std::vector<std::vector<std::uint8_t>> want;
+  for (std::int64_t f = 0; f < 30; ++f) want.push_back(snapshot_of(*on, f, 2));
+  ReuseOff off;
+  expect_reuse(reuse_by_frame(*built, plot, 30), 1, 30, false, "switched off");
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (std::int64_t f = 0; f < 30; ++f) EXPECT_EQ(snapshot_of(*e, f, 2), want[std::size_t(f)]) << f;
 }
 
 TEST(CurveReuse, APlotReadingAStillTrackerReusesAndOneUlpResamples) {
@@ -425,6 +462,90 @@ TEST(CurveReuse, ConstantAndVaryingCurvesFromSeveralThreadsAtOnce) {
     EXPECT_TRUE(wrong[std::size_t(k)].empty())
         << "thread " << k << ": " << wrong[std::size_t(k)].size() << " calls wrong, the first at frame "
         << wrong[std::size_t(k)].front();
+  }
+}
+
+// The per-frame cost of a plot at rest after its reveal: a tracker tweens from 0 to 1
+// over frames [5, 35) and holds; the plot (2 t r, sin(k t r)) reads it, at k = 6 and
+// k = 60 (the denser sampling). From frame 50, PLD_REUSE_FRAMES held frames
+// (default 120) at PLD_REUSE_STEPS shutter steps (default 1) are timed as
+// SceneEvaluator::snapshot calls (evaluation and the snapshot's bytes), with the
+// slot off (set_curve_reuse(false): sampled at every instant, as before it) and on,
+// the two alternating within each of PLD_REUSE_REPEATS repeats (default 5), one
+// evaluator per mode for the whole run. Each mode's row is the median per-frame time
+// over every timed call. Every timed frame's bytes are checked, outside the timed
+// region, against a fresh evaluator's with the slot off. Run it in a release build:
+//   PALLADION_SELF_CHECK=0 PLD_REUSE_FRAMES=240 PLD_REUSE_STEPS=8 PLD_REUSE_REPEATS=7 pld_eval_scene_test
+//     --gtest_also_run_disabled_tests --gtest_filter=CurveReuseCost.*
+TEST(CurveReuseCost, DISABLED_PlotAtRest) {
+  using Clock = std::chrono::steady_clock;
+  auto env = [](const char* name, int fallback) {
+    const char* v = std::getenv(name);
+    return v ? std::atoi(v) : fallback;
+  };
+  const int frames = env("PLD_REUSE_FRAMES", 120), steps_read = env("PLD_REUSE_STEPS", 1),
+            repeats = env("PLD_REUSE_REPEATS", 5);
+  ASSERT_GE(frames, 1) << "PLD_REUSE_FRAMES is a positive count of held frames";
+  ASSERT_GE(steps_read, 1) << "PLD_REUSE_STEPS is a positive count of shutter steps";
+  ASSERT_GE(repeats, 1) << "PLD_REUSE_REPEATS is a positive count of repeats";
+  const std::uint32_t steps = std::uint32_t(steps_read);
+  for (double k : {6.0, 60.0}) {
+    Package s;
+    Spans span{s, {}};
+    const auto r = tracker(s);
+    s.base(r, P::Value, constant({0, 0}));
+    s.tween(r, P::Value, span(5, 30), from_current(), constant({1, 0}));
+    const std::int64_t first = 50, end = first + frames;
+    span.finish(end + 1);
+    const auto plot = revealed(s, 0, read(s, r, C::Property, 0, P::Value), k);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    std::vector<std::vector<std::uint8_t>> want;
+    {
+      ReuseOff off;
+      for (std::int64_t f = first; f < end; ++f) {
+        auto fresh = evaluator(*built);
+        ASSERT_TRUE(fresh);
+        want.push_back(snapshot_of(*fresh, f, steps));
+        ASSERT_FALSE(want.back().empty()) << "frame " << f;
+      }
+    }
+    std::size_t points = 0;
+    {
+      auto e = evaluator(*built);
+      ASSERT_TRUE(e);
+      const auto path = path_at(*e, plot, first);
+      ASSERT_TRUE(path && path->complete) << "k " << k;
+      points = path->points.size() / 2;
+    }
+    std::optional<SceneEvaluator> e[2] = {evaluator(*built), evaluator(*built)};  // off, on
+    ASSERT_TRUE(e[0] && e[1]);
+    std::vector<double> ms[2];
+    for (int rep = 0; rep < repeats; ++rep)
+      for (int i = 0; i < 2; ++i) {  // off then on, on then off: alternating which runs first
+        const int on = (rep + i) % 2;
+        std::optional<ReuseOff> off;
+        if (!on) off.emplace();
+        for (std::int64_t f = first; f < end; ++f) {
+          ir::Diagnostics d;
+          const auto t0 = Clock::now();
+          const auto got = e[on]->snapshot(f, steps, d);
+          const auto t1 = Clock::now();
+          ASSERT_TRUE(got) << messages(d);
+          ASSERT_TRUE(*got == want[std::size_t(f - first)])
+              << "k " << k << " reuse " << (on ? "on" : "off") << " frame " << f << " steps " << steps;
+          ms[on].push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
+        }
+      }
+    for (int on : {0, 1}) {
+      std::vector<double> v = ms[on];
+      std::sort(v.begin(), v.end());
+      std::printf(
+          "curve reuse cost: sin(%gt) reuse %s | %d held frames x %d repeats, %u steps, %zu points, self-check %s | "
+          "per frame (median of %zu) %.4f ms\n",
+          k, on ? "on " : "off", frames, repeats, steps, points, ir::self_check() ? "on" : "off", v.size(),
+          v[v.size() / 2]);
+    }
   }
 }
 

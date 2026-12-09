@@ -384,6 +384,12 @@ void read(const ValueSource& v, std::int64_t t, std::span<const double> inputs, 
 /// either way; for tests (static_path_test.cpp), which compare the two.
 void set_static_path(bool on);
 
+/// Whether a ParametricCurve that varies by its reads alone takes its last sampling
+/// again when the values it was sampled from are the same bits (NodePrep::LastSampling,
+/// on by default), or samples at every instant, as before it. The same bytes either
+/// way; for tests (curve_reuse_test.cpp's cost row), which time the two.
+void set_curve_reuse(bool on);
+
 /// The 2D affine [a b c d e f] of a world matrix's x and y (z dropped).
 std::array<double, 6> affine2(const Mat4& m);
 Mat4 multiply(const Mat4& a, const Mat4& b);

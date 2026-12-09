@@ -1,6 +1,7 @@
 #include "palladion/eval/scene.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -75,6 +76,12 @@ Mat4 inverse(const Mat4& m) {
 }
 
 std::array<double, 6> affine2(const Mat4& m) { return {m[0], m[1], m[4], m[5], m[12], m[13]}; }
+
+namespace {
+std::atomic<bool> g_curve_reuse{true};
+}  // namespace
+
+void set_curve_reuse(bool on) { g_curve_reuse.store(on, std::memory_order_relaxed); }
 
 namespace {
 
@@ -1529,7 +1536,7 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
     int exponent = 0;
     std::frexp(std::max(local, 0x1p-1000), &exponent);
     const double tolerance = std::ldexp(1.0, exponent - 1);
-    if (p.last) {
+    if (p.last && g_curve_reuse.load(std::memory_order_relaxed)) {
       // Reused when what it read, the inputs and the exponent are the same bits as
       // the slot's; else sampled outside the lock and put in the slot.
       auto same = [&](const NodePrep::LastSampling& last) {
