@@ -137,7 +137,9 @@ class _Generated:
         # request rendered smaller, scaled to it, so nothing moves when an asset binds, when a
         # final replaces a bound draft, or when the author switches tier. Never the delivered
         # media's size.
+        # `plates.declared_size(request)` once on main (C6's c6/tex-entry) computes the same.
         self.size = caps.output_size(model, spec, caps.effective_rendition(model, self.request, "final"))
+        # The kind check is C6's `binding_status` (LOCK_KIND_MISMATCH) once c6/tex-entry is on main.
         entry, self.malformed = read_lock_entry(self.scene, self.asset_id, self.request["kind"])
         if self.malformed is not None:
             self.status, self.entry = _Malformed(self.malformed), None
