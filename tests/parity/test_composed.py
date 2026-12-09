@@ -64,28 +64,11 @@ def test_a_scene_reads_as_manims_at_its_registered_frames(name, pld_ir, tmp_path
                 assert abs(255 * ours["opacity"] - q["level"]) <= 1, where
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "trunk strokes with a miter limit of 4 (python/palladion/core/nodes.py, Path2D's default; nothing in "
-    "palladion.mobject sets it) where the composite gives the default theme Cairo's 10, so this corner is bevelled "
-    "here and mitred by Manim, 15 pixels apart. Routed to V1 (the stroke fields) and V3 (the vocabulary's default): "
-    "when the fix lands this test passes, and the mark goes."))
-def test_a_sharp_stroked_corner_is_mitred_as_manim_draws_it(sharp_corner):
+def test_a_sharp_stroked_corner_is_mitred_as_manim_draws_it(pld_ir, tmp_path):
     """A stroked corner of 20 degrees: its miter is 5.76 half-widths long, inside Cairo's
-    limit of 10 (`goldens/v10_miter.json`, checked there against Manim's own frame)."""
-    ours, manims, _ = sharp_corner
-    assert measure.agree(ours, manims), f"{measure.worst(ours, manims):.3f} px"
-
-
-def test_a_sharp_stroked_corner_is_drawn_mitred_or_with_the_known_bevel(sharp_corner):
-    """What the expected failure above may be: the corner bevelled at a limit of 4, and
-    nothing else. A scene that does not build, or a triangle drawn some other way, fails here."""
-    ours, manims, bevelled = sharp_corner
-    assert measure.agree(ours, manims) or measure.agree(ours, bevelled), (ours, manims, bevelled)
-
-
-@pytest.fixture
-def sharp_corner(pld_ir, tmp_path):
-    """(Palladion's box, Manim's, the box of the same triangle bevelled at a limit of 4)."""
+    limit of 10, which the default theme states on every path (`goldens/v10_miter.json`,
+    checked there against Manim's own frame). Bevelled, as at a limit of 4, the corner
+    would end 15 pixels short: the case tells the two apart."""
     (case,) = json.loads((HERE / "goldens" / "v10_miter.json").read_text())["cases"]
 
     def f64(v):
@@ -98,10 +81,11 @@ def sharp_corner(pld_ir, tmp_path):
     (ours,) = evaluated.quantities(evaluated.draws(pld_ir, package, 0), [{"colour": case["colour"]}])
     assert ours["draws"] == 1
     manims = dict(zip(("x", "y", "width", "height"), f64(case["geometry"])))
+    assert measure.agree(ours, manims), f"{measure.worst(ours, manims):.3f} px"
     outline, closed = evaluated.cubics([evaluated.MOVE, evaluated.LINE, evaluated.LINE, evaluated.CLOSE], points[:, :2])
     bevelled = measure.union([measure.ink_box(outline, filled=False, stroke_width=case["stroke_width"],
                                               miter_limit=4.0, closed=closed)])
-    return ours, manims, bevelled
+    assert not measure.agree(bevelled, manims) and measure.worst(bevelled, manims) > 10
 
 
 def test_a_path_is_read_as_the_curves_it_draws():
