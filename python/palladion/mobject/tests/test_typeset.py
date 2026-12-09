@@ -452,3 +452,22 @@ def test_a_background_rectangle_through_a_view_is_refused_before_it_reads_the_no
         # the view centred nothing on the real node, and recorded nothing on the handle
         assert (t.node.translation, t.__dict__.get("_correction", "unset")) == node_before
         assert t.get_family() == [t] and not hasattr(t, "background_rectangle")
+
+
+def test_a_copy_keeps_its_centring_as_the_handles_not_as_an_authored_offset(boxes) -> None:
+    eq = MathTex("a+b")
+    eq.get_center()  # centred on its ink now
+    cp, moved = eq.copy(), eq.copy().shift(RIGHT)
+    s = Scene(fps=30)
+    s.add(Flex(eq, cp, moved))  # a layout places each by its ink: the centring comes off, an authored offset stays
+    s.to_wire()
+    assert eq.node.translation == cp.node.translation == (0.0, 0.0, 0.0)
+    assert np.allclose(moved.node.translation, RIGHT)
+    eq2 = MathTex("a+b")
+    eq2.get_center()
+    eq2.node.translation = tuple(eq2.node.translation)  # assigned: the author's now, whatever its numbers
+    cp2 = eq2.copy()
+    s2 = Scene(fps=30)
+    s2.add(Flex(eq2, cp2))
+    s2.to_wire()
+    assert np.allclose(cp2.node.translation, eq2.node.translation) and any(eq2.node.translation)

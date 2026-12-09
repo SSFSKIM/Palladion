@@ -83,6 +83,12 @@ def copy_handle(handle, memo: dict):
             continue
         if name != "_parents":
             new.__dict__[name] = _copy_value(v, memo)
+    c = handle.__dict__.get("_correction")
+    if c is not None:  # a typeset's centring is marked by the translation its node stores (identity): the copy's
+        from .frame import authored  # node stores its own, so the mark follows it when it was current
+
+        current = c[1] is authored(handle.node, "translation")
+        new.__dict__["_correction"] = (_copy_value(c[0], memo), authored(new.node, "translation")) if current else None
     for m in new.__dict__.get("_submobjects", ()):
         m._parents[id(new)] = weakref.ref(new)
     if new.node is not None and new._owns_members():
