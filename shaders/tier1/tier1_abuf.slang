@@ -22,10 +22,8 @@ ParameterBlock<BuildParams> gBuild;
 // depth the later draw is in front). The one comparison between the two kinds of surface: the
 // resolve puts the opaque surface behind every fragment the build kept.
 bool inFrontOfOpaque(float zs, uint draw, int2 p, int s) {
-    uint od = loadMS(gBuild.opaqueDraw, p, s);
-    if (od == 0u) return true;
-    float zo = loadMS(gBuild.opaqueDepth, p, s);
-    return zs > zo || (zs == zo && draw + 1u > od);
+    // K6.d F1 (measurement only): S3's depth-only test, no opaque draw id read (ties go to the translucent fragment)
+    return zs >= loadMS(gBuild.opaqueDepth, p, s);
 }
 
 // The samples of `coverage` at pixel p where a fragment of `draw` with depth plane dp is in front of
