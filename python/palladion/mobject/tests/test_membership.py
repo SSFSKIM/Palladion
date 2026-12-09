@@ -680,3 +680,88 @@ def test_placed_by_layout_names_a_layout_owner_anywhere_up_the_chain() -> None:
     assert not placed_by_layout(f) and not placed_by_layout(free)
     assert not placed_by_layout(Owner(CoreGroup(), r)[0])  # an owner that is not a layout
     assert placed_by_layout(VGroup(free, q)) and not placed_by_layout(VGroup(free))  # a collection: its members
+
+
+# -- what settlement places, apart from the author's list (`Mobject._placed_members`, V8) -----------
+def _placing(base):
+    """A test container over `base` that lays one compound collection out as one item:
+    settlement places a grouping owner of its own in the collection's place, while the
+    author's list names the collection. Its map of collections to their owners is a list
+    of pairs, which a copy carries through the memo."""
+    import weakref
+
+    from palladion.core import Group as CoreGroup
+    from palladion.mobject import Owner
+
+    class GroupOwner(Owner):
+        RIGID = False
+
+    class Container(base):
+        def __init__(self, *members, wrap=()):
+            super().__init__(CoreGroup(type_name="Container", key="box"))
+            self._wrapped = []
+            for c in wrap:
+                g = GroupOwner(CoreGroup(type_name="Wrap", key="wrap"), c)
+                g._parents[id(self)] = weakref.ref(self)
+                self._wrapped.append((c, g))
+            self.add(*members)
+
+        def _placed_members(self) -> list:
+            return [next((g for c, g in self.__dict__.get("_wrapped", ()) if c is m), m) for m in self._submobjects]
+
+        def _copied(self) -> None:
+            super()._copied()
+            for _, g in self._wrapped:
+                g._parents[id(self)] = weakref.ref(self)
+
+    return Container
+
+
+def test_a_container_places_a_collection_under_an_owner_of_its_own_and_names_the_collection() -> None:
+    from palladion.mobject import Owner
+
+    table = VGroup(tri("c1"), tri("c2"))
+    other = tri("o")
+    box = _placing(Owner)(other, table, wrap=[table])
+    (_, wrap), = box._wrapped
+    s = Scene()
+    s.add(box)
+    assert keys(s.root) == ["box"] and keys(box.node) == ["o", "wrap"] and keys(wrap.node) == ["c1", "c2"]
+    assert box.submobjects == [other, table] and box[1] is table and len(box) == 2 and list(box) == [other, table]
+    late = tri("c3")
+    table.add(late)  # follow: settles the container and its owner of the collection
+    assert keys(box.node) == ["o", "wrap"] and keys(wrap.node) == ["c1", "c2", "c3"]
+    from palladion.mobject.membership import owner_of, to_scene
+
+    assert owner_of(late) is wrap and owner_of(wrap) is box and owner_of(box) is None
+    box.shift(2 * RIGHT)  # a rigid container's transform reaches the member through the grouping owner
+    (pts, _), = to_scene(late, [(late.points.copy(), (None, None, None))])
+    assert np.allclose(pts, late.points + 2 * RIGHT)
+    box.remove(table)
+    assert box.submobjects == [other] and keys(box.node) == ["o"]
+
+
+def test_a_member_of_a_collection_a_layout_container_places_is_placed_by_layout() -> None:
+    from palladion.mobject import LayoutOwner
+    from palladion.mobject.membership import owner_of, placed_by_layout
+
+    table = VGroup(tri("c1"))
+    box = _placing(LayoutOwner)(table, wrap=[table])
+    (_, wrap), = box._wrapped
+    assert owner_of(table[0]) is wrap and owner_of(wrap) is box and placed_by_layout(table[0])
+
+
+def test_a_copy_of_the_container_carries_a_copied_owner_of_the_collection() -> None:
+    from palladion.mobject import Owner
+
+    table = VGroup(tri("c1"), tri("c2"))
+    box = _placing(Owner)(tri("o"), table, wrap=[table])
+    (_, wrap), = box._wrapped
+    new = box.copy()
+    (c, g), = new._wrapped
+    assert g is not wrap and c is not table and new[1] is c
+    assert [n.type_name for n in new.node.children] == ["VMobject", "Wrap"]
+    assert g.node.parent is new.node and [n.parent for n in g.node.children] == [g.node, g.node]
+    assert {id(n) for n in g.node.children} == {id(m.node) for m in c}
+    c.add(tri("c3"))  # the copy's collection settles under the copy's owner
+    assert len(g.node.children) == 3
