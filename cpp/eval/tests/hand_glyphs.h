@@ -48,7 +48,12 @@ struct HandEquation {
         const auto r = pb.add_resource(outlines[k]);
         result->items.emplace_back(S::ResourceRef(r), flatbuffers::span<const double, 6>(placements[k].data(), 6), k,
                                    k + 1, 0, 0);
-        nodes[glyphs[k]]->kind.AsGlyph()->item = k;
+      }
+      // Each key binds to the item of its source byte: a glyph's own and its alternates' (C3 AD9).
+      for (const std::uint32_t g : glyphs) {
+        S::GlyphT& glyph = *nodes[g]->kind.AsGlyph();
+        glyph.item = glyph.source_start;
+        for (S::GlyphAlt& a : glyph.alternates) a = S::GlyphAlt(a.source_start(), a.source_end(), a.ordinal(), a.source_start());
       }
     }
     if (!pb.object().baked) pb.object().baked = std::make_unique<S::BakedT>();

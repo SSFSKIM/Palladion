@@ -15,8 +15,9 @@
 // named by Baked.morphs. The morph node's own transform then applies to those points as to
 // any path's. A Glyph endpoint gives the item chosen at its instant; at the empty choice it is
 // an empty path, which aligns as a point at choice 0's placement, so the morph grows from or
-// shrinks to that point (C3 AD9). Its Choice counts as its transform in what may not reach a
-// runtime input.
+// shrinks to that point (C3 AD9), aligned by Manim's rule whatever the morph's: under it every
+// contour of the other end meets that one point. Its Choice counts as its transform in what may
+// not reach a runtime input.
 //
 // Evaluation interpolates by the node's MorphProgress p: the points along Manim's straight
 // path, or along an arc of `path_arc` radians when |path_arc| >= 0.01 (Manim's

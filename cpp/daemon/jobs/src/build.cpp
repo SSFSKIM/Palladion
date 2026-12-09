@@ -416,7 +416,7 @@ bool glyph_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
       if (const S::TypesetResult* r = typeset.of(parent); r && r->items())
         for (const S::TypesetItem* it : *r->items()) keys.push_back({it->source_start(), it->source_end(), it->ordinal()});
       ir::Diagnostics why;
-      const auto items = eval::bind_glyphs(p.declared, keys, eval::GlyphBinding::Declared, name, why);
+      auto items = eval::bind_glyphs(p.declared, keys, eval::GlyphBinding::Declared, name, why);
       if (!items) {
         // The binding names the typeset node; the report carries its id and source line.
         for (const ir::Diagnostic& x : why.items()) {

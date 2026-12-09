@@ -69,7 +69,10 @@ std::optional<std::vector<std::vector<std::uint32_t>>> bind_glyphs(std::span<con
       if (it == by_key.end() || taken[it->second]) {
         const std::string which =
             c == 0 ? "glyph " + std::to_string(k) : "glyph " + std::to_string(k) + "'s alternate " + std::to_string(c - 1);
-        d.add(code, typeset_name + why + which + " declares " + key_text(key) + ", which no item has)");
+        d.add(code, typeset_name + why + which + " declares " + key_text(key) +
+                        (it == by_key.end() ? ", which no item has)"
+                                            : ", whose item " + std::to_string(it->second) +
+                                                  " an earlier key already names)"));
         return std::nullopt;
       }
       out[k].push_back(it->second);

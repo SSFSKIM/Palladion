@@ -680,6 +680,7 @@ namespace {
 struct Endpoint {
   std::vector<double> points;  // Manim's layout, in the morph's parent space
   std::array<double, kStyle> style{};
+  bool point = false;  // a glyph at the empty choice: one null curve at its placement
 };
 
 /// The root of the in-world card node `i` is drawn on, or -1 for a node drawn on the screen
@@ -851,6 +852,7 @@ bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const Ev
       return invalid(d, comp, node,
                      what + " has no finite place in the morph's parent space at the morph's instant: a point or "
                             "a transform it is drawn through is not finite");
+  out.point = empty_choice;
   out.points = empty_choice ? std::vector<double>{path.points[0], path.points[1], path.points[0], path.points[1],
                                                   path.points[0], path.points[1], path.points[0], path.points[1]}
                             : curve::manim_points(path);
@@ -978,9 +980,13 @@ std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package,
   for (std::uint32_t k = 0; k < level.size(); ++k) {
     const S::Morph& m = *morph_of(*nodes->Get(level[k]));
     curve::Aligned aligned;
+    // Against a glyph at the empty choice every contour of the other end meets its one point,
+    // as Manim's rule has it: the topology rule's box map has no scale to carry from a point, and
+    // would leave each contour its own offset from the point (C3 AD9).
+    const bool topology = m.rule() == S::MorphRule::Topology && !ends[k][0].point && !ends[k][1].point;
     try {
       aligned = curve::align(ends[k][0].points, ends[k][1].points,
-                             m.rule() == S::MorphRule::Topology ? curve::MorphRule::Topology : curve::MorphRule::Manim);
+                             topology ? curve::MorphRule::Topology : curve::MorphRule::Manim);
     } catch (const std::invalid_argument& error) {
       invalid(d, comp, level[k], name_of(comp, level[k]) + ": its endpoints do not align (" + error.what() + ")");
       return std::nullopt;

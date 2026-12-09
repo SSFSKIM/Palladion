@@ -5,7 +5,6 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <bit>
 #include <chrono>
 #include <cmath>
 #include <functional>
@@ -1094,18 +1093,18 @@ struct HideAndShow {
   Package s;
   HandEquation h;
   std::uint32_t glyph = 0, out = 0, back = 0, m1 = 0, m2 = 0;
-  explicit HideAndShow(double empty = -1) {
+  explicit HideAndShow(double empty = -1, std::size_t which = 0, S::MorphRule rule = S::MorphRule::Manim) {
     m1 = s.frames(20);
     m2 = s.frames(20);
     const auto hide = s.frames(10), show = s.frames(5);
     s.t().root = s.par({s.seq({s.frames(10), m1, s.frames(10), m2, s.frames(10)}),
                         s.seq({s.frames(25), hide, s.frames(15), show, s.frames(15)})});
     h = three_items(s, true);
-    glyph = h.glyphs[0];
+    glyph = h.glyphs[which];
     s.tween(glyph, P::Choice, hide, constant({empty}), constant({empty}));
     s.tween(glyph, P::Choice, show, constant({0}), constant({0}));
-    out = morph(s, 0, glyph, glyph, m1);
-    back = morph(s, 0, glyph, glyph, m2);
+    out = morph(s, 0, glyph, glyph, m1, 0, rule);
+    back = morph(s, 0, glyph, glyph, m2, 0, rule);
   }
   std::unique_ptr<Built> build(ir::Diagnostics& d) {
     return build_staged(s, {.layout = [&](ir::PackageBuild& pb) { h.typeset(pb); }}, d);
@@ -1142,16 +1141,77 @@ TEST(Morph, AGlyphAtTheEmptyChoiceIsAPointAtChoiceZerosPlacement) {
     EXPECT_EQ(back->verbs, grow.verbs);
     EXPECT_EQ(back->source, grow.source);
     EXPECT_EQ(back->target, grow.target);
-    // Every point of the empty end is the placement, bit for bit.
+    // Every point of the empty end is the placement, to rounding: Manim's alignment subdivides
+    // the null curve, interpolating between equal points.
     for (std::size_t k = 0; k + 1 < out->target.size(); k += 2) {
-      EXPECT_EQ(std::bit_cast<std::uint64_t>(out->target[k]), std::bit_cast<std::uint64_t>(-2.0));
-      EXPECT_EQ(std::bit_cast<std::uint64_t>(out->target[k + 1]), std::bit_cast<std::uint64_t>(0.0));
+      EXPECT_NEAR(out->target[k], -2.0, 1e-15) << k;
+      EXPECT_NEAR(out->target[k + 1], 0.0, 1e-15) << k;
     }
     EXPECT_EQ(out->target, back->source);
     EXPECT_EQ(out->source, back->target);
     // The style is the glyph's own at either end.
     EXPECT_EQ(out->source_style, out->target_style);
   }
+}
+
+TEST(Morph, UnderTheTopologyRuleEveryContourMeetsTheEmptyChoicesPoint) {
+  // Glyph 2 holds two closed contours, placed at T(2, 0) * L(0.5). Against the empty choice the
+  // topology rule would carry each contour by a box map with no scale from a point, so each
+  // would shrink to its own offset from it: the bake aligns by Manim's rule there, and every
+  // point of the empty end is the placement (to rounding, as above).
+  HideAndShow topology(-1, 2, S::MorphRule::Topology), manim(-1, 2, S::MorphRule::Manim);
+  ir::Diagnostics d;
+  auto bt = topology.build(d);
+  SKIP_UNTIL_THE_PICK(d);
+  auto bm = manim.build(d);
+  ASSERT_TRUE(bt && bm) << messages(d);
+  for (const auto [node, empty_is_target] : {std::pair{topology.out, true}, std::pair{topology.back, false}}) {
+    const auto bake = bake_of(*bt, node);
+    ASSERT_TRUE(bake);
+    const std::vector<double>& empty = empty_is_target ? bake->target : bake->source;
+    ASSERT_FALSE(empty.empty());
+    for (std::size_t k = 0; k + 1 < empty.size(); k += 2) {
+      EXPECT_NEAR(empty[k], 2.0, 1e-15) << k;
+      EXPECT_NEAR(empty[k + 1], 0.0, 1e-15) << k;
+    }
+    const auto same = bake_of(*bm, empty_is_target ? manim.out : manim.back);
+    ASSERT_TRUE(same);
+    EXPECT_EQ(bake->verbs, same->verbs);
+    EXPECT_EQ(bake->source, same->source);
+    EXPECT_EQ(bake->target, same->target);
+  }
+}
+
+TEST(Morph, AGlyphEndpointTakesTheAlternateItsChoiceSelects) {
+  // One glyph declaring items 1 and 2 of the three-item equation as its alternates; its Choice is
+  // 1 from the morph's start, so the morph's source is item 1's outline at item 1's placement
+  // (T(0, 0) * L(0.5)), not its own item's. The target is a plain square.
+  Package s;
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({s.frames(5), iv});
+  HandEquation h = three_items(s, false);
+  S::GlyphT g;
+  g.source_start = 0;
+  g.source_end = 1;
+  g.alternates = {S::GlyphAlt(1, 2, 0, kNoItem), S::GlyphAlt(2, 3, 0, kNoItem)};
+  S::NodeKindUnion k;
+  k.Set(std::move(g));
+  const auto glyph = s.add(std::move(k), h.node, "Glyph");
+  h.glyphs = {glyph};
+  s.base(glyph, P::Choice, constant({1}));
+  const auto z = s.path(0, data_of(kSquare));
+  const auto m = morph(s, 0, glyph, z, iv);
+  ir::Diagnostics d;
+  auto built = build_staged(s, {.layout = [&](ir::PackageBuild& pb) { h.typeset(pb); }}, d);
+  SKIP_UNTIL_THE_PICK(d);
+  ASSERT_TRUE(built) << messages(d);
+  const auto bake = bake_of(*built, m);
+  ASSERT_TRUE(bake);
+  // Item 1: a line and a cubic, open, from (-1, -1); at L(0.5) and no translation.
+  const curve::PathD item1 = moved(curve::PathD{{0, 1, 3}, {-1, -1, 0, 1, 0.5, 1.5, 1, 0.5, 1, -1}}, 0.5, 0.5, 0, 0);
+  const curve::Aligned want = aligned(item1, kSquare);
+  EXPECT_EQ(bake->source, want.source);
+  EXPECT_EQ(bake->target, want.target);
 }
 
 /// A morph from glyph 0 to glyph 1 of hand_glyphs' equation, its Choice set by `choose` (on
