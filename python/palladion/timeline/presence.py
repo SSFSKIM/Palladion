@@ -117,41 +117,35 @@ class PresenceMixin:
         self._presence_of(item, iv, cleanup or iv)
 
     def _group_walk(self, g: AnimationGroup, iv, end_iv) -> None:
-        """A group's members (nested groups' too) and what each group adds of its own (an
-        override of `introduces`, `introduces_at_end`, `removes`, `places` or
-        `places_at_end`, after its members): every start first, in member order, then every
-        cleanup in member order, as Manim's group begins all its members and then runs
-        `clean_up_from_scene` on each. A Succession among them makes its own intervals,
-        walked where it stands among the starts."""
-        entries: list = []
-        self._group_entries(g, iv, end_iv, entries)
-        starts = []
-        for e in entries:
-            if e[0] is None:
-                self._walk_presence(e[1], end_iv)
-                continue
-            self.order += 1
-            starts.append(self.order)
-        k = 0
-        for e in entries:
-            if e[0] is None:
-                continue
-            self.order += 1
-            self.presence_items.append((e[0], e[1], e[2], starts[k], self.order))
-            k += 1
-
-    def _group_entries(self, g: AnimationGroup, iv, end_iv, out: list) -> None:
-        for a in g._played():
-            if isinstance(a, Succession):
-                out.append((None, a))
-            elif isinstance(a, AnimationGroup):
-                self._group_entries(a, iv, end_iv, out)
-            else:
-                out.append((a, iv, end_iv))
+        """A group's members (nested groups' and Successions' too) and what the group adds
+        of its own (an override of `introduces`, `introduces_at_end`, `removes`, `places`
+        or `places_at_end`, after its members), walked in member order, as Manim's group
+        begins every member and then runs `clean_up_from_scene` on each in member order:
+        the orders the walk gave are then dealt again, every start before every cleanup,
+        each in the walk's order (a Succession's members' cleanups, at the group's end,
+        where the Succession stands among the members)."""
+        first = len(self.presence_items)
+        self._group_presence(g, iv, end_iv)
         extra = _own_presence(g)
         if extra:
-            out.append((g, iv, end_iv))
+            self._presence_of(g, iv, end_iv)
             self.presence_methods[id(g)] = extra
+        walked = self.presence_items[first:]
+        numbers = sorted(o for e in walked for o in (e[3], e[4]))
+        n = len(walked)
+        self.presence_items[first:] = [(a, s_iv, e_iv, numbers[k], numbers[n + k])
+                                       for k, (a, s_iv, e_iv, _, _) in enumerate(walked)]
+
+    def _group_presence(self, g: AnimationGroup, iv, end_iv) -> None:
+        """A lagged group's members begin with it (nested groups' too); a Succession among
+        them makes its own intervals."""
+        for a in g._played():
+            if isinstance(a, Succession):
+                self._walk_presence(a, end_iv)
+            elif isinstance(a, AnimationGroup):
+                self._group_walk(a, iv, end_iv)
+            else:
+                self._presence_of(a, iv, end_iv)
 
     def _presence_of(self, a: Item, start_iv, end_iv) -> None:
         self.order += 1
@@ -234,12 +228,15 @@ class PresenceMixin:
 
         def place_again(n: Node, how: str, item: Item, iv, which: str, order: int) -> None:
             """A bring to front or back: where the same edge of the same item already
-            places `n` (its introduction at the top), one placement, the one asked for."""
+            places `n` (its introduction, at the top or in a source's slot), one placement,
+            the one asked for, at the later place among that edge's (as a second would
+            rank), and no source's slot."""
             for k in range(len(placements) - 1, -1, -1):
                 o, m, h, ev = placements[k]
                 if m is n and ev is not None and ev.item is item and ev.which == which and o == order:
-                    placements[k] = (o, m, how, ev)
-                    return
+                    del placements[k]
+                    after.pop(id(n), None)
+                    break
             place(n, how, item, iv, which, order)
 
         def introduce(h, item: Item, iv, which: str, order: int, source=None) -> None:
