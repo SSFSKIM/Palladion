@@ -253,6 +253,16 @@ class BringToBack(Animation):
         return [(m, "back") for m in self.mobjects]
 
 
+class BringToFront(Animation):
+    """A placement at the top, as Manim's `Scene.bring_to_front`."""
+
+    def __init__(self, *mobjects, **kw):
+        super().__init__(*mobjects, run_time=0, **kw)
+
+    def places(self):
+        return [(m, "front") for m in self.mobjects]
+
+
 def painted(color):
     from .test_animate import square
 
@@ -284,11 +294,33 @@ def test_a_node_placed_again_writes_its_new_rank_at_that_instant() -> None:
     x, y = subject("x"), subject("y")
     s = TL.Scene(fps=30)
     s.add(x, y)
-    s.timeline = TL.Sequential(TL.Wait(1), Show(x))
+    s.timeline = TL.Sequential(TL.Wait(1), Hide(x), Show(x))
     model = Model(s.to_wire())
     (x0, xs), (y0, ys) = z_writes(model, "x"), z_writes(model, "y")
     assert x0 < y0 and ys == [] and len(xs) == 1 and xs[0] > y0
     assert x.z_index == 0  # the handle reads back what its author wrote
+
+
+def test_introducing_what_is_on_screen_keeps_its_paint_place() -> None:
+    """Manim's `_setup_scene` adds an introducer's mobject only when it is not in the scene,
+    so an introduction of what is on screen moves nothing; one of what is off screen
+    (never added, or removed before it) places it at the top."""
+    from palladion.animation import FadeIn
+    from palladion.geometry import Square
+
+    a, b = Square(side_length=2, key="a"), Square(side_length=2, key="b").shift([0.5, 0.5, 0])
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(TL.Wait(1 / 30), FadeIn(a), TL.Wait(1 / 30))
+    model = Model(s.to_wire())
+    assert root_order(s) == ["a", "b"]
+    assert z_writes(model, "a") == (0.0, []) and z_writes(model, "b") == (0.0, [])  # a below b at every frame
+    x, y, z = subject("x"), subject("y"), subject("z")
+    s = TL.Scene(fps=30)
+    s.add(x, y)
+    s.timeline = TL.Sequential(TL.Wait(1), Show(z), Show(x), Show(z), TL.Wait(1))
+    model = Model(s.to_wire())
+    assert root_order(s) == ["x", "y", "z"] and all(z_writes(model, k)[1] == [] for k in "xyz")
 
 
 def test_a_scene_placed_once_writes_no_ranks() -> None:
@@ -307,7 +339,7 @@ def test_placing_again_a_node_whose_z_index_is_an_expression_is_refused() -> Non
     x.node.z_index = t.value
     s = TL.Scene(fps=30)
     s.add(x, y)
-    s.timeline = TL.Sequential(TL.Wait(1), Show(y))
+    s.timeline = TL.Sequential(TL.Wait(1), Hide(y), Show(y))
     with pytest.raises(NotImplementedError, match="z_index"):
         s.to_wire()
 
@@ -320,10 +352,10 @@ def test_the_engine_paints_in_the_order_of_latest_placement(pld_ir, case) -> Non
 
     r, g, b = painted(RED), painted(GREEN), painted(BLUE)
     s = TL.Scene(fps=30)
-    if case == "again":  # adding what is on screen moves it to the top
+    if case == "again":  # introducing what is on screen keeps its place (Manim's `_setup_scene`)
         s.add(r, g)
         s.timeline = TL.Sequential(TL.Wait(1), Show(r), TL.Wait(1))
-        want = {15: "rg", 29: "rg", 30: "gr", 45: "gr"}
+        want = {15: "rg", 29: "rg", 30: "rg", 45: "rg"}
     elif case == "after removal":
         s.add(r, g)
         s.timeline = TL.Sequential(TL.Wait(1), Hide(r), Show(r), TL.Wait(1))
@@ -331,23 +363,23 @@ def test_the_engine_paints_in_the_order_of_latest_placement(pld_ir, case) -> Non
     elif case == "z_index":  # z_index sorts first, whatever the placements
         b.set_z_index(-1)
         s.add(r, g, b)
-        s.timeline = TL.Sequential(TL.Wait(1), Show(r), Show(b), TL.Wait(1))
-        want = {15: "brg", 45: "bgr", 75: "bgr"}
+        s.timeline = TL.Sequential(TL.Wait(1), Hide(r), Show(r), Hide(b), Show(b), TL.Wait(1))
+        want = {15: "brg", 75: "bgr", 135: "bgr"}
     elif case == "to back":
         s.add(r, g, b)
         s.timeline = TL.Sequential(TL.Wait(1), BringToBack(b), TL.Wait(1), Show(b), TL.Wait(1))
-        want = {15: "rgb", 30: "brg", 45: "brg", 75: "rgb"}
-    elif case == "tree order":  # ranks follow the tree, not the solved times
-        s.add(g, r)
+        want = {15: "rgb", 30: "brg", 45: "brg", 75: "brg"}  # an introduction of what is on screen: no move
+    elif case == "tree order":  # slots follow the tree, not the solved times
+        s.add(b)
         s.timeline = TL.Sequential(TL.Parallel(Show(r).at(2.0), Show(g).at(1.0)), TL.Wait(1))
-        want = {15: "gr", 45: "rg", 75: "rg"}
+        want = {15: "b", 45: "bg", 75: "brg"}
     elif case == "batch to back":  # Manim prepends the batch in its order
         s.add(r, g, b)
         s.timeline = TL.Sequential(TL.Wait(1), BringToBack(g, b), TL.Wait(1))
         want = {15: "rgb", 45: "gbr"}
     elif case == "timed placements":  # r is placed at 1 s (tree rank 4) and at 3 s (tree rank 2)
         s.add(g, b)
-        s.timeline = TL.Parallel(Show(r).at(3.0), Show(g).at(2.0), Show(r).at(1.0))
+        s.timeline = TL.Parallel(BringToFront(r).at(3.0), BringToFront(g).at(2.0), Show(r).at(1.0))
         want = {15: "gb", 45: "gbr", 75: "bgr", 105: "brg"}
     elif case == "morph before its source":  # g takes r's slot, whatever the order the tree visits them in
         s.add(b)

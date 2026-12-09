@@ -12,9 +12,14 @@ instant merged in Manim's order (what ends, then what begins).
 
 **Paint order** (AD5): at every frame, `z_index` first, then the tree order of each
 node's latest placement at or before the frame. A placement is what `scene.add` put on
-screen (in its order), an introduction (again, or of what is on screen: Manim's `add`
-moves it to the top), a bring to front or back (`Item.places`); a morph's target takes its
-source's rank. The scene's foreground mobjects paint above the rest of their `z_index`.
+screen (in its order), an introduction of a node off screen at that instant (never added,
+or removed before it), a bring to front or back (`Item.places`); a morph's target takes its
+source's rank. An introduction of a node on screen at that instant places nothing: it keeps
+its place, as Manim's `Animation._setup_scene` adds only what is not in the scene and
+`Scene.add_mobjects_from_animations` skips introducers (`scene.add` itself, before the
+timeline, still moves what it adds again to the top). The tree decides "on screen": where it
+does not prove the node on screen there (an introduction or a removal of it that the tree
+does not order against this one), the introduction places it, as one of a node off screen. The scene's foreground mobjects paint above the rest of their `z_index`.
 Ranks never depend on a pin's value or on solved times. The root's children
 are in the order of first placement; where a node is placed twice, ranks are written into
 `z_index` (`placement_ranks`). Named differences: a later member of a `Succession` inside
@@ -194,7 +199,10 @@ class PresenceMixin:
             for top in family_nodes([h], type(item).__name__):
                 if top.parent is None or top.parent is self.core.root:
                     src = family_nodes([source], type(item).__name__) if source is not None else []
-                    place(top, src[0] if src else "top", item, iv, which, order)
+                    if src:  # a morph's target takes its source's rank, as Manim's `Scene.replace`
+                        place(top, src[0], item, iv, which, order)
+                    elif not self._on_screen(top, changes_of.get(id(top), ()), self.item_of[id(iv)], which):
+                        place(top, "top", item, iv, which, order)
                 skip: set[int] = set()
                 for n in _subtree(top):  # introducing a node introduces what it owns
                     if id(n) in skip:
@@ -231,6 +239,19 @@ class PresenceMixin:
         def of(item, name: str) -> list:
             only = self.presence_methods.get(id(item))
             return getattr(item, name)() if only is None or name in only else []
+
+        # Each top node's own introductions and removals (an owner brought on as a frame only
+        # is not introduced), to tell whether an introduction finds it on screen
+        # (`_on_screen`): (kind, the item whose interval it is at, its edge).
+        changes_of: dict[int, list] = {}
+        for item, start_iv, end_iv, _, _ in self.presence_items:
+            for kind, edge, iv, hs in (("in", "start", start_iv, of(item, "introduces")),
+                                       ("in", "end", end_iv, [h for h, _ in of(item, "introduces_at_end")]),
+                                       ("out", "end", end_iv, of(item, "removes"))):
+                for h in hs:
+                    for n in family_nodes([h], type(item).__name__):
+                        if n.parent is None or n.parent is self.core.root:
+                            changes_of.setdefault(id(n), []).append((kind, self.item_of[id(iv)], edge))
 
         for item, start_iv, end_iv, start_order, end_order in self.presence_items:
             for h in of(item, "introduces"):
@@ -276,10 +297,37 @@ class PresenceMixin:
         self.placement_ranks(placements)
         self.core.root.add(*self.presence_trackers)
 
+    def _on_screen(self, top: Node, changes: list, at: Item, edge: str) -> bool:
+        """Whether the tree proves `top` on screen at `at`'s `edge` (an introduction's
+        instant): the latest of its introductions and removals proved before that instant
+        are introductions (with none, `scene.add` put it there), and no removal of it is
+        left unordered against the instant. A removal at the instant an introduction starts
+        comes first (what ends, then what begins). `changes` are `(kind, item, edge)`."""
+        def where(x, x_edge) -> str | None:
+            if x is at:
+                return None if x_edge == edge else ("before" if x_edge == "start" else "after")
+            if self._before(x, at):
+                return "before"
+            if self._before(at, x):
+                return "after"
+            return None
+
+        def precedes(e, f) -> bool:
+            return (e[2] == "start" and f[2] == "end") if e[1] is f[1] else self._before(e[1], f[1])
+
+        rel = [(c, where(c[1], c[2])) for c in changes]
+        if any(c[0] == "out" and r is None for c, r in rel):
+            return False
+        before = [c for c, r in rel if r == "before"]
+        if not before:
+            return id(top) in self.present
+        latest = [e for e in before if not any(f is not e and precedes(e, f) for f in before)]
+        return all(e[0] == "in" for e in latest)
+
     def placement_ranks(self, placements: list) -> None:
         """Paint order at every frame (AD5): `z_index` first, then the tree order of each
-        node's latest placement at or before the frame (an introduction, an introduction
-        again, an introduction of what is on screen, a bring to front or back). Where no
+        node's latest placement at or before the frame (an introduction of what is off
+        screen, again after a removal, a bring to front or back). Where no
         node is placed twice, the order of the root's children says it (`paint_order`).
         Else each placement takes a rank in the tree's order (to the back below every rank
         before it; a morph's target its source's), and a node's `z_index` is written as
@@ -336,7 +384,7 @@ class PresenceMixin:
             if isinstance(v, X.Expr) and v.op != X.Op.Const:
                 raise NotImplementedError(
                     f"{_name(n)}: its z_index is an expression, and the scene places a node again (an introduction "
-                    "again, an introduction of what is on screen, a bring to front or back): its place among nodes "
+                    "after a removal, a bring to front or back): its place among nodes "
                     "of equal z_index is written into z_index, which an expression's value would cross. Give it a "
                     "number, or introduce each node once")
             z[nid] = float(v.value if isinstance(v, X.Expr) else v)
