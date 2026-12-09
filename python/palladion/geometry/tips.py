@@ -5,7 +5,10 @@ directory, NOTICE.md). A tip's first point is its tip point and its point at hal
 proportion its base: `TipableVMobject.position_tip` (`arc.py`) turns and moves it by
 those two. On an expression path, which has no lengths to measure, the base is where
 that proportion falls on a tip symmetric about its axis: the base edge's midpoint of a
-triangle, the anchor half way round a circle or a square, the stealth tip's notch.
+triangle (refused where its start angle is not a quarter turn's multiple, as its axis
+then is off the axes it is stretched along), the anchor half way round a circle or a
+square, the stealth tip's notch. A tip stretched unequally after it is turned is no
+longer symmetric; its base is then not tracked (a named limit).
 """
 
 from __future__ import annotations
@@ -104,9 +107,19 @@ class ArrowTriangleTip(ArrowTip, Triangle):
         self.width = width
         self.stretch_to_fit_width(length)
         self.stretch_to_fit_height(width)
+        # Stretched along the axes, the triangle stays symmetric about its tip's axis only
+        # where that axis is one of the axes: its tip at a multiple of a quarter turn.
+        quarters = None if varies(start_angle) else start_angle / (PI / 2)
+        self._on_an_axis = quarters is not None and abs(quarters - round(quarters)) < 1e-12
 
     def _axis_base(self) -> np.ndarray:
-        """The midpoint of the base, the side opposite the tip point (the second curve)."""
+        """The midpoint of the base, the side opposite the tip point (the second curve):
+        Manim's half way round, where the two sides from the tip are as long."""
+        if not self._on_an_axis:
+            raise TypeError(f"{type(self).__name__}'s base is the point half way round it, which on an expression path "
+                            "is read as its base's midpoint, half way round only where the tip is symmetric about its "
+                            "axis; stretched along the axes it is when its start_angle is a multiple of a quarter "
+                            f"turn (PI by default), and it was given {self.start_angle!r}")
         points = self.points
         return (points[4] + points[7]) / 2
 

@@ -26,7 +26,7 @@ from palladion.mobject.values import pack
 from palladion.theme.colors import BLUE, WHITE
 from palladion.theme.constants import DL, DOWN, DR, RIGHT, TAU, UL, UR
 
-from ._params import _follows, classified
+from ._params import classified
 from ._space import adjacent_n_tuples, adjacent_pairs, angle_between, cross, regular_vertices, sign, times, unit
 from .arc import ArcBetweenPoints
 
@@ -251,11 +251,6 @@ class Cutout(VMobject):
         },
     )
     def __init__(self, main_shape, *mobjects, **kwargs) -> None:
-        if any(_follows(m) for m in (main_shape, *mobjects)):
-            raise TypeError("Cutout reads which way each shape turns (Manim reverses a hole that turns the main "
-                            "shape's way) from its points as numbers, and a shape here varies (an expression path, a "
-                            "path an expression moves, or a live view): cut out shapes built from numbers, and move "
-                            "or scale the cutout as a whole")
         super().__init__(**kwargs)
         self._append_points(main_shape.points)
         sub_direction = "CCW" if main_shape.get_direction() == "CW" else "CW"

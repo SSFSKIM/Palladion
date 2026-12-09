@@ -12,19 +12,20 @@ engine (`dashed.py`).
 
 With ends, lines or a parameter that vary (an expression path, `_params.py`), Manim's
 choices of a value become `where`: a line shorter than twice its `buff` is kept whole,
-an `Angle`'s radius and the way round its arc. An `Arrow`'s ends are put by Manim's
-scale (its own, which keeps the tips' size) and then its turn, the complex product by
-the target direction over the current one; its tip length and stroke width are the
-lesser by `np.minimum`. Refused: a line met at a mobject's boundary where an end varies
-(`get_boundary_point` reads numbers), a `buff` on a curved line (`path_arc`) whose ends
-vary (its arc length has no expression), and a `DashedLine` whose ends vary (how many
-dashes it has; `dashed.py`).
+an `Angle`'s radius and the way round its arc, a line put on new ends that is made
+anew where its own ends meet; an arrow's tip length and stroke width are the lesser
+by `np.minimum`. Where an `Angle`'s lines are parallel (Manim raises) the angle is
+degenerate at the first line's start, and finite. Refused: a line met at a mobject's
+boundary where an end varies (`get_boundary_point` reads numbers), a `buff` on a
+curved line (`path_arc`) where it or the ends vary (its partial curves are as many as
+they decide), and a `DashedLine` whose ends vary (how many dashes it has; `dashed.py`).
 """
 
 from __future__ import annotations
 
 import numpy as np
 
+from palladion import expr as X
 from palladion.expr import Expr
 from palladion.mobject import Mobject, VGroup, VMobject
 from palladion.mobject import manim_math as mm
@@ -33,7 +34,7 @@ from palladion.theme.colors import WHITE
 from palladion.theme.constants import (DEFAULT_DASH_LENGTH, DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, DEGREES, LARGE_BUFF,
                                        LEFT, MED_SMALL_BUFF, ORIGIN, RIGHT, UP)
 
-from ._params import _refuse, classified
+from ._params import _refuse, classified, refuse_varying
 from ._space import angle_of_vector, line_intersection, norm, normalize, pick, turn, unit, varies
 from .arc import Arc, ArcBetweenPoints, Dot, TipableVMobject, _choose
 from .dashed import _Dashed
@@ -90,16 +91,23 @@ class Line(TipableVMobject):
         self.generate_points()
 
     def _account_for_buff(self, buff: float) -> None:
-        if buff <= 0:
+        if not varies(buff) and buff <= 0:
             return
+        if self.path_arc != 0 and (varies(buff) or varies(self.start) or varies(self.end)):
+            refuse_varying(type(self).__name__, f"{type(self).__name__}'s ends are pulled in by `buff` along an arc "
+                           "(`path_arc`) by proportion of its curves, as many as the buff and the arc's length "
+                           "decide, and here one varies: give a buff and ends that are numbers, or a straight line",
+                           buff, self.start, self.end)
         length = self.get_length() if self.path_arc == 0 else self.get_arc_length()
-        if varies(length):
-            # Ends that vary (a straight line: an arc's length has no expression): Manim's
-            # partial curve of the one curve, chosen with the whole where it is too short.
+        if varies(length) or varies(buff):
+            # Ends or a buff that vary, on a straight line (one curve): Manim's partial
+            # curve, chosen with the whole where the buff is not above 0 or the line is
+            # shorter than twice it.
             a = buff / length
             whole = self._points
             part = mm.partial_bezier_points(whole, a, 1 - a)
-            self._set_points(_choose(length < 2 * buff, whole, part))
+            keep = length < 2 * buff if not varies(buff) else X.logical_or(buff <= 0.0, length < 2 * buff)
+            self._set_points(_choose(keep, whole, part))
             return
         if length < 2 * buff:
             return
@@ -136,8 +144,22 @@ class Line(TipableVMobject):
 
     def put_start_and_end_on(self, start, end):
         curr_start, curr_end = self.get_start_and_end()
-        # Ends that vary are taken as apart (they have no number to compare).
-        if not (varies(curr_start) or varies(curr_end)) and np.all(curr_start == curr_end):
+        if varies(curr_start) or varies(curr_end):
+            if self._submobjects:  # its tips move with it: the put alone (where the ends meet, a scale by 1)
+                return super().put_start_and_end_on(start, end)
+            # Manim's line made anew between the new ends where the current ones meet, and
+            # put on them otherwise, chosen by `where` (the put is finite there too).
+            c = [curr_end[d] - curr_start[d] for d in range(3)]
+            meet = X.eq(c[0] * c[0] + c[1] * c[1] + c[2] * c[2], 0.0)
+            if self.path_arc:
+                anew = ArcBetweenPoints(start, end, angle=self.path_arc).points
+            else:
+                s, e = as_point(start), as_point(end)
+                anew = np.array([list(mm.interpolate(s, e, t)) for t in np.linspace(0, 1, 4)], dtype=object)
+            super().put_start_and_end_on(start, end)
+            self._set_points(self._local_array(_choose(meet, anew, self.points)))
+            return self
+        if np.all(curr_start == curr_end):
             self.start = np.asarray(start)
             self.end = np.asarray(end)
             self.generate_points()
@@ -304,27 +326,6 @@ class Arrow(Line):
             self.add_tip(tip=old_tips[0])
         if has_start_tip:
             self.add_tip(tip=old_tips[1], at_start=True)
-        return self
-
-    def put_start_and_end_on(self, start, end):
-        """Manim's scale about the start (this class's, which keeps the tips' size), turn
-        and shift. With an end or the arrow that varies, the turn is the complex product by
-        the unit of the target vector over the unit of the current one, in the plane."""
-        curr_start, curr_end = self.get_start_and_end()
-        if not (varies(curr_start) or varies(curr_end) or varies(start) or varies(end)):
-            return super().put_start_and_end_on(start, end)
-        start, end = as_point(start, "start"), as_point(end, "end")
-        c, t = curr_end - curr_start, end - start
-        if varies(c[2]) or c[2] != 0 or varies(t[2]) or t[2] != 0:
-            raise TypeError("put_start_and_end_on: an arrow whose end is an expression is placed in the plane of the "
-                            "screen (the turn about an axis that varies has no linear form); give the start and the "
-                            "end the same z as the arrow's")
-        nc, nt = norm(c), norm(t)
-        self.scale(nt / nc, about_point=curr_start)
-        re = (t[0] * c[0] + t[1] * c[1]) / (nt * nc)
-        im = (t[1] * c[0] - t[0] * c[1]) / (nt * nc)
-        self.apply_matrix(np.array([[re, -im], [im, re]], dtype=object), about_point=curr_start)
-        self.shift(start - curr_start)
         return self
 
     def get_normal_vector(self) -> np.ndarray:

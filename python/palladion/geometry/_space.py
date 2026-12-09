@@ -63,12 +63,14 @@ def sign(x):
 
 
 def unit(vector):
-    """`normalize`; a vector that varies is divided by its norm (taken as not 0), a
-    component that is the number 0 staying 0."""
+    """`normalize`; a vector that varies is divided by its norm, and is the zero vector
+    where its norm is 0, as Manim's is (by `where`); a component that is the number 0
+    stays 0."""
     if not varies(vector):
         return normalize(np.asarray(vector, dtype=float))
     n = norm(vector)
-    return point([c / n if isinstance(c, Expr) or c != 0 else 0.0 for c in vector])
+    positive = 0.0 < n
+    return point([X.where(positive, c / n, 0.0) if isinstance(c, Expr) or c != 0 else 0.0 for c in vector])
 
 
 def angle_between(v1, v2):
@@ -149,13 +151,15 @@ def cross(v1, v2) -> np.ndarray:
 
 def line_intersection(line1, line2) -> np.ndarray:
     if varies(line1) or varies(line2):
-        # Manim's products of homogeneous points; lines that vary are taken as crossing
-        # (where they are parallel the point is not finite).
+        # Manim's products of homogeneous points. A difference, named: where the lines
+        # are parallel Manim raises, and here the point is the first line's start (the
+        # shape built on it is degenerate there, and finite).
         if any(varies(p[2]) or p[2] != 0 for p in (*line1, *line2)):
             raise ValueError("Coords must be in the xy-plane.")
         a, b = (cross([p[0], p[1], 1.0], [q[0], q[1], 1.0]) for p, q in (line1, line2))
         x, y, z = cross(a, b)
-        return point([x / z, y / z, 0.0])
+        parallel = X.eq(z, 0.0)
+        return point([X.where(parallel, line1[0][0], x / z), X.where(parallel, line1[0][1], y / z), 0.0])
     if any(np.array([line1, line2])[:, :, 2].reshape(-1)):
         raise ValueError("Coords must be in the xy-plane.")
     padded = (np.pad(np.array(i)[:, :2], ((0, 0), (0, 1)), constant_values=1) for i in (line1, line2))

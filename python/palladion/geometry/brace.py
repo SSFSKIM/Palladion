@@ -14,9 +14,9 @@ does not end at its start). The brace is then flipped, stretched to the target's
 and put `buff` below it, all in the frame turned so that `direction` points down.
 
 Manim turns the target there and back; here a copy is turned, so the author's target
-is left as it was. A target that varies (an expression path, a path an expression
-moves, a live view) is not turned: with `direction` along an axis its box's corners are
-read and turned by quarter turns exactly; another direction is refused. The runs'
+is left as it was (an expression path's copy too). A live view takes no turn: with
+`direction` along an axis its box's corners are read and turned by quarter turns
+exactly; another direction is refused. The runs'
 length, where it varies, enters the template's points, which are affine in it, as the
 points at 0 plus it times their change to 1. A `BraceBetweenPoints` whose points vary
 and that is given no direction is turned by the segment's own direction, so it stays on
@@ -41,7 +41,7 @@ from palladion.mobject.values import point as point_of
 from palladion.theme.colors import BLACK
 from palladion.theme.constants import DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, DOWN, LEFT, ORIGIN, RIGHT, UP
 
-from ._params import _follows, classified
+from ._params import classified
 from ._space import norm, varies
 from .arc import Arc
 from .line import Line
@@ -246,22 +246,21 @@ class Brace(VMobject):
         """The lower left corner and the width of the target turned by `-angle` about the
         origin, and `angle`, which turns `direction` to DOWN.
 
-        Manim turns the target there and back; a copy turned gives the same corners. A
-        target that varies (an expression path, a path an expression moves, a live view)
-        is not turned (a live view takes no turn): for a direction along an axis, its
-        corners are read from its box and turned by the quarter turns, exactly."""
+        Manim turns the target there and back; a copy turned gives the same corners (an
+        expression path's too). A live view takes no turn: for a direction along an axis,
+        its corners are read from its box and turned by the quarter turns, exactly."""
         angle = -np.arctan2(*direction[:2]) + np.pi
-        if not _follows(mobject):
+        if getattr(mobject, "_real", None) is None:
             turned = mobject.copy()
             turned.rotate(-angle, about_point=ORIGIN)
             left = turned.get_corner(DOWN + LEFT)
             right = turned.get_corner(DOWN + RIGHT)
             return left, right[0] - left[0], angle
         if direction[0] != 0 and direction[1] != 0:
-            raise TypeError(f"{type(self).__name__}: a brace on a target that varies (an expression path, a path an "
-                            "expression moves, or a live view) is measured along its box, which is turned by quarter "
-                            "turns only, so its direction is UP, DOWN, LEFT or RIGHT; for another direction, brace "
-                            "a copy turned to one of those and turn the brace")
+            raise TypeError(f"{type(self).__name__}: a brace on a live view is measured along the view's box (a view "
+                            "takes no turn), which is turned by quarter turns only, so its direction is UP, DOWN, LEFT "
+                            "or RIGHT; for another direction, brace the mobject itself (an expression path follows "
+                            "what it is built from) or a copy turned to one of those directions, and turn the brace")
         k = int(round(angle / (np.pi / 2))) % 4  # quarter turns that take `direction` to DOWN
         left = _quarter(mobject.get_corner(_quarter(DOWN + LEFT, k)), -k)
         right = _quarter(mobject.get_corner(_quarter(DOWN + RIGHT, k)), -k)
@@ -318,7 +317,7 @@ class BraceBetweenPoints(Brace):
             if varies(point_1) or varies(point_2):
                 # The side is the segment's right, which a direction that varies would not
                 # say: the brace is turned by the segment's own direction (`_measure`).
-                self._along = as_point(point_1), as_point(point_2) - as_point(point_1)
+                self._along = as_point(point_1), as_point(point_2)
                 direction = DOWN
             else:
                 line_vector = np.array(point_2) - np.array(point_1)
@@ -329,14 +328,18 @@ class BraceBetweenPoints(Brace):
         """With points that vary and no direction: the turn that takes the segment's
         direction `u` to RIGHT (so its right side down), as its matrix `[[ux, -uy], [uy, ux]]`
         (Manim's turn by `π` where the points coincide), and the start turned back by it,
-        which is the turned segment's lower left corner; the width is the segment's length."""
+        which is the turned segment's lower left corner, its z the middle of the segment's
+        (Manim's corner takes the middle of the z bounds); the width is the segment's length."""
         if self._along is None:
             return super()._measure(mobject, direction)
-        p1, v = self._along
+        p1, p2 = self._along
+        v = p2 - p1
         n = norm([v[0], v[1]])
         coincide = X.eq(n, 0.0)
         ux, uy = X.where(coincide, -1.0, v[0] / n), X.where(coincide, 0.0, v[1] / n)
-        left = point_of([ux * p1[0] + uy * p1[1], ux * p1[1] - uy * p1[0], p1[2]])
+        z = (np.maximum(p1[2], p2[2]) + np.minimum(p1[2], p2[2])) / 2 if varies([p1[2], p2[2]]) else \
+            (max(p1[2], p2[2]) + min(p1[2], p2[2])) / 2
+        left = point_of([ux * p1[0] + uy * p1[1], ux * p1[1] - uy * p1[0], z])
         return left, n, np.array([[ux, -uy], [uy, ux]], dtype=object)
 
 

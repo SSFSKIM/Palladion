@@ -1,7 +1,8 @@
 """Shapes built from expressions beyond the sampled goldens (C3 V4, AD4 items 4 and 5):
 read at a value, an expression path is the shape built from that value as a number
 (Manim's arithmetic, which the constant goldens check), its subpaths close as that
-shape's do, and what has no expression form is refused, naming why."""
+shape's do, where Manim divides by 0 or raises it is finite, and what has no expression
+form is refused, naming why."""
 
 from __future__ import annotations
 
@@ -9,9 +10,14 @@ import numpy as np
 import pytest
 
 import palladion.geometry as G
+from palladion import expr as X
+from palladion.geometry._space import unit
 from palladion.geometry.tests.test_expression_goldens import V, bound
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.ir.schema_fb import ExprOp as Op
 from palladion.ir.schema_fb import PathVerb
 from palladion.mobject import VMobject
+from palladion.theme.constants import TAU
 
 BUILDS = {
     "Angle of a line that varies": lambda v: G.Angle(G.Line([0, 0, 0], [2, 0, 0]), G.Line([0, 0, 0], [v, 1.5, 0])),
@@ -40,7 +46,30 @@ BUILDS = {
     "SurroundingRectangle of two": lambda v: G.SurroundingRectangle(G.Square(1.0), G.Circle(radius=v)),
     "Annulus": lambda v: G.Annulus(inner_radius=v * 0.5),
     "DashedVMobject of a circle": lambda v: G.DashedVMobject(G.Circle(radius=v)),
+    "Arc whole, from a start angle that varies": lambda v: G.Arc(start_angle=v, angle=TAU),
+    "Brace off an axis": lambda v: G.Brace(G.Square(side_length=v), direction=[1, 1, 0]),
+    "Brace off an axis, of a target moved": lambda v: G.Brace(G.Square(1.0).shift([v, 0, 0]), direction=[1, 2, 0]),
+    "BraceBetweenPoints off the plane": lambda v: G.BraceBetweenPoints([1, 2, 3], [1 + v, 2, 7]),
+    "ArcPolygon with arcs configured": lambda v: G.ArcPolygon([0, 0, 0], [2, 0, 0], [1, 1.5, 0],
+                                                              arc_config={"angle": v * 0.5}),
+    "Arrow with a tip width that varies": lambda v: G.Arrow([0, 0, 0], [2, 1, 0], tip_style={"width": v * 0.2}),
+    "LabeledDot of a label that varies": lambda v: G.LabeledDot(G.Square(side_length=v * 0.3)),
 }
+# Values at which Manim's construction branches or degenerates, each checked with its others.
+VALUES = {
+    "Vector to a point": (0.0, 1.0),
+    "Arrow pulled in to a point": (0.5, 1.0),
+    "Underline": (0.0, -0.2, 0.4, 1.0, 1.5),
+    "Line put from ends that meet": (0.0, 1.0, -2.0),
+    "ArcBetweenPoints at a tiny angle": (1e-17, 1e-6, 0.5),
+}
+BUILDS.update({
+    "Vector to a point": lambda v: G.Vector([v, 0, 0]),
+    "Arrow pulled in to a point": lambda v: G.Arrow([0, 0, 0], [v, 0, 0], buff=0.25),
+    "Underline": lambda v: G.Underline(G.Square(1.0), buff=v),
+    "Line put from ends that meet": lambda v: G.Line([0, 0, 0], [v, 0, 0]).put_start_and_end_on([1, 1, 0], [2, 1, 0]),
+    "ArcBetweenPoints at a tiny angle": lambda v: G.ArcBetweenPoints([-2, -0.5, 0], [2, 1, 0], angle=v),
+})
 
 
 def _paths(m) -> list:
@@ -55,7 +84,7 @@ def _closes(p) -> int:
 def test_an_expression_path_read_at_a_value_is_the_shape_built_from_it(name) -> None:
     built = BUILDS[name](V)
     assert any(p.expression_points for p in _paths(built))
-    for value in (1.3, 2.7):
+    for value in VALUES.get(name, (1.3, 2.7)):
         expected = _paths(BUILDS[name](value))
         with bound(value):
             got = [(np.asarray(p.points, dtype=float), [len(s) for s in p.get_subpaths()], _closes(p))
@@ -63,24 +92,104 @@ def test_an_expression_path_read_at_a_value_is_the_shape_built_from_it(name) -> 
         assert len(got) == len(expected)
         for (points, subpaths, closes), e in zip(got, expected, strict=True):
             np.testing.assert_allclose(points, e.points, rtol=0, atol=1e-9, err_msg=f"{name} = {value}")
-            assert (subpaths, closes) == ([len(s) for s in e.get_subpaths()], _closes(e))
+            assert subpaths == [len(s) for s in e.get_subpaths()]
+            # A path collapsed to a point closes in numbers; its structure, fixed when it
+            # was built, cannot know it (and a point draws the same either way).
+            assert closes == _closes(e) or np.ptp(np.asarray(e.points), axis=0).max() == 0
 
 
 @pytest.mark.parametrize("build", [
     lambda: G.Annulus(outer_radius=V), lambda: G.DashedVMobject(G.Circle(radius=V)), lambda: G.Square(side_length=V),
     lambda: G.Brace(G.Square(side_length=V)), lambda: G.SurroundingRectangle(G.Square(1.0).live),
-], ids=["Annulus", "DashedVMobject", "Square", "Brace", "SurroundingRectangle of a live view"])
+    lambda: G.Arc(start_angle=V, angle=TAU),
+], ids=["Annulus", "DashedVMobject", "Square", "Brace", "SurroundingRectangle of a live view", "Arc whole"])
 def test_each_closed_subpath_of_an_expression_path_closes(build) -> None:
     m = build()
     assert m.expression_points
     assert _closes(m) == len(m.get_subpaths())
 
 
+def _finite(m, value) -> bool:
+    with bound(value):
+        return all(np.isfinite(np.asarray(p.points, dtype=float)).all() for p in _paths(m))
+
+
+@pytest.mark.parametrize("build, values", [
+    (lambda v: G.ArcBetweenPoints([-2, -0.5, 0], [2, 1, 0], angle=v, start_angle=1.0), (0.0, 1e-17, 1e-300)),
+    (lambda v: G.Angle(G.Line([0, 0, 0], [2, 0, 0]), G.Line([0, 1, 0], [v, 1, 0])), (2.0, -1.0)),
+    (lambda v: G.TangentialArc(G.Line([0, 0, 0], [2, 0, 0]), G.Line([0, 1, 0], [v, 1, 0]), 0.5), (2.0, -1.0)),
+], ids=["ArcBetweenPoints at angles too small to part its ends", "Angle of parallel lines",
+        "TangentialArc of parallel lines"])
+def test_where_manims_construction_divides_by_0_or_raises_the_path_is_finite(build, values) -> None:
+    m = build(V)
+    for value in values:
+        assert _finite(m, value), value
+
+
+def test_a_constant_expression_builds_as_the_number_it_is() -> None:
+    m = G.ArcBetweenPoints([-2, -0.5, 0], [2, 1, 0], angle=X.const(0.0))
+    assert not m.expression_points
+    np.testing.assert_array_equal(m.points, G.ArcBetweenPoints([-2, -0.5, 0], [2, 1, 0], angle=0.0).points)
+    assert len(m.points) == 4  # Manim's one-curve line
+
+
+def test_a_rectangle_around_a_live_target_holds_every_control_point() -> None:
+    """Manim's Group measures every control point: a cubic bowed up by its handles is
+    surrounded up to them, where its anchors' box is flat."""
+    bowed = G.CubicBezier([0, 0, 0], [1, 3, 0], [2, 3, 0], [3, 0, 0])
+
+    def box(leaf):  # the target as the engine reads it: its anchors, and every point
+        return {"anchor_box": (0, 0, 0, 3, 0, 0), "points_box": (0, 0, 0, 3, 3, 0)}[leaf.owner.channel][
+            leaf.owner.component]
+
+    class At(X._Eval):
+        def value(self, e, frame):
+            return np.float64(box(e)) if e.op == Op.Read else super().value(e, frame)
+
+    got = [[float(At().value(c, None)) if isinstance(c, X.Expr) else c for c in p]
+           for p in np.asarray(G.SurroundingRectangle(bowed.live).points, dtype=object)]
+    np.testing.assert_allclose(got, G.SurroundingRectangle(bowed).points, rtol=0, atol=1e-12)
+
+
+def test_the_centre_of_an_arc_that_varies_is_manims() -> None:
+    for build, values in ((lambda v: G.Arc(radius=v, arc_center=[1, 2, 0]), (0.0, 1.5)),
+                          (lambda v: G.Arc(start_angle=v, arc_center=[v, 0, 0]), (0.5, 2.0))):
+        centre = build(V).get_arc_center()
+        for value in values:
+            with bound(value):
+                got = np.asarray(centre, dtype=float)
+            np.testing.assert_allclose(got, build(value).get_arc_center(warning=False), rtol=0, atol=1e-12)
+
+
+def test_a_unit_vector_of_a_vector_that_is_0_is_0() -> None:
+    u = unit([V, 0.0, 0.0])
+    for value, expected in ((0.0, (0, 0, 0)), (-2.0, (-1, 0, 0))):
+        with bound(value):
+            np.testing.assert_array_equal(np.asarray(u, dtype=float), expected)
+
+
+def test_a_triangle_tips_base_is_manims_where_it_is_symmetric_about_its_axis() -> None:
+    for start_angle in (np.pi, 0.0, np.pi / 2):
+        base = G.ArrowTriangleTip(length=V, width=1.0, start_angle=start_angle).base
+        with bound(2.0):
+            got = np.asarray(base, dtype=float)
+        np.testing.assert_allclose(got, G.ArrowTriangleTip(length=2.0, width=1.0, start_angle=start_angle).base,
+                                   rtol=0, atol=1e-12)
+
+
 @pytest.mark.parametrize("build, says", [
-    (lambda: G.Brace(G.Square(side_length=V), direction=[1, 1, 0]), "quarter turns only"),
+    (lambda: G.Brace(G.Square(side_length=1.0).live, direction=[1, 1, 0]), "quarter turns only"),
     (lambda: G.Line(G.Square(side_length=V), [3, 0, 0]), "met at its boundary"),
-    (lambda: G.Cutout(G.Square(side_length=V), G.Circle(radius=0.5)), "which way each shape turns"),
-], ids=["Brace off an axis", "Line met at a boundary", "Cutout"])
+    (lambda: G.Cutout(G.Square(side_length=V), G.Circle(radius=0.5)), "`main_shape` is given a mobject that varies"),
+    (lambda: G.ArcPolygonFromArcs(G.Arc(radius=V), G.Arc(start_angle=2)), "`arcs` is given a mobject that varies"),
+    (lambda: G.ArcPolygonFromArcs(G.Arc().live, G.Arc(start_angle=2)), "`arcs` is given a mobject that varies"),
+    (lambda: G.ArcBrace(G.Arc(angle=V)), "`arc` is given a mobject that varies"),
+    (lambda: G.ArcBetweenPoints([0, 0, 0], [V, 1, 0], radius=2.0), "given a `radius` and ends that vary"),
+    (lambda: G.Underline(G.Square(1.0), buff=V, path_arc=1.0), "pulled in by `buff` along an arc"),
+    (lambda: G.ArrowTriangleTip(length=V, width=1.0, start_angle=0.3).base, "symmetric about its axis"),
+], ids=["Brace of a live view off an axis", "Line met at a boundary", "Cutout", "ArcPolygonFromArcs",
+        "ArcPolygonFromArcs of a live view", "ArcBrace", "ArcBetweenPoints by a radius", "Underline curved",
+        "a triangle tip turned off the axes"])
 def test_what_has_no_expression_form_is_refused_naming_why(build, says) -> None:
-    with pytest.raises(TypeError, match=says):
+    with pytest.raises((TypeError, DiagnosticError), match=says):
         build()

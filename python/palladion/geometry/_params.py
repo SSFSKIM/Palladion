@@ -12,7 +12,8 @@ its own parameters exactly once:
 - `targets`: mobjects the shape is sized or placed from; a live read (`target.live`)
   makes the shape follow them (AD4 item 5).
 - `passed`: handed on to a superclass's constructor (or to the pieces the shape is
-  built from), whose own classification applies.
+  built from), whose own classification applies; one that varies makes the shape an
+  expression path too, as its pieces are.
 - `inert`: does not reach the points (style, keys, configuration read as given).
 
 A parameter a superclass also takes is classified again where the subclass names it,
@@ -43,6 +44,33 @@ class Params:
 
     def names(self) -> list[str]:
         return [*self.expression, *self.structural, *self.targets, *self.passed, *self.inert]
+
+
+def refuse_varying(cls_name: str, why: str, *values) -> None:
+    """AD3's guard at the author's line for what has no expression form, `why` naming
+    it, given the values that vary (an expression, or points holding one)."""
+    found = [c for v in values for c in (np.asarray(v, dtype=object).reshape(-1) if not isinstance(v, Expr) else [v])
+             if isinstance(c, Expr)]
+    file, line = call_site()
+    timed = any(e.has_time for e in found)
+    raise DiagnosticError("TIME_VARYING_READ" if timed else "RUNTIME_INPUT_READ", why, file, line)
+
+
+def _refuse_mobject(cls_name: str, name: str, decides: str, mobject) -> None:
+    """AD3's guard, at the author's line: a parameter that decides structure was given a
+    mobject that varies (an expression path, a path an expression moves, a live view)."""
+    found = []
+    if getattr(mobject, "_real", None) is None:  # a live view's reads follow the timeline: no points to read
+        found = [c for m in mobject.get_family() if getattr(m, "expression_points", False)
+                 for c in np.asarray(m.points, dtype=object).reshape(-1) if isinstance(c, Expr)]
+        found += [t for m in mobject.get_family() for t in getattr(m, "_T", ()) if isinstance(t, Expr)]
+    runtime = found and not any(e.has_time for e in found) and any(e.has_runtime_input for e in found)
+    file, line = call_site()
+    raise DiagnosticError(
+        "RUNTIME_INPUT_READ" if runtime else "TIME_VARYING_READ",
+        f"{cls_name}'s `{name}` is given a mobject that varies (an expression path, a path an expression moves, or a "
+        f"live view), but it decides {decides}, which is read from its points as numbers when the shape is built: "
+        "give one built from numbers, and move or scale the shape as a whole", file, line)
 
 
 def _refuse(cls_name: str, name: str, decides: str, value: Expr) -> None:
@@ -82,6 +110,33 @@ def _number(v):
     return v, False
 
 
+def _constants(v):
+    """`v` with each expression that does not vary (a constant one) read as its number,
+    the rest as given: an expression parameter given a constant expression builds as
+    from that number (the constant path, Manim's arithmetic). Returns `(value, changed)`."""
+    if isinstance(v, Expr):
+        e = fold(v)
+        if isinstance(e, Expr) and (e.has_time or e.has_runtime_input or e.has_param or e.has_loop):
+            return v, False
+        return float(e), True
+    if isinstance(v, (list, tuple)) or (isinstance(v, np.ndarray) and v.dtype == object):
+        items = [_constants(x) for x in (v.flat if isinstance(v, np.ndarray) else v)]
+        if not any(changed for _, changed in items):
+            return v, False
+        values = [x for x, _ in items]
+        if isinstance(v, np.ndarray):
+            a = np.empty(v.shape, dtype=object)
+            a.flat[:] = values
+            return (a.astype(float) if not any(isinstance(x, Expr) for x in values) else a), True
+        return type(v)(values), True
+    if isinstance(v, dict):
+        items = {k: _constants(x) for k, x in v.items()}
+        if not any(changed for _, changed in items.values()):
+            return v, False
+        return {k: x for k, (x, _) in items.items()}, True
+    return v, False
+
+
 class _Varies(Exception):
     def __init__(self, expr: Expr) -> None:
         self.expr = expr
@@ -97,7 +152,7 @@ def classified(*, expression=(), structural: dict[str, str] | None = None, targe
         init.__params__ = params
         sig = inspect.signature(init)
         var_kw = next((p.name for p in sig.parameters.values() if p.kind is inspect.Parameter.VAR_KEYWORD), None)
-        following = (*params.expression, *params.targets)
+        following = (*params.expression, *params.targets, *params.passed)  # a piece that varies, the whole too
 
         @functools.wraps(init)
         def __init__(self, *args, **kwargs):
@@ -113,6 +168,15 @@ def classified(*, expression=(), structural: dict[str, str] | None = None, targe
                         varies = None
                     if varies is not None:  # raised outside the handler: no chained traceback
                         _refuse(type(self).__name__, name, decides, varies)
+                    given = ba.arguments[name]
+                    for m in (given if isinstance(given, (list, tuple)) else (given,)):
+                        if isinstance(m, Mobject) and _follows(m):
+                            _refuse_mobject(type(self).__name__, name, decides, m)
+                    if c:
+                        ba.arguments[name], changed = value, True
+            for name in params.expression:  # a constant expression is the number it is
+                if name in ba.arguments:
+                    value, c = _constants(ba.arguments[name])
                     if c:
                         ba.arguments[name], changed = value, True
             # A path whose points follow a value that varies is an expression path (AD6),
