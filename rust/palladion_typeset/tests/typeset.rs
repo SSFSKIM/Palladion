@@ -2,6 +2,8 @@
 //! determinism across processes, the closed list of TeX rules (FD13) against numbers
 //! measured with LaTeX, hardening on the malformed corpus, and S2 section 8's layouts.
 //! Every string here was written for Palladion (none comes from the public corpus).
+mod common;
+use common::{corpus_tool, crate_dir};
 use std::process::Command;
 
 use palladion_typeset::{
@@ -58,10 +60,10 @@ fn provenance_is_complete_on_the_amsmath_equations() {
 
 #[test]
 fn output_is_byte_identical_across_processes() {
-    let exe = env!("CARGO_BIN_EXE_pld-typeset-corpus");
-    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/corpus/amsmath-20.txt");
+    let exe = corpus_tool();
+    let file = format!("{}/corpus/amsmath-20.txt", crate_dir());
     let run = || {
-        let out = Command::new(exe).args(["canon", file]).output().expect("runs");
+        let out = Command::new(&exe).args(["canon", file.as_str()]).output().expect("runs");
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         out.stdout
     };
@@ -1181,7 +1183,7 @@ fn palladion_text_names_no_latin_modern() {
     // licence (13, 14) notices, no name record of the committed text faces names its
     // source, on either platform.
     for style in ["Regular", "Bold", "Italic", "BoldItalic"] {
-        let path = format!("{}/fonts/PalladionText-{style}.otf", env!("CARGO_MANIFEST_DIR"));
+        let path = format!("{}/fonts/PalladionText-{style}.otf", crate_dir());
         let bytes = std::fs::read(&path).unwrap();
         let face = ttf_parser::Face::parse(&bytes, 0).unwrap();
         let mut checked = 0;
@@ -1204,7 +1206,7 @@ fn palladion_text_names_no_latin_modern() {
 fn palladion_math_names_no_new_computer_modern() {
     // The same for the math face: outside the copyright (0) and trademark (7) notices, no
     // name record names its source.
-    let path = format!("{}/fonts/PalladionMath-Regular.otf", env!("CARGO_MANIFEST_DIR"));
+    let path = format!("{}/fonts/PalladionMath-Regular.otf", crate_dir());
     let bytes = std::fs::read(&path).unwrap();
     let face = ttf_parser::Face::parse(&bytes, 0).unwrap();
     let mut checked = 0;

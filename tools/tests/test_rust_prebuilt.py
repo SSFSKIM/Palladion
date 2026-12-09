@@ -1,0 +1,190 @@
+"""cmake/rust_prebuilt.py: a crate's outputs kept per machine by content, with a stand-in cargo."""
+
+import importlib.util
+import json
+import os
+import shutil
+import threading
+from pathlib import Path
+
+import pytest
+from conftest import REPO
+
+spec = importlib.util.spec_from_file_location("rust_prebuilt", REPO / "cmake/rust_prebuilt.py")
+rp = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rp)
+FAKES = Path(__file__).resolve().parent / "fake_cargo"
+CARGO = ["cargo", "build", "--quiet", "--locked", "--manifest-path", "MANIFEST", "--release"]
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", f"{FAKES}:{os.environ['PATH']}")
+    monkeypatch.setenv("PALLADION_RUST_STORE", str(tmp_path / "store"))
+    monkeypatch.setenv("FAKE_CARGO_LOG", str(tmp_path / "cargo.log"))
+    monkeypatch.setenv("FAKE_TEST_LOG", str(tmp_path / "tests.log"))
+    monkeypatch.setenv("CARGO_ENCODED_RUSTFLAGS", "--cfg=pld_build_epoch_2")
+    for v in ("CI", "PALLADION_NO_RUST_STORE"):
+        monkeypatch.delenv(v, raising=False)
+    return tmp_path
+
+
+def crate(root: Path, lib="pub fn f() {}") -> Path:
+    c = root / "demo"
+    (c / "src").mkdir(parents=True)
+    (c / "vendor/dep/src").mkdir(parents=True)
+    (c / "Cargo.toml").write_text('[package]\nname = "demo"\n')
+    (c / "Cargo.lock").write_text("# lock\n")
+    (c / "src/lib.rs").write_text(lib)
+    (c / "vendor/dep/src/lib.rs").write_text("pub fn g() {}")
+    return c
+
+
+def build(c: Path, target: Path, tests=True) -> int:
+    cmd = [x if x != "MANIFEST" else str(c / "Cargo.toml") for x in CARGO]
+    return rp.main(["build", "--crate-dir", str(c), "--crate-name", "demo", "--target-dir", str(target),
+                    "--profile", "release", *(["--tests"] if tests else []), "--", *cmd])
+
+
+def cargo_runs(env) -> list[str]:
+    p = env / "cargo.log"
+    return p.read_text().splitlines() if p.exists() else []
+
+
+def test_the_key_follows_content_not_place(env):
+    a, b = crate(env / "a"), crate(env / "b")
+    key = lambda c: rp.key_of(c, "release", [x if x != "MANIFEST" else str(c / "Cargo.toml") for x in CARGO], True)  # noqa: E731
+    k = key(a)
+    assert key(b) == k  # another checkout of the same content
+    (a / "src/__pycache__").mkdir()
+    (a / "src/__pycache__/x.pyc").write_bytes(b"\0")
+    assert key(a) == k  # what a test run leaves behind
+    for change in (lambda: (a / "src/lib.rs").write_text("pub fn f() { }"),
+                   lambda: (a / "vendor/dep/src/lib.rs").write_text("pub fn g() { }"),
+                   lambda: (a / "Cargo.lock").write_text("# lock 2\n"),
+                   lambda: os.environ.__setitem__("CARGO_ENCODED_RUSTFLAGS", "--cfg=pld_build_epoch_3")):
+        change()
+        assert key(a) != k
+        k = key(a)
+
+
+def test_a_miss_builds_in_tree_and_stores_a_hit_runs_no_cargo(env):
+    c = crate(env)
+    assert build(c, env / "t1") == 0
+    assert [r.split()[0] for r in cargo_runs(env)] == ["build", "test"]
+    entries = [e for e in (env / "store").iterdir() if not e.name.startswith(".")]
+    assert len(entries) == 1
+    assert all(not os.access(p, os.W_OK) for p in entries[0].rglob("*") if p.is_file())
+    assert build(c, env / "t2") == 0
+    assert len(cargo_runs(env)) == 2  # no Cargo
+    assert (env / "t2/release/libdemo.a").read_text() == "lib of pub fn f() {}"
+    assert os.access(env / "t2/release/demo-tool", os.X_OK)
+    # the hit's tests run from the crate directory, with the crate's binary named
+    assert rp.main(["test", "--crate-dir", str(c), "--target-dir", str(env / "t2"), "--", "cargo", "test"]) == 0
+    assert (env / "tests.log").read_text() == f"{c} {env / 't2/release/demo-tool'}\n"
+    assert len(cargo_runs(env)) == 2
+    os.environ["FAKE_TEST_RC"] = "1"
+    try:
+        assert rp.main(["test", "--crate-dir", str(c), "--target-dir", str(env / "t2"), "--", "cargo", "test"]) == 1
+    finally:
+        del os.environ["FAKE_TEST_RC"]
+
+
+def test_an_edit_after_a_hit_builds_in_tree_and_never_writes_the_entry(env):
+    c = crate(env)
+    build(c, env / "t1")
+    build(c, env / "t2")
+    entry = next(e for e in (env / "store").iterdir() if not e.name.startswith("."))
+    before = (entry / "out/libdemo.a").read_text()
+    (c / "src/lib.rs").write_text("pub fn f() { 1; }")
+    # ctest before the rebuild: the stored tests are not this content's, so cargo test runs
+    assert rp.main(["test", "--crate-dir", str(c), "--target-dir", str(env / "t2"), "--", "cargo", "test"]) == 0
+    assert cargo_runs(env)[-1] == "test"
+    assert build(c, env / "t2") == 0
+    assert (env / "t2/release/libdemo.a").read_text() == "lib of pub fn f() { 1; }"
+    assert (entry / "out/libdemo.a").read_text() == before
+    assert len([e for e in (env / "store").iterdir() if not e.name.startswith(".")]) == 2
+
+
+def test_two_fills_of_one_key_leave_one_entry(env):
+    c = crate(env)
+    key = rp.key_of(c, "release", CARGO, False)
+    outs = []
+    for i in range(2):
+        t = env / f"t{i}/release"
+        t.mkdir(parents=True)
+        (t / "libdemo.a").write_text("x")
+        outs.append((env / f"t{i}", [t / "libdemo.a"]))
+    barrier = threading.Barrier(2)
+    real = shutil.copy2
+
+    def slow_copy(*a, **k):
+        barrier.wait(5)
+        return real(*a, **k)
+
+    rp.shutil.copy2 = slow_copy
+    try:
+        ts = [threading.Thread(target=rp.fill, args=(env / "store", key, "demo", t, o, [])) for t, o in outs]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+    finally:
+        rp.shutil.copy2 = real
+    assert [e.name for e in (env / "store").iterdir() if e.name != ".used"] == [key]
+
+
+def test_a_fill_killed_mid_copy_leaves_no_entry(env):
+    c = crate(env)
+    t = env / "t/release"
+    t.mkdir(parents=True)
+    (t / "libdemo.a").write_text("x")
+    (t / "demo-tool").write_text("y")
+    calls = []
+
+    def dies(*a, **k):
+        calls.append(1)
+        if len(calls) == 2:
+            raise KeyboardInterrupt  # stands for the kill: the second file never arrives
+        return shutil.copyfile(*a)
+
+    real = rp.shutil.copy2
+    rp.shutil.copy2 = dies
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            rp.fill(env / "store", "k1", "demo", env / "t", [t / "libdemo.a", t / "demo-tool"], [])
+    finally:
+        rp.shutil.copy2 = real
+    assert not (env / "store/k1").exists()
+    assert rp.hit(env / "store", "k1", env / "t2", False, {}) is False
+
+
+def test_a_hit_on_an_entry_evicted_meanwhile_builds_in_tree(env):
+    c = crate(env)
+    build(c, env / "t1")
+    entry = next(e for e in (env / "store").iterdir() if not e.name.startswith("."))
+    os.chmod(entry / "out", 0o755)
+    (entry / "out/libdemo.a").unlink()
+    assert build(c, env / "t2") == 0
+    assert cargo_runs(env)[-2].startswith("build")
+    assert json.loads((env / "t2" / rp.STATE).read_text())["mode"] == "built"
+
+
+def test_the_store_keeps_under_its_cap_by_last_use(env, monkeypatch):
+    store = env / "store"
+    for i, age in enumerate((9000, 8000, 10)):
+        e = store / f"k{i}/out"
+        e.mkdir(parents=True)
+        (e / "lib.a").write_bytes(b"\0" * 400)
+        os.utime(store / f"k{i}", (1e6 - age, 1e6 - age))
+    monkeypatch.setenv("PALLADION_RUST_STORE_GB", str(900 / 1e9))
+    rp.evict(store, now=1e6)
+    assert sorted(e.name for e in store.iterdir()) == ["k1", "k2"]  # the oldest went; the newest is recent
+
+
+def test_ci_and_the_switch_turn_the_store_off(env, monkeypatch):
+    c = crate(env)
+    monkeypatch.setenv("CI", "true")
+    build(c, env / "t1")
+    build(c, env / "t2")
+    assert len(cargo_runs(env)) == 4 and not (env / "store").exists()
