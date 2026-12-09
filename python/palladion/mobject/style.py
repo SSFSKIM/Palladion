@@ -129,7 +129,7 @@ class StyleMixin:
                 c = linear_to_srgb(base)
                 return Color(c.hex) if srgb_to_linear(Color(c.hex)) == base else c
             if name == "fill_opacity":
-                return self.node.opacity
+                return self.node.base("opacity")
             return self._style[name]
         if not self._paints():
             return self._style[name]
@@ -326,7 +326,7 @@ class StyleMixin:
     @property
     def z_index(self):
         """The node's (what the package draws at); a collection's own, which has no node."""
-        return self._z_index if self.node is None else self.node.z_index
+        return self._z_index if self.node is None else self.node.base("z_index")
 
     @z_index.setter
     def z_index(self, value) -> None:

@@ -389,3 +389,30 @@ def test_a_copy_lets_its_class_reset_what_a_copy_must_not_keep() -> None:
     outer = VGroup(k)
     assert k.copy()._key is None and outer.copy()[0]._key is None  # inside a copied group too
     assert k._key == "T" and pickle.loads(pickle.dumps(k))._key == "T"  # a load is the same object, keyed
+
+
+def test_a_python_read_during_the_compile_reads_the_authored_base_of_a_clipped_node() -> None:
+    """Once the compile has written a clip on a node's transform, a read of its handle in
+    Python (an animation's `changes()` after an earlier change of it) is still a read of
+    its base: the clip is the engine's, the base is what Python holds."""
+    from palladion.core import Group as CoreGroup
+    from palladion.mobject import Owner
+    from palladion.timeline import Sequential
+    from palladion.timeline.animation import Animation
+
+    class Reads(Animation):
+        def changes(self):
+            self.got = (self.mobject.get_center(), self.mobject.get_fill_opacity(), self.mobject.z_index)
+            return []
+
+    for make in (lambda: tri(), lambda: Owner(CoreGroup(), tri())):
+        for edit in (lambda m: m.animate.shift(UP), lambda m: m.animate.rotate(1.0),
+                     lambda m: m.animate.set_opacity(0.5)):
+            m = make()
+            base = m.get_center()
+            s = Scene(fps=30)
+            s.add(m)
+            r = Reads(m)
+            s.timeline = Sequential(edit(m), r)
+            s.to_wire()
+            assert np.allclose(r.got[0], base) and r.got[2] == 0
