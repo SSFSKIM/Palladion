@@ -445,6 +445,12 @@ S::InlinePathT narrowed_path(const EvaluatedPath& p);
 /// curve for every reader; only the drawing is cut.
 std::shared_ptr<const EvaluatedPath> drawn_path(const SceneEvaluator::Impl& e, const EvaluatedNode& n,
                                                 std::uint32_t i);
+/// Whether the snapshot cuts a clipped curve once within a frame while its path and world are
+/// unchanged between shutter steps (on by default), or at every step: the same bytes either
+/// way; for tests (curve_clip_test.cpp), which compare the two. And the number of times
+/// drawn_path has entered the clip, for tests that count them.
+void set_clip_reuse(bool on);
+std::uint64_t clip_entries();
 
 /// Whether a ParametricCurve that varies by its reads alone takes its last sampling
 /// again when the values it was sampled from are the same bits (NodePrep::LastSampling,

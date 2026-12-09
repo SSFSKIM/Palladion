@@ -13,6 +13,7 @@
 
 #include "../src/scene_impl.h"
 #include "palladion/eval/curve_clip.h"
+#include "palladion/ir/self_check.h"
 #include "scene_build.h"
 
 namespace palladion::eval::test {
@@ -1888,6 +1889,53 @@ TEST(CurveClip, AReadOfAClippedPlotSeesTheWholeCurve) {
   EXPECT_EQ(sc.nodes[follower].world[13], 5e4 + 1);
   EXPECT_EQ(sc.nodes[plot].bounds.min[1], -5e4);
   EXPECT_EQ(sc.nodes[plot].bounds.max[1], 5e4);
+}
+
+TEST(CurveClip, AStaticPlotIsCutOnceAFrame) {
+  // Within a frame, a clipped plot whose path and world are unchanged between shutter steps
+  // is cut once (curve_clip.h): counted by the clip's entries from the snapshot's writer, at
+  // 8 steps, the self-check's second realization of a frame (ir/self_check.h) off. Beside a
+  // node that moves, so the steps do not collapse to one scene: once, as when nothing else
+  // moves; under a parent that moves, 8 times. The bytes are the same with the reuse off.
+  const bool checked = ir::self_check();
+  ir::set_self_check(false);
+  struct Case {
+    const char* name;
+    bool mover, moving_parent;
+    std::uint64_t entries;
+  };
+  for (const Case& c : {Case{"alone", false, false, 1}, Case{"beside a mover", true, false, 1},
+                        Case{"its parent moving", false, true, 8}}) {
+    Package s;
+    const auto iv = s.frames(10, "move");
+    s.t().root = s.seq({iv});
+    const auto group = s.group();
+    if (c.moving_parent) s.tween(group, P::Translation, iv, constant({0, 0, 0}), constant({0, 3, 0}));
+    const E t = s.b.param(0);
+    const auto plot = s.curve(group, t, 1.0 / t, -3, 3);
+    s.base(plot, P::StrokeWidth, constant({0.04}));
+    s.base(plot, P::StrokeOpacity, constant({1}));
+    if (c.mover) {
+      const auto square = s.path(0, unit_square());
+      s.base(square, P::StrokeWidth, constant({0.04}));
+      s.tween(square, P::Translation, iv, constant({0, 0, 0}), constant({3, 0, 0}));
+    }
+    auto b = build(s);
+    ASSERT_TRUE(b) << c.name;
+    auto e = evaluator(*b);
+    ASSERT_TRUE(e) << c.name;
+    const std::int64_t frame = 5;
+    const std::uint64_t before = clip_entries();
+    const auto bytes = snapshot_of(*e, frame, 8);
+    EXPECT_EQ(clip_entries() - before, c.entries) << c.name;
+    EXPECT_EQ(root(bytes).overlay()->steps()->size(), c.mover || c.moving_parent ? 8u : 1u) << c.name;
+    set_clip_reuse(false);
+    const std::uint64_t off = clip_entries();
+    EXPECT_EQ(snapshot_of(*e, frame, 8), bytes) << c.name;
+    EXPECT_EQ(clip_entries() - off, c.mover || c.moving_parent ? 8u : 1u) << c.name;
+    set_clip_reuse(true);
+  }
+  ir::set_self_check(checked);
 }
 
 }  // namespace

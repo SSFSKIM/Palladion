@@ -42,7 +42,10 @@
 // inside it holds the bounds below.
 //
 // Nothing that reads a clipped plot's geometry sees the cut (reads, captures, morph and
-// warp endpoints, bounds, layout): only the frame's drawing does.
+// warp endpoints, bounds, layout): only the frame's drawing does. Within a frame, a
+// clipped plot whose path and world are unchanged between shutter steps is cut once;
+// across frames the clip runs on every frame, in constant time for a plot inside the box
+// and in one pass over its segments for one that reaches past it.
 //
 // The total bound: for every well-formed path (verbs and points that agree, a complete
 // polyline as the evaluator hands it; any doubles, infinities and NaN included), at
@@ -158,8 +161,9 @@
 // writer calls it (frame_snapshot.cpp drawn_path) on the evaluated scene's path, after
 // its warp, for each draw: the scene itself keeps the whole curve, and every reader of
 // it (a box or point read, a capture, a morph's or warp's endpoint, the node's bounds,
-// layout) reads that. The cut is never stored, so a curve sampled once at rest is cut
-// afresh under each view.
+// layout) reads that. The cut is never stored in the scene or the sampling, and never
+// kept past the frame (the writer's reuse within it: frame_snapshot.cpp drawn_once), so a
+// curve sampled once at rest is cut afresh under each view.
 //
 // Cut, where drawn: Screen content whose FillOpacity is a constant not above 0 with no
 // track, and that has no trim and no dash. The snapshot closes an outline to fill it, so a curve

@@ -33,6 +33,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <unordered_map>
 
 #include "palladion/eval/curve_clip.h"
 #include "palladion/ir/hash.h"
@@ -45,6 +46,10 @@ namespace palladion::eval {
 namespace {
 
 float f32(double v) { return static_cast<float>(v); }
+
+std::atomic<bool> g_clip_reuse{true};          // set_clip_reuse
+std::atomic<std::uint64_t> g_clip_entries{0};  // clip_entries
+
 double clamp01(double v) { return v > 0 ? (v < 1 ? v : 1) : 0; }
 
 S::Mat4f mat4f(const Mat4& m) {
@@ -181,11 +186,24 @@ class Realizer {
     }
   }
 
+  /// Node i's Path as drawn (drawn_path), a clipped curve cut once within the frame while its
+  /// path, local bounds and world matrix are bit-identical from one shutter step to the next
+  /// (the steps' scenes hold every path alive while the frame is realized). Never kept past it.
+  std::shared_ptr<const EvaluatedPath> drawn_once(const EvaluatedNode& n, std::uint32_t i) const {
+    if (!prep(i).clipped_curve || !g_clip_reuse.load(std::memory_order_relaxed)) return drawn_path(e_, n, i);
+    Cut& c = cuts_[i];
+    if (c.drawn && c.source == n.geometry.path.get() && same_bits(c.world, n.world) &&
+        same_bits(c.local_bounds, n.local_bounds))
+      return c.drawn;
+    c = {n.geometry.path.get(), n.world, n.local_bounds, drawn_path(e_, n, i)};
+    return c.drawn;
+  }
+
   /// Node i's geometry as a snapshot union, or nothing when it has none to draw.
   std::optional<S::Geometry2DUnion> geometry(const EvaluatedNode& n, std::uint32_t i) const {
     S::Geometry2DUnion u;
     const std::shared_ptr<const EvaluatedPath> drawn =
-        n.geometry.kind == NodeGeometry::Kind::Path ? drawn_path(e_, n, i) : nullptr;  // a plot cut to the view
+        n.geometry.kind == NodeGeometry::Kind::Path ? drawn_once(n, i) : nullptr;  // a plot cut to the view
     const EvaluatedPath* path = drawn.get();
     if (n.geometry.kind == NodeGeometry::Kind::PathResource) {
       if (inline_.empty() || !std::binary_search(inline_.begin(), inline_.end(), i)) {
@@ -470,6 +488,13 @@ class Realizer {
   mutable std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;  // run()'s, by draws()
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> inline_;  // of e_.ops_on_resources, those some step draws cut: ascending
+  struct Cut {  // drawn_once: a clipped curve's last cut in this frame, and what it was cut from
+    const EvaluatedPath* source = nullptr;
+    Mat4 world{};
+    Bounds local_bounds;
+    std::shared_ptr<const EvaluatedPath> drawn;
+  };
+  mutable std::unordered_map<std::uint32_t, Cut> cuts_;
 };
 
 std::atomic<bool> g_static_path{true};
@@ -630,6 +655,7 @@ std::shared_ptr<const EvaluatedPath> drawn_path(const SceneEvaluator::Impl& e, c
   // cut: an in-world card's content is PlanarInWorld, never clipped.
   if (!e.nodes[i].clipped_curve || n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path)
     return n.geometry.path;
+  g_clip_entries.fetch_add(1, std::memory_order_relaxed);
   return clip_curve(n.geometry.path, n.local_bounds, n.world, curve_clip_half_extents(e.frame_size));
 }
 
@@ -641,6 +667,8 @@ bool stroke_shows(double stroke_width, double stroke_opacity) {
 double stroke_width(const EvaluatedNode& n) { return n[S::PropertyId::StrokeWidth][0] * n.stroke_scale; }
 
 void set_static_path(bool on) { g_static_path.store(on, std::memory_order_relaxed); }
+void set_clip_reuse(bool on) { g_clip_reuse.store(on, std::memory_order_relaxed); }
+std::uint64_t clip_entries() { return g_clip_entries.load(std::memory_order_relaxed); }
 
 std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t frame, std::uint32_t shutter_steps,
                                                                   ir::Diagnostics& diagnostics) const {
