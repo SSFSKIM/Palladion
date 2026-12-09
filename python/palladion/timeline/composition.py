@@ -30,7 +30,7 @@ from fractions import Fraction
 from palladion import expr as X
 from palladion.rate import linear
 
-from .animation import Animation, Change
+from .animation import Animation, Change, played
 
 DEFAULT_LAGGED_START_LAG_RATIO = 0.05
 
@@ -115,8 +115,27 @@ class AnimationGroup(Animation):
     def _handles(self) -> list:
         return [m for a in self.animations for m in a._handles()]
 
+    def _played(self) -> list:
+        """The members as the compile plays them (`played`: a wrapper's stand-in)."""
+        return [played(a) for a in self.animations]
+
     def _groupable(self) -> bool:
-        return all(a._groupable() for a in self.animations if not isinstance(a, Succession))
+        return all(a._groupable() for a in self._played() if not isinstance(a, Succession))
+
+    def _suspends_nodes(self) -> list:
+        """The whole group's nodes (Manim's `AnimationGroup.begin` suspends its group):
+        each member's own answer and the families of the members' handles, or with
+        `group=` that group; with suspension off, the members' own. A `Succession` among the
+        members at any depth is left out: its members are their own leaves, each
+        suspending from its start to its hand-off."""
+        from palladion.mobject.handle import family_nodes
+
+        own = [n for a in self._played() if not isinstance(a, Succession) for n in a._suspends_nodes()]
+        if not self.suspend_mobject_updating:
+            return own
+        if self.group is not None:
+            return own + family_nodes([self.group], type(self).__name__)
+        return own + family_nodes(_unsequenced(self), type(self).__name__)
 
     def _branches(self) -> list:
         """Every member this group plays on an interval of its own, through nested lagged
@@ -128,7 +147,7 @@ class AnimationGroup(Animation):
         windows; a Succession inside one is refused (it runs at its own length). Nothing
         here may drop one."""
         out = []
-        for (start, end), a in zip(self.timings, self.animations, strict=True):
+        for (start, end), a in zip(self.timings, self._played(), strict=True):
             if isinstance(a, Succession):
                 out.append((a, start, end))
                 continue
@@ -167,7 +186,8 @@ class AnimationGroup(Animation):
         """The members' changes composed, per node and property, as a function of the
         group's progress. A `Succession` among the members makes intervals of its own,
         which the compile places; its changes are its own clips."""
-        for a in self.animations:
+        members = self._played()
+        for a in members:
             if isinstance(a, Succession):
                 continue
             if not a._groupable():
@@ -176,7 +196,7 @@ class AnimationGroup(Animation):
                                 "Parallel")
         writers: dict[tuple, list] = {}
         order: list[tuple] = []
-        for k, a in enumerate(self.animations):
+        for k, a in enumerate(members):
             if isinstance(a, Succession):
                 continue
             for c in a.changes():
@@ -192,7 +212,7 @@ class AnimationGroup(Animation):
             node, prop = ws[0][1].node, ws[0][1].prop
             for k, c in ws:
                 self._holds(k, c)
-            by = tuple(dict.fromkeys(m for k, c in ws for m in (c.by or (self.animations[k],))))
+            by = tuple(dict.fromkeys(m for k, c in ws for m in (c.by or (members[k],))))
             out.append(Change(node, prop, self._composed(ws), finish=_finish_of(ws[-1][1]),
                               stretches=any(c.stretches for _, c in ws), from_scene=any(c.from_scene for _, c in ws),
                               deepens=any(c.deepens for _, c in ws),
@@ -296,13 +316,25 @@ class LaggedStartMap(LaggedStart):
 class Succession(AnimationGroup):
     """Its members one after another (`lag_ratio=1`), as a `Sequential` of them: their
     run times scaled to the group's, the group's rate function across them, each member
-    starting from what the one before it left. Hand-offs fall on the frame grid."""
+    starting from what the one before it left. Hand-offs fall on the frame grid. Under a
+    rate function that stops short of a member's end, the member it is in stays partial
+    and those after it begin and finish at the play's end, in member order, as Manim's
+    `finish()` does (`_unfinished`)."""
 
     def __init__(self, *animations, lag_ratio: float = 1, **kwargs):
         super().__init__(*animations, lag_ratio=lag_ratio, **kwargs)
-        if self.lag_ratio != 1:
-            raise NotImplementedError(f"Succession(lag_ratio={lag_ratio}): members that overlap are left to Manim's "
-                                      "frame sampling, which V5 registers; write an AnimationGroup or LaggedStart")
+        # Below 1 Manim still plays one member at a time: each begins when the one before
+        # ends, at its own lagged progress (`member_value` on the group's clock).
+        if self.lag_ratio > 1:
+            raise NotImplementedError(
+                f"Succession(lag_ratio={lag_ratio}): Manim begins each member when the one before ends and asks it "
+                "for a progress below 0 until its lagged start, which a member's rate function may carry below 0 "
+                "(linear extrapolates). Where each member's rate function holds 0 there (smooth, ...), the frames "
+                "are a Succession with the gaps as waits: Succession(a, Wait((lag_ratio - 1) * a.run_time), b, ...) "
+                "with the run time scaled as the group's")
+        if self.lag_ratio < 0:
+            raise NotImplementedError(f"Succession(lag_ratio={lag_ratio}): a member that starts before the one "
+                                      "before it is not built; give it a lag_ratio in [0, 1]")
 
     def removes(self):
         return [m for a in self.animations for m in a.removes()]
@@ -316,6 +348,25 @@ class Succession(AnimationGroup):
     def _groupable(self) -> bool:
         return False
 
+    def _suspends_nodes(self) -> list:
+        """None of its own: Manim's `Succession.begin` begins only its first member, and
+        each member suspends its own nodes from its start to its hand-off (its own leaf)."""
+        return []
+
+    def _unfinished(self) -> list[int]:
+        """The members whose end the group's time never reaches (its rate function, never
+        decreasing, ends below their end): Manim's Succession leaves the one it is in
+        partial and never begins those after it while it plays, and its `finish()` begins
+        and finishes each in member order when the play ends."""
+        from palladion.core import timing as T
+
+        M = T.to_flicks(_exact(self.max_end_time))
+        try:
+            reached = float(self.rate_func(1.0)) * M
+        except TypeError:
+            return []  # a rate function that does not take numbers: the compile says so
+        return [k for k, (_, e) in enumerate(self.timings) if reached < T.to_flicks(_exact(e))]
+
     def clock(self, frame_flicks: int) -> tuple[int, list[int]]:
         """The group on the frame grid of `frame_flicks`: `N`, its run time in whole frames,
         and the frame at which each member begins, `bounds[k]` (`bounds[-1] == N`): the
@@ -324,7 +375,8 @@ class Succession(AnimationGroup):
         are the emitter's Flicks. A run longer than the engine's timing holds (2^48 Flicks)
         is refused before anything is sampled; under a linear rate function the hand-offs
         are exact from the members' cumulative times, under another found by bisection
-        over the frames (never a table of them)."""
+        over the frames (never a table of them). A member after one whose end the time
+        never reaches begins at `N` (`_unfinished`)."""
         from palladion.core import timing as T
 
         R = T.to_flicks(_exact(self.run_time))
@@ -350,9 +402,9 @@ class Succession(AnimationGroup):
                                       "in a Sequential, each with its own rate function")
         for e in ends:
             lo, hi = bounds[-1], N
-            if float(rate(hi / N)) * M < e:
-                raise NotImplementedError(f"{type(self).__name__}: its rate function stops short of a member, which "
-                                          "Manim leaves unplayed (V5 registers it); drop the members it never reaches")
+            if float(rate(hi / N)) * M < e:  # never reached: the member after begins at the play's end
+                bounds.append(N)
+                continue
             while lo < hi:  # the first frame at or past the member's end
                 mid = (lo + hi) // 2
                 if float(rate(mid / N)) * M >= e:
@@ -459,6 +511,16 @@ def _reads_live(exprs) -> bool:
 
 
 __all__ = ["AnimationGroup", "LaggedStart", "LaggedStartMap", "Succession", "DEFAULT_LAGGED_START_LAG_RATIO"]
+
+
+def _unsequenced(g: AnimationGroup) -> list:
+    """The handles a group's members animate, less those of a Succession at any depth."""
+    out = []
+    for a in g._played():
+        if isinstance(a, Succession):
+            continue
+        out.extend(_unsequenced(a) if isinstance(a, AnimationGroup) else a.mobjects)
+    return out
 
 
 def _one_chain_of(ws) -> object:

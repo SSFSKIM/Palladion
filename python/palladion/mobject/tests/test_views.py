@@ -77,3 +77,20 @@ def test_at_start_reads_visible_and_z_index_captured() -> None:
 def test_every_edit_of_a_read_only_view_is_refused(view, edit) -> None:
     with pytest.raises(TypeError, match="read of the engine's state"):
         edit(view(square()))
+
+
+def test_a_group_of_live_views_reads_its_members_boxes_as_the_live_group_does() -> None:
+    """Manim's group box is its members': `VGroup(a.live, b.live)` reads the box
+    `VGroup(a, b).live` reads, each member's box read live and combined."""
+    a, b = square(), square().shift((3, 1, 0))
+    plain, live = M.VGroup(a.live, b.live), M.VGroup(a, b).live
+    for read in (lambda g: g.get_center(), lambda g: g.get_corner((1, -1, 0)), lambda g: g.get_top(),
+                 lambda g: [g.get_extremum_along_dim(dim=0, key=1)], lambda g: [g.width, g.height]):
+        assert [str(x) for x in read(plain)] == [str(x) for x in read(live)]
+    assert _reads(plain.get_center())  # read through the engine, never numbers
+    # beside a real member: its box is its base points'
+    c = square().shift((-2, 0, 0))
+    got = M.VGroup(a.live, c).get_left()
+    assert "Min" in str(got[0]) and "-2" in str(got[0])
+    with pytest.raises(NotImplementedError, match="points"):  # a read of points stays refused
+        M.VGroup(a.live, b.live).get_all_points()

@@ -305,6 +305,11 @@ class StyleMixin:
         mobs = self.family_members_with_points()
         from .typeset import Typeset
 
+        # A typeset whose glyphs are its members declares them when asked (V6), every one
+        # of them (no short cut past the first): the walk read again then reaches their
+        # glyphs, as Manim's family does. One whose ink is one node is still refused.
+        if [m for m in mobs if isinstance(m, Typeset) and m._glyphs_are_members()]:
+            mobs = self.family_members_with_points()
         glyphs = next((m for m in mobs if isinstance(m, Typeset)), None)
         if glyphs is not None:  # before any paint changes
             raise NotImplementedError(f"a gradient across {glyphs!r} colours each of its glyphs, which are its parts "

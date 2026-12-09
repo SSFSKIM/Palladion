@@ -330,3 +330,135 @@ def test_entries_read_from_a_copied_directory(tmp_path, store):
     lock.write_asset("narr/a", speech_entry(store))
     shutil.copytree(lock.path, tmp_path / "b" / "s.lock")
     assert read_lock(tmp_path / "b" / "s.lock").assets == read_lock(lock.path).assets
+
+
+def test_a_new_lock_directory_never_exists_without_its_header(tmp_path, monkeypatch):
+    """A process starting beside the one that creates a scene's lock directory refuses a directory
+    with no ``lock.json``; so the directory appears with it, at every instant another could look."""
+    from palladion_materializer import durable
+
+    lock_dir = tmp_path / "scenes" / "riemann.lock"
+    seen = []
+
+    def looking(real):
+        def call(*args, **kw):
+            seen.append(lock_dir.exists() and not (lock_dir / "lock.json").is_file())
+            result = real(*args, **kw)
+            seen.append(lock_dir.exists() and not (lock_dir / "lock.json").is_file())
+            return result
+        return call
+
+    for name in ("replace", "rename", "mkdir", "open", "fsync"):
+        monkeypatch.setattr(durable.os, name, looking(getattr(os, name)))
+    lock = LockDirectory.create(lock_dir, "calculus-series", "riemann")
+    monkeypatch.undo()
+    assert seen and not any(seen)
+    assert lock.header() == {"format": "palladion.lock/1", "project": "calculus-series", "scene": "riemann"}
+    assert os.listdir(lock_dir.parent) == ["riemann.lock"] and os.listdir(lock_dir) == ["lock.json"]
+    assert stat_mode(lock_dir) == stat_mode(lock_dir.parent)  # an ordinary directory of the checkout
+
+
+def stat_mode(path):
+    return os.stat(path).st_mode & 0o777
+
+
+def _create(lock_dir, scene, barrier, out):
+    barrier.wait()
+    try:
+        out.put(("ok", LockDirectory.create(lock_dir, "calculus-series", scene).header()["scene"]))
+    except MaterializerError as e:
+        out.put((e.code, e.message))
+
+
+def test_racing_creators_of_one_lock_directory_agree(tmp_path):
+    """Two processes creating one scene's lock directory both get it; for two scenes, one is refused."""
+    import multiprocessing
+
+    ctx = multiprocessing.get_context("spawn")
+    for round_ in range(8):
+        for scenes in (("riemann", "riemann"), ("riemann", "taylor")):
+            lock_dir = tmp_path / f"{round_}-{scenes[1]}" / "riemann.lock"
+            barrier, out = ctx.Barrier(2), ctx.Queue()
+            procs = [ctx.Process(target=_create, args=(lock_dir, s, barrier, out)) for s in scenes]
+            for p in procs:
+                p.start()
+            results = sorted(out.get(timeout=60) for _ in procs)
+            for p in procs:
+                p.join(timeout=60)
+            winner = LockDirectory(lock_dir).header()["scene"]
+            if scenes[0] == scenes[1]:
+                assert results == [("ok", "riemann")] * 2
+            else:
+                assert results[1] == ("ok", winner) and results[0][0] == LOCK_INVALID, results
+            assert os.listdir(lock_dir.parent) == ["riemann.lock"]  # the loser's temporary is gone
+
+
+def test_an_existing_directory_without_a_header_is_adopted_only_when_it_holds_nothing(tmp_path):
+    empty = tmp_path / "a" / "riemann.lock"
+    empty.mkdir(parents=True)
+    (empty / ".lock.json.x1.tmp").write_text("{")  # what an interrupted creation of an earlier build left
+    assert LockDirectory.create(empty, "p", "riemann").header()["scene"] == "riemann"
+    appeared = LockDirectory(tmp_path / "b" / "riemann.lock")  # an empty directory that shows up mid-creation
+    appeared.path.mkdir(parents=True)
+    appeared._appear(dump_bytes({"format": "palladion.lock/1", "project": "p", "scene": "riemann"}))
+    assert appeared.header()["scene"] == "riemann" and os.listdir(appeared.path.parent) == ["riemann.lock"]
+    held = tmp_path / "c" / "riemann.lock"
+    (held / "assets").mkdir(parents=True)
+    (held / "assets" / "x.json").write_text("{}")
+    with pytest.raises(MaterializerError) as e:
+        LockDirectory.create(held, "p", "riemann")
+    assert e.value.code == LOCK_INVALID and "assets" in e.value.message
+    assert not (held / "lock.json").exists() and os.listdir(held.parent) == ["riemann.lock"]
+
+
+def test_adopting_an_empty_directory_never_replaces_a_header_written_meanwhile(tmp_path, monkeypatch):
+    """Two adopters of one empty directory: one writes the header, the other compares it."""
+    from palladion_materializer.formats import lockfile
+
+    real = lockfile.write_new
+    for rival_scene, mine in (("riemann", "riemann"), ("taylor", "riemann")):
+        lock_dir = tmp_path / rival_scene / "riemann.lock"
+        lock_dir.mkdir(parents=True)
+
+        def rival_first(path, data, *args, **kw):
+            real(path, dump_bytes({"format": "palladion.lock/1", "project": "p", "scene": rival_scene}), *args, **kw)
+            return real(path, data, *args, **kw)
+
+        monkeypatch.setattr(lockfile, "write_new", rival_first)
+        if rival_scene == mine:
+            assert LockDirectory.create(lock_dir, "p", mine).header()["scene"] == mine
+        else:
+            with pytest.raises(MaterializerError) as e:
+                LockDirectory.create(lock_dir, "p", mine)
+            assert e.value.code == LOCK_INVALID and "is for p/taylor" in e.value.message
+        monkeypatch.undo()
+        assert LockDirectory(lock_dir).header()["scene"] == rival_scene and os.listdir(lock_dir) == ["lock.json"]
+
+
+def test_the_headerless_check_takes_a_header_that_arrives_while_it_looks(tmp_path, monkeypatch):
+    from palladion_materializer.formats import lockfile
+
+    lock_dir = tmp_path / "riemann.lock"
+    lock_dir.mkdir()
+    real = os.listdir
+
+    def adopted_meanwhile(path):
+        names = real(path)
+        (lock_dir / "lock.json").write_bytes(dump_bytes({"format": "palladion.lock/1", "project": "p", "scene": "riemann"}))
+        return names + ["lock.json"]
+
+    monkeypatch.setattr(lockfile.os, "listdir", adopted_meanwhile)
+    LockDirectory(lock_dir).refuse_headerless()  # no refusal: the directory has its header now
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any directory")
+def test_a_headerless_directory_that_cannot_be_listed_is_invalid(tmp_path):
+    lock_dir = tmp_path / "riemann.lock"
+    lock_dir.mkdir()
+    os.chmod(lock_dir, 0o300)
+    try:
+        with pytest.raises(MaterializerError) as e:
+            LockDirectory(lock_dir).refuse_headerless()
+    finally:
+        os.chmod(lock_dir, 0o755)
+    assert e.value.code == LOCK_INVALID and "cannot be listed" in e.value.message

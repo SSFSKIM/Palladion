@@ -1,0 +1,7 @@
+"""palladion.morph — morphs (C3 AD1, AD8; V5): the morph node an animation owns, and
+which leaf morphs into which. The classes are the vocabulary's through
+`palladion.animation`."""
+
+from .transform import ReplacementTransform
+
+__all__ = ["ReplacementTransform"]

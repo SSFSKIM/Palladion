@@ -369,6 +369,20 @@ class Mobject(Placement, StyleMixin):
         """An owner's members' nodes are its node's children: they come with it."""
         return False
 
+    def _placed_members(self) -> list:
+        """What settlement places under this handle (`membership`), apart from the
+        author's list (`submobjects`, indexing, `len`, iteration and `remove` name the
+        members). A container that lays a compound collection out as one item lists in
+        its place a grouping owner over it (V8), and keeps two rules: a handle listed here
+        and not among the members records this one among its `_parents` (as
+        `membership.link` does), so a change of its members settles this one; and when a
+        collection leaves the members, its grouping owner is released: emptied
+        (`remove(collection)`), since an owner's node keeps its members' nodes while it
+        holds them, so the collection's nodes are free to go elsewhere. The kernel cannot
+        do this for it: only the container knows which owner stood for the collection.
+        The members by default."""
+        return self._submobjects
+
     def _hand_over(self) -> None:
         """Settles, before the scene is compiled, what this handle left until needed."""
 
@@ -436,6 +450,13 @@ class Mobject(Placement, StyleMixin):
             self._held_handles = {id(n): (n, h) for n, h in state["_held_handles"].values()}
 
     # -- copy ----------------------------------------------------------------------------
+    def _copy_companions(self) -> list:
+        """Handles outside its family that a copy of it copies with it through its
+        attributes (a glyph's typeset, V6). A copy places them where they are drawn, as it
+        places the family, so the copy sits where the original is: a subclass whose
+        attributes reach such a handle names it here."""
+        return []
+
     def _copied(self) -> None:
         """Called on a copy once its attributes are copied (not on an unpickled handle,
         which is the same object): a subclass resets what a copy must not keep, as a node's
@@ -594,14 +615,77 @@ def take_with(owner, *handles) -> None:
         take(handles, item)
 
 
+def read_only(handle, *, owner, why: str) -> None:
+    """`handle` and its family are `owner`'s (an item of the timeline) to write, and
+    everyone else's only to read (a transform's morph, which the transform draws):
+    READ_ONLY_HANDLE, naming `why`, refuses a base edit (`_guard_edit`), `.animate` at
+    its first method, and at the compile a clip on its nodes by any item but `owner`
+    (`Compiler._wrote`; presence and paint order are not the author's writes). Reads (a
+    box, an edge, `.live`, `always`) stay allowed. Base edits the SDK makes on the
+    author's behalf (`settling()`) pass, as they pass the timeline's guard.
+
+    The mark is on the handles and on their nodes (`read_only_node`), so a write that
+    reaches a node by another handle, or by a change naming the node itself, is refused
+    too. A copy of `owner` (`Item.copy`, the stand-in a wrapper plays) writes as it."""
+    seen, stack = set(), [handle]
+    while stack:  # the family as it stands, as `take` marks it
+        h = stack.pop()
+        if id(h) in seen or not isinstance(h, Mobject):
+            continue
+        seen.add(id(h))
+        h._read_only = (owner, why)
+        if h.node is not None:
+            _READ_ONLY_NODES[h.node] = weakref.ref(h)
+        stack.extend(h._taken_with())
+        if not h.__dict__.get("_lazy"):
+            stack.extend(h._submobjects)
+
+
+# node -> the read-only handle that marked it: weak both ways, so the mark lives as long as
+# the handle (its owner holds it) and never keeps a node alive.
+_READ_ONLY_NODES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def read_only_by(handle):
+    """`(owner, why)` when `handle` is read-only (`read_only`), else None."""
+    return handle.__dict__.get("_read_only")
+
+
+def read_only_node(node):
+    """The read-only handle whose family holds `node` (`read_only`), else None."""
+    ref = _READ_ONLY_NODES.get(node)
+    h = ref() if ref is not None else None
+    return h if h is not None and "_read_only" in h.__dict__ else None
+
+
+def refuse_read_only(handle, what: str, site=None) -> None:
+    """Raises READ_ONLY_HANDLE for `what` (the write, as the author wrote it) on the
+    read-only `handle`, at `site` (file, line), else at the author's line."""
+    from palladion.expr import call_site
+    from palladion.ir.diagnostics import DiagnosticError
+
+    owner, why = handle.__dict__["_read_only"]
+    file, line = site if site is not None else call_site()
+    name = type(owner).__name__ + (f" {owner.key!r}" if getattr(owner, "key", None) is not None else "")
+    osite = getattr(owner, "site", None)
+    at = f" at {osite[0]}:{osite[1]}" if osite is not None and osite[1] > 0 else ""
+    raise DiagnosticError(
+        "READ_ONLY_HANDLE",
+        f"{what} writes {handle!r}, which {name}{at} owns and others only read: {why}.", file, line)
+
+
 def _guard_edit(handle, *, membership: bool = False) -> None:
     """Raises BASE_EDIT_AFTER_TIMELINE when an author edits the base of a handle the
     timeline has taken: the edit would change the object from the first frame. A change
     of its members (`membership`, or a method of `FAMILY_METHODS`), however the author
     wrote it (`submobjects.append`, ...), names the membership remedy: `.animate` does
     not change members."""
+    if _QUIET[0]:
+        return
+    if "_read_only" in handle.__dict__:
+        refuse_read_only(handle, f"{_authored_method()}(...)")
     item = handle.__dict__.get("_taken_by")
-    if item is None or _QUIET[0]:
+    if item is None:
         return
     from palladion.expr import call_site
     from palladion.ir.diagnostics import DiagnosticError
@@ -625,12 +709,13 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
 
 
 def guard_family(handle) -> None:
-    """Raises BASE_EDIT_AFTER_TIMELINE before an edit of `handle`'s family changes any of
-    it, when the timeline has taken one of its members."""
+    """Raises BASE_EDIT_AFTER_TIMELINE (READ_ONLY_HANDLE) before an edit of `handle`'s
+    family changes any of it, when the timeline has taken one of its members (one is
+    read-only)."""
     if _QUIET[0]:
         return
     for m in handle.get_family():
-        if "_taken_by" in m.__dict__:
+        if "_taken_by" in m.__dict__ or "_read_only" in m.__dict__:
             _guard_edit(m)
 
 
@@ -689,4 +774,5 @@ def family_nodes(mobjects, what: str) -> list[Node]:
     return kept[::-1]
 
 
-__all__ = ["Mobject", "family_nodes", "is_taken", "is_view", "take", "take_with", "settling"]
+__all__ = ["Mobject", "family_nodes", "is_taken", "is_view", "read_only", "read_only_by", "read_only_node", "take", "take_with",
+           "settling"]

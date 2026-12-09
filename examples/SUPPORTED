@@ -6,3 +6,4 @@
 foundation_seams --size 640x360  # K9.b's fixture, small: its 1696 frames at 1080p are G4's by-hand run
 expr_surface --size 640x360  # K9.c: the 3D ExprIR surface (G7)
 vertex_form --size 640x360  # K9.c: the 2D pre-calculus scene (G7)
+circle_area --size 640x360  # C6 M4: narration synthesized and locked by palladion-materializer run

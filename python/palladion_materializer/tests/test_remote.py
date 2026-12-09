@@ -332,7 +332,7 @@ def test_closure_export_verifies_with_shasum(tmp_path):
     extra.write_bytes(b"an imported reference")
     with Materializer(home=tmp_path / "home", store=store, remote=remote) as m:
         _, imp = m.import_file(extra, lock_dir, "owner", "refs/ref")
-        ids = m.closure_export(lock_dir, tmp_path / "closure")
+        ids = m.closure_export(m.closure_ids(lock_dir), tmp_path / "closure")
     assert ids == sorted({entry["blob"], imp["blob"]})
     out = subprocess.run(["shasum", "-a", "256", "-c", "MANIFEST.sha256"], cwd=tmp_path / "closure", capture_output=True, text=True)
     assert out.returncode == 0, out.stdout + out.stderr

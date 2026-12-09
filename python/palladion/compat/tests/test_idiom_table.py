@@ -148,6 +148,20 @@ def test_config_tex_template_names_the_per_equation_form():
     _raises(lambda: palladion.config.tex_template, 'MathTex(..., engine="tex")')
 
 
+def test_the_updater_animations_name_their_continuous_forms():
+    """`UpdateFromFunc` and `MaintainPositionRelativeTo` raise naming `always` and the
+    `.live` read, the forms that equal Manim's frames while the animation plays (pinned
+    against Manim 0.20.1: a dot moved to a square's centre, and one kept at its offset
+    from it, under a smooth shift, agree to 1e-15)."""
+    rows = {r.name: r for r in ROWS if r.section == "animations" and r.receiver == "top"}
+    for name in ("UpdateFromFunc", "MaintainPositionRelativeTo"):
+        r = rows[name]
+        assert "always" in r.counterpart and ".live" in r.counterpart, r
+        assert ".always." in r.form and ".live" in r.form, r
+    _raises(lambda: palladion.UpdateFromFunc(VMobject(), lambda m: m), "always")
+    _raises(lambda: palladion.MaintainPositionRelativeTo(VMobject(), VMobject()), ".live.get_center()")
+
+
 def test_the_generator_refuses_a_row_it_cannot_place_or_that_raises_with_no_form(monkeypatch):
     monkeypatch.setattr(regen.O, "EXAMPLES", {})
     with pytest.raises(regen.Unplaced, match="raises with no form"):
