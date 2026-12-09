@@ -2343,8 +2343,10 @@ TEST_P(FrameGpuTest, EveryPassAskedForIsBracketedAndInsideTheFrame) {
     o.passes = fr::kAllPasses;
     uint32_t seen = dev_->errorCount();
     fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), o);
-    // The first frame may outgrow the pools and be rendered again, without Tier 0 (frame.h); the
-    // second starts at the grown sizes.
+    // Frame 0 is not the one measured: a fresh renderer's pools start small (tier1::Limits: one
+    // A-buffer node a pixel), so its first frame of these fixtures overflows and is rendered again,
+    // and a re-rendered frame's times are its last recording's, which has no Tier 0 (frame.h,
+    // FrameStats::passes). The second frame starts at the grown sizes and is recorded once.
     r.render(input(b));
     const fr::FrameOutput out = r.render(input(b));
     expect_no_new_errors(*dev_, seen, "render");
