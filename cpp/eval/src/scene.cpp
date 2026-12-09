@@ -1404,6 +1404,8 @@ void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::i
       const EvaluatedNode* parent = p.parent >= 0 ? &scene.nodes[std::size_t(p.parent)] : nullptr;
       n.visible = (!parent || parent->visible) && n[S::PropertyId::Visible][0] != 0.0;
       n.opacity = parent ? parent->opacity * n[S::PropertyId::Opacity][0] : n[S::PropertyId::Opacity][0];
+      n.stroke_scale =
+          parent ? parent->stroke_scale * n[S::PropertyId::StrokeScale][0] : n[S::PropertyId::StrokeScale][0];
       break;
     }
     case EvalStep::Kind::Geometry:
@@ -1419,6 +1421,7 @@ void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::i
     n.local.fill(nan);
     n.world.fill(nan);
     n.opacity = nan;
+    n.stroke_scale = nan;
     n.bounds.min.fill(nan);
     n.bounds.max.fill(nan);
   }

@@ -310,10 +310,10 @@ class Realizer {
     if (!opacity_shows(n.opacity)) return;
     const float opacity = f32(clamp01(n.opacity));
     const bool fills = fill_shows(n[S::PropertyId::FillOpacity][0]);
-    const bool strokes = stroke_shows(n[S::PropertyId::StrokeWidth][0], n[S::PropertyId::StrokeOpacity][0]);
+    const bool strokes = stroke_shows(stroke_width(n), n[S::PropertyId::StrokeOpacity][0]);
     if (!fills && !strokes) return;
     const float fill = f32(clamp01(n[S::PropertyId::FillOpacity][0]));
-    const float width = f32(n[S::PropertyId::StrokeWidth][0]);
+    const float width = f32(stroke_width(n));
     const float stroke = f32(clamp01(n[S::PropertyId::StrokeOpacity][0]));
     if (n.geometry.path && !n.geometry.path->complete) {
       unresolved_.emplace_back(i, time);
@@ -606,6 +606,7 @@ bool fill_shows(double fill_opacity) { return f32(clamp01(fill_opacity)) > 0; }
 bool stroke_shows(double stroke_width, double stroke_opacity) {
   return f32(stroke_width) > 0 && f32(clamp01(stroke_opacity)) > 0;
 }
+double stroke_width(const EvaluatedNode& n) { return n[S::PropertyId::StrokeWidth][0] * n.stroke_scale; }
 
 void set_static_path(bool on) { g_static_path.store(on, std::memory_order_relaxed); }
 

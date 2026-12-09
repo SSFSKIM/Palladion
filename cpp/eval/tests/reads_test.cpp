@@ -139,6 +139,26 @@ TEST(Reads, PaintThatReadsAChildsPlaceIsNoCycle) {
   EXPECT_DOUBLE_EQ(sc.nodes[child].opacity, 0.25);  // the child inherits it
 }
 
+TEST(Reads, AStrokeScaleThatReadsAChildsPlaceIsTakenBeforeThePaint) {
+  // A group's stroke scale from its child's world x: the group's paint waits for the
+  // value, which waits for the child's transform, so the child inherits the value.
+  Package s;
+  const auto g = s.group();
+  const auto child = s.path(g, unit_square());
+  s.base(child, P::Translation, constant({0.25, 0, 0}));
+  s.base(child, P::StrokeWidth, constant({0.5}));
+  s.t().root = s.frames(10);
+  s.base(g, P::StrokeScale, expr({read(s, child, C::World, 12).id}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene sc = e->evaluate(0);
+  EXPECT_EQ(sc.nodes[g].stroke_scale, 0.25);
+  EXPECT_EQ(sc.nodes[child].stroke_scale, 0.25);
+  EXPECT_EQ(stroke_width(sc.nodes[child]), 0.125);
+}
+
 TEST(Reads, AStrokeWidthFromItsOwnBoxIsNoCycle) {
   // A path's stroke width from its own points box: its points do not use its width.
   Package s;
