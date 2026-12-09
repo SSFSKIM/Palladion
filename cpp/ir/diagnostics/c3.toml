@@ -59,3 +59,13 @@ fix = "Give the text an authored width, so it wraps where its glyphs were declar
 severity = "error"
 summary = "A grid's areas are not CSS grid-template-areas (names and '.' separated by spaces, every row as long, every name one rectangle), or an item names an area its grid does not have."
 fix = "Write each row of areas as names and '.' cells, every row naming every column and every name covering one rectangle, and give an item's area as one of those names (or place it by column and row); the message names the node."
+
+[LAYOUT_POSE_CONFLICT]
+severity = "error"
+summary = "Two declared layout poses that end at the same instant assign one member of one node different values, so the first of the two could never be seen."
+fix = "Give the two poses one value for that member, or end them at different times; the message names both poses and the member."
+
+[LAYOUT_SPAN_ABSORBED]
+severity = "warning"
+summary = "A layout pose's span lies inside the span of another pose that ends later and moves every node this pose moves, so it governs none of them: they travel over the longer span to slots that include this pose, and this span shows nothing of its own."
+fix = "End the pose after the other one, or give it no span; the message names both spans."
