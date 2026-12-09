@@ -52,16 +52,37 @@ def test_the_forms_named_build() -> None:
     assert _built(ReplacementTransform(b, b.copy().shift(UP).scale(0.5)), adds=[b])
 
 
-@pytest.mark.xfail(strict=True, raises=AttributeError,
-                   reason="`Restore`'s idiom names `mob.state()` and `mob.animate.restore(state)` (compat/table.py, "
-                          "the Restore row), which V3's mobject does not have")
-def test_restores_named_form_builds() -> None:
-    from palladion import UP, Square
+def test_restores_form_builds_and_equals_manims_restore(pld_ir, tmp_path) -> None:
+    """`Restore(mob)` after `mob.save_state()` and edits: the form here is a copy taken
+    where Manim saves the state, `saved = mob.copy()`, then `ReplacementTransform(mob,
+    saved)`, after which `saved` is what is on screen (a node never becomes another). Its
+    frames inside the play are Manim's; after it `saved` stands as Manim's restored square
+    does, and `mob` is off screen."""
+    import numpy as np
 
-    a = Square()
-    state = a.state()
-    a.shift(UP)
-    assert _built(a.animate.restore(state), adds=[a])
+    from palladion.timeline import Scene, Sequential, Wait
+
+    from . import morph_golden
+
+    case = CASES["Restore"]
+    steps = [["let", "saved", "sq", "copy", [], {}] if s == ["do", "sq", "save_state", []] else s
+             for s in case["steps"][:-1]] + [["new", "f", "ReplacementTransform", "$sq", "$saved"]]
+    assert steps != case["steps"][:-1] + [case["steps"][-1]]
+    objs = golden.PROGRAMS.run(steps, golden.Namespace(), golden.Color, lambda step, v: None)
+    objs["sq"].node.key, objs["saved"].node.key = "sq", "saved"
+    objs["f"].key = "play"
+    scene = Scene(fps=30)
+    scene.add(objs["sq"])
+    scene.timeline = Sequential(Wait(1 / 30), objs["f"], Wait(1 / 30))
+    ev = golden.Evaluated(pld_ir, scene, tmp_path)
+    points, style, frames = golden.decode(case["points"][0]), golden.decode(case["style"]), case["frames"]
+    for k in range(frames):
+        np.testing.assert_allclose(ev.points("play.morph", 1 + k), points[k], rtol=0, atol=golden.TOL, err_msg=str(k))
+        morph_golden.compare_paint(ev.style("play.morph", 1 + k), style[k, 0], f"frame {k}")
+        assert ev.visible("play.morph", 1 + k) and not ev.visible("sq", 1 + k)
+    np.testing.assert_allclose(ev.points("saved", 1 + frames), points[frames], rtol=0, atol=golden.TOL)
+    morph_golden.compare_paint(ev.style("saved", 1 + frames), style[frames, 0], "after")
+    assert ev.visible("saved", 1 + frames) and not ev.visible("sq", 1 + frames)
 
 
 def _animate(*calls) -> list:
@@ -77,6 +98,6 @@ REWRITES = {
 }
 
 
-@pytest.mark.parametrize("name", sorted(CASES))
+@pytest.mark.parametrize("name", sorted(REWRITES))
 def test_the_animate_form_equals_manims_class_at_every_frame(name, pld_ir, tmp_path) -> None:
     golden.compare(CASES[name], pld_ir, tmp_path, steps=SQUARE + REWRITES[name])

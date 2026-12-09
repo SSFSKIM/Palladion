@@ -36,6 +36,12 @@ def apply_function(sq):
 EXTRA = {"apply_method": apply_method, "move_to_target": move_to_target, "apply_function": apply_function}
 CASES = [dict(name=name, frames=30, play="f", watch=["sq"], add=["sq"], extra=EXTRA,
               steps=SQUARE + [["new", "f", name, "$sq"]]) for name in EXTRA]
+# Restore: the state saved, the square edited, then morphed back (the form here is a copy
+# taken before the edits and ReplacementTransform(sq, saved)).
+CASES.append(dict(name="Restore", frames=30, play="f", watch=["sq"], add=["sq"],
+                  steps=SQUARE + [["do", "sq", "save_state", []], ["do", "sq", "shift", [[1.5, -1.0, 0.0]]],
+                                  ["do", "sq", "scale", [0.5]], ["do", "sq", "set_color", [{"color": "#FC6255"}]],
+                                  ["new", "f", "Restore", "$sq"]]))
 
 if __name__ == "__main__":
     generate("v5_transform_general", CASES, __file__)
