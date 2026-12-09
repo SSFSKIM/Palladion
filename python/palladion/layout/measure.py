@@ -314,37 +314,43 @@ def _grid_align(v) -> str:
 _IDENTITY = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 
 
-def _read_only(v) -> bool:
-    """Whether expression `v` reads the scene (a node's value) and nothing that varies of
-    itself (time, a runtime input, a parameter, a loop variable)."""
+def _reads_and_varies(v) -> tuple[bool, bool]:
+    """Whether expression `v` reads the scene (a node's value), and whether it varies of
+    itself: time, a runtime input, a parameter, or a loop variable free outside its loop
+    (`has_loop` is scoped: a loop binds its own index and state). The stage's facts
+    (layout_items.cpp, `base`: `has_read`; `has_time`, `has_runtime_input`, `free`,
+    `params`)."""
     from palladion.expr import leaves
 
-    found = False
+    varies = v.has_runtime_input or v.has_param or v.has_loop
+    reads = False
     for x in leaves(v):
         if x.op == fb.ExprOp.Read:
-            found = True
-        elif x.op in (fb.ExprOp.Time, fb.ExprOp.RuntimeInput, fb.ExprOp.Param, fb.ExprOp.LoopIndex,
-                      fb.ExprOp.LoopState):
-            return False
-    return found
+            reads = True
+        elif x.op == fb.ExprOp.Time:
+            varies = True
+    return reads, varies
 
 
 def _base(node: Node, prop: str, unset: tuple, *, refuse: bool = False) -> tuple:
     """A property's constant base value (`Node.base`: authored, never evaluated); `unset`
     where it varies or is FROM_CURRENT: the stage measures only the constant part, and a
-    value that varies acts as a clip does. With `refuse`, a value read from the scene and
-    varying by nothing else is refused, as the stage refuses it (layout_items.cpp, `base`:
-    constant only through a read, it cannot be evaluated before layout). The stage measures
-    such a read as varying when a clip animates the node it reads; Python, asking before the
-    timeline exists, cannot tell the two apart, so it refuses both."""
+    value that varies acts as a clip does. With `refuse`, the property is classified whole,
+    as the stage's `Items::base` classifies its outputs: unset when any component varies;
+    else refused when any component reads the scene (constant only through a read, it
+    cannot be evaluated before layout). The stage measures such a read as varying when a
+    clip animates the node it reads; Python, asking before the timeline exists, cannot tell
+    the two apart, so it refuses both."""
     v = node.base(prop)
     comps = v if isinstance(v, tuple) else (v,)
     if refuse:
-        for c in comps:
-            if isinstance(c, Expr) and _read_only(c):
-                raise TypeError(f"{label(node)}: its base {prop} is read from the scene (another node's value), which "
-                                "the build cannot evaluate before layout, so the room it takes is unknown: write the "
-                                "value itself, or read the item through the engine, as `item.live`")
+        facts = [_reads_and_varies(c) for c in comps if isinstance(c, Expr)]
+        if any(varies for _, varies in facts):
+            return unset
+        if any(reads for reads, _ in facts):
+            raise TypeError(f"{label(node)}: its base {prop} is read from the scene (another node's value), which "
+                            "the build cannot evaluate before layout, so the room it takes is unknown: write the "
+                            "value itself, or read the item through the engine, as `item.live`")
     out = tuple(fold(c) for c in comps)
     return out if all(isinstance(c, float) for c in out) else unset
 

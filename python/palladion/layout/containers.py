@@ -179,12 +179,15 @@ class _Container(LayoutOwner):
         if not groups:
             return
         piece_of: dict[int, Mobject] = {}  # every handle in an object's family -> the object
+        node_of: dict[int, Mobject] = {}  # and every node they stand for: an alias handle shares one
         for o, _ in groups:
             stack = list(members_now(o))
             while stack:
                 h = stack.pop()
                 if id(h) not in piece_of:
                     piece_of[id(h)] = o
+                    if h.node is not None:
+                        node_of.setdefault(id(h.node), o)
                     stack.extend(members_now(h))
         for m in plain:  # what the member stands for as items, walked as the membership walks it
             stack, seen = [m], set()
@@ -194,6 +197,8 @@ class _Container(LayoutOwner):
                     continue
                 seen.add(id(h))
                 o = piece_of.get(id(h))
+                if o is None and h.node is not None:
+                    o = node_of.get(id(h.node))
                 if o is not None:
                     inside = "" if h is m else f" (inside {_members.label(m)})"
                     raise ValueError(

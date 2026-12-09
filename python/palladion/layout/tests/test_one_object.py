@@ -554,3 +554,69 @@ def test_f8_an_audio_stem_beneath_a_group_item_adds_nothing_and_its_children_cou
     path = Path([fb.PathVerb.MoveTo, fb.PathVerb.LineTo], [(0, 0), (1, 2)], key="p")
     row = Flex(Mobject(CoreGroup(Stem(path, key="stem"), key="g")), key="row")
     assert layout_request(row).nodes[1].group.bounds == (0.0, 0.0, 1.0, 2.0)
+
+
+# -- review findings on 2d2af2d6 ----------------------------------------------------------------------------------
+
+def _visible(w: bytes, key: str):
+    """(base Visible, the ends of its Visible clips) of node `key` on the compiled wire."""
+    m = Model(w)
+    i = m.node(key)
+    return m.base.get((i, P.Visible)), [c.end for c in m.clips(i, P.Visible)]
+
+
+def test_r1_a_plain_item_on_screen_joined_on_animate_stays_drawn() -> None:
+    a, x = rect(key="a"), rect(key="x")
+    row = Flex(a, key="row")
+    _, w = emitted(row, x, timeline=TL.Sequential(TL.Wait(1), row.animate.add(x)))
+    assert _visible(w, "x") == (None, [])  # on screen from frame 0, before the pose and after it
+
+
+@pytest.mark.xfail(strict=True, reason="Ask (V3): AnimationBuilder._adopt counts the new grouping owner as "
+                                       "structure, so its subtree is absent until the pose")
+def test_r1_an_object_on_screen_joined_on_animate_stays_drawn_as_a_plain_item_does() -> None:
+    t, a = table(), rect(key="a")
+    row = Flex(a, key="row")
+    _, w = emitted(row, t, timeline=TL.Sequential(TL.Wait(1), row.animate.add(t)))
+    assert _visible(w, "t") == (None, []) and _visible(w, "t.entry.1.1") == (None, [])
+
+
+def _read_scaled(scale) -> Flex:
+    from palladion.mobject import Mobject
+
+    item = rect(key="q")
+    item.node.scale = scale
+    return Flex(Mobject(item.node), key="row")
+
+
+def test_r2_a_property_is_classified_whole_a_read_beside_a_varying_component_is_unset() -> None:
+    from palladion import expr as X
+    from palladion.core import Tracker
+
+    tracker = Tracker(key="k")
+    node = layout_request(_read_scaled((tracker.read("value"), X.time(), 1.0))).nodes[1]
+    assert node.linear is None  # unset: measured as the identity, as the stage measures it
+    with pytest.raises(TypeError, match="its base scale is read from the scene"):
+        layout_request(_read_scaled((tracker.read("value"), 1.0, 1.0)))
+
+
+def test_r3_a_loop_variable_bound_by_its_loop_does_not_vary() -> None:
+    from palladion import expr as X
+    from palladion.core import Tracker
+
+    tracker = Tracker(key="k")
+    bound = X.loop(2, tracker.read("value"), lambda k, s: s + 1)
+    with pytest.raises(TypeError, match="its base scale is read from the scene"):
+        layout_request(_read_scaled((bound, 1.0, 1.0)))
+    timed = X.loop(2, tracker.read("value"), lambda k, s: s + X.time())
+    assert layout_request(_read_scaled((timed, 1.0, 1.0))).nodes[1].linear is None
+
+
+def test_r4_an_alias_of_an_objects_piece_is_refused_by_its_node() -> None:
+    from palladion.mobject import Mobject
+
+    t = table()
+    alias = Mobject(t.get_entries((1, 1)).node)
+    with pytest.raises(ValueError, match=r"is an item of Flex 'row' and a piece of Table 't'"):
+        Flex(t, alias, key="row")
+    assert _groups_of(t) == []
