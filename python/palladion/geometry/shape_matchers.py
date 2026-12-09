@@ -15,6 +15,7 @@ from palladion.theme.colors import BLACK, PURE_YELLOW, RED
 from palladion.theme.constants import DOWN, LEFT, RIGHT, SMALL_BUFF, UP
 from palladion.theme.default import current_theme
 
+from ._params import classified
 from .line import Line
 from .polygram import RoundedRectangle
 
@@ -22,6 +23,12 @@ from .polygram import RoundedRectangle
 class SurroundingRectangle(RoundedRectangle):
     """A rectangle around `mobjects` with `buff` (or `(buff_x, buff_y)`) on each side."""
 
+    @classified(
+        expression=("buff",),
+        structural={"corner_radius": "whether the corners are rounded (at 0 Manim keeps the four sharp corners)"},
+        targets=("mobjects",),
+        inert=("color",),
+    )
     def __init__(self, *mobjects, color=PURE_YELLOW, buff: float | tuple[float, float] = SMALL_BUFF,
                  corner_radius: float = 0.0, **kwargs) -> None:
         if not all(isinstance(mob, Mobject) for mob in mobjects):
@@ -41,6 +48,11 @@ class SurroundingRectangle(RoundedRectangle):
 class BackgroundRectangle(SurroundingRectangle):
     """A filled rectangle behind `mobjects`, in the background's colour by default."""
 
+    @classified(
+        expression=("buff",),
+        targets=("mobjects",),
+        inert=("color", "stroke_width", "stroke_opacity", "fill_opacity"),
+    )
     def __init__(self, *mobjects, color=None, stroke_width: float = 0, stroke_opacity: float = 0,
                  fill_opacity: float = 0.75, buff: float | tuple[float, float] = 0, **kwargs) -> None:
         if color is None:
@@ -64,6 +76,7 @@ class BackgroundRectangle(SurroundingRectangle):
 class Cross(VGroup):
     """Two red lines crossing over `mobject` (or over the square from (-1, -1) to (1, 1))."""
 
+    @classified(expression=("scale_factor",), targets=("mobject",), inert=("stroke_color", "stroke_width", "key"))
     def __init__(self, mobject=None, stroke_color=RED, stroke_width: float = 6.0, scale_factor: float = 1.0, *,
                  key: str | None = None, **kwargs) -> None:
         self._key = key
@@ -96,6 +109,7 @@ class Cross(VGroup):
 class Underline(Line):
     """A line as wide as `mobject`, `buff` below it."""
 
+    @classified(expression=("buff",), targets=("mobject",))
     def __init__(self, mobject, buff: float = SMALL_BUFF, **kwargs) -> None:
         super().__init__(LEFT, RIGHT, buff=buff, **kwargs)
         self.match_width(mobject)

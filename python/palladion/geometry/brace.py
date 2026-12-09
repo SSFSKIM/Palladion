@@ -30,6 +30,7 @@ from palladion.mobject import VMobject
 from palladion.theme.colors import BLACK
 from palladion.theme.constants import DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, DOWN, LEFT, ORIGIN, RIGHT, UP
 
+from ._params import classified
 from .arc import Arc
 from .line import Line
 
@@ -177,6 +178,20 @@ class Brace(VMobject):
     `VMobjectFromSVGPath`'s, kept as attributes: Manim acts on them only in its OpenGL
     renderer, so the points do not depend on them."""
 
+    @classified(
+        expression=("buff", "sharpness"),
+        structural={"direction": "which side of the target the brace is on"},
+        targets=("mobject",),
+        inert=(
+            "stroke_width",
+            "fill_opacity",
+            "background_stroke_width",
+            "background_stroke_color",
+            "long_lines",
+            "should_subdivide_sharp_curves",
+            "should_remove_null_curves",
+        ),
+    )
     def __init__(self, mobject, direction=DOWN, buff: float = 0.2, sharpness: float = 2, stroke_width: float = 0,
                  fill_opacity: float = 1.0, background_stroke_width: float = 0, background_stroke_color=BLACK,
                  long_lines: bool = False, should_subdivide_sharp_curves: bool = False,
@@ -245,6 +260,7 @@ class BraceBetweenPoints(Brace):
     """A brace as long as the segment from `point_1` to `point_2`; with no `direction`, on
     its right as one goes from `point_1` to `point_2`."""
 
+    @classified(expression=("point_1", "point_2"), structural={"direction": "which side of the target the brace is on"})
     def __init__(self, point_1, point_2, direction=ORIGIN, **kwargs) -> None:
         if all(np.asarray(direction) == ORIGIN):
             line_vector = np.array(point_2) - np.array(point_1)
@@ -258,6 +274,12 @@ class ArcBrace(Brace):
     span, mapped through the complex exponential. Arcs of radius under 0.3 get the brace
     of radius 0.3, shifted to their centre."""
 
+    @classified(
+        structural={
+            "arc": "the brace's size (Manim's construction branches on the arc's radius against 1 and 0.3)",
+            "direction": "which side of the arc the brace is on",
+        },
+    )
     def __init__(self, arc: Arc | None = None, direction=RIGHT, **kwargs) -> None:
         if arc is None:
             arc = Arc(start_angle=-1, angle=2, radius=1)

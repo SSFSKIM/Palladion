@@ -13,6 +13,7 @@ import numpy as np
 from palladion.mobject import VMobject
 from palladion.theme.constants import DEFAULT_ARROW_TIP_LENGTH, PI
 
+from ._params import classified
 from ._space import angle_of_vector
 from .arc import Circle
 from .polygram import Square, Triangle
@@ -21,6 +22,7 @@ from .polygram import Square, Triangle
 class ArrowTip(VMobject):
     """The base of tips: subclasses build the shape."""
 
+    @classified(passed=("args",))
     def __init__(self, *args, **kwargs) -> None:
         raise NotImplementedError("Has to be implemented in inheriting subclasses.")
 
@@ -65,6 +67,7 @@ class ArrowTip(VMobject):
 class StealthTip(ArrowTip):
     """A pointed tip with a notched base, after TikZ's stealth."""
 
+    @classified(expression=("length", "start_angle"), inert=("fill_opacity", "stroke_width"))
     def __init__(self, fill_opacity: float = 1, stroke_width: float = 3, length: float = DEFAULT_ARROW_TIP_LENGTH / 2,
                  start_angle: float = PI, **kwargs):
         self.start_angle = start_angle
@@ -79,6 +82,7 @@ class StealthTip(ArrowTip):
 
 
 class ArrowTriangleTip(ArrowTip, Triangle):
+    @classified(expression=("length", "width", "start_angle"), inert=("fill_opacity", "stroke_width"))
     def __init__(self, fill_opacity: float = 0, stroke_width: float = 3, length: float = DEFAULT_ARROW_TIP_LENGTH,
                  width: float = DEFAULT_ARROW_TIP_LENGTH, start_angle: float = PI, **kwargs) -> None:
         Triangle.__init__(self, fill_opacity=fill_opacity, stroke_width=stroke_width, start_angle=start_angle,
@@ -89,11 +93,13 @@ class ArrowTriangleTip(ArrowTip, Triangle):
 
 
 class ArrowTriangleFilledTip(ArrowTriangleTip):
+    @classified(inert=("fill_opacity", "stroke_width"))
     def __init__(self, fill_opacity: float = 1, stroke_width: float = 0, **kwargs) -> None:
         super().__init__(fill_opacity=fill_opacity, stroke_width=stroke_width, **kwargs)
 
 
 class ArrowCircleTip(ArrowTip, Circle):
+    @classified(expression=("length", "start_angle"), inert=("fill_opacity", "stroke_width"))
     def __init__(self, fill_opacity: float = 0, stroke_width: float = 3, length: float = DEFAULT_ARROW_TIP_LENGTH,
                  start_angle: float = PI, **kwargs) -> None:
         self.start_angle = start_angle
@@ -103,11 +109,13 @@ class ArrowCircleTip(ArrowTip, Circle):
 
 
 class ArrowCircleFilledTip(ArrowCircleTip):
+    @classified(inert=("fill_opacity", "stroke_width"))
     def __init__(self, fill_opacity: float = 1, stroke_width: float = 0, **kwargs) -> None:
         super().__init__(fill_opacity=fill_opacity, stroke_width=stroke_width, **kwargs)
 
 
 class ArrowSquareTip(ArrowTip, Square):
+    @classified(expression=("length", "start_angle"), inert=("fill_opacity", "stroke_width"))
     def __init__(self, fill_opacity: float = 0, stroke_width: float = 3, length: float = DEFAULT_ARROW_TIP_LENGTH,
                  start_angle: float = PI, **kwargs) -> None:
         self.start_angle = start_angle
@@ -117,6 +125,7 @@ class ArrowSquareTip(ArrowTip, Square):
 
 
 class ArrowSquareFilledTip(ArrowSquareTip):
+    @classified(inert=("fill_opacity", "stroke_width"))
     def __init__(self, fill_opacity: float = 1, stroke_width: float = 0, **kwargs) -> None:
         super().__init__(fill_opacity=fill_opacity, stroke_width=stroke_width, **kwargs)
 

@@ -24,6 +24,7 @@ from palladion.mobject import VGroup, VMobject
 from palladion.theme.colors import BLUE, WHITE
 from palladion.theme.constants import DL, DOWN, DR, RIGHT, TAU, UL, UR
 
+from ._params import classified
 from ._space import adjacent_n_tuples, adjacent_pairs, angle_between_vectors, normalize, regular_vertices
 from .arc import ArcBetweenPoints
 
@@ -31,6 +32,7 @@ from .arc import ArcBetweenPoints
 class Polygram(VMobject):
     """One closed subpath per vertex group."""
 
+    @classified(expression=("vertex_groups",), inert=("color",))
     def __init__(self, *vertex_groups, color=BLUE, **kwargs):
         super().__init__(color=color, **kwargs)
         for vertices in vertex_groups:
@@ -103,11 +105,16 @@ class Polygram(VMobject):
 
 
 class Polygon(Polygram):
+    @classified(expression=("vertices",))
     def __init__(self, *vertices, **kwargs) -> None:
         super().__init__(vertices, **kwargs)
 
 
 class RegularPolygram(Polygram):
+    @classified(
+        expression=("radius", "start_angle"),
+        structural={"num_vertices": "how many vertices it has", "density": "which vertices its sides join"},
+    )
     def __init__(self, num_vertices: int, *, density: int = 2, radius: float = 1, start_angle: float | None = None,
                  **kwargs) -> None:
         # A star polygon may be several polygons ("gons") of equal density.
@@ -137,11 +144,16 @@ class RegularPolygram(Polygram):
 
 
 class RegularPolygon(RegularPolygram):
+    @classified(structural={"n": "how many vertices it has"})
     def __init__(self, n: int = 6, **kwargs) -> None:
         super().__init__(n, density=1, **kwargs)
 
 
 class Star(Polygon):
+    @classified(
+        expression=("outer_radius", "inner_radius", "start_angle"),
+        structural={"n": "how many points it has", "density": "which vertices its sides join"},
+    )
     def __init__(self, n: int = 5, *, outer_radius: float = 1, inner_radius: float | None = None, density: int = 2,
                  start_angle: float | None = TAU / 4, **kwargs) -> None:
         inner_angle = TAU / (2 * n)
@@ -162,11 +174,17 @@ class Star(Polygon):
 
 
 class Triangle(RegularPolygon):
+    @classified()
     def __init__(self, **kwargs) -> None:
         super().__init__(n=3, **kwargs)
 
 
 class Rectangle(Polygon):
+    @classified(
+        expression=("height", "width"),
+        structural={"grid_xstep": "how many grid lines it has", "grid_ystep": "how many grid lines it has"},
+        inert=("color", "mark_paths_closed", "close_new_points"),
+    )
     def __init__(self, color=WHITE, height: float = 2.0, width: float = 4.0, grid_xstep: float | None = None,
                  grid_ystep: float | None = None, mark_paths_closed: bool = True, close_new_points: bool = True,
                  **kwargs):
@@ -197,6 +215,7 @@ class Rectangle(Polygon):
 
 
 class Square(Rectangle):
+    @classified(expression=("side_length",))
     def __init__(self, side_length: float = 2.0, **kwargs) -> None:
         super().__init__(height=side_length, width=side_length, **kwargs)
 
@@ -210,6 +229,9 @@ class Square(Rectangle):
 
 
 class RoundedRectangle(Rectangle):
+    @classified(
+        structural={"corner_radius": "whether the corners are rounded (at 0 Manim keeps the four sharp corners)"},
+    )
     def __init__(self, corner_radius: float | list[float] = 0.5, **kwargs):
         super().__init__(**kwargs)
         self.corner_radius = corner_radius
@@ -219,6 +241,12 @@ class RoundedRectangle(Rectangle):
 class Cutout(VMobject):
     """A shape with holes: each further shape is appended turning the other way."""
 
+    @classified(
+        structural={
+            "main_shape": "which way each hole turns (Manim reverses a hole that turns the main shape's way)",
+            "mobjects": "which way each hole turns (Manim reverses a hole that turns the main shape's way)",
+        },
+    )
     def __init__(self, main_shape, *mobjects, **kwargs) -> None:
         super().__init__(**kwargs)
         self._append_points(main_shape.points)
@@ -232,6 +260,12 @@ class ConvexHull(Polygram):
     point, counter-clockwise from the lexicographically smallest; a point within
     `tolerance` of an edge is inside."""
 
+    @classified(
+        structural={
+            "points": "which points are the hull's vertices",
+            "tolerance": "which points are the hull's vertices",
+        },
+    )
     def __init__(self, *points, tolerance: float = 1e-05, **kwargs) -> None:
         from ._qhull import QuickHull, canonical_cycle
 

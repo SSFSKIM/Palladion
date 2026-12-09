@@ -38,6 +38,8 @@ from palladion.mobject import manim_math as mm
 from palladion.mobject.values import constant
 from palladion.theme.colors import WHITE
 
+from ._params import classified
+
 
 def _partial(points: np.ndarray, a: float, b: float) -> np.ndarray:
     """Manim's `pointwise_become_partial` on an array of cubic control points."""
@@ -201,6 +203,16 @@ class DashedVMobject(_Dashed, VMobject):
     """`vmobject`'s path drawn in `num_dashes` dashes, `dashed_ratio` of it dashed; its
     tips, if it has any, are kept whole and keyed `child_key("tip")` and `"start_tip"`."""
 
+    @classified(
+        expression=("dash_offset",),
+        structural={
+            "num_dashes": "how many dashes it has",
+            "dashed_ratio": "the dash pattern the engine draws",
+            "equal_lengths": "how the dashes are placed along the path",
+        },
+        targets=("vmobject",),
+        inert=("color",),
+    )
     def __init__(self, vmobject, num_dashes: int = 15, dashed_ratio: float = 0.5, dash_offset: float = 0,
                  color=WHITE, equal_lengths: bool = True, **kwargs) -> None:
         self.dashed_ratio = dashed_ratio

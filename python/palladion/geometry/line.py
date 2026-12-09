@@ -20,6 +20,7 @@ from palladion.theme.colors import WHITE
 from palladion.theme.constants import (DEFAULT_DASH_LENGTH, DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, DEGREES, LARGE_BUFF,
                                        LEFT, MED_SMALL_BUFF, ORIGIN, RIGHT, UP)
 
+from ._params import classified
 from ._space import angle_of_vector, line_intersection, normalize
 from .arc import Arc, ArcBetweenPoints, Dot, TipableVMobject
 from .dashed import _Dashed
@@ -34,6 +35,13 @@ def _without_key(kwargs: dict) -> dict:
 class Line(TipableVMobject):
     """A straight path from `start` to `end` (points, or mobjects met at their boundary)."""
 
+    @classified(
+        expression=("start", "end"),
+        structural={
+            "buff": "whether the ends are pulled in (Manim compares the line's length with twice it)",
+            "path_arc": "whether the line is straight or an arc",
+        },
+    )
     def __init__(self, start=LEFT, end=RIGHT, buff: float = 0, path_arc: float = 0, **kwargs) -> None:
         self.dim = 3
         self.buff = buff
@@ -128,6 +136,10 @@ class DashedLine(_Dashed, Line):
     The engine draws the dashes (`dashed.py`); the reads Manim answers from its first
     and last submobject (a dash, or a tip added later) are Manim's."""
 
+    @classified(
+        structural={"dash_length": "how many dashes it has", "dashed_ratio": "the dash pattern the engine draws"},
+        passed=("args",),
+    )
     def __init__(self, *args, dash_length: float = DEFAULT_DASH_LENGTH, dashed_ratio: float = 0.5,
                  **kwargs) -> None:
         self.dash_length = dash_length
@@ -167,6 +179,14 @@ class DashedLine(_Dashed, Line):
 class TangentLine(Line):
     """A line of `length` tangent to `vmob` at proportion `alpha`, from a chord of `2 · d_alpha`."""
 
+    @classified(
+        expression=("length",),
+        structural={
+            "alpha": "which of the path's curves the tangent is read from",
+            "d_alpha": "which of the path's curves the tangent is read from",
+        },
+        targets=("vmob",),
+    )
     def __init__(self, vmob, alpha: float, length: float = 1, d_alpha: float = 1e-6, **kwargs) -> None:
         self.length = length
         self.d_alpha = d_alpha
@@ -180,6 +200,7 @@ class TangentLine(Line):
 class Elbow(VMobject):
     """Two sides of a square of `width`, turned by `angle`: a right-angle mark."""
 
+    @classified(expression=("width", "angle"))
     def __init__(self, width: float = 0.2, angle: float = 0, **kwargs) -> None:
         self.angle = angle
         super().__init__(**kwargs)
@@ -189,6 +210,12 @@ class Elbow(VMobject):
 
 
 class Arrow(Line):
+    @classified(
+        expression=("max_tip_length_to_length_ratio",),
+        structural={"buff": "whether the ends are pulled in (Manim compares the line's length with twice it)"},
+        passed=("args",),
+        inert=("stroke_width", "max_stroke_width_to_length_ratio"),
+    )
     def __init__(self, *args, stroke_width: float = 6, buff: float = MED_SMALL_BUFF,
                  max_tip_length_to_length_ratio: float = 0.25, max_stroke_width_to_length_ratio: float = 5,
                  **kwargs) -> None:
@@ -242,6 +269,10 @@ class Arrow(Line):
 class Vector(Arrow):
     """An arrow from the origin."""
 
+    @classified(
+        expression=("direction",),
+        structural={"buff": "whether the ends are pulled in (Manim compares the line's length with twice it)"},
+    )
     def __init__(self, direction=RIGHT, buff: float = 0, **kwargs) -> None:
         self.buff = buff
         if len(direction) == 2:
@@ -274,6 +305,7 @@ class Vector(Arrow):
 
 
 class DoubleArrow(Arrow):
+    @classified(passed=("args",))
     def __init__(self, *args, **kwargs) -> None:
         if "tip_shape_end" in kwargs:
             kwargs["tip_shape"] = kwargs.pop("tip_shape_end")
@@ -286,6 +318,17 @@ class Angle(VMobject):
     """The arc (or, with `elbow`, the corner) marking the angle between two lines,
     in the quadrant `quadrant` picks; `dot` adds a dot keyed `child_key("dot")`."""
 
+    @classified(
+        expression=("radius", "dot_radius", "dot_distance"),
+        structural={
+            "quadrant": "which of the four angles between the lines is marked",
+            "other_angle": "which way round the arc goes",
+            "dot": "whether it has a dot",
+            "elbow": "whether it is an arc or a corner",
+        },
+        targets=("line1", "line2"),
+        inert=("dot_color",),
+    )
     def __init__(self, line1, line2, radius: float | None = None, quadrant=(1, 1), other_angle: bool = False,
                  dot: bool = False, dot_radius: float | None = None, dot_distance: float = 0.55, dot_color=WHITE,
                  elbow: bool = False, **kwargs) -> None:
@@ -360,6 +403,7 @@ class Angle(VMobject):
 
 
 class RightAngle(Angle):
+    @classified(expression=("length",), targets=("line1", "line2"))
     def __init__(self, line1, line2, length: float | None = None, **kwargs) -> None:
         super().__init__(line1, line2, radius=length, elbow=True, **kwargs)
 

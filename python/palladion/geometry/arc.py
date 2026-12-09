@@ -26,6 +26,7 @@ from palladion.theme.colors import BLACK, BLUE, RED, WHITE
 from palladion.theme.constants import (DEFAULT_ARROW_TIP_LENGTH, DEFAULT_DOT_RADIUS, LEFT, ORIGIN, OUT, PI, RIGHT,
                                        SMALL_BUFF, TAU, UP)
 
+from ._params import classified
 from ._space import (adjacent_pairs, angle_between_vectors, angle_of_vector, cartesian_to_spherical,
                      line_intersection, perpendicular_bisector, rotate_vector)
 
@@ -33,6 +34,7 @@ from ._space import (adjacent_pairs, angle_between_vectors, angle_of_vector, car
 class TipableVMobject(VMobject):
     """An open path that can carry a tip at either end (Manim's base of arcs and lines)."""
 
+    @classified(expression=("tip_length",), inert=("normal_vector", "tip_style"))
     def __init__(self, tip_length: float = DEFAULT_ARROW_TIP_LENGTH, normal_vector=OUT, tip_style: dict | None = None,
                  **kwargs) -> None:
         self.tip_length = tip_length
@@ -188,6 +190,10 @@ class TipableVMobject(VMobject):
 class Arc(TipableVMobject):
     """A circular arc of `angle` from `start_angle`, of `num_components - 1` cubic curves."""
 
+    @classified(
+        expression=("radius", "start_angle", "angle", "arc_center"),
+        structural={"num_components": "how many curves the arc has"},
+    )
     def __init__(self, radius: float | None = 1.0, start_angle: float = 0, angle: float = TAU / 4,
                  num_components: int = 9, arc_center=ORIGIN, **kwargs) -> None:
         if radius is None:  # ArcBetweenPoints passes None
@@ -247,6 +253,10 @@ class Arc(TipableVMobject):
 class ArcBetweenPoints(Arc):
     """An arc from `start` to `end`, of `angle`, or of `radius` (its sign picks the side)."""
 
+    @classified(
+        expression=("start", "end", "angle"),
+        structural={"radius": "which side the arc bows to (the radius's sign) and whether it can join the points"},
+    )
     def __init__(self, start, end, angle: float = TAU / 4, radius: float | None = None, **kwargs) -> None:
         if radius is not None:
             self.radius = radius
@@ -276,6 +286,13 @@ class ArcBetweenPoints(Arc):
 class TangentialArc(ArcBetweenPoints):
     """The arc of `radius` tangent to two lines, in the quadrant `corner` picks."""
 
+    @classified(
+        structural={
+            "radius": "which side the arc bows to (the radius's sign) and whether it can join the points",
+            "corner": "which of the four corners between the lines the arc rounds",
+        },
+        targets=("line1", "line2"),
+    )
     def __init__(self, line1, line2, radius: float, corner=(1, 1), **kwargs):
         self.line1 = line1
         self.line2 = line2
@@ -297,6 +314,7 @@ class TangentialArc(ArcBetweenPoints):
 
 
 class CurvedArrow(ArcBetweenPoints):
+    @classified(expression=("start_point", "end_point"))
     def __init__(self, start_point, end_point, **kwargs) -> None:
         from .tips import ArrowTriangleFilledTip
 
@@ -306,6 +324,7 @@ class CurvedArrow(ArcBetweenPoints):
 
 
 class CurvedDoubleArrow(CurvedArrow):
+    @classified(expression=("start_point", "end_point"))
     def __init__(self, start_point, end_point, **kwargs) -> None:
         if "tip_shape_end" in kwargs:
             kwargs["tip_shape"] = kwargs.pop("tip_shape_end")
@@ -317,6 +336,7 @@ class CurvedDoubleArrow(CurvedArrow):
 
 
 class Circle(Arc):
+    @classified(expression=("radius",), inert=("color",))
     def __init__(self, radius: float | None = None, color=RED, **kwargs) -> None:
         super().__init__(radius=radius, start_angle=0, angle=TAU, color=color, **kwargs)
 
@@ -339,6 +359,7 @@ class Circle(Arc):
 
 
 class Dot(Circle):
+    @classified(expression=("point", "radius"), inert=("stroke_width", "fill_opacity", "color"))
     def __init__(self, point=ORIGIN, radius: float = DEFAULT_DOT_RADIUS, stroke_width: float = 0,
                  fill_opacity: float = 1.0, color=WHITE, **kwargs) -> None:
         super().__init__(arc_center=point, radius=radius, stroke_width=stroke_width, fill_opacity=fill_opacity,
@@ -346,6 +367,7 @@ class Dot(Circle):
 
 
 class AnnotationDot(Dot):
+    @classified(expression=("radius",), inert=("stroke_width", "stroke_color", "fill_color"))
     def __init__(self, radius: float = DEFAULT_DOT_RADIUS * 1.3, stroke_width: float = 5, stroke_color=WHITE,
                  fill_color=BLUE, **kwargs) -> None:
         super().__init__(radius=radius, stroke_width=stroke_width, stroke_color=stroke_color, fill_color=fill_color,
@@ -355,6 +377,7 @@ class AnnotationDot(Dot):
 class LabeledDot(Dot):
     """A dot sized to hold a label; a string label is a black `MathTex` keyed `child_key("label")`."""
 
+    @classified(expression=("radius", "buff"), targets=("label",))
     def __init__(self, label, radius: float | None = None, buff: float = SMALL_BUFF, **kwargs) -> None:
         if isinstance(label, str):
             from palladion.tex import MathTex
@@ -371,6 +394,7 @@ class LabeledDot(Dot):
 
 
 class Ellipse(Circle):
+    @classified(expression=("width", "height"))
     def __init__(self, width: float = 2, height: float = 1, **kwargs) -> None:
         super().__init__(**kwargs)
         self.stretch_to_fit_width(width)
@@ -378,6 +402,10 @@ class Ellipse(Circle):
 
 
 class AnnularSector(Arc):
+    @classified(
+        expression=("inner_radius", "outer_radius", "angle", "start_angle"),
+        inert=("fill_opacity", "stroke_width", "color"),
+    )
     def __init__(self, inner_radius: float = 1, outer_radius: float = 2, angle: float = TAU / 4,
                  start_angle: float = 0, fill_opacity: float = 1, stroke_width: float = 0, color=WHITE,
                  **kwargs) -> None:
@@ -397,11 +425,16 @@ class AnnularSector(Arc):
 
 
 class Sector(AnnularSector):
+    @classified(expression=("radius",))
     def __init__(self, radius: float = 1, **kwargs) -> None:
         super().__init__(inner_radius=0, outer_radius=radius, **kwargs)
 
 
 class Annulus(Circle):
+    @classified(
+        expression=("inner_radius", "outer_radius"),
+        inert=("fill_opacity", "stroke_width", "color", "mark_paths_closed"),
+    )
     def __init__(self, inner_radius: float = 1, outer_radius: float = 2, fill_opacity: float = 1,
                  stroke_width: float = 0, color=WHITE, mark_paths_closed: bool = False, **kwargs) -> None:
         self.mark_paths_closed = mark_paths_closed  # here for Manim's signature
@@ -420,6 +453,7 @@ class Annulus(Circle):
 
 
 class CubicBezier(VMobject):
+    @classified(expression=("start_anchor", "start_handle", "end_handle", "end_anchor"))
     def __init__(self, start_anchor, start_handle, end_handle, end_anchor, **kwargs) -> None:
         super().__init__(**kwargs)
         self.add_cubic_bezier_curve(start_anchor, start_handle, end_handle, end_anchor)
@@ -429,6 +463,11 @@ class ArcPolygon(VMobject):
     """A closed path of arcs between consecutive vertices; the arcs are also its
     submobjects (as Manim draws them), keyed `child_key("arc<i>")`."""
 
+    @classified(
+        expression=("vertices", "angle"),
+        structural={"radius": "whether the sides are arcs of one radius or of one angle"},
+        passed=("arc_config",),
+    )
     def __init__(self, *vertices, angle: float = PI / 4, radius: float | None = None,
                  arc_config: list[dict] | dict | None = None, **kwargs) -> None:
         n = len(vertices)
@@ -457,6 +496,11 @@ class ArcPolygonFromArcs(VMobject):
     """A closed path through given arcs, joined by straight curves; the arcs are also
     its submobjects."""
 
+    @classified(
+        structural={
+            "arcs": "how many straight curves join each arc to the next (Manim counts them from the arcs' lengths)",
+        },
+    )
     def __init__(self, *arcs, **kwargs) -> None:
         if not all(isinstance(m, (Arc, ArcBetweenPoints)) for m in arcs):
             raise ValueError("All ArcPolygon submobjects must be of type Arc/ArcBetweenPoints")
