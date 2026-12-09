@@ -83,6 +83,19 @@ SAMPLES = {
     "Integer": _structured(lambda cls: cls(0)),
     "Variable": _structured(lambda cls: cls(0, "x", var_type=palladion.Integer)),
     "CurvesAsSubmobjects": lambda cls: cls(VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0), (1, 1, 0)])),
+    # V6's matrices, tables and brace labels
+    "Matrix": _measured(lambda cls: cls([["a", "b"], ["c", "d"]])),
+    "DecimalMatrix": _structured(lambda cls: cls([[0]], element_to_mobject_config={"num_decimal_places": 0})),
+    "IntegerMatrix": _structured(lambda cls: cls([[0]])),
+    "MobjectMatrix": _measured(lambda cls: cls([[_path()]])),
+    "Table": _measured(lambda cls: cls([["a", "b"]], row_labels=[palladion.Text("r")],
+                                       col_labels=[palladion.Text("x"), palladion.Text("y")])),
+    "MathTable": _measured(lambda cls: cls([["a"]])),
+    "MobjectTable": lambda cls: cls([[_path()]]),
+    "IntegerTable": _structured(lambda cls: cls([[0]])),
+    "DecimalTable": _structured(lambda cls: cls([[0]], element_to_mobject_config={"num_decimal_places": 0})),
+    "BraceLabel": _measured(lambda cls: cls(_path(), "x")),
+    "BraceText": _measured(lambda cls: cls(_path(), "x")),
     # V4's geometry
     "ArcBetweenPoints": lambda cls: cls((0, 0, 0), (1, 0, 0)),
     "TangentialArc": lambda cls: cls(palladion.Line((0, 0, 0), (2, 0, 0)), palladion.Line((0, 0, 0), (0, 2, 0)),
@@ -164,6 +177,9 @@ CALLS = {
     "class:Brace.get_tex": _measured(lambda m: m("x")),
     "class:Line.get_tip": lambda m: (m.__self__.add_tip(), m()),  # Manim's: a line without a tip has none
     "class:DecimalNumber.set_value": _structured(lambda m: m(0)),
+    "class:BraceLabel.change_label": _measured(lambda m: m("y")),
+    "class:Brace.get_text": _measured(lambda m: m("x")),
+    "class:Vector.coordinate_label": _measured(lambda m: m()),
     "class:DecimalNumber.increment_value": _structured(lambda m: m(0)),
     # V7's coordinate systems
     "class:NumberLine.n2p": lambda m: m(1.5),
@@ -285,7 +301,6 @@ def _op(row):
 # name) -> that child. Each raises NotImplementedError until then (a strict xfail, so a
 # built one passes the gate only once it leaves this list).
 DEFERRED = {("Mobject", "set_sheen"): "C2", ("Mobject", "set_cap_style"): "V1",
-            ("class:Vector", "coordinate_label"): "V6", ("class:Brace", "get_text"): "V6",
             # `.animate` refuses these, naming V5's animation (owners.ROW_CHILD)
             ("animate", "apply_function"): "V5", ("animate", "apply_complex_function"): "V5"}
 

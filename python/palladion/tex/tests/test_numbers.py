@@ -290,6 +290,76 @@ def test_a_selection_follows_the_value(fake) -> None:
         list(part)
 
 
+def test_every_read_of_a_selection_agrees_after_set_value(fake) -> None:
+    """`len`, `submobjects` and a list taken from `submobjects` before the change all hold
+    what the selection selects in the new value."""
+    d = Integer(12)
+    s = d.select_tex("1")
+    members = s.submobjects
+    assert len(s) == len(s.submobjects) == len(members) == 1
+    d.set_value(34)
+    assert len(s) == 0 and s.submobjects == [] and members == []
+    d.set_value(31)
+    assert list(s) == s.submobjects == members == [d[1][0]]
+
+
+def test_an_old_parts_issued_list_keeps_what_it_held(fake) -> None:
+    """A part of the old value cannot select again: reading it raises, and a list taken
+    from its `submobjects` before the change, a plain list the part can no longer fill,
+    keeps the old glyph, which nothing can hand over."""
+    d = Integer(12)
+    part = d[0]
+    members, old = part.submobjects, part.submobjects[0]
+    d.set_value(34)
+    with pytest.raises(ValueError, match="12.*34|34.*12"):
+        part.submobjects
+    assert members == [old]
+
+
+def test_a_number_out_of_a_layout_stays_where_the_layout_and_the_author_put_it(fake) -> None:
+    """A number is never centred on its ink (its glyphs are where Manim's constructor puts
+    them): the waiver survives a layout's uncentring."""
+    from palladion.layout import Flex
+
+    d = Integer(12)
+    np.testing.assert_allclose(d.get_center(), [0, 0, 0], atol=1e-12)
+    f = Flex(d)
+    d.shift(RIGHT)
+    f.remove(d)
+    np.testing.assert_allclose(d.get_center(), [1, 0, 0], atol=1e-12)
+    assert not d._centring_pending()
+
+
+def test_set_value_after_a_digit_is_turned_keeps_the_edge_of_its_box_corners(fake) -> None:
+    """Recorded, not decided: `set_value` keeps `edge_to_fix` read off the family in the
+    number's own coordinates, where a digit turned off a quarter turn gives its box's
+    corners (not its outline, as Manim's does). The turned-extent refusal tests the map to
+    the scene, not to the number, so this read is not refused; a change here is deliberate."""
+    d = Integer(12)
+    d[0].rotate(PI / 4, about_point=ORIGIN)
+    corners = np.vstack([a for a, _ in d[0][0]._local_groups()])
+    left = corners[:, 0].min()
+    d.set_value(3)
+    assert d._own_box()[0] == pytest.approx(left, abs=1e-12)
+
+
+def test_a_refused_set_value_leaves_an_issued_list_as_it_was(fake) -> None:
+    """The change of the tree refuses after a selection held beside the number selected
+    in the new value: the list taken from it holds the restored value's members."""
+    from palladion.geometry import Square
+    from palladion.mobject import InWorld
+
+    d = Integer(12)
+    s = d.select_tex("2")
+    items = s.submobjects
+    d.add(Square())
+    InWorld(d, s).rotate(PI / 3, axis=RIGHT, about_point=ORIGIN)
+    with pytest.raises(ValueError, match="picture plane"):  # the Square, dropped through the turned owner
+        d.set_value(34)
+    assert d.get_value() == 12 and [p.tex_string for p in d[:2]] == ["1", "2"]
+    assert len(items) == 1 and items == [d[1][0]] and len(s) == 1
+
+
 def test_variable_touches_no_label_when_its_value_is_refused(fake) -> None:
     from palladion.expr import time
     label = MathTex("x")
@@ -527,63 +597,6 @@ def test_a_value_set_under_animate_is_refused(fake) -> None:
     with pytest.raises(NotImplementedError):
         d.animate.set_value(34)
     assert d.get_value() == 12
-
-
-def test_every_read_of_a_selection_agrees_after_set_value(fake) -> None:
-    """`len`, `submobjects` and a list taken from `submobjects` before the change all hold
-    what the selection selects in the new value."""
-    d = Integer(12)
-    s = d.select_tex("1")
-    members = s.submobjects
-    assert len(s) == len(s.submobjects) == len(members) == 1
-    d.set_value(34)
-    assert len(s) == 0 and s.submobjects == [] and members == []
-    d.set_value(31)
-    assert list(s) == s.submobjects == members == [d[1][0]]
-
-
-def test_an_old_parts_issued_list_keeps_what_it_held(fake) -> None:
-    """A part of the old value cannot select again: reading it raises, and a list taken
-    from its `submobjects` before the change, a plain list the part can no longer fill,
-    keeps the old glyph, which nothing can hand over."""
-    d = Integer(12)
-    part = d[0]
-    members, old = part.submobjects, part.submobjects[0]
-    d.set_value(34)
-    with pytest.raises(ValueError, match="12.*34|34.*12"):
-        part.submobjects
-    assert members == [old]
-
-
-def test_a_number_out_of_a_layout_stays_where_the_layout_and_the_author_put_it(fake) -> None:
-    """A number is never centred on its ink (its glyphs are where Manim's constructor puts
-    them): the waiver survives a layout's uncentring."""
-    from palladion.layout import Flex
-
-    d = Integer(12)
-    np.testing.assert_allclose(d.get_center(), [0, 0, 0], atol=1e-12)
-    f = Flex(d)
-    d.shift(RIGHT)
-    f.remove(d)
-    np.testing.assert_allclose(d.get_center(), [1, 0, 0], atol=1e-12)
-    assert not d._centring_pending()
-
-
-def test_a_refused_set_value_leaves_an_issued_list_as_it_was(fake) -> None:
-    """The change of the tree refuses after a selection held beside the number selected
-    in the new value: the list taken from it holds the restored value's members."""
-    from palladion.geometry import Square
-    from palladion.mobject import InWorld
-
-    d = Integer(12)
-    s = d.select_tex("2")
-    items = s.submobjects
-    d.add(Square())
-    InWorld(d, s).rotate(PI / 3, axis=RIGHT, about_point=ORIGIN)
-    with pytest.raises(ValueError, match="picture plane"):  # the Square, dropped through the turned owner
-        d.set_value(34)
-    assert d.get_value() == 12 and [p.tex_string for p in d[:2]] == ["1", "2"]
-    assert len(items) == 1 and items == [d[1][0]] and len(s) == 1
 
 
 def test_a_number_whose_value_was_set_goes_on_the_timeline(fake) -> None:

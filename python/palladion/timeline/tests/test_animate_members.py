@@ -199,7 +199,8 @@ def test_a_part_of_an_equation(edit, pose) -> None:
     anim = write(eq[1])
     (g,) = eq[1].submobjects
     r = run([eq], [eq, g], anim)
-    np.testing.assert_allclose(_box_mid(r.points(g, 0)), eq[1].get_center(), atol=1e-12)  # the model is the SDK's
+    if pose == "as made":  # a part of an equation turned off a quarter turn refuses its extent (V6's rule)
+        np.testing.assert_allclose(_box_mid(r.points(g, 0)), eq[1].get_center(), atol=1e-12)  # the model is the SDK's
     agrees(r, [g], manim)
 
 
@@ -272,7 +273,6 @@ def test_a_members_change_rides_its_owner_moved_beside_it(owner_edit) -> None:
     in the group write the member's points.)"""
     eq = _posed(MathTex("x", "y"), "moved, scaled and turned")
     (g,) = eq[1].submobjects
-    c_eq = eq.get_center()
     if owner_edit == "shift":
         own = eq.animate(rate_func=linear, key="own").shift(C.RIGHT)
 
@@ -287,6 +287,8 @@ def test_a_members_change_rides_its_owner_moved_beside_it(owner_edit) -> None:
     s = _scene(eq)
     s.timeline = TL.Parallel(own, part)
     r = Run(s, [eq, *eq.declare_glyphs()], ["own", "part"], spans=[(0, 30), (0, 30)])
+    # the equation's centre as the engine reads it: the SDK refuses the read of a turned equation's extent
+    c_eq = _box_mid(np.concatenate([r.points(h, 0) for h in eq.declare_glyphs()]))
     agrees(r, [g], _scale_own, ride=ride)
 
 
