@@ -220,8 +220,8 @@ def test_what_is_not_available_says_so(fake) -> None:
         DecimalNumber(1e14, num_decimal_places=2)
     with pytest.raises(NotImplementedError, match="mob_class"):
         DecimalNumber(1, mob_class=Text)
-    with pytest.raises(NotImplementedError, match="BackgroundRectangle"):
-        DecimalNumber(1, include_background_rectangle=True)
+    with pytest.raises(NotImplementedError, match="include_background_rectangle"):
+        DecimalNumber(1, include_background_rectangle=True).set_value(2)
     with pytest.raises(ValueError, match="value_range"):
         DecimalNumber(1, value_range=(3, 2))
     assert DecimalNumber(5, value_range=(0, 10)).value_range == (0, 10)
@@ -356,7 +356,7 @@ def test_what_can_fail_fails_before_the_tree_changes(fake) -> None:
     assert _state_without_reads(d) == before
     e = Integer(12)
     e.include_background_rectangle = True
-    with pytest.raises(NotImplementedError, match="BackgroundRectangle"):
+    with pytest.raises(NotImplementedError, match="include_background_rectangle"):
         e.set_value(345)
     assert e.get_value() == 12 and e.node.source == "{1}{2}"
 
@@ -499,3 +499,4 @@ def test_resolved_follows_the_value(fake) -> None:
     d.set_value(21)
     assert not s.resolved
     assert len(s) == 1 and s.resolved
+

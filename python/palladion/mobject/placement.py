@@ -153,8 +153,9 @@ class Placement:
         moved by different expressions the choice is an expression (`where`)."""
         direction = _direction(direction)
         groups = [g for g in self._boundary_groups() if len(g[0])]
-        if not groups:
-            return np.zeros(3)
+        if not groups:  # Manim's argmax over no points raises
+            raise ValueError(f"{type(self).__name__}.get_boundary_point: attempt to get argmax of an empty sequence "
+                             "(it has no points, so no point is farthest along the direction)")
         dirs: dict[tuple, object] = {}
         best = best_score = None
         for a, off in groups:
@@ -303,6 +304,7 @@ class Placement:
 
     # -- base edits (the `place` family) -------------------------------------------------
     def shift(self, *vectors) -> Placement:
+        _guard_family(self)
         total = reduce(lambda a, b: a + b, [as_point(v, "shift") for v in vectors])
         for m in self._carriers():
             m._shift_own(m._shift_in(total))
@@ -330,6 +332,7 @@ class Placement:
     def apply_points_function_about_point(self, func, about_point=None, about_edge=None, *, linear=None):
         """Applies `func` (of an n×3 array of points) about a point to the family's points.
         `linear` is its constant 3×3 linear part, which carries an expression translation."""
+        _guard_family(self)
         if about_point is None:
             if about_edge is None:
                 about_edge = C.ORIGIN
@@ -426,12 +429,17 @@ class Placement:
 
     def rescale_to_fit(self, length, dim: int, stretch: bool = False, **kwargs) -> Placement:
         old_length = fold(self.length_over_dim(dim))
-        if not is_expr(old_length) and old_length == 0:
-            return self
+        if not is_expr(old_length):
+            if old_length == 0:  # Manim leaves a shape of no extent as it is
+                return self
+            factor = length / old_length
+        else:  # the extent is known when it is read (an earlier clip may have collapsed it): the same rule there
+            empty = X.eq(old_length, 0.0)
+            factor = X.where(empty, 1.0, length / X.where(empty, 1.0, old_length))
         if stretch:
-            self.stretch(length / old_length, dim, **kwargs)
+            self.stretch(factor, dim, **kwargs)
         else:
-            self.scale(length / old_length, **kwargs)
+            self.scale(factor, **kwargs)
         return self
 
     def scale_to_fit_width(self, width, **kwargs) -> Placement:
@@ -470,7 +478,7 @@ class Placement:
 
     def space_out_submobjects(self, factor: float = 1.5, **kwargs) -> Placement:
         self.scale(factor, **kwargs)
-        for s in self.submobjects:
+        for s in self._submobjects:
             s.scale(1.0 / factor)
         return self
 
@@ -485,7 +493,7 @@ class Placement:
         return self
 
     def replace(self, mobject, dim_to_match: int = 0, stretch: bool = False) -> Placement:
-        if not mobject.get_num_points() and not mobject.submobjects:
+        if not mobject.get_num_points() and not mobject._submobjects:
             raise Warning("Attempting to replace mobject with no points")
         if stretch:
             self.stretch_to_fit_width(mobject.width)
@@ -554,7 +562,7 @@ class Placement:
 
     def arrange(self, direction=C.RIGHT, buff=C.DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, center: bool = True,
                 **kwargs) -> Placement:
-        for m1, m2 in zip(self.submobjects[:-1], self.submobjects[1:], strict=True):
+        for m1, m2 in zip(self._submobjects[:-1], self._submobjects[1:], strict=True):
             m2.next_to(m1, direction, buff, **kwargs)
         if center:
             self.center()
@@ -563,7 +571,7 @@ class Placement:
     def arrange_in_grid(self, rows=None, cols=None, buff=C.MED_SMALL_BUFF, cell_alignment=C.ORIGIN,
                         row_alignments=None, col_alignments=None, row_heights=None, col_widths=None,
                         flow_order: str = "rd", **kwargs) -> Placement:
-        mobs = self.submobjects.copy()
+        mobs = list(self._submobjects)
         start_pos = self.get_center()
         cell_alignment = _direction(cell_alignment)
 
@@ -650,6 +658,7 @@ class Placement:
         """The family's members with points, for an edit of their control points: each
         must be a path. One whose outlines the build draws (a typeset node, a wrapped
         node) is refused before any member changes: that edit is not available yet."""
+        _guard_family(self)
         members = self.family_members_with_points()
         for m in members:
             if not getattr(m, "_PATH", False):
@@ -667,8 +676,47 @@ class Placement:
             m._reverse_points()
         return self
 
-    def add_background_rectangle(self, color=None, opacity: float = 0.75, **kwargs):
-        raise NotImplementedError("add_background_rectangle stands on BackgroundRectangle, which V4 builds")
+    def add_background_rectangle(self, color=None, opacity: float = 0.75, **kwargs) -> Placement:
+        """Manim's: a `BackgroundRectangle` around this mobject, kept as
+        `background_rectangle` and added behind the other members (`add_to_back`); its
+        paint order among this mobject's own points is Manim's too (the mobject's own
+        path, then the rectangle). The rectangle is made around where this mobject is
+        on screen, so once a member it is put back there, in the coordinates of the owner
+        that now holds it (a member's points are its owner's); an owner that
+        `KEEPS_MEMBERS_PLACED` converts it on entry itself."""
+        from palladion.geometry import BackgroundRectangle
+
+        from .frame import add
+        from .membership import _placing_owner, scene_affine
+        from .values import split_constant
+
+        def less(v, w):
+            """`v - w` for the rectangle's offset `v` and the owners' `w`: the varying part
+            they share (the rectangle was made through those owners) is taken off as that
+            value, so a depth the owners give leaves none on the rectangle."""
+            core, c = split_constant(w)
+            if core is not None and v is core:
+                return -c
+            return add(0.0 if v is None else v, -w)
+
+        rect = BackgroundRectangle(self, color=color, fill_opacity=opacity, **kwargs)
+        self.add_to_back(rect)
+        if getattr(_placing_owner(rect), "KEEPS_MEMBERS_PLACED", False):  # its hook converted it (#62), as
+            # `add_as_drawn` reads it: the nearest owner that places it, through any grouping owners
+            self.background_rectangle = rect
+            return self
+        try:
+            chain = scene_affine(rect)
+            if chain is not None:  # x -> A^-1 (x - b): its offset, then its points and offset by A^-1
+                A, b = chain
+                Ai = np.linalg.inv(A)
+                rect._move_translation([less(rect._T[i], b[i]) for i in range(3)])
+                rect._affine_own(lambda p: p @ Ai.T, Ai, np.zeros(3))
+        except BaseException:
+            self.remove(rect)
+            raise
+        self.background_rectangle = rect
+        return self
 
     def set(self, **kwargs) -> Placement:
         for attr, value in kwargs.items():
@@ -782,3 +830,8 @@ def _row(groups, index: int):
     pts = _stack(groups)
     return point(list(pts[index])) if pts.dtype == object else np.array(pts[index])
 
+
+def _guard_family(handle) -> None:
+    from .handle import guard_family
+
+    guard_family(handle)

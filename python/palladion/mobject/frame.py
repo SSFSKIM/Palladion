@@ -16,13 +16,26 @@ import math
 
 import numpy as np
 
+from palladion.core.properties import UNSET
+
 from .values import fold, is_expr, split_constant
 
 _TOL = 1e-12
 
 
+def unit_quaternion(q) -> tuple[float, float, float, float]:
+    """The evaluator's `unit_quaternion`: an authored rotation divided by its length, the
+    identity when that length is zero or not finite."""
+    q = [float(c) for c in q]
+    length = math.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3])
+    if not (length > 0) or not math.isfinite(length):
+        return (0.0, 0.0, 0.0, 1.0)
+    return tuple(c / length for c in q)
+
+
 def quaternion_matrix(q) -> np.ndarray:
-    x, y, z, w = (float(c) for c in q)
+    """The rotation the evaluator draws for an authored quaternion (normalized first)."""
+    x, y, z, w = unit_quaternion(q)
     return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
                      [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
                      [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
@@ -64,10 +77,19 @@ def affine_vector(L: np.ndarray, v, about):
     for i in range(3):
         acc = 0.0
         for j in range(3):
-            if L[i, j] != 0:
-                acc = add(acc, L[i, j] * d[j] if L[i, j] != 1 else d[j])
+            lij = fold(L[i, j])
+            if is_expr(lij) or lij != 0:
+                acc = add(acc, d[j] if not is_expr(lij) and lij == 1 else lij * d[j])
         out.append(add(acc, about[i]))
     return out
+
+
+def authored(node, name: str):
+    """The value property `name` of `node` was last given (the evaluator's default if
+    never), beneath any clips: the object the node stores, which every write replaces,
+    so a later write of equal numbers is told apart by identity."""
+    prop = getattr(type(node), name)
+    return node._props.get(prop.pid, UNSET[prop.pid])
 
 
 def linear_of(node) -> np.ndarray:
@@ -143,4 +165,4 @@ def frame_of(handle) -> Frame:
     return Frame(handle.node)
 
 
-__all__ = ["Frame", "frame_of", "linear_of", "add", "affine_vector", "quaternion_matrix", "matrix_quaternion"]
+__all__ = ["Frame", "frame_of", "authored", "linear_of", "add", "affine_vector", "quaternion_matrix", "matrix_quaternion"]
