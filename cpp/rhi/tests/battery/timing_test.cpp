@@ -625,6 +625,8 @@ TEST(TimestampBracket, ALaterSubmissionClosedWithoutItsFeedbackRefusesTheTimesta
     ASSERT_TRUE(metal_hooks::setPieceTimes(d, t, unknown, false));  // its feedback not in
     metal_hooks::loseFeedbackFrom(d, t, std::chrono::milliseconds(20));  // and never to arrive
     EXPECT_THROW(d.wait(t), SubmissionFailed);
+    // Closed: its feedback counts as in, its time unknown (the first read below may settle and release it).
+    EXPECT_EQ(metal_hooks::commitsReported(d, t), 1u);
     std::array<uint64_t, 2> ts{};
     EXPECT_FALSE(d.readTimestamps(s, ts));
     // Its start is unknown, and it was committed after both brackets: each needs it.
@@ -633,7 +635,6 @@ TEST(TimestampBracket, ALaterSubmissionClosedWithoutItsFeedbackRefusesTheTimesta
     EXPECT_FALSE(d.readTimestamps(s, ts)) << "read again: the same";
     EXPECT_EQ(ts[0], 0u);
     EXPECT_EQ(ts[1], 0u);
-    EXPECT_EQ(metal_hooks::commitsReported(d, t), 1u) << "closed: its feedback counts as in, its time unknown";
 #else
     GTEST_SKIP() << "Metal only";
 #endif

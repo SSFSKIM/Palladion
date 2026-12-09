@@ -745,21 +745,25 @@ public:
         void raise(SubmitSerial t) {
             if (event && event.signaledValue < t) event.signaledValue = t;
         }
-        // The outcome of every serial in (through, s] that has none yet becomes a failure, once kFeedbackBound has
-        // passed: final, so no later call waits for it again, and its late feedback is ignored. Under `mutex`.
+        // The time-out, once kFeedbackBound has passed (every caller: the watchdog, a reader's wait, a range): each
+        // serial in (through, s] still without an outcome becomes a failure, final, so no later call waits for it
+        // again, and its late feedback is ignored. It closes the gaps and nothing else: a serial whose outcome is in
+        // (up to `through`, or in `early`) is never closed or failed by it. through + 1 never has its outcome (report
+        // takes in every known one as soon as the gap before it closes), so each step closes one gap, and report then
+        // passes the outcomes already in after it. Under `mutex`.
         void close(SubmitSerial s) {
-            for (SubmitSerial x = through + 1; x <= s; ++x)
-                if (!early.count(x)) {
-                    fail(x, "submission " + std::to_string(x) + ": its commit feedback did not arrive within " +
-                                std::to_string(bound.count()) + " ms, so its outcome is unknown");
-                    closed.insert(x);
-                    firstIn.erase(x);
-                    // Its GPU times that did not arrive stay unknown (0) for good: the bracket check refuses the
-                    // timestamps that need them, and no longer holds itself, and the tracking after it, open.
-                    if (auto t = tracked.find(x); t != tracked.end())
-                        t->second.reported = uint32_t(t->second.times.size());
-                    report(x);
-                }
+            while (through < s) {
+                const SubmitSerial x = through + 1;
+                fail(x, "submission " + std::to_string(x) + ": its commit feedback did not arrive within " +
+                            std::to_string(bound.count()) + " ms, so its outcome is unknown");
+                closed.insert(x);
+                firstIn.erase(x);
+                // Its GPU times that did not arrive stay unknown (0) for good: the bracket check refuses the
+                // timestamps that need them, and no longer holds itself, and the tracking after it, open.
+                if (auto t = tracked.find(x); t != tracked.end())
+                    t->second.reported = uint32_t(t->second.times.size());
+                report(x);
+            }
         }
         // Waits, up to kFeedbackBound, until every serial up to s has its outcome (s has completed); then closes the
         // ones still without. True if any serial in (after, s] failed; with `first`, the first such failure. With
