@@ -1631,7 +1631,7 @@ bool same_scene(const EvaluatedScene& x, const EvaluatedScene& y) {
   for (std::size_t n = 0; n < x.nodes.size(); ++n) {
     const EvaluatedNode &p = x.nodes[n], &q = y.nodes[n];
     if (p.properties != q.properties || p.world != q.world || p.local != q.local || p.visible != q.visible ||
-        p.opacity != q.opacity)
+        p.opacity != q.opacity || p.stroke_scale != q.stroke_scale)
       return false;
   }
   return true;
