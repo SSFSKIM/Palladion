@@ -2,10 +2,10 @@
 // optimum by steepest descent with exact minimum cuts.
 //
 // The objective is a sum of convex functions of differences x[e] - x[s] under
-// difference bounds: an L-natural-convex function on Z^n. It has two ranks, the
-// holds (linear) before the terms (quadratic), and every cost below is a pair
-// compared lexicographically. The lexicographic objective has the minimisers of
-// M * hold + terms for every large enough M, an L-natural-convex function, so all
+// difference bounds: an L-natural-convex function on Z^n. It has three ranks, the
+// waits and then the holds (both linear) before the terms (quadratic), and every
+// cost below is a triple compared lexicographically. The lexicographic objective has
+// the minimisers of M^2 * wait + M * hold + terms for every large enough M, an L-natural-convex function, so all
 // that follows holds for it; and min-cut/max-flow needs only an ordered group. Such a function is
 // minimal at x exactly when no move of a set X of variables by +1 or by -1 lowers
 // it (Murota's optimality criterion), and the best such move is a minimum s-t cut,
@@ -28,11 +28,11 @@ namespace palladion::eval::timing {
 namespace {
 
 constexpr Int128 kInf = Int128(1) << 124;
-const Cost kInfinite{kInf, 0};
+const Cost kInfinite{kInf, 0, 0};
 
-Cost operator+(Cost a, Cost b) { return {a.hold + b.hold, a.stretch + b.stretch}; }
-Cost operator-(Cost a, Cost b) { return {a.hold - b.hold, a.stretch - b.stretch}; }
-Cost operator-(Cost a) { return {-a.hold, -a.stretch}; }
+Cost operator+(Cost a, Cost b) { return {a.wait + b.wait, a.hold + b.hold, a.stretch + b.stretch}; }
+Cost operator-(Cost a, Cost b) { return {a.wait - b.wait, a.hold - b.hold, a.stretch - b.stretch}; }
+Cost operator-(Cost a) { return {-a.wait, -a.hold, -a.stretch}; }
 Cost& operator+=(Cost& a, Cost b) { return a = a + b; }
 Cost& operator-=(Cost& a, Cost b) { return a = a - b; }
 bool positive(Cost a) { return Cost{} < a; }
@@ -182,12 +182,17 @@ Move best_move(const Problem& p, std::span<const std::int64_t> x, int eps, std::
     // theta(in_start, in_end) = start*m.start + end*(-m.start) + (m.end + m.start)*[!start, end].
     unary[term.start].stretch += m.start;
     unary[term.end].stretch -= m.start;
-    flow.arc(term.end, term.start, Cost{0, m.end + m.start});
+    flow.arc(term.end, term.start, Cost{0, 0, m.end + m.start});
   }
   for (const Hold& h : p.holds) {  // linear: moving the end alone adds eps * alpha, the start alone removes it
     if (h.start == h.end) continue;
     unary[h.end].hold += Int128(eps) * alpha;
     unary[h.start].hold -= Int128(eps) * alpha;
+  }
+  for (const Hold& w : p.waits) {  // the same, a rank higher
+    if (w.start == w.end) continue;
+    unary[w.end].wait += Int128(eps) * alpha;
+    unary[w.start].wait -= Int128(eps) * alpha;
   }
   for (const Bound& b : p.bounds) {
     if (b.a == b.b || b.c - (x[b.b] - x[b.a]) >= alpha) continue;  // room for the step: no constraint
@@ -225,7 +230,7 @@ Int128 room(const Problem& p, std::span<const std::int64_t> x, const std::vector
 }
 
 /// scale^-1 times how much each further step of alpha adds to a move's marginal cost
-/// (the terms' rank: the holds' is linear).
+/// (the terms' rank: the waits' and the holds' are linear).
 Int128 curvature(const Problem& p, const std::vector<char>& in, std::int64_t alpha) {
   Int128 b = 0;
   for (const Term& t : p.terms)
@@ -249,8 +254,10 @@ void descend(const Problem& p, std::vector<std::int64_t>& x, std::int64_t alpha)
     if (!negative(m.cost)) m = best_move(p, x, eps = -1, alpha, false);
     if (!negative(m.cost)) return;
     const Int128 limit = room(p, x, m.set, eps, alpha);
-    if (m.cost.hold < 0) {  // every step lowers the hold, so the move goes as far as the bounds let it
-      apply(x, m.set, eps, limit * alpha);  // finite: a hold is bounded below
+    if (m.cost.wait < 0 || (m.cost.wait == 0 && m.cost.hold < 0)) {
+      // Every step lowers the waits or the holds (linear ranks), so the move goes as far
+      // as the bounds let it: finite, since both are bounded below.
+      apply(x, m.set, eps, limit * alpha);
       continue;
     }
     const Int128 b = curvature(p, m.set, alpha);  // > 0, since the move lowers a weighted term
@@ -263,6 +270,7 @@ void descend(const Problem& p, std::vector<std::int64_t>& x, std::int64_t alpha)
 
 Cost objective(const Problem& p, std::span<const std::int64_t> x) {
   Cost sum;
+  for (const Hold& w : p.waits) sum.wait += x[w.end] - x[w.start];
   for (const Hold& h : p.holds) sum.hold += x[h.end] - x[h.start];
   for (const Term& t : p.terms) {
     const Int128 dev = Int128(x[t.end] - x[t.start]) * p.scale - t.target;

@@ -15,6 +15,7 @@
 #include "palladion/eval/reads.h"
 #include "palladion/eval/tracks.h"
 #include "palladion/eval/validate.h"
+#include "equal_steps.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -905,8 +906,30 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       p.morph = true;
       p.geometry.kind = NodeGeometry::Kind::Path;
       return prepare_morph(*e_.container, i, *path.source_as_Morph(), p.morph_prep, name, d_);
-    case S::PathSource::ExprPath:
-      return unimplemented(d_, name + ": an ExprPath is not evaluated yet (C3 V1, M4)");
+    case S::PathSource::ExprPath: {  // C3 AD6 (expr_path.h)
+      const S::ExprPath& src = *path.source_as_ExprPath();
+      if (auto why = expr_path_refusal(src, std::uint32_t(e_.container->resources.size()),
+                                       [&](std::uint32_t r) { return e_.container->resource(r); });
+          !why.empty())
+        return invalid(name + ": " + why, std::int32_t(i));
+      ExprPathPrep& x = p.expr_path;
+      if (const auto* o = src.points() ? src.points()->outputs() : nullptr) x.points.assign(o->begin(), o->end());
+      const auto bytes = e_.container->resource(src.verbs()->index());
+      const auto* verbs = flatbuffers::GetRoot<S::PathVerbs>(bytes.data())->verbs();
+      if (verbs) x.verbs.assign(verbs->begin(), verbs->end());
+      x.program = compile(x.points, 0, name + "'s points", std::int32_t(i));
+      if (!x.program) return false;
+      // A read's value only an instant gives, and time: realized per instant;
+      // otherwise once, here, with the evaluator's runtime inputs.
+      x.per_instant = expr_path_varies(facts_, x.points) || reads(x.points);
+      p.expr_path_time = x.per_instant && timed(x.points);
+      p.geometry.kind = NodeGeometry::Kind::Path;
+      if (!x.per_instant) {
+        p.geometry.path = realize_expr_path(x, 0.0, e_.inputs, {});
+        p.local_bounds = path_bounds(*p.geometry.path);
+      }
+      return true;
+    }
     default:
       return invalid(name + ": a Path2D with no source", std::int32_t(i));
   }
@@ -974,6 +997,7 @@ bool Preparer::tracks() {
   const auto* tracks = comp_->tracks();
   if (tracks == nullptr) return true;
   e_.tracks.resize(tracks->size());
+  const EqualSteps equal_steps(*comp_);
   for (std::uint32_t t = 0; t < tracks->size(); ++t) {
     const S::Track& tr = *tracks->Get(t);
     const PropertyInfo* info = property_info(tr.property());
@@ -1085,6 +1109,13 @@ bool Preparer::tracks() {
         return invalid(where + ": clip " + std::to_string(it->first.second) + "'s predecessor, clip " +
                            std::to_string(it->second) + ", is released: it holds nothing to start from",
                        std::int32_t(tr.node()));
+    std::vector<std::int64_t> starts, ends;
+    for (const ClipEval& c : out.clips) {
+      starts.push_back(c.start);
+      ends.push_back(c.end);
+    }
+    const std::vector<std::int32_t> equal = equal_step_ids(equal_steps, tr, starts, ends);
+    for (std::size_t c = 0; c < out.clips.size(); ++c) out.clips[c].equal_step = equal[c];
     out.index = ClipIndex::of(out.clips);
     // Absolute clips of positive length on one track do not overlap (the build's
     // PROPERTY_CONFLICT): the selection rule (ClipIndex) holds by it.
@@ -1275,7 +1306,7 @@ void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const Value
   const std::span<double> reads = scene.reads;
   const std::uint32_t dims = tr.components;
   const ClipIndex::Selection sel =
-      tr.index.select(tr.clips, t, [&](std::uint32_t k) { return activation.leaves_out(tr.clips[k]); });
+      tr.index.select(tr.clips, t, [&](std::uint32_t k) { return activation.leaves_out(tr.clips[k]); }, false);
   const std::int32_t active = sel.active, held = sel.held;
   if (active >= 0) {
     e.take_in_force(tr, &tr.clips[std::size_t(active)], scene);
@@ -1475,6 +1506,9 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
     }
   } else if (p.surface_varies) {
     local_bounds = surface_bounds(*p.surface, p.kernel, seconds, inputs, scene.reads);
+  } else if (p.expr_path.per_instant) {  // C3 AD6: its points now, its live reads taken (run_step)
+    n.geometry.path = realize_expr_path(p.expr_path, seconds, inputs, scene.reads);
+    local_bounds = path_bounds(*n.geometry.path);
   }
   if (p.morph) {  // C3 V2: the morph at its progress, its style written into the node
     n.geometry.path = morph_at(p.morph_prep, n);
@@ -1485,7 +1519,7 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
     // and dash: the active one at its progress, else the latest that ended, held.
     const TrackEval& tr = tracks[std::size_t(w)];
     const ClipIndex::Selection sel =
-        tr.index.select(tr.clips, t, [&](std::uint32_t k) { return activation.leaves_out(tr.clips[k]); });
+        tr.index.select(tr.clips, t, [&](std::uint32_t k) { return activation.leaves_out(tr.clips[k]); }, false);
     const ClipEval* active = sel.active >= 0 ? &tr.clips[std::size_t(sel.active)] : nullptr;
     const ClipEval* held = sel.held >= 0 ? &tr.clips[std::size_t(sel.held)] : nullptr;
     if (active || held) {
@@ -1533,8 +1567,8 @@ EvaluatedScene SceneEvaluator::evaluate_in(std::int64_t t, InstantState state,
                                            ir::Diagnostics& diagnostics) const {
   const Impl& e = *impl_;
   const Activation activation{t, nullptr, state == InstantState::LeftLimit};
-  // A hold this state selects with a tie (ClipIndex::Selection::tie). K1.i's
-  // same-value relaxation, when it lands, applies here too.
+  // A hold this state selects with a tie (ClipIndex::Selection::tie): clips at one
+  // instant that are not equal steps of each other (equal_steps.h).
   const auto* nodes = e.pkg->composition()->nodes();
   const auto* tracks = e.pkg->composition()->tracks();
   for (std::size_t k = 0; k < e.tracks.size(); ++k) {

@@ -17,6 +17,7 @@
 
 #include "palladion/eval/captures.h"
 #include "palladion/eval/expr_graph.h"
+#include "palladion/eval/expr_path.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/morph_bake.h"
@@ -71,6 +72,7 @@ struct ClipEval {
   std::int64_t start = 0, end = 0;  // Flicks, half-open
   bool absolute = true;
   bool released = false;  // Clip.release: absent from its end (ClipIndex)
+  std::int32_t equal_step = -1;  // equal_steps.h: equal steps share an id (ClipIndex)
   S::ClipContent kind = S::ClipContent::NONE;
   // Tween
   bool from_current = false;
@@ -155,6 +157,10 @@ struct NodePrep {
     std::map<int, Sampling> by_exponent;  // tolerance 2^exponent
   };
   std::shared_ptr<Samplings> samplings;
+  // An ExprPath (expr_path.h): realized into `geometry` once when `per_instant` is
+  // not set, else at each instant in run_geometry.
+  ExprPathPrep expr_path;
+  bool expr_path_time = false;  // its points read time, themselves or through a read (K1.e)
   // A ParametricSurface: its kernel, and its points over (u, v) for its bounds.
   std::shared_ptr<const Program> surface;
   bool surface_varies = false;

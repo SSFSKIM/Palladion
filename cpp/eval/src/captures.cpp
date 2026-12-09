@@ -13,6 +13,7 @@
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/time.h"
+#include "equal_steps.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -83,6 +84,7 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
     }
   };
   const auto* tracks = comp.tracks();
+  const EqualSteps equal_steps(comp);
   for (std::uint32_t t = 0; tracks && t < tracks->size(); ++t) {
     const S::Track& str = *tracks->Get(t);
     Track tr;
@@ -115,6 +117,13 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
       split(roots_of(sc), &clip.live, &clip.captured);
       tr.clips.push_back(std::move(clip));
     }
+    std::vector<std::int64_t> starts, ends;
+    for (const Clip& c : tr.clips) {
+      starts.push_back(c.start);
+      ends.push_back(c.end);
+    }
+    const std::vector<std::int32_t> equal = equal_step_ids(equal_steps, str, starts, ends);
+    for (std::size_t c = 0; c < tr.clips.size(); ++c) tr.clips[c].equal_step = equal[c];
     tr.index = ClipIndex::of(tr.clips);
     tracks_.push_back(std::move(tr));
   }
