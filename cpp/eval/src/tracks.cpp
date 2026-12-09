@@ -356,9 +356,12 @@ std::optional<std::int32_t> Resolver::predecessor(std::uint32_t t, std::uint32_t
       tied.push_back(w);
     }
   }
-  // Equal steps (equal_steps.h) are one write: the first of them in clip order.
-  const auto other = std::find_if(tied.begin(), tied.end(),
-                                  [&](std::uint32_t w) { return !equal_(clip(t, std::uint32_t(best)), clip(t, w)); });
+  // Equal steps (equal_steps.h) are one write: the first of them in clip order. Tied
+  // clips of positive length share frames (PROPERTY_CONFLICT) and stay ambiguous.
+  const bool steps = best >= 0 && span(t, std::uint32_t(best)).empty();
+  const auto other = std::find_if(tied.begin(), tied.end(), [&](std::uint32_t w) {
+    return !steps || !equal_(clip(t, std::uint32_t(best)), clip(t, w));
+  });
   if (other != tied.end()) {
     add(ir::code("AMBIGUOUS_PREDECESSOR"), t, c,
         subject(t) + ": " + where(t, c) + " starts from the current value, but " + where(t, std::uint32_t(best)) +

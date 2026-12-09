@@ -317,31 +317,37 @@ void Solver::build() {
   // A group holds from its named child's end; an empty group (its children absent
   // or empty, alike) from its own start, so all of its length is hold.
   const std::vector<std::int64_t> named = named_children();
-  std::vector<std::int64_t> parent(n, -1);
+  // An empty group is also a wait, from the end of the content before it: the item
+  // its branch follows in the nearest Sequential ancestor in which it has a previous
+  // sibling, down that item's named children; or, with none, the start it shares with
+  // its ancestors. A group before the wait that holds into it does not shorten it.
+  // `before` is, per interval, the item its start follows that way (-1 for none),
+  // parents first; `content` the leaf or empty group down an interval's named children.
+  std::vector<std::int64_t> before(n, -1);
+  std::vector<std::uint32_t> content(n), order;
+  std::vector<char> child(n, 0);
   for (std::uint32_t i = 0; i < n; ++i)
     if (const auto* ch = interval(i).children())
-      for (std::uint32_t c : *ch) parent[c] = i;
+      for (std::uint32_t c : *ch) child[c] = 1;
+  for (std::uint32_t i = 0; i < n; ++i)
+    if (!child[i]) order.push_back(i);
+  for (std::size_t k = 0; k < order.size(); ++k) {  // parents before children
+    const S::Interval& iv = interval(order[k]);
+    const auto* ch = iv.children();
+    for (std::uint32_t j = 0; ch && j < ch->size(); ++j) {
+      const std::uint32_t c = ch->Get(j);
+      before[c] = iv.group() == S::IntervalGroup::Sequential && j > 0 ? std::int64_t(ch->Get(j - 1)) : before[order[k]];
+      order.push_back(c);
+    }
+  }
+  for (auto it = order.rbegin(); it != order.rend(); ++it)  // children before parents
+    content[*it] = named[*it] >= 0 ? content[std::uint32_t(named[*it])] : *it;
   for (std::uint32_t i = 0; i < n; ++i) {
     if (interval(i).group() == S::IntervalGroup::Leaf) continue;
     const std::uint32_t from = named[i] >= 0 ? var_[end_of(std::uint32_t(named[i]))] : var_[start_of(i)];
     if (from != var_[end_of(i)]) problem_.holds.push_back({from, var_[end_of(i)]});
     if (named[i] >= 0) continue;
-    // An empty group is also a wait, from the end of the content before it: the item
-    // its branch follows in the nearest sequence (down that item's named children), or
-    // the start it shares with its ancestors when nothing precedes it. A group before
-    // the wait that holds into it does not shorten it.
-    std::uint32_t at = start_of(i);
-    for (std::uint32_t cur = i; parent[cur] >= 0; cur = std::uint32_t(parent[cur])) {
-      const S::Interval& up = interval(std::uint32_t(parent[cur]));
-      const auto* ch = up.children();
-      if (up.group() != S::IntervalGroup::Sequential || ch->Get(0) == cur) continue;
-      std::uint32_t k = 1;
-      while (ch->Get(k) != cur) ++k;
-      std::uint32_t g = ch->Get(k - 1);
-      while (named[g] >= 0) g = std::uint32_t(named[g]);
-      at = end_of(g);
-      break;
-    }
+    const std::uint32_t at = before[i] >= 0 ? end_of(content[std::uint32_t(before[i])]) : start_of(i);
     if (var_[at] != var_[end_of(i)]) problem_.waits.push_back({var_[at], var_[end_of(i)]});
   }
 }

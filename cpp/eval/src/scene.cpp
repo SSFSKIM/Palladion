@@ -1258,7 +1258,7 @@ void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const Value
   const std::span<double> reads = scene.reads;
   const std::uint32_t dims = tr.components;
   const ClipIndex::Selection sel =
-      tr.index.select(tr.clips, t, [&](std::uint32_t k) { return activation.leaves_out(tr.clips[k]); });
+      tr.index.select(tr.clips, t, [&](std::uint32_t k) { return activation.leaves_out(tr.clips[k]); }, false);
   const std::int32_t active = sel.active, held = sel.held;
   if (active >= 0) {
     e.take_in_force(tr, &tr.clips[std::size_t(active)], scene);
@@ -1468,7 +1468,7 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
     // and dash: the active one at its progress, else the latest that ended, held.
     const TrackEval& tr = tracks[std::size_t(w)];
     const ClipIndex::Selection sel =
-        tr.index.select(tr.clips, t, [&](std::uint32_t k) { return activation.leaves_out(tr.clips[k]); });
+        tr.index.select(tr.clips, t, [&](std::uint32_t k) { return activation.leaves_out(tr.clips[k]); }, false);
     const ClipEval* active = sel.active >= 0 ? &tr.clips[std::size_t(sel.active)] : nullptr;
     const ClipEval* held = sel.held >= 0 ? &tr.clips[std::size_t(sel.held)] : nullptr;
     if (active || held) {

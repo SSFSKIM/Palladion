@@ -178,6 +178,21 @@ TEST(EqualSteps, OnlyEqualStepsBeforeAClipFromTheCurrentValueAreOnePredecessor) 
   }
 }
 
+TEST(EqualSteps, EqualClipsOfPositiveLengthAreNoSteps) {
+  // Two equal tweens over one span conflict; the clip after them still names the tie.
+  Package s;
+  const auto n = s.group();
+  const auto x = s.frames(10), y = s.frames(10), after = s.frames(5);
+  s.t().root = s.seq({s.par({x, y}), after});
+  s.tween(n, P::Opacity, x, constant({0}), constant({1}), S::ClipMode::Absolute, 41);
+  s.tween(n, P::Opacity, y, constant({0}), constant({1}), S::ClipMode::Absolute, 42);
+  s.tween(n, P::Opacity, after, from_current(), constant({0}), S::ClipMode::Absolute, 43);
+  Resolved r = resolve(s);
+  EXPECT_FALSE(r.from);
+  EXPECT_TRUE(r.d.contains("PROPERTY_CONFLICT")) << messages(r.d);
+  EXPECT_TRUE(r.d.contains("AMBIGUOUS_PREDECESSOR")) << messages(r.d);
+}
+
 TEST(EqualSteps, ACaptureOfEqualStepsIsNotAmbiguous) {
   // A capture at the instant reads the steps (state 2) under a tween starting there:
   // equal steps build; two equal and one different do not.

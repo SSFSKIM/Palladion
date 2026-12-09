@@ -17,25 +17,27 @@
 //     interval's [min, max] hold exactly in continuous time and round inward on the
 //     grid (ceil lo, floor hi frames).
 //   - Minimised, in three ranks. First the total wait, in frames: a group without
-//     children is a wait, which content fills and a hold does not, so it is
-//     measured from the end of the content before it to its own end. The content
-//     before it is the item its branch follows in the nearest Sequential ancestor,
-//     taken down named children to a leaf or a group without children (with no such
-//     item, the wait's own start): it is the named child even where a sibling of
-//     it ends later, as a follower pinned to its end does, and that sibling's play
-//     counts as its group's hold. Then the total hold, in frames, over every group,
-//     a wait's own length included. Then the sum over intervals of weight *
-//     (duration - preferred)^2, durations in whole frames and `preferred` exact in
-//     frames, each weight exactly as stored: 0, or a whole number of 1/65536 up to
-//     256 (other weights are refused). So the content before a wait stretches into
-//     it before anything else is weighed, even where that keeps a sibling playing
-//     past its group's named child; a group before a wait gains nothing in the
-//     first rank by holding into it; and children stretch before a group
-//     holds, whatever their weights: a group holds only when no child can stretch
-//     to meet what holds it. Shorter siblings of a Parallel group's named child
-//     finish early; when a requirement keeps a sibling later than the named child,
-//     the group ends with that sibling and the named child, if it can stretch,
-//     stretches to the group's end.
+//     children is a wait, which content fills and a hold does not, so it is measured
+//     from the end of the content before it to its own end. The content before it is
+//     the item its branch follows in the nearest Sequential ancestor in which the
+//     branch has a previous sibling, taken down named children to a leaf or a group
+//     without children (with no such ancestor, the wait's own start): it is the
+//     named child even where a sibling of it ends later, as a follower pinned to its
+//     end does, and that sibling's play counts as its group's hold. Then the total
+//     hold, in frames, over every group, a wait's own length included. Then the sum
+//     over intervals of weight * (duration - preferred)^2, durations in whole frames
+//     and `preferred` exact in frames, each weight exactly as stored: 0, or a whole
+//     number of 1/65536 up to 256 (other weights are refused). So the content before
+//     a wait stretches into it before anything else is weighed, even where that
+//     keeps a sibling playing past its group's named child; a group before a wait
+//     gains nothing in the first rank by holding into it; and children stretch
+//     before a group holds, whatever their weights: a group holds only when no child
+//     can stretch to meet what holds it. Shorter siblings of a Parallel group's
+//     named child finish early; when a requirement keeps a sibling later than the
+//     named child, the group ends with that sibling and the named child, if it can
+//     stretch, stretches to the group's end. These hold among the placements with
+//     the least total wait: a requirement tying a wait to a named child (its end to
+//     the child's end, say) can keep that child short and its group holding.
 //   - Consequence (stated behaviour): each duration is chosen on its own, so a chain
 //     of beats of fractional length that nothing anchors drifts from its nominal
 //     time by up to half a frame per beat (the SDK's beat(d) spans the whole frames
