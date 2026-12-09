@@ -13,15 +13,17 @@ import pytest
 
 from palladion import mobject as M
 from palladion import timeline as TL
-from palladion.core import Group
+from palladion.core import FROM_CURRENT, Group
 from palladion.core.nodes import UNSET
 from palladion.ir import schema_fb as fb
 from palladion.mobject.frame import quaternion_matrix
 from palladion.mobject.owner import Owner
+from palladion.timeline.animation import Animation, Change
 from palladion.mobject.typeset import using_measure_provider
 from palladion.rate import linear
 from palladion.tex import MathTex, TexGlyph
 from palladion.theme import constants as C
+from palladion.theme.colors import RED
 
 from .test_animate import LayoutStub, Played, square
 
@@ -94,9 +96,12 @@ class Run:
             out = out @ L
         return out
 
-    def points(self, h, frame, left=False) -> np.ndarray:
+    def points(self, h, frame, left=False, anchors=False) -> np.ndarray:
         W = self.world(h.node, frame, left)
-        return self.local[id(h)] @ W[:3, :3].T + W[:3, 3]
+        local = self.local[id(h)]
+        if anchors and "_pts" in h.__dict__:  # a path's anchors: each cubic's ends (Manim's `get_anchors`)
+            local = np.concatenate([local[0::4], local[3::4]])
+        return local @ W[:3, :3].T + W[:3, 3]
 
     def _reads(self, frame, node, channel, prop, comp, captured, left=False):
         n = self.pl.order[node]
@@ -105,8 +110,8 @@ class Run:
         if channel == fb.ReadChannel.World:
             return self.world(n, frame, left)[comp % 4, comp // 4]
         assert channel in (fb.ReadChannel.AnchorBox, fb.ReadChannel.PointsBox)
-        p = np.concatenate([self.points(h, frame, left) for m, h in self.handles.items()
-                            if _under(m, n) and self.local[id(h)] is not None])
+        p = np.concatenate([self.points(h, frame, left, anchors=channel == fb.ReadChannel.AnchorBox)
+                            for m, h in self.handles.items() if _under(m, n) and self.local[id(h)] is not None])
         return (p.min(axis=0) if comp < 3 else p.max(axis=0))[comp % 3]
 
 
@@ -333,6 +338,201 @@ def test_a_member_stretch_with_an_owner_turned_by_a_clip_is_refused() -> None:
     s.timeline = TL.Parallel(box.animate.rotate(0.3), a.animate.stretch(2.0, 0))
     with pytest.raises(NotImplementedError, match=r"stretches VMobject unevenly, drawn inside Box, and AnimationBuilder turns Box"):
         s.to_wire()
+
+
+@pytest.mark.parametrize("move", [lambda a: a.animate.shift(C.RIGHT), lambda a: a.animate.scale(2.0)])
+def test_a_members_edit_under_an_owner_a_clip_collapsed_is_refused_naming_the_clip(move) -> None:
+    # Manim moves the member's points wherever its owner left them; through an owner's map
+    # of scale 0 the move has no measure in the member's coordinates (it would come out 0)
+    a = square()
+    box = Box(a)
+    s = _scene(box)
+    collapse = box.animate.scale(0.0)
+    collapse.key = "collapse"
+    s.timeline = TL.Sequential(collapse, move(a))
+    with pytest.raises(NotImplementedError, match=r"collapsed.*AnimationBuilder 'collapse'"):
+        s.to_wire()
+
+
+def test_a_members_edit_before_its_owner_is_collapsed_compiles_and_a_later_scale_keeps_it_collapsed() -> None:
+    a = square()
+    box = Box(a)
+    s = _scene(box)
+    s.timeline = TL.Sequential(a.animate.shift(C.RIGHT), box.animate.scale(0.0))
+    s.to_wire()
+    a = square()
+    box = Box(a)
+    s = _scene(box)
+    s.timeline = TL.Sequential(box.animate(key="collapse").scale(0.0), box.animate(key="halve").scale(0.5),
+                               a.animate.shift(C.RIGHT))
+    with pytest.raises(NotImplementedError, match="by AnimationBuilder 'collapse'"):  # 0 times 0.5 is still 0
+        s.to_wire()
+
+
+def test_the_collapse_is_named_in_the_timelines_order_not_the_order_clips_were_written() -> None:
+    # a Succession's member under a rate other than linear is written after the leaves: the
+    # order of writing is not the order of the timeline
+    a = square()
+    box = Box(a)
+    s = _scene(box)
+    double = TL.Succession(box.animate(key="double").scale(2.0), rate_func=lambda p: p * p)
+    s.timeline = TL.Sequential(double, box.animate(key="collapse").scale(0.0), box.animate(key="halve").scale(0.5),
+                               a.animate.shift(C.RIGHT))
+    with pytest.raises(NotImplementedError, match="by AnimationBuilder 'collapse'"):
+        s.to_wire()
+
+
+@pytest.mark.parametrize("owner", ["flip", "shrink", "grow"])
+def test_a_members_edit_beside_a_clip_that_may_collapse_its_owner_is_refused_naming_it(owner) -> None:
+    # The member's map is read through its owner's at the clip's start, an instant the solve
+    # places: beside a clip whose scale crosses or reaches 0, the compile cannot prove that
+    # map invertible there (the flip passes 0 exactly where the move starts: it would never
+    # move). Pinned Manim gives no picture to build here: both animations write the member's
+    # points, the later in the group winning each frame, and at the end the owner's finish
+    # puts it back at its start (x 1 at t = 2, then 0 on finish).
+    a = square()
+    box = Box(a)
+    s = _scene(box)
+    by = {"flip": -1.0, "shrink": 0.0, "grow": 2.0}[owner]
+    scale = box.animate(run_time=2, rate_func=linear, key="own").scale(by)
+    if owner == "grow":  # it starts at 0, where a clip before both left it
+        s.timeline = TL.Sequential(box.animate(key="squash").scale(0.0),
+                                   TL.Parallel(scale, a.animate(rate_func=linear).shift(C.RIGHT)))
+    else:
+        s.timeline = TL.Parallel(scale, TL.Sequential(TL.Wait(1), a.animate(rate_func=linear).shift(C.RIGHT)))
+    with pytest.raises(NotImplementedError, match="may collapse it to a scale of 0: AnimationBuilder 'own'"):
+        s.to_wire()
+
+
+class ScaleTween(Animation):
+    """A tween of its subject's node's scale from an authored start (not the current value)."""
+
+    def __init__(self, mob, start, to, rate=None, **kw):
+        super().__init__(mob, run_time=2, rate_func=linear, **kw)
+        self.from_, self.to, self.rate = start, to, rate
+
+    def emit(self, compiler, interval) -> None:
+        kw = {} if self.rate is None else {"rate": self.rate}
+        compiler.tween(self.mobjects[0].node, "scale", start=self.from_, to=self.to, during=interval, **kw)
+
+
+@pytest.mark.parametrize(("start", "to", "refused"), [
+    ((-1.0, -1.0, 1.0), (1.0, 1.0, 1.0), True),  # its authored start crosses 0 to its end
+    ((-2.0, -2.0, 1.0), (-1.0, -1.0, 1.0), False),  # it never reaches 0, whatever the owner held before
+])
+def test_the_collapse_beside_reads_a_tweens_authored_start(start, to, refused) -> None:
+    a = square()
+    box = Box(a)
+    s = _scene(box)
+    s.timeline = TL.Parallel(ScaleTween(box, start, to, key="own"),
+                             TL.Sequential(TL.Wait(1), a.animate(rate_func=linear).shift(C.RIGHT)))
+    if refused:
+        with pytest.raises(NotImplementedError, match="may collapse it to a scale of 0: ScaleTween 'own'"):
+            s.to_wire()
+    else:
+        s.to_wire()
+
+
+def test_the_collapse_beside_reads_a_tweens_ends_under_its_rate() -> None:
+    # from -1 to 1 under 1 - t runs from 1 to -1: 0 at 1 s, where the member's move starts
+    a = square()
+    box = Box(a)
+    s = _scene(box)
+    s.timeline = TL.Parallel(ScaleTween(box, (-1.0, -1.0, 1.0), (1.0, 1.0, 1.0), rate=lambda t: 1 - t, key="own"),
+                             TL.Sequential(TL.Wait(1), a.animate(rate_func=linear).shift(C.RIGHT)))
+    with pytest.raises(NotImplementedError, match=r"ScaleTween 'own' .* takes its scale from \(1, 1, 1\) to "
+                                                  r"\(-1, -1, 1\)"):
+        s.to_wire()
+
+
+class ScaleByTracker(Animation):
+    """Scales its subject's node by a tracker's value: where it ends is the engine's."""
+
+    def __init__(self, mob, t, **kw):
+        super().__init__(mob, **kw)
+        self.t = t
+
+    def changes(self):
+        k = self.t.node.read("value", 0)
+        return [Change(self.mobjects[0].node, "scale", lambda p, cur: (cur[0] * k, cur[1], cur[2]))]
+
+
+def test_a_known_zero_end_beside_is_refused_with_an_unknown_start() -> None:
+    # the owner's scale when the tween starts is the engine's (an earlier clip scaled it by a
+    # tracker); the end the tween writes, 0, is known
+    t = M.ValueTracker(1.0)
+    a = square()
+    box = Box(a)
+    s = _scene(box, t)
+    s.timeline = TL.Sequential(ScaleByTracker(box, t),
+                               TL.Parallel(ScaleTween(box, FROM_CURRENT, (0.0, 1.0, 1.0), key="own"),
+                                           TL.Sequential(TL.Wait(1), a.animate(rate_func=linear).shift(C.RIGHT))))
+    with pytest.raises(NotImplementedError, match="may collapse it to a scale of 0: ScaleTween 'own'"):
+        s.to_wire()
+
+
+@pytest.mark.parametrize("by", [2.0, 0.5])
+def test_a_members_edit_beside_a_clip_that_keeps_its_owner_uncollapsed_compiles(by) -> None:
+    a = square()
+    box = Box(a)
+    s = _scene(box)
+    s.timeline = TL.Parallel(box.animate(run_time=2, rate_func=linear).scale(by),
+                             TL.Sequential(TL.Wait(1), a.animate(rate_func=linear).shift(C.RIGHT)))
+    s.to_wire()
+
+
+# -- an owner's box is Manim's VGroup's: its members' anchors ----------------------------------------
+def _curved():
+    from palladion.geometry import Arc, Square
+
+    return Arc(radius=1, start_angle=0.25, angle=2.5), Square(0.5).shift((1, -1, 0))
+
+
+def test_an_owners_box_with_a_curved_member_is_its_members_anchors() -> None:
+    # Manim's VGroup of these (pinned 0.20.1) centres at (0.16285, -0.12625); every control
+    # point (Manim's Group) gives -0.12256
+    box, group = Box(*_curved()), M.VGroup(*_curved())
+    np.testing.assert_allclose(box.get_center(), group.get_center(), atol=1e-12)
+    np.testing.assert_allclose(box.get_center()[:2], [0.16285, -0.12625], atol=1e-5)
+    np.testing.assert_allclose(box.get_corner(C.UL), group.get_corner(C.UL), atol=1e-12)
+    box.scale(2).rotate(0.4)
+    group.scale(2).rotate(0.4)
+    for m, g in zip(box.submobjects, group.submobjects, strict=True):
+        np.testing.assert_allclose(m.get_all_points(), g.get_all_points(), atol=1e-12)
+
+
+def test_an_owners_animated_scale_with_a_curved_member_ends_on_manims_points() -> None:
+    arc, sq = _curved()
+    box = Box(arc, sq)
+    want = M.VGroup(*_curved()).scale(2).rotate(0.4)
+    r = run([box], [box, arc, sq], box.animate(rate_func=linear).scale(2).rotate(0.4))
+    for h, g in zip((arc, sq), want.submobjects, strict=True):
+        np.testing.assert_allclose(r.points(h, 30), g.get_all_points(), atol=1e-9)
+
+
+def test_the_engine_scales_an_owner_with_a_curved_member_about_manims_centre(pld_ir) -> None:
+    from .test_animate import _affine, _draws
+
+    arc, sq = _curved()
+    for h in (arc, sq):
+        h.set_stroke(width=0).set_fill(RED, opacity=1.0)
+    box = Box(arc, sq)
+    start = [h.get_all_points() for h in (arc, sq)]
+    want = [g.get_all_points() for g in M.VGroup(*_curved()).scale(2).rotate(0.4).submobjects]
+    s = _scene(box)
+    s.timeline = box.animate(rate_func=linear, key="own").scale(2).rotate(0.4)
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    local = [h._pts for h in (arc, sq)]
+
+    def engine(frame):
+        return [(np.c_[pts[:, :2], np.ones(len(pts))] @ _affine(d).T)[:, :2]
+                for pts, d in zip(local, _draws(pld_ir, frame), strict=True)]
+
+    S0 = np.concatenate([x[:, :2] for x in start])
+    V, *_ = np.linalg.lstsq(np.c_[S0, np.ones(len(S0))], np.concatenate(engine(0)), rcond=None)
+    W = np.concatenate([x[:, :2] for x in want])
+    np.testing.assert_allclose(np.concatenate(engine(30)), np.c_[W, np.ones(len(W))] @ V, atol=2e-4)
 
 
 def test_a_layout_items_scale_stays_refused() -> None:

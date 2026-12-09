@@ -40,6 +40,12 @@ ALLOWED: dict[tuple[str, str], str] = {
     # #84's `frame.authored`: the object a node stores for a property, whose identity tells a
     # typeset's centring from a later write of equal numbers (`Node.base` builds a new value).
     ("mobject/frame.py", "_props"): "a public read of the object a node stores for a property (C1)",
+    # `Compiler.held`: whether every clip on a node's property is one the compile wrote (an
+    # animation may write one on the node directly), counted; `Compiler.outside`: what a
+    # node's clips read, for the transaction to restore; `Compiler._touch` and
+    # `restore_enrolled`: a node outside the transaction the compile writes clips on, its
+    # clips put back (or a transaction that takes a node once the block has begun, C1).
+    ("timeline/compile.py", "_clips"): "K9's `Node.clips(prop=None)`",
 }
 
 

@@ -17,8 +17,9 @@ things, both about handles and nodes, never about time:
 
 - *presence* (AD5): `introduces()` (on screen from its start), `introduces_at_end()`
   (on screen from its end, each with the handle whose paint rank it takes, or None),
-  `removes()` (off screen from its end) and `places()` (to the front or back of the
-  paint order at its start);
+  `removes()` (off screen from its end), `replaces()` (at its start, one handle off
+  screen and another on in its paint slot: a morph node in its source's) and
+  `places()` (to the front or back of the paint order at its start);
 - *change*: `changes()`, a list of `Change`: per node and property, the value as a
   function of the animation's linear progress `p` (an expression in [0, 1]) and of the
   property's current value when the animation starts (AD7). A value may read other
@@ -28,13 +29,18 @@ things, both about handles and nodes, never about time:
   so a lone leaf writes the clip the engine has the longest.
 
 The compile (`compile.py`) turns a lone leaf's changes into clips over its interval and
-a lagged group's into one clip per node and property over the group's (AD5, AD7). An
-animation whose motion is not a value of progress (a spring, baked at build) overrides
-`emit(compiler, interval)` instead, and cannot be a member of a lagged group.
+a lagged group's into one clip per node and property over the group's (AD5, AD7). A clip
+that is not a value of a property (a warp of a path's geometry, `compiler.warp`) is
+written by `_write_clips(compiler, interval)` over the animation's own interval, a lagged
+group's member included: the compile gives such a member an interval of its own at its
+lag (`during`). An animation whose whole motion is not a value of progress (a spring,
+baked at build) overrides `emit(compiler, interval)` instead, and cannot be a member of a
+lagged group.
 """
 
 from __future__ import annotations
 
+import contextvars
 import copy as _copy
 import functools
 import math
@@ -103,7 +109,9 @@ class Item:
         handle's members may change once the clips are being written (`handle.emitting`).
         Every item of the tree is asked, groups' and successions' members included, in
         authored order, under `settling()`; it is asked again at each hand-over (a scene
-        written twice), so what it keeps it computes afresh."""
+        written twice), so what it keeps it computes afresh. It has no compiler: what an
+        animation decides from the rest of the timeline it decides in
+        `Animation._plan(compiler)`, which the compile asks after this."""
 
     def at(self, point):
         """Starts this item at `point`: a narration cue, another item's `.start` or
@@ -139,8 +147,14 @@ class Item:
         return new
 
     def _copy_tree(self, made: dict):
+        if id(self) in made:  # reached twice (a wrapper's own copy of what it holds): one copy
+            return made[id(self)]
         new = _copy.copy(self)
+        new._copy_of = self  # its provenance: an owner's copy writes what the owner may (`read_only`)
         made[id(self)] = new
+        held = self._stands_for()
+        if held is not None:  # what a wrapper plays is copied with it, kept where it says (`_hold`)
+            new._hold(held._copy_tree(made))
         return new
 
     @property
@@ -154,6 +168,37 @@ class Item:
     def _handles(self) -> list:
         """The handles this item names (for the scene's tree and BASE_EDIT_AFTER_TIMELINE)."""
         return []
+
+    # -- an item that stands for what it holds ------------------------------------------
+    def _stands_for(self) -> Item | None:
+        """The item the compile plays in this one's place, or None (this item is itself):
+        a wrapper that plays an animation or group it holds answers it (a speed change of
+        a `Succession`). The compile and presence then treat this item as a stand-in, a
+        copy of the answer with this item's length, anchors, key and line, and its rate
+        function `_stand_in_rate(rate)`: its intervals, members, presence, suspension and
+        hooks are the stand-in's (this item is asked no hook), and a pin to this item's
+        start or end is one to the stand-in's (`played`). Whatever the answer holds the
+        scene must reach through this item (`animations`), so the hand-over prepares it;
+        a copy of this item holds a copy of it (`_hold`). Asked at each compile; None by
+        default."""
+        return None
+
+    def _hold(self, held) -> None:
+        """Keeps `held` where this item keeps what it stands for (`_stands_for`): `copy`
+        asks it of the copy, with a copy of the answer, so the copy plays its own. A
+        wrapper overrides it wherever it keeps the answer (`self.anim = held`,
+        `self.animations = [held]`); one that computes the answer from its state keeps
+        nothing (a no-op)."""
+        raise NotImplementedError(f"{type(self).__name__} stands for an item it holds (_stands_for) and does not "
+                                  "say where it keeps it: define _hold(self, held), which copy() asks with a copy "
+                                  "of the held item, or the copy would share the held tree")
+
+    def _stand_in_rate(self, rate):
+        """The rate function what this item stands for plays with in its place
+        (`_stands_for`), given `rate`, the one this item plays with: its own `rate_func`,
+        or the one an outer wrapper gave it (so a wrapper inside a wrapper composes both).
+        `rate` itself by default."""
+        return rate
 
     def _taken(self) -> None:
         """This item joined a timeline tree: its handles' bases are the timeline's from now on."""
@@ -194,6 +239,9 @@ class Change:
     # it are not turned out of the plane, so the compile refuses it after a rotation writer;
     # a turn about OUT keeps it.
     deepens: bool = False
+    # The animations whose changes this one composes (a lagged group's members that write
+    # this property, at any depth), empty for an animation's own: who `Compiler.writers` names.
+    by: tuple = ()
 
 
 class Animation(Item):
@@ -209,6 +257,12 @@ class Animation(Item):
     # What a second off an elastic length's preferred (its lower bound) costs in the
     # solve, relative to other leaves.
     weight = 1.0
+
+    # The interval this animation's own progress runs over, assigned by the compile before
+    # any `_plan`, `changes()` or `emit`: a leaf's, a Succession member's, and a lagged
+    # group's member's that writes clips of its own (`_write_clips`). None for a member whose
+    # changes are composed into its group's one clip (its progress is the group's, mapped).
+    during = None
 
     # Manim's: while it plays, the properties of its subjects' families that follow an
     # expression stop following it (an AnimationGroup: for the whole group). False where
@@ -274,6 +328,12 @@ class Animation(Item):
         """The handles this animation takes off screen at its end."""
         return ()
 
+    def replaces(self):
+        """`(handle, source)` pairs: at this animation's start `source` goes off screen and
+        `handle` comes on in its paint slot (a morph node, which draws its source from then
+        on: Manim's `Transform` animates the source in place)."""
+        return ()
+
     def places(self):
         """`(handle, "front" | "back")` pairs this animation moves, at its start, to the top
         or the bottom of the paint order among nodes of its `z_index` (Manim's
@@ -319,15 +379,57 @@ class Animation(Item):
         value at the start. A `Wait` changes nothing."""
         return []
 
+    # -- the compile's hooks --------------------------------------------------------------
+    def _plan(self, compiler) -> None:
+        """Asked by the compile (`compile.py`) once the timeline's intervals exist and
+        before any clip is written: what this animation decides from the rest of the
+        timeline (whether another animation may change its subject while it plays,
+        `compiler.may_change_during`) it decides here and keeps for `changes()` or
+        `emit()`. Every animation of the tree is asked, each lagged group and each of its
+        members, in authored order: a member's `changes()` is called by its group without
+        the compiler, so this is where a member sees it. Asked again at each compile, so
+        what it keeps it computes afresh. Not `Item._prepare()`, which runs at the
+        hand-over without a compiler, for declarations (what a subject's members need
+        from a provider). Does nothing by default."""
+
+    def _check(self, compiler) -> None:
+        """Asked by the compile after every animation's clips are written (and before
+        presence and paint order): what this animation refuses about the timeline as
+        written it refuses here, reading `compiler.writers`, `compiler.before` and
+        `compiler.held`, raising at its own line. Every animation of the tree is asked,
+        each lagged group and each of its members, in authored order. Does nothing by
+        default."""
+
+    def _write_clips(self, compiler, interval) -> None:
+        """Writes this animation's clips that are not changes of a property (a warp:
+        `compiler.warp(node, fn, during=interval)`) over `interval`, its own, on which its
+        linear progress runs from 0 to 1. The base `emit` calls it after the changes; for
+        a member of a lagged group the compile calls it on the member's own interval,
+        placed at its lag, which needs the group (and any group holding it) linear and
+        its run time its members' (else refused). Writes nothing by default."""
+
+    def _writes_own_clips(self) -> bool:
+        """Whether this animation writes clips of its own (`_write_clips` is overridden)."""
+        return type(self)._write_clips is not Animation._write_clips
+
     def emit(self, compiler, interval) -> None:
         """Writes this animation's clips over `interval` (a core interval): by default
         its changes, a tween where one is, else a clip of progress and of the state at
-        the start (AD7)."""
+        the start (AD7), then its own clips (`_write_clips`)."""
         for c in self.changes():
             compiler.change(c, interval)
+        self._write_clips(compiler, interval)
 
     def _handles(self) -> list:
         return list(self.mobjects)
+
+    def _suspends_nodes(self) -> list:
+        """The nodes whose followed properties this animation suspends while it plays
+        (Manim's `suspend_mobject_updating`, AD7): its subjects' families' when it suspends
+        updating, else none. A group answers for its members (`AnimationGroup`); a wrapper
+        that plays what it holds answers with what it holds (or stands for it,
+        `_stands_for`). The compile adds what the nodes draw."""
+        return list(self.subjects()) if self.suspend_mobject_updating else []
 
     def _groupable(self) -> bool:
         """Whether a lagged group can compose this animation's changes (its `emit` is the base's)."""
@@ -335,6 +437,48 @@ class Animation(Item):
 
 
 Animation._original__init__ = Animation.__init__
+
+
+# The stand-ins of the compile running now (`played`): one per wrapper for the whole
+# compile, so every part of it sees one item; None outside a compile.
+_STAND_INS: contextvars.ContextVar = contextvars.ContextVar("stand_ins", default=None)
+
+
+def played(item):
+    """The item the compile plays in `item`'s place (`Item._stands_for`): `item` itself,
+    or the stand-in of what it stands for, followed through a stand-in that stands for
+    another. Within a compile each wrapper has one stand-in."""
+    seen = 0
+    cache = _STAND_INS.get()
+    while isinstance(item, Item):
+        got = cache.get(id(item)) if cache is not None else None
+        if got is None:
+            held = item._stands_for()
+            got = (item, None if held is None else _stand_in(item, held))  # the wrapper kept alive with it
+            if cache is not None:
+                cache[id(item)] = got
+        if got[1] is None:
+            return item
+        item = got[1]
+        seen += 1
+        if seen > 64:
+            raise ValueError(f"{type(got[0]).__name__} stands for an item that stands for it again: a wrapper "
+                             "holds what it plays, never itself")
+    return item
+
+
+def _stand_in(item, held):
+    """A copy of `held` in `item`'s place: its length, anchors, key and line, and the rate
+    function it gives (`Item._stand_in_rate`)."""
+    stand = _copy.copy(held)
+    stand._copy_of = held  # its provenance (`Compiler._owned_by`)
+    if isinstance(item, Animation):  # a group of the timeline has no length or rate of its own
+        stand.length = item.length
+        stand.rate_func = item._stand_in_rate(item.rate_func)
+    stand._at, stand._until = item._at, item._until
+    stand.key = item.key if getattr(item, "key", None) is not None else getattr(held, "key", None)
+    stand.site = item.site
+    return stand
 
 
 def _handles_only(mobjects, what: str) -> None:
@@ -409,4 +553,4 @@ class Parallel(_Group):
     """Starts its items together; it ends with the one of the latest preferred end."""
 
 
-__all__ = ["Item", "Animation", "Change", "TimePoint", "Wait", "Hold", "Sequential", "Parallel"]
+__all__ = ["Item", "Animation", "Change", "TimePoint", "Wait", "Hold", "Sequential", "Parallel", "played"]
