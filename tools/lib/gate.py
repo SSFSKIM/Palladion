@@ -731,8 +731,9 @@ class Machine:
             free, installed = shutil.disk_usage(ROOT).free, True  # CI bootstraps before the gate
         else:
             # the run's first contact with the machine also publishes its holds, before any sync
-            r = bounded([*SSH, self.ssh, "; ".join([preflight_command(lock_hash),
-                                                    *(f"({h.command(self.ssh)})" for h in self.holds)])], 120)
+            r = first_contact(self.ssh, "; ".join([preflight_command(lock_hash),
+                                                   *(f"({h.command(self.ssh)})" for h in self.holds)]),
+                              lambda s: print(f"gate: {host}: {s}", flush=True))
             for h in self.holds:
                 h.noted(r)
                 h.start()
@@ -904,6 +905,35 @@ def preflight_command(lock_hash: str) -> str:
     return ('mkdir -p "$HOME/c1" && df -Pk "$HOME/c1" | tail -1 && '
             f'for d in "${{PALLADION_DEPS:-$HOME/.local/share/palladion-deps}}"/*/{lock_hash}; do '
             '[ -f "$d/env.sh" ] && echo install-ok; done; true')
+
+
+# The run's first contact with a machine may meet a paused L4: `ssh palladion-l4` then waits
+# in the client's hook while it resumes (one real resume: 62 s to admission) and the hook
+# bounds itself at 1500 s, after which it fails naming its reason. While the machine is
+# pausing, its agent refuses new logins for a few minutes ("run your command again in a
+# minute"), so a contact that fails fast is tried again into the resume.
+CONTACT_TIMEOUT = 1560  # one attempt: above the hook's own 1500 s
+CONTACT_ATTEMPTS = 6
+CONTACT_FAST_S = 120  # only an attempt that failed sooner than this is tried again
+CONTACT_GAP_S = 60
+# so the longest first contact is CONTACT_TIMEOUT + 5 * (CONTACT_FAST_S + CONTACT_GAP_S) = 2460 s
+
+
+def first_contact(ssh: str, cmd: str, say, run=None, sleep=time.sleep, clock=time.monotonic):
+    """`cmd` on the machine as the run's first contact with it: an attempt that ssh gives up
+    on quickly (exit 255: a login refused while the machine pauses, an address not yet
+    answering) is tried again, a minute apart; each attempt after the first is said."""
+    run = run or (lambda: bounded([*SSH, ssh, cmd], CONTACT_TIMEOUT))
+    for attempt in range(1, CONTACT_ATTEMPTS + 1):
+        t0 = clock()
+        r = run()
+        if r.returncode != 255 or clock() - t0 >= CONTACT_FAST_S or attempt == CONTACT_ATTEMPTS:
+            return r
+        why = (r.stderr.strip().splitlines() or ["no reason given"])[-1]
+        say(f"{ssh} refused the contact ({why}); attempt {attempt + 1} of {CONTACT_ATTEMPTS} "
+            f"in {CONTACT_GAP_S} s")
+        sleep(CONTACT_GAP_S)
+    return r
 
 
 HOLD_DIR_RE = re.compile(r"~/[A-Za-z0-9._/-]+")

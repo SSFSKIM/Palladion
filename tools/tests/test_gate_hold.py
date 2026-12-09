@@ -173,3 +173,57 @@ def test_a_run_holds_the_machine_from_its_first_contact_and_lets_go(remote, tmp_
     assert "df -Pk" in first and "l4-holds" in first  # the preflight, before the sync, wrote it
     assert list((home / "locks/l4-holds").iterdir()) == []
     assert gate.HOLD_SAY not in r.stdout
+
+
+FENCED = ("palladion-l4 is pausing: nothing used it for 20 minutes. Run your command again in a minute and it "
+          "will be resumed. [palladion-l4-idle]\nConnection closed by 203.0.113.7 port 22\n")
+
+
+class Contact:
+    """A first contact's ssh calls as the machine answers them, on a fake clock."""
+
+    def __init__(self, answers):
+        self.answers, self.now, self.said, self.calls = list(answers), 0.0, [], 0
+
+    def run(self):
+        self.calls += 1
+        seconds, rc, err = self.answers.pop(0)
+        self.now += seconds
+        return SimpleNamespace(returncode=rc, stdout="ok\n" if rc == 0 else "", stderr=err)
+
+    def __call__(self):
+        return gate.first_contact("palladion-l4", "true", self.said.append, run=self.run,
+                                  sleep=lambda s: setattr(self, "now", self.now + s), clock=lambda: self.now)
+
+
+def test_first_contact_with_a_paused_machine_waits_out_the_resume():
+    """The hook resumes it inside the one ssh call: no attempt bound below the hook's own."""
+    assert gate.CONTACT_TIMEOUT > 1500
+    c = Contact([(62, 0, "")])
+    assert c().returncode == 0 and c.said == []
+
+
+def test_first_contact_with_a_pausing_machine_is_tried_again_into_the_resume():
+    c = Contact([(1, 255, FENCED), (1, 255, FENCED), (75, 0, "")])
+    assert c().returncode == 0 and c.calls == 3
+    assert len(c.said) == 2 and "Connection closed" in c.said[0] and "attempt 2 of 6 in 60 s" in c.said[0]
+
+
+def test_first_contact_with_a_resume_the_hook_gives_up_on_fails_with_its_reason():
+    """A failure after a long wait is the hook's verdict: it is not tried again."""
+    c = Contact([(1500, 255, "ensure-up: palladion-l4 did not come up: no capacity in the region\n")])
+    r = c()
+    assert r.returncode == 255 and c.calls == 1 and "no capacity" in r.stderr
+
+
+def test_first_contact_stops_after_its_attempts():
+    c = Contact([(1, 255, FENCED)] * gate.CONTACT_ATTEMPTS)
+    assert c().returncode == 255 and c.calls == gate.CONTACT_ATTEMPTS and len(c.said) == gate.CONTACT_ATTEMPTS - 1
+    bound = gate.CONTACT_TIMEOUT + (gate.CONTACT_ATTEMPTS - 1) * (gate.CONTACT_FAST_S + gate.CONTACT_GAP_S)
+    assert bound == 2460
+
+
+def test_first_contact_with_a_resuming_machine_waits_for_its_admission():
+    """Another caller is resuming it: this one waits on the hook's shared lock, then is admitted."""
+    c = Contact([(40, 0, "")])
+    assert c().returncode == 0 and c.calls == 1 and c.said == []
