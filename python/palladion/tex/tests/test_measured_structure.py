@@ -104,7 +104,7 @@ def test_the_daemons_structure_is_the_tools_on_the_registered_equations(client, 
     provider = DaemonMeasure(lambda: client)
     measured = client.measure([Math(t) for t in EQUATIONS])
     found, exact, rounded = {}, 0, 0
-    for tex, m in zip(EQUATIONS, measured):
+    for tex, m in zip(EQUATIONS, measured, strict=True):
         request = TypesetRequest("math", tex)
         daemon = provider.structure(request)
         if d := differences(daemon, tool.structure(request)):
