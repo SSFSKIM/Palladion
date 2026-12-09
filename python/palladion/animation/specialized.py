@@ -26,6 +26,7 @@ from palladion.timeline.animation import Change, _handles_only
 from palladion.timeline.composition import LaggedStart
 
 from .indication import at_start, child_key, key_copy
+from ._base import ManimGroup
 from .recorded import Recorded
 
 
@@ -35,8 +36,8 @@ class _Restore(Recorded):
     end's paint recorded on the chain)."""
 
     def __init__(self, copy, focal_point, initial_width: float, final_opacity: float, fill: bool, remover: bool):
-        super().__init__(copy)
-        self.focal_point, self.initial_width, self.remover = focal_point, initial_width, remover
+        super().__init__(copy, introducer=True, remover=remover)
+        self.focal_point, self.initial_width = focal_point, initial_width
         self.final_opacity, self.fill = final_opacity, fill
 
     def _record(self, target) -> None:
@@ -44,12 +45,6 @@ class _Restore(Recorded):
             target.set_opacity(self.final_opacity)
         else:
             target.set_stroke(opacity=self.final_opacity)
-
-    def introduces(self):
-        return self.mobjects
-
-    def removes(self):
-        return self.mobjects if self.remover else ()
 
     def _set_up(self) -> tuple:
         super()._set_up()
@@ -89,7 +84,7 @@ def _stands_alone(copy, mobject) -> None:
                                       "each copy on the scene by itself: broadcast the whole, or a shape")
 
 
-class Broadcast(LaggedStart):
+class Broadcast(ManimGroup, LaggedStart):
     """`n_mobs` copies of `mobject` growing from `initial_width` at `focal_point` to its
     size there, one after another (`lag_ratio`), their opacity going from
     `initial_opacity` to `final_opacity` (fill and stroke for a filled subject, else the

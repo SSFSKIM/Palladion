@@ -17,12 +17,11 @@ from __future__ import annotations
 import math
 
 from palladion.mobject.frame import add
-from palladion.rate import smooth
 from palladion.theme import constants as C
-from palladion.timeline.animation import Animation, Change, _handles_only
+from palladion.timeline.animation import Change, _handles_only
 
 from . import _direct as D
-from ._base import HandOver
+from ._base import ManimAnimation
 from .growing import STRAIGHT_PATH_THRESHOLD
 from .recorded import Recorded
 
@@ -30,9 +29,8 @@ from .recorded import Recorded
 class FadeToColor(Recorded):
     """Blends `mobject`'s fill and stroke to `color` (Manim's `set_color`)."""
 
-    def __init__(self, mobject, color, *, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
-                 key: str | None = None):
-        super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
+    def __init__(self, mobject, color, **kwargs):
+        super().__init__(mobject, **kwargs)
         self.color = color
 
     def _record(self, target) -> None:
@@ -42,9 +40,8 @@ class FadeToColor(Recorded):
 class ScaleInPlace(Recorded):
     """Scales `mobject` by `scale_factor` about its centre."""
 
-    def __init__(self, mobject, scale_factor: float, *, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
-                 key: str | None = None):
-        super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
+    def __init__(self, mobject, scale_factor: float, **kwargs):
+        super().__init__(mobject, **kwargs)
         self.scale_factor = scale_factor
 
     def _record(self, target) -> None:
@@ -54,22 +51,20 @@ class ScaleInPlace(Recorded):
 class ShrinkToCenter(ScaleInPlace):
     """Shrinks `mobject` to nothing at its centre; it stays on the scene, as in Manim."""
 
-    def __init__(self, mobject, *, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0, key: str | None = None):
-        super().__init__(mobject, 0, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
+    def __init__(self, mobject, **kwargs):
+        super().__init__(mobject, 0, **kwargs)
 
 
-class CyclicReplace(HandOver, Animation):
+class CyclicReplace(ManimAnimation):
     """Moves each of `mobjects` to the centre of the next (the last to the first's) along
     an arc of `path_arc`; Manim's `Group(*mobjects)` is the subject."""
 
-    def __init__(self, *mobjects, path_arc: float = 90 * C.DEGREES, run_time=1.0, rate_func=smooth,
-                 lag_ratio: float = 0.0, key: str | None = None):
-        name = type(self).__name__
-        _handles_only(mobjects, name)
+    def __init__(self, *mobjects, path_arc: float = 90 * C.DEGREES, **kwargs):
+        _handles_only(mobjects, type(self).__name__)
         from palladion.mobject import Group
 
         self.group = Group(*mobjects)
-        super().__init__(self.group, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
+        super().__init__(self.group, **kwargs)
         self.path_arc = path_arc
 
     def _set_up(self) -> dict:

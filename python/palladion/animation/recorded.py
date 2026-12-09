@@ -20,22 +20,20 @@ out of the plane, a read of the points themselves.
 
 from __future__ import annotations
 
-from palladion.rate import smooth
-from palladion.timeline.animation import Animation, Change
+from palladion.timeline.animation import Change
 
-from ._base import HandOver
+from ._base import ManimAnimation
 
 
-class Recorded(HandOver, Animation):
+class Recorded(ManimAnimation):
     """`self.target` is the subject's `.animate` chain, made afresh at each hand-over
     (`_set_up`), where the subclass records Manim's methods on it (`_record`): the
     members it reaches are the family's as it stands then, never as it stood at the
     author's line. A constructor only checks that its subjects are handles and keeps its
     arguments."""
 
-    def __init__(self, mobject, *, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0, key: str | None = None,
-                 backwards: bool = False):
-        super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
+    def __init__(self, mobject, *, backwards: bool = False, **kwargs):
+        super().__init__(mobject, **kwargs)
         self.backwards = backwards
 
     def _record(self, target) -> None:
@@ -56,8 +54,9 @@ class Recorded(HandOver, Animation):
         return None
 
     def _shape(self, t):
-        """The progress the recorded edits see at the rate function's argument `t`."""
-        r = self.rate_func(t)
+        """The progress the recorded edits see at the rate function's argument `t` (a
+        member's, lag applied: Manim's `get_sub_alpha`, reversed where it is)."""
+        r = self.rate_func(1 - t if self.reverse_rate_function else t)
         return 1.0 - r if self.backwards else r
 
     def changes(self) -> list[Change]:

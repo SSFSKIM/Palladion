@@ -17,7 +17,7 @@ from __future__ import annotations
 import numpy as np
 
 from palladion import expr as X
-from palladion.rate import linear, smooth
+from palladion.rate import linear
 from palladion.theme import constants as C
 from palladion.timeline.animation import Change
 
@@ -32,9 +32,8 @@ class _Turn(Recorded):
     `about_point`, else the critical point of the subject's box toward `edge` (its centre
     when that is None too). `staggered`: whether Manim's lag reaches the turn."""
 
-    def __init__(self, mobject, angle, axis, about_point, edge, *, run_time, rate_func, lag_ratio, key,
-                 staggered: bool):
-        super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
+    def __init__(self, mobject, angle, axis, about_point, edge, *, staggered: bool, **kwargs):
+        super().__init__(mobject, **kwargs)
         self.staggered = staggered
         self.angle, self.axis, self.about_point = angle, axis, about_point
         self._edge = edge
@@ -76,7 +75,7 @@ class _Turn(Recorded):
         out = []
         for node, i, n in made["nodes"]:
             def phi(p, i=i, n=n):
-                return self.alpha(p, i, n) * theta if self.staggered else self.rate_func(p) * theta
+                return self.alpha(p, i, n) * theta if self.staggered else self.rate_func(p) * theta  # Rotating's own
 
             def translation(p, cur, phi=phi):
                 return D.about(D.turn_matrix(u, phi(p)), cur, centre)
@@ -97,10 +96,8 @@ class Rotate(_Turn):
     As in the pinned release, `about_edge` is taken and not used: the constructor fixes
     the centre as the point when none is given, and a point given wins over an edge."""
 
-    def __init__(self, mobject, angle: float = C.PI, axis=C.OUT, about_point=None, about_edge=None, *,
-                 run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0, key: str | None = None):
-        super().__init__(mobject, angle, axis, about_point, None, run_time=run_time, rate_func=rate_func,
-                         lag_ratio=lag_ratio, key=key, staggered=True)
+    def __init__(self, mobject, angle: float = C.PI, axis=C.OUT, about_point=None, about_edge=None, **kwargs):
+        super().__init__(mobject, angle, axis, about_point, None, staggered=True, **kwargs)
         self.about_edge = about_edge
 
 
@@ -108,13 +105,19 @@ class Rotating(_Turn):
     """Turns `mobject` by `angle` about `axis` through `about_point`, else through the
     point of its box toward `about_edge`, else its centre: a whole turn in five seconds
     at a steady rate by default. Manim turns the whole object at the rate function of
-    its progress, so a `lag_ratio` is kept and staggers nothing."""
+    its progress, so a `lag_ratio` is kept and staggers nothing, and a
+    `reverse_rate_function` is kept and reverses nothing."""
 
     def __init__(self, mobject, angle: float = C.TAU, axis=C.OUT, about_point=None, about_edge=None, run_time=5,
-                 rate_func=linear, *, lag_ratio: float = 0.0, key: str | None = None):
+                 rate_func=linear, **kwargs):
         super().__init__(mobject, angle, axis, about_point, about_edge, run_time=run_time, rate_func=rate_func,
-                         lag_ratio=lag_ratio, key=key, staggered=False)
+                         staggered=False, **kwargs)
         self.about_edge = about_edge
+
+    def _shape(self, t):
+        """Manim's `Rotating` turns by `rate_func(alpha)` itself: its lag and
+        `reverse_rate_function` reach nothing."""
+        return self.rate_func(t)
 
 
 __all__ = ["Rotate", "Rotating"]

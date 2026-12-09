@@ -16,7 +16,6 @@ again later shows whole.
 
 from __future__ import annotations
 
-from palladion.rate import smooth
 from palladion.timeline.animation import Change, _handles_only
 
 from .recorded import Recorded
@@ -31,8 +30,7 @@ class _Fade(Recorded):
     or a mobject (its centre), where no shift is given: the place it fades in from or out
     to; `scale`: the factor of the faded end, about the subject's centre there."""
 
-    def __init__(self, *mobjects, shift=None, target_position=None, scale: float = 1, run_time=1.0, rate_func=smooth,
-                 lag_ratio: float = 0.0, key: str | None = None, fade_in: bool):
+    def __init__(self, *mobjects, shift=None, target_position=None, scale: float = 1, fade_in: bool, **kwargs):
         name = type(self).__name__
         if not mobjects:
             raise TypeError(f"{name} takes at least one mobject")
@@ -43,8 +41,7 @@ class _Fade(Recorded):
             from palladion.mobject import Group
 
             mobject = Group(*mobjects)
-        super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key,
-                         backwards=fade_in)
+        super().__init__(mobject, backwards=fade_in, **kwargs)
         self.fade_in = fade_in
         self.point_target = shift is None and target_position is not None
         self.shift_vector, self.target_position, self.scale_factor = shift, target_position, scale
@@ -84,7 +81,7 @@ class _Fade(Recorded):
         for n, i, count in self._faded():
             if self.fade_in:
                 base = n.base("opacity")
-                tween = (0.0, base, self.rate_func) if count == 1 else None
+                tween = (0.0, base, self.rate_func) if count == 1 and not self.reverse_rate_function else None
                 out.append(Change(n, "opacity", lambda p, cur, base=base, i=i, count=count:
                                   (base * self.alpha(p, i, count),), tween=tween))
             else:
@@ -100,26 +97,18 @@ class FadeIn(_Fade):
     """Puts its subjects on screen and fades them in from nothing, from `shift` behind
     their place (or from `target_position`) and from `scale` times their size."""
 
-    def __init__(self, *mobjects, shift=None, target_position=None, scale: float = 1, run_time=1.0, rate_func=smooth,
-                 lag_ratio: float = 0.0, key: str | None = None):
-        super().__init__(*mobjects, shift=shift, target_position=target_position, scale=scale, run_time=run_time,
-                         rate_func=rate_func, lag_ratio=lag_ratio, key=key, fade_in=True)
-
-    def introduces(self):
-        return self.mobjects
+    def __init__(self, *mobjects, shift=None, target_position=None, scale: float = 1, **kwargs):
+        super().__init__(*mobjects, shift=shift, target_position=target_position, scale=scale, fade_in=True,
+                         introducer=True, **kwargs)
 
 
 class FadeOut(_Fade):
     """Fades its subjects out to nothing, travelling `shift` (or to `target_position`)
     and to `scale` times their size, and takes them off screen."""
 
-    def __init__(self, *mobjects, shift=None, target_position=None, scale: float = 1, run_time=1.0, rate_func=smooth,
-                 lag_ratio: float = 0.0, key: str | None = None):
-        super().__init__(*mobjects, shift=shift, target_position=target_position, scale=scale, run_time=run_time,
-                         rate_func=rate_func, lag_ratio=lag_ratio, key=key, fade_in=False)
-
-    def removes(self):
-        return self.mobjects
+    def __init__(self, *mobjects, shift=None, target_position=None, scale: float = 1, **kwargs):
+        super().__init__(*mobjects, shift=shift, target_position=target_position, scale=scale, fade_in=False,
+                         remover=True, **kwargs)
 
 
 def _times(v, k: float):

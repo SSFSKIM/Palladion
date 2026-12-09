@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import numpy as np
 
-from palladion.rate import smooth
 from palladion.theme import constants as C
 from palladion.timeline.animation import Change
 
@@ -32,13 +31,9 @@ class GrowFromPoint(Recorded):
     """Puts `mobject` on screen and grows it from `point` (a point, or a mobject's
     centre), from `point_color` when one is given."""
 
-    def __init__(self, mobject, point, point_color=None, *, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
-                 key: str | None = None):
-        super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key, backwards=True)
+    def __init__(self, mobject, point, point_color=None, **kwargs):
+        super().__init__(mobject, introducer=True, backwards=True, **kwargs)
         self.point, self.point_color = point, point_color
-
-    def introduces(self):
-        return self.mobjects
 
     def _read_handles(self) -> list:
         from palladion.mobject.handle import Mobject
@@ -67,21 +62,17 @@ class GrowFromPoint(Recorded):
 class GrowFromCenter(GrowFromPoint):
     """Puts `mobject` on screen and grows it from its centre."""
 
-    def __init__(self, mobject, point_color=None, *, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
-                 key: str | None = None):
+    def __init__(self, mobject, point_color=None, **kwargs):
         # Manim's point is the centre, where `scale(0)` leaves the start already.
-        super().__init__(mobject, None, point_color, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio,
-                         key=key)
+        super().__init__(mobject, None, point_color, **kwargs)
 
 
 class GrowFromEdge(GrowFromPoint):
     """Puts `mobject` on screen and grows it from the point of its box toward `edge`."""
 
-    def __init__(self, mobject, edge, point_color=None, *, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
-                 key: str | None = None):
+    def __init__(self, mobject, edge, point_color=None, **kwargs):
         self.edge = edge
-        super().__init__(mobject, None, point_color, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio,
-                         key=key)
+        super().__init__(mobject, None, point_color, **kwargs)
 
     def _start(self, target) -> None:
         target.scale(0, about_edge=self.edge)  # every point at the box's critical point, as Manim's move_to puts it
@@ -91,10 +82,8 @@ class GrowArrow(GrowFromPoint):
     """Puts `arrow` on screen and grows it from its start toward its tip, its stroke
     widening from nothing as Manim's `Arrow.scale(0, scale_tips=True)` leaves it."""
 
-    def __init__(self, arrow, point_color=None, *, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
-                 key: str | None = None):
-        super().__init__(arrow, None, point_color, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio,
-                         key=key)
+    def __init__(self, arrow, point_color=None, **kwargs):
+        super().__init__(arrow, None, point_color, **kwargs)
 
     def _start(self, target) -> None:
         arrow = self.mobjects[0]
@@ -128,9 +117,8 @@ class SpinInFromNothing(GrowFromCenter):
     """Puts `mobject` on screen, growing it from its centre while it turns through
     `angle` (Manim's spiral path), from `point_color` when one is given."""
 
-    def __init__(self, mobject, angle: float = C.PI / 2, point_color=None, *, run_time=1.0, rate_func=smooth,
-                 lag_ratio: float = 0.0, key: str | None = None):
-        super().__init__(mobject, point_color, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
+    def __init__(self, mobject, angle: float = C.PI / 2, point_color=None, **kwargs):
+        super().__init__(mobject, point_color, **kwargs)
         self.angle = angle
 
     def _start(self, target) -> None:

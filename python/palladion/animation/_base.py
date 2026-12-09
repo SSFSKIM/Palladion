@@ -24,7 +24,20 @@ so they mean here what they mean in Manim, with Manim's defaults:
 
 A subclass keeps Manim's own signature (its positional parameters and their defaults,
 and the keywords its Manim class fixes, such as `Write`'s `introducer`, left out) and
-adds `key=`.
+adds `key=`. Where Manim's class takes the rest as `**kwargs` and passes them on, so does
+the subclass, fixing what Manim's fixes by passing it itself: an author who gives a
+keyword Manim's class fixes (`FadeIn(m, introducer=False)`) gets the `TypeError` Manim's
+constructor raises.
+
+A group of the vocabulary whose Manim class passes `**kwargs` to its `AnimationGroup`
+(`Circumscribe`, `Blink`, `Broadcast`) takes the same five through `ManimGroup`: there
+`remover` makes every member take its subject off at the group's end (Manim's
+`clean_up_from_scene` sets each member's `remover`), `suspend_mobject_updating` freezes
+the group's subjects (the compile reads the group's), `name` is kept, and
+`reverse_rate_function` and `introducer` are kept and change nothing, as in Manim (the
+group runs its own rate function on its members' timings, and its `introducer` only
+decides whether a play adds the members' mobjects, which here are on screen by the
+members' own presence).
 
 **Set up at the hand-over, emitted from what was set up.** What a class needs of its
 subjects (the family, the drawn members a lag staggers, the pivot or box it reads as it
@@ -91,4 +104,29 @@ class ManimAnimation(HandOver, Animation):
         return self.mobjects if self.remover else ()
 
 
-__all__ = ["HandOver", "ManimAnimation"]
+_GROUP_KEYWORDS = {"reverse_rate_function": False, "name": None, "remover": False, "suspend_mobject_updating": True,
+                   "introducer": False}
+
+
+class ManimGroup(HandOver):
+    """Manim's base keywords on a group (the module's docstring): mixed in before the
+    timeline's `AnimationGroup` (or `Succession`, `LaggedStart`), whose own keywords
+    pass on."""
+
+    def __init__(self, *animations, **kwargs):
+        own = {k: kwargs.pop(k, v) for k, v in _GROUP_KEYWORDS.items()}
+        super().__init__(*animations, **kwargs)
+        self.reverse_rate_function, self.name = own["reverse_rate_function"], own["name"]
+        self.remover, self.introducer = own["remover"], own["introducer"]
+        self.suspend_mobject_updating = own["suspend_mobject_updating"]
+        if self.remover:  # Manim's `clean_up_from_scene`: each member a remover, at the group's end
+            _all_removers(self.animations)
+
+
+def _all_removers(animations) -> None:
+    for a in animations:
+        a.remover = True
+        _all_removers(getattr(a, "animations", ()))
+
+
+__all__ = ["HandOver", "ManimAnimation", "ManimGroup"]

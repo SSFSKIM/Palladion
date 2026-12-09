@@ -9,18 +9,20 @@ writes no clip. Several subjects are one collection, as Manim's `Group(*mobjects
 
 from __future__ import annotations
 
-from palladion.rate import smooth
-from palladion.timeline.animation import Animation, _handles_only
+from palladion.timeline.animation import _handles_only
+
+from ._base import ManimAnimation
 
 
-class Add(Animation):
-    """Puts `mobjects` on screen at once (or at the start of `run_time`, which it then holds)."""
+class Add(ManimAnimation):
+    """Puts `mobjects` on screen at once (or at the start of `run_time`, which it then holds).
 
-    # Manim's `Add.begin()` is `pass`: it suspends no updater, so what follows an
-    # expression keeps following it while an `Add` with a run time plays.
-    suspend_mobject_updating = False
+    Manim's `Add` takes the base keywords and its `begin`, `finish` and
+    `clean_up_from_scene` do nothing: it suspends no updater (what follows an expression
+    keeps following it while an `Add` with a run time plays) and removes nothing, whatever
+    `suspend_mobject_updating` and `remover` say, and here they change nothing either."""
 
-    def __init__(self, *mobjects, run_time=0.0, rate_func=smooth, lag_ratio: float = 0.0, key: str | None = None):
+    def __init__(self, *mobjects, run_time=0.0, **kwargs):
         if not mobjects:
             raise TypeError("Add takes at least one mobject")
         _handles_only(mobjects, "Add")
@@ -30,10 +32,11 @@ class Add(Animation):
             from palladion.mobject import Group
 
             mobject = Group(*mobjects)
-        super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
+        super().__init__(mobject, run_time=run_time, introducer=True, **kwargs)
+        self.suspend_mobject_updating = False
 
-    def introduces(self):
-        return self.mobjects
+    def removes(self):
+        return ()
 
 
 __all__ = ["Add"]

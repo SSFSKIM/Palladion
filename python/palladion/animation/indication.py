@@ -40,16 +40,16 @@ from palladion.geometry.line import Line
 from palladion.geometry.polygram import Rectangle, RoundedRectangle
 from palladion.mobject import VGroup, as_point
 from palladion.mobject.handle import Mobject, family_nodes
-from palladion.rate import smooth, there_and_back, wiggle
+from palladion.rate import there_and_back, wiggle
 from palladion.theme import constants as C
 from palladion.theme.colors import GREY, PURE_YELLOW
 from palladion.theme.default import current_theme
-from palladion.timeline.animation import Animation, Change, _handles_only
+from palladion.timeline.animation import Change, _handles_only
 from palladion.timeline.composition import AnimationGroup, Succession
 
 from .creation import Create, ShowPartial
 from .fading import FadeIn, FadeOut
-from ._base import HandOver
+from ._base import HandOver, ManimAnimation, ManimGroup
 from .recorded import Recorded
 
 
@@ -104,7 +104,7 @@ def _top_level(node, what: str) -> None:
 
 
 # -- FocusOn ---------------------------------------------------------------------------------
-class FocusOn(HandOver, Animation):
+class FocusOn(ManimAnimation):
     """Shrinks a spotlight onto `focus_point` (a point, or a mobject's centre, followed
     while it plays): a disc of `color` that covers the frame and is clear becomes a dot
     of no size at `opacity`, and leaves the scene.
@@ -113,21 +113,17 @@ class FocusOn(HandOver, Animation):
     before an animation listed after `FocusOn` (or a scene updater) moves the focus, so
     where one does, Manim's dot is one frame behind it."""
 
-    def __init__(self, focus_point, opacity: float = 0.2, color=GREY, run_time=2, *, rate_func=smooth,
-                 lag_ratio: float = 0.0, key: str | None = None):
+    def __init__(self, focus_point, opacity: float = 0.2, color=GREY, run_time=2, **kwargs):
         theme = current_theme()
         dot = Dot(radius=theme.frame_x_radius + theme.frame_y_radius, stroke_width=0, fill_color=color,
-                  fill_opacity=0, key=child_key(key, "dot"))
-        super().__init__(dot, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
+                  fill_opacity=0, key=child_key(kwargs.get("key"), "dot"))
+        super().__init__(dot, run_time=run_time, remover=True, **kwargs)
         if not isinstance(focus_point, Mobject):
             focus_point = as_point(focus_point, "FocusOn.focus_point")
         self.focus_point, self.opacity, self.color = focus_point, opacity, color
 
     def introduces(self):
-        return self.mobjects
-
-    def removes(self):
-        return self.mobjects
+        return self.mobjects  # Manim's play adds the dot, an introducer or not
 
     def _handles(self) -> list:
         return [*self.mobjects, *([self.focus_point] if isinstance(self.focus_point, Mobject) else [])]
@@ -162,9 +158,8 @@ class Indicate(Recorded):
     """Scales `mobject` by `scale_factor` about its centre and turns it `color`, there
     and back (Manim's `Transform` to that copy under `there_and_back`)."""
 
-    def __init__(self, mobject, scale_factor: float = 1.2, color=PURE_YELLOW, rate_func=there_and_back, *,
-                 run_time=1.0, lag_ratio: float = 0.0, key: str | None = None):
-        super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
+    def __init__(self, mobject, scale_factor: float = 1.2, color=PURE_YELLOW, rate_func=there_and_back, **kwargs):
+        super().__init__(mobject, rate_func=rate_func, **kwargs)
         self.scale_factor, self.color = scale_factor, color
 
     def _record(self, target) -> None:
@@ -178,16 +173,9 @@ class ShowPassingFlash(ShowPartial):
     """Shows a sliver `time_width` long of each of `mobject`'s paths travelling from its
     start to its end, puts it on screen for that, and takes it off whole."""
 
-    def __init__(self, mobject, time_width: float = 0.1, *, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
-                 key: str | None = None):
-        super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
+    def __init__(self, mobject, time_width: float = 0.1, **kwargs):
+        super().__init__(mobject, remover=True, introducer=True, **kwargs)
         self.time_width = time_width
-
-    def introduces(self):
-        return self.mobjects
-
-    def removes(self):
-        return self.mobjects
 
     def _bounds(self, a) -> tuple:
         tw = self.time_width
@@ -278,7 +266,7 @@ class Flash(HandOver, AnimationGroup):
 
 
 # -- Wiggle ----------------------------------------------------------------------------------
-class Wiggle(HandOver, Animation):
+class Wiggle(ManimAnimation):
     """Scales `mobject` by up to `scale_value` and back (`there_and_back`) about
     `scale_about_point`, and turns it `n_wiggles` times by up to `rotation_angle` either
     way (`wiggle`) about `rotate_about_point`; a point not given is the centre (for the
@@ -290,9 +278,8 @@ class Wiggle(HandOver, Animation):
     start, scaled with the rest. A single shape, and points given, are Manim's exactly."""
 
     def __init__(self, mobject, scale_value: float = 1.1, rotation_angle: float = 0.01 * C.TAU, n_wiggles: int = 6,
-                 scale_about_point=None, rotate_about_point=None, run_time=2, *, rate_func=smooth,
-                 lag_ratio: float = 0.0, key: str | None = None):
-        super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
+                 scale_about_point=None, rotate_about_point=None, run_time=2, **kwargs):
+        super().__init__(mobject, run_time=run_time, **kwargs)
         self.scale_value, self.rotation_angle, self.n_wiggles = scale_value, rotation_angle, n_wiggles
         self.scale_about_point = None if scale_about_point is None else as_point(scale_about_point, "scale_about_point")
         self.rotate_about_point = None if rotate_about_point is None else as_point(rotate_about_point,
@@ -385,7 +372,7 @@ def _placed(cls: type) -> type:
     return out
 
 
-class Circumscribe(HandOver, Succession):
+class Circumscribe(ManimGroup, Succession):
     """Draws a frame around `mobject` for a moment: a `Rectangle` (`buff` from its box,
     or `(x_buff, y_buff)` along each axis) or a `Circle` (through its box's corners,
     `buff` wider), `color`, `stroke_width`;
@@ -464,10 +451,8 @@ class _SetOpacity(Recorded):
     """Manim's `UpdateFromFunc(mob, lambda m: m.set_opacity(v))` inside `Blink`: the
     opacity of the fill and the stroke set to `v` outright for the whole run."""
 
-    suspend_mobject_updating = False  # UpdateFromFunc's
-
     def __init__(self, mobject, opacity: float, run_time, key: str | None = None):
-        super().__init__(mobject, run_time=run_time, key=key)
+        super().__init__(mobject, run_time=run_time, suspend_mobject_updating=False, key=key)  # UpdateFromFunc's
         self.opacity = opacity
 
     def _record(self, target) -> None:
@@ -480,7 +465,7 @@ class _SetOpacity(Recorded):
         return [Change(c.node, c.prop, c.value, stretches=c.stretches) for c in super().changes()]
 
 
-class Blink(Succession):
+class Blink(ManimGroup, Succession):
     """Shows `mobject` (its fill and stroke at opacity 1) for `time_on` and hides it (at
     0) for `time_off`, `blinks` times, then shows it again unless `hide_at_end`. As in
     Manim, showing sets the opacity outright: a shape with no fill is shown filled. The

@@ -1,0 +1,126 @@
+"""Manim's base keywords on every class of the vocabulary (`_base.py`), against evaluation
+of the built package (`golden.py`): `remover=True` takes the subject off screen at the
+end, and `reverse_rate_function=True` is Manim's `get_sub_alpha` reversed,
+`rate_func(1 - (value - lower))`, so it draws what the same animation draws under the
+rate function `t -> rate_func(1 - t)` (`ShowIncreasingSubsets` and its kin reverse the
+count instead: `1 - rate_func(t)`). Classes for which a keyword means nothing in Manim
+(`Rotating`, `SpiralIn` and the groups for the reversal; `Add` for both) are not here."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from palladion import (Arrow, Blink, CyclicReplace, Create, DrawBorderThenFill, FadeIn, FadeOut, FadeToColor, Flash,
+                       FocusOn, GrowArrow, GrowFromCenter, GrowFromEdge, GrowFromPoint, Indicate, Rotate, Rotating,
+                       ScaleInPlace, ShowIncreasingSubsets, ShowPassingFlash, ShowPassingFlashWithThinningStrokeWidth,
+                       ShowSubmobjectsOneByOne, ShrinkToCenter, SpinInFromNothing, SpiralIn, Square, Swap, Triangle,
+                       Uncreate, VGroup, Wiggle, Write)
+from palladion.rate import rush_into
+from palladion.theme import constants as C
+from palladion.timeline import Scene, Sequential, Wait
+
+from . import golden
+
+FPS, RUN = 30, 0.5
+
+
+def _subjects():
+    a, b = Square(1.0).shift((-2.0, 0.5, 0.0)), Triangle().shift((1.5, -1.0, 0.0))
+    arrow = Arrow((-1.0, -2.0, 0.0), (1.0, -1.5, 0.0))
+    a.node.key, b.node.key, arrow.node.key = "a", "b", "arrow"
+    return {"a": a, "b": b, "g": VGroup(a, b), "arrow": arrow}
+
+
+# name -> (the animation of the subjects `s` with keywords `kw`, the names on screen before it)
+MAKE = {
+    "Create": (lambda s, **kw: Create(s["g"], **kw), ()),
+    "Uncreate": (lambda s, **kw: Uncreate(s["g"], **kw), ("g",)),
+    "DrawBorderThenFill": (lambda s, **kw: DrawBorderThenFill(s["g"], **kw), ()),
+    "Write": (lambda s, **kw: Write(s["g"], **kw), ()),
+    "ShowIncreasingSubsets": (lambda s, **kw: ShowIncreasingSubsets(s["g"], **kw), ("g",)),
+    "ShowSubmobjectsOneByOne": (lambda s, **kw: ShowSubmobjectsOneByOne(s["g"], **kw), ("g",)),
+    "SpiralIn": (lambda s, **kw: SpiralIn(s["g"], **kw), ()),
+    "FadeIn": (lambda s, **kw: FadeIn(s["g"], shift=C.UP, scale=0.5, **kw), ()),
+    "FadeOut": (lambda s, **kw: FadeOut(s["g"], shift=C.UP, scale=0.5, **kw), ("g",)),
+    "GrowFromPoint": (lambda s, **kw: GrowFromPoint(s["g"], (1.0, 1.0, 0.0), **kw), ()),
+    "GrowFromCenter": (lambda s, **kw: GrowFromCenter(s["g"], **kw), ()),
+    "GrowFromEdge": (lambda s, **kw: GrowFromEdge(s["g"], C.LEFT, **kw), ()),
+    "GrowArrow": (lambda s, **kw: GrowArrow(s["arrow"], **kw), ()),
+    "SpinInFromNothing": (lambda s, **kw: SpinInFromNothing(s["g"], **kw), ()),
+    "Rotate": (lambda s, **kw: Rotate(s["g"], 1.0, **kw), ("g",)),
+    "Rotate out of the plane": (lambda s, **kw: Rotate(s["g"], 1.0, axis=C.UP, **kw), ("g",)),
+    "Rotating": (lambda s, **kw: Rotating(s["g"], 1.0, **kw), ("g",)),
+    "FadeToColor": (lambda s, **kw: FadeToColor(s["g"], "#FFFF00", **kw), ("g",)),
+    "ScaleInPlace": (lambda s, **kw: ScaleInPlace(s["g"], 1.5, **kw), ("g",)),
+    "ShrinkToCenter": (lambda s, **kw: ShrinkToCenter(s["g"], **kw), ("g",)),
+    "CyclicReplace": (lambda s, **kw: CyclicReplace(s["a"], s["b"], **kw), ("a", "b")),
+    "Swap": (lambda s, **kw: Swap(s["a"], s["b"], **kw), ("a", "b")),
+    "FocusOn": (lambda s, **kw: FocusOn((1.0, 0.5, 0.0), key="play", **kw), ()),
+    "Indicate": (lambda s, **kw: Indicate(s["g"], **kw), ("g",)),
+    "ShowPassingFlash": (lambda s, **kw: ShowPassingFlash(s["g"], time_width=0.3, **kw), ()),
+    "ShowPassingFlashWithThinningStrokeWidth": (
+        lambda s, **kw: ShowPassingFlashWithThinningStrokeWidth(s["a"], n_segments=3, key="play", **kw), ()),
+    "Wiggle": (lambda s, **kw: Wiggle(s["g"], **kw), ("g",)),
+    "Flash": (lambda s, **kw: Flash((1.0, 0.5, 0.0), key="play", **kw), ()),
+    "Blink": (lambda s, **kw: Blink(s["g"], time_on=0.2, time_off=0.2, **kw), ("g",)),
+}
+
+TIMED = {"Blink"}  # its run time is its members'
+LAGGED = {"Create", "Uncreate", "DrawBorderThenFill", "Write", "FadeIn", "FadeOut", "GrowFromCenter", "Rotate",
+          "FadeToColor", "ScaleInPlace", "Indicate", "ShowPassingFlash", "Wiggle", "Swap"}
+REVERSED_COUNT = {"ShowIncreasingSubsets", "ShowSubmobjectsOneByOne"}
+REVERSIBLE = [n for n in MAKE if n not in ("Rotating", "SpiralIn", "Blink")]
+REMOVABLE = [n for n in MAKE if n not in ("Uncreate", "FadeOut", "FocusOn", "ShowPassingFlash",
+                                          "ShowPassingFlashWithThinningStrokeWidth", "Flash")]
+
+
+def _evaluated(name: str, pld_ir, tmp_path, tag: str, **kw):
+    make, before = MAKE[name]
+    s = _subjects()
+    if name not in TIMED:
+        kw.setdefault("run_time", RUN)
+    if name in LAGGED:
+        kw.setdefault("lag_ratio", 0.3)
+    anim = make(s, **kw)
+    anim.key = "play"
+    scene = Scene(fps=FPS)
+    scene.add(*[s[n] for n in before])
+    scene.timeline = Sequential(Wait(1 / FPS), anim, Wait(1 / FPS))
+    return golden.Evaluated(pld_ir, scene, tmp_path, tag)
+
+
+@pytest.mark.parametrize("name", REVERSIBLE)
+def test_a_reversed_rate_function_is_the_rate_function_run_backwards(name, pld_ir, tmp_path) -> None:
+    f = rush_into
+    backwards = (lambda t: 1 - f(t)) if name in REVERSED_COUNT else (lambda t: f(1 - t))
+    got = _evaluated(name, pld_ir, tmp_path, "reversed", reverse_rate_function=True, rate_func=f)
+    want = _evaluated(name, pld_ir, tmp_path, "backwards", reverse_rate_function=False, rate_func=backwards)
+    assert got.ids.keys() == want.ids.keys() and got.spans["play"] == want.spans["play"]
+    moved = False
+    for key in got.ids:
+        if key == "play" or "geometry" not in got.node(key, 0):
+            continue
+        for k in range(len(got.frames)):
+            assert got.visible(key, k) == want.visible(key, k), f"{key}, frame {k}: on screen"
+            if got.visible(key, k):
+                np.testing.assert_allclose(got.points(key, k), want.points(key, k), rtol=0, atol=golden.TOL,
+                                           err_msg=f"{key}, frame {k}")
+                np.testing.assert_allclose(got.style(key, k), want.style(key, k), rtol=0, atol=golden.TOL,
+                                           err_msg=f"{key}, frame {k}: paint")
+            if got.visible(key, k) and got.visible(key, 1):
+                p, q = got.points(key, k), got.points(key, 1)
+                moved = moved or p.shape != q.shape or not np.allclose(p, q) \
+                    or not np.allclose(got.style(key, k), got.style(key, 1))
+    assert moved, "nothing changes: the comparison is vacuous"
+
+
+@pytest.mark.parametrize("name", REMOVABLE)
+def test_a_remover_takes_its_subject_off_at_the_end(name, pld_ir, tmp_path) -> None:
+    key = "arrow" if name == "GrowArrow" else "a"
+    kept = _evaluated(name, pld_ir, tmp_path, "kept")
+    removed = _evaluated(name, pld_ir, tmp_path, "removed", remover=True)
+    start, end = removed.spans["play"]
+    assert kept.spans["play"] == (start, end)
+    assert removed.visible(key, end - 1) and kept.visible(key, end - 1)
+    assert not removed.visible(key, end) and kept.visible(key, end)
