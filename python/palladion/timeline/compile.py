@@ -167,6 +167,7 @@ class Compiler(PresenceMixin):
         self.present = self._present_now()
         self.leaves: list = []  # (animation, interval) whose emit writes its clips
         self.remapped: list = []  # a Succession's members under a rate function other than linear
+        self.member_clips: list = []  # (member, its own interval): a lagged group's member that writes its own clips
         self.item_of: dict[int, Item] = {}  # core interval id -> the item it is
         iv = self.item(root)
         if root._at is not None:
@@ -174,6 +175,7 @@ class Compiler(PresenceMixin):
         self.core.timeline = iv
         self.pins()
         self._check_member_targets()
+        self._assign_during()
         self._hooks("_plan")
         self.emit_leaves()
         self._check_stretches()
@@ -217,8 +219,8 @@ class Compiler(PresenceMixin):
             iv = self.narration(item)
         elif isinstance(item, Succession):
             iv = self.succession(item)
-        elif isinstance(item, AnimationGroup) and item._successions():
-            iv = self.lagged_with_successions(item)
+        elif isinstance(item, AnimationGroup) and item._branches():
+            iv = self.lagged_with_branches(item)
         elif isinstance(item, Animation):
             iv = self.leaf(item)
         else:
@@ -282,7 +284,7 @@ class Compiler(PresenceMixin):
             # its own leaf where its boundaries are its own run time, compared as the emitter writes it
             own = exact and T.to_flicks(g.timings[k][1]) - T.to_flicks(g.timings[k][0]) == frames * f \
                 and T.to_flicks(g.timings[k][0]) == bounds[k] * f
-            if isinstance(a, (Succession, AnimationGroup)) and (isinstance(a, Succession) or a._successions()):
+            if isinstance(a, (Succession, AnimationGroup)) and (isinstance(a, Succession) or a._branches()):
                 if not own:
                     raise NotImplementedError("a group with intervals of its own inside a Succession that rescales "
                                               "or remaps time, or whose members are not whole frames, is left to "
@@ -290,7 +292,7 @@ class Compiler(PresenceMixin):
                                               "a Sequential, or give it a linear rate and its members' run time")
                 parts.append(self.item(a))
                 continue
-            if not own and not a._groupable():
+            if not own and (not a._groupable() or a._own_clips()):
                 raise TypeError(f"{type(a).__name__} in a Succession that maps its members' time (a rate function "
                                 "other than linear, a run time of its own, or members that are not whole frames): "
                                 "its motion is not a value of its progress, so the group's clock cannot be applied: "
@@ -305,25 +307,36 @@ class Compiler(PresenceMixin):
             parts.append(ivk)
         return self.core.seq(*parts, label=g.key or "Succession", site=g.site)
 
-    def lagged_with_successions(self, g: AnimationGroup) -> T.Interval:
-        """A lagged group with `Succession` members: the others as one leaf, each
-        `Succession` a `Sequential` from its offset, rounded to a frame."""
+    def lagged_with_branches(self, g: AnimationGroup) -> T.Interval:
+        """A lagged group with members on intervals of their own (`_branches`): the
+        group's composed changes as one leaf, each `Succession` a `Sequential` from its
+        offset, rounded to a frame, and each member that writes clips of its own a beat of
+        its length from its offset (its `_clips` written there, its changes still composed
+        into the group's clip)."""
         if not g._linear() or Fraction(g.run_time) != Fraction(g.max_end_time):
-            raise NotImplementedError(f"{type(g).__name__} with a Succession among its members and a rate function "
-                                      "other than linear, or a run time other than its members', is left to Manim's "
-                                      "frame sampling, which V5 registers: give the group a linear rate and its "
-                                      "members' run time, or write it as a Parallel of Sequentials")
+            raise NotImplementedError(f"{type(g).__name__} with a Succession, or a member that writes clips of its "
+                                      "own, among its members and a rate function other than linear, or a run time "
+                                      "other than its members', is left to Manim's frame sampling, which V5 "
+                                      "registers: give the group a linear rate and its members' run time, or write "
+                                      "it as a Parallel of Sequentials")
         iv = self.beat(g)
         self.leaves.append((g, iv))
         branches = [iv]
         M = float(g.max_end_time)
         R = _seconds_of(g.run_time)
         f = self.core.frame
-        for a, start in g._successions():
+        for a, start in g._branches():
             offset = float(start) / M * R if M else 0.0
             flicks = T.to_flicks(offset)
             wait = self.core.beat(T.Flicks((2 * flicks + f) // (2 * f) * f), label="lag", site=a.site)
-            branches.append(self.core.seq(wait, self.item(a), label="lagged Succession", site=a.site))
+            if isinstance(a, Succession):
+                branches.append(self.core.seq(wait, self.item(a), label="lagged Succession", site=a.site))
+                continue
+            ivm = self.beat(a)
+            self.intervals[id(a)] = ivm
+            self.item_of[id(ivm)] = a
+            self.member_clips.append((a, ivm))
+            branches.append(self.core.seq(wait, ivm, label="lagged member", site=a.site))
         return self.core.par(*branches, label=g.key or type(g).__name__, site=g.site)
 
     # -- anchors -------------------------------------------------------------------------
@@ -622,6 +635,35 @@ class Compiler(PresenceMixin):
         self._clip_written(node, prop, (), None)  # where a spring settles is the build's
         return clip
 
+    def warp(self, node: Node, fn, *, during, **kw):
+        """A warp of `node`'s geometry (`fn(p, x, y) -> (x', y')`, the core's `warp`) for
+        the animation being compiled, at its author's line: recorded as `tween` and
+        `spring` record theirs, released where it suspends followed geometry, nothing
+        written over an interval of no frames. A node with no geometry is refused, naming
+        the animation."""
+        if not hasattr(node, "warp"):
+            raise TypeError(f"{type(self.current).__name__}: a {node.type_name} node has no geometry to warp")
+        self._touch(node)
+        self._wrote(node, "geometry")
+        release = self.released(node, "geometry", during)
+        if release is None:
+            return None
+        clip = self._exprs(node.warp(fn, during=during, release=release, site=self.current.site, **kw))
+        self._clip_written(node, "geometry", (), None)
+        return clip
+
+    def _assign_during(self) -> None:
+        """Each animation's own interval (`Animation.during`), before any is asked anything."""
+        for it in self.items:
+            if isinstance(it, Animation):
+                it.during = None
+        for a, iv in self.leaves:
+            a.during = iv
+        for *_, a, iv in self.remapped:
+            a.during = iv
+        for a, iv in self.member_clips:
+            a.during = iv
+
     def _clip_written(self, node: Node, prop: str, by: tuple, end) -> None:
         """Records a clip written on `node.prop` for `held`: the leaf it is written over,
         its authors, and `end(current) -> components` (None where its end is not known at
@@ -903,6 +945,9 @@ class Compiler(PresenceMixin):
                 self.change(Change(c.node, c.prop, g.member_value(k, span, c), finish=_finish_of(c),
                                    stretches=c.stretches, from_scene=c.from_scene, chain=c.chain,
                                    deepens=c.deepens, by=c.by), iv)
+        for a, iv in self.member_clips:  # a lagged group's member, on its own interval
+            self.current = a
+            a._clips(self, iv)
         self.current = None
 
 

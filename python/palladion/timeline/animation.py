@@ -28,9 +28,13 @@ things, both about handles and nodes, never about time:
   so a lone leaf writes the clip the engine has the longest.
 
 The compile (`compile.py`) turns a lone leaf's changes into clips over its interval and
-a lagged group's into one clip per node and property over the group's (AD5, AD7). An
-animation whose motion is not a value of progress (a spring, baked at build) overrides
-`emit(compiler, interval)` instead, and cannot be a member of a lagged group.
+a lagged group's into one clip per node and property over the group's (AD5, AD7). A clip
+that is not a value of a property (a warp of a path's geometry, `compiler.warp`) is
+written by `_clips(compiler, interval)` over the animation's own interval, a lagged
+group's member included: the compile gives such a member an interval of its own at its
+lag (`during`). An animation whose whole motion is not a value of progress (a spring,
+baked at build) overrides `emit(compiler, interval)` instead, and cannot be a member of a
+lagged group.
 """
 
 from __future__ import annotations
@@ -215,6 +219,12 @@ class Animation(Item):
     # solve, relative to other leaves.
     weight = 1.0
 
+    # The interval this animation's own progress runs over, assigned by the compile before
+    # any `_plan`, `changes()` or `emit`: a leaf's, a Succession member's, and a lagged
+    # group's member's that writes clips of its own (`_clips`). None for a member whose
+    # changes are composed into its group's one clip (its progress is the group's, mapped).
+    during = None
+
     # Manim's: while it plays, the properties of its subjects' families that follow an
     # expression stop following it (an AnimationGroup: for the whole group). False where
     # Manim's class sets it so (UpdateFromFunc, ChangingDecimal, MoveAlongPath, ...): such
@@ -345,12 +355,25 @@ class Animation(Item):
         each lagged group and each of its members, in authored order. Does nothing by
         default."""
 
+    def _clips(self, compiler, interval) -> None:
+        """Writes this animation's clips that are not changes of a property (a warp:
+        `compiler.warp(node, fn, during=interval)`) over `interval`, its own, on which its
+        linear progress runs from 0 to 1. The base `emit` calls it after the changes; for
+        a member of a lagged group the compile calls it on the member's own interval,
+        placed at its lag, which needs the group (and any group holding it) linear and
+        its run time its members' (else refused). Writes nothing by default."""
+
+    def _own_clips(self) -> bool:
+        """Whether this animation writes clips of its own (`_clips` is overridden)."""
+        return type(self)._clips is not Animation._clips
+
     def emit(self, compiler, interval) -> None:
         """Writes this animation's clips over `interval` (a core interval): by default
         its changes, a tween where one is, else a clip of progress and of the state at
-        the start (AD7)."""
+        the start (AD7), then its own clips (`_clips`)."""
         for c in self.changes():
             compiler.change(c, interval)
+        self._clips(compiler, interval)
 
     def _handles(self) -> list:
         return list(self.mobjects)

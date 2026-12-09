@@ -115,21 +115,23 @@ class AnimationGroup(Animation):
     def _groupable(self) -> bool:
         return all(a._groupable() for a in self.animations if not isinstance(a, Succession))
 
-    def _successions(self) -> list:
-        """Every `Succession` this group plays, through nested lagged groups, with its start
-        in this group's own time: `(succession, offset)`. A `Succession` makes intervals of
-        its own, which the compile places; nothing here may drop one."""
+    def _branches(self) -> list:
+        """Every member this group plays on an interval of its own, through nested lagged
+        groups, with its start in this group's own time: `(member, offset)`. A
+        `Succession` makes intervals of its own, and a member that writes clips of its own
+        (`Animation._clips`, a warp) writes them on its own interval; the compile places
+        both at their lag. Nothing here may drop one."""
         out = []
         for (start, _), a in zip(self.timings, self.animations, strict=True):
-            if isinstance(a, Succession):
+            if isinstance(a, Succession) or (a._own_clips() and not isinstance(a, AnimationGroup)):
                 out.append((a, start))
             elif isinstance(a, AnimationGroup):
-                inner = a._successions()
+                inner = a._branches()
                 if inner and (not a._linear() or _exact(a.run_time) != a.max_end_time):
-                    raise NotImplementedError(f"a Succession inside a {type(a).__name__} whose rate function is not "
-                                              "linear, or whose run time is not its members', is left to Manim's "
-                                              "frame sampling, which V5 registers: give that group a linear rate and "
-                                              "its members' run time")
+                    raise NotImplementedError(f"a Succession, or a member that writes clips of its own, inside a "
+                                              f"{type(a).__name__} whose rate function is not linear, or whose run "
+                                              "time is not its members', is left to Manim's frame sampling, which V5 "
+                                              "registers: give that group a linear rate and its members' run time")
                 out.extend((x, start + o) for x, o in inner)
         return out
 

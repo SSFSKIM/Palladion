@@ -161,3 +161,90 @@ def test_writers_are_a_groups_members_and_held_is_none_where_unknown() -> None:
     s.timeline = TL.Sequential(TrimTo(a, 0.5, seen))
     s.to_wire()
     assert seen[0.5] is None
+
+
+# -- a clip that is not a Change: `Compiler.warp`, `Animation._clips`, `Animation.during` --------
+class Bend(Animation):
+    """Warps its subject's path by `x + k·p·y` over its own interval, through the compiler,
+    and records the interval it was given before its changes were asked for."""
+
+    def __init__(self, mob, k: float = 1.0, **kw):
+        super().__init__(mob, rate_func=linear, **kw)
+        self.k = k
+
+    def changes(self):
+        self.seen_during = self.during
+        return []
+
+    def _clips(self, compiler, interval) -> None:
+        self.wrote_on = interval
+        compiler.warp(self.mobject.node, lambda p, x, y: (x + self.k * p * y, y), during=interval)
+
+
+def _labels_of_warps(model, key: str) -> list:
+    from palladion.ir import schema_fb as fb
+
+    return [model.labels[c.interval] for c in model.clips(model.node(key), fb.PropertyId.Geometry)]
+
+
+def test_warp_writes_a_geometry_clip_for_the_animation_being_compiled() -> None:
+    from .wiremodel import Model
+
+    a = path("a")
+    s = TL.Scene(fps=30)
+    s.add(a)
+    bend = Bend(a, key="bend")
+    s.timeline = TL.Sequential(bend)
+    model = Model(s.to_wire())
+    assert _labels_of_warps(model, "a") == ["bend"]
+    assert bend.seen_during is bend.wrote_on  # assigned before changes() was asked for
+    t = M.Mobject(Tracker(key="t"))
+    s = TL.Scene(fps=30)
+    s.add(t)
+    s.timeline = TL.Sequential(Bend(t))
+    with pytest.raises(TypeError, match="Bend.*no geometry to warp"):
+        s.to_wire()
+
+
+def test_members_of_a_lagged_group_each_warp_on_their_own_interval() -> None:
+    from .wiremodel import Model
+
+    a, b = path("a"), path("b")
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    wa, wb = Bend(a, key="wa"), Bend(b, key="wb")
+    s.timeline = TL.LaggedStart(wa, wb, lag_ratio=0.5, key="g")
+    model = Model(s.to_wire())
+    assert _labels_of_warps(model, "a") == ["wa"] and _labels_of_warps(model, "b") == ["wb"]
+    assert wa.seen_during is wa.wrote_on and wb.seen_during is wb.wrote_on
+
+
+class Dim(Animation):
+    """Writes its subject's opacity through the compiler on its own interval (a clip of its
+    own the engine evaluates today, where a warp is not yet)."""
+
+    def _clips(self, compiler, interval) -> None:
+        compiler.tween(self.mobject.node, "opacity", to=(0.5,), during=interval)
+
+
+def test_a_members_own_interval_is_placed_at_its_lag(pld_ir) -> None:
+    from .test_timeline import by_label
+
+    a, b = path("a"), path("b")
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(TL.Wait(1), TL.LaggedStart(Dim(a, key="da"), Dim(b, key="db"), lag_ratio=0.5,
+                                                          key="g"))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    spans = by_label(pld_ir.spans())
+    assert spans["g"] == (30, 75) and spans["da"] == (30, 60) and spans["db"] == (45, 75)
+
+
+def test_a_member_that_warps_is_refused_where_the_group_remaps_its_time() -> None:
+    a, b = path("a"), path("b")
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.LaggedStart(Bend(a), Bend(b), lag_ratio=0.5, rate_func=lambda t: t * t)
+    with pytest.raises(NotImplementedError, match="linear rate"):
+        s.to_wire()

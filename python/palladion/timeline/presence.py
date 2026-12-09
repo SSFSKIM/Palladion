@@ -589,7 +589,7 @@ def _own_presence(g: AnimationGroup) -> frozenset:
 
 def _is_group(item: Item) -> bool:
     return isinstance(item, (Sequential, Parallel, Succession)) or (
-        isinstance(item, AnimationGroup) and bool(item._successions()))
+        isinstance(item, AnimationGroup) and bool(item._branches()))
 
 
 def _authored_visible(node: Node):
