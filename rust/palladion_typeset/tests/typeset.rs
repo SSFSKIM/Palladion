@@ -2361,8 +2361,8 @@ fn a_stretched_item_in_a_row_is_measured_with_the_padding_it_is_laid_out_with() 
 #[test]
 fn a_min_content_height_leaves_a_wrapping_column_on_one_line() {
     // a grid item whose width is max-content and height min-content: Chromium keeps the
-    // unbounded wrapping column inside on one line, 3 em wide and 8 tall (breaking a line per
-    // item, as flexbox's min-content main size of a multi-line container reads, gave 6)
+    // unbounded wrapping column inside on one line, 3 em wide and 8 tall (taffy approximated a
+    // multi-line container's min-content main size, §9.9.1, with a line per item, and gave 6)
     let b = layout(vec![
         LayoutNode { parent: None, style: "display: grid", ..Default::default() },
         LayoutNode { parent: Some(0), style: "display: flex; flex-direction: column; width: max-content; height: min-content", ..Default::default() },

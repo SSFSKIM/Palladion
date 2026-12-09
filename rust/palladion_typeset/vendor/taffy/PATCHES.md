@@ -99,10 +99,12 @@ Each change is marked `Palladion:` in the source.
 - **`src/compute/flexbox.rs`, `collect_flex_lines`, `collect_balanced_flex_lines` and
   `determine_container_main_size`: a multi-line column under a min-content height broke a
   line before every item.** This is Chromium compatibility, not a reading of the
-  specification: css-flexbox-1 §9.9.1 gives a multi-line container's min-content main size
-  as its largest item's contribution, which is what taffy computed, but Chromium lays an
-  unbounded wrapping column out on the lines it has under an indefinite height whatever
-  intrinsic height it is measured under. taffy hands a min-content height to a column
+  specification. css-flexbox-1 §9.9.1 gives a multi-line container's min-content main size
+  as the largest of its items' min-content contributions, clamped by their min and max
+  sizes. taffy approximated that by collecting a line before every item, which is a line
+  break no rule of §9.3 asks for, and its unclamped flex bases. Chromium lays an unbounded
+  wrapping column out on the lines it has under an indefinite height, whatever intrinsic
+  height it is measured under. taffy hands a min-content height to a column
   wherever it measures one intrinsically: a grid's auto track, an item's automatic minimum
   height (css-flexbox-1 §4.5), a block's width probe, and `height: min-content`. The column
   then came out as wide as one line per item and as tall as one item, while its own layout
@@ -129,6 +131,20 @@ Each change is marked `Palladion:` in the source.
   holds that wrapping column is 3 × 8, not 6 × 4; a wrapping column with `height: 6em` in a
   3 × 3 column shrinks to 4 with two lines; a wrapping column grown from basis 0 holding two
   items with `flex-basis: 8em; max-height: 4em` is 8 tall, not 16.
+
+  Known differences from Chromium that this change introduced. Each is in a shape only the C
+  interface can state (the daemon's layout stage writes no `aspect-ratio`, keyword basis or
+  `flex-wrap: balance`), and each is logged on the repository's tech-debt issue:
+  - A wrapping item with `width: 8em; aspect-ratio: 1` and two 5-em-tall children, in a
+    2-em-tall column, shrinks to 5 em, where Chromium keeps it 8. Its measurement returns
+    the longest line, so the transferred size acts as a cap rather than a floor
+    (css-flexbox-1 §4.5).
+  - A wrapping item with `height: 6em; flex-basis: min-content` and two 4-em-tall children,
+    in an auto-height column, is measured at 4 em as in Chromium, but is laid out on one
+    line, so its children shrink to 2 em each and stack.
+  - With the `flexbox_balance` feature, a two-line balanced column whose middle item has a
+    negative margin is measured shorter than in Chromium (5 em against 6). The feature is
+    not enabled in this build.
 
 - **`src/compute/block.rs`, `determine_content_based_container_width`: a block with no width
   measured its children's widths under a min-content height.** A block's height in flow is
