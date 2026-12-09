@@ -40,7 +40,7 @@ struct Dual {
 /// log 2^-21 absolute + 3 ulp; division and sqrt 3 ulp), extended to every op.
 ///
 /// The operands' propagated errors are also what finds a threshold or pole within
-/// reach of the f32 evaluation. A threshold (floor, ceil, a comparison, abs's sign,
+/// reach of the f32 evaluation. A threshold (floor, ceil, mod, a comparison, abs's sign,
 /// min's and max's choice, a select's branch, atan2's cut) widens the bound by the
 /// jump the other side gives. A pole or a domain edge (division by a denominator
 /// that may reach zero, log, sqrt, pow, asin, acos and tan at theirs, atan2 at the
@@ -55,7 +55,7 @@ struct Err {
 /// An enclosure of every value the f64 evaluator produces over a box of inputs.
 /// `lo`..`hi` holds the non-NaN values; an empty interval (`empty()`) has none.
 /// The marks are conservative: `may_jump` says the function may be discontinuous
-/// over the box (floor, ceil, tan, division, atan2's cut, pow's pole and undecided
+/// over the box (floor, ceil, mod, tan, division, atan2's cut, pow's pole and undecided
 /// comparisons set it; plot breaking and lint's swept bounds read it), and
 /// `may_be_nan` that some point of the box may evaluate to NaN. A Bool is 0 or 1.
 struct Interval {
@@ -97,7 +97,16 @@ struct OpContext {
 /// threshold where the side flips (relative: S5's margin). Sides: Abs 1 negates
 /// (natural where the sign bit is set);
 /// Floor 1 = nearbyint(x), 0 = nearbyint(x) - 1; Ceil 0 = nearbyint(x),
-/// 1 = nearbyint(x) + 1; Min and Max 1 = the first operand; Lt, Le, Eq 1 = true.
+/// 1 = nearbyint(x) + 1; Min and Max 1 = the first operand; Lt, Le, Eq 1 = true;
+/// Mod 1 = the value nearer zero, past the nearest multiple of the divisor, 0 = the
+/// value a period from it.
+///
+/// Mod's CPU value is fmod(a, b), exact where a and b share a sign; where fmod is nonzero
+/// with b's opposite sign, fmod + b, rounded once (so it can equal b: -1e-20 mod 1 is 1);
+/// a zero result takes b's sign; NaN for b = 0 or an infinite a (expr_ops.cpp). K8's
+/// f32 forms are not exact: they compute b's multiple from floor(a / b), within
+/// ea + k eb + u (2|a| + (3k + 1)|b|) (k a bound on the quotient), one period more near a
+/// multiple, and with no finite bound past a quotient of 2^22 (the row's f32 rule).
 struct Decision {
   int side = 0;
   double margin = 0;

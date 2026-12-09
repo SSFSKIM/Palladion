@@ -872,6 +872,179 @@ Err b_step(const Dual* x, const Err* e, const Dual&, const OpContext&) {
   return o;
 }
 
+// Mod: Python's % on floats, which is NumPy's np.mod (CPython's float_rem, NumPy's
+// npy_divmod): C's fmod, which is exact (the remainder of the truncated quotient, always
+// representable), then the divisor added where the remainder's sign is not the
+// divisor's, a sum rounded once that can equal the divisor (-1e-20 mod 1 is 1); a zero
+// result takes the divisor's sign. A zero divisor gives fmod's NaN, as
+// NumPy does (Python raises); an infinite divisor gives the dividend, or the divisor
+// where their signs differ; an infinite dividend gives NaN.
+//
+// What V6 (the digits of a number that follows a value) relies on: for finite a >= 0 and
+// a positive b, both integer-valued below 2^53, the result is the exact remainder in
+// [0, b), as fmod's: the sign step never runs there. This is never computed as
+// a - b * floor(a / b) in floating point, which rounds where the quotient is large
+// (op_table_test's grid holds operands where that form gives another answer).
+double mod_natural(double a, double b) {
+  double m = std::fmod(a, b);
+  if (m != 0) {
+    if ((b < 0) != (m < 0)) m += b;
+  } else {
+    m = std::copysign(0.0, b);
+  }
+  return m;
+}
+/// Mod's sides at a point: 1 is the value nearer zero (just past the nearest multiple of
+/// b), 0 the value a period from it (just before that multiple). The margin is the
+/// distance to the multiple relative to the operands, as Floor's is in the quotient.
+Decision c_mod(const double* x) {
+  const double a = x[0], b = x[1], near = std::fabs(mod_natural(a, b)), far = std::fabs(b) - near;
+  const double scale = std::max(std::fabs(a), std::fabs(b));
+  const double margin = std::min(near, far) / scale;
+  return {near <= far ? 1 : 0, std::isnan(margin) ? kInf : margin};
+}
+// A forced side that is the natural one gives the natural value bit for bit. The other
+// side is formed from fmod's exact value with one rounding, fmod + j b, j the natural
+// branch's moved by one (never by undoing the natural value's rounded sum: -1 mod 1e20
+// is 1e20, and its other side is -1).
+double v_mod(const double* x, const OpContext& n) {
+  const double a = x[0], b = x[1], r = mod_natural(a, b);
+  if (n.side < 0 || n.side == c_mod(x).side) return r;
+  const double m = std::fmod(a, b);
+  const int j = (m != 0 && (b < 0) != (m < 0) ? 1 : 0) + (n.side == 1 ? -1 : 1);
+  return j == 0 ? m : j == 2 ? std::fma(2.0, b, m) : m + j * b;  // 2 b may overflow where the sum does not
+}
+/// The floor Q of the real quotient a / b, for finite a and finite nonzero b whose rounded
+/// quotient is below 2^53 in magnitude (false otherwise), exactly. fl(a / b) is within
+/// one of the real quotient there, so Q is floor(fl(a / b)) or a neighbour, and the one
+/// whose remainder a - Q b, formed with one rounding by fma, lies in b's half-open period
+/// ([0, b) for b > 0): a wrong neighbour's exact remainder lies a period away and rounds
+/// no nearer, except that a remainder just inside the period may round onto b itself,
+/// which is a wrong neighbour's exactly when a is a multiple of b (fmod is zero).
+bool floor_quotient(double a, double b, double& q) {
+  if (!std::isfinite(a) || !std::isfinite(b) || b == 0) return false;
+  const double f = a / b;
+  if (!(std::fabs(f) < 0x1p53)) return false;
+  const double k0 = std::floor(f);
+  const bool multiple = std::fmod(a, b) == 0;
+  for (double k : {k0, k0 - 1, k0 + 1}) {
+    const double rem = std::fma(-k, b, a);
+    const bool inside = b > 0 ? rem >= 0 && (rem < b || (rem == b && !multiple))
+                              : rem <= 0 && (rem > b || (rem == b && !multiple));
+    if (inside) {
+      q = k;
+      return true;
+    }
+  }
+  return false;  // not reached: one neighbour's remainder is inside
+}
+/// The floors of the real quotients over a box, from its corners (a / b is monotone in
+/// each operand where b keeps one sign, and so is its floor), when each is known.
+bool quotient_floors(const Interval& a, const Interval& b, double& lo, double& hi) {
+  if (a.empty() || b.empty() || contains_zero(b)) return false;
+  lo = kInf, hi = -kInf;
+  for (double p : {a.lo, a.hi})
+    for (double s : {b.lo, b.hi}) {
+      double q;
+      if (!floor_quotient(p, s, q)) return false;
+      lo = std::min(lo, q), hi = std::max(hi, q);
+    }
+  return true;
+}
+/// r = a - k b with k the floor of the quotient, moved by one for a forced side:
+/// r' = a' - k b'.
+Dual d_mod(const Dual* x, const OpContext& n) {
+  const double a = x[0].v, b = x[1].v, xv[2] = {a, b};
+  Dual o;
+  o.v = v_mod(xv, n);
+  double k;
+  if (std::isinf(b) && std::isfinite(a)) {
+    k = mod_natural(a, b) == a ? 0.0 : -1.0;
+  } else if (!floor_quotient(a, b, k)) {
+    // A quotient past 2^53 (or a NaN): k b' as (a - r) (b' / b), which neither forms k,
+    // whose last unit is beside the point there, nor overflows where k would.
+    for (int i = 0; i < kTangents; ++i) {
+      if (x[1].d[i] == 0) continue;
+      double kb = (a - o.v) * (x[1].d[i] / b);
+      if (!std::isfinite(kb)) kb = ((a - o.v) / b) * x[1].d[i];  // b' / b alone left f64's range
+      o.d[i] = x[0].d[i] - kb;
+    }
+    return o;
+  }
+  if (n.side >= 0 && n.side != c_mod(xv).side) k += n.side == 1 ? 1 : -1;
+  for (int i = 0; i < kTangents; ++i) o.d[i] = x[0].d[i] - tmul(k, x[1].d[i]);
+  return o;
+}
+/// Exact (the hull of the corner values) on a box where the quotient's floor k is one
+/// integer, where Mod is a - k b rounded once, monotone in each operand; the hull of a
+/// period, marked may_jump, where the dividend may cross a multiple of the divisor
+/// (b included: fmod + b may round to b).
+Interval i_mod(const Interval* x, const OpContext&) {
+  const Interval &a = x[0], &b = x[1];
+  if (a.empty() || b.empty()) return inherit(Interval::nan(), {a, b});
+  auto f = [](double p, double q) { return mod_natural(p, q); };
+  if (a.is_point() && b.is_point()) return inherit(eval2(f, {a.lo}, {b.lo}), {a, b});
+  double k0, k1;
+  if (quotient_floors(a, b, k0, k1) && k0 == k1) return inherit(eval2(f, {a.lo, a.hi}, {b.lo, b.hi}), {a, b});
+  if (b.is_point() && std::isinf(b.lo) && std::isfinite(a.lo) && std::isfinite(a.hi)) {
+    // An infinite divisor: the dividend where its sign is the divisor's (a zero's
+    // included), the divisor itself where it is not.
+    const bool pos = b.lo > 0;
+    if (pos ? a.lo >= 0 : a.hi <= 0) return inherit(Interval::of(a.lo, a.hi), {a, b});
+    if (pos ? a.hi < 0 : a.lo > 0) return inherit(Interval::point(b.lo), {a, b});
+    Interval r = pos ? Interval::of(0.0, kInf) : Interval::of(-kInf, 0.0);
+    r.may_jump = true;
+    return inherit(r, {a, b});
+  }
+  // A period of each sign the divisor takes: [0, b] for b > 0, [b, 0] for b < 0;
+  // infinite ends included (b = inf with a < 0 gives inf).
+  Interval r{kInf, -kInf, true, false};
+  if (b.hi > 0) r.lo = 0, r.hi = b.hi;
+  if (b.lo < 0) r.lo = b.lo, r.hi = std::max(r.hi, 0.0);
+  if (r.lo > r.hi) return inherit(Interval::nan(), {a, b});  // b is zero: NaN only
+  r.may_be_nan = contains_zero(b) || contains_inf(a);  // fmod by zero, fmod of an infinity
+  return inherit(r, {a, b});
+}
+/// K8's kernels compute Mod in f32 as q = floor(a / b), p = a - b q (a itself where b is
+/// infinite), b added to p where p's sign is not b's, a zero given b's sign; the tangent
+/// is a' - k b' with k = q, less 1 where b was added. Over the operands' reach the
+/// remainder moves by ea + |k| eb with the quotient fixed (|k| at most
+/// K = (|a| + ea) / (|b| - eb) + 1), and the kernel's own roundings (the product, the
+/// difference, the sum; the quotient's only chooses k) add at most
+/// u (2 |a| + (3K + 1) |b|). Where a multiple of b is within that reach or within the
+/// quotient's rounding (u |a|), f32 may take another k: as many periods more as that
+/// reach spans, plus one, each moving the value by |b| + eb and the tangent by
+/// |b'| + eb'. A divisor that may reach zero (the NaN) or is not finite, a non-finite
+/// dividend, a quotient past 2^22 (f32 then keeps too few bits for the remainder) and a
+/// product b q or k b' past f32's range have no finite bound.
+Err b_mod(const Dual* x, const Err* e, const Dual& r, const OpContext& n) {
+  const Dual &A = x[0], &B = x[1];
+  const Err &EA = e[0], &EB = e[1];
+  if (!std::isfinite(A.v) || !std::isfinite(B.v) || EB.v >= std::fabs(B.v)) return unbounded();
+  const double ma = std::fabs(A.v) + EA.v, mb = std::fabs(B.v) + EB.v, lb = std::fabs(B.v) - EB.v;
+  const double k = ma / lb + 1;  // at least |the quotient's floor| over the reach
+  constexpr double kF32Max = 0x1.fffffep127;
+  if (k >= 0x1p22 || ma + (k + 1) * mb > kF32Max) return unbounded();
+  for (int i = 0; i < kTangents; ++i)
+    if ((k + 1) * (std::fabs(B.d[i]) + EB.d[i]) > kF32Max) return unbounded();
+  const double move = EA.v + k * EB.v;
+  const double own = kU * (2 * ma + (3 * k + 1) * mb);
+  const double xv[2] = {A.v, B.v};
+  const double near = std::fabs(mod_natural(A.v, B.v)), dist = std::min(near, std::fabs(B.v) - near);
+  const bool forced = n.side >= 0 && n.side != c_mod(xv).side;
+  const double reach = move + 2 * own;
+  // How many integers the f32 quotient's floor may be from the f64 rule's.
+  const double steps = (forced || dist <= reach) ? std::floor(reach / lb) + 1 + (forced ? 1 : 0) : 0;
+  Err o;
+  o.v = move + own + steps * mb;
+  for (int i = 0; i < kTangents; ++i) {
+    const double bd = std::fabs(B.d[i]) + EB.d[i];
+    const double err = EA.d[i] + k * EB.d[i] + steps * bd + kU * k * bd;
+    o.d[i] = err + kU * (std::fabs(r.d[i]) + err);
+  }
+  return o;
+}
+
 // NumPy's minimum and maximum: NaN propagates; at equal values -0 is the smaller
 // (fixed here; NumPy's own choice for zeros differs by host).
 bool min_picks_first(double a, double b) { return a < b || (a == b && std::signbit(a)); }
@@ -1185,6 +1358,27 @@ Interval di_select(const IntervalDual* x, const Interval&, const OpContext&) {
   if (c.hi == 0) return x[2].d;
   return join(x[1].d, x[2].d);
 }
+/// Mod: a' - k b', k the floors of the quotients over the box. Also 0 where the box may
+/// hold a multiple of the divisor or the value is one point: a period far below a sum's
+/// ulp leaves the sum constant over the box in f64 (mod(x, 1e-300) - 0.5), and a dividend
+/// whose rounding holds it still (x + 1e300) does too, while its exact value would
+/// cross multiples; the evaluator drops the jump mark of a value that is one point, so
+/// the slopes must hold the flat one between its points.
+Interval di_mod(const IntervalDual* x, const Interval& r, const OpContext&) {
+  const IntervalDual &a = x[0], &b = x[1];
+  Interval d = a.d;  // a constant divisor: the slope is the dividend's
+  if (!zero(b.d)) {
+    double k0, k1;
+    Interval k = Interval::of(-kInf, kInf);
+    if (quotient_floors(a.v, b.v, k0, k1)) {
+      k = Interval::of(k0, k1);
+    } else if (const Interval q = idiv(a.v, b.v); !q.empty() && !q.may_be_nan) {
+      k = Interval::of(std::floor(down(q.lo, 1)), std::floor(up(q.hi, 1)));
+    }
+    d = isub(a.d, ichain(k, b.d));
+  }
+  return (r.may_jump || r.is_point()) && !zero(d) ? join(d, kZero) : d;
+}
 
 // ------------------------------------------------------------------ the table
 
@@ -1246,6 +1440,7 @@ constexpr std::array kTable = {
     OpRow{ExprOp::LoopResult, "LoopResult", 1, kTup, O::Any, kLoop, v_leaf, d_leaf, i_leaf, b_pass, nullptr, di_pass},
     // A read of another node's evaluated state (C3 AD6): a supplied leaf, as Time is.
     LEAF(Read, b_input),
+    OpRow{ExprOp::Mod, "Mod", 2, kF1, O::F64, kDecision | kMayJump, v_mod, d_mod, i_mod, b_mod, c_mod, di_mod},
 };
 
 #undef LEAF
