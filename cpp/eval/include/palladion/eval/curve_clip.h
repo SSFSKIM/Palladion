@@ -6,10 +6,15 @@
 // origin of Screen overlay coordinates (render/tier0/overlay.h), taken through the
 // node's world transform's 2D affine (x' = w0 x + w4 y + w12, y' = w1 x + w5 y + w13,
 // as the overlay draws it). A world half-plane is a local one, so no inverse is
-// taken: each segment's crossings are found on world coordinates computed from its
-// local ends, and each cut point is formed in local units along the segment, solved
-// from the end nearer the crossing (curve_clip.cpp `cut`). The 2D camera is the content
-// group's transform, so the box follows the view.
+// taken. Each segment is clipped Cohen–Sutherland's way on its ends' world images:
+// every decision (both ends in, both beyond one edge, which edge an end is cut on) is
+// an exact comparison of world coordinates, and arithmetic only places a cut, on an
+// edge that separates the two ends, as a point of the segment in local units
+// (curve_clip.cpp `place`, `cut`). Nothing with an end in the box, or that crosses it,
+// is dropped. "In the box" is as the clip computes world images (binary64, in the
+// order x' = w0 x + w4 y + w12), with no slack; the exact image differs from that by
+// the product's rounding. The 2D camera is the content group's transform, so the box
+// follows the view.
 //
 // Domain: a cut lies on its chord to the rounding of a point near the box, and where
 // along the chord it falls is exact to the spacing of doubles at the chord's world ends

@@ -6,6 +6,8 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <string>
+#include <vector>
 
 #include "palladion/eval/curve_clip.h"
 #include "scene_build.h"
@@ -267,6 +269,126 @@ TEST(CurveClip, BeyondItsDomainWhatTheClipWritesStillLiesInTheBox) {
                              {V::LineTo, {coordinate() * 1e-300, coordinate() * 1e-300}}});
     expect_in_box(*clip_curve(p, bounds_of(*p), m, half), m, half, "sweep");
   }
+}
+
+TEST(CurveClip, ADecisionIsAComparisonOfWorldCoordinates) {
+  const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8});
+  {  // Wholly below the box: its entry parameter rounds to 1. Nothing is drawn.
+    const auto p = polyline({{V::MoveTo, {0, -10000}}, {V::LineTo, {0, std::nextafter(-half[1], -2e3)}}});
+    EXPECT_TRUE(clip_curve(p, bounds_of(*p), kIdentity, half)->verbs.empty());
+  }
+  {  // World ends exactly 0 and 4000 through a local offset of 1e12: local doubles there are
+     // coarser than the edge; the part in the box is drawn, not dropped.
+    Mat4 m = kIdentity;
+    m[12] = -1e12;
+    const auto p = polyline({{V::MoveTo, {1e12, 0}}, {V::LineTo, {1e12 + 4000, 0}}});
+    const auto out = clip_curve(p, bounds_of(*p), m, half);
+    ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo}));
+    expect_in_box(*out, m, half, "offset");
+    EXPECT_EQ(out->points[0], 1e12);
+    EXPECT_GT(m[0] * out->points[2] + m[12], half[0] - 1e-3);
+  }
+}
+
+/// The adversarial sweep: every chord between points of a set of world coordinates,
+/// through several matrices. For each: (i) what is written is finite and in the box (as
+/// the clip computes world images: x' = w0 x + w4 y + w12 in binary64, no slack);
+/// (ii) on the original chord; (iii) nothing where both ends lie beyond one edge;
+/// (iv) where the truth is a comparison (an end in the box, an axis-parallel chord), the
+/// chord's part in the frame is covered.
+TEST(CurveClip, TheSweepHoldsEveryProperty) {
+  const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8});
+  const std::array<double, 2> frame = {4.0 * 16 / 9, 4.0};
+  std::vector<double> xs = {0, 1, half[0], std::nextafter(half[0], 0.0), std::nextafter(half[0], 1e300), 2 * half[0],
+                            1e4, 1e9, 1e15, 6000, 1e20};
+  std::vector<double> ys = {0, 1, half[1], std::nextafter(half[1], 0.0), std::nextafter(half[1], 1e300), 2 * half[1],
+                            1e4, 1e9, 1e15, 6000, 1e20};
+  for (auto* v : {&xs, &ys}) {
+    const std::size_t n = v->size();
+    for (std::size_t k = 1; k < n; ++k) v->push_back(-(*v)[k]);
+  }
+  struct Case {
+    const char* name;
+    Mat4 m;
+  };
+  std::vector<Case> cases;
+  {
+    Mat4 m = kIdentity;
+    cases.push_back({"identity", m});
+    m[12] = 2000;
+    cases.push_back({"translation", m});
+    m = kIdentity;
+    m[0] = m[5] = 1000;
+    cases.push_back({"scale", m});
+    m[12] = 2000, m[13] = -2000;
+    cases.push_back({"scale and shift", m});
+    m = kIdentity;
+    m[12] = -1e12, m[13] = -1e12;
+    cases.push_back({"local offset", m});
+  }
+  std::size_t segments = 0;
+  for (const Case& c : cases) {
+    const Mat4& m = c.m;
+    auto wx = [&](double x, double y) { return m[0] * x + m[4] * y + m[12]; };
+    auto wy = [&](double x, double y) { return m[1] * x + m[5] * y + m[13]; };
+    // Local points whose world images are (near) the set's: through the inverse, which
+    // is exact for these matrices but for the scale's division.
+    std::vector<std::array<double, 2>> pts;
+    for (double x : xs)
+      for (double y : ys) pts.push_back({(x - m[12]) / m[0], (y - m[13]) / m[5]});
+    for (const auto& a : pts)
+      for (const auto& b : pts) {
+        if (a == b) continue;
+        ++segments;
+        const auto p = polyline({{V::MoveTo, a}, {V::LineTo, b}});
+        const auto out = clip_curve(p, bounds_of(*p), m, half);
+        const double w[4] = {wx(a[0], a[1]), wy(a[0], a[1]), wx(b[0], b[1]), wy(b[0], b[1])};
+        auto code = [&](double x, double y) {
+          return (x < -half[0] ? 1 : x > half[0] ? 2 : 0) | (y < -half[1] ? 4 : y > half[1] ? 8 : 0);
+        };
+        const int c0 = code(w[0], w[1]), c1 = code(w[2], w[3]);
+        auto where = [&] {
+          return std::string(c.name) + " (" + std::to_string(a[0]) + ", " + std::to_string(a[1]) + ") -> (" +
+                 std::to_string(b[0]) + ", " + std::to_string(b[1]) + ")";
+        };
+        // (i) finite and in the box, with no slack.
+        for (std::size_t i = 0; i < out->points.size(); i += 2) {
+          const double x = out->points[i], y = out->points[i + 1];
+          ASSERT_TRUE(std::isfinite(x) && std::isfinite(y)) << where();
+          ASSERT_EQ(code(wx(x, y), wy(x, y)), 0) << where() << " point " << i / 2;
+          // (ii) on the chord: its parameter in [0, 1], off it by no more than the rounding
+          // of a point of this size (16 units in the last place of the largest coordinate).
+          const double dx = b[0] - a[0], dy = b[1] - a[1];
+          const double len = std::hypot(dx, dy);
+          const double t = ((x - a[0]) * dx + (y - a[1]) * dy) / (len * len);
+          ASSERT_GE(t, -1e-12) << where();
+          ASSERT_LE(t, 1 + 1e-12) << where();
+          const double scale = std::max({std::abs(a[0]), std::abs(a[1]), std::abs(b[0]), std::abs(b[1])});
+          ASSERT_LE(std::abs((x - a[0]) * dy - (y - a[1]) * dx) / len, 16 * 0x1p-52 * scale) << where();
+        }
+        // (iii) no false stroke.
+        if (c0 & c1) {
+          ASSERT_TRUE(out->verbs.empty()) << where();
+          continue;
+        }
+        // (iv) nothing visible dropped where the truth is a comparison.
+        if (c0 == 0 || c1 == 0) ASSERT_FALSE(out->verbs.empty()) << where();
+        const bool horizontal = w[1] == w[3], vertical = w[0] == w[2];
+        if (!(horizontal || vertical)) continue;
+        const int k = horizontal ? 0 : 1;  // the axis it runs along
+        const double across = horizontal ? w[1] : w[0];
+        if (std::abs(across) > frame[std::size_t(1 - k)]) continue;  // not in the frame
+        const double lo = std::max(std::min(w[k], w[2 + k]), -frame[std::size_t(k)]);
+        const double hi = std::min(std::max(w[k], w[2 + k]), frame[std::size_t(k)]);
+        if (!(lo < hi)) continue;
+        ASSERT_EQ(out->verbs.size(), 2u) << where();
+        const double o0 = k == 0 ? wx(out->points[0], out->points[1]) : wy(out->points[0], out->points[1]);
+        const double o1 = k == 0 ? wx(out->points[2], out->points[3]) : wy(out->points[2], out->points[3]);
+        ASSERT_LE(std::min(o0, o1), lo) << where();
+        ASSERT_GE(std::max(o0, o1), hi) << where();
+      }
+  }
+  EXPECT_GT(segments, 960000u);  // 969,138: every pair of distinct local points, five matrices
 }
 
 // ------------------------------------------------------------------ through the evaluator
