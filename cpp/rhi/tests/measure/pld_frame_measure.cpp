@@ -39,13 +39,15 @@
 // from the first timestamp's write to the second's (ns): the frame's GPU work, and any time the GPU waited for the CPU
 // to submit the frame after the first was written; a frame that finish() re-rendered after a pool overflow
 // (FrameStats::renders > 1) re-renders outside the pair, so its interval is dropped, and frame_pair_dropped counts
-// them, with pairs a read refused. A pair whose check waits for later submissions (rhi.h, readTimestamps:
-// kTimestampNotYet) is read again as later frames finish, and once all are done.
+// them; frame_pair_missing counts the pairs a read did not give (refused, or an error). A pair whose check waits for
+// later submissions (rhi.h, readTimestamps: kTimestampNotYet) is read again as later frames finish, and once all are
+// done.
 //
 // One line per fixture, `MEAS <name> key=value ...`: steps, 3D steps, overlay steps, renders, nodes, bands;
-// gpu_submit_med, gpu_submit_min, gpu_submit_max (ns over the measured frames, "na" without usable timestamps, as on
-// KosmicKrisp); per frame passes, barriers, full, mem, exec, transitions, layout_barriers ("na" on a tree whose
-// SyncCounters lacks it), waits, host; gpu_submit_all (every frame's ns, or "na"). Then
+// gpu_submit_med, gpu_submit_min, gpu_submit_max (ns over the measured frames that have a time, "na" when none has,
+// as without usable timestamps on KosmicKrisp), gpu_missing (the measured frames without a time; "na" when none is
+// written); per frame passes, barriers, full, mem, exec, transitions, layout_barriers ("na" on a tree whose
+// SyncCounters lacks it), waits, host; gpu_submit_all (every frame's ns, "na" for one without a time). Then
 // `DONE <fixtures>, <failed> failed, <errors> backend errors`.
 //
 // To compare rules, build it in each tree and alternate runs under the measurement lock at a quiet moment (`flock
@@ -226,9 +228,9 @@ int main(int argc, char** argv) {
             // The measured frames' GPU times, as each finishes (FrameStats::gpu_ns: the renderer reads them; the
             // backend keeps a submission's timestamps only until 256 later ones have completed).
             std::vector<unsigned long long> ns;
-            bool timed = dev.caps().timestamps && fo.profile;
+            const bool timed = dev.caps().timestamps && fo.profile;
             std::vector<unsigned long long> pairNs;  // --frame-pair
-            int pairDropped = 0;
+            int pairDropped = 0, pairMissing = 0;  // re-rendered outside the pair; a pair a read did not give
             auto stampAlone = [&]() -> rhi::SubmitSerial {
                 rhi::CommandEncoder* e = dev.beginCommands();
                 if (stamp) e->writeTimestamp();
@@ -247,7 +249,7 @@ int main(int argc, char** argv) {
                     else if (!allDone && (a == rhi::Device::kTimestampNotYet || b == rhi::Device::kTimestampNotYet))
                         break;
                     else
-                        ++pairDropped;
+                        ++pairMissing;
                     unread.pop_front();
                 }
             };
@@ -259,8 +261,7 @@ int main(int argc, char** argv) {
                 out = r.finish(f.ticket);
                 if (f.after) dev.wait(f.after);  // --frame-pair: both arms, in the same place
                 if (measured) {
-                    timed = timed && out.stats.gpu_ns;
-                    ns.push_back(out.stats.gpu_ns);
+                    ns.push_back(out.stats.gpu_ns);  // 0: the renderer read no time for it
                     if (framePair && stamp && out.stats.renders > 1) {
                         ++pairDropped;  // re-rendered outside the pair
                     } else if (framePair && stamp) {
@@ -302,18 +303,25 @@ int main(int argc, char** argv) {
                 std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count() / reps;
             const rhi::SyncCounters k1 = dev.syncCounters();
             for (Readback& b : rb) dev.destroy(b.rgba), dev.destroy(b.entity);
-            std::vector<unsigned long long> sorted = ns;
+            // The medians are over the measured frames that have a time; gpu_missing counts those that have none
+            // (the renderer reads its timestamps once, as the frame finishes: rhi.h, readTimestamps).
+            std::vector<unsigned long long> sorted;
+            for (unsigned long long v : ns)
+                if (v) sorted.push_back(v);
             std::sort(sorted.begin(), sorted.end());
-            auto ts = [timed](unsigned long long v) { return timed ? std::to_string(v) : std::string("na"); };
+            const bool anyTime = timed && !sorted.empty();
+            auto ts = [](unsigned long long v) { return v ? std::to_string(v) : std::string("na"); };
+            const std::string missing = timed ? std::to_string(ns.size() - sorted.size()) : std::string("na");
             const double n = double(reps);
             std::printf("MEAS %s steps=%u steps3d=%u overlay=%u renders=%u nodes=%llu bands=%u size=%ux%u slots=%d "
                         "readback=%d copy_queue=%d wall_us_per_frame=%.1f gpu_submit_med=%s gpu_submit_min=%s "
-                        "gpu_submit_max=%s passes=%.1f barriers=%.1f full=%.1f mem=%.1f exec=%.1f transitions=%.1f "
-                        "layout_barriers=%s waits=%.1f host=%.1f gpu_submit_all=",
+                        "gpu_submit_max=%s gpu_missing=%s passes=%.1f barriers=%.1f full=%.1f mem=%.1f exec=%.1f "
+                        "transitions=%.1f layout_barriers=%s waits=%.1f host=%.1f gpu_submit_all=",
                         in.name.c_str(), out.stats.steps, out.stats.steps_3d, out.stats.overlay_steps,
                         out.stats.renders, (unsigned long long)out.stats.nodes, out.stats.bands, r.width(),
                         r.height(), slots, int(readback), int(dev.caps().copyQueue), wallUs,
-                        ts(sorted[sorted.size() / 2]).c_str(), ts(sorted.front()).c_str(), ts(sorted.back()).c_str(),
+                        ts(anyTime ? sorted[sorted.size() / 2] : 0).c_str(), ts(anyTime ? sorted.front() : 0).c_str(),
+                        ts(anyTime ? sorted.back() : 0).c_str(), missing.c_str(),
                         (k1.passes - k0.passes) / n,
                         (k1.barriers - k0.barriers) / n, (k1.fullBarriers - k0.fullBarriers) / n,
                         (k1.memoryDependencies - k0.memoryDependencies) / n,
@@ -321,12 +329,13 @@ int main(int argc, char** argv) {
                         (k1.layoutTransitions - k0.layoutTransitions) / n,
                         layoutBarriersPerFrame(k0, k1, n).c_str(), (k1.queueWaits - k0.queueWaits) / n,
                         (k1.hostBarriers - k0.hostBarriers) / n);
-            for (size_t i = 0; i < ns.size(); ++i) std::printf("%s%s", i ? "," : "", ts(ns[i]).c_str());
+            for (size_t i = 0; i < ns.size(); ++i) std::printf("%s%s", i ? "," : "", ts(timed ? ns[i] : 0).c_str());
             if (slots) std::printf(" staged_per_frame=%s", stagedSubmissionsPerFrame(k0, k1, n).c_str());
             if (framePair && stamp) {
                 std::sort(pairNs.begin(), pairNs.end());
-                std::printf(" frame_pair_med=%s frame_pair_dropped=%d",
-                            pairNs.empty() ? "na" : std::to_string(pairNs[pairNs.size() / 2]).c_str(), pairDropped);
+                std::printf(" frame_pair_med=%s frame_pair_dropped=%d frame_pair_missing=%d",
+                            pairNs.empty() ? "na" : std::to_string(pairNs[pairNs.size() / 2]).c_str(), pairDropped,
+                            pairMissing);
             }
             std::printf("\n");
             if (width) return fr::testing::render(dev, in);  // judged at the fixture's own size
