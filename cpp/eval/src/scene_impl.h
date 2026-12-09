@@ -37,6 +37,7 @@ struct ValueSource {
   Vec4 values{};
   std::shared_ptr<const Program> program;  // set when the value varies with time or reads
   bool reads = false;                      // it reads another node (C3 AD6)
+  bool time = false;  // it reads time, itself or through a read (facts_through_reads): it varies (K1.e)
 };
 
 /// What the evaluator computes once per clip, when first asked (captures.h): a
@@ -89,6 +90,11 @@ struct ClipEval {
   bool starts_current = false;   // it starts from the current value (has a start)
   std::int32_t pred = -1;        // the clip that start is the end of, or -1 for the base
   std::shared_ptr<ClipMemo> memo;
+  /// Its value holds while it runs (K1.e): a ProgressClip that reads neither time,
+  /// its progress nor its elapsed time (progress_clip_varies). Every other running
+  /// clip varies: a Tween, an ExprClip, a Spring's bake, a warp; a StepClip, when
+  /// it comes, holds.
+  bool holds = false;
 };
 
 inline bool Activation::leaves_out(const ClipEval& c) const {
@@ -138,6 +144,7 @@ struct NodePrep {
   // per tolerance, in `samplings`.
   std::shared_ptr<const Program> curve;
   bool curve_varies = false;
+  bool curve_time = false;  // it reads time, itself or through a read (K1.e)
   double t_min = 0, t_max = 0;
   struct Sampling {
     std::shared_ptr<const EvaluatedPath> path;
@@ -151,6 +158,7 @@ struct NodePrep {
   // A ParametricSurface: its kernel, and its points over (u, v) for its bounds.
   std::shared_ptr<const Program> surface;
   bool surface_varies = false;
+  bool surface_time = false;  // it reads time, itself or through a read (K1.e)
   KernelInfo kernel;
 
   // C3 V2's path operations (path_ops.h), morph (morph_bake.h) and glyph item
@@ -162,6 +170,10 @@ struct NodePrep {
   GlyphPrep glyph_prep;
 
   S::FillRule fill_rule = S::FillRule::NonZero;
+  // A Path2D's stroke style (package.fbs Path2D); every other 2D draw strokes with the defaults.
+  S::LineJoin join = S::LineJoin::Miter;
+  S::LineCap cap = S::LineCap::Butt;
+  double miter_limit = 4.0;
   bool double_sided = false;
   S::Projection projection = S::Projection::Perspective;
   S::LightKind light = S::LightKind::Directional;
@@ -236,7 +248,31 @@ struct SceneEvaluator::Impl {
   };
   mutable SharedStates states;
 
-  EvaluatedScene evaluate(std::int64_t t) const;
+  /// Every step at `t`, the clips `activation` leaves out left out (none for a frame).
+  EvaluatedScene evaluate(std::int64_t t, const Activation& activation = {}) const;
+
+  // The static path (K1.e, static_path.cpp): the steps of `order` that may vary
+  // within a frame, found at creation; `off` when a later shutter step cannot start
+  // from the first step's scene.
+  struct StaticPlan {
+    bool off = false;
+    std::vector<std::uint32_t> maybe;  // positions in `order`, ascending
+    struct Track {                     // parallel to `tracks`
+      std::vector<std::int64_t> bounds;                            // clip starts and ends, sorted, unique
+      std::vector<std::pair<std::int64_t, std::int64_t>> moving;  // [start, end) a moving clip runs, merged
+    };
+    std::vector<Track> tracks;
+  };
+  StaticPlan static_plan;
+  void plan_static_path();
+  /// The steps of `order` whose values change between instants t0 and t1 of one
+  /// frame (ascending): those whose own inputs change, and those that wait on one.
+  /// Not for a plan that is off.
+  std::vector<std::uint32_t> varying_steps(std::int64_t t0, std::int64_t t1) const;
+  /// The scene at each of a frame's shutter step `times`: the first in full, each
+  /// later one a copy of it with the varying steps run again; the first alone when
+  /// no step varies (the others would equal it). Each in full when the plan is off.
+  void evaluate_steps(std::span<const std::int64_t> times, std::vector<EvaluatedScene>& out) const;
   /// A scene with every node blank and no read taken, for `run_step`.
   EvaluatedScene blank_scene(std::int64_t t) const;
   /// Runs step `s` of `order` at `t` in `scene`, the clips `activation` leaves out left out.
@@ -303,6 +339,12 @@ void end_value_of(const TrackEval& tr, const ClipEval& ce, const Vec4& start_val
 /// A ValueSource at `t` (Flicks), with the scene's read values (scene.cpp).
 void read(const ValueSource& v, std::int64_t t, std::span<const double> inputs, std::span<const double> reads,
           std::uint32_t components, Vec4& out);
+
+/// Whether SceneEvaluator::snapshot takes the static path (K1.e, on by default) or the
+/// reference path: every shutter step evaluated in full and the overlay's steps
+/// compared by canonical encoding, as before it. The same bytes and diagnostics
+/// either way; for tests (static_path_test.cpp), which compare the two.
+void set_static_path(bool on);
 
 /// The 2D affine [a b c d e f] of a world matrix's x and y (z dropped).
 std::array<double, 6> affine2(const Mat4& m);

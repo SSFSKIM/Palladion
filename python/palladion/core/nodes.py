@@ -485,7 +485,11 @@ class _Path2D(_Shape):
                  miter_limit: float = 4.0, trim_mode: str = "proportion", dash: Dash | None = None, **kw):
         super().__init__(*children, **kw)
         self.fill_rule = FILL_RULES[fill_rule]
-        self.join, self.cap, self.miter_limit = JOINS[join], CAPS[cap], float(miter_limit)
+        self.join, self.cap = JOINS[join], CAPS[cap]
+        self.miter_limit = float(miter_limit)
+        # Cairo's and SVG's range: a limit below 1 means nothing there.
+        if not (math.isfinite(self.miter_limit) and self.miter_limit >= 1):
+            raise ValueError(f"miter_limit is {self.miter_limit!r}; it must be finite and >= 1")
         self.trim_mode = TRIM_MODES[trim_mode]
         if dash is not None and not isinstance(dash, Dash):
             raise TypeError("dash= is a Dash")

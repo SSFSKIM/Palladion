@@ -85,6 +85,8 @@ class ExprOp(object):
     Loop = 37
     LoopResult = 38
     Read = 39
+    Mod = 40
+    Sampled = 41
 
 
 # Tuple is a Loop's type: several values that only LoopResult reads.
@@ -839,8 +841,18 @@ class ExprNode(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
         return o == 0
 
+    # ExprNode
+    def Resource(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def ExprNodeStart(builder):
-    builder.StartObject(8)
+    builder.StartObject(9)
 
 def ExprNodeAddOp(builder, op):
     builder.PrependUint16Slot(0, op, 0)
@@ -868,6 +880,9 @@ def ExprNodeAddArgs(builder, args):
 
 def ExprNodeStartArgsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def ExprNodeAddResource(builder, resource):
+    builder.PrependStructSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(resource), 0)
 
 def ExprNodeEnd(builder):
     return builder.EndObject()

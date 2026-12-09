@@ -260,7 +260,9 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   // The package's expression graph, built here once for whatever the stage evaluates.
   std::optional<eval::Graph> graph_store;
   auto graph = [&]() -> const eval::Graph& {
-    if (!graph_store) graph_store = eval::from_schema(pkg.composition()->expr());
+    if (!graph_store)
+      graph_store = eval::package_graph(
+          pkg, {[&](std::uint32_t r) { return build.resource(r); }, std::uint32_t(build.resource_count())});
     return *graph_store;
   };
 

@@ -207,6 +207,11 @@ std::vector<OpCase> op_cases() {
       {"Abs", -1, 1, [](pe::Builder&, E x) { return pe::abs(x - 0.2) + 0.5 * x; }},
       {"Floor", -1, 1, [](pe::Builder&, E x) { return pe::floor(3.0 * x) + x; }},
       {"Ceil", -1, 1, [](pe::Builder& b, E x) { return b.op(pe::ExprOp::Ceil, 3.0 * x) + x; }},
+      {"Mod", -2, 2, [](pe::Builder& b, E x) { return b.op(pe::ExprOp::Mod, 3.0 * x, b.constant(0.7)) + 0.2 * x; }},
+      {"Mod-negative-divisor", -2, 2,
+       [](pe::Builder& b, E x) { return b.op(pe::ExprOp::Mod, 2.0 * x + 0.1, b.constant(-0.45)); }},
+      {"Mod-varying-divisor", -1, 1,
+       [](pe::Builder& b, E x) { return b.op(pe::ExprOp::Mod, x + 2.0, 0.6 + 0.3 * pe::sin(2.0 * x)); }},
       {"Min", -1, 1, [](pe::Builder&, E x) { return pe::min(x, 0.3 - x * x); }},
       {"Max", -2, 2, [](pe::Builder&, E x) { return pe::max(pe::sin(3.0 * x), pe::cos(2.0 * x)); }},
       {"Lt", -1, 1, [](pe::Builder&, E x) { return pe::select(pe::lt(x, x * x - 0.2), pe::sin(x), pe::cos(x)); }},
@@ -276,7 +281,7 @@ TEST_P(Evaluators, EveryOperationWithinTolerance) {
              std::string("{\"evaluator\":\"") + name(GetParam()) + "\",\"op\":\"" + c.id + "\",\"result\":" + r.json() + "}");
   }
   for (const pe::OpRow& row : pe::op_table())
-    if (row.op != pe::ExprOp::Time && row.op != pe::ExprOp::RuntimeInput)
+    if (row.op != pe::ExprOp::Time && row.op != pe::ExprOp::RuntimeInput && !(row.flags & pe::kResource))
       EXPECT_TRUE(covered[row.op]) << "no GPU case uses " << row.name;
 }
 

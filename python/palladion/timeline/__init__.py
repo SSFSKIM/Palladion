@@ -3,4 +3,6 @@
 from .animation import Animation, Hold, Item, Parallel, Sequential, TimePoint, Wait
 from .scene import Scene
 
-__all__ = ["Scene", "Item", "Animation", "TimePoint", "Wait", "Hold", "Sequential", "Parallel"]
+# What `from palladion import *` gives authors (vocabulary.py): `Animation`, `Item` and `TimePoint`
+# are imported by name, and Manim's `Animation` is an idiom there (compat/).
+__all__ = ["Scene", "Wait", "Hold", "Sequential", "Parallel"]

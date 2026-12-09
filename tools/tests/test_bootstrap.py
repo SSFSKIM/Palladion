@@ -75,3 +75,18 @@ def test_a_recipe_hash_moves_with_itself_and_its_declared_inputs_only():
 def test_lock_mistakes_are_named(text, message):
     with pytest.raises(SystemExit, match=message):
         bootstrap.load_lock([("deps.lock", text.encode())])
+
+
+def test_a_machine_without_cc_or_the_pinned_rust_is_told_before_anything_is_built():
+    channel = __import__("tomllib").loads((REPO / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
+    have = {"cc": "/usr/bin/cc", "rustup": "/x/rustup"}
+    which = lambda name, path=None: have.get(name)  # noqa: E731
+    run = lambda cmd, **k: subprocess.CompletedProcess(cmd, 0, toolchains, "")  # noqa: E731
+    toolchains = f"stable-x86_64-unknown-linux-gnu\n{channel}-x86_64-unknown-linux-gnu (active)\n"
+    assert bootstrap.missing_prerequisites(REPO, which, run) == []
+    toolchains = "stable-x86_64-unknown-linux-gnu (default)\n"
+    assert bootstrap.missing_prerequisites(REPO, which, run) == [
+        f"Rust {channel}, which rust-toolchain.toml pins (`rustup toolchain install {channel}`)"]
+    have = {}
+    missing = bootstrap.missing_prerequisites(REPO, which, run)
+    assert len(missing) == 2 and missing[0].startswith("a C toolchain") and missing[1].startswith("rustup with Rust")
