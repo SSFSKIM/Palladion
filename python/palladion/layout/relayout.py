@@ -151,13 +151,26 @@ def check_held(container, name: str, call: str, xs) -> None:
     if name not in (*_JOINING, "remove"):
         return
     for x in xs:
-        through = next((m for m in container.submobjects if m.node is None and m is not x
-                        and any(h is x for h in m.get_family())), None)
+        through = next((m for m in container.submobjects if m.node is None and _holds(m, x)), None)
         if through is not None:
             raise ValueError(
                 f"{call}: {_members.label(x)} is an item of {_members.label(container)} through {through!r}, a member "
                 "with no node of its own, so adding or removing it by name is not one edit of the members: pass that "
                 "member's members to the container directly, or put them in a nested Flex or Grid, which is one item")
+
+
+def _holds(group, x) -> bool:
+    """Whether `x` is a member of `group` (a collection with no node of its own) or of one
+    nested in it, walking through such collections only: a member with a node of its own
+    (a container, a path) holds its members itself."""
+    stack = [group]
+    while stack:
+        for m in stack.pop().submobjects:
+            if m is x:
+                return True
+            if m.node is None:
+                stack.append(m)
+    return False
 
 
 def no_item(call: str, container) -> TypeError:

@@ -745,6 +745,25 @@ def test_a_membership_call_naming_an_item_held_through_a_member_with_no_node_is_
     assert Package(s.to_wire()).poses()[0].sets == {"a": {"grow": 1.0}}
 
 
+def test_an_item_of_a_container_nested_in_a_group_is_no_item_held_through_it() -> None:
+    """The refusal walks through collections with no node of their own only: in
+    `Flex(Group(Flex(x)))` the inner container owns `x`, so naming `x` on the outer one is
+    naming a non-member (the kernel's base `remove` does nothing; a pose names no item)."""
+    from palladion.mobject import Group
+
+    x = rect(key="x")
+    inner = Flex(x, key="inner")
+    group = Group(inner)
+    outer = Flex(group, key="outer")
+    outer.remove(x)
+    assert outer.submobjects == [group] and inner.submobjects == [x]
+    s = TL.Scene(fps=30)
+    s.add(outer)
+    s.timeline = TL.Sequential(outer.animate.remove(x))
+    with pytest.raises(ValueError, match=r"VMobject 'x' is not an item of Flex 'outer' at this pose"):
+        s.to_wire()
+
+
 def test_a_value_changed_after_the_hand_over_is_not_read_again() -> None:
     gap = np.array([0.5])
     row = Flex(*keyed("a", "b"), key="row")
