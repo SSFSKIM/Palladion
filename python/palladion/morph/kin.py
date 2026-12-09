@@ -48,6 +48,10 @@ class TransformFromCopy(Morphing):
 
         return family_nodes([self.target_mobject], type(self).__name__) if self.suspend_mobject_updating else []
 
+    def _grouped_mobjects(self) -> list:
+        # what a group holding it gathers and suspends (V3's hook): Manim's subject, the target
+        return [self.target_mobject]
+
     def _subject(self, source, target):
         return target  # Manim's subject is the target, aligned with the source's copy
 

@@ -186,18 +186,20 @@ def test_a_family_of_scene_objects_in_two_bands_is_refused_and_one_band_beside_a
         assert ev.prop("m.morph", "z_index", k)[0] < ev.prop("over", "z_index", k)[0], k
 
 
-def _interleaved(between: bool):
+def _interleaved(between: bool, faded: bool = False):
     """A family of two scene objects `a` and `b`, with a circle `c` that overlaps them
-    added between them (`between`) or after them, morphing into two others."""
-    from palladion import Circle, ReplacementTransform, Square, Triangle, VGroup
+    added between them (`between`) or after them, morphing into two others (after `c`
+    fades out, where `faded`)."""
+    from palladion import Circle, FadeOut, ReplacementTransform, Square, Triangle, VGroup
     from palladion.timeline import Scene, Sequential, Wait
 
     a, b, c = Square(), Triangle(), Circle(radius=1.5)
     c.node.key = "c"
     scene = Scene(fps=30)
     scene.add(*((a, c, b) if between else (a, b, c)))
-    scene.timeline = Sequential(Wait(1 / 30), ReplacementTransform(VGroup(a, b), VGroup(Circle(), Square(0.5)),
-                                                                   key="m"), Wait(1 / 30))
+    first = FadeOut(c, run_time=1 / 30) if faded else Wait(1 / 30)
+    scene.timeline = Sequential(first, ReplacementTransform(VGroup(a, b), VGroup(Circle(), Square(0.5)), key="m"),
+                                Wait(1 / 30))
     return scene
 
 
@@ -211,3 +213,22 @@ def test_a_family_with_another_object_between_its_members_is_refused_and_adjacen
         _interleaved(between=True).to_wire()
     ev = golden.Evaluated(pld_ir, _interleaved(between=False), tmp_path)
     assert ev.visible("m.morph.0", 15) and ev.visible("m.morph.1", 15) and ev.visible("c", 15)
+
+
+def test_what_is_between_the_members_but_not_drawn_there_is_not_refused(pld_ir, tmp_path) -> None:
+    """The refusal above counts only what is drawn between the members when the morph
+    starts: not a part the same animation fades (a matching's unmatched triangle, which
+    Manim fades separately), nor an object faded out before it."""
+    from palladion import Circle, Square, TransformMatchingShapes, Triangle, VGroup
+    from palladion.timeline import Scene, Sequential, Wait
+
+    s, t, c = Square(), Triangle(), Circle()
+    t.node.key = "t"
+    scene = Scene(fps=30)
+    scene.add(VGroup(s, t, c))
+    scene.timeline = Sequential(TransformMatchingShapes(VGroup(s, t, c), VGroup(Square(2.0), Circle(radius=2.0)),
+                                                        key="m"), Wait(1 / 30))
+    ev = golden.Evaluated(pld_ir, scene, tmp_path, name="matching")
+    assert ev.visible("m.morph.0", 15) and not ev.visible("t", 31)
+    ev = golden.Evaluated(pld_ir, _interleaved(between=True, faded=True), tmp_path, name="faded")
+    assert ev.visible("m.morph.0", 15) and not ev.visible("c", 15)

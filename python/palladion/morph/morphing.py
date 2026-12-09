@@ -139,6 +139,7 @@ class Morphing(ManimAnimation):
         self._nodes: list[Morph] = []  # each pair's morph node, by index, kept across hand-overs
         self._points: Mobject | None = None  # the hidden group of the points' nodes, where an end is a point
         self._ghosts: dict = {}  # a point's node, by the handle it is the point of (None: an animation's group)
+        self._between: list = []  # objects of the members' band between them in the scene's order (`_one_band`)
         self._read: dict[int, float] = {}  # end node -> the opacity number `changes` read for it (`_check_as`)
         self._compiler, self._held_at = None, None  # the compile asking, and the item that plays this (`_plan_as`)
 
@@ -233,6 +234,7 @@ class Morphing(ManimAnimation):
         band among the scene's objects, so members on either side of another object's band
         would both move to one side of it. Inside an owner the band orders the owner's
         children only, and each pair's node keeps its member's."""
+        self._between = []
         tops, seen = [], set()
         for n in replaced:
             while n.parent is not None and not _is_root(n.parent):  # up to a child of the root
@@ -258,14 +260,24 @@ class Morphing(ManimAnimation):
             order = list(next(iter(roots.values())).children)
             ids = {id(n) for n in tops}
             at = [i for i, n in enumerate(order) if id(n) in ids]
-            between = [n for n in order[min(at):max(at) + 1] if id(n) not in ids and _same_band(n, bands[0])]
-            if between:
-                raise NotImplementedError(
-                    f"{type(self).__name__} at {self.site[0]}:{self.site[1]}: {self._replaced()!r} draws its members "
-                    f"with {between[0].key or type(between[0]).__name__} between them in the paint order, and the "
-                    "morph's drawn node paints in one slot, which would move the later members below it: morph each "
-                    "run of adjacent members "
-                    "separately (one morph per run, in an AnimationGroup), or add the members next to each other")
+            self._between = [n for n in order[min(at):max(at) + 1]
+                             if id(n) not in ids and _same_band(n, bands[0])]
+
+    def _check_adjacent(self, compiler, item) -> None:
+        """Refuses an object of the members' band drawn between them in the paint order when
+        `item` starts (`_one_band` lists the candidates): the morph's drawn node paints in
+        one slot, which would move the later members below it. Not an object `item` acts
+        on itself (a part a matching fades), nor one an animation before it took off screen
+        and none brought back."""
+        own = {id(n) for n in item.subjects()}
+        between = [n for n in self._between if id(n) not in own and not _taken_off(compiler, item, n)]
+        if between:
+            raise NotImplementedError(
+                f"{type(item).__name__} at {item.site[0]}:{item.site[1]}: {self._replaced()!r} draws its members "
+                f"with {between[0].key or type(between[0]).__name__} between them in the paint order, and the "
+                "morph's drawn node paints in one slot, which would move the later members below it: morph each "
+                "run of adjacent members separately (one morph per run, in an AnimationGroup), or add the members "
+                "next to each other")
 
     def _end_node(self, end: End):
         """The node the bake reads for `end`: the leaf's own, or the point's."""
@@ -435,7 +447,7 @@ class Morphing(ManimAnimation):
         node = _drawn_node(end)
         if node is None:
             return 1.0
-        inherited = self._inherited(node)
+        inherited = self._inherited(node, record)
         base = node.base("opacity")
         value = None
         if isinstance(base, (int, float)) and not _faded_by_clip(node):
@@ -456,11 +468,16 @@ class Morphing(ManimAnimation):
                 "bakes the target where the morph ends: give it a number, or set it after the morph")
         return node.read("opacity") * inherited
 
-    def _inherited(self, node) -> float:
+    def _inherited(self, node, record: dict | None = None) -> float:
         """The product of the opacities of the owners `node` is drawn inside (the morph
         node is drawn at the top, so it carries them itself): numbers no clip writes, or
-        refused."""
-        got = _ancestors_opacity(node)
+        that the timeline holds when the morph starts (`held`, a fade completed before
+        it); else refused. `record` keeps each owner's number for `_check_as`."""
+        held = None
+        if self._compiler is not None:
+            def held(n):
+                return self._compiler.held(n, "opacity", at=self._held_at)
+        got = _ancestors_opacity(node, held, record)
         if got is None:
             self._refuse_inherited()
         return got
@@ -468,8 +485,9 @@ class Morphing(ManimAnimation):
     def _refuse_inherited(self):
         raise NotImplementedError(
             f"{type(self).__name__} at {self.site[0]}:{self.site[1]}: an end of the morph is drawn inside an owner "
-            "whose opacity follows an expression or a clip, which the morph node, drawn at the top, cannot inherit: "
-            "give the owner a constant opacity while it morphs, or fade the owner's members")
+            "whose opacity follows an expression, or a clip beside the morph, which the morph node, drawn at the top, "
+            "cannot inherit: give the owner a constant opacity while it morphs (fade it before or after), or fade the "
+            "owner's members")
 
     def _check(self, compiler) -> None:
         """After emission: a writer of an end's node opacity that overlaps the morph is
@@ -482,6 +500,7 @@ class Morphing(ManimAnimation):
     def _check_as(self, compiler, item) -> None:
         """`_check` for the timeline's item `item`, which plays these pairs (this
         animation, or one that holds it)."""
+        self._check_adjacent(compiler, item)
         writers, before = compiler.writers, compiler.before
         what, site = type(item).__name__, item.site
         seen: set[int] = set()
@@ -493,8 +512,12 @@ class Morphing(ManimAnimation):
                 seen.add(id(node))
                 owner = node.parent
                 while owner is not None and not _is_root(owner):  # the owners it is drawn inside
-                    if writers(owner, "opacity"):
-                        self._refuse_inherited()
+                    for w in writers(owner, "opacity"):
+                        if w is item or before(item, w):
+                            continue  # after the morph: it changes nothing the morph drew
+                        h = compiler.held(owner, "opacity", at=item) if before(w, item) else None
+                        if h is None or float(h[0]) != self._read.get(id(owner)):
+                            self._refuse_inherited()  # beside it, or written after the number read
                     owner = owner.parent
                 for w in writers(node, "opacity"):
                     if w is item or before(item, w):
@@ -627,11 +650,32 @@ def _equal_when_it_starts(compiler, item, pr: _Pair) -> bool:
         if node is None:
             return (1.0,)
         h = (1.0,) if _opaque(node) else compiler.held(node, "opacity", at=item)
-        inherited = _ancestors_opacity(node)
+        inherited = _ancestors_opacity(node, lambda n: compiler.held(n, "opacity", at=item))
         return None if h is None or inherited is None else (float(h[0]) * inherited,)
 
     s, t = held(pr.source), held(pr.target)
     return s is not None and t is not None and tuple(map(float, s)) == tuple(map(float, t))
+
+
+def _taken_off(compiler, item, node) -> bool:
+    """Whether an animation the timeline ends before `item` starts takes `node` off screen,
+    and none ordered after it and before `item` brings it back."""
+    from palladion.mobject.handle import family_nodes
+    from palladion.timeline.animation import Animation
+
+    def holds(handles) -> bool:
+        hs = [h for h in handles if h is not None]
+        return bool(hs) and any(n is node for n in family_nodes(hs, type(item).__name__))
+
+    off, on = [], []
+    for a in compiler.items:
+        if not isinstance(a, Animation) or a is item or not compiler.before(a, item):
+            continue
+        if holds(a.removes()):
+            off.append(a)
+        if holds([*a.introduces(), *(h for h, _ in a.introduces_at_end())]):
+            on.append(a)
+    return any(not any(compiler.before(r, i) for i in on) for r in off)
 
 
 def _same_band(node, band) -> bool:
@@ -639,15 +683,24 @@ def _same_band(node, band) -> bool:
     return z is band or (isinstance(z, (int, float)) and isinstance(band, (int, float)) and z == band)
 
 
-def _ancestors_opacity(node) -> float | None:
+def _ancestors_opacity(node, held=None, record: dict | None = None) -> float | None:
     """The product of the opacities of the nodes that hold `node` below the scene's root:
-    None where one follows an expression or a clip."""
+    a number no clip writes, or what `held(n)` proves where a clip does; None where one
+    follows an expression, or a clip nothing proves."""
     out, n = 1.0, node.parent
     while n is not None and not _is_root(n):
         base = n.base("opacity")
-        if not isinstance(base, (int, float)) or isinstance(base, bool) or _faded_by_clip(n):
+        if not isinstance(base, (int, float)) or isinstance(base, bool):
             return None
-        out *= float(base)
+        value = float(base)
+        if _faded_by_clip(n):
+            h = None if held is None else held(n)
+            if h is None:
+                return None
+            value = float(h[0])
+        if record is not None:
+            record[id(n)] = value
+        out *= value
         n = n.parent
     return out
 

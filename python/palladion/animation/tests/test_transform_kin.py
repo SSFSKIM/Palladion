@@ -100,11 +100,11 @@ def test_a_lagged_morph_into_a_target_faded_in_before_builds_and_a_fade_beside_i
         scene.to_wire()
 
 
-def _owned_source(opacity: float, fade: bool = False):
+def _owned_source(opacity: float, fade: str | None = None):
     """`TransformFromCopy` of a square drawn inside an owner at node opacity `opacity`
-    (faded in by a clip first where `fade`), into a circle."""
-    from palladion import Circle, FadeIn, Square, TransformFromCopy, Triangle
-    from palladion.timeline import Scene, Sequential, Wait
+    into a circle; the owner faded by a clip `fade` ("before", "beside" or "after") it."""
+    from palladion import Circle, FadeIn, FadeOut, Square, TransformFromCopy, Triangle
+    from palladion.timeline import Parallel, Scene, Sequential, Wait
 
     from .golden import Owned
 
@@ -115,8 +115,10 @@ def _owned_source(opacity: float, fade: bool = False):
     b.node.key = "b"
     scene = Scene(fps=30)
     scene.add(owner)
-    first = [FadeIn(owner, run_time=1 / 30)] if fade else [Wait(1 / 30)]
-    scene.timeline = Sequential(*first, TransformFromCopy(m, b, key="m"), Wait(1 / 30))
+    play = TransformFromCopy(m, b, key="m")
+    steps = {None: [Wait(1 / 30), play], "before": [FadeIn(owner, run_time=1 / 30), play],
+             "beside": [Wait(1 / 30), Parallel(play, FadeOut(owner))], "after": [Wait(1 / 30), play, FadeOut(owner)]}
+    scene.timeline = Sequential(*steps[fade], Wait(1 / 30))
     return scene
 
 
@@ -133,12 +135,16 @@ def test_a_morph_from_inside_an_owner_starts_at_the_owners_opacity(opacity, pld_
         assert abs(ev.style("m.morph", k)[7] - ((1 - a) * opacity + a)) <= golden.TOL, (k, ev.style("m.morph", k))
 
 
-def test_a_morph_from_inside_an_owner_whose_opacity_a_clip_writes_is_refused() -> None:
-    """An owner faded by a clip: an opacity the morph node cannot inherit (the test above
-    is its control, an owner at a constant opacity)."""
-    with pytest.raises(NotImplementedError, match="drawn inside an owner whose opacity follows an expression or a "
-                                                  "clip"):
-        _owned_source(0.25, fade=True).to_wire()
+def test_an_owner_faded_beside_the_morph_is_refused_and_before_or_after_it_builds(pld_ir, tmp_path) -> None:
+    """An owner whose opacity a clip changes while the morph plays: an opacity the morph
+    node cannot inherit. Faded in before it (the timeline holds the owner's opacity when
+    it starts) or out after it, the morph builds and draws."""
+    with pytest.raises(NotImplementedError, match="drawn inside an owner whose opacity follows an expression, or a "
+                                                  "clip beside the morph"):
+        _owned_source(0.25, fade="beside").to_wire()
+    for when in ("before", "after"):
+        ev = golden.Evaluated(pld_ir, _owned_source(0.25, fade=when), tmp_path, name=when)
+        assert ev.visible("m.morph", 15) and abs(ev.style("m.morph", 1)[7] - 0.25) <= golden.TOL, when
 
 
 def _following(cls):
@@ -178,3 +184,26 @@ def test_the_source_of_a_transform_from_copy_keeps_following_and_a_replacements_
     scene, a, play = _following(ReplacementTransform)
     scene.to_wire()
     assert a.node in play._suspends_nodes()
+
+
+@pytest.mark.xfail(not hasattr(__import__("palladion.timeline.animation", fromlist=["Animation"]).Animation,
+                               "_grouped_mobjects"), strict=True, raises=AssertionError,
+                   reason="V3's `Animation._grouped_mobjects` (the handles `AnimationGroup` gathers and suspends, "
+                          "timeline/composition.py `_unsequenced`), not on this base: patch "
+                          "v3-grouped-mobjects.patch; until then a group freezes a TransformFromCopy's source")
+def test_a_group_suspends_a_transform_from_copys_target_not_its_source() -> None:
+    """Manim's group gathers each member's `mobject`, a `TransformFromCopy`'s target."""
+    from palladion import AnimationGroup, Circle, Square, TransformFromCopy
+
+    a, b = Square(), Circle()
+    nodes = AnimationGroup(TransformFromCopy(a, b))._suspends_nodes()
+    assert b.node in nodes and a.node not in nodes
+
+
+def test_a_group_suspends_a_replacements_source() -> None:
+    """The control: a `ReplacementTransform`'s subject is its source, which the group
+    gathers and suspends."""
+    from palladion import AnimationGroup, Circle, ReplacementTransform, Square
+
+    a, b = Square(), Circle()
+    assert a.node in AnimationGroup(ReplacementTransform(a, b))._suspends_nodes()
