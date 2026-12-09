@@ -34,16 +34,18 @@ def f32(text: str) -> float:
     return struct.unpack(">f", bytes.fromhex(text.removeprefix("f32:")))[0]
 
 
-def cubics(verbs, points) -> list[np.ndarray]:
-    """A path's subpaths as cubic control points, four per curve: a line and a quadratic
-    raised to the cubic that draws the same curve."""
+def cubics(verbs, points) -> tuple[list[np.ndarray], list[bool]]:
+    """A path's subpaths as cubic control points, four per curve (a line and a quadratic
+    raised to the cubic that draws the same curve), and for each whether a Close ends it:
+    a stroke is joined at its start only there, however near its ends lie."""
     points = np.asarray(points, dtype=float).reshape(-1, 2)
-    out, curves, at, start, cursor = [], [], 0, None, None
+    out, closed, curves, at, start, cursor = [], [], [], 0, None, None
 
-    def flush():
+    def flush(by_close=False):
         nonlocal curves
         if curves:
             out.append(np.array(curves).reshape(-1, 2))
+            closed.append(by_close)
         curves = []
 
     for verb in verbs:
@@ -64,13 +66,14 @@ def cubics(verbs, points) -> list[np.ndarray]:
         elif verb == CLOSE:
             if not np.allclose(cursor, start, atol=1e-12):
                 curves.append([cursor, cursor + (start - cursor) / 3, cursor + 2 * (start - cursor) / 3, start])
+            flush(by_close=True)  # what follows without a MoveTo starts a new subpath at the same point
             cursor = start
         else:
             raise ValueError(f"a path verb this reader does not know: {verb}")
     flush()
     if at != len(points):
         raise ValueError("a path's verbs and points do not match")
-    return out
+    return out, closed
 
 
 def named(rgb) -> str | None:
@@ -81,11 +84,20 @@ def named(rgb) -> str | None:
 
 def draws(pld_ir: str, package: Path, frame: int) -> list[dict]:
     """The overlay's draws at `frame`: for each, its colour's name (None when it is not a
-    registered colour), its opacity, and the box of its ink in frame units."""
+    registered colour), its opacity, and the box of its ink in frame units. The frame must
+    be the registered one, 16:9 and 8 units high over black: boxes in units and a level
+    read from an opacity mean what they do only there."""
     resources = {h: data for h, data in container.read(Path(package).read_bytes()).resources}
     out = subprocess.run([pld_ir, "snapshot", str(package), "--frame", str(frame)], capture_output=True, text=True,
                          check=True)
-    (step,) = json.loads(out.stdout)["overlay"]["steps"]  # one shutter step: no motion blur is asked for
+    snapshot = json.loads(out.stdout)
+    view = snapshot["view"]
+    size = (f32(view["frame_size"]["x"]), f32(view["frame_size"]["y"]))
+    ground = tuple(f32(view["background"][k]) for k in "xyz")
+    registered = (measure.FRAME_HEIGHT * measure.WIDTH / measure.HEIGHT, measure.FRAME_HEIGHT)
+    if not np.allclose(size, registered, rtol=1e-6) or ground != (0.0, 0.0, 0.0):
+        raise ValueError(f"the frame is {size} over {ground}, not the registered {registered} over black")
+    (step,) = snapshot["overlay"]["steps"]  # one shutter step: no motion blur is asked for
     found = []
     for d in step.get("draws", []):
         geometry = d["geometry"]["value"]
@@ -96,13 +108,15 @@ def draws(pld_ir: str, package: Path, frame: int) -> list[dict]:
             verbs = geometry["verbs"]
             points = [[f32(p["x"]), f32(p["y"])] for p in geometry["points"]]
         a, b, c, e, tx, ty = (f32(v) for v in d["transform"]["m"])  # x' = a x + c y + tx, y' = b x + e y + ty
-        subpaths = [s @ np.array([[a, b], [c, e]]) + [tx, ty] for s in cubics(verbs, points)]
+        local, closed = cubics(verbs, points)
+        subpaths = [s @ np.array([[a, b], [c, e]]) + [tx, ty] for s in local]
         stroke = d.get("stroke")
         if stroke is not None and (stroke.get("join", MITER) != MITER or stroke.get("cap", BUTT) != BUTT):
             raise ValueError("a stroke with a join or cap `measure.ink_box` does not draw")
         box = measure.ink_box(subpaths, filled=stroke is None,
                               stroke_width=f32(stroke["width"]) if stroke else 0.0,
-                              miter_limit=f32(stroke["miter_limit"]) if stroke and "miter_limit" in stroke else 4.0)
+                              miter_limit=f32(stroke["miter_limit"]) if stroke and "miter_limit" in stroke else 4.0,
+                              closed=closed)
         colour = d["paint"]["value"]["color"]
         found.append({"colour": named([f32(colour[k]) for k in "xyz"]),
                       "opacity": f32(colour["w"]) * f32(d["opacity"]), "box": box})
@@ -111,7 +125,11 @@ def draws(pld_ir: str, package: Path, frame: int) -> list[dict]:
 
 def quantities(found: list[dict], registered: list[dict]) -> list[dict | None]:
     """Each registered quantity's box over the draws of a frame, None where nothing wears
-    it: the union of the draws of its colour, inside its window when it has one."""
+    it: the union of the draws of its colour, inside its window when it has one, with how
+    many draws that is. A visible draw of a colour that is not registered is refused, as
+    the generator refuses one in Manim's scene: it could cover what is measured."""
+    if any(d["colour"] is None and d["opacity"] > 0 and d["box"] is not None for d in found):
+        raise ValueError("a visible draw wears a colour that is not registered")
     out = []
     for q in registered:
         members = []
@@ -130,6 +148,7 @@ def quantities(found: list[dict], registered: list[dict]) -> list[dict | None]:
         got = measure.union([d["box"] for d in members])
         if got is not None:
             got["opacity"] = max(d["opacity"] for d in members)
+            got["draws"] = len(members)
             if got["opacity"] < measure.MIN_PLATEAU:
                 got = None
         out.append(got)

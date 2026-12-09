@@ -147,7 +147,8 @@ def worst(a: dict, b: dict) -> float:
     return max(abs(a[k] - b[k]) for k in ("x", "y", "width", "height")) / PIXEL
 
 
-def ink_box(subpaths, *, filled: bool, stroke_width: float = 0.0, samples: int = 96, miter_limit: float = 10.0):
+def ink_box(subpaths, *, filled: bool, stroke_width: float = 0.0, samples: int = 96, miter_limit: float = 10.0,
+            closed=None):
     """The box a path's ink occupies, from its geometry: (x0, y0, x1, y1) in units.
 
     What `read` returns for a frame, predicted from control points, so a reading can be
@@ -156,7 +157,9 @@ def ink_box(subpaths, *, filled: bool, stroke_width: float = 0.0, samples: int =
     `stroke_width` is in units (Manim's w is w * 0.01). A stroke is offset half its width
     to either side, with the flat ends and mitred corners the default theme draws: a
     corner whose miter is longer than `miter_limit` half-widths is bevelled (Cairo's
-    default limit, which the pinned Manim draws with, is 10).
+    default limit, which the pinned Manim draws with, is 10). A subpath that ends where it
+    starts is joined there, as the pinned Manim closes it; `closed`, one flag a subpath,
+    says instead which are closed, for a renderer that closes a path only where it is told.
     """
     lo, hi = np.full(2, np.inf), np.full(2, -np.inf)
 
@@ -167,7 +170,7 @@ def ink_box(subpaths, *, filled: bool, stroke_width: float = 0.0, samples: int =
 
     t = np.linspace(0.0, 1.0, samples + 1)[:, None]
     half = stroke_width / 2
-    for sub in subpaths:
+    for index, sub in enumerate(subpaths):
         c = np.asarray(sub, dtype=float)[:, :2].reshape(-1, 4, 2)
         if not len(c):
             continue
@@ -188,8 +191,8 @@ def ink_box(subpaths, *, filled: bool, stroke_width: float = 0.0, samples: int =
                 normal = np.stack([-u[:, 1], u[:, 0]], axis=1) * half
                 grow(p + normal)
                 grow(p - normal)
-            closed = bool(np.allclose(c[0, 0], c[-1, 3], atol=1e-6))
-            joins = [(i, i + 1) for i in range(len(c) - 1)] + ([(len(c) - 1, 0)] if closed else [])
+            joined = bool(np.allclose(c[0, 0], c[-1, 3], atol=1e-6)) if closed is None else bool(closed[index])
+            joins = [(i, i + 1) for i in range(len(c) - 1)] + ([(len(c) - 1, 0)] if joined else [])
             for i, j in joins:  # a mitred corner reaches past both offsets
                 a, b = unit[i][-1], unit[j][0]
                 cos = float(np.clip(a @ b, -1.0, 1.0))
