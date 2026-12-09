@@ -135,15 +135,6 @@ class _Container(LayoutOwner):
         guards.raise_case(_CASE, f"reading {subject} needs {needs}: the tree is solved once the `with` block "
                                  f"that builds {measure.label(c.node)} ends: {_CASE.reactive}.")
 
-    def _set_members(self, members) -> None:
-        old = list(self.submobjects)
-        super()._set_members(members)
-        _relayout.members_set(self, old, list(members))  # V3's undo of an adoption comes here (`_unadopt`)
-
-    def _hand_over(self) -> None:
-        super()._hand_over()
-        _relayout.handed_over(self)
-
     def _box(self, node, subject: str) -> measure.LayoutBox:
         b = measure.solve(self, subject).get(id(node))
         if b is None:  # out of the flow, or inside a container that is
@@ -313,8 +304,8 @@ class _Container(LayoutOwner):
     def _layout_presence(self, name: str, args, kwargs) -> tuple[list, list]:
         return _relayout.presence(self, name, args, kwargs)
 
-    def _layout_adopt(self, calls) -> None:
-        _relayout.adopt(self, calls)
+    def _layout_adopt(self, calls):
+        return _relayout.adopt(self, calls)
 
     def _layout_pose(self, calls, *, interval, rate_func, site, scene) -> None:
         sets = _relayout.plan(self, calls, scene, site)

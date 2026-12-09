@@ -514,10 +514,11 @@ def test_an_undone_adoption_restores_an_item_out_of_the_flow_as_it_was() -> None
     assert row.submobjects == [a] and (x.node.layout_item, y.node.layout_item) == (was, None)
 
 
-def test_an_adoptions_snapshot_ends_with_its_build() -> None:
+def test_an_adoptions_undo_ends_with_its_build() -> None:
     """After a build that succeeded, nothing restores the settings an item had before its
     adoption: the author's base `remove` is refused (the timeline took the container), and
-    a detach on V3's settling path, after the next build's hand-over, restores nothing."""
+    a detach on V3's settling path restores nothing either (the undo is V3's to run, only
+    for a compile that failed)."""
     from palladion.ir.diagnostics import DiagnosticError
     from palladion.mobject.handle import settling
 
@@ -531,10 +532,60 @@ def test_an_adoptions_snapshot_ends_with_its_build() -> None:
     with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
         row.remove(x)
     assert x.node.layout_item == {"grow": 1.0, "in_flow": False}
-    s.to_wire()
     with settling():
         row.remove(x)
     assert x.node.layout_item == {"grow": 1.0, "in_flow": False}
+
+
+@pytest.mark.parametrize("inner_pose", [
+    lambda row, a: row.animate.layout(gap=1.0), lambda row, a: row.animate.reorder(a),
+], ids=["an inner chain that is fine", "an inner chain that is refused"])
+def test_a_compile_nested_in_the_outer_one_leaves_the_outer_adoptions_undo_alone(inner_pose) -> None:
+    """A sort key compiles a second scene sharing the container while the outer compile
+    runs, after the outer hand-over adopted `x`; the outer compile is then refused, and
+    `x` is as it was before the outer adoption."""
+    a, b, x = keyed("a", "b", "x")
+    x.node.set_layout_item(grow=1.0)
+    row = Flex(a, b, key="row")
+    inner = TL.Scene(fps=30)
+    inner.timeline = TL.Sequential(inner_pose(row, a))
+    ran = []
+
+    def key(m):
+        with pytest.raises(ValueError):  # its hand-over runs, then its compile stops
+            inner.to_wire()
+        ran.append(m)
+        return m.node.key
+
+    s = TL.Scene(fps=30)
+    s.add(row)
+    s.timeline = TL.Sequential(row.animate.add(x), row.animate.sort(submob_func=key), row.animate.reorder(a))
+    with pytest.raises(ValueError, match=r"reorder\(\.\.\.\) \(at .*\) names 1 item"):
+        s.to_wire()
+    assert ran and row.submobjects == [a, b] and x.node.parent is None and x.node.layout_item == {"grow": 1.0}
+
+
+def test_an_adoption_that_fails_part_way_leaves_every_item_as_it_was(monkeypatch) -> None:
+    """The adoption writes on the items only once it cannot be refused, and undoes its own
+    writes if a write fails, since V3 then restores the members only."""
+    a, x, y = keyed("a", "x", "y")
+    x.node.set_layout_item(grow=1.0)
+    row = Flex(a, key="row")
+    s = TL.Scene(fps=30)
+    s.add(row)
+    s.timeline = TL.Sequential(row.animate.add(x).add(y).layout(y, grow=-1))  # refused after x and y validate
+    with pytest.raises(ValueError, match="finite and >= 0"):
+        s.to_wire()
+    assert row.submobjects == [a] and (x.node.layout_item, y.node.layout_item) == ({"grow": 1.0}, None)
+
+    def refuse(**members):
+        raise RuntimeError("the node refuses")
+
+    monkeypatch.setattr(y.node, "set_layout_item", refuse)  # a write that fails after x's
+    s.timeline = TL.Sequential(row.animate.add(x, y))
+    with pytest.raises(RuntimeError, match="the node refuses"):
+        s.to_wire()
+    assert row.submobjects == [a] and (x.node.layout_item, y.node.layout_item) == ({"grow": 1.0}, None)
 
 
 def test_an_explicit_none_is_no_item() -> None:
