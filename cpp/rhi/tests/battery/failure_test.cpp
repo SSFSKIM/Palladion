@@ -447,8 +447,9 @@ TEST_F(Failures, FeedbackThatNeverArrivesFailsItsSubmissionOnce) {
     Buffer* rb = readback("failure.dropped");
     const SubmitSerial s = d->lastSubmitted() + 1;
     hook::dropFeedback(*d, s);
-    const auto start = std::chrono::steady_clock::now();  // before the submission, so before the bound can start
     ASSERT_EQ(copy(rb, 0), s);
+    // From its commit: no time before it counts toward the bound (the feedback window opens no sooner).
+    const auto start = std::chrono::steady_clock::now();
     EXPECT_THROW(d->wait(s), SubmissionFailed);
     EXPECT_GE(std::chrono::steady_clock::now() - start, std::chrono::milliseconds(5900)) << "closed before the bound";
     const auto again = std::chrono::steady_clock::now();
@@ -476,8 +477,9 @@ TEST_F(Failures, AMissingFeedbackBeforeALostSignalIsClosedByTheWatchdog) {
     hook::dropFeedback(*d, s);
     hook::loseCompletionSignal(*d, s + 1);
     hook::failSubmission(*d, s + 1);
-    const auto start = std::chrono::steady_clock::now();  // before the submissions, so before the bound can start
     ASSERT_EQ(copy(rb[0], 0), s);
+    // From S's commit: no time before it counts toward the bound (the watchdog's window opens no sooner).
+    const auto start = std::chrono::steady_clock::now();
     ASSERT_EQ(copy(rb[1], 1), s + 1);
     while (!d->completed(s + 1) && std::chrono::steady_clock::now() - start < std::chrono::seconds(7))
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -491,10 +493,12 @@ TEST_F(Failures, AMissingFeedbackBeforeALostSignalIsClosedByTheWatchdog) {
 }
 
 // A range whose outcomes time out closes only the gaps (Metal): A fails (injected), B's feedback never arrives, and C's
-// reports success while B holds the range open. failedBetween over A..C waits out the bound and says a failure; C keeps
+// reports success while B holds the range open (seen in, within half the bound of C's commit, before the range is
+// asked: no time-out can have closed C by then). failedBetween over A..C waits out the bound and says a failure; C keeps
 // its success (wait returns, its bytes read), and B alone is failed by the time-out.
 TEST_F(Failures, ARangeThatTimesOutFailsOnlyTheSerialsWithoutAnOutcome) {
     if (d->caps().backend != Backend::Metal) GTEST_SKIP() << "Metal's commit feedback";
+    if (!d->caps().timestamps) GTEST_SKIP() << "C's timestamp tracks its commits' feedback";
 #ifdef __APPLE__
     shortenFeedbackBound();
 #endif
@@ -504,8 +508,21 @@ TEST_F(Failures, ARangeThatTimesOutFailsOnlyTheSerialsWithoutAnOutcome) {
     hook::dropFeedback(*d, a + 1);
     ASSERT_EQ(copy(rb[0], 0), a);
     ASSERT_EQ(copy(rb[1], 1), a + 1);
-    ASSERT_EQ(copy(rb[2], 2), a + 2);
-    d->settle(a + 2);  // C's feedback arrives well inside the 2 s bound the range waits out
+    // C: a timestamp splits it in two commits, whose feedback the device tracks (commitsReported).
+    CommandEncoder* enc = d->beginCommands();
+    ASSERT_EQ(enc->writeTimestamp(), 0u);
+    enc->copyBufferToBuffer(source, 2 * kBytes, rb[2], 0, kBytes);
+    ASSERT_EQ(d->submit(enc), a + 2);
+#ifdef __APPLE__
+    // Both commits' feedback in, with B still missing, within 1 s of C's commit: no time-out (2 s from no sooner than
+    // that commit) can have closed C yet, so its success is recorded.
+    const auto committed = std::chrono::steady_clock::now();
+    while (metal_hooks::commitsReported(*d, a + 2) < 2 &&
+           std::chrono::steady_clock::now() - committed < std::chrono::seconds(1))
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    ASSERT_EQ(metal_hooks::commitsReported(*d, a + 2), 2u) << "C's feedback was not in within 1 s of its commit";
+    ASSERT_LT(std::chrono::steady_clock::now() - committed, std::chrono::seconds(2));
+#endif
     EXPECT_TRUE(d->failedBetween(a - 1, a + 2));
     EXPECT_EQ(messagesNaming("did not arrive within"), 1u) << "only B is closed";
     EXPECT_NO_THROW(d->wait(a + 2));
