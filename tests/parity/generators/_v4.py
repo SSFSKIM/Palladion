@@ -34,6 +34,14 @@ def is_group(m) -> bool:
     return isinstance(m, (manim.VGroup, manim.Group))
 
 
+def dashed(m):
+    """A dashed path's dashes: Manim holds each as a submobject (its tips beside them)."""
+    if not isinstance(m, (manim.DashedLine, manim.DashedVMobject)):
+        return None
+    pieces = [s for s in m.submobjects if not isinstance(s, manim.ArrowTip)]
+    return [p.points for p in pieces], pieces, pieces[0] if pieces else m
+
+
 def is_label(m) -> bool:
     return isinstance(m, LABELS)
 
@@ -58,7 +66,7 @@ def encode(v):
     if isinstance(v, manim.ManimColor):
         return {"rgb": f64(v.to_rgb())}
     if isinstance(v, manim.Mobject):
-        return {"shape": encode(record(v, is_group, is_label))}
+        return {"shape": encode(record(v, is_group, is_label, dashed))}
     if isinstance(v, (bool, np.bool_)):
         return bool(v)
     if isinstance(v, str):
@@ -95,7 +103,7 @@ def run_cases(name: str, cases: list, generator: str, namespace: Namespace | Non
             assert at is not None and at[1] == type(e).__name__, (case_name, at, e)
             out.append({"name": case_name, "steps": steps, "raises": type(e).__name__, "raises_at": at[0]})
             continue
-        shapes = {k: encode(record(o, is_group, is_label)) for k, o in objs.items() if isinstance(o, manim.Mobject)}
+        shapes = {k: encode(record(o, is_group, is_label, dashed)) for k, o in objs.items() if isinstance(o, manim.Mobject)}
         out.append({"name": case_name, "steps": steps, "results": results, "shapes": shapes})
     return write(name, out, generator)
 
