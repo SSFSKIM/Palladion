@@ -14,7 +14,7 @@ When `K9` is on trunk, an agent's scene script travels the path Phase 1 is built
   - `examples/walking_skeleton` and the `replay` job.
 
   Passing on Metal (this Mac) and on Vulkan (the L4), with validation on. Both fixes it waited on, K3.c's detach and K6's resolve, are on trunk. It lands as `c1/k9a`'s pull request.
-- [ ] M2 — the fixture (gate `K9.b`).
+- [x] M2 — the fixture (gate `K9.b`). On trunk in the tenth landing (2026-12-09, pull request #105, merge 33d77ccf), with `G5` on the fixture (#106) at 61.58 dB on both backends against `FD15`'s 48. The report's hand-off section says what of M3 is already on trunk.
 - [ ] M3 — keys, encode, examples, measurements (gate `K9.c`); whole-branch review at `high`.
 
 ## Plan of Work
