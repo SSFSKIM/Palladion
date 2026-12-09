@@ -60,6 +60,7 @@ import numbers
 import numpy as np
 
 from palladion.expr import Expr, Type, call_site
+from palladion.glyphs.typeset import _restore, _snapshot
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import is_taken, is_view
@@ -68,7 +69,7 @@ from palladion.theme.constants import DEFAULT_FONT_SIZE, LEFT, RIGHT
 from .arrangement import GLYPHS, lay_out
 from .digits import MAX_DIGITS, NUMBERS, NumberFormat, check_range, digits_needed, slots_for_range
 from .following import CHOICE, TEXT, group
-from .mathtex import MathTex, SingleStringMathTex, _part_finder, _restore, _snapshot
+from .mathtex import MathTex, SingleStringMathTex, _part_finder
 from .parts import TexSelection
 from .source import Source
 

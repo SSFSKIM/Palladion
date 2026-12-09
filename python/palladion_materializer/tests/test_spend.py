@@ -38,6 +38,8 @@ def test_two_processes_racing_for_one_remaining_attempt_make_one_call(env):
     try:
         deadline = time.monotonic() + 30
         while not all(gate.with_name(gate.name + ".reached").exists() for gate in gates):
+            for p in procs:  # one that exits before the reservation has refused or crashed: say why, at once
+                assert p.poll() is None, f"a process ended before the reservation: {p.communicate()}"
             assert time.monotonic() < deadline, "both processes should reach the reservation"
             time.sleep(0.005)
         for gate in gates:  # both processes are at the reservation: release them together

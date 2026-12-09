@@ -166,6 +166,49 @@ def test_measure_answers_through_the_library_and_caches_by_content(rt):
     assert c.started and {"measure", "shutdown", "test.echo", "test.hang", "test.hold"} <= set(c.jobs)
 
 
+def test_measure_returns_a_results_structure_when_asked_and_nothing_else_changes(rt):
+    roots = rt.roots("structure")
+    c = rt.client(roots)
+    src = r"x + \frac{x}{2}"
+    plain = [Math(src), Text("aba")]
+    before = c.measure(plain)
+    assert all(m.ok and m.structure is None for m in before)
+    entries = typeset_entries(roots)
+    m, t = c.measure([Math(src, structure=True), Text("aba", structure=True)])
+    # The box is the same; the structure comes with it, and its entries are new ones.
+    assert (m.width, m.height, m.depth, m.ink) == (before[0].width, before[0].height, before[0].depth, before[0].ink)
+    after = typeset_entries(roots)
+    assert set(entries) < set(after) and all(after[k] == v for k, v in entries.items())
+    assert c.measure(plain) == before
+    # Math: a tree whose root is node 0; one item per glyph or rule, the two x's sharing a
+    # signature and the fraction bar a rule.
+    st = m.structure
+    assert st.nodes[0].parent is None and st.nodes[0].source == (0, len(src))
+    assert all(n.parent < i for i, n in enumerate(st.nodes) if i)
+    xs = [it for it in st.items if it.source and src[it.source[0]:it.source[1]] == "x"]
+    assert len(xs) == 2 and xs[0].signature == xs[1].signature and xs[0].origin != xs[1].origin
+    assert sum(it.rule for it in st.items) == 1
+    assert all(len(it.signature) == 32 for it in st.items)
+    # The items' ink boxes are the library's: their union is the result's ink, exactly.
+    inks = [it.ink for it in st.items if it.ink is not None]
+    assert (min(k[0] for k in inks), min(k[1] for k in inks), max(k[2] for k in inks), max(k[3] for k in inks)) == m.ink
+    # Text: no nodes, and no node on any item; the two a's share a signature.
+    assert t.structure.nodes == () and all(it.node is None for it in t.structure.items)
+    a1, b, a2 = t.structure.items
+    assert a1.signature == a2.signature != b.signature and a1.source == (0, 1) and a2.source == (2, 3)
+    # Answered again from the cache, the same.
+    assert c.measure([Math(src, structure=True), Text("aba", structure=True)]) == [m, t]
+
+
+def test_a_measure_reply_too_large_for_a_frame_names_the_item(rt):
+    c = rt.client(rt.roots("large"))
+    text = "a" * 60000  # a structure of about 4.3 MB
+    assert c.measure([Text(text, structure=True)])[0].ok
+    with pytest.raises(JobFailed, match="at request item 15 "):
+        c.measure([Text(text, structure=True)] * 20)
+    assert c.measure([Math("x")])[0].ok  # and the daemon serves on
+
+
 def test_requests_carry_resources_and_bad_requests_leave_the_connection_usable(rt):
     c = rt.client()
     blobs = [b"", bytes(range(256)) * 4096, b"x"]

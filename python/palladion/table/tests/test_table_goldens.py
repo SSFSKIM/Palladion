@@ -14,21 +14,11 @@ _spec = importlib.util.spec_from_file_location(
 GB = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(GB)
 
-# A `Text` entry's background: the kernel refuses `add_background_rectangle` on a whole-node
-# typeset (`mobject/typeset.py`; its rewrite is `VGroup(BackgroundRectangle(t), t)`), since the
-# rectangle would be drawn over the ink. Lifts when text glyphs are members (V2's glyph nodes).
-# The table does not wrap a `Text` entry to get round it: `get_entries` stays the author's.
-KERNEL = {"Table entry backgrounds"}
 CASES = GB.golden("v6_tables")
 
 
 def _param(case):
-    marks = ()
-    if case["name"] in KERNEL:
-        marks = pytest.mark.xfail(strict=True, raises=NotImplementedError,
-                                  reason="the kernel refuses a background behind a whole-node Text until text "
-                                         "glyphs are members (V2's glyph nodes)")
-    return pytest.param(case, id=case["name"], marks=marks)
+    return pytest.param(case, id=case["name"])
 
 
 @pytest.mark.parametrize("case", [_param(c) for c in CASES])

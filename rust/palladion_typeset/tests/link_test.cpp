@@ -61,7 +61,20 @@ void expect_well_formed(const PldTsResults* out, const PldTsContent& c) {
       points += verb == PLD_TS_CLOSE ? 0 : verb == PLD_TS_MOVE ? 1 : verb;
     }
     EXPECT_EQ(points, o.point_count);
-    EXPECT_EQ((it.flags & PLD_TS_ITEM_RULE) != 0, o.glyph == PLD_TS_NONE);
+    // a rule has no glyph id; neither has a glyph assembly, whose flag is clear
+    if (it.flags & PLD_TS_ITEM_RULE) EXPECT_EQ(o.glyph, PLD_TS_NONE);
+    // an item's ink box lies in the content's, which is their union; NaN when it draws
+    // nothing
+    if (!std::isnan(it.ink[0])) {
+      EXPECT_LE(it.ink[0], it.ink[2]);
+      EXPECT_LE(it.ink[1], it.ink[3]);
+      EXPECT_GE(it.ink[0], c.ink[0]);
+      EXPECT_GE(it.ink[1], c.ink[1]);
+      EXPECT_LE(it.ink[2], c.ink[2]);
+      EXPECT_LE(it.ink[3], c.ink[3]);
+    } else {
+      EXPECT_TRUE(std::isnan(it.ink[1]) && std::isnan(it.ink[2]) && std::isnan(it.ink[3]));
+    }
   }
 }
 

@@ -1,0 +1,93 @@
+{
+  "$defs": {
+    "asset_id": {
+      "description": "Stable asset id; also a path in the lock directory, a CLI argument and a remote key. No segment ends in .json.",
+      "maxLength": 200,
+      "not": {"pattern": "\\.json(?:/|(?![\\s\\S]))"},
+      "pattern": "^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*(?![\\s\\S])",
+      "type": "string"
+    },
+    "blob_id": {"pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])", "type": "string"},
+    "json": {
+      "anyOf": [
+        {"$ref": "#/$defs/scalar"},
+        {
+          "items": {"$ref": "#/$defs/json"},
+          "type": "array"
+        },
+        {
+          "additionalProperties": {"$ref": "#/$defs/json"},
+          "type": "object"
+        }
+      ]
+    },
+    "name": {"description": "One lowercase path segment (project, scene).", "maxLength": 200, "pattern": "^[a-z0-9][a-z0-9._-]*(?![\\s\\S])", "type": "string"},
+    "params": {
+      "additionalProperties": {"$ref": "#/$defs/scalar"},
+      "type": "object"
+    },
+    "role": {
+      "enum": ["first_frame", "last_frame", "reference", "reference_video"]
+    },
+    "scalar": {
+      "type": ["string", "integer", "boolean", "null"]
+    },
+    "source_kind": {
+      "enum": ["render", "blob", "asset"]
+    },
+    "tex_request": {
+      "additionalProperties": false,
+      "description": "Everything asked of the tools; key is sha256 of its canonical JSON.",
+      "properties": {
+        "arguments": {
+          "additionalProperties": false,
+          "description": "Arguments in the order passed; no file name, path or anything of the host.",
+          "properties": {
+            "compiler": {
+              "items": {"type": "string"},
+              "minItems": 1,
+              "prefixItems": [
+                {"description": "The program's name, never a path to it.", "minLength": 1, "pattern": "^[^/\\\\]+$", "type": "string"}
+              ],
+              "type": "array"
+            },
+            "dvisvgm": {
+              "items": {"type": "string"},
+              "type": "array"
+            }
+          },
+          "required": ["compiler", "dvisvgm"],
+          "type": "object"
+        },
+        "preamble": {"type": "string"},
+        "source": {"description": "The body exactly as TeX is given it for this one equation.", "minLength": 1, "type": "string"},
+        "template": {"description": "The TeX wrapper, environment included.", "type": "string"}
+      },
+      "required": ["source", "preamble", "template", "arguments"],
+      "type": "object"
+    },
+    "utc_time": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z(?![\\s\\S])", "type": "string"}
+  },
+  "$id": "urn:palladion:schema:palladion.lock/1:tex",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The output of external TeX for one equation, keyed by the identity hash of its whole request; the file name is the key's hex. Create-only: only a deliberate re-materialization replaces it. Honoured when blob is in the store at size (LOCK_BLOB_MISSING, LOCK_BLOB_MISMATCH). Shape: C6-D7. JSON floats never appear: fractional values are decimal strings. A JSON Schema 'integer' also admits 1.0; the library's reader rejects any float literal. The library also checks that key is the hash of request and that the file name is key.",
+  "properties": {
+    "at": {"$ref": "#/$defs/utc_time"},
+    "blob": {"$ref": "#/$defs/blob_id"},
+    "by": {"minLength": 1, "type": "string"},
+    "key": {"$ref": "#/$defs/blob_id"},
+    "kind": {"const": "tex"},
+    "media_type": {"minLength": 1, "type": "string"},
+    "request": {"$ref": "#/$defs/tex_request"},
+    "size": {"minimum": 0, "type": "integer"},
+    "toolchain": {
+      "additionalProperties": {"type": "string"},
+      "description": "Which tool versions ran; recorded, compared by no reader, outside the key.",
+      "type": "object"
+    }
+  },
+  "required": ["kind", "key", "request", "blob", "size", "media_type", "toolchain", "by", "at"],
+  "title": "Palladion lock tex entry (palladion.lock/1, tex/<64 hex of the key>.json)",
+  "type": "object"
+}

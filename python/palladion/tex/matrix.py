@@ -99,8 +99,8 @@ def refuse_on_view(handle, method: str, what: str, how: str) -> None:
 
 def backgrounds_how(color: str | None = None) -> str:
     """The rewrite of `add_background_to_entries` named when a view refuses it."""
-    return ("add the backgrounds before the timeline names it (an equation or a shape takes one; a `Text` entry not "
-            f"yet), or make each with `BackgroundRectangle(entry{'' if color is None else f', color={color}'})`, drawn "
+    return ("add the backgrounds before the timeline names it (an equation, a `Text` or a shape takes one), "
+            f"or make each with `BackgroundRectangle(entry{'' if color is None else f', color={color}'})`, drawn "
             "above what is behind it and "
             "below the entry (a z_index between theirs), and introduce it with `FadeIn`")
 _NONE = object()  # an entry that had no `background_rectangle`

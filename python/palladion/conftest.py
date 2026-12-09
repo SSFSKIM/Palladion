@@ -1,8 +1,7 @@
 """For every test under `python/palladion/`: the measure provider's slot is emptied for
-the test and restored after it. No runner registers a default factory at `import
-palladion` today; the fixture guards against the one a runner will register (which
-reaches a daemon, and must never be asked by accident), and against a provider a test
-sets outliving it. A test that needs the import-time factory asks for
+the test and restored after it, so the factory `import palladion` registers (the runner's
+`default_measure_provider`, which reaches a daemon) is never asked by accident, and a
+provider a test sets does not outlive it. A test that needs the import-time factory asks for
 `import_time_factory`."""
 
 from __future__ import annotations
