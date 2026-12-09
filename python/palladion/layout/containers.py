@@ -25,11 +25,13 @@ finds it again; `add`, `add_to_back` and `insert` put their items in the flow. A
 limit: while the container holds a member with no node of its own (a `VGroup`), each of
 whose members is an item, `insert`, `reorder`, `sort`, `invert` and `shuffle` are refused,
 on the base and on `.animate`, since an index or an order over the members is not one over
-the items: pass that member's members to the container directly, or put them in a nested
-`Flex` or `Grid`, which is one item. Named differences from Manim: `shuffle` takes a seed, default 0, so every build
-gives the same order where Manim draws a new one each run; and `sort`'s key runs once, in
-Python, on base values (the default reads each item's centre from the finished layout),
-on the base and on `.animate` alike.
+the items; so is `add`, `add_to_back` or `remove` naming an item held through such a member,
+since naming it is not one edit of the members (Manim's would add it a second time, or
+remove nothing): pass that member's members to the container directly, or put them in a
+nested `Flex` or `Grid`, which is one item. Named differences from Manim: `shuffle` takes
+a seed, default 0, so every build gives the same order where Manim draws a new one each
+run; and `sort`'s key runs once, in Python, on base values (the default reads each item's
+centre from the finished layout), on the base and on `.animate` alike.
 
 **On `.animate`** the same methods, `layout` and `reorder` are a key pose of the
 container whose span is the animation's interval and whose rate is its rate function
@@ -134,9 +136,13 @@ class _Container(LayoutOwner):
                                  f"that builds {measure.label(c.node)} ends: {_CASE.reactive}.")
 
     def _set_members(self, members) -> None:
-        left = [m for m in self.submobjects if not any(m is n for n in members)]
+        old = list(self.submobjects)
         super()._set_members(members)
-        _relayout.released(self, left)
+        _relayout.members_set(self, old, list(members))  # V3's undo of an adoption comes here (`_unadopt`)
+
+    def _hand_over(self) -> None:
+        super()._hand_over()
+        _relayout.handed_over(self)
 
     def _box(self, node, subject: str) -> measure.LayoutBox:
         b = measure.solve(self, subject).get(id(node))
@@ -220,6 +226,7 @@ class _Container(LayoutOwner):
     def add(self, *mobjects) -> _Container:
         """Manim's `add`: the items go to the end, in the flow."""
         self._assert_valid_submobjects(mobjects)
+        _relayout.check_held(self, "add", f"{_members.var(self)}.add(...)", mobjects)
         flow = _relayout.Flow.base(self)
         flow.add(mm.remove_list_redundancies(list(mobjects)))
         self._set_flow(flow)
@@ -228,6 +235,7 @@ class _Container(LayoutOwner):
     def add_to_back(self, *mobjects) -> _Container:
         """Manim's `add_to_back`: the items go to the front, in the flow."""
         self._assert_valid_submobjects(mobjects)
+        _relayout.check_held(self, "add_to_back", f"{_members.var(self)}.add_to_back(...)", mobjects)
         flow = _relayout.Flow.base(self)
         flow.add_to_back(_relayout.first_wins(mobjects))
         self._set_flow(flow)
@@ -240,9 +248,15 @@ class _Container(LayoutOwner):
         index = _relayout.index(index, call)
         self._assert_valid_submobjects([mobject])
         _relayout.check_items(self, "insert", call, [mobject])
+        _relayout.check_held(self, "insert", call, [mobject])
         flow = _relayout.Flow.base(self)
         flow.insert(index, mobject)
         self._set_flow(flow)
+
+    def remove(self, *mobjects) -> _Container:
+        """Manim's `remove`: the members named leave the container."""
+        _relayout.check_held(self, "remove", f"{_members.var(self)}.remove(...)", mobjects)
+        return super().remove(*mobjects)
 
     def reorder(self, *members) -> _Container:
         """Puts the items of the flow in the order given: every item in the flow named once

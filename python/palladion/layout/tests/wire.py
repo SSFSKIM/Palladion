@@ -10,6 +10,7 @@ from palladion.ir import container
 from palladion.ir import schema_fb as fb
 
 NONE = 0xFFFFFFFF
+FLICKS = 705_600_000
 _STATES = {fb.LayoutState.FlexContainer: (fb.FlexContainer, "FlexContainer"),
            fb.LayoutState.GridContainer: (fb.GridContainer, "GridContainer"),
            fb.LayoutState.LayoutItem: (fb.LayoutItem, "LayoutItem")}
@@ -83,6 +84,41 @@ class Package:
 
     def index(self, key: str) -> int:
         return self.keys.index(key)
+
+    def times(self) -> list[tuple[float, float] | None]:
+        """Each interval's solved (start, end) in seconds, read from the timing tree, for a
+        timing whose solve is the tree itself: every leaf rigid (min = max), and every
+        constraint pins an off-tree leaf of no length to an edge, so nothing holds a group
+        (a Sequential runs its children back to back, a Parallel starts them together, and
+        a group ends at its named child's end, `package.fbs`). None for an interval off the
+        tree. Refuses a timing it does not model."""
+        t = self.comp.Timing()
+        ivs = [t.Intervals(i) for i in range(t.IntervalsLength())]
+        out: list = [None] * len(ivs)
+
+        def kids(i):
+            return [] if ivs[i].ChildrenIsNone() else ivs[i].ChildrenAsNumpy().tolist()
+
+        def place(i, start) -> int:
+            iv, at = ivs[i], start
+            if iv.Group() == fb.IntervalGroup.Leaf:
+                if iv.Min() != iv.Max():
+                    raise NotImplementedError(f"interval {i} is elastic: its end is the solver's")
+                at = start + iv.Preferred()
+            elif iv.Group() == fb.IntervalGroup.Sequential:
+                for k in kids(i):
+                    at = place(k, at)
+            else:
+                at = max((place(k, start) for k in kids(i)), default=start)
+            out[i] = (start / FLICKS, at / FLICKS)
+            return at
+
+        place(t.Root(), 0)
+        for j in range(t.ConstraintsLength()):
+            b = t.Constraints(j).B()
+            if b.Kind() != fb.TimeAnchorKind.IntervalStart or out[b.Index()] is not None or ivs[b.Index()].Max() != 0:
+                raise NotImplementedError(f"constraint {j} may hold a group: its times are the solver's")
+        return out
 
     def children(self, key: str) -> list[str]:
         i = self.index(key)

@@ -492,6 +492,51 @@ def test_a_failed_compile_leaves_no_trace_of_the_adoption() -> None:
     assert p.children("row") == ["a", "x"] and p.item("x") == {"in_flow": False, "grow": 1.0}
 
 
+def test_an_undone_adoption_restores_an_item_out_of_the_flow_as_it_was() -> None:
+    """The settings are taken before anything of the adoption touches the item: `add`
+    puts an item back in the flow, and the undo must not keep that."""
+    a, x = keyed("a", "x")
+    row = Flex(a, x, key="row")
+    row.layout(x, in_flow=False, grow=1.0, align="center")
+    row.remove(x)  # detached, still stating what it stated as an item
+    was = dict(x.node.layout_item)
+    assert was["in_flow"] is False
+    s = TL.Scene(fps=30)
+    s.add(row)
+    s.timeline = TL.Sequential(row.animate.add(x), row.animate.reorder(a))
+    with pytest.raises(ValueError, match="names 1 item"):
+        s.to_wire()
+    assert row.submobjects == [a] and x.node.parent is None and x.node.layout_item == was
+    y = rect(key="y")  # two adoptions into the container in one hand-over, undone in turn
+    s.timeline = TL.Sequential(row.animate.add(x), row.animate.add(y), row.animate.reorder(a))
+    with pytest.raises(ValueError, match="names 1 item"):
+        s.to_wire()
+    assert row.submobjects == [a] and (x.node.layout_item, y.node.layout_item) == (was, None)
+
+
+def test_an_adoptions_snapshot_ends_with_its_build() -> None:
+    """After a build that succeeded, nothing restores the settings an item had before its
+    adoption: the author's base `remove` is refused (the timeline took the container), and
+    a detach on V3's settling path, after the next build's hand-over, restores nothing."""
+    from palladion.ir.diagnostics import DiagnosticError
+    from palladion.mobject.handle import settling
+
+    a, x = keyed("a", "x")
+    x.node.set_layout_item(grow=1.0)
+    row = Flex(a, key="row")
+    s = TL.Scene(fps=30)
+    s.add(row)
+    s.timeline = TL.Sequential(row.animate.add(x))
+    s.to_wire()
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
+        row.remove(x)
+    assert x.node.layout_item == {"grow": 1.0, "in_flow": False}
+    s.to_wire()
+    with settling():
+        row.remove(x)
+    assert x.node.layout_item == {"grow": 1.0, "in_flow": False}
+
+
 def test_an_explicit_none_is_no_item() -> None:
     a = rect(key="a")
     row = Flex(a, key="row")
@@ -663,15 +708,41 @@ def test_an_index_is_anything_python_takes_as_one() -> None:
 
 @pytest.mark.parametrize("method", ["add", "add_to_back"])
 def test_an_animated_add_of_an_item_already_a_child_adopts_nothing(method) -> None:
+    a, b, c = keyed("a", "b", "c")
+    row = Flex(a, b, c, key="row")
+    row.layout(a, in_flow=False)
+    p, _, _ = wired(row, timeline=TL.Sequential(getattr(row.animate, method)(a)))
+    assert row.submobjects == [a, b, c] and a.node.layout_item == {"in_flow": False}
+    assert p.flow("row", 0) == ["b", "c"]  # the base flow is untouched
+    assert p.poses()[0].sets["a"]["in_flow"] is True
+
+
+@pytest.mark.parametrize("chain", [
+    lambda row, a: row.add(a), lambda row, a: row.add_to_back(a), lambda row, a: row.remove(a),
+    lambda row, a: row.add(a).remove(a),
+], ids=["add", "add_to_back", "remove", "add then remove"])
+def test_a_membership_call_naming_an_item_held_through_a_member_with_no_node_is_refused(chain) -> None:
+    """`Flex(VGroup(a, b), c)`: `a` is an item through the group, so naming it in a call
+    that adds or removes members is not one edit of the members (Manim's would add it a
+    second time, or remove nothing). Refused on the base and on `.animate` alike, naming
+    the forms that work; nothing changes."""
     from palladion.mobject import VGroup
 
+    message = r"VMobject 'a' is an item of Flex 'row' through VGroup.*directly.*nested Flex or Grid"
     a, b, c = keyed("a", "b", "c")
     group = VGroup(a, b)
     row = Flex(group, c, key="row")
-    p, _, _ = wired(row, timeline=TL.Sequential(getattr(row.animate, method)(a)))
+    with pytest.raises(ValueError, match=message):
+        chain(row, a)
+    assert row.submobjects == [group, c]
+    s = TL.Scene(fps=30)
+    s.add(row)
+    s.timeline = TL.Sequential(chain(row.animate, a))
+    with pytest.raises(ValueError, match=message):
+        s.to_wire()
     assert row.submobjects == [group, c] and a.node.layout_item is None
-    assert p.flow("row", 0) == ["a", "b", "c"]  # the base flow is untouched
-    assert p.poses()[0].sets["a"]["in_flow"] is True
+    s.timeline = TL.Sequential(row.animate.layout(a, grow=1.0))  # naming it as an item is one edit
+    assert Package(s.to_wire()).poses()[0].sets == {"a": {"grow": 1.0}}
 
 
 def test_a_value_changed_after_the_hand_over_is_not_read_again() -> None:

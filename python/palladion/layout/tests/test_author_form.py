@@ -151,8 +151,11 @@ def test_scene_2_as_written_with_an_authored_shift_through_a_pose() -> None:
     (clip,) = model.clips(a, P.Translation)
     assert clip.kind == "progress" and seconds(p, clip.interval) == 2.0
     assert clip.interval not in {q.interval for q in poses}
-    column = poses[4]  # the pose the shift runs through (they start together in the Parallel)
-    assert column.sets == {"row": {"direction": fb.FlexDirection.Column}} and seconds(p, column.interval) == 1.0
+    column = poses[4]  # the pose the shift runs through
+    assert column.sets == {"row": {"direction": fb.FlexDirection.Column}}
+    times = p.times()
+    (s0, s1), (c0, c1) = times[clip.interval], times[column.interval]
+    assert s0 < c1 < s1 and (s0, c0, c1, s1) == (4.0, 4.0, 5.0, 6.0)  # the shift starts with the pose, ends 1 s after
 
     def reads(node, channel, prop, comp, captured):  # the row's world map when the shift starts
         assert (node, channel, captured) == (row, fb.ReadChannel.World, True)

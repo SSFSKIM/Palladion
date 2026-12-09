@@ -143,6 +143,23 @@ def check_items(container, name: str, call: str, also=()) -> None:
                 "one item")
 
 
+def check_held(container, name: str, call: str, xs) -> None:
+    """Refuses a call that adds or removes members (`add`, `add_to_back`, `insert`,
+    `remove`) naming an item the container holds through a member with no node of its own:
+    naming it is not one edit of the members (Manim's would add it a second time, or remove
+    nothing), where a pose would move the item itself."""
+    if name not in (*_JOINING, "remove"):
+        return
+    for x in xs:
+        through = next((m for m in container.submobjects if m.node is None and m is not x
+                        and any(h is x for h in m.get_family())), None)
+        if through is not None:
+            raise ValueError(
+                f"{call}: {_members.label(x)} is an item of {_members.label(container)} through {through!r}, a member "
+                "with no node of its own, so adding or removing it by name is not one edit of the members: pass that "
+                "member's members to the container directly, or put them in a nested Flex or Grid, which is one item")
+
+
 def no_item(call: str, container) -> TypeError:
     return TypeError(f"{call}: None is no item: the container's own members are given without one, "
                      f"`{_members.var(container)}.layout(width=...)`, and an item's with the item first")
@@ -325,6 +342,7 @@ def adopt(container, calls) -> None:
         b = bind(container, name, args, kwargs)
         xs = b.get("mobjects", ())
         check_items(container, name, call, xs)
+        check_held(container, name, call, xs)
         if name in _JOINING or name == "remove":
             for x in xs:  # the last membership call of the chain wins
                 known[id(x)] = (x, name != "remove")
@@ -343,26 +361,62 @@ def adopt(container, calls) -> None:
     for kwargs, checked in writes:
         kwargs.update(checked)
     if new:
-        container.add(*new)
-        wrote = _ADOPTED.setdefault(container, {})
-        for m in new:
-            wrote[id(m.node)] = m.node.layout_item
-            m.node.set_layout_item(in_flow=False)
+        before = list(container.submobjects)
+        had = [(m, None if m.node.layout_item is None else dict(m.node.layout_item)) for m in new]  # untouched yet
+        _ADOPTING.append(container)
+        try:
+            container.add(*new)
+            for m in new:
+                m.node.set_layout_item(in_flow=False)
+        finally:
+            _ADOPTING.pop()
+        _ADOPTIONS.setdefault(container, []).append(_Adoption(before, list(container.submobjects), had))
 
 
-# The item members each adopted node had before the hand-over set it out of the flow, per
-# container, by id of the node (alive while it is a member): V3's builder undoes a hand-over
-# whose compile failed by setting the container's members back (`released`).
-_ADOPTED: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+# -- an adoption, undone ---------------------------------------------------------------------------------
+# V3's builder undoes the hand-over of a compile that failed by setting the container's
+# members back to what they were before it (`AnimationBuilder._unadopt`, through
+# `_set_members`): the adoption's record gives each item it brought in the item members its
+# node had before anything of the adoption touched it. A record lives for its transaction:
+# made at the hand-over, consumed by its undo, sealed at the container's hand-over of handles
+# in the same `to_wire()` and dropped at the next one; any other change of the container's
+# members ends every record, restoring nothing.
+class _Adoption:
+    def __init__(self, before: list, after: list, had: list):
+        self.before, self.after, self.had, self.sealed = before, after, had, False
 
 
-def released(container, left) -> None:
-    """Members that left `container`: one the hand-over adopted gets back the item members
-    its node had before, so an undone adoption leaves no trace."""
-    wrote = _ADOPTED.get(container)
-    for m in left if wrote else ():
-        if m.node is not None and id(m.node) in wrote:
-            m.node.layout_item = wrote.pop(id(m.node))
+_ADOPTIONS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_ADOPTING: list = []  # the containers whose hand-over is adopting now (its own `add`)
+
+
+def _same(xs, ys) -> bool:
+    return len(xs) == len(ys) and all(x is y for x, y in zip(xs, ys, strict=True))
+
+
+def members_set(container, old: list, new: list) -> None:
+    """The container's members went from `old` to `new`: the undo of its latest adoption
+    restores what that adoption wrote on its items; any other change ends the records."""
+    records = _ADOPTIONS.get(container)
+    if not records or any(c is container for c in _ADOPTING) or _same(old, new):
+        return
+    last = records[-1]
+    if _same(old, last.after) and _same(new, last.before):
+        records.pop()
+        for m, had in last.had:
+            m.node.layout_item = had
+    else:
+        records.clear()
+
+
+def handed_over(container) -> None:
+    """The container's hand-over of handles, after the adoptions of a `to_wire()`: the
+    records of an earlier one are over (its build succeeded, or it was undone)."""
+    records = _ADOPTIONS.get(container)
+    if records:
+        records[:] = [r for r in records if not r.sealed]
+        for r in records:
+            r.sealed = True
 
 
 def _check_known(container, ms, known: dict, call: str) -> None:
@@ -406,6 +460,7 @@ def plan(container, calls, scene, site) -> list:
         p = bind(container, name, args, kwargs)
         check_items(container, name, call + where)
         xs = [item(m, call) for m in p.get("mobjects", ())] if name != "reorder" else list(p["mobjects"])
+        check_held(container, name, call + where, xs)
         if name == "add":
             flow.add(xs)
         elif name == "add_to_back":
