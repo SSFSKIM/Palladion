@@ -1072,9 +1072,66 @@ TEST(Morph, ARuntimeInputInAnythingBakedIsRefused) {
   }
 }
 
+// An ExprPath endpoint (C3 AD6): the bake takes its points as they are evaluated at the sample,
+// the source's at the interval's start with the steps there applied, the target's in the left
+// limit of its end. Points that follow time are the ones of that instant, constant ones the
+// ones written. Intervals on quarter seconds, so the times are exact: the start is at 0.25 s,
+// the end at 0.75 s.
+TEST(Morph, AnExprPathEndpointIsBakedAsEvaluatedAtItsSample) {
+  enum class Points { Constant, Timed };
+  struct Case {
+    const char* what;
+    bool is_source;  // the ExprPath is the morph's source; else its target
+    Points points;
+    double apex;  // the y of the triangle's third point at the sample
+  };
+  const std::vector<Case> cases = {
+      {"a source that follows time", true, Points::Timed, 3},
+      {"a constant source", true, Points::Constant, 2},
+      {"a target that follows time", false, Points::Timed, 5},
+      {"a constant target", false, Points::Constant, 2},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.what);
+    Package s;
+    const auto z1 = s.elastic(0), iv = s.frames(30), z2 = s.elastic(0);
+    s.t().root = s.seq({s.frames(15), z1, iv, z2, s.frames(5)});
+    // A triangle whose third point is at y = 2, or at 2 + 4 t.
+    const E apex = c.points == Points::Timed ? s.b.constant(2) + s.b.constant(4) * s.b.time() : s.b.constant(2);
+    const auto x = s.expr_path(0, path_verbs(kTriangle.verbs),
+                               {s.b.constant(0), s.b.constant(0), s.b.constant(2), s.b.constant(0), s.b.constant(1), apex});
+    const auto other = s.path(0, data_of(kSquare));
+    // A step at the start moves it (applied to a source); one at the end does not move a target.
+    s.tween(x, P::Translation, c.is_source ? z1 : z2, constant({7, 0, 0}), constant({7, 0, 0}));
+    const auto m = c.is_source ? morph(s, 0, x, other, iv) : morph(s, 0, other, x, iv);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    const auto bake = bake_of(*built, m);
+    ASSERT_TRUE(bake);
+
+    const curve::PathD at_sample = moved({kTriangle.verbs, {0, 0, 2, 0, 1, c.apex}}, 1, 1, c.is_source ? 7 : 0, 0);
+    const curve::Aligned want = c.is_source ? aligned(at_sample, kSquare) : aligned(kSquare, at_sample);
+    EXPECT_EQ(bake->verbs, want.verbs);
+    EXPECT_EQ(bake->source, want.source);
+    EXPECT_EQ(bake->target, want.target);
+
+    // And that is what the evaluator gives the node in that state of that instant.
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    ir::Diagnostics none;
+    const EvaluatedScene scene = c.is_source ? e->evaluate_in(15 * s.frame, InstantState::StepsApplied, none)
+                                             : e->evaluate_in(45 * s.frame, InstantState::LeftLimit, none);
+    EXPECT_TRUE(none.items().empty()) << messages(none);
+    EXPECT_EQ(geometry(scene, x).verbs, at_sample.verbs);
+    EXPECT_EQ(through(scene.nodes[x].world, geometry(scene, x).points), at_sample.points);
+    // Not the points of another instant, where they follow time.
+    const std::vector<double> later = geometry(e->evaluate(30 * s.frame), x).points;
+    EXPECT_EQ(later[5], c.points == Points::Timed ? 4.0 : 2.0);
+  }
+}
+
 // An ExprPath endpoint carries runtime inputs itself (nothing of an ExprPath is baked, but a
-// morph of one is): refused by the same code. V1 does not evaluate an ExprPath yet, so the
-// build names that too.
+// morph of one is): refused by the same code, and by nothing else.
 TEST(Morph, ARuntimeInputInAnExprPathEndpointIsRefused) {
   Package s;
   s.t().root = s.frames(10);
@@ -1093,7 +1150,8 @@ TEST(Morph, ARuntimeInputInAnExprPathEndpointIsRefused) {
   const auto a = s.add(std::move(k), 0, "ExprPath");
   morph(s, 0, a, z, 0);
   const ir::Diagnostics d = refused(s);
-  EXPECT_TRUE(d.contains("RUNTIME_INPUT_IN_BAKED_SINK")) << messages(d);
+  ASSERT_EQ(d.items().size(), 1u) << messages(d);
+  EXPECT_EQ(d.items()[0].code->code, "RUNTIME_INPUT_IN_BAKED_SINK") << messages(d);
 }
 
 /// A shape that follows `of`'s box: its x is the box's largest x over every control point.
