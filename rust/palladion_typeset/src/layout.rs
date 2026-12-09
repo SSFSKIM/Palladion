@@ -117,6 +117,7 @@ pub(crate) fn solve(nodes: &[LayoutNode]) -> Result<Vec<(LayoutBox, Option<Types
         hidden[i] = style.display == taffy::Display::None || n.parent.is_some_and(|p| hidden[p]);
         let mut t = Node::new(style);
         t.children = children[i].iter().map(|&k| NodeId::from(k)).collect();
+        t.measured = n.leaf.is_some() || n.baseline.is_some();
         tnodes.push(t);
     }
     // Measured leaves, by node and wrap width; the first error stops the layout.

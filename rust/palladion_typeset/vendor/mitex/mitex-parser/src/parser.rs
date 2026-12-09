@@ -399,12 +399,16 @@ impl<'a, S: TokenStream<'a>> Parser<'a, S> {
         self.list_state.store_start(current);
 
         while self.peek().is_some_and(|kind| !self.stop_by_scope(kind)) {
+            // Palladion: an alignment cell or a row starts with nothing before it
+            let separator = matches!(self.peek(), Some(Token::Ampersand | Token::NewLine));
             let attachable = self.content(true);
 
             // If the item is not attachable, then we should
             // not update the `list_last` state
             if attachable {
                 self.list_state.store_last(current);
+            } else if separator {
+                self.list_state.may_store_last(None);
             }
             current = self.builder.checkpoint();
         }
