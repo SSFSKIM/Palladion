@@ -64,7 +64,7 @@ const char* kMsl = R"msl(
 #define TILE_STRIPES 64u
 #define TILE_NODE_WORDS 5u
 #define TILE_MAX_WALK 4096u
-#define TILE_LOCAL 8
+#define TILE_LOCAL 16  // K6.d (measurement only)
 #define TILE_NO_DRAW 0xFFFFFFFFu
 
 // vsMesh's outputs, matched by their user() names.
