@@ -249,7 +249,12 @@ class Scene:
                               what=what)
 
     def _timeline_handles(self) -> list:
-        return [m for it in self._timeline_items() for m in it._handles()]
+        """What the timeline's items animate, and the groups given to animation groups
+        (`AnimationGroup(group=...)`), which the compile writes too: all settled (and a lazy
+        one resolved) at the hand-over, before any clip is written."""
+        items = self._timeline_items()
+        groups = [g for it in items if (g := it.__dict__.get("group")) is not None]
+        return [m for it in items for m in it._handles()] + groups
 
     def narrate(self, asset_id: str, text: str, *, key: str | None = None, **spec):
         """Declares a speech request (`spec` is the provider's: voice, model, ...) and

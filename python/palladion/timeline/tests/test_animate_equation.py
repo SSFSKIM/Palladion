@@ -195,3 +195,72 @@ def test_nothing_declares_once_the_clips_are_being_written() -> None:
     with pytest.raises(RuntimeError, match="declared before emission starts"):
         s.to_wire()
     assert not eq.glyphs_declared
+
+
+# -- a high review's cases (b18dbb6a..3156f969) ------------------------------------------------
+def test_an_animation_groups_given_group_is_settled_at_the_hand_over() -> None:
+    eq = MathTex("x", "y")
+    s = TL.Scene(fps=30)
+    s.add(eq)
+    s.timeline = TL.AnimationGroup(eq.animate.set_color(RED), group=eq[0])
+    s.to_wire()  # the part resolves at the hand-over, not while clips are written
+
+
+def test_a_part_view_made_before_the_equation_declared_follows_it() -> None:
+    eq = MathTex("x", "y")
+    pl = play(eq, eq.animate.set_color_by_tex("x", RED))
+    (g0,), (g1,) = eq[0].submobjects, eq[1].submobjects
+    np.testing.assert_allclose(pl.prop(g0, P.FillColor, 30), tuple(RED), atol=1e-6)
+    assert not pl.model.clips(pl.index(g1), P.FillColor)
+
+
+@pytest.mark.parametrize("read", [False, True], ids=["lazy", "read first"])
+def test_paint_recorded_before_a_declaring_call_is_where_the_glyphs_start(read) -> None:
+    eq = MathTex("x", "y")
+    if read:
+        eq[0].get_center()
+    pl = play(eq, eq.animate.set_color(RED).fade_to(BLUE, 0.5))
+    pl.by_node = {pl.index(g): g for g in eq.declare_glyphs()}
+    half = np.asarray(tuple(RED)) + 0.5 * (np.asarray(tuple(BLUE)) - np.asarray(tuple(RED)))
+    for g in eq.declare_glyphs():
+        np.testing.assert_allclose(pl.prop(g, P.FillColor, 30), half, atol=1e-6)
+
+
+def test_a_relative_paint_recorded_lazy_is_relative_to_each_glyph() -> None:
+    eq = MathTex("x", "y")
+    fade = eq.animate.fade(0.5)
+    pl = play(eq, eq[0].animate.set_opacity(0.2), fade)
+    pl.by_node = {pl.index(g): g for g in eq.declare_glyphs()}
+    g0, g1 = eq.declare_glyphs()
+    assert pl.prop(g0, P.FillOpacity, 60) == pytest.approx((0.1,))
+    assert pl.prop(g1, P.FillOpacity, 60) == pytest.approx((0.5,))
+
+
+@pytest.mark.parametrize("read", [False, True], ids=["lazy", "read first"])
+def test_a_paint_of_the_equation_alone_draws_on_none_of_its_glyphs(read) -> None:
+    eq = MathTex("x", "y")
+    if read:
+        eq[0].get_center()
+    pl = play(eq, eq.animate.set_fill(RED).set_fill(BLUE, family=False))
+    for g in eq.declare_glyphs():
+        np.testing.assert_allclose(pl.prop(g, P.FillColor, 30), tuple(RED), atol=1e-6)
+
+
+def test_a_stagger_orders_the_glyphs_of_an_equation_inside_a_group() -> None:
+    eq = MathTex("x", "y")
+    pl = play(M.VGroup(eq), M.VGroup(eq).animate(lag_ratio=1.0).set_color(RED))
+    g0, g1 = eq.declare_glyphs()
+    assert pl.prop(g0, P.FillColor, 15) == pytest.approx(tuple(RED))
+    assert pl.prop(g1, P.FillColor, 15) == pytest.approx(tuple(WHITE))
+
+
+@pytest.mark.parametrize("taken", [False, True])
+def test_a_lazy_part_copies(taken) -> None:
+    eq = MathTex("x", "y")
+    s = TL.Scene(fps=30)
+    s.add(eq)
+    if taken:
+        s.timeline = TL.Sequential(TL.Animation(eq))
+    c = eq[0].copy()
+    c.shift(C.UP)
+    np.testing.assert_allclose(c.get_center() - eq[0].get_center(), C.UP, atol=1e-9)

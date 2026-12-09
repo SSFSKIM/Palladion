@@ -59,7 +59,7 @@ ANIMATION_ARGS = ("run_time", "rate_func", "lag_ratio", "key")
 # has its handles rebound to the chain's views, `_Views._make`).
 VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_style", "_background", "_pts", "_points",
                               "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
-                              "_turned", "_members_seen", "_made_from", "_on_demand"))
+                              "_turned", "_members_seen", "_made_from", "_on_demand", "_drawn_whole"))
 # Manim's methods that place or transform the handle as a whole: on a container, its own node,
 # which carries its members (every other call of a chain is taken to edit the family).
 NODE_ONLY = frozenset((
@@ -121,7 +121,7 @@ class AnimationBuilder(Animation):
             raise _membership(real, name)
         if self.lag_ratio and "_order" not in self.__dict__:  # the family as Manim's target copy has it, for
             # lag_ratio only: an equation's glyphs are not declared for a chain that does not stagger
-            self._views.view(real)._resolve_for_view()
+            _resolve_family(self._views.view(real))
             self._order = [m._real for m in self._views.view(real).family_members_with_points()
                            if not (m._real._owns_members() and m._real._carries())]  # drawn parts, no carrier
         method = getattr(self._views.view(real), name)  # AttributeError, as Manim's getattr on the target
@@ -310,7 +310,7 @@ class AnimationBuilder(Animation):
             for n in v._real._paint_nodes():
                 if n is not own:
                     out.extend(c for c in v._paint_changes(self, index, count, n)
-                               if (id(n), c.prop) not in written)
+                               if (id(n), c.prop) not in written and c.prop in v._drawn_whole)
         return out
 
     def _chain_order(self) -> list:
@@ -348,6 +348,20 @@ def _family_ids(real) -> set:
             stack.extend(_members_as_they_stand(h))
             stack.extend(h._taken_with())
     return family
+
+
+def _resolve_family(v) -> None:
+    """Every handle of a view's family that declares members on demand declares them (a
+    stagger orders the drawn members throughout the family)."""
+    stack, seen = [v], set()
+    while stack:
+        x = stack.pop()
+        if id(x) in seen:
+            continue
+        seen.add(id(x))
+        if x.__dict__["_on_demand"] or x._real.__dict__.get("_lazy"):
+            x._resolve_for_view()
+        stack.extend(x._submobjects)
 
 
 def _declares_on_demand(real) -> bool:
@@ -412,7 +426,7 @@ class _Views:
             if k in d:
                 d[k] = dict(d[k])
         v.__dict__.update(d)
-        v.__dict__.update(_vs=self, _real=real, _ops=[], _paint={}, _values={}, _turned=False)
+        v.__dict__.update(_vs=self, _real=real, _ops=[], _paint={}, _values={}, _turned=False, _drawn_whole=set())
         self.views[id(real)] = v
         members = _members_as_they_stand(real)
         v.__dict__.update(_submobjects=[self.view(m) for m in members], _members_seen=tuple(map(id, members)),
@@ -438,8 +452,22 @@ class _Views:
         members = _members_as_they_stand(real)
         if tuple(map(id, members)) == v.__dict__["_members_seen"]:
             return
+        before = set(self.views)
         v.__dict__.update(_submobjects=[self.view(m) for m in members], _members_seen=tuple(map(id, members)))
         self._bind(v, real, dict(real.__dict__), v.__dict__["_made_from"])
+        for h in real._taken_with():  # views made of its parts before it declared: what it set on them
+            w = self.views.get(id(h))
+            if w is not None and w is not v and w.__dict__.get("_on_demand"):
+                self._catch_up(w)
+        # The paint this chain recorded on it while it drew itself is what the nodes that draw
+        # it now start from in this chain (`set_color(RED).fade_to(BLUE, 0.5)` blends from red).
+        drawn = {id(n) for n in real._paint_nodes()}
+        whole = {k: val for k, val in v._paint.items() if k in v._drawn_whole}
+        for key in set(self.views) - before:
+            w = self.views[key]
+            if whole and id(w._real.node) in drawn:
+                for k, val in whole.items():
+                    w._paint.setdefault(k, val)
 
     def _rebound(self, val, only):
         """An attribute's value with each handle in it as its view, through mappings,
@@ -765,6 +793,19 @@ class _View:
     def _set_members(self, members) -> None:
         raise _membership(self._real, _caller_name())
 
+    # A paint of the handle alone (`family=False`) on one whose members are declared on
+    # demand: Manim's has no points of its own, so it declares first and the paint stays
+    # its own, drawn by none of its members.
+    def set_fill(self, color=None, opacity=None, family: bool = True):
+        if not family and self.__dict__["_on_demand"]:
+            self._resolve_for_view()
+        return super().set_fill(color, opacity, family)
+
+    def set_stroke(self, color=None, width=None, opacity=None, background: bool = False, family: bool = True):
+        if not family and self.__dict__["_on_demand"]:
+            self._resolve_for_view()
+        return super().set_stroke(color, width, opacity, background, family)
+
     def _lower_to_node(self) -> None:
         self._view()
 
@@ -785,7 +826,10 @@ class _View:
         """Manim's `fade_to`: fill and stroke both become the blend, `alpha` of the way to
         `color`, of the one colour Manim's `get_color` reads: the fill's, or the stroke's
         when the fill is fully transparent. Each is the chain's own edit or the value the
-        animation starts with (read there, as an expression, and chosen there)."""
+        animation starts with (read there, as an expression, and chosen there). A handle
+        whose members are declared on demand declares them first: each blends from its own."""
+        if family and self.__dict__["_on_demand"]:
+            self._resolve_for_view()
         if self._has_own_points() and self._paints():
             target = [float(c) for c in _paint_color(color)]
             node = self._real.node
@@ -810,6 +854,11 @@ class _View:
         value = _paint_color(value) if name.endswith("color") else _one_value(value, name)
         if self._paints():
             self._paint[name] = value * STROKE_WIDTH_UNIT if name == "stroke_width" else value
+            own = self._real.node
+            if all(n is own for n in self._real._paint_nodes()):  # it draws itself: the nodes that
+                self._drawn_whole.add(name)  # draw it at the hand-over start from this
+            else:
+                self._drawn_whole.discard(name)
         else:
             self._style[name] = value
 

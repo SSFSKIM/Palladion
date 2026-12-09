@@ -70,6 +70,7 @@ def copy_handle(handle, memo: dict):
         return got
     new = object.__new__(type(handle))  # no pickle restoration: it would link the original's members to it
     memo[id(handle)] = new
+    new.__dict__["_parents"] = {}  # first: a copy reached again through its own values links to it
     for name, v in list(vars(handle).items()):
         if name == "_taken_by":  # a copy is a new handle the timeline has not taken
             new.__dict__.pop(name, None)
@@ -78,7 +79,8 @@ def copy_handle(handle, memo: dict):
             pairs = [(_copy_value(n, memo), _copy_value(h, memo)) for n, h in v.values()]
             new.__dict__[name] = {id(n): (n, h) for n, h in pairs}
             continue
-        new.__dict__[name] = {} if name == "_parents" else _copy_value(v, memo)
+        if name != "_parents":
+            new.__dict__[name] = _copy_value(v, memo)
     for m in new.__dict__.get("_submobjects", ()):
         m._parents[id(new)] = weakref.ref(new)
     if new.node is not None and new._owns_members():
