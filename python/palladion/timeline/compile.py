@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 from palladion.core import FROM_CURRENT, Node
+from palladion.core.nodes import Tracked
 from palladion.core import timing as T
 from palladion.ir.schema_fb import ExprOp
 
@@ -292,7 +293,7 @@ class Compiler(PresenceMixin):
                                               "a Sequential, or give it a linear rate and its members' run time")
                 parts.append(self.item(a))
                 continue
-            if not own and (not a._groupable() or a._own_clips()):
+            if not own and (not a._groupable() or a._writes_own_clips()):
                 raise TypeError(f"{type(a).__name__} in a Succession that maps its members' time (a rate function "
                                 "other than linear, a run time of its own, or members that are not whole frames): "
                                 "its motion is not a value of its progress, so the group's clock cannot be applied: "
@@ -311,7 +312,7 @@ class Compiler(PresenceMixin):
         """A lagged group with members on intervals of their own (`_branches`): the
         group's composed changes as one leaf, each `Succession` a `Sequential` from its
         offset, rounded to a frame, and each member that writes clips of its own a beat of
-        its length from its offset (its `_clips` written there, its changes still composed
+        its length from its offset (its `_write_clips` written there, its changes still composed
         into the group's clip)."""
         if not g._linear() or Fraction(g.run_time) != Fraction(g.max_end_time):
             raise NotImplementedError(f"{type(g).__name__} with a Succession, or a member that writes clips of its "
@@ -740,11 +741,12 @@ class Compiler(PresenceMixin):
         before `at` starts, in that order. None when that is not a number known at compile:
         an expression, a clip the tree does not order against `at` or against another one
         before it, a clip whose end is not a number (a spring, an additive tween, a value
-        reading the engine's state), or a clip on the property this compile did not write.
+        reading the engine's state), or clips on the property when this compile wrote none
+        there (one written on the node directly, beside the compiler's, is not seen).
         `at`'s own clips (and a group's clip `at` alone writes) are not before it."""
         recs = self.written.get((id(node), prop), [])
-        p = node._prop(prop)
-        if sum(1 for c in node._clips if c.prop is p) != len(recs):
+        p = getattr(type(node), prop)
+        if not recs and isinstance(getattr(node, prop), Tracked):  # clips this compile did not write
             return None
         value = _numbers(node.base(prop), p.components)
         if value is None:
@@ -947,7 +949,7 @@ class Compiler(PresenceMixin):
                                    deepens=c.deepens, by=c.by), iv)
         for a, iv in self.member_clips:  # a lagged group's member, on its own interval
             self.current = a
-            a._clips(self, iv)
+            a._write_clips(self, iv)
         self.current = None
 
 

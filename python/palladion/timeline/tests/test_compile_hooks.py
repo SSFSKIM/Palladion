@@ -163,7 +163,7 @@ def test_writers_are_a_groups_members_and_held_is_none_where_unknown() -> None:
     assert seen[0.5] is None
 
 
-# -- a clip that is not a Change: `Compiler.warp`, `Animation._clips`, `Animation.during` --------
+# -- a clip that is not a Change: `Compiler.warp`, `Animation._write_clips`, `Animation.during` --------
 class Bend(Animation):
     """Warps its subject's path by `x + k·p·y` over its own interval, through the compiler,
     and records the interval it was given before its changes were asked for."""
@@ -176,7 +176,7 @@ class Bend(Animation):
         self.seen_during = self.during
         return []
 
-    def _clips(self, compiler, interval) -> None:
+    def _write_clips(self, compiler, interval) -> None:
         self.wrote_on = interval
         compiler.warp(self.mobject.node, lambda p, x, y: (x + self.k * p * y, y), during=interval)
 
@@ -223,7 +223,7 @@ class Dim(Animation):
     """Writes its subject's opacity through the compiler on its own interval (a clip of its
     own the engine evaluates today, where a warp is not yet)."""
 
-    def _clips(self, compiler, interval) -> None:
+    def _write_clips(self, compiler, interval) -> None:
         compiler.tween(self.mobject.node, "opacity", to=(0.5,), during=interval)
 
 

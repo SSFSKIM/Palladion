@@ -30,7 +30,7 @@ things, both about handles and nodes, never about time:
 The compile (`compile.py`) turns a lone leaf's changes into clips over its interval and
 a lagged group's into one clip per node and property over the group's (AD5, AD7). A clip
 that is not a value of a property (a warp of a path's geometry, `compiler.warp`) is
-written by `_clips(compiler, interval)` over the animation's own interval, a lagged
+written by `_write_clips(compiler, interval)` over the animation's own interval, a lagged
 group's member included: the compile gives such a member an interval of its own at its
 lag (`during`). An animation whose whole motion is not a value of progress (a spring,
 baked at build) overrides `emit(compiler, interval)` instead, and cannot be a member of a
@@ -221,7 +221,7 @@ class Animation(Item):
 
     # The interval this animation's own progress runs over, assigned by the compile before
     # any `_plan`, `changes()` or `emit`: a leaf's, a Succession member's, and a lagged
-    # group's member's that writes clips of its own (`_clips`). None for a member whose
+    # group's member's that writes clips of its own (`_write_clips`). None for a member whose
     # changes are composed into its group's one clip (its progress is the group's, mapped).
     during = None
 
@@ -355,7 +355,7 @@ class Animation(Item):
         each lagged group and each of its members, in authored order. Does nothing by
         default."""
 
-    def _clips(self, compiler, interval) -> None:
+    def _write_clips(self, compiler, interval) -> None:
         """Writes this animation's clips that are not changes of a property (a warp:
         `compiler.warp(node, fn, during=interval)`) over `interval`, its own, on which its
         linear progress runs from 0 to 1. The base `emit` calls it after the changes; for
@@ -363,17 +363,17 @@ class Animation(Item):
         placed at its lag, which needs the group (and any group holding it) linear and
         its run time its members' (else refused). Writes nothing by default."""
 
-    def _own_clips(self) -> bool:
-        """Whether this animation writes clips of its own (`_clips` is overridden)."""
-        return type(self)._clips is not Animation._clips
+    def _writes_own_clips(self) -> bool:
+        """Whether this animation writes clips of its own (`_write_clips` is overridden)."""
+        return type(self)._write_clips is not Animation._write_clips
 
     def emit(self, compiler, interval) -> None:
         """Writes this animation's clips over `interval` (a core interval): by default
         its changes, a tween where one is, else a clip of progress and of the state at
-        the start (AD7), then its own clips (`_clips`)."""
+        the start (AD7), then its own clips (`_write_clips`)."""
         for c in self.changes():
             compiler.change(c, interval)
-        self._clips(compiler, interval)
+        self._write_clips(compiler, interval)
 
     def _handles(self) -> list:
         return list(self.mobjects)

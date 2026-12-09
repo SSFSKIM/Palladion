@@ -119,11 +119,11 @@ class AnimationGroup(Animation):
         """Every member this group plays on an interval of its own, through nested lagged
         groups, with its start in this group's own time: `(member, offset)`. A
         `Succession` makes intervals of its own, and a member that writes clips of its own
-        (`Animation._clips`, a warp) writes them on its own interval; the compile places
+        (`Animation._write_clips`, a warp) writes them on its own interval; the compile places
         both at their lag. Nothing here may drop one."""
         out = []
         for (start, _), a in zip(self.timings, self.animations, strict=True):
-            if isinstance(a, Succession) or (a._own_clips() and not isinstance(a, AnimationGroup)):
+            if isinstance(a, Succession) or (a._writes_own_clips() and not isinstance(a, AnimationGroup)):
                 out.append((a, start))
             elif isinstance(a, AnimationGroup):
                 inner = a._branches()
