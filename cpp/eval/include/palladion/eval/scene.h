@@ -100,7 +100,7 @@ struct Bounds {
 struct EvaluatedPath {
   std::vector<std::uint8_t> verbs;
   std::vector<double> points;
-  /// False when a curve's sampling ran out of its limits (scene.cpp sample_curve):
+  /// False when a curve's sampling ran out of its limits (plot.h sample_curve):
   /// the points are then not the curve, and no snapshot draws them (PLOT_UNRESOLVED).
   bool complete = true;
 };
