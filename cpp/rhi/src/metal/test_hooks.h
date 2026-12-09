@@ -5,6 +5,7 @@
 
 #include "palladion/rhi/rhi.h"
 
+#include <chrono>
 #include <span>
 #include <utility>
 #include <vector>
@@ -35,5 +36,9 @@ bool setPieceTimes(Device&, SubmitSerial, std::span<const std::pair<double, doub
 // The time (seconds) settleBrackets takes no queued wait to time out within, counted from a submission's first commit
 // (kQueuedWaitHolds): the rhi-gpu-hang job holds a wait past 1.5 times it, so raising it past what Metal holds fails.
 double queuedWaitHolds();
+
+// Makes the commit feedback of submission `s` and every later one count as never arrived, and every drain wait `wait`
+// for it, so a case can show a lost feedback without waiting the 10 s. The device is spent for timing afterwards.
+void loseFeedbackFrom(Device&, SubmitSerial s, std::chrono::milliseconds wait);
 
 }  // namespace palladion::rhi::metal::test

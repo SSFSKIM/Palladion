@@ -11,5 +11,8 @@ bool setPieceTimes(Device& d, SubmitSerial s, std::span<const std::pair<double, 
     return metal::test::setPieceTimes(d, s, t, arrived);
 }
 double queuedWaitHolds() { return metal::test::queuedWaitHolds(); }
+void loseFeedbackFrom(Device& d, SubmitSerial s, std::chrono::milliseconds wait) {
+    metal::test::loseFeedbackFrom(d, s, wait);
+}
 
 }  // namespace battery::metal_hooks

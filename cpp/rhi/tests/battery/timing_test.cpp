@@ -499,6 +499,30 @@ TEST(TimestampBracket, ATimestampWhoseNextCommandBufferStartedEarlyIsRefused) {
 #endif
 }
 
+// A commit feedback that never arrives is an error counted, so every entry reads 0 and the read is false (rhi.h at
+// readTimestamps), not the figures and not kTimestampNotYet.
+TEST(TimestampBracket, AFeedbackThatNeverArrivesReadsEveryEntryZero) {
+#ifdef __APPLE__
+    std::unique_ptr<NegativeDevice> nd = metalDeviceWithTimestamps();
+    if (!nd) GTEST_SKIP() << "Metal only, with timestamps";
+    Device& d = *nd->dev;
+    CommandEncoder* enc = d.beginCommands();
+    for (uint32_t i = 0; i < 2; ++i) ASSERT_EQ(enc->writeTimestamp(), i);
+    const SubmitSerial s = d.submit(enc);
+    d.wait(s);
+    metal_hooks::loseFeedbackFrom(d, s, std::chrono::milliseconds(20));
+    std::array<uint64_t, 2> ts{};
+    EXPECT_FALSE(d.readTimestamps(s, ts));
+    EXPECT_EQ(ts[0], 0u);
+    EXPECT_EQ(ts[1], 0u);
+    EXPECT_GE(d.errorCount(), 1u) << "a lost feedback was not counted";
+    EXPECT_TRUE(std::any_of(nd->messages.begin(), nd->messages.end(),
+                            [](const std::string& m) { return m.find("did not arrive") != std::string::npos; }));
+#else
+    GTEST_SKIP() << "Metal only";
+#endif
+}
+
 // A submission's last timestamp is checked against the work committed after it (rhi.h at writeTimestamp), shown with
 // injected times on a submission whose last timestamp was written 5 s after its commit (past the 2 s within which
 // nothing later needs checking): with nothing committed after it, its timestamps are good once its own feedback is in;

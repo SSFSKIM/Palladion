@@ -640,13 +640,14 @@ public:
         std::map<SubmitSerial, Tracked> tracked;
     };
     std::shared_ptr<Feedback> feedback = std::make_shared<Feedback>();
-    // False when a feedback did not arrive within 10 s (reported).
+    std::chrono::milliseconds feedbackWait{10'000};  // how long a drain waits (a test hook shortens it)
+    // False when a feedback did not arrive within feedbackWait (reported).
     bool drainFeedback(SubmitSerial upTo) {
         std::vector<std::string> gpuErrors;
         bool arrived;
         {
             std::unique_lock lock(feedback->mutex);
-            arrived = feedback->cv.wait_for(lock, std::chrono::seconds(10), [&] { return feedback->through >= upTo; });
+            arrived = feedback->cv.wait_for(lock, feedbackWait, [&] { return feedback->through >= upTo; });
             gpuErrors.swap(feedback->gpuErrors);
         }
         for (const std::string& e : gpuErrors) errors.report("metal command buffer: %s", e.c_str());
@@ -800,8 +801,11 @@ public:
         // The bracket check (rhi.h, writeTimestamp), on the feedback of every submission that has completed. The
         // submission's own is kept as long as its timestamps are, so it is missing only when a feedback never
         // arrived, which drainFeedback has reported. A feedback that did not arrive is an error counted, so every entry
-        // reads 0 (rhi.h), not kTimestampNotYet.
-        if (!drainFeedback(std::min<SubmitSerial>(event.signaledValue, lastSerial))) return false;
+        // reads 0 (rhi.h), not kTimestampNotYet, nor the figures read above.
+        if (!drainFeedback(std::min<SubmitSerial>(event.signaledValue, lastSerial))) {
+            std::fill(out.begin(), out.end(), 0);
+            return false;
+        }
         settleBrackets();
         std::lock_guard lock(feedback->mutex);
         const auto t = feedback->tracked.find(s);
@@ -2241,6 +2245,14 @@ double committedAt(Device& d, SubmitSerial s) {
 }
 
 double queuedWaitHolds() { return detail::kQueuedWaitHolds; }
+
+void loseFeedbackFrom(Device& d, SubmitSerial s, std::chrono::milliseconds wait) {
+    auto& m = static_cast<detail::MtlDev&>(d);
+    std::lock_guard lock(m.feedback->mutex);
+    m.feedback->through = std::min(m.feedback->through, s - 1);
+    m.feedback->early.clear();
+    m.feedbackWait = wait;
+}
 
 bool setPieceTimes(Device& d, SubmitSerial s, std::span<const std::pair<double, double>> times, bool arrived) {
     auto& m = static_cast<detail::MtlDev&>(d);
