@@ -1,6 +1,6 @@
 """Function graphs and what axes do with them against the pinned Manim's goldens (C3 V7,
 M2): Manim's control points for reads, areas and Riemann rectangles, lines and labels
-placed from a graph, within 1e-9, over the sweep registered in
+placed from a graph, within 1e-9 (a tangent within 1e-6), over the sweep registered in
 `tests/parity/generators/v7_curves.py`."""
 
 from __future__ import annotations

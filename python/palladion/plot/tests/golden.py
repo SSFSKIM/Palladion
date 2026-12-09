@@ -1,9 +1,10 @@
 """Running V7's goldens on Palladion's handles (C3 V7; contract Z5): each case's program
 (`tests/parity/programs.py`) runs here as the generator ran it on the pinned Manim, under
 a measure provider answering each label's box from the case's `boxes`, and its records
-(`tests/parity/v7_record.py`) equal the golden's within 1e-9. Each read is taken when its
-step runs, as the generator encodes it then. A case where Manim raised runs cleanly up
-to the step that raised, and that step raises the same exception class."""
+(`tests/parity/v7_record.py`) equal the golden's within 1e-9 (`TOL_FOR` names the cases
+held looser, and why). Each read is taken when its step runs, as the generator encodes it
+then. A case where Manim raised runs cleanly up to the step that raised, and that step
+raises the same exception class."""
 
 from __future__ import annotations
 
@@ -26,6 +27,11 @@ from palladion.theme.colors import Color
 
 PARITY = Path(__file__).resolve().parents[4] / "tests" / "parity"
 TOL = 1e-9
+# Manim takes a tangent as a difference of graph points 1e-8 apart, so an ulp of a point
+# (4e-16 near 4) is 4e-8 in a slope, and one libm's last bit against another's (the golden
+# was generated on macOS) moves it that far: 8.4e-8 was read on Linux. These cases hold
+# within 1e-6, two orders above that and far below anything a frame shows.
+TOL_FOR = {"plot default": 1e-6, "plot_derivative_graph": 1e-6}
 EM_PER_FONT_SIZE = {"math": 72 / (96 * 72.27), "text": 1 / 72}
 
 
@@ -120,7 +126,7 @@ def snapshot(v):
     return v
 
 
-def check(expected, got, where: str) -> None:
+def check(expected, got, where: str, tol: float = TOL) -> None:
     if isinstance(got, Snapshot):
         got = got.record
         assert "shape" in expected, where
@@ -133,27 +139,28 @@ def check(expected, got, where: str) -> None:
         assert got == expected, where
     elif "rgb" in expected:
         assert isinstance(got, Color), f"{where}: {got!r} is not a colour"
-        np.testing.assert_allclose(np.array(got, dtype=float), decode(expected["rgb"]), rtol=0, atol=TOL,
+        np.testing.assert_allclose(np.array(got, dtype=float), decode(expected["rgb"]), rtol=0, atol=tol,
                                    err_msg=where)
     elif "list" in expected:
         got = list(got)
         assert len(got) == len(expected["list"]), f"{where}: {len(got)} members, Manim's {len(expected['list'])}"
         for i, (e, g) in enumerate(zip(expected["list"], got, strict=True)):
-            check(e, g, f"{where}[{i}]")
+            check(e, g, f"{where}[{i}]", tol)
     elif "f64le" in expected:
         e = decode(expected)
         g = np.asarray(got, dtype=float)
         assert g.shape == e.shape or g.size == e.size == 1, f"{where}: shape {g.shape}, Manim's {e.shape}"
-        np.testing.assert_allclose(g.reshape(e.shape), e, rtol=0, atol=TOL, err_msg=where)
+        np.testing.assert_allclose(g.reshape(e.shape), e, rtol=0, atol=tol, err_msg=where)
     elif "shape" in expected:
         raise AssertionError(f"{where}: Manim gave a mobject, here {got!r}")
     else:
         assert sorted(expected) == sorted(got), f"{where}: keys {sorted(got)}, Manim's {sorted(expected)}"
         for k in expected:
-            check(expected[k], got[k], f"{where}.{k}")
+            check(expected[k], got[k], f"{where}.{k}", tol)
 
 
 def run_case(case: dict) -> None:
+    tol = TOL_FOR.get(case["name"], TOL)
     ns = Namespace()
     with using_measure_provider(provider(case)):
         if "raises" in case:
@@ -170,8 +177,8 @@ def run_case(case: dict) -> None:
         objs = PROGRAMS.run(case["steps"], ns, Color, lambda step, v: steps.append((step, snapshot(v))))
         assert len(steps) == len(case["results"])
         for (step, got), expected in zip(steps, case["results"], strict=True):
-            check(expected, got, f"{step[1]}.{step[2]}{step[3] if len(step) > 3 else ''}")
+            check(expected, got, f"{step[1]}.{step[2]}{step[3] if len(step) > 3 else ''}", tol)
         shapes = {k: o for k, o in objs.items() if isinstance(o, Mobject)}
         assert sorted(shapes) == sorted(case["shapes"]), f"shapes {sorted(shapes)}, Manim's {sorted(case['shapes'])}"
         for name, o in shapes.items():
-            check(case["shapes"][name], record(o), name)
+            check(case["shapes"][name], record(o), name, tol)
