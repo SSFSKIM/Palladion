@@ -25,6 +25,12 @@ the rate inside a frame moves nothing that Manim's frames do not.
 - **A fixed run time of whole frames** at the scene's frame rate: the loop's count is a
   build constant, Manim's frame count. An elastic length is refused at the author's line,
   one that is not whole frames at the compile.
+- **In a group**, Manim steps a member at the group's frames. Where the group plays the
+  member at its own length from a frame of the group's clock, those are the member's own
+  frames; a group that plays it longer or shorter (a run time other than its members',
+  or a nested one so retimed), or starts it between two frames, takes other steps, which
+  the member's window does not hold yet (the kernel's member clock, V3): refused,
+  naming the rewrite.
 - **A function that cannot be traced** is refused with the tracer's reason (its form would
   be a stepped bake of the points, AD13); one that moves z is refused, and one that reads
   z reads the point's depth as the clip starts (`_warp.py`).
@@ -104,6 +110,34 @@ class PhaseFlow(ManimAnimation):
                              f"{fps} fps; Manim's steps are its frames: give a run time of whole frames")
         return n
 
+    def _refuse_regrouped(self, compiler) -> None:
+        """Refuses a member of a lagged group that is retimed, or starts between two of
+        the group's frames (the module's docstring)."""
+        from palladion.timeline import AnimationGroup
+
+        if id(self) not in compiler.member_span:
+            return
+        frame = compiler.core.frame
+        for g, _ in compiler.leaves:
+            if not isinstance(g, AnimationGroup):
+                continue
+            window = next(((s, e) for a, s, e in g._branches() if a is self), None)
+            if window is None:
+                continue
+            M, R = Fraction(g.max_end_time), Fraction(g.run_time)
+            start, length = to_flicks(Fraction(window[0]) / M * R), to_flicks(Fraction(window[1] - window[0]) / M * R)
+            if length != to_flicks(self.run_time):
+                why = f"plays it over {length / FLICKS_PER_SECOND:g} s, not its {self.run_time} s"
+            elif start % frame:
+                why = "starts it between two of the group's frames"
+            else:
+                return
+            raise NotImplementedError(
+                f"{type(self).__name__}: {type(g).__name__} {why}; Manim steps a member at the group's frames, which "
+                "are then not this flow's own, and the member's window cannot hold them yet: play the PhaseFlow on "
+                "its own (in a Sequential beside the group), or give the group its members' run time and lags of "
+                "whole frames")
+
     def _map(self, n: int, step: float, node=None):
         """The flow's map of `node` at the clip's progress (params 0 progress, 1 x, 2 y): the
         loop, the velocity reading the depth of the point captured at the clip's start."""
@@ -129,6 +163,7 @@ class PhaseFlow(ManimAnimation):
         return fn
 
     def _write_clips(self, compiler, interval) -> None:
+        self._refuse_regrouped(compiler)
         n = self._steps(compiler)
         step = 1 / float(Fraction(FLICKS_PER_SECOND, compiler.core.frame))
         for node, smooth in self._ready():
