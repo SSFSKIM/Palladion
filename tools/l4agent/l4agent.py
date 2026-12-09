@@ -350,11 +350,12 @@ def busy(paths: Paths, now: float, clock: dict, procs: dict[int, Proc] | None = 
         sess = [p for p in sess if p.pid not in mine]
     if sess:
         reasons.append(f"{len(sess)} ssh session(s)")
-    if measure_lock_held(paths):
-        reasons.append("measurement lock held")
+    timed = measure_lock_held(paths)
+    if timed:  # a timed run: nothing of ours queries the GPU or its driver during one
+        reasons.append("measurement lock held (GPU not sampled)")
     for h in holds(paths, now):
         reasons.append(f"hold {h['id']} until {time.strftime('%Y-%m-%dT%H:%MZ', time.gmtime(h['until']))}: {h.get('reason', '')}")
-    g = gpu()
+    g = "" if timed else gpu()
     if g:
         reasons.append(f"GPU utilisation {g}%")
     seen_before = clock.get("cpu", {})

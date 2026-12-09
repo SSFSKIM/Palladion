@@ -115,7 +115,7 @@ def test_the_measurement_lock_is_read_never_taken_and_a_waiter_is_not_a_holder(b
     box.hold_measure(waiter=True)
     assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu) == []
     box.hold_measure()
-    assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu) == ["measurement lock held"]
+    assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu) == ["measurement lock held (GPU not sampled)"]
 
 
 def test_gpu_utilisation_counts(box):
@@ -201,7 +201,7 @@ def test_busy_resets_the_clock(box):
     box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
     box.hold_measure()
     what, _ = tick(box, T0 + 7200)
-    assert what == "busy: measurement lock held" and box.clock()["last_activity"] == T0 + 7200
+    assert what == "busy: measurement lock held (GPU not sampled)" and box.clock()["last_activity"] == T0 + 7200
 
 
 def test_a_failed_pause_keeps_the_machine_up_says_so_and_backs_off(box):
@@ -589,3 +589,16 @@ def test_a_pause_marker_from_an_earlier_boot_is_discarded(box):
     box.paths.pausing.touch()
     what, fw = tick(box, box.paths.pausing.stat().st_mtime + 60)
     assert not what.startswith("pausing") and not box.paths.pausing.exists()
+
+
+def test_nothing_queries_the_gpu_while_the_measurement_lock_is_held(box):
+    def forbidden():
+        raise AssertionError("nvidia-smi during a timed run")
+
+    box.hold_measure()
+    assert l4agent.busy(box.paths, T0, {}, gpu=forbidden) == ["measurement lock held (GPU not sampled)"]
+    box.paths.state.mkdir()
+    box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
+    assert tick(box, T0 + 7200, gpu=forbidden)[0] == "busy: measurement lock held (GPU not sampled)"
+    st = l4agent.status(box.paths, T0, gpu=forbidden)
+    assert st["busy"] == ["measurement lock held (GPU not sampled)"]
