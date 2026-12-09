@@ -10,7 +10,7 @@
 # -- base types and grouping
 Mobject | general | C3 | group | the base of everything on screen; a bare Mobject used as a container is `Group`
 Group | same | C3 | Group | a collection that owns nothing; placement reduces every point of its members, as Manim's `Mobject` does (a `VGroup` reduces anchors). Style setters (`set_fill`, `set_stroke`, `set_opacity`) distribute to the members here; Manim's `Group` has none
-VMobject | same | C3 | VMobject | a path node; built from points with the path API (`set_points_as_corners`, `set_points_smoothly`, `add_line_to`, ...), which keeps Manim's curve segmentation
+VMobject | same | C3 | VMobject | a path node; built from points with the path API (`set_points_as_corners`, `set_points_smoothly`, `add_line_to`, ...), which keeps Manim's curve segmentation; an expression path that collapses to one point has no Close (a point draws the same either way)
 VGroup | same | C3 | VGroup |
 VDict | same | C3 | VDict | a collection whose members are reached by key
 VectorizedPoint | same | C3 | VectorizedPoint | an invisible anchor
@@ -30,8 +30,8 @@ ScreenRectangle | same | C3 | ScreenRectangle |
 FullScreenRectangle | same | C3 | FullScreenRectangle |
 # -- arcs
 Arc | same | C3 | Arc |
-ArcBetweenPoints | same | C3 | ArcBetweenPoints |
-TangentialArc | same | C3 | TangentialArc |
+ArcBetweenPoints | same | C3 | ArcBetweenPoints | an angle that varies is built in its chord's frame, finite down to 1e-300, and at exactly 0 the line is drawn as 8 collinear curves where Manim draws 1; with no radius given, the radius of an expression arc is the closed form, the chord's length over twice the magnitude of sin(angle/2). A given radius with ends that vary is refused
+TangentialArc | same | C3 | TangentialArc | where Manim raises it is finite and degenerate here: parallel lines that vary meet at line 1's start, and a radius of 0 is a point
 Circle | same | C3 | Circle |
 Dot | same | C3 | Dot |
 AnnotationDot | same | C3 | AnnotationDot |
@@ -43,8 +43,8 @@ Annulus | same | C3 | Annulus |
 CubicBezier | same | C3 | CubicBezier |
 CurvedArrow | same | C3 | CurvedArrow |
 CurvedDoubleArrow | same | C3 | CurvedDoubleArrow |
-ArcPolygon | same | C3 | ArcPolygon |
-ArcPolygonFromArcs | same | C3 | ArcPolygonFromArcs |
+ArcPolygon | same | C3 | ArcPolygon | with vertices that vary, each arc's ends are exactly on its vertices, so it is one subpath
+ArcPolygonFromArcs | same | C3 | ArcPolygonFromArcs | its inputs decide its structure: one that varies is refused at the author's line (AD3's guard)
 # -- boolean operations
 Union | same | C2 | Union | the planar boolean of C2's curve kernel under Manim's name
 Difference | same | C2 | Difference |
@@ -56,14 +56,14 @@ LabeledLine | same | C3 | LabeledLine |
 LabeledArrow | same | C3 | LabeledArrow |
 LabeledPolygram | same | C3 | LabeledPolygram | the label sits at the pole of inaccessibility found by the same PolyLabel search with Manim's `precision` parameter and default
 # -- lines
-Line | same | C3 | Line |
-DashedLine | same | C3 | DashedLine |
+Line | same | C3 | Line | a curved `Line` whose buff or ends vary, and a `Line` met at the boundary of a live mobject, are refused
+DashedLine | same | C3 | DashedLine | ends that vary are refused until the engine's `Dash.dash_length` (V2)
 TangentLine | same | C3 | TangentLine |
 Elbow | same | C3 | Elbow |
 Arrow | same | C3 | Arrow |
 Vector | same | C3 | Vector |
 DoubleArrow | same | C3 | DoubleArrow |
-Angle | same | C3 | Angle |
+Angle | same | C3 | Angle | where Manim raises on parallel lines that vary, here they meet at line 1's start and the mark may be a whole circle
 RightAngle | same | C3 | RightAngle |
 # -- polygons
 Polygram | same | C3 | Polygram |
@@ -75,7 +75,7 @@ Triangle | same | C3 | Triangle |
 Rectangle | same | C3 | Rectangle |
 Square | same | C3 | Square |
 RoundedRectangle | same | C3 | RoundedRectangle |
-Cutout | same | C3 | Cutout |
+Cutout | same | C3 | Cutout | its inputs decide its structure: one that varies is refused at the author's line (AD3's guard)
 ConvexHull | better | C3 | ConvexHull | the same hull, found the same way on every run: the pinned release starts QuickHull from an unseeded random simplex and walks the result in the process's hash order, so the polygon's first vertex and direction change from run to run, and on collinear or repeated points it sometimes drops a vertex or raises. Here the cycle runs counter-clockwise from the smallest vertex, which is also Manim's most frequent outcome
 # -- shape matchers
 SurroundingRectangle | same | C3 | SurroundingRectangle | sized from its target's box; follows a target that moves
@@ -83,8 +83,8 @@ BackgroundRectangle | same | C3 | BackgroundRectangle |
 Cross | same | C3 | Cross |
 Underline | same | C3 | Underline |
 # -- arrow tips
-ArrowTip | same | C3 | ArrowTip |
-ArrowTriangleTip | same | C3 | ArrowTriangleTip |
+ArrowTip | same | C3 | ArrowTip | a tip turned by an expression is turned with `apply_matrix`, so its sheen direction does not turn
+ArrowTriangleTip | same | C3 | ArrowTriangleTip | on an expression path its base is refused unless its `start_angle` is a constant multiple of a quarter turn
 ArrowTriangleFilledTip | same | C3 | ArrowTriangleFilledTip |
 ArrowCircleTip | same | C3 | ArrowCircleTip |
 ArrowCircleFilledTip | same | C3 | ArrowCircleFilledTip |
@@ -121,11 +121,11 @@ MobjectTable | same | C3 | MobjectTable |
 IntegerTable | same | C3 | IntegerTable |
 DecimalTable | same | C3 | DecimalTable |
 # -- braces
-Brace | same | C3 | Brace | follows a target that moves or resizes
+Brace | same | C3 | Brace | follows a target that moves or resizes; on a live view, a direction not along an axis is refused
 BraceLabel | same | C3 | BraceLabel |
 BraceText | same | C3 | BraceText |
 BraceBetweenPoints | same | C3 | BraceBetweenPoints |
-ArcBrace | same | C3 | ArcBrace |
+ArcBrace | same | C3 | ArcBrace | its inputs decide its structure: one that varies is refused at the author's line (AD3's guard)
 # -- SVG and images
 SVGMobject | same | C2 | SVGMobject | the file is read from the blob store; ids and groups of the source stay addressable
 VMobjectFromSVGPath | same | C2 | VMobjectFromSVGPath |
@@ -133,7 +133,7 @@ ImageMobject | same | C2 | ImageMobject | colour-managed from the file's tags; r
 AbstractImageMobject | general | C2 | ImageMobject | the shared base of the image mobjects, not built by authors
 ImageMobjectFromCamera | general | C2+C4 | view | an inset view of the scene through a second camera (see cameras)
 # -- text
-Text | better | C2 | Text | set by the typesetting library from bundled faces, so it is the same on every machine; Manim's default font is whatever Pango finds on the render machine (`font=""`). The bundled faces set Latin, Greek, and mathematical operators, arrows and symbols; a character none of them has (Cyrillic, CJK, most dingbats) is a build error naming it, where Pango substitutes a system font
+Text | better | C2 | Text | set by the typesetting library from bundled faces, so it is the same on every machine; Manim's default font is whatever Pango finds on the render machine (`font=""`). The bundled faces set Latin, Greek, and mathematical operators, arrows and symbols; a character none of them has (Cyrillic, CJK, most dingbats) is a build error naming it, where Pango substitutes a system font. A `Text`'s letters are members (V6 M6): a member is a shaped glyph (a ligature is one), whitespace none, in the typesetter's order; `t.chars` is the same letters. Where a layout width can reach the text (its own `width`, `grow`, `shrink` or `basis` in a row, or a container that states `width` or column tracks, or gives an enclosing container its width), the build sets it on lines Python does not know, so reading a letter's geometry (its extent, its centre, a placement relative to it, a brace on it) is refused: at the read, at the hand-over or at the compile, naming the read's line and what gives the width. Remedy: remove or change what gives the width, or read the letter of a text no layout width reaches. Declaring, painting and animating the letters of a wrapped text is not refused. The count at a ligature follows the face, as Manim's does: `Text("office")` has 5 members in Manim's default face and 4 in the bundled one
 MarkupText | better | C2 | MarkupText | as `Text`; the Pango markup subset that changes glyphs (bold, italic, colour, size, sub and superscript, underline, strikethrough, font)
 Paragraph | better | C2 | Paragraph | as `Text`, with line alignment
 Code | better | C2 | Code | as `Text` in a monospaced face, with Manim's rectangle or window background, line numbers and Pygments token colours computed at build
@@ -196,17 +196,17 @@ AnimationGroup | same | C3 | AnimationGroup | its members' start offsets and len
 LaggedStart | same | C3 | LaggedStart | members that animate different objects show Manim's frames; two members on one object compose per property (a fade and a highlight both apply), where Manim's last whole-object write wins
 LaggedStartMap | same | C3 | LaggedStartMap | members that animate different objects show Manim's frames; two members on one object compose per property (a fade and a highlight both apply), where Manim's last whole-object write wins
 Succession | same | C3 | Succession | a `Sequential` of its members with the group's run time and rate function: each member starts from what the one before left, as in Manim, and hand-offs fall on frames
-ChangeSpeed | same | C3 | ChangeSpeed | a time remap of the animations it holds, computed at build; `add_updater` under it is a traced expression of the remapped time
+ChangeSpeed | same | C3 | ChangeSpeed | a time remap of the animations it holds, computed at build. `ChangeSpeed.add_updater` attaches an updater that takes a time step (`dt`), which is refused until `AD13`'s elapsed seconds and step clip; an updater that does not take `dt` is written as an expression of what it reads
 # -- creation
 ShowPartial | general | C3 | trim | the base of the reveals below: a path's visible range by Manim's proportion of curves
-Create | same | C3 | Create |
+Create | same | C3 | Create | an equation is revealed per glyph (its glyphs declared at the hand-over), as Manim reveals each member under its lag; a `Text` is refused until its letters are members (V6's `Text` milestone)
 Uncreate | same | C3 | Uncreate |
 DrawBorderThenFill | same | C3 | DrawBorderThenFill |
-Write | same | C3 | Write |
+Write | same | C3 | Write | an equation is revealed per glyph (its glyphs declared at the hand-over), as Manim reveals each member under its lag; a `Text` is refused until its letters are members (V6's `Text` milestone). The run time and the lag are resolved when the animation is first read, not at the constructor, so an author who adds members between constructing a `Write` and playing it gets the larger count where Manim keeps the constructor's. The outline colour of a member shared by two families takes the first ancestor's, where Manim's later family wins
 Unwrite | same | C3 | Unwrite |
-SpiralIn | same | C3 | SpiralIn |
+SpiralIn | same | C3 | SpiralIn | reads its subject when the animation starts, where Manim reads it at the constructor
 ShowIncreasingSubsets | same | C3 | ShowIncreasingSubsets |
-ShowSubmobjectsOneByOne | same | C3 | ShowSubmobjectsOneByOne |
+ShowSubmobjectsOneByOne | same | C3 | ShowSubmobjectsOneByOne | under a rate function that turns back, members past the count are left at 0, where Manim leaves what its last frames left; equal for every rate function that never decreases
 AddTextLetterByLetter | same | C3 | AddTextLetterByLetter |
 RemoveTextLetterByLetter | same | C3 | RemoveTextLetterByLetter |
 AddTextWordByWord | better | C3 | AddTextWordByWord | reveals word by word, as its name says. The pinned release walks the text's letters instead (for a three-word text of 11 letters it plays 11 reveals with a pause after each, observed by running it), which its own docstring calls broken; neither corpus uses it
@@ -226,17 +226,17 @@ FocusOn | same | C3 | FocusOn |
 Indicate | same | C3 | Indicate |
 Flash | same | C3 | Flash |
 ShowPassingFlash | same | C3 | ShowPassingFlash |
-ShowPassingFlashWithThinningStrokeWidth | same | C3 | ShowPassingFlashWithThinningStrokeWidth |
+ShowPassingFlashWithThinningStrokeWidth | same | C3 | ShowPassingFlashWithThinningStrokeWidth | its copies are of the object as it was before the timeline, where Manim copies it as it stands when the line runs: a move, scale, turn or change of paint given on the timeline before is not in them
 ApplyWave | same | C3 | ApplyWave |
-Wiggle | same | C3 | Wiggle |
+Wiggle | same | C3 | Wiggle | a pivot not given is the centre as the subject stands when the wiggle starts, Manim's exactly for a single shape. Under a collection it is the collection's centre at the start, scaled with the rest, where Manim reads it from the whole collection while it moves each member in turn
 Circumscribe | same | C3 | Circumscribe |
 Blink | same | C3 | Blink |
 # -- movement
-Homotopy | same | C3 | Homotopy | the map `(x, y, z, t)` is traced and applied as Manim applies it: anchors go through the map, and each handle is carried with its anchor (pulled to 0.01 of its distance, mapped, pushed back), so tangents survive
+Homotopy | same | C3 | Homotopy | the map `(x, y, z, t)` is traced and applied as Manim applies it: anchors go through the map, and each handle is carried with its anchor (pulled to 0.01 of its distance, mapped, pushed back), so tangents survive; a map that moves points in z is refused, since a node's warp maps the two coordinates of its plane
 SmoothedVectorizedHomotopy | better | C3 | SmoothedVectorizedHomotopy | the pinned release raises `NameError` at this animation's first frame (its module imports `VMobject` for type checking only); the counterpart does what the class is written to do, the homotopy followed by Manim's smoothing of the handles at every frame
 ComplexHomotopy | same | C3 | ComplexHomotopy |
-PhaseFlow | same | C3 | PhaseFlow | Manim advances the object by one Euler step per frame, so its result depends on the frame rate; the build takes the same steps at the scene's frame rate once and the package plays them back
-MoveAlongPath | same | C3 | MoveAlongPath |
+PhaseFlow | same | C3 | PhaseFlow | Manim advances the object by one Euler step per frame, so its result depends on the frame rate; here the map is a bounded loop of Manim's steps at the scene's frame rate, nothing is baked, and between frame instants the current step is taken in proportion
+MoveAlongPath | same | C3 | MoveAlongPath | a proportion its rate function takes outside [0, 1] holds the nearer end of the path, where Manim's `VMobject.point_from_proportion` raises at that frame. Refused, naming the rewrite: beside or after a change of its path's visible range or shape, a reveal of it among them (move along a copy of the path); a follower drawn inside an owner that may move while it plays, and likewise a `SpringTo` of a collection with such a member (move the owner before or after, or take the member out of it). An updater that sets only part of the position (`set_x`) under it leaves the followed position the expression's, where Manim lets each write its own coordinates. Within an `AnimationGroup` Manim reads a path animated after `MoveAlongPath` one frame late
 # -- numbers
 ChangingDecimal | same | C3 | ChangingDecimal |
 ChangeDecimalToValue | same | C3 | ChangeDecimalToValue |
@@ -244,10 +244,10 @@ ChangeDecimalToValue | same | C3 | ChangeDecimalToValue |
 Rotating | same | C3 | Rotating |
 Rotate | same | C3 | Rotate |
 # -- specialized
-Broadcast | same | C3 | Broadcast |
+Broadcast | same | C3 | Broadcast | its copies are of the object as it was before the timeline, where Manim copies it as it stands when the line runs: a scale, turn or change of paint given on the timeline before is not in them (an earlier move makes no difference, each copy going to `focal_point`). As in Manim, a member added after the constructor is in no copy
 # -- transforms
 Transform | general | C3 | morph | the same picture as `ReplacementTransform`, with Manim's point correspondence. In Manim the first object stays, wearing the second's shape, which is the confusion root I1 names; here a node never becomes another, so `ReplacementTransform(a, b)` is the morph and `b` is what is on screen after it. `Transform` raises the diagnostic that says so
-ReplacementTransform | same | C3 | ReplacementTransform |
+ReplacementTransform | same | C3 | ReplacementTransform | the morph arrives where the target is at its end: Manim copies the target when the morph begins, so a target that moves during it is morphed toward where it was and pops. Manim's source is the object that morphs, so what follows the source follows the morph; here the source stands still, off screen, while the morph's node draws, and a follower is written against the target or against the morph's node, the read-only handle `rt.morph`
 TransformFromCopy | same | C3 | TransformFromCopy |
 ClockwiseTransform | same | C3 | ClockwiseTransform | with `ReplacementTransform`'s meaning for the handles
 CounterclockwiseTransform | same | C3 | CounterclockwiseTransform | with `ReplacementTransform`'s meaning for the handles
@@ -255,7 +255,7 @@ MoveToTarget | general | C3 | tween | `mob.generate_target()`, edits to `mob.tar
 ApplyMethod | general | C3 | tween | `ApplyMethod(mob.shift, UP)` is `mob.animate.shift(UP)`
 ApplyPointwiseFunction | same | C3 | ApplyPointwiseFunction | the function is traced
 ApplyPointwiseFunctionToCenter | same | C3 | ApplyPointwiseFunctionToCenter |
-ApplyComplexFunction | same | C3 | ApplyComplexFunction |
+ApplyComplexFunction | same | C3 | ApplyComplexFunction | the class's own arc rule never runs in the pinned release (`_init_path_func` is called nowhere), so points move straight unless `path_arc` is given, here too
 ApplyFunction | general | C3 | tween | a function that edits a copy of the object: the edits are written as `mob.animate.<...>`, or as a morph to the edited copy
 ApplyMatrix | same | C3 | ApplyMatrix | also under root I1's name `MatrixTransform`
 FadeToColor | same | C3 | FadeToColor |
