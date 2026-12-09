@@ -2,6 +2,7 @@
 // and Z6's span rules as the layout stage resolves them, over plain values.
 #include <gtest/gtest.h>
 
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -106,10 +107,10 @@ TEST(LayoutPosesState, ASetsMembersAreReadFromItsStateAndTheRestFromWhereTheyWer
   EXPECT_EQ(s[b].item[kWidth].pose, 1);
 }
 
-// Two poses (of one end) tie where they assign one member of one node different values: equal
-// values, other members and other nodes are no tie. Values compare as written: a Constant's
-// values, an ExprRef's outputs, a grid's tracks.
-TEST(LayoutPosesState, TiesAreOneMemberOfOneNodeGivenDifferentValues) {
+// Two poses (of one end) tie wherever they assign one member of one node: equal values too (the
+// change stated twice), which only the message tells apart. Other members and other nodes are no tie.
+// Values compare as written: a Constant's values, an ExprRef's outputs, a grid's tracks.
+TEST(LayoutPosesState, TiesAreOneMemberOfOneNodeAssignedTwice) {
   et::Package p;
   const ev::E t = p.b.time();
   const std::uint32_t row = jt::flex(p, 0, et::constant({0.5}));
@@ -120,7 +121,7 @@ TEST(LayoutPosesState, TiesAreOneMemberOfOneNodeGivenDifferentValues) {
   };
   pose_gap(et::constant({1}));                // 0
   pose_gap(et::constant({2}));                // 1: ties 0
-  pose_gap(et::constant({1}));                // 2: ties 1, not 0
+  pose_gap(et::constant({1}));                // 2: ties 1, and 0 with an equal value
   {
     S::FlexContainerT f;
     f.padding = et::constant({2});
@@ -132,7 +133,7 @@ TEST(LayoutPosesState, TiesAreOneMemberOfOneNodeGivenDifferentValues) {
     add_set(add_pose(p, row), a, std::move(w), {kWidth});  // 4: another node
   }
   pose_gap(et::expr({t.id}));                 // 5: ties 0, 1 and 2
-  pose_gap(et::expr({t.id}));                 // 6: the same outputs as 5
+  pose_gap(et::expr({t.id}));                 // 6: ties 5 with the same outputs
   const auto tracks = [&](double fr) {
     S::GridContainerT x;
     auto k = std::make_unique<S::GridTrackT>();
@@ -142,21 +143,22 @@ TEST(LayoutPosesState, TiesAreOneMemberOfOneNodeGivenDifferentValues) {
     add_set(add_pose(p, g), g, std::move(x), {lp::field(S::GridContainer::VT_COLUMN_TRACKS)});
   };
   tracks(1);  // 7
-  tracks(1);  // 8: equal
+  tracks(1);  // 8: ties 7, equal
   tracks(2);  // 9: ties 7 and 8
   const S::ScenePackage& pkg = p.pack();
 
-  const auto pairs = [&](std::vector<std::uint32_t> poses) {
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> out;
-    for (const lp::Tie& x : lp::ties(pkg, poses)) out.emplace_back(x.first, x.second);
+  // (first, second, equal) of each tie.
+  using T = std::vector<std::tuple<std::uint32_t, std::uint32_t, bool>>;
+  const auto of = [&](std::vector<std::uint32_t> poses) {
+    T out;
+    for (const lp::Tie& x : lp::ties(pkg, poses)) out.emplace_back(x.first, x.second, x.equal);
     return out;
   };
-  using P = std::vector<std::pair<std::uint32_t, std::uint32_t>>;
-  EXPECT_EQ(pairs({0, 1, 2, 3, 4}), (P{{0, 1}, {1, 2}}));
-  EXPECT_EQ(pairs({0, 2, 3, 4}), P{});
-  EXPECT_EQ(pairs({5, 6}), P{});
-  EXPECT_EQ(pairs({0, 5}), (P{{0, 5}}));
-  EXPECT_EQ(pairs({7, 8, 9}), (P{{7, 9}, {8, 9}}));
+  EXPECT_EQ(of({0, 1, 2, 3, 4}), (T{{0, 1, false}, {0, 2, true}, {1, 2, false}}));
+  EXPECT_EQ(of({0, 3, 4}), T{});
+  EXPECT_EQ(of({5, 6}), (T{{5, 6, true}}));
+  EXPECT_EQ(of({0, 5}), (T{{0, 5, false}}));
+  EXPECT_EQ(of({7, 8, 9}), (T{{7, 8, true}, {7, 9, false}, {8, 9, false}}));
   const std::vector<lp::Tie> one = lp::ties(pkg, std::vector<std::uint32_t>{0, 1});
   ASSERT_EQ(one.size(), 1u);
   EXPECT_EQ(one[0].node, row);
@@ -239,15 +241,16 @@ TEST(LayoutPosesTravels, FromTheSlotBeforeTheStartToTheSlotAtThePose) {
   EXPECT_EQ(t[0].to[1], -1.0);
 }
 
-// A pose at the span's very start lies inside [S, E): the travel leaves from the slot before it
-// (the left limit), and the pose's slot never shows on its own (scratch library: from that slot).
-TEST(LayoutPosesTravels, APoseAtTheSpansStartShowsNoStepOfItsOwn) {
+// A stepping pose that lands on the span's first frame shows its step: the travel leaves from the slot
+// it gives (every pose of end at or before S applied).
+TEST(LayoutPosesTravels, APoseAtTheVeryStartIsTheSlotItLeavesFrom) {
   const std::vector<lp::Slot> slots{{0, 0.0, 0.0}, {10, 1.0, 0.0}, {30, 5.0, 0.0}};
   const std::vector<lp::Span> spans{{10, 30}};
   const auto t = lp::travels(slots, spans, governing(spans), reached);
   ASSERT_EQ(t.size(), 1u);
-  EXPECT_EQ(t[0].from[0], 0.0);
+  EXPECT_EQ(t[0].from[0], 1.0);
   EXPECT_EQ(t[0].to[0], 5.0);
+  EXPECT_EQ(t[0].carried, -1);
 }
 
 TEST(LayoutPosesTravels, APoseInsideASpanMovesTheDestinationAndIsHidden) {
@@ -269,8 +272,6 @@ TEST(LayoutPosesTravels, ANodeThatDoesNotMoveGetsNoTravelUnlessASlotWouldShowThr
   const auto t = lp::travels(there_and_back, spans, governing(spans), reached);
   ASSERT_EQ(t.size(), 1u);  // written, so that the slot at 20 is hidden
   EXPECT_EQ(t[0].from[0], t[0].to[0]);
-  const std::vector<lp::Slot> at_start{{0, 3.0, 3.0}, {10, 8.0, 3.0}, {30, 3.0, 3.0}};
-  EXPECT_EQ(lp::travels(at_start, spans, governing(spans), reached).size(), 1u) << "the slot at the start too";
 }
 
 TEST(LayoutPosesTravels, ATakeOverStartsFromWhereTheNodeIs) {
@@ -292,6 +293,7 @@ TEST(LayoutPosesTravels, ATakeOverStartsFromWhereTheNodeIs) {
   EXPECT_EQ(t[1].from[1], 1.0);
   EXPECT_EQ(t[1].to[0], -4.0);
   EXPECT_EQ(t[1].rate, 6u);
+  EXPECT_EQ(t[1].carried, 0) << "its from is the first span's";
   ASSERT_EQ(asked.size(), 1u);  // the first span's rate, at the frame it was cut short
   EXPECT_EQ(asked[0].first, 5u);
   EXPECT_EQ(asked[0].second, 20);
@@ -307,21 +309,21 @@ TEST(LayoutPosesTravels, ASecondTakeOverCarriesOnFromTheFirst) {
   EXPECT_EQ(t[2].to[0], 10.0);
 }
 
-// A span that begins where the one before it ends starts from the point that one reached at its
-// end: its slot where its rate ends at 1, and where it ends elsewhere (there and back), there.
-TEST(LayoutPosesTravels, ASpanThatBeginsWhereOneEndsStartsWhereThatOneLeftTheNode) {
+// A span that begins where the one before it ends takes nothing over: it hands over at that one's `to`,
+// the slot at its end, whatever that one's rate did on the way (there and back included).
+TEST(LayoutPosesTravels, ASpanThatBeginsWhereOneEndsLeavesFromItsSlot) {
   const std::vector<lp::Slot> slots{{0, 0.0, 0.0}, {10, 4.0, 0.0}, {20, 8.0, 0.0}};
   const std::vector<lp::Span> spans{{0, 10, 5, 0}, {10, 20, lp::kLinear, 1}};
-  const auto t = lp::travels(slots, spans, governing(spans), reached);
+  bool asked = false;
+  const auto t = lp::travels(slots, spans, governing(spans), [&](const lp::Span& s, std::int64_t at) {
+    asked = true;
+    return reached(s, at);
+  });
   ASSERT_EQ(t.size(), 2u);
   EXPECT_EQ(t[0].until, 10);
-  EXPECT_EQ(t[1].from[0], 4.0) << "smoothstep ends at 1: the slot exactly";
-  const auto back = lp::travels(slots, spans, governing(spans), [](const lp::Span& s, std::int64_t at) {
-    const double p = progress(s, at);
-    return s.rate == lp::kLinear ? p : 4 * p * (1 - p);  // there and back
-  });
-  ASSERT_EQ(back.size(), 2u);
-  EXPECT_EQ(back[1].from[0], 0.0) << "it came back to where it started";
+  EXPECT_EQ(t[1].from[0], 4.0);
+  EXPECT_EQ(t[1].carried, -1);
+  EXPECT_FALSE(asked) << "no rate is evaluated";
 }
 
 TEST(LayoutPosesTravels, AnItemWhoseFirstSlotIsAtThePoseSitsThereThroughTheSpan) {

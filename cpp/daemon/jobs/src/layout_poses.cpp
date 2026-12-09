@@ -155,7 +155,7 @@ std::vector<Tie> ties(const S::ScenePackage& pkg, std::span<const std::uint32_t>
           std::set_intersection(sa->fields()->begin(), sa->fields()->end(), sb->fields()->begin(),
                                 sb->fields()->end(), std::back_inserter(both));
           for (const std::uint16_t id : both) {
-            if (same_member(o, id, ta, tb)) continue;
+            const bool equal = same_member(o, id, ta, tb);
             std::string member;
             for (const reflection::Field* f : *o.fields())
               if (f->id() == id)
@@ -163,7 +163,7 @@ std::vector<Tie> ties(const S::ScenePackage& pkg, std::span<const std::uint32_t>
             const bool seen = std::any_of(out.begin() + std::ptrdiff_t(first), out.end(), [&](const Tie& t) {
               return t.node == sa->node() && t.member == member;
             });
-            if (!seen) out.push_back({poses[x], poses[y], sa->node(), member});
+            if (!seen) out.push_back({poses[x], poses[y], sa->node(), member, equal});
           }
         }
       std::sort(out.begin() + std::ptrdiff_t(first), out.end(), [](const Tie& p, const Tie& q) {
@@ -224,13 +224,13 @@ std::vector<Travel> travels(std::span<const Slot> slots, std::span<const Span> s
     t.rate = s.rate;
     const Slot& to = in_force(slots, s.end);
     t.to[0] = to.x, t.to[1] = to.y;
-    if (before != nullptr && before->until == g.start) {
-      // The left limit is where the stretch before had carried the node.
+    if (before != nullptr && before->until == g.start && spans[before->span].end > g.start) {
+      // Taken over from a span still running at S: where that one had carried the node.
       const double r = reached(spans[before->span], g.start);
-      for (int c = 0; c < 2; ++c)
-        t.from[c] = r == 1 ? previous.to[c] : previous.from[c] + (previous.to[c] - previous.from[c]) * r;
+      for (int c = 0; c < 2; ++c) t.from[c] = previous.from[c] + (previous.to[c] - previous.from[c]) * r;
+      t.carried = int(before->span);
     } else {
-      const Slot& from = in_force(slots, g.start - 1);
+      const Slot& from = in_force(slots, g.start);
       t.from[0] = from.x, t.from[1] = from.y;
     }
     before = &g;

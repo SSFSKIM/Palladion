@@ -6,8 +6,8 @@
 // Z6 in short. A declared pose is at the solved end E of its interval; an interval of positive length
 // [S, E) is its span, over which each node the pose moves travels to its slot of pose E. A
 // container's state at frame f is its tables with every pose of end E <= f applied, in the order of E
-// and at one E in Composition.layout_poses' order; two poses of one end that assign one member of one
-// node different values are refused (`ties`). Overlap is settled per node, among the spans that move
+// and at one E in Composition.layout_poses' order; at one end a member of a node is assigned by at most
+// one pose (`ties`). Overlap is settled per node, among the spans that move
 // it (`governing`): at a frame inside several, the one that ends last governs (then the one that
 // starts first, then the first declared). So for that node a span that begins inside one ending later
 // never governs (it is absorbed), and one that begins inside a span ending earlier takes over at its
@@ -66,16 +66,18 @@ const schema::FlexContainer& flex(const Source& s);
 const schema::GridContainer& grid(const Source& s);
 const schema::LayoutItem& item(const Source& s);
 
-/// Two poses of one solved end that assign one member of one node different values: the later one
-/// would hide the earlier for good, so neither is the author's.
+/// Two poses of one solved end that assign one member of one node: at one end a member is assigned by at
+/// most one pose. With different values the later would hide the earlier for good; with equal ones the
+/// change is stated twice, and leaving either pose out changes nothing, so neither would move a node.
 struct Tie {
   std::uint32_t first = 0, second = 0;  // indices of Composition.layout_poses, first < second
   std::uint32_t node = 0;
   std::string member;  // "FlexContainer.gap"
+  bool equal = false;  // the two values are the same (as written: a Constant's values, an ExprRef's outputs)
 };
 
 /// The ties among `poses` (indices of Composition.layout_poses that share one solved end), in pose
-/// order, then node, then member. Equal values are no tie: the order does not matter there.
+/// order, then node, then member.
 std::vector<Tie> ties(const schema::ScenePackage& pkg, std::span<const std::uint32_t> poses);
 
 // ------------------------------------------------------------------ spans and travels
@@ -116,7 +118,8 @@ struct Slot {
   double y = 0;
 };
 
-/// One row of baked.layout_travel, less the node.
+/// One row of baked.layout_travel, less the node; `carried` is the span (an index into the spans given)
+/// whose rate placed `from`, where this one takes a node over from it, else -1.
 struct Travel {
   std::int64_t start = 0;
   std::int64_t end = 0;
@@ -124,19 +127,21 @@ struct Travel {
   double from[2] = {0, 0};
   double to[2] = {0, 0};
   std::uint32_t rate = kLinear;
+  int carried = -1;
 };
 
-/// How far span `s` has carried a node at frame `at` (start < at <= end): its rate at the progress
-/// p = (t(at) - t(start)) / (t(end) - t(start)), 1 at the end for a rate that ends at 1.
+/// How far span `s` has carried a node at frame `at` (start < at < end): its rate at the progress
+/// p = (t(at) - t(start)) / (t(end) - t(start)).
 using Reached = std::function<double(const Span& s, std::int64_t at)>;
 
 /// The travels of one node whose slots are `slots` (ascending by frame, not empty) under the
 /// governing stretches `gov` of the `spans` that move it. `to` is the slot in force at the span's
-/// end. `from` is the node's origin at the left limit of the stretch's start: where the stretch
-/// before it reached, where that one governs up to this start (cut short here, or ending here),
-/// else the slot in force at the frame before (a pose at the start itself lies inside the span and
-/// shows no step of its own). A stretch over which the node would stand still, its slot in force
-/// throughout equal to `from` and `to`, gives no travel.
+/// end. `from` is the node's origin at the stretch's start S: the slot in force at S (every pose of
+/// end at or before S applied, so a pose that lands on S shows its step and the travel leaves from
+/// it), or, where this span takes the node over from one still running at S (cut short there), the
+/// point that one had carried it to. A span that ends at S hands over at its `to`, the slot at S. A
+/// stretch over which the node would stand still, its slot in force throughout equal to `from` and
+/// `to`, gives no travel.
 std::vector<Travel> travels(std::span<const Slot> slots, std::span<const Span> spans,
                             std::span<const Governing> gov, const Reached& reached);
 

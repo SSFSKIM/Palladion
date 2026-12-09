@@ -147,15 +147,37 @@ Row row(et::Package& p, std::size_t n, std::uint32_t parent = 0) {
   return r;
 }
 
-using Origins = std::vector<std::tuple<std::int64_t, double, double>>;  // frame, x, y
+// A whole row of Baked.layout: the frame, the box, the origin and the baseline.
+struct Box {
+  std::int64_t frame;
+  double x0, y0, x1, y1;
+  double ox, oy;
+  double baseline;
+};
+using Rows = std::vector<Box>;
 
-void expect_rows(Posed& x, std::uint32_t node, const Origins& want) {
+// A 2 by 2 square centred on (cx, cy): a box with no baseline reports its bottom edge.
+Box square(std::int64_t frame, double cx, double cy) { return {frame, cx - 1, cy - 1, cx + 1, cy + 1, cx, cy, cy - 1}; }
+// A nested container's box: its origin is its centre.
+Box container(std::int64_t frame, double x0, double y0, double x1, double y1, double baseline) {
+  return {frame, x0, y0, x1, y1, (x0 + x1) / 2, (y0 + y1) / 2, baseline};
+}
+
+void expect_rows(Posed& x, std::uint32_t node, const Rows& want) {
   const auto got = x.of(node);
   ASSERT_EQ(got.size(), want.size()) << "node " << node;
   for (std::size_t k = 0; k < want.size(); ++k) {
-    EXPECT_EQ(got[k]->frame(), std::get<0>(want[k])) << "node " << node << ", row " << k;
-    EXPECT_EQ(got[k]->origin()->x(), std::get<1>(want[k])) << "node " << node << ", row " << k;
-    EXPECT_EQ(got[k]->origin()->y(), std::get<2>(want[k])) << "node " << node << ", row " << k;
+    const S::LayoutBox& b = *got[k];
+    const Box& w = want[k];
+    const std::string at = "node " + std::to_string(node) + ", row " + std::to_string(k);
+    EXPECT_EQ(b.frame(), w.frame) << at;
+    EXPECT_EQ(b.min()->x(), w.x0) << at;
+    EXPECT_EQ(b.min()->y(), w.y0) << at;
+    EXPECT_EQ(b.max()->x(), w.x1) << at;
+    EXPECT_EQ(b.max()->y(), w.y1) << at;
+    EXPECT_EQ(b.origin()->x(), w.ox) << at;
+    EXPECT_EQ(b.origin()->y(), w.oy) << at;
+    EXPECT_EQ(b.baseline(), w.baseline) << at;
   }
 }
 
@@ -191,6 +213,13 @@ std::vector<std::string> messages_of(const ir::Diagnostics& d, std::string_view 
 
 bool has(const std::string& s, const std::string& part) { return s.find(part) != std::string::npos; }
 
+// The warning of a span over [10, 30) of the first pose that moves nothing.
+const std::string kMovesNothing =
+    "the layout pose Composition.layout_poses[0] (scene.py:40): it declares a span, frames 10 to 30, and moves no "
+    "node: with it left out of frame 30 (every other pose that ends there applied) every node sits where it sits "
+    "with it, so nothing travels over the span and what changes there steps at its end. Give it no span, or check "
+    "which pose of that end makes the change";
+
 // Ten frames, the span of twenty, ten more: at 10 fps the span is [10, 30). Returns the span.
 std::uint32_t ten_span_ten(et::Package& p) {
   const std::uint32_t before = p.frames(10), span = p.frames(20), after = p.frames(10);
@@ -202,26 +231,27 @@ std::uint32_t ten_span_ten(et::Package& p) {
 
 // A row's gap grows from 0.5 to 1 over [10, 30): every square after the first travels from its
 // slot at the old gap to its slot at the new one, the first (at the row's left edge) does not move
-// and has no travel. The pose is a key pose of the row (a second box where one moved), and its
-// counterfactual is one more tree of the same counted call. With a rate, the travel carries it.
+// and has no travel. The pose is a key pose of the row (a second box where one moved); its
+// counterfactual (the gap left at 0.5) is the request of frame 0, whose tree serves it, so nothing
+// more is solved. With a rate, the travel carries it.
 TEST(LayoutTravel, AGapThatGrowsOverASpanMovesEveryItemAfterTheFirst) {
   for (const bool rated : {false, true}) {
     et::Package p(10);
     const ev::E q = p.b.param(0);
-    const ev::E square = q * q;
+    const ev::E squared = q * q;
     const Row r = row(p, 3);
-    set_gap(pose(p, r.node, ten_span_ten(p), rated ? square.id : kLinear), r.node, 1);
+    set_gap(pose(p, r.node, ten_span_ten(p), rated ? squared.id : kLinear), r.node, 1);
     ir::Diagnostics d;
     const std::uint64_t calls = jobs::typeset_calls(), trees = jobs::layout_trees();
     auto x = run(p, d);
     ASSERT_TRUE(x) << et::messages(d);
     EXPECT_TRUE(d.items().empty()) << et::messages(d);
     EXPECT_EQ(jobs::typeset_calls() - calls, 1u) << "one counted call";
-    EXPECT_EQ(jobs::layout_trees() - trees, 3u) << "frame 0, frame 30 and the pose's counterfactual";
-    const std::uint32_t rate = rated ? square.id : kLinear;
-    expect_rows(*x, r.items[0], {{0, -4, 0}});
-    expect_rows(*x, r.items[1], {{0, -1.5, 0}, {30, -1, 0}});
-    expect_rows(*x, r.items[2], {{0, 1, 0}, {30, 2, 0}});
+    EXPECT_EQ(jobs::layout_trees() - trees, 2u) << "frame 0 (the counterfactual's too) and frame 30";
+    const std::uint32_t rate = rated ? squared.id : kLinear;
+    expect_rows(*x, r.items[0], {square(0, -4, 0)});
+    expect_rows(*x, r.items[1], {square(0, -1.5, 0), square(30, -1, 0)});
+    expect_rows(*x, r.items[2], {square(0, 1, 0), square(30, 2, 0)});
     expect_travels(*x, r.items[0], {});
     expect_travels(*x, r.items[1], {{10, 30, 30, -1.5, 0, -1, 0, rate}});
     expect_travels(*x, r.items[2], {{10, 30, 30, 1, 0, 2, 0, rate}});
@@ -252,8 +282,9 @@ TEST(LayoutTravel, APoseWithNoSpanSteps) {
   const std::uint64_t trees = jobs::layout_trees();
   auto x = run(p, d);
   ASSERT_TRUE(x) << et::messages(d);
+  EXPECT_TRUE(d.items().empty()) << et::messages(d);
   EXPECT_EQ(jobs::layout_trees() - trees, 2u) << "no counterfactual for a step";
-  expect_rows(*x, r.items[1], {{0, -1.5, 0}, {10, -1, 0}});
+  expect_rows(*x, r.items[1], {square(0, -1.5, 0), square(10, -1, 0)});
   EXPECT_EQ(x->travel_count(), 0u);
 }
 
@@ -276,19 +307,20 @@ TEST(LayoutTravel, TheCounterfactualIsTheEndWithEveryOtherPoseOfItApplied) {
   ASSERT_TRUE(x) << et::messages(d);
   EXPECT_TRUE(d.items().empty()) << et::messages(d);
   // At 30: 8 wide in 10, from x = -3: origins -2, 1, 4.
-  expect_rows(*x, r.items[0], {{0, -4, 0}, {30, -2, 0}});
-  expect_rows(*x, r.items[1], {{0, -1.5, 0}, {30, 1, 0}});
-  expect_rows(*x, r.items[2], {{0, 1, 0}, {30, 4, 0}});
+  expect_rows(*x, r.items[0], {square(0, -4, 0), square(30, -2, 0)});
+  expect_rows(*x, r.items[1], {square(0, -1.5, 0), square(30, 1, 0)});
+  expect_rows(*x, r.items[2], {square(0, 1, 0), square(30, 4, 0)});
   // Without the gap pose: 7 wide from x = -2: -1, 1.5, 4.
   expect_travels(*x, r.items[0], {{10, 30, 30, -4, 0, -2, 0}});
   expect_travels(*x, r.items[1], {{10, 30, 30, -1.5, 0, 1, 0}});
   expect_travels(*x, r.items[2], {});
 }
 
-// Two poses of one end that assign one member of one node different values are refused, naming
-// both; equal values build. (Equal, neither pose moves anything by Z6's rule 3: with either left
-// out the other still sets the gap, so the squares step at the end.)
-TEST(LayoutTravel, TwoPosesOfOneEndGivingOneMemberTwoValuesAreRefused) {
+// At one end a member of a node is assigned by at most one pose: two poses of one end that both
+// assign it are refused whatever the values, naming both and the member. With different values the
+// first could never be seen; with equal ones the change is stated twice (and with either left out
+// the other still makes it, so neither span could move anything).
+TEST(LayoutTravel, TwoPosesOfOneEndAssigningOneMemberAreRefused) {
   for (const double second : {2.0, 1.0}) {
     et::Package p(10);
     const Row r = row(p, 2);
@@ -299,21 +331,21 @@ TEST(LayoutTravel, TwoPosesOfOneEndGivingOneMemberTwoValuesAreRefused) {
     ir::Diagnostics d;
     const std::uint64_t calls = jobs::typeset_calls();
     auto x = run(p, d);
-    if (second == 1.0) {
-      ASSERT_TRUE(x) << et::messages(d);
-      expect_rows(*x, r.items[1], {{0, -1.5, 0}, {30, -1, 0}});
-      EXPECT_EQ(x->travel_count(), 0u);
-      continue;
-    }
     EXPECT_FALSE(x);
     EXPECT_EQ(jobs::typeset_calls(), calls) << "refused before any call";
     const auto m = messages_of(d, "LAYOUT_POSE_CONFLICT");
     ASSERT_EQ(m.size(), 1u) << et::messages(d);
-    EXPECT_EQ(m[0], "the layout pose Composition.layout_poses[0] (scene.py:40) and the layout pose "
-                    "Composition.layout_poses[1] (scene.py:41) both end at frame 30 and assign the "
-                    "FlexContainer.gap of node " + std::to_string(r.node) +
-                        " different values, so the first of the two could never be seen: give them one value, or "
-                        "end them at different times");
+    EXPECT_EQ(d.items().size(), 1u) << et::messages(d);
+    const std::string both = "the layout pose Composition.layout_poses[0] (scene.py:40) and the layout pose "
+                             "Composition.layout_poses[1] (scene.py:41) both end at frame 30 and assign the "
+                             "FlexContainer.gap of node " +
+                             std::to_string(r.node);
+    EXPECT_EQ(m[0], second == 1.0
+                        ? both + " the same value: the change is stated twice, and with either pose left out the "
+                                 "other still makes it, so neither one's span could move anything: state it once, "
+                                 "in one of the two poses"
+                        : both + " different values, so the first of the two could never be seen: give them one "
+                                 "value, or end them at different times");
     EXPECT_EQ(d.items()[0].line, 41u) << "located at the second pose";
   }
 }
@@ -334,8 +366,8 @@ TEST(LayoutTravel, APoseInsideALongerSpanIsAbsorbedAndWarned) {
   ir::Diagnostics d;
   auto x = run(p, d);
   ASSERT_TRUE(x) << et::messages(d);
-  expect_rows(*x, r.items[1], {{0, -1.5, 0}, {40, -0.5, 0}, {60, -1, 0}});
-  expect_rows(*x, r.items[2], {{0, 1, 0}, {40, 3, 0}, {60, 2, 0}});
+  expect_rows(*x, r.items[1], {square(0, -1.5, 0), square(40, -0.5, 0), square(60, -1, 0)});
+  expect_rows(*x, r.items[2], {square(0, 1, 0), square(40, 3, 0), square(60, 2, 0)});
   expect_travels(*x, r.items[0], {});
   expect_travels(*x, r.items[1], {{0, 60, 60, -1.5, 0, -1, 0}});
   expect_travels(*x, r.items[2], {{0, 60, 60, 1, 0, 2, 0}});
@@ -343,8 +375,9 @@ TEST(LayoutTravel, APoseInsideALongerSpanIsAbsorbedAndWarned) {
   ASSERT_EQ(w.size(), 1u) << et::messages(d);
   EXPECT_EQ(w[0], "the layout pose Composition.layout_poses[1] (scene.py:41): its span, frames 20 to 40, lies inside "
                   "the span of the layout pose Composition.layout_poses[0] (scene.py:40), frames 0 to 60, which "
-                  "governs every node this pose moves: they travel over that span to slots that include this pose, "
-                  "and this span shows nothing of its own. End it after the other one, or give it no span");
+                  "ends later and governs the nodes this pose moves through it: they travel over that span to slots "
+                  "that include this pose, and this span shows nothing of its own. End it after the other one, or "
+                  "give it no span");
   EXPECT_FALSE(d.has_errors());
   EXPECT_EQ(d.items().size(), 1u);
 }
@@ -356,20 +389,20 @@ TEST(LayoutTravel, APoseInsideALongerSpanIsAbsorbedAndWarned) {
 TEST(LayoutTravel, ASpanBeginningInsideOneThatEndsEarlierTakesOver) {
   et::Package p(10);
   const ev::E q = p.b.param(0);
-  const ev::E square = q * q;
+  const ev::E squared = q * q;
   const Row r = row(p, 3);
   const std::uint32_t first = p.frames(40), lead = p.frames(20), second = p.frames(40);
   p.t().root = p.par({first, p.seq({lead, second})});
-  set_gap(pose(p, r.node, first, square.id), r.node, 1);
+  set_gap(pose(p, r.node, first, squared.id), r.node, 1);
   set_gap(pose(p, r.node, second), r.node, 2);
   ir::Diagnostics d;
   auto x = run(p, d);
   ASSERT_TRUE(x) << et::messages(d);
   EXPECT_TRUE(d.items().empty()) << et::messages(d);
-  expect_rows(*x, r.items[1], {{0, -1.5, 0}, {40, -1, 0}, {60, 0, 0}});
-  expect_rows(*x, r.items[2], {{0, 1, 0}, {40, 2, 0}, {60, 4, 0}});
-  expect_travels(*x, r.items[1], {{0, 40, 20, -1.5, 0, -1, 0, square.id}, {20, 60, 60, -1.375, 0, 0, 0}});
-  expect_travels(*x, r.items[2], {{0, 40, 20, 1, 0, 2, 0, square.id}, {20, 60, 60, 1.25, 0, 4, 0}});
+  expect_rows(*x, r.items[1], {square(0, -1.5, 0), square(40, -1, 0), square(60, 0, 0)});
+  expect_rows(*x, r.items[2], {square(0, 1, 0), square(40, 2, 0), square(60, 4, 0)});
+  expect_travels(*x, r.items[1], {{0, 40, 20, -1.5, 0, -1, 0, squared.id}, {20, 60, 60, -1.375, 0, 0, 0}});
+  expect_travels(*x, r.items[2], {{0, 40, 20, 1, 0, 2, 0, squared.id}, {20, 60, 60, 1.25, 0, 4, 0}});
 }
 
 // Two columns side by side in one row (centred on its cross axis, so neither column moves when the
@@ -399,10 +432,12 @@ TEST(LayoutTravel, SiblingContainersKeepTheirOwnSpansAtAnyOverlap) {
   for (int c = 0; c < 2; ++c) {
     const std::int64_t start = c == 0 ? 0 : 20, end = c == 0 ? 40 : 60;
     const double at = c == 0 ? -1.25 : 1.25;
-    expect_rows(*x, cols[c].node, {{0, at, 0}, {end, at, 0}});
+    // The column's first baseline is its top square's bottom edge, 0.25 + g/2 - 0.25 above its centre.
+    expect_rows(*x, cols[c].node, {container(0, at - 1, -2.25, at + 1, 2.25, 0.25),
+                                   container(end, at - 1, -2.75, at + 1, 2.75, 0.75)});
     expect_travels(*x, cols[c].node, {});
-    expect_rows(*x, cols[c].items[0], {{0, 0, 1.25}, {end, 0, 1.75}});
-    expect_rows(*x, cols[c].items[1], {{0, 0, -1.25}, {end, 0, -1.75}});
+    expect_rows(*x, cols[c].items[0], {square(0, 0, 1.25), square(end, 0, 1.75)});
+    expect_rows(*x, cols[c].items[1], {square(0, 0, -1.25), square(end, 0, -1.75)});
     expect_travels(*x, cols[c].items[0], {{start, end, end, 0, 1.25, 0, 1.75}});
     expect_travels(*x, cols[c].items[1], {{start, end, end, 0, -1.25, 0, -1.75}});
   }
@@ -425,10 +460,11 @@ TEST(LayoutTravel, AnItemJoiningSitsAtItsSlotAndOneLeavingKeepsItsLast) {
     auto x = run(p, d);
     ASSERT_TRUE(x) << et::messages(d);
     EXPECT_TRUE(d.items().empty()) << et::messages(d);
-    expect_rows(*x, r.items[0], {{0, -4, 0}});
-    expect_rows(*x, b, {{joins ? 30 : 0, -1.5, 0}});
+    expect_rows(*x, r.items[0], {square(0, -4, 0)});
+    expect_rows(*x, b, {square(joins ? 30 : 0, -1.5, 0)});
     expect_travels(*x, b, {});
-    expect_rows(*x, r.items[2], joins ? Origins{{0, -1.5, 0}, {30, 1, 0}} : Origins{{0, 1, 0}, {30, -1.5, 0}});
+    expect_rows(*x, r.items[2], joins ? Rows{square(0, -1.5, 0), square(30, 1, 0)}
+                                      : Rows{square(0, 1, 0), square(30, -1.5, 0)});
     expect_travels(*x, r.items[2], {{10, 30, 30, joins ? -1.5 : 1, 0, joins ? 1 : -1.5, 0}});
   }
 }
@@ -443,6 +479,9 @@ TEST(LayoutTravel, OrderChangedByAPoseSwapsTwoItems) {
   ir::Diagnostics d;
   auto x = run(p, d);
   ASSERT_TRUE(x) << et::messages(d);
+  EXPECT_TRUE(d.items().empty()) << et::messages(d);
+  expect_rows(*x, r.items[0], {square(0, -4, 0), square(30, -1.5, 0)});
+  expect_rows(*x, r.items[1], {square(0, -1.5, 0), square(30, -4, 0)});
   expect_travels(*x, r.items[0], {{10, 30, 30, -4, 0, -1.5, 0}});
   expect_travels(*x, r.items[1], {{10, 30, 30, -1.5, 0, -4, 0}});
 }
@@ -464,9 +503,11 @@ TEST(LayoutTravel, ANestedContainerThatGrowsMovesItsParentsOtherItems) {
   auto x = run(p, d);
   ASSERT_TRUE(x) << et::messages(d);
   EXPECT_TRUE(d.items().empty()) << et::messages(d);
-  expect_rows(*x, col, {{0, -4, 0}, {30, -3.5, 0}});
-  expect_rows(*x, after, {{0, -1.5, 0}, {30, -0.5, 0}});
-  expect_rows(*x, inside, {{0, 0, 0}});
+  // 2 by 2, then 3 by 3 (the row's height then 3, the column centred on it); its first baseline is
+  // its square's bottom edge, which stays at -1.
+  expect_rows(*x, col, {container(0, -5, -1, -3, 1, -1), container(30, -5, -1.5, -2, 1.5, -1)});
+  expect_rows(*x, after, {square(0, -1.5, 0), square(30, -0.5, 0)});
+  expect_rows(*x, inside, {square(0, 0, 0)});
   expect_travels(*x, col, {{10, 30, 30, -4, 0, -3.5, 0}});
   expect_travels(*x, after, {{10, 30, 30, -1.5, 0, -0.5, 0}});
   expect_travels(*x, inside, {});
@@ -476,33 +517,44 @@ TEST(LayoutTravel, ANestedContainerThatGrowsMovesItsParentsOtherItems) {
 // its last box, nothing inside it moves (nothing is solved for it), and the square after it closes
 // up. Then its own gap grows to 1.5 over [30, 50): its squares are laid out as in a root of its last
 // box's size, from its top, so the first stays and the second, overflowing that box, travels down.
+// Under its own scale of 0.5 its box in the row is half that size and it is laid out at the scale it
+// had there: its squares sit where they did, in its own coordinates. The row is 6 high, so a box laid
+// over anything but the column's last one would move them.
 TEST(LayoutTravel, ANestedContainerLeavingTheFlowKeepsItsLastBox) {
-  et::Package p(10);
-  const Row r = row(p, 1);
-  const std::uint32_t col = jt::flex(p, r.node, et::constant({0.5}), S::FlexAlign::Center, S::FlexDirection::Column);
-  const std::uint32_t top = p.path(col, et::unit_square()), bottom = p.path(col, et::unit_square());
-  const std::uint32_t after = p.path(r.node, et::unit_square());
-  const std::uint32_t lead = p.frames(10), leave = p.frames(20), grow = p.frames(20), tail = p.frames(10);
-  p.t().root = p.seq({lead, leave, grow, tail});
-  S::LayoutItemT out;
-  out.in_flow = false;
-  set(pose(p, r.node, leave), col, std::move(out), {S::LayoutItem::VT_IN_FLOW});
-  set_gap(pose(p, col, grow), col, 1.5);
-  ir::Diagnostics d;
-  const std::uint64_t trees = jobs::layout_trees();
-  auto x = run(p, d);
-  ASSERT_TRUE(x) << et::messages(d);
-  EXPECT_TRUE(d.items().empty()) << et::messages(d);
-  EXPECT_EQ(jobs::layout_trees() - trees, 4u)
-      << "the row at 0 and 30, the first pose's counterfactual, the column alone at 50";
-  expect_rows(*x, col, {{0, -1.5, 0}});
-  expect_rows(*x, after, {{0, 1, 0}, {30, -1.5, 0}});
-  expect_travels(*x, after, {{10, 30, 30, 1, 0, -1.5, 0}});
-  expect_travels(*x, col, {});
-  expect_rows(*x, top, {{0, 0, 1.25}});
-  expect_rows(*x, bottom, {{0, 0, -1.25}, {50, 0, -2.25}});
-  expect_travels(*x, top, {});
-  expect_travels(*x, bottom, {{30, 50, 50, 0, -1.25, 0, -2.25}});
+  for (const double k : {1.0, 0.5}) {
+    et::Package p(10);
+    const Row r = row(p, 1);
+    flex_of(p, r.node).height = et::constant({6});
+    const std::uint32_t col =
+        jt::flex(p, r.node, et::constant({0.5}), S::FlexAlign::Center, S::FlexDirection::Column);
+    if (k != 1) p.base(col, S::PropertyId::Scale, et::constant({k, k, k}));
+    const std::uint32_t top = p.path(col, et::unit_square()), bottom = p.path(col, et::unit_square());
+    const std::uint32_t after = p.path(r.node, et::unit_square());
+    const std::uint32_t lead = p.frames(10), leave = p.frames(20), grow = p.frames(20), tail = p.frames(10);
+    p.t().root = p.seq({lead, leave, grow, tail});
+    S::LayoutItemT out;
+    out.in_flow = false;
+    set(pose(p, r.node, leave), col, std::move(out), {S::LayoutItem::VT_IN_FLOW});
+    set_gap(pose(p, col, grow), col, 1.5);
+    ir::Diagnostics d;
+    const std::uint64_t trees = jobs::layout_trees();
+    auto x = run(p, d);
+    ASSERT_TRUE(x) << et::messages(d);
+    EXPECT_TRUE(d.items().empty()) << et::messages(d);
+    EXPECT_EQ(jobs::layout_trees() - trees, 3u)
+        << "the row at 0 (the first pose's counterfactual too) and at 30, the column alone at 50";
+    // The column 2k by 4.5k from x = -2.5 (after the first square and the gap), the square after it
+    // from there on; the column's first baseline is its top square's bottom edge, 0.25 k.
+    const double right = -2.5 + 2 * k, half = 2.25 * k;
+    expect_rows(*x, col, {container(0, -2.5, -half, right, half, 0.25 * k)});
+    expect_rows(*x, after, {square(0, right + 1.5, 0), square(30, -1.5, 0)});
+    expect_travels(*x, after, {{10, 30, 30, right + 1.5, 0, -1.5, 0}});
+    expect_travels(*x, col, {});
+    expect_rows(*x, top, {square(0, 0, 1.25)});
+    expect_rows(*x, bottom, {square(0, 0, -1.25), square(50, 0, -2.25)});
+    expect_travels(*x, top, {});
+    expect_travels(*x, bottom, {{30, 50, 50, 0, -1.25, 0, -2.25}});
+  }
 }
 
 // A swept gap (0.5, then 1 from frame 10, then 1.5 from 20) and a pose that steps the row's justify
@@ -519,8 +571,9 @@ TEST(LayoutTravel, KeyPosesAreTheSweptChangesAndThePoses) {
   ir::Diagnostics d;
   auto x = run(p, d);
   ASSERT_TRUE(x) << et::messages(d);
-  expect_rows(*x, r.items[0], {{0, -4, 0}, {25, 0.5, 0}});  // at 25: from x = 5 - 4 - 1.5
-  expect_rows(*x, r.items[1], {{0, -1.5, 0}, {10, -1, 0}, {20, -0.5, 0}, {25, 4, 0}});
+  EXPECT_TRUE(d.items().empty()) << et::messages(d);
+  expect_rows(*x, r.items[0], {square(0, -4, 0), square(25, 0.5, 0)});  // at 25: from x = 5 - 4 - 1.5
+  expect_rows(*x, r.items[1], {square(0, -1.5, 0), square(10, -1, 0), square(20, -0.5, 0), square(25, 4, 0)});
 }
 
 // ------------------------------------------------------------------ texts
@@ -543,6 +596,7 @@ TEST(LayoutTravel, APoseThatGivesATextAWidthNamesItselfWhereTheTextWouldWrap) {
     auto x = run(p, d);
     if (!wraps) {
       ASSERT_TRUE(x) << et::messages(d);
+      EXPECT_TRUE(d.items().empty()) << et::messages(d);
       EXPECT_EQ(jobs::typeset_calls() - calls, 2u) << "the typeset stage's and the layout's";
       const auto rows = x->of(t);
       ASSERT_EQ(rows.size(), 2u);
@@ -563,8 +617,9 @@ TEST(LayoutTravel, APoseThatGivesATextAWidthNamesItselfWhereTheTextWouldWrap) {
 }
 
 // A turned text's own width that a pose assigns is one more request of the second call: a label
-// whose width goes from 20 to 21 keeps its line and builds, with three calls; a sentence whose width
-// goes from 3 to 6 is refused, naming the pose that sets it.
+// whose width goes from 20 to 21 keeps its line and builds, with three calls (its span then moves
+// nothing, and is warned of); a sentence whose width goes from 3 to 6 is refused, naming the pose
+// that sets it.
 TEST(LayoutTravel, APoseOnATurnedTextsWidthIsOneMoreRequestOfTheSecondCall) {
   for (const bool wraps : {false, true}) {
     et::Package p(10);
@@ -583,6 +638,9 @@ TEST(LayoutTravel, APoseOnATurnedTextsWidthIsOneMoreRequestOfTheSecondCall) {
       EXPECT_EQ(jobs::typeset_calls() - calls, 3u);
       EXPECT_EQ(x->of(t).size(), 1u) << "its box does not move";
       EXPECT_EQ(x->travel_count(), 0u);
+      EXPECT_EQ(messages_of(d, "LAYOUT_SPAN_MOVES_NOTHING"), std::vector<std::string>{kMovesNothing})
+          << et::messages(d);
+      EXPECT_EQ(d.items().size(), 1u) << et::messages(d);
       continue;
     }
     EXPECT_FALSE(x);
@@ -622,6 +680,305 @@ TEST(LayoutTravel, ATextSetOnOtherLinesOnlyInACounterfactualRefusesNothing) {
   ASSERT_EQ(rows.size(), 2u);
   EXPECT_NEAR(rows[1]->min()->x(), -3, 1e-6) << "at the left edge of the wider column";
   EXPECT_NEAR(rows[1]->max()->x() - rows[1]->min()->x(), 3, 1e-6);
+}
+
+// ------------------------------------------------------------------ fix round 1
+
+// A stepping pose that lands on a span's first frame shows its step there, and the travel leaves
+// from it: the gap steps to 2 at 10, then shrinks to 1 over [10, 30).
+TEST(LayoutTravel, AStepOnASpansFirstFrameShowsAndTheTravelLeavesFromIt) {
+  et::Package p(10);
+  const Row r = row(p, 2);
+  const std::uint32_t lead = p.frames(10), step = p.fixed(0), span = p.frames(20), tail = p.frames(10);
+  p.t().root = p.seq({lead, step, span, tail});
+  set_gap(pose(p, r.node, step), r.node, 2);
+  set_gap(pose(p, r.node, span), r.node, 1);
+  ir::Diagnostics d;
+  auto x = run(p, d);
+  ASSERT_TRUE(x) << et::messages(d);
+  EXPECT_TRUE(d.items().empty()) << et::messages(d);
+  expect_rows(*x, r.items[1], {square(0, -1.5, 0), square(10, 0, 0), square(30, -1, 0)});
+  expect_travels(*x, r.items[1], {{10, 30, 30, 0, 0, -1, 0}});
+}
+
+// A parent's span that joins a standalone column at the frame where the column's own stepping pose
+// changes its gap: the counterfactual lays the column out alone with its new gap, so its squares
+// step at 30 (the gap pose's doing, not the span's) and only the square after it travels. The row
+// holds a square, the column (out of the flow until 30) and a square; the column's gap goes from
+// 0.5 to 1.5 at 30.
+TEST(LayoutTravel, ACounterfactualLaysOutEveryRootThePoseTouches) {
+  et::Package p(10);
+  const Row r = row(p, 1);
+  const std::uint32_t col = jt::flex(p, r.node, et::constant({0.5}), S::FlexAlign::Center, S::FlexDirection::Column);
+  const std::uint32_t top = p.path(col, et::unit_square()), bottom = p.path(col, et::unit_square());
+  const std::uint32_t after = p.path(r.node, et::unit_square());
+  item(p, col).in_flow = false;
+  const std::uint32_t lead = p.frames(10), span = p.frames(20), step = p.fixed(0), tail = p.frames(10);
+  p.t().root = p.seq({lead, span, step, tail});
+  S::LayoutItemT in;
+  in.in_flow = true;
+  set(pose(p, r.node, span), col, std::move(in), {S::LayoutItem::VT_IN_FLOW});
+  set_gap(pose(p, col, step), col, 1.5);
+  ir::Diagnostics d;
+  const std::uint64_t trees = jobs::layout_trees();
+  auto x = run(p, d);
+  ASSERT_TRUE(x) << et::messages(d);
+  EXPECT_TRUE(d.items().empty()) << et::messages(d);
+  EXPECT_EQ(jobs::layout_trees() - trees, 4u)
+      << "the row and the column at 0, the row at 30 (the row's counterfactual is the one at 0), the column "
+         "alone at 30";
+  // At 30 the column (2 by 5.5) is the row's second item, its first baseline its top square's bottom.
+  expect_rows(*x, col, {container(30, -2.5, -2.75, -0.5, 2.75, 0.75)});
+  expect_rows(*x, top, {square(0, 0, 1.25), square(30, 0, 1.75)});
+  expect_rows(*x, bottom, {square(0, 0, -1.25), square(30, 0, -1.75)});
+  expect_rows(*x, after, {square(0, -1.5, 0), square(30, 1, 0)});
+  expect_rows(*x, r.items[0], {square(0, -4, 0)});
+  expect_travels(*x, top, {});
+  expect_travels(*x, bottom, {});
+  expect_travels(*x, col, {});
+  expect_travels(*x, after, {{10, 30, 30, -1.5, 0, 1, 0}});
+  EXPECT_EQ(x->travel_count(), 1u);
+}
+
+// A turned text's extent in a counterfactual is its own there: the sentence's width is 6 until
+// frame 30 and 3 from there (an expression of time), and a pose over [10, 30) keeps it at 6. On
+// screen it is always 6, one request; without the pose it would be 3 at 30, one more request of the
+// same second call, whose extent lays the counterfactual out (so the square after it moves there,
+// and the span moves something: no warning). Nothing travels, since on screen nothing moves.
+TEST(LayoutTravel, ATurnedTextsCounterfactualWidthIsSetForItsExtentThere) {
+  et::Package p(10);
+  const std::uint32_t col = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start, S::FlexDirection::Column);
+  const std::uint32_t t = jt::text(p, col, kSentence);
+  const std::uint32_t below = p.path(col, et::unit_square());
+  p.base(t, S::PropertyId::Angle, et::constant({std::numbers::pi / 2}));
+  item(p, t).width = et::expr({(6.0 - 3.0 * ev::floor(p.b.time() / 3.0)).id});
+  S::LayoutItemT w;
+  w.width = et::constant({6});
+  set(pose(p, col, ten_span_ten(p)), t, std::move(w), {S::LayoutItem::VT_WIDTH});
+  ir::Diagnostics d;
+  const std::uint64_t calls = jobs::typeset_calls(), trees = jobs::layout_trees();
+  auto x = run(p, d);
+  ASSERT_TRUE(x) << et::messages(d);
+  EXPECT_TRUE(d.items().empty()) << et::messages(d);
+  EXPECT_EQ(jobs::typeset_calls() - calls, 3u);
+  EXPECT_EQ(jobs::layout_trees() - trees, 2u) << "frame 0, and the counterfactual at 30";
+  EXPECT_EQ(x->of(t).size(), 1u);
+  EXPECT_EQ(x->of(below).size(), 1u);
+  EXPECT_EQ(x->travel_count(), 0u);
+}
+
+// A text out of its container's flow on screen is drawn as set, on one line there, and is compared
+// with that setting: a sentence that joins a stretched column 3 wide over [10, 30) would wrap there,
+// and is refused; a short label builds (the square after it makes room).
+TEST(LayoutTravel, ATextOutOfTheFlowIsComparedWithItsOneLineSetting) {
+  for (const bool wraps : {false, true}) {
+    et::Package p(10);
+    const std::uint32_t col = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Stretch, S::FlexDirection::Column);
+    flex_of(p, col).width = et::constant({3});
+    const std::uint32_t t = jt::text(p, col, wraps ? kSentence : "Pose");
+    const std::uint32_t below = p.path(col, et::unit_square());
+    item(p, t).in_flow = false;
+    S::LayoutItemT in;
+    in.in_flow = true;
+    set(pose(p, col, ten_span_ten(p)), t, std::move(in), {S::LayoutItem::VT_IN_FLOW});
+    ir::Diagnostics d;
+    const std::uint64_t trees = jobs::layout_trees();
+    auto x = run(p, d);
+    if (!wraps) {
+      ASSERT_TRUE(x) << et::messages(d);
+      EXPECT_TRUE(d.items().empty()) << et::messages(d);
+      EXPECT_EQ(jobs::layout_trees() - trees, 3u) << "the column at 0 and 30, the label alone on one line";
+      EXPECT_EQ(x->travels(below).size(), 1u);
+      continue;
+    }
+    EXPECT_FALSE(x);
+    const auto m = messages_of(d, "LAYOUT_UNSUPPORTED");
+    ASSERT_EQ(m.size(), 1u) << et::messages(d);
+    EXPECT_TRUE(has(m[0], "it is out of its container's flow at frame 0, where it is drawn on one line, and the "
+                          "layout sets it on other lines at frame 30, where it is given a width of 3, and a text "
+                          "has one setting in a scene (one TypesetResult)"))
+        << m[0];
+  }
+}
+
+// The same for a turned text set alone at its own width: out of the flow until 30 it is drawn on one
+// line, and its width of 3 there wraps it: refused, naming both frames.
+TEST(LayoutTravel, ATurnedTextOutOfTheFlowIsComparedWithItsOneLineSetting) {
+  et::Package p(10);
+  const std::uint32_t col = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start, S::FlexDirection::Column);
+  const std::uint32_t t = jt::text(p, col, kSentence);
+  p.base(t, S::PropertyId::Angle, et::constant({std::numbers::pi / 2}));
+  item(p, t).width = et::constant({3});
+  item(p, t).in_flow = false;
+  S::LayoutItemT in;
+  in.in_flow = true;
+  set(pose(p, col, ten_span_ten(p)), t, std::move(in), {S::LayoutItem::VT_IN_FLOW});
+  ir::Diagnostics d;
+  auto x = run(p, d);
+  EXPECT_FALSE(x);
+  const auto m = messages_of(d, "LAYOUT_UNSUPPORTED");
+  ASSERT_EQ(m.size(), 1u) << et::messages(d);
+  EXPECT_TRUE(has(m[0], "it is out of its container's flow at frame 0, where it is drawn on one line, and the layout "
+                        "sets it on other lines at frame 30, where its own LayoutItem.width is 3, and a text has one "
+                        "setting in a scene (one TypesetResult)"))
+      << m[0];
+}
+
+// A departed container's own width and height are unread: a column whose height is 4.5 while in
+// its row's flow, and -1 from frame 40, after it left at 30, builds, and nothing is solved for it.
+TEST(LayoutTravel, ADepartedContainersOwnSizeIsUnread) {
+  et::Package p(10);
+  const Row r = row(p, 1);
+  const std::uint32_t col = jt::flex(p, r.node, et::constant({0.5}), S::FlexAlign::Center, S::FlexDirection::Column);
+  const std::uint32_t top = p.path(col, et::unit_square()), bottom = p.path(col, et::unit_square());
+  const std::uint32_t after = p.path(r.node, et::unit_square());
+  flex_of(p, col).height = et::expr({(4.5 - 5.5 * ev::floor(p.b.time() / 4.0)).id});
+  const std::uint32_t lead = p.frames(10), leave = p.frames(20), tail = p.frames(20);
+  p.t().root = p.seq({lead, leave, tail});
+  S::LayoutItemT out;
+  out.in_flow = false;
+  set(pose(p, r.node, leave), col, std::move(out), {S::LayoutItem::VT_IN_FLOW});
+  ir::Diagnostics d;
+  const std::uint64_t trees = jobs::layout_trees();
+  auto x = run(p, d);
+  ASSERT_TRUE(x) << et::messages(d);
+  EXPECT_TRUE(d.items().empty()) << et::messages(d);
+  EXPECT_EQ(jobs::layout_trees() - trees, 2u) << "the row at 0 and at 30";
+  expect_rows(*x, col, {container(0, -2.5, -2.25, -0.5, 2.25, 0.25)});
+  expect_rows(*x, top, {square(0, 0, 1.25)});
+  expect_rows(*x, bottom, {square(0, 0, -1.25)});
+  expect_travels(*x, after, {{10, 30, 30, 1, 0, -1.5, 0}});
+}
+
+// A take-over's point is where the span cut short had carried the node, from its rate: a rate of
+// 1 / (p - 0.5) is not finite at the half way frame where the second span takes over, and is refused
+// there, naming its pose.
+TEST(LayoutTravel, ATakeOverPointThatIsNotFiniteIsRefused) {
+  et::Package p(10);
+  const ev::E q = p.b.param(0);
+  const ev::E steep = 1.0 / (q - 0.5);
+  const Row r = row(p, 3);
+  const std::uint32_t first = p.frames(40), lead = p.frames(20), second = p.frames(40);
+  p.t().root = p.par({first, p.seq({lead, second})});
+  set_gap(pose(p, r.node, first, steep.id), r.node, 1);
+  set_gap(pose(p, r.node, second), r.node, 2);
+  ir::Diagnostics d;
+  auto x = run(p, d);
+  EXPECT_FALSE(x);
+  const auto m = messages_of(d, "LAYOUT_UNSUPPORTED");
+  ASSERT_EQ(m.size(), 1u) << et::messages(d);
+  EXPECT_EQ(m[0], "the layout pose Composition.layout_poses[0] (scene.py:40): its rate is not a finite number at "
+                  "frame 20, where another span takes over the nodes it moves, so the point it has carried them to "
+                  "there is not a point: give it a rate that is finite over its span");
+  EXPECT_EQ(d.items().size(), 1u) << et::messages(d);
+}
+
+// A span absorbed by several: two columns in a row 20 high, each growing its gap over [0, 60), and a
+// pose over [20, 40) that sets both columns' align_self to End. For each column the span of its
+// own gap governs, so the warning names both.
+TEST(LayoutTravel, AnAbsorbedSpanNamesEverySpanThatGoverns) {
+  et::Package p(10);
+  const std::uint32_t root = jt::flex(p, 0, et::constant({0.5}), S::FlexAlign::Start);
+  flex_of(p, root).height = et::constant({20});
+  std::vector<std::uint32_t> cols;
+  for (int c = 0; c < 2; ++c) {
+    cols.push_back(jt::flex(p, root, et::constant({0.5}), S::FlexAlign::Center, S::FlexDirection::Column));
+    for (int k = 0; k < 2; ++k) p.path(cols.back(), et::unit_square());
+  }
+  const std::uint32_t a = p.frames(60), b = p.frames(60), lead = p.frames(20), inner = p.frames(20);
+  p.t().root = p.par({a, b, p.seq({lead, inner})});
+  set_gap(pose(p, cols[0], a), cols[0], 1.5);
+  set_gap(pose(p, cols[1], b), cols[1], 1.5);
+  S::LayoutPoseT& down = pose(p, root, inner);
+  for (const std::uint32_t c : cols) {
+    S::LayoutItemT end;
+    end.align_self = S::ItemAlign::End;
+    set(down, c, std::move(end), {S::LayoutItem::VT_ALIGN_SELF});
+  }
+  ir::Diagnostics d;
+  auto x = run(p, d);
+  ASSERT_TRUE(x) << et::messages(d);
+  const auto w = messages_of(d, "LAYOUT_SPAN_ABSORBED");
+  ASSERT_EQ(w.size(), 1u) << et::messages(d);
+  EXPECT_EQ(d.items().size(), 1u) << et::messages(d);
+  EXPECT_EQ(w[0], "the layout pose Composition.layout_poses[2] (scene.py:42): its span, frames 20 to 40, lies inside "
+                  "the spans of the layout pose Composition.layout_poses[0] (scene.py:40), frames 0 to 60, and of "
+                  "the layout pose Composition.layout_poses[1] (scene.py:41), frames 0 to 60, which end later and "
+                  "govern, between them, every node this pose moves: they travel over those spans to slots that "
+                  "include this pose, and this span shows nothing of its own. End it after the others, or give it "
+                  "no span");
+}
+
+// A container that departs inside a departed one: an outer column (an inner column of two squares,
+// then a square) leaves its row over [10, 30), and the inner column leaves the outer over [30, 50).
+// The outer keeps its last box (7 high, in a row 10 high), the inner its own in it, and the square
+// closes up to the outer's top, travelling there; the square after the outer in the row closes up
+// at 30.
+TEST(LayoutTravel, AContainerDepartingInsideADepartedOne) {
+  et::Package p(10);
+  const Row r = row(p, 0);
+  flex_of(p, r.node).height = et::constant({10});
+  const std::uint32_t outer = jt::flex(p, r.node, et::constant({0.5}), S::FlexAlign::Center, S::FlexDirection::Column);
+  const std::uint32_t inner = jt::flex(p, outer, et::constant({0.5}), S::FlexAlign::Center, S::FlexDirection::Column);
+  const std::uint32_t a = p.path(inner, et::unit_square()), b = p.path(inner, et::unit_square());
+  const std::uint32_t s = p.path(outer, et::unit_square());
+  const std::uint32_t after = p.path(r.node, et::unit_square());
+  const std::uint32_t lead = p.frames(10), first = p.frames(20), second = p.frames(20), tail = p.frames(10);
+  p.t().root = p.seq({lead, first, second, tail});
+  const auto out = [] {
+    S::LayoutItemT x;
+    x.in_flow = false;
+    return x;
+  };
+  set(pose(p, r.node, first), outer, out(), {S::LayoutItem::VT_IN_FLOW});
+  set(pose(p, outer, second), inner, out(), {S::LayoutItem::VT_IN_FLOW});
+  ir::Diagnostics d;
+  const std::uint64_t trees = jobs::layout_trees();
+  auto x = run(p, d);
+  ASSERT_TRUE(x) << et::messages(d);
+  EXPECT_TRUE(d.items().empty()) << et::messages(d);
+  EXPECT_EQ(jobs::layout_trees() - trees, 3u) << "the row at 0 and 30, the outer column alone at 50";
+  // The outer (2 by 7) at the row's left edge; the inner (2 by 4.5) at its top, the square below.
+  // Each column's first baseline is its first square's bottom edge.
+  expect_rows(*x, outer, {container(0, -5, -3.5, -3, 3.5, 1.5)});
+  expect_rows(*x, inner, {container(0, -1, -1, 1, 3.5, 1.5)});
+  expect_rows(*x, a, {square(0, 0, 1.25)});
+  expect_rows(*x, b, {square(0, 0, -1.25)});
+  expect_rows(*x, s, {square(0, 0, -2.5), square(50, 0, 2.5)});
+  expect_rows(*x, after, {square(0, -1.5, 0), square(30, -4, 0)});
+  expect_travels(*x, s, {{30, 50, 50, 0, -2.5, 0, 2.5}});
+  expect_travels(*x, after, {{10, 30, 30, -1.5, 0, -4, 0}});
+  EXPECT_EQ(x->travel_count(), 2u);
+}
+
+// A departed grid: a grid of two squares (column gap 0.5) leaves its row over [10, 30), then its
+// column gap grows to 1.5 over [30, 50). Its squares are laid out in its last box (4.5 wide) from
+// its left edge: the first stays, the second travels right.
+TEST(LayoutTravel, ADepartedGridKeepsItsLastBox) {
+  et::Package p(10);
+  const Row r = row(p, 0);
+  const std::uint32_t g = jt::grid(p, r.node, 2, 1, et::constant({0.5}), et::constant({0}));
+  const std::uint32_t left = p.path(g, et::unit_square()), right = p.path(g, et::unit_square());
+  const std::uint32_t after = p.path(r.node, et::unit_square());
+  const std::uint32_t lead = p.frames(10), leave = p.frames(20), grow = p.frames(20), tail = p.frames(10);
+  p.t().root = p.seq({lead, leave, grow, tail});
+  S::LayoutItemT out;
+  out.in_flow = false;
+  set(pose(p, r.node, leave), g, std::move(out), {S::LayoutItem::VT_IN_FLOW});
+  S::GridContainerT wider;
+  wider.column_gap = et::constant({1.5});
+  set(pose(p, g, grow), g, std::move(wider), {S::GridContainer::VT_COLUMN_GAP});
+  ir::Diagnostics d;
+  auto x = run(p, d);
+  ASSERT_TRUE(x) << et::messages(d);
+  EXPECT_TRUE(d.items().empty()) << et::messages(d);
+  expect_rows(*x, g, {container(0, -5, -1, -0.5, 1, -1)});
+  expect_rows(*x, left, {square(0, -1.25, 0)});
+  expect_rows(*x, right, {square(0, 1.25, 0), square(50, 2.25, 0)});
+  expect_rows(*x, after, {square(0, 1, 0), square(30, -4, 0)});
+  expect_travels(*x, left, {});
+  expect_travels(*x, right, {{30, 50, 50, 1.25, 0, 2.25, 0}});
+  expect_travels(*x, after, {{10, 30, 30, 1, 0, -4, 0}});
 }
 
 }  // namespace

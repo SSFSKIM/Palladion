@@ -200,36 +200,45 @@
 // at the solved end E of its interval, the members its sets name on its node (the container's own,
 // or one of its children's LayoutItem). The layout at frame f is the package's tables with every
 // pose of end E <= f applied, in the order of E and at one E in the vector's order, its Values still
-// evaluated at f. Two poses of one end that assign one member of one node different values are
-// refused, naming both (LAYOUT_POSE_CONFLICT); equal values pass. An interval of positive length
-// [S, E) is the pose's span. For each such pose the batch holds one more tree: the state at E with
-// every other pose of that end applied and this one left out (its counterfactual). A node with a box
-// at E whose origin in that tree differs from its origin at E is moved by the pose and travels
-// (Baked.layout_travel): `to` is its slot at E, `from` its origin at the left limit of S, which is
-// the slot it held before S, or the point the span before it had carried it to. Where it has no
-// counterfactual box its origin there is the one it held before E (an item that joins at E for the
-// first time has none, sits at its first box through the span, and does not travel; one that leaves
-// keeps its last slot and has no box at E). Overlapping spans are settled per node
-// (layout_poses.h's `governing`): a span that begins inside one that ends later is absorbed for that
-// node (its pose still shapes the destination), and one that begins inside one that ends earlier
-// takes over at its start from the point the other had reached, the other's rate evaluated there
-// through the stage's one expression graph. A span that governs none of the nodes its pose moves is
-// warned of, naming both spans (LAYOUT_SPAN_ABSORBED). A pose whose interval has zero length steps.
-// A counterfactual tree is never on screen: no box of it is written, and no text set in it is
-// compared or kept.
+// evaluated at f. At one end a member of a node is assigned by at most one pose: two poses of one
+// end that both assign one are refused whatever the values, naming both and the member
+// (LAYOUT_POSE_CONFLICT). An interval of positive length [S, E) is the pose's span. Its
+// counterfactual is the state at E with every other pose of that end applied and this one left
+// out, laid out for each root that holds a container the pose touches (its node, and a container
+// it sets): one more tree of the batch where that root's request differs from its real tree in
+// force at E or just before. A node with a box at E whose origin in the counterfactual differs from
+// its origin at E is moved by the pose and travels (Baked.layout_travel): `to` is its slot at E,
+// `from` its origin at S, which is the slot in force at S (every pose of end at or before S applied,
+// so a stepping pose that lands on S shows its step and the travel leaves from it), or, where it
+// takes the node over from a span still running at S, the point that one had carried it to (a span
+// that ends at S hands over at its `to`). Where it has no counterfactual box its origin there is the
+// one it held before E (an item that joins at E for the first time has none, sits at its first box
+// through the span, and does not travel; one that leaves keeps its last slot and has no box at E).
+// Overlapping spans are settled per node (layout_poses.h's `governing`): a span that begins inside
+// one that ends later is absorbed for that node (its pose still shapes the destination), and one
+// that begins inside one that ends earlier takes over at its start from the point the other had
+// reached, the other's rate evaluated there through the stage's one expression graph (a point that
+// is not finite is refused, naming that pose and the frame: LAYOUT_UNSUPPORTED). A span that moves no
+// node is warned of, naming its pose (LAYOUT_SPAN_MOVES_NOTHING); one that governs none of the nodes
+// its pose moves, naming it and the spans that govern them (LAYOUT_SPAN_ABSORBED). A pose whose
+// interval has zero length steps. A counterfactual tree is never on screen: no box of it is written,
+// and no text set in it is compared or kept (a turned text whose width there is one no state on
+// screen gives it is set at that width in the second call only for its extent there).
 // - A nested container that leaves its parent's flow at a pose keeps its last box (none is written
 //   for it), and its items are laid out from then on as in a root of that box's size, so nothing
 //   inside it jumps: while its subtree's members and lengths are those of the last tree that held
 //   it, its items keep the boxes that tree gave them, and nothing is solved; once they change, its
 //   items are laid out in a copy of that tree under a box laid over its last one (absolutely
-//   positioned, inset 0, its own width and height unread), in its own coordinates at the scale it
-//   had there.
+//   positioned, inset 0, in the copy's container made its containing block by `position:
+//   relative`), in its own coordinates at the scale it had there. Its own width and height
+//   are then unread: not checked, compared or sent.
 // - Texts: a text a width reaches in any state on screen is set again for the whole scene (at a
 //   pose where nothing reaches it, it is set on one line, and a pose that wraps it is then refused
-//   by the one-setting rule, naming that pose). A turned text's own width that a pose assigns is one
-//   more request of the second call (a pose that makes it absent asks for its one-line setting).
-//   A typeset leaf is sent at one scale in the scene: where a container above it joins or leaves a
-//   parent's flow and so changes that scale, it is refused.
+//   by the one-setting rule, naming that pose; out of its container's flow in a state on screen it
+//   is drawn as set, so on one line too, and compared alike). A turned text's own width that a pose
+//   assigns is one more request of the second call (a pose that makes it absent asks for its
+//   one-line setting). A typeset leaf is sent at one scale in the scene: where a container above it
+//   joins or leaves a parent's flow and so changes that scale, it is refused.
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -321,6 +330,9 @@ struct Layout {
   std::vector<int> width_pose;                   // the pose that set an item's width, -1 for its own
   std::vector<float> leaf_em;                    // a typeset leaf's PLD_TS_NODE_SCALE
   std::vector<Size> sizes;
+  // A counterfactual's own extent of a turned text whose width there is one no state on screen
+  // gives it (set at that width only to lay this state out).
+  std::map<std::uint32_t, Extent> extent;
 };
 
 // A declared pose (Composition.layout_poses), with its solved interval.
@@ -337,7 +349,7 @@ struct Entry {
   std::uint32_t node = 0;
   std::uint32_t parent = PLD_TS_NONE;  // an index into the draft
   std::string css;
-  std::size_t own = 0;     // the node's own declarations: css's first `own` characters
+  std::string core;        // a nested container's own declarations but its width and height
   double k = 1;            // the scale of the node's own coordinates in the request
   bool written = false;    // its box is the node's (not a root's, nor that of a copy of an earlier tree)
   int ask = -1;            // a typeset leaf's ask
@@ -357,8 +369,9 @@ std::size_t subtree_end(const Draft& d, std::size_t at) {
 }
 
 // What decides the solve of entries [begin, end) of a draft and which boxes it writes: the shape,
-// every declaration, the leaves and the stated baselines. With `own`, the first entry counts only
-// its own declarations (a nested container's, not its declarations as its parent's item).
+// every declaration, the leaves and the stated baselines. With `own`, the first entry (a nested
+// container, or one that left its parent's flow) counts only its `core`: not its declarations as
+// its parent's item, nor its own width and height, which its last box replaces once it departs.
 std::string signature(const Draft& d, std::size_t begin, std::size_t end, bool own) {
   std::string s;
   auto put = [&](const auto& v) { s.append(reinterpret_cast<const char*>(&v), sizeof v); };
@@ -367,7 +380,7 @@ std::string signature(const Draft& d, std::size_t begin, std::size_t end, bool o
     const bool first = i == begin;
     put(first ? PLD_TS_NONE : e.parent - std::uint32_t(begin));
     put(e.node);
-    const std::string_view css = first && own ? std::string_view(e.css).substr(0, e.own) : std::string_view(e.css);
+    const std::string_view css = first && own ? std::string_view(e.core) : std::string_view(e.css);
     put(css.size());
     s += css;
     put(first && own ? true : e.written);
@@ -464,14 +477,18 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
     }
     return x;
   };
-  // The tie rule: two poses of one end that assign one member of one node different values.
+  // The tie rule: at one end a member of a node is assigned by at most one pose.
   for (std::size_t j = 0; j < ends.size(); ++j)
     for (const lp::Tie& t : lp::ties(pkg, by_end[j])) {
+      const std::string both = pose_name(t.first) + " and " + pose_name(t.second) + " both end at frame " +
+                               std::to_string(ends[j]) + " and assign the " + t.member + " of node " +
+                               std::to_string(t.node);
       at_pose(t.second, ir::code("LAYOUT_POSE_CONFLICT"), t.node,
-              pose_name(t.first) + " and " + pose_name(t.second) + " both end at frame " + std::to_string(ends[j]) +
-                  " and assign the " + t.member + " of node " + std::to_string(t.node) +
-                  " different values, so the first of the two could never be seen: give them one value, or end "
-                  "them at different times");
+              t.equal ? both + " the same value: the change is stated twice, and with either pose left out the other "
+                               "still makes it, so neither one's span could move anything: state it once, in one of "
+                               "the two poses"
+                      : both + " different values, so the first of the two could never be seen: give them one "
+                               "value, or end them at different times");
       ok = false;
     }
   if (!ok) return false;
@@ -759,6 +776,17 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
         L.departed[ci] = p >= 0 && container_of[std::uint32_t(p)] >= 0 && was_nested[ci];
         L.roots.push_back(c);
         L.product[ci] = L.departed[ci] ? last_product[ci] : 1.0;
+        if (L.departed[ci]) {
+          // Sized by its last box: its own width and height are not read in this state, so neither
+          // checked, compared nor sent.
+          Container& dc = L.containers[ci];
+          dc.width = {};
+          dc.height = {};
+          std::erase_if(L.sizes, [&](const Size& s) {
+            return s.node == c && (std::string_view(s.member).ends_with(".width") ||
+                                   std::string_view(s.member).ends_with(".height"));
+          });
+        }
       }
       for (const std::uint32_t root : L.roots) {
         auto walk = [&](std::uint32_t node, double k, auto& self) -> void {
@@ -1001,6 +1029,8 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       bool stated;  // a width, else its one-line setting
       double width;
       int pose;     // the pose that set the width, -1 for its own
+      bool out = false;  // out of its container's flow there: drawn as set, on one line
+      int state = -1;    // a counterfactual's width: its extent is that state's, never compared or kept
     };
     std::vector<Asked> asked;
     std::vector<PldTsRequest> batch;
@@ -1008,12 +1038,15 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       if (setting[i] != layout::Setting::StatedWidth) continue;
       const detail::TypesetAsk& a = asks[std::size_t(ask_of[i])];
       const std::size_t ii = std::size_t(item_of[i]), ci = std::size_t(container_of[std::uint32_t(parent_of(i))]);
+      const auto in_flow = [&](const Layout& L) {
+        return std::find(L.flow[ci].begin(), L.flow[ci].end(), i) != L.flow[ci].end();
+      };
       std::set<std::optional<double>> seen;
       for (std::size_t p = 0; p < frames_at.size(); ++p) {
         const Layout& L = states[state_at(p)];
-        if (std::find(L.flow[ci].begin(), L.flow[ci].end(), i) == L.flow[ci].end()) continue;
+        const bool out = !in_flow(L);  // drawn, at its own transform, as it is set
         const Input& w = L.member[ii].width;
-        const std::optional<double> v = w.present ? std::optional<double>(value(w, p)) : std::nullopt;
+        const std::optional<double> v = !out && w.present ? std::optional<double>(value(w, p)) : std::nullopt;
         if (!seen.insert(v).second) continue;
         PldTsRequest q = a.request;
         if (v) {
@@ -1036,7 +1069,27 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
           q.wrap_width = wrap;
         }
         batch.push_back(q);
-        asked.push_back({i, p, bool(v), v.value_or(0), L.width_pose[ii]});
+        asked.push_back({i, p, bool(v), v.value_or(0), out ? -1 : L.width_pose[ii], out});
+      }
+      if (!ok) continue;
+      // A counterfactual that gives it a width no state on screen does is laid out with its extent at
+      // that width (one the request cannot carry leaves it the kept one: it is never on screen).
+      for (std::uint32_t k = 0; k < poses.size(); ++k) {
+        if (counterfactual[k] < 0) continue;
+        const Layout& C = states[std::size_t(counterfactual[k])];
+        if (!in_flow(C)) continue;
+        const std::size_t p = pose_at(poses[k].end);
+        const Input& w = C.member[ii].width;
+        const std::optional<double> v = w.present ? std::optional<double>(value(w, p)) : std::nullopt;
+        if (seen.count(v)) continue;
+        PldTsRequest q = a.request;
+        if (v) {
+          const float wrap = float(*v / a.size);
+          if (*v == 0 || !(wrap > 0) || !std::isfinite(wrap)) continue;
+          q.wrap_width = wrap;
+        }
+        batch.push_back(q);
+        asked.push_back({i, p, bool(v), v.value_or(0), -1, false, counterfactual[k]});
       }
     }
     if (!ok) return false;
@@ -1052,6 +1105,17 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       for (std::size_t q = 0; q < batch.size(); ++q) {
         const PldTsResult& r = alone.r->results[q];
         const Asked& x = asked[q];
+        if (x.state >= 0) {  // a counterfactual's: its extent there, if the library set it
+          if (r.status != PLD_TS_OK) continue;
+          const double size = asks[std::size_t(ask_of[x.node])].size;
+          if (std::optional<Extent> e = items.measure_set(x.node, size * double(r.content.width),
+                                                          size * double(r.content.height),
+                                                          size * double(r.content.depth), d))
+            states[std::size_t(x.state)].extent[x.node] = *e;
+          else
+            ok = false;
+          continue;
+        }
         if (r.status != PLD_TS_OK) {
           at_node(d, pkg, x.node,
                   std::string("the typesetting library did not set it at its LayoutItem.width (") +
@@ -1067,6 +1131,20 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
           const auto width = [](const Asked& a) {
             return a.stated ? exact(a.width) : std::string("absent (one line)");
           };
+          if (f.out || x.out) {
+            const Asked &o = f.out ? f : x, &w = f.out ? x : f;
+            at_node(d, pkg, x.node,
+                    "it is out of its container's flow at frame " + std::to_string(frames_at[o.p]) +
+                        ", where it is drawn on one line, and the layout sets it on other lines at frame " +
+                        std::to_string(frames_at[w.p]) + ", where its own LayoutItem.width is " + width(w) +
+                        (w.pose >= 0 ? " (" + pose_name(std::uint32_t(w.pose)) + " sets it)" : std::string()) +
+                        ", and a text has one setting in a scene (one TypesetResult): its wrapping cannot change "
+                        "inside one scene yet (C3 V8): keep it in the flow, or keep its width where its lines stay "
+                        "the same");
+            unsettled[x.node] = true;
+            ok = false;
+            continue;
+          }
           std::vector<std::string> setters;
           for (const Asked* a : {&f, &x})
             if (a->pose >= 0 && (a == &f || a->pose != f.pose)) setters.push_back(pose_name(std::uint32_t(a->pose)));
@@ -1098,6 +1176,11 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   }
 
   // ---------------------------------------------------------------- the requests
+  // An item's extent in a state: its own there, else the one measured.
+  const auto extent_in = [&](const Layout& L, std::uint32_t node) -> const Extent& {
+    const auto it = L.extent.find(node);
+    return it != L.extent.end() ? it->second : extent[node];
+  };
   // A number the request cannot carry is refused, naming the node, the member and the frame,
   // once per node and member, and nothing is sent.
   layout::Faults faults;
@@ -1113,20 +1196,19 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   };
   // An entry of a draft, with its leaf or its stated baseline.
   auto entry = [&](Draft& dr, const Layout& L, std::uint32_t node, std::uint32_t parent, std::string css,
-                   std::size_t own, double k, bool written) -> std::uint32_t {
+                   double k, bool written) -> std::uint32_t {
     Entry e;
     e.node = node;
     e.parent = parent;
     e.css = std::move(css);
-    e.own = own;
     e.k = k;
     e.written = written;
     if (setting[node] == layout::Setting::Leaf) {  // a typeset leaf, set by the library at its solved width
       e.ask = ask_of[node];
       e.scale = L.leaf_em[std::size_t(item_of[node])];
-    } else if (container_of[node] < 0 && extent[node].baseline) {
+    } else if (const Extent& x = extent_in(L, node); container_of[node] < 0 && x.baseline) {
       e.baseline = true;
-      e.below = float(extent[node].oy * k);
+      e.below = float(x.oy * k);
     }
     dr.push_back(std::move(e));
     return std::uint32_t(dr.size() - 1);
@@ -1179,17 +1261,22 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
         const Container& ic = L.containers[std::size_t(container_of[i])];
         const double ki = k * scale[i];
         std::string css = layout::container_css(ic, at, ki, faults);
-        const std::size_t own = css.size();
+        Container bare = ic;
+        bare.width = {};
+        bare.height = {};
+        std::string core = layout::container_css(bare, at, ki, faults);
         css += "; " + layout::item_css(m, grid, std::nullopt, at, k, faults);
         report(i, frame);
-        const std::uint32_t child = entry(dr, L, i, me, std::move(css), own, ki, true);
+        const std::uint32_t child = entry(dr, L, i, me, std::move(css), ki, true);
+        dr[child].core = std::move(core);
         self(dr, L, p, i, child, ki, true, self);
       } else if (setting[i] == layout::Setting::Leaf) {  // no measured size: the library's
         std::string css = layout::item_css(m, grid, std::nullopt, at, k, faults);
         report(i, frame);
-        entry(dr, L, i, me, std::move(css), 0, k, true);
+        entry(dr, L, i, me, std::move(css), k, true);
       } else {
-        const std::array<double, 2> box{extent[i].w * k, extent[i].h * k};
+        const Extent& x = extent_in(L, i);
+        const std::array<double, 2> box{x.w * k, x.h * k};
         layout::Member unsized;  // a text set alone: its stated width is its wrap width, not its box
         if (setting[i] == layout::Setting::StatedWidth) {
           unsized = m;
@@ -1198,7 +1285,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
         std::string css =
             layout::item_css(setting[i] == layout::Setting::StatedWidth ? unsized : m, grid, box, at, k, faults);
         report(i, frame);
-        entry(dr, L, i, me, std::move(css), 0, k, true);
+        entry(dr, L, i, me, std::move(css), k, true);
       }
     }
   };
@@ -1207,7 +1294,9 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   // requests are composed from them once all are known.
   struct Tree {
     std::size_t p = 0;      // its key pose
-    bool real = true;       // else a pose's counterfactual
+    bool real = true;       // else a pose's counterfactual, or a probe
+    bool probe = false;     // a typeset leaf alone on one line, to compare with its kept setting
+    std::size_t state = 0;  // the state it lays out
     std::uint32_t root = 0;
     Draft draft;
     std::string sig;
@@ -1230,23 +1319,22 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
     if (!L.departed[std::size_t(container_of[root])] || last_tree_with[root] < 0) {
       std::string css = layout::container_css(c, at, 1.0, faults);
       report(root, frames_at[p]);
-      const std::size_t own = css.size();
-      const std::uint32_t me = entry(dr, L, root, PLD_TS_NONE, std::move(css), own, 1.0, false);
+      const std::uint32_t me = entry(dr, L, root, PLD_TS_NONE, std::move(css), 1.0, false);
       items_under(dr, L, p, root, me, 1.0, true, items_under);
       return;
     }
     [[maybe_unused]] const auto [at0, end0] = held(root);
     dr = trees[std::size_t(last_tree_with[root])].draft;
     for (Entry& e : dr) e.written = false;
+    // Positioned, so it is the containing block of the box laid over it (an absolutely positioned
+    // box's is its nearest positioned ancestor, as in CSS; a box is static unless it says otherwise).
+    dr[at0].css += "; position: relative";
     const double k = dr[at0].k;
-    Container inner = c;  // sized by its last box, not by its own width and height
-    inner.width = {};
-    inner.height = {};
+    // Sized by its last box (its own width and height were cleared when it departed).
     std::string css = "position: absolute; left: 0em; top: 0em; right: 0em; bottom: 0em; " +
-                      layout::container_css(inner, at, k, faults);
+                      layout::container_css(c, at, k, faults);
     report(root, frames_at[p]);
-    const std::size_t own = css.size();
-    const std::uint32_t me = entry(dr, L, root, std::uint32_t(at0), std::move(css), own, k, false);
+    const std::uint32_t me = entry(dr, L, root, std::uint32_t(at0), std::move(css), k, false);
     items_under(dr, L, p, root, me, k, false, items_under);
   };
   // Whether a departed container's subtree is the one the last tree that held it laid out.
@@ -1258,8 +1346,8 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
     const layout::Values at = [&](const Input& in) { return value(in, p); };
     std::string css = layout::container_css(L.containers[std::size_t(container_of[root])], at, dr0[at0].k, faults);
     report(root, frames_at[p]);
-    const std::size_t own = css.size();
-    entry(sub, L, root, PLD_TS_NONE, std::move(css), own, dr0[at0].k, false);
+    entry(sub, L, root, PLD_TS_NONE, css, dr0[at0].k, false);
+    sub[0].core = std::move(css);  // its width and height were cleared when it departed
     items_under(sub, L, p, root, 0, dr0[at0].k, false, items_under);
     return signature(sub, 0, sub.size(), true) == signature(dr0, at0, end0, true);
   };
@@ -1287,23 +1375,49 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   constexpr int kAsLeft = -2;
   std::vector<int> in_force(count, -1);
   std::vector<std::size_t> decided_p(count, 0), decided_state(count, std::numeric_limits<std::size_t>::max());
-  // Per spanned pose: its counterfactual (a tree's entries [begin, end), or none where it moves
-  // nothing), and the nodes with a box at its end in the real trees of its node's root.
-  struct Counterfactual {
+  // Per spanned pose: where the nodes it can move are without it at its end, as the entries
+  // [begin, end) of trees (one per root its counterfactual lays out those nodes in: a counterfactual
+  // tree, or a real one where the request is that tree's), and the nodes with a box at its end in
+  // the real trees of the roots that hold them there.
+  struct Source {
     int tree = -1;
     std::size_t begin = 0, end = 0;
+  };
+  struct Counterfactual {
+    std::vector<Source> sources;
     std::vector<std::uint32_t> present;
   };
   std::vector<Counterfactual> cf(poses.size());
+  // The containers whose layout a pose's sets change: its node and each container it sets (whose
+  // place in the flow, and so whose root, may change with it).
+  std::vector<std::vector<std::uint32_t>> touched(poses.size());
+  for (std::uint32_t k = 0; k < poses.size(); ++k) {
+    touched[k].push_back(poses[k].node);
+    if (const auto* sets = poses[k].table->sets())
+      for (const S::LayoutSet* set : *sets)
+        if (set->node() < count && container_of[set->node()] >= 0) touched[k].push_back(set->node());
+  }
+  const auto roots_of = [&](const Layout& L, std::uint32_t k) {
+    std::set<std::uint32_t> out;
+    for (const std::uint32_t n : touched[k]) out.insert(root_in(L, n));
+    return out;
+  };
   for (std::size_t p = 0; p < frames_at.size(); ++p) {
     const std::size_t st = state_at(p);
     const Layout& L = states[st];
-    // The counterfactuals of the spanned poses that end here, composed before this pose's trees
-    // (a departed container in one is laid out from the last tree that held it before this pose).
-    struct Pending {
-      std::uint32_t pose, root;
+    // The counterfactuals of the spanned poses that end here, composed before this pose's trees (a
+    // departed container in one is laid out from the last tree that held it before this pose): one
+    // request per root that holds a container the pose touches.
+    struct Part {
+      std::uint32_t root = 0;
+      int before = -1;  // the root's tree in force before this pose
       bool as_left = false;
+      Source held;      // where as_left: the entries of the tree that last held it
       Draft draft;
+    };
+    struct Pending {
+      std::uint32_t pose = 0;
+      std::vector<Part> parts;
     };
     std::vector<Pending> pending;
     if (is_end(frames_at[p]))
@@ -1311,12 +1425,21 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
            by_end[std::size_t(std::lower_bound(ends.begin(), ends.end(), frames_at[p]) - ends.begin())]) {
         if (counterfactual[k] < 0) continue;
         const Layout& C = states[std::size_t(counterfactual[k])];
-        Pending x{k, root_in(C, poses[k].node), false, {}};
-        const int r = in_force[x.root];
-        if (C.departed[std::size_t(container_of[x.root])] && (r == -1 || r == kAsLeft) && as_left(C, p, x.root))
-          x.as_left = true;
-        else
-          compose(C, p, x.root, x.draft);
+        Pending x{k, {}};
+        for (const std::uint32_t root : roots_of(C, k)) {
+          Part part;
+          part.root = root;
+          part.before = in_force[root];
+          if (C.departed[std::size_t(container_of[root])] && (part.before == -1 || part.before == kAsLeft) &&
+              as_left(C, p, root)) {
+            const auto [at0, end0] = held(root);
+            part.as_left = true;
+            part.held = {last_tree_with[root], at0 + 1, end0};
+          } else {
+            compose(C, p, root, part.draft);
+          }
+          x.parts.push_back(std::move(part));
+        }
         pending.push_back(std::move(x));
       }
     for (std::size_t ci = 0; ci < container_nodes.size(); ++ci)
@@ -1338,6 +1461,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       }
       Tree t;
       t.p = p;
+      t.state = st;
       t.root = root;
       t.slots = std::move(slots);
       compose(L, p, root, t.draft);
@@ -1348,13 +1472,11 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
         if (e.written) last_tree_with[e.node] = int(trees.size());
       trees.push_back(std::move(t));
     }
-    // A counterfactual is sent only where it differs from the real tree in force.
+    // A counterfactual request is sent only where it differs from the real tree of its root, in
+    // force at this pose or just before it.
     for (Pending& x : pending) {
       Counterfactual& c = cf[x.pose];
-      const std::uint32_t own_root = root_in(L, poses[x.pose].node);
-      std::vector<std::uint32_t> roots{own_root};
-      if (x.root != own_root) roots.push_back(x.root);
-      for (const std::uint32_t r : roots) {
+      for (const std::uint32_t r : roots_of(L, x.pose)) {
         if (in_force[r] >= 0) {
           for (const Entry& e : trees[std::size_t(in_force[r])].draft)
             if (e.written) c.present.push_back(e.node);
@@ -1364,28 +1486,67 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
           for (std::size_t e = at0 + 1; e < end0; ++e) c.present.push_back(dr0[e].node);
         }
       }
-      if (x.as_left) {
-        if (in_force[x.root] == kAsLeft) continue;  // the same items, as the same tree left them
-        const auto [at0, end0] = held(x.root);
-        c.tree = last_tree_with[x.root];
-        c.begin = at0 + 1;
-        c.end = end0;
-        continue;
+      for (Part& part : x.parts) {
+        if (part.as_left) {
+          c.sources.push_back(part.held);
+          continue;
+        }
+        Tree t;
+        t.p = p;
+        t.real = false;
+        t.state = std::size_t(counterfactual[x.pose]);
+        t.root = part.root;
+        t.draft = std::move(part.draft);
+        t.sig = signature(t.draft, 0, t.draft.size(), false);
+        int same = -1;
+        for (const int r : {in_force[part.root], part.before})
+          if (same < 0 && r >= 0 && trees[std::size_t(r)].sig == t.sig) same = r;
+        if (same >= 0) {
+          c.sources.push_back({same, 0, trees[std::size_t(same)].draft.size()});
+          continue;
+        }
+        c.sources.push_back({int(trees.size()), 0, t.draft.size()});
+        trees.push_back(std::move(t));
       }
-      Tree t;
-      t.p = p;
-      t.real = false;
-      t.root = x.root;
-      t.draft = std::move(x.draft);
-      t.sig = signature(t.draft, 0, t.draft.size(), false);
-      if (in_force[x.root] >= 0 && trees[std::size_t(in_force[x.root])].sig == t.sig) continue;  // it moves nothing
-      c.tree = int(trees.size());
-      c.begin = 0;
-      c.end = t.draft.size();
-      trees.push_back(std::move(t));
     }
   }
   if (!ok) return false;
+  // A typeset leaf out of its container's flow in a state on screen is drawn, at its own transform,
+  // as it is set, which is on one line there: so its kept setting must be that one. One probe per
+  // such text, at the first key pose where it is out: the leaf alone in a row with no width, at the
+  // em it has in the scene, compared after the call and never written.
+  for (const std::uint32_t i : reset) {
+    if (setting[i] != layout::Setting::Leaf) continue;
+    const std::size_t ci = std::size_t(container_of[std::uint32_t(parent_of(i))]), ii = std::size_t(item_of[i]);
+    float em = 0;
+    for (const Layout& L : states)
+      if (shown(L) && L.leaf_em[ii] > 0) em = L.leaf_em[ii];
+    for (std::size_t p = 0; p < frames_at.size(); ++p) {
+      const Layout& L = states[state_at(p)];
+      if (std::find(L.flow[ci].begin(), L.flow[ci].end(), i) != L.flow[ci].end()) continue;
+      const layout::Values constant = [](const Input& in) { return in.constant; };
+      Tree t;
+      t.p = p;
+      t.real = false;
+      t.probe = true;
+      t.state = state_at(p);
+      t.root = i;
+      Entry row;
+      row.node = i;
+      row.css = layout::container_css(Container{}, constant, 1.0, faults);
+      t.draft.push_back(std::move(row));
+      Entry leaf;
+      leaf.node = i;
+      leaf.parent = 0;
+      leaf.css = layout::item_css(Member{}, false, std::nullopt, constant, 1.0, faults);
+      leaf.ask = ask_of[i];
+      leaf.scale = em;
+      t.draft.push_back(std::move(leaf));
+      faults.clear();  // the defaults: nothing the request cannot carry
+      trees.push_back(std::move(t));
+      break;
+    }
+  }
 
   std::deque<std::vector<PldTsLayoutNode>> trees_nodes;
   std::vector<PldTsRequest> requests;
@@ -1529,7 +1690,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
           ok = false;
         }
       } else {
-        const Extent& e = extent[node];
+        const Extent& e = extent_in(states[t.state], node);
         box->origin = std::make_unique<S::Vec2>(x0 + e.ox, top - e.oy);
         box->baseline = e.baseline ? top - e.oy : y0;
       }
@@ -1543,6 +1704,28 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
         continue;
       last[node] = box.get();
       boxes.push_back(std::move(box));
+    }
+  }
+  // Each probe's one-line setting against the setting kept.
+  for (std::size_t q = 0; q < trees.size(); ++q) {
+    const Tree& t = trees[q];
+    if (!t.probe || origin_of[q].empty()) continue;  // a refused one is reported above
+    const std::uint32_t i = t.root;
+    const PldTsLayoutBox& b = arena.r->results[q].boxes[1];
+    if (b.content == nullptr) {
+      at_node(d, pkg, i, "the library returned no content for it as a leaf of the layout").code =
+          &ir::code("TYPESET_INTERNAL");
+      ok = false;
+    } else if (content[i] != nullptr && !unsettled[i] && !layout::same_setting(*content[i], *b.content)) {
+      at_node(d, pkg, i,
+              "it is out of its container's flow at frame " + std::to_string(frames_at[t.p]) +
+                  ", where it is drawn on one line, and the layout sets it on other lines at frame " +
+                  std::to_string(frames_at[trees[first_tree[i]].p]) + ", where it is given a width of " +
+                  exact(first_width[i]) +
+                  ", and a text has one setting in a scene (one TypesetResult): its wrapping cannot change inside "
+                  "one scene yet (C3 V8): keep it in the flow, or keep its width where its lines stay the same");
+      unsettled[i] = true;
+      ok = false;
     }
   }
   if (!ok) return false;
@@ -1575,11 +1758,12 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
     std::vector<std::size_t> moves(poses.size(), 0);
     for (std::uint32_t k = 0; k < poses.size(); ++k) {
       const Counterfactual& c = cf[k];
-      if (c.tree < 0) continue;
       std::map<std::uint32_t, std::array<double, 2>> there;
-      const Draft& dr = trees[std::size_t(c.tree)].draft;
-      for (std::size_t e = c.begin; e < c.end; ++e)
-        if (dr[e].written) there[dr[e].node] = origin_of[std::size_t(c.tree)][e];
+      for (const Source& src : c.sources) {
+        const Draft& dr = trees[std::size_t(src.tree)].draft;
+        for (std::size_t e = src.begin; e < src.end; ++e)
+          if (dr[e].written) there[dr[e].node] = origin_of[std::size_t(src.tree)][e];
+      }
       std::set<std::uint32_t> seen;
       for (const std::uint32_t n : c.present) {
         if (!seen.insert(n).second) continue;
@@ -1617,7 +1801,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       return r;
     };
     std::vector<std::size_t> absorbed_count(poses.size(), 0);
-    std::vector<int> absorbed_by(poses.size(), -1);
+    std::vector<std::set<std::uint32_t>> absorbed_by(poses.size());  // the poses whose spans govern instead
     for (std::uint32_t n = 0; n < count; ++n) {
       if (spans[n].empty()) continue;
       std::vector<lp::Absorbed> absorbed;
@@ -1625,9 +1809,20 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       for (const lp::Absorbed& a : absorbed) {
         const std::uint32_t k = spans[n][a.span].pose;
         ++absorbed_count[k];
-        if (absorbed_by[k] < 0) absorbed_by[k] = int(spans[n][a.by].pose);
+        absorbed_by[k].insert(spans[n][a.by].pose);
       }
       for (const lp::Travel& x : lp::travels(slots[n], spans[n], gov, reached)) {
+        // A take-over's point is where the span cut short had carried the node, from its rate.
+        if (x.carried >= 0 && !(std::isfinite(x.from[0]) && std::isfinite(x.from[1]))) {
+          const std::uint32_t k = spans[n][std::size_t(x.carried)].pose;
+          if (once(poses[k].node, "take-over " + std::to_string(k) + " " + std::to_string(x.start)))
+            at_pose(k, ir::code("LAYOUT_UNSUPPORTED"), n,
+                    pose_name(k) + ": its rate is not a finite number at frame " + std::to_string(x.start) +
+                        ", where another span takes over the nodes it moves, so the point it has carried them to "
+                        "there is not a point: give it a rate that is finite over its span");
+          ok = false;
+          continue;
+        }
         auto row = std::make_unique<S::LayoutTravelT>();
         row->node = n;
         row->start = x.start;
@@ -1640,19 +1835,37 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       }
     }
     if (!ok) return false;
-    // A span that governs none of the nodes its pose moves shows nothing of its own.
-    for (std::uint32_t k = 0; k < poses.size(); ++k)
-      if (moves[k] > 0 && absorbed_count[k] == moves[k]) {
-        const Pose& by = poses[std::size_t(absorbed_by[k])];
+    // A span that moves no node, or that governs none of the nodes its pose moves, shows nothing of
+    // its own.
+    const auto span_of = [&](std::uint32_t k) {
+      return "frames " + std::to_string(poses[k].start) + " to " + std::to_string(poses[k].end);
+    };
+    for (std::uint32_t k = 0; k < poses.size(); ++k) {
+      if (!poses[k].spanned()) continue;
+      if (moves[k] == 0) {
+        at_pose(k, ir::code("LAYOUT_SPAN_MOVES_NOTHING"), poses[k].node,
+                pose_name(k) + ": it declares a span, " + span_of(k) +
+                    ", and moves no node: with it left out of frame " + std::to_string(poses[k].end) +
+                    " (every other pose that ends there applied) every node sits where it sits with it, so "
+                    "nothing travels over the span and what changes there steps at its end. Give it no span, or "
+                    "check which pose of that end makes the change");
+      } else if (absorbed_count[k] == moves[k]) {
+        // "of A, frames a to b", "of A, ..., and of B, ...", "of A, ..., of B, ..., and of C, ...".
+        const std::vector<std::uint32_t> governs(absorbed_by[k].begin(), absorbed_by[k].end());
+        const bool one = governs.size() == 1;
+        std::string by;
+        for (std::size_t m = 0; m < governs.size(); ++m)
+          by += std::string(m == 0 ? "of " : m + 1 == governs.size() ? ", and of " : ", of ") + pose_name(governs[m]) +
+                ", " + span_of(governs[m]);
         at_pose(k, ir::code("LAYOUT_SPAN_ABSORBED"), poses[k].node,
-                pose_name(k) + ": its span, frames " + std::to_string(poses[k].start) + " to " +
-                    std::to_string(poses[k].end) + ", lies inside the span of " +
-                    pose_name(std::uint32_t(absorbed_by[k])) + ", frames " + std::to_string(by.start) + " to " +
-                    std::to_string(by.end) +
-                    ", which governs every node this pose moves: they travel over that span to slots that include "
-                    "this pose, and this span shows nothing of its own. End it after the other one, or give it no "
-                    "span");
+                pose_name(k) + ": its span, " + span_of(k) + ", lies inside the span" + (one ? " " : "s ") + by +
+                    (one ? ", which ends later and governs the nodes this pose moves through it"
+                         : ", which end later and govern, between them, every node this pose moves") +
+                    ": they travel over " + (one ? "that span" : "those spans") +
+                    " to slots that include this pose, and this span shows nothing of its own. End it after " +
+                    (one ? "the other one" : "the others") + ", or give it no span");
       }
+    }
   }
 
   // A re-set text's frame units per unit of its content: a leaf's content is in the tree's em at its
