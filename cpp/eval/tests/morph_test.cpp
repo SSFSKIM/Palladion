@@ -1341,6 +1341,27 @@ TEST(Morph, OnlyClipsThatGiveAValueAtASampleAreDependencies) {
 
 // A cycle among morphs: each one's source follows the other's box, so neither can be baked
 // first. And a morph whose own source follows its box waits for itself.
+// A morph's source placed by a child's position in a view group's coordinates (Read.frame),
+// and the view following the morph's box: the source reads nothing of the view's own place,
+// so the morph does not depend on itself.
+TEST(Morph, ASourceReadingInAViewThatFollowsTheMorphIsNoCycle) {
+  Package s;
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv, s.frames(2)});
+  const auto view = s.group();
+  const auto child = s.group(view);
+  s.base(child, P::Translation, constant({1.5, 0, 0}));
+  const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kTriangle));
+  s.base(a, P::Translation, expr({read(s, child, C::World, 12).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.pkg->composition->reads.back()->frame = view;
+  const auto m = morph(s, 0, a, z, iv);
+  s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+  s.base(view, P::Translation, expr({read(s, m, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+  ir::Diagnostics d;
+  EXPECT_TRUE(ir::build_package(s.wire(), d)) << messages(d);
+  EXPECT_FALSE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+}
+
 TEST(Morph, ACycleAmongMorphsIsRefused) {
   {
     Package s;

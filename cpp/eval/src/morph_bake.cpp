@@ -229,7 +229,8 @@ struct Instant {
 ///   they are taken, so that what the target comes to depend on later is not followed; the
 ///   base values' targets at its start (the value it may start from); and for a warp the node
 ///   itself at its start (the points it captures).
-/// - A box read targets every node under its node.
+/// - A box read targets every node under its node. A read in a frame (Read.frame) brings a
+///   target's ancestors only up to below the frame (reads.h read_targets).
 ///
 /// Asked about every instant, a node depends on all it reaches (reads.h NodeReach).
 class SampleReach {
@@ -252,11 +253,13 @@ class SampleReach {
     const std::uint32_t count = nodes->size();
     const Graph graph = from_schema(comp->expr());
     const auto children = children_of(*comp);
+    const std::vector<std::uint32_t> placed = point_frames(*comp);
     out.nodes_.resize(count);
     std::vector<std::uint32_t> stamp(graph.nodes.size(), 0), stack;
     std::uint32_t mark = 0;
-    // The targets of the reads under the roots in `stack`: captured ones into `captured`.
-    auto targets = [&](std::vector<std::uint32_t>& live, std::vector<std::uint32_t>& captured) {
+    // The targets of the reads under the roots in `stack`, each with the frame its
+    // ancestors stop at (reads.h read_targets): captured ones into `captured`.
+    auto targets = [&](std::vector<ReadTarget>& live, std::vector<ReadTarget>& captured) {
       ++mark;
       while (!stack.empty()) {
         const std::uint32_t x = stack.back();
@@ -266,7 +269,7 @@ class SampleReach {
         const ExprNode& n = graph.nodes[x];
         if (n.op == ExprOp::Read) {
           const S::Read& e = *reads->Get(n.index);
-          add_targets(e, children, e.captured() ? captured : live);
+          read_targets(*comp, e, children, placed, e.captured() ? captured : live);
         }
         for (std::uint32_t o : n.operands()) stack.push_back(o);
       }
@@ -325,34 +328,36 @@ class SampleReach {
       if (it == every_.end()) it = every_.emplace(node, all_.reached(node, d)).first;
       return it->second ? &*it->second : nullptr;
     }
-    const State from{node, at.frame, at.steps};
+    const State from{node, at.frame, at.steps, kWorldFrame};
     if (auto it = cache_.find(from); it != cache_.end()) return &it->second;
     // Each state once: the walk is bounded by the states there are, and it costs what it
     // visits, nothing the size of the scene.
     std::set<State> seen{from};
     std::vector<State> pending{from};
     std::vector<std::uint32_t> out;  // the node of each state visited
-    auto visit = [&](std::uint32_t x, std::int64_t frame, bool steps) {
-      if (!seen.insert({x, frame, steps}).second) return;
-      pending.push_back({x, frame, steps});
-      out.push_back(x);
+    auto visit = [&](ReadTarget x, std::int64_t frame, bool steps) {
+      if (!seen.insert({x.node, frame, steps, x.frame}).second) return;
+      pending.push_back({x.node, frame, steps, x.frame});
+      out.push_back(x.node);
     };
     while (!pending.empty()) {
-      const auto [m, frame, steps] = pending.back();
+      const auto [m, frame, steps, stop] = pending.back();
       pending.pop_back();
       const Node& n = nodes_[m];
-      if (n.parent >= 0) visit(std::uint32_t(n.parent), frame, steps);
-      for (std::uint32_t x : n.always) visit(x, frame, steps);
+      // Its ancestors strictly below the frame a read in a frame stops them at.
+      if (n.parent >= 0 && m != stop && std::uint32_t(n.parent) != stop)
+        visit({std::uint32_t(n.parent), stop}, frame, steps);
+      for (const ReadTarget& x : n.always) visit(x, frame, steps);
       for (const Clip& c : n.clips) {
         if (!(c.start < frame || (c.start == frame && steps))) continue;  // not started
         if (c.released && c.end < frame) continue;                        // over, and holds nothing
-        for (std::uint32_t x : c.live) {
+        for (const ReadTarget& x : c.live) {
           visit(x, frame, steps);
           if (c.end < frame) visit(x, c.end, true);
         }
-        for (std::uint32_t x : c.captured) visit(x, c.start, true);
-        for (std::uint32_t x : n.always) visit(x, c.start, true);
-        if (c.warp) visit(m, c.start, true);
+        for (const ReadTarget& x : c.captured) visit(x, c.start, true);
+        for (const ReadTarget& x : n.always) visit(x, c.start, true);
+        if (c.warp) visit({m, kWorldFrame}, c.start, true);
       }
     }
     std::sort(out.begin(), out.end());
@@ -367,14 +372,14 @@ class SampleReach {
     std::int64_t start = std::numeric_limits<std::int64_t>::min();
     std::int64_t end = std::numeric_limits<std::int64_t>::max();
     bool released = false, warp = false;
-    std::vector<std::uint32_t> live, captured;  // what its reads target: sorted, unique
+    std::vector<ReadTarget> live, captured;  // what its reads target: sorted, unique
   };
   struct Node {
     std::int32_t parent = -1;
-    std::vector<std::uint32_t> always;  // the targets of its base values' and geometry's reads
+    std::vector<ReadTarget> always;  // the targets of its base values' and geometry's reads
     std::vector<Clip> clips;            // those that bring a dependency
   };
-  using State = std::tuple<std::uint32_t, std::int64_t, bool>;  // node, frame, steps applied
+  using State = std::tuple<std::uint32_t, std::int64_t, bool, std::uint32_t>;  // node, frame, steps applied, stop
 
   NodeReach all_;
   std::vector<Node> nodes_;  // empty: every query is about every instant
