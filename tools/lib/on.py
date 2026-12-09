@@ -57,19 +57,20 @@ def remote_dir() -> str:
 LIVE_ENV = "PALLADION_GATE_LIVE_RUN"  # set by a gate run for its own syncs
 
 
-def live_lock() -> Path:
+def live_lock(name: str | None = None) -> Path:
     """Held by a gate run that reaches other machines, for the whole run, and by a sync
     while it writes; the holder writes `run <id> <machine>...` or `sync <pid> <machine>`.
-    Named like the remote directory, which is the thing shared."""
+    Named like the remote directory, which is the thing shared (`name`: another
+    checkout's, for `tools/gate sweep`)."""
     d = Path.home() / ".local/share/palladion-gate/live"
     d.mkdir(parents=True, exist_ok=True)
-    return d / f"{ROOT.name}.lock"
+    return d / f"{name or ROOT.name}.lock"
 
 
-def take_live(holder: str, wait: bool) -> int | None:
+def take_live(holder: str, wait: bool, name: str | None = None) -> int | None:
     """The lock's descriptor, now held with `holder` written in it; None when it is busy
     and not `wait`."""
-    fd = os.open(live_lock(), os.O_RDWR | os.O_CREAT, 0o644)  # never truncated by a contender
+    fd = os.open(live_lock(name), os.O_RDWR | os.O_CREAT, 0o644)  # never truncated by a contender
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
     except BlockingIOError:
