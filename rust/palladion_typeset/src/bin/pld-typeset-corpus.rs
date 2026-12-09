@@ -411,9 +411,10 @@ fn canon(file: &Path) -> i32 {
     0
 }
 
-/// A text line's request: `family` a string ("" or absent: the bundled default), `weight`
-/// an integer (absent: 0, which is 400), `italic` a boolean (absent: false); a field of
-/// another type is named in the error, so it is not set in a default style unnoticed.
+/// A text line's request: `family` a string ("": the bundled default), `weight` an
+/// integer (0 is 400), `italic` a boolean; a field absent or null takes that default. A
+/// field of another type is named in the error, so it is not set in a default style
+/// unnoticed.
 fn text_request<'a>(req: &'a Value, text: &'a str) -> Result<palladion_typeset::TextRequest<'a>, &'static str> {
     let family = match &req["family"] {
         Value::Null => None,
