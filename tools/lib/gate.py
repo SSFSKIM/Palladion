@@ -924,9 +924,12 @@ CONTACT_FAST_S = 120  # only an attempt that failed sooner than this is tried ag
 CONTACT_GAP_S = 60
 # so the longest first contact is CONTACT_RETRY_S + CONTACT_FAST_S + CONTACT_GAP_S + CONTACT_TIMEOUT = 2640 s
 # What ssh says when a machine in transition turns a login away: the agent's fence (its
-# /run/nologin, tagged), or the connection dropped or refused while it pauses or boots. A
+# /run/nologin, tagged), or the connection dropped, refused or unanswered while it pauses or
+# boots (the hook's TCP probe can pass just before the provider cuts the machine). A
 # host-key or authentication refusal, or the hook's own verdict, is not tried again.
-TRANSITION = re.compile(r"\[palladion-l4-idle\]|Connection (closed|reset|refused)|kex_exchange_identification")
+HOOK_REFUSED = ": not connecting: "  # the client hook's verdict (then ssh also reports a closed connection)
+TRANSITION = re.compile(r"\[palladion-l4-idle\]|Connection (closed|reset|refused|timed out)|Operation timed out"
+                        r"|kex_exchange_identification|banner exchange")
 
 
 def first_contact(ssh: str, cmd: str, say, on_demand: bool = False, run=None, sleep=None,
@@ -940,7 +943,7 @@ def first_contact(ssh: str, cmd: str, say, on_demand: bool = False, run=None, sl
     while True:
         t0 = clock()
         r = run()
-        if (not on_demand or r.returncode != 255 or clock() - t0 >= CONTACT_FAST_S
+        if (not on_demand or r.returncode != 255 or clock() - t0 >= CONTACT_FAST_S or HOOK_REFUSED in r.stderr
                 or not TRANSITION.search(r.stderr) or clock() - start >= CONTACT_RETRY_S):
             return r
         why = (r.stderr.strip().splitlines() or ["no reason given"])[-1]
@@ -997,7 +1000,7 @@ class MachineHold:
         self.hold_dir, self.run_id, self.say, self.refresh = hold_dir, run_id, say, refresh
         self.name = f"{hold_name(run_id)}-{os.getpid()}"
         self.ssh = ""
-        self.told = self.absent = self.written = False
+        self.told = self.absent = self.written = self.contacted = False
         self.stop = threading.Event()
         self.thread: threading.Thread | None = None
         self.proc: subprocess.Popen | None = None  # the renewal in flight
@@ -1015,6 +1018,7 @@ class MachineHold:
     def noted(self, r) -> None:
         """What a write said (its output lines are hold-written, hold-absent, or neither)."""
         out = r.stdout.splitlines()
+        self.contacted = self.contacted or bool(out)  # the machine ran the command: no wake to fear
         if "hold-absent" in out:
             self.absent = True  # no agent on this machine: nothing to write, nothing to say
         elif "hold-written" in out:
@@ -1055,7 +1059,7 @@ class MachineHold:
                 self.noted(r)
 
     def start(self) -> None:
-        if self.written and self.thread is None and not self.stop.is_set():
+        if self.contacted and not self.absent and self.thread is None and not self.stop.is_set():
             self.thread = threading.Thread(target=self.keep, daemon=True)
             self.thread.start()
 
@@ -1068,7 +1072,7 @@ class MachineHold:
         if p is not None:  # a renewal now could land after the removal
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(p.pid, signal.SIGKILL)
-        if not self.written:  # the first contact wrote nothing: nothing to remove, no ssh to start
+        if not self.contacted or self.absent:  # never reached: nothing to remove, and no ssh that could wake it
             return
         try:
             r = self.ssh_run(self.command(self.ssh, remove=True), REMOVE_WAIT, keep=True)

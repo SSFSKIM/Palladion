@@ -134,7 +134,7 @@ def test_the_runs_end_kills_a_renewal_and_waits_briefly_for_the_removal(tmp_path
     said = []
     h = gate.MachineHold("~/locks/l4-holds", "r1", said.append, refresh=0.01)
     h.command("m")
-    h.written = True
+    h.written = h.contacted = True
     h.start()
     until(lambda: h.proc is not None)
     renewal = h.proc
@@ -222,7 +222,9 @@ def test_first_contact_outlasts_the_fence_of_an_accepted_pause_still_online():
     assert c().returncode == 0 and c.calls == 12
 
 
-@pytest.mark.parametrize("err", ["Host key verification failed.\n", "user@palladion-l4: Permission denied (publickey).\n",
+@pytest.mark.parametrize("err", ["palladion-l4: not connecting: the resumed machine failed its check (driver 580.82 != 570.172)\n"
+                                 "kex_exchange_identification: Connection closed by remote host\nConnection closed by UNKNOWN port 65535\n",
+                                 "Host key verification failed.\n", "user@palladion-l4: Permission denied (publickey).\n",
                                  "ensure-up: palladion-l4: no capacity in the region\n"])
 def test_first_contact_takes_a_definite_refusal_at_once(err):
     c = Contact([(2, 255, err)])
@@ -267,3 +269,38 @@ def test_a_stopped_run_makes_no_new_contact_attempt(monkeypatch):
         assert r.returncode == 255 and calls == [1] and time.time() - t0 < 2
     finally:
         gate.STOPPING.clear()
+
+
+def test_a_first_write_that_failed_on_a_reached_machine_is_tried_again(tmp_path):
+    said, sent = [], []
+    h = gate.MachineHold("~/locks/l4-holds", "r1", said.append, refresh=0.01)
+    h.command("m")
+    h.noted(SimpleNamespace(returncode=0, stdout="81 Use% /home\ninstall-ok\n", stderr="mv: cannot move: No space left\n"))
+    def ssh_run(cmd, timeout, keep=False):
+        sent.append(cmd)
+        return SimpleNamespace(returncode=0, stdout="hold-removed\n" if keep else "hold-written\n", stderr="")
+    h.ssh_run = ssh_run
+    h.start()
+    try:
+        until(lambda: h.written)
+    finally:
+        h.remove()
+    assert len(said) == 1 and "rm -f" in sent[-1]
+
+
+def test_a_machine_never_reached_gets_no_hold_ssh_at_all():
+    h = gate.MachineHold("~/locks/l4-holds", "r1", lambda s: None, refresh=0.01)
+    h.command("m")
+    h.noted(SimpleNamespace(returncode=255, stdout="", stderr="palladion-l4: not connecting: no capacity\n"))
+    h.ssh_run = lambda *a, **k: pytest.fail("an ssh that could wake the machine")
+    h.start()
+    h.remove()
+    assert h.thread is None
+
+
+@pytest.mark.parametrize("err", ["ssh: connect to host 203.0.113.7 port 22: Operation timed out\n",
+                                 "Connection timed out during banner exchange\n"])
+def test_first_contact_retries_a_connection_that_went_unanswered(err):
+    """The hook's probe passed just before the provider cut the machine: the next call resumes it."""
+    c = Contact([(21, 255, err), (62, 0, "")])
+    assert c().returncode == 0 and c.calls == 2
