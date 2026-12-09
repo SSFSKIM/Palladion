@@ -207,8 +207,11 @@ class TexSelection(VGroup):
     @property
     def submobjects(self) -> list:
         """The kernel's bound list, read after the members: after a change of the
-        equation's source it holds what the selection selects now (or the read raises)."""
+        equation's source it holds what the selection selects now (or the read raises).
+        One copied or loaded beside its equation, already resolved, becomes the equation's
+        selection here, so the list it hands out follows a later change of the source."""
         self._submobjects
+        self._equation._register(self)
         return super().submobjects
 
     @submobjects.setter

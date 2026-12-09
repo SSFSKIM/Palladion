@@ -604,6 +604,35 @@ def test_a_number_whose_value_was_set_goes_on_the_timeline(fake) -> None:
         old.submobjects
 
 
+def test_an_old_part_kept_as_an_attribute_does_not_stop_an_animation_of_the_number(fake) -> None:
+    """A view of the number copies its attributes: a part of the old value among them has
+    no member to read, and says it was replaced only when it is used."""
+    d = Integer(12)
+    d.first = d[0]
+    len(d.first)
+    d.set_value(34)
+    d.animate.shift(RIGHT)
+    with pytest.raises(ValueError, match="replaced"):
+        len(d.first)
+
+
+@pytest.mark.parametrize("through", ["a copy", "unpickled"])
+def test_a_list_taken_from_a_selection_copied_beside_its_number_follows_the_value(fake, through) -> None:
+    import pickle
+    from palladion.mobject import VGroup
+
+    d = Integer(12)
+    s = d.select_tex("1")
+    assert len(s) == 1
+    pair = VGroup(d, s)
+    d2, s2 = (pair.copy() if through == "a copy" else pickle.loads(pickle.dumps(pair))).submobjects
+    members = s2.submobjects
+    d2.set_value(31)
+    assert members == [d2[1][0]] and s2.submobjects == members
+    d2.set_value(45)
+    assert members == []
+
+
 def test_a_value_that_would_drop_a_member_the_timeline_took_is_refused(fake) -> None:
     from palladion.geometry import Square
     from palladion.timeline import Scene, Sequential
@@ -618,3 +647,32 @@ def test_a_value_that_would_drop_a_member_the_timeline_took_is_refused(fake) -> 
         d.set_value(34)
     assert d.get_value() == 12 and sq.node.parent is d.node
     s.to_wire()
+
+
+def test_a_value_that_would_drop_an_equation_whose_part_the_timeline_took_is_refused(fake) -> None:
+    from palladion.timeline import Scene, Sequential
+    from palladion.timeline.animation import Animation
+
+    d = Integer(12)
+    label = MathTex("x", "y")
+    d.add(label)
+    s = Scene(fps=30)
+    s.add(d)
+    s.timeline = Sequential(Animation(label[0]))  # the part alone, the label still one path
+    assert not label.glyphs_declared
+    with pytest.raises(ValueError, match="drops what was added"):
+        d.set_value(34)
+    assert d.get_value() == 12 and label.node.parent is d.node
+
+
+def test_a_refused_set_value_reports_its_own_reason_beside_a_query_never_read(fake) -> None:
+    from palladion.geometry import Square
+    from palladion.mobject import InWorld
+
+    d = Integer(12)
+    unused = d.select_term("missing")
+    d.add(Square())
+    InWorld(d).rotate(PI / 3, axis=RIGHT, about_point=ORIGIN)
+    with pytest.raises(ValueError, match="picture plane"):
+        d.set_value(34)
+    assert d.get_value() == 12 and not unused.resolved
