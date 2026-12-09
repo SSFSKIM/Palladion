@@ -25,12 +25,13 @@ the rate inside a frame moves nothing that Manim's frames do not.
 - **A fixed run time of whole frames** at the scene's frame rate: the loop's count is a
   build constant, Manim's frame count. An elastic length is refused at the author's line,
   one that is not whole frames at the compile.
-- **In a group**, Manim steps a member at the group's frames. Where the group plays the
-  member at its own length from a frame of the group's clock, those are the member's own
-  frames; a group that plays it longer or shorter (a run time other than its members',
-  or a nested one so retimed), or starts it between two frames, takes other steps, which
-  the member's window does not hold yet (the kernel's member clock, V3): refused,
-  naming the rewrite.
+- **In a lagged group**, Manim steps a member at the group's frames, its progress the
+  member's clamped alpha there (`AnimationGroup.interpolate`): the flow runs on the
+  kernel's member clock (`Compiler.clock`), its loop over the outermost group's frames,
+  frame k's progress the member's window on the clock at k / N. A group that plays the
+  member longer takes more, smaller steps, and one that starts it between two frames a
+  partial first step, as Manim's do. The group's run time must be whole frames (its
+  frames are then Manim's).
 - **A function that cannot be traced** is refused with the tracer's reason (its form would
   be a stepped bake of the points, AD13); one that moves z is refused, and one that reads
   z reads the point's depth as the clip starts (`_warp.py`). The flow holds each point's
@@ -103,64 +104,53 @@ class PhaseFlow(ManimAnimation):
         smooth = receiver_smooths(self.mobject, type(self).__name__)
         return [(m, smooth) for m in self.mobject.family_members_with_points()]
 
-    def _steps(self, compiler) -> int:
-        """Manim's frame count for this run at the scene's frame rate, refused unless the
-        run is whole frames (the clip's frames are then Manim's)."""
-        frame = compiler.core.frame  # Flicks per frame
-        fps = Fraction(FLICKS_PER_SECOND, frame)
-        n = len(np.arange(0, self.run_time, 1 / float(fps)))
-        if to_flicks(self.run_time) != n * frame:  # the clip's length as the kernel rounds it
-            raise ValueError(f"{type(self).__name__}: a run time of {self.run_time} s is not whole frames at "
-                             f"{fps} fps; Manim's steps are its frames: give a run time of whole frames")
-        return n
-
     def _check(self, compiler) -> None:
         check_depth(self, compiler, type(self).__name__, "its velocity", plane_only=self._plane_only)
 
-    def _refuse_regrouped(self, compiler) -> None:
-        """Refuses a member of a lagged group that is retimed, or starts between two of
-        the group's frames (the module's docstring)."""
+    def _frames(self, compiler):
+        """`(n, alpha)`: the frames Manim steps this flow at, and its progress at frame k
+        (an expression of k; 1 from frame n, its finish). On its own clock, its own frames
+        at the scene's rate, refused unless its run time is whole frames; on a lagged
+        group's, the outermost group's frames, `clock.progress(k / N)`, refused unless the
+        group's run time is whole frames."""
         from palladion.timeline import AnimationGroup
 
-        if id(self) not in compiler.member_span:
-            return
-        frame = compiler.core.frame
-        for g, _ in compiler.leaves:
-            if not isinstance(g, AnimationGroup):
-                continue
-            window = next(((s, e) for a, s, e in g._branches() if a is self), None)
-            if window is None:
-                continue
-            M, R = Fraction(g.max_end_time), Fraction(g.run_time)
-            start, length = to_flicks(Fraction(window[0]) / M * R), to_flicks(Fraction(window[1] - window[0]) / M * R)
-            if length != to_flicks(self.run_time):
-                why = f"plays it over {length / FLICKS_PER_SECOND:g} s, not its {self.run_time} s"
-            elif start % frame:
-                why = "starts it between two of the group's frames"
-            else:
-                return
-            raise NotImplementedError(
-                f"{type(self).__name__}: {type(g).__name__} {why}; Manim steps a member at the group's frames, which "
-                "are then not this flow's own, and the member's window cannot hold them yet: play the PhaseFlow on "
-                "its own (in a Sequential beside the group), or give the group its members' run time and lags of "
-                "whole frames")
+        frame, what = compiler.core.frame, type(self).__name__
+        fps = Fraction(FLICKS_PER_SECOND, frame)
+        clock = compiler.clock(self)
+        span = compiler.member_span.get(id(self))
+        if span is None:
+            n = len(np.arange(0, self.run_time, 1 / float(fps)))
+            if to_flicks(self.run_time) != n * frame:  # the clip's length as the kernel rounds it
+                raise ValueError(f"{what}: a run time of {self.run_time} s is not whole frames at {fps} fps; Manim's "
+                                 "steps are its frames: give a run time of whole frames")
+            rt, step = self.run_time, 1 / float(fps)
+            return n, lambda k: X.where(k >= n, 1.0, (k * step) / rt)
+        n = span[2]  # the group's frames
+        group = next(g for g, _ in compiler.leaves
+                     if isinstance(g, AnimationGroup) and any(a is self for a, _, _ in g._branches()))
+        if to_flicks(group.run_time) != n * frame:
+            raise ValueError(f"{what}: its {type(group).__name__}'s run time of {group.run_time} s is not whole frames "
+                             f"at {fps} fps; Manim steps a member at the group's frames: give the group a run time "
+                             "of whole frames")
+        return n, lambda k: X.where(k >= n, 1.0, clock.progress(k / n))
 
-    def _map(self, n: int, step: float, member=None):
-        """The flow's map of `member` at the clip's progress (params 0 progress, 1 x, 2 y): the
-        loop, the velocity reading the depth of the point captured at the clip's start."""
-        rt, vt, rate = self.run_time, self.virtual_time, self.rate_func
+    def _map(self, n: int, alpha, member=None):
+        """The flow's map of `member` at its progress `p` (the clock's, `Compiler.warp`), and
+        the point `(x, y)` captured at the clock's start: the loop over `n` frames, frame k
+        at progress `alpha(k)`, the velocity reading the depth of the captured point."""
+        vt, rate = self.virtual_time, self.rate_func
         vx, vy = self._velocity
         deep = reads((vx, vy), 3)
-
-        def alpha(k):  # Manim's progress at frame k: t_k / run_time, 1 at the end
-            return X.where(k >= n, 1.0, (k * step) / rt)
 
         def fn(p, x, y):
             z = {3: depth(member, x, y, type(self).__name__)} if deep else {}
 
             def body(k, x, y):
                 a0, a1 = alpha(k), alpha(k + 1)
-                elapsed = X.minimum(X.maximum((p - a0) / (a1 - a0), 0.0), 1.0)  # of frame k
+                # the part of frame k elapsed (none where the frame steps nothing, its
+                # progress clamped outside the member's window)
+                elapsed = X.where(a1 > a0, X.minimum(X.maximum((p - a0) / (a1 - a0), 0.0), 1.0), 0.0)
                 dt = vt * (rate(a1) - rate(a0)) * elapsed
                 ux, uy = bind((vx, vy), {0: x, 1: y, **z})
                 return x + dt * ux, y + dt * uy
@@ -170,11 +160,10 @@ class PhaseFlow(ManimAnimation):
         return fn
 
     def _write_clips(self, compiler, interval) -> None:
-        self._refuse_regrouped(compiler)
-        n = self._steps(compiler)
-        step = 1 / float(Fraction(FLICKS_PER_SECOND, compiler.core.frame))
+        n, alpha = self._frames(compiler)
+        clock = compiler.clock(self)
         for member, smooth in self._ready():
-            compiler.warp(member.node, self._map(n, step, member), during=interval, smooth_handles=smooth)
+            compiler.warp(member.node, self._map(n, alpha, member), during=clock, smooth_handles=smooth)
 
 
 __all__ = ["PhaseFlow"]

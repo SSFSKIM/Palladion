@@ -9,7 +9,8 @@ each handle carried with its anchor), then moves every point from where it was t
 image along `path_func`: straight, or along an arc of `path_arc` (`path_along_arc`).
 Here that path is the map of one warp clip per drawn member, traced once: the point `P`
 captured at the clip's start, its image `f(P)`, and the member's progress under the rate
-function and the lag. The arc's path is linear in its two ends, so the engine's carried
+function and the lag, on a lagged group's clock where it is a member (`Compiler.clock`,
+as `movement_warp.py`). The arc's path is linear in its two ends, so the engine's carried
 handles equal Manim's interpolation of each handle between the subject and the target.
 
 - **A function that cannot be traced** is refused at the author's line with the tracer's
@@ -219,7 +220,7 @@ class _PointwiseWarp(ManimAnimation):
             def fn(p, x, y, i=i, member=member):  # the traced path, its progress the member's alpha
                 return point_map(path, member, x, y, {2: self.alpha(p, i, n)}, type(self).__name__)
 
-            compiler.warp(member.node, fn, during=interval)
+            compiler.warp(member.node, fn, during=compiler.clock(self))
 
 
 class ApplyPointwiseFunction(_PointwiseWarp):

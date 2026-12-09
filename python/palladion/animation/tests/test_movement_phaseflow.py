@@ -26,13 +26,18 @@ def test_the_evaluated_package_equals_manim_at_every_frame(case, pld_ir, tmp_pat
 N, STEP = 30, 1 / 30
 
 
+def own(k):
+    """A run of 1 s on its own clock: frame k at k / 30, 1 from frame 30."""
+    return X.where(k >= N, 1.0, (k * STEP) / 1.0)
+
+
 def alphas(n=N, run_time=1.0):
     """Manim's progress at each frame of the play, then 1 at its finish."""
     return [k * STEP / run_time for k in range(n)] + [1.0]
 
 
 def mapped(flow, p, point):
-    fn = flow._map(N, STEP)
+    fn = flow._map(N, own)
     return np.array([float(v) for v in fn(X.const(p), X.const(point[0]), X.const(point[1]))])
 
 
@@ -84,7 +89,7 @@ def test_the_function_runs_once() -> None:
         return W.current(p)
 
     flow = PhaseFlow(counted, Square())
-    flow._map(N, STEP)(X.param(0), X.param(1), X.param(2))
+    flow._map(N, own)(X.param(0), X.param(1), X.param(2))
     assert len(calls) == 1
 
 
@@ -107,3 +112,32 @@ def test_a_function_that_cannot_be_traced_or_moves_z_is_refused() -> None:
         PhaseFlow(lambda p: p if p[0] > 0 else -p, Square())
     with pytest.raises(NotImplementedError, match="moves z"):
         PhaseFlow(W.climb, Square())
+
+
+def test_in_a_lagged_group_the_flow_steps_at_the_groups_frames(monkeypatch) -> None:
+    """Members of 1 s under a lag of 0.25 start 7.5 frames apart in a group of 45 frames:
+    each flow's frames are the group's 45, frame k at the member's clamped progress at
+    k / 45 (Manim's sub-alpha), so the second member's first step is half a frame's."""
+    from palladion.timeline import LaggedStart
+
+    seen = []
+    real = PhaseFlow._frames
+
+    def spy(self, compiler):
+        n, alpha = real(self, compiler)
+        seen.append((n, [X._evaluate(X.lift(alpha(X.const(float(k))))) for k in range(n + 1)]))
+        return n, alpha
+
+    monkeypatch.setattr(PhaseFlow, "_frames", spy)
+    squares = [Square().shift((2.0 * i, 0.0, 0.0)) for i in range(3)]
+    scene = Scene(fps=30)
+    scene.add(*squares)
+    scene.timeline = Sequential(LaggedStart(*[PhaseFlow(W.current, s) for s in squares], lag_ratio=0.25),
+                                Wait(1 / 30))
+    scene.to_wire()
+    assert [n for n, _ in seen] == [45, 45, 45]
+    for i, (_, a) in enumerate(seen):
+        start = 0.25 * i
+        want = [min(max((k / 45 * 1.5 - start) / 1.0, 0.0), 1.0) for k in range(45)] + [1.0]
+        np.testing.assert_allclose(a, want, rtol=0, atol=1e-15)
+    assert seen[1][1][8] == pytest.approx(0.5 / 30)

@@ -15,7 +15,7 @@ import pytest
 from palladion import (ApplyComplexFunction, ApplyMatrix, ApplyPointwiseFunction, ApplyPointwiseFunctionToCenter,
                        ApplyWave, ComplexHomotopy, Group, Homotopy, PhaseFlow, ReplacementTransform, Square, VGroup)
 from palladion import expr as X
-from palladion.timeline import AnimationGroup, LaggedStart, Scene, Sequential, Wait
+from palladion.timeline import LaggedStart, Scene, Sequential, Wait
 
 from ._warp_functions import H, W
 
@@ -58,10 +58,9 @@ def smoothed():
     return square(make_smooth_after_applying_functions=True)
 
 
-def flows(group, **kwargs):
-    """Two PhaseFlows of 1 s, on two squares, in `group`."""
-    a, b = Square().shift(1.5 * np.array([-1.0, 0.0, 0.0])), Square().shift(1.5 * np.array([1.0, 0.0, 0.0]))
-    return group(PhaseFlow(W.current, a), PhaseFlow(W.current, b), **kwargs)
+def flows(group, count=2, **kwargs):
+    """`count` PhaseFlows of 1 s, on squares side by side, in `group`."""
+    return group(*[PhaseFlow(W.current, Square().shift((2.0 * i, 0.0, 0.0))) for i in range(count)], **kwargs)
 
 
 def morph(f):
@@ -193,10 +192,8 @@ ROWS = [
      lambda: PhaseFlow(lambda p: np.array([p[1], -p[0], 0.0]), Square()), ValueError, "velocity of 3 coordinates"),
     ("PhaseFlow: an elastic run time", lambda: PhaseFlow(W.current, Square(), run_time=(1, 2)),
      lambda: PhaseFlow(W.current, Square(), run_time=2), ValueError, "elastic run time"),
-    ("PhaseFlow: a group that plays it longer", lambda: flows(AnimationGroup, run_time=2),
-     lambda: flows(AnimationGroup), NotImplementedError, r"plays it over 2 s, not its 1\.0 s.*on its own"),
-    ("PhaseFlow: a lag between two frames", lambda: flows(LaggedStart, lag_ratio=0.25),
-     lambda: flows(LaggedStart, lag_ratio=0.5), NotImplementedError, "starts it between two of the group's frames"),
+    ("PhaseFlow: a group whose run time is not whole frames", lambda: flows(LaggedStart, lag_ratio=0.25),
+     lambda: flows(LaggedStart, 3, lag_ratio=0.25), ValueError, r"LaggedStart's run time of 5/4 s is not whole frames"),
     ("PhaseFlow: part of a frame", lambda: PhaseFlow(W.current, Square(), run_time=1.01),
      lambda: PhaseFlow(W.current, Square(), run_time=1.1), ValueError, "not whole frames at 30 fps"),
 ]

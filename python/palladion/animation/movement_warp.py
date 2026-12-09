@@ -30,8 +30,10 @@ as Manim does and holds the map at progress 1 after the clip.
   (`VMobject.apply_function` calls `Mobject.apply_function` without them); any other
   key is Manim's `TypeError`.
 
-As a member of a lagged group (`AnimationGroup`, `LaggedStart`) its warps span the
-member's own interval, which the compile places at its lag (`Animation._write_clips`).
+As a member of a lagged group (`AnimationGroup`, `LaggedStart`) its warps run on the
+group's clock (`Compiler.clock`), as Manim begins every member with the group: written
+over the group's interval, the points captured at its start, the map at the member's
+clamped progress there (0 before its start, a start between two frames included).
 """
 
 from __future__ import annotations
@@ -109,7 +111,7 @@ class Homotopy(ManimAnimation):
             def fn(p, x, y, i=i, member=member):  # the traced map, its time the member's alpha
                 return point_map(self._map, member, x, y, {2: self.alpha(p, i, n)}, type(self).__name__)
 
-            compiler.warp(member.node, fn, during=interval, smooth_handles=smooth)
+            compiler.warp(member.node, fn, during=compiler.clock(self), smooth_handles=smooth)
 
 
 
