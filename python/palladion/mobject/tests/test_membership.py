@@ -687,7 +687,8 @@ def _placing(base):
     """A test container over `base` that lays one compound collection out as one item:
     settlement places a grouping owner of its own in the collection's place, while the
     author's list names the collection. Its map of collections to their owners is a list
-    of pairs, which a copy carries through the memo."""
+    of pairs, which a copy carries through the memo; a collection that leaves its members
+    has its owner released (emptied and dropped), so its nodes are free."""
     import weakref
 
     from palladion.core import Group as CoreGroup
@@ -708,6 +709,12 @@ def _placing(base):
 
         def _placed_members(self) -> list:
             return [next((g for c, g in self.__dict__.get("_wrapped", ()) if c is m), m) for m in self._submobjects]
+
+        def _members_changed(self) -> None:
+            super()._members_changed()
+            for c, g in [p for p in self.__dict__.get("_wrapped", ()) if not any(m is p[0] for m in self._submobjects)]:
+                g.remove(c)
+                self._wrapped.remove((c, g))
 
         def _copied(self) -> None:
             super()._copied()
@@ -739,6 +746,8 @@ def test_a_container_places_a_collection_under_an_owner_of_its_own_and_names_the
     assert np.allclose(pts, late.points + 2 * RIGHT)
     box.remove(table)
     assert box.submobjects == [other] and keys(box.node) == ["o"]
+    s.add(table)  # the container released its owner of the collection: its nodes are free
+    assert keys(s.root) == ["box", "c1", "c2", "c3"] and box._wrapped == []
 
 
 def test_a_member_of_a_collection_a_layout_container_places_is_placed_by_layout() -> None:

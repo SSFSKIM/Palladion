@@ -762,9 +762,13 @@ def test_a_clocked_clip_that_reads_live_state_outside_the_groups_window_is_refus
         s.timeline = TL.Parallel(group, t.animate.set_value(1.0))
         return s
 
-    with pytest.raises(NotImplementedError, match="captured"):
+    with pytest.raises(NotImplementedError, match="Parallel") as info:
         scene(lambda t, a: member(a, t.get_value)).to_wire()
-    scene(lambda t, a: member(a, lambda: t.node.read("value", 0, captured=True))).to_wire()
+    # A captured read is valid in a warp's map, not in a tween's endpoint (PACKAGE_INVALID in pld-ir):
+    # the message offers it only where it works.
+    assert ("captured" in str(info.value)) == (member is SlideBy), str(info.value)
+    if member is SlideBy:
+        scene(lambda t, a: member(a, lambda: t.node.read("value", 0, captured=True))).to_wire()
     scene(lambda t, a: member(a, t.get_value), lag_ratio=0.0).to_wire()  # the group's whole window
 
 
@@ -817,3 +821,90 @@ def test_a_clocked_clip_beside_writers_the_tree_orders_is_written() -> None:
     s.add(a, b)
     s.timeline = TL.Sequential(FadesTo(a), TL.AnimationGroup(Slide(b), DimOnClock(a), lag_ratio=1), Dim(a))
     s.to_wire()
+
+
+def test_a_clocked_clip_spans_only_the_suspenders_its_interval_covers() -> None:
+    """The inner group's clock covers the inner group's window, not the outer group's,
+    which suspends the tracker-driven path from its start (frame 0) to its end (frame 90):
+    the clip on the inner clock (frames 30-60) does not span it, and is refused."""
+    _, a = _follows_a_tracker()
+    b = path("b")
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    inner = TL.AnimationGroup(Slide(b), Slide(a), lag_ratio=1)
+    s.timeline = TL.AnimationGroup(TL.Succession(TL.Wait(1), inner), FadesTo(a, run_time=3))
+    with pytest.raises(NotImplementedError, match="suspends its updating"):
+        s.to_wire()
+
+
+class SlideArray(Animation):
+    """A warp on its clock whose map returns an object array holding `f()`, and counts
+    the calls of its map."""
+
+    def __init__(self, mob, f, **kw):
+        super().__init__(mob, rate_func=linear, **kw)
+        self.f, self.calls = f, 0
+
+    def _write_clips(self, compiler, interval) -> None:
+        import numpy as np
+
+        def fn(p, x, y):
+            self.calls += 1
+            return np.array([x + self.f() + p, y], dtype=object)
+
+        compiler.warp(self.mobject.node, fn, during=compiler.clock(self))
+
+
+def test_the_live_read_check_reads_the_clip_written_and_traces_the_map_once() -> None:
+    from palladion.mobject import ValueTracker
+
+    for f, refused in ((lambda t: t.get_value, True), (lambda t: (lambda: 0.5), False)):
+        t = ValueTracker(0.0)
+        a, b = path("a"), path("b")
+        s = TL.Scene(fps=30)
+        s.add(a, b, t)
+        m = SlideArray(a, f(t))
+        s.timeline = TL.AnimationGroup(Slide(b), m, lag_ratio=1)
+        if refused:
+            with pytest.raises(NotImplementedError, match="reads live"):
+                s.to_wire()
+        else:
+            s.to_wire()
+        assert m.calls == 1
+
+
+class Lighten(Animation):
+    """An additive tween of its subject's opacity on its clock."""
+
+    def __init__(self, mob, **kw):
+        super().__init__(mob, rate_func=linear, **kw)
+
+    def _write_clips(self, compiler, interval) -> None:
+        compiler.tween(self.mobject.node, "opacity", to=(-0.2,), additive=True, during=compiler.clock(self))
+
+
+def test_an_additive_clocked_tween_beside_another_clip_of_the_property_is_written(pld_ir) -> None:
+    a, b = path("a"), path("b")
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.AnimationGroup(Slide(b), Lighten(a), FadesTo(a), lag_ratio=1)
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+
+
+def test_a_clock_counts_its_whole_frames() -> None:
+    """`Clock.frames`: the whole frames its interval spans at the scene's rate, or None
+    where the span is not whole frames."""
+    a, b, c = path("a"), path("b"), path("c")
+    s = TL.Scene(fps=30)
+    s.add(a, b, c)
+    sa, sb = Slide(a, run_time=1), Slide(b, run_time=0.99)
+    odd = Slide(c, run_time=0.51)
+    s.timeline = TL.Sequential(TL.AnimationGroup(sa, sb, lag_ratio=0.51), odd)
+    s.to_wire()
+    assert sa.clock.frames == sb.clock.frames == 45  # the group's clock: 1.5 s
+    assert odd.clock.frames is None  # its own, 15.3 frames
+    whole = Slide(c, run_time=0.5)
+    s.timeline = TL.Sequential(whole)
+    s.to_wire()
+    assert whole.clock.frames == 15
