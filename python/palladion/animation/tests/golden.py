@@ -1,0 +1,192 @@
+"""An animation's golden against evaluation of the built package (C3 V5's acceptance).
+
+A golden of `tests/parity/generators/_v5.py` is one Manim animation played on composed
+subjects, recorded frame by frame. `compare` runs the same program on Palladion's
+classes, puts the animation on a timeline between two one-frame waits, builds the
+package with `pld-ir build`, evaluates it frame by frame in double precision
+(`pld-ir evaluate`) and compares what the engine would draw of each recorded member:
+
+- its control points in the scene: the node's evaluated geometry (its path resource, or
+  the path evaluated for the frame: a trimmed one) under its world transform, laid out
+  as Manim lays out a path (four points per cubic curve), within `TOL`;
+- its paint: fill and stroke colour and opacity (the node's times its inherited
+  opacity) and the stroke's width, in Manim's units, within `TOL`; a colour is compared
+  where Manim's opacity is not 0, a stroke's width where its stroke shows;
+- its presence: off or on screen before the play, during it and after it;
+- the animation's run time, rate function and lag ratio, which are Manim's as executed.
+
+Frame 0 is before the play, frame 1 + k Manim's `interpolate(k / frames)`, and frame
+1 + frames the state Manim's `finish()` leaves.
+"""
+
+from __future__ import annotations
+
+import base64
+import importlib.util
+import json
+import subprocess
+from pathlib import Path
+
+import numpy as np
+
+import palladion
+from palladion import rate as R
+from palladion.ir import container
+from palladion.ir import schema_fb as fb
+from palladion.mobject import STROKE_WIDTH_UNIT
+from palladion.theme.colors import Color
+from palladion.timeline import Scene, Sequential, Wait
+
+PARITY = Path(__file__).resolve().parents[4] / "tests" / "parity"
+_spec = importlib.util.spec_from_file_location("parity_programs", PARITY / "programs.py")
+PROGRAMS = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(PROGRAMS)
+
+TOL = 1e-9
+MOVE, LINE, QUAD, CUBIC, CLOSE = range(5)  # PathVerb (cpp/ir/schema/common.fbs)
+
+
+def load(stem: str) -> list:
+    doc = json.loads((PARITY / "goldens" / f"{stem}.json").read_text())
+    assert doc["manim"] == "0.20.1" and doc["generator"] == f"tests/parity/generators/{stem}.py"
+    return doc["cases"]
+
+
+def decode(v) -> np.ndarray:
+    return np.frombuffer(base64.b64decode(v["f64le"]), "<f8").reshape(v["shape"])
+
+
+class Namespace:
+    """Palladion's vocabulary, and `rate_<name>()` giving a rate function by reference."""
+
+    def __getattr__(self, name):
+        if name.startswith("rate_") and hasattr(R, name[5:]):
+            f = getattr(R, name[5:])
+            return lambda: f
+        return getattr(palladion, name)
+
+
+def manim_layout(verbs, points) -> np.ndarray:
+    """A path's verbs and 2D points as Manim holds a path: four points per cubic curve,
+    a line and a quadratic raised to the cubic that draws the same curve."""
+    pts = np.asarray(points, dtype=float).reshape(-1, 2)
+    out, at, cursor, start = [], 0, None, None
+    for verb in verbs:
+        if verb == MOVE:
+            cursor = start = pts[at]
+            at += 1
+        elif verb == LINE:
+            p = pts[at]
+            out += [cursor, cursor + (p - cursor) / 3, cursor + 2 * (p - cursor) / 3, p]
+            cursor, at = p, at + 1
+        elif verb == QUAD:
+            c, p = pts[at], pts[at + 1]
+            out += [cursor, cursor + 2 * (c - cursor) / 3, p + 2 * (c - p) / 3, p]
+            cursor, at = p, at + 2
+        elif verb == CUBIC:
+            out += [cursor, pts[at], pts[at + 1], pts[at + 2]]
+            cursor, at = pts[at + 2], at + 3
+        elif verb == CLOSE:
+            cursor = start
+        else:
+            raise ValueError(f"a path verb this reader does not know: {verb}")
+    assert at == len(pts), "a path's verbs and points do not match"
+    return np.array(out).reshape(-1, 2)
+
+
+def _hex(values) -> np.ndarray:
+    return np.array([float.fromhex(v) for v in values])
+
+
+class Evaluated:
+    """A scene built to a package and evaluated at each of its frames, in doubles."""
+
+    def __init__(self, pld_ir: str, scene: Scene, tmp: Path, name: str = "scene"):
+        wire, self.package = tmp / f"{name}.wire", tmp / f"{name}.pldn"
+        wire.write_bytes(scene.to_wire())
+        built = subprocess.run([pld_ir, "build", str(wire), "-o", str(self.package)], capture_output=True, text=True)
+        assert built.returncode == 0, built.stderr
+        dump = json.loads(subprocess.run([pld_ir, "dump", str(self.package)], capture_output=True, text=True,
+                                         check=True).stdout)
+        self.keys = {n["key"]: i for i, n in enumerate(dump["composition"]["nodes"]) if "key" in n}
+        labels = [iv.get("label", "") for iv in dump["composition"]["timing"]["intervals"]]
+        self.spans = {lab: (s["start"], s["end"]) for lab, s in zip(labels, dump["baked"]["solved"], strict=True)}
+        self.resources = {h.hex(): data for h, data in container.read(self.package.read_bytes()).resources}
+        out = subprocess.run([pld_ir, "evaluate", str(self.package)], capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
+        self.frames = [json.loads(line)["nodes"] for line in out.stdout.splitlines()]
+
+    def node(self, key: str, frame: int) -> dict:
+        return self.frames[frame][self.keys[key]]
+
+    def visible(self, key: str, frame: int) -> bool:
+        return bool(self.node(key, frame)["visible"])
+
+    def points(self, key: str, frame: int) -> np.ndarray:
+        """The node's control points in the scene at `frame`, in Manim's layout, n x 3."""
+        n = self.node(key, frame)
+        g = n["geometry"]
+        if g["kind"] == "PathResource":
+            data = fb.PathData.GetRootAs(self.resources[g["resource"]], 0)
+            local = manim_layout(data.VerbsAsNumpy(), data.PointsAsNumpy())
+        else:
+            assert g["kind"] == "Path" and g["complete"], g["kind"]
+            local = manim_layout(g["verbs"], _hex(g["points"]))
+        w = _hex(n["world"]).reshape(4, 4).T  # column-major
+        return local @ w[:3, :2].T + w[:3, 3]
+
+    def style(self, key: str, frame: int) -> np.ndarray:
+        """Fill RGBA, stroke RGBA and the stroke's width in Manim's units, as drawn."""
+        n = self.node(key, frame)
+        p = {k: _hex(v) for k, v in n["properties"].items()}
+        opacity = float.fromhex(n["opacity"])
+        return np.array([*p["fill_color"], p["fill_opacity"][0] * opacity, *p["stroke_color"],
+                         p["stroke_opacity"][0] * opacity, p["stroke_width"][0] / STROKE_WIDTH_UNIT])
+
+
+def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL) -> None:
+    objs = PROGRAMS.run(case["steps"], Namespace(), Color, lambda step, v: None)
+    anim = objs[case["play"]]
+    fps, frames = case["fps"], case["frames"]
+    assert anim.run_time == case["run_time"], f"run time {anim.run_time}, Manim's {case['run_time']}"
+    assert anim.rate_func.__name__ == case["rate_func"], f"rate {anim.rate_func.__name__}, Manim's {case['rate_func']}"
+    assert anim.lag_ratio == case["lag_ratio"], f"lag ratio {anim.lag_ratio}, Manim's {case['lag_ratio']}"
+    units = []
+    for name, count in zip(case["watch"], case["members"], strict=True):
+        members = objs[name].family_members_with_points()
+        assert len(members) == count, f"{name}: {len(members)} drawn members, Manim's {count}"
+        units.extend(members)
+    for i, u in enumerate(units):
+        if u.node.key is None:
+            u.node.key = f"watched{i}"
+    scene = Scene(fps=fps)
+    scene.add(*[objs[n] for n in case["add"]])
+    anim.key = "play"
+    scene.timeline = Sequential(Wait(1 / fps), anim, Wait(1 / fps))
+    ev = Evaluated(pld_ir, scene, tmp)
+    assert ev.spans["play"] == (1, 1 + frames), ev.spans
+    style = decode(case["style"])
+    present = case["present"]
+    for i, u in enumerate(units):
+        key, what = u.node.key, f"{case['name']}: member {i}"
+        assert ev.visible(key, 0) == present["before"][i], f"{what}: on screen before the play"
+        assert ev.visible(key, 1 + frames) == present["after"][i], f"{what}: on screen after the play"
+        stored = case["points"][i]
+        expected = decode(stored) if isinstance(stored, dict) else [decode(p) for p in stored]
+        for k in range(frames + 1):
+            at = f"{what}, frame {k}"
+            if k < frames:
+                assert ev.visible(key, 1 + k) == present["during"][i], f"{at}: on screen"
+            elif not present["after"][i]:
+                continue  # removed: nothing is drawn of it
+            got = ev.points(key, 1 + k)
+            assert got.shape == expected[k].shape, f"{at}: {len(got)} points, Manim's {len(expected[k])}"
+            np.testing.assert_allclose(got, expected[k], rtol=0, atol=tol, err_msg=at)
+            g, m = ev.style(key, 1 + k), style[k, i]
+            np.testing.assert_allclose(g[[3, 7]], m[[3, 7]], rtol=0, atol=tol, err_msg=f"{at}: opacity")
+            if m[3] > 0:
+                np.testing.assert_allclose(g[:3], m[:3], rtol=0, atol=tol, err_msg=f"{at}: fill colour")
+            if m[7] > 0 and m[8] > 0:
+                np.testing.assert_allclose(g[4:7], m[4:7], rtol=0, atol=tol, err_msg=f"{at}: stroke colour")
+            if m[7] > 0:
+                np.testing.assert_allclose(g[8], m[8], rtol=0, atol=tol, err_msg=f"{at}: stroke width")
