@@ -373,9 +373,14 @@ class Mobject(Placement, StyleMixin):
         """What settlement places under this handle (`membership`), apart from the
         author's list (`submobjects`, indexing, `len`, iteration and `remove` name the
         members). A container that lays a compound collection out as one item lists in
-        its place a grouping owner over it (V8). A handle listed here and not among the
-        members records this one among its `_parents` (as `membership.link` does), so a
-        change of its members settles this one. The members by default."""
+        its place a grouping owner over it (V8), and keeps two rules: a handle listed here
+        and not among the members records this one among its `_parents` (as
+        `membership.link` does), so a change of its members settles this one; and when a
+        collection leaves the members, its grouping owner is released: emptied
+        (`remove(collection)`), since an owner's node keeps its members' nodes while it
+        holds them, so the collection's nodes are free to go elsewhere. The kernel cannot
+        do this for it: only the container knows which owner stood for the collection.
+        The members by default."""
         return self._submobjects
 
     def _hand_over(self) -> None:
