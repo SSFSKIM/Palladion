@@ -225,6 +225,15 @@ TEST(StaticPath, ExpressionPaths) {
   s.expr_path(0, path_verbs({PV::MoveTo, PV::LineTo}), {zero, k, k * 2.0, one});
   s.expr_path(0, path_verbs({PV::MoveTo, PV::QuadTo, PV::LineTo}),
               {zero, zero, sin(t * 3.0), one, one, k, one, zero});
+  // No time of its own: an endpoint that reads a moving square's box and a tracker,
+  // varying only through the geometry step's dependencies.
+  const auto mover = s.path(0, unit_square());
+  s.tween(mover, P::Translation, span(5, 15), constant({0, 0, 0}), constant({3, 1, 0}));
+  const auto tr = tracker(s);
+  s.base(tr, P::Value, constant({0, 0}));
+  s.tween(tr, P::Value, span(8, 12), from_current(), constant({2, 0}));
+  s.expr_path(0, path_verbs({PV::MoveTo, PV::LineTo}),
+              {zero, zero, read(s, mover, C::PointsBox, 3), read(s, tr, C::Property, 0, P::Value)});
   span.finish(30);
   auto built = build(s);
   ASSERT_TRUE(built);
