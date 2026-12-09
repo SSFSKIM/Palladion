@@ -18,6 +18,7 @@ from __future__ import annotations
 from palladion.client import DaemonError, Math, MeasureStatus, ProtocolError, Text
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.tex.structure import from_measure
 
 # The build's code for each status of the typesetting library (cpp/daemon/jobs `code_of`).
 CODES = {MeasureStatus.CONVERT: "TYPESET_CONVERT", MeasureStatus.COMPILE: "TYPESET_COMPILE",
@@ -26,17 +27,27 @@ CODES = {MeasureStatus.CONVERT: "TYPESET_CONVERT", MeasureStatus.COMPILE: "TYPES
 
 
 class DaemonMeasure:
-    """`ink_box(request)` through `connect()`, a callable returning a connected client."""
+    """`ink_box(request)`, and a math request's `structure(request)`, through `connect()`,
+    a callable returning a connected client."""
 
     def __init__(self, connect):
         self._connect = connect
 
     def ink_box(self, request) -> tuple[float, float, float, float]:
+        return self._measure(request).ink
+
+    def structure(self, request):
+        """A math request's Structure (C3 AD9), converted on V6's side of the seam."""
+        if request.kind != "math":
+            raise NotImplementedError(f"the structure of a {request.kind} request is C2's text mobjects'")
+        return from_measure(self._measure(request, structure=True).structure)
+
+    def _measure(self, request, structure: bool = False):
         if request.kind == "math":
             if request.engine != "typst":
                 raise DiagnosticError("TYPESET_INVALID", f'engine="{request.engine}" is not built in Phase 1\'s '
                                       "foundation, so the build refuses it; use the default engine", *call_site())
-            item = Math(request.source)
+            item = Math(request.source, structure=structure)
         elif request.kind == "text":
             item = Text(request.source, font=request.font_family, weight=request.weight, italic=request.italic)
         else:
@@ -48,7 +59,7 @@ class DaemonMeasure:
         if not m.ok:
             raise DiagnosticError(CODES.get(m.status, "TYPESET_INVALID"),
                                   f"{request.kind} {request.source!r}: {m.message}", *call_site())
-        return m.ink
+        return m
 
 
 __all__ = ["DaemonMeasure"]

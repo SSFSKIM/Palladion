@@ -314,6 +314,22 @@ def _tex_order(st: Structure) -> list[int]:
     return walk(top)
 
 
+def from_measure(measured) -> Structure:
+    """The Structure of the daemon's answer: `Measurement.structure` of a `measure` asked
+    with `structure=True` (a `palladion.client.Structure`), in this module's types. The
+    items stay in the library's emission order, each with its node, source range, origin,
+    ink box and rule as the reply holds them and its shape signature as `shape`; the
+    reply carries no glyph id or font, so those are None (the matcher keys on `shape`
+    where it is given). A node whose source range is unknown has UNKNOWN at both ends, as
+    the tool gives it. The ink is the items' union, which is the reply's own ink box (the
+    library's, the union of its items')."""
+    syntax = tuple(SyntaxNode(n.parent, *(n.source if n.source is not None else (UNKNOWN, UNKNOWN)), n.kind)
+                   for n in measured.nodes)
+    items = tuple(Item(source=it.source, node=it.node, ink=it.ink, origin=it.origin, rule=it.rule, shape=it.signature)
+                  for it in measured.items)
+    return Structure(items, syntax)
+
+
 def ask_structure(request: TypesetRequest) -> Structure:
     """The structure of `request` from the current provider, naming what to set when it
     cannot answer."""
@@ -394,5 +410,5 @@ class TypesetToolProvider(MeasureProvider):
         return Structure(items, syntax)
 
 
-__all__ = ["Item", "SyntaxNode", "Structure", "RecordedStructure", "TypesetToolProvider", "ask_structure",
+__all__ = ["Item", "SyntaxNode", "Structure", "RecordedStructure", "TypesetToolProvider", "ask_structure", "from_measure",
            "typeset_tool", "UNKNOWN", "TOOL_ENV", "CELL_SEPARATORS"]
