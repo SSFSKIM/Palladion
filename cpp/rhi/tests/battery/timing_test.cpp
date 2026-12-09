@@ -343,32 +343,78 @@ TEST_F(Timing, TimestampEntriesAreReusedWithOthersInFlight) {
     while (!inFlight.empty()) drain();
 }
 
-// Timestamp after timestamp at the cap, each submission waited for: past the 4026 command buffers alive at which a
-// validated queue timed out on the mini (rhi.h at writeTimestamp), every timestamp is written and read, in order,
-// without an error. On Metal each one commits a command buffer of its own, and the device reuses them: the ones it
-// holds never pass the cap's own (an encoder's cap + 1 and an upload's). That is checked before each submission and
-// stops the case, so a device that stopped reusing them fails far below the count that hung.
+// Timestamp after timestamp at the cap, past the 4026 command buffers alive at which a validated queue timed out on
+// the mini (rhi.h at writeTimestamp), with two submissions outstanding while the next records (at the in-flight bound
+// on Metal) and one with a staged upload: every timestamp is written and read, in order, without an error. On Metal
+// each timestamp commits a command buffer of its own, and the device reuses them: every one it holds, counted after
+// each call, stays within the cap's own (an encoder's cap + 1 and an upload's), and the case stops at the first count
+// past it, so a device that stopped reusing them fails far below the count that hung.
 TEST_F(Timing, TimestampsAtTheCapPastTheCountThatHungComplete) {
     const uint32_t cap = dev().caps().maxTimestampsPerSubmission;
     ASSERT_GT(cap, 0u);
+    const uint32_t outstanding = std::min<uint32_t>(2, dev().caps().maxTimestampsInFlight / cap - 1);
     constexpr uint32_t kAtLeast = 17 * 256;  // 4352
     const uint32_t submissions = (kAtLeast + cap - 1) / cap;
+    Buffer* uploaded = buffer(256, kBufStorage | kBufCopyDst, "uploaded");
+    size_t high = 0;
+    auto heldWithinCap = [&](const char* where, uint32_t k) -> ::testing::AssertionResult {
+#ifdef __APPLE__
+        if (dev().caps().backend == Backend::Metal) {
+            const size_t held = metal_hooks::commandBuffersHeld(dev());
+            high = std::max(high, held);
+            if (held > size_t(cap) + 2)
+                return ::testing::AssertionFailure() << held << " command buffers held " << where << " submission "
+                                                     << k << ", past the cap's " << cap + 2;
+        }
+#endif
+        return ::testing::AssertionSuccess();
+    };
+    std::deque<SubmitSerial> inFlight;
     std::vector<uint64_t> ts(cap);
-    for (uint32_t k = 0; k < submissions; ++k) {
-#ifdef __APPLE__
-        if (dev().caps().backend == Backend::Metal)
-            ASSERT_LE(metal_hooks::commandBuffersHeld(dev()), size_t(cap) + 2) << "before submission " << k;
-#endif
-        CommandEncoder* enc = dev().beginCommands();
-        for (uint32_t i = 0; i < cap; ++i) ASSERT_EQ(enc->writeTimestamp(), i);
-        const SubmitSerial s = dev().submit(enc);
+    auto readOldest = [&]() -> ::testing::AssertionResult {
+        const SubmitSerial s = inFlight.front();
+        inFlight.pop_front();
         dev().wait(s);
-        ASSERT_TRUE(dev().readTimestamps(s, ts)) << "submission " << k;
-        ASSERT_TRUE(ts[0] && std::is_sorted(ts.begin(), ts.end())) << "submission " << k;
-    }
+        if (!dev().readTimestamps(s, ts)) return ::testing::AssertionFailure() << "submission " << s << " not read";
+        if (!ts[0] || !std::is_sorted(ts.begin(), ts.end()))
+            return ::testing::AssertionFailure() << "submission " << s << " read out of order";
+        return ::testing::AssertionSuccess();
+    };
+    const uint64_t stagedBefore = dev().syncCounters().stagedSubmissions;
 #ifdef __APPLE__
-    if (dev().caps().backend == Backend::Metal) ASSERT_LE(metal_hooks::commandBuffersHeld(dev()), size_t(cap) + 2);
+    std::unique_ptr<QueueGate> gate;
+    if (dev().caps().backend == Backend::Metal) gate = std::make_unique<QueueGate>(dev());
 #endif
+    for (uint32_t k = 0; k < submissions; ++k) {
+        while (inFlight.size() > outstanding) ASSERT_TRUE(readOldest());
+        ASSERT_TRUE(heldWithinCap("before", k));
+#ifdef __APPLE__
+        if (gate && k == 1) gate->close();  // submission 1 waits, so submission 2's upload is staged behind it
+#endif
+        if (k == 2) {
+            const uint32_t v[4] = {k, 0, 0, 0};
+            dev().writeBuffer(uploaded, 0, v, sizeof v);
+        }
+        CommandEncoder* enc = dev().beginCommands();
+        enc->clearBuffer(uploaded, 16, 16);
+        for (uint32_t i = 0; i < cap; ++i) {
+            ASSERT_EQ(enc->writeTimestamp(), i) << "submission " << k;
+            ASSERT_TRUE(heldWithinCap("recording", k));
+        }
+        inFlight.push_back(dev().submit(enc));
+        ASSERT_TRUE(heldWithinCap("after", k));
+#ifdef __APPLE__
+        if (gate && k == 2) gate->open();
+#endif
+    }
+    while (!inFlight.empty()) ASSERT_TRUE(readOldest());
+#ifdef __APPLE__
+    if (dev().caps().backend == Backend::Metal) {
+        EXPECT_GT(dev().syncCounters().stagedSubmissions, stagedBefore) << "no submission's upload was staged";
+        recordObservation("timing.command-buffers-held-high", std::to_string(high));
+    }
+#endif
+    (void)stagedBefore;
 }
 
 #ifdef __APPLE__
@@ -405,13 +451,21 @@ TEST(TimestampBracket, ATimestampWhoseNextCommandBufferStartedEarlyIsRefused) {
         std::vector<Piece> pieces;
         std::array<bool, 3> refused;
     };
+    // Pieces: those timestamps 0, 1 and 2 ended, then the submission's last command buffer, behind which the next
+    // submission starts (in commit order), so the last timestamp's bracket across the boundary is the last piece's.
     const Shown shown[] = {
         {"in order", {{1, 2}, {2.5, 3}, {3.5, 4}, {4.5, 5}}, {false, false, false}},
         {"each starting as the one before ends", {{1, 2}, {2, 3}, {3, 4}, {4, 5}}, {false, false, false}},
-        {"the last untimed", {{1, 2}, {2.5, 3}, {3.5, 4}, {0, 0}}, {false, false, false}},
         {"the third starting before the second ends", {{1, 2}, {2.5, 3.5}, {3, 4}, {4.5, 5}}, {false, true, false}},
-        {"the last starting before the third ends", {{1, 2}, {2.5, 3}, {3.5, 4.5}, {4, 5}}, {false, false, true}},
-        {"an untimed one passed over", {{1, 2}, {2.5, 3}, {0, 0}, {2.8, 5}}, {false, true, true}},
+        {"the last starting before the third ends: the boundary to the next submission",
+         {{1, 2}, {2.5, 3}, {3.5, 4.5}, {4, 5}},
+         {false, false, true}},
+        {"starts out of commit order: a later piece's starts first", {{1, 2}, {2.5, 3}, {4, 5}, {2.8, 3.5}},
+         {false, true, true}},
+        {"a long second, in order", {{1, 2}, {2.5, 6}, {6.5, 7}, {7.5, 8}}, {false, false, false}},
+        {"the second's end unknown", {{1, 2}, {2.5, 0}, {3.5, 4}, {4.5, 5}}, {false, true, true}},
+        {"the third's start unknown", {{1, 2}, {2.5, 3}, {0, 4}, {4.5, 5}}, {true, true, false}},
+        {"the last untimed", {{1, 2}, {2.5, 3}, {3.5, 4}, {0, 0}}, {true, true, true}},
     };
     for (const Shown& c : shown) {
         SCOPED_TRACE(c.what);
@@ -430,113 +484,192 @@ TEST(TimestampBracket, ATimestampWhoseNextCommandBufferStartedEarlyIsRefused) {
 #endif
 }
 
-// On demand (PALLADION_GPU_HANG_TESTS=1, the rhi-gpu-hang job; never in the battery): a command buffer kept busy past
-// Metal's release of a queued wait (rhi.h at writeTimestamp) with a timestamp after it. The wait behind that timestamp
-// times out and the work after it starts early: the timestamp is refused, or the GPU reports an error; it is never
-// returned as a figure, and a refusal alone counts no error. Busies the GPU for over 5 s, which can stall a display it
-// drives. Records the machine, the OS and the release measured (the next command buffer's start after the long one's).
-TEST(GpuHang, ATimestampWhoseQueuedWaitTimedOutIsRefused) {
+// On demand (PALLADION_GPU_HANG_TESTS=1, the rhi-gpu-hang job; run_battery.sh never runs them): a command buffer kept
+// busy past Metal's release of a queued wait (rhi.h at writeTimestamp) with a timestamp after it. The wait behind that
+// timestamp times out and the work after it starts early, which its commit feedback must show: the timestamp is then
+// refused and no error counted, unless the GPU reported an error; it is never returned as a figure. The work after it
+// writes a buffer of its own, so nothing but the queued wait orders it after the long work. Each case busies the GPU
+// for over 5 s, which can stall a display it drives, and records the machine, the OS and the release measured.
+bool hangTestsOn() {
     const char* on = std::getenv("PALLADION_GPU_HANG_TESTS");
-    if (!on || std::strcmp(on, "1") != 0) GTEST_SKIP() << "on demand: PALLADION_GPU_HANG_TESTS=1";
+    return on && std::strcmp(on, "1") == 0;
+}
+
 #ifdef __APPLE__
-    std::unique_ptr<NegativeDevice> nd = metalDeviceWithTimestamps();
-    if (!nd) GTEST_SKIP() << "Metal only, with timestamps";
-    Device& d = *nd->dev;
+// A device of its own, with a load of about 50 ms (no single dispatch long enough to be a GPU fault of its own) on two
+// buffers: `longWork` on one, `after` on the other.
+struct LongLoad {
+    std::unique_ptr<NegativeDevice> nd;
+    Device* d = nullptr;
     std::vector<BindGroupLayout*> layouts;
-    for (uint32_t g = 0; g < sh::timing().groups.size(); ++g)
-        layouts.push_back(createBindGroupLayout(d, sh::timing(), g));
-    ShaderModule* mod = createShaderModule(d, sh::timing());
-    ComputePipelineDesc pd;
-    pd.compute = {mod, "csLoad"};
-    pd.bindGroupLayouts = layouts;
-    pd.label = "load";
-    ComputePipeline* load = d.createComputePipeline(pd);
-    Buffer* out = d.createBuffer({kThreads * 4, kBufStorage, "load-out"});
-    ASSERT_TRUE(mod && load && out);
-    std::vector<Buffer*> uniforms;
+    ShaderModule* mod = nullptr;
+    ComputePipeline* load = nullptr;
+    std::vector<Buffer*> buffers;
     std::vector<BindGroup*> groups;
-    auto groupFor = [&](uint32_t n) {
+    BindGroup* longWork = nullptr;
+    BindGroup* after = nullptr;
+    uint64_t each = 0;   // ns of one load
+    uint32_t count = 0;  // loads in the long command buffer: over 5.5 s
+
+    BindGroup* groupFor(uint32_t n, Buffer* out) {
         const uint32_t u[4] = {n, 0, 0, 0};
-        Buffer* ub = d.createBuffer({16, kBufUniform | kBufCopyDst, "load-n"});
-        d.writeBuffer(ub, 0, u, sizeof u);
+        Buffer* ub = d->createBuffer({16, kBufUniform | kBufCopyDst, "load-n"});
+        d->writeBuffer(ub, 0, u, sizeof u);
+        buffers.push_back(ub);
         const BindGroupEntry e[] = {bindBuffer(0, ub), bindBuffer(1, out)};
-        uniforms.push_back(ub);
-        groups.push_back(d.createBindGroup({layouts[0], e, "load"}));
+        groups.push_back(d->createBindGroup({layouts[0], e, "load"}));
         return groups.back();
-    };
-    auto compute = [&](CommandEncoder* enc, BindGroup* g) {
+    }
+    void compute(CommandEncoder* enc, BindGroup* g) {
         BindGroup* gs[] = {g};
         ComputePass* c = enc->beginComputePass({gs, "load"});
         c->setPipeline(load);
         c->setBindGroup(0, g);
         c->dispatch(kThreads / 64);
         c->end();
-    };
-    // One load's GPU time, bracketed alone.
-    auto timeOne = [&](BindGroup* g) {
-        CommandEncoder* enc = d.beginCommands();
+    }
+    uint64_t timeOne(BindGroup* g) {
+        CommandEncoder* enc = d->beginCommands();
         enc->writeTimestamp();
         compute(enc, g);
         enc->writeTimestamp();
-        const SubmitSerial s = d.submit(enc);
-        d.wait(s);
+        const SubmitSerial s = d->submit(enc);
+        d->wait(s);
         uint64_t ts[2] = {};
-        EXPECT_TRUE(d.readTimestamps(s, ts));
+        EXPECT_TRUE(d->readTimestamps(s, ts));
         return ts[1] > ts[0] ? ts[1] - ts[0] : 0;
-    };
-    // A load of about 50 ms: no single dispatch long enough to be a GPU fault of its own.
-    uint32_t n = 1024;
-    uint64_t t = 0;
-    while (n <= kMaxLoad && (t = timeOne(groupFor(n))) < 10'000'000) n *= 2;
-    ASSERT_GE(t, 10'000'000u) << "no load up to " << kMaxLoad << " iterations read 10 ms";
-    n = uint32_t(double(n) * 50e6 / double(t));
-    BindGroup* g = groupFor(n);
-    const uint64_t each = timeOne(g);
-    ASSERT_GT(each, 20'000'000u);
-    const uint32_t count = std::min<uint32_t>(uint32_t(5.5e9 / double(each)) + 1, 200);
+    }
+    void setUp() {
+        nd = metalDeviceWithTimestamps();
+        if (!nd) GTEST_SKIP() << "Metal only, with timestamps";
+        d = nd->dev.get();
+        for (uint32_t g = 0; g < sh::timing().groups.size(); ++g)
+            layouts.push_back(createBindGroupLayout(*d, sh::timing(), g));
+        mod = createShaderModule(*d, sh::timing());
+        ComputePipelineDesc pd;
+        pd.compute = {mod, "csLoad"};
+        pd.bindGroupLayouts = layouts;
+        pd.label = "load";
+        load = d->createComputePipeline(pd);
+        Buffer* out = d->createBuffer({kThreads * 4, kBufStorage, "long-out"});
+        Buffer* side = d->createBuffer({kThreads * 4, kBufStorage, "after-out"});
+        buffers.insert(buffers.end(), {out, side});
+        ASSERT_TRUE(mod && load && out && side);
+        uint32_t n = 1024;
+        uint64_t t = 0;
+        while (n <= kMaxLoad && (t = timeOne(groupFor(n, out))) < 10'000'000) n *= 2;
+        ASSERT_GE(t, 10'000'000u) << "no load up to " << kMaxLoad << " iterations read 10 ms";
+        n = uint32_t(double(n) * 50e6 / double(t));
+        longWork = groupFor(n, out);
+        after = groupFor(n, side);
+        each = timeOne(longWork);
+        ASSERT_GT(each, 20'000'000u);
+        count = std::min<uint32_t>(uint32_t(5.5e9 / double(each)) + 1, 200);
+        ASSERT_EQ(d->errorCount(), 0u);
+    }
+    ~LongLoad() {
+        if (!d) return;
+        for (BindGroup* x : groups) d->destroy(x);
+        for (Buffer* x : buffers) d->destroy(x);
+        if (load) d->destroy(load);
+        if (mod) d->destroy(mod);
+        for (BindGroupLayout* x : layouts) d->destroy(x);
+    }
+    bool gpuError() const {
+        return std::any_of(nd->messages.begin(), nd->messages.end(),
+                           [](const std::string& m) { return m.find("metal command buffer") != std::string::npos; });
+    }
+    void record(const std::string& name, const std::string& key, const std::string& value) {
+        recordObservation("gpu-hang." + name + "." + key, value);
+        std::printf("gpu-hang %s: %s = %s\n", name.c_str(), key.c_str(), value.c_str());
+    }
+    void recordRun(const std::string& name, double longStart, double longEnd, double nextStart) {
+        record(name, "machine", d->caps().adapter);
+        record(name, "os", d->caps().driverVersion);
+        record(name, "loads", std::to_string(count) + " of " + std::to_string(double(each) / 1e6) + " ms");
+        record(name, "long-command-buffer-s", std::to_string(longEnd - longStart));
+        record(name, "release-s", nextStart > 0 && longStart > 0 ? std::to_string(nextStart - longStart) : "unknown");
+        for (const std::string& m : nd->messages) std::printf("  %s\n", m.c_str());
+    }
+};
+#endif
+
+// Within a submission: [timestamp 0, the long work, timestamp 1, work after it, timestamp 2]. Timestamp 1 is refused,
+// timestamp 0 is not.
+TEST(GpuHang, ATimestampWhoseQueuedWaitTimedOutIsRefused) {
+    if (!hangTestsOn()) GTEST_SKIP() << "on demand: PALLADION_GPU_HANG_TESTS=1";
+#ifdef __APPLE__
+    LongLoad L;
+    L.setUp();
+    if (::testing::Test::IsSkipped() || ::testing::Test::HasFatalFailure()) return;
+    Device& d = *L.d;
     CommandEncoder* enc = d.beginCommands();
     ASSERT_EQ(enc->writeTimestamp(), 0u);
-    for (uint32_t i = 0; i < count; ++i) compute(enc, g);
+    for (uint32_t i = 0; i < L.count; ++i) L.compute(enc, L.longWork);
     ASSERT_EQ(enc->writeTimestamp(), 1u);
-    compute(enc, g);
+    L.compute(enc, L.after);
     ASSERT_EQ(enc->writeTimestamp(), 2u);
-    const uint32_t errorsBefore = d.errorCount();
-    const auto t0 = std::chrono::steady_clock::now();
     const SubmitSerial s = d.submit(enc);
     d.wait(s);
-    const double cpu = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    const size_t before = nd->messages.size();
     std::array<uint64_t, 3> ts{};
     const bool read = d.readTimestamps(s, ts);
-    const std::vector<std::pair<double, double>> pieces = metal_hooks::pieceTimes(d, s);
+    const std::vector<std::pair<double, double>> p = metal_hooks::pieceTimes(d, s);
     const uint32_t errors = d.errorCount();
-    const bool gpuError = std::any_of(nd->messages.begin(), nd->messages.end(), [](const std::string& m) {
-        return m.find("metal command buffer") != std::string::npos;
-    });
-    std::string release = "unknown";
-    if (pieces.size() == 4 && pieces[1].first > 0 && pieces[2].first > 0)
-        release = std::to_string(pieces[2].first - pieces[1].first);
-    const std::string longPiece =
-        pieces.size() == 4 ? std::to_string(pieces[1].second - pieces[1].first) : std::string("unknown");
-    recordObservation("gpu-hang.machine", d.caps().adapter);
-    recordObservation("gpu-hang.os", d.caps().driverVersion);
-    recordObservation("gpu-hang.release-s", release);
-    recordObservation("gpu-hang.long-command-buffer-s", longPiece);
-    std::printf("gpu-hang: %s, %s: %u loads of %.1f ms; the long command buffer ran %s s, the next started %s s after "
-                "it did; submitted to waited %.2f s; read %s, timestamp 1 %llu, %u errors%s\n",
-                d.caps().adapter.c_str(), d.caps().driverVersion.c_str(), count, double(each) / 1e6, longPiece.c_str(),
-                release.c_str(), cpu, read ? "true" : "false", (unsigned long long)ts[1], errors,
-                gpuError ? " (a GPU error)" : "");
-    for (size_t i = before; i < nd->messages.size(); ++i) std::printf("  %s\n", nd->messages[i].c_str());
+    ASSERT_EQ(p.size(), 4u);
+    L.recordRun("within", p[1].first, p[1].second, p[2].first);
     EXPECT_EQ(ts[1], 0u) << "a timestamp whose queued wait timed out was returned as a figure";
     EXPECT_FALSE(read);
-    if (!gpuError) EXPECT_EQ(errors, errorsBefore) << "a refused timestamp counted as an error";
-    for (BindGroup* x : groups) d.destroy(x);
-    for (Buffer* x : uniforms) d.destroy(x);
-    d.destroy(out);
-    d.destroy(load);
-    d.destroy(mod);
-    for (BindGroupLayout* x : layouts) d.destroy(x);
+    if (L.gpuError()) return;
+    EXPECT_LT(p[2].first, p[1].second) << "the work after the timestamp did not start before the long work ended";
+    // Timestamp 2 may be refused too: the work after it starts once its own wait times out, maybe still before the
+    // long work ended, and timestamp 2 is written after that work as well.
+    EXPECT_NE(ts[0], 0u) << "a timestamp whose bracket held was refused";
+    EXPECT_EQ(errors, 0u) << "a refused timestamp counted as an error";
+#else
+    GTEST_SKIP() << "Metal only";
+#endif
+}
+
+// Across submissions: the first ends [timestamp 0, the long work, timestamp 1], the next is [work, timestamps]. The
+// next submission's work starts when the wait after timestamp 1 times out, as the first submission's own last command
+// buffer does (a queue starts its command buffers in commit order), so timestamp 1 is refused by the first's feedback
+// alone.
+TEST(GpuHang, ATimestampWhoseQueuedWaitTimedOutAtTheEndOfItsSubmissionIsRefused) {
+    if (!hangTestsOn()) GTEST_SKIP() << "on demand: PALLADION_GPU_HANG_TESTS=1";
+#ifdef __APPLE__
+    LongLoad L;
+    L.setUp();
+    if (::testing::Test::IsSkipped() || ::testing::Test::HasFatalFailure()) return;
+    Device& d = *L.d;
+    CommandEncoder* enc = d.beginCommands();
+    ASSERT_EQ(enc->writeTimestamp(), 0u);
+    for (uint32_t i = 0; i < L.count; ++i) L.compute(enc, L.longWork);
+    ASSERT_EQ(enc->writeTimestamp(), 1u);
+    const SubmitSerial first = d.submit(enc);
+    enc = d.beginCommands();
+    L.compute(enc, L.after);
+    ASSERT_EQ(enc->writeTimestamp(), 0u);
+    ASSERT_EQ(enc->writeTimestamp(), 1u);
+    const SubmitSerial next = d.submit(enc);
+    d.wait(next);
+    std::array<uint64_t, 2> ts{};
+    const bool read = d.readTimestamps(first, ts);
+    const std::vector<std::pair<double, double>> p = metal_hooks::pieceTimes(d, first);
+    const std::vector<std::pair<double, double>> q = metal_hooks::pieceTimes(d, next);
+    const uint32_t errors = d.errorCount();
+    ASSERT_EQ(p.size(), 3u);
+    ASSERT_EQ(q.size(), 3u);
+    L.recordRun("boundary", p[1].first, p[1].second, q[0].first);
+    L.record("boundary", "own-last-start-s", std::to_string(p[2].first - p[1].first));
+    EXPECT_EQ(ts[1], 0u) << "a timestamp whose queued wait timed out was returned as a figure";
+    EXPECT_FALSE(read);
+    if (L.gpuError()) return;
+    EXPECT_LT(q[0].first, p[1].second) << "the next submission did not start before the long work ended";
+    EXPECT_LT(p[2].first, p[1].second) << "the submission's own last command buffer did not start before the long "
+                                          "work ended";
+    EXPECT_LE(p[2].first, q[0].first) << "the next submission started before the first's last command buffer";
+    EXPECT_NE(ts[0], 0u) << "a timestamp whose bracket held was refused";
+    EXPECT_EQ(errors, 0u) << "a refused timestamp counted as an error";
 #else
     GTEST_SKIP() << "Metal only";
 #endif

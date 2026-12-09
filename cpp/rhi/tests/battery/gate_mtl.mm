@@ -24,10 +24,11 @@ QueueGate::~QueueGate() {
     delete impl_;
 }
 void QueueGate::close() {
+    // Before the wait is queued: Metal's time-out may count from then.
+    if (closedAt_ == std::chrono::steady_clock::time_point{}) closedAt_ = std::chrono::steady_clock::now();
     @autoreleasepool {
         metal::test::waitOnQueue(dev_, impl_->event, ++impl_->value);
     }
-    if (closedAt_ == std::chrono::steady_clock::time_point{}) closedAt_ = std::chrono::steady_clock::now();
 }
 void QueueGate::open() {
     @autoreleasepool {

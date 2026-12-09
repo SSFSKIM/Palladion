@@ -528,8 +528,10 @@ public:
     //   F submissions commit at most the timestamps in flight (<= 768) plus 2 F command buffers not yet completed;
     //     whether such a commit still counts once its object is reused for a later one is not known, and if it does
     //     the validation layer sees at most T + 2 + 768 + 2 F (about 1030 + 2 F at the caps) on the device.
-    // So a caller within both bounds stays at about a quarter of the count that failed, with few submissions in
-    // flight (a frame loop keeps 1 to 3).
+    // So one device within both bounds stays at about a quarter of the count that failed, with few submissions in
+    // flight (a frame loop keeps 1 to 3). Two cases are not measured and not bounded here: several devices in one
+    // process, if the count is per process (16 devices holding 258 each reach about 4100), and F, which nothing caps,
+    // if a pending commit counts once its object is reused.
     // On Metal a queued wait (a command queue's waitForEvent) times out. Apple documents that it does, and that a wait
     // that times out unblocks the work queued after it (MTLEvent's documentation), but not after how long: measured
     // 3.9 to 4.2 s on the mini (an Apple M2 Pro, macOS 27.0), with and without validation. The release reports
@@ -537,6 +539,10 @@ public:
     // that. writeTimestamp's ordering is the one queued wait in the backend. A timestamp whose bracket the time-out
     // broke (the next command buffer started on the GPU before the previous one ended, by their commit feedback) is
     // refused by readTimestamps, never returned.
+    // A submission's last timestamp is checked against the submission's own last command buffer, which holds GPU work
+    // for it: the next submission starts no earlier, assuming a queue starts its command buffers in commit order
+    // (rhi-gpu-hang checks this on the mini). A timestamp whose check needs a GPU time Metal did not report is refused
+    // as well.
     // Measured cost:
     //   whole frame, a pair around each frame (pld-frame-measure --pipelined N --frame-pair, against the same with
     //     --no-timestamps: both arms make the same two submissions around each frame and wait for the second in the

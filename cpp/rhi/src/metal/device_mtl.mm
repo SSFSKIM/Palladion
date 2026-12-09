@@ -74,6 +74,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -796,18 +797,22 @@ public:
             if (broken[i]) out[i] = 0, all = false;
         return all;
     }
-    // Timestamp i ends piece i (submit): its bracket held unless a piece after it started on the GPU before a piece up
-    // to it ended. Pieces with no GPU time are passed over; a start equal to the end before it is in order.
+    // Timestamp i ends piece i (submit): its bracket held if no piece after it started on the GPU before every piece up
+    // to it had ended. Every piece holds GPU work (writeTimestamp's dispatch, the last one's in submit), so a time of 0
+    // is one Metal did not report, and a timestamp that needs it is refused too. A start equal to an end is in order.
     static std::vector<bool> brokenBrackets(std::span<const std::pair<double, double>> pieces) {
         const size_t n = pieces.size();
-        auto timed = [&](size_t i) { return pieces[i].first > 0 && pieces[i].second > 0; };
-        std::vector<double> nextStart(n, 0.0);  // of the first timed piece after i
-        for (size_t i = n - 1; i-- > 0;) nextStart[i] = timed(i + 1) ? pieces[i + 1].first : nextStart[i + 1];
+        std::vector<double> laterStart(n, 0.0);  // the earliest start of a piece after i (0: one is unknown)
+        double least = std::numeric_limits<double>::infinity();
+        for (size_t j = n; j-- > 1;) {
+            least = pieces[j].first > 0 && least > 0 ? std::min(least, pieces[j].first) : 0.0;
+            laterStart[j - 1] = least;
+        }
         std::vector<bool> broken(n - 1, false);
-        double endSoFar = 0;
+        double endSoFar = 0;  // the latest end of a piece up to i (-1: one is unknown)
         for (size_t i = 0; i + 1 < n; ++i) {
-            if (timed(i)) endSoFar = std::max(endSoFar, pieces[i].second);
-            broken[i] = endSoFar > 0 && nextStart[i] > 0 && nextStart[i] < endSoFar;
+            endSoFar = pieces[i].second > 0 && endSoFar >= 0 ? std::max(endSoFar, pieces[i].second) : -1.0;
+            broken[i] = endSoFar < 0 || laterStart[i] <= 0 || laterStart[i] < endSoFar;
         }
         return broken;
     }
@@ -1461,6 +1466,15 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
     if (e->rules.active()) {
         errors.report("submit with pass '%s' still open", e->rules.label());
         e->closePass();
+    }
+    if (!e->ended.empty()) {
+        // The last command buffer of a submission with timestamps gets GPU work of its own, so its commit feedback
+        // carries GPU times: readTimestamps checks the last timestamp against its start (the header comment).
+        id<MTL4ComputeCommandEncoder> ce = [e->cmd computeCommandEncoder];
+        ce.label = @"rhi timestamp tail";
+        [ce setComputePipelineState:tsWait];
+        [ce dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+        [ce endEncoding];
     }
     [e->cmd endCommandBuffer];
     const SubmitSerial serial = ++lastSerial;

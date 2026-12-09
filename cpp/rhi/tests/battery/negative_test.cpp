@@ -311,7 +311,9 @@ TEST_F(Rules, AnAllocationTheDeviceCannotBackIsRefused) {
 TEST_F(Rules, TimestampsInFlightAreBounded) {
     if (!d->caps().timestamps) GTEST_SKIP() << "no timestamps on this device";
     const uint32_t cap = d->caps().maxTimestampsPerSubmission, bound = d->caps().maxTimestampsInFlight;
-    ASSERT_TRUE(cap && bound >= cap && bound % cap == 0) << cap << " a submission, " << bound << " in flight";
+    const bool metal = d->caps().backend == Backend::Metal;  // the bounds rhi.h binds (Caps)
+    ASSERT_EQ(cap, metal ? 256u : 4096u);
+    ASSERT_EQ(bound, metal ? 768u : 4096u);
     auto capped = [&] {
         CommandEncoder* enc = d->beginCommands();
         for (uint32_t i = 0; i < cap; ++i) EXPECT_EQ(enc->writeTimestamp(), i);
