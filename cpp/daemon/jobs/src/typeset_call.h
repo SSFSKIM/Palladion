@@ -63,8 +63,8 @@ struct TypesetRewrite {
 /// twice; then no result changes (a result built before the refusal may leave its resources in
 /// the build, unreferenced). Touches no other node's result and makes no library call, so
 /// typeset_calls() does not count it. The replaced results' resources stay in the build
-/// unreferenced: finish() merges equal resources by hash but keeps every one, so a package with
-/// no re-set text bakes the bytes it always did.
+/// unreferenced; what finish() does with an unreferenced resource is its own rule
+/// (palladion/ir/build.h). A package with no re-set text bakes the bytes it always did.
 bool rewrite_typeset_results(ir::PackageBuild& build, std::span<const TypesetRewrite> rewrites,
                              ir::Diagnostics& diagnostics);
 
