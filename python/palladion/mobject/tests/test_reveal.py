@@ -35,3 +35,14 @@ def test_the_proportion_may_be_an_expression_of_progress() -> None:
 def test_a_handle_with_no_path_refuses_and_names_why(handle) -> None:
     with pytest.raises(NotImplementedError, match="visible range"):
         handle()._reveal(None, lambda p: p)
+
+
+def test_a_path_measured_by_arc_length_refuses_and_names_the_mode() -> None:
+    """Manim reveals by proportion of curves: on segments of lengths 1 and 3, half of the
+    reveal ends at x = 1, where arc length would end at x = 2."""
+    from palladion.ir import schema_fb as fb
+
+    path = VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0), (4, 0, 0)])
+    path.node.trim_mode = fb.TrimMode.ArcLength
+    with pytest.raises(NotImplementedError, match="ArcLength"):
+        path._reveal(None, lambda p: p)

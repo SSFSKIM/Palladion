@@ -308,6 +308,10 @@ class VMobject(VectorFamily, Mobject):
         ends given."""
         from palladion.timeline.animation import Change
 
+        if self.node.trim_mode == fb.TrimMode.ArcLength:
+            raise NotImplementedError(f"a reveal of {self!r}, whose trim is measured in ArcLength mode: Manim reveals a "
+                                      "path by its proportion of curves, which that trim does not measure; reveal it "
+                                      "with the node's trim in Proportion mode, or animate trim_start and trim_end")
         ends = (("trim_start", start), ("trim_end", end))
         return [Change(self.node, prop, lambda p, cur, f=f: (f(p),)) for prop, f in ends if f is not None]
 
