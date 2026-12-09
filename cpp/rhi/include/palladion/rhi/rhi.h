@@ -543,10 +543,12 @@ public:
     // submissions committed before its own was seen to complete, with timestamps or without, each by the GPU start in
     // its commit feedback. A submission's last timestamp is checked like any other: with nothing committed after the
     // submission it is good once the submission's own feedback is in; with a submission committed after it, that
-    // submission's start counts, timestamps or none. When a submission's last timestamp was written within 2 s of its
-    // first commit, no queued wait of its can have timed out by then (none was seen to release before 3.9 s), so no
-    // later submission is needed for the check; past that, readTimestamps reports the entries kTimestampNotYet until
-    // those submissions have completed. A timestamp whose check needs a GPU time Metal did not report is refused.
+    // submission's start counts, timestamps or none. When the GPU completed a submission's last timestamp within 2 s
+    // of the submission's first commit (by the end time in its commit feedback), every queued wait of the submission
+    // was released by its signal before any can have timed out, so no later submission is needed for the check; past
+    // that, readTimestamps reports the entries kTimestampNotYet until those submissions have completed. The 2 s is
+    // about half the shortest release measured (3.9 s, the mini), and the on-demand rhi-gpu-hang job checks that a
+    // queued wait still holds at 3 s; that premise is measured on the mini only (an Apple M2 Pro, macOS 27.0). A timestamp whose check needs a GPU time Metal did not report is refused.
     // Measured cost:
     //   whole frame, a pair around each frame (pld-frame-measure --pipelined N --frame-pair, against the same with
     //     --no-timestamps: both arms make the same two submissions around each frame and wait for the second in the

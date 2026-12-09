@@ -10,5 +10,6 @@ double committedAt(Device& d, SubmitSerial s) { return metal::test::committedAt(
 bool setPieceTimes(Device& d, SubmitSerial s, std::span<const std::pair<double, double>> t, bool arrived) {
     return metal::test::setPieceTimes(d, s, t, arrived);
 }
+double queuedWaitHolds() { return metal::test::queuedWaitHolds(); }
 
 }  // namespace battery::metal_hooks

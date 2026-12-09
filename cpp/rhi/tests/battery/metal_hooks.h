@@ -16,5 +16,6 @@ size_t commandBuffersHeld(Device&);
 std::vector<std::pair<double, double>> pieceTimes(Device&, SubmitSerial);
 double committedAt(Device&, SubmitSerial);
 bool setPieceTimes(Device&, SubmitSerial, std::span<const std::pair<double, double>>, bool arrived = true);
+double queuedWaitHolds();
 
 }  // namespace battery::metal_hooks

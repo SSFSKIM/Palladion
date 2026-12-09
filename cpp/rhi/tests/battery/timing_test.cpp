@@ -27,6 +27,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <thread>
 #include <vector>
 
 namespace battery {
@@ -751,6 +752,46 @@ TEST(GpuHang, ATimestampWhoseQueuedWaitTimedOutAtTheEndOfItsSubmissionIsRefused)
     EXPECT_LT(q[0].first, p[1].second) << "the next submission did not start before the long work ended";
     EXPECT_NE(ts[0], 0u) << "a timestamp whose bracket held was refused";
     EXPECT_EQ(errors, 0u) << "a refused timestamp counted as an error";
+#else
+    GTEST_SKIP() << "Metal only";
+#endif
+}
+
+
+// The premise of the bracket check's margin (rhi.h at writeTimestamp): a queued wait whose event is not signalled has
+// not released at 1.5 times that margin after it was queued (3 s at 2 s), so raising the margin toward what Metal
+// holds fails here. The work behind the wait is a clear, so the GPU is idle meanwhile; run again whenever the chain's
+// code or the host's OS changes, since the release time is one measured fact about one machine and OS.
+TEST(GpuHang, AQueuedWaitStillHoldsPastTheBracketChecksMargin) {
+    if (!hangTestsOn()) GTEST_SKIP() << "on demand: PALLADION_GPU_HANG_TESTS=1";
+#ifdef __APPLE__
+    std::unique_ptr<NegativeDevice> nd = metalDeviceWithTimestamps();
+    if (!nd) GTEST_SKIP() << "Metal only, with timestamps";
+    Device& d = *nd->dev;
+    const std::chrono::duration<double> hold(1.5 * metal_hooks::queuedWaitHolds());
+    ASSERT_GT(hold.count(), 0.0);
+    Buffer* b = d.createBuffer({256, kBufStorage, "behind-the-wait"});
+    ASSERT_TRUE(b);
+    bool held = false;
+    {
+        QueueGate gate(d, std::chrono::duration_cast<std::chrono::milliseconds>(hold) + std::chrono::seconds(1));
+        const auto queued = std::chrono::steady_clock::now();
+        gate.close();
+        CommandEncoder* enc = d.beginCommands();
+        enc->clearBuffer(b, 0, 256);
+        const SubmitSerial s = d.submit(enc);
+        std::this_thread::sleep_until(queued + std::chrono::duration_cast<std::chrono::steady_clock::duration>(hold));
+        held = !d.completed(s);
+        gate.open();
+        d.wait(s);
+    }
+    recordObservation("gpu-hang.margin.held-at-s", std::to_string(hold.count()) + (held ? " held" : " released"));
+    std::printf("gpu-hang margin: a queued wait %s at %.2f s (%s, %s)\n", held ? "held" : "released", hold.count(),
+                d.caps().adapter.c_str(), d.caps().driverVersion.c_str());
+    EXPECT_TRUE(held) << "a queued wait released within " << hold.count()
+                      << " s: the bracket check's margin (kQueuedWaitHolds) no longer holds on this machine";
+    EXPECT_EQ(d.errorCount(), 0u);
+    d.destroy(b);
 #else
     GTEST_SKIP() << "Metal only";
 #endif

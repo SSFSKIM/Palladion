@@ -32,4 +32,8 @@ std::vector<std::pair<double, double>> pieceTimes(Device&, SubmitSerial);
 double committedAt(Device&, SubmitSerial);
 bool setPieceTimes(Device&, SubmitSerial, std::span<const std::pair<double, double>>, bool arrived = true);
 
+// The time (seconds) settleBrackets takes no queued wait to time out within, counted from a submission's first commit
+// (kQueuedWaitHolds): the rhi-gpu-hang job holds a wait past 1.5 times it, so raising it past what Metal holds fails.
+double queuedWaitHolds();
+
 }  // namespace palladion::rhi::metal::test

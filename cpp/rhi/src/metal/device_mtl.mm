@@ -115,7 +115,8 @@ constexpr uint32_t kHeapEntries = 256;
 constexpr uint32_t kTimestampsPerSubmission = 256;
 constexpr uint32_t kTimestampsInFlight = (kTimestampHeaps - 1) * kHeapEntries;  // 768
 // No queued wait times out sooner than this after it is queued (seconds): the shortest release measured is 3.9 s
-// (rhi.h at writeTimestamp). settleBrackets rests on it.
+// (rhi.h at writeTimestamp). settleBrackets rests on it, and the rhi-gpu-hang job checks a wait still holds at 1.5
+// times it (test_hooks.h queuedWaitHolds).
 constexpr double kQueuedWaitHolds = 2.0;
 
 // Host time in seconds, the clock of Metal's GPU start and end times (MTL4CommitFeedback).
@@ -2235,6 +2236,8 @@ double committedAt(Device& d, SubmitSerial s) {
     auto p = m.feedback->tracked.find(s);
     return p == m.feedback->tracked.end() ? 0.0 : p->second.committedAt;
 }
+
+double queuedWaitHolds() { return detail::kQueuedWaitHolds; }
 
 bool setPieceTimes(Device& d, SubmitSerial s, std::span<const std::pair<double, double>> times, bool arrived) {
     auto& m = static_cast<detail::MtlDev&>(d);

@@ -51,10 +51,13 @@ timeout = 90
 # rhi-battery, whose script unsets the variable and excludes them): a command
 # buffer kept busy past Metal's release of a queued wait (about 4 s), with a
 # timestamp after it, inside a submission and at its end, which readTimestamps
-# must refuse without counting an error (rhi.h at writeTimestamp). Each
-# busies the GPU for over 5 s, so they run on the mini only, in a slot C1
-# gives. Without validation; the manifest's gpu-hang.* lines record the
-# machine, the OS build and the release measured.
+# must refuse without counting an error (rhi.h at writeTimestamp), and a
+# queued wait that still holds at 1.5 times the bracket check's margin
+# (kQueuedWaitHolds), the premise that margin rests on. The first two busy the
+# GPU for over 5 s each, so they run on the mini only, in a slot C1 gives; run
+# again on any change to the timestamp chain and on an OS change on the mini.
+# Without validation; the manifest's gpu-hang.* lines record the machine, the
+# OS build and the release measured.
 name = "rhi-gpu-hang"
 hosts = ["mac"]
 needs = ["build"]
