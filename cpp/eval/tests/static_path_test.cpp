@@ -203,6 +203,27 @@ TEST(StaticPath, LiveReadsOfMovingAndStillNodes) {
   same_as_reference("live-reads", *built);
 }
 
+TEST(StaticPath, ARevealedPlotReusesItsSamplingOnceHeld) {
+  // A plot revealed through its parameter range by a tracker, then at rest: its
+  // geometry step varies while the tracker moves and reuses its sampling (by the
+  // values it read, scene_impl.h LastSampling) once it holds; under a parent that
+  // steps its scale, a new tolerance exponent.
+  Package s;
+  Spans span{s, {}};
+  const auto r = tracker(s);
+  s.base(r, P::Value, constant({0, 0}));
+  s.tween(r, P::Value, span(5, 15), from_current(), constant({1, 0}));
+  const auto parent = s.group();
+  s.tween(parent, P::Scale, span(28, 0), constant({1, 1, 1}), constant({3, 3, 1}));
+  const E t = s.b.param(0);
+  const E reach = read(s, r, C::Property, 0, P::Value);
+  s.curve(parent, t * reach * 2.0, sin(t * reach * 6.0), 0, 1);
+  span.finish(40);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  same_as_reference("revealed-plot", *built);
+}
+
 TEST(StaticPath, CapturedReadsAndProgressClips) {
   Package s;
   Spans span{s, {}};
