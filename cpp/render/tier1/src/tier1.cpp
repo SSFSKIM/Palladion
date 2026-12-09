@@ -737,7 +737,7 @@ struct Tier1Pass::Impl {
 
   // Records step `step` of the tile variant, band by band (tile_mtl.mm).
   template <class SceneGroup>
-  void record_tile(CommandEncoder& enc, Slot& S, const Prepared& p, uint32_t step, SceneGroup& scene_group);
+  void record_tile(CommandEncoder& enc, Slot& S, const Prepared& p, uint32_t step, SceneGroup& scene_group, PassTimer* timer);
 
   // A buffer of at least `size` bytes, replaced (the old one released once its submissions complete).
   void ensure(Buffer*& b, uint64_t size, uint32_t usage, const char* label) {
@@ -749,7 +749,8 @@ struct Tier1Pass::Impl {
 };
 
 template <class SceneGroup>
-void Tier1Pass::Impl::record_tile(CommandEncoder& enc, Slot& S, const Prepared& p, uint32_t step, SceneGroup& scene_group) {
+void Tier1Pass::Impl::record_tile(CommandEncoder& enc, Slot& S, const Prepared& p, uint32_t step, SceneGroup& scene_group,
+                                  PassTimer* timer) {
   enc.clearBuffer(resolve_counters, 0, 16);
   BindGroup* depth_group = nullptr;
   {
@@ -789,7 +790,9 @@ void Tier1Pass::Impl::record_tile(CommandEncoder& enc, Slot& S, const Prepared& 
     t.depth = tile_resolved_depth;
     t.y0 = y0;
     t.y1 = y1;
+    if (timer) timer->begin(enc, Phase::Tile);
     tile_pass->record(enc, p, step, t);
+    if (timer) timer->end(enc, Phase::Tile);
     enc.copyBufferToBuffer(stripes, 0, S.readback, S.rb.words.size() * 4, stripe_bytes);
     for (uint32_t k = 0; k < detail::kTileStripes; ++k) {
       S.rb.words.insert(S.rb.words.end(), {Readback::Nodes, Readback::RefusedLo, Readback::RefusedHi});
@@ -798,6 +801,7 @@ void Tier1Pass::Impl::record_tile(CommandEncoder& enc, Slot& S, const Prepared& 
     // Sample 0 of the band's depth into Y10 before the next band's pass resolves its own over it.
     BindGroup* scene = scene_group(b, tile_depth_layouts[0]);
     BindGroup* groups[] = {scene, depth_group};
+    if (timer) timer->begin(enc, Phase::TileDepth);
     ComputePass* c = enc.beginComputePass({groups, "tier1.tile.depth"});
     if (!c) throw std::runtime_error("Tier1Pass: the tile depth pass was refused");
     c->setPipeline(tile_depth);
@@ -805,6 +809,7 @@ void Tier1Pass::Impl::record_tile(CommandEncoder& enc, Slot& S, const Prepared& 
     c->setBindGroup(1, depth_group);
     c->dispatch((width + 7) / 8, (y1 - y0 + 7) / 8, 1);
     c->end();
+    if (timer) timer->end(enc, Phase::TileDepth);
   }
   enc.copyBufferToBuffer(resolve_counters, 0, S.readback, S.rb.words.size() * 4, 12);
   S.rb.words.push_back(Readback::Unresolved);
@@ -819,6 +824,7 @@ Tier1Pass::~Tier1Pass() = default;
 
 const Resolved3D& Tier1Pass::y10() const { return impl_->y10; }
 uint32_t Tier1Pass::bands() const { return impl_->bands; }
+expr::PrepassStats Tier1Pass::prepass_stats() const { return impl_->prepass ? impl_->prepass->stats() : expr::PrepassStats{}; }
 uint64_t Tier1Pass::node_capacity() const { return impl_->node_cap; }
 uint64_t Tier1Pass::store_capacity() const { return impl_->store_cap; }
 uint64_t Tier1Pass::device_bytes() const {
@@ -1056,7 +1062,7 @@ void Tier1Pass::begin(uint32_t s, const Prepared& p) {
   S.rb.words.clear();
 }
 
-const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepared& p, uint32_t step) {
+const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepared& p, uint32_t step, PassTimer* timer) {
   Impl& I = *impl_;
   Impl::Slot& S = I.slot.at(s);
   const uint32_t bands = S.bands;
@@ -1072,7 +1078,7 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
     return g;
   };
   if (I.tile) {
-    I.record_tile(enc, S, p, step, scene_group);
+    I.record_tile(enc, S, p, step, scene_group, timer);
     return I.y10;
   }
   BindGroup* scene0 = scene_group(0, I.opaque_layouts[0]);
@@ -1091,10 +1097,12 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
     rp.vertexBuffers = p.vertex_buffers;
     rp.indexBuffers = p.index_buffers;
     rp.label = "tier1.opaque";
+    if (timer) timer->begin(enc, Phase::Opaque);
     RenderPass* pass = enc.beginRenderPass(rp);
     if (!pass) throw std::runtime_error("Tier1Pass: the opaque pass was refused");
     detail::draw_list(*pass, p, step, p.opaque, I.opaque, groups);
     pass->end();
+    if (timer) timer->end(enc, Phase::Opaque);
   }
 
   enc.clearBuffer(I.heads, 0, uint64_t(I.width) * I.height * 4);
@@ -1146,6 +1154,7 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
       rp.indexBuffers = p.index_buffers;
       rp.label = "tier1.abuf_px_cs.build";
       rp.raceFreeBuffers = {&I.nodes, 1};  // race-free (rhi.h): a fragment writes only its own atomically indexed node; none is read here
+      if (timer) timer->begin(enc, Phase::Build);
       RenderPass* pass = enc.beginRenderPass(rp);
       if (!pass) throw std::runtime_error("Tier1Pass: the build pass was refused");
       pass->setScissor(0, y0, I.width, y1 - y0);
@@ -1159,11 +1168,13 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
         for (const Prepared::Card& c : p.cards) pass->draw(6 * c.glyphs, 1, 6 * c.first_glyph, 0);
       }
       pass->end();
+      if (timer) timer->end(enc, Phase::Build);
       enc.copyBufferToBuffer(I.build_counter, 0, S.readback, S.rb.words.size() * 4, 12);
       S.rb.words.insert(S.rb.words.end(), {Impl::Readback::Nodes, Impl::Readback::RefusedLo, Impl::Readback::RefusedHi});
     }
     BindGroup* scene = scene_group(b, I.resolve_layouts[0]);
     BindGroup* groups[] = {scene, resolve_group};
+    if (timer) timer->begin(enc, Phase::Resolve);
     ComputePass* c = enc.beginComputePass({groups, "tier1.abuf_px_cs.resolve"});
     if (!c) throw std::runtime_error("Tier1Pass: the resolve pass was refused");
     c->setPipeline(I.resolve);
@@ -1171,6 +1182,7 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
     c->setBindGroup(1, resolve_group);
     c->dispatch((I.width + 7) / 8, y1 - y0, 1);
     c->end();
+    if (timer) timer->end(enc, Phase::Resolve);
   }
   enc.copyBufferToBuffer(I.resolve_counters, 0, S.readback, S.rb.words.size() * 4, 12);
   S.rb.words.push_back(Impl::Readback::Unresolved);

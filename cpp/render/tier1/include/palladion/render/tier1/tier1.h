@@ -152,6 +152,19 @@ struct Usage {
   bool overflow = false;              // a pool was too small: the frame is not exact and is recorded again
 };
 
+// The passes of a 3D step, for the frame's per-pass GPU times (frame.h, FrameOptions::passes).
+// abuf_px_cs records Opaque, then per band Build and Resolve; tile records per band Tile (the opaque
+// geometry, the lists and their resolve in tile memory) and TileDepth.
+enum class Phase : std::uint8_t { Opaque, Build, Resolve, Tile, TileDepth };
+// Called by record around each of those passes, on the recording thread, with the step's encoder
+// and no pass open: begin before the pass, end after it. It may write timestamps and nothing else.
+class PassTimer {
+ public:
+  virtual ~PassTimer() = default;
+  virtual void begin(rhi::CommandEncoder&, Phase) = 0;
+  virtual void end(rhi::CommandEncoder&, Phase) = 0;
+};
+
 class Tier1Pass {
  public:
   // Pipelines for `device` and targets for `width` x `height` (the preset's output); `slots` frames
@@ -201,8 +214,10 @@ class Tier1Pass {
   // before recording it again after an overflow).
   void begin(std::uint32_t slot, const Prepared&);
   // Records step `step` (< steps_3d) into the open encoder; returns Y10, which holds that step until
-  // the next record. Writes the step's pool counters into the slot's readback.
-  const Resolved3D& record(rhi::CommandEncoder&, std::uint32_t slot, const Prepared&, std::uint32_t step);
+  // the next record. Writes the step's pool counters into the slot's readback. `timer`, when given,
+  // is called around each pass of the step (Phase).
+  const Resolved3D& record(rhi::CommandEncoder&, std::uint32_t slot, const Prepared&, std::uint32_t step,
+                           PassTimer* timer = nullptr);
   // After the frame's last submission completed: what it asked of the pools. On an overflow the
   // pools grow (or the A-buffer build splits into more horizontal bands) for the next record, and
   // the capacities carry over to later frames. Throws Refused: TIER1_POOL_EXHAUSTED when the frame
@@ -210,6 +225,11 @@ class Tier1Pass {
   // longer than the resolve walks (4096 fragments). Throws std::runtime_error when the device refuses
   // the counters' readback (a failed submission, rhi.h's mapRead).
   Usage check(std::uint32_t slot);
+
+  // The expression pre-pass's counters since the pass was made (all zero until a frame with a
+  // KernelGeometry draw made the pre-pass): a frame's evaluations by each evaluator are their change
+  // across its prepass() calls.
+  expr::PrepassStats prepass_stats() const;
 
   const Resolved3D& y10() const;
   std::uint32_t bands() const;
