@@ -778,7 +778,37 @@ void SceneEvaluator::Impl::make_captures(const TrackEval& tr, const ClipEval& c)
   });
 }
 
+std::shared_ptr<const EvaluatedPath> SceneEvaluator::Impl::fixed_warp(const TrackEval& tr, const ClipEval& c) const {
+  // C3 AD8's constant-input realization: a map that is the same over the clip
+  // (ClipEval::warp_fixed) is realized once, not at every shutter step. It is exact, not
+  // an approximation: a step's points are the map applied to the start points and frame
+  // the clip captured once, and such a map reads nothing that differs between steps (not
+  // its progress, time or a live read; a captured read is taken once at the clip's start,
+  // a runtime input is one value for this evaluator), so every step computes the same
+  // operations on the same numbers, bit for bit. The memo is this evaluator's, which has
+  // one set of runtime inputs.
+  //
+  // From the captures alone: no state of the scene at the clip's end is evaluated, since
+  // the map reads nothing live there. A computation that already holds an instant's
+  // shared state (a capture running this node's geometry) can therefore take it without
+  // asking for another instant's state, which could drop the one it holds.
+  const ClipMemo& captures = captures_of(tr, c);
+  std::call_once(c.memo->fixed_once, [&] {
+    // The map reads only its captures, each by its place in the package's reads: a table
+    // that reaches the last of them holds their values while the map runs, and a clip that
+    // captures nothing needs none. Not one value per read of the package, for every clip.
+    const std::vector<std::uint32_t>& captured = captured_reads(tr, c);
+    std::vector<double> reads(captured.empty() ? 0 : std::size_t(*std::max_element(captured.begin(), captured.end())) + 1);
+    c.memo->warp_fixed = warp(*this, tr, c, captures, 1.0, c.end, reads);
+  });
+  return c.memo->warp_fixed;
+}
+
 void SceneEvaluator::Impl::make_warp_end(const TrackEval& tr, const ClipEval& c) const {
+  if (c.warp_fixed) {  // the same path while the clip runs and while it holds
+    c.memo->warp_end = fixed_warp(tr, c);
+    return;
+  }
   // The map at progress 1, its live reads taken in state 1 at the clip's end.
   const ClipMemo& captures = captures_of(tr, c);
   in_state(tr, c, Memo::Kind::End, true, [&](EvaluatedScene& sc, const Activation&) {
@@ -796,6 +826,7 @@ const std::vector<std::uint32_t>& SceneEvaluator::Impl::captured_reads(const Tra
 
 std::shared_ptr<const EvaluatedPath> SceneEvaluator::Impl::warp_at(const TrackEval& tr, const ClipEval& c,
                                                                    std::int64_t t, EvaluatedScene& scene) const {
+  if (c.warp_fixed) return fixed_warp(tr, c);
   const ClipMemo& memo = captures_of(tr, c);
   take_in_force(tr, &c, scene);
   return warp(*this, tr, c, memo, double(t - c.start) / double(c.end - c.start), t, scene.reads);

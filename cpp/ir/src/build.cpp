@@ -6,6 +6,7 @@
 #include <numeric>
 
 #include "palladion/eval/bake.h"
+#include "palladion/eval/morph_bake.h"
 #include "palladion/eval/resources.h"
 #include "palladion/eval/time.h"
 #include "palladion/eval/timing.h"
@@ -123,7 +124,8 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
     const schema::Baked* baked = pkg.baked();
     if (count(pkg.entities()) ||
         (baked && (count(baked->solved()) || count(baked->resolved_from()) || count(baked->tracks()) ||
-                   count(baked->typeset()) || count(baked->layout()) || count(baked->layout_travel())))) {
+                   count(baked->typeset()) || count(baked->layout()) || count(baked->layout_travel()) ||
+                   count(baked->morphs())))) {
       invalid(diagnostics, "the wire carries baked results or an entity table, which only the build writes (FD4)");
       return std::nullopt;
     }
@@ -169,7 +171,7 @@ std::uint32_t PackageBuild::add_resource(std::vector<std::uint8_t> bytes) {
   return std::uint32_t(resources_.size() - 1);
 }
 
-std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
+std::optional<BuiltPackage> PackageBuild::closed_so_far(Diagnostics& diagnostics) {
   // Resources: keep the referenced ones (a stage may have replaced what referred to
   // one), hash, sort by hash, merge equal ones, and rewrite every reference.
   const std::size_t count = resources_.size();
@@ -200,26 +202,58 @@ std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
     if (kept.empty() || hashes[kept.back()] != hashes[old]) kept.push_back(old);
     remap[old] = static_cast<std::uint32_t>(kept.size() - 1);
   }
-  each_resource_ref(packed_, [&](std::uint32_t& index) { index = remap[index]; });
-  package_.reset(schema::GetScenePackage(packed_.data())->UnPack());
-  package_->resources.clear();
+  // On a copy: the build keeps its package and its resource indices.
+  std::vector<std::uint8_t> ir = packed_;
+  each_resource_ref(ir, [&](std::uint32_t& index) { index = remap[index]; });
+  std::unique_ptr<schema::ScenePackageT> closed(schema::GetScenePackage(ir.data())->UnPack());
+  closed->resources.clear();
   std::vector<std::span<const std::uint8_t>> resources;
   std::vector<Hash> sorted_hashes;
   for (std::uint32_t old : kept) {
     auto entry = std::make_unique<schema::ResourceEntryT>();
     entry->hash = std::make_unique<schema::Hash256>(flatbuffers::span<const std::uint8_t, 32>(hashes[old].bytes));
     entry->size = resources_[old].size();
-    package_->resources.push_back(std::move(entry));
+    closed->resources.push_back(std::move(entry));
     resources.push_back(resources_[old]);
     sorted_hashes.push_back(hashes[old]);
   }
-  stale_ = true;
-  const schema::ScenePackage& packed = view();
+  ir = pack(*closed, ir.size());
   BuiltPackage out;
-  out.ir_hash = canonical_hash(packed);
+  out.ir_hash = canonical_hash(*schema::GetScenePackage(ir.data()));
   out.package_hash = package_hash(out.ir_hash);
-  out.file = serialize_container(packed_, resources, sorted_hashes, kFlagBuilt, out.package_hash);
+  out.file = serialize_container(ir, resources, sorted_hashes, kFlagBuilt, out.package_hash);
   return out;
+}
+
+std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
+  // A Morph draws its bake and nothing else (C3 AD8), and an evaluator takes one without a
+  // bake as not baked yet (the bake stage's own packages hold such), so a package closed
+  // without one would draw nothing and say nothing.
+  const auto& nodes = package_->composition->nodes;
+  std::vector<bool> has_bake(nodes.size(), false);
+  if (package_->baked)
+    for (const auto& m : package_->baked->morphs)
+      if (m && m->node < nodes.size()) has_bake[m->node] = true;
+  std::uint32_t first = 0, missing = 0;
+  for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+    const schema::Path2DT* path = nodes[i]->kind.AsPath2D();
+    if (path && path->source.AsMorph() && !has_bake[i] && missing++ == 0) first = i;
+  }
+  if (missing) {
+    const schema::NodeT& n = *nodes[first];
+    Diagnostic& diag = diagnostics.add(
+        code("PACKAGE_INVALID"),
+        "node " + std::to_string(first) + " is a Morph with no bake" +
+            (missing > 1 ? ", as are " + std::to_string(missing - 1) + " more" : "") +
+            ": no stage of this build wrote one, and the bake stage (ir::bake_stage) bakes every Morph");
+    diag.node_id = n.id;
+    if (n.provenance) {
+      diag.file = n.provenance->file;
+      diag.line = n.provenance->line;
+    }
+    return std::nullopt;
+  }
+  return closed_so_far(diagnostics);
 }
 
 namespace {
@@ -245,7 +279,9 @@ bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
       build.view(), std::uint32_t(build.resource_count()), [&](std::uint32_t i) { return build.resource(i); },
       diagnostics);
   const bool narrations = eval::check_narrations(build.view(), diagnostics);
-  return expressions && tracks && resources && narrations;
+  // Before any bake: a spring's track that reads a morph (C3 AD8; morphs bake after springs).
+  const bool springs = eval::check_springs_before_morphs(build.view(), diagnostics);
+  return expressions && tracks && resources && narrations && springs;
 }
 
 bool solve_stage(PackageBuild& build, Diagnostics& diagnostics) {
@@ -271,7 +307,10 @@ bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics) {
   return true;
 }
 
-bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads) {
+namespace {
+
+/// The stateful domains (bake.h), on the resolved tracks: writes `baked.tracks`.
+bool spring_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads) {
   const schema::ScenePackage& pkg = build.view();
   std::vector<eval::Predecessor> from;
   if (pkg.baked() && pkg.baked()->resolved_from())
@@ -289,6 +328,45 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads)
     tracks.push_back(std::move(t));
   }
   baked(build).tracks = std::move(tracks);
+  return true;
+}
+
+/// The morphs (C3 AD8; morph_bake.h), on the package with the bakes before them: writes
+/// `baked.morphs`.
+bool morph_bakes(PackageBuild& build, Diagnostics& diagnostics) {
+  // Level by level (morph_bake.h): each level's endpoints are sampled on an evaluator of the
+  // package with every earlier level baked.
+  const auto levels = eval::plan_morphs(build.view(), diagnostics);
+  if (!levels) return false;
+  if (!levels->empty()) baked(build).morphs.clear();
+  for (const std::vector<std::uint32_t>& level : *levels) {
+    const auto so_far = build.closed_so_far(diagnostics);
+    if (!so_far) return false;
+    std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
+    if (!package) return false;
+    package->verified = Verify::Full;  // its hashes were computed from these bytes just now
+    auto bakes = eval::bake_morphs(*package, level, diagnostics);
+    if (!bakes) return false;
+    auto& out = baked(build).morphs;
+    for (eval::MorphBaked& b : *bakes) {
+      auto m = std::make_unique<schema::MorphBakeT>();
+      m->node = b.node;
+      m->data = std::make_unique<schema::ResourceRef>(build.add_resource(std::move(b.data)));
+      out.push_back(std::move(m));
+    }
+    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a->node < b->node; });
+  }
+  return true;
+}
+
+}  // namespace
+
+bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads) {
+  // In the order build.h states: each bake evaluates the package with the earlier ones written.
+  if (!spring_bakes(build, diagnostics, threads)) return false;
+
+  if (!morph_bakes(build, diagnostics)) return false;
+
   return true;
 }
 

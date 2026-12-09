@@ -436,9 +436,10 @@ class _Shape(Node):
 
     def warp(self, fn: Callable, *, during, smooth_handles: bool = False, release: bool = False,
              site=None) -> Clip:
-        """Maps every control point over `during` by `fn(p, x, y) -> (x', y')`: p the
-        clip's linear progress, (x, y) the point captured at the clip's start in the
-        coordinates of the node's embedding (C3 AD8). Traced, never stored."""
+        """Maps the node's geometry over `during` by `fn(p, x, y) -> (x', y')`, anchors
+        through the map and handles carried with them (C3 AD8): p the clip's linear
+        progress, (x, y) the point captured at the clip's start in the coordinates of the
+        node's embedding. Traced, never stored."""
         out = trace(fn, 3)
         if len(out) != 2:
             raise ValueError(f"a warp maps a point to 2 components, got {len(out)}")

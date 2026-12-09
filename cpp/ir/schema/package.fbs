@@ -506,14 +506,20 @@ table Spring {
 table ProgressClip { value:ExprRef (id: 0); }
 
 /// A pointwise map of the node's geometry over the clip (C3 AD8), on its Geometry
-/// track: each control point becomes `map`'s two outputs, an expression of Param 0,
-/// the clip's linear progress, and Params 1 and 2, the point's x and y captured at the
-/// clip's start in the coordinates of the node's embedding (the scene's frame, or its
-/// in-world plane), carried back through the node's transform into those coordinates
-/// then. Captured reads are taken at the start; Time, runtime inputs and live reads
-/// are the shutter step's. After the clip the geometry holds the map at progress 1.
-/// `smooth_handles` recomputes handles by Manim's smoothing; otherwise every control
-/// point maps as a point and the verbs are kept.
+/// track: lines and quadratics are raised to cubics, then each anchor becomes `map`'s
+/// two outputs, an expression of Param 0, the clip's linear progress, and Params 1 and
+/// 2, the point's x and y captured at the clip's start in the coordinates of the node's
+/// embedding (the scene's frame, or its in-world plane), carried back through the
+/// node's transform into those coordinates then; each handle is carried as Manim's
+/// apply_function carries it (a cubic's first handle with its start anchor, its second
+/// with its end anchor: pulled to 0.01 of its distance from that anchor, mapped, and
+/// pushed back by 100 from the mapped anchor). Subpaths and curve counts are kept.
+/// Captured reads are taken at the start; Time, runtime inputs and live reads are the
+/// shutter step's. After the clip the geometry holds the map at progress 1, with Time
+/// at the clip's end and its live reads taken in the left limit of that instant (C3
+/// AD7), as a Tween's end value is. `smooth_handles` then recomputes handles by Manim's
+/// smoothing. Where the node's transform at the clip's start cannot be inverted, the
+/// geometry is empty during the clip and after it.
 table WarpClip {
   map:ExprRef (id: 0);
   smooth_handles:bool (id: 1);
