@@ -33,7 +33,9 @@ class Recorded(Animation):
         super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
         self.backwards = backwards
         # The chain is this animation's own description of its change, never an item of
-        # the timeline; its rate function and lag are this animation's (`changes`).
+        # the timeline. Its lag is given before its first method, where the chain orders
+        # the drawn members (and is not changed after); its rate function is this
+        # animation's, set when the changes are asked (`changes`).
         self.target = mobject.animate(lag_ratio=lag_ratio)
         self.target.site = self.site
 
@@ -44,7 +46,11 @@ class Recorded(Animation):
 
     def changes(self) -> list[Change]:
         chain = self.target
-        chain.rate_func, chain.lag_ratio = self._shape, self.lag_ratio
+        if chain._layout_calls:
+            raise NotImplementedError(f"{type(self).__name__} of {self.mobjects[0]!r} would pose a layout container "
+                                      "(its methods here are the container's own key pose): write the pose as "
+                                      "`container.animate.<method>(...)` on the timeline")
+        chain.rate_func = self._shape
         return chain.changes()
 
     def _handles(self) -> list:

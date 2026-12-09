@@ -3,9 +3,11 @@ subject, recorded frame by frame. Runs under the pinned release's venv, never in
 
 A case is a program of `tests/parity/programs.py` that builds the subjects and the
 animation named by `play`, then a run of it as `Scene.play` runs one, at `fps` for
-`frames` frames (a whole number): `_setup_scene`, `begin()`, `interpolate(k / frames)`
-for frame k = 0 .. frames - 1, then `finish()` and `clean_up_from_scene` (frame
-`frames`, the next play's first, shows the end state). The golden holds:
+`frames` frames (a whole number): `add_mobjects_from_animations` (a play adds what it
+animates and is not on the scene, unless the animation introduces it itself),
+`_setup_scene`, `begin()`, `interpolate(k / frames)` for frame k = 0 .. frames - 1, then
+`finish()` and `clean_up_from_scene` (frame `frames`, the next play's first, shows the
+end state). The golden holds:
 
 - `steps`, `play`, `fps`, `frames`, and `add`: the names put on the scene before the play;
 - `run_time`, `rate_func` (the function's name) and `lag_ratio`, as the constructed
@@ -88,6 +90,7 @@ def record(name: str, steps: list, play: str, watch: list, frames: int, *, add=(
         return [id(u) in family for u in units]
 
     before = present()
+    scene.add_mobjects_from_animations([anim])
     anim._setup_scene(scene)
     anim.begin()
     during = present()

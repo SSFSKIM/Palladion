@@ -18,21 +18,31 @@ from .reveal import reveal
 class ShowPartial(Animation):
     """The base of the reveals: of each drawn member (the subject's family members with
     points, in Manim's order) the part `_bounds(a)` shows at the member's own progress
-    `a`, which is the animation's under its rate function and lag (`alpha`)."""
+    `a`, which is the animation's under its rate function and lag (`alpha`).
+
+    The members are asked at the hand-over (`_prepare`), where an equation declares its
+    glyphs: a reveal of an equation is always per glyph, each with its own range under
+    the lag, as Manim's is."""
 
     def _bounds(self, a) -> tuple:
         """`(start, end)` proportions at member progress `a`; None for an end that stays."""
         raise NotImplementedError
 
-    def changes(self) -> list[Change]:
+    def _prepare(self) -> None:
         members = self.mobjects[0].family_members_with_points()
         n = len(members)
-        out = []
+        lo, hi = self._bounds(0.0)
+        self._revealed = []
         for i, m in enumerate(members):
-            lo, hi = self._bounds(0.0)
-            out.extend(reveal(m, None if lo is None else (lambda p, i=i: self._bounds(self.alpha(p, i, n))[0]),
-                              None if hi is None else (lambda p, i=i: self._bounds(self.alpha(p, i, n))[1])))
-        return out
+            self._revealed.extend(reveal(
+                m, None if lo is None else (lambda p, i=i: self._bounds(self.alpha(p, i, n))[0]),
+                None if hi is None else (lambda p, i=i: self._bounds(self.alpha(p, i, n))[1])))
+
+    def changes(self) -> list[Change]:
+        if "_revealed" not in self.__dict__:  # a kernel that does not ask `_prepare` yet
+            self._prepare()
+            return self.__dict__.pop("_revealed")
+        return list(self._revealed)
 
 
 class Create(ShowPartial):
