@@ -38,7 +38,7 @@ from palladion.compat import idioms
 from palladion.geometry.arc import Circle, Dot
 from palladion.geometry.line import Line
 from palladion.geometry.polygram import Rectangle, RoundedRectangle
-from palladion.mobject import VGroup, as_point
+from palladion.mobject import VGroup, as_point, at_start
 from palladion.mobject.handle import Mobject, family_nodes
 from palladion.rate import there_and_back, wiggle
 from palladion.theme import constants as C
@@ -67,15 +67,6 @@ def key_copy(copy, key: str | None):
         for j, n in enumerate(nodes):
             n.key = key if len(nodes) == 1 else f"{key}.{j}"
     return copy
-
-
-def at_start(handle):
-    """`handle` as it stands when the animation starts: its reads (`get_center()`,
-    `width`, ...) are captured reads of the engine's state then (AD7), as Manim reads a
-    mobject when the animation's line runs."""
-    from palladion.mobject.animate import _Views
-
-    return _Views(captured=True).view(handle)
 
 
 def _num(v) -> bool:

@@ -162,10 +162,11 @@ def _framed(node, handle, what: str, turns: bool, scales: bool, tilts: bool) -> 
     if card is not None and _draws_flat(node):
         raise NotImplementedError(f"{what} moves {handle!r}, drawn on the in-world plane of "
                                   f"{card.type_name} {card.key or ''}".rstrip()
-                                  + ", by a map read when it starts (a centre or a pivot), which cannot be proved to "
-                                    "keep it on that plane: a plane draws what it holds flat, so that depth would not "
-                                    "be drawn; animate the card, or move it with `.animate` by vectors and about "
-                                    "points given as numbers")
+                                  + ": this form does not move a member of an in-world card, even about pivots given "
+                                    "as numbers (its map varies with progress and is not checked against the plane, "
+                                    "which draws what it holds flat, so a depth off it would not be drawn); animate "
+                                    "the card, or move the member with `.animate` by vectors and about points given "
+                                    "as numbers")
     return Frame(read)
 
 
@@ -201,39 +202,23 @@ def placed(handle, what: str, members=None, *, turns: bool = False, scales: bool
     return [(n, index.get(id(n), 0), len(members), f) for n, f in top]
 
 
-def scales_plainly(handle) -> bool:
-    """Whether `handle`'s own `scale` is the plain map `x -> p + k (x - p)` of its family's
-    points and nothing else, for every factor: the kernel's question
-    (`mobject.animate.scales_plainly`, from the line-ends patch V3 takes) where the base
-    has it. Until then the same answer from here, the same way: whether the `scale` the
-    handle's class resolves to is one of the kernel's own plain definitions (the two the
-    patch marks, `Placement.scale` and `VectorFamily.scale`). An override is not taken to
-    be one, whatever it does (an arrow's keeps its tips' size; an author's may do more for
-    some factors only)."""
-    from palladion.mobject import animate
-
-    kernel = getattr(animate, "scales_plainly", None)
-    if kernel is not None:
-        return kernel(handle)
-    from palladion.mobject.placement import Placement
-    from palladion.mobject.vector import VectorFamily
-
-    return getattr(type(handle), "scale", None) in (Placement.scale, VectorFamily.scale)
-
-
 def own_scale(handle, what: str, how: str, *, grows: bool = False) -> None:
     """Refuses, at the hand-over, an animation whose Manim counterpart edits `handle` with
-    its own `scale` (`how`: where Manim calls it) when that `scale` is not the plain map of
-    its points (`scales_plainly`): Manim's points are then not one transform of its nodes,
-    and no form here carries them until the morphs. `grows`: the animation grows its
-    subject from nothing, and `GrowArrow`, which builds, grows an arrow from its start."""
+    its own `scale` (`how`: where Manim calls it) when that `scale` is not known to be the
+    plain map of its points (the kernel's `scales_plainly`: one of its own plain
+    definitions): Manim's points are then not known to be one transform of its nodes, and
+    no form here carries them until the morphs. `grows`: the animation grows its subject
+    from nothing, and `GrowArrow`, which builds, grows an arrow from its start."""
+    from palladion.mobject.animate import scales_plainly
+
     if scales_plainly(handle):
         return
     also = (" To grow an arrow from its start instead, `GrowArrow` builds (it scales the tips with the line, as "
             "Manim's `scale_tips=True` does).") if grows else ""
     raise NotImplementedError(f"{what} of {handle!r}: Manim's {what} {how} with the subject's own `scale`, and "
-                              f"{handle!r}'s `scale` does more than scale its points (it keeps a part at its size or "
-                              f"sets its style), so Manim's points are not one transform of its nodes. No form here "
+                              f"{handle!r}'s `scale` is not known to be plain (its class overrides the kernel's, and "
+                              f"an override may keep a part at its size or set its style, as an arrow's keeps its "
+                              f"tips), so Manim's points are not known to be one transform of its nodes. No form here "
                               f"carries that yet: the morph to a copy edited by that `scale` will (V5's morph forms, "
                               f"M3).{also}")
 
@@ -316,5 +301,5 @@ def _one(v) -> bool:
     return isinstance(v, (int, float)) and v == 1
 
 
-__all__ = ["Frame", "ROOT", "scales_plainly", "own_scale", "placed", "drawn", "captured_point", "turn_matrix", "about",
+__all__ = ["Frame", "ROOT", "own_scale", "placed", "drawn", "captured_point", "turn_matrix", "about",
            "compose"]

@@ -249,8 +249,9 @@ def test_a_member_turn_beside_its_owners_uneven_stretch_is_refused_at_the_compil
 def test_a_member_on_an_in_world_card_is_refused() -> None:
     from palladion.mobject.embed import InWorld
 
-    with pytest.raises(NotImplementedError, match=r"Wiggle moves <.*>, drawn on the in-world plane of InWorld, by a "
-                                                  r"map read when it starts"):
+    with pytest.raises(NotImplementedError, match=r"Wiggle moves <.*>, drawn on the in-world plane of InWorld: this "
+                                                  r"form does not move a member of an in-world card, even about "
+                                                  r"pivots given as numbers"):
         _member_scene(lambda a, b, box: Wiggle(a), owner=InWorld, pose=lambda o: o).to_wire()
 
 

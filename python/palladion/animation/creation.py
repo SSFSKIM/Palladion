@@ -22,6 +22,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.compat import idioms
+from palladion.mobject import at_start
 from palladion.mobject.style import STROKE_WIDTH_UNIT, _paint_color
 from palladion.rate import double_smooth, linear, smooth
 from palladion.theme import constants as C
@@ -281,15 +282,12 @@ class SpiralIn(_Prepared):
         self.scale_factor, self.fade_in_fraction = scale_factor, fade_in_fraction
 
     def _set_up(self) -> list[Change]:
-        from palladion.mobject.animate import _Views
-
         whole = self.mobjects[0]
         refuse_typeset_items(whole, type(self).__name__)
-        views = _Views(captured=True, builder=self)  # reads of the state when the animation starts
-        c = views.view(whole).get_center()
+        c = at_start(whole).get_center()  # reads of the state when the animation starts
         out: list[Change] = []
         for shape in list(whole):
-            view = views.view(shape)
+            view = at_start(shape)
             f, m = view.get_center(), _center_of_mass(shape)
             out.extend(self._spiral(shape, m - c, (f - c) * self.scale_factor))
             out.extend(self._fade(shape, view.get_fill_opacity(), view.get_stroke_opacity()))

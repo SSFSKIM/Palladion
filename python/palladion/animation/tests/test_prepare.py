@@ -110,7 +110,7 @@ def test_a_subject_whose_own_scale_is_not_the_plain_map_is_refused_saying_what_c
     remedy = r"No form here carries that yet: the morph to a copy edited by that `scale` will \(V5's morph forms, M3\)\."
     remedy += r" To grow an arrow from its start instead, `GrowArrow` builds" if grows else "$"
     with pytest.raises(NotImplementedError, match=rf"^{name} of <Arrow.*Manim's {name} .* with the subject's own "
-                                                  rf"`scale`, and <Arrow.* does more than scale its points.*{remedy}"):
+                                                  rf"`scale`, and <Arrow.* is not known to be plain.*{remedy}"):
         scene.to_wire()
     held = VGroup(Arrow((-1.0, 0.0, 0.0), (1.0, 0.0, 0.0)), Square(0.5))
     scene = Scene(fps=FPS)
@@ -191,19 +191,5 @@ def test_an_override_of_scale_is_not_plain_whatever_factor_it_is_asked_with() ->
         scene = Scene(fps=FPS)
         scene.add(odd)
         scene.timeline = Sequential(make(odd))
-        with pytest.raises(NotImplementedError, match="does more than scale its points"):
+        with pytest.raises(NotImplementedError, match="is not known to be plain"):
             scene.to_wire()
-
-
-def test_the_kernels_answer_is_taken_where_the_base_has_it(monkeypatch) -> None:
-    """Once V3's `animate.scales_plainly` is on the base, its answer is the one asked."""
-    from palladion import Indicate
-    from palladion.mobject import animate
-
-    monkeypatch.setattr(animate, "scales_plainly", lambda handle: False, raising=False)
-    sq = Square()
-    scene = Scene(fps=FPS)
-    scene.add(sq)
-    scene.timeline = Sequential(Indicate(sq))
-    with pytest.raises(NotImplementedError, match="does more than scale its points"):
-        scene.to_wire()
