@@ -277,7 +277,14 @@ class PresenceMixin:
         deferred: dict[int, list] = {}  # node id -> (item, group) whose cleanup at the group's end puts it on
         for item, start_iv, end_iv, start_order, end_order in self.presence_items:
             for h, source in of(item, "replaces"):  # the source leaves as the handle takes its slot
-                for n in family_nodes([source], type(item).__name__):
+                src = family_nodes([source], type(item).__name__)
+                if src and src[0].parent is not None and src[0].parent is not self.core.root:
+                    raise NotImplementedError(
+                        f"{type(item).__name__} at {item.site[0]}:{item.site[1]} replaces {_name(src[0])}, which is "
+                        f"drawn inside {_name(src[0].parent)}: the handle would take a slot among the scene's own "
+                        "objects, not its place inside that one. Replace the object that draws it, or bring the "
+                        "handle on with an introduction")
+                for n in src:
                     for earlier, group in deferred.get(id(n), ()):
                         if inside(item, group):  # it would come back at the group's end, after this took it off
                             raise NotImplementedError(
@@ -340,9 +347,10 @@ class PresenceMixin:
         when after, 0 when the tree does not order them. Changes are `(kind, item, edge,
         order)`, the item the one whose interval's edge they sit on. At one instant of one
         item, authored order decides (Manim begins a group's members in their order); a
-        group's start comes before what its members do, its end (a cleanup) after; else
+        group's start comes before what its members do, its end (a cleanup) after; then
         the tree's order (`_before`: a removal at an item's end comes before an
-        introduction at the next one's start, what ends before what begins)."""
+        introduction at the next one's start, what ends before what begins); at an
+        instant the tree names for both (a Parallel's members' start), authored order."""
         (_, x, xe, xo), (_, y, ye, yo) = e, f
         if x is y:
             if xe == ye:
@@ -356,7 +364,17 @@ class PresenceMixin:
             return -1
         if self._before(y, x):
             return 1
+        if self._instant_of(x, xe) == self._instant_of(y, ye):  # one instant the tree names (a Parallel's start)
+            return -1 if xo < yo else 1 if xo > yo else 0
         return 0
+
+    def _instant_of(self, item: Item, edge: str) -> tuple:
+        """The instant the tree places `item`'s `edge` at (`canonical`), cached."""
+        cache = self.__dict__.setdefault("_instants", {})
+        key = (id(item), edge)
+        if key not in cache:
+            cache[key] = self.canonical(_Event(1.0, self.intervals[id(item)], edge, item, 0))
+        return cache[key]
 
     def _on_screen(self, present: bool, changes: list) -> dict:
         """For each introduction among a top node's `changes` (in authored order), keyed by
@@ -565,10 +583,12 @@ class PresenceMixin:
     def canonical(self, ev: _Event) -> tuple:
         """An instant the tree places `ev` at, named so that events the tree puts at one
         instant share it: a start follows its chain back (a Sequential child starts where
-        the one before it ends, a Parallel child with its group) to a pin, named by its
-        anchor and offset. Introductions the tree cannot place at one instant (two pins
-        to different anchors that the solve puts together) stay two steps, each writing
-        the same constant."""
+        the one before it ends, a group or not, and a Succession's member likewise; a
+        Parallel child, and a first child, with its group) to a pin,
+        named by its anchor and offset; an end climbs to the outermost Sequential or
+        Succession it ends (the last child's end is its parent's). Introductions the tree
+        cannot place at one instant (two pins to different anchors that the solve puts
+        together) stay two steps, each writing the same constant."""
         iv, which = ev.interval, ev.which
         if which == "start":
             item = self.item_of.get(id(iv))
@@ -577,19 +597,37 @@ class PresenceMixin:
                 if place is None or place.parent is None:
                     break
                 parent = place.parent
-                if isinstance(parent, Sequential) and place.index > 0:
-                    prev = parent.items[place.index - 1]
-                    if prev._until is None and id(prev) in self.intervals and not _is_group(prev):
-                        return ("end", id(self.intervals[id(prev)]))
+                if isinstance(parent, (Sequential, Succession)) and place.index > 0:
+                    parts = parent.items if isinstance(parent, Sequential) else parent.animations
+                    prev = parts[place.index - 1]
+                    if prev._until is None and id(prev) in self.intervals:
+                        return self._end_key(self.intervals[id(prev)])
                     break
-                if isinstance(parent, (Sequential, Parallel)) and id(parent) in self.intervals:
+                if isinstance(parent, (Sequential, Parallel, Succession)) and id(parent) in self.intervals:
                     item = parent
                     iv = self.intervals[id(parent)]
                     continue
                 break
             if item is not None and item._at is not None:  # pinned: one instant per anchor and offset
                 return ("pin", *self.anchor_key(item._at, item.site))
-        return (which, id(iv))
+            return (which, id(iv))
+        return self._end_key(iv)
+
+    def _end_key(self, iv) -> tuple:
+        """The end of `iv` named by the outermost Sequential or Succession whose last child
+        ends there (a sequence's end is its last part's)."""
+        item = self.item_of.get(id(iv))
+        while item is not None:
+            place = self.places.get(id(item))
+            if place is None or place.parent is None:
+                break
+            parent = place.parent
+            parts = parent.items if isinstance(parent, Sequential) else \
+                parent.animations if isinstance(parent, Succession) else None
+            if parts is None or place.index != len(parts) - 1 or id(parent) not in self.intervals:
+                break
+            item, iv = parent, self.intervals[id(parent)]
+        return ("end", id(iv))
 
     def paint_order(self, slots: dict, after: dict) -> None:
         root = self.core.root
@@ -668,11 +706,6 @@ def _own_presence(g: AnimationGroup) -> frozenset:
     """The presence methods a group overrides: what it adds beyond its members'."""
     return frozenset(k for k in ("introduces", "introduces_at_end", "removes", "replaces", "places")
                      if getattr(type(g), k) is not getattr(AnimationGroup, k))
-
-
-def _is_group(item: Item) -> bool:
-    return isinstance(item, (Sequential, Parallel, Succession)) or (
-        isinstance(item, AnimationGroup) and bool(item._branches()))
 
 
 def _authored_visible(node: Node):

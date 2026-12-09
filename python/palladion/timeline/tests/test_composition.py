@@ -774,3 +774,32 @@ def test_a_succession_of_dependent_morphs_is_refused_naming_the_sequential() -> 
         s.to_wire()
     s.timeline = TL.Sequential(ReplacementTransformish(a, b, m1), ReplacementTransformish(b, c, m2))
     s.to_wire()  # two plays: b is on screen when the second begins
+
+
+def test_introductions_of_a_parallels_members_at_one_instant_are_taken_in_authored_order() -> None:
+    x, y = subject("x"), subject("y")
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Parallel(Show(x), Show(y), Show(x))
+    model = Model(s.to_wire())
+    assert root_order(s) == ["x", "y"] and z_writes(model, "x") == (0.0, []) and z_writes(model, "y") == (0.0, [])
+
+
+def test_a_replacement_right_after_a_succession_that_introduces_its_source_builds(pld_ir) -> None:
+    a, b, c, m1, m2 = (subject(k) for k in ("a", "b", "c", "m1", "m2"))
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Sequential(TL.Succession(ReplacementTransformish(a, b, m1)), ReplacementTransformish(b, c, m2))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+
+
+def test_replacing_a_node_drawn_inside_an_owner_is_refused() -> None:
+    from palladion.core import Group as CoreGroup
+
+    child, m = subject("child"), subject("m")
+    owner = M.Owner(CoreGroup(key="o"), child)
+    s = TL.Scene(fps=30)
+    s.add(owner)
+    s.timeline = TL.Sequential(Replace(m, child))
+    with pytest.raises(NotImplementedError, match="inside"):
+        s.to_wire()
