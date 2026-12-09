@@ -216,12 +216,15 @@ class Mobject(Placement, StyleMixin):
         points. `start` and `end` are each None (that end stays where it is, at 0 or 1)
         or `f(p)`, the proportion in [0, 1] at the animation's linear progress `p`, its
         rate function and lag already applied; the answer is the changes
-        (`timeline.animation.Change`) that show that part. A path answers with its visible
-        range (`VMobject`), a plot with its parameter range (V7); any other handle has no
-        proportion to show."""
+        (`timeline.animation.Change`) that show that part. The engine trims a Path2D or a
+        Glyph node only (a Text or Equation node refuses trim, pointing at its glyphs): a
+        path answers with its visible range (`VMobject`), a plot with its parameter range
+        (V7); any other handle has no proportion to show."""
         kind = "a collection" if self.node is None else f"a {self.node.type_name} node"
-        raise NotImplementedError(f"{self!r} cannot be revealed by proportion: it is {kind}, and a visible range "
-                                  "(the engine's trim, C3 AD8) is a path's; reveal its paths, or fade it in")
+        raise NotImplementedError(f"{self!r} cannot be revealed by proportion: it is {kind}, and the engine's trim "
+                                  "(a visible range, C3 AD8) is a Path2D's or a Glyph node's only (a Text or "
+                                  "Equation node refuses it, pointing at its glyphs); reveal its paths or glyphs, "
+                                  "or fade it in")
 
     def _members_changed(self) -> None:
         """What follows a change of the members: the owners at or above this handle settle
