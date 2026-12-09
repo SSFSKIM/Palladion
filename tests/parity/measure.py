@@ -147,14 +147,16 @@ def worst(a: dict, b: dict) -> float:
     return max(abs(a[k] - b[k]) for k in ("x", "y", "width", "height")) / PIXEL
 
 
-def ink_box(subpaths, *, filled: bool, stroke_width: float = 0.0, samples: int = 96):
+def ink_box(subpaths, *, filled: bool, stroke_width: float = 0.0, samples: int = 96, miter_limit: float = 10.0):
     """The box a path's ink occupies, from its geometry: (x0, y0, x1, y1) in units.
 
     What `read` returns for a frame, predicted from control points, so a reading can be
     checked against geometry that is known (Manim's own objects, or an evaluated package).
     `subpaths` are arrays of cubic control points, four per curve, in units;
     `stroke_width` is in units (Manim's w is w * 0.01). A stroke is offset half its width
-    to either side, with the flat ends and mitred corners the default theme draws.
+    to either side, with the flat ends and mitred corners the default theme draws: a
+    corner whose miter is longer than `miter_limit` half-widths is bevelled (Cairo's
+    default limit, which the pinned Manim draws with, is 10).
     """
     lo, hi = np.full(2, np.inf), np.full(2, -np.inf)
 
@@ -195,8 +197,8 @@ def ink_box(subpaths, *, filled: bool, stroke_width: float = 0.0, samples: int =
                     continue
                 # `a` and `b` are directions of travel, so the corner's inside angle is pi minus
                 # the turn and the miter is 1 / sin(inside / 2) = sqrt(2 / (1 + cos)) half-widths
-                # long. Past Cairo's default limit of 10 the corner is bevelled.
-                if np.sqrt(2.0 / (1.0 + cos)) > 10.0:
+                # long. Past the limit the corner is bevelled.
+                if np.sqrt(2.0 / (1.0 + cos)) > miter_limit:
                     continue
                 turn = a[0] * b[1] - a[1] * b[0]
                 na, nb = np.array([-a[1], a[0]]), np.array([-b[1], b[0]])
