@@ -56,7 +56,10 @@ from pathlib import Path
 
 FORMAT = 2  # raise when what an entry holds or what keys it changes
 STORE_GB = 5  # about ten entries: one is 461 MB on Linux, release with tests (2026-12-09)
-SKIP_DIRS = {"target", "__pycache__", ".pytest_cache"}  # never inputs to the build
+# Never inputs to the build: Cargo's own output at the crate's root, and Python's caches, which
+# the crate's layout scripts leave beside themselves when their tests run. A `target` anywhere
+# else (a vendored crate's source directory, say) is an input like any other.
+CACHE_DIRS = {"__pycache__", ".pytest_cache"}
 # The environment a build reads besides the command line: Cargo's settings (not where it puts
 # things or how many jobs it runs), the compilers' flags, and the `cc` crate's native-code inputs.
 KEY_ENV_RE = re.compile(r"(CARGO_(?!TARGET_DIR$|HOME$|BUILD_JOBS$|TERM_|MAKEFLAGS$|LOG$).*"
@@ -85,7 +88,7 @@ def crate_files(crate: Path):
         if os.path.realpath(here) in {os.path.realpath(x) for x in above}:  # a link back up its own path
             dirs[:] = []
             continue
-        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+        dirs[:] = sorted(d for d in dirs if d not in CACHE_DIRS and not (here == crate and d == "target"))
         for f in sorted(files):
             yield Path(root) / f
 

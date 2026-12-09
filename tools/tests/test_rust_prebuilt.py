@@ -62,6 +62,13 @@ def test_the_key_follows_content_not_place(env):
     (a / "src/__pycache__").mkdir()
     (a / "src/__pycache__/x.pyc").write_bytes(b"\0")
     assert key(a) == k  # what a test run leaves behind
+    (a / "target/release").mkdir(parents=True)
+    (a / "target/release/libdemo.a").write_bytes(b"\0")
+    assert key(a) == k  # Cargo's own output, at the crate's root
+    (a / "vendor/dep/src/target").mkdir()
+    (a / "vendor/dep/src/target/mod.rs").write_text("pub fn t() {}")
+    assert key(a) != k  # a source directory that happens to be named `target`
+    k = key(a)
     for change in (lambda: (a / "src/lib.rs").write_text("pub fn f() { }"),
                    lambda: (a / "vendor/dep/src/lib.rs").write_text("pub fn g() { }"),
                    lambda: (a / "Cargo.lock").write_text("# lock 2\n"),
