@@ -110,11 +110,7 @@ static inline uint tilePush(uint4 w, uint head, device atomic_uint* stripes, dev
     const uint cap = capacity / TILE_STRIPES;
     device atomic_uint* c = stripes + stripe * 16u;
     const uint old = atomic_fetch_add_explicit(c, 1u, memory_order_relaxed);
-    if (old >= cap - 1u) {
-        atomic_fetch_sub_explicit(c, 1u, memory_order_relaxed);
-        if (atomic_fetch_add_explicit(c + 1, 1u, memory_order_relaxed) == 0xFFFFFFFFu) atomic_fetch_add_explicit(c + 2, 1u, memory_order_relaxed);
-        return head;
-    }
+    if (old >= cap - 1u) return head;  // K6.d E4 (measurement only): no refusal counting
     const uint n = stripe * cap + old + 1u;
     device uint* p = nodes + n * TILE_NODE_WORDS;
     p[0] = head; p[1] = w.x; p[2] = w.y; p[3] = w.z; p[4] = w.w;
@@ -251,8 +247,7 @@ kernel void tkTileResolve(imageblock<TileBlk, imageblock_layout_implicit> blk, u
         const TileBlk f = blk.read(lid, s, imageblock_data_rate::sample);
         thread float4 ow = float4(0.0f), st = float4(0.0f, 0.0f, 0.0f, 1.0f);
         thread uint front = TILE_NO_DRAW;
-        if (f.h.z > TILE_MAX_WALK) cut = true;
-        else most = max(most, tileComposite(f.s0, f.h.z, f.h.w, nodes, ow, st, front, &kc));
+        most = max(most, tileComposite(f.s0, f.h.z, f.h.w, nodes, ow, st, front, &kc));
         w[s] = tileEndStack_0(f.h.x, f.h.y, &ow, &st, &front, &kc);
         if (s == 0) front0 = front;
     }
@@ -271,12 +266,11 @@ kernel void tkTileResolve(imageblock<TileBlk, imageblock_layout_implicit> blk, u
         }
     }
     if (most > 0u) atomic_fetch_max_explicit(counters + 1, most, memory_order_relaxed);
-    if (cut) atomic_fetch_max_explicit(counters + 2, 1u, memory_order_relaxed);
     const uint2 p = uint2(gid);
     outOW.write(ow, p);
     outS.write(float4(sm, 0.0f), p);
     outEdge.write(uint4(edge), p);
-    outEntity.write(uint4(front0 != TILE_NO_DRAW ? entities[tileEntitySlot_0(front0, &kc)] : 0u), p);
+    // K6.d E4: no entity
 }
 )msl";
 

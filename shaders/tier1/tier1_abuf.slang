@@ -46,11 +46,8 @@ uint buildMask(int2 p, uint draw, uint coverage, DepthPlane dp) {
 // once, never near 2^32, and so never wraps to issue an index a second time, however many fragments
 // the pass asks for (K6.e). The success path is the one atomic add the counter always took.
 uint takeNode(uint capacity) {
-    uint old = gBuild.counter[0].add(1);
-    if (old < capacity - 1) return old + 1;
-    gBuild.counter[0].sub(1);
-    if (gBuild.counter[1].add(1) == 0xFFFFFFFFu) gBuild.counter[2].add(1);  // the carry of a 64-bit count
-    return 0;
+    uint old = gBuild.counter[0].add(1);  // K6.d E4 (measurement only): no refusal counting
+    return old < capacity - 1 ? old + 1 : 0;
 }
 
 // Appends the node of a fragment (key, premultiplied colour c) at the samples m of pixel p.
