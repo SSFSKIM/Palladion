@@ -1060,6 +1060,8 @@ bool VkDev::init(const DeviceOptions& opt) {
     // that takes 100 ms on Metal on the same GPU): published as no timestamps rather than as GPU durations.
     caps_.timestamps = props.limits.timestampComputeAndGraphics && qf[family].timestampValidBits > 0 &&
                        driver.driverID != VK_DRIVER_ID_MESA_KOSMICKRISP;
+    caps_.maxTimestampsPerSubmission = kQueries;  // no lower limit than the in-flight bound
+    caps_.maxTimestampsInFlight = kQueries;
     if (caps_.timestamps) {
         VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
         qpi.queryType = VK_QUERY_TYPE_TIMESTAMP;

@@ -14,10 +14,15 @@
 
 #ifdef __APPLE__
 #include "gate.h"
+#include "metal_hooks.h"
 #include "pass_start.h"
 #endif
 
 #include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <functional>
 #include <map>
@@ -314,9 +319,9 @@ TEST_F(Timing, TimestampsOfManySubmissionsInFlight) {
     series(std::vector<uint32_t>(200, 0), n);  // stamps() rejects a missing one
 }
 
-// Timestamps are reused while others are in flight: 6000 of them, 30 a submission with up to 50 submissions in flight,
-// past the device's 4096 entries (on Metal its counter heaps are reused only once idle). Every one is written and
-// read, in order, without an error.
+// Timestamps are reused while others are in flight: 6000 of them, 30 a submission with up to 25 submissions in flight
+// (750, within Metal's 768), past the device's entries (on Metal its counter heaps are reused only once idle). Every
+// one is written and read, in order, without an error.
 TEST_F(Timing, TimestampEntriesAreReusedWithOthersInFlight) {
     std::deque<std::pair<SubmitSerial, uint32_t>> inFlight;
     auto drain = [&] {
@@ -333,9 +338,203 @@ TEST_F(Timing, TimestampEntriesAreReusedWithOthersInFlight) {
         for (int i = 0; i < 30; ++i) count += enc->writeTimestamp() != ~0u;
         ASSERT_EQ(count, 30u);
         inFlight.emplace_back(dev().submit(enc), count);
-        if (inFlight.size() == 50) drain();
+        if (inFlight.size() == 25) drain();
     }
     while (!inFlight.empty()) drain();
+}
+
+// Timestamp after timestamp at the cap, each submission waited for: past the 4026 command buffers alive at which a
+// validated queue timed out on the mini (rhi.h at writeTimestamp), every timestamp is written and read, in order,
+// without an error. On Metal each one commits a command buffer of its own, and the device reuses them: the ones it
+// holds never pass the cap's own (an encoder's cap + 1 and an upload's).
+TEST_F(Timing, TimestampsAtTheCapPastTheCountThatHungComplete) {
+    const uint32_t cap = dev().caps().maxTimestampsPerSubmission;
+    ASSERT_GT(cap, 0u);
+    constexpr uint32_t kAtLeast = 17 * 256;  // 4352
+    const uint32_t submissions = (kAtLeast + cap - 1) / cap;
+    std::vector<uint64_t> ts(cap);
+    for (uint32_t k = 0; k < submissions; ++k) {
+        CommandEncoder* enc = dev().beginCommands();
+        for (uint32_t i = 0; i < cap; ++i) ASSERT_EQ(enc->writeTimestamp(), i);
+        const SubmitSerial s = dev().submit(enc);
+        dev().wait(s);
+        ASSERT_TRUE(dev().readTimestamps(s, ts)) << "submission " << k;
+        ASSERT_TRUE(ts[0] && std::is_sorted(ts.begin(), ts.end())) << "submission " << k;
+#ifdef __APPLE__
+        if (dev().caps().backend == Backend::Metal)
+            ASSERT_LE(metal_hooks::spareCommandBuffers(dev()), size_t(cap) + 2) << "submission " << k;
+#endif
+    }
+}
+
+#ifdef __APPLE__
+// A device of its own for a Metal case whose reads are refused: its errors are the case's to count.
+std::unique_ptr<NegativeDevice> metalDeviceWithTimestamps() {
+    auto nd = std::make_unique<NegativeDevice>();
+    if (!device() || device()->caps().backend != Backend::Metal || !device()->caps().timestamps || !nd->create())
+        return nullptr;
+    return nd;
+}
+#endif
+
+// readTimestamps refuses a timestamp whose bracket broke: the command buffer after it started on the GPU before the one
+// it ended had ended (rhi.h: a queued wait that timed out). The GPU's own times pass; times put in their place show
+// each refusal, with the submission's other timestamps read as they were (Metal only: elsewhere a timestamp is not a
+// command buffer's end).
+TEST(TimestampBracket, ATimestampWhoseNextCommandBufferStartedEarlyIsRefused) {
+#ifdef __APPLE__
+    std::unique_ptr<NegativeDevice> nd = metalDeviceWithTimestamps();
+    if (!nd) GTEST_SKIP() << "Metal only, with timestamps";
+    Device& d = *nd->dev;
+    CommandEncoder* enc = d.beginCommands();
+    for (uint32_t i = 0; i < 3; ++i) ASSERT_EQ(enc->writeTimestamp(), i);
+    const SubmitSerial s = d.submit(enc);
+    d.wait(s);
+    using Piece = std::pair<double, double>;
+    const std::vector<Piece> own = metal_hooks::pieceTimes(d, s);
+    ASSERT_EQ(own.size(), 4u) << "a piece per timestamp and the last";
+    std::array<uint64_t, 3> real{};
+    ASSERT_TRUE(d.readTimestamps(s, real)) << (nd->messages.empty() ? "" : nd->messages.back());
+    ASSERT_TRUE(real[0] && real[1] && real[2]);
+    struct Shown {
+        const char* what;
+        std::vector<Piece> pieces;
+        std::array<bool, 3> refused;
+    };
+    const Shown shown[] = {
+        {"in order", {{1, 2}, {2.5, 3}, {3.5, 4}, {4.5, 5}}, {false, false, false}},
+        {"each starting as the one before ends", {{1, 2}, {2, 3}, {3, 4}, {4, 5}}, {false, false, false}},
+        {"the last untimed", {{1, 2}, {2.5, 3}, {3.5, 4}, {0, 0}}, {false, false, false}},
+        {"the third starting before the second ends", {{1, 2}, {2.5, 3.5}, {3, 4}, {4.5, 5}}, {false, true, false}},
+        {"the last starting before the third ends", {{1, 2}, {2.5, 3}, {3.5, 4.5}, {4, 5}}, {false, false, true}},
+        {"an untimed one passed over", {{1, 2}, {2.5, 3}, {0, 0}, {2.8, 5}}, {false, true, true}},
+    };
+    for (const Shown& c : shown) {
+        SCOPED_TRACE(c.what);
+        ASSERT_TRUE(metal_hooks::setPieceTimes(d, s, c.pieces));
+        const size_t before = nd->messages.size();
+        std::array<uint64_t, 3> ts{};
+        const bool read = d.readTimestamps(s, ts);
+        const bool anyRefused = c.refused[0] || c.refused[1] || c.refused[2];
+        EXPECT_EQ(read, !anyRefused);
+        for (size_t i = 0; i < 3; ++i) EXPECT_EQ(ts[i], c.refused[i] ? 0 : real[i]) << "timestamp " << i;
+        ASSERT_EQ(nd->messages.size(), before + (anyRefused ? 1 : 0));
+        if (anyRefused) EXPECT_NE(nd->messages.back().find("refused"), std::string::npos) << nd->messages.back();
+    }
+    EXPECT_EQ(d.errorCount(), uint32_t(nd->messages.size()));
+#else
+    GTEST_SKIP() << "Metal only";
+#endif
+}
+
+// On demand (PALLADION_GPU_HANG_TESTS=1, the rhi-gpu-hang job; never in the battery): a command buffer kept busy past
+// Metal's release of a queued wait (rhi.h at writeTimestamp) with a timestamp after it. The wait behind that timestamp
+// times out and the work after it starts early: the timestamp is refused, or the GPU reports an error; it is never
+// returned as a figure. Busies the GPU for over 5 s, which can stall a display it drives. Records the machine, the OS
+// and the release measured (the next command buffer's start after the long one's).
+TEST(GpuHang, ATimestampWhoseQueuedWaitTimedOutIsRefused) {
+    const char* on = std::getenv("PALLADION_GPU_HANG_TESTS");
+    if (!on || std::strcmp(on, "1") != 0) GTEST_SKIP() << "on demand: PALLADION_GPU_HANG_TESTS=1";
+#ifdef __APPLE__
+    std::unique_ptr<NegativeDevice> nd = metalDeviceWithTimestamps();
+    if (!nd) GTEST_SKIP() << "Metal only, with timestamps";
+    Device& d = *nd->dev;
+    std::vector<BindGroupLayout*> layouts;
+    for (uint32_t g = 0; g < sh::timing().groups.size(); ++g)
+        layouts.push_back(createBindGroupLayout(d, sh::timing(), g));
+    ShaderModule* mod = createShaderModule(d, sh::timing());
+    ComputePipelineDesc pd;
+    pd.compute = {mod, "csLoad"};
+    pd.bindGroupLayouts = layouts;
+    pd.label = "load";
+    ComputePipeline* load = d.createComputePipeline(pd);
+    Buffer* out = d.createBuffer({kThreads * 4, kBufStorage, "load-out"});
+    ASSERT_TRUE(mod && load && out);
+    std::vector<Buffer*> uniforms;
+    std::vector<BindGroup*> groups;
+    auto groupFor = [&](uint32_t n) {
+        const uint32_t u[4] = {n, 0, 0, 0};
+        Buffer* ub = d.createBuffer({16, kBufUniform | kBufCopyDst, "load-n"});
+        d.writeBuffer(ub, 0, u, sizeof u);
+        const BindGroupEntry e[] = {bindBuffer(0, ub), bindBuffer(1, out)};
+        uniforms.push_back(ub);
+        groups.push_back(d.createBindGroup({layouts[0], e, "load"}));
+        return groups.back();
+    };
+    auto compute = [&](CommandEncoder* enc, BindGroup* g) {
+        BindGroup* gs[] = {g};
+        ComputePass* c = enc->beginComputePass({gs, "load"});
+        c->setPipeline(load);
+        c->setBindGroup(0, g);
+        c->dispatch(kThreads / 64);
+        c->end();
+    };
+    // One load's GPU time, bracketed alone.
+    auto timeOne = [&](BindGroup* g) {
+        CommandEncoder* enc = d.beginCommands();
+        enc->writeTimestamp();
+        compute(enc, g);
+        enc->writeTimestamp();
+        const SubmitSerial s = d.submit(enc);
+        d.wait(s);
+        uint64_t ts[2] = {};
+        EXPECT_TRUE(d.readTimestamps(s, ts));
+        return ts[1] > ts[0] ? ts[1] - ts[0] : 0;
+    };
+    // A load of about 50 ms: no single dispatch long enough to be a GPU fault of its own.
+    uint32_t n = 1024;
+    uint64_t t = 0;
+    while (n <= kMaxLoad && (t = timeOne(groupFor(n))) < 10'000'000) n *= 2;
+    ASSERT_GE(t, 10'000'000u) << "no load up to " << kMaxLoad << " iterations read 10 ms";
+    n = uint32_t(double(n) * 50e6 / double(t));
+    BindGroup* g = groupFor(n);
+    const uint64_t each = timeOne(g);
+    ASSERT_GT(each, 20'000'000u);
+    const uint32_t count = std::min<uint32_t>(uint32_t(5.5e9 / double(each)) + 1, 200);
+    CommandEncoder* enc = d.beginCommands();
+    ASSERT_EQ(enc->writeTimestamp(), 0u);
+    for (uint32_t i = 0; i < count; ++i) compute(enc, g);
+    ASSERT_EQ(enc->writeTimestamp(), 1u);
+    compute(enc, g);
+    ASSERT_EQ(enc->writeTimestamp(), 2u);
+    const auto t0 = std::chrono::steady_clock::now();
+    const SubmitSerial s = d.submit(enc);
+    d.wait(s);
+    const double cpu = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    const size_t before = nd->messages.size();
+    std::array<uint64_t, 3> ts{};
+    const bool read = d.readTimestamps(s, ts);
+    const std::vector<std::pair<double, double>> pieces = metal_hooks::pieceTimes(d, s);
+    const uint32_t errors = d.errorCount();
+    const bool gpuError = std::any_of(nd->messages.begin(), nd->messages.end(), [](const std::string& m) {
+        return m.find("metal command buffer") != std::string::npos;
+    });
+    std::string release = "unknown";
+    if (pieces.size() == 4 && pieces[1].first > 0 && pieces[2].first > 0)
+        release = std::to_string(pieces[2].first - pieces[1].first);
+    const std::string longPiece =
+        pieces.size() == 4 ? std::to_string(pieces[1].second - pieces[1].first) : std::string("unknown");
+    recordObservation("gpu-hang.machine", d.caps().adapter);
+    recordObservation("gpu-hang.os", d.caps().driverVersion);
+    recordObservation("gpu-hang.release-s", release);
+    recordObservation("gpu-hang.long-command-buffer-s", longPiece);
+    std::printf("gpu-hang: %s, %s: %u loads of %.1f ms; the long command buffer ran %s s, the next started %s s after "
+                "it did; submitted to waited %.2f s; read %s, timestamp 1 %llu, %u errors%s\n",
+                d.caps().adapter.c_str(), d.caps().driverVersion.c_str(), count, double(each) / 1e6, longPiece.c_str(),
+                release.c_str(), cpu, read ? "true" : "false", (unsigned long long)ts[1], errors,
+                gpuError ? " (a GPU error)" : "");
+    for (size_t i = before; i < nd->messages.size(); ++i) std::printf("  %s\n", nd->messages[i].c_str());
+    EXPECT_EQ(ts[1], 0u) << "a timestamp whose queued wait timed out was returned as a figure";
+    EXPECT_TRUE(!read || gpuError) << "the read stood, and no GPU error was counted";
+    for (BindGroup* x : groups) d.destroy(x);
+    for (Buffer* x : uniforms) d.destroy(x);
+    d.destroy(out);
+    d.destroy(load);
+    d.destroy(mod);
+    for (BindGroupLayout* x : layouts) d.destroy(x);
+#else
+    GTEST_SKIP() << "Metal only";
+#endif
 }
 
 }  // namespace

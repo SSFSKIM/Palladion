@@ -4,6 +4,10 @@
 #include "palladion/rhi/vulkan/native.h"
 #include "palladion/shaders/pld_rhi_battery_shaders.h"
 
+#ifdef __APPLE__
+#include "gate.h"
+#endif
+
 #include <algorithm>
 
 namespace battery {
@@ -299,25 +303,57 @@ TEST_F(Rules, AnAllocationTheDeviceCannotBackIsRefused) {
     EXPECT_EQ(d->errorCount(), uint32_t(expected));
 }
 
-// The timestamps in flight are bounded (4096 on both backends): the one past the bound is refused and reported, the
-// others are recorded and read, and the entries come back once their submission completes.
+// Timestamps are bounded in one submission and in flight (Caps): the one past each bound is refused and reported once,
+// the others are recorded and read, and the entries come back once their submissions complete. On Vulkan both bounds
+// are 4096, so one submission at its cap reaches both. On Metal (256 a submission, 768 in flight) three capped
+// submissions reach the in-flight bound, held behind a gate on the queue, as they would otherwise complete: about 770
+// command buffers committed, within what completed under validation (rhi.h at writeTimestamp).
 TEST_F(Rules, TimestampsInFlightAreBounded) {
     if (!d->caps().timestamps) GTEST_SKIP() << "no timestamps on this device";
-    constexpr uint32_t kBound = 4096;
-    CommandEncoder* enc = d->beginCommands();
-    for (uint32_t i = 0; i < kBound; ++i) ASSERT_EQ(enc->writeTimestamp(), i);
+    const uint32_t cap = d->caps().maxTimestampsPerSubmission, bound = d->caps().maxTimestampsInFlight;
+    ASSERT_TRUE(cap && bound >= cap && bound % cap == 0) << cap << " a submission, " << bound << " in flight";
+    auto capped = [&] {
+        CommandEncoder* enc = d->beginCommands();
+        for (uint32_t i = 0; i < cap; ++i) EXPECT_EQ(enc->writeTimestamp(), i);
+        return enc;
+    };
+    auto readAll = [&](SubmitSerial s) {
+        std::vector<uint64_t> ts(cap);
+        EXPECT_TRUE(d->readTimestamps(s, ts));
+        EXPECT_TRUE(ts[0] && std::is_sorted(ts.begin(), ts.end()));
+    };
+    CommandEncoder* enc = capped();
     EXPECT_EQ(enc->writeTimestamp(), ~0u);
-    const SubmitSerial s = d->submit(enc);
+    SubmitSerial s = d->submit(enc);
     d->wait(s);
-    expectOne("timestamps in flight");
-    std::vector<uint64_t> ts(kBound);
-    EXPECT_TRUE(d->readTimestamps(s, ts));
-    EXPECT_TRUE(std::is_sorted(ts.begin(), ts.end()));
+    expectOne(cap < bound ? "timestamps in one submission" : "timestamps in flight");
+    readAll(s);
+    uint32_t expected = 1;
+    if (cap < bound) {
+#ifdef __APPLE__
+        QueueGate gate(*d);
+        gate.close();
+        std::vector<SubmitSerial> held;
+        for (uint32_t k = 0; k < bound / cap; ++k) held.push_back(d->submit(capped()));
+        enc = d->beginCommands();
+        EXPECT_EQ(enc->writeTimestamp(), ~0u);
+        held.push_back(d->submit(enc));
+        gate.open();
+        d->wait(held.back());
+        ASSERT_EQ(nd.messages.size(), 2u);
+        EXPECT_NE(nd.messages[1].find("timestamps in flight"), std::string::npos) << nd.messages[1];
+        held.pop_back();
+        for (SubmitSerial h : held) readAll(h);
+        expected = 2;
+#else
+        FAIL() << "a backend whose submissions bound fewer timestamps than its in-flight bound, off Metal";
+#endif
+    }
     enc = d->beginCommands();
     EXPECT_EQ(enc->writeTimestamp(), 0u);
     EXPECT_EQ(enc->writeTimestamp(), 1u);
     d->wait(d->submit(enc));
-    EXPECT_EQ(d->errorCount(), 1u);
+    EXPECT_EQ(d->errorCount(), expected);
 }
 
 TEST_F(Rules, APipelineWhoseLayoutsMissAShaderBindingIsRefused) {

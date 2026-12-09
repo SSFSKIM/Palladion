@@ -37,9 +37,14 @@
 //    process holds at most 32 counter heaps (macOS 27, any size), so a heap per encoder ran out with about 32
 //    submissions in flight, and Metal then reported errors. Metal allows invalidating a heap's entries only while no
 //    GPU work uses the heap (MTL4Counters.h, invalidateCounterRange), so a heap is invalidated, and filled again from
-//    its start, only once every submission that wrote into it has been collected; when the next heap still has
-//    one in flight, writeTimestamp refuses. An entry still invalid when its submission completes was not written:
-//    the submission's timestamps are then not published, and the error is reported.
+//    its start, only once every submission that wrote into it has been collected; writeTimestamp refuses past
+//    kTimestampsInFlight, which keeps the next heap free. An entry still invalid when its submission completes was not
+//    written: the submission's timestamps are then not published, and the error is reported. The queue's wait after a
+//    timestamp times out after about 4 s (rhi.h, writeTimestamp), so each command buffer's commit feedback keeps its
+//    GPU start and end (Feedback::pieces) and readTimestamps refuses a timestamp whose next command buffer started
+//    before the one it ended had ended. A pass longer than that cannot be bracketed; if one must be, the candidate is
+//    k queued waits in a row on the one value, with this check behind them, once the k - 1 extra waits' cost is
+//    measured.
 //  * Autorelease pools: the caller needs none (rhi.h). Metal and the driver autorelease objects on the recording
 //    thread (encoders, labels, a released device's allocators; inside draws and dispatches under the validation
 //    layers), and with no pool in place they are never released, so every call that reaches Metal drains a pool of
@@ -97,10 +102,15 @@ constexpr NSUInteger kVertexSlotBase = 20;  // argument-table buffer slots 0..3 
 static_assert(kVertexSlotBase + kMaxVertexBuffers <= 31);
 constexpr uint64_t kBindArenaBytes = 4ull << 20;
 constexpr uint64_t kStagingChunk = 4ull << 20;
-// The device's timestamp heaps (the file's header comment): 4096 entries in all, Vulkan's query pool size, of which
-// between 3072 and 4096 can be in flight.
+// The device's timestamp heaps (the file's header comment), filled in turn, and the bounds writeTimestamp keeps
+// (Caps::maxTimestampsPerSubmission, Caps::maxTimestampsInFlight; why they are this low: rhi.h at writeTimestamp).
+// A heap is reused only once none of its entries is in flight, and a live heap after the current one means more
+// than (kTimestampHeaps - 1) * kHeapEntries entries in flight, so the in-flight bound refuses before a heap is
+// needed that is still in use.
 constexpr uint32_t kTimestampHeaps = 4;
-constexpr uint32_t kHeapEntries = 1024;
+constexpr uint32_t kHeapEntries = 256;
+constexpr uint32_t kTimestampsPerSubmission = 256;
+constexpr uint32_t kTimestampsInFlight = (kTimestampHeaps - 1) * kHeapEntries;  // 768
 // Every stage a pass, copy or native pass can write from (a native pass's tile kernel included).
 constexpr MTLStages kWriterStages = MTLStageVertex | MTLStageFragment | MTLStageTile | MTLStageDispatch | MTLStageBlit;
 
@@ -596,6 +606,14 @@ public:
         SubmitSerial through = 0;                // every serial up to this one has reported
         std::set<SubmitSerial> early;            // reported, beyond `through`
         std::vector<std::string> gpuErrors;      // not yet passed to `errors`
+        // A submission that wrote timestamps commits a piece per timestamp plus the last (submit): each piece's GPU
+        // start and end, by its commit feedback (0 until it arrives, and for a piece the GPU did not time), for
+        // readTimestamps' bracket check. Those of the last TimestampHistory::kKeep such submissions.
+        struct Pieces {
+            std::vector<std::pair<double, double>> times;
+            uint32_t reported = 0;
+        };
+        std::map<SubmitSerial, Pieces> pieces;
     };
     std::shared_ptr<Feedback> feedback = std::make_shared<Feedback>();
     void drainFeedback(SubmitSerial upTo) {
@@ -751,7 +769,49 @@ public:
                           (unsigned long long)s, out.size());
             return false;
         }
+        if (out.empty()) return true;
+        // The bracket check (rhi.h, writeTimestamp): the pieces' GPU times, once every piece's feedback is in.
+        drainFeedback(s);
+        std::vector<std::pair<double, double>> times;
+        {
+            std::lock_guard lock(feedback->mutex);
+            if (auto p = feedback->pieces.find(s);
+                p != feedback->pieces.end() && p->second.reported == p->second.times.size())
+                times = p->second.times;
+        }
+        if (times.empty()) {
+            std::fill(out.begin(), out.end(), 0);
+            errors.report("readTimestamps: submission %llu: its command buffers' GPU times are missing, so its "
+                          "timestamps' brackets cannot be checked",
+                          (unsigned long long)s);
+            return false;
+        }
+        const std::vector<bool> broken = brokenBrackets(times);
+        size_t refused = 0;
+        for (size_t i = 0; i < out.size(); ++i)
+            if (broken[i]) out[i] = 0, ++refused;
+        if (refused) {
+            errors.report("readTimestamps: submission %llu: %zu of its timestamps refused: the work after them started "
+                          "on the GPU before the work before them ended (a queued wait timed out)",
+                          (unsigned long long)s, refused);
+            return false;
+        }
         return true;
+    }
+    // Timestamp i ends piece i (submit): its bracket held unless a piece after it started on the GPU before a piece up
+    // to it ended. Pieces with no GPU time are passed over; a start equal to the end before it is in order.
+    static std::vector<bool> brokenBrackets(std::span<const std::pair<double, double>> pieces) {
+        const size_t n = pieces.size();
+        auto timed = [&](size_t i) { return pieces[i].first > 0 && pieces[i].second > 0; };
+        std::vector<double> nextStart(n, 0.0);  // of the first timed piece after i
+        for (size_t i = n - 1; i-- > 0;) nextStart[i] = timed(i + 1) ? pieces[i + 1].first : nextStart[i + 1];
+        std::vector<bool> broken(n - 1, false);
+        double endSoFar = 0;
+        for (size_t i = 0; i + 1 < n; ++i) {
+            if (timed(i)) endSoFar = std::max(endSoFar, pieces[i].second);
+            broken[i] = endSoFar > 0 && nextStart[i] > 0 && nextStart[i] < endSoFar;
+        }
+        return broken;
     }
     // Includes the GPU errors of every submission that has completed (waits for their feedback, never for the GPU).
     uint32_t errorCount() override {
@@ -861,6 +921,8 @@ bool MtlDev::init(const DeviceOptions& opt) {
     caps_.adapter = device.name.UTF8String;
     caps_.driverVersion = std::string("macOS ") + NSProcessInfo.processInfo.operatingSystemVersionString.UTF8String;
     caps_.timestamps = freq != 0;
+    caps_.maxTimestampsPerSubmission = kTimestampsPerSubmission;
+    caps_.maxTimestampsInFlight = kTimestampsInFlight;
     caps_.sampleCounts = 1u | ([device supportsTextureSampleCount:2] ? 2u : 0u) |
                          ([device supportsTextureSampleCount:4] ? 4u : 0u) |
                          ([device supportsTextureSampleCount:8] ? 8u : 0u);
@@ -1496,12 +1558,19 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
     const uint32_t commits = uint32_t(e->ended.size()) + 1;
     std::shared_ptr<std::atomic<uint32_t>> left =
         commits > 1 ? std::make_shared<std::atomic<uint32_t>>(commits) : nullptr;
+    if (commits > 1) {
+        std::lock_guard lock(feedback->mutex);
+        feedback->pieces[serial].times.assign(commits, {0.0, 0.0});
+        while (feedback->pieces.size() > TimestampHistory::kKeep) feedback->pieces.erase(feedback->pieces.begin());
+    }
+    uint32_t piece = 0;
     auto commit = [&] {
         // The block's own copies (it captures a C++ reference as a reference): it may outlive the device.
         std::shared_ptr<Feedback> fbState = feedback;
         std::shared_ptr<std::atomic<uint32_t>> remaining = left;
         const PassNames names = e->passNames;
         const SubmitSerial ser = serial;
+        const uint32_t index = piece++;
         MTL4CommitOptions* opts = [MTL4CommitOptions new];
         [opts addFeedbackHandler:^(id<MTL4CommitFeedback> fb) {
           @autoreleasepool {  // on Metal's thread, which has none: fb.error is autoreleased
@@ -1513,6 +1582,10 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
                                                                         (names.more ? ", ...)" : ")")
                                                                   : std::string()) +
                                                    ": " + error.localizedDescription.UTF8String);
+                  if (auto p = fbState->pieces.find(ser); p != fbState->pieces.end()) {
+                      p->second.times[index] = {fb.GPUStartTime, fb.GPUEndTime};
+                      ++p->second.reported;
+                  }
                   if (remaining && remaining->fetch_sub(1) != 1) return;
                   fbState->early.insert(ser);
                   while (fbState->early.erase(fbState->through + 1)) ++fbState->through;
@@ -1792,16 +1865,21 @@ uint32_t MtlDev::takeTimestamp() {
             return ~0u;
         }
     }
+    auto inFlight = [&] {
+        uint32_t n = 0;
+        for (const TsHeap& h : tsHeaps) n += h.live;
+        return n;
+    };
+    if (inFlight() >= kTimestampsInFlight) collect();
+    if (inFlight() >= kTimestampsInFlight) {
+        errors.report("writeTimestamp: more than %u timestamps in flight (Caps::maxTimestampsInFlight)",
+                      kTimestampsInFlight);
+        return ~0u;
+    }
     if (tsHeaps[tsCurrent].heap && tsHeaps[tsCurrent].used == kHeapEntries) {
-        // On to the next heap, once no submission in flight uses it: only then may it be invalidated.
+        // On to the next heap, which no submission in flight uses (the bound above: kTimestampsInFlight), so it may be
+        // invalidated.
         const uint32_t next = (tsCurrent + 1) % kTimestampHeaps;
-        if (tsHeaps[next].live) collect();
-        if (tsHeaps[next].live) {
-            errors.report("writeTimestamp: too many timestamps in flight: the next counter heap (%u of %u, %u entries)"
-                          " still holds %u of submissions not yet completed",
-                          next, kTimestampHeaps, kHeapEntries, tsHeaps[next].live);
-            return ~0u;
-        }
         tsCurrent = next;
         if (tsHeaps[next].heap) [tsHeaps[next].heap invalidateCounterRange:NSMakeRange(0, kHeapEntries)];
         tsHeaps[next].used = 0;
@@ -1828,6 +1906,11 @@ uint32_t MtlDev::takeTimestamp() {
 uint32_t MtlEnc::writeTimestamp() {
     Pool pool;
     if (!dev->caps_.timestamps || copyOnly || !outsidePass("writeTimestamp")) return ~0u;
+    if (timestampCount == kTimestampsPerSubmission) {
+        errors().report("writeTimestamp: more than %u timestamps in one submission (Caps::maxTimestampsPerSubmission)",
+                        kTimestampsPerSubmission);
+        return ~0u;
+    }
     // What ending the command buffer needs, before anything is claimed or ended: the next command buffer, and the
     // event submit orders later work with.
     if (!dev->tsEvent) dev->tsEvent = [dev->device newEvent];
@@ -2038,6 +2121,26 @@ void waitOnQueue(Device& d, id<MTLSharedEvent> event, uint64_t value) {
 }
 
 void failArgumentTables(Device& d, uint32_t n) { static_cast<detail::MtlDev&>(d).failTables = n; }
+
+size_t spareCommandBuffers(Device& d) { return static_cast<detail::MtlDev&>(d).freeCommandBuffers.size(); }
+
+std::vector<std::pair<double, double>> pieceTimes(Device& d, SubmitSerial s) {
+    auto& m = static_cast<detail::MtlDev&>(d);
+    m.drainFeedback(s);
+    std::lock_guard lock(m.feedback->mutex);
+    auto p = m.feedback->pieces.find(s);
+    return p == m.feedback->pieces.end() ? std::vector<std::pair<double, double>>{} : p->second.times;
+}
+
+bool setPieceTimes(Device& d, SubmitSerial s, std::span<const std::pair<double, double>> times) {
+    auto& m = static_cast<detail::MtlDev&>(d);
+    m.drainFeedback(s);
+    std::lock_guard lock(m.feedback->mutex);
+    auto p = m.feedback->pieces.find(s);
+    if (p == m.feedback->pieces.end() || p->second.times.size() != times.size()) return false;
+    p->second.times.assign(times.begin(), times.end());
+    return true;
+}
 
 }  // namespace palladion::rhi::metal::test
 

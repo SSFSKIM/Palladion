@@ -45,3 +45,17 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'export GTEST_FILTER="Differential.*" PALLADION_DIFFERENTIAL_FIRST_SEED="${PALLADION_DIFFERENTIAL_FIRST_SEED:-25}" PALLADION_DIFFERENTIAL_SEEDS="${PALLADION_DIFFERENTIAL_SEEDS:-1000}" && cpp/rhi/tests/battery/run_battery.sh "$PALLADION_ARTIFACTS"'
 timeout = 90
+
+[[job]]
+# K2's on-demand hang test (no group: `tools/gate run rhi-gpu-hang`; never in
+# rhi-battery, whose script never sets the variable): a command buffer kept
+# busy past Metal's release of a queued wait (about 4 s), with a timestamp
+# after it, which readTimestamps must refuse (rhi.h at writeTimestamp). It
+# busies the GPU for over 5 s, so it runs on the mini only, in a slot C1
+# gives. Without validation; the manifest's gpu-hang.* lines record the
+# machine, the OS build and the release measured.
+name = "rhi-gpu-hang"
+hosts = ["mac"]
+needs = ["build"]
+run = 'PALLADION_GPU_HANG_TESTS=1 PALLADION_REQUIRE_GPU=1 build/release/cpp/rhi/tests/battery/pld_rhi_battery --backend metal --no-validation --out "$PALLADION_ARTIFACTS" --gtest_filter="GpuHang.*"'
+timeout = 10
