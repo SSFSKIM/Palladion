@@ -222,6 +222,13 @@ class TransformMatchingShapes(ManimAnimation):
         if ends:
             m._ends, m._slots, m._from = ends, slots, _collection(*moved)
             m._prepare()
+        pieces = bool(km_source) or any(kind == "pieces" and (o or i) for kind, o, i in fades)
+        if pieces and m._arc:
+            raise NotImplementedError(
+                f"{what}: a path_arc carries the members a key_map pairs, or the mismatches with "
+                "fade_transform_mismatches, along arcs (Manim's FadeTransformPieces is a Transform of each piece onto "
+                "its partner's box), which no transform of a node holds: give no path_arc, or for the mismatches "
+                "transform_mismatches=True (which morphs them along the arc)")
         if km_source:
             inner.append(FadeTransformPieces(_collection(*[_collection(*g) for g in km_source]),
                                              _collection(*[_collection(*g) for g in km_target]), **self._for(None)))
@@ -300,9 +307,12 @@ class TransformMatchingShapes(ManimAnimation):
         return out
 
     def _check(self, compiler) -> None:
-        morphed, _ = self._ready()
+        morphed, inner = self._ready()
         if morphed:
             self._morph._check_as(compiler, self)
+        for a in inner:  # the pieces' copies are of their targets as authored
+            if isinstance(a, FadeTransformPieces):
+                a._check_as(compiler, self)
 
 
 def _collection(*members):

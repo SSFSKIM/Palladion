@@ -203,19 +203,24 @@ class FadeTransform(ManimAnimation):
         not prove to start after this animation is refused unless the target holds its
         authored value when this one starts (Manim copies the target as it stands when the
         animation is built)."""
+        self._check_as(compiler, self)
+
+    def _check_as(self, compiler, item) -> None:
+        """`_check` for the timeline's item `item` that plays this one (itself, or a
+        `TransformMatchingShapes` that holds it)."""
         from palladion.mobject.handle import family_nodes
 
         writers, before = compiler.writers, compiler.before
         for n in family_nodes([self.target_mobject], type(self).__name__):
             for prop in _MOVED:
                 for w in writers(n, prop):
-                    if w is self or before(self, w):
+                    if w is item or before(item, w):
                         continue
-                    held = None if prop == "geometry" else compiler.held(n, prop, at=self)
+                    held = None if prop == "geometry" else compiler.held(n, prop, at=item)
                     if held is not None and _same(held, n.base(prop)):
                         continue
                     raise NotImplementedError(
-                        f"{type(self).__name__} at {self.site[0]}:{self.site[1]}: {type(w).__name__} changes "
+                        f"{type(item).__name__} at {item.site[0]}:{item.site[1]}: {type(w).__name__} changes "
                         f"{prop} of the target before it, and the play fades in a copy of the target as authored: "
                         "write the change into the target before the timeline, or apply it after the fade")
 

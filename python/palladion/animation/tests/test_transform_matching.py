@@ -137,6 +137,50 @@ def test_shape_keys_are_mannims_of_the_base_state() -> None:
     assert shape_key(Circle()) != k
 
 
+@pytest.mark.parametrize("branch", ["key_map", "fade_transform_mismatches"])
+def test_an_arc_over_fade_transformed_pieces_is_refused_and_without_one_builds(branch, pld_ir, tmp_path) -> None:
+    """Manim's `FadeTransformPieces` moves each piece onto its partner's box along the arc,
+    which no transform of a node holds (as `FadeTransform` refuses it)."""
+    from palladion import RegularPolygon, Square, TransformMatchingShapes, Triangle, VGroup
+
+    def scene(arc: float) -> Scene:
+        s, t = Square(), Triangle()
+        a, b = VGroup(s, t), VGroup(Square(2.0), RegularPolygon(5))
+        kw = {"key_map": {t: b[1]}} if branch == "key_map" else {"fade_transform_mismatches": True}
+        sc = Scene(fps=30)
+        sc.add(a)
+        sc.timeline = Sequential(Wait(1 / 30), TransformMatchingShapes(a, b, path_arc=arc, key="t", **kw),
+                                 Wait(1 / 30))
+        return sc
+
+    with pytest.raises(NotImplementedError, match="path_arc carries the members a key_map pairs, or the mismatches"):
+        scene(1.0).to_wire()
+    ev = golden.Evaluated(pld_ir, scene(0.0), tmp_path)
+    assert ev.visible("t.part.0.target.0", 15)  # the pieces' copy draws while it plays
+
+
+def test_a_mapped_target_piece_moved_before_is_refused_and_one_moved_back_builds(pld_ir, tmp_path) -> None:
+    """The pieces fade in a copy of their target as authored, inside the matching as on
+    their own (`FadeTransformPieces`' check, run for the outer animation)."""
+    from palladion import RIGHT, RegularPolygon, Square, TransformMatchingShapes, Triangle, VGroup
+
+    def scene(back: bool) -> Scene:
+        s, t = Square(), Triangle()
+        a, b = VGroup(s, t), VGroup(Square(2.0), RegularPolygon(5))
+        moves = [b[1].animate(run_time=1 / 30).shift(RIGHT)]
+        if back:
+            moves.append(b[1].animate(run_time=1 / 30).shift(-RIGHT))
+        sc = Scene(fps=30)
+        sc.add(a, b[1])
+        sc.timeline = Sequential(*moves, TransformMatchingShapes(a, b, key_map={t: b[1]}, key="t"), Wait(1 / 30))
+        return sc
+
+    with pytest.raises(NotImplementedError, match=r"TransformMatchingShapes at .*changes translation of the target"):
+        scene(back=False).to_wire()
+    ev = golden.Evaluated(pld_ir, scene(back=True), tmp_path)
+    assert ev.visible("t.part.0.target.0", 10)
+
+
 def test_an_arc_with_members_fading_out_is_refused() -> None:
     from palladion import Circle, Square, TransformMatchingShapes, Triangle, VGroup
 
