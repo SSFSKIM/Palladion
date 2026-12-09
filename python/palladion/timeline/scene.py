@@ -389,6 +389,9 @@ class Scene:
             handles = reachable(list(self._handles) + self._timeline_handles())
             for m in handles:
                 m._hand_over()
+            for item in self._timeline_items():
+                item._prepare()
+            handles = reachable(list(self._handles) + self._timeline_handles())  # with what a prepare declared
         for m in handles:
             refuse_off_plane(m)
 

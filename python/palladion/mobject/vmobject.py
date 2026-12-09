@@ -315,9 +315,25 @@ class VMobject(VectorFamily, Mobject):
         return (np.array([v for vs in verbs for v in vs], dtype=np.uint8),
                 np.concatenate(out).reshape(-1) if out else np.zeros(0))
 
+    def _reveal(self, start, end) -> list:
+        """A path shows a part of itself by its visible range (`Mobject._reveal`): the
+        node's trim, Manim's proportion of curves (`pointwise_become_partial`), for the
+        ends given."""
+        from palladion.timeline.animation import Change
+
+        if self.node.trim_mode == fb.TrimMode.ArcLength:
+            raise NotImplementedError(f"a reveal of {self!r}, whose trim is measured in ArcLength mode: Manim reveals a "
+                                      "path by its proportion of curves, which that trim does not measure; reveal it "
+                                      "with the node's trim in Proportion mode, or animate trim_start and trim_end")
+        ends = (("trim_start", start), ("trim_end", end))
+        return [Change(self.node, prop, lambda p, cur, f=f: (f(p),)) for prop, f in ends if f is not None]
+
     # -- the primitives of placement ---------------------------------------------------
-    def _carries(self) -> bool:
-        return len(self._points) > 0
+    def _carries(self) -> bool:  # the path's own points: a clip on the node does not change how many
+        return len(self._pts) > 0
+
+    def _has_own_points(self) -> bool:
+        return len(self._pts) > 0
 
     def _point_groups(self, anchors: bool) -> list:
         if len(self._points) == 0:
