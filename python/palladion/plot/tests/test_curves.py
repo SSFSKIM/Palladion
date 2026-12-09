@@ -425,6 +425,11 @@ def test_a_constant_expression_is_a_constant() -> None:
     np.testing.assert_allclose(f.get_end(), (1.0, 1.0, 0.0))
     s = ParametricFunction(lambda t: (t, math.floor(t)), t_range=(0, one), samples=4)
     assert isinstance(s.node, SampledCurve)
+    zero = X.lift(1.0) - X.lift(1.0)  # a constant z on the sampled paths, as on the traced one
+    for c in (ParametricFunction(lambda t: (t, t * t, zero), samples=4),
+              ParametricFunction(lambda t: (t, t * t, zero), use_vectorized=True, samples=4)):
+        assert isinstance(c.node, SampledCurve)
+        np.testing.assert_allclose(np.asarray(c.node.values).reshape(-1, 2)[-1], (1.0, 1.0))
 
 
 def test_riemann_rectangles_bounded_by_a_varying_graph_name_the_expression_path() -> None:

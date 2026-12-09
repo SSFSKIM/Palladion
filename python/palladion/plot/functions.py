@@ -209,13 +209,11 @@ class ParametricFunction(Mobject):
             ts = np.linspace(t1, t2, n)  # in the range's own direction
             if self.use_vectorized:
                 out = self.function(scale(ts))
-                points = [] if contains_expr(out) else list(zip(*_planar_rows(out, n, name), strict=True))
-                if contains_expr(out):
-                    points = [out]
+                points = [out] if varies(out) else list(zip(*_planar_rows(out, n, name), strict=True))
             else:
                 points = [self.function(float(scale(t))) for t in ts]
             for p in points:
-                if contains_expr(p):
+                if varies(p):
                     raise TypeError("a curve whose function needs a number cannot also read a value that varies: "
                                     "write the function with numpy's functions so it traces")
                 x, y = _planar(p, name)
