@@ -36,7 +36,11 @@ class GrowFromPoint(Recorded):
                  key: str | None = None):
         super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key, backwards=True)
         self.point, self.point_color = point, point_color
-        self._recorded = False
+        # Recorded now, as every chain is (its reads are captured expressions, taken when
+        # the animation starts): once a clip is written on a node, its points are not read.
+        self._start(self.target)
+        if point_color is not None:
+            self.target.set_color(point_color)
 
     def introduces(self):
         return self.mobjects
@@ -46,19 +50,6 @@ class GrowFromPoint(Recorded):
         target.scale(0)
         if self.point is not None:
             target.move_to(self.point)
-
-    def changes(self) -> list[Change]:
-        if not self._recorded:  # once, when the animation is compiled: what it reads is read then
-            self._start(self.target)
-            if self.point_color is not None:
-                self.target.set_color(self.point_color)
-            self._recorded = True
-        return super().changes()
-
-    def _handles(self) -> list:
-        from palladion.mobject.handle import Mobject
-
-        return [self.mobjects[0]] + ([self.point] if isinstance(self.point, Mobject) else [])
 
 
 class GrowFromCenter(GrowFromPoint):
@@ -76,9 +67,9 @@ class GrowFromEdge(GrowFromPoint):
 
     def __init__(self, mobject, edge, point_color=None, *, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
                  key: str | None = None):
+        self.edge = edge
         super().__init__(mobject, None, point_color, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio,
                          key=key)
-        self.edge = edge
 
     def _start(self, target) -> None:
         target.scale(0, about_edge=self.edge)  # every point at the box's critical point, as Manim's move_to puts it
@@ -127,8 +118,12 @@ class SpinInFromNothing(GrowFromCenter):
 
     def __init__(self, mobject, angle: float = C.PI / 2, point_color=None, *, run_time=1.0, rate_func=smooth,
                  lag_ratio: float = 0.0, key: str | None = None):
-        super().__init__(mobject, point_color, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
         self.angle = angle
+        super().__init__(mobject, point_color, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
+        # Read now, as the chain's reads are: the centre is a captured read (AD7), and the
+        # drawn members are asked before any clip is written.
+        self._pivot = D.captured_point(self.target, mobject, C.ORIGIN)
+        self._members = D.drawn(mobject, lag_ratio)
 
     def _start(self, target) -> None:
         """The start's place is written directly (`changes`); the chain keeps its colour only."""
@@ -136,9 +131,9 @@ class SpinInFromNothing(GrowFromCenter):
     def changes(self) -> list[Change]:
         out = super().changes()
         h = self.mobjects[0]
-        c = D.captured_point(self.target, h, C.ORIGIN)
+        c = self._pivot
         theta = 0.0 if abs(self.angle) < STRAIGHT_PATH_THRESHOLD else float(self.angle)
-        for node, i, n in D.placed(h, type(self).__name__, self.lag_ratio):
+        for node, i, n in D.placed(h, type(self).__name__, self._members):
             def a_of(p, i=i, n=n):
                 return self.alpha(p, i, n)
 
@@ -147,7 +142,7 @@ class SpinInFromNothing(GrowFromCenter):
                 return D.about(D.turn_matrix(C.OUT, (a - 1.0) * theta) if theta else _IDENTITY, cur, c, a)
 
             def angle(p, cur, a_of=a_of):
-                return (cur[0] + (a_of(p) - 1.0) * theta,) if theta else cur
+                return (cur[0] + (a_of(p) - 1.0) * theta,)
 
             def scale(p, cur, a_of=a_of):
                 a = a_of(p)

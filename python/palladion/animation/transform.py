@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import math
 
+from palladion.mobject.frame import add
 from palladion.rate import smooth
 from palladion.theme import constants as C
 from palladion.timeline.animation import Animation, Change, _handles_only
@@ -65,17 +66,19 @@ class CyclicReplace(Animation):
         self.group = Group(*mobjects)
         super().__init__(self.group, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
         self.path_arc = path_arc
-        # The centres are read through a chain's view when the animation starts (AD7).
-        self._reads = self.group.animate
+        # The centres are captured reads through a chain's view (taken when the animation
+        # starts, AD7), and the drawn members a lag staggers are asked now: once a clip
+        # animates a node, its points are not read.
+        reads = self.group.animate
+        self._centres = [D.captured_point(reads, m, C.ORIGIN) for m in mobjects]
+        self._members = D.drawn(self.group, lag_ratio)
 
     def changes(self) -> list[Change]:
-        members = list(self.group.submobjects)
-        if not members:
-            return []
-        centres = [D.captured_point(self._reads, m, C.ORIGIN) for m in members]
+        members = list(self.mobjects[0].submobjects)
+        centres = self._centres
         arc = float(self.path_arc)
         straight = abs(arc) < STRAIGHT_PATH_THRESHOLD
-        lagged = {id(n): (i, k) for n, i, k in D.placed(self.group, type(self).__name__, self.lag_ratio)}
+        lagged = {id(n): (i, k) for n, i, k in D.placed(self.group, type(self).__name__, self._members)}
         out = []
         for j, m in enumerate(members):
             # Manim's path_along_arc: the centre of the arc from s to e = s + v is
@@ -84,18 +87,18 @@ class CyclicReplace(Animation):
             w = [0.5 * x if not _zero(x) else 0.0 for x in v]
             if not straight and arc != math.pi:
                 t = math.tan(arc / 2)
-                w = [_add(w[0], -0.5 * v[1] / t if not _zero(v[1]) else 0.0),
-                     _add(w[1], 0.5 * v[0] / t if not _zero(v[0]) else 0.0), w[2]]
+                w = [add(w[0], -0.5 * v[1] / t if not _zero(v[1]) else 0.0),
+                     add(w[1], 0.5 * v[0] / t if not _zero(v[0]) else 0.0), w[2]]
             for node, _, _ in D.placed(m, type(self).__name__):
                 i, k = lagged[id(node)]
 
                 def translation(p, cur, i=i, k=k, v=v, w=w):
                     a = self.alpha(p, i, k)
                     if straight:  # Manim's straight path
-                        return tuple(_add(cur[d], a * v[d] if not _zero(v[d]) else 0.0) for d in range(3))
+                        return tuple(add(cur[d], a * v[d] if not _zero(v[d]) else 0.0) for d in range(3))
                     R = D.turn_matrix(C.OUT, a * arc)
                     # s + w + R (s - (s + w)) = s + (I - R) w, the same for every point of the subject
-                    return tuple(_add(cur[d], _add(w[d], -_dot(R[d], w))) for d in range(3))
+                    return tuple(add(cur[d], add(w[d], -_dot(R[d], w))) for d in range(3))
 
                 out.append(Change(node, "translation", translation))
         return out
@@ -109,21 +112,15 @@ def _zero(v) -> bool:
     return isinstance(v, (int, float)) and v == 0
 
 
-def _add(a, b):
-    from palladion.mobject.frame import add
-
-    return add(a, b)
-
-
 def _sub(a, b):
-    return _add(a, -1.0 * b if not _zero(b) else 0.0)
+    return add(a, 0.0 if _zero(b) else -1.0 * b)
 
 
 def _dot(row, w):
     acc = 0.0
     for r, x in zip(row, w, strict=True):
         if not (_zero(r) or _zero(x)):
-            acc = _add(acc, r * x)
+            acc = add(acc, r * x)
     return acc
 
 

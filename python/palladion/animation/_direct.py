@@ -9,6 +9,11 @@ starts and from reads captured then (the about-point, a mobject's centre). A nod
 `T · R · Rz(angle) · S` (the evaluator's `local_transform`): a map `x -> M x + c - M c`
 of the scene, `M` a turn times a factor, is `T -> c + M (T - c)` with the turn on `R`
 (or on `angle` about OUT) and the factor on `S`.
+
+What these read is read when the animation is written, as the chain's reads are: a
+point is a captured read (an expression, taken when the animation starts), and the
+drawn members a lag staggers are asked then, since a node's points are not read once a
+clip animates it.
 """
 
 from __future__ import annotations
@@ -17,11 +22,12 @@ from palladion import expr as X
 from palladion.mobject.frame import add
 
 
-def placed(handle, what: str, lag_ratio: float = 0) -> list[tuple]:
+def placed(handle, what: str, members=None) -> list[tuple]:
     """`(node, index, count)` of each node a map of `handle`'s family moves: each node at
     the scene's root (or still to be put there), one drawn inside another of the family
-    moving with it. Under a lag, each is a drawn member and its index is
-    the member's in Manim's order (`family_members_with_points`)."""
+    moving with it. Under a lag, `members` are the drawn members in Manim's order
+    (`family_members_with_points()`, asked before any clip is written: once a node is
+    animated its points are not read), and each node is one of them, at its index."""
     from palladion.mobject.handle import family_nodes
     from palladion.mobject.membership import _is_root
 
@@ -40,9 +46,8 @@ def placed(handle, what: str, lag_ratio: float = 0) -> list[tuple]:
                                       f"({n.parent.type_name}): a move in the scene's coordinates through its owner's "
                                       "transform is not available yet; animate the owner, or move the part before the "
                                       "timeline")
-    if not lag_ratio:
+    if members is None:
         return [(n, 0, 1) for n in top]
-    members = handle.family_members_with_points()
     index = {id(m.node): i for i, m in enumerate(members) if m.node is not None}
     if len(members) > 1 and (len(index) != len(members) or any(id(n) not in index for n in top)
                              or any(i not in {id(n) for n in top} for i in index)):
@@ -50,6 +55,11 @@ def placed(handle, what: str, lag_ratio: float = 0) -> list[tuple]:
                                   "carries as one: one transform cannot stagger what it carries; write it without a "
                                   "lag_ratio, or stagger animations of its own members")
     return [(n, index.get(id(n), 0), len(members)) for n in top]
+
+
+def drawn(handle, lag_ratio) -> list | None:
+    """The drawn members a lag staggers, in Manim's order, or None without a lag."""
+    return handle.family_members_with_points() if lag_ratio else None
 
 
 def captured_point(chain, handle, direction):
@@ -87,8 +97,8 @@ def about(M, cur, centre, factor=1.0) -> tuple:
         acc = cur[i]
         for j in range(3):
             m = M[i][j]
-            coeff = add(factor * m if not _one(factor) else m, -1.0) if i == j else (factor * m if not _one(factor)
-                                                                                    else m)
+            fm = m if _zero(m) or _one(factor) else factor * m
+            coeff = add(fm, -1.0) if i == j else fm
             if not _zero(coeff):
                 acc = add(acc, coeff * d[j])
         out.append(acc)
@@ -107,11 +117,14 @@ def compose(q, cur) -> tuple:
                 acc = add(acc, a * b)
         return acc
 
-    return (dot((qw, cx), (qx, cw), (qy, cz), (-1.0 * qz if not _zero(qz) else 0.0, cy)),
-            dot((qw, cy), (qy, cw), (qz, cx), (-1.0 * qx if not _zero(qx) else 0.0, cz)),
-            dot((qw, cz), (qz, cw), (qx, cy), (-1.0 * qy if not _zero(qy) else 0.0, cx)),
-            dot((qw, cw), (-1.0 * qx if not _zero(qx) else 0.0, cx), (-1.0 * qy if not _zero(qy) else 0.0, cy),
-                (-1.0 * qz if not _zero(qz) else 0.0, cz)))
+    return (dot((qw, cx), (qx, cw), (qy, cz), (_neg(qz), cy)),
+            dot((qw, cy), (qy, cw), (qz, cx), (_neg(qx), cz)),
+            dot((qw, cz), (qz, cw), (qx, cy), (_neg(qy), cx)),
+            dot((qw, cw), (_neg(qx), cx), (_neg(qy), cy), (_neg(qz), cz)))
+
+
+def _neg(v):
+    return 0.0 if _zero(v) else -1.0 * v
 
 
 def _zero(v) -> bool:
@@ -122,4 +135,4 @@ def _one(v) -> bool:
     return isinstance(v, (int, float)) and v == 1
 
 
-__all__ = ["placed", "captured_point", "turn_matrix", "about", "compose"]
+__all__ = ["placed", "drawn", "captured_point", "turn_matrix", "about", "compose"]

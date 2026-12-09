@@ -16,3 +16,11 @@ def _one(cls):
 
 
 SAMPLES = {name: _one for name in ("Create", "FadeIn", "FadeOut", "Rotate")}
+SAMPLES.update({name: _one for name in ("GrowFromCenter", "GrowArrow", "SpinInFromNothing", "ShrinkToCenter",
+                                        "CyclicReplace", "Swap", "Add", "Rotating")})
+SAMPLES.update({
+    "GrowFromPoint": lambda cls: cls(_path(), (1, 0, 0)),
+    "GrowFromEdge": lambda cls: cls(_path(), (0, -1, 0)),
+    "FadeToColor": lambda cls: cls(_path(), "#FFFF00"),
+    "ScaleInPlace": lambda cls: cls(_path(), 2),
+})
