@@ -1,6 +1,8 @@
 //! Symbols in running text (K3.f, C3's choices): characters Unicode decomposes as a raised
 //! or lowered form of a base set as that form, and the middle dot at a period's width.
 //! Every string here was written for the mechanism it checks.
+mod common;
+use common::crate_dir;
 use palladion_typeset::{Batch, Content, NONE, Output, Request, TextRequest, typeset_batch};
 
 fn one(req: Request) -> (Batch, Content) {
@@ -199,7 +201,7 @@ fn a_text_run_sets_the_authors_characters_as_written() {
     // Typst's markup knows. One item per non-space character, each with its own range and
     // the text face's own glyph for that character (TeX's `--` and `---` their dashes): a
     // substitution that keeps the range (a minus for a hyphen) fails too.
-    let bytes = std::fs::read(format!("{}/fonts/PalladionText-Regular.otf", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let bytes = std::fs::read(format!("{}/fonts/PalladionText-Regular.otf", crate_dir())).unwrap();
     let face = ttf_parser::Face::parse(&bytes, 0).unwrap();
     let own = |src: &str| {
         let c = match src {

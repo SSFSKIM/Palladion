@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
-from ..codes import LOCK_BLOB_MISMATCH, LOCK_BLOB_MISSING, STALE_CONDITIONING, MaterializerError
+from ..codes import LOCK_BLOB_MISMATCH, LOCK_BLOB_MISSING, LOCK_KIND_MISMATCH, STALE_CONDITIONING, MaterializerError
 from . import capabilities as caps
 from .jsonio import canonical_bytes
 from .lockfile import honour_entry
@@ -21,13 +21,17 @@ PLACEHOLDER = "PLACEHOLDER"
 UNBOUND = "UNBOUND"
 LOCKED = "LOCKED"
 STALE = STALE_CONDITIONING
-REJECTED = (LOCK_BLOB_MISSING, LOCK_BLOB_MISMATCH)
+REJECTED = (LOCK_BLOB_MISSING, LOCK_BLOB_MISMATCH, LOCK_KIND_MISMATCH)
+
+
+def _a(kind: str) -> str:
+    return f"{'an' if kind[:1] in 'aeiou' else 'a'} {kind}"
 
 
 @dataclass(frozen=True)
 class BindingStatus:
     asset: str
-    status: str  # PLACEHOLDER, UNBOUND, LOCKED, STALE_CONDITIONING, LOCK_BLOB_MISSING, LOCK_BLOB_MISMATCH
+    status: str  # PLACEHOLDER, UNBOUND, LOCKED, STALE_CONDITIONING, or one of REJECTED
     entry: dict | None = None
     reason: str = ""
     draft_bound: bool = False  # DRAFT_ASSET_BOUND: a draft entry where the manifest wants final
@@ -53,6 +57,12 @@ def binding_status(
     rid, kind = request["id"], request["kind"]
     if entry is None:
         return BindingStatus(rid, UNBOUND if kind == "speech" else PLACEHOLDER)
+    if entry.get("kind") != kind:  # never stale, never unbound: its blob is another kind's, and a new take would replace it
+        return BindingStatus(
+            rid, LOCK_KIND_MISMATCH, dict(entry),
+            f"the lock holds {_a(str(entry.get('kind')))} entry at {rid!r} and the scene declares {_a(kind)} there: "
+            f"remove assets/{rid}.json from the lock directory, or use another id",
+        )
     try:
         honour_entry(dict(entry), store, digest=digest)
     except MaterializerError as e:

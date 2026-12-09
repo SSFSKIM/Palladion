@@ -69,16 +69,23 @@ class Input:
     sent: str  # what goes to the provider (scaled for a draft)
     width: int | None = None
     height: int | None = None
+    frame: Mapping[str, Any] | None = None  # a render source's descriptor, as the request gave it
+    index: int | None = None  # the frame index the daemon resolved it to, when it said
 
     def as_json(self) -> dict:
         out = {"role": self.role, "kind": self.kind, "key": self.key, "blob": self.blob, "sent": self.sent}
         if self.width is not None:
             out.update(width=self.width, height=self.height)
+        if self.frame is not None:
+            out["frame"] = dict(self.frame)
+        if self.index is not None:
+            out["index"] = self.index
         return out
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> "Input":
-        return cls(d["role"], d["kind"], d["key"], d["blob"], d["sent"], d.get("width"), d.get("height"))
+        return cls(d["role"], d["kind"], d["key"], d["blob"], d["sent"], d.get("width"), d.get("height"),
+                   d.get("frame"), d.get("index"))
 
 
 @dataclass(frozen=True)

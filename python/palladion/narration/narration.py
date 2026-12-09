@@ -2,8 +2,8 @@
 
 `scene.narrate(asset_id, text, **spec)` declares the speech request
 (`palladion.requests/1`: kind `speech`, spec `{"text": text, **spec}`) and returns a
-`Narration`. The scene's lock directory (`<script>.lock/` beside the file that made
-the scene, `scene.lock_dir`) is read through `palladion_materializer.formats`: when it
+`Narration`. The scene's lock directory (`<script>.lock/` beside the script Python was
+started on, else beside the file that made the scene; `scene.lock_dir`) is read through `palladion_materializer.formats`: when it
 binds the request, the narration is a leaf of the timeline that plays the audio (the
 package's narration clip), and `.cue(word_or_phrase)` is a word's time in it, read only from timestamps
 whose trust is `cue`. When it does not, the scene lists the request as unbound and
@@ -19,9 +19,10 @@ start at the word's offset, rounded to the nearest whole frame, ties to the late
 
 from __future__ import annotations
 
-import os
-
 from palladion.expr import call_site
+from palladion.generation.lock import Malformed as _Malformed
+from palladion.generation.lock import read_lock_entry
+from palladion.generation.lock import relpath as _relpath
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import guards
 from palladion.timeline.animation import Item
@@ -64,24 +65,15 @@ SPEECH_DURATION = guards.register(guards.Case(
     "timeline, which follow the audio once it is bound, instead of reading its length"))
 
 
-class _Malformed:
-    """The binding status of a narration whose lock entry could not be read."""
-
-    status, bound = "malformed", False
-
-    def __init__(self, reason: str):
-        self.reason = reason
-
-
 class MalformedLockEntry(DiagnosticError, ValueError):
-    """Lock entries the scene's narrations read that do not parse as `palladion.lock/1`:
+    """Lock entries the scene's narrations or generated assets read that do not parse as `palladion.lock/1`:
     C6's `LOCK_INVALID`, raised at the hand-over after the script ran on and listed its
     requests, naming each entry by its path relative to the scene's directory."""
 
     def __init__(self, narrations):
         self.ids = tuple(n.asset_id for n in narrations)
         file, line = call_site()
-        super().__init__("LOCK_INVALID", "lock entries the scene's narrations read are invalid: " +
+        super().__init__("LOCK_INVALID", "lock entries the scene read are invalid: " +
                          "; ".join(f"{n.asset_id} ({n.malformed})" for n in narrations) + ".", file, line)
 
 
@@ -112,24 +104,10 @@ class Narration(Item):
         self.request = {"id": asset_id, "kind": "speech", "spec": {"text": text, **spec}}
         if line > 0:
             self.request["origin"] = {"file": _relpath(file), "line": line}
-        from palladion_materializer.formats import LockDirectory, binding_status
+        from palladion_materializer.formats import binding_status
 
-        self.malformed = None
-        lock_dir = scene._lock_dir_read()
-        lock = LockDirectory(lock_dir)
-        from palladion_materializer.codes import MaterializerError
-
-        try:
-            entry = lock.read_asset(asset_id) if os.path.isdir(lock_dir) else None
-        except MaterializerError as e:  # an entry that is not palladion.lock/1 (an I/O error propagates):
-            if e.code != "LOCK_INVALID":  # recorded, raised at the hand-over, the script running on
-                raise
-            raw = str(lock.asset_path(asset_id))
-            where = os.path.relpath(os.path.abspath(raw), os.path.abspath(scene._dir))  # the entry, not a link's target
-            message = f"{e.where}: {e.message}" if e.where else e.message  # the field the validator names
-            for form in {raw, os.path.abspath(raw), os.path.realpath(raw)}:
-                message = message.replace(form, where)
-            self.malformed = message if message.startswith(where) else f"{where}: {message}"
+        entry, self.malformed = read_lock_entry(scene, asset_id)
+        if self.malformed is not None:
             self.status, self.entry = _Malformed(self.malformed), None
             return
         # An entry of another kind binds nothing: it was made for another request (unbound).
@@ -181,13 +159,6 @@ class Narration(Item):
                     return NarrationCue(self, word_or_phrase, occurrence, words[i]["t0"])
         raise ValueError(f"narration {self.asset_id}: {word_or_phrase!r} occurs {seen} time(s) in its text, "
                          f"not {occurrence}")
-
-
-def _relpath(file: str) -> str:
-    try:
-        return os.path.relpath(file)
-    except ValueError:
-        return os.path.basename(file)
 
 
 __all__ = ["Narration", "NarrationCue", "UnboundSpeech", "MalformedLockEntry"]
