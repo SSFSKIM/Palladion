@@ -168,15 +168,18 @@ class MatchSide:
     @classmethod
     def of(cls, eq) -> MatchSide:
         """The side of a `MathTex`, `Tex` or `SingleStringMathTex` (one part, its whole
-        string), each part's items in TeX's output order as the equation's members go.
-        Asks the structure without declaring glyph nodes."""
+        string), each part's items in TeX's output order as the equation's members go
+        where the structure has a syntax tree, and as given where it has none (the
+        producer's order; `match_tex` keeps it). Asks the structure without declaring
+        glyph nodes."""
         from .structure import ask_structure
 
         eq._check_source()
         st = eq._structure if eq._structure is not None else ask_structure(eq._request())
+        ordered = st.in_order if st.syntax else list
         if not eq._PARTS:
-            return cls(st, eq.node.source, ((eq.tex_string, st.order),))
-        parts = tuple((s, tuple(st.in_order(items)))
+            return cls(st, eq.node.source, ((eq.tex_string, tuple(ordered(range(len(st.items))))),))
+        parts = tuple((s, tuple(ordered(items)))
                       for s, items in zip(eq.tex_strings, eq._assign_parts(st), strict=True))
         isolated = []
         for per_part in eq._isolated:
@@ -267,15 +270,21 @@ _PRIME = "TokenApostrophe"
 _MARKS = {"TokenCaret": "sup", "TokenUnderscore": "sub"}
 
 
+def _drawn(it) -> tuple:
+    """What an item draws, the one identity this module reads for it: its shape
+    signature (`Item.shape`, AD8) where the provider gives one, as the daemon's `measure`
+    will; else its glyph and font ids, which the library's tool gives. Under either a
+    base letter and its script-size copy are different glyphs."""
+    if it.shape is not None:
+        return ("shape", it.shape)
+    return ("glyph", -1 if it.glyph is None else it.glyph, it.font or "")
+
+
 def _content(st: Structure, k: int) -> tuple:
     """An item's content, which orders items that share a place: everything the
-    structure says of it, so the order never falls back to the order of the items.
-    The glyph and font ids are what this provider gives; on the daemon's `measure` the
-    item's shape signature (`Item.shape`, AD8) takes their place. Under either a base
-    letter and its script-size copy are different glyphs."""
+    structure says of it, so the order never falls back to the order of the items."""
     it = st.items[k]
-    return (it.rule, it.origin, -1 if it.glyph is None else it.glyph, it.source or (-1, -1), it.font or "",
-            it.ink or (), it.shape or b"")
+    return (it.rule, it.origin, _drawn(it), it.source or (-1, -1), it.ink or ())
 
 
 def _reading(st: Structure, k: int) -> tuple:
@@ -333,16 +342,16 @@ class _View:
         self._textual = self._text_nodes()
         # An item's key: its node's label, its rule flag and its ordinal among the items
         # of that node with the same label and flag (content order, so independent of
-        # item order). A node whose range is unknown (inside a macro's expansion) has no
-        # text, so each of its items is labelled by what it draws.
+        # item order). A node with no label to read (inside a macro's expansion its range
+        # is unknown; its command's name may still be known) labels each of its items by
+        # what it draws.
         self.key: dict[int, tuple[str, bool, int]] = {}
         for n, ks in on.items():
             seen: dict[tuple, int] = {}
-            known = syn[n].start != UNKNOWN and syn[n].end != UNKNOWN
-            lab = self._label(n) if known else None
+            lab = self._label(n)
             for k in ks:
                 it = st.items[k]
-                here = lab if known else f"glyph {it.glyph} {it.font}"
+                here = lab or f"drawn {_drawn(it)!r}"
                 self.key[k] = (here, it.rule, seen.get((here, it.rule), 0))
                 seen[(here, it.rule)] = seen.get((here, it.rule), 0) + 1
         roots = []

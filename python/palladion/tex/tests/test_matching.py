@@ -780,3 +780,113 @@ def test_items_without_a_range_under_shuffles() -> None:
         s2, ps = shuffled(s, rng)
         t2, pt = shuffled(t, rng)
         assert back(match_tex(s2, t2), ps, pt) == want
+
+
+# -- onto the stack, fix wave: commands made inside a macro ------------------------------------
+
+
+def _macro_marks(names: list[str], letters: str, *, shapes: bool = False) -> MatchSide:
+    """Commands made by macros, as the library reports them: each command's node has an
+    unknown range, its `ClauseCommandName` child the range of the name in the macro's
+    definition, and its mark (a frame, a bar: a rule, no glyph) is an item of the node
+    with no range; the argument's letter has its range at the call. Defined commands
+    are written at the front of the source, called after it."""
+    U = UNKNOWN
+    defs = "".join(rf"\def\m{k}#1{{{n}{{#1}}}}" for k, n in enumerate(names))
+    calls = "".join(rf"\m{k}{{{c}}}" for k, c in enumerate(letters))
+    src = defs + calls
+    syntax = [SyntaxNode(None, 0, len(src), "ScopeRoot")]
+    items = []
+    for k, (name, c) in enumerate(zip(names, letters, strict=True)):
+        at_name = src.index(name, src.index(rf"\def\m{k}"))
+        at_call = src.index(rf"\m{k}{{")
+        cmd = len(syntax)
+        syntax += [SyntaxNode(0, U, U, "ItemCmd"), SyntaxNode(cmd, at_name, at_name + len(name), "ClauseCommandName"),
+                   SyntaxNode(cmd, U, U, "ClauseArgument"), SyntaxNode(cmd + 2, U, U, "ItemCurly"),
+                   SyntaxNode(cmd + 3, at_call + 4, at_call + 5, "Char")]
+        x = 1.5 * k
+        items.append(Item(source=(at_call + 4, at_call + 5), node=cmd + 4, ink=(x + 0.1, 0.0, x + 0.5, 0.45),
+                          origin=(x + 0.1, 0.0), glyph=ord(c), font="Fake",
+                          shape=(b"letter " + c.encode()) if shapes else None))
+        items.append(Item(source=None, node=cmd, ink=(x, -0.1, x + 0.6, 0.55), origin=(x, -0.1), rule=True,
+                          shape=(b"rule " + name.encode()) if shapes else None))
+    return MatchSide(Structure(tuple(items), tuple(syntax)), src, ())
+
+
+def _marks(names: list[str], letters: str) -> MatchSide:
+    """The same commands written in place: every node and the marks carry ranges."""
+    src = "".join(rf"{n}{{{c}}}" for n, c in zip(names, letters, strict=True))
+    syntax = [SyntaxNode(None, 0, len(src), "ScopeRoot")]
+    items, at = [], 0
+    for k, (name, c) in enumerate(zip(names, letters, strict=True)):
+        end = at + len(name) + 3
+        cmd = len(syntax)
+        syntax += [SyntaxNode(0, at, end, "ItemCmd"), SyntaxNode(cmd, at, at + len(name), "ClauseCommandName"),
+                   SyntaxNode(cmd, at + len(name), end, "ClauseArgument"),
+                   SyntaxNode(cmd + 2, at + len(name), end, "ItemCurly"),
+                   SyntaxNode(cmd + 3, end - 2, end - 1, "Char")]
+        x = 1.5 * k
+        items.append(Item(source=(end - 2, end - 1), node=cmd + 4, ink=(x + 0.1, 0.0, x + 0.5, 0.45),
+                          origin=(x + 0.1, 0.0), glyph=ord(c), font="Fake"))
+        items.append(Item(source=(at, end), node=cmd, ink=(x, -0.1, x + 0.6, 0.55), origin=(x, -0.1), rule=True))
+        at = end
+    return MatchSide(Structure(tuple(items), tuple(syntax)), src, ())
+
+
+def _what(side_: MatchSide, k: int) -> str:
+    it = side_.structure.items[k]
+    if not it.rule:
+        return chr(it.glyph)
+    n = side_.structure.syntax[it.node]
+    name = next(c for c in side_.structure.children(it.node) if side_.structure.syntax[c].kind == "ClauseCommandName")
+    s = side_.structure.syntax[name]
+    return side_.source[s.start:s.end]
+
+
+def test_a_mark_made_inside_a_macro_keeps_its_command_name() -> None:
+    s, t = _macro_marks([r"\boxed"], "x"), _marks([r"\boxed"], "x")
+    m = match_tex(s, t)
+    assert sorted((_what(s, p.source), _what(t, p.target)) for p in m.pairs) == [(r"\boxed", r"\boxed"), ("x", "x")]
+    assert not m.fade_out and not m.fade_in
+
+
+def test_marks_of_two_macros_go_to_their_namesakes_when_they_change_places() -> None:
+    s, t = _macro_marks([r"\boxed", r"\overline"], "xy"), _macro_marks([r"\overline", r"\boxed"], "xy")
+    m = match_tex(s, t)
+    marks = sorted((_what(s, p.source), _what(t, p.target)) for p in m.pairs if s.structure.items[p.source].rule)
+    assert marks == [(r"\boxed", r"\boxed"), (r"\overline", r"\overline")]
+
+
+def test_a_mark_with_no_name_is_keyed_by_its_shape_signature_when_there_is_one() -> None:
+    # Nodes with no name to read: the drawn identity is the shape signature where the
+    # provider gives one (the daemon's), as `_content` reads it.
+    s, t = _macro_marks([r"\boxed", r"\overline"], "xy", shapes=True), _macro_marks([r"\overline", r"\boxed"], "xy",
+                                                                                     shapes=True)
+    def nameless(side_: MatchSide) -> MatchSide:
+        st = side_.structure
+        syntax = tuple(SyntaxNode(n.parent, UNKNOWN, UNKNOWN, n.kind) if n.kind == "ClauseCommandName" else n
+                       for n in st.syntax)
+        return MatchSide(Structure(st.items, syntax), side_.source, ())
+    s2, t2 = nameless(s), nameless(t)
+    m = match_tex(s2, t2)
+    shape = (lambda side_, k: side_.structure.items[k].shape)
+    assert all(shape(s2, p.source) == shape(t2, p.target) for p in m.pairs) and len(m.pairs) == 4
+
+
+def test_a_side_without_a_tree_keeps_the_order_the_equation_gives(fake) -> None:
+    eq = MathTex("ab", "c")
+    st = eq._structure or __import__("palladion.tex.structure", fromlist=["ask_structure"]).ask_structure(eq._request())
+    bare = Structure(tuple(reversed(st.items)))  # no tree; ink places the items right to left
+    eq.__dict__["_structure"] = bare
+    side_ = MatchSide.of(eq)
+    assert [items for _, items in side_.parts] == [tuple(eq._assign_parts(bare)[0]), tuple(eq._assign_parts(bare)[1])]
+
+
+def test_tool_a_boxed_letter_made_by_a_macro_moves_whole(tool) -> None:
+    # Expected to pass on the K3.f library: the frame pairs with the frame, nothing fades.
+    s = MatchSide.of(MathTex(r"\newcommand{\bx}[1]{\boxed{#1}}\bx{x}"))
+    t = MatchSide.of(MathTex(r"\boxed{x}"))
+    m = match_tex(s, t)
+    assert len(m.pairs) == 2 and not m.fade_out and not m.fade_in
+    assert sorted(s.structure.items[p.source].rule for p in m.pairs) == [False, True]
+    assert all(s.structure.items[p.source].rule == t.structure.items[p.target].rule for p in m.pairs)

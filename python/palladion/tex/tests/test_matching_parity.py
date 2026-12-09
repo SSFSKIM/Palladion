@@ -199,7 +199,11 @@ def _to_manim(st: Structure, part_boxes: list) -> dict[int, list[int]]:
 def test_a_stacked_part_pairs_glyph_by_glyph_in_manims_order(name: str) -> None:
     # A key_map pairs a stacked construct with a flat run glyph by glyph, so the order
     # within the part decides the pairing: TeX's, as Manim's (the part is given here in
-    # the library's order, as `Structure.items` holds it).
+    # the library's order, as `Structure.items` holds it). Pairing in the library's
+    # order would fail `key_map_frac` (bar after the denominator) and
+    # `key_map_sum_limits` (the sign before its upper limit), not `key_map_sqrt_index`,
+    # whose library order (index, sign, bar, x) is already Manim's: that case checks the
+    # radical's alignment, and is no witness of the order.
     case = CASES[name]
     (s_tex,), (t_tex,) = case["source"], case["target"]
     st = STACKED[s_tex]
