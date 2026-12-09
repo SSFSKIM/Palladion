@@ -296,3 +296,35 @@ def test_equations_pair_their_glyphs_by_the_signature_measure_returns() -> None:
         scene.to_wire()
     morphed, _ = t._ready()
     assert morphed and len(t._morph._ready()) == 2
+
+
+def _unmatched_in(rate: str, on_screen: bool):
+    """A square matched into a square and a circle, the circle (`c`) faded in; under
+    `rate`, with the target already on screen where `on_screen`."""
+    from palladion import Circle, Square, TransformMatchingShapes, VGroup
+    from palladion.rate import smooth, there_and_back
+
+    a = VGroup(Square())
+    c = Circle().shift([2.0, 0.0, 0.0])
+    c.node.key = "c"
+    b = VGroup(Square(), c)
+    sc = Scene(fps=30)
+    sc.add(a, *([b] if on_screen else []))
+    sc.timeline = Sequential(TransformMatchingShapes(a, b, key="t", rate_func={"smooth": smooth,
+                                                                              "there_and_back": there_and_back}[rate]),
+                             Wait(1 / 30))
+    return sc
+
+
+@pytest.mark.parametrize("rate", ["smooth", "there_and_back"])
+def test_the_unmatched_target_fades_in_as_a_copy_and_the_target_arrives_untouched(rate, pld_ir, tmp_path) -> None:
+    """Manim fades in a copy of what is left of the target and its clean-up adds the
+    target itself: after the play the circle is drawn at its own opacity, under a rate that
+    ends where it began as under one that ends at 1. A target already on screen keeps
+    being drawn while its copy fades in."""
+    ev = golden.Evaluated(pld_ir, _unmatched_in(rate, on_screen=False), tmp_path, name=f"off-{rate}")
+    assert ev.visible("c", 31) and abs(ev.style("c", 31)[7] - 1.0) <= golden.TOL
+    assert ev.visible("t.part.0.target.0", 15) and not ev.visible("t.part.0.target.0", 31)
+    ev = golden.Evaluated(pld_ir, _unmatched_in(rate, on_screen=True), tmp_path, name=f"on-{rate}")
+    for k in (0, 1, 15, 31):
+        assert ev.visible("c", k) and abs(ev.style("c", k)[7] - 1.0) <= golden.TOL, k

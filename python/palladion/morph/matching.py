@@ -247,11 +247,16 @@ class TransformMatchingShapes(ManimAnimation):
                         "True (which morphs them along the arc)")
                 toward = _collection(*in_parts) if in_parts else ORIGIN
                 inner.append(FadeOut(_collection(*out_parts), target_position=toward, **self._for(None)))
-            if in_parts:
-                inner.append(FadeIn(_collection(*in_parts), **self._for(None)))
+            if in_parts:  # Manim fades in a copy (`fade_target.copy()`); the clean-up adds the target
+                fade_in = FadeIn(_collection(*[p.copy() for p in in_parts]), **self._for(None))
+                fade_in._target_copy = True
+                inner.append(fade_in)
         for j, a in enumerate(inner):
             a.site = self.site
             a.key = child_key(self.key, f"part.{j}")
+            if getattr(a, "_target_copy", False):
+                for i, m in enumerate(a.mobject.family_members_with_points()):
+                    m.node.key = child_key(a.key, f"target.{i}")
             a._prepare()
         return (bool(ends), inner)
 
@@ -282,12 +287,19 @@ class TransformMatchingShapes(ManimAnimation):
     def introduces_at_end(self):
         return [(self.target_mobject, None)]  # Manim's clean-up adds the target at the top
 
+    def places_at_end(self):
+        # the clean-up's `scene.add(target)` re-adds a target already on screen at the top
+        # (the kernel's `places_at_end`; one that lacks it leaves the target in its place)
+        return [(self.target_mobject, "front")]
+
     def removes(self):
         stand, inner = self._parts()
         out = [stand, *self._morph._point_group()] if stand is not None else []
         for a in inner:
             if isinstance(a, FadeTransformPieces):  # its copy of the target's pieces
                 out.extend(a._copies())
+            elif getattr(a, "_target_copy", False):  # the copy of the target's unmatched parts
+                out.append(a.mobject)
         return [*out, self.mobject]
 
     def _handles(self) -> list:
@@ -305,6 +317,9 @@ class TransformMatchingShapes(ManimAnimation):
         for a in inner:
             out.extend(a.changes())
         return out
+
+    def _plan(self, compiler) -> None:
+        self._morph._plan_as(compiler, self)
 
     def _check(self, compiler) -> None:
         morphed, inner = self._ready()

@@ -129,17 +129,19 @@ def test_a_lag_over_a_node_that_carries_its_members_is_refused_and_over_a_group_
     built(FadeTransform(a, Circle(), lag_ratio=0.3), adds=[a])
 
 
-def test_pieces_of_an_object_with_no_members_or_with_points_and_members_are_refused_and_leaves_build(built) -> None:
-    from palladion import Arrow, Circle, FadeTransformPieces, Line, Square, VGroup
+def test_pieces_of_an_object_with_no_members_facing_members_are_refused_and_leaves_or_arrows_build(built) -> None:
+    """Manim gives a member-less side points at its centre to ghost the other's members
+    onto, which is refused; two leaves (each its family's root) and two arrows (a shaft
+    with a tip) ghost member by member, the roots included."""
+    from palladion import Arrow, Circle, FadeTransformPieces, Square, VGroup
 
     a = Square()
     with pytest.raises(NotImplementedError, match="has no members, which Manim gives points"):
         _wire(FadeTransformPieces(a, VGroup(Circle())), adds=[a])
+    a = Square()
+    built(FadeTransformPieces(a, Circle()), adds=[a])
     a = VGroup(Arrow())
-    with pytest.raises(NotImplementedError, match="has points of its own and members"):
-        _wire(FadeTransformPieces(a, VGroup(Arrow())), adds=[a])
-    a = VGroup(Line())
-    built(FadeTransformPieces(a, VGroup(Circle())), adds=[a])
+    built(FadeTransformPieces(a, VGroup(Arrow())), adds=[a])
 
 
 def test_matching_shapes_fixed_and_unknown_keywords_are_refused_and_its_members_keywords_build(built) -> None:

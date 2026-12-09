@@ -63,6 +63,7 @@ class _Ghost:
     fading: list = field(default_factory=list)
     index: int = 0
     chain: object = None
+    own: bool = False  # only its own node moves: its members are ghosted by their own (the pieces')
 
 
 class FadeTransform(ManimAnimation):
@@ -155,6 +156,11 @@ class FadeTransform(ManimAnimation):
     def introduces_at_end(self):
         return [(self.target_mobject, None)]  # Manim's clean-up: `scene.add(target)`, the original
 
+    def places_at_end(self):
+        # the clean-up's `scene.add(target)` re-adds a target already on screen at the top
+        # (the kernel's `places_at_end`; one that lacks it leaves the target in its place)
+        return [(self.target_mobject, "front")]
+
     def removes(self):
         return (self.mobject, *self._copies())
 
@@ -184,6 +190,8 @@ class FadeTransform(ManimAnimation):
                 chain.alpha = alpha
             chain.rate_func = shape
             moved = chain.changes()
+            if g.own:
+                moved = [c for c in moved if c.node is g.handle.node]
             for n, k in g.fading:
                 if g.forward:  # fades out, and is restored at the end (Manim's `restore`, off screen)
                     moved.append(Change(n, "opacity", lambda p, cur, k=k: (cur[0] * (1.0 - self.alpha(p, k, count)),)))
@@ -210,19 +218,54 @@ class FadeTransform(ManimAnimation):
         `TransformMatchingShapes` that holds it)."""
         from palladion.mobject.handle import family_nodes
 
+        from palladion.mobject.membership import _is_root
+
+        if _delayed(compiler, item):
+            raise NotImplementedError(
+                f"{type(item).__name__} at {item.site[0]}:{item.site[1]} begins after its lagged group does, and "
+                "Manim's group begins every member at its own start: until its window opens it shows the copy of "
+                "the target where the target stands, at its own opacity (the state before ghosting), which the "
+                "group's one clip cannot hold before the window. Put it first in the group (no delay), or play it "
+                "after the group in a Sequential")
         writers, before = compiler.writers, compiler.before
-        for n in family_nodes([self.target_mobject], type(self).__name__):
-            for prop in _MOVED:
+        nodes = family_nodes([self.target_mobject], type(self).__name__)
+        ids = {id(n) for n in nodes}
+        owners, seen = [], set(ids)
+        for n in nodes:  # the owners the target is drawn inside: their transform places it too
+            p = n.parent
+            while p is not None and not _is_root(p) and id(p) not in seen:
+                seen.add(id(p))
+                owners.append(p)
+                p = p.parent
+        for n, props in [*((n, _MOVED) for n in nodes), *((p, _PLACED) for p in owners)]:
+            for prop in props:
                 for w in writers(n, prop):
                     if w is item or before(item, w):
                         continue
                     held = None if prop == "geometry" else compiler.held(n, prop, at=item)
                     if held is not None and _same(held, n.base(prop)):
                         continue
+                    whose = "the target" if id(n) in ids else "an owner the target is drawn inside"
                     raise NotImplementedError(
                         f"{type(item).__name__} at {item.site[0]}:{item.site[1]}: {type(w).__name__} changes "
-                        f"{prop} of the target before it, and the play fades in a copy of the target as authored: "
+                        f"{prop} of {whose} before it, and the play fades in a copy of the target as authored: "
                         "write the change into the target before the timeline, or apply it after the fade")
+
+
+def _delayed(compiler, item) -> bool:
+    """Whether `item` starts after the lagged group that begins it (a nonzero start in a
+    group that is not a Succession, at any depth of groups that begin together)."""
+    from palladion.timeline.composition import AnimationGroup, Succession
+
+    x = item
+    while True:
+        place = compiler.places.get(id(x))
+        g = None if place is None else place.parent
+        if not isinstance(g, AnimationGroup) or isinstance(g, Succession):
+            return False
+        if g.timings[place.index][0] > 0:
+            return True
+        x = g
 
 
 def _same(held, base) -> bool:
@@ -232,6 +275,7 @@ def _same(held, base) -> bool:
         and all(float(a) == float(b) for a, b in zip(held, base, strict=True))
 
 
+_PLACED = ("translation", "angle", "rotation", "scale")
 _MOVED = ("translation", "angle", "rotation", "scale", "geometry", "opacity", "fill_color", "fill_opacity",
           "stroke_color", "stroke_opacity", "stroke_width")
 
@@ -247,11 +291,13 @@ class FadeTransformPieces(FadeTransform):
         what = type(self).__name__
         copy = self._make_copy()
         a, b = list(self.mobject.submobjects), list(copy.submobjects)
-        if not a or not b:
+        if bool(a) != bool(b):
             raise NotImplementedError(f"{what}: {self.mobject if not a else self.target_mobject!r} has no members, "
                                       "which Manim gives points to ghost the other's onto: use FadeTransform")
-        fa = _family(_distribute([(m, False) for m in a], max(0, len(b) - len(a))))
-        fb = _family(_distribute([(m, False) for m in b], max(0, len(a) - len(b))))
+        # Manim ghosts each member of the source's family, its root first, onto the member at
+        # its place in the target's (`zip(source.get_family(), target.get_family())`)
+        fa = [(self.mobject, False), *_family(_distribute([(m, False) for m in a], max(0, len(b) - len(a))))]
+        fb = [(copy, False), *_family(_distribute([(m, False) for m in b], max(0, len(a) - len(b))))]
         if len(fa) != len(fb):
             raise ValueError(f"{what}: the two families have {len(fa)} and {len(fb)} members once aligned, which "
                              "Manim zips strictly (it raises here too): give the pieces the same structure, or use "
@@ -268,10 +314,9 @@ class FadeTransformPieces(FadeTransform):
             for side, h, faded, onto, forward in ((0, ha, ga, hb, True), (1, hb, gb, ha, False)):
                 if faded or not h._has_own_points():  # a faded copy draws nothing; a group has no points
                     continue
-                if h.submobjects:
-                    raise NotImplementedError(f"{what}: {h!r} has points of its own and members, which Manim ghosts "
-                                              "one after the other; ghost its members, or use FadeTransform")
-                out.append(_Ghost(h, onto, forward, index=index[(side, k)]))
+                # a member with points and members: its own points move with its family's box onto
+                # its partner's (Manim's replace of the family), its members then by their own
+                out.append(_Ghost(h, onto, forward, index=index[(side, k)], own=bool(h.submobjects)))
         return out
 
     def _count(self, ghosts) -> int:
