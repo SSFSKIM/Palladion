@@ -1,7 +1,14 @@
 // The interface rules, broken one at a time on a device of their own: each wrong call is reported once, and nothing
 // reaches the backend's validation.
 #include "battery.h"
+#include "palladion/rhi/vulkan/native.h"
 #include "palladion/shaders/pld_rhi_battery_shaders.h"
+
+#ifdef __APPLE__
+#include "gate.h"
+#endif
+
+#include <algorithm>
 
 namespace battery {
 namespace {
@@ -235,6 +242,120 @@ TEST_F(Rules, TimestampsAreReadOnlyAfterCompletion) {
     expectOne("has not completed");
     EXPECT_TRUE(d->readTimestamps(s, ts));
     EXPECT_LE(ts[0], ts[1]);
+}
+
+// A texture larger than Caps::maxTextureDimension2D is refused with an error (Metal would end the process); one at the
+// limit is not.
+TEST_F(Rules, ATextureBeyondTheDevicesLimitIsRefused) {
+    const uint32_t max = d->caps().maxTextureDimension2D;
+    ASSERT_GE(max, 16384u);
+    EXPECT_EQ(d->createTexture({Format::R8Unorm, max + 1, 1, 1, kTexSampled, "too-wide"}), nullptr);
+    EXPECT_EQ(d->createTexture({Format::R8Unorm, 1, max + 1, 1, kTexSampled, "too-tall"}), nullptr);
+    ASSERT_EQ(nd.messages.size(), 2u);
+    EXPECT_NE(nd.messages[0].find("exceeds the device's"), std::string::npos) << nd.messages[0];
+    Texture* edge = d->createTexture({Format::R8Unorm, max, 1, 1, kTexSampled, "at-the-limit"});
+    EXPECT_NE(edge, nullptr);
+    if (edge) d->destroy(edge);
+    EXPECT_EQ(d->errorCount(), 2u);
+}
+
+// A buffer or texture whose size the device cannot back is refused with an error, and the device goes on (Vulkan; on
+// Metal such a buffer is a descriptor the debug layer asserts on, and a texture within the limits is never refused at
+// creation: its memory is committed at residency). Each asks for more than the device's largest memory heap, so it
+// fails at once and takes no memory other work uses.
+TEST_F(Rules, AnAllocationTheDeviceCannotBackIsRefused) {
+    if (d->caps().backend != Backend::Vulkan) GTEST_SKIP() << "Vulkan's allocations (Metal's are described above)";
+    VkPhysicalDeviceMemoryProperties mp;
+    vkGetPhysicalDeviceMemoryProperties(palladion::rhi::vulkan::physicalDevice(*d), &mp);
+    VkDeviceSize heap = 0;
+    for (uint32_t i = 0; i < mp.memoryHeapCount; ++i) heap = std::max(heap, mp.memoryHeaps[i].size);
+    EXPECT_EQ(d->createBuffer({2 * heap, kBufStorage, "beyond-the-heap"}), nullptr);
+    EXPECT_EQ(d->createBuffer({2 * heap, kBufReadback | kBufCopyDst, "beyond-the-heap-readback"}), nullptr);
+    // Layers of the largest square RGBA32F texture (4 GiB each at 16384) past the heap.
+    const uint32_t side = d->caps().maxTextureDimension2D;
+    const uint64_t layerBytes = uint64_t(side) * side * 16;
+    TextureDesc td{Format::RGBA32Float, side, side, 1, kTexSampled, "beyond-the-heap"};
+    td.dimension = TextureDimension::D2Array;
+    td.arrayLayers = uint32_t(std::min<uint64_t>(2 * heap / layerBytes + 1, 2048));
+    EXPECT_EQ(d->createTexture(td), nullptr);
+    // A buffer past maxBufferSize is refused before it is created (creating it is invalid usage, which validation
+    // would report), where that limit is below what the heaps hold.
+    VkPhysicalDeviceMaintenance4Properties m4{};
+    m4.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_4_PROPERTIES;
+    VkPhysicalDeviceProperties2 p2{};
+    p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    p2.pNext = &m4;
+    vkGetPhysicalDeviceProperties2(palladion::rhi::vulkan::physicalDevice(*d), &p2);
+    size_t expected = 3;
+    if (m4.maxBufferSize < heap) {
+        EXPECT_EQ(d->createBuffer({m4.maxBufferSize + 256, kBufStorage, "beyond-max-buffer-size"}), nullptr);
+        ++expected;
+    }
+    ASSERT_EQ(nd.messages.size(), expected);
+    for (const std::string& m : nd.messages) EXPECT_NE(m.find("not allocated"), std::string::npos) << m;
+    // The device is still usable.
+    Buffer* small = d->createBuffer({256, kBufStorage | kBufCopyDst, "after"});
+    EXPECT_NE(small, nullptr);
+    CommandEncoder* enc = d->beginCommands();
+    enc->clearBuffer(small, 0, 256);
+    d->wait(d->submit(enc));
+    d->destroy(small);
+    EXPECT_EQ(d->errorCount(), uint32_t(expected));
+}
+
+// Timestamps are bounded in one submission and in flight (Caps): the one past each bound is refused and reported once,
+// the others are recorded and read, and the entries come back once their submissions complete. On Vulkan both bounds
+// are 4096, so one submission at its cap reaches both. On Metal (256 a submission, 768 in flight) three capped
+// submissions reach the in-flight bound, held behind a gate on the queue, as they would otherwise complete: about 770
+// command buffers committed, within what completed under validation (rhi.h at writeTimestamp).
+TEST_F(Rules, TimestampsInFlightAreBounded) {
+    if (!d->caps().timestamps) GTEST_SKIP() << "no timestamps on this device";
+    const uint32_t cap = d->caps().maxTimestampsPerSubmission, bound = d->caps().maxTimestampsInFlight;
+    const bool metal = d->caps().backend == Backend::Metal;  // the bounds rhi.h binds (Caps)
+    ASSERT_EQ(cap, metal ? 256u : 4096u);
+    ASSERT_EQ(bound, metal ? 768u : 4096u);
+    auto capped = [&] {
+        CommandEncoder* enc = d->beginCommands();
+        for (uint32_t i = 0; i < cap; ++i) EXPECT_EQ(enc->writeTimestamp(), i);
+        return enc;
+    };
+    auto readAll = [&](SubmitSerial s) {
+        std::vector<uint64_t> ts(cap);
+        EXPECT_TRUE(d->readTimestamps(s, ts));
+        EXPECT_TRUE(ts[0] && std::is_sorted(ts.begin(), ts.end()));
+    };
+    CommandEncoder* enc = capped();
+    EXPECT_EQ(enc->writeTimestamp(), ~0u);
+    SubmitSerial s = d->submit(enc);
+    d->wait(s);
+    expectOne(cap < bound ? "timestamps in one submission" : "timestamps in flight");
+    readAll(s);
+    uint32_t expected = 1;
+    if (cap < bound) {
+#ifdef __APPLE__
+        QueueGate gate(*d);
+        gate.close();
+        std::vector<SubmitSerial> held;
+        for (uint32_t k = 0; k < bound / cap; ++k) held.push_back(d->submit(capped()));
+        enc = d->beginCommands();
+        EXPECT_EQ(enc->writeTimestamp(), ~0u);
+        held.push_back(d->submit(enc));
+        gate.open();
+        d->wait(held.back());
+        ASSERT_EQ(nd.messages.size(), 2u);
+        EXPECT_NE(nd.messages[1].find("timestamps in flight"), std::string::npos) << nd.messages[1];
+        held.pop_back();
+        for (SubmitSerial h : held) readAll(h);
+        expected = 2;
+#else
+        FAIL() << "a backend whose submissions bound fewer timestamps than its in-flight bound, off Metal";
+#endif
+    }
+    enc = d->beginCommands();
+    EXPECT_EQ(enc->writeTimestamp(), 0u);
+    EXPECT_EQ(enc->writeTimestamp(), 1u);
+    d->wait(d->submit(enc));
+    EXPECT_EQ(d->errorCount(), expected);
 }
 
 TEST_F(Rules, APipelineWhoseLayoutsMissAShaderBindingIsRefused) {

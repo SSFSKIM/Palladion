@@ -8,24 +8,46 @@
 // child's end (a Sequential group's last child; a Parallel group's child with the
 // latest preferred end, the first such in order), or later where a requirement
 // holds it, the gap being its hold. A group without children (an absent children
-// vector or an empty one, alike) ends at its start unless held, all its length hold. A child's preferred end is its preferred
-// duration (a group's: its children's, summed for Sequential, the longest for
-// Parallel). Every time is at or after the scene start, every interval ends no
-// earlier than it starts, the root interval starts at the scene start, and a cue
-// sits at the frame nearest its time.
+// vector or an empty one, alike) ends at its start unless held later (the ranks
+// below weigh totals), all its length a wait, not a hold. A child's preferred end
+// is its preferred duration (a group's: its children's, summed for Sequential, the
+// longest for Parallel). Every time is at or after the scene start, every interval
+// ends no earlier than it starts, the root interval starts at the scene start, and
+// a cue sits at the frame nearest its time.
 //   - Every bound is hard and exact: a constraint t_b - t_a in [lo, hi] and an
 //     interval's [min, max] hold exactly in continuous time and round inward on the
 //     grid (ceil lo, floor hi frames).
-//   - Minimised, in two ranks: first the total hold, in frames, over every group;
-//     then, among the placements with the least total hold, the sum over intervals
-//     of weight * (duration - preferred)^2, durations in whole frames and
-//     `preferred` exact in frames, each weight exactly as stored: 0, or a whole
-//     number of 1/65536 up to 256 (other weights are refused). So children stretch
-//     before a group holds, whatever their weights: a group holds only when no
-//     child can stretch to meet what holds it. Shorter siblings of a Parallel
-//     group's named child finish early; when a requirement keeps a sibling later
-//     than the named child, the group ends with that sibling and the named child,
-//     if it can stretch, stretches to the group's end.
+//   - Minimised, in three ranks. First the total wait, in frames: a group without
+//     children is a wait, which content fills and a hold does not, so it is measured
+//     from the end of the content before it to its own end. The content before it is
+//     the item its branch follows in the nearest Sequential ancestor in which the
+//     branch has a previous sibling, taken down named children to a leaf or a group
+//     without children (with no such ancestor, the wait's own start): it is the
+//     named child even where a sibling of it ends later, as a follower pinned to its
+//     end does, and that sibling's play counts as its group's hold. Then the total
+//     hold, in frames, which counts the holds of groups with children and no others:
+//     a wait's length is what the author asked for, measured once, by the first rank
+//     (counting it again would pay the solve to start content late). Then the sum
+//     over intervals of weight * (duration - preferred)^2, durations in whole frames
+//     and `preferred` exact in frames, each weight exactly as stored: 0, or a whole
+//     number of 1/65536 up to 256 (other weights are refused). So the content before
+//     a wait stretches into it before anything else is weighed, even where that
+//     keeps a sibling playing past its group's named child; a group before a wait
+//     gains nothing by holding into it; and children stretch before a group holds,
+//     whatever their weights: a group holds only when no child can stretch to meet
+//     what holds it. Shorter siblings of a Parallel group's named child finish
+//     early; when a requirement keeps a sibling later than the named child, the
+//     group ends with that sibling and the named child, if it can stretch, stretches
+//     to the group's end. These hold among the placements with the least total wait:
+//     a requirement tying a wait to a named child (its end to the child's end, say)
+//     can keep that child short and its group holding. The ranks weigh totals: where
+//     several waits share the content before them, a wait or a hold earlier in the
+//     chain can lengthen to shorten them all (the SDK pins the end of every wait it
+//     writes, which keeps its own waits from doing so). A named limit: a Parallel's
+//     hold is measured from its named child, so the time a sibling plays past it is
+//     charged as hold, and where a nested Parallel charges one play twice, a hold in
+//     one group can still be bought with half as much dead hold in another; a
+//     measure of dead time that removes this is not convex.
 //   - Consequence (stated behaviour): each duration is chosen on its own, so a chain
 //     of beats of fractional length that nothing anchors drifts from its nominal
 //     time by up to half a frame per beat (the SDK's beat(d) spans the whole frames
@@ -99,8 +121,9 @@ struct Term {
   Int128 target = 0;
 };
 
-/// x[end] - x[start] frames of a group's hold, ranked before every Term. The
-/// bounds must keep it bounded below (a group ends at or after its named child).
+/// x[end] - x[start] frames, linear: a wait (ranked first) or a group's hold
+/// (ranked after the waits and before every Term). The bounds must keep it bounded
+/// below.
 struct Hold {
   std::uint32_t start = 0, end = 0;
 };
@@ -109,20 +132,23 @@ struct Problem {
   std::uint32_t variables = 1;  // variable 0 is fixed at 0
   std::vector<Bound> bounds;
   std::vector<Term> terms;
+  std::vector<Hold> waits;
   std::vector<Hold> holds;
   std::int64_t scale = 1;
 };
 
-/// A cost in two ranks, compared lexicographically: the total hold, then the terms.
+/// A cost in three ranks, compared lexicographically: the total wait, the total
+/// hold, then the terms.
 struct Cost {
-  Int128 hold = 0, stretch = 0;
+  Int128 wait = 0, hold = 0, stretch = 0;
   friend bool operator==(const Cost&, const Cost&) = default;
   friend bool operator<(const Cost& a, const Cost& b) {
+    if (a.wait != b.wait) return a.wait < b.wait;
     return a.hold != b.hold ? a.hold < b.hold : a.stretch < b.stretch;
   }
 };
 
-/// The cost of `x`: its total hold, and scale^2 times its terms' cost (exact for the
+/// The cost of `x`: its total wait and hold, and scale^2 times its terms' cost (exact for the
 /// small instances tests enumerate).
 Cost objective(const Problem& problem, std::span<const std::int64_t> x);
 bool feasible(const Problem& problem, std::span<const std::int64_t> x);

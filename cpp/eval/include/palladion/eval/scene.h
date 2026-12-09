@@ -184,20 +184,23 @@ enum class InstantState { LeftLimit, StepsApplied };
 
 /// How SceneEvaluator::create takes a package.
 struct EvaluatorOptions {
-  /// For a build stage that runs before the spring bake (the layout stage), never for
-  /// a package that is rendered. A Spring clip without its bake is then accepted at
-  /// creation instead of refused (PACKAGE_INVALID), and each query whose result its
-  /// value can reach (reads.h NodeReach: the nodes queried, their ancestors and what
-  /// their values read) refuses it as BAKE_INPUT_UNAVAILABLE, naming the chain of
-  /// nodes from the query to the spring: `snapshot` (its draws, camera, lights and
-  /// cards), `bakes_available` (the nodes named, with their subtrees), and
-  /// `evaluate_in` (every node, which reports each such spring). Nothing stands in for
-  /// the missing bake: a node that reaches such a spring (the spring's own included)
+  /// For a build stage that runs before the spring and morph bakes (the layout stage),
+  /// never for a package that is rendered. A Spring clip without its bake is then
+  /// accepted at creation instead of refused (PACKAGE_INVALID), and a Morph path source
+  /// without its bake is deferred as such a spring is, not drawn as the empty path it
+  /// is without the option. Each query whose result its value can reach (reads.h
+  /// NodeReach: the nodes queried, their ancestors and what their values read) refuses
+  /// it as BAKE_INPUT_UNAVAILABLE, naming the chain of nodes from the query to the
+  /// spring's or morph's node: `snapshot` (its draws, camera, lights and cards),
+  /// `bakes_available` (the nodes named, with their subtrees), `clip_memo`, and
+  /// `evaluate_in` (every node, which reports each one). Nothing stands in for the
+  /// missing bake: a node that reaches such a spring or morph (its own node included)
   /// has every property component, its local and world transforms, its opacity and its
-  /// bounds NaN at every instant, and so does a box read of any subtree holding it, in
-  /// `evaluate` (which reports nothing) and in `evaluate_in`; every other node
-  /// evaluates exactly as without the option. A caller of `evaluate` asks
-  /// `bakes_available` for the nodes it reads before it trusts their values.
+  /// bounds NaN at every instant (such a morph's path a single NaN point), and so does
+  /// a box read of any subtree holding it, in `evaluate` (which reports nothing) and in
+  /// `evaluate_in`; every other node evaluates exactly as without the option. A caller
+  /// of `evaluate` asks `bakes_available` for the nodes it reads before it trusts their
+  /// values.
   bool defer_missing_bakes = false;
 };
 
@@ -222,8 +225,8 @@ class SceneEvaluator {
   std::span<const double> inputs() const;
 
   /// The scene at `flicks`: S3, what a frame shows (the track-semantics paragraph above).
-  /// Under EvaluatorOptions::defer_missing_bakes, a node that reaches a Spring without
-  /// its bake holds NaN throughout (EvaluatorOptions): check `bakes_available`.
+  /// Under EvaluatorOptions::defer_missing_bakes, a node that reaches a Spring or Morph
+  /// without its bake holds NaN throughout (EvaluatorOptions): check `bakes_available`.
   EvaluatedScene evaluate(std::int64_t flicks) const;
 
   /// The scene at `t` in S1 (LeftLimit) or S2 (StepsApplied), the states of an
@@ -241,10 +244,11 @@ class SceneEvaluator {
   EvaluatedScene evaluate_in(std::int64_t t, InstantState state, ir::Diagnostics& diagnostics) const;
 
   /// Whether the state of each of `nodes` (in range) can be evaluated, its box over its
-  /// subtree included (a PointsBox or AnchorBox read of it): for each Spring without a
-  /// bake that one of them or a descendant reaches (only under
+  /// subtree included (a PointsBox or AnchorBox read of it): for each Spring or Morph
+  /// without a bake that one of them or a descendant reaches (only under
   /// EvaluatorOptions::defer_missing_bakes), adds BAKE_INPUT_UNAVAILABLE naming the
-  /// chain from one of those to the spring's node, and the spring. True when none does.
+  /// chain from one of those to the spring's or morph's node, and the spring or morph.
+  /// True when none does.
   bool bakes_available(std::span<const std::uint32_t> nodes, ir::Diagnostics& diagnostics) const;
 
   /// The value computed once for clip `memo.clip` of Composition.tracks[`memo.track`]
@@ -260,8 +264,8 @@ class SceneEvaluator {
   /// released clip, nor of a step hidden by clips in force over it until a later one
   /// outranks it; and nothing for a track or clip out of range. Under
   /// EvaluatorOptions::defer_missing_bakes, nothing either, with BAKE_INPUT_UNAVAILABLE
-  /// naming the chain, for a memo of a node that reaches a Spring without its bake (as
-  /// bakes_available for that node).
+  /// naming the chain, for a memo of a node that reaches a Spring or Morph without its
+  /// bake (as bakes_available for that node).
   std::optional<ClipMemoValue> clip_memo(const Memo& memo, ir::Diagnostics& diagnostics) const;
 
   /// The times of a frame's shutter steps: step s of n opens at

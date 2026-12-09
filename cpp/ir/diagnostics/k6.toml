@@ -66,3 +66,8 @@ fix = "Reduce the translucent depth complexity or the output size, or render on 
 severity = "error"
 summary = "Some pixel's transparency list holds more than 4096 translucent fragments, more than the resolve walks, so the frame is refused rather than returned with layers dropped."
 fix = "Reduce how many translucent surfaces overlap at one pixel (merge coincident layers, or make some of them opaque)."
+
+[FRAME_SUBMISSION_FAILED]
+severity = "error"
+summary = "The GPU reported an error (a watchdog timeout, a page fault, an error of the command buffer) for the frame's submission or another on the device since the renderer was made, whose uploads the frame may read, so nothing of the frame is returned: a device failure, not a refusal of the input."
+fix = "Make a new renderer and submit the input again (a timeout is transient); the message names the submission and the GPU's error. A failure that repeats on one input is a defect of the pass it names."

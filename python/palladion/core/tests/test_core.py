@@ -370,3 +370,25 @@ def test_release_is_written_only_when_set() -> None:
     for prop, iv in [(fb.PropertyId.Translation, 2), (fb.PropertyId.Scale, 3), (fb.PropertyId.Angle, 4),
                      (fb.PropertyId.Geometry, 5)]:
         assert written[(prop, iv)] == (True, True), prop
+
+
+def test_a_scenes_blobs_are_the_package_blob_table() -> None:
+    from palladion.core import Blob
+
+    s = Scene()
+    assert s.blobs == ()
+    a, b = "b" * 64, "a" * 64
+    s.blob(a, size=10)
+    s.narration(b, size=7, duration_flicks=705_600_000)
+    s.blob(b, size=7)  # named again without a role: one entry, the narration's role kept
+    assert s.blobs == (Blob(b, 7, "narration"), Blob(a, 10, ""))
+    # The order and the values are the package's blob table's.
+    pkg = fb.ScenePackage.GetRootAs(container.read(s.to_wire()).ir, 0)
+    table = [pkg.Blobs(i) for i in range(pkg.BlobsLength())]
+    assert [(bytes(t.Digest().Bytes(j) for j in range(32)).hex(), t.Size(), (t.Role() or b"").decode())
+            for t in table] == [tuple(x) for x in s.blobs]
+    # A copy: neither it nor its entries change the scene.
+    held = s.blobs
+    with pytest.raises((TypeError, AttributeError)):
+        held[0].size = 0  # type: ignore[misc]
+    assert s.blobs == held and isinstance(held, tuple)
