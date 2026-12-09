@@ -204,14 +204,14 @@ def _case(case):
     """Registers `case` for the block, then puts back what was registered under its code
     (V8's container case lives for the whole session)."""
     previous = guards.CASES.get(case.code)
-    guards.register(case)
+    guards.register(case, replace=True)
     try:
         yield case
     finally:
         if previous is None:
             guards.CASES.pop(case.code, None)
         else:
-            guards.register(previous)
+            guards.register(previous, replace=True)
 
 
 def test_a_registered_scalar_case_reaches_float_of_an_expr():
@@ -319,3 +319,58 @@ def test_the_matrix_leaves_a_registered_case_as_it_found_it():
             guards.CASES.pop("UNFINISHED_LAYOUT_READ", None)
         else:
             guards.CASES["UNFINISHED_LAYOUT_READ"] = previous
+
+
+_TWO_COPIES = """
+import importlib, sys
+from pathlib import Path
+
+sys.path.insert(0, {root!r})  # `python.palladion...`, the name pytest's importlib mode gives a second copy
+first, second = {order!r}
+importlib.import_module(first)
+importlib.import_module(second)
+from palladion.mobject import guards
+from palladion.narration import Narration
+from palladion.timeline import Scene
+
+assert "palladion.narration.narration" in sys.modules and "python.palladion.narration.narration" in sys.modules
+s = Scene(fps=30)
+s.lock_dir = Path("absent.lock")
+n = s.narrate("narr/absent", "Nothing is bound here.", voice="v")
+assert type(n) is Narration
+found = guards.case_of(n)
+assert found is not None and found[0].code == "UNMATERIALIZED_SPEECH_DURATION", found
+assert guards.CASES["UNMATERIALIZED_SPEECH_DURATION"].applies(n)
+print("ok")
+"""
+
+
+@pytest.mark.parametrize("order", [("palladion.narration.narration", "python.palladion.narration.narration"),
+                                   ("python.palladion.narration.narration", "palladion.narration.narration")],
+                         ids=["the SDK's copy first", "the second copy first"])
+def test_a_second_copy_of_a_registering_module_leaves_the_sdks_guard(order):
+    """pytest's importlib mode imports a second copy of an SDK module during collection
+    (`python.palladion.narration.narration` beside `palladion.narration.narration`). The
+    copy's case is the same case: whichever copy registers last, the guard applies to the
+    SDK's own narration, whose class the copy's case does not know."""
+    import subprocess
+    import sys
+
+    root = str(Path(__file__).resolve().parents[4])
+    run = subprocess.run([sys.executable, "-c", _TWO_COPIES.format(root=root, order=order)], cwd=root,
+                         capture_output=True, text=True)
+    assert run.returncode == 0 and run.stdout.strip() == "ok", run.stderr
+
+
+def test_a_conflicting_registration_of_a_code_is_refused():
+    """A second case under a code another module registered is refused, naming both, and
+    leaves the first in place; a test that stands in for a case says so (`replace=True`)."""
+    held = guards.CASES["UNMATERIALIZED_SPEECH_DURATION"]
+    other = guards.Case("UNMATERIALIZED_SPEECH_DURATION", lambda c: False, "is another", "another form")
+    with pytest.raises(ValueError, match=r"UNMATERIALIZED_SPEECH_DURATION.*palladion\.narration\.narration"):
+        guards.register(other)
+    assert guards.CASES["UNMATERIALIZED_SPEECH_DURATION"] is held
+    assert guards.register(held) is held  # the same case again changes nothing
+    with _case(other):
+        assert guards.CASES["UNMATERIALIZED_SPEECH_DURATION"] is other
+    assert guards.CASES["UNMATERIALIZED_SPEECH_DURATION"] is held
