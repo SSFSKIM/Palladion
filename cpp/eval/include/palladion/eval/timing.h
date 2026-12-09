@@ -8,9 +8,10 @@
 // child's end (a Sequential group's last child; a Parallel group's child with the
 // latest preferred end, the first such in order), or later where a requirement
 // holds it, the gap being its hold. A group without children (an absent children
-// vector or an empty one, alike) ends at its start unless held, all its length a wait (below). A child's preferred end is its preferred
-// duration (a group's: its children's, summed for Sequential, the longest for
-// Parallel). Every time is at or after the scene start, every interval ends no
+// vector or an empty one, alike) ends at its start unless a requirement holds it
+// later, all its length a wait (below), not a hold. A child's preferred end is its
+// preferred duration (a group's: its children's, summed for Sequential, the longest
+// for Parallel). Every time is at or after the scene start, every interval ends no
 // earlier than it starts, the root interval starts at the scene start, and a cue
 // sits at the frame nearest its time.
 //   - Every bound is hard and exact: a constraint t_b - t_a in [lo, hi] and an
