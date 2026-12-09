@@ -39,11 +39,14 @@ runs.
   subpaths apart may take either side: Manim's table is of points it edited in place,
   which no order of operations here reproduces bit for bit.
 - A path off the scene cannot be moved, and is read as built.
-- The path is walked whole. The move is accepted only where the path's visible range is
-  all of it for the whole move: beside a change of that range (a `Create` of the path in
+- The path's own curves are walked whole (a member of it, such as an arrow's tip, is
+  not walked). The move is accepted only where the path's visible range is all of it
+  for the whole move: beside a change of that range (a `Create` of the path in
   parallel), or after one that leaves it partial (an `Uncreate` before), the move is
-  refused with `WALKS_WHOLE_PATH` once the clips are written (`_check`). A path morphed
-  or warped beside the move is walked as built in the same way.
+  refused with `WALKS_WHOLE_PATH` once the clips are written (`_check`). The shape
+  walked is the one Python holds: after or beside a warp of the path's geometry or a
+  morph of it, where Manim walks the changed shape, the move is refused with
+  `WALKS_BUILT_SHAPE`.
 - A path animated after the follower in one `AnimationGroup` is read at the frame;
   Manim, which interpolates a group's members in order, reads it one frame late.
 
@@ -66,9 +69,8 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.theme import constants as C
-from palladion.timeline.animation import Change, _handles_only
+from palladion.timeline.animation import Animation, Change, _handles_only
 
-from palladion.mobject.handle import family_nodes
 from palladion.mobject.proportion import curve_lengths, point_at, sample_curve
 
 from . import _direct as D
@@ -79,6 +81,13 @@ WALKS_WHOLE_PATH = ("MoveAlongPath walks the whole of its path, and this path's 
                     "object moves along it: Manim walks the part of the path drawn so far, so the object trails the "
                     "drawn end. Move along a copy of the path (`MoveAlongPath(mob, path.copy())`), which Manim "
                     "walks whole as well")
+
+# What the move's check raises after or beside a change of its path's shape (`_check`).
+WALKS_BUILT_SHAPE = ("MoveAlongPath walks its path's points as they were built, and an animation before the move or "
+                     "beside it changes the path's shape (a warp of its geometry, or a morph of it): Manim walks the "
+                     "changed shape. To walk the shape as built, move along a copy of the path that nothing changes "
+                     "(`path.copy()`, taken before the change); to walk the changed shape, build it as a path of its "
+                     "own and move along that")
 
 
 class MoveAlongPath(ManimAnimation):
@@ -113,18 +122,29 @@ class MoveAlongPath(ManimAnimation):
         self._as_built = _as_built(self.path)
 
     def _check(self, compiler) -> None:
-        """After the clips are written: the path's visible range is the whole of it for the
-        whole move (`WALKS_WHOLE_PATH`): no writer of its trim beside the move, and the
-        trim it holds when the move starts is [0, 1]."""
-        for node in family_nodes([self.path], type(self).__name__):
-            for prop, whole in (("trim_start", 0.0), ("trim_end", 1.0)):
-                if not hasattr(node, prop):
-                    continue
-                for w in compiler.writers(node, prop):
-                    if w is not self and not compiler.before(w, self) and not compiler.before(self, w):
-                        raise NotImplementedError(f"{WALKS_WHOLE_PATH} ({type(w).__name__} beside it)")
-                if compiler.held(node, prop, at=self) != (whole,):
-                    raise NotImplementedError(f"{WALKS_WHOLE_PATH} (its {prop} when the move starts is not {whole})")
+        """After the clips are written, of the node whose curves the move samples (the
+        path's own; a member of it, such as an arrow's tip, is not walked): its visible
+        range is the whole of it for the whole move (`WALKS_WHOLE_PATH`): no writer of its
+        trim beside the move, and the trim it holds when the move starts is [0, 1]; and
+        its shape is the one Python holds (`WALKS_BUILT_SHAPE`): nothing before the move or
+        beside it warps the node's geometry or morphs it (a morph of the path takes it off
+        screen, and Manim's path is left with the morph's last shape)."""
+        node = self.path.node
+        for prop, whole in (("trim_start", 0.0), ("trim_end", 1.0)):
+            if not hasattr(node, prop):
+                continue
+            for w in compiler.writers(node, prop):
+                if w is not self and not compiler.before(w, self) and not compiler.before(self, w):
+                    raise NotImplementedError(f"{WALKS_WHOLE_PATH} ({type(w).__name__} beside it)")
+            if compiler.held(node, prop, at=self) != (whole,):
+                raise NotImplementedError(f"{WALKS_WHOLE_PATH} (its {prop} when the move starts is not {whole})")
+        shapers = [w for w in compiler.writers(node, "geometry") if w is not self]
+        shapers += [it for it in compiler.items if isinstance(it, Animation) and it is not self
+                    and any(getattr(src, "node", None) is node for _, src in it.replaces())]
+        for w in shapers:
+            if not compiler.before(self, w):
+                at = f" at {w.site[0]}:{w.site[1]}" if w.site is not None else ""
+                raise NotImplementedError(f"{WALKS_BUILT_SHAPE} ({type(w).__name__}{at})")
 
     def _set_up(self) -> dict:
         """At the hand-over: the nodes the move carries, each with the frame it is drawn

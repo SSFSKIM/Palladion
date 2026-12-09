@@ -8,7 +8,7 @@ import palladion
 from palladion.timeline import Parallel, Scene, Sequential
 
 from . import golden
-from ..movement import WALKS_WHOLE_PATH
+from ..movement import WALKS_BUILT_SHAPE, WALKS_WHOLE_PATH
 
 # The compile plans each move (`_plan`: whether its path may change during it), and a move
 # that suspends nothing writes no clip on a position that follows something (V3's
@@ -52,6 +52,44 @@ def test_a_move_after_a_create_of_its_path_builds() -> None:
     scene = Scene(fps=30)
     scene.add(dot)
     scene.timeline = Sequential(palladion.Create(path), palladion.MoveAlongPath(dot, path))
+    scene.to_wire()
+
+
+def test_a_create_of_a_member_of_the_path_beside_the_move_builds() -> None:
+    """Only the path's own curves are walked: an arrow's tip, a member with a node of its
+    own, may be revealed beside the move."""
+    dot, arrow = palladion.Dot(), palladion.Arrow([-2.0, 0.0, 0.0], [2.0, 1.0, 0.0])
+    scene = Scene(fps=30)
+    scene.add(dot, arrow)
+    scene.timeline = Sequential(Parallel(palladion.Create(arrow.tip), palladion.MoveAlongPath(dot, arrow)))
+    scene.to_wire()
+
+
+def _bend(x, y, z, t):
+    return (x, y + t * x, z)
+
+
+@pytest.mark.parametrize("order", ["before", "beside"])
+@pytest.mark.parametrize("change", ["Homotopy", "ReplacementTransform"])
+def test_a_move_after_or_beside_a_change_of_its_paths_shape_is_refused(change, order) -> None:
+    """The move walks the points Python holds; Manim walks the shape a warp or a morph
+    left on the path."""
+    dot, path = _dot_and_path()
+    scene = Scene(fps=30)
+    scene.add(dot, path)
+    shaper = (palladion.Homotopy(_bend, path) if change == "Homotopy"
+              else palladion.ReplacementTransform(path, palladion.Circle()))
+    move = palladion.MoveAlongPath(dot, path)
+    scene.timeline = Sequential(shaper, move) if order == "before" else Sequential(Parallel(shaper, move))
+    with pytest.raises(NotImplementedError, match=f"{WALKS_BUILT_SHAPE[:60]}.*{change}"):
+        scene.to_wire()
+
+
+def test_a_move_before_a_change_of_its_paths_shape_builds() -> None:
+    dot, path = _dot_and_path()
+    scene = Scene(fps=30)
+    scene.add(dot, path)
+    scene.timeline = Sequential(palladion.MoveAlongPath(dot, path), palladion.Homotopy(_bend, path))
     scene.to_wire()
 
 
