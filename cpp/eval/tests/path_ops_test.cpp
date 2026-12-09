@@ -4,8 +4,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <limits>
 #include <map>
+#include <optional>
+#include <set>
 
+#include "../../curve/tests/json_lite.h"
+#include "palladion/curve/shape_key.h"
 #include "palladion/curve/trim.h"
 #include "palladion/eval/path_ops.h"
 #include "palladion/ir/snapshot.h"
@@ -318,6 +324,383 @@ TEST(PathOps, ABadPatternIsRefusedAtBuild) {
   ir::Diagnostics d;
   EXPECT_FALSE(ir::build_package(s.wire(), d));
   EXPECT_NE(messages(d).find("PACKAGE_INVALID"), std::string::npos) << messages(d);
+}
+
+
+// ------------------------------------------------------------------ Dash.dash_length
+//
+// Manim's DashedLine (C3 AD8): with a dash length, the count of a Manim dash is taken at each
+// instant from the chord of the path the dashes are laid on, max(2, ceil((L / length) * ratio)).
+
+using C = S::ReadChannel;
+
+S::DashT by_length(double length, double ratio = 0.5, std::uint32_t count = 15) {
+  S::DashT d;
+  d.dash_length = length;
+  d.ratio = ratio;
+  d.count = count;  // not read
+  return d;
+}
+S::DashT by_count(std::uint32_t count, double ratio = 0.5) {
+  S::DashT d;
+  d.count = count;
+  d.ratio = ratio;
+  return d;
+}
+
+std::vector<std::uint8_t> line_data(const std::vector<double>& points) {
+  return path_data({V::MoveTo, V::LineTo}, points);
+}
+
+/// What a static path draws under `dash`, a trim and a dash offset: its geometry at frame 0.
+EvaluatedPath drawn(std::vector<std::uint8_t> data, S::DashT dash, double a = 0, double b = 1, double offset = 0) {
+  Package s;
+  const auto i = dashed_path(s, std::move(data), std::move(dash));
+  s.base(i, P::TrimStart, constant({a}));
+  s.base(i, P::TrimEnd, constant({b}));
+  s.base(i, P::DashOffset, constant({offset}));
+  auto b_ = build(s);
+  if (!b_) return {};
+  auto e = evaluator(*b_);
+  if (!e) return {};
+  return geometry(e->evaluate(0), i);
+}
+
+void expect_same(const EvaluatedPath& got, const EvaluatedPath& want) {
+  EXPECT_EQ(got.verbs, want.verbs);
+  EXPECT_EQ(got.points, want.points);
+  EXPECT_EQ(got.complete, want.complete);
+}
+
+std::size_t dashes_of(const EvaluatedPath& p) {
+  return std::size_t(std::count(p.verbs.begin(), p.verbs.end(), std::uint8_t(V::MoveTo)));
+}
+
+/// The count the rule gives a path from (x0, y0) to (x1, y1), computed here as the schema
+/// states it.
+std::uint32_t counted(double x0, double y0, double x1, double y1, double length, double ratio) {
+  const double dx = x1 - x0, dy = y1 - y0;
+  const double n = std::ceil((std::sqrt(dx * dx + dy * dy) / length) * ratio);
+  return n >= 2 ? std::uint32_t(n) : 2;
+}
+
+// A line whose end follows a tracker: at every frame its dashes are those of the same line
+// with the constant count that frame's chord implies, and the count takes several values.
+// Only the source changes between frames (the trim and the offset are fixed), so this is
+// also the cache: a result is served for the source it was made from, and no other.
+TEST(DashLength, AMovingLineIsDashedByTheCountOfEachFrame) {
+  struct Case {
+    const char* what;
+    double x0, y0;  // the fixed start
+    double slope;   // the end is (x, slope * x)
+    double length, ratio;
+    std::size_t counts;   // distinct counts over the frames, at least
+    std::uint32_t least;  // the smallest of them
+  };
+  for (const Case& c : {Case{"along x", 0, 0, 0, 0.5, 0.5, 6, 2}, Case{"a diagonal from elsewhere", 0.5, -1, 0.75, 0.3, 0.8, 8, 4}}) {
+    SCOPED_TRACE(c.what);
+    Package s;
+    const auto iv = s.frames(24);
+    s.t().root = s.seq({iv, s.frames(4)});
+    S::NodeKindUnion k;
+    k.Set(S::TrackerT{});
+    const auto t = s.add(std::move(k), 0, "Tracker");
+    s.tween(t, P::Value, iv, constant({0.25, 0}), constant({6.25, 0}));
+    auto x = [&] {
+      auto r = std::make_unique<S::ReadT>();
+      r->node = t;
+      r->channel = C::Property;
+      r->property = P::Value;
+      s.pkg->composition->reads.push_back(std::move(r));
+      return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+    };
+    auto line = [&] {
+      const E end = x();
+      return s.expr_path(0, path_verbs(std::vector<V>{V::MoveTo, V::LineTo}),
+                         {s.b.constant(c.x0), s.b.constant(c.y0), end, s.b.constant(c.slope) * end});
+    };
+    const auto dashed = line(), twin = line();
+    s.pkg->composition->nodes[dashed]->kind.AsPath2D()->dash = std::make_unique<S::DashT>(by_length(c.length, c.ratio));
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+
+    std::set<std::uint32_t> counts;
+    std::map<std::int64_t, EvaluatedPath> seen;
+    for (std::int64_t frame = 0; frame < 28; ++frame) {
+      SCOPED_TRACE(frame);
+      const EvaluatedScene scene = e->evaluate(frame * s.frame);
+      const EvaluatedPath source = geometry(scene, twin);
+      ASSERT_EQ(source.points.size(), 4u);
+      const std::uint32_t n =
+          counted(source.points[0], source.points[1], source.points[2], source.points[3], c.length, c.ratio);
+      counts.insert(n);
+      const EvaluatedPath& got = geometry(scene, dashed);
+      expect_same(got, drawn(line_data(source.points), by_count(n, c.ratio)));
+      EXPECT_GE(dashes_of(got), 2u);
+      seen[frame] = got;
+    }
+    EXPECT_GE(counts.size(), c.counts);
+    EXPECT_EQ(*counts.begin(), c.least);
+    // A source that repeats is served the path it had: while the end holds, one path.
+    EXPECT_EQ(e->evaluate(25 * s.frame).nodes[dashed].geometry.path, e->evaluate(26 * s.frame).nodes[dashed].geometry.path);
+    // And an earlier frame again is that frame's count, not the last one drawn.
+    for (const std::int64_t frame : {3, 11, 20}) expect_same(geometry(e->evaluate(frame * s.frame), dashed), seen[frame]);
+    EXPECT_NE(seen[3].points, seen[20].points);
+  }
+}
+
+// The chord of the whole path, whatever it is and whatever the trim shows of it; never fewer
+// than two dashes; and `count` is not read.
+TEST(DashLength, TheCountIsFromTheChordBeforeTheTrim) {
+  // A cubic bowed far from the line of its ends, (0, 0) to (3, 0): three dashes, as the line.
+  const std::vector<std::uint8_t> bowed = path_data({V::MoveTo, V::CubicTo}, {0, 0, 0, 4, 3, 4, 3, 0});
+  expect_same(drawn(bowed, by_length(0.5)), drawn(bowed, by_count(3)));
+  EXPECT_EQ(dashes_of(drawn(bowed, by_length(0.5))), 3u);
+  // A reveal does not recount: half of it shown is half of the same three dashes.
+  expect_same(drawn(bowed, by_length(0.5), 0, 0.5), drawn(bowed, by_count(3), 0, 0.5));
+  expect_same(drawn(bowed, by_length(0.5), 0.3, 0.8, 0.4), drawn(bowed, by_count(3), 0.3, 0.8, 0.4));
+  EXPECT_NE(drawn(bowed, by_length(0.5), 0, 0.5).points, drawn(bowed, by_count(2), 0, 0.5).points);
+  // Ends that coincide and a path that closes have no chord: two.
+  expect_same(drawn(unit_square(), by_length(0.05)), drawn(unit_square(), by_count(2)));
+  const auto back = path_data({V::MoveTo, V::LineTo, V::LineTo}, {0, 0, 3, 0, 0, 0});
+  expect_same(drawn(back, by_length(0.05)), drawn(back, by_count(2)));
+  // A ratio of zero or below: two.
+  const auto line = line_data({0, 0, 9, 0});
+  expect_same(drawn(line, by_length(0.5, 0.0)), drawn(line, by_count(2, 0.0)));
+  expect_same(drawn(line, by_length(0.5, -0.5)), drawn(line, by_count(2, -0.5)));
+  // The count beside a dash length is not read: none, and one past the limit, change nothing.
+  expect_same(drawn(line, by_length(0.5, 0.5, 0)), drawn(line, by_count(9)));
+  expect_same(drawn(line, by_length(0.5, 0.5, (1u << 20) + 1)), drawn(line, by_count(9)));
+  // Without a dash length the count is the dash's, none included.
+  const EvaluatedPath none = drawn(line, by_count(0));
+  EXPECT_TRUE(none.verbs.empty());
+  EXPECT_TRUE(none.complete);
+}
+
+// The limit of 2^20 dashes: a count of exactly that many is drawn; one above it draws no dash,
+// says nothing, and leaves the frame to be drawn.
+TEST(DashLength, ACountAboveTheLimitDrawsNoDashAndTheFrameIsDrawn) {
+  // (1 / 2^-21) * 0.5 is 2^20; with the end 2^-20 further it is 2^20 + 1.
+  const EvaluatedPath most = drawn(line_data({0, 0, 1, 0}), by_length(0x1p-21));
+  EXPECT_EQ(dashes_of(most), std::size_t(1) << 20);
+  EXPECT_TRUE(most.complete);
+
+  Package s;
+  const auto i = dashed_path(s, line_data({0, 0, 1 + 0x1p-20, 0}), by_length(0x1p-21));
+  const auto other = dashed_path(s, line_data({0, 1, 1, 1}), by_length(0.25));
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  ir::Diagnostics d;
+  const EvaluatedScene scene = e->evaluate_in(0, InstantState::StepsApplied, d);
+  const EvaluatedPath& p = geometry(scene, i);
+  EXPECT_TRUE(p.verbs.empty());
+  EXPECT_TRUE(p.points.empty());
+  EXPECT_TRUE(p.complete);
+  EXPECT_EQ(dashes_of(geometry(scene, other)), 2u);
+  const auto frame = e->snapshot(0, 1, d);
+  ASSERT_TRUE(frame) << messages(d);
+  EXPECT_FALSE(frame->empty());
+  EXPECT_TRUE(d.items().empty()) << messages(d);
+
+  // A source that is not the curve (its sampling ran out) stays so: its count is not the curve's.
+  PathOpsPrep ops;
+  ops.any = ops.dash = true;
+  ops.dash_length = 0x1p-21;
+  auto source = std::make_shared<EvaluatedPath>();
+  source->verbs = {0, 1};
+  source->points = {0, 0, 2, 0};
+  EvaluatedNode node;
+  node.properties[std::size_t(P::TrimEnd)][0] = 1;
+  for (const bool complete : {true, false}) {
+    source->complete = complete;
+    const auto out = apply_path_ops(ops, std::make_shared<EvaluatedPath>(*source), node);
+    EXPECT_TRUE(out->verbs.empty());
+    EXPECT_EQ(out->complete, complete);
+  }
+}
+
+TEST(DashLength, ABadDashLengthIsRefusedAtBuild) {
+  struct Case {
+    const char* what;
+    double length;
+    bool pattern;
+    const char* says;  // null: it builds
+  };
+  const double inf = std::numeric_limits<double>::infinity();
+  for (const Case& c : {Case{"negative", -0.5, false, "negative or not finite"},
+                        Case{"not a number", std::nan(""), false, "negative or not finite"},
+                        Case{"infinite", inf, false, "negative or not finite"},
+                        Case{"minus infinity", -inf, false, "negative or not finite"},
+                        Case{"beside a pattern", 0.5, true, "a pattern and a dash length"},
+                        Case{"negative beside a pattern", -0.5, true, "negative or not finite"},
+                        Case{"none beside a pattern", 0, true, nullptr},
+                        Case{"the smallest", 0x1p-1074, false, nullptr},
+                        Case{"the largest", std::numeric_limits<double>::max(), false, nullptr}}) {
+    SCOPED_TRACE(c.what);
+    Package s;
+    S::DashT dash = by_length(c.length);
+    if (c.pattern) dash.pattern = {0.5, 0.25};
+    const auto i = dashed_path(s, unit_square(), std::move(dash));
+    ir::Diagnostics d;
+    const auto built = ir::build_package(s.wire(), d);
+    if (c.says == nullptr) {
+      EXPECT_TRUE(built) << messages(d);
+      continue;
+    }
+    EXPECT_FALSE(built);
+    ASSERT_EQ(d.items().size(), 1u) << messages(d);
+    EXPECT_EQ(d.items()[0].code->code, "PACKAGE_INVALID");
+    EXPECT_NE(d.items()[0].message.find("node " + std::to_string(i)), std::string::npos) << messages(d);
+    EXPECT_NE(d.items()[0].message.find(c.says), std::string::npos) << messages(d);
+  }
+}
+
+// ---- Manim's own dashes (tests/parity/goldens, written by the pinned Manim)
+
+std::vector<double> f64le(const json_lite::Value& v) {
+  const std::string& text = v["f64le"].s;
+  std::vector<std::uint8_t> bytes;
+  std::uint32_t acc = 0;
+  int bits = 0;
+  for (const char ch : text) {
+    int six = -1;
+    if (ch >= 'A' && ch <= 'Z') six = ch - 'A';
+    else if (ch >= 'a' && ch <= 'z') six = ch - 'a' + 26;
+    else if (ch >= '0' && ch <= '9') six = ch - '0' + 52;
+    else if (ch == '+') six = 62;
+    else if (ch == '/') six = 63;
+    else break;  // the padding
+    acc = (acc << 6) | std::uint32_t(six);
+    if ((bits += 6) >= 8) bytes.push_back(std::uint8_t(acc >> (bits -= 8)));
+  }
+  std::vector<double> out(bytes.size() / 8);
+  if (!out.empty()) std::memcpy(out.data(), bytes.data(), out.size() * 8);
+  return out;
+}
+
+/// Curves of four points (x, y each), less those of no extent: where a dash ends on the
+/// path's end, the platform's last bit decides whether Manim keeps an empty one after it.
+std::vector<double> with_extent(const std::vector<double>& p) {
+  std::vector<double> out;
+  for (std::size_t o = 0; o + 8 <= p.size(); o += 8) {
+    double extent = 0;
+    for (int k = 1; k < 4; ++k) extent = std::max({extent, std::fabs(p[o + 2 * k] - p[o]), std::fabs(p[o + 2 * k + 1] - p[o + 1])});
+    if (!(extent < 1e-9)) out.insert(out.end(), p.begin() + std::ptrdiff_t(o), p.begin() + std::ptrdiff_t(o + 8));
+  }
+  return out;
+}
+
+/// One golden DashedLine, built as a line with a dash length and compared with Manim's dashes.
+/// `step` is its construction, ["new", "m", "DashedLine", start?, end?, {dash_length?,
+/// dashed_ratio?}], a coordinate being {"sampled": "v"} where the case's value goes: a
+/// runtime input here. False when the construction has what a dash length does not hold (a
+/// buff, an arc, a point off the plane).
+bool dashed_line_equals_manims(const json_lite::Value& c, const json_lite::Value& step, std::optional<double> value,
+                               double& worst) {
+  using K = json_lite::Value::Kind;
+  std::vector<const json_lite::Value*> ends;
+  double length = 0.05, ratio = 0.5;  // Manim's DEFAULT_DASH_LENGTH and dashed_ratio
+  for (std::size_t k = 3; k < step.a.size(); ++k) {
+    const json_lite::Value& arg = step.a[k];
+    if (arg.kind == K::Array) {
+      if (arg.a.size() != 3 || arg.a[2].kind != K::Number || arg.a[2].n != 0) return false;
+      ends.push_back(&arg);
+    } else if (arg.kind == K::Object) {
+      for (const auto& [key, v] : arg.o) {
+        if (key == "dash_length") length = v.n;
+        else if (key == "dashed_ratio") ratio = v.n;
+        else return false;
+      }
+    } else {
+      return false;
+    }
+  }
+  if (!ends.empty() && ends.size() != 2) return false;
+
+  Package s;
+  auto coordinate = [&](std::size_t end, std::size_t axis) {
+    if (ends.empty()) return s.b.constant(axis == 1 ? 0.0 : end == 0 ? -1.0 : 1.0);  // LEFT to RIGHT
+    const json_lite::Value& v = ends[end]->a[axis];
+    return v.kind == K::Number ? s.b.constant(v.n) : s.slider("v");
+  };
+  const auto i = s.expr_path(0, path_verbs(std::vector<V>{V::MoveTo, V::LineTo}),
+                             {coordinate(0, 0), coordinate(0, 1), coordinate(1, 0), coordinate(1, 1)});
+  s.pkg->composition->nodes[i]->kind.AsPath2D()->dash = std::make_unique<S::DashT>(by_length(length, ratio));
+  auto built = build(s);
+  if (!built) return true;  // failed already
+  const std::vector<double> inputs = value ? std::vector<double>{*value} : std::vector<double>{};
+  auto e = evaluator(*built, inputs);
+  if (!e) return true;
+  const EvaluatedPath& p = geometry(e->evaluate(0), i);
+  const std::vector<double> got = with_extent(curve::manim_points(curve::PathD{p.verbs, p.points}));
+
+  std::vector<double> want;
+  for (const json_lite::Value& dash : c["shapes"]["m"]["list"][0]["dashes"]["list"].a) {
+    const std::vector<double> xyz = f64le(dash);
+    EXPECT_EQ(xyz.size() % 12, 0u);
+    for (std::size_t k = 0; k + 3 <= xyz.size(); k += 3) {
+      want.insert(want.end(), {xyz[k], xyz[k + 1]});
+      EXPECT_EQ(xyz[k + 2], 0);
+    }
+  }
+  want = with_extent(want);
+  EXPECT_EQ(got.size() / 8, want.size() / 8) << "dashes";
+  if (got.size() != want.size()) return true;
+  double diff = 0;
+  for (std::size_t k = 0; k < got.size(); ++k) diff = std::max(diff, std::fabs(got[k] - want[k]));
+  EXPECT_LE(diff, 1e-12);
+  worst = std::max(worst, diff);
+  return true;
+}
+
+// V4's goldens of Manim's DashedLine, through a package built from the wire with a dash
+// length: v4_expression.json sweeps a line's end and start across counts (lengths 2.0 and 3.0,
+// and the diagonal (1.8, 2.4) of length 3.0, sit exactly on a count change) and the dash
+// length itself; v4_dashed.json holds the constructor's own cases. A swept coordinate is a
+// runtime input, so the count is this evaluator's. Manim cuts each dash from a cubic and the
+// engine from a line, so the points agree to rounding, and the count exactly.
+TEST(DashLength, ADashedLineEqualsManimsDashedLine) {
+  double worst = 0;
+  {
+    const auto g = json_lite::read_file(std::string(PALLADION_PARITY_GOLDENS) + "/v4_expression.json");
+    ASSERT_EQ(g["manim"].s, "0.20.1");
+    std::map<std::string, std::size_t> dashes;
+    int cases = 0;
+    for (const auto& c : g["cases"].a) {
+      if (c["name"].s.rfind("DashedLine ", 0) != 0) continue;
+      SCOPED_TRACE(c["name"].s);
+      const bool sampled = c.has("sampled");
+      const json_lite::Value& step = sampled ? c["sampled"]["template"][0] : c["steps"][0];
+      ASSERT_EQ(step[2].s, "DashedLine");
+      EXPECT_TRUE(dashed_line_equals_manims(c, step, sampled ? std::optional<double>(c["sampled"]["value"].n) : std::nullopt,
+                                            worst));
+      dashes[c["name"].s] = c["shapes"]["m"]["list"][0]["dashes"]["list"].a.size();
+      ++cases;
+    }
+    EXPECT_EQ(cases, 19);
+    // The three on a count change, by what Manim counted there.
+    EXPECT_EQ(dashes.at("DashedLine end = 2"), 2u);
+    EXPECT_EQ(dashes.at("DashedLine end = 3"), 3u);
+    EXPECT_EQ(dashes.at("DashedLine diagonal end = 2.4"), 3u);
+  }
+  {
+    const auto g = json_lite::read_file(std::string(PALLADION_PARITY_GOLDENS) + "/v4_dashed.json");
+    int cases = 0;
+    for (const auto& c : g["cases"].a) {
+      const auto& steps = c["steps"].a;
+      if (steps[0][2].s != "DashedLine") continue;
+      // Only what the constructor made: a case that moves the line or adds a tip is V4's.
+      if (std::any_of(steps.begin() + 1, steps.end(), [](const json_lite::Value& st) { return st[0].s != "get"; })) continue;
+      SCOPED_TRACE(c["name"].s);
+      cases += dashed_line_equals_manims(c, steps[0], std::nullopt, worst);
+    }
+    EXPECT_EQ(cases, 7);
+  }
+  std::printf("largest deviation from Manim's DashedLine through Dash.dash_length: %.3g units\n", worst);
 }
 
 }  // namespace

@@ -21,15 +21,20 @@ bool invalid(ir::Diagnostics& d, std::string message, std::uint64_t node_id) {
 
 constexpr std::uint32_t kMaxManimDashes = std::uint32_t(1) << 20;  // curve::manim_dashes' limit
 
-// Only the representation the dash uses is read: a nonempty pattern, else Manim's count and ratio.
+// Only the representation the dash uses is read: a nonempty pattern, else Manim's ratio with
+// its count or, above 0, its dash length (the count is then each instant's, and `count` unread).
+// The dash length is read in either: it has no meaning beside a pattern.
 std::string dash_problem(const S::Dash& dash) {
+  const double length = dash.dash_length();
+  if (!std::isfinite(length) || length < 0) return "its dash length is negative or not finite";
   if (const auto* p = dash.pattern(); p && p->size()) {
+    if (length > 0) return "its dash has a pattern and a dash length, which counts Manim's dashes only";
     for (double v : *p)
       if (!std::isfinite(v) || v < 0) return "its dash pattern holds a length that is negative or not finite";
     return {};
   }
   if (!std::isfinite(dash.ratio())) return "its dash ratio is not finite";
-  if (dash.count() > kMaxManimDashes) return "its dash count is above 2^20";
+  if (length == 0 && dash.count() > kMaxManimDashes) return "its dash count is above 2^20";
   return {};
 }
 
@@ -85,6 +90,7 @@ bool prepare_path_ops(const S::Path2D& path, const S::Node& node, bool tracked, 
       out.manim_dash.count = dash->count();
       out.manim_dash.ratio = dash->ratio();
       out.manim_dash.equal_lengths = dash->equal_lengths();
+      out.dash_length = dash->dash_length();
     }
   }
   out.any = out.dash || trim_set || tracked;
@@ -98,7 +104,8 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
                                             double offset) {
   auto out = std::make_shared<EvaluatedPath>();
   if (std::isnan(a) || std::isnan(b) || b < a) return out;  // nothing visible, whatever the source
-  if (ops.dash && ops.manim && ops.manim_dash.count == 0) return out;  // no dashes: likewise
+  const bool recount = ops.dash && ops.manim && ops.dash_length > 0;  // the count is the source's
+  if (ops.dash && ops.manim && !recount && ops.manim_dash.count == 0) return out;  // no dashes: likewise
   out->complete = source.complete;
   curve::PathD path{source.verbs, source.points};
   if (!ops.dash) {
@@ -112,6 +119,15 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
     *out = source;
     return out;
   }
+  curve::ManimDash manim = ops.manim_dash;
+  if (recount) {
+    // Manim's DashedLine: from the chord of the path the dashes are laid on, whatever the
+    // trim shows of it. Past the limit of manim_dashes no dash is drawn, and the path is as
+    // complete as its source: the frame is drawn without it, not refused.
+    const std::optional<std::uint32_t> count = curve::manim_dash_count(spline, ops.dash_length, manim.ratio);
+    if (!count) return out;
+    manim.count = *count;
+  }
   std::optional<curve::Span> span;
   const bool need_lengths = ops.mode == curve::TrimMode::ArcLength || !ops.manim || ops.manim_dash.equal_lengths;
   std::optional<curve::ArcLengths> lengths;
@@ -121,9 +137,8 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
   try {
     std::vector<curve::Dash> dashes;
     if (ops.manim) {
-      curve::ManimDash d = ops.manim_dash;
-      d.offset = std::isfinite(offset) ? offset : 0;
-      dashes = curve::manim_dashes(spline, l, d);
+      manim.offset = std::isfinite(offset) ? offset : 0;
+      dashes = curve::manim_dashes(spline, l, manim);
     } else {
       dashes = curve::pattern_dashes(spline, *l, curve::DashPattern{ops.pattern, std::isfinite(offset) ? offset : 0});
     }
