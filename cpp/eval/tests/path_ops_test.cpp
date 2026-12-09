@@ -652,24 +652,49 @@ bool dashed_line_equals_manims(const json_lite::Value& c, const json_lite::Value
   auto e = evaluator(*built, inputs);
   if (!e) return true;
   const EvaluatedPath& p = geometry(e->evaluate(0), i);
-  const std::vector<double> got = with_extent(curve::manim_points(curve::PathD{p.verbs, p.points}));
 
-  std::vector<double> want;
+  // The evaluator's dashes, one subpath each, as Manim holds a dash: four points a curve.
+  std::vector<std::vector<double>> got;
+  curve::PathD one;
+  std::size_t at = 0;
+  auto flush = [&] {
+    if (!one.verbs.empty()) got.push_back(curve::manim_points(one));
+    one = {};
+  };
+  for (const std::uint8_t verb : p.verbs) {
+    if (V(verb) == V::MoveTo) flush();
+    const std::size_t points = V(verb) == V::Close ? 0 : V(verb) == V::QuadTo ? 2 : V(verb) == V::CubicTo ? 3 : 1;
+    one.verbs.push_back(verb);
+    one.points.insert(one.points.end(), p.points.begin() + std::ptrdiff_t(at), p.points.begin() + std::ptrdiff_t(at + 2 * points));
+    at += 2 * points;
+  }
+  flush();
+  // Manim's, one entry each: x, y, z a point, on the plane.
+  std::vector<std::vector<double>> want;
   for (const json_lite::Value& dash : c["shapes"]["m"]["list"][0]["dashes"]["list"].a) {
     const std::vector<double> xyz = f64le(dash);
     EXPECT_EQ(xyz.size() % 12, 0u);
+    std::vector<double>& xy = want.emplace_back();
     for (std::size_t k = 0; k + 3 <= xyz.size(); k += 3) {
-      want.insert(want.end(), {xyz[k], xyz[k + 1]});
+      xy.insert(xy.end(), {xyz[k], xyz[k + 1]});
       EXPECT_EQ(xyz[k + 2], 0);
     }
   }
-  want = with_extent(want);
-  EXPECT_EQ(got.size() / 8, want.size() / 8) << "dashes";
+
+  // As many dashes as Manim made, one for one: a dash Manim holds with no points (one of no
+  // length, at a ratio of 0 or past the path's end) is a dash here with no extent. Only
+  // within a dash are curves of no extent left out, and only the coordinates are to rounding.
+  EXPECT_EQ(got.size(), want.size()) << "dashes";
   if (got.size() != want.size()) return true;
-  double diff = 0;
-  for (std::size_t k = 0; k < got.size(); ++k) diff = std::max(diff, std::fabs(got[k] - want[k]));
-  EXPECT_LE(diff, 1e-12);
-  worst = std::max(worst, diff);
+  for (std::size_t k = 0; k < got.size(); ++k) {
+    const std::vector<double> a = with_extent(got[k]), b = with_extent(want[k]);
+    EXPECT_EQ(a.size(), b.size()) << "dash " << k << ": curves with an extent";
+    if (a.size() != b.size()) continue;
+    double diff = 0;
+    for (std::size_t j = 0; j < a.size(); ++j) diff = std::max(diff, std::fabs(a[j] - b[j]));
+    EXPECT_LE(diff, 1e-12) << "dash " << k;
+    worst = std::max(worst, diff);
+  }
   return true;
 }
 
