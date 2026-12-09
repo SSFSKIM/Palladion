@@ -232,6 +232,9 @@ requirements and never relaxes a plan.
   - detached work of a checkout or a gate run, or on the GPU, for its lifetime; any other
     detached process of ours (a tmux or screen server, `nohup sleep`, a process run as root) only
     while it uses CPU. When it sits idle, the machine pauses under it and the process is gone.
+    The engine's daemon (`palladiond`) and the compiler-cache server are of that second kind
+    wherever they were started, a gate run or the GPU included: each waits for work and ends on
+    its own idle limit (an hour for the daemon), so an idle one does not keep the machine up.
   It pauses after 20 idle minutes (the machine-local config sets the figure).
 - Keep it up deliberately with a hold: `tools/l4 hold --for 2h --reason "<why>"` (or
   `--until 2026-12-08T18:00Z`). A hold expires on its own and reaches at most 12 hours ahead.
