@@ -16,18 +16,23 @@ the goldens compare it with Manim's dashes; the drawing is the engine's.
 
 Differences, named: a base edit that is not a similarity (a stretch) of a shape dashed
 by equal lengths places equal lengths on the edited path, where Manim stretches the
-dashes it placed (by proportion of curves, `equal_lengths=False`, the two agree). Manim's
-dashed shape has no points of its own and holds each dash as
-a submobject; here the shape holds the undashed path and has no dash submobjects, so
-`len()`, indexing and placement reads see the path (on a curve the box of the dashes and
-of the path can differ by what the voids leave out).
+dashes it placed (by proportion of curves, `equal_lengths=False`, the two agree).
+Manim's dashed shape has no points of its own and holds each dash as a submobject;
+here the shape holds the undashed path and has no dash submobjects, so reading its
+dashes as members (`dashed[0]`, a loop over it, `len()`, `submobjects`) raises
+MANIM_IDIOM at the author's line, and placement reads see the path (on a curve the box
+of the dashes and of the path can differ by what the voids leave out).
 """
 
 from __future__ import annotations
 
+import sys
+
 import numpy as np
 
 from palladion.core import Dash
+from palladion.expr import _internal, call_site
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import VMobject
 from palladion.mobject import manim_math as mm
 from palladion.mobject.values import constant
@@ -123,8 +128,57 @@ def manim_dash_pieces(points: np.ndarray, num_dashes: int, dashed_ratio: float, 
             for a, b in zip(dash_starts, dash_ends, strict=True)]
 
 
+def _from_sdk() -> bool:
+    """Whether the frame that asked (two up: past the property or dunder) is the SDK's."""
+    return _internal(sys._getframe(2).f_code.co_filename)
+
+
 class _Dashed:
-    """What a path drawn dashed shares: its dash set on its node, and Manim's dashes read."""
+    """What a path drawn dashed shares: its dash set on its node, Manim's dashes read, and
+    a refusal of the author's reads of its dashes as members, which it does not have."""
+
+    def _refuse_dashes(self, written: str):
+        file, line = call_site()
+        raise DiagnosticError(
+            "MANIM_IDIOM",
+            f"`{written}` reads the dashes of a {type(self).__name__} as Manim's submobjects: here the engine "
+            "draws them from the path's dash (its count, ratio and equal lengths, `node.dash`, and its offset, "
+            "`node.dash_offset`) and they are not objects. Animate the shape itself, or its dash offset; a tip it "
+            "carries is its `tip` or `start_tip`", file, line)
+
+    @property
+    def submobjects(self) -> list:
+        if not _from_sdk():
+            self._refuse_dashes("dashed.submobjects")
+        return self._submobjects
+
+    @submobjects.setter
+    def submobjects(self, value) -> None:
+        if not _from_sdk():
+            self._refuse_dashes("dashed.submobjects = ...")
+        value = list(value)
+        self._assert_valid_submobjects(value)
+        self._set_members(value)
+
+    def __getitem__(self, value):
+        if not _from_sdk():
+            self._refuse_dashes("dashed[...]")
+        return super().__getitem__(value)
+
+    def __iter__(self):
+        if not _from_sdk():
+            self._refuse_dashes("iterating over dashed (a loop, `*dashed`, LaggedStart(*dashed))")
+        return super().__iter__()
+
+    def __len__(self) -> int:
+        if not _from_sdk():
+            self._refuse_dashes("len(dashed)")
+        return super().__len__()
+
+    def split(self) -> list:
+        if not _from_sdk():
+            self._refuse_dashes("dashed.split()")
+        return super().split()
 
     def _set_dash(self, num_dashes: int, dashed_ratio: float, dash_offset: float, equal_lengths: bool) -> None:
         self.node.dash = Dash(count=max(0, int(num_dashes)), ratio=float(dashed_ratio),
@@ -166,6 +220,7 @@ class DashedVMobject(_Dashed, VMobject):
         for role, tip in tips:
             if tip.key is None and self.key is not None:
                 tip.node.key = self.child_key(role)
+            setattr(self, role, tip)
             self.add(tip)
 
 
