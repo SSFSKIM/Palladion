@@ -41,6 +41,8 @@ jobs:
           path: ~/.local/share/palladion-deps/linux-x86_64/cache/sccache
           key: sccache-linux-x86_64-${{ github.run_id }}
           restore-keys: sccache-linux-x86_64-
+      # bootstrap checks for the Rust rust-toolchain.toml pins and installs none
+      - run: rustup toolchain install --profile minimal "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
       - run: tools/bootstrap
       - run: tools/gate run premerge --host linux --as linux --skip-consumers --no-remote --run-dir "$RUNNER_TEMP/gate"
       - if: always()

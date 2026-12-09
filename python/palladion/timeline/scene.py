@@ -249,7 +249,16 @@ class Scene:
                               what=what)
 
     def _timeline_handles(self) -> list:
-        return [m for it in self._timeline_items() for m in it._handles()]
+        """What the timeline's items animate, and the groups given to animation groups
+        (`AnimationGroup(group=...)`), which the compile writes too: all settled (and a lazy
+        one resolved) at the hand-over, before any clip is written."""
+        items = self._timeline_items()
+        from palladion.mobject.handle import Mobject
+
+        from .composition import AnimationGroup
+
+        groups = [g for it in items if isinstance(it, AnimationGroup) and isinstance(g := it.group, Mobject)]
+        return [m for it in items for m in it._handles()] + groups
 
     def narrate(self, asset_id: str, text: str, *, key: str | None = None, **spec):
         """Declares a speech request (`spec` is the provider's: voice, model, ...) and
@@ -284,12 +293,15 @@ class Scene:
         unbound = [n for n in self.narrations if not n.bound]
         if unbound:
             raise UnboundSpeech(unbound)
+        from palladion.mobject.handle import emitting
+
         from .compile import wire
 
         adopted: list = []
         try:
             self._hand_over(adopted)
-            out = wire(self)
+            with emitting():
+                out = wire(self)
         except BaseException as e:  # a failed compile changes nothing: what this hand-over adopted is let go
             for err in self._let_go(adopted):
                 e.add_note(f"and undoing an adoption after it failed raised {err!r}")

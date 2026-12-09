@@ -25,7 +25,13 @@ CORE = PY / "core"
 C1_OWNED = ("core/", "ir/", "expr/", "client/", "runner/")
 
 # file (relative to python/palladion), attribute -> the accessor it waits for.
-ALLOWED: dict[tuple[str, str], str] = {}
+ALLOWED: dict[tuple[str, str], str] = {
+    # V6's equations (#62): a node's set properties, snapshotted to undo a failed conversion
+    # and copied from an equation to its glyphs; waits for a public accessor of a node's set
+    # properties (C1), or V6 moving to the per-property accessors.
+    ("tex/mathtex.py", "_props"): "a public read/write of a node's set properties (C1)",
+    ("tex/parts.py", "_props"): "a public read/write of a node's set properties (C1)",
+}
 
 
 def _defined(tree: ast.AST) -> set[str]:

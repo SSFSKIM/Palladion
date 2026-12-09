@@ -24,6 +24,7 @@ target_include_directories(pld_daemon_cli_parse_test PRIVATE "${CMAKE_CURRENT_SO
 add_executable(pld-client-probe tests/client_probe.cpp)
 target_compile_options(pld-client-probe PRIVATE -Wall -Wextra)
 target_link_libraries(pld-client-probe PRIVATE pld_daemon_cli)
+target_include_directories(pld-client-probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")  # testing.h
 add_dependencies(pld-client-probe palladiond)
 add_test(NAME pld_daemon_cli_python
   COMMAND "${PALLADION_PYTHON3}" -m pytest -q -p no:cacheprovider "${CMAKE_CURRENT_SOURCE_DIR}/tests/py")

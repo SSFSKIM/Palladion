@@ -171,6 +171,10 @@ class Mobject(Placement, StyleMixin):
         has taken the handle, its members are the timeline's too (the hand-over settles
         them, as the SDK's own)."""
         _guard_edit(self)
+        if _EMITTING[0]:
+            raise RuntimeError(f"internal: the members of {self!r} changed while the timeline's clips were being "
+                               "written; members (an equation's glyphs) are declared before emission starts, at "
+                               "the hand-over, so every clip written after sees them: what needs them asks there")
         from .membership import link
 
         old, self._submobjects = self._submobjects, members
@@ -181,6 +185,27 @@ class Mobject(Placement, StyleMixin):
             self._submobjects = old
             link(self, members, old)
             raise
+
+    def _taken_with(self) -> list:
+        """Handles that exist beside the members and are taken with this one when the
+        timeline takes it (a lazy equation's parts and glyphs); none by default."""
+        return []
+
+    def _paint_nodes(self) -> list:
+        """The nodes that draw this handle's paint, asked while the clips are written
+        (after the hand-over, when nothing declares any more: `emitting`): its own node by
+        default; a lazy equation's glyph nodes once they are declared. A paint animation
+        of the handle (`.animate`, and any animation that paints a handle as a whole)
+        writes on each of these, each from its own value then, and also on the handle's
+        own node: that clip draws nothing once the glyphs draw, but keeps a later read of
+        the handle's own paint (a captured read, `fade_to`) true. Only paint goes there:
+        what the subtree carries (opacity, transforms, stroke scale) stays on the node."""
+        return [self.node]
+
+    def _resolve_for_view(self) -> None:
+        """Makes the members a view of this handle copies as they will be read: nothing
+        by default; a lazy equation declares its glyphs, a selection resolves. The
+        kernel calls it under `settling()` when a view needs the members."""
 
     def _members_changed(self) -> None:
         """What follows a change of the members: the owners at or above this handle settle
@@ -360,10 +385,14 @@ class Mobject(Placement, StyleMixin):
         return state
 
     def __setstate__(self, state) -> None:
+        # In a cyclic graph (an owner's node names its owner) a member can be restored
+        # before or after this handle: keep the links another handle already installed.
         self.__dict__.update(state)
-        self._parents = {}
+        self.__dict__.setdefault("_parents", {})
         for m in self.__dict__.get("_submobjects", ()):
-            m._parents[id(self)] = weakref.ref(self)
+            m.__dict__.setdefault("_parents", {})[id(self)] = weakref.ref(self)
+        if "_held_handles" in state:  # node ids are new after a load
+            self._held_handles = {id(n): (n, h) for n, h in state["_held_handles"].values()}
 
     # -- copy ----------------------------------------------------------------------------
     def copy(self) -> Mobject:
@@ -404,14 +433,49 @@ def settling():
         _QUIET[0] -= 1
 
 
+_EMITTING = [0]  # > 0 while a scene's clips are written, after the hand-over settled its tree
+
+
+@contextlib.contextmanager
+def emitting():
+    """The compile writes clips: no handle's members change from here on (an invariant,
+    not the author's rule: `Mobject._paint_nodes` is asked during emission, and a
+    declaration inside it would leave the clips written before it off the new nodes)."""
+    _EMITTING[0] += 1
+    try:
+        yield
+    finally:
+        _EMITTING[0] -= 1
+
+
 def take(handles, item) -> None:
     """`item` joined a timeline tree: the bases of `handles` and of their families are the
     timeline's from now on (the first item to take a handle is the one named)."""
-    from .membership import reachable
-
-    for h in reachable(list(handles)):
-        if isinstance(h, Mobject) and "_taken_by" not in h.__dict__:
+    seen, stack = set(), list(handles)
+    while stack:  # the family as it stands, without resolving a lazy selection (that asks a provider)
+        h = stack.pop()
+        if id(h) in seen or not isinstance(h, Mobject):
+            continue
+        seen.add(id(h))
+        if "_taken_by" not in h.__dict__:
             h._taken_by = item
+        stack.extend(h._taken_with())  # what exists beside its members, taken with it (a lazy equation's parts)
+        if not h.__dict__.get("_lazy"):
+            stack.extend(h._submobjects)
+
+
+def is_taken(handle) -> bool:
+    """Whether a timeline item has taken `handle` (its base is the timeline's)."""
+    return handle.__dict__.get("_taken_by") is not None
+
+
+def take_with(owner, *handles) -> None:
+    """`handles` (made or declared under `owner` after it may have been taken: an
+    equation's glyphs, a selection) are taken by whatever took `owner`, with their
+    families; nothing when `owner` is not taken, and a handle already taken keeps its mark."""
+    item = owner.__dict__.get("_taken_by")
+    if item is not None:
+        take(handles, item)
 
 
 def _guard_edit(handle) -> None:
@@ -501,4 +565,4 @@ def family_nodes(mobjects, what: str) -> list[Node]:
     return kept[::-1]
 
 
-__all__ = ["Mobject", "family_nodes", "take", "settling"]
+__all__ = ["Mobject", "family_nodes", "is_taken", "take", "take_with", "settling"]

@@ -4,8 +4,8 @@ A `Theme` is plain values. `DEFAULT_THEME` is Manim's at its default configurati
 a black background; a frame 8 units high at 16:9, its width computed as Manim's
 `config` computes it (from 1920 by 1080 pixels); white paint with no fill and strokes
 of width 4 (`w · 0.01` units, AD4); Cairo's stroke defaults as Manim leaves them
-(miter joins limited at 10, butt caps; recorded for V1's stroke fields, which no
-class reads yet).
+(miter joins limited at 10, butt caps, which every path the vocabulary builds states;
+the core's own default limit is SVG's 4).
 
 The current theme is one source, as Manim's `config` is: placement reads its frame
 (`to_edge`, `to_corner`, `align_on_border`), a new path and a new collection take
