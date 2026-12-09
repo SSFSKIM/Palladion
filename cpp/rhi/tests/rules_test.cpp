@@ -3,7 +3,10 @@
 #include "../src/common.h"
 
 #include <gtest/gtest.h>
+#include <unistd.h>
 
+#include <csignal>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <vector>
@@ -497,6 +500,22 @@ TEST(StallClock, ItStartsWhenWorkBecomesOutstanding) {
     // Idle again holds it at zero, whatever passes.
     EXPECT_FALSE(c.observe(3, false, t += 60s, 20s));
     EXPECT_EQ(c.stalled(), StallClock::Clock::duration{});
+}
+
+// The stall abort ends in abort() whatever stderr is: here a pipe whose reader has gone, where the diagnostic's write
+// raises SIGPIPE (its default action ends the process first). In a child process (gtest's death test).
+TEST(StallAbort, AbortsWhenStderrIsAPipeWithNoReader) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(
+        {
+            int fds[2];
+            if (pipe(fds) != 0) std::_Exit(3);
+            close(fds[0]);
+            dup2(fds[1], STDERR_FILENO);
+            std::signal(SIGPIPE, SIG_DFL);
+            stallAbort("[rhi] stalled: %d\n", 1);
+        },
+        testing::KilledBySignal(SIGABRT), "");
 }
 
 }  // namespace

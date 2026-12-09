@@ -4,10 +4,12 @@
 #include "palladion/rhi/testing.h"
 
 #include <fcntl.h>
+#include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -1233,7 +1235,13 @@ void stallAbort(const char* format, ...) {
     va_end(args);
     // Written only where the write cannot wait on a reader: a regular file (a log, a test's capture: O_NONBLOCK does
     // not apply, and no reader holds it back), or anything else once fd 2 is made non-blocking. A destination that
-    // cannot be made so (fcntl failed) gets no diagnostic; the abort happens regardless.
+    // cannot be made so (fcntl failed) gets no diagnostic; the abort happens regardless. A reader that has gone (a
+    // closed pipe) would raise SIGPIPE, whose default ends the process before the abort: blocked on this thread from
+    // here to the abort, so the write only fails.
+    sigset_t sigpipe;
+    sigemptyset(&sigpipe);
+    sigaddset(&sigpipe, SIGPIPE);
+    (void)pthread_sigmask(SIG_BLOCK, &sigpipe, nullptr);
     struct stat st{};
     const bool regular = fstat(STDERR_FILENO, &st) == 0 && S_ISREG(st.st_mode);
     const int flags = regular ? -1 : fcntl(STDERR_FILENO, F_GETFL);

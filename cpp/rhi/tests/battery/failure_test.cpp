@@ -450,9 +450,10 @@ TEST_F(Failures, FeedbackThatNeverArrivesFailsItsSubmissionOnce) {
     EXPECT_EQ(messagesNaming("did not arrive within"), 1u);
 }
 
-// A feedback missing for S, whose event signals, and then S + 1's event lost while its feedback reports a failure: no
-// reader's wait can pass S, and S + 1 has its outcome, so only the device's watchdog ends it. It closes S once the
-// feedback bound has passed (a failure), and the event rises to S + 1.
+// A feedback missing for S, whose event signals, and then S + 1's event lost while its feedback reports a failure: S + 1
+// fails at once (its own error decides it), and no reader waits on S, so only the device's watchdog ends it. It closes
+// S once the feedback bound has passed (a failure), and the event rises to S + 1, before any wait on S (whose own
+// time-out would close S too).
 TEST_F(Failures, AMissingFeedbackBeforeALostSignalIsClosedByTheWatchdog) {
     if (d->caps().backend != Backend::Metal) GTEST_SKIP() << "Metal's commit feedback and completion event";
     Buffer* rb[2] = {readback("failure.missing"), readback("failure.lostafter")};
@@ -464,7 +465,9 @@ TEST_F(Failures, AMissingFeedbackBeforeALostSignalIsClosedByTheWatchdog) {
     ASSERT_EQ(copy(rb[1], 1), s + 1);
     const auto start = std::chrono::steady_clock::now();
     EXPECT_THROW(d->wait(s + 1), SubmissionFailed);
-    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(15)) << "past the feedback bound";
+    while (!d->completed(s + 1) && std::chrono::steady_clock::now() - start < std::chrono::seconds(15))
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    EXPECT_TRUE(d->completed(s + 1)) << "the watchdog did not close S within 15 s (past the feedback bound)";
     EXPECT_THROW(d->wait(s), SubmissionFailed);
     EXPECT_EQ(messagesNaming("did not arrive within"), 1u);
     EXPECT_NO_THROW(d->wait(copy(rb[0], 2)));

@@ -719,7 +719,8 @@ public:
         std::set<SubmitSerial> early;                 // with its outcome, beyond `through`
         std::vector<std::string> gpuErrors;           // not yet passed to `errors`
         std::map<SubmitSerial, std::string> failed;   // the submissions that failed, with their first error
-        std::set<SubmitSerial> injected;              // testing::failSubmission, not yet reported
+        std::set<SubmitSerial> injected;              // testing::failSubmission, for its first commit's feedback
+        std::set<SubmitSerial> firstIn;               // split, with the first commit's feedback in, not yet reported
         std::set<SubmitSerial> closed;                // timed out: their late feedback is ignored
         std::set<SubmitSerial> dropped;               // testing::dropFeedback: their feedback is ignored
         uint64_t commitsIn = 0;                       // commits whose feedback arrived: the watchdog's progress
@@ -752,24 +753,33 @@ public:
                     fail(x, "submission " + std::to_string(x) + ": its commit feedback did not arrive within " +
                                 std::to_string(bound.count()) + " ms, so its outcome is unknown");
                     closed.insert(x);
+                    firstIn.erase(x);
+                    // Its GPU times that did not arrive stay unknown (0) for good: the bracket check refuses the
+                    // timestamps that need them, and no longer holds itself, and the tracking after it, open.
+                    if (auto t = tracked.find(x); t != tracked.end())
+                        t->second.reported = uint32_t(t->second.times.size());
                     report(x);
                 }
         }
-        // Waits, up to kFeedbackBound, until every serial up to s has its outcome (s has completed), or until one in
-        // (after, s] has failed (a first error decides it); then closes the ones still without. True if any serial in
-        // (after, s] failed; with `first`, the first such failure.
-        bool outcomes(SubmitSerial after, SubmitSerial s, std::string* first = nullptr) {
+        // Waits, up to kFeedbackBound, until every serial up to s has its outcome (s has completed); then closes the
+        // ones still without. True if any serial in (after, s] failed; with `first`, the first such failure. With
+        // `firstDecides`, for one serial's outcome (after = s - 1, Device::wait), its first error decides it at once
+        // (C1 K2.g): that outcome is final, and fail() keeps only the first error, already queued for the sink. A
+        // range waits for every outcome in it, so each failure in it reaches the sink before failedBetween answers.
+        bool outcomes(SubmitSerial after, SubmitSerial s, std::string* first = nullptr, bool firstDecides = false) {
             SubmitSerial raiseTo = 0;
             bool hit = false;
             {
                 std::unique_lock lock(mutex);
-                auto failedIn = [&] {
+                auto decided = [&] {
+                    if (through >= s) return true;
+                    if (!firstDecides) return false;
                     const auto f = failed.upper_bound(after);
                     return f != failed.end() && f->first <= s;
                 };
-                if (through < s && !failedIn()) {
+                if (!decided()) {
                     const auto start = std::chrono::steady_clock::now();
-                    if (!cv.wait_for(lock, bound, [&] { return through >= s || failedIn(); })) {
+                    if (!cv.wait_for(lock, bound, decided)) {
                         close(s);
                         raiseTo = through;
                     }
@@ -787,7 +797,7 @@ public:
         }
         std::optional<std::string> outcome(SubmitSerial s) {
             std::string f;
-            if (!outcomes(s - 1, s, &f)) return std::nullopt;
+            if (!outcomes(s - 1, s, &f, true)) return std::nullopt;
             return f;
         }
         // What readTimestamps' bracket check reads (settleBrackets). A submission that wrote timestamps commits a
@@ -838,8 +848,12 @@ public:
     void injectFailure(SubmitSerial s) override {
         {
             std::lock_guard lock(feedback->mutex);
-            if (feedback->reported(s)) feedback->fail(s, "submission " + std::to_string(s) + ": injected failure");
-            else feedback->injected.insert(s);
+            // Its first commit's feedback carries it (the handler), wherever that arrives among the submission's
+            // commits; once that one is in, or the outcome is, it is marked now.
+            if (feedback->reported(s) || feedback->firstIn.count(s))
+                feedback->fail(s, "submission " + std::to_string(s) + ": injected failure");
+            else
+                feedback->injected.insert(s);
         }
         feedback->cv.notify_all();
     }
@@ -1919,10 +1933,10 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
                   // A serial closed after the bound keeps its outcome; a dropped one (the test hook) never reports.
                   if (fbState->closed.count(ser) || fbState->dropped.count(ser)) return;
                   // The first error of any of its commits fails the submission at once (C1 K2.g): wait throws then,
-                  // though its other commits may still be running. A test's injected failure comes here as the first
-                  // commit's error would. Error feedback is not the watchdog's progress (it neither starts nor
-                  // satisfies the stall clock); a commit that ran cleanly is.
-                  const bool injectedNow = fbState->injected.erase(ser) > 0;
+                  // though its other commits may still be running. A test's injected failure is the first commit's
+                  // (piece 0's) error, wherever its feedback arrives among the others. Error feedback is not the
+                  // watchdog's progress (it neither starts nor satisfies the stall clock); a commit that ran cleanly is.
+                  const bool injectedNow = index == 0 && fbState->injected.erase(ser) > 0;
                   if (NSError* error = fb.error)
                       fbState->fail(ser, "submission " + std::to_string(ser) +
                                              (names.text[0] ? std::string(" (passes ") + names.text.data() +
@@ -1939,8 +1953,11 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
                   }
                   // Its outcome is complete once every commit's feedback is in; until then a failure is already known.
                   if (!remaining || remaining->fetch_sub(1) == 1) {
+                      fbState->firstIn.erase(ser);
                       fbState->report(ser);
                       through = fbState->through;
+                  } else if (index == 0) {
+                      fbState->firstIn.insert(ser);
                   }
               }
               if (through) fbState->raise(through);
