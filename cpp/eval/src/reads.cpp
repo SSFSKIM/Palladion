@@ -551,30 +551,34 @@ std::optional<std::vector<std::uint32_t>> NodeReach::reached(std::uint32_t node,
   return out;
 }
 
-std::vector<std::uint32_t> NodeReach::chain(std::span<const std::uint32_t> from, std::uint32_t target) const {
+namespace {
+constexpr std::uint32_t kUnseen = 0xFFFFFFFFu, kStart = 0xFFFFFFFEu;
+}  // namespace
+
+NodeReach::Chains NodeReach::chains(std::span<const std::uint32_t> from) const {
   // Breadth first from every node of `from` at once, each node's first visitor kept.
-  constexpr std::uint32_t kUnseen = 0xFFFFFFFFu, kStart = 0xFFFFFFFEu;
-  std::vector<std::uint32_t> by(parent_.size(), kUnseen);
+  Chains out;
+  out.by_.assign(parent_.size(), kUnseen);
   std::vector<std::uint32_t> queue;
-  for (std::uint32_t n : from)
-    if (by[n] == kUnseen) {
-      by[n] = kStart;
-      queue.push_back(n);
-    }
-  for (std::size_t k = 0; k < queue.size() && by[target] == kUnseen; ++k) {
+  auto visit = [&](std::uint32_t x, std::uint32_t by) {
+    if (out.by_[x] != kUnseen) return;
+    out.by_[x] = by;
+    queue.push_back(x);
+  };
+  for (std::uint32_t n : from) visit(n, kStart);
+  for (std::size_t k = 0; k < queue.size(); ++k) {
     const std::uint32_t m = queue[k];
-    auto visit = [&](std::uint32_t x) {
-      if (by[x] != kUnseen) return;
-      by[x] = m;
-      queue.push_back(x);
-    };
-    if (parent_[m] >= 0) visit(std::uint32_t(parent_[m]));
+    if (parent_[m] >= 0) visit(std::uint32_t(parent_[m]), m);
     if (!targets_.empty())
-      for (std::uint32_t x : targets_[m]) visit(x);
+      for (std::uint32_t x : targets_[m]) visit(x, m);
   }
+  return out;
+}
+
+std::vector<std::uint32_t> NodeReach::Chains::to(std::uint32_t target) const {
   std::vector<std::uint32_t> out;
-  if (by[target] == kUnseen) return out;
-  for (std::uint32_t x = target; x != kStart; x = by[x]) out.push_back(x);
+  if (target >= by_.size() || by_[target] == kUnseen) return out;
+  for (std::uint32_t x = target; x != kStart; x = by_[x]) out.push_back(x);
   std::reverse(out.begin(), out.end());
   return out;
 }

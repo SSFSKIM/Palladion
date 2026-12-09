@@ -242,11 +242,17 @@ class SceneEvaluator {
   /// that frames use: the same value, made by the same computation into the same
   /// store, so asking computes nothing a frame would not, and nothing twice. Each kind
   /// is taken in the state and at the instant captures.h's header gives it. Pure and
-  /// thread-safe, as evaluate is. Nothing, and nothing computed, for a memo no frame
-  /// state can need: the Start of a clip that does not start from the current value,
-  /// the End of a released clip, the Capture of a clip with neither a captured read
-  /// nor a warp, or a track or clip out of range.
-  std::optional<ClipMemoValue> clip_memo(const Memo& memo) const;
+  /// thread-safe, as evaluate is.
+  ///
+  /// Nothing, with nothing computed and nothing added to `diagnostics`, for a memo no
+  /// frame state can need: one no state of any instant selects (a clip's Start or
+  /// Capture while it runs, an End while it holds or adds), nor one such memo's
+  /// computation needs (ClipGraph::plan), transitively. So never the End of a
+  /// released clip, nor of a step that a clip running across it hides; and nothing
+  /// for a track or clip out of range. Under EvaluatorOptions::defer_missing_bakes,
+  /// nothing either, with BAKE_INPUT_UNAVAILABLE naming the chain, for a memo of a
+  /// node that reaches a Spring without its bake (as bakes_available for that node).
+  std::optional<ClipMemoValue> clip_memo(const Memo& memo, ir::Diagnostics& diagnostics) const;
 
   /// The times of a frame's shutter steps: step s of n opens at
   /// frame_start(frame) + floor(s * frame length / n), so the steps spread evenly

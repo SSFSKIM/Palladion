@@ -439,6 +439,7 @@ bool Preparer::run(std::span<const double> inputs) {
   if (baked && baked->layout_travel()) {
     // Sorted by node, then start, and disjoint per node: check_layout's, at validation.
     const auto* rows = baked->layout_travel();
+    std::map<std::uint32_t, std::shared_ptr<const Program>> rates;
     for (std::uint32_t k = 0; k < rows->size(); ++k) {
       const S::LayoutTravel& row = *rows->Get(k);
       const std::string what = "Baked.layout_travel[" + std::to_string(k) + "]";
@@ -448,6 +449,9 @@ bool Preparer::run(std::span<const double> inputs) {
       if (!(row.start() < row.until() && row.until() <= row.end()) || !e_.grid.frame_in_range(row.start()) ||
           !e_.grid.frame_in_range(row.end()))
         return invalid(what + ": its frames are out of order or out of range", at);
+      std::int64_t length = 0;  // t(end) - t(start), the divisor of its progress
+      if (__builtin_sub_overflow(e_.grid.frame_start(row.end()), e_.grid.frame_start(row.start()), &length))
+        return invalid(what + ": its span does not fit in int64 Flicks", at);
       NodePrep::Travel tr;
       tr.start = row.start();
       tr.until = row.until();
@@ -455,10 +459,14 @@ bool Preparer::run(std::span<const double> inputs) {
       tr.t_end = e_.grid.frame_start(row.end());
       tr.from = {row.from()->x(), row.from()->y()};
       tr.to = {row.to()->x(), row.to()->y()};
-      if (row.rate() != kNone) {
-        const std::uint32_t rate[1] = {row.rate()};
-        tr.rate = compile(rate, 1, what + " rate", at);
-        if (!tr.rate) return false;  // reads nothing: a baked sink's value does not, yet (validate.cpp)
+      if (row.rate() != kNone) {  // compiled once per expression: the rows of one span share it
+        auto& rate = rates[row.rate()];
+        if (!rate) {
+          const std::uint32_t outputs[1] = {row.rate()};
+          rate = compile(outputs, 1, what + " rate", at);
+          if (!rate) return false;  // reads nothing: a baked sink's value does not, yet (validate.cpp)
+        }
+        tr.rate = rate;
       }
       e_.nodes[row.node()].travels.push_back(std::move(tr));
     }
@@ -467,13 +475,6 @@ bool Preparer::run(std::span<const double> inputs) {
   if (!e_.unbaked.empty()) {
     e_.reach = NodeReach::of(pkg, d_);
     if (!e_.reach) return false;
-    for (std::uint32_t i = 0; i < count; ++i) {
-      const S::NodeKind k = e_.nodes[i].kind;
-      if ((k != S::NodeKind::Group && k != S::NodeKind::FlexContainer && k != S::NodeKind::GridContainer &&
-           k != S::NodeKind::Tracker) ||
-          e_.nodes[i].card == std::int32_t(i))
-        e_.snapshot_nodes.push_back(i);
-    }
   }
 
   // Reads (C3 AD6): the order of evaluation's steps, and what each read reads.
@@ -516,6 +517,20 @@ bool Preparer::run(std::span<const double> inputs) {
   }
   if (three_d && e_.camera < 0)
     return unsupported("the scene has 3D content (a Surface or an in-world card) and no Camera; add a Camera node", -1);
+  if (!e_.unbaked.empty()) {
+    // What the realizer reads (frame_snapshot.cpp): the 2D draws, the surfaces and the
+    // in-world cards; and only where Tier 1 can hold a draw or a card, the camera it
+    // uses (the first) and the lights.
+    for (std::uint32_t i = 0; i < count; ++i) {
+      const NodePrep& p = e_.nodes[i];
+      if (p.kind == S::NodeKind::Surface || p.card == std::int32_t(i) || p.draws_2d()) e_.snapshot_nodes.push_back(i);
+    }
+    if (three_d) {
+      e_.snapshot_nodes.push_back(std::uint32_t(e_.camera));
+      for (std::uint32_t i = 0; i < count; ++i)
+        if (e_.nodes[i].kind == S::NodeKind::Light) e_.snapshot_nodes.push_back(i);
+    }
+  }
   e_.plan_static_path();
   return true;
 }
@@ -855,6 +870,7 @@ bool Preparer::tracks() {
     const S::Track& tr = *tracks->Get(t);
     const PropertyInfo* info = property_info(tr.property());
     TrackEval& out = e_.tracks[t];
+    out.keep_nan = e_.defer_missing_bakes;
     out.node = tr.node();
     out.property = info->id;
     out.components = info->components;
@@ -1001,6 +1017,26 @@ void read(const ValueSource& v, std::int64_t t, std::span<const double> inputs, 
   v.program->evaluate(Point{FrameGrid::seconds(t), inputs, {}, reads}, std::span<double>(out.data(), components));
 }
 
+namespace {
+
+bool has_nan(std::span<const double> v) {
+  return std::any_of(v.begin(), v.end(), [](double x) { return std::isnan(x); });
+}
+
+/// A track's tween between two values: NaN throughout where either is NaN on a track
+/// that keeps it (TrackEval::keep_nan), as nothing stands in for a missing bake; else
+/// tween_value, whose rotation would turn a NaN into the identity.
+void track_tween(const TrackEval& tr, std::span<const double> from, std::span<const double> to, double r,
+                 std::span<double> out) {
+  if (tr.keep_nan && tr.property == S::PropertyId::Rotation && (has_nan(from) || has_nan(to))) {
+    std::fill(out.begin(), out.end(), std::numeric_limits<double>::quiet_NaN());
+    return;
+  }
+  tween_value(tr.property, from, to, r, out);
+}
+
+}  // namespace
+
 void end_value_of(const TrackEval& tr, const ClipEval& ce, const Vec4& start_value, std::span<const double> inputs,
                   std::span<const double> reads, Vec4& out) {
   const std::uint32_t dims = tr.components;
@@ -1017,8 +1053,7 @@ void end_value_of(const TrackEval& tr, const ClipEval& ce, const Vec4& start_val
         const double one[1] = {1.0};
         ce.rate->evaluate(Point{FrameGrid::seconds(ce.end), inputs, one, reads}, std::span<double>(&r, 1));
       }
-      tween_value(tr.property, std::span(from).first(dims), std::span(to).first(dims), r,
-                  std::span(out).first(dims));
+      track_tween(tr, std::span(from).first(dims), std::span(to).first(dims), r, std::span(out).first(dims));
       return;
     }
     case S::ClipContent::ExprClip: {
@@ -1144,8 +1179,7 @@ void clip_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const ClipEv
         const double p[1] = {r};
         c.rate->evaluate(Point{FrameGrid::seconds(t), inputs, p, reads}, std::span<double>(&r, 1));
       }
-      tween_value(tr.property, std::span(from).first(dims), std::span(to).first(dims), r,
-                  std::span(out).first(dims));
+      track_tween(tr, std::span(from).first(dims), std::span(to).first(dims), r, std::span(out).first(dims));
       return;
     }
     case S::ClipContent::ExprClip: {
@@ -1202,7 +1236,9 @@ void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const Value
     } else {
       add = e.end_of(tr, c);
     }
-    if (tr.property == S::PropertyId::Rotation)
+    if (tr.property == S::PropertyId::Rotation && tr.keep_nan && (has_nan(out) || has_nan(add)))
+      out.fill(std::numeric_limits<double>::quiet_NaN());
+    else if (tr.property == S::PropertyId::Rotation)
       out = compose_rotations(out, add);
     else
       for (std::uint32_t j = 0; j < dims; ++j) out[j] = out[j] + add[j];
@@ -1291,7 +1327,9 @@ void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::i
         read(p.base[k], t, inputs, scene.reads, property_info(step.property)->components, n.properties[k]);
       // A rotation is a unit quaternion whatever its source (an expression, a
       // spring, an additive clip, an authored value off unit length).
-      if (step.property == S::PropertyId::Rotation) n.properties[k] = unit_quaternion(n.properties[k]);
+      // Under EvaluatorOptions::defer_missing_bakes a NaN stays NaN: nothing stands in for a bake.
+      if (step.property == S::PropertyId::Rotation && !(defer_missing_bakes && has_nan(n.properties[k])))
+        n.properties[k] = unit_quaternion(n.properties[k]);
       break;
     }
     case EvalStep::Kind::Transform: {
@@ -1320,11 +1358,12 @@ void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::i
         const bool left = activation.steps && t == activation.before && grid.frame_start(frame) == t;
         const std::int64_t in_force = left ? frame - 1 : frame;
         const NodePrep::Travel* travel = p.travel_at(in_force);
-        if (travel == nullptr && left)
-          if (const NodePrep::Travel* next = p.travel_at(frame); next && next->start == frame) travel = next;
         std::array<double, 2> origin{};
+        const NodePrep::Travel* next = travel == nullptr && left ? p.travel_at(frame) : nullptr;
         if (travel) {
           origin = travel->at(t, inputs);
+        } else if (next && next->start == frame) {
+          origin = next->from;  // its `from` as it stands: the rate need not give 0 at p = 0
         } else if (!p.layout.empty()) {
           auto pose = std::upper_bound(p.layout.begin(), p.layout.end(), in_force,
                                        [](std::int64_t f, const auto& box) { return f < box.first; });
@@ -1446,7 +1485,7 @@ std::optional<SceneEvaluator> SceneEvaluator::create(const ir::Container& packag
   return SceneEvaluator(std::move(impl));
 }
 
-bool SceneEvaluator::Impl::missing_bakes(std::span<const std::uint32_t> from, ir::Diagnostics& d) const {
+bool SceneEvaluator::Impl::missing_bakes(std::span<const std::uint32_t> from, ir::Diagnostics& d, bool all) const {
   const auto* nodes = pkg->composition()->nodes();
   auto name = [&](std::uint32_t i) {
     const S::Node& n = *nodes->Get(i);
@@ -1455,8 +1494,9 @@ bool SceneEvaluator::Impl::missing_bakes(std::span<const std::uint32_t> from, ir
     return s + " (node " + std::to_string(i) + ")";
   };
   bool ok = true;
+  const std::optional<NodeReach::Chains> chains = all ? std::nullopt : std::optional(reach->chains(from));
   for (const Unbaked& u : unbaked) {
-    const std::vector<std::uint32_t> chain = reach->chain(from, u.node);
+    const std::vector<std::uint32_t> chain = chains ? chains->to(u.node) : std::vector<std::uint32_t>{u.node};
     if (chain.empty()) continue;
     ok = false;
     const PropertyInfo* info = property_info(u.property);
@@ -1525,11 +1565,7 @@ EvaluatedScene SceneEvaluator::evaluate_in(std::int64_t t, InstantState state,
     }
     diag.time_start = t;
   }
-  if (!e.unbaked.empty()) {  // every node: each unbaked spring, on its own node
-    std::vector<std::uint32_t> all(e.nodes.size());
-    for (std::uint32_t i = 0; i < all.size(); ++i) all[i] = i;
-    e.missing_bakes(all, diagnostics);
-  }
+  if (!e.unbaked.empty()) e.missing_bakes({}, diagnostics, true);  // every node: each spring, on its own
   return e.evaluate(t, activation);
 }
 

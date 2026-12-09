@@ -1066,6 +1066,7 @@ TEST(Captures, AClipsOnceValuesAreWhatAFrameStateGives) {
   auto e = evaluator(*built);
   ASSERT_TRUE(e);
   const std::int64_t f = s.frame;
+  ir::Diagnostics none;  // nothing is refused here
   // Composition.tracks: the tracker's (0), b's (1), c's (2).
   auto state = [&](std::int64_t at, InstantState st, std::uint32_t node, P p) {
     ir::Diagnostics d;
@@ -1074,18 +1075,18 @@ TEST(Captures, AClipsOnceValuesAreWhatAFrameStateGives) {
     const auto& v = sc.nodes[node][p];
     return std::vector<double>(v.begin(), v.begin() + (p == P::Translation ? 3 : 2));
   };
-  const auto start = e->clip_memo({Memo::Kind::Start, 1, 0});
+  const auto start = e->clip_memo({Memo::Kind::Start, 1, 0}, none);
   ASSERT_TRUE(start);
   EXPECT_EQ(start->values, state(10 * f, InstantState::StepsApplied, b, P::Translation));
   EXPECT_EQ(start->values, (std::vector<double>{1, 2, 0}));
-  const auto end = e->clip_memo({Memo::Kind::End, 1, 0});
+  const auto end = e->clip_memo({Memo::Kind::End, 1, 0}, none);
   ASSERT_TRUE(end);
   EXPECT_EQ(end->values, state(20 * f, InstantState::LeftLimit, b, P::Translation));
   EXPECT_EQ(end->values, (std::vector<double>{4, 0, 0}));
-  const auto tracker_end = e->clip_memo({Memo::Kind::End, 0, 0});
+  const auto tracker_end = e->clip_memo({Memo::Kind::End, 0, 0}, none);
   ASSERT_TRUE(tracker_end);
   EXPECT_EQ(tracker_end->values, state(10 * f, InstantState::LeftLimit, t, P::Value));
-  const auto capture = e->clip_memo({Memo::Kind::Capture, 2, 0});
+  const auto capture = e->clip_memo({Memo::Kind::Capture, 2, 0}, none);
   ASSERT_TRUE(capture);
   EXPECT_EQ(capture->values, (std::vector<double>{state(5 * f, InstantState::StepsApplied, t, P::Value)[0]}));
   EXPECT_EQ(capture->values, (std::vector<double>{2}));
@@ -1095,11 +1096,43 @@ TEST(Captures, AClipsOnceValuesAreWhatAFrameStateGives) {
   // What no frame state needs, nothing: a released clip's end, a start of a clip that
   // does not start from the current value, a capture of a clip that captures nothing,
   // and what does not exist.
-  EXPECT_FALSE(e->clip_memo({Memo::Kind::End, 1, 1}));
-  EXPECT_FALSE(e->clip_memo({Memo::Kind::Start, 0, 0}));
-  EXPECT_FALSE(e->clip_memo({Memo::Kind::Capture, 1, 0}));
-  EXPECT_FALSE(e->clip_memo({Memo::Kind::End, 3, 0}));
-  EXPECT_FALSE(e->clip_memo({Memo::Kind::End, 1, 2}));
+  EXPECT_FALSE(e->clip_memo({Memo::Kind::End, 1, 1}, none));
+  EXPECT_FALSE(e->clip_memo({Memo::Kind::Start, 0, 0}, none));
+  EXPECT_FALSE(e->clip_memo({Memo::Kind::Capture, 1, 0}, none));
+  EXPECT_FALSE(e->clip_memo({Memo::Kind::End, 3, 0}, none));
+  EXPECT_FALSE(e->clip_memo({Memo::Kind::End, 1, 2}, none));
+  EXPECT_TRUE(none.items().empty()) << messages(none);
+}
+
+TEST(Captures, AStepAClipRunningAcrossItHidesIsNeededByNoFrame) {
+  // b's opacity tweens 0 -> 1 over frames 0 to 10; a step at 5, inside it, sets it to
+  // the tracker's x; another at 12, after it, to twice that. The tween runs across the
+  // first in every state of frame 5 and outranks it once ended: no frame needs that
+  // step's end. The second holds from 12.
+  Package s;
+  S::NodeKindUnion k;
+  k.Set(S::TrackerT{});
+  const auto t = s.add(std::move(k), 0, "Tracker");
+  const auto tween = s.frames(10), early = s.elastic(0), late = s.elastic(0);
+  s.t().root = s.par({tween, s.seq({s.frames(5), early}), s.seq({s.frames(12), late}), s.frames(20)});
+  s.base(t, P::Value, constant({3, 0}));
+  const auto b = s.group();
+  s.tween(b, P::Opacity, tween, constant({0}), constant({1}));
+  const E x = read(s, t, C::Property, 0, P::Value);
+  s.tween(b, P::Opacity, early, constant({0}), expr({x.id}));
+  s.tween(b, P::Opacity, late, constant({0}), expr({(x * 2.0).id}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  ir::Diagnostics none;
+  EXPECT_FALSE(e->clip_memo({Memo::Kind::End, 0, 1}, none));
+  const auto held = e->clip_memo({Memo::Kind::End, 0, 2}, none);
+  ASSERT_TRUE(held);
+  EXPECT_EQ(held->values, (std::vector<double>{6}));
+  EXPECT_EQ(e->evaluate(15 * s.frame).nodes[b][P::Opacity][0], 6);
+  EXPECT_TRUE(e->clip_memo({Memo::Kind::End, 0, 0}, none));  // the tween's end holds from 10 to 12
+  EXPECT_TRUE(none.items().empty()) << messages(none);
 }
 
 TEST(Release, AnAbsoluteClipReturnsToTheBaseOrTheEarlierHold) {

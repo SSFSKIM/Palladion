@@ -722,28 +722,82 @@ const ClipMemo& SceneEvaluator::Impl::captures_of(const TrackEval& tr, const Cli
   return *c.memo;
 }
 
-std::optional<ClipMemoValue> SceneEvaluator::clip_memo(const Memo& m) const {
+bool SceneEvaluator::Impl::needed(const Memo& m) const {
+  std::call_once(needed_once, [&] {
+    auto key = [](const Memo& x) { return std::tuple(x.track, x.clip, int(x.kind)); };
+    std::vector<Memo> stack;
+    auto add = [&](const Memo& x) {
+      if (needed_memos.insert(key(x)).second) stack.push_back(x);
+    };
+    // What the states of every instant select (track_value, ClipIndex::select): a
+    // clip's Start and Capture while it runs (an absolute clip of positive length
+    // runs over its span: they do not overlap); an additive clip's End after it; an
+    // absolute clip's End where it holds. Holding needs no running clip and nothing
+    // later ended, so it holds somewhere only if it holds at its end, in one of the
+    // three states there: a clip running across its end runs past every later
+    // instant until one that ends later outranks it.
+    for (std::uint32_t t = 0; t < tracks.size(); ++t) {
+      const TrackEval& tr = tracks[t];
+      for (std::uint32_t k = 0; k < tr.clips.size(); ++k) {
+        const ClipEval& c = tr.clips[k];
+        if (c.end > c.start) {
+          if (c.starts_current) add({Memo::Kind::Start, t, k});
+          if (clip_graph && clip_graph->clip(t, k).captures()) add({Memo::Kind::Capture, t, k});
+        }
+        if (c.released) continue;
+        bool holds = !c.absolute;
+        for (int state = 0; state < 3 && !holds; ++state) {
+          const Activation a = state == 2 ? Activation{} : Activation{c.end, nullptr, state == 0};
+          const ClipIndex::Selection sel =
+              tr.index.select(tr.clips, c.end, [&](std::uint32_t x) { return a.leaves_out(tr.clips[x]); });
+          holds = sel.active < 0 && sel.held == std::int32_t(k);
+        }
+        if (holds) add({Memo::Kind::End, t, k});
+      }
+    }
+    // And what computing those needs, transitively.
+    while (!stack.empty()) {
+      const Memo x = stack.back();
+      stack.pop_back();
+      const ClipEval& c = tracks[x.track].clips[x.clip];
+      if (clip_graph) {
+        const ClipGraph::Plan plan = clip_graph->plan(x);
+        for (const Memo& n : plan.needs) add(n);
+        if (plan.walk)
+          for (const Memo& n : plan.walk->needs) add(n);
+      } else if (x.kind == Memo::Kind::Start && c.pred >= 0) {
+        add({Memo::Kind::End, x.track, std::uint32_t(c.pred)});
+      } else if (x.kind == Memo::Kind::End && c.starts_current) {
+        add({Memo::Kind::Start, x.track, x.clip});
+      }
+    }
+  });
+  return needed_memos.count(std::tuple(m.track, m.clip, int(m.kind))) > 0;
+}
+
+std::optional<ClipMemoValue> SceneEvaluator::clip_memo(const Memo& m, ir::Diagnostics& diagnostics) const {
   const Impl& e = *impl_;
-  if (m.track >= e.tracks.size() || m.clip >= e.tracks[m.track].clips.size()) return std::nullopt;
+  if (m.track >= e.tracks.size() || m.clip >= e.tracks[m.track].clips.size() || !e.needed(m)) return std::nullopt;
   const TrackEval& tr = e.tracks[m.track];
   const ClipEval& c = tr.clips[m.clip];
+  if (!e.unbaked.empty()) {  // a value that reaches a missing bake is NaN: refused, not given
+    const std::uint32_t node[1] = {tr.node};
+    if (!e.missing_bakes(node, diagnostics)) return std::nullopt;
+  }
   const bool warp = c.kind == S::ClipContent::WarpClip;
   ClipMemoValue out;
   auto value = [&](const Vec4& v) { out.values.assign(v.begin(), v.begin() + tr.components); };
   switch (m.kind) {
     case Memo::Kind::Start:
-      if (!c.starts_current) return std::nullopt;
       value(e.start_of(tr, c));
       return out;
     case Memo::Kind::End:
-      if (c.released) return std::nullopt;
       if (warp)
         out.geometry = e.warp_end(tr, c);
       else
         value(e.end_of(tr, c));
       return out;
     case Memo::Kind::Capture: {
-      if (!e.clip_graph || !e.clip_graph->clip(m.track, m.clip).captures()) return std::nullopt;
       const ClipMemo& memo = e.captures_of(tr, c);
       out.values = memo.captured;
       if (warp) {

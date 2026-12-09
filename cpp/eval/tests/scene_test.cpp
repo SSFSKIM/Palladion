@@ -17,6 +17,7 @@
 #include <set>
 
 #include "palladion/eval/bake.h"
+#include "palladion/eval/captures.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/snapshot.h"
@@ -159,6 +160,7 @@ struct Box {
   std::uint32_t node;
   std::int64_t frame;
   std::array<double, 2> origin, min, max;
+  double baseline = 0;
 };
 std::function<void(ir::PackageBuild&)> layout(std::vector<Box> boxes, bool with_origin = true) {
   return [boxes = std::move(boxes), with_origin](ir::PackageBuild& pb) {
@@ -169,6 +171,7 @@ std::function<void(ir::PackageBuild&)> layout(std::vector<Box> boxes, bool with_
       box->frame = x.frame;
       box->min = std::make_unique<S::Vec2>(x.min[0], x.min[1]);
       box->max = std::make_unique<S::Vec2>(x.max[0], x.max[1]);
+      box->baseline = x.baseline;
       if (with_origin) box->origin = std::make_unique<S::Vec2>(x.origin[0], x.origin[1]);
       baked->layout.push_back(std::move(box));
     }
@@ -415,18 +418,19 @@ TEST(SceneEvaluation, TheLayoutStagesTravelVectorsPlaceTheirNode) {
   struct Fixture {
     const char* name;
     std::vector<std::pair<std::int64_t, double>> boxes;  // frame, origin x (y 0)
+    double baseline;                                     // every box's, as the stage wrote it
     std::vector<Travel> travels;                         // node 0 stands for the item
     bool squared_first = false;                          // the first travel's rate is p^2
     std::vector<std::pair<double, double>> origins;      // seconds, origin x
   };
   const std::vector<Fixture> fixtures = {
-      {"simple span", {{0, 1}, {30, 2}}, {{0, 10, 30, 30, {1, 0}, {2, 0}}}, false,
+      {"simple span", {{0, 1}, {30, 2}}, -1, {{0, 10, 30, 30, {1, 0}, {2, 0}}}, false,
        {{0.5, 1}, {1.0, 1}, {2.0, 1.5}, {2.05, 1.525}, {3.0, 2}, {3.5, 2}}},
-      {"simple span, rate p^2", {{0, 1}, {30, 2}}, {{0, 10, 30, 30, {1, 0}, {2, 0}}}, true,
+      {"simple span, rate p^2", {{0, 1}, {30, 2}}, -1, {{0, 10, 30, 30, {1, 0}, {2, 0}}}, true,
        {{0.5, 1}, {1.0, 1}, {2.0, 1.25}, {3.0, 2}, {3.5, 2}}},
-      {"take-over", {{0, 1}, {40, 2}, {60, 4}}, {{0, 0, 40, 20, {1, 0}, {2, 0}}, {0, 20, 60, 60, {1.25, 0}, {4, 0}}},
+      {"take-over", {{0, 1}, {40, 2}, {60, 4}}, 0, {{0, 0, 40, 20, {1, 0}, {2, 0}}, {0, 20, 60, 60, {1.25, 0}, {4, 0}}},
        true, {{0.0, 1}, {1.0, 1.0625}, {2.0, 1.25}, {4.0, 2.625}, {6.0, 4}, {6.5, 4}}},
-      {"absorbed", {{0, -1.5}, {40, -0.5}, {60, -1}}, {{0, 0, 60, 60, {-1.5, 0}, {-1, 0}}}, false,
+      {"absorbed", {{0, -1.5}, {40, -0.5}, {60, -1}}, 0, {{0, 0, 60, 60, {-1.5, 0}, {-1, 0}}}, false,
        {{0.0, -1.5}, {2.0, -1.5 + 0.5 / 3}, {4.0, -1.5 + 0.5 * (2.0 / 3)}, {6.0, -1}, {6.5, -1}}},
   };
   for (const Fixture& x : fixtures) {
@@ -439,7 +443,7 @@ TEST(SceneEvaluation, TheLayoutStagesTravelVectorsPlaceTheirNode) {
     const std::uint32_t squared = (p * p).id;
     s.t().root = s.frames(70);
     std::vector<Box> boxes;
-    for (const auto& [f, ox] : x.boxes) boxes.push_back({item, f, {ox, 0}, {ox - 1, -1}, {ox + 1, 1}});
+    for (const auto& [f, ox] : x.boxes) boxes.push_back({item, f, {ox, 0}, {ox - 1, -1}, {ox + 1, 1}, x.baseline});
     std::vector<Travel> travels = x.travels;
     for (Travel& t : travels) t.node = item;
     if (x.squared_first) travels[0].rate = squared;
@@ -478,6 +482,26 @@ TEST(SceneEvaluation, AStepAtATravelsStartIsWhereTheTravelLeavesFrom) {
   EXPECT_EQ(world_xy(*e, 15 * f, sq), (XY{4, 0}));
   EXPECT_EQ(world_xy(*e, 20 * f, sq, InstantState::LeftLimit), (XY{5, 0}));
   EXPECT_EQ(world_xy(*e, 20 * f, sq), (XY{5, 0}));
+}
+
+TEST(SceneEvaluation, TheLeftLimitAtATravelsStartIsItsFromWhateverItsRate) {
+  // Rate 1 - p, which the validator allows: the travel shows `to` at its start, but
+  // the left limit there, with no travel before it, is its `from`.
+  Package s(10);
+  const auto sq = s.path(0, unit_square());
+  const std::uint32_t back = (1.0 - s.b.param(0)).id;
+  s.t().root = s.frames(30);
+  auto b = build(s, travel({{sq, 0, {0, 0}, {-1, -1}, {1, 1}}, {sq, 20, {5, 0}, {4, -1}, {6, 1}}},
+                           {{sq, 10, 20, 20, {1, 0}, {5, 0}, back}}));
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  using XY = std::array<double, 2>;
+  const std::int64_t f = s.frame;
+  EXPECT_EQ(world_xy(*e, 10 * f, sq, InstantState::LeftLimit), (XY{1, 0}));
+  EXPECT_EQ(world_xy(*e, 10 * f, sq), (XY{5, 0}));
+  EXPECT_EQ(world_xy(*e, 15 * f, sq), (XY{3, 0}));
+  EXPECT_EQ(world_xy(*e, 20 * f, sq, InstantState::LeftLimit), (XY{1, 0}));  // its own limit, p = 1
 }
 
 TEST(SceneEvaluation, ATravellingNodesChildAndAWorldReadOfItFollowIt) {
@@ -535,6 +559,10 @@ TEST(SceneEvaluation, MalformedTravelsAreRefused) {
   EXPECT_NE(refused({1, 0, 10, 10, {}, {}}, [](S::LayoutTravelT& t) { t.from.reset(); }).find("from and to"),
             std::string::npos);
   EXPECT_NE(refused({1, 0, std::int64_t(1) << 62, 10, {}, {}}).find("Baked.layout_travel[0]: its frames are out of"),
+            std::string::npos);
+  // Each frame in range, but t(end) - t(start) past int64: refused, not overflowed.
+  const std::int64_t far = 100'000'000'000;
+  EXPECT_NE(refused({1, -far, far, 10, {}, {}}).find("Baked.layout_travel[0]: its span does not fit in int64 Flicks"),
             std::string::npos);
   const std::string reads = refused({1, 0, 10, 10, {}, {}}, {}, true);
   EXPECT_NE(reads.find("baked.layout_travel[0].rate) reads another node"), std::string::npos)
@@ -617,6 +645,88 @@ TEST(SceneEvaluation, AQueryReachingASpringNotBakedYetIsRefusedNamingTheChain) {
   EXPECT_EQ(messages(in),
             "BAKE_INPUT_UNAVAILABLE: Tracker (node 3).value follows a Spring (Composition.tracks[1] clip 0) that is "
             "not baked yet: springs are baked after this stage\n");
+  // A once-per-clip value of the spring is refused, not given as NaN; the tween's is given.
+  ir::Diagnostics memo;
+  EXPECT_FALSE(e->clip_memo({Memo::Kind::End, 1, 0}, memo));
+  EXPECT_EQ(messages(memo), messages(in));
+  ir::Diagnostics clean;
+  const auto tween_end = e->clip_memo({Memo::Kind::End, 0, 0}, clean);
+  ASSERT_TRUE(tween_end);
+  EXPECT_EQ(tween_end->values, (std::vector<double>{1, 0, 0}));
+  EXPECT_TRUE(clean.items().empty());
+}
+
+TEST(SceneEvaluation, ASnapshotReachesOnlyTheCameraAndLightsItReads) {
+  auto snapshot_ok = [](Package& s) {
+    auto b = build(s, [](ir::PackageBuild& pb) { pb.object().baked->tracks.clear(); });
+    if (!b) return std::string("no build");
+    auto e = deferred(*b);
+    if (!e) return std::string("no evaluator");
+    ir::Diagnostics d;
+    return e->snapshot(3, 1, d) ? std::string() : messages(d);
+  };
+  {  // screen content alone: Tier 1 reads no light, so a light's spring is not reached
+    Package s;
+    const auto iv = s.frames(10);
+    s.t().root = iv;
+    (void)s.path(0, unit_square());
+    const auto light = s.light();
+    s.spring(light, P::Illuminance, iv, constant({2}), 120, 22);
+    EXPECT_EQ(snapshot_ok(s), "");
+  }
+  for (const bool first : {false, true}) {  // a surface: the first camera is read, a second is not
+    Package s;
+    const auto iv = s.frames(10);
+    s.t().root = iv;
+    const E u = s.b.param(0), v = s.b.param(1);
+    (void)s.surface(0, u, v, u * v);
+    const auto used = s.camera();
+    s.base(used, P::Translation, constant({0, -6, 1}));
+    const auto spare = s.camera();
+    s.spring(first ? used : spare, P::Translation, iv, constant({0, -5, 1}), 120, 22);
+    s.light();
+    const std::string got = snapshot_ok(s);
+    if (first)
+      EXPECT_NE(got.find("BAKE_INPUT_UNAVAILABLE"), std::string::npos) << got;
+    else
+      EXPECT_EQ(got, "");
+  }
+}
+
+TEST(SceneEvaluation, ARotationNotBakedYetStaysNaNThroughEveryRotationRule) {
+  // A square turned by a spring over frames 0 to 10, then from where the spring left
+  // it back to upright over 10 to 20, and a turn added on top over 0 to 20; a reader
+  // takes its world x axis. Unbaked, none of it is an unrotated stand-in.
+  Package s;
+  const auto first = s.frames(10), second = s.frames(10), whole = s.frames(20);
+  s.t().root = s.par({s.seq({first, second}), whole});
+  const auto sq = s.path(0, unit_square());
+  const double h = std::sqrt(0.5);
+  s.base(sq, P::Rotation, constant({0, 0, 0, 1}));
+  s.spring(sq, P::Rotation, first, constant({0, 0, h, h}), 120, 22);
+  s.tween(sq, P::Rotation, second, from_current(), constant({0, 0, 0, 1}));
+  s.tween(sq, P::Rotation, whole, constant({0, 0, 0, 1}), constant({0, 0, std::sin(0.1), std::cos(0.1)}),
+          S::ClipMode::Additive);
+  auto r = std::make_unique<S::ReadT>();
+  r->node = sq;
+  r->channel = S::ReadChannel::World;
+  r->component = 0;
+  s.pkg->composition->reads.push_back(std::move(r));
+  const auto reader = s.path(0, unit_square());
+  s.base(reader, P::Translation, expr({s.b.read(0).id, s.b.constant(0).id, s.b.constant(0).id}));
+  auto b = build(s, [](ir::PackageBuild& pb) { pb.object().baked->tracks.clear(); });
+  ASSERT_TRUE(b);
+  auto e = deferred(*b);
+  ASSERT_TRUE(e);
+  for (std::int64_t frame : {5, 15, 25}) {
+    const EvaluatedScene sc = e->evaluate(frame * s.frame);
+    for (int k = 0; k < 4; ++k) EXPECT_TRUE(std::isnan(sc.nodes[sq][P::Rotation][std::size_t(k)])) << frame;
+    EXPECT_TRUE(std::isnan(sc.nodes[sq].world[0])) << frame;
+    EXPECT_TRUE(std::isnan(sc.nodes[reader].world[12])) << frame;
+  }
+  const std::uint32_t asked[] = {reader};
+  ir::Diagnostics d;
+  EXPECT_FALSE(e->bakes_available(asked, d));
 }
 
 TEST(SceneEvaluation, AFrameNotReachingASpringNotBakedYetIsTheFrameWithoutIt) {
