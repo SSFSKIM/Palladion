@@ -206,8 +206,6 @@ def test_vdict_and_curves_as_submobjects_keep_manims_rules() -> None:
         d.remove("x")
     with pytest.raises(TypeError, match="VMobject"):
         d["g"] = Group(tri())
-    with pytest.raises(NotImplementedError, match="V6"):
-        VDict({"a": tri()}, show_keys=True)
 
     c = CurvesAsSubmobjects(rect(0, 0, 2, 1).set_stroke(width=6))
     assert len(c) == 4 and all(part.get_stroke_width() == 6 for part in c)

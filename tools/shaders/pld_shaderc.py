@@ -627,15 +627,16 @@ def metal_declared_groups(module: str, text: str, entry: str, groups: list, cros
     Slang's route, its `spvDescriptorSetBuffer<g>` parameters on SPIRV-Cross's (cross). Group g is Metal buffer g on
     both; a buffer parameter that is no ParameterBlock's is refused, since nothing would bind it.
 
-    Slang keeps the entry point's name. SPIRV-Cross's text holds one entry function, which it renames `_<entry>` when
-    the name is reserved in MSL (`buffer`); any other name is refused."""
+    Slang keeps the entry point's name. SPIRV-Cross's text holds one entry function, which must bear the entry point's
+    name: SPIRV-Cross renames one MSL reserves (`buffer` to `_buffer`), which is refused."""
     route = "SPIRV-Cross" if cross else "Slang"
     sigs = list((CROSS_ENTRY_RE if cross else SLANG_ENTRY_RE).finditer(text))
     if cross:
         if len(sigs) != 1:
             raise ShaderError(f"{module}: SPIRV-Cross's MSL of {entry!r} has no entry function, or several")
-        if sigs[0].group(1) not in (entry, f"_{entry}"):
-            raise ShaderError(f"{module}: SPIRV-Cross named entry point {entry!r}'s function {sigs[0].group(1)!r}")
+        if sigs[0].group(1) != entry:  # `buffer` becomes `_buffer`, a name MSL reserves
+            raise ShaderError(f"{module}: SPIRV-Cross named entry point {entry!r}'s function {sigs[0].group(1)!r}, and "
+                              f"the Metal backend looks a function up by its entry point's name: rename the entry point")
         sig = sigs[0]
     else:
         sig = next((m for m in sigs if m.group(1) == entry), None)

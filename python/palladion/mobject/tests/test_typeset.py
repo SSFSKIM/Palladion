@@ -354,17 +354,17 @@ def test_a_background_at_the_back_of_whole_node_typeset_is_refused(boxes) -> Non
 
 def test_typeset_whose_glyphs_are_members_takes_a_background_at_the_back(boxes) -> None:
     # The refusal holds while the ink is one node; a subclass whose glyphs are members
-    # (V6's declared equations) says so, and Manim's add_to_back applies.
+    # (an equation that declares its glyphs, #62) says so, and Manim's add_to_back applies.
     from palladion.geometry import Square
 
-    class Declared(MathTex):
+    class Declared(Text):
         def _glyphs_are_members(self) -> bool:
             return True
 
-    t = Declared("a+b")
+    t = Declared("label")
     sq = Square()
     assert t.add_to_back(sq) is t and t.submobjects[0] is sq
-    assert Declared("a+b").add_background_rectangle().background_rectangle is not None
+    assert Declared("label").add_background_rectangle().background_rectangle is not None
 
 
 def test_the_centring_mark_is_read_and_waived_through_methods(boxes) -> None:

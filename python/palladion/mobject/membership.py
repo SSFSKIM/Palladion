@@ -21,7 +21,10 @@ changed in, and it is validated whole before any link changes.
   refused, naming it: the author removes it there first.
 
 Nothing reads a node's parent to decide this; hooks that do (a typeset node asks
-whether a layout places it) run after the settlement.
+whether a layout places it) run after the settlement. Before any link changes, each
+owner whose direct children change is told what enters and leaves it, and from or to
+where (`Owner._members_moving`): an owner that keeps its members where they were drawn
+converts them then, and may refuse the settlement.
 
 **Every change settles.** A handle knows the handles whose members it is (`_parents`),
 so a change of any handle's members settles the owners above it at once (`follow`):
@@ -365,6 +368,13 @@ def held(owner) -> list:
     return [by_node[id(n)] for n in family_nodes(owner._submobjects, type(owner).__name__) if id(n) in by_node]
 
 
+def last_held(owner) -> list:
+    """The handles `owner`'s node held directly at its last settlement, in its children's
+    order (no walk of the members as they stand now): what an owner's `_members_moving`
+    compares against."""
+    return [h for _, h in getattr(owner, "_held_handles", {}).values() if h is not None]
+
+
 def drawn_through(owner) -> frozenset:
     """The ids of the handles reachable from `owner` whose nodes a rigid owner below it
     holds, by the rule `settle` places them with: geometry a walk of `owner`'s family
@@ -385,6 +395,50 @@ def drawn_through(owner) -> frozenset:
     return frozenset(out)
 
 
+def _first(reach_by_node: dict, n: Node, owner):
+    """The handle standing for `n`: the first one the settlement reached, else the one
+    `owner` recorded at the last settlement that placed it."""
+    h = reach_by_node.get(id(n))  # never a handle's truth: it is its length, which may declare it
+    if h is not None:
+        return h
+    held = getattr(owner, "_held_handles", {}).get(id(n))
+    return None if held is None else held[1]
+
+
+def _tell_owners(owners: dict, new_children: dict, proposed: dict, reach_by_node: dict) -> None:
+    """Asks each owner whose set of direct children changes (`Owner._members_moving`),
+    outermost first, while every link is still the old tree's. A hook may refuse by
+    raising: the hooks already run are undone, in reverse, and nothing changes."""
+    def depth(oid: int) -> int:
+        d, n = 0, owners[oid].node
+        while (n := proposed.get(id(n), n.parent)) is not None:
+            d += 1
+        return d
+
+    def owner_at(n: Node | None):
+        return None if n is None else getattr(n, _OWNER, None)
+
+    undos = []
+    try:
+        for oid in sorted(owners, key=depth):
+            h = owners[oid]
+            old = {id(c): c for c in h.node.children if c.parent is h.node}
+            new = {id(n): n for n in new_children[oid]}
+            entering = [(_first(reach_by_node, n, h), owner_at(n.parent)) for k, n in new.items() if k not in old]
+            leaving = [(_first(reach_by_node, c, h), owner_at(proposed.get(k))) for k, c in old.items()
+                       if k not in new]
+            entering = [(m, o) for m, o in entering if m is not None]
+            leaving = [(m, o) for m, o in leaving if m is not None]
+            if entering or leaving:
+                undo = h._members_moving(entering, leaving)
+                if undo is not None:
+                    undos.append(undo)
+    except BaseException:
+        for undo in reversed(undos):
+            undo()
+        raise
+
+
 def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset(), also=(), what: str) -> set:
     """Places the nodes `handles` (and `also`, reached for their owners only) stand for:
     each owner's members under its node, and with `root`, the rest of `handles`' family
@@ -392,7 +446,12 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
     Raises before changing anything; returns the root's children it placed."""
     from .handle import family_nodes
 
-    owners, claims, parent, nodes = _resolve(reachable(list(handles) + list(also)), what)
+    reach = reachable(list(handles) + list(also))
+    owners, claims, parent, nodes = _resolve(reach, what)
+    reach_by_node: dict[int, object] = {}
+    for h in reach:
+        if h.node is not None:
+            reach_by_node.setdefault(id(h.node), h)
 
     def owner_of(nid: int) -> Node:
         return owners[parent[nid]].node
@@ -448,8 +507,10 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
             else:
                 n = n.parent
 
-    # Apply: detach what moves or leaves, then attach.
     new_children = {oid: [n for n in claims[oid] if parent[id(n)] == oid] for oid in owners}
+    _tell_owners(owners, new_children, proposed, reach_by_node)
+
+    # Apply: detach what moves or leaves, then attach.
     by_id = {**nodes, **{id(n): n for n in on_root}}
     for oid, h in owners.items():
         keep = {id(n) for n in new_children[oid]}
@@ -466,6 +527,9 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
         h.node.children[:] = new_children[oid]
         for n in new_children[oid]:
             n.parent = h.node
+        # (node, handle) by the node's id: the node itself rides along, so a copy or a load
+        # re-keys the record by the nodes it now holds.
+        h._held_handles = {id(n): (n, _first(reach_by_node, n, h)) for n in new_children[oid]}
     if root is None:
         return set()
     keep = {id(n) for n in on_root}
@@ -480,5 +544,5 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
     return keep
 
 
-__all__ = ["settle", "reachable", "held", "add_as_drawn", "drawn_through", "register_owner", "owner_of", "member_read", "to_scene", "scene_affine",
+__all__ = ["settle", "reachable", "held", "last_held", "add_as_drawn", "drawn_through", "register_owner", "owner_of", "member_read", "to_scene", "scene_affine",
            "scene_linear", "link", "follow"]

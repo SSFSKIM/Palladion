@@ -333,10 +333,14 @@ class Mobject(Placement, StyleMixin):
         return state
 
     def __setstate__(self, state) -> None:
+        # In a cyclic graph (an owner's node names its owner) a member can be restored
+        # before or after this handle: keep the links another handle already installed.
         self.__dict__.update(state)
-        self._parents = {}
+        self.__dict__.setdefault("_parents", {})
         for m in self.__dict__.get("_submobjects", ()):
-            m._parents[id(self)] = weakref.ref(self)
+            m.__dict__.setdefault("_parents", {})[id(self)] = weakref.ref(self)
+        if "_held_handles" in state:  # node ids are new after a load
+            self._held_handles = {id(n): (n, h) for n, h in state["_held_handles"].values()}
 
     # -- copy ----------------------------------------------------------------------------
     def _copied(self) -> None:
