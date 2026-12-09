@@ -132,3 +132,23 @@ def test_nothing_of_a_morph_with_points_is_left_in_a_package_that_does_not_play_
         return scene.to_wire()
 
     assert wire(True) == wire(False)
+
+
+def test_each_pair_paints_in_its_members_z_index_among_the_pairs(pld_ir, tmp_path) -> None:
+    """Manim sorts the family's members by `z_index` (stably): a source whose first member
+    is raised paints it above the second while it morphs. Each pair's node takes its
+    member's `z_index`, which orders the pairs among themselves."""
+    from palladion import Circle, ReplacementTransform, Square, Triangle, VGroup
+    from palladion.timeline import Scene, Sequential, Wait
+
+    a0, a1 = Square(), Circle()
+    a0.set_z_index(2)
+    a = VGroup(a0, a1)
+    scene = Scene(fps=30)
+    scene.add(a)
+    scene.timeline = Sequential(Wait(1 / 30), ReplacementTransform(a, VGroup(Triangle(), Square(0.5)), key="m"),
+                                Wait(1 / 30))
+    ev = golden.Evaluated(pld_ir, scene, tmp_path)
+    for k in (1, 15, 30):
+        z0, z1 = (ev.prop(f"m.morph.{i}", "z_index", k)[0] for i in (0, 1))
+        assert z0 == 2.0 and z1 == 0.0, (k, z0, z1)
