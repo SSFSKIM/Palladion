@@ -22,6 +22,9 @@ public:
     QueueGate(const QueueGate&) = delete;
     QueueGate& operator=(const QueueGate&) = delete;
     void close();  // every later submission waits
+    // Submission `s` (not yet submitted) runs its command buffers before `piece` (a piece per timestamp, then the
+    // last); that piece and everything after it wait.
+    void closeBeforePiece(SubmitSerial s, uint32_t piece);
     void open();
 
 private:

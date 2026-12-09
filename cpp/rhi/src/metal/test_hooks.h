@@ -17,6 +17,10 @@ namespace palladion::rhi::metal::test {
 // test-only.
 void waitOnQueue(Device&, id<MTLSharedEvent> event, uint64_t value);
 
+// Makes submission `s`'s command buffer `piece` (with timestamps a submission commits a piece per timestamp and the
+// last) wait on the queue until `event` reaches `value`: its earlier pieces run, it and every later one do not.
+void holdPiece(Device&, SubmitSerial s, uint32_t piece, id<MTLSharedEvent> event, uint64_t value);
+
 // Makes the next `n` argument tables a pass asks for under the debug layer fail to allocate (the pass is refused).
 void failArgumentTables(Device&, uint32_t n);
 

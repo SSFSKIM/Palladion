@@ -755,16 +755,21 @@ public:
                     report(x);
                 }
         }
-        // Waits, up to kFeedbackBound, until every serial up to s has its outcome (s has completed); then closes the
-        // ones still without. True if any serial in (after, s] failed; with `first`, the first such failure.
+        // Waits, up to kFeedbackBound, until every serial up to s has its outcome (s has completed), or until one in
+        // (after, s] has failed (a first error decides it); then closes the ones still without. True if any serial in
+        // (after, s] failed; with `first`, the first such failure.
         bool outcomes(SubmitSerial after, SubmitSerial s, std::string* first = nullptr) {
             SubmitSerial raiseTo = 0;
             bool hit = false;
             {
                 std::unique_lock lock(mutex);
-                if (through < s) {
+                auto failedIn = [&] {
+                    const auto f = failed.upper_bound(after);
+                    return f != failed.end() && f->first <= s;
+                };
+                if (through < s && !failedIn()) {
                     const auto start = std::chrono::steady_clock::now();
-                    if (!cv.wait_for(lock, bound, [&] { return through >= s; })) {
+                    if (!cv.wait_for(lock, bound, [&] { return through >= s || failedIn(); })) {
                         close(s);
                         raiseTo = through;
                     }
@@ -842,6 +847,13 @@ public:
     std::vector<Buffer*> uploadReadbacks;  // readback buffers the queued uploads write (SyncState::uploadedBy)
     std::vector<Buffer*> uploadWholes;     // of those, the ones an upload writes all of (noteReadbackWrite)
     std::set<SubmitSerial> lostSignals;  // testing::loseCompletionSignal: submit signals no event for these
+    // test::holdPiece: the queue waits on `event` reaching `value` before submission `serial`'s command buffer `piece`
+    struct HeldPiece {
+        SubmitSerial serial = 0;
+        uint32_t piece = 0;
+        id<MTLSharedEvent> event = nil;
+        uint64_t value = 0;
+    } heldPiece;
     void loseCompletionSignal(SubmitSerial s) override { lostSignals.insert(s); }
     void dropFeedback(SubmitSerial s) override {
         std::lock_guard lock(feedback->mutex);
@@ -964,6 +976,20 @@ public:
         for (uint32_t waited = 1; ![event waitUntilSignaledValue:s timeoutMS:1000]; ++waited)
             if (waited % 60 == 0)
                 std::fprintf(stderr, "[rhi][metal] still waiting for submission %llu\n", (unsigned long long)s);
+    }
+    // Completion, or the first error feedback of any of s's command buffers (C1 K2.g): a failed submission is known
+    // before its other commits finish. The event is polled in short slices, which cost nothing while it is signalled
+    // (the wait returns at once); the watchdog bounds the whole.
+    void awaitOutcome(SubmitSerial s) override {
+        Pool pool;
+        for (uint32_t slices = 1; ![event waitUntilSignaledValue:s timeoutMS:2]; ++slices) {
+            {
+                std::lock_guard lock(feedback->mutex);
+                if (feedback->failed.count(s)) return;
+            }
+            if (slices % 30000 == 0)
+                std::fprintf(stderr, "[rhi][metal] still waiting for submission %llu\n", (unsigned long long)s);
+        }
     }
     void notifyCompleted(SubmitSerial s, std::function<void(SubmitOutcome)> fn) override {
         Pool pool;
@@ -1886,34 +1912,44 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
         MTL4CommitOptions* opts = [MTL4CommitOptions new];
         [opts addFeedbackHandler:^(id<MTL4CommitFeedback> fb) {
           @autoreleasepool {  // on Metal's thread, which has none: fb.error is autoreleased
-              SubmitSerial through;
+              SubmitSerial through = 0;
               {
                   std::lock_guard lock(fbState->mutex);
                   // A serial closed after the bound keeps its outcome; a dropped one (the test hook) never reports.
                   if (fbState->closed.count(ser) || fbState->dropped.count(ser)) return;
-                  ++fbState->commitsIn;  // progress, though a split submission's other commits are still out
+                  // The first error of any of its commits fails the submission at once (C1 K2.g): wait throws then,
+                  // though its other commits may still be running. A test's injected failure comes here as the first
+                  // commit's error would. Error feedback is not the watchdog's progress (it neither starts nor
+                  // satisfies the stall clock); a commit that ran cleanly is.
+                  const bool injectedNow = fbState->injected.erase(ser) > 0;
                   if (NSError* error = fb.error)
                       fbState->fail(ser, "submission " + std::to_string(ser) +
                                              (names.text[0] ? std::string(" (passes ") + names.text.data() +
                                                                   (names.more ? ", ...)" : ")")
                                                             : std::string()) +
                                              ": " + error.localizedDescription.UTF8String);
+                  else if (injectedNow)
+                      fbState->fail(ser, "submission " + std::to_string(ser) + ": injected failure");
+                  else
+                      ++fbState->commitsIn;
                   if (auto p = fbState->tracked.find(ser); p != fbState->tracked.end()) {
                       p->second.times[index] = {fb.GPUStartTime, fb.GPUEndTime};
                       ++p->second.reported;
                   }
-                  if (remaining && remaining->fetch_sub(1) != 1) return;
-                  // The serial's outcome is known now (C1 K2.g): a test's injected failure joins it here, as a
-                  // GPU error would have.
-                  if (fbState->injected.erase(ser))
-                      fbState->fail(ser, "submission " + std::to_string(ser) + ": injected failure");
-                  fbState->report(ser);
-                  through = fbState->through;
+                  // Its outcome is complete once every commit's feedback is in; until then a failure is already known.
+                  if (!remaining || remaining->fetch_sub(1) == 1) {
+                      fbState->report(ser);
+                      through = fbState->through;
+                  }
               }
-              fbState->raise(through);
-              fbState->cv.notify_all();
+              if (through) fbState->raise(through);
+              fbState->cv.notify_all();  // a waiter for its outcome, which a first error already decides
           }
         }];
+        if (heldPiece.event && heldPiece.serial == ser && heldPiece.piece == index) {
+            [queue waitForEvent:heldPiece.event value:heldPiece.value];
+            heldPiece = {};
+        }
         [queue commit:cmds count:count options:opts];
         count = 0;
     };
@@ -2456,6 +2492,10 @@ void waitOnQueue(Device& d, id<MTLSharedEvent> event, uint64_t value) {
 }
 
 void failArgumentTables(Device& d, uint32_t n) { static_cast<detail::MtlDev&>(d).failTables = n; }
+
+void holdPiece(Device& d, SubmitSerial s, uint32_t piece, id<MTLSharedEvent> event, uint64_t value) {
+    static_cast<detail::MtlDev&>(d).heldPiece = {s, piece, event, value};
+}
 
 size_t commandBuffersHeld(Device& d) {
     auto& m = static_cast<detail::MtlDev&>(d);

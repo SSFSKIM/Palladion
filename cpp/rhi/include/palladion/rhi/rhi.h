@@ -768,7 +768,10 @@ public:
     // orders, it does not say a submission's results may be used (wait does, notifyCompleted's outcome does).
     virtual bool completed(SubmitSerial) = 0;
     // The gate before using what a submission wrote: blocks until completed(serial), then throws SubmissionFailed if
-    // that submission failed (its own outcome only: an earlier failed one does not make it throw). A caller that goes
+    // that submission failed (its own outcome only: an earlier failed one does not make it throw). A failure known
+    // sooner throws sooner: on Metal the first error feedback of any of a split submission's command buffers fails it,
+    // and wait throws then, before its other command buffers have run; completed() and the reuse of what it used
+    // still wait for its real completion (settle), or for the watchdog. A caller that goes
     // on to read the submission's results (mapRead, later passes over what it wrote, a hand-off to an encoder) waits
     // with this, so a failure cannot pass unnoticed. The failure reaches DeviceOptions::onError before the throw on
     // the thread that drained it; another thread waiting on the same serial may throw before that report lands. On

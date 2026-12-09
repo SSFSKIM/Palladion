@@ -2,6 +2,9 @@
 // to its results refuses, and only its own. The failure is injected (palladion/rhi/testing.h: on Metal through the
 // commit-feedback path a real error takes), never provoked: a real GPU fault reaches every process on the machine.
 #include "battery.h"
+#ifdef __APPLE__
+#include "gate.h"
+#endif
 #include "palladion/rhi/frames.h"
 #include "palladion/rhi/testing.h"
 
@@ -250,6 +253,40 @@ TEST_F(Failures, APartialRewriteMappedInFlightIsRefused) {
         d->destroy(bulk[1]);
     }
     if (!exercised) GTEST_SKIP() << "every rewrite, up to a 512 MiB copy, completed before mapRead: not mapped in flight";
+}
+
+// A submission split into command buffers (a piece per timestamp, then the last) fails at the first error of any
+// piece: wait throws while a later piece is still held behind a gate, not once every piece has run. Its command
+// buffers are recycled only after it has really completed: once the gate opens it completes, and later submissions,
+// which reuse them, run clean. (Metal only: elsewhere a submission is one batch.)
+TEST_F(Failures, AFirstFailedPieceFailsTheSubmissionWhileALaterPieceIsHeld) {
+#ifdef __APPLE__
+    if (d->caps().backend != Backend::Metal || !d->caps().timestamps) GTEST_SKIP() << "Metal, with timestamps";
+    Buffer* rb = readback("failure.split");
+    QueueGate gate(*d);  // held under 2 s (gate.h)
+    const SubmitSerial s = d->lastSubmitted() + 1;
+    hook::failSubmission(*d, s);  // its first piece's feedback carries the failure
+    gate.closeBeforePiece(s, 1);  // its last piece waits
+    CommandEncoder* enc = d->beginCommands();
+    ASSERT_EQ(enc->writeTimestamp(), 0u);  // ends piece 0
+    enc->copyBufferToBuffer(source, 0, rb, 0, kBytes);
+    ASSERT_EQ(d->submit(enc), s);
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_THROW(d->wait(s), SubmissionFailed);
+    const auto took = std::chrono::steady_clock::now() - start;
+    const bool held = !d->completed(s);
+    gate.open();
+    EXPECT_TRUE(held) << "the gate did not hold the later piece, so wait may have waited for it";
+    EXPECT_LT(took, std::chrono::milliseconds(1500)) << "wait did not throw before the later piece ran";
+    d->settle(s);
+    EXPECT_TRUE(d->completed(s));
+    EXPECT_EQ(d->mapRead(rb), nullptr);
+    for (uint8_t i = 0; i < 4; ++i) EXPECT_NO_THROW(d->wait(copy(rb, i % 4)));  // reusing its command buffers
+    EXPECT_TRUE(holds(rb, 4));
+    EXPECT_EQ(messagesNaming("injected failure"), 2u);  // reported, and named by the refused read
+#else
+    GTEST_SKIP() << "Metal only";
+#endif
 }
 
 // A frame of several submissions (a render, then a copy on the copy queue when there is one) is Failed when any
