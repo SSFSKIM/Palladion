@@ -5,13 +5,13 @@ A case is a program of `tests/parity/programs.py` that builds the subjects and t
 animation named by `play`, then a run of it as `Scene.play` runs one, at `fps` for
 `frames` frames (a whole number): `add_mobjects_from_animations` (a play adds what it
 animates and is not on the scene, unless the animation introduces it itself),
-`_setup_scene`, `begin()`, `interpolate(k / frames)` for frame k = 0 .. frames - 1, each
-followed by the scene's updaters (`update_mobjects`, as `Scene.update_to_time` runs
-them), then `finish()`, `clean_up_from_scene` and the updaters once more (frame
+`_setup_scene`, `begin()`, then for frame k = 0 .. frames - 1 what `Scene.update_to_time`
+runs: the animation's `update_mobjects(dt)` and `interpolate(k / frames)`, then the
+scene's updaters (`update_mobjects(dt)`), then `finish()`, `clean_up_from_scene` and the updaters once more (frame
 `frames`, the next play's first, shows the end state). The golden holds:
 
-- `steps`, `play` (a name, or a list of names played together, the first the one whose
-  run time, rate function and lag ratio are recorded), `fps`, `frames`, and `add`: the
+- `steps`, `play` (a name, or a list of names played together, of one run time, the
+  first the one whose run time, rate function and lag ratio are recorded), `fps`, `frames`, and `add`: the
   names put on the scene before the play;
 - `run_time`, `rate_func` (the function's name) and `lag_ratio`, as the constructed
   animation has them (Manim's defaults as executed, AD5), with `introducer` and `remover`;
@@ -81,6 +81,9 @@ def record(name: str, steps: list, play: str, watch: list, frames: int, *, add=(
     # `play` builds it
     anims = [manim.animation.animation.prepare_animation(objs[n]) for n in ([play] if isinstance(play, str) else play)]
     anim = anims[0]
+    if any(a.run_time != anim.run_time for a in anims):
+        sys.exit(f"{name}: the animations played together run {[a.run_time for a in anims]} s: the runner steps one "
+                 "run time, so give them the same")
     scene = manim.Scene()
     for n in add:
         scene.add(objs[n])
@@ -111,8 +114,9 @@ def record(name: str, steps: list, play: str, watch: list, frames: int, *, add=(
         style.append([style_of(u) for u in units])
 
     last = 0.0
-    for t in times:  # Scene.update_to_time: the animations, then the scene's updaters
+    for t in times:  # Scene.update_to_time: each animation's updaters and frame, then the scene's updaters
         for a in anims:
+            a.update_mobjects(t - last)
             a.interpolate(t / a.run_time)
         scene.update_mobjects(t - last)
         last = t
