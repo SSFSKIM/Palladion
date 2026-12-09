@@ -589,7 +589,8 @@ class Placement:
         return self
 
     def replace(self, mobject, dim_to_match: int = 0, stretch: bool = False) -> Placement:
-        if not mobject.get_num_points() and not mobject._submobjects and not mobject._reads_own(False):
+        boxed = mobject._base_box("points") is not None or mobject._base_box("anchor") is not None
+        if not boxed and not mobject.get_num_points() and not mobject._submobjects:
             raise Warning("Attempting to replace mobject with no points")
         if stretch:
             self.stretch_to_fit_width(mobject.width)

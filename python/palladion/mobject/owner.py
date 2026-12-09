@@ -133,6 +133,8 @@ class Owner(Mobject):
         self._member_read(member)
         if member._owns_members() and not member.RIGID:
             groups = member._drawn_groups(anchors, placed)
+            if placed and member._base_box("anchor" if anchors else "points") is not None:
+                groups = Mobject._placed_local_groups(member, anchors) + groups  # its own box, and what it draws
         else:
             groups = member._placed_local_groups(anchors) if placed else member._point_groups(anchors)
         return self._member_groups(member, groups)

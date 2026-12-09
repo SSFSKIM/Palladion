@@ -150,3 +150,40 @@ def test_a_grouping_owner_that_gives_a_box_keeps_its_members_in_its_reads() -> N
     g = Grouping(CoreGroup(), Square(side_length=2).move_to(10 * RIGHT))  # the square spans x 9..11
     assert g.width == pytest.approx(10.0) and g.get_right()[0] == pytest.approx(11.0)
     assert np.allclose(g.get_center(), [6.0, 2.0, 0.0])  # y over the box (2..5) and the square (-1..1)
+
+
+def test_a_grouping_owners_own_box_counts_under_a_rigid_owner() -> None:
+    from palladion.core import Group as CoreGroup
+    from palladion.mobject import Owner
+
+    class Grouping(Owner):
+        RIGID = False
+
+        def _base_box(self, which):
+            return list(LO), list(HI)
+
+    alone = Grouping(CoreGroup(), Square(side_length=2).move_to(10 * RIGHT))
+    inside = Grouping(CoreGroup(), Square(side_length=2).move_to(10 * RIGHT))
+    w = InWorld(inside, key="w")  # an identity owner reads it as it reads alone
+    assert w.width == pytest.approx(alone.width) == pytest.approx(10.0)
+    assert np.allclose(w.get_center(), alone.get_center())
+
+
+def test_replace_takes_a_wrapped_node_by_its_box() -> None:
+    from palladion.core import Group as CoreGroup
+    from palladion.mobject import Mobject
+
+    class Boxed(Mobject):  # a wrapped core node: its points are the build's
+        def _base_box(self, which):
+            return list(LO), list(HI)
+
+    sq = Square(side_length=1).replace(Boxed(CoreGroup()), stretch=True)
+    assert np.allclose(sq.get_center(), [2.0, 3.5, 0.0]) and sq.width == pytest.approx(2.0)
+
+
+def test_replace_still_refuses_an_empty_owner_with_no_box() -> None:
+    from palladion.core import Group as CoreGroup
+    from palladion.mobject import Owner
+
+    with pytest.raises(Warning, match="no points"):
+        Square().replace(Owner(CoreGroup()))
