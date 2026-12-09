@@ -115,11 +115,12 @@ class Narration(Item):
         from palladion_materializer.formats import LockDirectory, binding_status
 
         self.malformed = None
-        lock = LockDirectory(scene.lock_dir)
+        lock_dir = scene._lock_dir_read()
+        lock = LockDirectory(lock_dir)
         from palladion_materializer.codes import MaterializerError
 
         try:
-            entry = lock.read_asset(asset_id) if os.path.isdir(scene.lock_dir) else None
+            entry = lock.read_asset(asset_id) if os.path.isdir(lock_dir) else None
         except MaterializerError as e:  # an entry that is not palladion.lock/1 (an I/O error propagates):
             if e.code != "LOCK_INVALID":  # recorded, raised at the hand-over, the script running on
                 raise

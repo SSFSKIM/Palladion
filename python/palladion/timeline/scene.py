@@ -66,12 +66,35 @@ class Scene:
         file, _ = call_site()
         # The scene's lock directory, read when a narration is declared (C6: `<stem>.lock/`
         # beside the scene's script); set it before `narrate` to read another.
+        self._lock_read = False
         self.lock_dir = Path(file).with_name(Path(file).stem + ".lock") if file != "<unknown>" else Path("scene.lock")
         self._dir = Path(file).absolute().parent if file != "<unknown>" else Path.cwd()  # where lock paths are named from
         # Where a bound narration's audio must be (C6's local store); set it before `narrate`.
         # The materializer is imported only by a scene that narrates, so core-only callers
         # of `palladion` need nothing beyond `python/` on their path.
         self._blob_store = None
+
+    @property
+    def lock_dir(self):
+        return self._lock_dir
+
+    @lock_dir.setter
+    def lock_dir(self, value) -> None:
+        """Fixed once a narration has read it: every narration of a scene reads one lock
+        directory, the one the runner checks (another directory set again after is refused
+        at its line; the same one again is not a change)."""
+        if self._lock_read:
+            if os.path.abspath(value) == os.path.abspath(self._lock_dir):
+                return  # the directory the narrations read, as they named it
+            raise ValueError(f"scene.lock_dir = {os.fspath(value)!r}: a narration of this scene has read its lock "
+                             f"directory, {os.fspath(self._lock_dir)!r}; every narration of a scene reads one: set "
+                             "lock_dir before the first narrate")
+        self._lock_dir = value
+
+    def _lock_dir_read(self):
+        """The lock directory, for a narration: fixed from now on."""
+        self._lock_read = True
+        return self._lock_dir
 
     @property
     def blob_store(self):

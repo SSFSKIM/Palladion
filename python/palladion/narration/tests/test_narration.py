@@ -208,3 +208,19 @@ def test_a_malformed_entry_keeps_the_field_the_validator_names(tmp_path: Path, s
     s.narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
     with pytest.raises(DiagnosticError, match=r"provenance\.delivered_at"):
         s.to_wire()
+
+
+# -- one lock directory per scene ---------------------------------------------------------------
+def test_the_lock_directory_is_fixed_once_a_narration_has_read_it(store, tmp_path) -> None:
+    """Every narration of a scene reads one lock directory, the one the runner checks:
+    set before the first narration it is the scene's; set to another after one, it is
+    refused at its line; set to the same one again it is no change."""
+    s = Scene(fps=30)
+    s.lock_dir = tmp_path / "elsewhere.lock"  # before any narration: the scene's
+    s.lock_dir, s.blob_store = FIXTURE / "riemann.lock", store
+    s.narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
+    s.lock_dir = str(FIXTURE / "riemann.lock")  # the same directory again
+    s.lock_dir = FIXTURE / "riemann.lock" / ".." / "riemann.lock"
+    with pytest.raises(ValueError, match="has read its lock directory"):
+        s.lock_dir = tmp_path / "elsewhere.lock"
+    assert Path(s.lock_dir) == FIXTURE / "riemann.lock"
