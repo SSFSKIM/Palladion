@@ -168,6 +168,23 @@ def whole_frame(palladion: str, pldn: str, runs: int, out: str) -> float:
     return (many - one) / FRAMES
 
 
+def raw_write_ms(out: str, runs: int) -> float:
+    """Writing one 1920x1080 RGBA8 frame (as `palladion render` writes each frame, a file of
+    its own) into `out`, per frame (ms): F files, best of `runs`, the files removed after."""
+    frame = bytes(1920 * 1080 * 4)
+    times = []
+    for _ in range(runs):
+        names = [os.path.join(out, f"raw{k}.rgba") for k in range(FRAMES)]
+        t = time.perf_counter()
+        for name in names:
+            with open(name, "wb") as f:
+                f.write(frame)
+        times.append(time.perf_counter() - t)
+        for name in names:
+            os.remove(name)
+    return min(times) * 1000 / FRAMES
+
+
 def refusal_ms(pldn: str, trivial: str, runs: int) -> float:
     """A refused snapshot's time less a trivial scene's (the process left out)."""
     return best([PLD_IR, "snapshot", pldn, "--frame", "0"], runs, refusal=True) - \
@@ -265,6 +282,16 @@ def main() -> int:
         }
         frames_out = tempfile.mkdtemp(dir="/dev/shm" if os.path.isdir("/dev/shm") else d)
         try:
+            # What writing the raw frames costs, which the whole-frame figure holds: a
+            # 1080p RGBA8 frame written to the same place, and (on a GPU host) a trivial
+            # scene through the renderer, an upper bound on it with the render included.
+            row("write a raw 1080p frame, per frame", raw_write_ms(frames_out, a.runs), frames_out.rsplit("/", 1)[0])
+            if a.palladion:
+                s = Scene(fps=60)
+                s.beat(1.0)
+                s.add(curve(lambda t: (t, t), (0.0, 1.0), varies=False))
+                row("trivial scene through the renderer, per frame",
+                    whole_frame(a.palladion, build(s, d, "trivial60"), a.runs, frames_out), "write included")
             beside_rows(beside, frames_out, trivial, clips, a, d)
         finally:
             shutil.rmtree(frames_out, ignore_errors=True)
