@@ -6,7 +6,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 SCRIPT = Path(__file__).resolve().parents[1] / "lib" / "run_examples.py"
+MARKER = ".palladion-examples"
 
 # A stand-in scene.py: writes what a run writes (a report, a manifest, raw frames, a package of
 # PLD_PLDN_BYTES bytes) to --out, records its arguments, and exits PLD_EXIT.
@@ -45,7 +48,7 @@ def test_a_pass_keeps_the_reports_and_no_raw_frame(tmp_path):
     out = tmp_path / "out"
     p = run(script, out, tmp_path)
     assert p.returncode == 0, p.stdout + p.stderr
-    assert sorted(f.name for f in (out / "one").iterdir()) == ["frames.json", "report.json", "scene.pldn"]
+    assert sorted(f.name for f in (out / "one").iterdir()) == [MARKER, "frames.json", "report.json", "scene.pldn"]
     argv = (out / "one" / "report.json").read_text()
     assert '"--size", "64x36"' in argv and '"--all", "--preset", "preview"' in argv, argv
     assert not list((tmp_path / "scratch").iterdir()), "a passing job left its scratch directory"
@@ -60,11 +63,60 @@ def test_a_failure_keeps_the_scratch_directory_and_names_it_first(tmp_path):
     assert (Path(named.group(1)) / "one" / "frames" / "000000.rgba").is_file()
 
 
-def test_artifacts_over_the_cap_fail_the_job(tmp_path):
+def size(d: Path) -> int:
+    return sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
+
+
+def test_artifacts_over_the_cap_fail_the_job_and_are_not_published(tmp_path):
     script = layout(tmp_path, "one\n")
-    p = run(script, tmp_path / "out", tmp_path, PLD_PLDN_BYTES=str(65 * 2**20))
+    out = tmp_path / "out"
+    p = run(script, out, tmp_path, PLD_PLDN_BYTES=str(65 * 2**20))
     assert p.returncode == 1 and "exceed the cap" in p.stdout, p.stdout
-    assert list((tmp_path / "scratch").iterdir()), "a failed job removed its scratch directory"
+    assert size(out) < 2**20, "an over-cap selection reached --out, which the gate transfers"
+    assert sorted(f.name for f in (out / "one").iterdir()) == [MARKER, "unpublished.json"]
+    assert "scene.pldn" in (out / "one" / "unpublished.json").read_text()
+    [kept] = list((tmp_path / "scratch").iterdir())
+    assert (kept / "one" / "scene.pldn").stat().st_size == 65 * 2**20, "a failed job removed its scratch directory"
+
+
+def test_what_out_already_holds_counts_against_the_cap(tmp_path):
+    script = layout(tmp_path, "one\n")
+    out = tmp_path / "out"
+    (out / "other").mkdir(parents=True)
+    (out / "other" / "big").write_bytes(b"\0" * (64 * 2**20 - 1024))
+    p = run(script, out, tmp_path, PLD_PLDN_BYTES=str(4096))
+    assert p.returncode == 1 and "exceed the cap" in p.stdout, p.stdout
+    assert not (out / "one" / "scene.pldn").exists()
+
+
+@pytest.mark.parametrize("where", ["examples", "examples/one", "."])
+def test_an_out_overlapping_examples_is_refused_before_anything_runs(tmp_path, where):
+    script = layout(tmp_path, "one\n")
+    (tmp_path / "examples" / "one" / "picks.json").write_text('{"picks": []}')
+    before = {f: f.read_bytes() for f in (tmp_path / "examples").rglob("*") if f.is_file()}
+    p = run(script, tmp_path / where, tmp_path)
+    assert p.returncode == 2 and "overlaps" in p.stdout, p.stdout
+    assert {f: f.read_bytes() for f in (tmp_path / "examples").rglob("*") if f.is_file()} == before
+    assert not list((tmp_path / "scratch").iterdir()), "a scene ran"
+
+
+def test_a_scenes_directory_is_replaced_whole_and_only_when_the_job_made_it(tmp_path):
+    script = layout(tmp_path, "one\n")
+    out = tmp_path / "out"
+    assert run(script, out, tmp_path).returncode == 0
+    (out / "one" / "picks.json").write_text("{}")  # left by an earlier run
+    p = run(script, out, tmp_path, PLD_EXIT="1")
+    assert p.returncode == 1
+    assert not (out / "one" / "picks.json").exists(), "an earlier run's file sat beside a new failure's report"
+
+    foreign = tmp_path / "out2"
+    (foreign / "one").mkdir(parents=True)
+    (foreign / "one" / "notes.txt").write_text("mine")
+    scratch_before = set((tmp_path / "scratch").iterdir())
+    p = run(script, foreign, tmp_path)
+    assert p.returncode == 2 and MARKER in p.stdout, p.stdout
+    assert (foreign / "one" / "notes.txt").read_text() == "mine" and len(list((foreign / "one").iterdir())) == 1
+    assert set((tmp_path / "scratch").iterdir()) == scratch_before, "a scene ran"
 
 
 def test_a_scene_with_picks_has_them_checked_and_their_outcome_kept(tmp_path):
