@@ -105,3 +105,19 @@ def test_the_sources_other_members_are_kept_whole_and_keyed_and_its_z_index_draw
     assert [x.key for x in lines] == ["d.grid_x1", "d.grid_x2", "d.grid_x3"]
     assert all(x.node.dash is None and len(x.get_all_points()) == 4 for x in lines)
     assert m.z_index == 4
+
+
+def test_repeated_tips_keep_distinct_keys_and_manims_paint_order() -> None:
+    src = G.Line(key="l").add_tip(at_start=True).add_tip().add_tip()
+    m = G.DashedVMobject(src, key="d")
+    keys = [x.key for x in m.get_family()[1:]]
+    assert len(keys) == len(set(keys)) == 3
+    assert m.get_family()[-2:] == [m.tip, m.start_tip] and m.tip.key == "d.tip2"
+
+
+def test_an_unkeyed_sources_members_are_keyed_by_role_and_dropped_with_no_dashes() -> None:
+    m = G.DashedVMobject(G.Rectangle(grid_xstep=1.0), num_dashes=2, key="d")
+    assert all(x.key is not None for x in m.get_family() if x.node is not None)
+    assert len(G.DashedVMobject(G.Rectangle(grid_xstep=1.0), num_dashes=0).get_family()) == 1
+    arrow = G.DashedVMobject(G.Arrow(), num_dashes=0)
+    assert arrow.get_family() == [arrow, arrow.tip]

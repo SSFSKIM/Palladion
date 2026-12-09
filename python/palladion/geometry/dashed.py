@@ -217,8 +217,9 @@ class _Dashed:
 
 
 class DashedVMobject(_Dashed, VMobject):
-    """`vmobject`'s path drawn in `num_dashes` dashes, `dashed_ratio` of it dashed; its
-    tips, if it has any, are kept whole and keyed `child_key("tip")` and `"start_tip"`."""
+    """`vmobject`'s path drawn in `num_dashes` dashes, `dashed_ratio` of it dashed. Its
+    tips are kept whole as `tip` and `start_tip`, and its other members whole (none with
+    no dashes); each is keyed as its source is under the source's key, else by its role."""
 
     def __init__(self, vmobject, num_dashes: int = 15, dashed_ratio: float = 0.5, dash_offset: float = 0,
                  color=WHITE, equal_lengths: bool = True, **kwargs) -> None:
@@ -226,32 +227,42 @@ class DashedVMobject(_Dashed, VMobject):
         self.num_dashes = num_dashes
         super().__init__(color=color, **kwargs)
         base = vmobject.copy()  # unkeyed, its members too
-        kept = list(base._submobjects)
-        roles: dict[int, str] = {}
+        sources = dict(zip((id(m) for m in base._submobjects), vmobject._submobjects, strict=True))
+        tips: list = []
         if hasattr(base, "pop_tips"):
-            roles = {id(getattr(base, r)): r for r in ("tip", "start_tip")
-                     if getattr(base, f"has_{r}")()}
-            base.pop_tips()
+            roles = {id(getattr(base, r)): r for r in ("tip", "start_tip") if getattr(base, f"has_{r}")()}
+            tips = [(roles[id(t)], t) for t in base.pop_tips()._submobjects]
         self._set_points(base._points)
         self._T = base._T
         self._set_dash(num_dashes, dashed_ratio, dash_offset, equal_lengths)
         self.match_style(vmobject, family=False)
         if "z_index" not in kwargs:  # Manim draws its dashes, copies of the source, at the source's
             self.z_index = vmobject.z_index
-        # The source's members, drawn whole: its tips as `tip` and `start_tip`; the others
-        # keyed as their source is under the source's key (a copy is unkeyed).
-        prefix = None if vmobject.key is None or self.key is None else f"{vmobject.key}."
-        for source, member in zip(vmobject._submobjects, kept, strict=True):
-            role = roles.get(id(member))
-            if role is not None:
-                setattr(self, role, member)
-                if member.key is None and self.key is not None:
-                    member.node.key = self.child_key(role)
-            elif prefix is not None:
-                for s, m in zip(source.get_family(), member.get_family(), strict=True):
-                    if m.node is not None and m.key is None and s.key is not None and s.key.startswith(prefix):
-                        m.node.key = self.child_key(s.key[len(prefix):])
+        # The source's other members are drawn whole with the dashes (in Manim each dash
+        # carries a copy: none when there are no dashes), then its tips, in Manim's order.
+        others = list(base._submobjects) if self.node.dash.count > 0 else []
+        for i, member in enumerate(others):
+            self._key_member(vmobject, sources[id(member)], member, f"member{i}")
             self.add(member)
+        for role, tip in tips:
+            setattr(self, role, tip)
+            self._key_member(vmobject, sources[id(tip)], tip, role)
+            self.add(tip)
+
+    def _key_member(self, vmobject, source, member, role: str) -> None:
+        """Keys a kept member and its family as its source's are under the source's key
+        (`d.tip`, `d.grid_x1`); where they are not keyed so, under `role` (a copy is
+        unkeyed, and a keyed shape keys every node it draws)."""
+        if self.key is None:
+            return
+        prefix = None if vmobject.key is None else f"{vmobject.key}."
+        for k, (s, m) in enumerate(zip(source.get_family(), member.get_family(), strict=True)):
+            if m.node is None or m.key is not None:
+                continue
+            if prefix is not None and s.key is not None and s.key.startswith(prefix):
+                m.node.key = self.child_key(s.key[len(prefix):])
+            else:
+                m.node.key = self.child_key(role if k == 0 else f"{role}.{k}")
 
 
 __all__ = ["DashedVMobject"]
