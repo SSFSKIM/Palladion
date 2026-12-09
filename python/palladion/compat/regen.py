@@ -117,6 +117,7 @@ def generate() -> list[Row]:
         return O.RECEIVER_CHILD.get(receiver, default)
 
     def add(name, section, family, cls, counterpart, check, receiver, access, child, form, where):
+        child = O.ROW_CHILD.get((receiver, name), (child,))[0]
         if check in ("raise", "bare", "hook") and not form.strip():
             raise Unplaced(f"{where}: {name} raises with no form to write (owners.EXAMPLES)")
         rows.append(Row(name, section, family, cls, counterpart, check, receiver, access, child, form, where))

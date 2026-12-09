@@ -9,10 +9,12 @@ from __future__ import annotations
 
 from palladion.theme.default import current_theme
 
+from ._params import classified
 from .polygram import Rectangle
 
 
 class ScreenRectangle(Rectangle):
+    @classified(expression=("aspect_ratio", "height"))
     def __init__(self, aspect_ratio: float = 16.0 / 9.0, height: float = 4, **kwargs) -> None:
         super().__init__(width=aspect_ratio * height, height=height, **kwargs)
 
@@ -26,6 +28,7 @@ class ScreenRectangle(Rectangle):
 
 
 class FullScreenRectangle(ScreenRectangle):
+    @classified()
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
         self.height = current_theme().frame_height

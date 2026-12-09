@@ -540,7 +540,8 @@ std::vector<Nv12> surfaceProtocol(Device& d) {
         enc->handOff(x.chroma);
         const SubmitSerial serial = d.submit(enc);
         // The consumer, as an encoder's completion-driven input would be: reads on the notification thread.
-        d.notifyCompleted(serial, [&, f, k = f % 2] {
+        d.notifyCompleted(serial, [&, f, k = f % 2](SubmitOutcome o) {
+            EXPECT_EQ(o, SubmitOutcome::Completed);
             got[f] = s[k].read();
             std::lock_guard lock(m);
             released[k] = true;
