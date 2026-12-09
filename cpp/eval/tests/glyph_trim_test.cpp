@@ -235,7 +235,7 @@ std::unique_ptr<Built> untrimmed() {
 
 TEST(GlyphTrim, APackageWithNoTrimKeepsItsBytesAndKeys) {
   // Every frame's snapshot bytes and frame key, at 1, 2 and 8 shutter steps, for a scene without a
-  // trim, digested; the digest is the base's (ab7a6eca, before glyph trim), recorded on the CPU
+  // trim, digested; the digest is trunk's (ab7a6eca, before glyph trim), recorded on the CPU
   // build machine. Arithmetic only (no transcendental op): the same on every IEEE host. A change
   // that means to move these bytes records the new digest it prints.
   auto b = untrimmed();
@@ -251,7 +251,10 @@ TEST(GlyphTrim, APackageWithNoTrimKeepsItsBytesAndKeys) {
       all.insert(all.end(), k.bytes.begin(), k.bytes.end());
     }
   const std::string digest = ir::blake3(all).hex();
-  std::printf("no-trim digest: %s\n", digest.c_str());
+  // The package's own bytes hold the schema version, which a schema change moves at its slot:
+  // printed, for a comparison with trunk's at one version, not asserted.
+  std::printf("no-trim digest: %s (package %s, schema version %u)\n", digest.c_str(), ir::blake3(b->file).hex().c_str(),
+              b->container->package()->schema_version());
   EXPECT_EQ(digest, "b46b7398e6b623b1fc5abf19e4f53f303821da818e1bd9247776e4bc12cb4b1e");
 }
 
