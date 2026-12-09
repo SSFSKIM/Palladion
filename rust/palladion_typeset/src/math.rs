@@ -106,13 +106,21 @@ pub(crate) fn typeset(tex: &str) -> Result<Typeset, TsError> {
         let spans = span_table(&w);
         let index = MapIndex::new(&conv.map);
         let mut ts = Typeset::new(eq.width().to_pt() / EM_PT, eq.baseline().to_pt() / EM_PT, (eq.height() - eq.baseline()).to_pt() / EM_PT);
+        let mut owners: HashMap<Span, Option<u32>> = HashMap::new();
         for item in raw {
-            let node = resolve(&w, &item, off, &index, &spans).and_then(|r| tree.lookup(r.l0, r.l1, &r.kind));
-            let src = node.map(|n| {
-                let n = &tree.nodes[n as usize];
-                (n.start, n.end)
-            });
-            ts.push(item, node.unwrap_or(NONE), src);
+            let (node, src) = match text_glyph(&w, &item, off, &index, &spans, &tree) {
+                Some((node, src)) => (node, src),
+                None => {
+                    let node = match resolve(&w, &item, off, &index, &spans).and_then(|r| tree.lookup(r.l0, r.l1, &r.kind)) {
+                        Some(n) => Some(n),
+                        // once per definition span: an equation may repeat a command
+                        None => *owners.entry(item.span).or_insert_with(|| spec_command(&w, &item).and_then(|name| tree.command_owner(&name))),
+                    };
+                    let node = node.unwrap_or(NONE);
+                    (node, if node == NONE { (NONE, NONE) } else { (tree.nodes[node as usize].start, tree.nodes[node as usize].end) })
+                }
+            };
+            ts.push(item, node, Some(src));
         }
         ts.content.syntax = tree.nodes;
         ts
@@ -146,6 +154,77 @@ fn resolve<'a>(
         return None;
     }
     ix.innermost((r.start - off) as u32, (r.end - off) as u32)
+}
+
+/// The LaTeX command whose definition in mitex's specification made an item: the
+/// `name: define-cmd(...)` entry whose text holds the item's span. Such an item (the
+/// parentheses `\pmod` adds, the stroke of `\not`, the frame of `\boxed`) comes from no
+/// token of the source.
+fn spec_command(w: &EqWorld, item: &RawItem) -> Option<String> {
+    let id = item.span.id()?;
+    if id == w.main() {
+        return None;
+    }
+    let at = w.range(item.span)?.start;
+    let text = w.source(id).ok()?;
+    let text = text.text().get(..at)?;
+    // the entry the span lies in: the nearest line before it at the entries' indent of
+    // two spaces, `  name: define-cmd(` (or `"name"`, or another command helper such as
+    // `define-glob-cmd(`); a body's lines are indented more
+    for line in text.rsplit('\n') {
+        let t = line.trim_start();
+        match line.len() - t.len() {
+            2 => {
+                let (key, rest) = t.split_once(':')?;
+                let key = key.trim().trim_matches('"');
+                let named = !key.is_empty() && key.chars().all(|c| c.is_ascii_alphabetic());
+                // a command's entry, whatever its argument shape; not a symbol's or an
+                // environment's
+                let helper = rest.trim_start().split('(').next().unwrap_or("");
+                let command = matches!(helper, "define-cmd" | "define-glob-cmd" | "define-greedy-cmd" | "define-infix-cmd");
+                return (named && command).then(|| key.to_string());
+            }
+            n if n < 2 && !t.is_empty() => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A glyph set from characters that carry their own records (a text run's, emitter.rs):
+/// its node and the source range of the characters it sets, one character or the cluster
+/// a ligature covers. The glyph's place in its element's text narrows its span to those
+/// characters. `None` for any other item, which `resolve` attributes by its span.
+fn text_glyph(
+    w: &EqWorld,
+    item: &RawItem,
+    off: usize,
+    ix: &MapIndex<'_>,
+    spans: &HashMap<Span, Range<usize>>,
+    tree: &syntax::Tree,
+) -> Option<(u32, (u32, u32))> {
+    if item.text_range.is_empty() || item.span.id()? != w.main() {
+        return None;
+    }
+    let r = spans.get(&item.span).cloned().or_else(|| w.range(item.span))?;
+    let s = r.start + item.span_off as usize;
+    let e = (s + item.text_range.len()).min(r.end);
+    if r.start < off || s >= e {
+        return None;
+    }
+    let (s, e) = ((s - off) as u32, (e - off) as u32);
+    let first = ix.innermost(s, s + 1)?;
+    let last = ix.innermost(e - 1, e)?;
+    if std::ptr::eq(first, last) {
+        if let Some(n) = tree.lookup(first.l0, first.l1, &first.kind) {
+            return Some((n, (tree.nodes[n as usize].start, tree.nodes[n as usize].end)));
+        }
+    }
+    if first.kind != "Char" || last.kind != "Char" {
+        return None;
+    }
+    // a cluster: the innermost node that holds its characters
+    tree.cluster(first.l0, last.l1)
 }
 
 /// Innermost-containing-record index over the emitter's source map. The records form a
