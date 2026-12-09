@@ -25,6 +25,9 @@ use taffy::{
 pub(crate) struct Node {
     pub style: Style,
     pub children: Vec<NodeId>,
+    /// Sized by the tree's measure function even without children: a leaf with content,
+    /// or a sized box that states its baseline.
+    pub measured: bool,
     cache: Cache,
     layout: Layout,
     hoisted: Vec<NodeId>,
@@ -38,6 +41,7 @@ impl Node {
         Node {
             style,
             children: Vec::new(),
+            measured: false,
             cache: Cache::new(),
             layout: Layout::new(),
             hoisted: Vec::new(),
@@ -84,8 +88,15 @@ impl<M: FnMut(LayoutInput, usize, &Style) -> LayoutOutput> Tree<M> {
         }
         let out = compute_cached_layout(self, id, inputs, |tree, id, inputs| {
             let i = usize::from(id);
-            let has_children = !tree.nodes[i].children.is_empty();
-            let mut output = match (tree.nodes[i].style.display, has_children) {
+            // `TaffyView` measures every childless node as a leaf, which gives an empty grid
+            // none of the tracks it states; an empty grid that is not a measured node is
+            // laid out as a grid. Other empty containers keep the leaf measure, which lays
+            // them out as before (an empty flex or block container differs from its own
+            // algorithm only in rare cases: K3's report, "layout fixes").
+            let node = &tree.nodes[i];
+            let has_children = !node.children.is_empty();
+            let empty_grid = node.style.display == Display::Grid && !node.measured;
+            let mut output = match (node.style.display, has_children || empty_grid) {
                 (Display::None, _) => compute_hidden_layout(tree, id),
                 (Display::Block, true) => compute_block_layout(tree, id, inputs, block_ctx),
                 (Display::FlowRoot, true) => compute_block_layout(tree, id, inputs, None),
@@ -321,9 +332,11 @@ mod tests {
         };
         let space = Size { width: root_width, height: AvailableSpace::MaxContent };
 
+        // every childless node measured, as `TaffyView` measures it
         let mut ours = Tree { nodes: styles.iter().cloned().map(Node::new).collect(), measure: synth };
         for (i, k) in kids.iter().enumerate() {
             ours.nodes[i].children = k.iter().map(|&k| NodeId::from(k)).collect();
+            ours.nodes[i].measured = k.is_empty();
         }
         ours.compute(0, space);
 
@@ -473,5 +486,74 @@ mod tests {
             let (a, b) = both(&tree);
             assert_eq!(a, b, "generated tree {n}: {tree:?}");
         }
+    }
+
+    /// Every node's place, size, padding, border and first baseline with the tree's empty containers (`empty`)
+    /// sized by their display's algorithm, or, when `as_leaf`, measured as a leaf with no
+    /// content (how every childless node was laid out before); other childless nodes are
+    /// `synth`'s leaves.
+    fn empties(tree: &[(Option<usize>, String)], empty: &[bool], as_leaf: bool) -> Vec<String> {
+        let styles: Vec<Style> = tree.iter().map(|(_, s)| css::style(s).unwrap_or_else(|e| panic!("{s}: {e}"))).collect();
+        let measure = |inputs: LayoutInput, i: usize, style: &Style| {
+            if empty[i] { taffy::compute_leaf_layout(inputs, style, |_, _| 0.0, |_, _| Size::ZERO) } else { synth(inputs, i, style) }
+        };
+        let mut t = Tree { nodes: styles.into_iter().map(Node::new).collect(), measure };
+        for (i, (p, _)) in tree.iter().enumerate() {
+            if let Some(p) = p {
+                t.nodes[*p].children.push(NodeId::from(i));
+            }
+        }
+        for i in 0..tree.len() {
+            t.nodes[i].measured = t.nodes[i].children.is_empty() && (!empty[i] || as_leaf);
+        }
+        let root_width = match t.nodes[0].style.size.width {
+            w if w.tag() == taffy::CompactLength::LENGTH_TAG => AvailableSpace::Definite(w.value()),
+            _ => AvailableSpace::MaxContent,
+        };
+        t.compute(0, Size { width: root_width, height: AvailableSpace::MaxContent });
+        // what the library reads of a layout (`layout.rs`): place, size, padding and border
+        // (the content box's left edge), and the first baseline; not the scrollable
+        // overflow, which no result reports
+        (0..tree.len())
+            .map(|i| {
+                let l = t.layout(i);
+                format!("{:?} {:?} {:?} {:?} {:?}", l.location, l.size, l.padding, l.border, t.first_baseline(i))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn only_an_empty_grid_is_laid_out_otherwise_than_before() {
+        // the generator's trees, with each childless container-styled node made an empty
+        // container (not measured): every node's place, size and baseline is what the leaf
+        // measure gave, except in a tree holding an empty grid
+        let mut r = Rng(0x2545_f491_4f6c_dd1d);
+        let (mut same, mut tracked) = (0, 0);
+        for n in 0..400 {
+            let mut tree: Vec<(Option<usize>, String)> = vec![(None, container(&mut r))];
+            let mut containers = vec![0usize];
+            for _ in 0..(2 + r.next() % 10) {
+                let parent = containers[(r.next() % containers.len() as u64) as usize];
+                let mut style = item(&mut r);
+                if r.chance(40) {
+                    let c = container(&mut r);
+                    style = if style.is_empty() { c } else { format!("{style}; {c}") };
+                    containers.push(tree.len());
+                }
+                tree.push((Some(parent), style));
+            }
+            let has_kids: Vec<bool> = (0..tree.len()).map(|i| tree.iter().any(|(p, _)| *p == Some(i))).collect();
+            let empty: Vec<bool> = (0..tree.len()).map(|i| containers.contains(&i) && !has_kids[i]).collect();
+            let styles: Vec<Style> = tree.iter().map(|(_, s)| css::style(s).unwrap()).collect();
+            let grid_tracks = (0..tree.len()).any(|i| empty[i] && styles[i].display == Display::Grid);
+            let (old, new) = (empties(&tree, &empty, true), empties(&tree, &empty, false));
+            if grid_tracks {
+                tracked += 1;
+            } else {
+                assert_eq!(old, new, "generated tree {n}: {tree:?}");
+                same += usize::from(empty.iter().any(|&e| e));
+            }
+        }
+        assert!(same > 100 && tracked > 10, "{same} trees with an empty container compared, {tracked} with an empty grid");
     }
 }

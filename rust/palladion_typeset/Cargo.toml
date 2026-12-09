@@ -43,3 +43,6 @@ panic = "unwind"   # panics are caught at the C boundary (C1 FD13)
 # Typst's math layout with TeX's rules where Typst's differ (vendor/typst-layout/PATCHES.md).
 [patch.crates-io]
 typst-layout = { path = "vendor/typst-layout" }
+# The flex algorithm with CSS's free space for a line whose flex factors sum below 1
+# (vendor/taffy/PATCHES.md).
+taffy = { path = "vendor/taffy" }

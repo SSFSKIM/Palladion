@@ -1881,3 +1881,84 @@ fn scale_and_stated_baseline_refusals() {
         assert_eq!(b[1].baseline, v);
     }
 }
+
+/// (width, height, baseline) of node `i`.
+fn whb(b: &[LayoutBox], i: usize) -> (f32, f32, f32) {
+    (b[i].width, b[i].height, b[i].baseline)
+}
+
+#[test]
+fn an_empty_grid_reserves_its_tracks() {
+    // one fixed 4-em column, empty, in a row: it takes its 4 em
+    let row = layout(vec![
+        LayoutNode { parent: None, style: "display: flex", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: grid; grid-template-columns: 4em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "", leaf: Some(Leaf::Math("x")), ..Default::default() },
+    ]);
+    assert_eq!(row[1].width, 4.0);
+    assert_eq!(row[2].left, 4.0);
+    // rows and the gap between them: 1 + 0.5 + 2 em
+    let g = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; align-items: flex-start", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: grid; grid-template-rows: 1em 2em; row-gap: 0.5em; grid-template-columns: 3em 1em; column-gap: 0.25em", ..Default::default() },
+    ]);
+    assert_eq!((g[1].width, g[1].height), (4.25, 3.5));
+    // its baseline is still the bottom-edge fallback: none of its own
+    assert!(g[1].baseline.is_nan());
+}
+
+#[test]
+fn an_empty_container_with_only_a_size_and_padding_is_laid_out_as_before() {
+    for display in ["display: flex", "display: grid", "display: block", ""] {
+        let b = layout(vec![
+            LayoutNode { parent: None, style: "display: flex; align-items: baseline", ..Default::default() },
+            LayoutNode { parent: Some(0), style: &format!("{display}; width: 3em; height: 1em; padding: 0.5em 0.25em"), ..Default::default() },
+            LayoutNode { parent: Some(0), style: &format!("{display}; padding: 0.5em"), ..Default::default() },
+            LayoutNode { parent: Some(0), style: "", leaf: Some(Leaf::Math("x")), ..Default::default() },
+        ]);
+        // border boxes (box-sizing is border-box): 3 x 1, and the padding's 1 x 1; no
+        // baseline of their own
+        assert_eq!((b[1].width, b[1].height), (3.0, 1.0), "{display}");
+        assert_eq!((b[2].width, b[2].height), (1.0, 1.0), "{display}");
+        assert!(b[1].baseline.is_nan() && b[2].baseline.is_nan(), "{display}");
+    }
+    // a sized box that states its baseline keeps it, and a leaf is a leaf
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: grid; grid-template-columns: 4em; width: 2em; height: 1em", baseline: Some(0.75), ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: grid; grid-template-columns: 4em", leaf: Some(Leaf::Math("x")), ..Default::default() },
+    ]);
+    assert_eq!(whb(&b, 1), (2.0, 1.0, 0.75));
+    assert!(b[2].width < 1.0, "a leaf is measured, whatever its display: {}", b[2].width);
+}
+
+#[test]
+fn a_flex_line_whose_factors_sum_below_one_grows_and_shrinks_as_css_says() {
+    let item = |s: &'static str| LayoutNode { parent: Some(0), style: s, ..Default::default() };
+    let root = |s: &'static str| LayoutNode { parent: None, style: s, ..Default::default() };
+    // a row 10 wide, two 2-wide items, gap 2, the first growing by 0.5: free space 4,
+    // times 0.5 = 2 more for it (taffy subtracted the gap again and gave it none)
+    let b = layout(vec![root("display: flex; width: 10em; gap: 2em"), item("width: 2em; height: 1em; flex-grow: 0.5"), item("width: 2em; height: 1em; flex-shrink: 0")]);
+    assert_eq!((b[1].width, b[2].left), (4.0, 6.0));
+    // shrinking: a row 10 wide, two 6-wide items, gap 2, the first shrinking by 0.5 and
+    // the second not: free space -4, times 0.5 = -2 off the first
+    let b = layout(vec![root("display: flex; width: 10em; gap: 2em"), item("width: 6em; height: 1em; flex-shrink: 0.5"), item("width: 6em; height: 1em; flex-shrink: 0")]);
+    assert_eq!((b[1].width, b[2].left), (4.0, 6.0));
+    // wrapped: the second line holds one 2-wide item growing by 0.25 and a fixed one; its
+    // free space 10 - 2 - 2 - 2 = 4, times 0.25 = 1
+    let b = layout(vec![
+        root("display: flex; flex-wrap: wrap; width: 10em; column-gap: 2em"),
+        item("width: 10em; height: 1em; flex-shrink: 0"),
+        item("width: 2em; height: 1em; flex-grow: 0.25"),
+        item("width: 2em; height: 1em; flex-shrink: 0"),
+    ]);
+    assert_eq!((b[2].width, b[3].left), (3.0, 5.0));
+    // unchanged: factors summing to 1 or more take all the free space; with gap 0 the
+    // two formulas agree
+    let b = layout(vec![root("display: flex; width: 10em; gap: 2em"), item("width: 2em; height: 1em; flex-grow: 1"), item("width: 2em; height: 1em; flex-shrink: 0")]);
+    assert_eq!(b[1].width, 6.0);
+    let b = layout(vec![root("display: flex; width: 10em; gap: 2em"), item("width: 2em; height: 1em; flex-grow: 0.5"), item("width: 2em; height: 1em; flex-grow: 0.5")]);
+    assert_eq!((b[1].width, b[2].width), (4.0, 4.0));
+    let b = layout(vec![root("display: flex; width: 10em"), item("width: 2em; height: 1em; flex-grow: 0.5"), item("width: 2em; height: 1em; flex-shrink: 0")]);
+    assert_eq!(b[1].width, 5.0);
+}
