@@ -587,6 +587,26 @@ struct RangeEvaluator::Impl {
   }
   /// The trial's dependence (Trial::value, Trial::box) for a node on trial, made once.
   void begin_trial(std::uint32_t node, const std::array<Interval, 2>& origin) const;
+  /// Whether `origin` may stand in for `node`'s own (finite; no Glyph), else refused.
+  bool trial_ok(std::uint32_t node, const std::array<Interval, 2>& origin, ir::Diagnostics& d) const {
+    if (!finite(origin[0]) || !finite(origin[1]))
+      return unsupported(d, node, "the origin given in place of its own is not finite");
+    if (nodes[node].kind == S::NodeKind::Glyph)
+      return unsupported(d, node, "a Glyph is placed by its typeset item, not by a layout origin");
+    return true;
+  }
+  /// A trial for one answer (box() or visible() with an origin), ended with it.
+  struct TrialScope {
+    const Impl& e;
+    TrialScope(const Impl& impl, std::uint32_t node, const std::array<Interval, 2>& origin) : e(impl) {
+      e.begin_trial(node, origin);
+    }
+    ~TrialScope() {
+      e.trial.reset();
+      e.tried.clear();
+      e.trial_free_ends.clear();
+    }
+  };
   std::optional<std::vector<FootprintBox>> footprint(std::uint32_t node, std::int64_t a, std::int64_t b,
                                                      ir::Diagnostics& d) const;
   /// A function curve's chords for a footprint under world transform `w` (over the
@@ -2452,19 +2472,8 @@ std::optional<SweptBox> RangeEvaluator::box(std::uint32_t node, std::int64_t t0,
   const Impl& e = *impl_;
   if (!e.range_ok(node, t0, t1, d)) return std::nullopt;
   if (!origin) return e.box(node, t0, t1, false, d);
-  if (!finite((*origin)[0]) || !finite((*origin)[1]))
-    return e.unsupported(d, node, "the origin given in place of its own is not finite"), std::nullopt;
-  if (e.nodes[node].kind == S::NodeKind::Glyph)
-    return e.unsupported(d, node, "a Glyph is placed by its typeset item, not by a layout origin"), std::nullopt;
-  e.begin_trial(node, *origin);
-  struct End {
-    const Impl& e;
-    ~End() {
-      e.trial.reset();
-      e.tried.clear();
-      e.trial_free_ends.clear();
-    }
-  } end{e};
+  if (!e.trial_ok(node, *origin, d)) return std::nullopt;
+  const Impl::TrialScope scope(e, node, *origin);
   return e.box(node, t0, t1, false, d);
 }
 
@@ -2500,9 +2509,12 @@ std::optional<std::vector<FootprintBox>> RangeEvaluator::footprint(std::uint32_t
 }
 
 std::optional<Presence> RangeEvaluator::visible(std::uint32_t node, std::int64_t t0, std::int64_t t1,
-                                                ir::Diagnostics& d) const {
+                                                ir::Diagnostics& d, const std::array<Interval, 2>* origin) const {
   const Impl& e = *impl_;
   if (!e.range_ok(node, t0, t1, d)) return std::nullopt;
+  if (!origin) return e.visible(node, t0, t1, d);
+  if (!e.trial_ok(node, *origin, d)) return std::nullopt;
+  const Impl::TrialScope scope(e, node, *origin);
   return e.visible(node, t0, t1, d);
 }
 
