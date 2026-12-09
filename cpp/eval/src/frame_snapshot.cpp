@@ -121,15 +121,26 @@ class Realizer {
     if (n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path) return std::nullopt;
     // Verbs kept (a curve stays a curve). Narrowed: a segment with a point float32
     // cannot hold, as with a non-finite one, is left out and ends the run; the next
-    // segment starts a new one at its end point.
+    // segment starts a new one where the pen is: at the left-out segment's end when
+    // that point holds (a curve lost to a handle), else at its own end.
+    //
+    // A Close returns the pen to where the authored subpath started (`sub`). When the
+    // emitted run starts there, it is a Close. When a segment of the subpath was left
+    // out, the run starts elsewhere, and its closing edge is drawn as a line to `sub`
+    // (from the pen, when the left-out segment was the last before the Close), with no
+    // Close: closing the run would draw an edge the path does not have.
     S::InlinePathT g;
     const EvaluatedPath& p = *n.geometry.path;
     bool open = false;
-    std::size_t at = 0;  // the next point
-    // After a Close, a segment that does not move first starts where the closed
-    // subpath started (where the pen is); after a dropped segment, at the dropped
-    // segment's end when that point holds (a curve lost to a handle), else at its own.
-    std::optional<S::Vec2f> start, resume;
+    bool run_is_sub = false;  // the open run starts at `sub`
+    bool dropped = false;     // a segment of the current subpath was left out
+    std::size_t at = 0;       // the next point
+    std::optional<S::Vec2f> sub, run_start, resume;
+    auto move = [&](const S::Vec2f& q) {
+      g.verbs.push_back(std::uint8_t(S::PathVerb::MoveTo));
+      g.points.push_back(q);
+      run_start = q;
+    };
     for (std::size_t k = 0; k < p.verbs.size(); ++k) {
       const auto verb = S::PathVerb(p.verbs[k]);
       const std::size_t count = verb == S::PathVerb::Close     ? 0
@@ -138,9 +149,20 @@ class Realizer {
                                                                : 1;
       if (2 * (at + count) > p.points.size()) break;  // a malformed tail draws nothing
       if (verb == S::PathVerb::Close) {
-        if (open) g.verbs.push_back(std::uint8_t(verb));
+        if (open && run_is_sub) {
+          g.verbs.push_back(std::uint8_t(verb));
+        } else if (dropped && sub) {
+          if (!open && resume) move(*resume);
+          if (open || resume) {
+            g.verbs.push_back(std::uint8_t(S::PathVerb::LineTo));
+            g.points.push_back(*sub);
+          }
+        } else if (open) {  // where the subpath started is not known: the run closes
+          g.verbs.push_back(std::uint8_t(verb));
+        }
         open = false;
-        resume = start;
+        dropped = false;
+        resume = sub ? sub : run_start;
         continue;
       }
       bool finite = true;
@@ -152,22 +174,28 @@ class Realizer {
       at += count;
       if (!finite) {
         open = false;
+        dropped = true;
         const S::Vec2f& end = pts[count - 1];
-        if (std::isfinite(end.x()) && std::isfinite(end.y()))
+        if (verb != S::PathVerb::MoveTo && std::isfinite(end.x()) && std::isfinite(end.y()))
           resume = end;
         else
           resume.reset();
+        if (verb == S::PathVerb::MoveTo) sub.reset();
         continue;
       }
-      if (verb == S::PathVerb::MoveTo || (!open && !resume)) {
-        g.verbs.push_back(std::uint8_t(S::PathVerb::MoveTo));
-        g.points.push_back(pts[count - 1]);
-        start = pts[count - 1];
+      if (verb == S::PathVerb::MoveTo) {
+        move(pts[0]);
+        sub = pts[0];
+        run_is_sub = true;
+        dropped = false;
+      } else if (!open && !resume) {  // no pen: the segment only places it
+        move(pts[count - 1]);
+        run_is_sub = !dropped;
+        if (!dropped) sub = pts[count - 1];
       } else {
-        if (!open) {  // after a Close or a dropped curve: the pen is at `resume`
-          g.verbs.push_back(std::uint8_t(S::PathVerb::MoveTo));
-          g.points.push_back(*resume);
-          start = resume;
+        if (!open) {  // after a Close, or a left-out segment: the pen is at `resume`
+          move(*resume);
+          run_is_sub = !dropped;
         }
         g.verbs.push_back(std::uint8_t(verb));
         g.points.insert(g.points.end(), pts.begin(), pts.begin() + std::ptrdiff_t(count));

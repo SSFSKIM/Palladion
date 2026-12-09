@@ -11,6 +11,7 @@ import os
 import subprocess
 from pathlib import Path as FsPath
 
+import numpy as np
 import pytest
 
 from palladion.core import (Dash, Equation, ExprPath, Glyph, Group, Morph, Path, Scene, TextStyle, Tracker)
@@ -415,10 +416,14 @@ def test_an_expression_path_whose_verbs_and_points_disagree_is_refused_in_python
     with pytest.raises(ValueError, match="consume 4 points"):
         ExprPath([V.MoveTo, V.CubicTo], [(0, 0), (1, 1)])
     # Each verb as given, before it is narrowed to a byte: 256 would become MoveTo, 1.99 LineTo.
-    for verbs in ([256, V.LineTo], [V.MoveTo, 1.99], [V.MoveTo, float("nan")], [V.MoveTo, 9]):
+    for verbs in ([256, V.LineTo], [V.MoveTo, 1.99], [V.MoveTo, float("nan")], [V.MoveTo, 9], [V.MoveTo, 1 + 2j],
+                  [V.MoveTo, True], np.array([0, 1], dtype="timedelta64[s]")):
         with pytest.raises(ValueError, match="PathVerb values"):
             ExprPath(verbs, [(0, 0), (1, 1)])
     # A segment needs a point to start from; an empty path needs none.
     with pytest.raises(ValueError, match="start with MoveTo"):
         ExprPath([V.CubicTo], [(0, 0), (1, 1), (2, 0)])
     assert ExprPath([], []).verbs.size == 0
+    # Integral values of a real type are verbs, whatever the type.
+    assert list(ExprPath(np.array([0.0, 1.0]), [(0, 0), (1, 1)]).verbs) == [V.MoveTo, V.LineTo]
+    assert list(ExprPath(np.array([0, 1], dtype=np.uint16), [(0, 0), (1, 1)]).verbs) == [V.MoveTo, V.LineTo]

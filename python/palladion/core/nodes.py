@@ -490,10 +490,16 @@ class ExprPath(_Path2D):
 
     def __init__(self, verbs, points, *children: Node, **kw):
         super().__init__(*children, **kw)
-        # Each entry as given, before the narrowing to bytes (256 is not MoveTo).
+        # Each entry as given, compared in its own type before the narrowing to bytes
+        # (256 is not MoveTo, 1.99 not LineTo): real integral values only, no bool.
         raw = np.asarray(verbs)
-        if raw.dtype == np.bool_ or any(not np.isfinite(v) or v != int(v) or int(v) not in self._CONSUMES
-                                        for v in _array(raw, np.float64, "verbs").reshape(-1)):
+        if raw.dtype.kind not in "iuf" or (
+                not isinstance(verbs, np.ndarray) and any(isinstance(v, (bool, np.bool_)) for v in verbs)):
+            raise ValueError("verbs are PathVerb values")
+        flat = raw.reshape(-1)
+        if raw.dtype.kind == "f" and not bool(np.all(np.isfinite(flat) & (flat == np.floor(flat)))):
+            raise ValueError("verbs are PathVerb values")
+        if any(int(v) not in self._CONSUMES for v in flat):
             raise ValueError("verbs are PathVerb values")
         self.verbs = _array(raw, np.uint8, "verbs")
         if self.verbs.size and self.verbs[0] != fb.PathVerb.MoveTo:

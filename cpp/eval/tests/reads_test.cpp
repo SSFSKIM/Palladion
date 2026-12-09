@@ -684,12 +684,13 @@ TEST(ExprPaths, AMalformedPathIsRefusedByTheBuildAndByEvaluation) {
     s.t().root = s.frames(10);
     const E c = s.b.constant(0);
     s.expr_path(0, path_verbs(verbs), std::vector<E>(2 * points, c));
+    const std::vector<std::uint8_t> wire = s.wire();  // both builds borrow its resource bytes
     ir::Diagnostics by_build;
-    EXPECT_FALSE(ir::build_package(s.wire(), by_build)) << points;
+    EXPECT_FALSE(ir::build_package(wire, by_build)) << points;
     ASSERT_TRUE(by_build.contains("PACKAGE_INVALID")) << messages(by_build);
     // The same package past the validation stage's resource check: the evaluator's own.
     ir::Diagnostics d;
-    auto pb = ir::PackageBuild::from_wire(s.wire(), d);
+    auto pb = ir::PackageBuild::from_wire(wire, d);
     ASSERT_TRUE(pb && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) && ir::bake_stage(*pb, d) &&
                 ir::entity_stage(*pb, d))
         << messages(d);
@@ -809,6 +810,73 @@ TEST(ExprPaths, ACurveLostToANonFiniteHandleLosesOnlyItself) {
     for (const S::Vec2f* q : *in->points()) pts.emplace_back(q->x(), q->y());
     EXPECT_EQ(pts, (std::vector<std::pair<float, float>>{{0, 0}, {2, 0}, {3, 1}, {5, 0}, {6, 1}}));
   }
+}
+
+TEST(ExprPaths, AClosedSubpathThatLostACurveClosesToWhereItStarted) {
+  // MoveTo A, CubicTo (NaN handle) to B, then either LineTo C, Close, LineTo D, or
+  // Close at once. The closing edge goes to A, drawn as a line from where the pen is
+  // (the run starts at B, so a Close would draw C to B); after the Close the pen is at A.
+  for (bool close_at_once : {false, true}) {
+    Package s;
+    s.t().root = s.frames(4);
+    const E z = s.b.constant(0);
+    const E nan = z / z;
+    auto k = [&](double v) { return s.b.constant(v); };
+    std::vector<V> verbs{V::MoveTo, V::CubicTo};
+    std::vector<E> xy{z, z, nan, k(1), k(1), k(1), k(2), z};
+    if (!close_at_once) {
+      verbs.insert(verbs.end(), {V::LineTo, V::Close, V::LineTo});
+      xy.insert(xy.end(), {k(3), k(1), k(4), k(2)});
+    } else {
+      verbs.push_back(V::Close);
+    }
+    const auto p = expr_path(s, 0, verbs, xy);
+    s.base(p, P::StrokeWidth, constant({0.04}));
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const auto bytes = snapshot_of(*e, 0);
+    const auto* draws = root(bytes).overlay()->steps()->Get(0)->draws();
+    ASSERT_GT(draws->size(), 0u);
+    const std::vector<std::uint8_t> want_verbs =
+        close_at_once ? verbs_of({V::MoveTo, V::MoveTo, V::LineTo})
+                      : verbs_of({V::MoveTo, V::MoveTo, V::LineTo, V::LineTo, V::MoveTo, V::LineTo});
+    const std::vector<std::pair<float, float>> want_points =
+        close_at_once ? std::vector<std::pair<float, float>>{{0, 0}, {2, 0}, {0, 0}}
+                      : std::vector<std::pair<float, float>>{{0, 0}, {2, 0}, {3, 1}, {0, 0}, {0, 0}, {4, 2}};
+    for (std::uint32_t d = 0; d < draws->size(); ++d) {
+      const auto* in = draws->Get(d)->geometry_as_InlinePath();
+      ASSERT_TRUE(in);
+      EXPECT_EQ(std::vector<std::uint8_t>(in->verbs()->begin(), in->verbs()->end()), want_verbs) << close_at_once;
+      std::vector<std::pair<float, float>> pts;
+      for (const S::Vec2f* q : *in->points()) pts.emplace_back(q->x(), q->y());
+      EXPECT_EQ(pts, want_points) << close_at_once;
+    }
+  }
+}
+
+TEST(ExprPaths, AClosedPathWithEveryPointFiniteKeepsItsClose) {
+  // The writer's form for a path that loses nothing: verbs as authored, Close kept,
+  // a segment after the Close starting at the subpath's start.
+  Package s;
+  s.t().root = s.frames(4);
+  auto k = [&](double v) { return s.b.constant(v); };
+  const auto p = expr_path(s, 0, {V::MoveTo, V::QuadTo, V::LineTo, V::Close, V::LineTo},
+                           {k(0), k(0), k(1), k(1), k(2), k(0), k(1), k(-1), k(3), k(3)});
+  s.base(p, P::StrokeWidth, constant({0.04}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const auto bytes = snapshot_of(*e, 0);
+  const auto* in = root(bytes).overlay()->steps()->Get(0)->draws()->Get(0)->geometry_as_InlinePath();
+  ASSERT_TRUE(in);
+  EXPECT_EQ(std::vector<std::uint8_t>(in->verbs()->begin(), in->verbs()->end()),
+            verbs_of({V::MoveTo, V::QuadTo, V::LineTo, V::Close, V::MoveTo, V::LineTo}));
+  std::vector<std::pair<float, float>> pts;
+  for (const S::Vec2f* q : *in->points()) pts.emplace_back(q->x(), q->y());
+  EXPECT_EQ(pts, (std::vector<std::pair<float, float>>{{0, 0}, {1, 1}, {2, 0}, {1, -1}, {0, 0}, {3, 3}}));
 }
 
 }  // namespace
