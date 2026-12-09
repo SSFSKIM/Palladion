@@ -25,9 +25,9 @@ from palladion.theme import constants as C
 from palladion.timeline.animation import Change, _handles_only
 from palladion.timeline.composition import LaggedStart
 
-from .indication import at_start, child_key, key_copy
 from ._base import ManimGroup
 from ._direct import own_scale
+from .indication import at_start, child_key, key_copy
 from .recorded import Recorded
 
 

@@ -6,9 +6,21 @@ formula for the animation)."""
 
 from __future__ import annotations
 
+import math
+
+import numpy as np
 import pytest
 
+from palladion import (UP, Circumscribe, CyclicReplace, Flash, FocusOn, Indicate, Rotate, Rotating, SpinInFromNothing,
+                       Swap, Wiggle)
+from palladion.ir import schema_fb as fb
+from palladion.rate import smooth, there_and_back, wiggle
+from palladion.theme import constants as C
+from palladion.timeline import Scene, Sequential
+
 from . import golden
+
+P_TRANSLATION = fb.PropertyId.Translation
 
 CASES = golden.load("v5_owned")
 
@@ -19,16 +31,6 @@ def test_the_evaluated_package_equals_manim_at_every_frame(case, pld_ir, tmp_pat
 
 
 # -- a part of an equation: Manim's formula on the part's points, as the model evaluates them ----
-import math  # noqa: E402
-
-import numpy as np  # noqa: E402
-
-from palladion import (UP, Circumscribe, CyclicReplace, Flash, FocusOn, Indicate, Rotate, SpinInFromNothing,  # noqa: E402
-                       Swap, Wiggle)
-from palladion.rate import smooth, there_and_back, wiggle  # noqa: E402
-from palladion.theme import constants as C  # noqa: E402
-from palladion.timeline import Scene, Sequential  # noqa: E402
-
 FRAMES = range(0, 31)
 
 
@@ -49,7 +51,7 @@ def _equation():
     return MathTex("x", "+", "y").scale(1.5).rotate(0.4).shift(C.LEFT + 0.5 * C.DOWN)
 
 
-def _run(eq, *anims, keys=None):
+def _run(eq, *anims):
     from palladion.timeline.tests.test_animate_members import run
 
     return run([eq], [eq, *eq.declare_glyphs()], *anims)
@@ -170,7 +172,7 @@ def test_circumscribe_frames_a_part_by_its_box(fake) -> None:
     S = _part(r, eq[1], 0)
     for f in (0, 10, 29):
         np.testing.assert_allclose(r.pl.prop(frame.frame, P_TRANSLATION, f), _mid(S), rtol=0, atol=1e-9)
-        np.testing.assert_allclose(r.pl.prop(frame.frame, _fb.PropertyId.Scale, f),
+        np.testing.assert_allclose(r.pl.prop(frame.frame, fb.PropertyId.Scale, f),
                                    [*(S.max(axis=0) - S.min(axis=0) + 0.4)[:2], 1.0], rtol=0, atol=1e-9)
 
 
@@ -184,10 +186,6 @@ def test_a_reveal_of_a_part_stays_refused(fake) -> None:
     with pytest.raises(NotImplementedError, match="cannot be revealed by proportion"):
         s.to_wire()
 
-
-from palladion.ir import schema_fb as _fb  # noqa: E402
-
-P_TRANSLATION = _fb.PropertyId.Translation
 
 
 # -- where a member's map cannot be written in its owner's coordinates: refused ---------------
@@ -207,7 +205,7 @@ def _member_scene(make, *, owner=None, pose=None):
 
 
 @pytest.mark.parametrize("make", [lambda a, b, box: Rotate(a, 1.0, axis=UP),
-                                  lambda a, b, box: __import__("palladion").Rotating(a, 1.0, axis=C.RIGHT)],
+                                  lambda a, b, box: Rotating(a, 1.0, axis=C.RIGHT)],
                          ids=["Rotate", "Rotating"])
 def test_a_turn_of_a_member_out_of_the_plane_is_refused(make) -> None:
     with pytest.raises(NotImplementedError, match=r"turns <.*> out of the plane, drawn inside <Owned.*the compile "

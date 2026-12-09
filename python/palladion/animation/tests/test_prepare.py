@@ -8,9 +8,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from palladion import (DOWN, LEFT, UP, Blink, Broadcast, Circle, CyclicReplace, FadeIn, FadeOut, FadeToColor, GrowFromCenter,
-                       GrowFromEdge, GrowFromPoint, Indicate, Rotate, Rotating, ScaleInPlace, ShrinkToCenter,
-                       SpinInFromNothing, Square, Triangle, VGroup, Wiggle)
+from palladion import (DOWN, LEFT, UP, Blink, Broadcast, Circle, CyclicReplace, FadeIn, FadeOut, FadeToColor,
+                       GrowFromCenter, GrowFromEdge, GrowFromPoint, Indicate, Rotate, Rotating, ScaleInPlace,
+                       ShrinkToCenter, SpinInFromNothing, Square, Triangle, VGroup, Wiggle)
 from palladion.timeline import Scene, Sequential, Wait
 
 from . import golden

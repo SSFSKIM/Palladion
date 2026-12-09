@@ -47,10 +47,10 @@ from palladion.theme.default import current_theme
 from palladion.timeline.animation import Change, _handles_only
 from palladion.timeline.composition import AnimationGroup, Succession
 
-from .creation import Create, ShowPartial
-from .fading import FadeIn, FadeOut
 from . import _direct as D
 from ._base import HandOver, ManimAnimation, ManimGroup
+from .creation import Create, ShowPartial
+from .fading import FadeIn, FadeOut
 from .recorded import Recorded
 
 
@@ -150,7 +150,8 @@ class Indicate(Recorded):
         self.scale_factor, self.color = scale_factor, color
 
     def _record(self, target) -> None:
-        if not (isinstance(self.scale_factor, (int, float)) and self.scale_factor == 1):  # Manim's scale(1) moves nothing
+        # Manim's scale(1) moves nothing
+        if not (isinstance(self.scale_factor, (int, float)) and self.scale_factor == 1):
             D.own_scale(self.mobjects[0], "Indicate", "scales its target", grows=False)
             target.scale(self.scale_factor)
         target.set_color(self.color)
