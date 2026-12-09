@@ -56,7 +56,8 @@ from .style import STROKE_WIDTH_UNIT, _one_value, _paint_color
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
 
 # Manim's methods that change a collection's members or their order.
-FAMILY_METHODS = ("add", "insert", "remove", "add_to_back", "sort", "invert", "shuffle", "submobjects")
+FAMILY_METHODS = ("add", "insert", "remove", "add_to_back", "sort", "invert", "shuffle", "submobjects",
+                  "add_background_rectangle")
 ANIMATION_ARGS = ("run_time", "rate_func", "lag_ratio", "key")
 # A handle's own bookkeeping, which a view sets itself or shares as it is (every other attribute
 # has its handles rebound to the chain's views, `_Views._make`).
@@ -379,15 +380,15 @@ def _declares_on_demand(real) -> bool:
     return type(real)._resolve_for_view is not Mobject._resolve_for_view
 
 
-def _membership(real, name: str) -> Exception:
-    if name in ("add", "insert", "add_to_back"):
+def _membership(real, name: str, via: str = ".animate") -> Exception:
+    if name in ("add", "insert", "add_to_back", "add_background_rectangle"):
         how = "introduce the new member with `Add(x)` (at once) or `FadeIn(x)`, after adding it to the collection " \
               "before the timeline"
     elif name == "remove":
         how = "take it off screen with `Remove(x)` or `FadeOut(x)`"
     else:
         how = "set the order before the timeline names the collection"
-    return TypeError(f"`.animate.{name}(...)` on {real!r} changes its members, which is not a value that moves: {how}"
+    return TypeError(f"`{via}.{name}(...)` on {real!r} changes its members, which is not a value that moves: {how}"
                      " (a layout container animates its members' slots; a plain collection has none)")
 
 
@@ -812,6 +813,12 @@ class _View:
 
     def _set_members(self, members) -> None:
         raise _membership(self._real, _caller_name())
+
+    def add_background_rectangle(self, *args, **kwargs):
+        """Adds a member (the rectangle): refused on either kind of view before anything
+        is read (a typeset's would centre its real node on its ink)."""
+        raise _membership(self._real, "add_background_rectangle", ".animate" if self._vs.builder is not None
+                          else ".live")
 
     # A paint of the handle alone (`family=False`) on one whose members are declared on
     # demand: Manim's has no points of its own, so it declares first and the paint stays

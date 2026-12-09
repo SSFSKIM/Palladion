@@ -117,7 +117,7 @@ from palladion.expr import call_site
 from palladion.ir.schema_fb import ExprOp
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import add, affine_vector
-from palladion.mobject.handle import is_taken, settling, take_with
+from palladion.mobject.handle import _guard_edit, guard_family, is_taken, settling, take_with
 from palladion.mobject.membership import _PROBE, last_held, owner_of, register_owner
 from palladion.mobject.owner import LayoutOwner, Owner
 from palladion.mobject.style import apply_style
@@ -385,6 +385,7 @@ class SingleStringMathTex(Typeset):
 
     @submobjects.setter
     def submobjects(self, value) -> None:
+        _guard_edit(self, membership=True)  # an author's edit is refused before anything is declared
         value = list(value)
         self._assert_valid_submobjects(value)
         self._keeps_its_own(value)  # before anything is declared
@@ -459,25 +460,31 @@ class SingleStringMathTex(Typeset):
             with self._whole():
                 self.set_style(**vmobject.get_style(), family=family)
             return self
+        guard_family(self)
         self._resolve_for_view()
         vmobject._resolve_for_view()  # matched member by member: the source's glyphs are its members too
         return super().match_style(vmobject, family)
 
     # Operations on the members' order see the logical members (the kernel's own
-    # walks read the declared members only, so each declares first).
+    # walks read the declared members only, so each declares first). Each is an author's
+    # edit: refused on a taken equation before it declares (a refusal asks no provider).
     def arrange(self, *args, **kwargs):
+        guard_family(self)
         self._resolve_for_view()
         return super().arrange(*args, **kwargs)
 
     def arrange_in_grid(self, *args, **kwargs):
+        guard_family(self)
         self._resolve_for_view()
         return super().arrange_in_grid(*args, **kwargs)
 
     def space_out_submobjects(self, *args, **kwargs):
+        guard_family(self)
         self._resolve_for_view()
         return super().space_out_submobjects(*args, **kwargs)
 
     def insert(self, index: int, mobject) -> None:
+        _guard_edit(self, membership=True)
         self._assert_valid_submobjects([mobject])
         self._resolve_for_view()
         return super().insert(index, mobject)
@@ -493,6 +500,7 @@ class SingleStringMathTex(Typeset):
     def add_to_back(self, *mobjects):
         if not mobjects:  # Manim's: adding none changes nothing
             return self
+        _guard_edit(self, membership=True)
         self._assert_valid_submobjects(mobjects)
         self._resolve_for_view()
         return super().add_to_back(*mobjects)
@@ -505,14 +513,17 @@ class SingleStringMathTex(Typeset):
         return super().remove(*mobjects)
 
     def sort(self, *args, **kwargs):
+        _guard_edit(self, membership=True)
         self._resolve_for_view()
         return super().sort(*args, **kwargs)
 
     def shuffle(self, recursive: bool = False) -> None:
+        _guard_edit(self, membership=True)
         self._resolve_for_view()
         return super().shuffle(recursive)
 
     def invert(self, recursive: bool = False) -> None:
+        _guard_edit(self, membership=True)
         self._resolve_for_view()
         return super().invert(recursive)
 
@@ -778,6 +789,7 @@ class SingleStringMathTex(Typeset):
 
     def set_submobject_colors_by_gradient(self, *colors):
         if len(colors) > 1:
+            guard_family(self)
             self._resolve_for_view()  # Manim grades the colours across the glyphs
         return super().set_submobject_colors_by_gradient(*colors)
 
@@ -938,6 +950,7 @@ class MathTex(SingleStringMathTex):
         return next(i for i, p in enumerate(split_self) if p is part)
 
     def sort_alphabetically(self) -> None:
+        _guard_edit(self, membership=True)
         self._resolve_for_view()
         self._set_members(sorted(self._submobjects, key=lambda m: m.get_tex_string()))
 

@@ -3,6 +3,8 @@ timeline still finds the trackers it reads (AD6)."""
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pytest
 
@@ -102,3 +104,19 @@ def test_an_edit_of_a_parent_alone_checks_only_the_parent() -> None:
     assert a.get_fill_color() == RED
     with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
         a.set_fill(RED)
+
+
+@pytest.mark.parametrize("edit", [
+    lambda a, b: a.submobjects.append(b),
+    lambda a, b: a.submobjects.__setitem__(slice(None), [b]),
+    lambda a, b: setattr(a, "submobjects", [b]),
+    lambda a, b: a.add(b),
+], ids=["submobjects.append", "submobjects[:] =", "submobjects =", "add"])
+def test_a_refused_change_of_members_names_the_membership_remedy(edit) -> None:
+    a, b = square(), square(at=(2.0, 0.0))
+    taken(a)
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE") as e:
+        edit(a, b)
+    # `.animate` changes no members: the remedy is the membership one, not `mob.animate.append(...)`
+    assert "FadeIn(x)" in str(e.value) and not re.search(r"mob\.animate\.[a-z_]+\(", str(e.value))
+    assert a.submobjects == []

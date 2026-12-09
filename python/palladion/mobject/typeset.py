@@ -318,6 +318,9 @@ class Typeset(VectorFamily, Mobject):
             "the member first (VGroup(member, t))")
 
     def add_background_rectangle(self, color=None, opacity: float = 0.75, **kwargs):
+        from .handle import _guard_edit
+
+        _guard_edit(self, membership=True)  # an edit of its members: refused before the frame is read
         # Sized off the extent: refused off a quarter turn, as a read of it is, before the
         # glyphs are asked (their corners stick out past the outlines as the box's do).
         self._refuse_turned(self._typeset_frame().M)

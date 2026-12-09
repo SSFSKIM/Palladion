@@ -439,3 +439,16 @@ def test_a_half_turned_labels_font_size_needs_no_provider() -> None:
 def test_adding_no_member_at_the_back_of_typeset_is_manims_no_op() -> None:
     t = Text("A")
     assert t.add_to_back() is t and t.submobjects == []
+
+
+@pytest.mark.parametrize("view", ["animate", "live"])
+def test_a_background_rectangle_through_a_view_is_refused_before_it_reads_the_node(boxes, view) -> None:
+    from palladion.geometry import Square
+
+    for t in (MathTex("a+b"), Text("label"), Square()):
+        node_before = t.node.translation, t.__dict__.get("_correction", "unset")
+        with pytest.raises(TypeError, match=rf"\.{view}\.add_background_rectangle.*before the timeline"):
+            getattr(t, view).add_background_rectangle()
+        # the view centred nothing on the real node, and recorded nothing on the handle
+        assert (t.node.translation, t.__dict__.get("_correction", "unset")) == node_before
+        assert t.get_family() == [t] and not hasattr(t, "background_rectangle")

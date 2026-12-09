@@ -180,7 +180,7 @@ class Mobject(Placement, StyleMixin):
         and a change the owner refuses leaves the members as they were. Once the timeline
         has taken the handle, its members are the timeline's too (the hand-over settles
         them, as the SDK's own)."""
-        _guard_edit(self)
+        _guard_edit(self, membership=True)
         if _EMITTING[0]:
             raise RuntimeError(f"internal: the members of {self!r} changed while the timeline's clips were being "
                                "written; members (an equation's glyphs) are declared before emission starts, at "
@@ -563,9 +563,12 @@ def take_with(owner, *handles) -> None:
         take(handles, item)
 
 
-def _guard_edit(handle) -> None:
+def _guard_edit(handle, *, membership: bool = False) -> None:
     """Raises BASE_EDIT_AFTER_TIMELINE when an author edits the base of a handle the
-    timeline has taken: the edit would change the object from the first frame."""
+    timeline has taken: the edit would change the object from the first frame. A change
+    of its members (`membership`, or a method of `FAMILY_METHODS`), however the author
+    wrote it (`submobjects.append`, ...), names the membership remedy: `.animate` does
+    not change members."""
     item = handle.__dict__.get("_taken_by")
     if item is None or _QUIET[0]:
         return
@@ -577,7 +580,7 @@ def _guard_edit(handle) -> None:
     file, line = call_site()
     method = _authored_method()
     where = f" at {item.site[0]}:{item.site[1]}" if item.site[1] > 0 else ""
-    if method in FAMILY_METHODS or method in ("set_members", "members_changed"):
+    if membership or method in FAMILY_METHODS or method in ("set_members", "members_changed"):
         how = ("change its members before the timeline names it; to bring a member on screen at a point of the "
                "timeline, add it to the collection before then and introduce it there with `Add(x)` or `FadeIn(x)`")
     else:
