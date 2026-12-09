@@ -287,8 +287,7 @@ def _op(row):
 DEFERRED = {("Mobject", "set_sheen"): "C2", ("Mobject", "set_cap_style"): "V1",
             ("class:Vector", "coordinate_label"): "V6", ("class:Brace", "get_text"): "V6",
             # `.animate` refuses these, naming V5's animation (owners.ROW_CHILD)
-            ("animate", "apply_function"): "V5", ("animate", "apply_complex_function"): "V5",
-            ("animate", "put_start_and_end_on"): "V5", ("animate", "set_angle"): "V5"}
+            ("animate", "apply_function"): "V5", ("animate", "apply_complex_function"): "V5"}
 
 
 def _param(r):

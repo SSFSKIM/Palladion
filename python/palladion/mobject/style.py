@@ -121,7 +121,7 @@ class StyleMixin:
     def _get_paint(self, name: str):
         if self._material():
             if name == "fill_color":
-                base, authored = tuple(self.node.base_color), self._style.get("material_color")
+                base, authored = tuple(self.node.base("base_color")), self._style.get("material_color")
                 # The colour set, while the node holds what it was set to; else the node's,
                 # as the 8-bit colour it was made from when that decodes to it exactly.
                 if authored is not None and srgb_to_linear(authored) == base:
@@ -129,11 +129,11 @@ class StyleMixin:
                 c = linear_to_srgb(base)
                 return Color(c.hex) if srgb_to_linear(Color(c.hex)) == base else c
             if name == "fill_opacity":
-                return self.node.opacity
+                return self.node.base("opacity")
             return self._style[name]
         if not self._paints():
             return self._style[name]
-        v = getattr(self.node, name)
+        v = self.node.base(name)  # the base, whatever clips the compile has written
         if name == "stroke_width":
             return v / STROKE_WIDTH_UNIT if isinstance(v, float) else v * (1 / STROKE_WIDTH_UNIT)
         if name.endswith("color"):
@@ -326,7 +326,7 @@ class StyleMixin:
     @property
     def z_index(self):
         """The node's (what the package draws at); a collection's own, which has no node."""
-        return self._z_index if self.node is None else self.node.z_index
+        return self._z_index if self.node is None else self.node.base("z_index")
 
     @z_index.setter
     def z_index(self, value) -> None:

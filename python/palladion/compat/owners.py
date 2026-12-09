@@ -116,9 +116,7 @@ ROW_CHILD = {
     # `.animate`'s rows that M3's lowering does not build (review of M3, 2026-12-07).
     ("animate", "apply_function"): ("V5", "a pointwise map under `.animate` is a warp (AD8), V5's"),
     ("animate", "apply_complex_function"): ("V5", "a pointwise map under `.animate` is a warp (AD8), V5's"),
-    ("animate", "put_start_and_end_on"): ("V5", "it reads a path's start and end points at the start, which the "
-                                                "engine does not capture: V5's animation of a line's ends"),
-    ("animate", "set_angle"): ("V4", "a method of Line, V4's"),
+    ("animate", "set_angle"): ("V5", "a line's angle under `.animate`, V5's animation of a line's ends"),
     ("animate", "set_color_by_tex"): ("V6", "a method of MathTex's parts, V6's"),
     ("animate", "set_opacity_by_tex"): ("V6", "a method of MathTex's parts, V6's"),
     ("animate", "set_stroke_width"): ("C2+C5", "the method's own row is C2+C5's (OpenGL's stroke)"),
