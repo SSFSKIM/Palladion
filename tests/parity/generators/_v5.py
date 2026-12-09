@@ -5,11 +5,14 @@ A case is a program of `tests/parity/programs.py` that builds the subjects and t
 animation named by `play`, then a run of it as `Scene.play` runs one, at `fps` for
 `frames` frames (a whole number): `add_mobjects_from_animations` (a play adds what it
 animates and is not on the scene, unless the animation introduces it itself),
-`_setup_scene`, `begin()`, `interpolate(k / frames)` for frame k = 0 .. frames - 1, then
-`finish()` and `clean_up_from_scene` (frame `frames`, the next play's first, shows the
-end state). The golden holds:
+`_setup_scene`, `begin()`, `interpolate(k / frames)` for frame k = 0 .. frames - 1, each
+followed by the scene's updaters (`update_mobjects`, as `Scene.update_to_time` runs
+them), then `finish()`, `clean_up_from_scene` and the updaters once more (frame
+`frames`, the next play's first, shows the end state). The golden holds:
 
-- `steps`, `play`, `fps`, `frames`, and `add`: the names put on the scene before the play;
+- `steps`, `play` (a name, or a list of names played together, the first the one whose
+  run time, rate function and lag ratio are recorded), `fps`, `frames`, and `add`: the
+  names put on the scene before the play;
 - `run_time`, `rate_func` (the function's name) and `lag_ratio`, as the constructed
   animation has them (Manim's defaults as executed, AD5), with `introducer` and `remover`;
 - `watch`: the names recorded, and `members`, how many family members with points each
@@ -73,7 +76,11 @@ def style_of(m) -> list:
 def record(name: str, steps: list, play: str, watch: list, frames: int, *, add=(), extra=None) -> dict:
     """Runs one case (the module's docstring) and returns its golden."""
     objs = run_program(steps, Namespace(**(extra or {})), manim.ManimColor, lambda step, v: None)
-    anim = manim.animation.animation.prepare_animation(objs[play])  # a `.animate` chain is built, as `play` builds it
+    # `play` names one animation, or several played together as `Scene.play(a, b)` plays
+    # them (the first is the one recorded as the case's); a `.animate` chain is built, as
+    # `play` builds it
+    anims = [manim.animation.animation.prepare_animation(objs[n]) for n in ([play] if isinstance(play, str) else play)]
+    anim = anims[0]
     scene = manim.Scene()
     for n in add:
         scene.add(objs[n])
@@ -90,9 +97,10 @@ def record(name: str, steps: list, play: str, watch: list, frames: int, *, add=(
         return [id(u) in family for u in units]
 
     before = present()
-    scene.add_mobjects_from_animations([anim])
-    anim._setup_scene(scene)
-    anim.begin()
+    scene.add_mobjects_from_animations(anims)
+    for a in anims:
+        a._setup_scene(scene)
+        a.begin()
     during = present()
     points: list[list] = [[] for _ in units]
     style = []
@@ -102,11 +110,17 @@ def record(name: str, steps: list, play: str, watch: list, frames: int, *, add=(
             points[i].append(np.array(u.points, dtype=float).reshape(-1, 3))
         style.append([style_of(u) for u in units])
 
-    for t in times:
-        anim.interpolate(t / anim.run_time)
+    last = 0.0
+    for t in times:  # Scene.update_to_time: the animations, then the scene's updaters
+        for a in anims:
+            a.interpolate(t / a.run_time)
+        scene.update_mobjects(t - last)
+        last = t
         sample()
-    anim.finish()
-    anim.clean_up_from_scene(scene)
+    for a in anims:
+        a.finish()
+        a.clean_up_from_scene(scene)
+    scene.update_mobjects(0)
     sample()
     after = present()
 

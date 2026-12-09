@@ -35,7 +35,7 @@ from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.mobject import STROKE_WIDTH_UNIT
 from palladion.theme.colors import Color
-from palladion.timeline import Scene, Sequential, Wait
+from palladion.timeline import Parallel, Scene, Sequential, Wait
 
 PARITY = Path(__file__).resolve().parents[4] / "tests" / "parity"
 _spec = importlib.util.spec_from_file_location("parity_programs", PARITY / "programs.py")
@@ -56,10 +56,33 @@ def decode(v) -> np.ndarray:
     return np.frombuffer(base64.b64decode(v["f64le"]), "<f8").reshape(v["shape"])
 
 
+def _subpaths(segments, at=(0.0, 0.0, 0.0)):
+    """Straight subpaths apart, their node placed at `at` (the generator's `subpaths`
+    moves Manim's points by it)."""
+    path = palladion.VMobject()
+    for a, b in segments:
+        path.start_new_path(a)
+        path.add_line_to(b)
+    path.node.translation = tuple(float(c) for c in at)
+    return path
+
+
+def _follower(tracker):
+    """A dot whose position follows `tracker` (the generator's `follower` sets it from an
+    updater every frame)."""
+    return palladion.Dot().move_to((tracker.value, 1.0, 0.0))
+
+
+# Constructors a generator passes to Manim's side as `extra`, by the same name.
+EXTRA = {"Subpaths": _subpaths, "Follower": _follower}
+
+
 class Namespace:
-    """Palladion's vocabulary, and `rate_<name>()` giving a rate function by reference."""
+    """Palladion's vocabulary, `EXTRA`, and `rate_<name>()` giving a rate function by reference."""
 
     def __getattr__(self, name):
+        if name in EXTRA:
+            return EXTRA[name]
         if name.startswith("rate_") and hasattr(R, name[5:]):
             f = getattr(R, name[5:])
             return lambda: f
@@ -152,7 +175,8 @@ def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL) -> tuple:
     """Compares `case` (the module's docstring) and returns the evaluation and the keys
     of the recorded members' nodes, for what a test asserts beyond the golden."""
     objs = PROGRAMS.run(case["steps"], Namespace(), Color, lambda step, v: None)
-    anim = objs[case["play"]]
+    names = [case["play"]] if isinstance(case["play"], str) else case["play"]
+    anim = objs[names[0]]  # several played together are a Parallel (Manim's `play(a, b)`)
     fps, frames = case["fps"], case["frames"]
     assert anim.run_time == case["run_time"], f"run time {anim.run_time}, Manim's {case['run_time']}"
     assert anim.rate_func.__name__ == case["rate_func"], f"rate {anim.rate_func.__name__}, Manim's {case['rate_func']}"
@@ -168,7 +192,8 @@ def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL) -> tuple:
     scene = Scene(fps=fps)
     scene.add(*[objs[n] for n in case["add"]])
     anim.key = "play"
-    scene.timeline = Sequential(Wait(1 / fps), anim, Wait(1 / fps))
+    played = anim if len(names) == 1 else Parallel(*[objs[n] for n in names])
+    scene.timeline = Sequential(Wait(1 / fps), played, Wait(1 / fps))
     ev = Evaluated(pld_ir, scene, tmp)
     assert ev.spans["play"] == (1, 1 + frames), ev.spans
     style = decode(case["style"])

@@ -5,8 +5,8 @@ the kernel module `palladion/mobject/proportion.py` (V5's patch to V3's package)
 A point at a proportion of a path that is an expression (C3 V5, M1; AD6): Manim's
 `VMobject.point_from_proportion` (Manim CE 0.20.1, MIT; licences beside this file) as a
 choice over the curves by their length table, each curve's Bezier at the expression
-residue, every number computed with Manim's operations in Manim's order. A proportion
-outside [0, 1] holds the nearer end (Manim raises there).
+residue, every number computed with Manim's operations in Manim's order. An expression
+proportion outside [0, 1] holds the nearer end (Manim raises there).
 """
 
 from __future__ import annotations
@@ -62,17 +62,19 @@ def _sum4(w0, p0, w1, p1, w2, p2, w3, p3):
 
 def point_at(curves: np.ndarray, alpha, lengths=None) -> tuple:
     """The point at proportion `alpha` (an expression) of the path whose control points are
-    `curves` (numbers, n x 3, four per cubic), with the curves' `lengths` (numbers, or
-    expressions of the instant; Manim's table of `curves` by default): three expressions.
+    `curves` (numbers, n x 3, four per cubic, as Manim stores them: points after the last
+    complete cubic, a new path's start, belong to no curve), with the curves' `lengths`
+    (numbers, or expressions of the instant; Manim's table of `curves` by default):
+    three expressions.
 
     Manim's walk, as selects: the target is `alpha` times the total; curve n is taken
     where the target is at most the cumulative length through it and no earlier curve
     was, at the residue `(target - before) / length` (0 for a curve of no length); at
-    `alpha == 1` the path's last point. A proportion outside [0, 1] is held at the
-    nearer end (Manim raises there)."""
+    `alpha == 1` the last point stored (a trailing start included). A proportion outside
+    [0, 1] is held at the nearer end, where Manim raises."""
     curves = np.asarray(curves, dtype=float)
-    if not len(curves) or len(curves) % 4:
-        raise ValueError("point_at: control points of cubic curves, four per curve")
+    if len(curves) < 4:
+        raise ValueError("point_at: a path of no complete cubic curve has no proportion (Manim's walk finds none)")
     if lengths is None:
         lengths = curve_lengths(curves)
     alpha = X.minimum(X.maximum(alpha, 0.0), 1.0)

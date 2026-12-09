@@ -5,7 +5,8 @@ the golden's fields are `_v5.py`'s).
 
 `MoveAlongPath` reads the path as it is at each frame: the cases with a group play the
 animation that moves the path first, so Manim's subject reads the path of the same
-frame (a group interpolates its members in order).
+frame (a group interpolates its members in order). The runner runs the scene's updaters
+after each frame's interpolation, as `Scene.play` does.
 """
 
 from __future__ import annotations
@@ -18,7 +19,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import numpy as np  # noqa: E402
 
+import manim  # noqa: E402
 from _v5 import generate  # noqa: E402
+
+
+def subpaths(segments, at=(0.0, 0.0, 0.0)):
+    """A path of straight subpaths apart, moved by `at` (Palladion's counterpart,
+    `golden.EXTRA`, puts `at` on the path's node: a base placement, not its points)."""
+    path = manim.VMobject()
+    for a, b in segments:
+        path.start_new_path(np.array(a, dtype=float))
+        path.add_line_to(np.array(b, dtype=float))
+    return path.shift(np.array(at, dtype=float))
+
 
 RING = [[math.cos(t) * 1.3 + 0.2, math.sin(t) * 0.8 - 0.1, 0.0] for t in np.linspace(0, 2 * math.pi, 9)]
 RING[-1] = RING[0]
@@ -34,6 +47,24 @@ ARC = [["new", "arc", "Arc", {"radius": 1.5, "start_angle": 0.3, "angle": 2.5}],
 PAIR = [["new", "a", "Square", {"side_length": 0.6}], ["do", "a", "shift", [[-2.0, 0.5, 0.0]]],
         ["new", "b", "Circle", {"radius": 0.3}], ["do", "b", "shift", [[-1.0, -0.5, 0.0]]],
         ["new", "g", "VGroup", "$a", "$b"]]
+
+# Two subpaths apart of exactly equal lengths (horizontal, one x range): proportion 1/2 is
+# exactly their boundary, and Manim's walk takes the first (its end, not the second's start).
+LEVEL = [[[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0]], [[-1.0, 1.0, 0.0], [1.0, 1.0, 0.0]]]
+# Two subpaths apart whose boundary Manim's table puts on the second's side at proportion
+# 1/2 only once the points are moved by AT: the table of the points before the move puts
+# it on the first's (a search over composed segments found them).
+SKEW = [[[-0.01, -0.62, 0.0], [1.11, 0.87, 0.0]], [[0.43, 0.32, 0.0], [1.55, 1.81, 0.0]]]
+AT = [0.23, -0.91, 0.0]
+
+
+def follower(tracker):
+    """A dot whose updater sets its position outright from `tracker` every frame
+    (Palladion's counterpart, `golden.EXTRA`: a position that follows the tracker)."""
+    d = manim.Dot()
+    d.add_updater(lambda m: m.move_to(np.array([tracker.get_value(), 1.0, 0.0])))
+    return d
+
 
 CASES = [
     dict(name="A dot along a line by the defaults", frames=30, play="m", watch=["dot"], add=["dot", "line"],
@@ -65,6 +96,23 @@ CASES = [
              ["let", "chain", "chain", "shift", [[0.0, 0.5, 0.0]]],
              ["new", "m", "MoveAlongPath", "$dot", "$corners"],
              ["new", "grp", "AnimationGroup", "$chain", "$m"]]),
+    # Linear over 60 frames lands on proportion 1/2 at frame 30.
+    dict(name="Along subpaths apart on the scene, not moved, linear, landing on their boundary", frames=60,
+         play="m", watch=["dot"], add=["dot", "apart"], extra={"Subpaths": subpaths}, steps=DOT + [
+             ["new", "apart", "Subpaths", LEVEL], ["new", "lin", "rate_linear"],
+             ["new", "m", "MoveAlongPath", "$dot", "$apart", {"run_time": 2, "rate_func": "$lin"}]]),
+    dict(name="Along subpaths apart whose node carries a base placement, landing on their boundary", frames=60,
+         play="m", watch=["dot"], add=["dot", "apart"], extra={"Subpaths": subpaths}, steps=DOT + [
+             ["new", "apart", "Subpaths", SKEW, {"at": AT}], ["new", "lin", "rate_linear"],
+             ["new", "m", "MoveAlongPath", "$dot", "$apart", {"run_time": 2, "rate_func": "$lin"}]]),
+    # Played together (`play(m, chain)`, not a group, which would suspend the dot's
+    # updater): Manim runs the dot's updater after the interpolations every frame, so the
+    # dot stays where the changing tracker puts it, and the move is overwritten.
+    dict(name="A dot whose position follows a tracker the timeline changes", frames=30, play=["m", "chain"],
+         watch=["fol"], add=["fol", "line"], extra={"Follower": follower}, steps=LINE + [
+             ["new", "tr", "ValueTracker", -1.0], ["new", "fol", "Follower", "$tr"],
+             ["let", "chain", "tr", "animate", []], ["let", "chain", "chain", "set_value", [1.5]],
+             ["new", "m", "MoveAlongPath", "$fol", "$line"]]),
 ]
 
 if __name__ == "__main__":
