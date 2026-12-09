@@ -27,19 +27,33 @@ from ._base import HandOver
 
 
 class Recorded(HandOver, Animation):
-    """`self.target` is the subject's `.animate` chain: the subclass calls Manim's
-    methods on it once, in its constructor."""
+    """`self.target` is the subject's `.animate` chain, made afresh at each hand-over
+    (`_set_up`), where the subclass records Manim's methods on it (`_record`): the
+    members it reaches are the family's as it stands then, never as it stood at the
+    author's line. A constructor only checks that its subjects are handles and keeps its
+    arguments."""
 
     def __init__(self, mobject, *, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0, key: str | None = None,
                  backwards: bool = False):
         super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
         self.backwards = backwards
+
+    def _record(self, target) -> None:
+        """Manim's edits of its target, called on the chain `target`."""
+
+    def _chain_lag(self) -> float:
+        """The lag the chain orders the drawn members by: this animation's."""
+        return self.lag_ratio
+
+    def _set_up(self):
         # The chain is this animation's own description of its change, never an item of
         # the timeline. Its lag is given before its first method, where the chain orders
-        # the drawn members (and is not changed after); its rate function is this
-        # animation's, set when the changes are asked (`changes`).
-        self.target = mobject.animate(lag_ratio=lag_ratio)
+        # the drawn members; its rate function is this animation's, set when the changes
+        # are asked (`changes`).
+        self.target = self.mobjects[0].animate(lag_ratio=self._chain_lag())
         self.target.site = self.site
+        self._record(self.target)
+        return None
 
     def _shape(self, t):
         """The progress the recorded edits see at the rate function's argument `t`."""
@@ -47,6 +61,7 @@ class Recorded(HandOver, Animation):
         return 1.0 - r if self.backwards else r
 
     def changes(self) -> list[Change]:
+        self._ready()
         chain = self.target
         if chain._layout_calls:
             raise NotImplementedError(f"{type(self).__name__} of {self.mobjects[0]!r} would pose a layout container "
@@ -56,11 +71,16 @@ class Recorded(HandOver, Animation):
         return chain.changes()
 
     def _handles(self) -> list:
-        return self.target._handles()
+        """The subject and the handles among the arguments the edits read (a mobject as a
+        point): named when the item joins the timeline, before any chain exists."""
+        return [self.mobjects[0], *self._read_handles()]
+
+    def _read_handles(self) -> list:
+        return []
 
     def _copy_tree(self, made: dict):
         new = super()._copy_tree(made)
-        new.target = self.target._copy_tree({})
+        new.__dict__.pop("target", None)  # recorded at the copy's own hand-over
         return new
 
 

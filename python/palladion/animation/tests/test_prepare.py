@@ -1,13 +1,16 @@
-"""What this task's direct forms set up at the hand-over (`_prepare`), against
-evaluation of the built package (`golden.py`): the family as it stands when the
-timeline is handed over, never as it stood when the animation was written."""
+"""What the animations set up at the hand-over (`_prepare`: a direct form's family,
+pivot and stagger; a recorded form's chain), against evaluation of the built package
+(`golden.py`): the family as it stands when the timeline is handed over, never as it
+stood when the animation was written."""
 
 from __future__ import annotations
 
 import numpy as np
 import pytest
 
-from palladion import UP, Circle, CyclicReplace, Rotate, SpinInFromNothing, Square, Triangle, VGroup
+from palladion import (DOWN, LEFT, UP, Blink, Circle, CyclicReplace, FadeIn, FadeOut, FadeToColor, GrowFromCenter,
+                       GrowFromEdge, GrowFromPoint, Indicate, Rotate, Rotating, ScaleInPlace, ShrinkToCenter,
+                       SpinInFromNothing, Square, Triangle, VGroup)
 from palladion.timeline import Scene, Sequential, Wait
 
 from . import golden
@@ -27,7 +30,26 @@ def _cycle(g, c):
     return CyclicReplace(g, c, lag_ratio=0.5, run_time=0.5), [g, c]
 
 
-@pytest.mark.parametrize("make", [_spin, _tilt, _cycle], ids=["SpinInFromNothing", "Rotate off OUT", "CyclicReplace"])
+# The recorded forms (`recorded.py`), each where a member changes what the chain does: the
+# about-point of a scale or turn (the group's centre), the stagger of a lag, the paint.
+RECORDED = {
+    "FadeToColor": lambda g, c: (FadeToColor(g, "#FFFF00", lag_ratio=0.5, run_time=0.5), [g, c]),
+    "ScaleInPlace": lambda g, c: (ScaleInPlace(g, 1.5, lag_ratio=0.5, run_time=0.5), [g, c]),
+    "ShrinkToCenter": lambda g, c: (ShrinkToCenter(g, run_time=0.5), [g, c]),
+    "FadeIn": lambda g, c: (FadeIn(g, shift=UP, scale=0.5, lag_ratio=0.5, run_time=0.5), [c]),
+    "FadeOut": lambda g, c: (FadeOut(g, target_position=c, scale=2.0, run_time=0.5), [g, c]),
+    "Rotate": lambda g, c: (Rotate(g, 1.0, lag_ratio=0.5, run_time=0.5), [g, c]),
+    "Rotating": lambda g, c: (Rotating(g, 1.0, about_edge=DOWN, run_time=0.5), [g, c]),
+    "Indicate": lambda g, c: (Indicate(g, lag_ratio=0.5, run_time=0.5), [g, c]),
+    "GrowFromPoint": lambda g, c: (GrowFromPoint(g, c, point_color="#FF0000", run_time=0.5), [c]),
+    "GrowFromCenter": lambda g, c: (GrowFromCenter(g, lag_ratio=0.5, run_time=0.5), [c]),
+    "GrowFromEdge": lambda g, c: (GrowFromEdge(g, LEFT, run_time=0.5), [c]),
+    "Blink": lambda g, c: (Blink(g, time_on=0.2, time_off=0.2), [g, c]),
+}
+
+
+@pytest.mark.parametrize("make", [_spin, _tilt, _cycle, *RECORDED.values()],
+                         ids=["SpinInFromNothing", "Rotate off OUT", "CyclicReplace", *RECORDED])
 def test_a_member_added_after_the_animation_is_written_is_in_its_pivot_and_its_stagger(make, pld_ir, tmp_path) -> None:
     def evaluated(late: bool):
         a, b = Square(1.0).shift((-2.0, 0.5, 0.0)), Triangle().shift((1.5, -1.0, 0.0))
@@ -43,10 +65,14 @@ def test_a_member_added_after_the_animation_is_written_is_in_its_pivot_and_its_s
         return golden.Evaluated(pld_ir, scene, tmp_path, "late" if late else "early")
 
     late, early = evaluated(True), evaluated(False)
-    for frame in range(1, 17):
+    assert len(late.frames) == len(early.frames)
+    for frame in range(len(early.frames)):
         for key in ("a", "b", "c"):
             np.testing.assert_allclose(late.points(key, frame), early.points(key, frame), rtol=0, atol=golden.TOL,
                                        err_msg=f"{key}, frame {frame}")
+            np.testing.assert_allclose(late.style(key, frame), early.style(key, frame), rtol=0, atol=golden.TOL,
+                                       err_msg=f"{key}, frame {frame}: paint")
+            assert late.visible(key, frame) == early.visible(key, frame), f"{key}, frame {frame}: on screen"
 
 
 def test_a_spin_of_an_arrow_refuses_where_its_own_scale_is_not_a_scale_of_its_points() -> None:

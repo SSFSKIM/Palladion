@@ -40,19 +40,18 @@ class GrowFromPoint(Recorded):
     def introduces(self):
         return self.mobjects
 
-    def _handles(self) -> list:
+    def _read_handles(self) -> list:
         from palladion.mobject.handle import Mobject
 
-        return [self.mobjects[0]] + ([self.point] if isinstance(self.point, Mobject) else [])
+        return [self.point] if isinstance(self.point, Mobject) else []
+
+    def _record(self, target) -> None:
+        self._start(target)
+        if self.point_color is not None:
+            target.set_color(self.point_color)
 
     def _set_up(self) -> dict:
-        """At the hand-over: the start's edits on a fresh chain (they walk the family and
-        set up captured reads), so each hand-over records its own."""
-        self.target = self.mobjects[0].animate(lag_ratio=self.lag_ratio)
-        self.target.site = self.site
-        self._start(self.target)
-        if self.point_color is not None:
-            self.target.set_color(self.point_color)
+        super()._set_up()
         return self._more()
 
     def _start(self, target) -> None:
@@ -64,11 +63,6 @@ class GrowFromPoint(Recorded):
     def _more(self) -> dict:
         """What a subclass sets up beside the chain."""
         return {}
-
-    def changes(self) -> list[Change]:
-        self._ready()
-        return super().changes()
-
 
 class GrowFromCenter(GrowFromPoint):
     """Puts `mobject` on screen and grows it from its centre."""

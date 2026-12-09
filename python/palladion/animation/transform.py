@@ -34,7 +34,9 @@ class FadeToColor(Recorded):
                  key: str | None = None):
         super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
         self.color = color
-        self.target.set_color(color)
+
+    def _record(self, target) -> None:
+        target.set_color(self.color)
 
 
 class ScaleInPlace(Recorded):
@@ -44,7 +46,9 @@ class ScaleInPlace(Recorded):
                  key: str | None = None):
         super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
         self.scale_factor = scale_factor
-        self.target.scale(scale_factor)
+
+    def _record(self, target) -> None:
+        target.scale(self.scale_factor)
 
 
 class ShrinkToCenter(ScaleInPlace):

@@ -37,10 +37,13 @@ class _Restore(Recorded):
     def __init__(self, copy, focal_point, initial_width: float, final_opacity: float, fill: bool, remover: bool):
         super().__init__(copy)
         self.focal_point, self.initial_width, self.remover = focal_point, initial_width, remover
-        if fill:
-            self.target.set_opacity(final_opacity)
+        self.final_opacity, self.fill = final_opacity, fill
+
+    def _record(self, target) -> None:
+        if self.fill:
+            target.set_opacity(self.final_opacity)
         else:
-            self.target.set_stroke(opacity=final_opacity)
+            target.set_stroke(opacity=self.final_opacity)
 
     def introduces(self):
         return self.mobjects
@@ -49,6 +52,7 @@ class _Restore(Recorded):
         return self.mobjects if self.remover else ()
 
     def _set_up(self) -> tuple:
+        super()._set_up()
         v = at_start(self.mobjects[0])
         return v.get_center(), v.width
 

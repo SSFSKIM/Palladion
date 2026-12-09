@@ -166,9 +166,11 @@ class Indicate(Recorded):
                  run_time=1.0, lag_ratio: float = 0.0, key: str | None = None):
         super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
         self.scale_factor, self.color = scale_factor, color
-        if not (isinstance(scale_factor, (int, float)) and scale_factor == 1):  # Manim's scale(1) moves nothing
-            self.target.scale(scale_factor)
-        self.target.set_color(color)
+
+    def _record(self, target) -> None:
+        if not (isinstance(self.scale_factor, (int, float)) and self.scale_factor == 1):  # Manim's scale(1) moves nothing
+            target.scale(self.scale_factor)
+        target.set_color(self.color)
 
 
 # -- the passing flashes ---------------------------------------------------------------------
@@ -467,7 +469,9 @@ class _SetOpacity(Recorded):
     def __init__(self, mobject, opacity: float, run_time, key: str | None = None):
         super().__init__(mobject, run_time=run_time, key=key)
         self.opacity = opacity
-        self.target.set_opacity(opacity)
+
+    def _record(self, target) -> None:
+        target.set_opacity(self.opacity)
 
     def _shape(self, t):
         return 1.0

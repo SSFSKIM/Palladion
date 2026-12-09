@@ -48,17 +48,26 @@ class _Fade(Recorded):
         self.fade_in = fade_in
         self.point_target = shift is None and target_position is not None
         self.shift_vector, self.target_position, self.scale_factor = shift, target_position, scale
-        # The faded end, as Manim's `_create_faded_mobject` builds it: shifted, then scaled.
+
+    def _record(self, target) -> None:
+        """The faded end, as Manim's `_create_faded_mobject` builds it: shifted, then scaled."""
         if self.point_target:
-            self.target.move_to(target_position)
-        elif shift is not None:
-            self.target.shift(_times(shift, -1.0) if fade_in else shift)
-        if not _is_one(scale):
-            self.target.scale(scale)
+            target.move_to(self.target_position)
+        elif self.shift_vector is not None:
+            target.shift(_times(self.shift_vector, -1.0) if self.fade_in else self.shift_vector)
+        if not _is_one(self.scale_factor):
+            target.scale(self.scale_factor)
+
+    def _read_handles(self) -> list:
+        from palladion.mobject.handle import Mobject
+
+        return [self.target_position] if self.point_target and isinstance(self.target_position, Mobject) else []
 
     def _set_up(self):
-        """At the hand-over: under a lag the drawn members fade one after another, so the
-        family is asked for them here (an equation declares its glyphs)."""
+        """At the hand-over: the chain, and under a lag the drawn members, which fade one
+        after another, so the family is asked for them here (an equation declares its
+        glyphs)."""
+        super()._set_up()
         return self.mobjects[0].family_members_with_points() if self.lag_ratio else None
 
     def _faded(self) -> list[tuple]:

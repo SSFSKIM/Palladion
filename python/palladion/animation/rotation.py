@@ -34,9 +34,7 @@ class _Turn(Recorded):
 
     def __init__(self, mobject, angle, axis, about_point, edge, *, run_time, rate_func, lag_ratio, key,
                  staggered: bool):
-        super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio if staggered else 0.0,
-                         key=key)
-        self.lag_ratio = lag_ratio
+        super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
         self.staggered = staggered
         self.angle, self.axis, self.about_point = angle, axis, about_point
         self._edge = edge
@@ -47,14 +45,19 @@ class _Turn(Recorded):
         # the turn is written directly (`changes`).
         self._axis = a / np.linalg.norm(a) if abs(a[0]) > _TOL or abs(a[1]) > _TOL else None
 
+    def _chain_lag(self) -> float:
+        return self.lag_ratio if self.staggered else 0.0
+
+    def _record(self, target) -> None:
+        if self._axis is None:  # about OUT or IN: the turn on the chain
+            target.rotate(self.angle, self.axis, about_point=self.about_point, about_edge=self._edge)
+
     def _set_up(self) -> dict:
         """At the hand-over, on a fresh chain each time: the turn recorded on it, or, out of
         the plane, the pivot (a captured read, AD7) and the nodes the turn writes."""
+        super()._set_up()
         h = self.mobjects[0]
-        self.target = h.animate(lag_ratio=self.lag_ratio if self.staggered else 0.0)
-        self.target.site = self.site
         if self._axis is None:
-            self.target.rotate(self.angle, self.axis, about_point=self.about_point, about_edge=self._edge)
             return {}
         if self.about_point is not None:
             from palladion.mobject.values import as_point
