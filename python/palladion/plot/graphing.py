@@ -38,6 +38,7 @@ from ._values import contains_expr
 from .functions import ImplicitFunction, ParametricFunction
 
 _BOX_FRAMES = 2 ** 7  # half the clip box, in frames: the engine's curve clip (cpp/eval curve_clip.h)
+_TRACED_DIFFERENCE = 1e-2  # half the width of a traced derivative's central difference
 
 
 def binary_search(function, target: float, lower_bound: float, upper_bound: float, tolerance: float = 1e-4):
@@ -333,16 +334,20 @@ class GraphMethods:
         return np.tan(self.angle_of_tangent(x, graph, **kwargs))
 
     def plot_derivative_graph(self, graph, color=GREEN, **kwargs) -> ParametricFunction:
-        """Manim's: the slope of the secant 1e-8 wide at each x. Of a graph that reads a
-        tracker, the same difference traced, so the derived curve follows the tracker; of
-        a constant graph, Manim's numbers, sampled at build."""
-        dx = 1e-8
+        """Manim's: the slope of the secant 1e-8 wide at each x, Manim's numbers sampled at
+        build. Of a graph that reads a tracker, which Manim cannot animate, a traced
+        central difference 1e-2 wide: the engine cannot certify a quotient over 1e-8 (its
+        interval of the difference is far wider than the difference, so the sampling runs
+        out of budget, PLOT_UNRESOLVED), and it certifies this one in about 10 to 20 ms a
+        sampling. Its error against the derivative is h^2/6 times the third derivative's
+        size: none on a quadratic, under 4e-5 graph units on 2 sin x, a few thousandths
+        of a pixel on default axes."""
         varies = isinstance(graph, ParametricFunction) and graph._varies()
 
         def deriv(x):
             if varies:
-                f = graph.underlying_function
-                return (f(x + dx) - f(x)) / dx
+                f, h = graph.underlying_function, _TRACED_DIFFERENCE
+                return (f(x + h) - f(x - h)) / (2 * h)
             if contains_expr(x):
                 raise TypeError("a constant graph's derivative is sampled at build")
             return self.slope_of_tangent(x, graph)
@@ -353,7 +358,8 @@ class GraphMethods:
                                   use_vectorized: bool = False, **kwargs) -> ParametricFunction:
         """Manim's: the trapezoid sum of `samples` values of the graph's function from 0 to
         x. Of a graph that reads a tracker, the same sum traced (one loop), so the curve
-        follows the tracker; of a constant graph, Manim's numbers, sampled at build."""
+        follows the tracker (the engine certifies it, at some 70 to 110 ms a sampling for
+        50 samples); of a constant graph, Manim's numbers, sampled at build."""
         from palladion.expr import summation
 
         varies = isinstance(graph, ParametricFunction) and graph._varies()

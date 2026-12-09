@@ -15,7 +15,7 @@ from palladion import expr as X
 from palladion.core import ParametricCurve as CoreCurve
 from palladion.core import SampledCurve, Tracker
 from palladion.geometry import Dot, Line
-from palladion.mobject import RecordedBoxes, Vector, using_measure_provider
+from palladion.mobject import Mobject, RecordedBoxes, Vector, using_measure_provider
 from palladion.plot import Axes, FunctionGraph, ImplicitFunction, ParametricCurve, ParametricFunction
 from palladion.theme.colors import BLUE, GREEN
 from palladion.theme.default import current_theme
@@ -325,10 +325,32 @@ def test_derived_graphs_of_a_tracker_follow_it() -> None:
     g = ax.plot(lambda x: k * x * x)
     d = ax.plot_derivative_graph(g)
     a = ax.plot_antiderivative_graph(g, y_intercept=1.0)
+    s = ax.plot_derivative_graph(ax.plot(lambda x: k * np.sin(x)))
     for v in (0.5, 2.0):
         for x in (-1.0, 2.0):
-            np.testing.assert_allclose(_traced(d, x, v), ax.c2p(x, 2 * v * x)[:2], atol=1e-6)
+            # A central difference: exact on a quadratic but for rounding; within h^2/6 on sin.
+            np.testing.assert_allclose(_traced(d, x, v), ax.c2p(x, 2 * v * x)[:2], atol=1e-9)
+            np.testing.assert_allclose(_traced(s, x, v), ax.c2p(x, v * math.cos(x))[:2], atol=v * 1e-4 / 6)
             np.testing.assert_allclose(_traced(a, x, v), ax.c2p(x, v * x**3 / 3 + 1.0)[:2], rtol=1e-3)
+
+
+def test_derived_graphs_of_a_tracker_are_resolved_by_the_engine(pld_ir_build) -> None:
+    # A package that builds must draw: the engine certifies both traced forms at two
+    # values of the tracker (a 1e-8 quotient it cannot: PLOT_UNRESOLVED).
+    for v in (0.5, 2.0):
+        t = Tracker(key="k")
+        t.value = (v, 0.0)
+        k = t.read("value")
+        ax = Axes(key="axes")
+        g = ax.plot(lambda x: k * x * x)
+        with using_measure_provider(BOXES):
+            s = Scene(fps=30)
+            s.add(Mobject(t), ax.plot_derivative_graph(g, key="d"), ax.plot_antiderivative_graph(g, key="a"),
+                  ax.plot_derivative_graph(ax.plot(lambda x: k * np.sin(x)), key="s"))
+            p = pld_ir_build(s)
+        assert p.returncode == 0, p.stderr
+        q = pld_ir_build.snapshot(0)
+        assert q.returncode == 0, q.stderr
 
 
 def test_a_descending_range_is_drawn_and_read_in_its_direction() -> None:
