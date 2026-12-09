@@ -340,6 +340,22 @@ def test_a_move_along_a_path_of_a_member_whose_owner_may_move_during_it_is_refus
         scene.to_wire()
 
 
+def test_a_move_of_a_member_whose_owners_transform_follows_an_expression_is_refused() -> None:
+    """No writer, but the owner's angle follows a tracker: it can turn during the move."""
+    from palladion import Line, MoveAlongPath
+    from palladion.mobject import ValueTracker
+
+    t = ValueTracker(0.0)
+
+    def make(a, b, box):
+        box.node.angle = t.value
+        return Sequential(MoveAlongPath(a, Line((-1.0, -1.5, 0.0), (2.0, 1.0, 0.0))))
+
+    with pytest.raises(NotImplementedError, match=r"MoveAlongPath at .* drawn inside Owned, which may move while it "
+                                                  r"plays \(its angle, which follows an expression\)"):
+        _member_scene(make).to_wire()
+
+
 def _beside_a_scale(direct, by: float, *, before: bool = False):
     """The kernel's scene for a member's `.animate` beside a clip on its owner's scale
     (the V3 patch's header), with a direct form in the member's place: the owner scales

@@ -57,10 +57,12 @@ follows, during the move and after it: the compile writes no clip of a move that
 suspends nothing on such a property (V3's rule).
 
 **A follower drawn inside an owner** moves through the owner's coordinates as they stand
-when the move starts (`_direct.Frame`). Where the owner (or one above it) may move
-during the move (`compiler.may_change_during`), the owner's motion would carry the
-follower off the path: that is refused when the move is planned (`_plan`), naming the
-rewrite.
+when the move starts (`_direct.Frame`). Where the owner (or one above it) moves during
+the move, the owner's motion would carry the follower off the path: that is refused once
+the clips are written (`_check`), naming the rewrite, where a writer of the owner's
+transform beside the move, or a transform that follows an expression, says it can
+(`_direct.owner_moving`; a change of its paint alone moves nothing, and Manim's frames
+keep the follower on the path then). `compiler.may_change_during` is the pre-filter.
 """
 
 from __future__ import annotations
@@ -108,16 +110,12 @@ class MoveAlongPath(ManimAnimation):
         ancestor's, may change while the move runs (`compiler.may_change_during`), which
         decides between reading the path where it stands at the move's start and reading
         it at each instant; and the path as built, taken while no clip is on it. A
-        follower drawn inside an owner that may move during the move is refused."""
+        follower drawn inside an owner that may move during the move is kept for the
+        check, which refuses it where the owner's transform can change then (`_check`)."""
         name = type(self).__name__
         _local_curves(self.path, name)
-        for node, frame in self._ready()["nodes"]:
-            if frame is not D.ROOT and compiler.may_change_during(node.parent, self):
-                raise NotImplementedError(
-                    f"{name} at {self.site[0]}:{self.site[1]} moves {self.mobjects[0]!r}, drawn inside "
-                    f"{node.parent.type_name}, which may move while it plays: the follower moves in its owner's "
-                    "coordinates as they stand when the move starts, so the owner's motion would carry it off the "
-                    "path. Move the owner before or after the move, or take the follower out of the owner")
+        self._inside_moving = [node for node, frame in self._ready()["nodes"]
+                               if frame is not D.ROOT and compiler.may_change_during(node.parent, self)]
         self._path_moves = bool(compiler.may_change_during(self.path.node, self))
         self._as_built = _as_built(self.path)
 
@@ -131,6 +129,15 @@ class MoveAlongPath(ManimAnimation):
         beside it warps the node's geometry or morphs it (a morph of the path takes it off
         screen, and Manim's path is left with the morph's last shape)."""
         super()._check(compiler)
+        for inside in self.__dict__.get("_inside_moving", ()):
+            moving = D.owner_moving(compiler, inside, self)
+            if moving is not None:
+                raise NotImplementedError(
+                    f"{type(self).__name__} at {self.site[0]}:{self.site[1]} moves {self.mobjects[0]!r}, drawn "
+                    f"inside {moving[0].type_name}, which may move while it plays ({moving[1]}): the follower moves "
+                    "in its owner's coordinates as they stand when the move starts, so the owner's motion would "
+                    "carry it off the path. Move the owner before or after the move, or take the follower out of "
+                    "the owner")
         node = self.path.node
         for prop, whole, covers in (("trim_start", 0.0, lambda v: v <= 0.0), ("trim_end", 1.0, lambda v: v >= 1.0)):
             if not hasattr(node, prop):

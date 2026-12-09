@@ -242,10 +242,12 @@ def _shown(held) -> str:
 
 def _opaque(node) -> bool:
     """Whether `node`'s own opacity is the constant 1 as far as the compile has written:
-    its authored base 1 and no clip of it (a fade). A writer beside the morph, or one
-    before it written after it, is refused at the check (`ReplacementTransform._check`)."""
-    base = node.base("opacity")
-    return isinstance(base, (int, float)) and base == 1 and not any(c.prop.name == "opacity" for c in node._clips)
+    its authored base 1 and no clip of it (a fade): the property reads as its base number
+    only while no clip is on it (a clip makes the read a tracked value). A writer beside
+    the morph, or one before it written after it, is refused at the check
+    (`ReplacementTransform._check`)."""
+    value = node.opacity
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value == 1
 
 
 __all__ = ["ReplacementTransform"]

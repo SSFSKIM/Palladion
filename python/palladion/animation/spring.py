@@ -31,10 +31,12 @@ starts from where the earlier spring left it and, like every spring here, from r
 
 A member drawn inside an owner moves through its owner's frame, as the direct forms do
 (`_direct.Frame`): its clip adds the displacement taken into the owner's coordinates as
-they stand when the spring starts. Where the owner (or one above it) may move while the
-spring plays (`compiler.may_change_during`), its motion would be added on top and the
-centre would not arrive at the target: that is refused when the spring is planned
-(`_plan`). A handle that is one such node is refused: its translation is in its owner's
+they stand when the spring starts. Where the owner (or one above it) moves while the
+spring plays, its motion would be added on top and the centre would not arrive at the
+target: that is refused once the clips are written (`_check`), where a writer of the
+owner's transform beside the spring, or a transform that follows an expression, says
+it can (a change of its paint alone moves nothing; `compiler.may_change_during` is the
+pre-filter). A handle that is one such node is refused: its translation is in its owner's
 coordinates, and a spring's target is baked without reads, so the target cannot be
 taken there; the collection of it, with a target of constant numbers, brings its centre
 to the target.
@@ -100,22 +102,30 @@ class SpringTo(HandOver, Animation):
 
     def _plan(self, compiler) -> None:
         """A collection's member drawn inside an owner that may move while the spring
-        plays is refused: its clip adds the displacement in the owner's coordinates as
-        they stand when the spring starts, and the owner's motion would be added on top."""
-        for node, frame in (self._ready() or {}).get("nodes", ()):
-            if frame is not D.ROOT and compiler.may_change_during(node.parent, self):
-                raise NotImplementedError(
-                    f"SpringTo at {self.site[0]}:{self.site[1]} moves {self.mobjects[0]!r}, whose member is drawn "
-                    f"inside {node.parent.type_name}, which may move while it plays: the member moves in its owner's "
-                    "coordinates as they stand when the spring starts, so the owner's motion would carry the centre "
-                    "away from the target. Move the owner before or after the spring, or take the member out of the "
-                    "owner")
+        plays is kept for the check (`compiler.may_change_during`, the pre-filter)."""
+        self._inside_moving = [node for node, frame in (self._ready() or {}).get("nodes", ())
+                               if frame is not D.ROOT and compiler.may_change_during(node.parent, self)]
 
     def _check(self, compiler) -> None:
         """A node sprung alone and moved by a collection's spring in one scene is refused:
         the build bakes a spring only on a track that reads no other node, and the
-        collection's clip reads its number."""
+        collection's clip reads its number. A collection's member drawn inside an owner
+        whose transform can change while the spring plays is refused (a writer of it
+        beside the spring, or one that follows an expression; paint moves nothing): its
+        clip adds the displacement in the owner's coordinates as they stand when the
+        spring starts, and the owner's motion would be added on top. So is one inside an
+        owner a clip may collapse (`_direct.uncollapsed`, as the direct forms)."""
         super()._check(compiler)
+        D.uncollapsed(self, compiler)
+        for inside in self.__dict__.get("_inside_moving", ()):
+            moving = D.owner_moving(compiler, inside, self)
+            if moving is not None:
+                raise NotImplementedError(
+                    f"SpringTo at {self.site[0]}:{self.site[1]} moves {self.mobjects[0]!r}, whose member is drawn "
+                    f"inside {moving[0].type_name}, which may move while it plays ({moving[1]}): the member moves in "
+                    "its owner's coordinates as they stand when the spring starts, so the owner's motion would carry "
+                    "the centre away from the target. Move the owner before or after the spring, or take the member "
+                    "out of the owner")
         made = self._ready()
         nodes = [self.mobjects[0].node] if not made else [n for n, _ in made["nodes"]]
         for node in nodes:

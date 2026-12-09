@@ -280,3 +280,31 @@ def test_a_member_under_an_owner_that_may_move_during_the_spring_is_refused(owne
     else:
         scene.timeline = Sequential(spring, turn)
         scene.to_wire()
+
+
+def test_a_member_under_an_owner_whose_paint_changes_beside_the_spring_builds() -> None:
+    """The control of the refusal above: a change of the owner's paint moves nothing."""
+    from palladion import FadeToColor
+    from palladion.timeline import Parallel
+
+    a, b, box = _owned_pair()
+    scene = Scene(fps=30)
+    scene.add(box, b)
+    scene.timeline = Parallel(SpringTo(VGroup(a, b), TARGET, **SPRING), FadeToColor(box, "#FC6255"))
+    scene.to_wire()
+
+
+@pytest.mark.parametrize("by", [0.0, 0.5])
+def test_a_member_under_an_owner_collapsed_before_the_spring_is_refused(by) -> None:
+    """The direct forms' collapsed-owner check (`_direct.uncollapsed`) reaches SpringTo:
+    after the owner is scaled to 0 the spring is refused; scaled to 0.5, it builds."""
+    a, b, box = _owned_pair()
+    scene = Scene(fps=30)
+    scene.add(box, b)
+    scene.timeline = Sequential(box.animate.scale(by), SpringTo(VGroup(a, b), TARGET, **SPRING))
+    if by:
+        scene.to_wire()
+    else:
+        with pytest.raises(NotImplementedError, match=r"SpringTo at .* moves .* inside Owned box, collapsed to a "
+                                                      r"scale of 0 before it"):
+            scene.to_wire()

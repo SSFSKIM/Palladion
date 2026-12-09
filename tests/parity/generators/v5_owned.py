@@ -125,6 +125,15 @@ CASES = [
          ["new", "f", "FadeOut", "$box", {"lag_ratio": 0.5, "run_time": 0.5}], BOTH, add=ON),
     case("MoveAlongPath of a member along a line", 15, OWNED + LINE,
          ["new", "f", "MoveAlongPath", "$a", "$ln", {"run_time": 0.5}], BOTH, add=ON + ["ln"]),
+    # A change of the owner's paint moves nothing: the follower stays on the path (ruling
+    # 1 refuses only an owner whose transform changes beside the move). Played paint
+    # first: in the other order Manim's FadeToColor, a Transform of the whole family,
+    # writes the member's points after the move each frame and holds it at the path's start.
+    dict(case("MoveAlongPath of a member beside a FadeToColor of its owner", 15, OWNED + LINE,
+              ["new", "f", "MoveAlongPath", "$a", "$ln", {"run_time": 0.5}], BOTH, add=ON + ["ln"]),
+         steps=OWNED + LINE + [["new", "f", "MoveAlongPath", "$a", "$ln", {"run_time": 0.5}],
+                               ["new", "fc", "FadeToColor", "$box", {"color": "#FC6255", "run_time": 0.5}]],
+         play=["fc", "f"]),
     case("MoveAlongPath of a dot along a path that is a member", 15, OWNED_PATH,
          ["new", "f", "MoveAlongPath", "$d", "$p", {"run_time": 0.5}], ["d", "p"], add=ON + ["d"]),
     case("MoveAlongPath of a dot along a path that is a member, the owner posed about its centre", 15,
