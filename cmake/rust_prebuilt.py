@@ -60,8 +60,8 @@ SKIP_DIRS = {"target", "__pycache__", ".pytest_cache"}  # never inputs to the bu
 # The environment a build reads besides the command line: Cargo's settings (not where it puts
 # things or how many jobs it runs), the compilers' flags, and the `cc` crate's native-code inputs.
 KEY_ENV_RE = re.compile(r"(CARGO_(?!TARGET_DIR$|HOME$|BUILD_JOBS$|TERM_|MAKEFLAGS$|LOG$).*"
-                        r"|RUSTC.*|RUSTFLAGS|RUSTDOCFLAGS|(HOST_|TARGET_)?(CC|CXX|AR|CFLAGS|CXXFLAGS|ARFLAGS|LDFLAGS)(_.*)?"
-                        r"|CRATE_CC_NO_DEFAULTS|MACOSX_DEPLOYMENT_TARGET|SDKROOT|PKG_CONFIG.*)")
+                        r"|RUSTC.*|RUSTFLAGS|RUSTDOCFLAGS|(HOST_|TARGET_)?(CC|CXX|AR|CFLAGS|CXXFLAGS|CPPFLAGS|ARFLAGS|LDFLAGS)(_.*)?"
+                        r"|CRATE_CC_NO_DEFAULTS|MACOSX_DEPLOYMENT_TARGET|SDKROOT|DEVELOPER_DIR|PKG_CONFIG.*)")
 KEY_ENV_IGNORED = {"RUSTC_WRAPPER"}  # sccache: the same compiler's output
 STATE = ".pld-prebuilt.json"  # in the target directory: what the last build there did
 TESTS_DIR = "pld-prebuilt-tests"  # in the target directory: a hit's test executables
@@ -79,13 +79,12 @@ def store_dir() -> Path | None:
 
 
 def crate_files(crate: Path):
-    seen = set()
     for root, dirs, files in os.walk(crate, followlinks=True):
-        real = os.path.realpath(root)
-        if real in seen:  # a directory link back up the tree
+        here = Path(root)
+        above = [here.parent, *here.parent.parents][:len(here.relative_to(crate).parts)]
+        if os.path.realpath(here) in {os.path.realpath(x) for x in above}:  # a link back up its own path
             dirs[:] = []
             continue
-        seen.add(real)
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
         for f in sorted(files):
             yield Path(root) / f
@@ -115,7 +114,7 @@ def toolchain(crate: Path, cargo: str) -> bytes:
     """The build's Cargo, and the compiler it selects (RUSTC, else the one beside a rustup
     proxy or on PATH), each asked in the crate directory so its toolchain file applies."""
     beside = Path(cargo).with_name("rustc")
-    rustc = os.environ.get("RUSTC") or (str(beside) if beside.is_absolute() and beside.exists() else "rustc")
+    rustc = os.environ.get("RUSTC") or os.environ.get("CARGO_BUILD_RUSTC") or (str(beside) if beside.is_absolute() and beside.exists() else "rustc")
     out = b""
     for tool in ([cargo, "-V"], [rustc, "-vV"]):
         out += subprocess.run(tool, cwd=crate, capture_output=True, check=True).stdout

@@ -249,3 +249,17 @@ def test_the_key_follows_the_build_environment_and_cargo_config(env, monkeypatch
     (env / ".cargo").mkdir()
     (env / ".cargo/config.toml").write_text("[profile.release]\nopt-level = 1\n")
     assert rp.key_of(c, "release", CARGO, True) != k
+
+
+def test_retargeting_a_directory_link_changes_the_key(env):
+    c = crate(env)
+    for d in ("a", "b"):
+        (c / d).mkdir()
+        (c / d / "f.otf").write_text(d)
+    (c / "fonts").symlink_to("a")
+    k = rp.key_of(c, "release", CARGO, True)
+    (c / "fonts").unlink()
+    (c / "fonts").symlink_to("b")
+    assert rp.key_of(c, "release", CARGO, True) != k
+    (c / "src/loop").symlink_to("..")  # a cycle ends the walk there
+    rp.key_of(c, "release", CARGO, True)
