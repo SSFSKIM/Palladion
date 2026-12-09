@@ -214,8 +214,11 @@ def test_a_layouts_own_item_moving_into_another_item_is_refused() -> None:
 
 def test_a_refusal_undoes_what_a_read_before_the_add_settled() -> None:
     # Reading the slot settles an item elsewhere in the layout; the collapsed container
-    # refuses the add, and that item is put back as it was, pending.
-    t, a = tri("t"), tri("a")
+    # refuses the add, and that item is put back as it was, pending, its node unmoved.
+    class Settling(VMobject):
+        _READ_SETTLED = ("pending",)  # what a read settles, as a typeset's centring
+
+    t, a = Settling(key="t").set_points_as_corners([ORIGIN, RIGHT, UP, ORIGIN]), tri("a")
     t.pending = True
     g = Collection(a)
     box = _slotted(t, g, wrap=[g], touch=t)
@@ -225,24 +228,71 @@ def test_a_refusal_undoes_what_a_read_before_the_add_settled() -> None:
     assert t.pending is True and tuple(t.node.base("translation")) == (0.0, 0.0, 0.0)
 
 
-def test_shared_collections_are_walked_once_each() -> None:
-    # Twelve levels, each collection held by two wrappers of the next: one walk per handle,
-    # not one per path (4096 paths to the bottom).
-    import palladion.mobject.membership as M
+def test_an_owner_shared_by_many_paths_above_the_collection_is_read_once() -> None:
+    # Twelve levels above the collection, each held by two wrappers of the next: 4096
+    # paths up to the owner, whose frame is read once, not once per path.
+    reads = []
 
-    c = VGroup(tri("a"))
+    class Counted(Owner):
+        def _member_groups(self, member, groups):
+            reads.append(member)
+            return super()._member_groups(member, groups)
+
+    dest = VGroup(tri("a"))
+    c = dest
     for _ in range(12):
         c = VGroup(VGroup(c), VGroup(c))
-    top = Collection(c)
-    _slotted(top, wrap=[top])
-    calls = []
-    real = M.members_now
-    M.members_now = lambda h: calls.append(h) or real(h)
+    Counted(Group(type_name="Counted"), c)
+    add_as_drawn(dest, placed(1.0))
+    assert len(reads) <= 2  # the frame before the add; the piece's own read, if any
+
+
+def test_an_unrelated_lazy_selection_is_not_resolved() -> None:
+    # The add reads nothing a lazy selection beside the destination holds: it stays
+    # unresolved (resolving would ask the provider for the equation's glyphs).
+    from palladion.tex import MathTex
+
+    from palladion.mobject import RecordedBoxes, using_measure_provider
+
+    dest, x = VGroup(), MathTex("x+y").get_part_by_tex("x")
+    top = Collection(x, dest)
+    p = tri("p")
+    with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))):
+        add_as_drawn(dest, p)
+    assert dest.submobjects == [p] and top.submobjects == [x, dest] and not x.resolved
+
+
+def test_an_unrelated_siblings_geometry_is_not_copied() -> None:
+    import tracemalloc
+
+    from palladion.theme import RIGHT as R
+
+    big = VMobject().set_points_as_corners([i * 1e-3 * R for i in range(66667)])
+    dest = VGroup()
+    top = Collection(big, dest)
+    tracemalloc.start()
     try:
-        add_as_drawn(c, placed(1.0))
+        add_as_drawn(dest, tri("p"))
+        _, peak = tracemalloc.get_traced_memory()
     finally:
-        M.members_now = real
-    assert len(calls) <= 4 * 37
+        tracemalloc.stop()
+    assert top.submobjects == [big, dest] and peak < big.points.nbytes // 4
+
+
+def test_a_refusal_keeps_an_untouched_siblings_containers() -> None:
+    # A VDict beside the destination keeps its dict, so a view taken from it still follows it.
+    from palladion.geometry import Square
+    from palladion.mobject import VDict
+
+    dest, d = VGroup(tri("a")), VDict({"a": Square()})
+    view = d.get_all_submobjects()
+    w = InWorld(Collection(dest, d), key="w")
+    w.node.scale = (0.0, 1.0, 1.0)
+    with pytest.raises(ValueError, match="collapsed"):
+        add_as_drawn(dest, placed(2.0))
+    sq = Square()
+    d.add({"b": sq})
+    assert sq in list(view)
 
 
 def test_a_piece_that_would_be_a_layouts_own_item_is_refused() -> None:

@@ -318,23 +318,35 @@ def add_as_drawn(collection, *mobjects):
 
 class _Undo:
     """What an add, the reads before it and the conversions after it may change, kept to
-    put back whole: the state of each handle in the trees the collection and the pieces
-    are in (up through the handles whose members they are, as `follow` walks them, then
-    down through what each places: a read may settle what an item elsewhere in a layout
-    left pending, as a typeset's centring), and each node in the trees their nodes are in
-    (parent, children, properties)."""
+    put back: the state of each handle at or above the collection and in the pieces'
+    families (the handles whose members they are, as `follow` walks them), whole; what a
+    read may settle (`Mobject._READ_SETTLED`, a typeset's centring) on each handle in the
+    layout trees above them, since a slot's read measures its whole tree, found by a walk
+    that resolves nothing and put back in place; and each node in the trees their nodes
+    are in (parent, children, properties)."""
+
+    _ABSENT = object()
 
     def __init__(self, collection, pieces) -> None:
+        from .owner import LayoutOwner
+
         handles, stack = {}, [collection, *reachable(pieces), *reachable([collection])]
         while stack:  # the handles whose members the collection is, as `follow` walks them
             h = stack.pop()
             if id(h) not in handles:
                 handles[id(h)] = h
                 stack.extend(p for ref in h._parents.values() if (p := ref()) is not None)
-        for h in reachable(list(handles.values())):  # and everything those place
-            handles.setdefault(id(h), h)
         self.handles = [(h, {k: _kept(v) for k, v in vars(h).items() if k != "_members_view"})
                         for h in handles.values()]
+        settled, seen = [], set(handles)
+        stack = [h for h in handles.values() if isinstance(h, LayoutOwner)]
+        while stack:  # a layout tree's handles, through what each places, none resolved (a lazy one holds none)
+            h = stack.pop()
+            stack.extend(m for m in ([] if h.__dict__.get("_lazy") else h._placed_members()) if id(m) not in seen
+                         and not seen.add(id(m)))
+            if h._READ_SETTLED and id(h) not in handles:
+                settled.append((h, {k: h.__dict__.get(k, self._ABSENT) for k in h._READ_SETTLED}))
+        self.settled = settled
         tops = {id(t): t for h in handles.values() if h.node is not None for t in [_top(h.node)]}
         nodes, stack = [], list(tops.values())
         while stack:
@@ -356,6 +368,12 @@ class _Undo:
             if view is not None:
                 h._members_view = view
                 h._sync_members_view()
+        for h, state in self.settled:
+            for k, v in state.items():
+                if v is self._ABSENT:
+                    h.__dict__.pop(k, None)
+                else:
+                    h.__dict__[k] = v
 
 
 def _kept(v):

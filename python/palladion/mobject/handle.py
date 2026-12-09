@@ -64,6 +64,9 @@ class Mobject(Placement, StyleMixin):
     _BOUNDARY_ANCHORS = False  # Manim's Mobject: get_points_defining_boundary is every point
     _VECTOR = False  # a VMobject in Manim's sense: a VGroup may hold it
     _VECTOR_MEMBERS = False  # a VGroup: its submobjects are VMobjects
+    # The attributes a read of its place may settle on it (a typeset's centring and ink),
+    # which an undone edit that read elsewhere in its layout puts back (`membership._Undo`).
+    _READ_SETTLED: tuple[str, ...] = ()
 
     def __init__(self, node: Node | None = None, **manim_kwargs):
         """`Mobject(node)` wraps a core node. Manim's bare `Mobject()`, a container, is
