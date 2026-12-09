@@ -129,6 +129,7 @@ class MoveAlongPath(ManimAnimation):
         its shape is the one Python holds (`WALKS_BUILT_SHAPE`): nothing before the move or
         beside it warps the node's geometry or morphs it (a morph of the path takes it off
         screen, and Manim's path is left with the morph's last shape)."""
+        super()._check(compiler)
         node = self.path.node
         for prop, whole in (("trim_start", 0.0), ("trim_end", 1.0)):
             if not hasattr(node, prop):

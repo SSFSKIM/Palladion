@@ -115,6 +115,7 @@ class SpringTo(HandOver, Animation):
         """A node sprung alone and moved by a collection's spring in one scene is refused:
         the build bakes a spring only on a track that reads no other node, and the
         collection's clip reads its number."""
+        super()._check(compiler)
         made = self._ready()
         nodes = [self.mobjects[0].node] if not made else [n for n, _ in made["nodes"]]
         for node in nodes:

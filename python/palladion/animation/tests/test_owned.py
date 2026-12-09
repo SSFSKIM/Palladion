@@ -338,3 +338,54 @@ def test_a_move_along_a_path_of_a_member_whose_owner_may_move_during_it_is_refus
             scene.to_wire()
     else:
         scene.to_wire()
+
+
+def _beside_a_scale(direct, by: float, *, before: bool = False):
+    """The kernel's scene for a member's `.animate` beside a clip on its owner's scale
+    (the V3 patch's header), with a direct form in the member's place: the owner scales
+    by `by` over 2 s, the direct form starts at 1 s; `before`, the owner collapses to 0
+    and then the form plays, in a Sequential."""
+    from palladion.rate import linear
+    from palladion.timeline import Parallel, Wait
+
+    forms = {"CyclicReplace": lambda a, b: CyclicReplace(a, b), "Wiggle": lambda a, b: Wiggle(a),
+             "SpinInFromNothing": lambda a, b: SpinInFromNothing(a)}
+
+    def make(a, b, box):
+        if before:
+            return Sequential(box.animate.scale(0.0), forms[direct](a, b))
+        return Parallel(box.animate(run_time=2, rate_func=linear).scale(by), Sequential(Wait(1), forms[direct](a, b)))
+
+    return _member_scene(make, pose=lambda o: o)
+
+
+@pytest.mark.parametrize("direct", ["CyclicReplace", "Wiggle", "SpinInFromNothing"])
+@pytest.mark.parametrize("by", [-1.0, 0.0])
+def test_a_direct_form_beside_a_clip_that_may_collapse_its_owner_is_refused(direct, by) -> None:
+    """A direct form writes the member's change in its owner's coordinates as they stand
+    when it starts, as a member's `.animate` does, and shares its gap: beside a flip or a
+    shrink to 0 of the owner, that map may be singular there."""
+    with pytest.raises(NotImplementedError, match=rf"{direct} at .* moves .* inside Owned, and a clip beside it may "
+                                                  r"collapse that owner to a scale of 0: AnimationBuilder takes its "
+                                                  r"scale from"):
+        _beside_a_scale(direct, by).to_wire()
+
+
+def test_a_direct_form_after_a_collapse_of_its_owner_is_refused() -> None:
+    with pytest.raises(NotImplementedError, match=r"Wiggle at .* moves .* inside Owned, collapsed to a scale of 0 "
+                                                  r"before it"):
+        _beside_a_scale("Wiggle", 1.0, before=True).to_wire()
+
+
+@pytest.mark.parametrize("direct", ["CyclicReplace", "Wiggle", "SpinInFromNothing"])
+@pytest.mark.parametrize("by", [2.0, 0.5])
+def test_a_direct_form_beside_a_clip_that_keeps_its_owner_uncollapsed_builds(direct, by) -> None:
+    """The control: a scale of the owner beside the form that stays away from 0."""
+    _beside_a_scale(direct, by).to_wire()
+
+
+def test_a_direct_form_after_a_scale_that_leaves_its_owner_uncollapsed_builds() -> None:
+    def make(a, b, box):
+        return Sequential(box.animate.scale(0.5), Wiggle(a))
+
+    _member_scene(make, pose=lambda o: o).to_wire()

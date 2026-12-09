@@ -149,6 +149,7 @@ class ReplacementTransform(ManimAnimation):
         And where the morph wrote no opacity (both ends at 1 as far as the clips written
         before it said, `_opaque`), a writer the timeline orders before it, written after
         it, is refused too: the morph took that end to be at 1."""
+        super()._check(compiler)
         for role, handle in (("source", self.mobject), ("target", self.target_mobject)):
             for w in compiler.writers(handle.node, "opacity"):
                 if w is self or compiler.before(self, w):

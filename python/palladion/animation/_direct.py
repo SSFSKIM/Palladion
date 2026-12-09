@@ -19,8 +19,14 @@ read: an expression taken when the animation starts) is set up at the hand-over
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
+
 from palladion import expr as X
 from palladion.mobject.frame import add
+
+# The nodes drawn inside an owner that the hand-over being set up framed (`framing`).
+_FRAMING: contextvars.ContextVar = contextvars.ContextVar("framing", default=None)
 
 
 class Frame:
@@ -59,86 +65,12 @@ class Frame:
 ROOT = Frame()
 
 
-# -- the kernel's reading of a member's frame ---------------------------------------------
-# `member_frame` is the lowering's (V3's `t6-member-frame.patch`, which `_member_changes`
-# calls too). Until it is on the base, the same function stands here, written from the
-# lowering's private pieces: this is the one place this package reads them for frames.
-
-def _member_frame(node, captured: bool, what: str, subject, *, turns: bool = False, sizes: bool = False,
-                  stretches: bool = False):
-    """`lowering.member_frame`, as the patch writes it, but for its depth check (a map
-    given whole, which no direct form is): `None` at the scene's root, else `(W, t)` (`t`
-    a function, read once), validated as the lowering validates a member's `.animate`
-    (no owner, a layout item turned or sized, a chain that would shear the turn or
-    stretch, a collapsed owner, the node's own quaternion under a turn)."""
-    from palladion.mobject.lowering import (_TOL, _chain, _dot, _layout_owner, _not_turned, _owner_attr,
-                                            _plane_turn_only, _world_linear)
-    from palladion.mobject.membership import _is_root
-    from palladion.mobject.values import fold, is_expr
-
-    def unturned_by_itself():
-        q = [fold(c) for c in node.base("rotation")]
-        if any(not isinstance(c, float) or abs(c) > _TOL for c in q[:3]):
-            raise NotImplementedError(f"{what} turns {subject!r} about the scene's OUT, whose node is turned by "
-                                      "its own `rotation`: its `angle` turns it about its own axis, not the scene's, "
-                                      "and a turn about the scene's axis is not available for it yet")
-
-    if node.parent is None or _is_root(node.parent):
-        if turns:
-            unturned_by_itself()
-        return None
-    chain = _chain(node)
-    if any(getattr(n, _owner_attr(), None) is None for n in chain):
-        raise NotImplementedError(f"{what} moves {subject!r}, whose node is drawn inside another's "
-                                  f"({node.parent.type_name}), which no owner stands for: a move in the scene's "
-                                  "coordinates through its transform is not available yet; animate the owner, or move "
-                                  "the part before the timeline")
-    if isinstance(getattr(node.parent, _owner_attr(), None), _layout_owner()):
-        if turns or sizes or stretches:
-            raise NotImplementedError(f"{what} turns or sizes {subject!r}, an item of a layout container: only a "
-                                      "move is available, as a turn or scale about the item's own centre needs its "
-                                      "slot, which the layout places at build; turn or size it before the timeline, "
-                                      "or animate the container")
-    elif turns:
-        for n in chain:
-            if not _plane_turn_only(n):
-                raise NotImplementedError(
-                    f"{what} turns {subject!r}, drawn inside {getattr(n, _owner_attr())!r}, which is stretched "
-                    "unevenly or turned out of the plane: through its transform the turn is a shear, which the "
-                    "member's node cannot hold; animate the owner, or turn the member before the timeline")
-    elif stretches:
-        for n in chain:
-            if not _not_turned(n):
-                raise NotImplementedError(
-                    f"{what} stretches {subject!r} unevenly, drawn inside {getattr(n, _owner_attr())!r}, which is "
-                    "turned: along the scene's axes the stretch is a shear in its coordinates, which the member's "
-                    "node cannot hold; animate the owner, or stretch the member before the timeline")
-    for n in chain:
-        if any(not is_expr(c) and c == 0 for c in (fold(x) for x in n.base("scale"))):
-            raise NotImplementedError(f"{what} moves {subject!r} inside {getattr(n, _owner_attr())!r}, which is "
-                                      "collapsed (a scale of 0): a move has no measure in its coordinates; move it "
-                                      "once the container has its size, or move the container")
-    if turns:
-        unturned_by_itself()
-    W = _world_linear(node.parent, captured)
-    t = None
-
-    def frame_t():
-        nonlocal t
-        if t is None:
-            world = [node.read_world(12 + i, captured=captured) for i in range(3)]
-            own = [node.read("translation", i, captured=captured) for i in range(3)]
-            t = [add(world[i], -_dot([W[j][i] for j in range(3)], own)) for i in range(3)]
-        return t
-
-    return W, frame_t
-
-
 def member_frame(node, captured: bool, what: str, subject, **checks):
-    """The kernel's `lowering.member_frame` where the base has it, else `_member_frame`."""
-    from palladion.mobject import lowering
+    """The kernel's reading of a member's frame (`lowering.member_frame`, what a member's
+    `.animate` reads), validated as the lowering validates it."""
+    from palladion.mobject.lowering import member_frame as kernel
 
-    return getattr(lowering, "member_frame", _member_frame)(node, captured, what, subject, **checks)
+    return kernel(node, captured, what, subject, **checks)
 
 
 def _framed(node, handle, what: str, turns: bool, scales: bool, tilts: bool) -> Frame:
@@ -151,6 +83,9 @@ def _framed(node, handle, what: str, turns: bool, scales: bool, tilts: bool) -> 
     read = member_frame(node, True, what, handle, turns=turns, sizes=scales)
     if read is None:
         return ROOT
+    framed = _FRAMING.get()
+    if framed is not None:
+        framed.append((node, handle))
     if tilts:
         raise NotImplementedError(
             f"{what} turns {handle!r} out of the plane, drawn inside {node.parent.type_name}: through the owner's "
@@ -168,6 +103,60 @@ def _framed(node, handle, what: str, turns: bool, scales: bool, tilts: bool) -> 
                                     "the card, or move the member with `.animate` by vectors and about points given "
                                     "as numbers")
     return Frame(read)
+
+
+@contextlib.contextmanager
+def framing():
+    """Collects `(node, handle)` of each member framed inside an owner while an
+    animation is set up at the hand-over (`HandOver._prepare`)."""
+    framed: list = []
+    token = _FRAMING.set(framed)
+    try:
+        yield framed
+    finally:
+        _FRAMING.reset(token)
+
+
+def uncollapsed(anim, compiler) -> None:
+    """After emission, for each member `anim` writes in an owner's coordinates (its
+    `Frame`, read when it starts): refused where an owner it is drawn inside holds a scale
+    of 0 when it starts (left by a clip before it), or where a clip beside it on such an
+    owner's scale starts or ends at 0 or changes sign (`Compiler.beside`), as the kernel
+    refuses a member's `.animate` there. Through a map of scale 0 the change has no
+    measure in the member's coordinates, and the timeline does not order its start
+    against that instant."""
+    from palladion.mobject.membership import _is_root
+
+    what = type(anim).__name__
+    where = f" at {anim.site[0]}:{anim.site[1]}" if anim.site is not None else ""
+    for node, handle in anim.__dict__.get("_framed", ()):
+        n = node.parent
+        while n is not None and not _is_root(n):
+            inside = f"{n.type_name} {n.key or ''}".rstrip()
+            held = compiler.held(n, "scale", at=anim)
+            if held is not None and any(c == 0 for c in held):
+                raise NotImplementedError(
+                    f"{what}{where} moves {handle!r} inside {inside}, collapsed to a scale of 0 before it: through "
+                    "that map the move has no measure in the member's coordinates. Play it before the collapse, or "
+                    "animate the owner")
+            for by, start, end in compiler.beside(n, "scale", at=anim):
+                zero = any(x is not None and any(c == 0 for c in x) for x in (start, end))
+                flips = start is not None and end is not None and any((a < 0) != (b < 0)
+                                                                      for a, b in zip(start, end, strict=True))
+                if zero or flips:
+                    names = ", ".join(type(w).__name__ + (f" {w.key!r}" if getattr(w, "key", None) else "")
+                                      for w in by)
+                    raise NotImplementedError(
+                        f"{what}{where} moves {handle!r} inside {inside}, and a clip beside it may collapse that "
+                        f"owner to a scale of 0: {names} takes its scale from {_fmt(start)} to {_fmt(end)}. The move "
+                        "is taken into the owner's coordinates as they stand when it starts, and through a map of "
+                        "scale 0 it has no measure there; the timeline does not order its start against that "
+                        "instant. Play it before or after that clip (in a Sequential), or animate the owner")
+            n = n.parent
+
+
+def _fmt(components) -> str:
+    return "?" if components is None else "(" + ", ".join(f"{c:g}" for c in components) + ")"
 
 
 def placed(handle, what: str, members=None, *, turns: bool = False, scales: bool = False,

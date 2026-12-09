@@ -103,6 +103,7 @@ class ShowPartial(_Prepared):
         return [(_member(i, n), _revealed(m, start, end, what)) for i, m in enumerate(members)]
 
     def _check(self, compiler) -> None:
+        super()._check(compiler)
         _check_whole(self, compiler)
 
 
@@ -243,6 +244,7 @@ class DrawBorderThenFill(_Prepared):
         return out
 
     def _check(self, compiler) -> None:
+        super()._check(compiler)
         _check_whole(self, compiler)
 
     def _paint(self, node, source) -> list[Change]:

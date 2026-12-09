@@ -67,7 +67,11 @@ class HandOver:
     """Set-up at the hand-over (the module's docstring), for a leaf and a group alike."""
 
     def _prepare(self) -> None:
-        self._prepared = self._set_up()
+        from ._direct import framing
+
+        with framing() as framed:  # the members a direct form writes through an owner (`_direct`)
+            self._prepared = self._set_up()
+        self._framed = framed
 
     def _set_up(self):
         """What `changes()` is written from, made at the hand-over; nothing by default."""
@@ -83,6 +87,7 @@ class HandOver:
     def _copy_tree(self, made: dict):
         new = super()._copy_tree(made)
         new.__dict__.pop("_prepared", None)  # a copy is set up at its own hand-over
+        new.__dict__.pop("_framed", None)
         new.__dict__.pop("_introduces_too", None)  # set by its group's, if any
         return new
 
@@ -104,6 +109,14 @@ class ManimAnimation(HandOver, Animation):
         lag = self.lag_ratio
         full = (count - 1) * lag + 1
         return self.rate_func(1 - (p * full - index * lag))
+
+    def _check(self, compiler) -> None:
+        """After emission: a member this animation moves through an owner's coordinates
+        is refused where a clip may collapse that owner (`_direct.uncollapsed`). A class
+        that checks more calls this too."""
+        from ._direct import uncollapsed
+
+        uncollapsed(self, compiler)
 
     def introduces(self):
         own = self.mobjects if self.introducer else ()

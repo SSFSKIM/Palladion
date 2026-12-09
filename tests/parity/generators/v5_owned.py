@@ -46,6 +46,10 @@ OWNED_PATH = [["new", "p", "Arc", {"radius": 1.0, "start_angle": 0.25, "angle": 
               ["do", "box", "scale", [1.5], {"about_point": [0.0, 0.0, 0.0]}],
               ["do", "box", "rotate", [0.4], {"about_point": [0.0, 0.0, 0.0]}],
               ["do", "box", "shift", [[-0.5, 0.25, 0.0]]]]
+# The same posed about the owner's own centre: its box is its members' anchors' (Manim's
+# VGroup's), which a curved member's control points reach past.
+OWNED_PATH_CENTRED = OWNED_PATH[:6] + [["do", "box", "scale", [1.5]], ["do", "box", "rotate", [0.4]],
+                                       ["do", "box", "shift", [[-0.5, 0.25, 0.0]]]]
 LINE = [["new", "ln", "Line", [-1.0, -1.5, 0.0], [2.0, 1.0, 0.0]]]
 
 
@@ -123,6 +127,9 @@ CASES = [
          ["new", "f", "MoveAlongPath", "$a", "$ln", {"run_time": 0.5}], BOTH, add=ON + ["ln"]),
     case("MoveAlongPath of a dot along a path that is a member", 15, OWNED_PATH,
          ["new", "f", "MoveAlongPath", "$d", "$p", {"run_time": 0.5}], ["d", "p"], add=ON + ["d"]),
+    case("MoveAlongPath of a dot along a path that is a member, the owner posed about its centre", 15,
+         OWNED_PATH_CENTRED, ["new", "f", "MoveAlongPath", "$d", "$p", {"run_time": 0.5}], ["d", "p"],
+         add=ON + ["d"]),
     dict(case("ChangeSpeed of a Rotate of a member", 15, OWNED + INFO + [
         ["new", "r", "Rotate", "$a", {"angle": 1.0, "run_time": 0.5}]], ["new", "f", "ChangeSpeed", "$r", "$info"],
         BOTH, add=ON), extra=EXTRA),
