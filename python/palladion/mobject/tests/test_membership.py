@@ -484,3 +484,23 @@ def test_last_held_is_what_the_last_settlement_placed_not_the_pending_members() 
     assert last_held(w) == [a]
     g.add()  # a membership change settles
     assert last_held(w) == [a, b]
+
+
+def test_members_now_reads_what_is_there_without_declaring() -> None:
+    """`members_now`: what a handle holds now; an equation is not declared, a selection
+    is not resolved, and a plain group answers its members."""
+    from palladion.mobject.membership import members_now
+    from palladion.mobject.typeset import using_measure_provider
+    from palladion.tex import MathTex
+    from palladion.tex.tests.conftest import FakeStructures
+
+    a, b = VMobject(), VMobject()
+    assert members_now(VGroup(a, b)) == [a, b]
+    with using_measure_provider(FakeStructures()) as fake:
+        eq = MathTex("x", "y")
+        sel = eq.select_tex("y")
+        assert members_now(eq) == [] and members_now(sel) == []
+        assert not eq.glyphs_declared and not sel.resolved and not fake.asked
+        glyphs = eq.declare_glyphs()
+        assert members_now(eq) == list(eq._parts) and members_now(eq[0]) == [glyphs[0]]
+        assert members_now(sel) == [] and not sel.resolved

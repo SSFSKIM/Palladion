@@ -157,6 +157,9 @@ class Mobject(Placement, StyleMixin):
     # -- family ------------------------------------------------------------------------
     @property
     def submobjects(self) -> list:
+        """The members, as Manim's. A handle whose members are declared on demand (an
+        equation) declares them here, asking its typeset provider; `members_now(h)` in
+        `membership` reads what is there without declaring."""
         return self._submobjects
 
     @submobjects.setter
@@ -270,6 +273,8 @@ class Mobject(Placement, StyleMixin):
         return ([self] if own else []) + list(self._submobjects)
 
     def __getitem__(self, value):
+        # Indexing, `len` and iteration read `split()`, which may declare an equation's
+        # glyphs; `membership.members_now(h)` never does.
         parts = self.split()
         if isinstance(value, slice):
             return self.get_group_class()(*parts[value])

@@ -330,13 +330,12 @@ class AnimationBuilder(Animation):
 
 
 def _members_as_they_stand(h) -> list:
-    """`h`'s members as its target copy holds them now, without resolving what is lazy:
-    an equation's glyphs are not declared, nor a selection resolved, for a chain on it
-    (that would ask a provider at the author's line); the kernel's list, not a class's
-    declaring `submobjects`."""
-    if h.__dict__.get("_lazy"):
-        return []
-    return list(h._submobjects)
+    """`h`'s members as its target copy holds them now (`membership.members_now`): an
+    equation's glyphs are not declared, nor a selection resolved, for a chain on it (that
+    would ask a provider at the author's line)."""
+    from .membership import members_now
+
+    return members_now(h)
 
 
 def _family_ids(real) -> set:
