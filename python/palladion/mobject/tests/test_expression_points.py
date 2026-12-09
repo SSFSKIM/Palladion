@@ -20,6 +20,7 @@ from palladion.core import Path as CorePath
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp as Op
+from palladion.mobject.values import is_expr
 from palladion.mobject import CurvesAsSubmobjects, InWorld, ValueTracker, Vector, VGroup, VMobject, point
 from palladion.theme import DL, DOWN, DR, LEFT, ORIGIN, OUT, RIGHT, UL, UP, UR
 
@@ -426,6 +427,38 @@ def test_put_start_and_end_on_two_ends_at_one_symbolic_height_are_level() -> Non
     for r in (0.5, 2.0):
         ref = VMobject().set_points_as_corners([ORIGIN, RIGHT]).put_start_and_end_on((0, 0, r), (1, 0, r))
         assert np.allclose(at(s.points, radius(r)), ref.points)
+
+
+def test_put_start_and_end_on_with_an_expression_scales_through_the_class_scale() -> None:
+    # Manim's is `self.scale`, then `self.rotate`: a subclass's scale (an arrow keeping its
+    # tips) runs with an expression end as with a number.
+    seen = []
+
+    class Sized(VMobject):
+        def scale(self, factor, **kwargs):
+            seen.append(factor)
+            return super().scale(factor, **kwargs)
+
+    p = Sized(expression_points=True).set_points_as_corners([ORIGIN, RIGHT]).put_start_and_end_on(ORIGIN, (R, R, 0))
+    assert len(seen) == 1 and is_expr(seen[0])
+    for r in (0.5, 2.0):
+        ref = VMobject().set_points_as_corners([ORIGIN, RIGHT]).put_start_and_end_on(ORIGIN, (r, r, 0))
+        assert np.allclose(at(p.points, radius(r)), ref.points)
+
+
+def test_put_start_and_end_on_to_an_end_that_meets_the_start_collapses_without_nan() -> None:
+    p = VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, UR]).put_start_and_end_on(
+        ORIGIN, (R, 0, 0))
+    got = at(p.points, radius(0.0))
+    assert np.all(np.isfinite(got)) and np.allclose(got, 0.0)
+
+
+def test_next_to_takes_an_expression_buff() -> None:
+    a = VMobject().set_points_as_corners([ORIGIN, RIGHT, UR])
+    b = VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, UR]).next_to(a, RIGHT, buff=R)
+    for r in (0.25, 1.0):
+        ref = VMobject().set_points_as_corners([ORIGIN, RIGHT, UR]).next_to(a, RIGHT, buff=r)
+        assert np.allclose(at(b.points, radius(r)), ref.points)
 
 
 def test_curves_as_submobjects_of_an_expression_path_are_expression_paths() -> None:

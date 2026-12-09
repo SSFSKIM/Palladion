@@ -437,7 +437,7 @@ class Placement:
         else:
             aligner = self
         point_to_align = aligner.get_critical_point(np_aligned_edge - np_direction)
-        self.shift((target_point - point_to_align + buff * np_direction) * np.asarray(coor_mask))
+        self.shift((target_point - point_to_align + np_direction * buff) * np.asarray(coor_mask))  # an Expr buff too
         return self
 
     def rescale_to_fit(self, length, dim: int, stretch: bool = False, **kwargs) -> Placement:
@@ -562,10 +562,15 @@ class Placement:
         if not is_expr(cc) and cc == 0:
             raise ValueError("put_start_and_end_on: the start and the end coincide, so there is no direction "
                              "to turn (Manim collapses the points to the start)")
-        re = _div(add(mul(t[0], c[0]), mul(t[1], c[1])), cc)
-        im = _div(add(mul(t[1], c[0]), mul(-1.0, mul(t[0], c[1]))), cc)
-        k = _div(_sqrt(add(mul(t[0], t[0]), mul(t[1], t[1]))), _sqrt(cc))
-        self.apply_matrix(np.array([[re, mul(-1.0, im), 0.0], [im, re, 0.0], [0.0, 0.0, k]], dtype=object),
+        tt = add(mul(t[0], t[0]), mul(t[1], t[1]))
+        k = _div(_sqrt(tt), _sqrt(cc))
+        # The turn's cosine and sine, (t · c, t × c) / (|t| |c|): where t is 0 the scale has
+        # collapsed the path and any turn leaves it so (the identity, never 0 / 0).
+        norm = _sqrt(mul(tt, cc))
+        cos, sin = (_unit_part(v, norm, fallback) for v, fallback in (
+            (add(mul(t[0], c[0]), mul(t[1], c[1])), 1.0), (add(mul(t[1], c[0]), mul(-1.0, mul(t[0], c[1]))), 0.0)))
+        self.scale(k, about_point=curr_start)  # the class's own scale, as Manim's (an arrow keeps its tips)
+        self.apply_matrix(np.array([[cos, mul(-1.0, sin), 0.0], [sin, cos, 0.0], [0.0, 0.0, 1.0]], dtype=object),
                           about_point=curr_start)
         self.shift(start - curr_start)
         return self
@@ -779,6 +784,14 @@ def _div(a, b):
     if not is_expr(b) and b == 1:
         return a
     return fold(a / b)
+
+
+def _unit_part(v, norm, fallback: float):
+    """`v / norm`, or `fallback` where `norm` is 0."""
+    v, norm = fold(v), fold(norm)
+    if not is_expr(norm):
+        return fallback if norm == 0 else _div(v, norm)
+    return X.where(norm > 0.0, v / norm, fallback)
 
 
 def _sqrt(v):
