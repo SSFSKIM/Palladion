@@ -49,7 +49,7 @@ from palladion.core.nodes import layout_members
 from palladion.mobject import manim_math as mm
 from palladion.mobject.handle import Mobject
 from palladion.mobject.handle import family_nodes
-from palladion.mobject.membership import members_now, owner_of, reachable
+from palladion.mobject.membership import members_now, owner_of
 
 from . import members as _members
 from . import reach as _reach
@@ -233,51 +233,6 @@ def check_held(container, name: str, call: str, xs) -> None:
                     f"of {_members.label(container)}: take it out of {_members.label(owner)} first "
                     f"(`{_members.var(owner)}.remove(...)`), or write the change on that container "
                     f"(`{_members.var(owner)}.animate...`)")
-
-
-def _adopting_scene():
-    """The scene whose hand-over runs this adoption, and the set V3's `_adopt` was given as
-    what is on that scene (`on_scene`: ids of the handles its `scene.add` handles reach,
-    taken once, before any adoption of the hand-over). Read from the callers' frames, as
-    the timeline hands neither to `_layout_adopt`; (None, None) outside a hand-over. A
-    narrower hook would pass `on_scene` to `_layout_adopt` itself (an ask to V3)."""
-    import sys
-
-    scene = on_scene = None
-    f = sys._getframe(1)
-    while f is not None and (scene is None or on_scene is None):
-        loc = f.f_locals
-        if on_scene is None and f.f_code.co_name == "_adopt" and isinstance(loc.get("on_scene"), frozenset):
-            on_scene = loc["on_scene"]
-        if scene is None and f.f_code.co_name == "_hand_over" and hasattr(loc.get("self"), "_handles"):
-            scene = loc["self"]
-        f = f.f_back
-    return scene, on_scene
-
-
-def check_not_on_screen(container, call: str, x, scene=None, on_scene=None) -> None:
-    """Refuses a pose that joins an object (`is_one_object`) already on the scene: the
-    hand-over would adopt it under a new group, which the timeline counts as structure,
-    absent until the pose, so the object drawn from frame 0 would vanish until then (a
-    named limit, until V3's adoption carries a grouping owner's presence from its members).
-    "On the scene" is the kernel's own test (`on_scene`, the handles the scene's `add`
-    handles reach now, not the node parents of the last settlement), and a handle of the
-    object whose node one of those handles shares (an alias) counts too. A plain item on
-    screen is adopted and stays drawn; a base `add` of the object adopts it too. Refused
-    before anything changes."""
-    if scene is None:
-        return  # not a hand-over: nothing is adopted, so nothing is hidden
-    if on_scene is None:
-        on_scene = frozenset(id(h) for h in reachable(list(scene._handles)))
-    drawn = {id(h.node) for h in reachable(list(scene._handles)) if id(h) in on_scene and h.node is not None}
-    for h in reachable([x]):
-        if id(h) in on_scene or (h.node is not None and id(h.node) in drawn):
-            raise TypeError(
-                f"{call}: {_members.label(x)} is on the scene already, and a pose that joins it to "
-                f"{_members.label(container)} would hide it until the pose (its pieces go under a new group the "
-                f"timeline counts as absent until then): add it to the container before the timeline "
-                f"(`{_members.var(container)}.add(obj)`), or remove it from the scene first (`scene.remove(obj)`) and "
-                "let the pose bring it on")
 
 
 def no_item(call: str, container) -> TypeError:
@@ -474,7 +429,6 @@ def adopt(container, calls):
     known: dict[int, tuple] = {}  # id -> (handle, in the flow), where the chain says so
     writes: list = []  # (the call's keywords, their checked form)
     items = container._items()  # its resolved direct children: a collection's members included
-    scene_now = _adopting_scene()
     for name, args, kwargs in calls:
         call = _call(container, name)
         b = bind(container, name, args, kwargs)
@@ -485,9 +439,6 @@ def adopt(container, calls):
             for x in xs:  # the last membership call of the chain wins
                 known[id(x)] = (x, name != "remove")
             if name in _JOINING:
-                for x in xs:
-                    if is_one_object(x) and not any(x is h for h in items):
-                        check_not_on_screen(container, call, x, *scene_now)
                 new.extend(m for m in xs if not any(m is h for h in [*items, *new]))
         elif name == "reorder":
             _check_known(container, xs, known, call)
