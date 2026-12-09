@@ -187,6 +187,18 @@ class Mobject(Placement, StyleMixin):
         timeline takes it (a lazy equation's parts and glyphs); none by default."""
         return []
 
+    def _paint_nodes(self) -> list:
+        """The nodes that draw this handle's paint, asked when a `.animate` chain's paint
+        clips are written (after the hand-over): its own node by default; a lazy
+        equation's glyph nodes once they are declared. The chain writes its paint on its
+        own node and on each of these that no view of the chain writes itself."""
+        return [self.node]
+
+    def _resolve_for_view(self) -> None:
+        """Makes the members a view of this handle copies as they will be read: nothing
+        by default; a lazy equation declares its glyphs, a selection resolves. The
+        kernel calls it under `settling()` when a view needs the members."""
+
     def _members_changed(self) -> None:
         """What follows a change of the members: the owners at or above this handle settle
         (`membership.follow`), so a member's node is under its owner at once."""

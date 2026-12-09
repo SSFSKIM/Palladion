@@ -59,7 +59,7 @@ ANIMATION_ARGS = ("run_time", "rate_func", "lag_ratio", "key")
 # has its handles rebound to the chain's views, `_Views._make`).
 VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_style", "_background", "_pts", "_points",
                               "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
-                              "_turned"))
+                              "_turned", "_members_seen", "_made_from"))
 # Manim's methods that place or transform the handle as a whole: on a container, its own node,
 # which carries its members (every other call of a chain is taken to edit the family).
 NODE_ONLY = frozenset((
@@ -121,6 +121,7 @@ class AnimationBuilder(Animation):
             raise _membership(real, name)
         if self.lag_ratio and "_order" not in self.__dict__:  # the family as Manim's target copy has it, for
             # lag_ratio only: an equation's glyphs are not declared for a chain that does not stagger
+            self._views.view(real)._resolve_for_view()
             self._order = [m._real for m in self._views.view(real).family_members_with_points()
                            if not (m._real._owns_members() and m._real._carries())]  # drawn parts, no carrier
         method = getattr(self._views.view(real), name)  # AttributeError, as Manim's getattr on the target
@@ -289,6 +290,7 @@ class AnimationBuilder(Animation):
         ordered = self.__dict__.get("_order", [])
         count = len(ordered)
         out: list[Change] = []
+        painted = []  # (view, its index): views whose paint may be drawn by other nodes
         for h in self._chain_order():
             v = self._views.views[id(h)]
             if self.lag_ratio and count > 1 and v._ops and h._owns_members() and h._carries() \
@@ -298,6 +300,17 @@ class AnimationBuilder(Animation):
                                           "without a lag_ratio, or stagger animations of its own members")
             index = next((i for i, m in enumerate(ordered) if m is h), 0)
             out.extend(v._changes(self, index, count))
+            if v._paint:
+                painted.append((v, index))
+        # A handle's paint drawn by other nodes (an equation declared at the hand-over draws
+        # with its glyph nodes): written on each of them that no view of the chain writes.
+        written = {(id(c.node), c.prop) for c in out}
+        for v, index in painted:
+            own = v._real.node
+            for n in v._real._paint_nodes():
+                if n is not own:
+                    out.extend(c for c in v._paint_changes(self, index, count, n)
+                               if (id(n), c.prop) not in written)
         return out
 
     def _chain_order(self) -> list:
@@ -322,6 +335,25 @@ def _members_as_they_stand(h) -> list:
     if h.__dict__.get("_lazy"):
         return []
     return list(h._submobjects)
+
+
+def _family_ids(real) -> set:
+    """The ids of `real`'s family as it stands, with what is taken with each (a lazy
+    equation's parts): the handles a view's private attributes hold as views."""
+    family, stack = set(), [real]
+    while stack:
+        h = stack.pop()
+        if id(h) not in family:
+            family.add(id(h))
+            stack.extend(_members_as_they_stand(h))
+            stack.extend(h._taken_with())
+    return family
+
+
+def _declares_on_demand(real) -> bool:
+    from .handle import Mobject
+
+    return type(real)._resolve_for_view is not Mobject._resolve_for_view
 
 
 def _membership(real, name: str) -> Exception:
@@ -382,17 +414,31 @@ class _Views:
         v.__dict__.update(d)
         v.__dict__.update(_vs=self, _real=real, _ops=[], _paint={}, _values={}, _turned=False)
         self.views[id(real)] = v
-        v.__dict__["_submobjects"] = [self.view(m) for m in _members_as_they_stand(real)]
-        family, stack = set(), [real]
-        while stack:
-            h = stack.pop()
-            if id(h) not in family:
-                family.add(id(h))
-                stack.extend(_members_as_they_stand(h))
-        for k, val in d.items():  # named, nested and keyed members (`self.icon`, VDict's): the same views
-            if k not in VIEW_BOOKKEEPING:
-                v.__dict__[k] = self._rebound(val, None if not k.startswith("_") else family)
+        members = _members_as_they_stand(real)
+        v.__dict__.update(_submobjects=[self.view(m) for m in members], _members_seen=tuple(map(id, members)))
+        self._bind(v, real, d, {})
         return v
+
+    def _bind(self, v, real, d: dict, made: dict) -> None:
+        """The view's attributes from the real handle's `d`, each handle in them as its
+        view (named, nested and keyed members, `self.icon`, VDict's), but those unchanged
+        since `made` (what the view last copied)."""
+        family = _family_ids(real)
+        for k, val in d.items():
+            if k not in VIEW_BOOKKEEPING and (k not in made or made[k] is not val):
+                v.__dict__[k] = self._rebound(val, None if not k.startswith("_") else family)
+        v.__dict__["_made_from"] = dict(real.__dict__)
+
+    def _catch_up(self, v) -> None:
+        """A view of a handle whose members are declared on demand, after the real one
+        declared them (by the chain or by anything else): its members are the views of
+        the real one's as they now stand, and what the declaration set is bound again."""
+        real = v._real
+        members = _members_as_they_stand(real)
+        if tuple(map(id, members)) == v.__dict__["_members_seen"]:
+            return
+        v.__dict__.update(_submobjects=[self.view(m) for m in members], _members_seen=tuple(map(id, members)))
+        self._bind(v, real, dict(real.__dict__), v.__dict__["_made_from"])
 
     def _rebound(self, val, only):
         """An attribute's value with each handle in it as its view, through mappings,
@@ -444,6 +490,36 @@ class _Views:
 
 class _View:
     """A handle as it is when the animation starts, whose edits are recorded."""
+
+    # -- members -------------------------------------------------------------------------------
+    @property
+    def _submobjects(self) -> list:
+        """The member views, as the real handle's members stand: a lazy one (a selection)
+        resolves when its members are first read, so a view never reaches a real member
+        through a class's own resolving `_submobjects`."""
+        d = self.__dict__
+        real = d["_real"]
+        if real.__dict__.get("_lazy"):
+            from .handle import settling
+
+            with settling():
+                real._resolve_for_view()
+        if _declares_on_demand(real):
+            d["_vs"]._catch_up(self)
+        return d["_submobjects"]
+
+    @_submobjects.setter
+    def _submobjects(self, members) -> None:
+        self.__dict__["_submobjects"] = members
+
+    def _resolve_for_view(self) -> None:
+        """The real handle declares what the view's members need (`Mobject._resolve_for_view`),
+        and the view follows."""
+        from .handle import settling
+
+        with settling():
+            self._real._resolve_for_view()
+        self._vs._catch_up(self)
 
     # -- what reads see ----------------------------------------------------------------------
     def _carriers(self) -> list:
@@ -775,15 +851,32 @@ class _View:
 
         if self._ops:
             out.extend(_placement_changes(self, node, r_of))
-        targets = [(name, tuple(fold(c) for c in v) if name.endswith("color") else (fold(v),))
-                   for name, v in self._paint.items()]
-        for prop, target in [*targets, *self._values.items()]:
-            numbers = all(isinstance(c, float) for c in target)
-            tween = None
-            if numbers and (count <= 1 or builder.lag_ratio == 0):
-                tween = (_from_current(), target if len(target) > 1 else target[0], builder.rate_func)
-            out.append(Change(node, prop, _toward(target, r_of), tween=tween))
-        return out
+        return out + _toward_changes(builder, index, count, node, [*self._paint_targets(), *self._values.items()])
+
+    def _paint_targets(self) -> list[tuple]:
+        return [(name, tuple(fold(c) for c in v) if name.endswith("color") else (fold(v),))
+                for name, v in self._paint.items()]
+
+    def _paint_changes(self, builder: AnimationBuilder, index: int, count: int, node) -> list[Change]:
+        """The paint this view recorded, written on `node` (one that draws the handle's
+        paint, `Mobject._paint_nodes`), each from that node's own value at the start."""
+        return _toward_changes(builder, index, count, node, self._paint_targets())
+
+
+def _toward_changes(builder: AnimationBuilder, index: int, count: int, node, targets) -> list[Change]:
+    """A change of `node` toward each `(prop, target)`: a tween from the current value
+    where the target is numbers and nothing staggers, else a clip of progress."""
+    def r_of(p):
+        return builder.alpha(p, index, count)
+
+    out = []
+    for prop, target in targets:
+        numbers = all(isinstance(c, float) for c in target)
+        tween = None
+        if numbers and (count <= 1 or builder.lag_ratio == 0):
+            tween = (_from_current(), target if len(target) > 1 else target[0], builder.rate_func)
+        out.append(Change(node, prop, _toward(target, r_of), tween=tween))
+    return out
 
 
 class _LiveView(_View):

@@ -1,0 +1,179 @@
+"""`.animate` on a handle whose members are declared on demand (a lazy equation, its
+parts and selections; C3 AD7, AD9): a view declares the real equation when the chain
+needs members, a whole-equation paint chain stays lazy, and the paint it records is
+written at the hand-over on the nodes that draw it (`Mobject._paint_nodes`), each from
+its own value then. The equation's answers are V6's (`tex/`); this is the kernel's side."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from palladion import mobject as M
+from palladion import timeline as TL
+from palladion.animation.fading import FadeIn
+from palladion.ir import schema_fb as fb
+from palladion.mobject.typeset import using_measure_provider
+from palladion.rate import smooth
+from palladion.tex import MathTex, TexGlyph
+from palladion.theme import constants as C
+from palladion.theme.colors import BLUE, GREEN, RED, WHITE
+
+from .test_animate import Played
+
+P = fb.PropertyId
+
+
+@pytest.fixture(autouse=True)
+def fake():
+    from palladion.tex.tests.conftest import FakeStructures
+
+    with using_measure_provider(FakeStructures()) as p:
+        yield p
+
+
+def play(eq, *anims) -> Played:
+    s = TL.Scene(fps=30)
+    s.add(eq)
+    keys = [f"a{i}" for i in range(len(anims))]
+    for a, k in zip(anims, keys, strict=True):
+        a.key = k
+    s.timeline = TL.Sequential(*anims)
+    pl = Played(s, *keys)
+    pl.by_node = {}
+    return pl
+
+
+def mix(a, b, frame: int) -> np.ndarray:
+    r = smooth((frame % 30) / 30)
+    return np.asarray(tuple(a)) + r * (np.asarray(tuple(b)) - np.asarray(tuple(a)))
+
+
+def tracks(pl: Played, handle) -> set:
+    i = pl.index(handle)
+    return {k[1] for k in pl.model.tracks if k[0] == i}
+
+
+# -- the question asked of any handle -----------------------------------------------------------
+def test_a_handle_draws_its_own_paint_by_default() -> None:
+    sq = M.VMobject().set_points_as_corners([[0, 0, 0], [1, 0, 0], [1, 1, 0]])
+    assert sq._paint_nodes() == [sq.node]
+    assert sq._resolve_for_view() is None
+
+
+# -- each glyph from its own value ---------------------------------------------------------------
+def test_a_whole_equation_paint_starts_each_glyph_from_its_own_value() -> None:
+    eq = MathTex("x", "y")
+    eq[0].set_color(BLUE)  # declares: the chain records on each glyph's view
+    pl = play(eq, eq.animate.set_color(RED))
+    (g0,), (g1,) = eq[0].submobjects, eq[1].submobjects
+    np.testing.assert_allclose(pl.prop(g0, P.FillColor, 12), mix(BLUE, RED, 12), atol=1e-6)
+    np.testing.assert_allclose(pl.prop(g1, P.FillColor, 12), mix(WHITE, RED, 12), atol=1e-6)
+
+
+def test_paint_recorded_lazy_reaches_the_glyphs_declared_after_it_in_timeline_order() -> None:
+    eq = MathTex("x", "y")
+    first = eq.animate.set_color(RED)  # lazy: recorded on the equation
+    assert not eq.glyphs_declared
+    second = eq[0].animate.set_color(BLUE)  # a part as the animated handle: declares
+    third = eq.animate.set_color(GREEN)
+    pl = play(eq, first, second, third)
+    (g0,), (g1,) = eq[0].submobjects, eq[1].submobjects
+    np.testing.assert_allclose(pl.prop(g0, P.FillColor, 12), mix(WHITE, RED, 12), atol=1e-6)
+    np.testing.assert_allclose(pl.prop(g1, P.FillColor, 12), mix(WHITE, RED, 12), atol=1e-6)
+    np.testing.assert_allclose(pl.prop(g0, P.FillColor, 42), mix(RED, BLUE, 42), atol=1e-6)
+    np.testing.assert_allclose(pl.prop(g0, P.FillColor, 72), mix(BLUE, GREEN, 72), atol=1e-6)
+    np.testing.assert_allclose(pl.prop(g1, P.FillColor, 72), mix(RED, GREEN, 72), atol=1e-6)
+    assert tuple(g0.get_color()) == pytest.approx(tuple(WHITE))  # the base is the author's, untouched
+
+
+@pytest.mark.parametrize("order", ["chain first", "declaring animation first"])
+def test_paint_reaches_glyphs_the_hand_over_declares(order) -> None:
+    eq = MathTex("x", "y")
+    chain, fade = eq.animate.set_color(RED), FadeIn(eq[0])
+    pl = play(eq, *((chain, fade) if order == "chain first" else (fade, chain)))
+    at = 12 if order == "chain first" else 42
+    for g in eq.declare_glyphs():
+        np.testing.assert_allclose(pl.prop(g, P.FillColor, at), mix(WHITE, RED, at), atol=1e-6)
+        np.testing.assert_allclose(pl.prop(g, P.StrokeColor, at), mix(WHITE, RED, at), atol=1e-6)
+
+
+# -- nothing twice --------------------------------------------------------------------------------
+def test_what_the_subtree_carries_stays_on_the_equation_and_paint_is_written_once() -> None:
+    eq = MathTex("x", "y")
+    pl = play(eq, eq.animate.set_color(RED).scale(2).set_opacity(0.5), FadeIn(eq[0]))
+    for g in eq.declare_glyphs():
+        assert P.Scale not in tracks(pl, g) and P.Translation not in tracks(pl, g)
+        for prop in (P.FillColor, P.StrokeColor, P.FillOpacity, P.StrokeOpacity):
+            assert len(pl.model.clips(pl.index(g), prop)) == 1
+    assert P.Scale in tracks(pl, eq)
+
+
+def test_a_declared_equation_is_painted_through_its_glyph_views_alone() -> None:
+    eq = MathTex("x", "y")
+    eq.declare_glyphs()
+    pl = play(eq, eq.animate.set_color(RED))
+    for g in eq.declare_glyphs():
+        assert len(pl.model.clips(pl.index(g), P.FillColor)) == 1
+
+
+# -- a read never changes the picture ------------------------------------------------------------
+@pytest.mark.parametrize("frame", [0, 12, 30, 42, 60])
+def test_a_declaring_read_does_not_change_what_is_drawn(frame) -> None:
+    """Undeclared, the equation's node draws its items with its paint; declared, its
+    glyph nodes draw them with theirs. At every frame the paint each item is drawn with
+    is the same, and so is what the subtree carries."""
+    def scene(read: bool):
+        eq = MathTex(r"a \not= b")
+        if read:
+            eq[0].get_center()
+        pl = play(eq, eq.animate.set_color(RED).set_opacity(0.4), eq.animate.set_fill(BLUE, opacity=0.7))
+        return eq, pl
+
+    lazy, pl_lazy = scene(False)
+    read, pl_read = scene(True)
+    assert not lazy.glyphs_declared and read.glyphs_declared
+    for prop in (P.FillColor, P.FillOpacity, P.StrokeColor, P.StrokeOpacity):
+        drawn = pl_lazy.prop(lazy, prop, frame)
+        for g in read.declare_glyphs():
+            assert pl_read.prop(g, prop, frame) == pytest.approx(drawn)
+    for prop in (P.Opacity, P.Scale, P.Translation):
+        assert pl_read.prop(read, prop, frame) == pytest.approx(pl_lazy.prop(lazy, prop, frame))
+
+
+# -- views of what is declared on demand ---------------------------------------------------------
+def test_a_part_first_named_in_a_chain_is_animated_through_views() -> None:
+    eq = MathTex("x", "y")
+    pl = play(eq, eq[0].animate(lag_ratio=0.5).set_color(RED))
+    (g0,), (g1,) = eq[0].submobjects, eq[1].submobjects
+    assert tuple(g0.get_color()) == pytest.approx(tuple(WHITE))  # the base is untouched
+    np.testing.assert_allclose(pl.prop(g0, P.FillColor, 30), tuple(RED), atol=1e-6)
+    assert not pl.model.clips(pl.index(g1), P.FillColor)
+
+
+def test_lag_ratio_declares_the_equation_and_staggers_its_glyphs() -> None:
+    eq = MathTex("x", "y")
+    pl = play(eq, eq.animate(lag_ratio=1.0).set_color(RED))
+    g0, g1 = eq.declare_glyphs()
+    # two members, lag 1: the first runs over [0, 1/2], the second over [1/2, 1]
+    assert pl.prop(g0, P.FillColor, 15) == pytest.approx(tuple(RED))
+    assert pl.prop(g1, P.FillColor, 15) == pytest.approx(tuple(WHITE))
+
+
+def test_a_live_part_reads_through_the_live_view() -> None:
+    eq = MathTex("x", "y")
+    p = eq.live[0]
+    assert type(p).__name__ == "TexSelection_LiveView" and p._real is eq[0]
+    assert isinstance(eq.live[1][0]._real, TexGlyph)
+
+
+@pytest.mark.xfail(strict=True, raises=TypeError,
+                   reason="V6: the equation's `submobjects` asks `_resolve_for_view`, which a view routes to the real one")
+def test_fade_to_a_whole_equation() -> None:
+    """Manim's `fade_to` reads each member's colour: the view declares the real equation
+    and each glyph's view records its blend."""
+    eq = MathTex("x", "y")
+    pl = play(eq, eq.animate.fade_to(RED, 0.5))
+    half = np.asarray(tuple(WHITE)) + 0.5 * (np.asarray(tuple(RED)) - np.asarray(tuple(WHITE)))
+    for g in eq.declare_glyphs():
+        np.testing.assert_allclose(pl.prop(g, P.FillColor, 30), half, atol=1e-6)
