@@ -261,7 +261,7 @@ ApplyMatrix | same | C3 | ApplyMatrix | also under root I1's name `MatrixTransfo
 FadeToColor | same | C3 | FadeToColor |
 ScaleInPlace | same | C3 | ScaleInPlace |
 ShrinkToCenter | same | C3 | ShrinkToCenter |
-Restore | general | C3 | tween | `mob.save_state()` then `Restore(mob)`: a tween back to named values, `mob.animate.restore(state)`, where `state = mob.state()` is a value and not hidden history
+Restore | general | C3 | tween | `save_state` and `Restore` raise MANIM_IDIOM. Keep `saved = mob.copy()` where `save_state()` was, then animate `mob` back by the properties the scene changed (`mob.animate.move_to(saved.get_center()).scale(...).set_color(saved.get_color())`), so `mob` stays on screen, as Manim's `Restore`, a transform of `mob` itself, keeps it. A morph back to `saved` (`ReplacementTransform`) replaces `mob`, which is not what `Restore` does
 CyclicReplace | same | C3 | CyclicReplace |
 Swap | same | C3 | Swap |
 TransformAnimations | general | C3 | morph | undocumented in the pinned release and used in neither corpus. Read from its source: it morphs the object one animation is animating into the object another is animating while both run. Here that is a morph between the two nodes whose own animations run in parallel with it
