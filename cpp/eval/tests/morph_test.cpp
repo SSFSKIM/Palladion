@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <functional>
@@ -15,7 +16,9 @@
 #include "palladion/curve/morph.h"
 #include "palladion/curve/shape_key.h"
 #include "palladion/eval/captures.h"
+#include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/morph_bake.h"
+#include "hand_glyphs.h"
 #include "scene_build.h"
 
 namespace palladion::eval::test {
@@ -1071,6 +1074,132 @@ TEST(Morph, ARuntimeInputInAnythingBakedIsRefused) {
     const bool built = ir::build_package(s.wire(), d).has_value();
     EXPECT_EQ(built, !c.refused) << messages(d);
     EXPECT_EQ(d.contains("RUNTIME_INPUT_IN_BAKED_SINK"), c.refused) << messages(d);
+  }
+}
+
+// ---------------------------------------------------------------- a Glyph's Choice (C3 AD9)
+
+/// Until the evaluator draws a Glyph's Choice (C3 V1's stage 2), validation refuses one by name:
+/// a test that needs a Choice to build is skipped there, and runs once the pick lands.
+#define SKIP_UNTIL_THE_PICK(d)                                                                    \
+  if (messages(d).find("the property choice is not evaluated yet (C3 V1, AD9)") != std::string::npos) \
+  GTEST_SKIP() << "a Glyph's Choice is refused until the evaluator draws it (C3 V1, stage 2)"
+
+/// One glyph of hand_glyphs' three-item equation: a digit (item 0, a square at T(-2, 0) * L(0.5)),
+/// hidden over `hide` and shown again over `show` by its Choice; morphs `out` (frames 10 to 30)
+/// and `back` (frames 40 to 60), each from the glyph to itself. The Choice is empty from frame 25
+/// to frame 50 (a tween of a constant holds its value after its interval), so the first morph
+/// ends at the empty choice and the second starts there.
+struct HideAndShow {
+  Package s;
+  HandEquation h;
+  std::uint32_t glyph = 0, out = 0, back = 0, m1 = 0, m2 = 0;
+  explicit HideAndShow(double empty = -1) {
+    m1 = s.frames(20);
+    m2 = s.frames(20);
+    const auto hide = s.frames(10), show = s.frames(5);
+    s.t().root = s.par({s.seq({s.frames(10), m1, s.frames(10), m2, s.frames(10)}),
+                        s.seq({s.frames(25), hide, s.frames(15), show, s.frames(15)})});
+    h = three_items(s, true);
+    glyph = h.glyphs[0];
+    s.tween(glyph, P::Choice, hide, constant({empty}), constant({empty}));
+    s.tween(glyph, P::Choice, show, constant({0}), constant({0}));
+    out = morph(s, 0, glyph, glyph, m1);
+    back = morph(s, 0, glyph, glyph, m2);
+  }
+  std::unique_ptr<Built> build(ir::Diagnostics& d) {
+    return build_staged(s, {.layout = [&](ir::PackageBuild& pb) { h.typeset(pb); }}, d);
+  }
+};
+
+TEST(Morph, AGlyphAtTheEmptyChoiceIsAPointAtChoiceZerosPlacement) {
+  // A digit to the empty choice and back (C3 AD9): at the empty choice the endpoint is an empty
+  // path at choice 0's placement, so each morph shrinks the digit to, or grows it from, the
+  // point where choice 0's item is placed: Manim's null curve there, four times the point.
+  const curve::PathD digit = moved(curve::PathD{{0, 1, 1, 1, 4}, {-1, -1, 1, -1, 1, 1, -1, 1}}, 0.5, 0.5, -2, 0);
+  const std::vector<double> point = {-2, 0, -2, 0, -2, 0, -2, 0};
+  for (const double empty : {-1.0, std::numeric_limits<double>::quiet_NaN(), 1.0, 0.5}) {
+    SCOPED_TRACE(empty);  // below 0, NaN, past the last choice (no alternates), not an integer
+    HideAndShow f(empty);
+    ir::Diagnostics d;
+    auto built = f.build(d);
+    SKIP_UNTIL_THE_PICK(d);
+    ASSERT_TRUE(built) << messages(d);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    // The instants sampled: the empty choice holds from frame 25 to 50, and choice 0 around it.
+    EXPECT_EQ(e->evaluate(10 * f.s.frame).nodes[f.glyph][P::Choice][0], 0);
+    EXPECT_FALSE(glyph_choice(e->evaluate(29 * f.s.frame).nodes[f.glyph][P::Choice][0], 1));
+    EXPECT_FALSE(glyph_choice(e->evaluate(40 * f.s.frame).nodes[f.glyph][P::Choice][0], 1));
+    EXPECT_EQ(e->evaluate(59 * f.s.frame).nodes[f.glyph][P::Choice][0], 0);
+    const auto out = bake_of(*built, f.out), back = bake_of(*built, f.back);
+    ASSERT_TRUE(out && back);
+    const curve::Aligned shrink = curve::align(curve::manim_points(digit), point, curve::MorphRule::Manim);
+    const curve::Aligned grow = curve::align(point, curve::manim_points(digit), curve::MorphRule::Manim);
+    EXPECT_EQ(out->verbs, shrink.verbs);
+    EXPECT_EQ(out->source, shrink.source);
+    EXPECT_EQ(out->target, shrink.target);
+    EXPECT_EQ(back->verbs, grow.verbs);
+    EXPECT_EQ(back->source, grow.source);
+    EXPECT_EQ(back->target, grow.target);
+    // Every point of the empty end is the placement, bit for bit.
+    for (std::size_t k = 0; k + 1 < out->target.size(); k += 2) {
+      EXPECT_EQ(std::bit_cast<std::uint64_t>(out->target[k]), std::bit_cast<std::uint64_t>(-2.0));
+      EXPECT_EQ(std::bit_cast<std::uint64_t>(out->target[k + 1]), std::bit_cast<std::uint64_t>(0.0));
+    }
+    EXPECT_EQ(out->target, back->source);
+    EXPECT_EQ(out->source, back->target);
+    // The style is the glyph's own at either end.
+    EXPECT_EQ(out->source_style, out->target_style);
+  }
+}
+
+/// A morph from glyph 0 to glyph 1 of hand_glyphs' equation, its Choice set by `choose` (on
+/// the glyphs, before the morph is added); the build, staged as K1's with the typeset stand-in.
+std::unique_ptr<Built> glyph_morph(const std::function<void(Package&, std::uint32_t a, std::uint32_t z)>& choose,
+                                   std::uint32_t& morph_node, ir::Diagnostics& d) {
+  Package s;
+  s.t().root = s.frames(10);
+  HandEquation h = three_items(s, true);
+  choose(s, h.glyphs[0], h.glyphs[1]);
+  morph_node = morph(s, 0, h.glyphs[0], h.glyphs[1], 0);
+  return build_staged(s, {.layout = [&](ir::PackageBuild& pb) { h.typeset(pb); }}, d);
+}
+
+TEST(Morph, AGlyphEndpointsChoiceIsBakedAsAConstant) {
+  std::uint32_t m = 0;
+  ir::Diagnostics d;
+  auto built = glyph_morph([](Package& s, std::uint32_t, std::uint32_t z) { s.base(z, P::Choice, constant({0})); }, m, d);
+  SKIP_UNTIL_THE_PICK(d);
+  ASSERT_TRUE(built) << messages(d);
+  EXPECT_TRUE(bake_of(*built, m));
+}
+
+TEST(Morph, AGlyphEndpointsChoiceOnARuntimeInputIsRefused) {
+  // A runtime input in a Choice an endpoint takes is RUNTIME_INPUT_IN_BAKED_SINK (C3 AD9), on
+  // the source or the target, or through a node the Choice reads.
+  enum Where { Source, Target, ThroughARead };
+  for (const Where where : {Source, Target, ThroughARead}) {
+    SCOPED_TRACE(int(where));
+    std::uint32_t m = 0;
+    ir::Diagnostics d;
+    auto built = glyph_morph(
+        [&](Package& s, std::uint32_t a, std::uint32_t z) {
+          switch (where) {
+            case Source: s.base(a, P::Choice, expr({s.slider("k").id})); break;
+            case Target: s.base(z, P::Choice, expr({s.slider("k").id})); break;
+            case ThroughARead: {
+              const auto t = tracker(s);
+              s.base(t, P::Value, expr({s.slider("k").id, s.b.constant(0).id}));
+              s.base(z, P::Choice, expr({read(s, t, C::Property, 0, P::Value).id}));
+              break;
+            }
+          }
+        },
+        m, d);
+    EXPECT_FALSE(built);
+    EXPECT_TRUE(d.contains("RUNTIME_INPUT_IN_BAKED_SINK")) << messages(d);
+    EXPECT_NE(messages(d).find(where == Source ? "its source" : "its target"), std::string::npos) << messages(d);
   }
 }
 

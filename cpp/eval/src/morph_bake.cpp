@@ -120,7 +120,8 @@ std::uint8_t part_of(S::PropertyId p) {
     case S::PropertyId::Translation:
     case S::PropertyId::Rotation:
     case S::PropertyId::Angle:
-    case S::PropertyId::Scale: return kPartTransform;
+    case S::PropertyId::Scale:
+    case S::PropertyId::Choice: return kPartTransform;  // Choice: a glyph's item, its placement and outline
     case S::PropertyId::TrimStart:
     case S::PropertyId::TrimEnd:
     case S::PropertyId::DashOffset:
@@ -761,23 +762,32 @@ bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const Ev
   const EvaluatedNode& n = scene.nodes[x];
   const std::string what = name_of(comp, node) + ": its morph's " + which + " " + name_of(comp, x);
   curve::PathD path;
-  switch (n.geometry.kind) {
-    case NodeGeometry::Kind::Path:
-      if (n.geometry.path) {
-        if (!n.geometry.path->complete)
-          return report(d, ir::code("PLOT_UNRESOLVED"), comp, node,
-                        what + " is a curve whose sampling did not resolve at the morph's instant");
-        path = {n.geometry.path->verbs, n.geometry.path->points};
+  // A glyph at the empty choice is an empty path at choice 0's placement, whatever the scene
+  // gives it there: the morph grows from or shrinks to that point (C3 AD9), its local origin,
+  // taken below as Manim's null curve there. (An empty path of any other node aligns as a null
+  // curve at the morph's parent origin, as Manim's empty mobject does at the origin.)
+  const S::Glyph* glyph = comp.nodes()->Get(x)->kind_as_Glyph();
+  const std::size_t choices = glyph && glyph->alternates() ? 1 + std::size_t(glyph->alternates()->size()) : 1;
+  const bool empty_choice = glyph && !glyph_choice(n[S::PropertyId::Choice][0], choices);
+  if (!empty_choice) {
+    switch (n.geometry.kind) {
+      case NodeGeometry::Kind::Path:
+        if (n.geometry.path) {
+          if (!n.geometry.path->complete)
+            return report(d, ir::code("PLOT_UNRESOLVED"), comp, node,
+                          what + " is a curve whose sampling did not resolve at the morph's instant");
+          path = {n.geometry.path->verbs, n.geometry.path->points};
+        }
+        break;
+      case NodeGeometry::Kind::PathResource: {
+        const auto bytes = e.resource(n.geometry.resource);
+        if (!bytes) return invalid(d, comp, node, what + " names a path resource the package does not hold");
+        const EvaluatedPath p = evaluated_path(*flatbuffers::GetRoot<S::PathData>(bytes->data()));
+        path = {p.verbs, p.points};
+        break;
       }
-      break;
-    case NodeGeometry::Kind::PathResource: {
-      const auto bytes = e.resource(n.geometry.resource);
-      if (!bytes) return invalid(d, comp, node, what + " names a path resource the package does not hold");
-      const EvaluatedPath p = evaluated_path(*flatbuffers::GetRoot<S::PathData>(bytes->data()));
-      path = {p.verbs, p.points};
-      break;
+      default: return invalid(d, comp, node, what + " has no control points to morph");
     }
-    default: return invalid(d, comp, node, what + " has no control points to morph");
   }
   // Into the morph's parent space, in the two dimensions the renderer draws in: the endpoint
   // through the affine it is drawn with, onto the morph's plane where it is drawn on another
@@ -829,6 +839,7 @@ bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const Ev
     return invalid(d, comp, node,
                    what + " has no place in the morph's parent space at the morph's instant: the 2D transform " +
                        name_of(comp, std::uint32_t(parent)) + " draws its content with cannot be inverted there");
+  if (empty_choice) path.points = {0, 0};  // the local origin, choice 0's placement
   for (std::size_t k = 0; k + 1 < path.points.size(); k += 2) {
     const double px = path.points[k], py = path.points[k + 1];
     const double qx = a[0] * px + a[2] * py + a[4] - b[4], qy = a[1] * px + a[3] * py + a[5] - b[5];
@@ -840,7 +851,9 @@ bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const Ev
       return invalid(d, comp, node,
                      what + " has no finite place in the morph's parent space at the morph's instant: a point or "
                             "a transform it is drawn through is not finite");
-  out.points = curve::manim_points(path);
+  out.points = empty_choice ? std::vector<double>{path.points[0], path.points[1], path.points[0], path.points[1],
+                                                  path.points[0], path.points[1], path.points[0], path.points[1]}
+                            : curve::manim_points(path);
   const std::array<double, 4>& fill = n[S::PropertyId::FillColor];
   const std::array<double, 4>& stroke = n[S::PropertyId::StrokeColor];
   out.style = {fill[0], fill[1], fill[2], n[S::PropertyId::FillOpacity][0], stroke[0], stroke[1], stroke[2],
