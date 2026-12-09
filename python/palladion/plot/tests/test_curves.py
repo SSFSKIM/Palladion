@@ -7,6 +7,7 @@ every kind builds a package. Manim's numbers are the goldens (`test_curves_golde
 from __future__ import annotations
 
 import math
+import struct
 
 import numpy as np
 import pytest
@@ -15,6 +16,7 @@ from palladion import expr as X
 from palladion.core import ParametricCurve as CoreCurve
 from palladion.core import SampledCurve, Tracker
 from palladion.geometry import DashedLine, Dot, Line
+from palladion.ir import schema_fb as fb
 from palladion.mobject import Mobject, RecordedBoxes, Vector, using_measure_provider
 from palladion.plot import Axes, FunctionGraph, ImplicitFunction, ParametricCurve, ParametricFunction
 from palladion.tex.structure import Item, RecordedStructure, Structure, SyntaxNode
@@ -227,6 +229,40 @@ def test_an_implicit_curve_is_found_at_build() -> None:
     c = ImplicitFunction(lambda x, y: x * x + y * y - 4, max_quads=300)
     radii = np.linalg.norm(c.points[::4, :2], axis=1)
     np.testing.assert_allclose(radii, 2.0, atol=0.02)
+
+
+def test_a_plot_states_manims_stroke_on_its_core_curve(pld_ir_build) -> None:
+    """A plot's core curve (traced, a range that varies, sampled) states the stroke every
+    path the vocabulary builds states: miter joins limited at 10, butt caps (Manim's,
+    Cairo's defaults), which reach the snapshot: |x| sampled at 3 points has a corner."""
+    ax = Axes()
+    value = Tracker().read("value")
+    for graph in (ax.plot(np.sin), ax.plot(np.sin, x_range=(0, value)), ax.plot(lambda x: 5.67 * abs(x), samples=3)):
+        node = graph.node
+        assert (node.join, node.cap, node.miter_limit) == (fb.LineJoin.Miter, fb.LineCap.Butt, 10.0)
+    s = Scene()
+    s.add(ax.plot(lambda x: 5.67 * abs(x), samples=3))
+    p = pld_ir_build(s)
+    assert p.returncode == 0, p.stderr
+    found = []
+
+    def walk(x):
+        if isinstance(x, dict):
+            if "miter_limit" in x:
+                found.append(x)
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+
+    walk(pld_ir_build.snapshot_json(0))
+    assert found
+    for stroke in found:
+        limit = stroke["miter_limit"]
+        limit = struct.unpack(">f", bytes.fromhex(limit.removeprefix("f32:")))[0] if isinstance(limit, str) else limit
+        assert limit == 10.0 and stroke["join"] in (fb.LineJoin.Miter, "Miter")
+        assert stroke.get("cap", "Butt") in (fb.LineCap.Butt, "Butt")
 
 
 def test_every_kind_builds_a_package(pld_ir_build) -> None:

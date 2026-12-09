@@ -181,6 +181,8 @@ class ParametricFunction(Mobject):
     def _curve_node(self, samples, key):
         scale = self.scaling.function
         name = type(self).__name__
+        theme = current_theme()  # the stroke every path the vocabulary builds states (Manim's)
+        stroke = dict(join=theme.line_join, cap=theme.line_cap, miter_limit=theme.miter_limit)
         if self._ranged():
             # The range's ends are values that vary: the curve is traced over the unit
             # parameter, mapped onto the range inside the function.
@@ -189,11 +191,11 @@ class ParametricFunction(Mobject):
                                           "samples= and discontinuities= take a range of numbers")
             a, b = self.t_min, self.t_max
             return CoreCurve(lambda u: _planar(self.function(scale(a + u * (b - a))), name), (0.0, 1.0), key=key,
-                             type_name=name)
+                             type_name=name, **stroke)
         if samples is None:
             try:
                 return CoreCurve(lambda u: _planar(self.function(scale(u)), name), (self.t_min, self.t_max), key=key,
-                                 type_name=name)
+                                 type_name=name, **stroke)
             except _ZRefused:
                 raise
             except Exception:  # it needs a number (math, float(), a branch): sampled below; a real error shows there
@@ -218,7 +220,8 @@ class ParametricFunction(Mobject):
                                     "write the function with numpy's functions so it traces")
                 x, y = _planar(p, name)
                 rows.append((float(x), float(y)))
-        return SampledCurve(lambda i: rows[int(i)], (0, len(rows) - 1), len(rows), key=key, type_name=name)
+        return SampledCurve(lambda i: rows[int(i)], (0, len(rows) - 1), len(rows), key=key, type_name=name,
+                            **stroke)
 
     # -- Manim's names ---------------------------------------------------------------------
     def get_function(self):
