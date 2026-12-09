@@ -31,37 +31,43 @@ def alphas(n=N, run_time=1.0):
     return [k * STEP / run_time for k in range(n)] + [1.0]
 
 
-def flowed(point, rate, p, vt=1.0):
-    """Manim's steps at the frames passed by progress `p`, the current one in proportion:
-    the map the warp is written to hold, in numpy."""
-    x = np.array([*point, 0.0])
-    a = alphas()
-    for k in range(N):
-        dt = vt * (rate(min(max(p, a[k]), a[k + 1])) - rate(a[k]))
-        x = x + dt * W.current(x)
-    return x[:2]
-
-
 def mapped(flow, p, point):
     fn = flow._map(N, STEP)
     return np.array([float(v) for v in fn(X.const(p), X.const(point[0]), X.const(point[1]))])
 
 
-@pytest.mark.parametrize("rate", [linear, there_and_back], ids=["linear", "there_and_back"])
-def test_between_frames_the_current_step_is_taken_in_proportion(rate) -> None:
-    """At a frame's progress the map is Manim's frame; inside a frame it moves on by a part
-    of that frame's step, so the shutter steps of one frame see the motion; and a progress
-    a hair under a frame's changes the result by rounding, not by a whole step."""
+def manim_frames(point, rate, vt=1.0):
+    """Manim's frames, independently: one Euler step per frame of the play, from the
+    rate's change between two frames (`PhaseFlow.interpolate_mobject`), then the finish."""
+    x, last, out = np.array([*point, 0.0]), 0.0, []
+    for a in alphas():
+        x = x + vt * (rate(a) - rate(last)) * W.current(x)
+        last = a
+        out.append(x[:2].copy())
+    return [np.array(point, dtype=float)] + out[1:]
+
+
+def kinked(t):
+    """A rate that turns inside a frame (at 0.51, between frames 15 and 16): Manim's frames
+    see only its values at the frames."""
+    return np.minimum(1.9 * t, 0.969 + 0.1 * (t - 0.51))
+
+
+@pytest.mark.parametrize("rate", [linear, there_and_back, kinked], ids=["linear", "there_and_back", "kinked"])
+def test_between_frames_the_map_moves_straight_from_one_manim_frame_to_the_next(rate) -> None:
+    """At a frame's progress the map is Manim's frame; inside frame k it is the point a
+    part of the way from Manim's frame k to frame k + 1, that part the frame elapsed (the
+    oracle interpolates Manim's two frames, not the map's formula), so a turn of the rate
+    inside a frame moves nothing between its instants."""
     flow = PhaseFlow(W.current, Square(), rate_func=rate)
     a, point = alphas(), (0.4, -0.3)
-    for k in (1, 7, 29, 30):
-        np.testing.assert_allclose(mapped(flow, a[k], point), flowed(point, rate, a[k]), rtol=0, atol=1e-14)
-        below = mapped(flow, np.nextafter(a[k], 0) - 1e-15, point)
-        np.testing.assert_allclose(below, mapped(flow, a[k], point), rtol=0, atol=1e-12)
-    mid = (a[7] + a[8]) / 2
-    got, before, after = mapped(flow, mid, point), mapped(flow, a[7], point), mapped(flow, a[8], point)
-    np.testing.assert_allclose(got, flowed(point, rate, mid), rtol=0, atol=1e-14)
-    assert np.linalg.norm(got - before) > 1e-4 and np.linalg.norm(got - after) > 1e-4
+    frames = manim_frames(point, rate)
+    for k in (1, 7, 15, 16, 29, 30):
+        np.testing.assert_allclose(mapped(flow, a[k], point), frames[k], rtol=0, atol=1e-13)
+    for k, part in ((7, 0.5), (15, 0.25), (15, 0.9), (29, 0.6)):
+        p = a[k] + part * (a[k + 1] - a[k])
+        oracle = frames[k] + part * (frames[k + 1] - frames[k])
+        np.testing.assert_allclose(mapped(flow, p, point), oracle, rtol=0, atol=1e-13)
 
 
 def test_the_defaults_are_manims() -> None:

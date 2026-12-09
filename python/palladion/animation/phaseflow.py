@@ -12,11 +12,13 @@ Here each drawn member gets one warp clip whose map iterates those steps in a bo
 loop (`expr.loop`) over the play's frames at the scene's frame rate, from the point
 captured at the clip's start. The engine carries each handle once through the whole map,
 which equals carrying it through each step in turn: the pulled handle `a + 0.01·d`
-follows the same Euler recurrence as `a`. Step k of the loop is
-`virtual_time · (rate(clamp(p, a_k, a_{k+1})) - rate(a_k))` at the clip's progress `p`:
-the steps already passed are whole, the current one is taken in proportion, the later ones
-are zero. At a frame's instant the map is Manim's frame, and between frames it moves
-continuously, so the shutter steps inside a frame see the motion.
+follows the same Euler recurrence as `a`. Step k of the loop is Manim's step of frame
+k, `virtual_time · (rate(a_{k+1}) - rate(a_k))`, times the part of that frame elapsed at
+the clip's progress `p`, `clamp((p - a_k) / (a_{k+1} - a_k), 0, 1)`: the steps already
+passed are whole, the current one is taken in proportion, the later ones are zero. At a
+frame's instant the map is Manim's frame; between two frames it moves straight from one
+to the next, so the shutter steps inside a frame see the motion, and a jump or a turn of
+the rate inside a frame moves nothing that Manim's frames do not.
 
 - **Cost**: the loop runs every step of the clip for each point it maps, so a frame costs
   in proportion to the clip's length in frames (a whole run costs its frame count squared).
@@ -117,7 +119,8 @@ class PhaseFlow(ManimAnimation):
 
             def body(k, x, y):
                 a0, a1 = alpha(k), alpha(k + 1)
-                dt = vt * (rate(X.minimum(X.maximum(p, a0), a1)) - rate(a0))
+                elapsed = X.minimum(X.maximum((p - a0) / (a1 - a0), 0.0), 1.0)  # of frame k
+                dt = vt * (rate(a1) - rate(a0)) * elapsed
                 ux, uy = bind((vx, vy), {0: x, 1: y, **z})
                 return x + dt * ux, y + dt * uy
 
