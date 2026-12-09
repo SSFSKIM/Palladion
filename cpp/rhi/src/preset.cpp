@@ -87,18 +87,25 @@ std::optional<schema::PresetT> builtinPreset(std::string_view name, const Varian
         p.settings->expr_evaluator = b.evaluator;
         p.settings->tier0_mode = schema::Tier0Mode::Hybrid64;
         if (name == "shared") {
-            // One line per pass and backend: the variants registered for every backend, in registration order. A
-            // pass with none has no line, so resolution fails for it rather than picking a backend's own variant.
+            // One variant per pass, the same on both backends' lines: the first registered for every backend that
+            // needs no capability, else the first registered for every backend. A device that cannot run it fails to
+            // resolve rather than switching to another variant, so both backends render one implementation. A pass
+            // with no variant for every backend has no line, and fails to resolve too.
             constexpr uint32_t kEvery = kBackendVulkan | kBackendMetal;
-            for (const std::string& pass : registry.passes())
+            for (const std::string& pass : registry.passes()) {
+                const PassVariant* pick = nullptr;
+                for (const PassVariant& v : registry.variants())
+                    if (v.pass == pass && (v.backends & kEvery) == kEvery && (!pick || (pick->needs && !v.needs)))
+                        pick = &v;
+                if (!pick) continue;
                 for (const schema::Backend backend : {schema::Backend::Vulkan, schema::Backend::Metal}) {
                     auto line = std::make_unique<schema::PassPreferenceT>();
                     line->pass = pass;
                     line->backend = backend;
-                    for (const PassVariant& v : registry.variants())
-                        if (v.pass == pass && (v.backends & kEvery) == kEvery) line->variants.push_back(v.variant);
-                    if (!line->variants.empty()) p.preferences.push_back(std::move(line));
+                    line->variants = {pick->variant};
+                    p.preferences.push_back(std::move(line));
                 }
+            }
         } else {
             for (const schema::PassPreferenceT& line : registry.preferences())
                 p.preferences.push_back(std::make_unique<schema::PassPreferenceT>(line));
@@ -178,8 +185,11 @@ std::optional<ResolvedPreset> resolvePreset(const schema::PresetT& preset, const
                 break;
             }
         if (!chosen)
-            return fail(error, "preset '%s': the device supports no variant on the %s list of pass '%s'", name,
-                        backendName(backend), pass.c_str());
+            return fail(error, "preset '%s': the device supports no variant on the %s list of pass '%s'%s", name,
+                        backendName(backend), pass.c_str(),
+                        preset.name == "shared" ? " (its shared-source variant needs a capability this device lacks, "
+                                                  "and 'shared' never switches to another variant)"
+                                                : "");
         auto v = std::make_unique<schema::ResolvedVariantT>();
         v->pass = pass;
         v->variant = *chosen;

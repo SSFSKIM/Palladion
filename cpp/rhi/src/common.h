@@ -77,12 +77,17 @@ struct GroupResource {
     uint32_t binding = 0;
 };
 
+struct TableSettle;  // Metal's settling of a table, below
+
 struct GroupBase : BindGroup {
     LayoutRef layout;
     std::vector<GroupResource> resources;  // in binding order, array elements in order; samplers included (no texture
                                            // or buffer)
     bool hasTable = false;
     mutable uint32_t tableSynced = 0;  // ShaderStage bits whose earlier writes to the table's resources are waited for
+    // Metal: per ShaderStage bit not yet synced, the command buffer whose pass settled the table for that stage
+    // (releaseTables), while that settling is not confirmed: the stage is covered within that command buffer only.
+    mutable std::shared_ptr<TableSettle> tableSettle[3];
 };
 
 struct RenderPipelineBase : RenderPipeline {
@@ -204,14 +209,15 @@ struct Use {
 // Uses of every resource a bind group lets the given shader stages touch (ShaderStage bits). Storage textures and
 // writable storage buffers are writes. A table's resources are used (read) only until the group has been declared
 // once for those stages: their earlier writes are waited for then, and they are not written later. Records nothing:
-// markTablesSynced does, once the pass is admitted.
-void appendGroupUses(std::vector<Use>&, const GroupBase&, uint32_t shaderStages);
+// markTablesSynced does, once the pass is admitted. `cmd` (Metal): the command buffer the pass is recorded in, within
+// which a table settled by an earlier pass (releaseTables) is covered too.
+void appendGroupUses(std::vector<Use>&, const GroupBase&, uint32_t shaderStages, const TableSettle* cmd = nullptr);
 // The groups' tables have been declared for these stages (ShaderStage bits) by an admitted pass.
 void markTablesSynced(std::span<BindGroup* const>, uint32_t shaderStages);
 // A native pass's declaration as uses (false after an error: a texture used two ways, a stage this backend lacks).
 bool appendNativeUses(Errors&, std::vector<Use>&, const NativePassDesc&, bool tileStage);
-void appendRenderPassUses(std::vector<Use>&, const RenderPassDesc&);
-void appendComputePassUses(std::vector<Use>&, const ComputePassDesc&);
+void appendRenderPassUses(std::vector<Use>&, const RenderPassDesc&, const TableSettle* cmd = nullptr);
+void appendComputePassUses(std::vector<Use>&, const ComputePassDesc&, const TableSettle* cmd = nullptr);
 Use copySourceUse(Texture*);
 Use copySourceUse(Buffer*);
 Use copyDestinationUse(Buffer*);
@@ -347,12 +353,23 @@ bool admitUses(Errors&, std::vector<Use>& uses, StateOf, const char* what, bool 
 bool checkUploadTarget(Errors&, const SyncState&, const char* label);
 // Marks the resources of a group's array bindings as table resources: read-only by shaders from now on.
 void markTables(const GroupBase&, StateOf);
-// Metal: the dependency that settles the tables a pass declares for `shaderStages` for every later encoder, called
-// before markTablesSynced. The pass's own barrier (a consumer barrier) orders only its encoder, and completion makes
-// nothing visible (the sync model's M4), so the backend also encodes this as a producer barrier with device
-// visibility: from the stages of every write of a table resource on the queue to the stages that read it through a
-// table not yet synced for them (srcStages 0: nothing to settle).
-Dependency tableRelease(std::span<BindGroup* const>, uint32_t shaderStages, StateOf);
+// Metal's settling of tables. A pass that declares a table's uses for a stage gets a consumer barrier, which orders
+// only its own encoder, and completion makes nothing visible (the sync model's M4). So the backend also encodes the
+// dependency releaseTables returns as a producer barrier with device visibility, which orders every later encoder of
+// the queue: from the stages of every write of a table resource to the stages that read it through a table not yet
+// covered for them (srcStages 0: nothing to settle). Until that barrier is known to have run (its submission
+// completed without failing, confirmTables), a later pass relies on it only inside the same command buffer
+// (TableSettle): a pass in another one declares the table's uses again, with a barrier of its own, as a submission
+// that failed may not have run the barrier while a later one runs (C1 K2.g's failures; a timestamp splits one
+// submission into several command buffers). Once confirmed, the stage is synced for good.
+struct TableSettle {
+    SubmitSerial serial = 0;  // the submission that holds the command buffer, once submitted (0 before)
+};
+// Stages of `groups`' tables whose settling submission `succeeded` (completed, not failed) become synced.
+void confirmTables(std::span<BindGroup* const>, const std::function<bool(SubmitSerial)>& succeeded);
+// The dependency that settles the tables for the `shaderStages` not yet covered in `cmd` (created when one is
+// needed), and marks those stages settled in it. After appendGroupUses with the same `cmd`, once the pass is admitted.
+Dependency releaseTables(std::span<BindGroup* const>, uint32_t shaderStages, StateOf, std::shared_ptr<TableSettle>& cmd);
 
 // Test-only: each value reinstates one known hole of the derivation, which the symbolic checker (sync_check_test.cpp)
 // and the GPU differential test (SyncMode::Mutation*) must catch. Never set outside them.

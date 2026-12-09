@@ -366,6 +366,10 @@ struct MtlEnc final : CommandEncoder {
     std::vector<Buffer*> readbackWholes;       // of those, the ones a copy or clear wrote all of (noteReadbackWrite)
     std::vector<MtlTex*> handedOff;  // stamped with the serial at submit
     std::vector<MtlTex*> takenBack;  // reacquiring until submitted
+    // The current command buffer's settling of tables (detail::releaseTables; null until a pass settles one), and
+    // every one of this encoder's, stamped with the serial at submit.
+    std::shared_ptr<TableSettle> tableSettle;
+    std::vector<std::shared_ptr<TableSettle>> tableSettles;
 
     Errors& errors();
     // Ends the open pass's Metal encoder, if any (a pass left open at submit, or at the device's destruction).
@@ -394,10 +398,10 @@ struct MtlEnc final : CommandEncoder {
     void barrier(id<MTL4CommandEncoder> enc, std::vector<Use>& uses, MTLStages stages) {
         plan(uses, stages).encode(enc);
     }
-    // A table's first declaration for some stages: its uses' consumer barrier orders only this encoder, so a producer
-    // barrier with device visibility (tableRelease) orders the earlier writes of the table's resources before every
-    // later encoder, which declares nothing of the table from then on. Completion would make nothing visible (the
-    // sync model's M4). Returns the dependency, encoded by settleTables(enc, ...) once the encoder is open.
+    // Tables' settling (detail::releaseTables): before a pass's uses are appended, the stages whose settling has been
+    // confirmed become synced; once it is admitted, the producer barrier, encoded by settleTables(enc, ...) once the
+    // encoder is open.
+    void confirmTables(std::span<BindGroup* const> groups);
     Dependency releaseTables(std::span<BindGroup* const> groups, uint32_t stages);
     void settleTables(id<MTL4CommandEncoder> enc, const Dependency& release);
     // admitUses, and the readback buffers the admitted uses write (their writer is the submission).
@@ -988,6 +992,12 @@ public:
     CommandEncoder* beginCommands(Queue) override;
     SubmitSerial submit(CommandEncoder*) override;
     bool completed(SubmitSerial s) override { return s <= event.signaledValue; }
+    // Without waiting: s has completed, and its outcome is in and is not a failure.
+    bool succeeded(SubmitSerial s) {
+        if (!completed(s)) return false;
+        std::lock_guard lock(feedback->mutex);
+        return feedback->reported(s) && !feedback->failed.count(s);
+    }
     void settle(SubmitSerial s) override {
         Pool pool;
         // The event reaches s by the queue's signal or, once every serial up to s has its outcome, from the CPU
@@ -2001,6 +2011,7 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
     committed.store(serial);
     pending.push_back({serial, e->allocator, uploadAllocator, std::move(e->timestamps)});
     for (MtlTex* t : e->handedOff) t->sync.heldFrom = serial;
+    for (const std::shared_ptr<TableSettle>& t : e->tableSettles) t->serial = serial;
     for (MtlTex* t : e->takenBack) t->sync.reacquiring = false;
     freeCommandBuffers.push_back(e->cmd);  // reusable once committed
     open = nullptr;
@@ -2109,10 +2120,16 @@ void MtlDev::collect() {
 // Recording
 // ---------------------------------------------------------------------------------------------------------------------
 
+void MtlEnc::confirmTables(std::span<BindGroup* const> groups) {
+    detail::confirmTables(groups, [this](SubmitSerial s) { return dev->succeeded(s); });
+}
 Dependency MtlEnc::releaseTables(std::span<BindGroup* const> groups, uint32_t stages) {
-    // The oracle's full barrier at every encoder orders and makes visible every earlier write already.
-    const Dependency d = dev->oracle() ? Dependency{} : tableRelease(groups, stages, stateOf);
-    markTablesSynced(groups, stages);
+    if (dev->oracle()) {  // a full barrier, with device visibility, before every encoder orders every earlier write
+        markTablesSynced(groups, stages);
+        return {};
+    }
+    const Dependency d = detail::releaseTables(groups, stages, stateOf, tableSettle);
+    if (tableSettle && (tableSettles.empty() || tableSettles.back() != tableSettle)) tableSettles.push_back(tableSettle);
     return d;
 }
 void MtlEnc::settleTables(id<MTL4CommandEncoder> enc, const Dependency& release) {
@@ -2134,7 +2151,8 @@ RenderPass* MtlEnc::beginRenderPass(const RenderPassDesc& d) {
         return nullptr;
     }
     std::vector<Use> uses;
-    appendRenderPassUses(uses, d);
+    confirmTables(d.bindGroups);
+    appendRenderPassUses(uses, d, tableSettle.get());
     if (!admit(uses, d.label)) {
         rules.end();
         return nullptr;
@@ -2186,7 +2204,8 @@ ComputePass* MtlEnc::beginComputePass(const ComputePassDesc& d) {
         return nullptr;
     }
     std::vector<Use> uses;
-    appendComputePassUses(uses, d);
+    confirmTables(d.bindGroups);
+    appendComputePassUses(uses, d, tableSettle.get());
     if (!admit(uses, d.label)) {
         rules.end();
         return nullptr;
@@ -2332,6 +2351,7 @@ uint32_t MtlEnc::writeTimestamp() {
     [cmd endCommandBuffer];
     ended.push_back(cmd);
     cmd = next;
+    tableSettle.reset();  // a table settled before it is covered after it only once confirmed
     [cmd beginCommandBufferWithAllocator:allocator];
     return timestampCount++;
 }

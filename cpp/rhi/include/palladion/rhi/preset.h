@@ -75,9 +75,10 @@ private:
 };
 
 // The built-in presets: "preview" (1920x1080, tape), "master-1080p" (1920x1080, kernel), "master-4k" (3840x2160,
-// kernel), each with the registry's preference lines; "shared" (preview's settings), under which every backend
-// resolves every pass to its shared-source variant (one registered for every backend), ignoring the registry's lines:
-// a fixture that reaches the renderer by preset name renders the same implementation on both backends. All 4x, one
+// kernel), each with the registry's preference lines; "shared" (preview's settings), which ignores the registry's
+// lines and pins each pass to one variant registered for every backend (the first that needs no capability, else the
+// first), on both backends: a fixture that reaches the renderer by preset name renders the same implementation on
+// both, and a device that cannot run that variant fails to resolve rather than switching to another. All 4x, one
 // shutter step, AgX to sRGB, Tier 0 hybrid64. Tuning: three frames in flight, the copy queue
 // (DeviceOptions::copyQueue, where the device has one), one worker thread per core (worker_threads 0).
 std::vector<std::string> builtinPresetNames();

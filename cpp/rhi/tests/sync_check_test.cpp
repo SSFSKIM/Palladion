@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <span>
@@ -191,11 +192,21 @@ public:
     // use is declared only with `declared` (rhi.h: no later use through a table is tracked).
     int tableSample(bool declared);
     // A compute pass reading buffer 1 through a resource table, driven as MtlEnc::beginComputePass and
-    // VkEnc::beginComputePass drive it: the table's uses are declared while it is not synced for the compute stage
-    // (appendGroupUses); on Metal, tableRelease's dependency is a producer barrier after the pass's own barrier; then
-    // markTablesSynced. Without `release`, Metal's derivation before it, in a recording where every later reader of
-    // the table follows a completion the host saw: it settled the table by that completion and encoded no barrier.
-    int tableRead(bool ran, bool release = true);
+    // VkEnc::beginComputePass drive it. Vulkan: the table's uses are declared until the table is synced for the
+    // compute stage, which its first declaration makes it. Metal, by `settling`:
+    enum class Settling {
+        // The derivation: confirmTables (a submission succeeded once the host saw it complete and it did not
+        // fail), the uses declared unless covered in this command buffer, releaseTables' producer barrier after the
+        // pass's own barrier.
+        Confirmed,
+        // The same barrier, with the stage synced for good at its first declaration (the derivation before it).
+        AtDeclaration,
+        // No barrier, synced at the first declaration: the derivation before that, in a recording where every later
+        // reader of the table follows a completion the host saw (it settled the table by that completion).
+        NoBarrier,
+    };
+    int tableRead(bool ran, Settling settling = Settling::Confirmed);
+    bool tableDeclared = false;  // the last tableRead declared the table's uses
     int idleNativeCopySource();  // an empty native pass declaring the colour texture a copy source
     int clearOther();            // a render pass that clears the other colour texture and draws nothing
     int copyColor(int b);        // the colour texture copied into buffer b
@@ -204,7 +215,9 @@ public:
     int colorWrite(bool ran);
     int fragmentSample(bool ran);
     int upload(int r);  // r: a buffer, or 2 for the colour texture
-    void submit();
+    // `failed`: the submission fails before any of its encoder's commands run (none is in the program), and the host
+    // learns it as a failure, never a success.
+    void submit(bool failed = false);
     int observe(int through);  // the event it adds
     const sc::Program& recorded() const { return program; }
 
@@ -241,6 +254,7 @@ private:
         std::vector<sc::Command> cmds;
         std::vector<QueueWait> waits;
         bool usedTexture = false;
+        std::shared_ptr<TableSettle> settle;  // Metal: the command buffer's settling of tables
     };
     std::optional<Enc> open;
     struct PendingUpload {
@@ -254,6 +268,7 @@ private:
     std::vector<Transition> uploadTransitions;
     uint64_t batchIds = 0, scopes = 0;
     SubmitSerial lastSerial = 0, completed = 0;
+    std::set<SubmitSerial> failedSerials;
     std::vector<SubmitSerial> serialOf;  // per event (0: an observation)
     int passes = 0;
 
@@ -710,9 +725,10 @@ int Recording::addSubmission(int queue, std::vector<sc::Command> cmds, std::span
 
 // VkDev::submit, MtlDev::submit: the uploads go first, in the encoder's submission or (a copy-queue encoder) in one
 // of their own on the main queue that the encoder's waits for.
-void Recording::submit() {
+void Recording::submit(bool failed) {
     Enc e = std::move(*open);
     open.reset();
+    if (failed) e.cmds.clear();
     const bool uploaded = !uploads.empty();
     std::vector<sc::Command> up = uploaded ? uploadCommands() : std::vector<sc::Command>{};
     int event;
@@ -731,6 +747,8 @@ void Recording::submit() {
         if (uploaded) batches[uploadBatch] = {0, event};
     }
     batches[e.id] = {e.queue, event};
+    if (e.settle) e.settle->serial = serialOf[event];
+    if (failed) failedSerials.insert(serialOf[event]);
     uploadBatch = 0;
     uploadSync = {};
 }
@@ -827,17 +845,24 @@ int Recording::tableSample(bool declaredUse) {
     pass({p}, kComputeShading);
     return passes;
 }
-int Recording::tableRead(bool ran, bool release) {
+int Recording::tableRead(bool ran, Settling settling) {
     BindGroup* groups[] = {&table};
+    if (!vk)
+        confirmTables(groups, [&](SubmitSerial s) { return s <= completed && !failedSerials.count(s); });
     std::vector<Use> uses;
-    appendGroupUses(uses, table, kStageCompute);
+    appendGroupUses(uses, table, kStageCompute, vk ? nullptr : open->settle.get());
     Part p{uses.empty() ? declared(&buf[1], kUseComputeShader, kAccShaderRead, false) : uses[0], 1,
            {shaderPlace(kComputeShading, true, false, false)}};
-    p.declared = !uses.empty();
-    const Dependency d = tableRelease(groups, kStageCompute, stateOf);
-    markTablesSynced(groups, kStageCompute);
-    if (!vk && release && d.srcStages)
-        afterBarrier = barrier(sc::Barrier::Producer, mtlStagesOf(d.srcStages), 0, mtlStagesOf(d.dstStages), 0, true);
+    p.declared = tableDeclared = !uses.empty();
+    if (vk) {
+        markTablesSynced(groups, kStageCompute);
+    } else {
+        const Dependency d = releaseTables(groups, kStageCompute, stateOf, open->settle);
+        if (settling != Settling::Confirmed) markTablesSynced(groups, kStageCompute);
+        if (settling != Settling::NoBarrier && d.srcStages)
+            afterBarrier =
+                barrier(sc::Barrier::Producer, mtlStagesOf(d.srcStages), 0, mtlStagesOf(d.dstStages), 0, true);
+    }
     pass({p}, ran ? uint32_t(kComputeShading) : 0u);
     return passes;
 }
@@ -1477,25 +1502,26 @@ TEST(SyncTables, AMetalTableIsSettledByAProducerBarrierNotByCompletion) {
     // The table hole traced on Metal (both MSL routes): compute writes the table's buffer; a pass declares the table
     // and dispatches nothing, so its consumer barrier orders nothing; the host sees the submission complete; in the
     // next encoder a reader of the table declares nothing of it. Settled by completion (the derivation before), the
-    // write is ordered (V5) but never made visible (M4): the negative control. Settled by tableRelease's producer
+    // write is ordered (V5) but never made visible (M4): the negative control. Settled by releaseTables' producer
     // barrier, it is, after a completion or within the submission. Vulkan's pipeline barrier is queue-wide already.
     using K = sc::Violation::Kind;
-    auto run = [](const Config& c, bool release, bool completes) {
+    using S = Recording::Settling;
+    auto run = [](const Config& c, S settling, bool completes) {
         Recording r(c, 0);
         r.begin(false);
         const int w = r.computeWrite(1);
-        r.tableRead(false, release);
+        r.tableRead(false, settling);
         if (completes) {
             r.submit();
             r.observe(0);
             r.begin(false);
         }
-        const int read = r.tableRead(true, release);
+        const int read = r.tableRead(true, settling);
         r.submit();
         return std::make_tuple(sc::check(r.recorded()), w, read, sc::describe(r.recorded()));
     };
     {
-        const auto [v, w, read, listing] = run(kMetal, false, true);
+        const auto [v, w, read, listing] = run(kMetal, S::NoBarrier, true);
         ASSERT_EQ(v.size(), 1u) << listing;
         EXPECT_EQ(v[0].kind, K::ReadAfterWrite);
         EXPECT_FALSE(v[0].unordered) << v[0].what;  // ordered by the completion, not made visible
@@ -1505,8 +1531,48 @@ TEST(SyncTables, AMetalTableIsSettledByAProducerBarrierNotByCompletion) {
     }
     for (const Config& c : {kMetal, kVulkan})
         for (const bool completes : {true, false}) {
-            const auto [v, w, read, listing] = run(c, true, completes);
+            const auto [v, w, read, listing] = run(c, S::Confirmed, completes);
             EXPECT_TRUE(v.empty()) << (v.empty() ? "" : v[0].what) << "\n" << listing;
+        }
+}
+
+TEST(SyncTables, AMetalTableSettledByASubmissionNotYetSucceededIsDeclaredAgain) {
+    // Metal: compute writes the table's buffer (submission 1); a pass declares the table first in submission 2, which
+    // fails before its producer barrier runs; a reader of the table in submission 3, recorded while 2 is in flight or
+    // after the host saw 2 fail. With the stage synced for good at its first declaration (AtDeclaration), the reader
+    // declares nothing and the write is not ordered before it, or (2 seen complete) ordered and not made visible: the
+    // negative control. Under the derivation the reader declares the table again, as 2 has not succeeded; once 2
+    // succeeds, a later reader relies on 2's barrier.
+    using K = sc::Violation::Kind;
+    using S = Recording::Settling;
+    auto run = [](S settling, bool seen, bool fails) {
+        Recording r(kMetal, 0);
+        r.begin(false);
+        const int w = r.computeWrite(1);
+        r.submit();
+        r.begin(false);
+        r.tableRead(true, settling);
+        r.submit(fails);
+        if (seen) r.observe(1);
+        r.begin(false);
+        const int read = r.tableRead(true, settling);
+        const bool declared = r.tableDeclared;
+        r.submit();
+        return std::make_tuple(sc::check(r.recorded()), w, read, sc::describe(r.recorded()), declared);
+    };
+    for (const bool seen : {false, true}) {
+        const auto [v, w, read, listing, declared] = run(S::AtDeclaration, seen, true);
+        ASSERT_EQ(v.size(), 1u) << listing;
+        EXPECT_EQ(v[0].kind, K::ReadAfterWrite);
+        EXPECT_EQ(v[0].unordered, !seen) << v[0].what;
+        EXPECT_EQ(v[0].earlier.pass, w);
+        EXPECT_EQ(v[0].later.pass, read);
+    }
+    for (const bool seen : {false, true})
+        for (const bool fails : {true, false}) {
+            const auto [v, w, read, listing, declared] = run(S::Confirmed, seen, fails);
+            EXPECT_TRUE(v.empty()) << (v.empty() ? "" : v[0].what) << "\n" << listing;
+            EXPECT_EQ(declared, fails || !seen) << "seen " << seen << ", fails " << fails;
         }
 }
 

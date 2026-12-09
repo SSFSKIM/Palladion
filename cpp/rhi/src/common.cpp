@@ -448,9 +448,21 @@ TextureState shaderState(const Texture* root) {
     return root->desc.usage & kTexStorage ? TextureState::Storage : TextureState::Sampled;
 }
 
-void appendGroupUses(std::vector<Use>& out, const GroupBase& g, uint32_t shaderStages) {
-    // A table's resources are used until the group has been declared for these stages once.
-    const uint32_t tableStages = g.hasTable ? shaderStages & ~g.tableSynced : 0u;
+namespace {
+// The stages of g's table that need no declaration: synced, or settled in command buffer `cmd`.
+uint32_t tableCovered(const GroupBase& g, const TableSettle* cmd) {
+    uint32_t s = g.tableSynced;
+    if (cmd)
+        for (uint32_t i = 0; i < std::size(g.tableSettle); ++i)
+            if (g.tableSettle[i].get() == cmd) s |= 1u << i;
+    return s;
+}
+}  // namespace
+
+void appendGroupUses(std::vector<Use>& out, const GroupBase& g, uint32_t shaderStages, const TableSettle* cmd) {
+    // A table's resources are used until the group has been declared for these stages once (Metal: until confirmed,
+    // releaseTables).
+    const uint32_t tableStages = g.hasTable ? shaderStages & ~tableCovered(g, cmd) : 0u;
     for (const GroupResource& r : g.resources) {
         const uint32_t stages = shaderUseStages(r.visibility & (r.table ? tableStages : ~0u) & shaderStages);
         if (!stages || (!r.texture && !r.buffer)) continue;
@@ -471,12 +483,29 @@ void markTablesSynced(std::span<BindGroup* const> groups, uint32_t shaderStages)
     for (BindGroup* g : groups) static_cast<const GroupBase*>(g)->tableSynced |= shaderStages;
 }
 
-Dependency tableRelease(std::span<BindGroup* const> groups, uint32_t shaderStages, StateOf stateOf) {
+void confirmTables(std::span<BindGroup* const> groups, const std::function<bool(SubmitSerial)>& succeeded) {
+    for (BindGroup* g : groups) {
+        const auto* x = static_cast<const GroupBase*>(g);
+        if (!x || !x->hasTable) continue;
+        for (uint32_t i = 0; i < std::size(x->tableSettle); ++i)
+            if (x->tableSettle[i] && x->tableSettle[i]->serial && succeeded(x->tableSettle[i]->serial)) {
+                x->tableSynced |= 1u << i;
+                x->tableSettle[i].reset();
+            }
+    }
+}
+
+Dependency releaseTables(std::span<BindGroup* const> groups, uint32_t shaderStages, StateOf stateOf,
+                         std::shared_ptr<TableSettle>& cmd) {
     Dependency d;
     for (BindGroup* g : groups) {
         const auto* x = static_cast<const GroupBase*>(g);
         if (!x || !x->hasTable) continue;
-        const uint32_t unsynced = shaderStages & ~x->tableSynced;
+        const uint32_t unsynced = shaderStages & ~tableCovered(*x, cmd.get());
+        if (!unsynced) continue;
+        if (!cmd) cmd = std::make_shared<TableSettle>();
+        for (uint32_t i = 0; i < std::size(x->tableSettle); ++i)
+            if (unsynced >> i & 1) x->tableSettle[i] = cmd;
         for (const GroupResource& r : x->resources) {
             const uint32_t stages = shaderUseStages(r.visibility & unsynced);
             if (!r.table || !stages || (!r.texture && !r.buffer)) continue;
@@ -548,7 +577,7 @@ bool appendNativeUses(Errors& err, std::vector<Use>& out, const NativePassDesc& 
     return ok;
 }
 
-void appendRenderPassUses(std::vector<Use>& out, const RenderPassDesc& d) {
+void appendRenderPassUses(std::vector<Use>& out, const RenderPassDesc& d, const TableSettle* cmd) {
     for (const ColorAttachment& c : d.color) {
         Use u;
         u.texture = rootOf(c.texture);
@@ -576,15 +605,16 @@ void appendRenderPassUses(std::vector<Use>& out, const RenderPassDesc& d) {
         u.access = d.depth.readOnly ? kAccDepthRead : kAccDepthRead | kAccDepthWrite;
         out.push_back(u);
     }
-    for (BindGroup* g : d.bindGroups) appendGroupUses(out, *static_cast<const GroupBase*>(g), kStageVertex | kStageFragment);
+    for (BindGroup* g : d.bindGroups)
+        appendGroupUses(out, *static_cast<const GroupBase*>(g), kStageVertex | kStageFragment, cmd);
     for (Buffer* b : d.vertexBuffers)
         out.push_back({nullptr, b, kUseVertexInput, false, false, TextureState::Sampled, kAccVertexAttribute});
     for (Buffer* b : d.indexBuffers)
         out.push_back({nullptr, b, kUseVertexInput, false, false, TextureState::Sampled, kAccIndex});
 }
 
-void appendComputePassUses(std::vector<Use>& out, const ComputePassDesc& d) {
-    for (BindGroup* g : d.bindGroups) appendGroupUses(out, *static_cast<const GroupBase*>(g), kStageCompute);
+void appendComputePassUses(std::vector<Use>& out, const ComputePassDesc& d, const TableSettle* cmd) {
+    for (BindGroup* g : d.bindGroups) appendGroupUses(out, *static_cast<const GroupBase*>(g), kStageCompute, cmd);
 }
 
 Use copySourceUse(Texture* t) {
