@@ -612,3 +612,14 @@ def test_a_pause_call_on_a_boot_whose_clock_was_never_saved_keeps_the_fence(box)
     fw.closed = True
     what, fw = tick(box, T0 + 30, fw=fw)
     assert what == "pausing" and fw.closed and box.paths.pausing.exists()
+
+
+def test_a_hold_written_by_another_writer_is_capped_at_the_ceiling_not_dropped(box):
+    box.paths.holds.mkdir(parents=True)
+    far = T0 + 10 * 24 * 3600  # a writer with a wrong clock, or no ceiling of its own
+    (box.paths.holds / "20261209-070000-run-abc1234-1.json").write_text(
+        json.dumps({"until": far, "reason": "gate run", "by": "gate", "created": T0}))
+    [h] = l4agent.holds(box.paths, T0)
+    assert h["until"] == T0 + box.paths.max_hold_s and h["id"] == "20261209-070000-run-abc1234-1"
+    l4agent.sweep_holds(box.paths, T0)
+    assert (box.paths.holds / "20261209-070000-run-abc1234-1.json").exists()  # honoured, not deleted

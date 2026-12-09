@@ -291,7 +291,8 @@ def holds(paths: Paths, now: float) -> list[dict]:
     for f in files:
         h = load_hold(f)
         if isinstance(h, dict) and isinstance(h.get("until"), (int, float)) and h["until"] > now:
-            out.append({**h, "id": f.stem})
+            # The ceiling binds every writer (the gate writes its own files): honoured, but capped.
+            out.append({**h, "until": min(h["until"], now + paths.max_hold_s), "id": f.stem})
     return out
 
 
