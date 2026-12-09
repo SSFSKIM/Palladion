@@ -1,6 +1,7 @@
 # cpp/render/tier1/ — owner K6 (C1 FD2): Tier 1's shared path (FD10) and its output, contract Y10
 # (palladion/render/tier1/tier1.h), with the transparency variants abuf_px_cs (every backend) and tile
-# (Metal 4 tile memory, src/tile_mtl.mm). Its tests run in cpp/render/frame/, which drives it.
+# (Metal 4 tile memory, src/tile_mtl.mm). Its GPU tests run in cpp/render/frame/, which drives it;
+# tests/ holds its CPU arithmetic test and the tile pixel-rate check.
 set(_tier1_sources src/tier1.cpp src/mesh_cache.cpp src/slug.cpp)
 if(APPLE)
   list(APPEND _tier1_sources src/tile_mtl.mm)
@@ -9,3 +10,17 @@ else()
   list(APPEND _tier1_sources src/tile_none.cpp)
 endif()
 pld_library(pld_render_tier1 SOURCES ${_tier1_sources} DEPS pld_tier1_shaders PUBLIC_DEPS pld_render_expr_gpu pld_rhi_preset pld_rhi pld_ir)
+
+# Tier 1's CPU arithmetic, no device: the node pool's cap at 2^32 words (src/internal.h, most_nodes).
+pld_test(pld_render_tier1_test SOURCES tests/tier1_test.cpp DEPS pld_render_tier1)
+
+# The tile variant's pixel-rate shading: nothing its per-sample fragments compute is left a call
+# (shaders/tier1/tier1_tile.slang, "Inlining"). The AIR step runs where the Metal toolchain is installed;
+# labelled gpu so that it runs in the gate's mac GPU job, whose PALLADION_REQUIRE_METAL_TOOLCHAIN=1
+# makes a missing toolchain a failure there (ci/jobs.d/k0.toml, gpu-smoke).
+if(APPLE)
+  add_test(NAME pld_render_tier1_tile_pixel_rate
+    COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tile_pixel_rate.py" "${CMAKE_CURRENT_SOURCE_DIR}/src/tile_mtl.mm"
+            "${CMAKE_BINARY_DIR}/shaders/tier1/pld_tier1_shaders/tier1_tile.metal" "${CMAKE_CURRENT_BINARY_DIR}/tile_pixel_rate")
+  set_tests_properties(pld_render_tier1_tile_pixel_rate PROPERTIES LABELS gpu)
+endif()

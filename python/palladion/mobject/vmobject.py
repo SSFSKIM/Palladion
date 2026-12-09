@@ -76,11 +76,13 @@ class VMobject(VectorFamily, Mobject):
     def __init__(self, fill_color=None, fill_opacity=None, stroke_color=None, stroke_opacity=None,
                  stroke_width=None, *, color=None, z_index=0, key: str | None = None):
         """Paint not given is the current theme's (Manim's defaults in the default theme:
-        white, no fill, strokes of width 4 at full opacity). As in Manim (`init_colors`
-        after `generate_points`), the path's paint as it stands after `generate_points`
-        (which may have changed it) reaches the members it made."""
+        white, no fill, strokes of width 4 at full opacity, mitred at a limit of 10 with
+        butt caps, as Cairo leaves them). As in Manim (`init_colors` after
+        `generate_points`), the path's paint as it stands after `generate_points` (which
+        may have changed it) reaches the members it made."""
         theme = current_theme()
-        Mobject.__init__(self, Path([], [], key=key, type_name=type(self).__name__))
+        Mobject.__init__(self, Path([], [], join=theme.line_join, cap=theme.line_cap, miter_limit=theme.miter_limit,
+                                    key=key, type_name=type(self).__name__))
         self._pts = np.zeros((0, 3))
         fill_opacity = theme.fill_opacity if fill_opacity is None else fill_opacity
         stroke_opacity = theme.stroke_opacity if stroke_opacity is None else stroke_opacity

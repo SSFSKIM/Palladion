@@ -30,7 +30,7 @@ static const uint OpConst = 0, OpLeaf = 1, OpParam = 3, OpAdd = 4, OpSub = 5, Op
                   OpPow = 9, OpSin = 10, OpCos = 11, OpTan = 12, OpAsin = 13, OpAcos = 14, OpAtan = 15, OpAtan2 = 16,
                   OpSinh = 17, OpCosh = 18, OpTanh = 19, OpExp = 20, OpLog = 21, OpSqrt = 22, OpAbs = 23,
                   OpFloor = 24, OpCeil = 25, OpMin = 26, OpMax = 27, OpLt = 28, OpLe = 29, OpEq = 30, OpNot = 31,
-                  OpAnd = 32, OpOr = 33, OpSelect = 34, OpLoopIndex = 35, OpLoopBegin = 37, OpMov = 60,
+                  OpAnd = 32, OpOr = 33, OpSelect = 34, OpLoopIndex = 35, OpLoopBegin = 37, OpMod = 40, OpMov = 60,
                   OpLoopEnd = 61, OpOut = 62;
 
 float jobf(uint w) { return asfloat(gExpr.job[w]); }
@@ -65,6 +65,18 @@ float atan2Value(float y, float x) {
     if (x == 0.0) return y == 0.0 ? sy * (signbit_(x) ? kPi : 0.0) : sy * (0.5 * kPi);
     if (y == 0.0) return x > 0.0 ? y : sy * kPi;
     return atan2(y, x);
+}
+
+// a mod b with the operation table's sign rule (codegen.cpp's mod_value is the same): the quotient's floor, the
+// remainder from it, b added where the remainder's sign is not b's, a zero given b's sign. `k`: the quotient of the
+// side taken.
+float modValue(float a, float b, out float k) {
+    float q = floor(a / b);
+    float p = isinf(b) ? (isinf(a) ? kNaN : a) : a - b * q;
+    bool step = p != 0.0 && ((p < 0.0) != (b < 0.0));
+    k = step ? q - 1.0 : q;
+    float r = step ? p + b : p;
+    return r == 0.0 ? (signbit_(b) ? -0.0 : 0.0) : r;
 }
 
 // tanh saturated where f32's tanh is 1 (|x| >= 10), so a backend's overflowing form
@@ -153,7 +165,7 @@ void exprInterpret(uint3 gid : SV_DispatchThreadID) {
         bool unary = op == OpMov || op == OpOut || op == OpNeg || (op >= OpSin && op <= OpCeil && op != OpAtan2) ||
                      op == OpNot;
         bool binary = (op >= OpAdd && op <= OpPow && op != OpNeg) || op == OpAtan2 || op == OpMin || op == OpMax ||
-                      (op >= OpLt && op <= OpSelect && op != OpNot);
+                      (op >= OpLt && op <= OpSelect && op != OpNot) || op == OpMod;
         float av = 0.0, aa = 0.0, ab = 0.0, bv = 0.0, ba = 0.0, bb = 0.0;
         if (unary || binary) { av = rv[ia]; aa = ra[ia]; ab = rb[ia]; }
         if (binary) { bv = rv[ib]; ba = ra[ib]; bb = rb[ib]; }
@@ -222,6 +234,12 @@ void exprInterpret(uint3 gid : SV_DispatchThreadID) {
         case OpAbs: { bool neg = signbit_(av); ov = abs(av); oa = neg ? -aa : aa; ob = neg ? -ab : ab; } break;
         case OpFloor: ov = floor(av); break;
         case OpCeil: ov = ceil(av); break;
+        case OpMod: {
+            float k;
+            ov = modValue(av, bv, k);
+            oa = aa - tm(k, ba);
+            ob = ab - tm(k, bb);
+        } break;
         case OpMin:
         case OpMax: {
             bool eq = av == bv;

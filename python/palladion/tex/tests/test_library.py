@@ -127,13 +127,14 @@ def test_an_item_with_a_node_and_no_range_on_the_library(tool) -> None:
     eq = MathTex(r"\newcommand{\ov}[1]{\overline{#1}} a", r"+ b\ov{c}")
     bar = next(g for g in eq.declare_glyphs() if g.item.rule)  # built by the macro: its node, no range
     assert bar.item.source is None and bar.item.node is not None
-    assert [texts(eq, p) for p in eq] == [["a"], ["+", "b", "c", ""]]  # with the glyph before it
+    # in the part of the glyph before it; a part's glyphs go in TeX's order, the bar above its letter first
+    assert [texts(eq, p) for p in eq] == [["a"], ["+", "b", "", "c"]]
     assert (bar.node.source_range, bar.node.ordinal) == ((0xFFFFFFFF, 0xFFFFFFFF), 0)
     assert any(g is bar for g in eq.select_term(eq.node.source))
     assert not any(g is bar for g in eq.select_tex(eq.node.source))
     boxed = MathTex(r"\newcommand{\bx}[1]{\boxed{#1}}\bx{x}")
-    frame = boxed.declare_glyphs()[0]
-    assert frame.item.rule and frame.item.source is None
+    frame = next(g for g in boxed.declare_glyphs() if g.item.rule)
+    assert frame.item.source is None
     assert any(g is frame for g in boxed.select_term(boxed.node.source))
     assert not any(g is frame for g in boxed.select_tex(boxed.node.source))
 
