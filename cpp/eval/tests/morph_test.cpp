@@ -1414,6 +1414,59 @@ TEST(Morph, ASourceReadingAWarpedBoxInItsEmbeddingIsNoCycle) {
   }
 }
 
+// A warp's start brings what placed its node then. On the screen that is its whole chain: a
+// morph's source follows, in a view's coordinates, a square whose warp started before the
+// morph, when a group above the view followed the morph's box (by a clip released since,
+// while the warp holds what it captured). The morph waits for itself.
+TEST(Morph, AWarpOnTheScreenBringsItsPlacementAtItsStart) {
+  Package s;
+  const auto w = s.frames(6), drive = s.frames(3), iv = s.frames(10);
+  s.t().root = s.seq({s.par({w, drive}), iv, s.frames(2)});
+  const auto top = s.group();
+  const auto view = s.group(top);
+  const auto sq = s.path(view, data_of(kSquare));
+  warp(s, sq, w);
+  const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kTriangle));
+  s.base(a, P::Translation, expr({read(s, sq, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.pkg->composition->reads.back()->frame = view;
+  const auto m = morph(s, 0, a, z, iv);
+  s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+  const auto c = s.expr_clip(top, P::Translation, drive,
+                             {read(s, m, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id});
+  s.track(top, P::Translation).clips[c]->release = true;
+  ir::Diagnostics d;
+  EXPECT_FALSE(ir::build_package(s.wire(), d));
+  EXPECT_TRUE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+}
+
+// Without a read in a frame, a warp's start brings its node's whole chain, as before reads
+// named frames: on a card, the card's place too. Morph A's source follows a warped square on
+// a card whose place followed morph B's box at the warp's start (a clip released before A
+// starts): A bakes after B.
+TEST(Morph, AFramelessWarpOnACardBringsTheCardsPlaceAtItsStart) {
+  Package s;
+  s.camera();
+  const auto bi = s.frames(4), w = s.frames(6), drive = s.frames(3), ai = s.frames(6);
+  s.t().root = s.seq({bi, s.par({w, drive}), ai, s.frames(2)});
+  const auto b = morph(s, 0, s.path(0, data_of(kSquare)), s.path(0, data_of(kTriangle)), bi);
+  s.tween(b, P::MorphProgress, bi, constant({0}), constant({1}));
+  const auto card = s.group(0, S::Embedding::PlanarInWorld);
+  const auto sq = s.path(card, data_of(kSquare));
+  warp(s, sq, w);
+  const auto c = s.expr_clip(card, P::Translation, drive,
+                             {read(s, b, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id});
+  s.track(card, P::Translation).clips[c]->release = true;
+  const auto a = morph(s, 0, follower(s, sq), s.path(0, data_of(kTriangle)), ai);
+  s.tween(a, P::MorphProgress, ai, constant({0}), constant({1}));
+  ir::Diagnostics d;  // solved, so that each sample has its instant
+  const std::vector<std::uint8_t> wire = s.wire();
+  auto pb = ir::PackageBuild::from_wire(wire, d);
+  ASSERT_TRUE(pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d)) << messages(d);
+  const auto levels = plan_morphs(pb->view(), d);
+  ASSERT_TRUE(levels) << messages(d);
+  EXPECT_EQ(*levels, (std::vector<std::vector<std::uint32_t>>{{b}, {a}}));
+}
+
 // A cycle among morphs: each one's source follows the other's box, so neither can be baked
 // first. And a morph whose own source follows its box waits for itself.
 TEST(Morph, ACycleAmongMorphsIsRefused) {

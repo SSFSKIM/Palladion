@@ -255,7 +255,11 @@ class SampleReach {
     const std::uint32_t count = nodes->size();
     const Graph graph = from_schema(comp->expr());
     const auto children = children_of(*comp);
-    const std::vector<std::uint32_t> placed = point_frames(*comp, false), warped = point_frames(*comp);
+    // A warp's start brings its placement in its embedding; where no read names a frame,
+    // its whole chain, as it did before frames (a frameless package's reach is unchanged).
+    const bool framed = std::any_of(reads->begin(), reads->end(), [](const S::Read* r) { return r->frame() != kWorldFrame; });
+    const std::vector<std::uint32_t> placed = point_frames(*comp, false);
+    const std::vector<std::uint32_t> warped = framed ? point_frames(*comp) : std::vector<std::uint32_t>(count, kWorldFrame);
     out.nodes_.resize(count);
     std::vector<std::uint32_t> stamp(graph.nodes.size(), 0), stack;
     std::uint32_t mark = 0;
