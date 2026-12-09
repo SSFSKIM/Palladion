@@ -11,24 +11,32 @@ width 4), `get_color` (the stroke's colour while the fill is transparent), `fade
 A handle whose node is a 2D shape (a path, a typeset node) keeps its paint on the
 node: `color`, `fill_color`, `fill_opacity`, `stroke_color`, `stroke_width` and
 `stroke_opacity`, a value being a number or an `Expr`. Manim's `stroke_width` w is
-`w · 0.01` units at the default frame (AD4). Any other handle (a collection, an
-owner) keeps the values it was given, as Manim's groups do, and passes them on.
+`w · 0.01` units at the default frame (AD4). A handle whose node is a lit surface
+keeps its fill on the node too: the colour as the material's linear `base_color`, the
+opacity as the node's `opacity`; it draws no stroke, so a stroke width other than 0 is
+refused, and a stroke colour or opacity, which then draws nothing, is kept on the
+handle. A collection or an owner keeps the values it was given, as Manim's groups do,
+and passes them on; paint on a wrapped node with no paint the package draws (a
+camera, a light, a plain group node) is refused.
 
 Differences, named: `set_fill`, `set_stroke` and `set_opacity` on a `Group` reach its
 members (Manim's `Group` has no such methods and sets an unused attribute). Paint
 that the package cannot draw yet raises at the author's line: a gradient of colours
-on one shape, sheen, a background stroke, and a cap style (with V1's stroke fields).
+on one shape, a gradient across the glyphs of a typeset node (one node until V2's
+glyph nodes), sheen, a background stroke, a cap style (with V1's stroke fields), and
+a surface's mesh lines (Manim's `Surface` strokes its faces).
 """
 
 from __future__ import annotations
 
 import numpy as np
 
-from palladion.theme.colors import BLACK, Color
+from palladion import expr as X
+from palladion.theme.colors import BLACK, Color, linear_to_srgb, srgb_to_linear
 from palladion.theme.colors import color as _color
 
 from . import manim_math as mm
-from .values import pack
+from .values import fold, is_expr, pack
 
 STROKE_WIDTH_UNIT = 0.01
 
@@ -92,7 +100,8 @@ class StyleMixin:
 
         t = current_theme()
         self._style = {"fill_color": t.color, "fill_opacity": t.fill_opacity, "stroke_color": t.color,
-                       "stroke_width": t.stroke_width, "stroke_opacity": t.stroke_opacity}
+                       "stroke_width": 0.0 if self._material() else t.stroke_width,
+                       "stroke_opacity": t.stroke_opacity}
         self._z_index = 0
         self.sheen_direction = np.array((-1.0, 1.0, 0.0))
         # Manim's background stroke: kept so styles match and round-trip; one of width
@@ -104,7 +113,24 @@ class StyleMixin:
         node = self.node
         return node is not None and hasattr(type(node), "fill_color")
 
+    def _material(self) -> bool:
+        """Whether the node is lit (a surface): its fill is its material's."""
+        node = self.node
+        return node is not None and hasattr(type(node), "base_color")
+
     def _get_paint(self, name: str):
+        if self._material():
+            if name == "fill_color":
+                base, authored = tuple(self.node.base_color), self._style.get("material_color")
+                # The colour set, while the node holds what it was set to; else the node's,
+                # as the 8-bit colour it was made from when that decodes to it exactly.
+                if authored is not None and srgb_to_linear(authored) == base:
+                    return authored
+                c = linear_to_srgb(base)
+                return Color(c.hex) if srgb_to_linear(Color(c.hex)) == base else c
+            if name == "fill_opacity":
+                return self.node.opacity
+            return self._style[name]
         if not self._paints():
             return self._style[name]
         v = getattr(self.node, name)
@@ -124,14 +150,33 @@ class StyleMixin:
             value = _one_value(value, name)
         if self._paints():
             apply_style(self.node, **{name: value})
+        elif self._material():
+            self._set_material(name, value)
+        elif self.node is not None and not self._owns_members():
+            raise NotImplementedError(f"{type(self).__name__}: a {self.node.type_name} node has no {name} the "
+                                      "package draws: paint the shapes it holds instead")
         else:
             self._style[name] = value
+
+    def _set_material(self, name: str, value) -> None:
+        node = self.node
+        value = fold(value)  # a closed expression is its number
+        if name == "fill_color":
+            node.base_color = srgb_to_linear(value)
+            self._style["material_color"] = value
+        elif name == "fill_opacity":
+            node.opacity = value
+        elif name == "stroke_width" and (is_expr(value) or value != 0):
+            raise NotImplementedError(f"{type(self).__name__}: a surface's mesh lines (a stroke of width {value!r}) "
+                                      "are not drawn by the package: draw lines over it, or leave the width 0")
+        else:
+            self._style[name] = value  # a stroke of width 0: its colour and opacity draw nothing
 
     # -- setters ---------------------------------------------------------------------------
     def set_fill(self, color=None, opacity=None, family: bool = True):
         _guard_family(self, family)
         if family:
-            for s in self.submobjects:
+            for s in self._submobjects:
                 s.set_fill(color, opacity, family)
         if color is not None:
             self._set_paint("fill_color", color)
@@ -144,7 +189,7 @@ class StyleMixin:
         if background and width is not None and width != 0:
             _pending("a background stroke", "C2's stroke layers")
         if family:
-            for s in self.submobjects:
+            for s in self._submobjects:
                 s.set_stroke(color, width, opacity, background, family)
         if background:
             if color is not None:
@@ -204,7 +249,7 @@ class StyleMixin:
     def match_style(self, vmobject, family: bool = True):
         self.set_style(**vmobject.get_style(), family=False)
         if family:
-            submobs1, submobs2 = self.submobjects, vmobject.submobjects
+            submobs1, submobs2 = self._submobjects, vmobject._submobjects
             if len(submobs1) == 0:
                 return self
             if len(submobs2) == 0:
@@ -233,7 +278,7 @@ class StyleMixin:
         self.set_stroke(opacity=factor * self.get_stroke_opacity(), family=False)
         self.set_background_stroke(opacity=factor * self.get_stroke_opacity(background=True), family=False)
         if family:
-            for s in self.submobjects:
+            for s in self._submobjects:
                 s.fade(darkness, family)
         return self
 
@@ -243,7 +288,7 @@ class StyleMixin:
             new_color = mm.interpolate_color(self.get_color(), _color(color), alpha)
             self.set_color(Color(new_color), family=False)
         if family:
-            for s in self.submobjects:
+            for s in self._submobjects:
                 s.fade_to(color, alpha)
         return self
 
@@ -258,6 +303,13 @@ class StyleMixin:
         if len(colors) == 1:
             return self.set_color(*colors)
         mobs = self.family_members_with_points()
+        from .typeset import Typeset
+
+        glyphs = next((m for m in mobs if isinstance(m, Typeset)), None)
+        if glyphs is not None:  # before any paint changes
+            raise NotImplementedError(f"a gradient across {glyphs!r} colours each of its glyphs, which are its parts "
+                                      "in Manim and one node here until V2's glyph nodes: colour it with one colour, "
+                                      "or give the gradient to the other members and colour it apart")
         new_colors = mm.color_gradient([_color(c) for c in colors], len(mobs))
         for mob, c in zip(mobs, new_colors, strict=True):
             mob.set_color(Color(c), family=False)
@@ -266,22 +318,24 @@ class StyleMixin:
     def set_z_index(self, z_index_value, family: bool = True):
         _guard_family(self, family)
         if family:
-            for s in self.submobjects:
+            for s in self._submobjects:
                 s.set_z_index(z_index_value, family=family)
         self.z_index = z_index_value
         return self
 
     @property
     def z_index(self):
-        return self._z_index
+        """The node's (what the package draws at); a collection's own, which has no node."""
+        return self._z_index if self.node is None else self.node.z_index
 
     @z_index.setter
     def z_index(self, value) -> None:
         from .handle import _guard_edit
 
         _guard_edit(self)
-        self._z_index = value
-        if self.node is not None:
+        if self.node is None:
+            self._z_index = value
+        else:
             self.node.z_index = value
 
     def set_sheen(self, factor, direction=None, family: bool = True):
@@ -325,7 +379,9 @@ class StyleMixin:
     def get_stroke_width(self, background: bool = False):
         if background:
             return max(0.0, self._background["width"])
-        w = self._get_paint("stroke_width")
+        w = fold(self._get_paint("stroke_width"))
+        if is_expr(w):
+            return X.maximum(0.0, w)  # Manim's max(0, w), for a width that varies too
         return max(0.0, w) if isinstance(w, float) else w
 
     def get_stroke_opacity(self, background: bool = False):

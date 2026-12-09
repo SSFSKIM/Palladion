@@ -9,7 +9,10 @@ core's when a core module defines it as an attribute of its objects (an assignme
 with its file and line, unless `obj` is `self` or `cls` in a class that defines `_x`
 itself (its own attribute, which happens to share the name); so do the same name given
 as a literal to `getattr`, `setattr`, `hasattr` or `delattr`, and a subscript
-`vars(obj)["_x"]` or `obj.__dict__["_x"]`.
+`vars(obj)["_x"]` or `obj.__dict__["_x"]`. A name the SDK also defines on its own
+classes (`Mobject._copied`, a handle's hook) is the SDK's wherever it is read: the scan
+cannot tell an SDK handle from a core object, and the core's names this test exists for
+(`_props`, `_clips`, ...) must never become such a name.
 
 `ALLOWED` lists what has no public accessor yet, each with the accessor it waits for.
 """
@@ -25,7 +28,19 @@ CORE = PY / "core"
 C1_OWNED = ("core/", "ir/", "expr/", "client/", "runner/")
 
 # file (relative to python/palladion), attribute -> the accessor it waits for.
-ALLOWED: dict[tuple[str, str], str] = {}
+ALLOWED: dict[tuple[str, str], str] = {
+    # V6's equations (#62): a node's set properties, snapshotted to undo a failed conversion
+    # and copied from an equation to its glyphs; waits for a public accessor of a node's set
+    # properties (C1), or V6 moving to the per-property accessors.
+    ("tex/mathtex.py", "_props"): "a public read/write of a node's set properties (C1)",
+    ("tex/parts.py", "_props"): "a public read/write of a node's set properties (C1)",
+    # #84's membership snapshot: every set property of each node in the trees a
+    # conversion touches, restored when it fails.
+    ("mobject/membership.py", "_props"): "a public read/write of a node's set properties (C1)",
+    # #84's `frame.authored`: the object a node stores for a property, whose identity tells a
+    # typeset's centring from a later write of equal numbers (`Node.base` builds a new value).
+    ("mobject/frame.py", "_props"): "a public read of the object a node stores for a property (C1)",
+}
 
 
 def _defined(tree: ast.AST) -> set[str]:
@@ -57,6 +72,19 @@ def _private(name: str) -> bool:
 def _core_names() -> set[str]:
     names: set[str] = set()
     for f in CORE.glob("*.py"):
+        names |= _defined(ast.parse(f.read_text(), str(f)))
+    return names
+
+
+def _sdk_files() -> list[tuple[str, Path]]:
+    files = [(f.relative_to(PY).as_posix(), f) for f in sorted(PY.rglob("*.py"))]
+    return [(rel, f) for rel, f in files if not rel.startswith(C1_OWNED)]
+
+
+def _sdk_names() -> set[str]:
+    """Underscore names the SDK defines on its own classes (tests included)."""
+    names: set[str] = set()
+    for _, f in _sdk_files():
         names |= _defined(ast.parse(f.read_text(), str(f)))
     return names
 
@@ -105,13 +133,13 @@ def _named(node: ast.AST) -> tuple[str | None, ast.AST | None]:
 
 def test_the_sdk_uses_no_underscore_attribute_of_the_core() -> None:
     core = _core_names()
-    assert {"_props", "_clips", "_intervals", "_constraints", "_cues", "_grouped", "_narrations", "_blobs"} <= core
+    watched = {"_props", "_clips", "_intervals", "_constraints", "_cues", "_grouped", "_narrations", "_blobs"}
+    assert watched <= core
+    shared = core & _sdk_names()  # the SDK's own names too (a handle's `_copied`): read as the SDK's
+    assert not shared & watched, f"the SDK defines a core private on its own classes: {shared & watched}"
     found, allowed_seen = [], set()
-    for f in sorted(PY.rglob("*.py")):
-        rel = f.relative_to(PY).as_posix()
-        if rel.startswith(C1_OWNED):
-            continue
-        for line, attr in _hits(f, core):
+    for rel, f in _sdk_files():
+        for line, attr in _hits(f, core - shared):
             if (rel, attr) in ALLOWED:
                 allowed_seen.add((rel, attr))
                 continue

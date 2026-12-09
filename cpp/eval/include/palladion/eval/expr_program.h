@@ -10,6 +10,7 @@
 // threads; each call allocates its own scratch.
 #pragma once
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -98,6 +99,7 @@ class Program {
     std::uint32_t index;
     std::uint32_t states;       // Loop: m
     std::uint32_t body;         // Loop: its body in bodies_; otherwise unused
+    const SampledTable* table;  // Sampled: its table (held by tables_)
   };
 
  private:
@@ -109,6 +111,7 @@ class Program {
   std::vector<std::uint32_t> top_;             // the nodes evaluated outside every loop
   std::vector<std::vector<std::uint32_t>> bodies_;
   std::vector<std::uint32_t> outputs_;         // into nodes_
+  std::vector<std::shared_ptr<const SampledTable>> tables_;  // what Sampled nodes read
   std::uint32_t loops_ = 0;
   std::uint32_t param_count_ = 0, input_count_ = 0;
 };

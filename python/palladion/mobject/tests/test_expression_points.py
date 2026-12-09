@@ -682,3 +682,127 @@ def test_a_refused_append_writes_no_alias() -> None:
     with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
         d.append_vectorized_mobject(circle(R))
     assert d._alias == alias and d.is_closed() == closed
+
+
+# -- the merges' review (#101 over #84 and #93) -----------------------------------------------
+
+@pytest.mark.parametrize("view", ["live", "animate"])
+def test_a_point_replacement_on_a_view_is_refused_before_the_node_changes(view) -> None:
+    p = circle(1.0)
+    p.node.translation = (4.0, 7.0, 0.0)
+    before = tuple(p.node.translation), p.node.points
+    with pytest.raises((NotImplementedError, TypeError)):
+        getattr(p, view).set_anchors_and_handles([ORIGIN], [(R, 0, 0)], [RIGHT], [UP])
+    assert (tuple(p.node.translation), p.node.points) == before
+
+
+def test_next_to_with_an_expression_buff_moves_no_depth() -> None:
+    s = TL.Scene()
+    r = s.core.runtime_input("buff", 0.5, min=0, max=1)
+    p = VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, UP, ORIGIN])
+    p.next_to(ORIGIN, RIGHT, buff=r)
+    assert all(not is_expr(c) and c == 0 for c in p.get_all_points()[:, 2])
+    s.add(InWorld(p))
+    s.to_wire()  # a horizontal move on an in-world plane: no depth to refuse
+
+
+def test_the_off_plane_check_classifies_symbolic_depths_without_reading_them() -> None:
+    def scene():
+        s = TL.Scene()
+        return s, s.core.runtime_input("depth", 1.0, min=0, max=2)
+
+    s, r = scene()
+    p = VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, (0, 1, r), ORIGIN])
+    s.add(InWorld(p))
+    with pytest.raises(ValueError, match="depth varies with an expression.*InWorld of its own"):
+        s.to_wire()  # the plane's refusal with its rewrite, not a read of the runtime input
+    s, r = scene()
+    flat = VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, (0, 1, r), ORIGIN])
+    flat.node.scale = (1.0, 1.0, 0.0)  # the node flattens z: the points' depths draw nothing
+    s.add(InWorld(flat))
+    s.to_wire()
+
+
+def test_a_shape_that_paints_its_path_with_an_expression_passes_it_to_its_members() -> None:
+    class Glowing(VMobject):
+        expression_points = True
+
+        def generate_points(self) -> None:
+            self.add(VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, UP]))
+            self.node.fill_color = (R, 0.0, 0.0)
+
+    g = Glowing()
+    assert g[0].node.base("fill_color")[0] is R  # copied as stored, never evaluated
+
+
+class _Counted:
+    """Counts the calls of a function a module calls by name."""
+
+    def __init__(self, fn):
+        self.fn, self.calls = fn, 0
+
+    def __call__(self, *args, **kwargs):
+        self.calls += 1
+        return self.fn(*args, **kwargs)
+
+
+@pytest.mark.parametrize("exprs", [False, True], ids=["number path", "expression path"])
+def test_the_plane_check_does_no_per_point_python_work_where_it_need_not(monkeypatch, exprs) -> None:
+    from palladion.mobject import embed
+
+    n = 10_000
+    pts = np.zeros((n, 3))
+    pts[:, 0] = np.linspace(0, 1, n)
+    p = VMobject(expression_points=exprs).set_points_as_corners(pts)
+    InWorld(p)
+    fold, is_expr_ = _Counted(embed.fold), _Counted(embed.is_expr)
+    monkeypatch.setattr(embed, "fold", fold)
+    monkeypatch.setattr(embed, "is_expr", is_expr_)
+    if not exprs:  # a float array goes to numpy whole
+        embed.refuse_off_plane(p)
+        assert fold.calls + is_expr_.calls < 50
+    p.node.scale = (1.0, 1.0, 0.0)  # no depth reaches the plane: the depths are never collected
+    monkeypatch.setattr(type(p), "_own_depths", lambda self: pytest.fail("collected the depths of a flattened path"))
+    fold.calls = is_expr_.calls = 0
+    embed.refuse_off_plane(p)
+    assert fold.calls + is_expr_.calls < 50
+
+
+@pytest.mark.parametrize("mask", [1, [0], [1, 0, 1]])
+def test_next_to_broadcasts_its_coordinate_mask_as_manims_arithmetic(mask) -> None:
+    a = square().next_to(ORIGIN, UR, buff=0.5, coor_mask=mask)
+    full = square().next_to(ORIGIN, UR, buff=0.5)
+    m = np.broadcast_to(np.asarray(mask), (3,))
+    assert np.allclose(a.get_center(), square().get_center() + (full.get_center() - square().get_center()) * m)
+
+
+def test_a_symbolic_paint_reaches_every_member_by_its_own_paint_rules() -> None:
+    from palladion.mobject.style import STROKE_WIDTH_UNIT
+    from palladion.theme.colors import BLUE, RED, srgb_to_linear
+    from palladion.three_d import ParametricSurface
+
+    class Lit(VMobject):
+        expression_points = True
+
+        def generate_points(self) -> None:
+            self.add(ParametricSurface(lambda u, v: (u, v, 0)).set_fill(BLUE, opacity=1.0))
+            self.add(VGroup(VMobject()))
+            self.set_fill(RED, X.time(), family=False)
+
+    lit = Lit(stroke_width=0)
+    surface, group = lit[0], lit[1]
+    assert np.allclose(surface.node.base("base_color"), srgb_to_linear(RED))
+    assert repr(surface.node.base("opacity")) == repr(X.time())
+    assert group.get_fill_color() == RED and repr(group.get_fill_opacity()) == repr(X.time())
+    assert tuple(group[0].node.fill_color) == tuple(RED) and group[0].node.stroke_width == 0 * STROKE_WIDTH_UNIT
+
+    class Varying(VMobject):
+        expression_points = True
+
+        def generate_points(self) -> None:
+            self.add(VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, UP]))
+            self.add(ParametricSurface(lambda u, v: (u, v, 0)))
+            self.node.fill_color = (R, 0.0, 0.0)
+
+    with pytest.raises(NotImplementedError, match="ParametricSurface.*colour"):
+        Varying()  # a surface's material holds a colour linear: an expression colour is refused, not skipped

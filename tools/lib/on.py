@@ -18,10 +18,16 @@ sync wrote and this one does not carry are deleted; nothing else on the remote
 side is (build/, caches). Different worktrees use different directories.
 `.pld-sync-commit` there records what the last sync carried (a sha, or
 "worktree"), so a gate run that posts statuses notices a sync that replaced it.
+
+A sync to a machine is refused while a gate run started from a worktree of this
+name uses that machine (`live_lock`): it would replace the files under the run's
+remaining jobs there. A machine the run does not use syncs as before, and
+--no-sync is never refused.
 """
 
 from __future__ import annotations
 
+import fcntl
 import os
 import shlex
 import subprocess
@@ -46,6 +52,39 @@ def ssh_target(host: str) -> str:
 
 def remote_dir() -> str:
     return f"c1/{ROOT.name}"
+
+
+LIVE_ENV = "PALLADION_GATE_LIVE_RUN"  # set by a gate run for its own syncs
+
+
+def live_lock() -> Path:
+    """Held by a gate run that reaches other machines, for the whole run, and by a sync
+    while it writes; the holder writes `run <id> <machine>...` or `sync <pid> <machine>`.
+    Named like the remote directory, which is the thing shared."""
+    d = Path.home() / ".local/share/palladion-gate/live"
+    d.mkdir(parents=True, exist_ok=True)
+    return d / f"{ROOT.name}.lock"
+
+
+def take_live(holder: str, wait: bool) -> int | None:
+    """The lock's descriptor, now held with `holder` written in it; None when it is busy
+    and not `wait`."""
+    fd = os.open(live_lock(), os.O_RDWR | os.O_CREAT, 0o644)  # never truncated by a contender
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+    except BlockingIOError:
+        os.close(fd)
+        return None
+    os.ftruncate(fd, 0)
+    os.pwrite(fd, holder.encode(), 0)
+    return fd
+
+
+def live_holder() -> list[str]:
+    try:
+        return live_lock().read_text().split()
+    except OSError:
+        return []
 
 
 def worktree_files() -> list[str]:
@@ -103,7 +142,20 @@ def main(argv: list[str]) -> int:
         raise SystemExit("tools/on: no command")
     target = ssh_target(host)
     if do_sync:
-        sync(target, commit)
+        own = os.environ.get(LIVE_ENV)
+        fd = None
+        if not (own and live_holder()[:2] == ["run", own]):  # not the run's own sync, under its hold
+            fd = take_live(f"sync {os.getpid()} {target}", wait=False)
+            holder = live_holder() if fd is None else []
+            if target in holder[2:]:  # busy, and with this machine
+                who = " ".join(holder[:2]) if holder[:1] == ["run"] else "another sync"
+                raise SystemExit(f"tools/on: {who} is using ~/{remote_dir()} on {host}; a sync would replace its "
+                                 "files. Wait for it, or use --no-sync")
+        try:
+            sync(target, commit)
+        finally:
+            if fd is not None:
+                os.close(fd)
     line = " ".join(rest)
     remote = f"cd {shlex.quote(remote_dir())} && exec tools/env bash -c {shlex.quote(line)}"
     return subprocess.run([*SSH, target, remote]).returncode
