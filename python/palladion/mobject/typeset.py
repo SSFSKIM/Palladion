@@ -21,6 +21,8 @@ layout (AD11): it is not centred, and its box is the layout's to read (V8).
 from __future__ import annotations
 
 import contextlib
+import math
+import threading
 from dataclasses import dataclass
 
 import numpy as np
@@ -102,6 +104,9 @@ def set_measure_provider(provider: MeasureProvider | None) -> MeasureProvider | 
     return previous
 
 
+_MAKING = threading.Lock()  # the default provider is made once, by one first read
+
+
 def register_default_measure_provider(factory):
     """Registers `factory() -> MeasureProvider`, which makes the default provider at the
     first measurement that needs one while none is set; returns the previous factory (None
@@ -124,6 +129,14 @@ def measure_provider() -> MeasureProvider:
     global _provider
     if _provider is not None:
         return _provider
+    with _MAKING:  # one default per process, however many first reads overlap
+        if _provider is not None:
+            return _provider
+        return _make_default()
+
+
+def _make_default() -> MeasureProvider:
+    global _provider
     if _factory is None:
         raise MeasureProviderUnset(
             "a typeset size is measured by a provider, and none is set: set one before the first read with "
@@ -166,8 +179,13 @@ class Typeset(VectorFamily, Mobject):
         if box is None:
             em = self.node.style.font_size
             try:
-                x0, y0, x1, y1 = measure_provider().ink_box(self._request())
-                box = (float(x0) * em, float(y0) * em, float(x1) * em, float(y1) * em)
+                got = measure_provider().ink_box(self._request())
+                if isinstance(got, (str, bytes)) or len(got) != 4:
+                    raise ValueError(f"the provider gave {got!r}, not an ink box (x0, y0, x1, y1)")
+                x0, y0, x1, y1 = (float(c) for c in got)
+                if not all(math.isfinite(c) for c in (x0, y0, x1, y1)) or x0 > x1 or y0 > y1:
+                    raise ValueError(f"the provider gave {got!r}, not an ink box of four finite, ordered coordinates")
+                box = (x0 * em, y0 * em, x1 * em, y1 * em)
             except Exception as e:
                 site = getattr(self.node, "site", None)
                 where = f"{site[0]}:{site[1]}: " if site else ""

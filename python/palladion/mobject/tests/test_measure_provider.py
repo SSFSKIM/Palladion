@@ -138,3 +138,48 @@ def test_a_malformed_box_is_a_refused_measurement_with_its_site() -> None:
     eq = MathTex("y")
     with using_measure_provider(Malformed()), pytest.raises(TypesetMeasureError, match="'y'"):
         eq.get_center()
+
+
+@pytest.mark.parametrize("box", ["1234", (float("nan"), 0, 1, 1), (1, 0, 0, 1), (0, 0, 1)],
+                         ids=["a string", "not finite", "unordered", "three"])
+def test_a_malformed_box_is_a_refused_measurement_and_is_not_kept(box) -> None:
+    class Bad:
+        def ink_box(self, request):
+            return box
+
+    t = Text("x")
+    with using_measure_provider(Bad()):
+        with pytest.raises(TypesetMeasureError, match="not an ink box"):
+            t.ink_box()
+    assert "_ink" not in t.__dict__
+
+
+def test_overlapping_first_reads_make_one_default() -> None:
+    import threading
+
+    gate = threading.Barrier(2, timeout=5)
+    made = []
+
+    def factory():
+        import time
+
+        time.sleep(0.05)  # a daemon connection yielding during its setup
+        made.append(RecordedBoxes({}))
+        return made[-1]
+
+    got = []
+
+    def read():
+        gate.wait()
+        got.append(measure_provider())
+
+    previous = register_default_measure_provider(factory)
+    try:
+        threads = [threading.Thread(target=read) for _ in range(2)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join()
+    finally:
+        register_default_measure_provider(previous)
+    assert len(made) == 1 and got[0] is got[1]
