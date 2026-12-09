@@ -16,9 +16,9 @@ and which the evaluator interpolates by `morph_progress`.
   on: its own, or, for a member of a lagged group, the outermost group's, as
   `AnimationGroup.begin` begins every member at the group's start (AD5): the kernel's
   `Compiler.clock`. The pairs' progress is a tween of the member's progress on that
-  clock (which refuses a member's clip reading live state, as a target end's node
-  opacity written by a clip is read); the drawn node is on screen from the group's start
-  to its end. So a source that moves between the group's start and the
+  clock, their opacity a change the group composes (which refuses a member's value
+  reading live state, as a target end's node opacity written by a clip is read); the
+  drawn node is on screen from the group's start to its end. So a source that moves between the group's start and the
   member's (another member of the group moving it) morphs from where it stood at the
   group's start, as Manim's does; while that member moves it, the drawn node shows it
   still (two members of a lagged group on one object: AD5's named difference).
@@ -66,6 +66,7 @@ from palladion.ir import schema_fb as fb
 from palladion.mobject.handle import Mobject, family_nodes, read_only
 from palladion.mobject.membership import _is_root
 from palladion.theme.constants import OUT
+from palladion.timeline.animation import Change
 
 from .family import End, align, tree
 
@@ -258,6 +259,12 @@ class Morphing(ManimAnimation):
             raise NotImplementedError(f"{type(self).__name__} at {self.site[0]}:{self.site[1]}: {end.handle!r} draws "
                                       "a morph, and a morph's end cannot be one (the build's MORPH_ENDPOINT): morph "
                                       "from that morph's target, which stands where it ends")
+        if not end.point and isinstance(node, CoreGroup):
+            raise NotImplementedError(
+                f"{type(self).__name__} at {self.site[0]}:{self.site[1]}: {end.handle!r} draws its members' "
+                "geometry through its own node (an owner that carries them, Manim's points of its own), which holds "
+                "no control points the morph can interpolate: fade it into the target (FadeTransform), or make "
+                "its members a VGroup, which morphs member by member")
         if not end.point:
             return node
         key = None if end.handle is None else id(end.handle)
@@ -317,9 +324,10 @@ class Morphing(ManimAnimation):
     def _write_clips_as(self, compiler, interval, item) -> None:
         """Each pair's clips on the clock Manim begins `item` on (`Compiler.clock`; `item`
         this animation or one that holds it): its morph node made over the clock's interval
-        (the bake samples the ends at its start and its end), its `morph_progress` a tween
-        of the pair's progress, and its opacity, where it is not 1, one of `_opacity`'s
-        factor at that progress."""
+        (the bake samples the ends at its start and its end), and its `morph_progress` a
+        tween of the pair's progress there. Its opacity is a change (`changes`): its factor
+        may read the source's node opacity captured at the start, which a tween's rate
+        cannot hold."""
         from palladion import expr as X
 
         clock = compiler.clock(item)
@@ -327,19 +335,24 @@ class Morphing(ManimAnimation):
         n = len(pairs)
         for i, pr in enumerate(pairs):
             pr.node.during = clock.interval
+            compiler.tween(pr.node, "morph_progress", start=0.0, to=1.0, during=clock,
+                           rate=lambda p, i=i: X.lift(self._progress(p, i, n)))
 
-            def progress(p, i=i):
-                return X.lift(self._progress(p, i, n))
-
-            compiler.tween(pr.node, "morph_progress", start=0.0, to=1.0, during=clock, rate=progress)
+    def changes(self) -> list[Change]:
+        """Each pair's opacity, where it is not 1: `_opacity`'s factor at the pair's progress."""
+        pairs = self._ready()
+        n = len(pairs)
+        out = []
+        for i, pr in enumerate(pairs):
             factor = self._opacity(pr)
-            if factor is not None:
-                compiler.tween(pr.node, "opacity", start=0.0, to=1.0, during=clock,
-                               rate=lambda p, i=i, f=factor: X.lift(f(self._progress(p, i, n))))
+            if factor is None:
+                continue
 
-    def changes(self) -> list:
-        """None: every clip of the morph is its own, on its clock (`_write_clips_as`)."""
-        return []
+            def opacity(p, cur, i=i, factor=factor):
+                return (factor(self._progress(p, i, n)),)
+
+            out.append(Change(pr.node, "opacity", opacity))
+        return out
 
     def _opacity(self, pr: _Pair):
         """None where the morph node's opacity stays 1 (both ends' node opacity the constant

@@ -82,12 +82,12 @@ def _faded_target(lagged: bool):
 
 def test_a_lagged_morph_reading_its_targets_opacity_live_is_refused_and_beside_the_move_builds(
         pld_ir, tmp_path) -> None:
-    """On its lagged group's clock (V3's `Compiler.clock`) a member's window is not the
-    clock's whole interval, and a clip there cannot read live state (the kernel's
-    refusal): a target whose node opacity a clip writes is read live at the morph's end.
-    The same morph beside the move, on its own clock, builds and draws."""
-    with pytest.raises(NotImplementedError, match=r"m\.morph.*opacity on its lagged group's clock from state it reads "
-                                                  r"live.*put it beside the group in a Parallel"):
+    """A lagged group's member whose window is not the group's whole interval cannot
+    write a value reading live state (the kernel's refusal, `AnimationGroup._holds`): a
+    target whose node opacity a clip writes is read live at the morph's end. The same
+    morph beside the move, on its own clock, builds and draws."""
+    with pytest.raises(NotImplementedError, match=r"ReplacementTransform, a member of LaggedStart, writes opacity from "
+                                                  r"state it reads live.*put the member beside the group in a Parallel"):
         _faded_target(lagged=True).to_wire()
     ev = golden.Evaluated(pld_ir, _faded_target(lagged=False), tmp_path)
     assert ev.visible("m.morph", 15) and not ev.visible("m.morph", 31) and ev.visible("b", 31)

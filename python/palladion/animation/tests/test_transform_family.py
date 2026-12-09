@@ -133,27 +133,28 @@ def test_nothing_of_a_morph_with_points_is_left_in_a_package_that_does_not_play_
     assert wire(True) == wire(False)
 
 
-def test_each_pair_paints_in_its_members_z_index_inside_an_owner(pld_ir, tmp_path) -> None:
-    """Manim sorts the family's members by `z_index` (stably): a source whose first member
-    is raised paints it above the second while it morphs. Inside an owner the band orders
-    its children only; each pair's node takes its member's `z_index`, which orders the
-    pairs among themselves the same way."""
+def test_an_owner_that_carries_its_members_is_refused_as_an_end_and_a_group_of_them_builds(
+        pld_ir, tmp_path) -> None:
+    """A rigid owner's node carries its members' geometry (Manim's points of its own),
+    and a group node has no control points to morph, which the build would refuse late:
+    refused at the hand-over, naming the forms that play. The same members as a VGroup
+    morph member by member."""
     from palladion import Circle, ReplacementTransform, Square, Triangle, VGroup
     from palladion.timeline import Scene, Sequential, Wait
 
     from .golden import Owned
 
-    a0, a1 = Square(), Circle()
-    a0.set_z_index(2)
-    a = Owned(a0, a1)
-    scene = Scene(fps=30)
-    scene.add(a)
-    scene.timeline = Sequential(Wait(1 / 30), ReplacementTransform(a, VGroup(Triangle(), Square(0.5)), key="m"),
-                                Wait(1 / 30))
-    ev = golden.Evaluated(pld_ir, scene, tmp_path)
-    for k in (1, 15, 30):
-        z0, z1 = (ev.prop(f"m.morph.{i}", "z_index", k)[0] for i in (0, 1))
-        assert z0 == 2.0 and z1 == 0.0, (k, z0, z1)
+    def scene(owned: bool) -> Scene:
+        a = (Owned if owned else VGroup)(Square(), Circle())
+        sc = Scene(fps=30)
+        sc.add(a)
+        sc.timeline = Sequential(ReplacementTransform(a, VGroup(Triangle(), Square(0.5)), key="m"), Wait(1 / 30))
+        return sc
+
+    with pytest.raises(NotImplementedError, match=r"through its own node .*fade it into the target \(FadeTransform\)"):
+        scene(owned=True).to_wire()
+    ev = golden.Evaluated(pld_ir, scene(owned=False), tmp_path)
+    assert ev.visible("m.morph.0", 15) and ev.visible("m.morph.1", 15)
 
 
 def _straddled(z0: float, z1: float):

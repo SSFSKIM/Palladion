@@ -212,8 +212,8 @@ def test_a_spring_reading_the_morph_handle_is_refused_by_the_build_and_one_besid
     scene.timeline = Sequential(Parallel(rt, spring))
     built = _build(pld_ir, scene, tmp_path)
     assert built.returncode != 0 and "BAKE_INPUT_UNAVAILABLE" in built.stderr, built.stderr
-    sites = re.findall(r'"file":"([^"]*)","line":(\d+)', built.stderr)
-    assert (__file__, str(line)) in sites, (line, sites)  # the author's call, at its line
+    sites = re.findall(r'"file":"([^"]*)","line":(\d+)', built.stderr)  # a path relative to the checkout
+    assert any(__file__.endswith("/" + f) and n == str(line) for f, n in sites), (line, sites)  # the spring's call
     a, dot = Square(), Dot()
     dot.node.key = "dot"
     scene = _scene(a, dot)
