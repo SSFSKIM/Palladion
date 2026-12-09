@@ -10,7 +10,18 @@ What is timed. A static curve is sampled once, at the first frame, so a time thr
 time (1e-300 times it, which moves no sample), so it is sampled again at every frame,
 and a row's cost per frame is the difference between `keys` over 1 + F frames and over 1
 frame, over F: sampling, the clip ("after" only), the snapshot and its key. Each of the
-two is the best of `--runs`. The refusal row cannot leave the process out (a refused
+two is the best of `--runs`.
+
+The "beside a mover" rows also print, where asked, the whole frame through the renderer and
+the clip's own time with its share of each. --palladion <tree>/build/release/bin/palladion
+times `palladion render --no-reuse` (every frame rendered, the frame cache off) over 1 + F
+frames less 1 frame, over F, the daemon started before and untimed; the render writes each
+frame's raw RGBA (no flag leaves it out), to /dev/shm where there is one. The daemon's
+presets all render 1 shutter step, so the 8-step rows have no whole frame. It needs a GPU:
+the CPU build machine has no Vulkan device. --scene-test <pld_eval_scene_test> runs
+curve_clip_test.cpp's DISABLED_TheClipsTimePerCall for the clip's time per call on the same
+plots (entered once a frame: AStaticPlotIsCutOnceAFrame); clip_curve is the same function
+under the move, so a head's binary serves any tree. The refusal row cannot leave the process out (a refused
 curve has no second frame): it is the refused snapshot's time less a trivial scene's.
 
 What is checked, untimed, before a row is timed: one snapshot of its first frame must
@@ -28,6 +39,8 @@ import argparse
 import json
 import math
 import os
+import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -132,18 +145,69 @@ def row(name: str, ms: float, note: str = "") -> None:
     print(f"{utc}  load {os.getloadavg()[0]:5.2f}  {name:<44} {ms:9.3f} ms  {note}", flush=True)
 
 
+def clip_times(scene_test: str) -> dict[str, float]:
+    """The clip's best time per call (us) on each "beside a mover" plot, by name."""
+    p = subprocess.run([scene_test, "--gtest_also_run_disabled_tests",
+                        "--gtest_filter=CurveClip.DISABLED_TheClipsTimePerCall"], capture_output=True, text=True)
+    if p.returncode != 0:
+        raise RuntimeError(f"{scene_test}: status {p.returncode}: {p.stdout[-400:]}{p.stderr[-400:]}")
+    found = {m.group(1).strip(): float(m.group(2))
+             for m in re.finditer(r"^CLIP (.+?)\s+\d+ segments in,\s+\d+ out, best\s+([\d.]+) us", p.stdout, re.M)}
+    if not found:
+        raise RuntimeError(f"{scene_test}: no CLIP line (does it hold DISABLED_TheClipsTimePerCall?)")
+    return found
+
+
+def whole_frame(palladion: str, pldn: str, runs: int, out: str) -> float:
+    """The whole frame through the renderer, per frame (ms): `palladion render --no-reuse`
+    over 1 + F frames less over 1 frame, over F."""
+    def render(frames: str) -> list[str]:
+        return [palladion, "render", pldn, "--frames", frames, "--no-reuse", "--out", out]
+    one = best(render("0"), runs)
+    many = best(render(f"0-{FRAMES}"), runs)
+    return (many - one) / FRAMES
+
+
 def refusal_ms(pldn: str, trivial: str, runs: int) -> float:
     """A refused snapshot's time less a trivial scene's (the process left out)."""
     return best([PLD_IR, "snapshot", pldn, "--frame", "0"], runs, refusal=True) - \
         best([PLD_IR, "snapshot", trivial, "--frame", "0"], runs)
 
 
-def timed(name: str, pldn: str, strokes: int, trivial: str, runs: int, steps: int = 1) -> None:
-    """A per-frame row, or a refusal row where the tree refuses the curve."""
-    if draws(pldn, strokes):
-        row(f"{name}, per frame", per_frame(pldn, runs, steps))
-    else:
+def timed(name: str, pldn: str, strokes: int, trivial: str, runs: int, steps: int = 1,
+          whole: float | None = None, clip_us: float | None = None) -> None:
+    """A per-frame row, or a refusal row where the tree refuses the curve. `whole` (a whole
+    frame's ms through the renderer) and `clip_us` (the clip's time per call, once a frame)
+    are printed beside the evaluator's frame time, with the clip's share of each."""
+    if not draws(pldn, strokes):
         row(f"{name}, refused", refusal_ms(pldn, trivial, runs), "refused (PLOT_UNRESOLVED)")
+        return
+    ms = per_frame(pldn, runs, steps)
+    notes = []
+    if whole is not None:
+        notes.append(f"whole frame {whole:.3f} ms")
+    if clip_us is not None:
+        notes.append(f"clip {clip_us:.1f} us a call, {100 * clip_us / 1000 / ms:.1f}% of the evaluator's frame"
+                     + (f", {100 * clip_us / 1000 / whole:.1f}% of the whole frame" if whole else ""))
+    row(f"{name}, per frame", ms, "; ".join(notes))
+
+
+def beside_rows(beside: dict, frames_out: str, trivial: str, clips: dict, a, d: str) -> None:
+    """The "beside a mover" rows: each plot's evaluator frame time at 1 and 8 steps, with
+    the whole frame (1 step) and the clip's time and shares where asked."""
+    for name, (fn, rng, zoom) in beside.items():
+        s = Scene(fps=60)
+        s.beat(1.0)  # 60 frames: the renderer renders only the scene's own
+        mover = curve(lambda t: (t, 0.0 * t), (0.0, 0.5), varies=False)
+        mover.translation = (X.time() * 0.1, 0.0, 0.0)
+        s.add(curve(fn, rng, zoom, varies=False), mover)
+        pldn = build(s, d, "beside")
+        for steps in (1, 8):
+            whole = None
+            if a.palladion and steps == 1 and draws(pldn, 2):
+                whole = whole_frame(a.palladion, pldn, a.runs, frames_out)
+            timed(f"static {name} beside a mover, {steps} step{'s' if steps > 1 else ''}", pldn, 2, trivial,
+                  a.runs, steps, whole, clips.get(name))
 
 
 def main() -> int:
@@ -151,8 +215,13 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--pld-ir", required=True)
     ap.add_argument("--runs", type=int, default=5)
+    ap.add_argument("--palladion", help="the native CLI, for the whole frame through the renderer (a GPU host)")
+    ap.add_argument("--scene-test", help="a pld_eval_scene_test holding DISABLED_TheClipsTimePerCall")
     a = ap.parse_args()
     PLD_IR = a.pld_ir
+    clips = clip_times(a.scene_test) if a.scene_test else {}
+    if a.palladion:
+        subprocess.run([a.palladion, "daemon", "start", "--wait", "60"], check=True, capture_output=True)
     poles = {
         "tan [-3, 3]": (lambda t: (t, np.tan(t)), (-3.0, 3.0)),
         "1/x [-3, 3]": (lambda t: (t, 1.0 / t), (-3.0, 3.0)),
@@ -194,14 +263,11 @@ def main() -> int:
             "tan [-50, 50]": (lambda t: (t, np.tan(t)), (-50.0, 50.0), 1.0),
             "1/x [-3, 3] zoom 1000": (lambda t: (t, 1.0 / t), (-3.0, 3.0), 1000.0),
         }
-        for name, (fn, rng, zoom) in beside.items():
-            for steps in (1, 8):
-                s = Scene(fps=60)
-                mover = curve(lambda t: (t, 0.0 * t), (0.0, 0.5), varies=False)
-                mover.translation = (X.time() * 0.1, 0.0, 0.0)
-                s.add(curve(fn, rng, zoom, varies=False), mover)
-                timed(f"static {name} beside a mover, {steps} step{'s' if steps > 1 else ''}",
-                      build(s, d, "beside"), 2, trivial, a.runs, steps)
+        frames_out = tempfile.mkdtemp(dir="/dev/shm" if os.path.isdir("/dev/shm") else d)
+        try:
+            beside_rows(beside, frames_out, trivial, clips, a, d)
+        finally:
+            shutil.rmtree(frames_out, ignore_errors=True)
         # The antiderivative's sampling, without the process: the integral of k u^2 from 0
         # to x as 50 trapezoids, its k reading time so each frame samples it anew.
         k = 1.0 + X.time() * 1e-300

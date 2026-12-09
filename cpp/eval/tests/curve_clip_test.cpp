@@ -1959,7 +1959,7 @@ TEST(CurveClip, DISABLED_TheClipsTimePerCall) {
   const Row rows[] = {
       {"1/x [-3, 3]", [](E t) { return t; }, [](E t) { return 1.0 / t; }, -3, 3, 1},
       {"tan [-50, 50]", [](E t) { return t; }, [](E t) { return tan(t); }, -50, 50, 1},
-      {"1/x [-3, 3] at zoom 1000", [](E t) { return t; }, [](E t) { return 1.0 / t; }, -3, 3, 1000},
+      {"1/x [-3, 3] zoom 1000", [](E t) { return t; }, [](E t) { return 1.0 / t; }, -3, 3, 1000},
   };
   const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8});
   auto line_tos = [](const EvaluatedPath& p) {
