@@ -149,7 +149,7 @@ class ApplyWave(Homotopy):
 
         start = at_start(self.mobject)  # the width as it stands when the animation starts
         self.homotopy = self._homotopy((start.get_left()[0], start.get_right()[0]))
-        self._map = traced(self.homotopy, type(self).__name__)
+        self._map, self._plane_only = traced(self.homotopy, type(self).__name__)
         return super()._set_up()
 
 

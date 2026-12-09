@@ -33,7 +33,9 @@ the rate inside a frame moves nothing that Manim's frames do not.
   naming the rewrite.
 - **A function that cannot be traced** is refused with the tracer's reason (its form would
   be a stepped bake of the points, AD13); one that moves z is refused, and one that reads
-  z reads the point's depth as the clip starts (`_warp.py`).
+  z reads the point's depth as the clip starts (`_warp.py`). The flow holds each point's
+  depth: a z velocity that is not 0 by its form (0 only at z = 0) is refused on a member
+  not known to lie on z = 0 when it starts.
 - **Handles** follow the subject's settings, for its whole family, as Manim applies each
   step to the subject (`_warp.receiver_smooths`): where it smooths after applying
   functions, every member's handles are smoothed after the map (the warp's
@@ -56,14 +58,14 @@ from palladion.core.timing import FLICKS_PER_SECOND, to_flicks
 from palladion.rate import linear
 
 from ._base import ManimAnimation
-from ._warp import Z, bind, depth, keeps_z, reads, receiver_smooths
+from ._warp import Z, bind, check_depth, depth, keeps_z, reads, receiver_smooths
 
 _X, _Y = X.param(0), X.param(1)
 
 
 def _traced_flow(function, what: str) -> tuple:
-    """`function` of a point `[x, y, z]` as the velocity's two expressions of params 0, 1
-    and the depth 3."""
+    """`function` of a point `[x, y, z]`: `((vx, vy), plane)`, the velocity's two
+    expressions of params 0, 1 and the depth 3, and whether its z is not 0 by its form."""
     if not callable(function):
         raise TypeError(f"{what}: the function maps a point to a velocity, not {type(function).__name__}")
     try:
@@ -76,8 +78,7 @@ def _traced_flow(function, what: str) -> tuple:
                         "argument (a branch as np.where) traces") from e
     if len(out) != 3:
         raise ValueError(f"{what}: the function gives a velocity of 3 coordinates, got {len(out)}")
-    keeps_z(out[2], what, "its velocity")
-    return out[0], out[1]
+    return (out[0], out[1]), keeps_z(out[2], what, "its velocity", velocity=True)
 
 
 class PhaseFlow(ManimAnimation):
@@ -96,11 +97,11 @@ class PhaseFlow(ManimAnimation):
                          reverse_rate_function=reverse_rate_function, name=name, remover=remover,
                          suspend_mobject_updating=suspend_mobject_updating, introducer=introducer, key=key)
         self.function, self.virtual_time = function, virtual_time
-        self._velocity = _traced_flow(function, what)
+        self._velocity, self._plane_only = _traced_flow(function, what)
 
     def _set_up(self):
         smooth = receiver_smooths(self.mobject, type(self).__name__)
-        return [(m.node, smooth) for m in self.mobject.family_members_with_points()]
+        return [(m, smooth) for m in self.mobject.family_members_with_points()]
 
     def _steps(self, compiler) -> int:
         """Manim's frame count for this run at the scene's frame rate, refused unless the
@@ -112,6 +113,9 @@ class PhaseFlow(ManimAnimation):
             raise ValueError(f"{type(self).__name__}: a run time of {self.run_time} s is not whole frames at "
                              f"{fps} fps; Manim's steps are its frames: give a run time of whole frames")
         return n
+
+    def _check(self, compiler) -> None:
+        check_depth(self, compiler, type(self).__name__, "its velocity", plane_only=self._plane_only)
 
     def _refuse_regrouped(self, compiler) -> None:
         """Refuses a member of a lagged group that is retimed, or starts between two of
@@ -141,8 +145,8 @@ class PhaseFlow(ManimAnimation):
                 "its own (in a Sequential beside the group), or give the group its members' run time and lags of "
                 "whole frames")
 
-    def _map(self, n: int, step: float, node=None):
-        """The flow's map of `node` at the clip's progress (params 0 progress, 1 x, 2 y): the
+    def _map(self, n: int, step: float, member=None):
+        """The flow's map of `member` at the clip's progress (params 0 progress, 1 x, 2 y): the
         loop, the velocity reading the depth of the point captured at the clip's start."""
         rt, vt, rate = self.run_time, self.virtual_time, self.rate_func
         vx, vy = self._velocity
@@ -152,7 +156,7 @@ class PhaseFlow(ManimAnimation):
             return X.where(k >= n, 1.0, (k * step) / rt)
 
         def fn(p, x, y):
-            z = {3: depth(node, x, y, type(self).__name__)} if deep else {}
+            z = {3: depth(member, x, y, type(self).__name__)} if deep else {}
 
             def body(k, x, y):
                 a0, a1 = alpha(k), alpha(k + 1)
@@ -169,8 +173,8 @@ class PhaseFlow(ManimAnimation):
         self._refuse_regrouped(compiler)
         n = self._steps(compiler)
         step = 1 / float(Fraction(FLICKS_PER_SECOND, compiler.core.frame))
-        for node, smooth in self._ready():
-            compiler.warp(node, self._map(n, step, node), during=interval, smooth_handles=smooth)
+        for member, smooth in self._ready():
+            compiler.warp(member.node, self._map(n, step, member), during=interval, smooth_handles=smooth)
 
 
 __all__ = ["PhaseFlow"]

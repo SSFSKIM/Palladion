@@ -16,8 +16,10 @@ handles equal Manim's interpolation of each handle between the subject and the t
   reason, never sampled. For a shape whose points Python holds, the same frames come from
   a copy edited in its base state (`copy.apply_function(f)`) and a
   `ReplacementTransform(subject, copy)`.
-- **A function that moves `z`** is refused: a node's warp maps its plane's two coordinates.
-  A function that reads `z` reads the point's depth as the clip starts (`_warp.py`).
+- **A function that moves `z`** is refused: a node's warp maps its plane's two coordinates
+  and holds each point's z. A function that reads `z` reads the point's depth as the clip
+  starts; one whose z' is not z itself (a matrix that scales z) is refused on a member
+  not known to lie on z = 0 when it starts (`_warp.py`).
 - **Numbers stay expressions**: `path_arc`, `about_point`, the matrix and the arc axis's
   `z` may be expressions. What planarity reads must be 0 by its form: the axis's `x` and
   `y`, and the matrix's `z` row (`(0, 0, 1)`, or `(0, 0, m)` about a point at `z = 0`).
@@ -55,7 +57,7 @@ from palladion.rate import smooth
 
 from ._base import ManimAnimation
 from ._complex import Traced, traced_complex
-from ._warp import Z, bind, keeps_z, point_map, receiver_smooths, zero
+from ._warp import Z, bind, check_depth, keeps_z, point_map, receiver_smooths, zero
 from .recorded import Recorded
 
 # Manim's (utils/paths.py, constants.py).
@@ -87,11 +89,19 @@ def traced_point(function, what: str) -> tuple:
     return tuple(out)
 
 
-def traced_point_map(function, what: str) -> tuple:
+def traced_point_map(function, what: str, depth: float | None = None):
     """`function` as a plane's map: `(x', y')` of parameters 0, 1 and the depth 3; raises
-    with the tracer's reason, or where it moves `z`."""
+    with the tracer's reason, or where it moves `z`. Without `depth`, `((x', y'), plane)`:
+    whether it keeps z only on the plane z = 0 (`_warp.keeps_z`); with the depth of a plane
+    the compile knows, `(x', y')`, refused where it would move z there."""
     out = traced_point(function, what)
-    keeps_z(out[2], what)
+    plane = keeps_z(out[2], what)
+    if depth is None:
+        return out[:2], plane
+    if plane and depth != 0:
+        raise NotImplementedError(f"{what}: its function keeps z only on the plane z = 0 (z' = {out[2]!r}), and the "
+                                  f"outline lies at z = {depth}: it would move z, which a node's warp cannot; give "
+                                  "the function z' = z")
     return out[:2]
 
 
@@ -193,19 +203,23 @@ class _PointwiseWarp(ManimAnimation):
                 "(make_smooth_after_applying_functions), so Manim moves its family's handles toward the smoothed "
                 "target's, which no map of each point gives; the same frames come from ReplacementTransform(subject, "
                 "subject.copy().apply_function(f))")
-        return [m.node for m in self.mobject.family_members_with_points()]
+        return self.mobject.family_members_with_points()
 
     _affine = False  # whether every map of the class is affine (`receiver_smooths`)
+    _plane_only = False  # whether the map keeps z only on z = 0 (`_warp.keeps_z`)
+
+    def _check(self, compiler) -> None:
+        check_depth(self, compiler, type(self).__name__, "its function", plane_only=self._plane_only)
 
     def _write_clips(self, compiler, interval) -> None:
-        nodes = self._ready()
+        members = self._ready()
         path = path_map(self._image, self.path_arc, self._sign)
-        n = len(nodes)
-        for i, node in enumerate(nodes):
-            def fn(p, x, y, i=i, node=node):  # the traced path, its progress the member's alpha
-                return point_map(path, node, x, y, {2: self.alpha(p, i, n)}, type(self).__name__)
+        n = len(members)
+        for i, member in enumerate(members):
+            def fn(p, x, y, i=i, member=member):  # the traced path, its progress the member's alpha
+                return point_map(path, member, x, y, {2: self.alpha(p, i, n)}, type(self).__name__)
 
-            compiler.warp(node, fn, during=interval)
+            compiler.warp(member.node, fn, during=interval)
 
 
 class ApplyPointwiseFunction(_PointwiseWarp):
@@ -214,7 +228,7 @@ class ApplyPointwiseFunction(_PointwiseWarp):
     def __init__(self, function, mobject, run_time=DEFAULT_POINTWISE_FUNCTION_RUN_TIME, **kwargs):
         super().__init__(mobject, run_time=run_time, **kwargs)
         self.function = function
-        self._image = traced_point_map(function, type(self).__name__)
+        self._image, self._plane_only = traced_point_map(function, type(self).__name__)
 
 
 class ApplyComplexFunction(_PointwiseWarp):

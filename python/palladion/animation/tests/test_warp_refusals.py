@@ -1,11 +1,13 @@
 """Every refusal of M4's warps beside the nearest form that must still build (V5, M4): each
 row is a refused form, which raises naming why, and its control, the legitimate form
-nearest to it, which builds a package (`Scene.to_wire`). A refusal checked without its
-control could be refusing more than it names."""
+nearest to it, which builds a package (`Scene.to_wire`, and the engine's `pld-ir build`
+where it is available). A refusal checked without its control could be refusing more
+than it names."""
 
 from __future__ import annotations
 
 import math
+import subprocess
 
 import numpy as np
 import pytest
@@ -18,12 +20,23 @@ from palladion.timeline import AnimationGroup, LaggedStart, Scene, Sequential, W
 from ._warp_functions import H, W
 
 
-def build(animation) -> None:
-    """`animation` played alone, built into a package."""
+def build(animation, pld_ir: str | None = None, tmp=None) -> None:
+    """`animation` played alone, handed over (`to_wire`), and with `pld_ir` built into a
+    package by the engine."""
     s = Scene(fps=30)
     s.add(*[a.mobject for a in getattr(animation, "animations", [animation])])
     s.timeline = Sequential(animation, Wait(1 / 30))
-    s.to_wire()
+    wire = s.to_wire()
+    if pld_ir is not None:
+        built(wire, pld_ir, tmp)
+
+
+def built(wire: bytes, pld_ir: str, tmp) -> None:
+    """`pld-ir build` of `wire` succeeds."""
+    path = tmp / "scene.wire"
+    path.write_bytes(wire)
+    p = subprocess.run([pld_ir, "build", str(path), "-o", str(tmp / "scene.pldn")], capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
 
 
 def square(**attrs):
@@ -195,3 +208,8 @@ def test_the_refused_form_raises_naming_why_and_the_nearest_legitimate_form_buil
     with pytest.raises(error, match=names):
         build(refused())
     build(control())
+
+
+@pytest.mark.parametrize("control", [r[2] for r in ROWS], ids=[r[0] for r in ROWS])
+def test_the_nearest_legitimate_form_builds_a_package_the_engine_accepts(control, pld_ir, tmp_path) -> None:
+    build(control(), pld_ir, tmp_path)

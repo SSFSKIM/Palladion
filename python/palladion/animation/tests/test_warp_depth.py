@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import base64
+
+import numpy as np
 import pytest
 
 from palladion import (ApplyMatrix, ApplyPointwiseFunction, ComplexHomotopy, Group, Homotopy, PhaseFlow, Square,
@@ -12,13 +15,27 @@ from palladion.timeline import compile as kernel
 
 from . import golden
 from ._warp_functions import H, W, namespace
+from .test_warp_refusals import built
 
 CASES = golden.load("v5_warp_depth")
 
 
+def _drawn(case: dict) -> dict:
+    """`case` with Manim's points as drawn: on screen the depth is not drawn (Manim's
+    camera drops it, and the engine's points have none), so z is compared as 0. The
+    depth the maps read is in the x and y they give."""
+    def flat(v):
+        a = golden.decode(v).copy()
+        a[..., 2] = 0.0
+        return {"f64le": base64.b64encode(a.astype("<f8").tobytes()).decode(), "shape": list(a.shape)}
+
+    points = [flat(p) if isinstance(p, dict) else [flat(q) for q in p] for p in case["points"]]
+    return {**case, "points": points}
+
+
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
 def test_the_evaluated_package_equals_manim_at_every_frame(case, pld_ir, tmp_path) -> None:
-    golden.compare(case, pld_ir, tmp_path, extra=namespace())
+    golden.compare(_drawn(case), pld_ir, tmp_path, extra=namespace())
 
 
 def _smoothing(animation, monkeypatch) -> list:
@@ -115,7 +132,7 @@ def test_a_subject_that_is_not_a_vmobject_is_refused_unless_the_map_is_affine(mo
     assert _smoothing(PhaseFlow(W.current, VGroup(Square())), monkeypatch) == [False]
 
 
-def _on_card(make, card: bool) -> None:
+def _on_card(make, card: bool, pld_ir=None, tmp=None) -> None:
     """`make(subject)` played on a square at a depth: on an in-world card, or as screen
     content shifted to that depth."""
     from palladion.mobject import InWorld
@@ -129,7 +146,9 @@ def _on_card(make, card: bool) -> None:
     scene = Scene(fps=30)
     scene.add(top)
     scene.timeline = Sequential(make(s))
-    scene.to_wire()
+    wire = scene.to_wire()
+    if pld_ir is not None:
+        built(wire, pld_ir, tmp)
 
 
 @pytest.mark.parametrize("make", [lambda s: Homotopy(W.sink, s, run_time=1),
@@ -144,3 +163,52 @@ def test_a_map_that_reads_z_on_an_in_world_card_is_refused_and_builds_as_screen_
 
 def test_a_map_that_does_not_read_z_warps_a_shape_on_a_card() -> None:
     _on_card(lambda s: Homotopy(H.bend, s, run_time=1), card=True)
+
+
+def _at_depth(make, z: float, *, moved_before: float = 0.0, pld_ir=None, tmp=None) -> None:
+    """`make(square)` played on a square at depth `z`, moved by `moved_before` in z on
+    the timeline first when given."""
+    from palladion.timeline import Wait
+
+    s = Square().shift((0.0, 0.0, z))
+    scene = Scene(fps=30)
+    scene.add(s)
+    before = [s.animate(run_time=1 / 3).shift((0.0, 0.0, moved_before))] if moved_before else []
+    scene.timeline = Sequential(*before, make(s), Wait(1 / 30))
+    wire = scene.to_wire()
+    if pld_ir is not None:
+        built(wire, pld_ir, tmp)
+
+
+def _sinking(p):
+    """A z velocity that vanishes only on z = 0: (z, 0, -z)."""
+    return np.array([p[2], 0.0, -p[2]])
+
+
+PLANE_ONLY = [lambda s: PhaseFlow(_sinking, s),
+              lambda s: ApplyMatrix([[1, 0, 0], [0, 1, 0], [0, 0, 2]], s, run_time=1),
+              lambda s: Homotopy(lambda x, y, z, t: (x + t * z, y, 0.0), s, run_time=1)]
+PLANE_IDS = ["PhaseFlow (z, 0, -z)", "ApplyMatrix scaling z", "Homotopy with z' = 0"]
+
+
+@pytest.mark.parametrize("make", PLANE_ONLY, ids=PLANE_IDS)
+def test_a_map_that_keeps_z_only_on_the_plane_is_refused_off_it_and_builds_on_it(make) -> None:
+    with pytest.raises(NotImplementedError, match="keeps z only on the plane z = 0.*not known to lie there"):
+        _at_depth(make, 2.0)
+    with pytest.raises(NotImplementedError, match="keeps z only on the plane z = 0"):
+        _at_depth(make, 0.0, moved_before=1.0)  # moved off the plane on the timeline first
+    _at_depth(make, 0.0)
+
+
+@pytest.mark.parametrize("make", [lambda s: Homotopy(W.sink, s, run_time=1),
+                                  lambda s: ApplyPointwiseFunction(W.tilt, s, run_time=1),
+                                  lambda s: PhaseFlow(W.seep, s)],
+                         ids=["Homotopy", "ApplyPointwiseFunction", "PhaseFlow"])
+def test_the_controls_build_packages_the_engine_accepts(make, pld_ir, tmp_path) -> None:
+    """The legitimate forms beside this file's refusals, through `pld-ir build`: a map that
+    reads z on screen content at a depth; one that does not on a card; the maps that keep z
+    only on z = 0, on it."""
+    _on_card(make, card=False, pld_ir=pld_ir, tmp=tmp_path)
+    _on_card(lambda s: Homotopy(H.bend, s, run_time=1), card=True, pld_ir=pld_ir, tmp=tmp_path)
+    for plane in PLANE_ONLY:
+        _at_depth(plane, 0.0, pld_ir=pld_ir, tmp=tmp_path)
