@@ -25,7 +25,7 @@
 //   taken as a point: the evaluator's own (SceneEvaluator::clip_memo), the value frames
 //   use, never sampled at a Flick before or after; and only once what it depends on,
 //   in the state of its instant (captures.h), has passed the refusals a range over it
-//   would make, and reaches no Spring without its bake (bakes_available).
+//   would make, and reaches no Spring without its bake (clip_memo refuses it).
 // - It never guesses: a construct not enclosed is a refusal with a diagnostic naming
 //   the node, the construct and the chain of reads that reached it (BAKE_INPUT_UNAVAILABLE
 //   for a later stage's output: a Spring, a Morph; RUNTIME_INPUT_IN_BAKED_SINK for a
@@ -99,6 +99,8 @@ struct RangeWork {
   /// Calls of the computations of what a clip takes once (its start, captures, end),
   /// cache hits included: on warm queries, constant per clip a query reaches.
   std::uint64_t memo_calls = 0;
+  /// Read-free clips' ends computed here, without the scene evaluator.
+  std::uint64_t own_ends = 0;
 };
 
 /// A layout travel the stage writes after creation (LayoutTravel's fields): over
@@ -167,6 +169,13 @@ class RangeEvaluator {
              std::span<const PlacedTravel> travels = {});
 
   RangeWork work() const;
+
+  /// The end value clip `clip` of Composition.tracks[`track`] holds, as answers take
+  /// it: the evaluator's own (SceneEvaluator::clip_memo), or for a read-free clip
+  /// (no live reads, no captures) computed here without it, bit for bit the same.
+  /// Refused as an answer that holds it would be.
+  std::optional<std::vector<double>> held_end(std::uint32_t track, std::uint32_t clip,
+                                              ir::Diagnostics& diagnostics) const;
 
   struct Impl;
 

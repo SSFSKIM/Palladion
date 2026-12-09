@@ -18,6 +18,7 @@
 #include <set>
 #include <sstream>
 
+#include "palladion/eval/captures.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/range.h"
 #include "palladion/eval/reads.h"
@@ -273,6 +274,7 @@ std::vector<std::int64_t> instants(const SceneEvaluator& e, std::int64_t t0, std
 
 struct Tally {
   std::size_t packages = 0, ranges = 0, instants = 0, checks = 0, answers = 0, refused = 0;
+  std::size_t ends = 0, own_ends = 0;  // held ends compared with clip_memo; of them, computed without it
   std::map<std::string, std::size_t> codes;
 };
 
@@ -292,6 +294,25 @@ void contain(const Built& b, const SceneEvaluator& e, const RangeEvaluator& r, c
   const std::vector<std::int64_t> bounds = boundaries(b, e);
   const std::uint32_t count = std::uint32_t(o.children.size());
   ++tally.packages;
+  // Every end clip_memo gives (the memos a frame state needs) is the range's held end
+  // where the range answers it, bit for bit: a read-free one computed without it too.
+  if (const auto* tracks = b.container->package()->composition()->tracks())
+    for (std::uint32_t k = 0; k < tracks->size(); ++k)
+      for (std::uint32_t c = 0; c < tracks->Get(k)->clips()->size(); ++c) {
+        ir::Diagnostics dm, dr;
+        const auto memo = e.clip_memo(Memo{Memo::Kind::End, k, c}, dm);
+        if (!memo || memo->values.empty()) continue;
+        const std::uint64_t own = r.work().own_ends;
+        const auto held = r.held_end(k, c, dr);
+        if (!held) continue;
+        ++tally.ends;
+        tally.own_ends += r.work().own_ends - own;
+        bool same = held->size() == memo->values.size();
+        for (std::size_t j = 0; same && j < held->size(); ++j)
+          same = std::bit_cast<std::uint64_t>((*held)[j]) == std::bit_cast<std::uint64_t>(memo->values[j]);
+        if (!same)
+          ADD_FAILURE() << label << ": track " << k << " clip " << c << "'s held end differs from clip_memo's";
+      }
   for (const auto& [t0, t1] : ranges_of(b, e, bounds)) {
     ++tally.ranges;
     const std::vector<std::int64_t> ts = instants(e, t0, t1, bounds);
@@ -302,7 +323,14 @@ void contain(const Built& b, const SceneEvaluator& e, const RangeEvaluator& r, c
     };
     auto refused = [&](std::uint32_t n, const ir::Diagnostics& d, const std::string& what) {
       ++tally.refused;
-      for (const ir::Diagnostic& x : d.items()) ++tally.codes[std::string(x.code->code)];
+      for (const ir::Diagnostic& x : d.items()) {
+        ++tally.codes[std::string(x.code->code)];
+        // The range follows the selection frames follow: it never asks for a memo no
+        // frame state needs.
+        if (x.message.find("no frame state needs it") != std::string::npos)
+          ADD_FAILURE() << label << ": node " << n << "'s " << what << " asked for a memo no frame needs:\n"
+                        << x.message;
+      }
       if (must.count(n))
         ADD_FAILURE() << label << ": node " << n << "'s " << what << " over [" << t0 << ", " << t1
                       << ") must be enclosed, and was refused:\n"
@@ -908,6 +936,7 @@ TEST(RangeEvaluator, DISABLED_Figures) {
   std::printf("packages %zu, ranges %zu, instants %zu, answers %zu, refused %zu, checks %zu\n", t.packages, t.ranges,
               t.instants, t.answers, t.refused, t.checks);
   for (const auto& [code, n] : t.codes) std::printf("  %s %zu\n", code.c_str(), n);
+  std::printf("held ends equal to clip_memo's %zu, of them computed without it %zu\n", t.ends, t.own_ends);
 }
 
 // ------------------------------------------------------------------ must accept
@@ -1500,11 +1529,12 @@ TEST(RangeEvaluator, AnUnrelatedSpringDoesNotStopAQueryThatReachesNone) {
   refused = refusal([&](ir::Diagnostics& d) { return bool(r->property(c, P::Translation, 0, 20 * f, 21 * f, d)); });
   EXPECT_TRUE(says(refused, "BAKE_INPUT_UNAVAILABLE", {"Path (node 2)", "Spring", "reached through Path (node 5)"}))
       << messages(refused);
+  EXPECT_EQ(refused.items().size(), 1u) << "one message per cause:\n" << messages(refused);
   refused = refusal([&](ir::Diagnostics& d) { return bool(r->property(e, P::Translation, 0, 20 * f, 21 * f, d)); });
-  EXPECT_TRUE(says(refused, "BAKE_INPUT_UNAVAILABLE", {"Path (node 6)", "Path (node 2)", "not baked yet"}))
+  EXPECT_TRUE(says(refused, "BAKE_INPUT_UNAVAILABLE",
+                   {"Path (node 6)", "Path (node 7)", "Path (node 2)", "not baked yet", "reached through"}))
       << messages(refused);
-  EXPECT_TRUE(says(refused, "BAKE_INPUT_UNAVAILABLE", {"Path (node 7)", "reaches a Spring without its bake"}))
-      << messages(refused);
+  EXPECT_EQ(refused.items().size(), 1u) << "one message per cause:\n" << messages(refused);
   refused = refusal([&](ir::Diagnostics& d) { return bool(r->footprint(0, 0, f, d)); });
   EXPECT_TRUE(says(refused, "BAKE_INPUT_UNAVAILABLE", {"Spring"})) << messages(refused);
   // Before the capture's clip starts, c holds its base: answered.
@@ -2238,6 +2268,87 @@ TEST(RangeEvaluator, StepsThatCaptureWhatTheyWriteBesideAnUnbakedSpring) {
     EXPECT_TRUE(v->is_point()) << show(*v);
     EXPECT_EQ(v->lo, want) << t0;
   }
+}
+
+TEST(RangeEvaluator, AGroupWhoseChildFollowsAnUnbakedSpring) {
+  // g holds a child on an unbaked Spring. g's own property does not reach the spring
+  // (NodeReach goes to parents and read targets): a capture of it is the evaluator's
+  // number. g's box covers the child, NaN under the option: a capture of it is
+  // refused, once, with the chain; so is g's footprint and box (the spring itself).
+  Package s;
+  const auto g = s.group();
+  s.base(g, P::Translation, constant({0.5, 0, 0}));
+  const auto kid = s.path(g, unit_square());
+  const auto by_value = s.path(0, unit_square()), by_box = s.path(0, unit_square());
+  const auto bounce = s.frames(10), later = s.frames(5);
+  s.t().root = s.seq({bounce, later, s.frames(5)});
+  s.spring(kid, P::Translation, bounce, constant({3, 0, 0}), 40, 6);
+  s.tween(g, P::Translation, bounce, constant({0.5, 0, 0}), constant({1.5, 0, 0}));
+  progress(s, by_value, P::Translation, later,
+           {captured(s, g, C::Property, 0) + s.b.param(0), s.b.param(2), s.b.param(3)});
+  progress(s, by_box, P::Translation, later,
+           {captured(s, g, C::PointsBox, 3) + s.b.param(0), s.b.param(2), s.b.param(3)});
+  auto built = build_unbaked(s);
+  ASSERT_TRUE(built);
+  auto r = ranges(*built);
+  ASSERT_TRUE(r);
+  const std::int64_t f = s.frame;
+  ir::Diagnostics d;
+  const auto v = r->property(by_value, P::Translation, 0, 10 * f, 15 * f, d);
+  ASSERT_TRUE(v) << messages(d);
+  EXPECT_EQ(v->lo, 1.5);  // the capture, at progress 0
+  EXPECT_FALSE(v->may_be_nan);
+  EXPECT_GE(v->hi, 2.4);
+  auto refused =
+      refusal([&](ir::Diagnostics& d) { return bool(r->property(by_box, P::Translation, 0, 10 * f, 11 * f, d)); });
+  EXPECT_TRUE(says(refused, "BAKE_INPUT_UNAVAILABLE", {"Path (node 2)", "Spring", "reached through"}))
+      << messages(refused);
+  EXPECT_EQ(refused.items().size(), 1u) << messages(refused);
+  refused = refusal([&](ir::Diagnostics& d) { return bool(r->footprint(g, 0, f, d)); });
+  EXPECT_TRUE(says(refused, "BAKE_INPUT_UNAVAILABLE", {"Path (node 2)", "Spring"})) << messages(refused);
+}
+
+TEST(RangeEvaluator, ATrimmedPathThatReachesAnUnbakedSpringIsNeverReadAsANumber) {
+  // a's trim is held; its opacity reads an unbaked spring's x, so under the option the
+  // evaluator holds every value of a NaN, its trimmed points included: a's box, which
+  // takes those points, is refused by bakes_available, once, with the chain; b, trimmed
+  // alike and reaching nothing, is answered.
+  Package s;
+  const auto spring = s.path(0, unit_square());
+  const auto a = s.path(0, every_verb()), b = s.path(0, every_verb());
+  for (auto n : {a, b}) s.base(n, P::TrimEnd, constant({0.5}));
+  s.base(a, P::Opacity, expr({(read(s, spring, C::Property, 0) * 0.0 + 1.0).id}));
+  const auto bounce = s.frames(10);
+  s.t().root = s.seq({bounce, s.frames(5)});
+  s.spring(spring, P::Translation, bounce, constant({3, 0, 0}), 40, 6);
+  auto built = build_unbaked(s);
+  ASSERT_TRUE(built);
+  auto r = ranges(*built);
+  ASSERT_TRUE(r);
+  const std::int64_t f = s.frame;
+  const auto refused = refusal([&](ir::Diagnostics& d) { return bool(r->box(a, 0, f, d)); });
+  EXPECT_TRUE(says(refused, "BAKE_INPUT_UNAVAILABLE", {"Path (node 2)", "Path (node 1)", "not baked yet"}))
+      << messages(refused);
+  EXPECT_EQ(refused.items().size(), 1u) << messages(refused);
+  ir::Diagnostics d;
+  const auto bb = r->box(b, 0, f, d);
+  ASSERT_TRUE(bb) << messages(d);
+  for (const Interval& c : bb->components) EXPECT_TRUE(std::isfinite(c.lo) && std::isfinite(c.hi) && !c.may_be_nan);
+}
+
+TEST(RangeRefusals, AFunctionCurveOffScreenIsRefusedBeforeItsChords) {
+  // On a card (PlanarInWorld) playback's stretch takes w2 and w6 too: the footprint
+  // refuses it as non-Screen content before any chord is bounded.
+  Package s;
+  const E u = s.b.param(0);
+  const auto card = s.group(0, S::Embedding::PlanarInWorld);
+  const auto c = s.curve(card, u, u * u, -1, 1);
+  s.camera();
+  s.t().root = s.frames(5);
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const auto d = refusal([&](ir::Diagnostics& d) { return bool(t.r->footprint(c, 0, s.frame, d)); });
+  EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"ParametricCurve (node 2)", "PlanarInWorld"})) << messages(d);
 }
 
 TEST(RangeEvaluator, ALongChainOfClipsCostsWhatItReaches) {

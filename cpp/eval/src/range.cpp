@@ -28,8 +28,9 @@
 //   taken, instant_read walks what its reads depend on in that state (the clips
 //   ClipIndex selects there, held ends, the geometry and transforms a box or world
 //   read reaches) and refuses what a range over it would refuse; trial_free refuses
-//   one that may read a node on trial; and bakes_available refuses one that reaches a
-//   Spring without its bake. A memo the evaluator gives none of is refused by name.
+//   one that may read a node on trial; and clip_memo itself refuses one whose node
+//   reaches a Spring without its bake (forwarded as the one message). A memo the
+//   evaluator gives nothing for (no frame state needs it) is refused by name.
 //   Two need no scene evaluator: a start from a constant base (its own double), and a
 //   read-free clip's end (no live reads, no captures), end_value_of on point
 //   intervals, taken where every component is a point (a rule encloses every f64
@@ -463,8 +464,10 @@ struct RangeEvaluator::Impl {
   /// Whether no Spring without its bake reaches what reads `rs` take (each target, a
   /// box read's subtree) or `targets`: else BAKE_INPUT_UNAVAILABLE for `reader`, with
   /// the evaluator's chain to the spring and ours.
-  bool baked_for(std::span<const std::uint32_t> rs, std::uint32_t reader, ir::Diagnostics& d) const;
-  bool baked_nodes(std::vector<std::uint32_t> targets, std::uint32_t reader, ir::Diagnostics& d) const;
+  bool baked_nodes(std::vector<std::uint32_t> targets, ir::Diagnostics& d) const;
+  /// The scene evaluator's refusals in `why`, each with this answer's chain added: one
+  /// message per cause, never a second of this file's beside it.
+  void forward(const ir::Diagnostics& why, ir::Diagnostics& d) const;
   /// The evaluator's value of a memo (SceneEvaluator::clip_memo), the one call of it.
   std::optional<std::vector<double>> memo(Memo::Kind kind, std::uint32_t k, std::uint32_t c,
                                           ir::Diagnostics& d) const;
@@ -1063,22 +1066,7 @@ const SceneEvaluator* RangeEvaluator::Impl::evaluator(ir::Diagnostics& d) const 
   return nullptr;
 }
 
-bool RangeEvaluator::Impl::baked_for(std::span<const std::uint32_t> rs, std::uint32_t reader,
-                                     ir::Diagnostics& d) const {
-  // What the reads take: each target, and a box read's whole subtree.
-  std::vector<std::uint32_t> targets;
-  for (std::uint32_t r : rs) {
-    const ReadInfo& e = reads[r];
-    if (e.channel == S::ReadChannel::AnchorBox || e.channel == S::ReadChannel::PointsBox)
-      subtree_of(e.node, children, targets);
-    else
-      targets.push_back(e.node);
-  }
-  return baked_nodes(targets, reader, d);
-}
-
-bool RangeEvaluator::Impl::baked_nodes(std::vector<std::uint32_t> targets, std::uint32_t reader,
-                                       ir::Diagnostics& d) const {
+bool RangeEvaluator::Impl::baked_nodes(std::vector<std::uint32_t> targets, ir::Diagnostics& d) const {
   if (targets.empty()) return true;
   const SceneEvaluator* e = evaluator(d);
   if (!e) return false;
@@ -1086,12 +1074,18 @@ bool RangeEvaluator::Impl::baked_nodes(std::vector<std::uint32_t> targets, std::
   targets.erase(std::unique(targets.begin(), targets.end()), targets.end());
   ir::Diagnostics why;
   if (e->bakes_available(targets, why)) return true;
-  std::string what;
+  forward(why, d);
+  return false;
+}
+
+void RangeEvaluator::Impl::forward(const ir::Diagnostics& why, ir::Diagnostics& d) const {
   for (const ir::Diagnostic& x : why.items()) {
-    d.add(*x.code, x.message) = x;  // the evaluator's own, with its node and chain
-    what += std::string(what.empty() ? "" : "; ") + x.message;
+    ir::Diagnostic& out = d.add(*x.code, x.message) = x;  // its node, chain and provenance
+    if (!chain.empty()) {
+      out.message += "; reached through ";
+      for (std::size_t k = 0; k < chain.size(); ++k) out.message += (k ? ", then " : "") + chain[k];
+    }
   }
-  return unavailable(d, reader, "a value it takes at an instant reaches a Spring without its bake (" + what + ")");
 }
 
 const EvaluatedScene* RangeEvaluator::Impl::state(std::int64_t t, ir::Diagnostics& d) const {
@@ -1105,19 +1099,26 @@ const EvaluatedScene* RangeEvaluator::Impl::state(std::int64_t t, ir::Diagnostic
 std::optional<std::vector<double>> RangeEvaluator::Impl::memo(Memo::Kind kind, std::uint32_t k, std::uint32_t c,
                                                               ir::Diagnostics& d) const {
   // The one place a value a clip takes once is read: the evaluator's own (clip_memo),
-  // only after what it depends on has been checked (instant_read, trial_free,
-  // baked_for), and never taken where the evaluator gives none.
+  // only after what it depends on has been checked (instant_read, trial_free), and
+  // never taken where the evaluator gives none. clip_memo refuses, before computing
+  // it, a memo whose node reaches a Spring without its bake (its ancestors, its read
+  // targets, a box read's subtree, transitively: the condition under which its value
+  // is NaN); that refusal is forwarded as the one message. A memo it gives nothing for
+  // and refuses nothing is one no frame state needs: refused by name.
   const SceneEvaluator* e = evaluator(d);
   if (!e) return std::nullopt;
-  const auto v = e->clip_memo(Memo{kind, k, c});
+  ir::Diagnostics why;
+  const auto v = e->clip_memo(Memo{kind, k, c}, why);
   const RangeTrack& tr = tracks[k].eval;
   const ClipInfo& ci = tracks[k].info[c];
   const char* name = kind == Memo::Kind::Start ? "start" : kind == Memo::Kind::End ? "end" : "captures";
-  if (!v)
+  if (!v) {
+    if (!why.items().empty()) return forward(why, d), std::nullopt;
     return unavailable(d, tr.node,
                        "the evaluator gives no " + std::string(name) + " of " + ci.what +
-                           " (no frame state needs it, or it is unavailable)"),
+                           ": no frame state needs it, so no answer should either"),
            std::nullopt;
+  }
   const std::size_t want = kind == Memo::Kind::Capture ? ci.captured.size() : tr.components;
   if (v->values.size() != want)
     return invalid(d, tr.node, "the evaluator's " + std::string(name) + " of " + ci.what + " has " +
@@ -1173,7 +1174,6 @@ std::optional<std::vector<double>> RangeEvaluator::Impl::captures_point(std::uin
   const At at{ce.start, 2, self_of(k, c)};
   for (std::uint32_t r : ci.captured)
     if (!instant_read(r, at, d)) return std::nullopt;
-  if (!baked_for(ci.captured, tr.node, d)) return std::nullopt;
   auto v = memo(Memo::Kind::Capture, k, c, d);
   if (!v) return std::nullopt;
   return captures.emplace(std::pair{k, c}, std::move(*v)).first->second;
@@ -1200,7 +1200,6 @@ std::optional<Vec4> RangeEvaluator::Impl::start_point(std::uint32_t k, std::uint
   for (std::uint32_t r : base.live)
     if (!instant_read(r, at, d)) return std::nullopt;
   if (base.through) return runtime_input(d, tr.node, "its base value (through its reads)"), std::nullopt;
-  if (!baked_for(base.live, tr.node, d)) return std::nullopt;
   auto v = memo(Memo::Kind::Start, k, c, d);
   if (!v) return std::nullopt;
   Vec4 out{};
@@ -1214,6 +1213,7 @@ std::optional<Vec4> RangeEvaluator::Impl::own_end(std::uint32_t k, std::uint32_t
   const RangeTrack& tr = tracks[k].eval;
   const RangeClip& ce = tr.clips[c];
   const std::uint32_t dims = tr.components;
+  if (tr.property == S::PropertyId::Rotation) return std::nullopt;  // tween_value slerps there
   const Interval time = Interval::point(FrameGrid::seconds(ce.end));
   Vec4i out;
   switch (ce.kind) {
@@ -1285,12 +1285,14 @@ std::optional<Vec4> RangeEvaluator::Impl::end_point(std::uint32_t k, std::uint32
   if (cached != ends.end()) return cached->second;
   // Read-free: from its own content, with no scene evaluator, where that is exact.
   if (ci.live.empty() && ci.captured.empty())
-    if (auto own = own_end(k, c, start ? *start : Vec4{})) return ends.emplace(key, *own).first->second;
+    if (auto own = own_end(k, c, start ? *start : Vec4{})) {
+      ++work.own_ends;
+      return ends.emplace(key, *own).first->second;
+    }
   const At at{ce.end, ce.end > ce.start ? 1 : 2, self_of(k, c)};
   for (std::uint32_t r : ci.live)
     if (!instant_read(r, at, d)) return std::nullopt;
   if (ci.through) return runtime_input(d, tr.node, ci.what + " (through its reads)"), std::nullopt;
-  if (!baked_for(ci.live, tr.node, d)) return std::nullopt;
   auto v = memo(Memo::Kind::End, k, c, d);
   if (!v) return std::nullopt;
   Vec4 out{};
@@ -1901,7 +1903,7 @@ bool RangeEvaluator::Impl::path_of(std::uint32_t node, std::int64_t a, std::int6
   }
   // The evaluator's own trimmed points at the range's start, once no unbaked spring
   // reaches the node; its trim is compared below.
-  if (!baked_nodes({node}, node, d)) return false;
+  if (!baked_nodes({node}, d)) return false;
   const EvaluatedScene* sc = state(a, d);
   if (!sc) return false;
   k = 0;
@@ -2023,12 +2025,8 @@ void RangeEvaluator::Impl::begin_trial(std::uint32_t node, const std::array<Inte
     // (its ancestors, what its reads target: NodeReach); a box where its subtree holds
     // such a node (parents precede children).
     const std::uint32_t count = std::uint32_t(nodes.size());
-    std::vector<char> value(count, 0), box(count, 0);
-    for (std::uint32_t m = 0; m < count; ++m) {
-      ir::Diagnostics none;
-      const auto r = reach->reached(m, none);
-      value[m] = m == node || !r || std::binary_search(r->begin(), r->end(), node);
-    }
+    const std::uint32_t target[1] = {node};
+    std::vector<char> value = reach->reaching(target), box(count, 0);
     for (std::uint32_t m = count; m-- > 0;) {
       box[m] = box[m] || value[m];
       if (box[m] && nodes[m].parent >= 0) box[std::size_t(nodes[m].parent)] = 1;
@@ -2383,6 +2381,17 @@ std::optional<SweptBox> RangeEvaluator::box(std::uint32_t node, std::int64_t t0,
 }
 
 RangeWork RangeEvaluator::work() const { return impl_->work; }
+
+std::optional<std::vector<double>> RangeEvaluator::held_end(std::uint32_t track, std::uint32_t clip,
+                                                            ir::Diagnostics& d) const {
+  const Impl& e = *impl_;
+  if (track >= e.tracks.size() || clip >= e.tracks[track].eval.clips.size())
+    return e.invalid(d, -1, "track " + std::to_string(track) + " clip " + std::to_string(clip) + " is out of range"),
+           std::nullopt;
+  const auto v = e.end_point(track, clip, d);
+  if (!v) return std::nullopt;
+  return std::vector<double>(v->begin(), v->begin() + e.tracks[track].eval.components);
+}
 
 std::optional<std::vector<FootprintBox>> RangeEvaluator::footprint(std::uint32_t node, std::int64_t t0,
                                                                    std::int64_t t1, ir::Diagnostics& d) const {
