@@ -169,13 +169,12 @@ def test_a_live_part_reads_through_the_live_view() -> None:
     assert isinstance(eq.live[1][0]._real, TexGlyph)
 
 
-@pytest.mark.xfail(strict=True, raises=TypeError,
-                   reason="V6: the equation's `submobjects` asks `_resolve_for_view`, which a view routes to the real one")
 def test_fade_to_a_whole_equation() -> None:
     """Manim's `fade_to` reads each member's colour: the view declares the real equation
     and each glyph's view records its blend."""
     eq = MathTex("x", "y")
     pl = play(eq, eq.animate.fade_to(RED, 0.5))
+    pl.by_node = {pl.index(g): g for g in eq.declare_glyphs()}  # the blend reads each glyph's own colour
     half = np.asarray(tuple(WHITE)) + 0.5 * (np.asarray(tuple(RED)) - np.asarray(tuple(WHITE)))
     for g in eq.declare_glyphs():
         np.testing.assert_allclose(pl.prop(g, P.FillColor, 30), half, atol=1e-6)

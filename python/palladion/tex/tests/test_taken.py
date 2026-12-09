@@ -83,12 +83,7 @@ ANIMATED = {
 
 @pytest.mark.parametrize("resolved", [False, True], ids=["first named in the chain", "read before"])
 @pytest.mark.parametrize("which", list(ANIMATED))
-def test_animating_under_a_taken_equation_passes(fake, request, resolved, which) -> None:
-    if not resolved and which in ("part", "selection by tex"):
-        # A view copies a lazy selection, whose members then resolve to the real glyphs:
-        # it waits for the kernel's views to resolve a selection before they copy it.
-        request.applymarker(pytest.mark.xfail(strict=True, raises=DiagnosticError,
-                                              reason="a view of a lazy selection edits the real glyphs"))
+def test_animating_under_a_taken_equation_passes(fake, resolved, which) -> None:
     eq = MathTex("a", "+b")
     s = taken(eq)
     handle = ANIMATED[which](eq)

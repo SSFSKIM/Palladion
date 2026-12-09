@@ -284,7 +284,7 @@ class SingleStringMathTex(Typeset):
                     organize_left_to_right=organize_left_to_right, tex_environment=tex_environment,
                     tex_template=tex_template, font_size=font_size, color=color, engine=engine, key=key, **kwargs)
         if organize_left_to_right:
-            self._declare()
+            self._resolve_for_view()
             self.sort(lambda p: p[0])
 
     # -- construction ---------------------------------------------------------------------
@@ -360,7 +360,7 @@ class SingleStringMathTex(Typeset):
         declares the glyphs. A paint walk of the whole equation (`_whole`) reads only what
         exists, so paint, like a transform of the whole, stays lazy."""
         if not self.__dict__.get("_paint_walk"):
-            self._declare()
+            self._resolve_for_view()
         return self._submobjects
 
     @submobjects.setter
@@ -368,7 +368,7 @@ class SingleStringMathTex(Typeset):
         value = list(value)
         self._assert_valid_submobjects(value)
         self._keeps_its_own(value)  # before anything is declared
-        self._declare()
+        self._resolve_for_view()
         Typeset.submobjects.fset(self, value)
 
     def _keeps_its_own(self, proposed: list) -> None:
@@ -444,12 +444,12 @@ class SingleStringMathTex(Typeset):
     # Operations on the members' order see the logical members.
     def insert(self, index: int, mobject) -> None:
         self._assert_valid_submobjects([mobject])
-        self._declare()
+        self._resolve_for_view()
         return super().insert(index, mobject)
 
     def add_to_back(self, *mobjects):
         self._assert_valid_submobjects(mobjects)
-        self._declare()
+        self._resolve_for_view()
         return super().add_to_back(*mobjects)
 
     def remove(self, *mobjects):
@@ -460,15 +460,15 @@ class SingleStringMathTex(Typeset):
         return super().remove(*mobjects)
 
     def sort(self, *args, **kwargs):
-        self._declare()
+        self._resolve_for_view()
         return super().sort(*args, **kwargs)
 
     def shuffle(self, recursive: bool = False) -> None:
-        self._declare()
+        self._resolve_for_view()
         return super().shuffle(recursive)
 
     def invert(self, recursive: bool = False) -> None:
-        self._declare()
+        self._resolve_for_view()
         return super().invert(recursive)
 
     def get_group_class(self):
@@ -591,7 +591,9 @@ class SingleStringMathTex(Typeset):
         return [self.node] if self._glyphs is None else [g.node for g in self._glyphs]
 
     def _resolve_for_view(self) -> None:
-        """A view that needs this equation's members declares the real equation."""
+        """Declares the glyphs. Every method of the equation that needs its members asks
+        through this name, so on a view of the equation (`.animate`, `.live`) the kernel's
+        view answers and declares the real equation, never the view."""
         self._declare()
 
     def _declare(self) -> None:
@@ -650,7 +652,7 @@ class SingleStringMathTex(Typeset):
 
     def _select(self, selection: TexSelection) -> list:
         """A selection's members, in TeX's output order (`Structure.order`)."""
-        self._declare()
+        self._resolve_for_view()
         self._check_source()
         if "_resolving" in self.__dict__:
             self.__dict__["_resolving"].append(selection)
@@ -678,18 +680,18 @@ class SingleStringMathTex(Typeset):
         arg_separator="")` walks x, i, 2, and inverted, 2, i, x. The family walk, the
         glyph nodes under the equation's and a gradient go in the same sequence. It is
         what a per-glyph animation (`Write`, V5) asks of an equation at the hand-over."""
-        self._declare()
+        self._resolve_for_view()
         return self._in_order()
 
     def set_submobject_colors_by_gradient(self, *colors):
         if len(colors) > 1:
-            self._declare()  # Manim grades the colours across the glyphs
+            self._resolve_for_view()  # Manim grades the colours across the glyphs
         return super().set_submobject_colors_by_gradient(*colors)
 
     def split(self) -> list:
         if self._glyphs is None:
             if not self._PARTS:
-                self._declare()
+                self._resolve_for_view()
             else:
                 return list(self._parts) + list(self._submobjects)
         return list(self._submobjects)
@@ -774,7 +776,7 @@ class MathTex(SingleStringMathTex):
         self._isolated = self._source.isolated(self.substrings_to_isolate)
         self.set_color_by_tex_to_color_map(self.tex_to_color_map)
         if organize:
-            self._declare()
+            self._resolve_for_view()
             self.sort(lambda p: p[0])
 
     def _prefixes(self, strings: list[str]):
@@ -842,7 +844,7 @@ class MathTex(SingleStringMathTex):
         return next(i for i, p in enumerate(split_self) if p is part)
 
     def sort_alphabetically(self) -> None:
-        self._declare()
+        self._resolve_for_view()
         self._set_members(sorted(self._submobjects, key=lambda m: m.get_tex_string()))
 
 
