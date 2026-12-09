@@ -1034,3 +1034,55 @@ def test_a_succession_with_a_lag_below_one_hands_off_as_manims(kw, frames, want)
 def test_a_succession_with_a_lag_above_one_or_below_zero_is_refused_naming_its_form(lag) -> None:
     with pytest.raises(NotImplementedError, match="Wait" if lag > 1 else "lag_ratio"):
         TL.Succession(TL.Wait(1), TL.Wait(1), lag_ratio=lag)
+
+
+def test_folded_runs_of_several_successions_stay_their_own(pld_ir) -> None:
+    """Four Successions of three right shifts at lag 0 one after another: each run of
+    finishes folds within its own Succession (3, 6, 9, 12 at their ends)."""
+    from .test_animate import square
+
+    a = square()
+    s = TL.Scene(fps=10)
+    s.add(a)
+    keys, groups = [], []
+    for g in range(4):
+        ms = [a.animate(rate_func=linear).shift(C.RIGHT) for _ in range(3)]
+        for k, m in enumerate(ms):
+            m.key = f"g{g}m{k}"
+            keys.append(m.key)
+        groups.append(TL.Succession(*ms, lag_ratio=0))
+    s.timeline = TL.Sequential(*groups)
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    pl = Played(s, *keys).watch(a)
+    assert [x for x, _ in _centres(pl, a, (10, 20, 30, 40))] == pytest.approx([3.0, 6.0, 9.0, 12.0], abs=1e-12)
+
+
+def test_a_folded_finish_that_reads_what_an_earlier_one_moved_is_refused() -> None:
+    # ApplyMethod ends the move_to at 5.5 (its box read after the shift); one step reading the
+    # box from before the fold would end at 6.5
+    from .test_animate import square
+
+    a = square(at=(0.0, 0.0))
+    s = TL.Scene(fps=10)
+    s.add(a)
+    s.timeline = TL.Succession(TL.Wait(1), a.animate.shift(C.RIGHT), a.animate.move_to((5.5, 0.5, 0.0)),
+                               lag_ratio=0)
+    with pytest.raises(NotImplementedError, match=r"member 3 .*reads .*member 2"):
+        s.to_wire()
+
+
+def test_introductions_folded_on_one_frame_are_one_step(pld_ir) -> None:
+    from palladion.animation import FadeIn
+
+    from .test_animate import square
+
+    a = square()
+    a.node.key = "a"
+    s = TL.Scene(fps=10)
+    s.timeline = TL.Succession(TL.Wait(1), FadeIn(a), FadeIn(a), rate_func=lambda p: p / 4)
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    model = Model(s.to_wire())
+    assert len(model.clips(model.node("a"), P.Visible)) == 1  # one step on screen, at the play's end
+

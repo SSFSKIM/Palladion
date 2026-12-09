@@ -568,7 +568,9 @@ class PresenceMixin:
             return value[x] if len(on) > 1 else value[x][0]
 
         merged: dict[tuple, _Event] = {}
-        for ev in sorted(evs, key=lambda e: (e.which == "start", e.order)):
+        # what ends before what begins, but at an interval of length 0 (members finishing at
+        # one frame, in member order) the timeline's order
+        for ev in sorted(evs, key=lambda e: (e.which == "start" or id(e.interval) in self.instant_ivs, e.order)):
             key = self.canonical(ev)
             merged[key] = ev
         f = self.core.frame
@@ -585,6 +587,32 @@ class PresenceMixin:
         self.current = None
 
     def canonical(self, ev: _Event) -> tuple:
+        """The instant the tree places `ev` at (`_canonical`), one name for the start and
+        the end of an interval of length 0, so writes there merge (two steps of one
+        property at one instant have no order the engine can take)."""
+        alias = self.__dict__.get("_instant_alias")
+        if alias is None:
+            alias = self.__dict__["_instant_alias"] = {}
+
+            def find(k):
+                while k in alias:
+                    k = alias[k]
+                return k
+
+            for iv in self.instant_ivs.values():
+                item = self.item_of.get(id(iv))
+                if item is None:
+                    continue
+                a = find(self._canonical(_Event(1.0, iv, "start", item, 0)))
+                b = find(self._canonical(_Event(1.0, iv, "end", item, 0)))
+                if a != b:
+                    alias[b] = a
+        k = self._canonical(ev)
+        while k in alias:
+            k = alias[k]
+        return k
+
+    def _canonical(self, ev: _Event) -> tuple:
         """An instant the tree places `ev` at, named so that events the tree puts at one
         instant share it: a start follows its chain back (a Sequential child starts where
         the one before it ends, a group or not, and a Succession's member likewise; a

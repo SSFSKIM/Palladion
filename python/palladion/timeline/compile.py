@@ -93,6 +93,7 @@ class Compiler(PresenceMixin):
         self.intervals: dict[int, T.Interval] = {}
         self.cues: dict[tuple, T.Cue] = {}
         self.brief: set[int] = set()  # intervals of a fixed length that rounds to no frames
+        self.instant_ivs: dict[int, object] = {}  # intervals of length 0: their start is their end
         self.predicates: dict[int, Node] = {}  # node id -> the tracker of its authored visibility predicate
         self.leaf_writers: dict[tuple, list] = {}  # (node id, property) -> the leaves whose clips write it
         self.authors: dict[tuple, list] = {}  # (node id, property) -> the animations that write it (`writers`)
@@ -179,7 +180,8 @@ class Compiler(PresenceMixin):
         self.present = self._present_now()
         self.leaves: list = []  # (animation, interval) whose emit writes its clips
         self.remapped: list = []  # a Succession's members under a rate function other than linear
-        self.fold_of: dict[int, int] = {}  # a remapped member -> its run of members finishing at one frame
+        self.fold_of: dict[int, tuple] = {}  # a remapped member -> (Succession, its run, its index there)
+        self.runs = 0  # runs of members finishing at one frame, numbered for the compile
         self.member_clips: list = []  # (member, its own interval): a lagged group's member that writes its own clips
         self.member_span: dict[int, tuple] = {}  # member id -> (first frame, end frame, the group's frames)
         self.item_of: dict[int, Item] = {}  # core interval id -> the item it is
@@ -254,6 +256,8 @@ class Compiler(PresenceMixin):
         kind = a.length if length is None else length
         if kind[0] == "fixed":
             iv = self.core.beat(kind[1], label=label, site=a.site)
+            if T.to_flicks(kind[1]) == 0:  # its start and its end are one instant
+                self.instant_ivs[id(iv)] = iv
             if int(self.core.frame_offset(T.to_flicks(kind[1]))) == 0:  # rounds to no frames
                 self.brief.add(id(iv))
             return iv
@@ -312,6 +316,7 @@ class Compiler(PresenceMixin):
                 runs.append(range(k, j))
             k = max(j, k + 1)
         folded = {m for r in runs for m in r}
+        tokens = [self._new_run() for _ in runs]  # a run's name for the whole compile
         parts = []
         for k, a in enumerate(members):
             frames = bounds[k + 1] - bounds[k]
@@ -350,7 +355,7 @@ class Compiler(PresenceMixin):
             else:
                 self.remapped.append((g, k, (bounds[k], bounds[k + 1], N), a, ivk))
                 if k in folded:
-                    self.fold_of[id(a)] = next(id(r) for r in runs if k in r)
+                    self.fold_of[id(a)] = (g, tokens[next(i for i, r in enumerate(runs) if k in r)], k)
             parts.append(ivk)
         return self.core.seq(*parts, label=g.key or "Succession", site=g.site)
 
@@ -1066,13 +1071,20 @@ class Compiler(PresenceMixin):
                 self.extra_exprs.extend(x for x in v if isinstance(x, Expr))
         return clip
 
-    def _emit_folded(self, run: list, changes: dict) -> None:
-        """Members `run` ((member, its interval), in member order) whose windows close on
-        one frame: per node and property, one step on the interval of the last member that
-        writes it, its value each writer's finish in member order from the value before
-        (Manim's `finish()` of each, in turn); a property one member writes is its own."""
+    def _new_run(self) -> int:
+        self.runs += 1
+        return self.runs
+
+    def _emit_folded(self, g, run: list, changes: dict) -> None:
+        """Members `run` ((index, member, its interval), in member order) of Succession `g`
+        whose windows close on one frame: per node and property, one step on the interval
+        of the last member that writes it, its value each writer's finish in member order
+        from the value before (Manim's `finish()` of each, in turn); a property one member
+        writes is its own. A member that reads, captured, what an earlier one of the run
+        changes is refused (`_refuse_read_in_fold`)."""
+        self._refuse_read_in_fold(g, run, changes)
         writers: dict[tuple, list] = {}
-        for a, iv in run:
+        for _, a, iv in run:
             for c in changes[id(a)]:
                 writers.setdefault((id(c.node), c.prop), []).append((a, iv, c))
         for ws in writers.values():
@@ -1092,6 +1104,54 @@ class Compiler(PresenceMixin):
                                by=tuple(dict.fromkeys(m for x, _, c in ws for m in (c.by or (x,))))), iv)
         self.current = None
 
+    def _refuse_read_in_fold(self, g, run: list, changes: dict) -> None:
+        """Refuses a member of a folded run whose value reads, captured at the step's
+        start, a node an earlier member of the run changes (that node, a node drawing it,
+        or for a box or world read one it draws): the step reads the state from before
+        the run, where Manim's member, begun after the one before finished, reads what
+        that one left."""
+        from palladion import expr as X
+        from palladion.ir.schema_fb import ExprOp as Op
+
+        written: dict[int, int] = {}  # node id -> the member index that changes it
+        for index, a, _ in run:
+            for c in changes[id(a)]:
+                n = getattr(type(c.node), c.prop).components
+                outs = list(c.value(X.param(0), tuple(X.param(i + 1) for i in range(n))))
+                stack, seen = [x for x in outs if isinstance(x, X.Expr)], set()
+                while stack:
+                    e = stack.pop()
+                    if id(e) in seen:
+                        continue
+                    seen.add(id(e))
+                    stack.extend(e.args)
+                    if e.op != Op.Read or not e.owner.captured:
+                        continue
+                    r = e.owner.node
+                    related = [r]
+                    if e.owner.channel != "property":
+                        p = r.parent
+                        while p is not None:
+                            related.append(p)
+                            p = p.parent
+                        stack_n = list(r.children)
+                        while stack_n:
+                            d = stack_n.pop()
+                            related.append(d)
+                            stack_n.extend(d.children)
+                    j = next((written[id(x)] for x in related if id(x) in written), None)
+                    if j is not None:
+                        raise NotImplementedError(
+                            f"{g.key or 'Succession'}: members {run[0][0] + 1} to {run[-1][0] + 1} finish at one "
+                            f"frame (Manim finishes them there in member order), and member {index + 1} "
+                            f"({type(a).__name__}) reads {_name(r)} as it is when that step starts, which member "
+                            f"{j + 1} ({type(run[[i for i, *_ in run].index(j)][1]).__name__}) changes in the step: "
+                            "one step cannot read the state between their finishes. Write their edits as one "
+                            "`.animate` chain in member order (`a.animate.shift(...).move_to(...)`), which reads "
+                            "each edit's result, or give the members windows of their own (a lag_ratio of 1)")
+            for c in changes[id(a)]:
+                written.setdefault(id(c.node), index)
+
     def emit_leaves(self) -> None:
         for a, _ in self.leaves:
             _rate_traces(a)
@@ -1103,10 +1163,11 @@ class Compiler(PresenceMixin):
             self.current = a
             a.emit(self, iv)
         changes = {id(a): a.changes() for *_, a, _ in self.remapped}  # each member asked once
-        runs: dict[int, list] = {}
+        runs: dict[int, tuple] = {}
         for g, k, span, a, iv in self.remapped:
             if id(a) in self.fold_of:
-                runs.setdefault(self.fold_of[id(a)], []).append((a, iv))
+                group, token, index = self.fold_of[id(a)]
+                runs.setdefault(token, (group, []))[1].append((index, a, iv))
                 continue
             self.current = a
             for c in changes[id(a)]:
@@ -1114,8 +1175,8 @@ class Compiler(PresenceMixin):
                 self.change(Change(c.node, c.prop, g.member_value(k, span, c), finish=_finish_of(c),
                                    stretches=c.stretches, from_scene=c.from_scene, chain=c.chain,
                                    deepens=c.deepens, by=c.by), iv)
-        for run in runs.values():
-            self._emit_folded(run, changes)
+        for group, run in runs.values():
+            self._emit_folded(group, run, changes)
         for a, iv in self.member_clips:  # a lagged group's member, on its own interval
             self.current = a
             a._write_clips(self, iv)
