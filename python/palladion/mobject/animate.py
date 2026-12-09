@@ -106,7 +106,10 @@ class AnimationBuilder(Animation):
         """A line's ends (`put_start_and_end_on`, `set_angle`) are read from its own points
         under its node's transform captured at the start: refused where a writer of the
         node's geometry (a warp) is not proved to come after this chain, since the points
-        it moved are not where the read looks."""
+        it moved are not where the read looks. A member's edit is taken into its owners'
+        frame as it stands at the start: refused where a clip the tree proves before it
+        left a node it is drawn inside at a scale of 0 (`_collapsed_owners`)."""
+        self._collapsed_owners(compiler)
         for node in dict.fromkeys(self._ends_nodes):
             for w in compiler.writers(node, "geometry"):
                 if w is not self and not compiler.before(self, w):
@@ -115,6 +118,39 @@ class AnimationBuilder(Animation):
                         f"`.animate.put_start_and_end_on` (or `set_angle`) of {self.mobjects[0]!r} reads its ends from "
                         f"its own points, and {type(w).__name__}{where} writes its geometry before it or beside it: "
                         "the ends it read are not where the line is. Write the ends' change before the geometry's")
+
+    def _collapsed_owners(self, compiler) -> None:
+        """Refuses an edit of a member whose owners' map is singular when it starts: a node
+        it is drawn inside holds a scale with a component 0 there, left by a clip the tree
+        proves before this chain (`Compiler.held`), named. Through that map the edit has no
+        measure in the member's coordinates (the lowering's solve would give none), where
+        Manim moves the member's points wherever the owner left them. A base of 0 is the
+        lowering's to refuse (`lowering._uncollapsed`); a scale that is not a number known
+        at compile is not decided here."""
+        from .lowering import _chain, _owner_attr
+        from .membership import _is_root
+
+        for v in self._views.views.values():
+            node = v._real.node
+            if not v._ops or v._ops[0][0] == "ends" or node is None or node.parent is None \
+                    or _is_root(node.parent):
+                continue
+            for n in _chain(node):
+                held = compiler.held(n, "scale", at=self)
+                if held is None or all(c != 0 for c in held):
+                    continue
+                before = [w for w in compiler.writers(n, "scale") if w is not self and compiler.before(w, self)]
+                last = [w for w in before if not any(compiler.before(w, o) for o in before if o is not w)]
+                by = ""
+                if last:
+                    w = last[-1]
+                    name = type(w).__name__ + (f" {w.key!r}" if w.key is not None else "")
+                    by = f" by {name}" + (f" (at {w.site[0]}:{w.site[1]})" if w.site[1] > 0 else "")
+                owner = getattr(n, _owner_attr(), None)
+                raise NotImplementedError(
+                    f"`.animate` edits {v._real!r} inside {owner if owner is not None else n.type_name!r}, collapsed to "
+                    f"a scale of 0{by} before it: through that map the edit has no measure in the member's "
+                    "coordinates. Edit the member before the collapse, or edit the owner")
 
     # -- Manim's builder -----------------------------------------------------------------
     def __call__(self, **kwargs) -> AnimationBuilder:
