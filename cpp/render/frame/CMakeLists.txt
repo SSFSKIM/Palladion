@@ -28,6 +28,7 @@ target_link_libraries(pld_closedform_k6 PUBLIC pld_closedform)
 # The entry point as the closed-form runner's renderer, for the GPU tests and the gate's tool.
 pld_library(pld_render_frame_testing SOURCES testing/closedform_render.cpp PUBLIC_DEPS pld_render_frame pld_closedform)
 target_include_directories(pld_render_frame_testing PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/testing")
+pld_test(pld_render_shared_preset_test SOURCES tests/shared_preset_test.cpp DEPS pld_render_delegate)  # K2's, with C1's leave: every registered pass resolves under "shared"
 
 pld_test(pld_render_frame_test SOURCES tests/frame_test.cpp DEPS pld_render_frame pld_frame_shaders pld_closedform_k6 pld_closedform_s3)
 target_compile_definitions(pld_render_frame_test PRIVATE PLD_FRAME_VIEWS_DEPFILE="${CMAKE_BINARY_DIR}/shaders/frame/generated/views.d"

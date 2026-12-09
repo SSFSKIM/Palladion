@@ -2,6 +2,7 @@
 
 #include <fcntl.h>
 #include <poll.h>
+#include <pwd.h>
 #include <signal.h>
 #include <sys/file.h>
 #include <sys/socket.h>
@@ -173,6 +174,24 @@ std::optional<DaemonError> welcome_fault(const wire::Welcome& w, int peer_pid, c
 
 // ------------------------------------------------------------------ free functions
 
+// `~` as Python's os.path.expanduser reads it, so the store this client names is the one C6's
+// Python names (blobstore/local.py): $HOME with trailing slashes dropped ("/" if that leaves
+// nothing) when HOME is set, even to the empty string; else the password database's home for
+// this uid; else "~" itself, unexpanded, as Python leaves it.
+static std::string python_home() {
+  if (const char* h = std::getenv("HOME")) {
+    std::string home = h;
+    while (!home.empty() && home.back() == '/') home.pop_back();
+    return home.empty() ? "/" : home;
+  }
+  if (const passwd* pw = getpwuid(getuid()); pw != nullptr && pw->pw_dir != nullptr) {
+    std::string home = pw->pw_dir;
+    while (!home.empty() && home.back() == '/') home.pop_back();
+    return home.empty() ? "/" : home;
+  }
+  return "~";
+}
+
 fs::path default_blob_root() {
   auto env = [](const char* name) -> std::string {
     const char* v = std::getenv(name);
@@ -181,7 +200,7 @@ fs::path default_blob_root() {
   if (const std::string b = env("PALLADION_BLOB_ROOT"); !b.empty()) return b;
   if (const std::string h = env("PALLADION_HOME"); !h.empty()) return fs::path(h) / "blobs";
   std::string data = env("XDG_DATA_HOME");
-  if (data.empty()) data = (fs::path(env("HOME")) / ".local" / "share").string();
+  if (data.empty()) data = (fs::path(python_home()) / ".local" / "share").string();
   return fs::path(data) / "palladion" / "blobs";
 }
 

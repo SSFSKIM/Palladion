@@ -443,3 +443,7 @@ def test_a_stopped_run_kills_its_transfers_in_flight():
     gate_mod.stop_in_flight()
     t.join(10)
     assert not t.is_alive() and out["r"].returncode != 0 and time.time() - t0 < 10
+    try:  # and nothing starts after it
+        assert gate_mod.bounded(["true"], 10).stderr == "the run is stopping\n"
+    finally:
+        gate_mod.STOPPING.clear()

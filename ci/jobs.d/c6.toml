@@ -2,11 +2,36 @@
 #
 # The no-network suite, in the package's own uv environment (uv.lock); the
 # pinned uv and the prefix's ffmpeg/ffprobe come from tools/env. Real-call tests
-# (-m real) never run here: they need credentials and spend.
+# (-m real) never run here: they need credentials and spend. Tests marked
+# `engine` run scene scripts through the built engine, so they run in their own
+# job on the hosts that render, after `build`.
 
 [[job]]
 name = "materializer"
 hosts = ["mac", "linux"]
-run = "cd python/palladion_materializer && uv run --locked pytest -q -p no:cacheprovider"
+run = 'cd python/palladion_materializer && uv run --locked pytest -q -p no:cacheprovider -m "not real and not engine"'
 groups = ["premerge"]
 timeout = 30
+
+[[job]]
+# The orchestration (C6 M4): `palladion-materializer run` over scene scripts through C1's runner,
+# the daemon and the native `palladion` (keys, render, blobs), speech from the ElevenLabs
+# stand-in; Metal on the mini, Vulkan on the L4. The scene scripts run under the SDK's
+# interpreter (tools/env's python3), which the materializer's own environment is not.
+name = "materializer-engine"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'cmake --build --preset release --target palladion palladiond > /dev/null && cd python/palladion_materializer && PALLADION_PYTHON="$(command -v python3)" PALLADION_REQUIRE_ENGINE=1 uv run --locked pytest -q -p no:cacheprovider -m "engine and not real"'
+groups = ["premerge"]
+timeout = 30
+
+[[job]]
+# The narration audio of C6's example (examples/circle_area, a real ElevenLabs take locked in its
+# scene.lock/). The scene binds its speech only when the audio is in the host's blob store, so
+# this entry of the `examples` job has the gate put it there; the scenes run in K0's entry.
+name = "examples"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'true'
+blobs = "ci/blobs/c6.json"
+groups = ["premerge"]

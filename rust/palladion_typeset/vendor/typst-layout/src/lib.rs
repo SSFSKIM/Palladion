@@ -22,3 +22,7 @@ pub use self::flow::{layout_fragment, layout_frame};
 pub use self::introspect::PagedIntrospector;
 pub use self::pages::{layout_document, layout_document_for_bundle};
 pub use self::rules::register;
+
+/// Palladion: the label of the group that holds a math glyph assembly's parts. The space
+/// keeps it out of a label literal (`<…>`), so markup cannot give another group this label.
+pub const ASSEMBLY_LABEL: &str = "palladion assembly";

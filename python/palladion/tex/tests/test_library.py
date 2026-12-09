@@ -116,7 +116,7 @@ def test_unknown_items_ligatures_and_extensibles_on_the_library(tool) -> None:
     office = Tex("office")  # one item over its three characters: taken only whole
     assert [texts(office, office.select_tex(s)) for s in ("ffi", "ff")] == [["ffi"], []]
     arrow = MathTex(r"\overrightarrow{AB}")
-    assert len(arrow[0]) == 42 and len(arrow.select_tex("A")) == 1
+    assert len(arrow[0]) == 3 and len(arrow.select_tex("A")) == 1 and len(arrow.select_tex(r"\overrightarrow{AB}")) == 3  # an assembly is one item carrying its command's range (40 pieces before the library merged them)
     typst = MathTex("typst:x")  # the source is TeX, whatever it starts with
     assert "".join(texts(typst, typst.select_tex("typst:x"))) == "typst:x" and len(typst[0]) == 7
     assert sorted(g.item.source for g in typst[0]) == [(i, i + 1) for i in range(7)]  # each its own byte

@@ -11,8 +11,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from palladion.core import Text as CoreText
+from palladion.core import TextStyle
 from palladion.layout import Flex
-from palladion.mobject import RecordedBoxes, VGroup, VMobject, set_measure_provider, using_measure_provider
+from palladion.mobject import RecordedBoxes, Typeset, VGroup, VMobject, set_measure_provider, using_measure_provider
 from palladion.tex import MathTex
 from palladion.text import Text
 from palladion.theme import DOWN, LEFT, ORIGIN, PI, RIGHT, UP
@@ -23,6 +25,16 @@ GOLDEN = json.loads((Path(__file__).resolve().parents[4] / "tests" / "parity" / 
 
 # A box per source, in em: x0, y0, x1, y1 (composed for these tests).
 BOXES = RecordedBoxes({"a+b": (0.0, -0.25, 2.0, 0.75), "label": (0.0, -0.2, 3.0, 0.7)})
+
+
+class Whole(Typeset):
+    """A typeset whose ink is one node (the kernel's own rule; `Text` and the equations
+    declare their glyphs as members, V6)."""
+
+    _KIND = "text"
+
+    def __init__(self, text: str):
+        super().__init__(CoreText(text, style=TextStyle(font_size=48 / 72), type_name="Text"))
 
 
 @pytest.fixture
@@ -261,13 +273,38 @@ def test_a_gradient_across_glyphs_is_refused_before_any_paint_changes(boxes) -> 
     # Manim: Text('ABC').set_color_by_gradient(RED, BLUE) gives #FC6255, #AA9399, #58C4DD,
     # one per glyph; here the text is one node.
     path = VMobject().set_points_as_corners([ORIGIN, RIGHT])
-    t = Text("ABC")
+    t = Whole("ABC")
     for target in (t, VGroup(path, t)):
         with pytest.raises(NotImplementedError, match="glyph"):
             target.set_color_by_gradient("#FC6255", "#58C4DD")
     assert path.get_color().hex == "#FFFFFF" and t.get_color().hex == "#FFFFFF"
     t.set_color_by_gradient("#FC6255")  # one colour is no gradient
     assert t.get_color().hex == "#FC6255"
+
+
+def test_a_gradient_through_a_group_reaches_an_equations_glyphs() -> None:
+    """Manim: VGroup(Square(), MathTex("abc")).set_color_by_gradient(RED, BLUE) grades the
+    square and the three glyphs, RED first and BLUE last. An equation whose glyphs are its
+    members declares them when the walk asks, as it does for the gradient on it alone."""
+    from palladion.tex.tests.conftest import FakeStructures
+    from palladion.theme import BLUE, RED, Color
+
+    with using_measure_provider(FakeStructures()):
+        square = VMobject().set_points_as_corners([LEFT, UP, RIGHT, DOWN, LEFT])
+        eq = MathTex("abc")
+        group = VGroup(square, eq)
+        group.set_color_by_gradient(RED, BLUE)
+        glyphs = eq.declare_glyphs()
+        assert len(glyphs) == 3 and group.family_members_with_points() == [square, *glyphs]
+        alone = MathTex("abc").set_color_by_gradient(RED, BLUE).declare_glyphs()
+        assert square.get_color() == Color(RED) and glyphs[-1].get_fill_color() == Color(BLUE)
+        # Four stops through the group, three on the equation alone: its first glyph is graded on.
+        assert alone[0].get_fill_color() == Color(RED) and glyphs[0].get_fill_color() != Color(RED)
+        # Every equation the walk meets declares, not only the first.
+        a, b = MathTex("ab"), MathTex("cd")
+        VGroup(a, b).set_color_by_gradient(RED, BLUE)
+        assert a.declare_glyphs()[0].get_fill_color() == Color(RED)
+        assert b.declare_glyphs()[-1].get_fill_color() == Color(BLUE)
 
 
 @pytest.mark.parametrize("assign", ["translation", "scale", "angle"])
@@ -342,7 +379,7 @@ def test_a_background_at_the_back_of_whole_node_typeset_is_refused(boxes) -> Non
     # Manim draws it beneath the glyphs, its members; here they are one node, drawn first.
     from palladion.geometry import BackgroundRectangle, Square
 
-    for t in (Text("label"),):  # an equation whose glyphs are members (V6's) takes them: next test
+    for t in (Whole("label"),):  # a typeset whose glyphs are members (V6's) takes them: next test
         with pytest.raises(NotImplementedError, match=r"VGroup\(BackgroundRectangle\(t\), t\)"):
             t.add_background_rectangle()
         with pytest.raises(NotImplementedError, match=r"VGroup\(member, t\)"):
@@ -357,7 +394,7 @@ def test_typeset_whose_glyphs_are_members_takes_a_background_at_the_back(boxes) 
     # (an equation that declares its glyphs, #62) says so, and Manim's add_to_back applies.
     from palladion.geometry import Square
 
-    class Declared(Text):
+    class Declared(Whole):
         def _glyphs_are_members(self) -> bool:
             return True
 
@@ -437,7 +474,7 @@ def test_a_half_turned_labels_font_size_needs_no_provider() -> None:
 
 
 def test_adding_no_member_at_the_back_of_typeset_is_manims_no_op() -> None:
-    t = Text("A")
+    t = Whole("A")
     assert t.add_to_back() is t and t.submobjects == []
 
 

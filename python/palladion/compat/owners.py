@@ -120,9 +120,7 @@ ROW_CHILD = {
     # `.animate`'s rows that M3's lowering does not build (review of M3, 2026-12-07).
     ("animate", "apply_function"): ("V5", "a pointwise map under `.animate` is a warp (AD8), V5's"),
     ("animate", "apply_complex_function"): ("V5", "a pointwise map under `.animate` is a warp (AD8), V5's"),
-    ("animate", "put_start_and_end_on"): ("V5", "it reads a path's start and end points at the start, which the "
-                                                "engine does not capture: V5's animation of a line's ends"),
-    ("animate", "set_angle"): ("V4", "a method of Line, V4's"),
+    ("animate", "set_angle"): ("V5", "a line's angle under `.animate`, V5's animation of a line's ends"),
     ("animate", "set_color_by_tex"): ("V6", "a method of MathTex's parts, V6's"),
     ("animate", "set_opacity_by_tex"): ("V6", "a method of MathTex's parts, V6's"),
     ("animate", "set_stroke_width"): ("C2+C5", "the method's own row is C2+C5's (OpenGL's stroke)"),
@@ -230,6 +228,21 @@ EXAMPLES = {
     ("config", "tex-key"): (
         "a LaTeX template belongs to one equation here: `MathTex(..., engine=\"tex\")` with its template (V6); "
         "in-process typesetting takes its fonts and macros from the theme"),
+    ("animations", "updaters as animations", "UpdateFromFunc"): (
+        "`dot.always.move_to(sq)` for `UpdateFromFunc(dot, lambda m: m.move_to(sq.get_center()))`, or "
+        "`dot.move_to(sq.live.get_center())`; "
+        "it follows from the line it is written, for the rest of the scene (Manim's stops with the animation)"),
+    ("animations", "updaters as animations", "MaintainPositionRelativeTo"): (
+        "`offset = dot.get_center() - sq.get_center(); dot.always.move_to(sq.live.get_center() + offset)` "
+        "keeps `dot` at its offset from `sq` from the line it is written, for the rest of the scene (Manim's "
+        "stops with the animation)"),
+}
+
+# A raising class row's counterpart where the classification's names a mechanism that is
+# not the form (keyed by name).
+COUNTERPART = {
+    "UpdateFromFunc": "`always`, or a `.live` read",
+    "MaintainPositionRelativeTo": "`always`, or a `.live` read",
 }
 
 # A Manim name the SDK has as a class of its own under another name: the decoy that

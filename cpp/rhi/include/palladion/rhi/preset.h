@@ -15,7 +15,7 @@
 //       r.prefer("tier1.transparency", schema::Backend::Vulkan, {"abuf_px_cs"});
 //       r.prefer("tier1.transparency", schema::Backend::Metal, {"tile", "abuf_px_cs"});
 //   }
-// add() registers the variant; prefer() is the pass's line in every built-in preset (builtinPreset). A preset read from
+// add() registers the variant; prefer() is the pass's line in the built-in presets (builtinPreset; "shared" excepted). A preset read from
 // elsewhere carries its own lines. Registration is explicit (no static initialisers: a static library drops them).
 #pragma once
 
@@ -75,9 +75,12 @@ private:
 };
 
 // The built-in presets: "preview" (1920x1080, tape), "master-1080p" (1920x1080, kernel), "master-4k" (3840x2160,
-// kernel); all 4x, one shutter step, AgX to sRGB, Tier 0 hybrid64; with the registry's preference lines. Tuning:
-// three frames in flight, the copy queue (DeviceOptions::copyQueue, where the device has one), one worker thread per
-// core (worker_threads 0).
+// kernel), each with the registry's preference lines; "shared" (preview's settings), which ignores the registry's
+// lines and pins each pass to one variant registered for every backend (the first that needs no capability, else the
+// first), on both backends: a fixture that reaches the renderer by preset name renders the same implementation on
+// both, and a device that cannot run that variant fails to resolve rather than switching to another. All 4x, one
+// shutter step, AgX to sRGB, Tier 0 hybrid64. Tuning: three frames in flight, the copy queue
+// (DeviceOptions::copyQueue, where the device has one), one worker thread per core (worker_threads 0).
 std::vector<std::string> builtinPresetNames();
 std::optional<schema::PresetT> builtinPreset(std::string_view name, const VariantRegistry&);
 

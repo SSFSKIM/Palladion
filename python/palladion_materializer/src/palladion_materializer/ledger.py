@@ -117,6 +117,12 @@ CREATE TABLE IF NOT EXISTS frozen (
   key TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, blob TEXT NOT NULL,
   PRIMARY KEY (key, width, height)
 );
+CREATE TABLE IF NOT EXISTS scene_locks (
+  -- each scene's lock directory, relative to its project root (C6-D6: one per project and scene),
+  -- added to schema 3 without a version change: a ledger without it gains it on open
+  project TEXT NOT NULL, scene TEXT NOT NULL, lock_dir TEXT NOT NULL, at TEXT NOT NULL,
+  PRIMARY KEY (project, scene)
+);
 """
 
 _JSON_COLUMNS = ("identity", "call", "go_ahead", "provider_ids", "media", "speech", "approval", "rejection", "resolution")
@@ -674,6 +680,20 @@ class Ledger:
                 (project, scene, asset, request_hash, jdump(rendition), by, at),
             )
         return {"by": by, "at": at, "request_hash": request_hash}
+
+    def scene_lock(self, project: str, scene: str, lock_dir: str, *, record: bool = True) -> str:
+        """The lock directory the ledger knows for ``(project, scene)``, relative to the project
+        root; with ``record``, ``lock_dir`` is remembered when none is known yet."""
+        if not record or self.readonly:
+            try:
+                r = self.db.execute("SELECT lock_dir FROM scene_locks WHERE project = ? AND scene = ?", (project, scene)).fetchone()
+            except sqlite3.OperationalError:  # a read-only ledger opened before the table existed knows none
+                r = None
+            return r[0] if r else lock_dir
+        with self.tx() as db:
+            db.execute("INSERT OR IGNORE INTO scene_locks (project, scene, lock_dir, at) VALUES (?, ?, ?, ?)",
+                       (project, scene, lock_dir, now()))
+            return db.execute("SELECT lock_dir FROM scene_locks WHERE project = ? AND scene = ?", (project, scene)).fetchone()[0]
 
     def remember_equivalence(self, frozen_blob: str, key: str) -> None:
         with self.tx() as db:

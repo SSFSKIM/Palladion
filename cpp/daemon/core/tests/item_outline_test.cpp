@@ -1,7 +1,8 @@
 // A typeset item's outline as resource bytes (item_outline.h). The bytes are the library's
 // outline as given, so one letter gives one byte string at any size and in any place, within
-// one equation and across equations. Every item gives a PathData whose verbs and points
-// agree, a rule and the parts of a glyph assembly included.
+// one equation and across equations, and equal rules give one byte string wherever they
+// stand. Every item gives a PathData whose verbs and points agree, a rule and a glyph
+// assembly included.
 #include <gtest/gtest.h>
 
 #include <cstdint>
@@ -118,25 +119,41 @@ TEST(ItemOutline, ARuleGivesAnOutline) {
       expect_outline(item_outline(*batch.r, c.items[i]));
     }
   EXPECT_EQ(rules, 1u) << "the fraction bar";
-  // Two equal rules in two places giving equal bytes is added by gate K3.h, the library fix
-  // that emits a shape in its own frame.
 }
 
-TEST(ItemOutline, AGlyphAssemblyGivesAnOutlinePerPart) {
-  // A delimiter taller than its largest variant is assembled from parts: each is an item of
-  // the delimiter's token (bytes [5, 6), the "(" after \left), and a repeated extender
-  // shares one outline.
+TEST(ItemOutline, EqualRulesInTwoPlacesGiveOneByteString) {
+  // Since Y6 version 6 (K3.h) a shape is emitted in its own frame, its position in the
+  // item's transform: equal bars give equal bytes wherever they stand, within one equation
+  // and across equations; a bar of another length gives other bytes.
+  const Batch batch({math("\\frac{a}{b} + \\frac{a}{b}"), math("x + \\frac{a}{b}"), math("\\frac{abcd}{b}")});
+  auto rules = [&](std::size_t i) {
+    std::vector<const PldTsItem*> out;
+    const PldTsContent& c = batch.content(i);
+    for (std::size_t k = 0; k < c.item_count; ++k)
+      if (c.items[k].flags & PLD_TS_ITEM_RULE) out.push_back(&c.items[k]);
+    return out;
+  };
+  const auto two = rules(0), one = rules(1), longer = rules(2);
+  ASSERT_EQ(two.size(), 2u);
+  ASSERT_EQ(one.size(), 1u);
+  ASSERT_EQ(longer.size(), 1u);
+  EXPECT_NE(two[0]->transform[4], two[1]->transform[4]) << "two places";
+  const Bytes bar = item_outline(*batch.r, *two[0]);
+  EXPECT_EQ(item_outline(*batch.r, *two[1]), bar);
+  EXPECT_EQ(item_outline(*batch.r, *one[0]), bar);
+  EXPECT_NE(item_outline(*batch.r, *longer[0]), bar);
+}
+
+TEST(ItemOutline, AGlyphAssemblyGivesOneOutline) {
+  // A delimiter taller than its largest variant is assembled from parts, and since Y6's
+  // K3.f the assembly is one item of the delimiter's token (bytes [5, 6), the "(" after
+  // \left), its outline holding every part's contours, with no glyph id.
   const Batch batch({math("\\left( \\begin{matrix} a \\\\ b \\\\ c \\\\ d \\\\ e \\\\ f \\\\ g \\\\ h \\end{matrix} \\right)")});
   const auto parts = at(batch.content(0), 5, 6);
-  ASSERT_GE(parts.size(), 3u);
-  std::vector<Bytes> seen;
-  for (const PldTsItem* p : parts) {
-    const Bytes b = item_outline(*batch.r, *p);
-    expect_outline(b);
-    seen.push_back(b);
-  }
-  EXPECT_NE(seen.front(), seen[1]) << "an end piece and an extender";
-  EXPECT_EQ(seen[1], seen[2]) << "the extender, repeated";
+  ASSERT_EQ(parts.size(), 1u);
+  EXPECT_EQ(parts[0]->flags & PLD_TS_ITEM_RULE, 0u);
+  EXPECT_EQ(batch.r->outlines[parts[0]->outline].glyph, PLD_TS_NONE) << "an assembly, not a variant glyph";
+  expect_outline(item_outline(*batch.r, *parts[0]));
 }
 
 TEST(ItemOutline, AnItemNamingNoOutlineIsRefused) {
