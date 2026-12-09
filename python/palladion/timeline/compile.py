@@ -539,9 +539,26 @@ class Compiler(PresenceMixin):
         property it does not suspend)."""
         if self.current is None or prop == "z_index" or not _follows(node, prop):
             return False
-        if id(node) not in {id(n) for n in self.suspended(self.current)}:
+        if not self._suspends_while(node, self.current):
             return None  # Manim's updater runs after the animation's frame: the expression keeps it
         return None if id(interval) in self.brief else True
+
+    def _suspends_while(self, node: Node, item: Item) -> bool:
+        """Whether `node`'s updating is suspended while `item` writes it: `item` suspends
+        it, or a suspending leaf the tree does not order against `item` does (the group
+        that holds it, which suspends its whole group, or a sibling beside it on the node):
+        the node's effective suspension, not the writer's flag alone. Beside a sibling
+        that overlaps it only in part, its clip holds the property over all of its own
+        interval (a named difference: Manim's updater wins outside the overlap)."""
+        if id(node) in {id(n) for n in self.suspended(item)}:
+            return True
+        cache = self.__dict__.setdefault("_suspends_while", {})
+        key = (id(node), id(item))
+        if key not in cache:
+            cache[key] = any(other is not item and not self._before(other, item) and not self._before(item, other)
+                             and id(node) in {id(n) for n in self.suspended(other)}
+                             for other, _ in self.suspending)
+        return cache[key]
 
     def freeze_unwritten(self) -> None:
         """Holds the followed properties a suspending leaf's frozen nodes have and it does
@@ -1033,14 +1050,21 @@ def _clusters(xs: list, linked) -> list[list]:
 
 def _follows(node: Node, prop: str) -> bool:
     """Whether `node.prop`'s authored value follows an expression of live state (`always`,
-    a `live` read, the scene's time): what Manim keeps by an updater."""
+    a `live` read, the scene's time) or of a runtime input: what Manim keeps by an
+    updater. A path's `geometry` follows one when its control points do (an expression
+    path's points)."""
     from palladion.expr import Expr
 
     from .composition import _reads_live
 
-    v = node.base(prop)
-    return any(isinstance(x, Expr) for x in (v if isinstance(v, tuple) else (v,))) and \
-        _reads_live([x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr)])
+    if prop == "geometry":
+        v = getattr(node, "points", None)
+        v = v if isinstance(v, tuple) else ()
+    else:
+        v = node.base(prop)
+        v = v if isinstance(v, tuple) else (v,)
+    exprs = [x for x in v if isinstance(x, Expr)]
+    return bool(exprs) and (_reads_live(exprs) or any(x.has_runtime_input for x in exprs))
 
 
 def _followed(node: Node) -> list[str]:
@@ -1050,7 +1074,7 @@ def _followed(node: Node) -> list[str]:
     from palladion.core.nodes import Prop
 
     names = [k for cls in type(node).__mro__ for k, v in vars(cls).items() if isinstance(v, Prop)]
-    return [k for k in dict.fromkeys(names) if _follows(node, k)]
+    return [k for k in dict.fromkeys(names) if k != "geometry" and _follows(node, k)]
 
 
 def _select_end(p, at_end, inside):

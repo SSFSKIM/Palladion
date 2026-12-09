@@ -252,3 +252,67 @@ def test_a_brief_animation_that_may_take_a_frame_keeps_its_released_clip() -> No
     assert releases(s, a, P.Translation) == [True]
     s.timeline = TL.Sequential(a.animate(run_time=0.01).shift(C.LEFT))
     assert releases(s, a, P.Translation) == []
+
+
+# -- the node's effective suspension, runtime inputs, a path's points ----------------------------
+class SteadyTrim(Animation):
+    """Does not suspend updating, and writes its subject's `trim_end` through the compiler
+    on its own interval (`_write_clips`)."""
+
+    suspend_mobject_updating = False
+
+    def _write_clips(self, compiler, interval) -> None:
+        compiler.tween(self.mobject.node, "trim_end", to=(0.2,), during=interval)
+
+
+class Fade(Animation):
+    def changes(self):
+        return [Change(n, "opacity", lambda p, cur: (p,)) for n in self.subjects()]
+
+
+def _followed_trim():
+    from palladion.mobject import ValueTracker
+
+    a, b = square(), square(at=(2.0, 0.0))
+    t = ValueTracker(0.7)
+    a.node.trim_end = t.value  # follows the tracker
+    return a, b
+
+
+@pytest.mark.parametrize("where", ["group", "sibling"])
+def test_a_member_that_does_not_suspend_writes_where_another_suspends_its_node(where) -> None:
+    a, b = _followed_trim()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = (TL.LaggedStart(SteadyTrim(a), Fade(b)) if where == "group"
+                  else TL.Parallel(SteadyTrim(a), Fade(a)))  # the group, or the sibling, suspends a
+    model = Model(s.to_wire())
+    clips = model.clips(Played(s).order.index(a.node), P.TrimEnd)
+    assert [(c.kind, c.release) for c in clips if c.kind == "tween"] == [("tween", True)]  # its clip, released
+
+
+def test_a_runtime_input_is_an_expression_a_property_follows() -> None:
+    from .test_compile_hooks import Probe
+
+    a = square()
+    s = TL.Scene(fps=30)
+    x = s.core.runtime_input("x", 0.0, min=-2, max=2)
+    a.node.translation = (x, 0.0, 0.0)
+    s.add(a)
+    probe = Probe(a)
+    s.timeline = TL.Sequential(probe, a.animate.shift(C.UP))
+    assert releases(s, a, P.Translation) == [True, True]  # the probe's hold, the shift: then the input again
+    assert probe.answer is True
+
+
+def test_a_warp_of_a_path_whose_points_follow_an_expression_is_released() -> None:
+    from palladion.mobject import ValueTracker, VMobject
+
+    from .test_compile_hooks import Bend
+
+    t = ValueTracker(1.0)
+    a = VMobject(expression_points=True).set_points_as_corners([[0, 0, 0], [t.get_value(), 0, 0], [1, 1, 0]])
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Sequential(Bend(a))
+    assert releases(s, a, P.Geometry) == [True]
