@@ -21,7 +21,7 @@ from fractions import Fraction
 
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.narration.narration import FLICKS_PER_SECOND, _Malformed, _relpath, read_lock_entry
+from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.rate import linear
 from palladion.timeline.animation import Animation
 
@@ -119,6 +119,8 @@ class _Generated:
             request["renditions"] = renditions
         if attempt_cap is not None:
             request["attempt_cap"] = attempt_cap
+        from palladion.narration.narration import _relpath
+
         file, line = call_site()
         if line > 0:
             request["origin"] = {"file": _relpath(file), "line": line}
@@ -127,6 +129,10 @@ class _Generated:
         self._read_binding(file, line)
 
     def _read_binding(self, file: str, line: int) -> None:
+        # Imported here, as the scene imports narration: imported with this module, narration
+        # would register its guard before pytest's importlib mode collects a second copy of it,
+        # whose registration would then replace the one the SDK's narrations answer to.
+        from palladion.narration.narration import _Malformed, read_lock_entry
         from palladion_materializer.formats import binding_status
         from palladion_materializer.formats import capabilities as caps
         from palladion_materializer.plates import plate
