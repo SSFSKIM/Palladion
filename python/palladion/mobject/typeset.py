@@ -34,7 +34,7 @@ import numpy as np
 
 from palladion.ir import schema_fb as fb
 
-from .frame import add, frame_of
+from .frame import add, authored, frame_of
 from .membership import scene_linear
 from .handle import Mobject
 from .values import is_expr
@@ -106,13 +106,6 @@ def using_measure_provider(provider: MeasureProvider):
 _CONTAINERS = (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
 
 
-def _same(a: tuple, b: tuple) -> bool:
-    """Whether two property values are the one value: each component the same object or
-    the same number (an expression is compared by identity, as a value it holds)."""
-    return len(a) == len(b) and all(x is y or (not is_expr(x) and not is_expr(y) and x == y)
-                                    for x, y in zip(a, b, strict=True))
-
-
 class Typeset(VectorFamily, Mobject):
     """The base of `MathTex` and `Text` while each is one node (until V2's glyph nodes)."""
 
@@ -156,12 +149,13 @@ class Typeset(VectorFamily, Mobject):
 
     # The centring is the handle's, apart from what was authored: `_correction` holds the
     # vector it added to the node's translation, as later edits have mapped it, with the
-    # translation the node held after the handle last wrote it. A direct assignment to the
-    # node's translation replaces the vector, so a translation that differs from the one
-    # recorded drops it; a turn or a scale assigned leaves it in the translation, where it
-    # still is. No `_correction` at all: not centred yet; None: centred, nothing to undo.
-    def _mark(self) -> tuple:
-        return tuple(self.node.translation)
+    # translation the node stored after the handle last wrote it. A direct assignment to
+    # the node's translation replaces the vector, so a translation that is not the object
+    # recorded drops it, whatever its numbers; a turn or a scale assigned leaves it in the
+    # translation, where it still is. No `_correction` at all: not centred yet; None:
+    # centred, nothing to undo.
+    def _mark(self):
+        return authored(self.node, "translation")
 
     def _correction_now(self):
         """The centring vector the node's translation holds now, or None."""
@@ -169,7 +163,7 @@ class Typeset(VectorFamily, Mobject):
         if c is None:
             return None
         vector, t = c
-        if not _same(t, self._mark()):
+        if t is not self._mark():
             self._correction = None
             return None
         return vector
@@ -196,7 +190,7 @@ class Typeset(VectorFamily, Mobject):
         vector = self._correction_now()
         del self._correction
         if vector is not None:
-            t = self.node.translation
+            t = authored(self.node, "translation")  # beneath any clips, which start from it
             self.node.translation = tuple(add(t[i], -vector[i]) for i in range(3))
 
     def _edit(self, L, about, v) -> None:

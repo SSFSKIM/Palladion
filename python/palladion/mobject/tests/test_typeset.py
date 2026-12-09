@@ -350,3 +350,38 @@ def test_a_background_at_the_back_of_whole_node_typeset_is_refused(boxes) -> Non
         assert t.submobjects == [] and not hasattr(t, "background_rectangle")
         g = VGroup(BackgroundRectangle(t), t)  # the rewrite: the rectangle drawn first
         assert g.family_nodes().index(g[0].node) < g.family_nodes().index(t.node)
+
+
+def test_an_authored_translation_equal_to_the_centring_is_kept_in_a_layout() -> None:
+    # The centring is taken off only while the translation is the one the handle wrote:
+    # an author's write of the same numbers is an offset of its own.
+    def handed_over(read: bool) -> tuple:
+        t = Text("x")
+        if read:
+            t.width  # centres it by (-1, 0, 0) with this box
+        t.node.translation = (-1.0, 0.0, 0.0)
+        s = Scene()
+        s.add(Flex(t))
+        s._hand_over()
+        return t.node.translation
+
+    with using_measure_provider(RecordedBoxes(default=(0.0, -0.75, 3.0, 0.75))):
+        assert handed_over(read=True) == handed_over(read=False) == (-1.0, 0.0, 0.0)
+
+
+def test_a_layout_item_whose_translation_is_tweened_after_a_size_read_is_handed_over() -> None:
+    # The clip starts from the base: the centring is taken off the base, as without the read.
+    from palladion.mobject.frame import authored
+
+    def base(read: bool) -> tuple:
+        s = Scene()
+        t = Text("x")
+        if read:
+            t.width
+        t.node.tween("translation", to=(1.0, 2.0, 0.0), during=s.core.beat(1))
+        s.add(Flex(t))
+        assert s.to_wire()[:4] == b"PLDN"
+        return tuple(authored(t.node, "translation"))
+
+    with using_measure_provider(RecordedBoxes(default=(0.0, -0.75, 3.0, 0.75))):
+        assert base(read=True) == base(read=False) == (0.0, 0.0, 0.0)

@@ -15,11 +15,10 @@ from __future__ import annotations
 import numpy as np
 
 from palladion.core import Group, Node
-from palladion.core.nodes import FromCurrent, Tracked
-from palladion.core.properties import UNSET
+from palladion.core.nodes import FromCurrent
 from palladion.ir import schema_fb as fb
 
-from .frame import quaternion_matrix
+from .frame import authored, quaternion_matrix
 from .handle import Mobject
 from .owner import Owner
 from .values import fold, is_expr
@@ -56,16 +55,6 @@ def _draws_flat(node) -> bool:
     return node.KIND in _FLAT_KINDS or any(c.embedding == _INHERIT and _draws_flat(c) for c in node.children)
 
 
-def _base(node, name: str):
-    """The authored value of a transform property beneath its clips, if any: what is
-    drawn where no clip acts (an absolute tween starts from it)."""
-    v = getattr(node, name)
-    if not isinstance(v, Tracked):
-        return v
-    prop = getattr(type(node), name)
-    return node._props.get(prop.pid, UNSET[prop.pid])
-
-
 def _out_of_plane(q):
     """Whether the turn `q` takes the plane's z into x or y: True, False, or None when it
     varies with an expression (a turn about Z alone, x and y components 0, never does)."""
@@ -87,7 +76,7 @@ def refuse_off_plane(handle) -> None:
     card = None if node is None else _card_above(node)
     if card is None or not _draws_flat(node):
         return
-    q, t, sc = _base(node, "rotation"), _base(node, "translation"), _base(node, "scale")
+    q, t, sc = authored(node, "rotation"), authored(node, "translation"), authored(node, "scale")
     if isinstance(q, FromCurrent) or isinstance(t, FromCurrent) or isinstance(sc, FromCurrent):
         return  # a base given as the clips' current value: theirs to say
     out = _out_of_plane(q)

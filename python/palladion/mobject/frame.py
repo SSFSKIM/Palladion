@@ -16,6 +16,8 @@ import math
 
 import numpy as np
 
+from palladion.core.properties import UNSET
+
 from .values import fold, is_expr, split_constant
 
 _TOL = 1e-12
@@ -79,6 +81,14 @@ def affine_vector(L: np.ndarray, v, about):
                 acc = add(acc, L[i, j] * d[j] if L[i, j] != 1 else d[j])
         out.append(add(acc, about[i]))
     return out
+
+
+def authored(node, name: str):
+    """The value property `name` of `node` was last given (the evaluator's default if
+    never), beneath any clips: the object the node stores, which every write replaces,
+    so a later write of equal numbers is told apart by identity."""
+    prop = getattr(type(node), name)
+    return node._props.get(prop.pid, UNSET[prop.pid])
 
 
 def linear_of(node) -> np.ndarray:
@@ -154,4 +164,4 @@ def frame_of(handle) -> Frame:
     return Frame(handle.node)
 
 
-__all__ = ["Frame", "frame_of", "linear_of", "add", "affine_vector", "quaternion_matrix", "matrix_quaternion"]
+__all__ = ["Frame", "frame_of", "authored", "linear_of", "add", "affine_vector", "quaternion_matrix", "matrix_quaternion"]
