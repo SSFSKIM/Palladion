@@ -693,6 +693,15 @@ def test_the_plane_test_reads_only_what_couples_the_plane_with_z(fake) -> None:
         apart.add(path)
 
 
+def test_glyphs_share_the_source_they_were_typeset_from(fake) -> None:
+    from palladion.tex import Tex
+    glyphs = Tex("ab cd").declare_glyphs()
+    assert all(g._typeset_from is glyphs[0]._typeset_from for g in glyphs)
+    r = glyphs[0].item.source
+    src = glyphs[0]._equation.node.source
+    assert repr(glyphs[0]) == f"<TexGlyph 0 {src.encode()[r[0]:r[1]].decode()!r} of Tex>"
+
+
 def test_an_in_place_edit_of_an_equations_members_is_an_assignment(fake) -> None:
     """The kernel's bound list: `append`, `remove` and item assignment on
     `eq.submobjects` go through the setter, so the equation converts what enters and

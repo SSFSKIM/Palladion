@@ -78,6 +78,10 @@ SAMPLES = {
     "Tex": lambda cls: cls("x"),
     "Title": _structured(lambda cls: cls("x")),
     "BulletedList": _structured(lambda cls: cls("x")),
+    # V6's numbers: digits are parts, so one digit (one item) each
+    "DecimalNumber": _structured(lambda cls: cls(0, num_decimal_places=0)),
+    "Integer": _structured(lambda cls: cls(0)),
+    "Variable": _structured(lambda cls: cls(0, "x", var_type=palladion.Integer)),
     "CurvesAsSubmobjects": lambda cls: cls(VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0), (1, 1, 0)])),
     # V4's geometry
     "ArcBetweenPoints": lambda cls: cls((0, 0, 0), (1, 0, 0)),
@@ -159,6 +163,8 @@ CALLS = {
     "class:Line.position_tip": lambda m: m(palladion.ArrowTriangleTip()),
     "class:Brace.get_tex": _measured(lambda m: m("x")),
     "class:Line.get_tip": lambda m: (m.__self__.add_tip(), m()),  # Manim's: a line without a tip has none
+    "class:DecimalNumber.set_value": _structured(lambda m: m(0)),
+    "class:DecimalNumber.increment_value": _structured(lambda m: m(0)),
     # V7's coordinate systems
     "class:NumberLine.n2p": lambda m: m(1.5),
     "class:NumberLine.number_to_point": lambda m: m(1.5),
