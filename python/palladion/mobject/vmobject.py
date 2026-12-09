@@ -302,6 +302,15 @@ class VMobject(VectorFamily, Mobject):
         return (np.array([v for vs in verbs for v in vs], dtype=np.uint8),
                 np.concatenate(out).reshape(-1) if out else np.zeros(0))
 
+    def _reveal(self, start, end) -> list:
+        """A path shows a part of itself by its visible range (`Mobject._reveal`): the
+        node's trim, Manim's proportion of curves (`pointwise_become_partial`), for the
+        ends given."""
+        from palladion.timeline.animation import Change
+
+        ends = (("trim_start", start), ("trim_end", end))
+        return [Change(self.node, prop, lambda p, cur, f=f: (f(p),)) for prop, f in ends if f is not None]
+
     # -- the primitives of placement ---------------------------------------------------
     def _carries(self) -> bool:
         return len(self._points) > 0

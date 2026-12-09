@@ -210,6 +210,19 @@ class Mobject(Placement, StyleMixin):
         by default; a lazy equation declares its glyphs, a selection resolves. The
         kernel calls it under `settling()` when a view needs the members."""
 
+    def _reveal(self, start, end) -> list:
+        """How this drawn member shows the part of itself between two proportions (C3 AD8):
+        the question a reveal (`Create` and its kin, V5) asks each family member with
+        points. `start` and `end` are each None (that end stays where it is, at 0 or 1)
+        or `f(p)`, the proportion in [0, 1] at the animation's linear progress `p`, its
+        rate function and lag already applied; the answer is the changes
+        (`timeline.animation.Change`) that show that part. A path answers with its visible
+        range (`VMobject`), a plot with its parameter range (V7); any other handle has no
+        proportion to show."""
+        kind = "a collection" if self.node is None else f"a {self.node.type_name} node"
+        raise NotImplementedError(f"{self!r} cannot be revealed by proportion: it is {kind}, and a visible range "
+                                  "(the engine's trim, C3 AD8) is a path's; reveal its paths, or fade it in")
+
     def _members_changed(self) -> None:
         """What follows a change of the members: the owners at or above this handle settle
         (`membership.follow`), so a member's node is under its owner at once."""
