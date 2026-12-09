@@ -45,6 +45,7 @@ class ScaleInPlace(Recorded):
         self.scale_factor = scale_factor
 
     def _record(self, target) -> None:
+        D.own_scale(self.mobjects[0], type(self).__name__, "scales it", grows=False)
         target.scale(self.scale_factor)
 
 

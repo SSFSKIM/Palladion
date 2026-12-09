@@ -17,6 +17,8 @@ read: an expression taken when the animation starts) is set up at the hand-over
 
 from __future__ import annotations
 
+import numpy as np
+
 from palladion import expr as X
 from palladion.mobject.frame import add
 
@@ -54,6 +56,60 @@ def placed(handle, what: str, members=None) -> list[tuple]:
                                   "carries as one: one transform cannot stagger what it carries; write it without a "
                                   "lag_ratio, or stagger animations of its own members")
     return [(n, index.get(id(n), 0), len(members)) for n in top]
+
+
+def scales_plainly(handle) -> bool:
+    """Whether `handle`'s own `scale` is the plain map `x -> p + k (x - p)` of its family's
+    points and nothing else: its `scale(k, about_point=p)`, recorded on a chain that is
+    discarded, edits each carrier by exactly that map, once, and records nothing more (no
+    paint or style, no value, no turn). A `scale` that also sets the stroke, or keeps tips
+    at their size (and reads the points to do it, which the chain refuses), is not.
+
+    The kernel's own question (`scales_plainly` of `mobject/animate.py`, in the line-ends
+    patch V3 takes) is the same; once it is on the base this is a call to it."""
+    k, about = 0.75, np.array([0.375, -0.25, 0.125])  # a factor and a point no default coincides with
+    chain = handle.animate
+    try:
+        chain.scale(k, about_point=about)
+    except NotImplementedError:  # the class's `scale` reads the points: it is more than the map
+        return False
+    vs = chain._views
+    carriers = {id(c) for c in vs.view(handle)._carriers()}
+    for v in vs.views.values():
+        real, ops = v._real, v._ops
+        style, real_style = v.__dict__.get("_style"), real.__dict__.get("_style")
+        if v._paint or v._values or v._drawn_whole or v._turned or (style is not None and (
+                style.keys() != real_style.keys() or any(style[key] is not real_style[key] for key in style))):
+            return False
+        if id(v) not in carriers:
+            if ops:
+                return False
+            continue
+        if len(ops) != 1 or ops[0][0] != "affine" or ops[0][3] is not None:
+            return False
+        L, at = np.asarray(ops[0][1]), np.asarray(ops[0][2])
+        if L.dtype == object or at.dtype == object or not (np.array_equal(L, k * np.identity(3))
+                                                           and np.array_equal(at, about)):
+            return False
+    return not vs.turning
+
+
+def own_scale(handle, what: str, how: str, *, grows: bool = False) -> None:
+    """Refuses, at the hand-over, an animation whose Manim counterpart edits `handle` with
+    its own `scale` (`how`: where Manim calls it) when that `scale` is not the plain map of
+    its points (`scales_plainly`): Manim's points are then not one transform of its nodes.
+    `grows`: the animation grows its subject from nothing, and `GrowArrow` grows an arrow."""
+    if scales_plainly(handle):
+        return
+    if grows:
+        remedy = ("to grow an arrow from its start, `GrowArrow` builds (it scales the tips with the line, as "
+                  "Manim's `scale_tips=True` does)")
+    else:
+        remedy = ("the form that carries it is a morph to a copy edited by that `scale` (a Transform, C3 M3), which "
+                  "is not available yet")
+    raise NotImplementedError(f"{what} of {handle!r}: Manim's {what} {how} with the subject's own `scale`, and "
+                              f"{handle!r}'s `scale` does more than scale its points (it keeps a part at its size or "
+                              f"sets its style), so Manim's points are not one transform of its nodes; {remedy}")
 
 
 def drawn(handle, lag_ratio) -> list | None:
@@ -134,4 +190,4 @@ def _one(v) -> bool:
     return isinstance(v, (int, float)) and v == 1
 
 
-__all__ = ["placed", "drawn", "captured_point", "turn_matrix", "about", "compose"]
+__all__ = ["scales_plainly", "own_scale", "placed", "drawn", "captured_point", "turn_matrix", "about", "compose"]

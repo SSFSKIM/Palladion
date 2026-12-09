@@ -119,17 +119,16 @@ def test_wiggle_of_a_group_member_moves_that_member_alone(pld_ir, tmp_path) -> N
         np.testing.assert_array_equal(ev.points("a", 1 + k), still)
 
 
-def test_wiggle_asks_for_members_only_under_a_lag() -> None:
-    """Without a lag every member moves alike, so no member is asked for (a family walk
-    while the clips are written could make a lazy equation's parts resolve there); under
-    one, the drawn members are asked."""
-    asked = []
+def test_wiggle_walks_its_family_at_the_hand_over_only() -> None:
+    """Every walk of the family is set up at the hand-over (`_set_up`); the clips are
+    written from what it kept, so a lazy equation's parts never resolve while they are."""
     for lag in (0.0, 0.5):
         g = VGroup(Square(), Square().shift([2.0, 0.0, 0.0]))
+        asked = []
         walk = g.family_members_with_points
-        g.family_members_with_points = lambda walk=walk, lag=lag: asked.append(lag) or walk()
-        s = Scene(fps=30)
-        s.add(g)
-        s.timeline = Sequential(Wiggle(g, lag_ratio=lag))
-        s.to_wire()
-    assert asked and set(asked) == {0.5}
+        g.family_members_with_points = lambda walk=walk: asked.append(1) or walk()
+        w = Wiggle(g, lag_ratio=lag)
+        w._prepare()
+        before = len(asked)
+        w.changes()
+        assert before and len(asked) == before

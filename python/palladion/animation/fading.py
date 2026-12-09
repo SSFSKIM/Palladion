@@ -53,6 +53,9 @@ class _Fade(Recorded):
         elif self.shift_vector is not None:
             target.shift(_times(self.shift_vector, -1.0) if self.fade_in else self.shift_vector)
         if not _is_one(self.scale_factor):
+            from ._direct import own_scale
+
+            own_scale(self.mobjects[0], type(self).__name__, "scales its faded end", grows=False)
             target.scale(self.scale_factor)
 
     def _read_handles(self) -> list:

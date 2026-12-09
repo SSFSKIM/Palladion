@@ -8,9 +8,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from palladion import (DOWN, LEFT, UP, Blink, Circle, CyclicReplace, FadeIn, FadeOut, FadeToColor, GrowFromCenter,
+from palladion import (DOWN, LEFT, UP, Blink, Broadcast, Circle, CyclicReplace, FadeIn, FadeOut, FadeToColor, GrowFromCenter,
                        GrowFromEdge, GrowFromPoint, Indicate, Rotate, Rotating, ScaleInPlace, ShrinkToCenter,
-                       SpinInFromNothing, Square, Triangle, VGroup)
+                       SpinInFromNothing, Square, Triangle, VGroup, Wiggle)
 from palladion.timeline import Scene, Sequential, Wait
 
 from . import golden
@@ -75,16 +75,57 @@ def test_a_member_added_after_the_animation_is_written_is_in_its_pivot_and_its_s
             assert late.visible(key, frame) == early.visible(key, frame), f"{key}, frame {frame}: on screen"
 
 
-def test_a_spin_of_an_arrow_refuses_where_its_own_scale_is_not_a_scale_of_its_points() -> None:
-    """Manim's start is the subject's own `scale(0)`; an Arrow's keeps its tip, which a
-    scale of the node cannot draw: refused, with the kernel's message, not drawn otherwise."""
+# Each class whose Manim counterpart edits its subject with the subject's own `scale`, and
+# whether it grows it from nothing.
+OWN_SCALE = {
+    "GrowFromPoint": (lambda m: GrowFromPoint(m, (1.0, 1.0, 0.0)), True),
+    "GrowFromCenter": (lambda m: GrowFromCenter(m), True),
+    "GrowFromEdge": (lambda m: GrowFromEdge(m, LEFT), True),
+    "SpinInFromNothing": (lambda m: SpinInFromNothing(m), True),
+    "ScaleInPlace": (lambda m: ScaleInPlace(m, 2.0), False),
+    "ShrinkToCenter": (lambda m: ShrinkToCenter(m), False),
+    "Indicate": (lambda m: Indicate(m), False),
+    "FadeIn": (lambda m: FadeIn(m, scale=0.5), False),
+    "FadeOut": (lambda m: FadeOut(m, scale=0.5), False),
+    "Wiggle": (lambda m: Wiggle(m), False),
+    "Broadcast": (lambda m: Broadcast(m), False),
+}
+
+
+@pytest.mark.parametrize("name", list(OWN_SCALE))
+def test_a_subject_whose_own_scale_is_not_the_plain_map_is_refused_with_what_builds(name) -> None:
+    """Manim edits the subject with its own `scale`; an Arrow's keeps its tip's size and
+    resets its stroke, which a transform of its nodes cannot draw. One diagnostic names
+    the animation, the subject, what Manim does and the remedy that builds; a group that
+    holds an arrow scales its family's points (Manim's group `scale`), and builds."""
     from palladion import Arrow
 
+    make, grows = OWN_SCALE[name]
     arrow = Arrow((-1.0, 0.0, 0.0), (1.0, 0.0, 0.0))
     scene = Scene(fps=FPS)
-    scene.timeline = Sequential(SpinInFromNothing(arrow))
-    with pytest.raises(NotImplementedError, match="reads the points of <Arrow"):
+    scene.add(arrow)
+    scene.timeline = Sequential(make(arrow))
+    remedy = r"`GrowArrow` builds" if grows else r"a morph to a copy edited by that `scale` .* not available yet"
+    with pytest.raises(NotImplementedError, match=rf"^{name} of <Arrow.*Manim's {name} .* with the subject's own "
+                                                  rf"`scale`, and <Arrow.* does more than scale its points.*{remedy}"):
         scene.to_wire()
+    held = VGroup(Arrow((-1.0, 0.0, 0.0), (1.0, 0.0, 0.0)), Square(0.5))
+    scene = Scene(fps=FPS)
+    scene.add(held)
+    scene.timeline = Sequential(make(held))
+    if name == "Wiggle":  # Manim's Wiggle scales each drawn member with its own `scale`: the arrow's too
+        with pytest.raises(NotImplementedError, match=r"^Wiggle of <Arrow"):
+            scene.to_wire()
+    else:
+        scene.to_wire()
+
+
+def test_an_arrow_grows_with_grow_arrow() -> None:
+    from palladion import Arrow, GrowArrow
+
+    scene = Scene(fps=FPS)
+    scene.timeline = Sequential(GrowArrow(Arrow((-1.0, 0.0, 0.0), (1.0, 0.0, 0.0))))
+    scene.to_wire()
 
 
 def test_an_add_with_a_run_time_leaves_what_follows_an_expression_following_it(pld_ir, tmp_path) -> None:

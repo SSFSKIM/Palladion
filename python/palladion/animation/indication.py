@@ -49,6 +49,7 @@ from palladion.timeline.composition import AnimationGroup, Succession
 
 from .creation import Create, ShowPartial
 from .fading import FadeIn, FadeOut
+from . import _direct as D
 from ._base import HandOver, ManimAnimation, ManimGroup
 from .recorded import Recorded
 
@@ -164,6 +165,7 @@ class Indicate(Recorded):
 
     def _record(self, target) -> None:
         if not (isinstance(self.scale_factor, (int, float)) and self.scale_factor == 1):  # Manim's scale(1) moves nothing
+            D.own_scale(self.mobjects[0], "Indicate", "scales its target", grows=False)
             target.scale(self.scale_factor)
         target.set_color(self.color)
 
@@ -301,6 +303,8 @@ class Wiggle(ManimAnimation):
         centre = None
         if self.scale_about_point is None or self.rotate_about_point is None:
             centre = at_start(self.mobjects[0]).get_center()
+        for m in self.mobjects[0].family_members_with_points():  # Manim scales each with its own `scale`
+            D.own_scale(m, "Wiggle", "scales each drawn member", grows=False)
         # the drawn members, in Manim's order (an equation declares its glyphs here)
         return {"centre": centre, "members": self.mobjects[0].family_members_with_points() if self.lag_ratio else None}
 

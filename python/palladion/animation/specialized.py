@@ -27,6 +27,7 @@ from palladion.timeline.composition import LaggedStart
 
 from .indication import at_start, child_key, key_copy
 from ._base import ManimGroup
+from ._direct import own_scale
 from .recorded import Recorded
 
 
@@ -47,6 +48,7 @@ class _Restore(Recorded):
             target.set_stroke(opacity=self.final_opacity)
 
     def _set_up(self) -> tuple:
+        own_scale(self.mobjects[0], "Broadcast", "sizes each copy to `initial_width`", grows=False)
         super()._set_up()
         v = at_start(self.mobjects[0])
         return v.get_center(), v.width

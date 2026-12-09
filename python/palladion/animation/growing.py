@@ -40,7 +40,12 @@ class GrowFromPoint(Recorded):
 
         return [self.point] if isinstance(self.point, Mobject) else []
 
+    # Manim's start is the subject's own `scale(0)` (GrowArrow's is Mobject's, with the tips).
+    _OWN_SCALE = "builds its start"
+
     def _record(self, target) -> None:
+        if self._OWN_SCALE:
+            D.own_scale(self.mobjects[0], type(self).__name__, self._OWN_SCALE, grows=True)
         self._start(target)
         if self.point_color is not None:
             target.set_color(self.point_color)
@@ -81,6 +86,8 @@ class GrowFromEdge(GrowFromPoint):
 class GrowArrow(GrowFromPoint):
     """Puts `arrow` on screen and grows it from its start toward its tip, its stroke
     widening from nothing as Manim's `Arrow.scale(0, scale_tips=True)` leaves it."""
+
+    _OWN_SCALE = None
 
     def __init__(self, arrow, point_color=None, **kwargs):
         super().__init__(arrow, None, point_color, **kwargs)
@@ -126,10 +133,6 @@ class SpinInFromNothing(GrowFromCenter):
 
     def _more(self) -> dict:
         h = self.mobjects[0]
-        # Manim's start is the subject's own `scale(0)`: asked of it on a chain that is
-        # discarded, so a subject whose scale is not a scale of its points (an Arrow's keeps
-        # its tip) refuses here, with the kernel's message, rather than differ from Manim.
-        h.animate.scale(0)
         return {"centre": D.captured_point(self.target, h, C.ORIGIN),
                 "nodes": D.placed(h, type(self).__name__, D.drawn(h, self.lag_ratio))}
 
