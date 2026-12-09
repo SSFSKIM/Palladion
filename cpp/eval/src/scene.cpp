@@ -493,12 +493,15 @@ bool Preparer::run(std::span<const double> inputs) {
     }
   }
   if (!tracks()) return false;
+  if (e_.defer_missing_bakes)  // a Morph without its bake is deferred as a Spring is (EvaluatorOptions)
+    for (std::uint32_t i = 0; i < count; ++i)
+      if (e_.nodes[i].morph && !e_.nodes[i].morph_prep.data) e_.unbaked.push_back({.node = i, .morph = true});
   if (!e_.unbaked.empty()) {
     e_.reach = NodeReach::of(pkg, d_);
     if (!e_.reach) return false;
-    std::vector<std::uint32_t> springs;
-    for (const auto& u : e_.unbaked) springs.push_back(u.node);
-    e_.masked = e_.reach->reaching(springs);
+    std::vector<std::uint32_t> targets;
+    for (const auto& u : e_.unbaked) targets.push_back(u.node);
+    e_.masked = e_.reach->reaching(targets);
     e_.box_masked = e_.masked;  // parents precede children: one pass from the last node up
     for (std::uint32_t i = count; i-- > 0;)
       if (e_.box_masked[i] && e_.nodes[i].parent >= 0) e_.box_masked[std::size_t(e_.nodes[i].parent)] = 1;
@@ -1408,7 +1411,7 @@ void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::i
       break;
   }
   if (!masked.empty() && masked[i]) {
-    // It reaches a Spring without its bake (EvaluatorOptions::defer_missing_bakes):
+    // It reaches a Spring or a Morph without its bake (EvaluatorOptions::defer_missing_bakes):
     // nothing stands in for it, so every value of the node is NaN, and so is every
     // value of a node that reads it (which reaches the spring too).
     constexpr double nan = std::numeric_limits<double>::quiet_NaN();
@@ -1467,6 +1470,17 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
   } else if (p.expr_path.per_instant) {  // C3 AD6: its points now, its live reads taken (run_step)
     n.geometry.path = realize_expr_path(p.expr_path, seconds, inputs, scene.reads);
     local_bounds = path_bounds(*n.geometry.path);
+  }
+  if (p.morph && !p.morph_prep.data && defer_missing_bakes) {
+    // Not baked yet (EvaluatorOptions::defer_missing_bakes): nothing stands in for it, not
+    // the empty path. Its points and bounds are NaN, and no warp or trim is taken of them.
+    static const auto unbaked = std::make_shared<const EvaluatedPath>(
+        EvaluatedPath{{std::uint8_t(S::PathVerb::MoveTo)}, {std::numeric_limits<double>::quiet_NaN(),
+                                                            std::numeric_limits<double>::quiet_NaN()}});
+    n.geometry.path = unbaked;
+    n.bounds.min.fill(std::numeric_limits<double>::quiet_NaN());
+    n.bounds.max.fill(std::numeric_limits<double>::quiet_NaN());
+    return;
   }
   if (p.morph) {  // C3 V2: the morph at its progress (its style is its property steps')
     n.geometry.path = morph_at(p.morph_prep, n[S::PropertyId::MorphProgress][0]);
@@ -1533,9 +1547,12 @@ bool SceneEvaluator::Impl::missing_bakes(std::span<const std::uint32_t> from, ir
     if (chain.empty()) continue;
     ok = false;
     const PropertyInfo* info = property_info(u.property);
-    std::string message = name(u.node) + "." + std::string(info ? info->name : "?") +
-                          " follows a Spring (Composition.tracks[" + std::to_string(u.track) + "] clip " +
-                          std::to_string(u.clip) + ") that is not baked yet: springs are baked after this stage";
+    std::string message =
+        u.morph ? name(u.node) + " draws a Morph (its Path2D source) that is not baked yet: morphs are baked "
+                                 "after this stage"
+                : name(u.node) + "." + std::string(info ? info->name : "?") + " follows a Spring (Composition.tracks[" +
+                      std::to_string(u.track) + "] clip " + std::to_string(u.clip) +
+                      ") that is not baked yet: springs are baked after this stage";
     if (chain.size() > 1) {
       std::string path;
       for (std::uint32_t x : chain) path += (path.empty() ? "" : " -> ") + name(x);
@@ -1543,8 +1560,9 @@ bool SceneEvaluator::Impl::missing_bakes(std::span<const std::uint32_t> from, ir
     }
     ir::Diagnostic& diag = d.add(ir::code("BAKE_INPUT_UNAVAILABLE"), std::move(message));
     diag.node_id = nodes->Get(chain.front())->id();
-    const auto* clips = pkg->composition()->tracks()->Get(u.track)->clips();
-    if (const auto* p = clips->Get(u.clip)->provenance()) {
+    const S::Provenance* at = u.morph ? nodes->Get(u.node)->provenance()
+                                      : pkg->composition()->tracks()->Get(u.track)->clips()->Get(u.clip)->provenance();
+    if (const auto* p = at) {
       if (p->file()) diag.file = p->file()->str();
       diag.line = p->line();
     }

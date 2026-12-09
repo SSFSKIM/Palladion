@@ -231,23 +231,25 @@ struct SceneEvaluator::Impl {
   std::array<bool, kPropertyCount> active{};               // properties evaluation computes (scene.cpp)
   EvaluatedNode blank;  // every property at its unset value: the start of each evaluated node
 
-  // Springs without their bake, accepted under EvaluatorOptions::defer_missing_bakes:
-  // each one's node, property, track and clip, the NaN bakes in their place (one
-  // sample), and what reaches what; the nodes a snapshot reads (its draws, camera,
-  // lights and cards). Empty when every spring has its bake.
+  // Bakes missing, accepted under EvaluatorOptions::defer_missing_bakes: each Spring's
+  // node, property, track and clip, and each Morph's node (prepare_morph left it no
+  // data); the NaN bakes in the springs' place (one sample), and what reaches what; the
+  // nodes a snapshot reads (its draws, camera, lights and cards). Empty when every
+  // spring and morph has its bake.
   bool defer_missing_bakes = false;
   struct Unbaked {
     std::uint32_t node = 0, track = 0, clip = 0;
     S::PropertyId property = S::PropertyId::Translation;
+    bool morph = false;  // a Morph path source: `node` alone names it
   };
   std::vector<Unbaked> unbaked;
   std::vector<std::vector<std::uint8_t>> nan_bakes;
   std::optional<NodeReach> reach;
-  std::vector<char> masked;  // per node: it reaches an unbaked spring, so its values are NaN (run_step)
+  std::vector<char> masked;  // per node: it reaches an unbaked spring or morph, so its values are NaN (run_step)
   std::vector<char> box_masked;  // per node: its subtree holds a masked node, so a box read of it is NaN
   std::vector<std::uint32_t> snapshot_nodes;  // what a snapshot reads: its draws, and the camera and lights Tier 1 reads
-  /// For each unbaked spring one of `from` reaches, BAKE_INPUT_UNAVAILABLE naming the
-  /// chain (one traversal); with `all`, `from` is every node and each spring is
+  /// For each unbaked spring or morph one of `from` reaches, BAKE_INPUT_UNAVAILABLE
+  /// naming the chain (one traversal); with `all`, `from` is every node and each is
   /// reached from its own. True when none is reached.
   bool missing_bakes(std::span<const std::uint32_t> from, ir::Diagnostics& diagnostics, bool all = false) const;
 
