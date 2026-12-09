@@ -95,7 +95,7 @@ class Scene:
         """The lock directory, for a narration: fixed from now on, as an absolute path (a
         later change of the working directory does not move it)."""
         if not self._lock_read:
-            self._lock_dir, self._lock_read = Path(os.path.abspath(self._lock_dir)), True
+            self._lock_dir, self._lock_read = Path(self._lock_dir).absolute(), True  # `..` kept: looked up as written
         return self._lock_dir
 
     @property
