@@ -5,9 +5,9 @@ and C3's, built on these.
 
 from .nodes import (FROM_CURRENT, Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid, Group, Light, Morph, Node,
                     ParametricCurve, Path, SampledCurve, Surface, Text, TextStyle, Tracker)
-from .scene import Scene
+from .scene import Blob, Scene
 from .timing import SCENE_START, Flicks, to_flicks
 
-__all__ = ["Scene", "Node", "Group", "Path", "ParametricCurve", "SampledCurve", "Text", "Equation", "TextStyle",
+__all__ = ["Scene", "Blob", "Node", "Group", "Path", "ParametricCurve", "SampledCurve", "Text", "Equation", "TextStyle",
            "Flex", "Grid", "Surface", "Camera", "Light", "FROM_CURRENT", "Flicks", "to_flicks", "SCENE_START",
            "ExprPath", "Morph", "Dash", "Glyph", "Tracker"]
