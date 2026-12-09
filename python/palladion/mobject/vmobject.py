@@ -171,6 +171,9 @@ class VMobject(VectorFamily, Mobject):
         """Before an edit: the node's constant transform goes into the points (not for a
         layout container's item, whose node keeps its offset and turn: `_points` writes
         through them)."""
+        from .handle import _guard_edit
+
+        _guard_edit(self)  # every edit folds first: refused before anything changes
         if self._in_layout():
             return
         A, _ = self._view()
@@ -188,6 +191,9 @@ class VMobject(VectorFamily, Mobject):
         """Points as they read (the node's constant transform applied) become the path's
         own. A layout container's item keeps its node's transform (its offset from the
         slot): the points are written back through it."""
+        from .handle import _guard_edit
+
+        _guard_edit(self)
         if self._in_layout():
             node = self.node
             c = np.array([split_constant(v)[1] for v in node.translation])
@@ -204,6 +210,9 @@ class VMobject(VectorFamily, Mobject):
 
     @_T.setter
     def _T(self, T) -> None:
+        from .handle import _guard_edit
+
+        _guard_edit(self)
         T = tuple(T)
         if T != _NONE3 or tuple(self.node.translation) != (0.0, 0.0, 0.0):
             self.node.translation = tuple(0.0 if c is None else c for c in T)
@@ -278,6 +287,9 @@ class VMobject(VectorFamily, Mobject):
         return np.array([self._local(p) for p in a.reshape(-1, 3)]).reshape(-1, 3)
 
     def _lower_to_node(self) -> None:
+        from .handle import _guard_edit
+
+        _guard_edit(self)
         node = self.node
         node.verbs, node.points = self._lower()
 
@@ -362,6 +374,9 @@ class VMobject(VectorFamily, Mobject):
 
     def _move_translation(self, t) -> None:
         """Sets the translation, folding its constant components into the points."""
+        from .handle import _guard_edit
+
+        _guard_edit(self)
         T = []
         for i, v in enumerate(t):
             e, c = split_constant(v)
@@ -379,6 +394,14 @@ class VMobject(VectorFamily, Mobject):
 
     def _reverse_points(self) -> None:
         self._set_points(self._points[::-1])
+
+    def _local_points(self, anchors: bool) -> np.ndarray:
+        """The path's points in its node's own coordinates (what the engine draws under the
+        node's world transform): its anchors, or every control point."""
+        P = self._pts
+        if not anchors or P.shape[0] <= 1:
+            return P
+        return np.array(list(zip(P[::4], P[3::4], strict=True))).reshape(-1, 3)
 
     def _anchor_array(self) -> np.ndarray:
         if self._points.shape[0] == 1:

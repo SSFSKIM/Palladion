@@ -134,3 +134,27 @@ def test_a_cue_needs_its_narration_in_the_timeline(store) -> None:
     s.timeline = Sequential(Wait(1).at(n.cue("strips")))
     with pytest.raises(ValueError, match="not in this scene's timeline"):
         s.to_wire()
+
+
+def test_a_copied_tree_cues_its_own_narrations_copy(store) -> None:
+    from palladion.timeline import Sequential, Wait
+
+    s = scene(store)
+    n = s.narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
+    tree = Parallel(n, Wait(1).at(n.cue("curve")))
+    twin = tree.copy()
+    assert twin.items[1]._at.narration is twin.items[0] and twin.items[1]._at.offset == t0("curve")
+    s.timeline = Sequential(tree, twin)
+    s.to_wire()
+
+
+def test_a_copied_cue_to_a_narration_outside_the_copy_stays_on_it(store) -> None:
+    from palladion.timeline import Sequential, Wait
+
+    s = scene(store)
+    n = s.narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
+    cued = Sequential(Wait(1).at(n.cue("curve")))
+    twin = cued.copy()
+    assert twin.items[0]._at.narration is n
+    s.timeline = Parallel(n, cued, twin)
+    s.to_wire()

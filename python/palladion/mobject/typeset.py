@@ -194,10 +194,13 @@ class Typeset(VectorFamily, Mobject):
         measurement changes nothing, and the next need asks again."""
         if "_correction" in self.__dict__:
             return
+        from .handle import settling
+
         x0, y0, x1, y1 = self.ink_box()
         f = frame_of(self)
         vector = -(f.M @ np.array([(x0 + x1) / 2, (y0 + y1) / 2, 0.0]))
-        f.edit(np.identity(3), None, vector)
+        with settling():  # Manim's construction, not an edit of the author's
+            f.edit(np.identity(3), None, vector)
         self._correction = (vector, self._mark())
 
     def _centring_pending(self) -> bool:
@@ -252,9 +255,15 @@ class Typeset(VectorFamily, Mobject):
         refuse_turned(self, M, lambda: f"{type(self).__name__} {self.node.source!r}")
 
     def _shift_own(self, v) -> None:
+        from .handle import _guard_edit
+
+        _guard_edit(self)
         self._edit(np.identity(3), None, v)
 
     def _affine_own(self, func, L, about) -> None:
+        from .handle import _guard_edit
+
+        _guard_edit(self)
         if L is None:
             raise TypeError(f"{type(self).__name__}: a map that is not linear bends the glyphs: a warp does (C3 AD8)")
         self._edit(L, about, None)
