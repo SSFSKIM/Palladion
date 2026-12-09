@@ -563,7 +563,9 @@ class Placement:
             raise ValueError("put_start_and_end_on: the start and the end coincide, so there is no direction "
                              "to turn (Manim collapses the points to the start)")
         tt = add(mul(t[0], t[0]), mul(t[1], t[1]))
-        k = _div(_sqrt(tt), _sqrt(cc))
+        # Where the path's own vector is 0 (a varying length reaching 0) Manim returns early,
+        # a branch a varying length cannot take: the scale is 1 there, and the turn the identity.
+        k = _unit_part(_sqrt(tt), _sqrt(cc), 1.0)
         # The turn's cosine and sine, (t · c, t × c) / (|t| |c|): where t is 0 the scale has
         # collapsed the path and any turn leaves it so (the identity, never 0 / 0).
         norm = _sqrt(mul(tt, cc))
