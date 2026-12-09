@@ -43,3 +43,14 @@ SAMPLES.update({  # V5's morph and warp pilots
     "ReplacementTransform": lambda cls: cls(_path(), _path()),
     "Homotopy": lambda cls: cls(lambda x, y, z, t: (x + t * y, y, z), _path()),
 })
+SAMPLES.update({  # M4's warps
+    "ComplexHomotopy": lambda cls: cls(lambda z, t: z * (1 + t), _path()),
+    "SmoothedVectorizedHomotopy": lambda cls: cls(lambda x, y, z, t: (x + t * y, y, z), _path()),
+    "ApplyPointwiseFunction": lambda cls: cls(lambda p: p * 2, _path()),
+    "ApplyPointwiseFunctionToCenter": lambda cls: cls(lambda p: p * 2, _path()),
+    "ApplyComplexFunction": lambda cls: cls(lambda z: z * z, _path()),
+    "ApplyMatrix": lambda cls: cls([[1, 1], [0, 1]], _path()),
+    "MatrixTransform": lambda cls: cls([[1, 1], [0, 1]], _path()),
+    "ApplyWave": _one,
+})
+SAMPLES["PhaseFlow"] = lambda cls: cls(lambda p: p * 0.5, _path())

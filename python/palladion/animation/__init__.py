@@ -15,6 +15,10 @@ from .spring import SpringTo
 from .transform import CyclicReplace, FadeToColor, ScaleInPlace, ShrinkToCenter, Swap
 from palladion.morph import ReplacementTransform
 from .movement_warp import Homotopy
+from .homotopies import ApplyWave, ComplexHomotopy, SmoothedVectorizedHomotopy
+from .phaseflow import PhaseFlow
+from .pointwise import (ApplyComplexFunction, ApplyMatrix, ApplyPointwiseFunction, ApplyPointwiseFunctionToCenter,
+                        MatrixTransform)
 
 __all__ = ["FadeIn", "FadeOut", "SpringTo", "Rotate", "Rotating", "Create",
            "GrowFromPoint", "GrowFromCenter", "GrowFromEdge", "GrowArrow", "SpinInFromNothing",
@@ -25,3 +29,6 @@ __all__ = ["FadeIn", "FadeOut", "SpringTo", "Rotate", "Rotating", "Create",
            "Circumscribe", "Blink", "Broadcast",
            "MoveAlongPath", "ChangeSpeed"]
 __all__ += ["ReplacementTransform", "Homotopy"]
+__all__ += ["ComplexHomotopy", "SmoothedVectorizedHomotopy", "ApplyWave", "ApplyPointwiseFunction",
+            "ApplyPointwiseFunctionToCenter", "ApplyComplexFunction", "ApplyMatrix", "MatrixTransform"]
+__all__ += ["PhaseFlow"]
