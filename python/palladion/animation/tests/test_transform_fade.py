@@ -310,11 +310,11 @@ def _owned_play(cls_name: str, kind: str, on_screen: bool):
     return scene
 
 
-OWNED = [("FadeTransform", "part"), ("FadeTransform", "glyph"), ("FadeTransform", "axes"),
-         ("TransformMatchingShapes", "axes")]
+EVALUATED = [("FadeTransform", "axes"), ("TransformMatchingShapes", "axes")]
+TYPESET = [("FadeTransform", "part"), ("FadeTransform", "glyph")]
 
 
-@pytest.mark.parametrize("cls_name, kind", OWNED, ids=[f"{c}-{k}" for c, k in OWNED])
+@pytest.mark.parametrize("cls_name, kind", EVALUATED, ids=[f"{c}-{k}" for c, k in EVALUATED])
 def test_a_target_inside_an_owner_on_screen_keeps_its_owners_slot_at_the_clean_up(cls_name, kind, fake, pld_ir,
                                                                                   tmp_path) -> None:
     """A named difference: Manim's clean-up `scene.add(part)` draws the part again on top,
@@ -327,16 +327,70 @@ def test_a_target_inside_an_owner_on_screen_keeps_its_owners_slot_at_the_clean_u
         assert ev.visible("y", k), k
 
 
-@pytest.mark.parametrize("cls_name, kind", OWNED, ids=[f"{c}-{k}" for c, k in OWNED])
+@pytest.mark.parametrize("cls_name, kind", EVALUATED, ids=[f"{c}-{k}" for c, k in EVALUATED])
 def test_a_target_inside_an_owner_off_screen_is_introduced_at_the_clean_up(cls_name, kind, fake, pld_ir,
                                                                            tmp_path) -> None:
     """The owner off screen: the clean-up introduces the target alone (the kernel's
-    `introduces_at_end`), drawn after the play and not before it; the rest of the owner
-    stays off screen."""
+    `introduces_at_end`), drawn after the play and not before it."""
     ev = golden.Evaluated(pld_ir, _owned_play(cls_name, kind, on_screen=False), tmp_path)
     assert not ev.visible("y", 0) and ev.visible("y", 32)
-    if kind != "axes":
-        assert not ev.visible("x", 32)
+
+
+# An equation drawn by its glyphs is built by the daemon's typeset stage (`pld-ir` refuses
+# it, K9.b): these cases read what the compile wrote, the wire, without building it.
+def _wire(scene):
+    from palladion.timeline.tests.wiremodel import Model
+
+    return Model(scene.to_wire())
+
+
+def _at_end(m, interval: int) -> bool:
+    """Whether interval `interval` is pinned to start where the play `f` ends."""
+    from palladion.ir import schema_fb as fb
+
+    t, play = m.comp.Timing(), m.labels.index("f")
+    for i in range(t.ConstraintsLength()):
+        c = t.Constraints(i)
+        a, b = c.A(), c.B()
+        if (a.Kind(), a.Index(), b.Kind(), b.Index(), c.Lo(), c.Hi()) == (
+                fb.TimeAnchorKind.IntervalEnd, play, fb.TimeAnchorKind.IntervalStart, interval, 0, 0):
+            return True
+    return False
+
+
+@pytest.mark.parametrize("cls_name, kind", TYPESET, ids=[f"{c}-{k}" for c, k in TYPESET])
+def test_an_equation_part_on_screen_keeps_its_equations_slot_at_the_clean_up(cls_name, kind, fake) -> None:
+    """The named difference above, on an equation's part and on its declared glyph: the
+    clean-up writes no presence and no placement on the equation or its glyph, so the
+    equation stays on screen below the triangle added after it."""
+    from palladion.ir import schema_fb as fb
+
+    m = _wire(_owned_play(cls_name, kind, on_screen=True))
+    own, o, y = m.node("own"), m.node("o"), m.node("y")
+    for n in (own, o, y):
+        assert not m.clips(n, fb.PropertyId.Visible) and not m.clips(n, fb.PropertyId.ZIndex), m.keys[n]
+        assert m.base.get((n, fb.PropertyId.Visible)) in (None, (1.0,)), m.keys[n]
+    assert m.base[(own, fb.PropertyId.ZIndex)] < m.base[(o, fb.PropertyId.ZIndex)]
+
+
+@pytest.mark.parametrize("cls_name, kind", TYPESET, ids=[f"{c}-{k}" for c, k in TYPESET])
+def test_an_equation_part_off_screen_is_introduced_alone_at_the_clean_up(cls_name, kind, fake) -> None:
+    """The equation off screen: where the play ends, the clean-up brings its glyph `y` on
+    (and the equation as its frame, above the triangle); its glyph `x` stays off."""
+    from palladion.ir import schema_fb as fb
+
+    m = _wire(_owned_play(cls_name, kind, on_screen=False))
+    vis, z = fb.PropertyId.Visible, fb.PropertyId.ZIndex
+    for key in ("y", "own"):
+        n = m.node(key)
+        clips = m.clips(n, vis)
+        assert m.base[(n, vis)] == (0.0,) and [(c.start, c.end) for c in clips] == [((1.0,), (1.0,))], key
+        assert _at_end(m, clips[0].interval), key
+    x = m.node("x")
+    assert m.base[(x, vis)] == (0.0,) and not m.clips(x, vis)
+    placed = m.clips(m.node("own"), z)
+    assert len(placed) == 1 and _at_end(m, placed[0].interval)
+    assert placed[0].end[0] > m.base[(m.node("o"), z)][0]
 
 
 @pytest.mark.parametrize("cls_name, kind, refused", [
