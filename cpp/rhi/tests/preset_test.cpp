@@ -72,7 +72,7 @@ TEST(Preset, TheKeyCoversResolvedVariantsAndSettingsButNotTuningOrName) {
     schema::PresetT q = *p;
     q.name = "renamed";
     q.tuning->frames_in_flight = 1;
-    q.tuning->copy_queue = true;
+    q.tuning->copy_queue = !q.tuning->copy_queue;
     q.tuning->worker_threads = 7;
     EXPECT_EQ(resolvePreset(q, r, device(Backend::Metal, true))->key, tile);
     q.settings->shutter_steps = 2;
