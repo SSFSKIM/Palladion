@@ -58,6 +58,12 @@ SKEW = [[[-0.01, -0.62, 0.0], [1.11, 0.87, 0.0]], [[0.43, 0.32, 0.0], [1.55, 1.8
 AT = [0.23, -0.91, 0.0]
 
 
+def placed(mob, at):
+    """`mob` in a group moved by `at` (Palladion's counterpart, `golden.EXTRA`: a rigid
+    owner whose node is placed at `at`, holding `mob` as built)."""
+    return manim.VGroup(mob).shift(np.array(at, dtype=float))
+
+
 def follower(tracker):
     """A dot whose updater sets its position outright from `tracker` every frame
     (Palladion's counterpart, `golden.EXTRA`: a position that follows the tracker)."""
@@ -105,6 +111,30 @@ CASES = [
          play="m", watch=["dot"], add=["dot", "apart"], extra={"Subpaths": subpaths}, steps=DOT + [
              ["new", "apart", "Subpaths", SKEW, {"at": AT}], ["new", "lin", "rate_linear"],
              ["new", "m", "MoveAlongPath", "$dot", "$apart", {"run_time": 2, "rate_func": "$lin"}]]),
+    # The four below read the path once, at the move's start (the compile knows nothing
+    # moves it during the move): as built where it stands as built, else where it stands.
+    dict(name="Along subpaths apart under an owner placed on the scene, landing on their boundary", frames=60,
+         play="m", watch=["dot"], add=["dot", "own"], extra={"Subpaths": subpaths, "Placed": placed}, steps=DOT + [
+             ["new", "apart", "Subpaths", SKEW], ["new", "own", "Placed", "$apart", AT], ["new", "lin", "rate_linear"],
+             ["new", "m", "MoveAlongPath", "$dot", "$apart", {"run_time": 2, "rate_func": "$lin"}]]),
+    # A turn about a point off the ring's centre moves it as well (`Rotate`: `.animate.rotate`
+    # turns where Manim carries points along chords, a deviation V3 names).
+    dict(name="Along a ring an earlier animation moved and turned", frames=60, play="s", watch=["dot", "ring"],
+         add=["dot", "ring"], steps=DOT + RINGED + [
+             ["new", "r", "Rotate", "$ring", {"angle": 0.7, "about_point": [0.5, 0.5, 0.0]}],
+             ["new", "m", "MoveAlongPath", "$dot", "$ring"],
+             ["new", "s", "Succession", "$r", "$m"]]),
+    dict(name="Two dots along one ring, lagged", frames=45, play="ls", watch=["dot", "dot2"],
+         add=["dot", "dot2", "ring"], steps=DOT + RINGED + [
+             ["new", "dot2", "Dot"], ["do", "dot2", "shift", [[-0.5, -1.0, 0.0]]],
+             ["new", "m", "MoveAlongPath", "$dot", "$ring"],
+             ["new", "m2", "MoveAlongPath", "$dot2", "$ring"],
+             ["new", "ls", "LaggedStart", "$m", "$m2", {"lag_ratio": 0.5}]]),
+    dict(name="A short move in a group beside a longer turn of something else", frames=60, play="grp",
+         watch=["dot", "sq"], add=["dot", "sq", "corners"], steps=DOT + SQUARE + CORNERED + [
+             ["new", "r", "Rotate", "$sq", {"angle": 2.0, "run_time": 2}],
+             ["new", "m", "MoveAlongPath", "$dot", "$corners"],
+             ["new", "grp", "AnimationGroup", "$m", "$r"]]),
     # Played together (`play(m, chain)`, not a group, which would suspend the dot's
     # updater): Manim runs the dot's updater after the interpolations every frame, so the
     # dot stays where the changing tracker puts it, and the move is overwritten.

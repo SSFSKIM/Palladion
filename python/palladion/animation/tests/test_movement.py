@@ -18,9 +18,16 @@ CASES = [pytest.param(c, id=c["name"], marks=pytest.mark.xfail(
     if c["name"] == FOLLOWED else pytest.param(c, id=c["name"]) for c in golden.load("v5_movement")]
 
 
+# Cases where nothing moves the path during the move: the compile's plan says so (here a
+# stand-in for it), and the move reads the path once, at its start.
+UNMOVED = {"Along subpaths apart under an owner placed on the scene, landing on their boundary",
+           "Along a ring an earlier animation moved and turned", "Two dots along one ring, lagged",
+           "A short move in a group beside a longer turn of something else"}
+
+
 @pytest.mark.parametrize("case", CASES)
 def test_the_evaluated_package_equals_manim_at_every_frame(case, pld_ir, tmp_path) -> None:
-    golden.compare(case, pld_ir, tmp_path)
+    golden.compare(case, pld_ir, tmp_path, compiler=golden.Planner(False) if case["name"] in UNMOVED else None)
 
 
 def _dot_and_path():
@@ -54,3 +61,16 @@ def test_a_move_after_an_uncreate_of_its_path_is_refused() -> None:
 def test_the_move_names_the_path_it_walks_whole() -> None:
     dot, path = _dot_and_path()
     assert palladion.MoveAlongPath(dot, path)._reads_whole() is path
+
+
+@pytest.mark.parametrize("answer", [None, False, True], ids=["unplanned", "the path stays", "the path may move"])
+def test_the_path_is_read_at_each_instant_only_where_it_may_move_during_the_move(answer) -> None:
+    from palladion.timeline.composition import _live
+
+    dot, path = _dot_and_path()
+    scene = Scene(fps=30)
+    scene.add(dot, path)
+    move = palladion.MoveAlongPath(dot, path)
+    if answer is not None:
+        move._plan(golden.Planner(answer))
+    assert [_live(c) for c in move.changes()] == [answer is not False]

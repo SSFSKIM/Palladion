@@ -12,18 +12,31 @@ expression of progress (`_proportion.py`). Under a rate function that leaves [0,
 `point_from_proportion` raises; a number outside [0, 1] given to `point_from_proportion`
 itself still raises.
 
-**The path as it is at each frame.**
+**The path as it is at each frame.** Which of the two readings of a path on the scene
+applies is the compile's knowledge: before it emits anything it tells the move
+(`_plan`) whether the path's transform, or an ancestor's, may change while the move
+runs.
 
-- A path on the scene that nothing moves is read as built: Manim's length table of its
-  points, so the walk takes the side Manim takes at every proportion, a boundary
-  between subpaths apart included. Whether nothing moves it is decided at each instant
-  by its node's transform (its translation, turn, scale and rotation equal to its
-  base), so a path the timeline moves away and back is read as built again.
-- A path on the scene that the timeline moves (its node's transform, or an owner's) is
-  read through its node's world transform at each instant (AD6), with the length table
-  of its own points under that transform: a move, turn, scale or stretch gives Manim's
-  point at that frame. A proportion exactly on a boundary between subpaths apart of a
-  path being moved may take either side: Manim's table is of points it edited in place,
+- **As built.** Where every node from the path's up to the scene stands at its base
+  transform (its translation, turn, scale and rotation equal to the numbers authored),
+  the path's world transform is the one it was built under, so it is read as built:
+  Manim's length table of its points, and the walk takes the side Manim takes at every
+  proportion, a boundary between subpaths apart included. A path under a placed owner
+  that nothing moves is covered. Where nothing moves the path during the move this is
+  decided on the transforms captured at the move's start; else at each instant, so a
+  path the timeline moves away and back is read as built again.
+- **Captured.** Where nothing moves the path during the move but it stands elsewhere
+  (something earlier on the timeline moved it), it is read through its node's world
+  transform captured at the move's start, with the length table of its own points under
+  that transform. Nothing is read live, so a group holds the move like any member: a
+  `LaggedStart` of moves along one path, a short move beside a longer animation.
+- **Live.** Where the path may move during the move (an animation of it, or of an
+  owner, beside the move), it is read through its node's world transform at each
+  instant (AD6), with the length table under that transform: a move, turn, scale or
+  stretch gives Manim's point at that frame. A move the compile has not planned is read
+  so too, as built only where the path's node is the scene's child.
+- In the captured and live readings, a proportion exactly on a boundary between
+  subpaths apart may take either side: Manim's table is of points it edited in place,
   which no order of operations here reproduces bit for bit.
 - A path off the scene cannot be moved, and is read as built.
 - The path is walked whole. The move is accepted only where the path's visible range is
@@ -83,14 +96,22 @@ class MoveAlongPath(Animation):
         visible range changes during it (`WALKS_WHOLE_PATH`)."""
         return self.path
 
+    def _plan(self, compiler) -> None:
+        """Before the compile emits anything: whether the path's transform, or an
+        ancestor's, may change while the move runs (`compiler.may_change_during`), which
+        decides between reading the path where it stands at the move's start and reading
+        it at each instant; and the path as built, taken while no clip is on it."""
+        self._path_moves = bool(compiler.may_change_during(self.path.node, self))
+        self._as_built = _as_built(self.path)
+
     def changes(self) -> list[Change]:
         from palladion.mobject.animate import _Views
         from palladion.mobject.membership import _is_root
 
         mobject, path = self.mobjects[0], self.path
         name = type(self).__name__
-        path.throw_error_if_no_points()
-        point = _path_point(path, name)
+        # unplanned (a compile that does not plan), the path is read at each instant
+        point = _path_point(path, name, getattr(self, "_path_moves", True), getattr(self, "_as_built", None))
         centre = _Views(captured=True).view(mobject).get_center()  # Manim's move_to: from where it stands
         out = []
         for m in mobject._carriers():
@@ -107,11 +128,14 @@ class MoveAlongPath(Animation):
 _TRANSFORM = ("translation", "angle", "scale", "rotation")
 
 
-def _path_point(path, name: str):
+def _path_point(path, name: str, moves: bool, as_built):
     """`alpha -> the path's point at proportion alpha` as `MoveAlongPath` reads it (the
-    module's docstring): as built off the scene; on it, as built while its node's
-    transform is its base, else through its node's world transform. What is read as
-    built is taken here, before the compile writes clips on the path."""
+    module's docstring): as built off the scene; on it, through its node's world
+    transform, captured at the move's start where nothing moves the path during the move
+    (`moves` false) and at each instant otherwise, and as built wherever every node from
+    the path's up to the scene stands at its base transform. `as_built` is what `_plan`
+    took; unplanned, the path as built is taken here from its node's base, for a node
+    that is the scene's child."""
     from palladion.mobject.membership import _is_root
 
     top = path.node
@@ -121,25 +145,53 @@ def _path_point(path, name: str):
     if local is None:
         raise NotImplementedError(f"{name} along {path!r}: its geometry is the build's (not points Python holds), so "
                                   "its curves and their lengths are not known here; move along a path")
+    curves = np.asarray(local(False), dtype=float)
+    if not len(curves):  # Manim's point_from_proportion refuses it (its handle's points are not read here: an
+        # earlier animation may have written clips on its node)
+        raise Exception("Cannot call Mobject.point_from_proportion for a Mobject with no points")
     if not _is_root(top):
         curves, off = path._scene_curves()
         return _built(np.asarray(curves, dtype=float), off)
-    curves = np.asarray(local(False), dtype=float)
-    node = path.node
-    W = [[node.read_world(4 * col + row) for col in range(4)] for row in range(3)]
+    node, captured = path.node, not moves
+    if as_built is None:
+        base = _base_transform(node)
+        as_built = None if base is None else (_placed(curves, base), [(node, base)])
+    W = [[node.read_world(4 * col + row, captured=captured) for col in range(4)] for row in range(3)]
     lengths = _lengths_under(curves, W)
-    base = _base_transform(node)
-    built = None if base is None else _built(_placed(curves, *base), (None, None, None))
+    built = None if as_built is None else _built(as_built[0], (None, None, None))
+    at_base = None if as_built is None else _at_base(as_built[1], captured)
 
     def at(alpha):
         p = point_at(curves, alpha, lengths)
-        live = tuple(_add(_add(_add(_mul(W[i][0], p[0]), _mul(W[i][1], p[1])), _mul(W[i][2], p[2])), W[i][3])
+        read = tuple(_add(_add(_add(_mul(W[i][0], p[0]), _mul(W[i][1], p[1])), _mul(W[i][2], p[2])), W[i][3])
                      for i in range(3))
         if built is None:
-            return live
-        return tuple(X.where(_at_base(node, base), b, v) for b, v in zip(built(alpha), live, strict=True))
+            return read
+        return tuple(X.where(at_base, b, v) for b, v in zip(built(alpha), read, strict=True))
 
     return at
+
+
+def _as_built(path):
+    """The path on the scene as built, before the compile writes clips: its points in the
+    scene (what the handle holds: Manim's points) and each node from the path's up to
+    the scene with its base transform; None off the scene, or where a translation or a
+    transform is an expression."""
+    from palladion.mobject.membership import _is_root
+
+    chain, n = [], path.node
+    while n is not None and not _is_root(n):
+        base = _base_values(n)
+        if base is None:
+            return None
+        chain.append((n, base))
+        n = n.parent
+    if n is None:
+        return None
+    curves, off = path._scene_curves()
+    if any(o is not None for o in off):
+        return None
+    return np.asarray(curves, dtype=float), chain
 
 
 def _built(curves: np.ndarray, off: tuple):
@@ -155,14 +207,18 @@ def _built(curves: np.ndarray, off: tuple):
 
 
 def _base_transform(node):
-    """The node's base transform, `{property: numbers}`, where the node is the scene's
-    child and every component is a number; else None (an owner moves it too, or a
-    component follows an expression)."""
+    """The base transform of a node that is the scene's child (`_base_values`); else
+    None (an owner moves it too)."""
     from palladion.mobject.membership import _is_root
+
+    return _base_values(node) if _is_root(node.parent) else None
+
+
+def _base_values(node):
+    """The node's base transform, `{property: numbers}`, where every component is a
+    number; else None (a component follows an expression)."""
     from palladion.mobject.values import fold, is_expr
 
-    if not _is_root(node.parent):
-        return None
     out = {}
     for prop in _TRANSFORM:
         base = node.base(prop)
@@ -170,7 +226,7 @@ def _base_transform(node):
         if any(is_expr(v) for v in values):
             return None
         out[prop] = [float(v) for v in values]
-    return (out,)
+    return out
 
 
 def _placed(local: np.ndarray, base: dict) -> np.ndarray:
@@ -190,14 +246,17 @@ def _placed(local: np.ndarray, base: dict) -> np.ndarray:
     return A
 
 
-def _at_base(node, base: tuple):
-    """Whether the node's transform is its base at the instant, as a condition: each
-    component read equal to its base number."""
+def _at_base(chain: list, captured: bool):
+    """Whether every node of `chain` stands at its base transform, as a condition: each
+    component read (at the clip's start where `captured`) equal to its base number. The
+    world transform is a function of these alone, so it is then the one the path was
+    built under."""
     cond = None
-    for prop, values in base[0].items():
-        for i, b in enumerate(values):
-            same = X.eq(node.read(prop, i), b)
-            cond = same if cond is None else X.logical_and(cond, same)
+    for node, base in chain:
+        for prop, values in base.items():
+            for i, b in enumerate(values):
+                same = X.eq(node.read(prop, i, captured=captured), b)
+                cond = same if cond is None else X.logical_and(cond, same)
     return cond
 
 

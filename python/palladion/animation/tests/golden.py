@@ -67,6 +67,40 @@ def _subpaths(segments, at=(0.0, 0.0, 0.0)):
     return path
 
 
+def _placed(mob, at):
+    """`mob` held by a rigid owner whose node is placed at `at` (the generator's `placed`
+    moves Manim's points by it)."""
+    from palladion.core import Group as CoreGroup
+    from palladion.mobject import Owner
+
+    owner = Owner(CoreGroup(), mob)
+    owner.node.translation = tuple(float(c) for c in at)
+    return owner
+
+
+class Planner:
+    """A stand-in for the compile's planning query (`Animation._plan(compiler)`): it
+    answers `may_change_during(node, item)` with `answer`, whatever is asked."""
+
+    def __init__(self, answer: bool):
+        self.answer = answer
+
+    def may_change_during(self, node, item) -> bool:
+        return self.answer
+
+
+def plan(item, compiler) -> None:
+    """Calls `_plan(compiler)` on every item of the tree under `item` that has one, as the
+    compile does before it emits anything."""
+    stack = [item]
+    while stack:
+        it = stack.pop()
+        if hasattr(it, "_plan"):
+            it._plan(compiler)
+        stack.extend(getattr(it, "items", ()))
+        stack.extend(getattr(it, "animations", ()))
+
+
 def _follower(tracker):
     """A dot whose position follows `tracker` (the generator's `follower` sets it from an
     updater every frame)."""
@@ -74,7 +108,7 @@ def _follower(tracker):
 
 
 # Constructors a generator passes to Manim's side as `extra`, by the same name.
-EXTRA = {"Subpaths": _subpaths, "Follower": _follower}
+EXTRA = {"Subpaths": _subpaths, "Placed": _placed, "Follower": _follower}
 
 
 class Namespace:
@@ -171,9 +205,10 @@ class Evaluated:
                          p["stroke_opacity"][0] * opacity, p["stroke_width"][0] / STROKE_WIDTH_UNIT])
 
 
-def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL) -> tuple:
+def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, compiler=None) -> tuple:
     """Compares `case` (the module's docstring) and returns the evaluation and the keys
-    of the recorded members' nodes, for what a test asserts beyond the golden."""
+    of the recorded members' nodes, for what a test asserts beyond the golden. With
+    `compiler` (a `Planner`), the played tree is planned with it first (`plan`)."""
     objs = PROGRAMS.run(case["steps"], Namespace(), Color, lambda step, v: None)
     names = [case["play"]] if isinstance(case["play"], str) else case["play"]
     anim = objs[names[0]]  # several played together are a Parallel (Manim's `play(a, b)`)
@@ -194,6 +229,8 @@ def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL) -> tuple:
     anim.key = "play"
     played = anim if len(names) == 1 else Parallel(*[objs[n] for n in names])
     scene.timeline = Sequential(Wait(1 / fps), played, Wait(1 / fps))
+    if compiler is not None:
+        plan(played, compiler)
     ev = Evaluated(pld_ir, scene, tmp)
     assert ev.spans["play"] == (1, 1 + frames), ev.spans
     style = decode(case["style"])
