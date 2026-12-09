@@ -27,6 +27,13 @@ void fsCardBuild(CardVSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Co
 void fsCardBuildGated(CardVSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage, uint sid : SV_SampleIndex) {
     DepthPlane dp = depthPlane(i.clip, float2(gScene.step.size.xy));
     float4 d = float4(ddx(i.local), ddy(i.local));
+    // K6.d E1 (measurement only): S3's order, the gate before the atomic.
+    int2 p = int2(i.pos.xy);
+    uint draw = gCard.glyphs[i.glyph].meta.x;
+    uint m = buildMask(p, draw, coverage, dp);
+    if (m == 0) return;
+    float4 c = cardColour(i.glyph, i.local, d, i.world, front);
+    if (!cardLayerKept(c)) return;
     if (sid != firstCoveredSample(coverage)) return;
-    buildCard(i, front, coverage, dp, d);
+    buildWrite(p, (draw << 16) | gCard.glyphs[i.glyph].meta.y, c, dp, m);
 }
