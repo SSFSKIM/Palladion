@@ -57,12 +57,16 @@ def decode(v) -> np.ndarray:
 
 
 class Namespace:
-    """Palladion's vocabulary, and `rate_<name>()` giving a rate function by reference."""
+    """Palladion's vocabulary, `rate_<name>()` giving a rate function and `class_<Name>()`
+    a class, by reference."""
 
     def __getattr__(self, name):
         if name.startswith("rate_") and hasattr(R, name[5:]):
             f = getattr(R, name[5:])
             return lambda: f
+        if name.startswith("class_"):
+            cls = getattr(palladion, name[6:])
+            return lambda: cls
         return getattr(palladion, name)
 
 
@@ -148,6 +152,16 @@ class Evaluated:
                          p["stroke_opacity"][0] * opacity, p["stroke_width"][0] / STROKE_WIDTH_UNIT])
 
 
+def resolve(objs: dict, name: str):
+    """The object a watched name names, as the generator's runner resolves it (`_v5.py`):
+    a program's name, then attributes and indices (`f.animations.0.mobject`)."""
+    first, *rest = name.split(".")
+    obj = objs[first]
+    for part in rest:
+        obj = obj[int(part)] if part.isdigit() else getattr(obj, part)
+    return obj
+
+
 def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL) -> tuple:
     """Compares `case` (the module's docstring) and returns the evaluation and the keys
     of the recorded members' nodes, for what a test asserts beyond the golden."""
@@ -159,7 +173,7 @@ def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL) -> tuple:
     assert anim.lag_ratio == case["lag_ratio"], f"lag ratio {anim.lag_ratio}, Manim's {case['lag_ratio']}"
     units = []
     for name, count in zip(case["watch"], case["members"], strict=True):
-        members = objs[name].family_members_with_points()
+        members = resolve(objs, name).family_members_with_points()
         assert len(members) == count, f"{name}: {len(members)} drawn members, Manim's {count}"
         units.extend(members)
     for i, u in enumerate(units):

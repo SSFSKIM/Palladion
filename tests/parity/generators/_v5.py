@@ -5,15 +5,19 @@ A case is a program of `tests/parity/programs.py` that builds the subjects and t
 animation named by `play`, then a run of it as `Scene.play` runs one, at `fps` for
 `frames` frames (a whole number): `add_mobjects_from_animations` (a play adds what it
 animates and is not on the scene, unless the animation introduces it itself),
-`_setup_scene`, `begin()`, `interpolate(k / frames)` for frame k = 0 .. frames - 1, then
-`finish()` and `clean_up_from_scene` (frame `frames`, the next play's first, shows the
-end state). The golden holds:
+`_setup_scene`, `begin()`, then for frame k = 0 .. frames - 1 what `Scene.update_to_time`
+does: the animation's `update_mobjects(dt)` (a target that follows a mobject by an
+updater, `FocusOn`'s), `interpolate(k / frames)` and the scene's `update_mobjects(dt)`;
+then `finish()` and `clean_up_from_scene` (frame `frames`, the next play's first, shows
+the end state). The golden holds:
 
 - `steps`, `play`, `fps`, `frames`, and `add`: the names put on the scene before the play;
 - `run_time`, `rate_func` (the function's name) and `lag_ratio`, as the constructed
   animation has them (Manim's defaults as executed, AD5), with `introducer` and `remover`;
 - `watch`: the names recorded, and `members`, how many family members with points each
-  has (`family_members_with_points()`, in order): the members are the units recorded;
+  has (`family_members_with_points()`, in order): the members are the units recorded.
+  A name may be a path into an object, `f.animations.0.mobject`: an attribute, or an
+  index where the part is a number (the mobjects an animation makes itself);
 - `points`: per member, its control points at each frame, as one array of
   (frames + 1) x n x 3 where n does not change, else a list of frames + 1 arrays
   (a reveal's partial path holds fewer points);
@@ -23,7 +27,8 @@ end state). The golden holds:
   family before the play, while it runs and after it.
 
 The namespace a program sees is Manim's, plus `rate_<name>()`, which gives the rate
-function `name` so a program can pass one by reference.
+function `name`, and `class_<Name>()`, which gives the class `Name`, so a program can
+pass one by reference (`Circumscribe(m, shape=Circle)`).
 """
 
 from __future__ import annotations
@@ -57,7 +62,19 @@ class Namespace:
         if name.startswith("rate_") and name[5:] in RATES:
             f = getattr(manim.rate_functions, name[5:])
             return lambda: f
+        if name.startswith("class_"):
+            cls = getattr(manim, name[6:])
+            return lambda: cls
         return getattr(manim, name)
+
+
+def resolve(objs: dict, name: str):
+    """The object `name` names: a program's name, then attributes and indices (`f.lines.3`)."""
+    first, *rest = name.split(".")
+    obj = objs[first]
+    for part in rest:
+        obj = obj[int(part)] if part.isdigit() else getattr(obj, part)
+    return obj
 
 
 def members_of(mob) -> list:
@@ -81,7 +98,7 @@ def record(name: str, steps: list, play: str, watch: list, frames: int, *, add=(
     if len(times) != frames:
         sys.exit(f"{name}: Manim steps a run of {anim.run_time} s at {FPS} fps in {len(times)} frames, not {frames}: "
                  "choose a run time whose float stepping is exact")
-    watched = [objs[n] for n in watch]
+    watched = [resolve(objs, n) for n in watch]
     counts = [len(members_of(m)) for m in watched]
     units = [u for m in watched for u in members_of(m)]
 
@@ -102,8 +119,12 @@ def record(name: str, steps: list, play: str, watch: list, frames: int, *, add=(
             points[i].append(np.array(u.points, dtype=float).reshape(-1, 3))
         style.append([style_of(u) for u in units])
 
-    for t in times:
+    last = 0.0
+    for t in times:  # Scene.update_to_time
+        dt, last = t - last, t
+        anim.update_mobjects(dt)
         anim.interpolate(t / anim.run_time)
+        scene.update_mobjects(dt)
         sample()
     anim.finish()
     anim.clean_up_from_scene(scene)
@@ -128,4 +149,4 @@ def generate(stem: str, cases: list, generator: str) -> None:
     print(f"{out.name}: {len(cases)} cases, {out.stat().st_size} bytes")
 
 
-__all__ = ["FPS", "Namespace", "f64", "generate", "record", "write"]
+__all__ = ["FPS", "Namespace", "f64", "generate", "record", "resolve", "write"]
