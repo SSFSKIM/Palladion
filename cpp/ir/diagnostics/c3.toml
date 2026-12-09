@@ -2,9 +2,37 @@
 # values of V1, the engine paths of V2 and the SDK kernel's of V3 share this file
 # (merge, never replace). The registry is this directory (C1 FD5, contract Y2).
 
+# -- V3, the SDK kernel: root I1's guarded reads that C3 adds to K1's two (AD3), the
+# base edit the timeline would lose (AD2), and the Manim idioms (AD3, compat/).
+
+[UNFINISHED_LAYOUT_READ]
+severity = "error"
+summary = "A bound of an item placed by a layout container was read as a number while the container is still open, so its layout is not known yet."
+fix = "Read it after the block or call that builds the container ends, when the build measures the finished layout, or pass the read itself where a value is expected."
+
+[UNMATERIALIZED_SPEECH_DURATION]
+severity = "error"
+summary = "A narration's duration was read as a number, but no bound speech asset gives it yet."
+fix = "Materialize the speech so the lock binds its asset, or anchor to the narration's start, end and cues on the timeline instead of reading its length."
+
+[UNMATERIALIZED_EXTERNAL_TEX]
+severity = "error"
+summary = "A size of MathTex(engine=\"tex\") was read as a number while its typeset result is not in the cache."
+fix = "Materialize the external TeX the build lists first, or pass the read itself where a value is expected."
+
+[BASE_EDIT_AFTER_TIMELINE]
+severity = "error"
+summary = "A handle's base state was edited after the timeline took its node, as if the edit happened at that point in time; it would change the object from the first frame instead."
+fix = "Write the change on the timeline where it happens: mob.animate.<method>(...) to tween it, or its instant form."
+
+[MANIM_IDIOM]
+severity = "error"
+summary = "A Manim name was used whose meaning rests on mutable state, per-frame Python or play(); it has no counterpart of that shape."
+fix = "Write the form the message names instead (the C3 coverage table gives every Manim name's counterpart)."
+
 [SCHEMA_MEMBER_UNIMPLEMENTED]
 severity = "error"
-summary = "The package uses a schema member whose evaluation has not landed yet (C3's reads, trackers, state-at-start clips, expression paths, stroke fields, trim, dash, warps, morphs or glyph nodes)."
+summary = "The package uses a schema member whose evaluation has not landed yet (C3's expression paths, stroke scale, stroke joins and caps, baked values and spring tracks that read another node, or glyph nodes no typeset item is bound to)."
 fix = "Use the form trunk evaluates today, or build with the engine milestone the message names."
 
 [EXPR_READ_CYCLE]
@@ -26,6 +54,11 @@ fix = "Declare the glyphs from the structure of the same source and engine the b
 severity = "error"
 summary = "Text the build re-wrapped at its solved width typesets items whose keys differ from its declared glyphs (a hyphen inserted, a ligature split), so its glyph nodes cannot be kept."
 fix = "Give the text an authored width, so it wraps where its glyphs were declared."
+
+[MORPH_ENDPOINT]
+severity = "error"
+summary = "A morph's source or target cannot be its endpoint: it is itself a morph, which has no points of its own to align (its geometry is what the build bakes from two other shapes), or it is drawn in a plane the morph is not drawn in (one on the screen and one on an in-world card, or cards that do not lie in one plane)."
+fix = "Name a shape with points of its own (the shape the other morph ends at, or the one it starts from), and put the morph and its endpoints on the screen together or on cards in one plane."
 
 [LAYOUT_AREAS_INVALID]
 severity = "error"

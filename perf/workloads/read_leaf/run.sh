@@ -10,7 +10,7 @@ bin=build/release/cpp/ir/pld-ir
 mkdir -p "$out"
 PYTHONPATH=python python3 perf/workloads/read_leaf/leaf.py "$out" "$N"
 for v in time read; do "$bin" build "$out/leaf-$v.wire" -o "$out/leaf-$v.pldn" >/dev/null; done
-if [ "$(uname -s)" = Darwin ]; then lock=("$HOME/locks/measure"); else lock=(flock "$HOME/locks/measure"); fi
+lock=(tools/measure)
 load() { if [ -r /proc/loadavg ]; then cut -d' ' -f1-3 /proc/loadavg; else sysctl -n vm.loadavg | tr -d '{}' | xargs; fi; }
 for r in $(seq 1 "$R"); do
   for v in time read; do

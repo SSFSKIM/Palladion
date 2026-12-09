@@ -3,9 +3,11 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <memory>
 
 #include "layout_fixtures.h"
 #include "palladion/daemon/lint/lint.h"
+#include "palladion/eval/resources.h"
 #include "palladion/eval/scene.h"
 
 namespace jobs = palladion::daemon::jobs;
@@ -118,6 +120,25 @@ TEST(LayoutStage, TimeVaryingGapGivesAPosePerChange) {
   const double at9 = e->evaluate(e->grid().frame_start(9)).nodes[c].bounds.min[0];
   const double at10 = e->evaluate(e->grid().frame_start(10)).nodes[c].bounds.min[0];
   EXPECT_NEAR(at10 - at9, 0.05, 1e-5) << "the second square moves by half the gap's step";
+}
+
+// A gap read from a sampled function of time (K1.h): the stage evaluates it with the
+// package's table bound, so it lays out rather than refusing an unbound node.
+TEST(LayoutStage, GapFromASampledFunction) {
+  et::Package p(10);
+  auto bytes = et::sampled_function(0, 1, 1, {0.2, 0.2});
+  const auto table = ev::sampled_table(bytes);
+  ASSERT_TRUE(table);
+  const std::uint32_t r = p.resource(std::move(bytes));
+  const ev::E gap = p.b.sampled(std::make_shared<const ev::SampledTable>(*table), r, p.b.time());
+  const std::uint32_t row = flex(p, 0, et::expr({gap.id}));
+  const std::uint32_t a = p.path(row, et::unit_square()), c = p.path(row, et::unit_square());
+  p.t().root = p.seq({p.frames(14)});
+  ir::Diagnostics d;
+  auto l = build(p, d);
+  ASSERT_TRUE(l) << et::messages(d);
+  ASSERT_EQ(l->of(a).size(), 1u);
+  EXPECT_NEAR(l->of(c)[0]->origin()->x() - l->of(a)[0]->origin()->x(), 2.2, 1e-5);
 }
 
 TEST(LayoutStage, ContainerWithoutSweptInputsMakesOnePose) {

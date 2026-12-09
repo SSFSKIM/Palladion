@@ -22,7 +22,7 @@ import flatbuffers
 import numpy as np
 
 from palladion import ir
-from palladion.expr import Expr, Graph, call_site, lift, runtime_input, trace
+from palladion.expr import Expr, Graph, call_site, lift, runtime_input, sampled_function_bytes, trace
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 
@@ -462,12 +462,7 @@ class _Emitter:
             fb.ParametricCurveAddTMax(b, n.t_range[1])
             return self.path2d(fb.PathSource.ParametricCurve, fb.ParametricCurveEnd(b), n)
         if isinstance(n, N.SampledCurve):
-            vals = n.values.reshape(n.values.shape[0], -1)
-            data = self._flat_resource(fb.SampledFunctionStart, [
-                (fb.SampledFunctionAddDomainMin, n.x_range[0]), (fb.SampledFunctionAddDomainMax, n.x_range[1]),
-                (fb.SampledFunctionAddDims, vals.shape[1]), (fb.SampledFunctionAddValues, vals.reshape(-1))],
-                fb.SampledFunctionEnd)
-            r = self.resource(data)
+            r = self.resource(sampled_function_bytes(n.x_range[0], n.x_range[1], n.values))
             fb.SampledCurveStart(b)
             fb.SampledCurveAddData(b, fb.CreateResourceRef(b, r))
             return self.path2d(fb.PathSource.SampledCurve, fb.SampledCurveEnd(b), n)
@@ -933,4 +928,7 @@ class _Emitter:
                                                     or e.index >= len(self.s._inputs)):
                 raise ValueError(f"{e!r} is not a runtime input declared by this scene "
                                  "(declare it with Scene.runtime_input)")
-        return self.graph.write(b)
+        # A Sampled node's table is a resource of the package (K1.h): the same bytes as an
+        # equal table's, or a SampledCurve's over the same samples, so stored once.
+        tables = {t: self.resource(t.resource_bytes()) for t in self.graph.tables}
+        return self.graph.write(b, tables)

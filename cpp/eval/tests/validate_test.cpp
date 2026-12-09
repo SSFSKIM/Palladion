@@ -8,6 +8,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <tuple>
 #include <set>
 
 #include <flatbuffers/reflection.h>
@@ -315,6 +316,56 @@ TEST(Consumers, AnInvalidGraphIsRefused) {
     const ir::Diagnostic* x = find(d, "PACKAGE_INVALID");
   ASSERT_NE(x, nullptr);
   EXPECT_NE(x->message.find("topological"), std::string::npos) << x->message;
+}
+
+/// A Path2D drawn from a resource, with the stroke style `style` sets.
+void add_path(Pkg& p, std::uint32_t line, const std::function<void(S::Path2DT&)>& style) {
+  S::PathResourceT r;
+  r.data = std::make_unique<S::ResourceRef>(0);
+  S::Path2DT path;
+  path.source.Set(std::move(r));
+  style(path);
+  S::NodeKindUnion k;
+  k.Set(std::move(path));
+  p.node(std::move(k), line);
+}
+
+TEST(StrokeStyle, EveryJoinCapAndMiterLimitOfOneOrMoreIsAccepted) {
+  using J = S::LineJoin;
+  using C = S::LineCap;
+  for (auto [join, cap, limit] : {std::tuple{J::Round, C::Round, 4.0}, {J::Bevel, C::Square, 4.0},
+                                  {J::Miter, C::Butt, 10.0}, {J::Miter, C::Butt, 1.0}, {J::Round, C::Butt, 1e300}}) {
+    Pkg p;
+    p.node(group(), 1);
+    add_path(p, 2, [&](S::Path2DT& x) {
+      x.join = join;
+      x.cap = cap;
+      x.miter_limit = limit;
+    });
+    const ir::Diagnostics d = p.validate();
+    EXPECT_TRUE(d.items().empty()) << int(join) << " " << int(cap) << " " << limit << ": " << d.items()[0].message;
+  }
+}
+
+TEST(StrokeStyle, AMiterLimitBelowOneOrNotFiniteIsInvalid) {
+  const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+  for (auto [limit, shown] :
+       {std::pair{0.5, "0.5"}, {0.9999999, "0.9999999"}, {nan, "nan"}, {inf, "inf"}, {-inf, "-inf"}}) {
+    for (S::LineJoin join : {S::LineJoin::Miter, S::LineJoin::Round}) {  // whatever the join
+      Pkg p;
+      p.node(group(), 1);
+      add_path(p, 7, [&](S::Path2DT& x) {
+        x.join = join;
+        x.miter_limit = limit;
+      });
+      const ir::Diagnostics d = p.validate();
+      ASSERT_EQ(d.items().size(), 1u) << limit;
+      const ir::Diagnostic& x = d.items()[0];
+      EXPECT_EQ(std::string_view(x.code->code), "PACKAGE_INVALID");
+      EXPECT_EQ(x.message, std::string("node 1: a Path2D's miter_limit is ") + shown + "; it must be finite and >= 1");
+      EXPECT_EQ(x.line, 7u);
+    }
+  }
 }
 
 // ---------------------------------------------------------------- V8's layout members (C3 Z6)

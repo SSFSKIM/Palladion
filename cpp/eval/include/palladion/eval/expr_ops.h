@@ -14,6 +14,7 @@
 #include <limits>
 #include <span>
 #include <string_view>
+#include <vector>
 
 #include "palladion/ir/schema.h"
 
@@ -40,7 +41,7 @@ struct Dual {
 /// log 2^-21 absolute + 3 ulp; division and sqrt 3 ulp), extended to every op.
 ///
 /// The operands' propagated errors are also what finds a threshold or pole within
-/// reach of the f32 evaluation. A threshold (floor, ceil, a comparison, abs's sign,
+/// reach of the f32 evaluation. A threshold (floor, ceil, mod, a comparison, abs's sign,
 /// min's and max's choice, a select's branch, atan2's cut) widens the bound by the
 /// jump the other side gives. A pole or a domain edge (division by a denominator
 /// that may reach zero, log, sqrt, pow, asin, acos and tan at theirs, atan2 at the
@@ -55,7 +56,7 @@ struct Err {
 /// An enclosure of every value the f64 evaluator produces over a box of inputs.
 /// `lo`..`hi` holds the non-NaN values; an empty interval (`empty()`) has none.
 /// The marks are conservative: `may_jump` says the function may be discontinuous
-/// over the box (floor, ceil, tan, division, atan2's cut, pow's pole and undecided
+/// over the box (floor, ceil, mod, tan, division, atan2's cut, pow's pole and undecided
 /// comparisons set it; plot breaking and lint's swept bounds read it), and
 /// `may_be_nan` that some point of the box may evaluate to NaN. A Bool is 0 or 1.
 struct Interval {
@@ -85,19 +86,58 @@ struct IntervalDual {
   Interval d;
 };
 
+/// A SampledFunction resource as the Sampled op reads it (C3 B2): `count()` >= 2 uniform
+/// samples of `dims` components over [domain_min, domain_max] (finite, min < max), both
+/// ends included, sample-major, every sample finite (resources.h checks the bytes).
+struct SampledTable {
+  double domain_min = 0, domain_max = 1;
+  std::uint32_t dims = 1;
+  std::vector<double> values;
+  std::uint32_t count() const { return dims ? static_cast<std::uint32_t>(values.size() / dims) : 0; }
+};
+
 /// What a rule reads of its node besides its operands.
 struct OpContext {
   double constant = 0;  // Const's value
   std::uint32_t index = 0;
   /// Decision ops: the side to take, or -1 for the natural one (see Decision).
   int side = -1;
+  /// Sampled: its table (bound by the program from the graph's tables).
+  const SampledTable* table = nullptr;
 };
 
 /// A decision op's natural side at a point, and how near the point is to the
 /// threshold where the side flips (relative: S5's margin). Sides: Abs 1 negates
 /// (natural where the sign bit is set);
 /// Floor 1 = nearbyint(x), 0 = nearbyint(x) - 1; Ceil 0 = nearbyint(x),
-/// 1 = nearbyint(x) + 1; Min and Max 1 = the first operand; Lt, Le, Eq 1 = true.
+/// 1 = nearbyint(x) + 1; Min and Max 1 = the first operand; Lt, Le, Eq 1 = true;
+/// Mod 1 = the value nearer zero, past the nearest multiple of the divisor, 0 = the
+/// value a period from it.
+///
+/// Sampled (C3 B2) is component `index` of its table at its argument x, on the CPU only:
+/// NaN at a NaN or infinite x; the first sample at x <= domain_min and the last at
+/// x >= domain_max (held outside the domain, exact at both ends); otherwise, with
+/// s = (x - min) / (max - min) * (n - 1), i = min(floor(s), n - 2) and f = s - i, the
+/// value v[i] + f * (v[i+1] - v[i]) clamped between v[i] and v[i+1], computed in that
+/// order (Python's constant evaluator runs the same operations). It returns a sample
+/// exactly only at the domain's two ends: at an interior sample's own argument the
+/// rounded s may fall just below it, giving the left segment at f just under 1. The
+/// table's width and its neighbouring samples' differences are finite (resources.h), so
+/// s and the difference are finite, and the clamp keeps the value finite. Its derivative is the slope of segment i, (v[i+1] - v[i]) * (n - 1) /
+/// (max - min), and 0 outside [min, max): right-continuous, except that a knot whose
+/// rounded s falls just below it takes the segment to its left (s is rounded, and i
+/// follows it, so the value and the derivative agree). Its interval is the hull of its
+/// values at the box's ends and every sample whose knot is inside it, NaN possible where
+/// an end is infinite (NaN only for a box of one infinity); its interval derivative also holds both sides of a knot at either end of
+/// the box (a corner, wherever the rounded s puts it); its f32 bound is unbounded (no
+/// GPU evaluator runs it).
+///
+/// Mod's CPU value is fmod(a, b), exact where a and b share a sign; where fmod is nonzero
+/// with b's opposite sign, fmod + b, rounded once (so it can equal b: -1e-20 mod 1 is 1);
+/// a zero result takes b's sign; NaN for b = 0 or an infinite a (expr_ops.cpp). K8's
+/// f32 forms are not exact: they compute b's multiple from floor(a / b), within
+/// ea + k eb + u (2|a| + (3k + 1)|b|) (k a bound on the quotient), one period more near a
+/// multiple, and with no finite bound past a quotient of 2^22 (the row's f32 rule).
 struct Decision {
   int side = 0;
   double margin = 0;
@@ -121,6 +161,7 @@ enum OpFlag : std::uint32_t {
   kMayJump = 1u << 2,     // its interval rule can set may_jump (a discontinuity of its own)
   kLoop = 1u << 3,        // part of the loop construct (LoopIndex, LoopState, Loop, LoopResult)
   kVariadic = 1u << 4,    // operands in ExprNode.args (Loop)
+  kResource = 1u << 5,    // reads a resource the graph binds (Sampled): CPU evaluation only
 };
 
 struct OpRow {

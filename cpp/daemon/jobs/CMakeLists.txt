@@ -13,6 +13,10 @@ pld_test(pld_daemon_build_test SOURCES tests/build_test.cpp tests/layout_test.cp
   pld_curve)
 target_include_directories(pld_daemon_build_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" src)
 
+# A Morph through the build job (C3 V2): K1's bake stage bakes it after layout.
+pld_test(pld_daemon_morph_build_test SOURCES tests/morph_build_test.cpp DEPS pld_daemon_build pld_eval)
+target_include_directories(pld_daemon_morph_build_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
+
 set(_schema "${CMAKE_CURRENT_SOURCE_DIR}/schema/jobs.fbs")
 set(_gen "${CMAKE_CURRENT_BINARY_DIR}/generated")
 add_custom_command(

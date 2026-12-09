@@ -28,6 +28,17 @@ R chain(const R& x, float v, float f) { return {v, tm(f, x.a), tm(f, x.b)}; }
 float pow_value(float a, float b) { return std::pow(a, b); }
 float atan2_value(float y, float x) { return std::atan2(y, x); }
 
+// Mod as the GPU computes it (codegen.cpp's mod_value): the quotient's floor, the
+// remainder from it, the table's sign step; `k` is the quotient of the side taken.
+float mod_value(float a, float b, float& k) {
+  const float q = std::floor(a / b);
+  const float p = std::isinf(b) ? (std::isinf(a) ? std::nanf("") : a) : a - b * q;
+  const bool step = p != 0.0f && ((p < 0.0f) != (b < 0.0f));
+  k = step ? q - 1.0f : q;
+  const float r = step ? p + b : p;
+  return r == 0.0f ? (std::signbit(b) ? -0.0f : 0.0f) : r;
+}
+
 }  // namespace
 
 TapeResult run_tape(std::span<const std::uint32_t> t, float u, float v, std::span<const float> leaves) {
@@ -121,6 +132,12 @@ TapeResult run_tape(std::span<const std::uint32_t> t, float u, float v, std::spa
           } break;
           case ExprOp::Floor: o.v = std::floor(A.v); break;
           case ExprOp::Ceil: o.v = std::ceil(A.v); break;
+          case ExprOp::Mod: {
+            float k = 0;
+            o.v = mod_value(A.v, B.v, k);
+            o.a = A.a - tm(k, B.a);
+            o.b = A.b - tm(k, B.b);
+          } break;
           case ExprOp::Min:
           case ExprOp::Max: {
             const bool first = static_cast<ExprOp>(op) == ExprOp::Min

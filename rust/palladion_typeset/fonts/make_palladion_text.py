@@ -12,8 +12,9 @@ and TeX Live's tftopl and kpsewhich, which read the four TFM files (hashes below
 face's GPOS `kern` lookup is replaced by one PairPos lookup of exactly the kerns of its TFM
 lig/kern program: the first instruction for a pair wins, as in TeX, so a pair TeX
 ligatures is not kerned. Characters are OT1-encoded and mapped to Unicode; the stroke of
-Polish l ('040) has no character of its own and its two kerns are left out. Nothing else
-changes but the names. The output is reproducible (no timestamp is written).
+Polish l ('040) has no character of its own and its two kerns are left out. The middle
+dot (U+00B7) is narrowed to a period's width with its ink centred (centre_middle_dot).
+Nothing else changes but the names. The output is reproducible (no timestamp is written).
 """
 import hashlib
 import os
@@ -23,6 +24,9 @@ import sys
 
 import fontTools.subset  # noqa: F401  (adds prune_lookups to the GPOS table)
 from fontTools.otlLib.builder import PairPosBuilder, buildValue
+from fontTools.pens.boundsPen import BoundsPen
+from fontTools.pens.t2CharStringPen import T2CharStringPen
+from fontTools.pens.transformPen import TransformPen
 from fontTools.ttLib import TTFont
 
 # style: (Latin Modern file, its sha256, TFM, the TFM's sha256 in TeX Live 2026)
@@ -96,6 +100,31 @@ def glyph(font, text):
     return "f_f"
 
 
+# The middle dot's advance, in 1/1000 em, in every style: cmr10's period and the
+# 0.278 em C3 chose for symbols in running text (Latin Modern's is a figure-wide 778-894).
+MIDDLE_DOT_ADVANCE = 278
+
+
+def centre_middle_dot(font):
+    """U+00B7 advances MIDDLE_DOT_ADVANCE with its ink centred in it: the outline moves
+    by a whole number of units, and its charstring is written again (without hints)."""
+    name = font.getBestCmap()[0xB7]
+    glyphs = font.getGlyphSet()
+    bounds = BoundsPen(glyphs)
+    glyphs[name].draw(bounds)
+    x0, _, x1, _ = bounds.bounds
+    dx = round(MIDDLE_DOT_ADVANCE / 2 - (x0 + x1) / 2)
+    cff = font["CFF "].cff
+    top = cff.topDictIndex[0]
+    private = top.Private
+    width = None if MIDDLE_DOT_ADVANCE == private.defaultWidthX else MIDDLE_DOT_ADVANCE - private.nominalWidthX
+    pen = T2CharStringPen(width, glyphs)
+    glyphs[name].draw(TransformPen(pen, (1, 0, 0, 1, dx, 0)))
+    charstrings = top.CharStrings
+    charstrings[name] = pen.getCharString(private, cff.GlobalSubrs)
+    font["hmtx"][name] = (MIDDLE_DOT_ADVANCE, round(x0) + dx)
+
+
 def build(lm_dir, out_dir, style, tsv):
     src, src_sha, tfm_name, tfm_sha = FACES[style]
     path = os.path.join(lm_dir, src)
@@ -124,6 +153,7 @@ def build(lm_dir, out_dir, style, tsv):
             record.Feature.LookupListIndex = [lookups.LookupCount - 1]
             record.Feature.LookupCount = 1
     gpos.prune_lookups()
+    centre_middle_dot(font)
 
     postscript = f"PalladionText-{style}"
     full = f"{FAMILY} {STYLE_NAMES[style]}"
