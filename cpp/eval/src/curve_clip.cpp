@@ -33,10 +33,24 @@ bool f32(double x, double y) {
   return std::abs(x) < kLimit && std::abs(y) < kLimit;
 }
 
-/// The size of a world image from the box's centre past which an end is far: a segment
-/// with both ends far is not drawn (curve_clip.h's domain).
-constexpr double kFar = 1e18;
-bool far(double x, double y) { return !(std::abs(x) <= kFar && std::abs(y) <= kFar); }
+/// How many half extents from the box's centre, on an axis, a world image lies past
+/// which its end is far: a segment that needs cutting with both ends far is not drawn
+/// (curve_clip.h). A cut solved from an end r half extents out is held to about 2^-52 r
+/// units, so the ratio, not the size, sets the bound. A power of two, so r h is exact.
+constexpr double kFarRatio = 0x1p48;
+bool far(double x, double y, const std::array<double, 2>& half) {
+  return !(std::abs(x) <= kFarRatio * half[0] && std::abs(y) <= kFarRatio * half[1]);
+}
+
+/// Past 2^1016 half extents an end is beyond what a cut's parameter holds: solved from the
+/// nearer end, a parameter is about that end's ratio over this one's, which can then fall
+/// into a double's subnormal range, where it loses its bits. Only a box with a half
+/// extent under 2^8 can see such an end (an image is under 2^1024); a segment with one is
+/// not drawn (curve_clip.h).
+constexpr double kExtremeRatio = 0x1p1016;
+bool extreme(double x, double y, const std::array<double, 2>& half) {
+  return !(std::abs(x) <= kExtremeRatio * half[0] && std::abs(y) <= kExtremeRatio * half[1]);
+}
 
 /// Cohen–Sutherland's outcode of a world point: which of the box's four edges it lies
 /// beyond, by exact comparisons (1: x < -half, 2: x > half, 4: y < -half, 8: y > half).
@@ -208,9 +222,11 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
       continue;
     }
     const int c0 = outcode(m.x(x0, y0), m.y(x0, y0), half), c1 = outcode(m.x(x1, y1), m.y(x1, y1), half);
-    if ((c0 & c1) || (far(m.x(x0, y0), m.y(x0, y0)) && far(m.x(x1, y1), m.y(x1, y1)))) {
+    if ((c0 & c1) || (far(m.x(x0, y0), m.y(x0, y0), half) && far(m.x(x1, y1), m.y(x1, y1), half)) ||
+        extreme(m.x(x0, y0), m.y(x0, y0), half) || extreme(m.x(x1, y1), m.y(x1, y1), half)) {
       // Both beyond one edge: nothing of it is in the box. Both ends far: a cut solved
-      // from an end that far is held only to 2^-104 of its size, so it is not placed.
+      // from an end that far is held only to 2^-104 of its size, which can exceed the
+      // bound, so it is not placed. An end extreme: a cut's parameter would lose bits.
       pen = false;
       continue;
     }

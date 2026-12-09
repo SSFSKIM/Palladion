@@ -8,55 +8,104 @@
 // as the overlay draws it). A world half-plane is a local one, so no inverse is
 // taken. Each segment is decided on its ends' world images as the clip computes them
 // (binary64, in the order x' = w0 x + w4 y + w12): both in, it is kept as it is; both
-// beyond one edge, or both far (beyond 1e18 from the box's centre on an axis), nothing
-// of it is drawn. Otherwise the part in the box is found once, Liang–Barsky's way, on
-// the original ends' images held in double-double (each product split exactly by a
-// fused multiply-add): the largest entering and the smallest leaving crossing, each
-// solved from the end nearer its edge and never from an earlier cut, each parameter
-// kept relative to that end, and each cut written as the local ends combined at it,
-// from that end (curve_clip.cpp `span_in_box`, `at`). No step repeats and none is
-// repaired or clamped: a cut is placed to the rounding of its local doubles, and may
-// lie that little outside the box, which no float32 the snapshot writes can show (at
-// the box, 2^8 frames out, the float32 spacing is about 2^-5 of a pixel). An end the
-// decision puts in the box is written as it is. A point float32 cannot hold is not
-// written: its segment is dropped, as the snapshot, which narrows local points to
-// float32, would leave it out. The 2D camera is the content group's transform, so the
-// box follows the view.
+// beyond one edge, both far (beyond 2^48 half extents from the box's centre on an
+// axis), or either extreme (beyond 2^1016 half extents), nothing of it is drawn.
+// Otherwise the part in the box is found once, Liang–Barsky's way, on the original
+// ends' images held in double-double (each product split exactly by a fused
+// multiply-add): the largest entering and the smallest leaving crossing, each solved
+// from the end nearer its edge and never from an earlier cut, each parameter kept
+// relative to that end, and each cut written as the local ends combined at it, from
+// that end (curve_clip.cpp `span_in_box`, `at`). No step repeats and none is repaired
+// or clamped: a cut is placed to the rounding of its local doubles, and may lie that
+// little outside the box, which no float32 the snapshot writes can show (at the box,
+// 2^8 frames out, the float32 spacing is about 2^-5 of a pixel). An end the decision
+// puts in the box is written as it is. A point float32 cannot hold is not written: its
+// segment is dropped, as the snapshot, which narrows local points to float32, would
+// leave it out. The 2D camera is the content group's transform, so the box follows the
+// view.
+//
+// The far and extreme ratios concern a segment that needs cutting, and each segment is
+// decided alone: a path whose bounds lie in the box is returned whole whatever its size
+// (ends 2e18 out in a box 3e18 wide), and a run elsewhere in the polyline changes
+// nothing of what is written for a chord. Far is a ratio to the box, not a size: a cut
+// solved from an end r half extents out is held to about 2^-52 r units: measured with no
+// far rule, the bounds below hold for a nearer end to 2^49 half extents and fail from
+// 2^50, at every frame size (V7 M2's report), so 2^48 keeps a margin. Extreme keeps a
+// cut's parameter, which from the nearer end can be as small as the ratio's inverse,
+// out of the subnormal range that eats its bits; no box whose half extents are 2^8 or
+// more, the default composition's included, can see an end that far, since no image
+// exceeds 2^1024.
 //
 // A unit, on world axis k at local point (x, y): the spacing of doubles at
 // max(|x|, |y|) times |w_k| + |w_(4+k)|, plus the spacing of doubles at
 // |w_k x| + |w_(4+k) y| + |w_(12+k)| (the local doubles' spacing through the matrix, and
 // the image's own rounding).
 //
-// Bounds, for every input (any doubles, infinities and NaN included), every written
-// point at its own (x, y): it is finite in float32; its exact image lies outside the box
-// by at most 1 unit on each axis, and off the exact chord's line by at most 2 units
-// (each axis's unit, summed); a cut lies within 1 unit of the edge the exact chord
-// crosses there, along that edge's axis (along the chord a grazing crossing is
-// ill-conditioned). Measured over ends from the box out to the largest double, the
-// worst is half a unit outside (curve_clip_test.cpp, the property
-// `outside_by_farther_end`). A chord with both ends within 1e18 that lies wholly
-// outside the box by more than the bound writes nothing; one that grazes the box within
-// it (with an end farther out, within the double-double rounding of that end's image)
-// writes the part its double-double images put in the box, which may be a short piece
-// or nothing, and what it writes holds the bounds above.
+// Bounds, of a path the clip builds, for every well-formed path (verbs and points that
+// agree, a complete polyline as the evaluator hands it; any doubles, infinities and NaN
+// included), at every frame size, every written point at its own (x, y): it is finite
+// in float32; its exact image lies outside the box by at most 1 unit on each axis, and
+// off the exact chord's line by at most 2 units (each axis's unit, summed); a cut lies
+// within 1 unit of the edge the exact chord crosses there, along that edge's axis
+// (along the chord a grazing crossing is ill-conditioned); the written piece runs in
+// the segment's direction, or is shorter than a unit (both cuts rounded onto about one
+// point). Measured: the worst is about 0.6 units outside, at four frame sizes from half
+// extents of 1e-16 to 3e18 and ends out to the largest double (curve_clip_test.cpp,
+// the properties `by_frame_size` and `outside_by_farther_end`). A chord with neither
+// end far that lies wholly outside the box by more than the bound writes nothing; one
+// that grazes the box within it, or with a far end within the double-double rounding of
+// that end's image (2^-54 r units), writes the part its double-double images put in
+// the box, which may be a short piece or nothing, and what it writes holds the bounds
+// above.
 //
-// Domain: a segment is drawn when at least one end's world image lies within 1e18 of
-// the box's centre on both axes, both ends and their images are finite doubles, its
-// local ends differ by less than a double holds, and every point it would write is one
-// float32 holds; any other segment is not drawn. A pole's bridge, sampled across
-// it, has both ends far and is not drawn; so is a straight line sampled only at two
-// ends both beyond 1e18 (y = 1e20 x at x = -1 and 1): what such a plot shows comes from
-// its samples within 1e18. Nothing in view is dropped, where the local doubles can say
-// so: while the unit at the box lies under the box's margin over the frame (about
-// 1,020 units), the part of the exact chord in the box, less 5 units and twice the
-// rounding of its ends' images (where the decision, taken on those images, can put the
-// chord) on every side, lies within what is written, in the segment's own direction;
-// with both ends within 1e18 that rounding stays under the margin too, so the part in
-// the frame is covered exactly. Where the unit at the box exceeds the margin (a node
-// whose local origin lies so far off that its doubles are coarser than the margin, as
-// at 2^65), no point that a clip can write in local units lies between the frame and
-// the box's edge, and the frame's part may not be covered.
+// A path the clip returns whole (its bounds' corners, through the matrix, in the box
+// and held by float32; an incomplete one; one with a verb other than MoveTo and LineTo)
+// is the caller's own object, its points as given, unread: the bounds skip a point that
+// is not finite, so such a point between in-box points comes back as it was given
+// (AReturnedPathIsTheCallersOwnANaNIncluded). The snapshot's writer leaves out a segment
+// touching a point float32 does not hold (frame_snapshot.cpp `geometry()`;
+// TheSnapshotLeavesOutASegmentFloat32CannotHold), and no producer writes such a point
+// to the clip today: a ParametricCurve's sampling and a SampledCurve's resource are
+// written through scene.cpp's PolylineWriter, which drops a point that is not finite
+// (scene_test.cpp ASampledCurveEvaluatesFromItsResource,
+// PlotsReachTheClipWithFinitePointsOnly); a WarpClip is refused at validation on this
+// branch; a morph is never clipped. A returned path's finite points are held by
+// float32 and lie within the bound of the box.
+//
+// Domain: a segment is drawn when neither end is extreme, at least one end is not far,
+// both ends and their images are finite doubles, its local ends differ by less than a
+// double holds, and every point it would write is one float32 holds; any other segment
+// is not drawn. A pole's bridge, sampled across it, has both ends far and is not drawn;
+// so is a straight line sampled only at two ends both far (y = 1e20 x at x = -1 and 1,
+// at the default frame): what such a plot shows comes from its samples within the far
+// ratio. Nothing in view is dropped, where the decision and the local doubles can say
+// so: of a segment drawn, the part of the exact chord in the box, less 5 units (at the box) and twice the
+// rounding of its ends' images (the spacing of doubles at the sum of each image's
+// terms, |w_k x| + |w_(4+k) y| + |w_(12+k)|, where the decision, taken on those
+// images, can put the chord) on every side, lies within what is written, in the
+// segment's own direction, while the unit at the box lies under the box's margin over
+// the frame. So the frame's part is covered where, on each axis, 5 units and twice
+// that rounding fit between the frame and the box; otherwise the decision is taken on
+// images that may put the chord elsewhere, and nothing is promised. The size of an
+// image does not bound the rounding of the terms that made it: ends 1.5 * 2^64 out
+// under x' = (1 + 2^-52) x - y + 2048 image exactly to 2^-40 and in binary64 to 2048,
+// and nothing is written (ImagesRoundedPastTheMarginPromiseNoCoverage). Where the unit
+// at the box exceeds the margin (a node whose local origin lies so far off that its
+// doubles are coarser than the margin, as at 2^65), no point that a clip can write in
+// local units lies between the frame and the box's edge, and the frame's part may not
+// be covered (LocalDoublesCoarserThanTheMarginCannotCoverTheFrame).
+//
+// As displayed: the snapshot narrows a path's local points and its transform to
+// float32, so the frame's part is covered on screen where float32's rounding of a cut's
+// terms through the matrix (about 2^-24 of |w_k x| + |w_(4+k) y| + |w_(12+k)|) is also
+// under the box's margin over the frame: terms up to about 3e10 world units at the
+// default frame (a local origin 1e10 off at a scale of 1). Beyond that a clipped chord
+// can lose what float32 happened to hold unclipped: under a translation of -2^40, the
+// chord from local 2^40 to 2^40 + 2^20 reaches world 2^20 unclipped, and clipped at
+// 2^40 + 1820 it narrows back to 2^40, both ends at the origin
+// (WhatFloat32HoldsOfALocalCoordinateLimitsCoverage). These limits close when the
+// snapshot's writer takes points through the transform in binary64 and the clip moves
+// into frame space.
 //
 // What the clip reads is the node's world matrix, the polyline as displayed (the cached
 // sampling, or its warp at this time) with its local bounds, and the half extents (from
