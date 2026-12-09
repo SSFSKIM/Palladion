@@ -51,8 +51,8 @@ The rule, fixed with its seed before any scene was run:
               as not run if the clock stops it again. A scene that only waits is
               stopped the same way, and the clock cannot tell the two apart, so the
               processor time each such scene had used is kept beside the count, with
-              how many of them stand before the last scene of the set: a scene not
-              run has no verdict, and had those run the set could be another. The
+              how many of them could have changed the set (they stand before its
+              last scene, or the set is short): a scene not run has no verdict. The
               set is the first sixteen accepted in the walk's order, whenever each
               was run, so what else the machine was doing does not decide it unless
               that count is above zero. A walk still depends on its host's speed:
@@ -167,29 +167,37 @@ def produced(path: Path) -> bool:
     return path.is_file() and not path.is_symlink()
 
 
-def processor_seconds(group: int) -> float:
-    """Processor time used so far by the live processes of a process group."""
-    total = 0.0
-    for line in subprocess.run(["ps", "-A", "-o", "pgid=,time="], capture_output=True, text=True).stdout.splitlines():
-        pgid, _, spent = line.strip().partition(" ")
-        if pgid.strip() == str(group):
-            days, _, clock = spent.strip().rpartition("-")
+def processor_seconds(group: int) -> tuple[float, float]:
+    """Processor time used so far by the live processes of a process group: (its leader's,
+    the others')."""
+    leader = others = 0.0
+    listing = subprocess.run(["ps", "-A", "-o", "pid=,pgid=,time="], capture_output=True, text=True).stdout
+    for line in listing.splitlines():
+        fields = line.split()
+        if len(fields) == 3 and fields[1] == str(group):
+            days, _, clock = fields[2].rpartition("-")
             parts = [float(x) for x in clock.split(":")]
-            total += float(days or 0) * 86400 + sum(x * 60 ** i for i, x in enumerate(reversed(parts)))
-    return total
+            spent = float(days or 0) * 86400 + sum(x * 60 ** i for i, x in enumerate(reversed(parts)))
+            if fields[0] == str(group):
+                leader += spent
+            else:
+                others += spent
+    return leader, others
 
 
 def attend(cmd, env, cwd, log, budget) -> tuple[str | None, int]:
     """Runs `cmd` in a process group of its own, inside what is left of `budget`: seconds
     of processor time, and a deadline on the monotonic clock. Returns (why it was stopped
-    or refused, its exit code), and takes what it used off the budget. The tail of its
-    stderr is left in `log`.
+    or refused, its exit code), and takes what it used off the budget. Its stderr is
+    left in `log`.
 
     The processor time that judges is the kernel's account of the run when it is reaped:
     the run's own and that of every helper it waited for, and nothing of this driver's.
     While it runs, the live processes of its group are looked at every `PROBE` seconds;
-    that count misses a helper that has exited, so the account at the end decides again.
-    Processor time past the bound comes first: a run past both bounds was judged."""
+    that count misses a helper that has exited, so the account at the end decides again,
+    with what the helpers still running at the last look had used (a stopped run never
+    reaps those). Processor time past the bound comes first: a run past both bounds was
+    judged. A run that ends by itself keeps its verdict whatever the clock says."""
     if budget["processor"] <= 0:
         return "time bound", -1
     if time.monotonic() > budget["deadline"]:
@@ -197,14 +205,15 @@ def attend(cmd, env, cwd, log, budget) -> tuple[str | None, int]:
     with open(log, "wb") as err:
         child = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=err, cwd=str(cwd),
                                  start_new_session=True)
-    late, looked = None, time.monotonic()
+    late, looked, helpers = None, time.monotonic(), 0.0
     while True:
         pid, status, used = os.wait4(child.pid, os.WNOHANG)
         if pid:
             break
         if time.monotonic() - looked >= PROBE:
             looked = time.monotonic()
-            if processor_seconds(child.pid) > budget["processor"]:
+            own, helpers = processor_seconds(child.pid)
+            if own + helpers > budget["processor"]:
                 late = "time bound"
             elif looked > budget["deadline"]:
                 late = BUSY
@@ -217,15 +226,10 @@ def attend(cmd, env, cwd, log, budget) -> tuple[str | None, int]:
         pass
     if late:
         _, status, used = os.wait4(child.pid, 0)
+        if os.WIFEXITED(status):  # it ended by itself while it was being looked at: a verdict
+            late = None
     child.returncode = os.waitstatus_to_exitcode(status)
-    budget["processor"] -= used.ru_utime + used.ru_stime
-    with open(log, "rb+") as f:  # keep the tail only
-        size = f.seek(0, os.SEEK_END)
-        f.seek(max(0, size - 20000))
-        tail = f.read()
-        f.seek(0)
-        f.write(tail)
-        f.truncate()
+    budget["processor"] -= used.ru_utime + used.ru_stime + (helpers if late else 0.0)
     if budget["processor"] < 0:
         late = "time bound"
     return late, child.returncode
@@ -248,9 +252,10 @@ def run(mode, scratch, box, work, media, module, cls, out, budget, log, request=
         req.write_text(json.dumps(request))
         cmd.append(str(req))
     late, code = attend(cmd, env, box, log, budget)
+    r = subprocess.CompletedProcess(cmd, code, "", log.read_text(errors="replace"))
+    log.write_text(r.stderr[-20000:])  # a failure is told apart on all of it; the tail is kept
     if late:
         return late
-    r = subprocess.CompletedProcess(cmd, code, "", log.read_text(errors="replace"))
     if r.returncode != 0:
         last = [line for line in r.stderr.strip().splitlines() if line.strip()][-1:] or [""]
         name = last[0].split(":")[0].strip().split(".")[-1]
@@ -567,13 +572,13 @@ def walk(candidates, judge, note) -> dict:
     accepted.sort(key=lambda a: a[0])
     tally["accepted after the sixteenth in the walk's order, left out"] += max(0, len(accepted) - ACCEPT)
     chosen = accepted[:ACCEPT]
-    # A scene not run has no verdict. Where it stands before the last scene of the set (anywhere,
-    # if the set is short), the set could have been another had the machine been free.
+    # A scene not run has no verdict. One that stands before the last scene of the set, or any
+    # when the set is short, could have changed the set had the machine been free.
     last = chosen[-1][0] if len(chosen) == ACCEPT else float("inf")
     return {"tally": tally, "scenes": [entry for _, entry in chosen], "raster": confirmed, "missed": missed,
             "whole": whole, "loads": loads, "progress": progress(),
             "not run": {"processor": [x for _, x in idle],
-                        "before the last of the set": sum(1 for place, _ in idle if place < last)}}
+                        "that could change the set": sum(1 for place, _ in idle if place < last)}}
 
 
 def span(values) -> str:
@@ -631,7 +636,7 @@ def main() -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(registration, indent=1, sort_keys=True) + "\n")
     state.write_text(json.dumps({**result["progress"], "accepted": len(accepted),
-                                 "not run, before the last of the set": not_run["before the last of the set"]}))
+                                 "not run, that could change the set": not_run["that could change the set"]}))
     quiet = ("candidates run", "videos with no candidate", "of them, scenes rasterised at every frame")
     print("accepted", len(accepted), "of", tally["candidates run"], "candidates run;",
           "videos with no candidate", tally["videos with no candidate"])
@@ -650,8 +655,8 @@ def main() -> None:
         print("load average when a scene was set aside:", len(result["loads"]), "times;", span(result["loads"]))
     if not_run["processor"]:
         print("scenes the clock stopped twice:", len(not_run["processor"]), "; processor seconds each had used:",
-              span(not_run["processor"]), "; standing before the last scene of the set in the walk's order:",
-              not_run["before the last of the set"], "(had these run, the set could be another)")
+              span(not_run["processor"]), "; of them, scenes that could have changed the set (they stand",
+              "before its last scene in the walk's order, or the set is short):", not_run["that could change the set"])
     if len(accepted) < ACCEPT:
         print("STOPPED SHORT of", ACCEPT, "accepted")
     print("anything under the reference set newer than the batch's start:", "YES, STOP" if newer else "nothing")

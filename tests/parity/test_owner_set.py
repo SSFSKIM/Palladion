@@ -136,10 +136,10 @@ def test_a_run_inside_both_bounds_is_charged_what_it_used(tmp_path, monkeypatch)
     assert (late, code) == (None, 0) and 0.3 <= 30.0 - budget["processor"] < 5.0
 
 
-def test_an_exit_code_and_the_tail_of_stderr_are_kept(tmp_path, monkeypatch):
-    late, code, _ = attend(tmp_path, "import sys; sys.stderr.write('x' * 30000 + 'boom'); sys.exit(3)", 30.0, 30.0, monkeypatch)
+def test_an_exit_code_and_stderr_are_kept(tmp_path, monkeypatch):
+    late, code, _ = attend(tmp_path, "import sys; sys.stderr.write('first' + 'x' * 30000 + 'boom'); sys.exit(3)", 30.0, 30.0, monkeypatch)
     text = (tmp_path / "log").read_text()
-    assert (late, code) == (None, 3) and text.endswith("boom") and len(text) == 20000
+    assert (late, code) == (None, 3) and text.startswith("first") and text.endswith("boom")
 
 
 def test_processor_time_past_the_bound_is_the_time_bound(tmp_path, monkeypatch):
@@ -158,6 +158,41 @@ def test_processor_time_of_a_helper_that_has_exited_counts(tmp_path, monkeypatch
     code = "import subprocess, sys; subprocess.run([sys.executable, '-c', %r])" % (SPIN % 0.8)
     late, _, _ = attend(tmp_path, code, 0.4, 30.0, monkeypatch, probe=60)
     assert late == "time bound"
+
+
+def test_a_stopped_run_is_charged_its_reaped_helpers_and_the_ones_still_running(tmp_path, monkeypatch):
+    """A run the clock stops has reaped some helpers (the kernel's account holds those)
+    and left others running (the last look holds those): together they can be past the
+    processor bound when neither is."""
+    monkeypatch.setattr(owner_set, "processor_seconds", lambda group: (0.0, 0.9))
+    code = "import subprocess, sys, time; subprocess.run([sys.executable, '-c', %r]); time.sleep(30)" % (SPIN % 0.3)
+    late, _, budget = attend(tmp_path, code, 1.0, 3.0, monkeypatch)
+    assert late == "time bound" and budget["processor"] < 0
+
+
+def test_a_run_that_ends_while_it_is_looked_at_keeps_its_verdict(tmp_path, monkeypatch):
+    def slow_look(group):  # the run ends during the look, after the deadline
+        time.sleep(1.0)
+        return 0.0, 0.0
+
+    monkeypatch.setattr(owner_set, "processor_seconds", slow_look)
+    late, code, _ = attend(tmp_path, "import time; time.sleep(0.6)", 30.0, 0.3, monkeypatch, probe=0.4)
+    assert (late, code) == (None, 0)
+
+
+def test_the_live_count_tells_the_leader_from_its_helpers(tmp_path):
+    import os
+    import subprocess
+
+    code = "import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', %r]); time.sleep(30)" % (SPIN % 30)
+    child = subprocess.Popen([PY, "-c", code], start_new_session=True)
+    try:
+        time.sleep(2.5)
+        own, helpers = owner_set.processor_seconds(child.pid)
+        assert own < 1.0 < helpers
+    finally:
+        os.killpg(child.pid, 9)
+        child.wait()
 
 
 def test_a_run_is_not_started_once_a_bound_is_spent(tmp_path, monkeypatch):
@@ -212,7 +247,7 @@ def test_a_scene_the_clock_stops_twice_is_counted_as_not_run(monkeypatch):
     result, places, _ = walked({1: [STARVED, STARVED], 5: [STARVED, STARVED]}, 30, monkeypatch, accept=3)
     assert places == [0, 2, 3]
     assert result["tally"]["not run: machine busy"] == 1  # the walk stopped before the place 5
-    assert result["not run"] == {"processor": [0.25], "before the last of the set": 1}
+    assert result["not run"] == {"processor": [0.25], "that could change the set": 1}
 
 
 def test_progress_is_noted_when_a_scene_is_set_aside(monkeypatch):
