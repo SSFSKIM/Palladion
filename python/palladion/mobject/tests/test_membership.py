@@ -101,39 +101,83 @@ def test_the_scene_follows_families_changed_after_add() -> None:
     assert keys(s.root) == ["a", "c"] and b.node.parent is None
 
 
-def test_a_spring_of_several_nodes_is_not_available_yet() -> None:
+@pytest.fixture
+def pld_ir() -> str:
+    """`pld-ir`, whose evaluation the spring tests read: PALLADION_PLD_IR, else this
+    checkout's release build; without one they skip, unless PALLADION_REQUIRE_PLD_IR=1."""
+    import os
+    from pathlib import Path
+
+    exe = os.environ.get("PALLADION_PLD_IR") or str(Path(__file__).resolve().parents[4] / "build" / "release" / "cpp"
+                                                    / "ir" / "pld-ir")
+    if not os.path.isfile(exe):
+        if os.environ.get("PALLADION_REQUIRE_PLD_IR") == "1":
+            pytest.fail("PALLADION_REQUIRE_PLD_IR=1 and no pld-ir: build it or set PALLADION_PLD_IR")
+        pytest.skip("no pld-ir (build the release preset, or set PALLADION_PLD_IR)")
+    return exe
+
+
+def sprung_together(pld_ir: str, s: Scene, tmp_path, members: list[str]) -> None:
+    """Builds and evaluates `s` and asserts that each node keyed in `members` has a writer
+    of its translation and that their evaluated displacements from the start are equal
+    at every frame: one shared displacement (V5's `SpringTo` of a family)."""
+    import json
+    import subprocess
+
+    from palladion.animation.tests.golden import Evaluated
+    from palladion.ir import schema_fb as fb
+
+    ev = Evaluated(pld_ir, s, tmp_path)
+    comp = json.loads(subprocess.run([pld_ir, "dump", str(ev.package)], capture_output=True, text=True,
+                                     check=True).stdout)["composition"]
+    keyed = {n.get("key"): i for i, n in enumerate(comp["nodes"])}
+    written = {(t["node"], t["property"]) for t in comp["tracks"]}
+    for k in members:
+        assert (keyed[k], fb.PropertyId.Translation) in written, f"{k}: no writer of its translation"
+    moves = [np.array([ev.prop(k, "translation", f) for f in range(len(ev.frames))]) for k in members]
+    moves = [m - m[0] for m in moves]
+    assert np.abs(moves[0]).max() > 0.1, "the spring moves them"
+    for k, m in zip(members[1:], moves[1:], strict=True):
+        np.testing.assert_allclose(m, moves[0], rtol=0, atol=1e-12, err_msg=k)
+
+
+def test_a_spring_of_several_nodes_moves_them_by_one_displacement(pld_ir, tmp_path) -> None:
+    """V5 builds it (`animation/spring.py`; its evidence against a single node's spring
+    is `animation/tests/test_spring.py`): a collection, and a handle whose members have
+    nodes of their own, move every member node by the same displacement."""
     from palladion.timeline import Sequential
 
-    def compiled(m):
+    def compiled(m, members, name):
         s = Scene()
         s.add(m)
         s.timeline = Sequential(SpringTo(m, (1, 0), stiffness=100, damping=20))  # written: no family walk
-        s.to_wire()
+        (tmp_path / name).mkdir()
+        sprung_together(pld_ir, s, tmp_path / name, members)
 
-    with pytest.raises(NotImplementedError, match="VGroup.*is not available yet"):
-        compiled(VGroup(tri("a"), tri("b")))
-    a, b = tri("a"), tri("b")
+    compiled(VGroup(tri("a"), tri("b").shift(2 * RIGHT)), ["a", "b"], "group")
+    a, b = tri("a"), tri("b").shift(2 * RIGHT)
     a.add(b)
-    with pytest.raises(NotImplementedError, match="not available yet"):
-        compiled(a)
-    compiled(InWorld(tri(), tri()))  # an owner is one node
+    compiled(a, ["a", "b"], "handle")
+    s = Scene()
+    s.add(w := InWorld(tri(), tri()))
+    s.timeline = Sequential(SpringTo(w, (1, 0), stiffness=100, damping=20))
+    s.to_wire()  # an owner is one node
     with pytest.raises(TypeError, match="Mobject\\(node\\)"):
         SpringTo(a.node, (1, 0), stiffness=100, damping=20)
 
 
-def test_a_spring_is_checked_again_when_the_family_has_grown() -> None:
+def test_a_spring_is_checked_again_when_the_family_has_grown(pld_ir, tmp_path) -> None:
     from palladion.timeline import Sequential
 
     from palladion.ir.diagnostics import DiagnosticError
 
-    a, b = tri("a"), tri("b")
+    a, b = tri("a"), tri("b").shift(2 * RIGHT)
     s = Scene()
     s.add(a, b)
     spring = SpringTo(a, (1, 0), stiffness=100, damping=20)
-    a.add(b)  # live: the spring would now leave b behind
+    a.add(b)  # live: the spring moves b with a, by one displacement
     s.timeline = Sequential(spring)
-    with pytest.raises(NotImplementedError, match="not available yet"):
-        s.to_wire()
+    sprung_together(pld_ir, s, tmp_path, ["a", "b"])
     # once the timeline has the family, a change of its members is refused at its line
     with pytest.raises(DiagnosticError, match=r"BASE_EDIT_AFTER_TIMELINE.*FadeIn\(x\)"):
         a.add(tri("c"))
