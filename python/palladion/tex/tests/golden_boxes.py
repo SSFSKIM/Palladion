@@ -14,7 +14,8 @@ The provider answers what the stand-ins were: an equation of one string is one i
 its measured box (a matrix's bracket is recorded by what makes its source); of several strings, one item per part, laid left to right `GAP` apart
 with their centres on one line (the generator's layout); a text, its measured box; a
 number's source (one brace group per character), each character Manim's box, as M2's
-number goldens give them.
+number goldens give them. A text's structure, once its letters are declared (a
+background behind them), is one item of its measured box.
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ import palladion.tex as TX
 from palladion.mobject import Group, Mobject, Typeset
 from palladion.mobject.typeset import MeasureProvider
 from palladion.tex.mathtex import EM_PER_FONT_SIZE as MATH_EM
-from palladion.tex.parts import TexGlyph, TexSelection
+from palladion.glyphs.parts import GlyphSelection, TypesetGlyph
 from palladion.tex.source import Source
 from palladion.tex.structure import Item, Structure, SyntaxNode
 from palladion.text import Text
@@ -118,8 +119,10 @@ class GoldenBoxes(MeasureProvider):
         self.chars = {c: np.asarray(wh) / unit for c, wh in case.get("chars", {}).items()}
 
     def structure(self, request) -> Structure:
-        if request.kind != "math":
-            raise NotImplementedError(f"no structure of a {request.kind} request")
+        if request.kind == "text":
+            ink = self.ink_box(request)
+            return Structure((Item(source=(0, len(request.source.encode())), node=None, ink=ink,
+                                   origin=(ink[0], 0.0)),))
         if request.source in self.math:
             return self.math[request.source]
         spans = _groups(request.source)
@@ -159,7 +162,7 @@ class Namespace:
 
 
 def is_label(m) -> bool:
-    return isinstance(m, (Typeset, TexSelection))
+    return isinstance(m, (Typeset, GlyphSelection))
 
 
 def is_group(m) -> bool:
@@ -167,7 +170,7 @@ def is_group(m) -> bool:
 
 
 def _own(m) -> bool:
-    return is_label(m) or isinstance(m, TexGlyph)
+    return is_label(m) or isinstance(m, TypesetGlyph)
 
 
 def attached(label) -> list:

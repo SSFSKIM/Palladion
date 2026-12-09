@@ -91,17 +91,28 @@ def test_an_authors_explicit_key_is_passed_once_and_wins() -> None:
     assert MobjectTable([[Square()]]).add_highlighted_cell((1, 1), key="h").submobjects[0].key == "h"
 
 
+def _whole(text: str):
+    """A typeset whose ink is one node, as no SDK class is since `Text`'s letters are members."""
+    from palladion.core import Text as CoreText
+    from palladion.core import TextStyle
+    from palladion.mobject import Typeset
+
+    return Typeset(CoreText(text, style=TextStyle(font_size=48 / 72)))
+
+
 def test_add_background_to_entries_refused_by_one_entry_leaves_every_entry_as_it_was() -> None:
     """The kernel's refusal of one entry is raised unchanged, and the entries before it
-    lose the rectangle they were given: no member, no `background_rectangle`."""
-    t = MobjectTable([[Square(), Text("b")]])
+    lose the rectangle they were given: no member, no `background_rectangle`. The entry
+    refused is a typeset whose ink is one node (`_whole`: the kernel refuses a background
+    behind it, `Typeset.add_background_rectangle`)."""
+    t = MobjectTable([[Square(), _whole("b")]])
     a, b = t.get_entries()
     before = [list(e._submobjects) for e in (a, b)]
     with pytest.raises(NotImplementedError, match="add_background_rectangle"):
         t.add_background_to_entries()
     assert [list(e._submobjects) for e in (a, b)] == before
     assert not hasattr(a, "background_rectangle") and not hasattr(b, "background_rectangle")
-    kept = MobjectTable([[Square(), Text("b")]])
+    kept = MobjectTable([[Square(), _whole("b")]])
     first = kept.get_entries()[0]
     rect = first.add_background_rectangle().background_rectangle
     with pytest.raises(NotImplementedError):
