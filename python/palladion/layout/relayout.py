@@ -49,7 +49,7 @@ from palladion.core.nodes import layout_members
 from palladion.mobject import manim_math as mm
 from palladion.mobject.handle import Mobject
 from palladion.mobject.handle import family_nodes
-from palladion.mobject.membership import held, owner_of
+from palladion.mobject.membership import held, members_now, owner_of
 
 from . import members as _members
 from . import reach as _reach
@@ -154,12 +154,21 @@ def _several(m) -> bool:
 
 def _one_object(m):
     """The first collection that is one object (its class sets `ONE_OBJECT`) and has no node
-    of its own, among `m` and the members of the collections with no node it holds."""
-    if not isinstance(m, Mobject) or m.node is not None:
-        return None
-    if getattr(type(m), "ONE_OBJECT", False):
-        return m
-    return next((o for c in m.submobjects if (o := _one_object(c)) is not None), None)
+    of its own that `m` puts in a container, walking as the membership does: through a
+    handle with no node and one that does not own its members, stopping at an owner. Reads
+    the members as declared now (`members_now`), so it resolves nothing; iterative, so any
+    depth of plain groups passes."""
+    stack, seen = [m], set()
+    while stack:
+        h = stack.pop()
+        if not isinstance(h, Mobject) or id(h) in seen:
+            continue
+        seen.add(id(h))
+        if h.node is None and getattr(type(h), "ONE_OBJECT", False):
+            return h
+        if h.node is None or not h._owns_members():
+            stack.extend(reversed(members_now(h)))
+    return None
 
 
 def check_one_object(container, call: str, x) -> None:

@@ -49,3 +49,34 @@ def test_a_plain_collection_gives_its_members_as_items() -> None:
     a, b = rect(), rect()
     row = Flex(VGroup(a, b), key="row")
     assert a.node.parent is row.node and b.node.parent is row.node
+
+
+def test_every_other_way_into_the_flow_is_refused_and_changes_nothing() -> None:
+    a = rect()
+    row = Flex(a, key="row")
+    for edit in (lambda: setattr(row, "submobjects", [Table(rect(), rect())]),
+                 lambda: row.replace_submobject(0, Table(rect(), rect()))):
+        with pytest.raises(TypeError, match="is one object made of pieces"):
+            edit()
+        assert row.submobjects == [a] and a.node.parent is row.node and len(row.node.children) == 1
+    group = VGroup(rect())
+    held_row = Flex(group, key="held")
+    with pytest.raises(TypeError, match="is one object made of pieces"):
+        group.add(Table(rect(), rect()))  # the group is held live: its edit settles the row
+    assert len(held_row.node.children) == 1
+
+
+def test_a_handle_that_does_not_own_its_members_is_walked_through() -> None:
+    path = rect()
+    path.add(Table(rect(), rect()))
+    with pytest.raises(TypeError, match="is one object made of pieces"):
+        Grid(path, columns=2)
+
+
+def test_deeply_nested_plain_groups_still_give_their_members() -> None:
+    a = rect()
+    g = a
+    for _ in range(500):
+        g = VGroup(g)
+    Flex(g, key="deep")
+    assert a.node.parent is not None and a.node.parent.TABLE == "FlexContainer"

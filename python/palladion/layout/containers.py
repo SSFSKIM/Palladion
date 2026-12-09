@@ -90,7 +90,7 @@ from palladion.mobject import guards
 from palladion.mobject import manim_math as mm
 from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import Mobject, _guard_edit
-from palladion.mobject.membership import held, owner_of
+from palladion.mobject.membership import held, members_now, owner_of
 from palladion.mobject.owner import LayoutOwner
 from palladion.rate import linear
 
@@ -153,6 +153,15 @@ class _Container(LayoutOwner):
         if b is None:  # out of the flow, or inside a container that is
             raise measure.out_of_flow(node, subject)
         return b
+
+    def _members_moving(self, entering: list, leaving: list):
+        """Before a settlement links nodes under this container, however its members
+        changed (a family method, `submobjects` assigned, a held group edited): refuses a
+        collection that is one object among them, so nothing changes (`relayout.check_one_object`)."""
+        if entering:
+            for m in members_now(self):
+                _relayout.check_one_object(self, f"{_members.var(self)}'s members", m)
+        return super()._members_moving(entering, leaving)
 
     def _member_read(self, member: Mobject) -> None:
         """Before a read evaluates `member`'s own geometry (V3's hook, asked up the chain):
