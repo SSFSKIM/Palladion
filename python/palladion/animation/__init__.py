@@ -9,6 +9,7 @@ from .indication import (Blink, Circumscribe, Flash, FocusOn, Indicate, ShowPass
                          ShowPassingFlashWithThinningStrokeWidth, Wiggle)
 from .rotation import Rotate, Rotating
 from .specialized import Broadcast
+from .speedmodifier import ChangeSpeed
 from .spring import SpringTo
 from .transform import CyclicReplace, FadeToColor, ScaleInPlace, ShrinkToCenter, Swap
 
@@ -19,3 +20,4 @@ __all__ = ["FadeIn", "FadeOut", "SpringTo", "Rotate", "Rotating", "Create",
            "ShowSubmobjectsOneByOne",
            "FocusOn", "Indicate", "Flash", "ShowPassingFlash", "ShowPassingFlashWithThinningStrokeWidth", "Wiggle",
            "Circumscribe", "Blink", "Broadcast"]
+__all__ += ["ChangeSpeed"]

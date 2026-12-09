@@ -29,3 +29,12 @@ SAMPLES.update({name: _one for name in ("Uncreate", "DrawBorderThenFill", "Write
 SAMPLES.update({name: _one for name in ("FocusOn", "Indicate", "Flash", "ShowPassingFlash",
                                          "ShowPassingFlashWithThinningStrokeWidth", "Wiggle", "Circumscribe", "Blink",
                                          "Broadcast")})
+
+
+def _change_speed(cls):
+    from palladion.animation import Rotate
+
+    return cls(Rotate(_path()), {0.5: 0.5})
+
+
+SAMPLES["ChangeSpeed"] = _change_speed

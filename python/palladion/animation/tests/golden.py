@@ -58,9 +58,15 @@ def decode(v) -> np.ndarray:
 
 class Namespace:
     """Palladion's vocabulary, `rate_<name>()` giving a rate function and `class_<Name>()`
-    a class by reference, and `numpy_<name>()` numpy's function `name` (an `int_func`)."""
+    a class by reference, and `numpy_<name>()` numpy's function `name` (an `int_func`),
+    and the names a test adds (`extra`, as its generator gives the runner)."""
+
+    def __init__(self, **extra):
+        self.extra = extra
 
     def __getattr__(self, name):
+        if name in self.extra:
+            return self.extra[name]
         if name.startswith("rate_") and hasattr(R, name[5:]):
             f = getattr(R, name[5:])
             return lambda: f
@@ -165,10 +171,15 @@ def resolve(objs: dict, name: str):
     return obj
 
 
-def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL) -> tuple:
+def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, extra: dict | None = None,
+            steps: list | None = None) -> tuple:
     """Compares `case` (the module's docstring) and returns the evaluation and the keys
-    of the recorded members' nodes, for what a test asserts beyond the golden."""
-    objs = PROGRAMS.run(case["steps"], Namespace(), Color, lambda step, v: None)
+    of the recorded members' nodes, for what a test asserts beyond the golden. `extra`
+    adds names to the program's namespace (those its generator gave Manim's); `steps`
+    replaces the program on this side, for a Manim program whose rewrite here is another
+    (an idiom's), naming the same objects and playing one animation."""
+    objs = PROGRAMS.run(case["steps"] if steps is None else steps, Namespace(**(extra or {})), Color,
+                        lambda step, v: None)
     anim = objs[case["play"]]
     fps, frames = case["fps"], case["frames"]
     assert anim.run_time == case["run_time"], f"run time {anim.run_time}, Manim's {case['run_time']}"

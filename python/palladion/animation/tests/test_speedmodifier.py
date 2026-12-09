@@ -1,0 +1,94 @@
+"""Manim's `ChangeSpeed` against evaluation of the built package (`golden.py`), and
+what it refuses."""
+
+from __future__ import annotations
+
+import pytest
+
+from palladion import AnimationGroup, ChangeSpeed, Circle, Rotate, Scene, Sequential, Square, Succession, SpringTo
+from palladion.rate import linear, smooth, there_and_back
+
+from . import golden
+from .hand_over import hand_over
+
+CASES = golden.load("v5_speedmodifier")
+
+
+def speedinfo(pairs) -> dict:  # the generator's `speedinfo`
+    return {float(k): float(v) for k, v in pairs}
+
+
+@pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
+def test_the_evaluated_package_equals_manim_at_every_frame(case, pld_ir, tmp_path) -> None:
+    golden.compare(case, pld_ir, tmp_path, extra={"speedinfo": speedinfo})
+
+
+def test_run_time_and_rate_are_manims_as_executed() -> None:
+    """Manim's constructor: run time `scaled_total_time · anim.run_time`, where a speed
+    ramps linearly between nodes (each segment takes `2 / (v0 + v1)` of its share); the
+    speeds at 0 and 1 default to 1 and the last one given; the rate function is the held
+    animation's unless given."""
+    sq = Square()
+    cs = ChangeSpeed(Rotate(sq, run_time=1.5), {0.25: 2, 0.75: 0.5})
+    assert cs.run_time == 1.0666666666666667 * 1.5
+    assert cs.rate_func is smooth and cs.lag_ratio == 0
+    info = {0.5: 0, 1: 1}
+    ChangeSpeed(Rotate(sq), info)
+    assert info == {0.5: 0, 1: 1}, "the author's dict is not filled in (Manim adds 0 and 1 to it)"
+    assert ChangeSpeed(Rotate(sq), {1: 0}, rate_func=linear).rate_func is linear
+
+
+def test_the_held_animation_is_its_own_and_the_authors_is_unchanged() -> None:
+    sq = Square()
+    r = Rotate(sq, rate_func=there_and_back)
+    cs = ChangeSpeed(r, {0.5: 0.5})
+    assert r.rate_func is there_and_back and cs.anim is not r
+    assert cs.rate_func is there_and_back
+    assert cs.mobjects == r.mobjects
+
+
+def test_add_updater_is_refused_naming_the_step_forms() -> None:
+    """Manim's `ChangeSpeed.add_updater` wraps an updater that takes `dt` so it gets the
+    remapped step while a ChangeSpeed plays: a time-step updater, which this base has no
+    form for (C3 AD13's step clip and stepped bake)."""
+    with pytest.raises(NotImplementedError, match=r"ChangeSpeed\.add_updater.*dt.*AD13"):
+        ChangeSpeed.add_updater(Square(), lambda m, dt: m.shift((dt, 0, 0)))
+
+
+def test_a_held_succession_is_refused_naming_what_the_kernel_lacks() -> None:
+    a, b = Square(), Circle()
+    with pytest.raises(NotImplementedError, match=r"ChangeSpeed of a Succession.*intervals of its own"):
+        ChangeSpeed(Succession(Rotate(a), Rotate(b)), {0.5: 0.5})
+    with pytest.raises(NotImplementedError, match=r"ChangeSpeed of a AnimationGroup.*intervals of its own"):
+        ChangeSpeed(AnimationGroup(Rotate(a), Succession(Rotate(b), Rotate(a))), {0.5: 0.5})
+
+
+def test_a_held_spring_is_refused() -> None:
+    with pytest.raises(TypeError, match=r"ChangeSpeed cannot hold SpringTo"):
+        ChangeSpeed(SpringTo(Square(), (1, 0), stiffness=10, damping=2, run_time=1), {0.5: 0.5})
+
+
+def test_a_segment_whose_speeds_sum_to_zero_is_refused() -> None:
+    """Manim divides by the sum of a segment's two speeds (ZeroDivisionError)."""
+    with pytest.raises(ValueError, match=r"speeds 0 and 0"):
+        ChangeSpeed(Rotate(Square()), {0: 0, 1: 0})
+
+
+def test_two_change_speeds_in_one_timeline_build() -> None:
+    """Manim asserts that only one ChangeSpeed with `affects_speed_updaters` exists
+    unplayed at a time (a class flag set at construction, cleared by `finish`); here
+    animations are values, and the flag steers nothing (no updater takes a step)."""
+    sq = Square()
+    scene = Scene()
+    scene.add(sq)
+    scene.timeline = Sequential(ChangeSpeed(Rotate(sq), {0.5: 0.5}), ChangeSpeed(Rotate(sq), {0.5: 2}))
+    hand_over(scene)  # the held animations are items the hand-over prepares
+    scene.to_wire()
+
+
+def test_a_change_speed_is_a_member_of_a_group() -> None:
+    a, b = Square(), Circle()
+    scene = Scene()
+    scene.add(a, b)
+    scene.timeline = Sequential(AnimationGroup(ChangeSpeed(Rotate(a), {0.5: 0.5}), Rotate(b), lag_ratio=0.5))
+    scene.to_wire()
