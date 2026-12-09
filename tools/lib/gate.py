@@ -486,7 +486,9 @@ def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, 
         env.pop(k, None)  # only the node's machine and role set these
     env.update(extra or {})
     env.update({"PALLADION_GATE_HOST": host, "PALLADION_GATE_JOB": job, "PALLADION_ARTIFACTS": str(art),
-                "PALLADION_GATE_RUN_ID": run_id})
+                "PALLADION_GATE_RUN_ID": run_id,
+                # the run's daemons, apart from any other's, and reaped with the run (reap_here)
+                "PALLADION_RUNTIME_DIR": runtime_dir(run_id)})
     if (d / "inputs").is_dir():
         env["PALLADION_GATE_INPUTS"] = str(d / "inputs")
     blob_dirs: dict[int, Path] = {}
@@ -715,6 +717,48 @@ def procs_in_checkout(root: Path) -> list[str]:
     return [x for x in r.stdout.splitlines() if x.startswith("proc\t") and int(x.split("\t")[1]) not in mine]
 
 
+def runtime_dir(run_id: str) -> str:
+    """Where a run's daemons put their sockets (PALLADION_RUNTIME_DIR): one directory per run."""
+    return f"/tmp/pld-run-{on.run_tag(run_id)}"
+
+
+def others(lines: list[str], run_id: str) -> list[str]:
+    """The `proc` lines of processes that are not this run's own."""
+    return [x for x in lines if x.startswith("proc\t") and not on.own(x, run_id)]
+
+
+def reap_here(root: Path, run_id: str, grace: float = 5.0) -> list[str]:
+    """End the processes in this checkout that are the run's own (SIGTERM, then SIGKILL after
+    `grace` seconds), and remove the run's runtime directory. Nothing else is touched. Returns
+    `<pid> <name>` per process ended."""
+    mine = [x.split("\t") for x in procs_in_checkout(root) if on.own(x, run_id)]
+    for f in mine:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(int(f[1]), signal.SIGTERM)
+    end = time.time() + grace
+    while time.time() < end and any(alive(int(f[1])) for f in mine):
+        time.sleep(0.2)
+    for f in mine:
+        if alive(int(f[1])):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(int(f[1]), signal.SIGKILL)
+    shutil.rmtree(runtime_dir(run_id), ignore_errors=True)
+    return [f"{f[1]} {f[2]}" for f in mine]
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    with contextlib.suppress(ChildProcessError, OSError):  # a child of ours that ended is a zombie until reaped
+        if os.waitpid(pid, os.WNOHANG)[0] == pid:
+            return False
+    return True
+
+
 def orphans_refusal(where: str, lines: list[str]) -> str:
     return (f"{where} still has processes of an earlier run or command: {on.describe_procs(lines)}; "
             "end them or wait for them, and run again (the gate stops nothing there)")
@@ -746,7 +790,7 @@ def cmd_exec(a) -> int:
                 log(f"{NOTICE}{reason}\n")
             elif a.expect_commit and synced_commit() != a.expect_commit:
                 status, reason = "fail", "the checkout here is no longer the commit under test (another sync replaced it)"
-            elif left := procs_in_checkout(ROOT):
+            elif left := others(procs_in_checkout(ROOT), a.run_id):
                 status, reason = "fail", orphans_refusal(f"~/{on.remote_dir()} on {machine or a.host}", left)
             else:
                 status, reason = execute_here(ROOT, a.job, a.host, entries, d, log, a.run_id,
@@ -844,6 +888,14 @@ def cmd_hold(a) -> int:
     return 0 if status == "pass" else 1
 
 
+def cmd_reap(a) -> int:
+    """Remote half: end this run's own processes in this checkout (Machine.reap)."""
+    check_run_id(a.run_id)
+    for x in reap_here(ROOT, a.run_id):
+        print(f"gate-reap: {x}", flush=True)
+    return 0
+
+
 def cmd_release(a) -> int:
     """Remote half: the run has no more nodes on this machine (Machine.release)."""
     check_run_id(a.run_id)
@@ -889,8 +941,10 @@ def last_line(text: str, default: str) -> str:
 class Machine:
     """Where nodes run: this machine, or a [machine.*] reached over ssh."""
 
-    def __init__(self, name: str, ssh: str | None, spec: dict | None = None, commit: str | None = None):
+    def __init__(self, name: str, ssh: str | None, spec: dict | None = None, commit: str | None = None,
+                 run_id: str = ""):
         self.name = name  # a [machine.*] name, or "local"
+        self.run_id = run_id
         self.ssh = ssh
         # what tools/on is given: the machine's name, which it resolves before any role (an
         # ssh alias equal to a role's name must not send a node to that role's machine)
@@ -919,6 +973,22 @@ class Machine:
         self.lost = self.lost or why
         for h in self.holds:
             h.abandon()
+
+    def reap(self, root: Path, run_id: str) -> None:
+        """The run has no more nodes here: end what of it is still running in its checkout
+        there (reap_here), before its line and hold let anything else onto the machine."""
+        if self.lost or not self.contacted:
+            return  # never contacted again; or not contacted at all (every node resumed)
+        if self.ssh is None:
+            ended = reap_here(root, run_id)
+        else:
+            r = bounded([str(root / "tools/on"), self.reach, "--no-sync",
+                         f"tools/gate reap --run-id {shlex.quote(run_id)}"], 120)
+            ended = [x[len("gate-reap: "):] for x in r.stdout.splitlines() if x.startswith("gate-reap: ")]
+            if r.returncode:
+                print(f"gate: {self.name}: could not end the run's processes there (exit {r.returncode})", flush=True)
+        if ended:
+            print(f"gate: {self.name}: ended the run's own processes: {', '.join(ended)}", flush=True)
 
     def release(self, root: Path, run_id: str, hosts: dict[str, dict]) -> None:
         """The run has no more nodes here: remove its line (release_here)."""
@@ -1002,7 +1072,7 @@ class Machine:
         if not installed:
             return "fail", (f"{name} has no dependency install for this lock ({lock_hash[:12]}): "
                             f"run `tools/on {name} tools/bootstrap`")
-        if procs := [x for x in lines if x.startswith("proc\t")]:
+        if procs := others(lines, self.run_id):
             return "fail", orphans_refusal(f"~/{on.remote_dir()} on {self.name}", procs)
         if probe and "slot-free" not in lines:
             return "busy", f"{self.name}: no slot free"
@@ -1622,8 +1692,8 @@ def cmd_run(a) -> int:
 
     def machine(name: str) -> Machine:
         if name not in machines:
-            machines[name] = Machine("local", None) if name == "local" else \
-                Machine(name, cfg.machines[name]["ssh"], cfg.machines[name], head if a.post else None)
+            machines[name] = Machine("local", None, run_id=run_id) if name == "local" else \
+                Machine(name, cfg.machines[name]["ssh"], cfg.machines[name], head if a.post else None, run_id)
         return machines[name]
 
     machine_of: dict[tuple[str, str], str | None] = {}
@@ -1669,7 +1739,10 @@ def cmd_run(a) -> int:
                     cv.notify_all()
                 raise
             finally:  # the line stays from the run's first node on the machine to its last
-                m.release(ROOT, run_id, cfg.hosts)
+                try:
+                    m.reap(ROOT, run_id)
+                finally:
+                    m.release(ROOT, run_id, cfg.hosts)
         except BaseException as e:
             if not crashed or not crashed[-1].endswith(repr(e)):
                 crashed.append(f"{m.name}: {e!r}")
@@ -2228,6 +2301,9 @@ def main(argv=None) -> int:
     p.add_argument("--remove", action="store_true", help="delete them (the default is a dry run)")
     p.add_argument("--fresh", action="store_true", help="with --remove, also those written in the last 24 h")
     p.set_defaults(fn=cmd_sweep)
+    p = sub.add_parser("reap", help=argparse.SUPPRESS)
+    p.add_argument("--run-id", required=True)
+    p.set_defaults(fn=cmd_reap)
     p = sub.add_parser("release", help=argparse.SUPPRESS)
     p.add_argument("--host", required=True)
     p.add_argument("--run-id", required=True)

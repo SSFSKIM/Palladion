@@ -28,6 +28,7 @@ remaining jobs there. A machine the run does not use syncs as before, and
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import os
 import shlex
 import subprocess
@@ -70,34 +71,71 @@ def remote_dir() -> str:
 LIVE_ENV = "PALLADION_GATE_LIVE_RUN"  # set by a gate run for its own syncs
 
 # A bash function for the machine's side: `procs_under DIR` prints `proc<TAB>pid<TAB>
-# command name<TAB>working directory` for every process of this user whose working
-# directory is DIR or inside it (DIR resolved: pwd -P). Linux reads /proc, macOS lsof;
-# it ends with `scan-ok` only when the scan completed (else `scan-failed`), so a caller
-# that deletes reads only a completed scan as idle.
-PROCS_SH = (  # one line, so it travels inside another command's line
-    "procs_under() { local root=$1 p c; "
-    "if [ -d /proc/self ]; then for p in /proc/[0-9]*; do c=$(readlink \"$p/cwd\" 2>/dev/null) || continue; "
-    "case \"$c/\" in \"$root\"/*) printf 'proc\\t%s\\t%s\\t%s\\n' \"${p#/proc/}\" "
-    "\"$(cat \"$p/comm\" 2>/dev/null)\" \"$c\";; esac; done; "
-    "else _o=$(lsof -a -d cwd -u \"$(id -u)\" -Fpcn 2>/dev/null) || { echo scan-failed; return 1; }; "
-    "printf '%s\\n' \"$_o\" | awk -v root=\"$root/\" "
-    "'/^p/ { pid = substr($0, 2) } /^c/ { cmd = substr($0, 2) } /^n/ { n = substr($0, 2); "
-    "if (index(n \"/\", root) == 1) printf \"proc\\t%s\\t%s\\t%s\\n\", pid, cmd, n }' || "
-    "{ echo scan-failed; return 1; }; fi; echo scan-ok; }\n")
+# name<TAB>working directory<TAB>gate run id<TAB>gate run tag` for every process of this
+# user whose working directory is DIR or inside it (DIR resolved: pwd -P). Linux reads
+# /proc, macOS lsof; it ends with `scan-ok` only when the scan completed (else
+# `scan-failed`), so a caller that deletes reads only a completed scan as idle.
+# - name: the executable's file (palladiond re-executes itself through /proc/self/exe, so
+#   its command name on Linux is "exe");
+# - run id: the process's PALLADION_GATE_RUN_ID (Linux only: macOS shows no environment);
+# - run tag: the `pld-run-<tag>` in its command line, which a daemon a gate job started
+#   carries in its socket's path (tools/lib/gate.py run_tag), on either system.
+PROCS_SH = " ".join(line.strip() for line in r"""
+procs_under() { local root=$1 p c n r t;
+  if [ -d /proc/self ]; then
+    for p in /proc/[0-9]*; do c=$(readlink "$p/cwd" 2>/dev/null) || continue;
+      case "$c/" in "$root"/*)
+        n=$(readlink "$p/exe" 2>/dev/null); n=${n%% (deleted)}; n=${n##*/};
+        [ -n "$n" ] || n=$(cat "$p/comm" 2>/dev/null);
+        r=$(tr '\0' '\n' < "$p/environ" 2>/dev/null | sed -n 's/^PALLADION_GATE_RUN_ID=//p' | head -n 1);
+        t=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null | grep -o 'pld-run-[0-9a-f]\{12\}' | head -n 1);
+        printf 'proc\t%s\t%s\t%s\t%s\t%s\n' "${p#/proc/}" "$n" "$c" "$r" "${t#pld-run-}";;
+      esac;
+    done;
+  else
+    _o=$(lsof -a -d cwd -u "$(id -u)" -Fpcn 2>/dev/null) || { echo scan-failed; return 1; };
+    _l=$(printf '%s\n' "$_o" | awk -v root="$root/" '/^p/ { pid = substr($0, 2) } /^c/ { cmd = substr($0, 2) }
+      /^n/ { n = substr($0, 2); if (index(n "/", root) == 1) printf "%s\t%s\t%s\n", pid, cmd, n }')
+      || { echo scan-failed; return 1; };
+    while IFS=$'\t' read -r p n c; do [ -n "$p" ] || continue;
+      t=$(ps -ww -o command= -p "$p" 2>/dev/null | grep -o 'pld-run-[0-9a-f]\{12\}' | head -n 1);
+      printf 'proc\t%s\t%s\t%s\t\t%s\n' "$p" "$n" "$c" "${t#pld-run-}";
+    done <<< "$_l";
+  fi; echo scan-ok; }
+""".strip().splitlines()) + "\n"
 DAEMON = "palladiond"
 
 
+def run_tag(run_id: str) -> str:
+    """A short stand-in for a gate run id, in the runtime directory the run's daemons use
+    (/tmp/pld-run-<tag>: a socket path has to stay short), so its daemons can be told apart
+    by their command line, the only thing macOS shows of another process."""
+    return hashlib.sha256(run_id.encode()).hexdigest()[:12]
+
+
+def own(line: str, run_id: str | None) -> bool:
+    """A `proc` line (procs_under) of a process gate run `run_id` started (any node of it, or
+    of an earlier attempt that --resume continues): its environment carries the run id
+    (Linux), or its command line the run's runtime directory (a daemon, on either system)."""
+    f = (line.split("\t") + [""] * 6)[:6]
+    return bool(run_id) and (f[4] == run_id or (f[5] != "" and f[5] == run_tag(run_id)))
+
+
 def describe_procs(lines: list[str]) -> str:
-    """The processes `procs_under` printed, for a refusal: pids and command names, with a
-    daemon an earlier test left running named as one, and how to stop it."""
+    """The processes `procs_under` printed, for a refusal: pids and names; one a gate run
+    left with that run, and what to do about it; a daemon named as one, with how to stop it."""
     procs = [x.split("\t") for x in lines if x.startswith("proc\t") and len(x.split("\t")) >= 3]
     parts = []
-    for _, pid, cmd, *_ in procs:
+    for _, pid, cmd, *rest in procs:
+        run, tag = (rest + ["", "", ""])[1:3]
+        notes = []
+        if run or tag:
+            notes.append(f"left by gate run {run}" if run else f"left by the gate run whose daemons live in /tmp/pld-run-{tag}")
+            notes.append(f"if no `tools/gate run` {'with that id ' if run else ''}is running on the machine that "
+                         f"started it, that run is dead: end it with `kill {pid}`; else wait for it")
         if cmd == DAEMON:
-            parts.append(f"{pid} {cmd} (a Palladion daemon left running, which is safe to stop: "
-                         f"`palladion daemon stop` from that checkout, or `kill {pid}`)")
-        else:
-            parts.append(f"{pid} {cmd}")
+            notes.append(f"a Palladion daemon, safe to stop: `palladion daemon stop` from that checkout, or `kill {pid}`")
+        parts.append(f"{pid} {cmd}" + (f" ({'; '.join(notes)})" if notes else ""))
     return ", ".join(parts)
 
 
@@ -140,6 +178,8 @@ def worktree_files() -> list[str]:
 
 def sync(target: str, commit: str | None) -> None:
     rdir = remote_dir()
+    live = os.environ.get(LIVE_ENV) or ""
+    tag = run_tag(live) if live else ""
     with tempfile.TemporaryDirectory(prefix="pld-on-") as tmp:
         if commit:
             src = Path(tmp) / "tree"
@@ -162,7 +202,10 @@ def sync(target: str, commit: str | None) -> None:
         # checking it sees any sync that has begun.
         r = subprocess.run([*SSH, target, "bash -s"], input=PROCS_SH + (
             f"mkdir -p {shlex.quote(rdir)} && root=$(cd {shlex.quote(rdir)} && pwd -P) || exit 1\n"
-            'out=$(procs_under "$root"); if printf \'%s\\n\' "$out" | grep -q \'^proc\'; then '
+            # a gate run's own sync passes over the run's own processes (a resume's leftovers)
+            f'out=$(procs_under "$root" | awk -F\'\\t\' -v id={shlex.quote(live or "")} -v tag={shlex.quote(tag)} '
+            '\'$1 != "proc" || id == "" || ($5 != id && ($6 == "" || $6 != tag))\'); '
+            'if printf \'%s\\n\' "$out" | grep -q \'^proc\'; then '
             'printf \'%s\\n\' "$out"; exit 3; fi\n'
             'printf \'%s\\n\' "$out" | grep -qx scan-ok || exit 4\n'
             f"echo syncing > {shlex.quote(rdir)}/.pld-sync-commit\n"), capture_output=True, text=True)

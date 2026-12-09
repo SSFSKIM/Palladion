@@ -63,8 +63,22 @@ def test_a_daemon_left_running_is_named_with_how_to_stop_it(machine):
         p.kill()
         p.wait()
     assert r.returncode == 1
-    assert (f"{p.pid} palladiond (a Palladion daemon left running, which is safe to stop: "
+    assert (f"{p.pid} palladiond (a Palladion daemon, safe to stop: "
             f"`palladion daemon stop` from that checkout, or `kill {p.pid}`)") in r.stderr, r.stderr
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="a command name apart from the file is Linux's")
+def test_a_daemon_that_reexecuted_itself_is_still_named_as_one(machine):
+    checkout, home, env, on = machine
+    shutil.copy(shutil.which("sleep"), home / "c1/palladiond")
+    (home / "c1/exe").symlink_to(home / "c1/palladiond")  # as /proc/self/exe: its command name is "exe"
+    p = subprocess.Popen([str(home / "c1/exe"), "60"], cwd=home / "c1/wt")
+    try:
+        r = on("fakehost", "true")
+    finally:
+        p.kill()
+        p.wait()
+    assert r.returncode == 1 and f"{p.pid} palladiond (a Palladion daemon, safe to stop" in r.stderr, r.stderr
 
 
 def test_no_sync_runs_beside_them(machine):

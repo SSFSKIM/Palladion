@@ -503,3 +503,83 @@ def test_a_loss_while_fetching_the_runs_only_node_exits_as_a_loss(world, tmp_pat
     r, s, _ = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main")
     assert [n["status"] for n in s["nodes"]] == ["unfetched"], r.stdout + r.stderr
     assert r.returncode == 75  # nothing failed, and the run is run again
+
+
+# A daemon as a gate job leaves one: detached (a new session, parent 1), its working directory
+# in the checkout, its socket in the run's runtime directory, and re-executed through a file
+# named "exe" (palladiond's /proc/self/exe), so its command name is not its file's.
+DAEMON_LINE = ("""mkdir -p bin && cp "$(command -v bash)" bin/palladiond && ln -sf palladiond bin/exe && """
+               """(setsid bin/exe -c "sleep 30; :" k0-standin --socket "$PALLADION_RUNTIME_DIR/palladiond-x.sock" """
+               """> /dev/null 2>&1 < /dev/null &); """)
+
+
+def daemon_jobs(checkout):
+    write(checkout, "ci/jobs.d/k0.toml", JOBS.replace(
+        """run = 'echo "$PALLADION_GATE_MACHINE" > "$PALLADION_ARTIFACTS/machine.txt";""",
+        "run = '" + DAEMON_LINE + """echo "$PALLADION_GATE_MACHINE" > "$PALLADION_ARTIFACTS/machine.txt";"""))
+
+
+def daemons_in(path):
+    r = subprocess.run(["pgrep", "-f", "k0-standin"], capture_output=True, text=True)
+    return [p for p in r.stdout.split() if Path(f"/proc/{p}/cwd").exists()
+            and str(Path(f"/proc/{p}/cwd").resolve()).startswith(str(path))]
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="the stand-in daemon's setsid and /proc are Linux's")
+def test_a_run_passes_over_and_then_ends_the_processes_its_own_nodes_left(world, tmp_path):
+    checkout, machines, _ = world
+    daemon_jobs(checkout)
+    try:
+        r, s, _ = run(world, tmp_path, "gpu-test", "--host", "g", "--machine", "g=main")
+        assert {n["status"] for n in s["nodes"]} == {"pass"}, r.stdout + r.stderr  # gpu-test ran beside it
+        assert "main: ended the run's own processes: " in r.stdout and " palladiond" in r.stdout, r.stdout
+        assert daemons_in(machines / "main") == []  # nothing of the run is left behind
+        assert not Path(f"/tmp/pld-run-{on_tag(s['run_id'])}").exists()
+    finally:
+        subprocess.run(["pkill", "-f", "k0-standin"], check=False)
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="the stand-in daemon's setsid and /proc are Linux's")
+def test_a_process_another_run_left_refuses_naming_its_file_and_run(world, tmp_path):
+    checkout, machines, env = world
+    run(world, tmp_path, "build", "--host", "g", "--machine", "g=main")  # the checkout exists there
+    wt = machines / "main/c1/wt"
+    shutil.copy(shutil.which("sleep"), wt / "palladiond")
+    (wt / "exe").symlink_to(wt / "palladiond")
+    p = subprocess.Popen([str(wt / "exe"), "60"], cwd=wt, env={**env, "PALLADION_GATE_RUN_ID": "20261209-000000-wt-dead-1"})
+    try:
+        r, s, _ = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main", run_dir="run2")
+    finally:
+        p.kill()
+        p.wait()
+    why = nodes(s)[("build", "g")]["reason"]
+    assert f"{p.pid} palladiond (left by gate run 20261209-000000-wt-dead-1; " in why, why
+    assert f"that run is dead: end it with `kill {p.pid}`; else wait for it" in why, why
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="the stand-in daemon's setsid and /proc are Linux's")
+def test_a_resume_accepts_the_first_attempts_leftovers_and_ends_them(world, tmp_path):
+    checkout, machines, env = world
+    daemon_jobs(checkout)
+    r, s, rd = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main")
+    # as if the first attempt had been killed outright: its daemon is still there
+    wt = machines / "main/c1/wt"
+    p = subprocess.Popen(["bash", "-c", "sleep 60; :", "k0-standin", "--socket", f"/tmp/pld-run-{on_tag(s['run_id'])}/x"],
+                         cwd=wt, env={**env, "PALLADION_GATE_RUN_ID": s["run_id"]}, start_new_session=True)
+    try:
+        st = rd / "g/build/status.json"
+        st.unlink()  # so the resume runs build again there
+        shutil.copytree(rd, tmp_path / "resumed")
+        r, s2, _ = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main", run_dir="resumed")
+        assert s2["run_id"] == s["run_id"] and nodes(s2)[("build", "g")]["status"] == "pass", r.stdout + r.stderr
+        assert p.wait(timeout=20) is not None  # ended by the resume's reaping
+    finally:
+        if p.poll() is None:
+            p.kill()
+        subprocess.run(["pkill", "-f", "k0-standin"], check=False)
+
+
+def on_tag(run_id):
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import on
+    return on.run_tag(run_id)
