@@ -28,7 +28,7 @@ from palladion.core.properties import P
 from palladion.expr import call_site
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import frame_of
-from palladion.mobject.handle import Mobject
+from palladion.mobject.handle import Mobject, settling, take_with
 from palladion.mobject.values import fold
 from palladion.mobject.vector import VectorFamily
 
@@ -128,15 +128,23 @@ class TexSelection(VGroup):
         self._what = what or repr(tex_string)
         self._site = call_site()
         self.__dict__["_lazy"] = True
+        take_with(equation, self)  # a selection of a taken equation is the timeline's too
 
     @property
     def _submobjects(self) -> list:
         if self.__dict__.get("_lazy"):
             # Declaring the equation's glyphs walks its parts, this one among them: the
             # walk resolves it in a nested call, and this call then stores the same members.
-            members = self._equation._select(self)
+            with settling():  # resolving declares; it edits nothing the author drew
+                members = self._equation._select(self)
             self.__dict__["_members"], self.__dict__["_lazy"] = members, False
+            take_with(self, *members)  # taken while lazy: its glyphs are taken with it
         return self.__dict__["_members"]
+
+    def _resolve_for_view(self) -> None:
+        """A view of a selection copies its members: they are resolved first, on the
+        real selection, so the view never resolves against the real equation."""
+        self._submobjects
 
     @_submobjects.setter
     def _submobjects(self, members) -> None:

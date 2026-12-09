@@ -116,6 +116,7 @@ from palladion.expr import call_site
 from palladion.ir.schema_fb import ExprOp
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import add, affine_vector
+from palladion.mobject.handle import settling, take_with
 from palladion.mobject.membership import _PROBE, last_held, owner_of, register_owner
 from palladion.mobject.owner import LayoutOwner, Owner
 from palladion.mobject.style import apply_style
@@ -577,8 +578,26 @@ class SingleStringMathTex(Typeset):
                              f"behind its handle (to {self.node.source!r}); a handle does not follow edits of its "
                              f"core node: make a new {type(self).__name__}")
 
+    def _taken_with(self) -> list:
+        """Its parts and its declared glyphs are the timeline's with it: they exist beside
+        its members while it is lazy, and under lazy parts once declared."""
+        return [*self._parts, *(self._glyphs or ())]
+
+    def _paint_nodes(self) -> list:
+        """The nodes that draw this equation's paint: its glyph nodes once they are
+        declared (each carries the paint, and the equation's node draws nothing), else
+        its own node. The timeline asks at the hand-over, so a paint animation of the
+        whole equation reaches the glyphs whenever they were declared."""
+        return [self.node] if self._glyphs is None else [g.node for g in self._glyphs]
+
+    def _resolve_for_view(self) -> None:
+        """A view that needs this equation's members declares the real equation."""
+        self._declare()
+
     def _declare(self) -> None:
-        """Asks for the structure and declares a glyph node per item (AD9: all or none)."""
+        """Asks for the structure and declares a glyph node per item (AD9: all or none).
+        Declaring is not an edit of the picture, so a taken equation declares too; what it
+        declares is taken with it."""
         if self._glyphs is not None:
             return
         self._check_source()
@@ -595,7 +614,9 @@ class SingleStringMathTex(Typeset):
                 members = list(self._parts)
             else:
                 members = [glyphs[i] for i in structure.order]
-            self._set_members(members + [m for m in self._submobjects if not self._is_own(m)])
+            with settling():  # the same picture as glyph nodes: structural, never the author's edit
+                self._set_members(members + [m for m in self._submobjects if not self._is_own(m)])
+            take_with(self, *self._parts, *glyphs)  # declared under a taken equation: taken with it
         except BaseException:
             # The glyphs are discarded: every part and selection resolved on them goes back
             # to lazy, with nothing cached.
