@@ -345,6 +345,18 @@ class Morphing(ManimAnimation):
                         f"{what} at {site[0]}:{site[1]}: {type(w).__name__} changes its {role}'s opacity "
                         "while it plays; a morph's opacity changing during it is not supported yet. Fade before the "
                         "morph, or fade the result after it")
+            for end in (pr.source, pr.target):
+                if not end.point:
+                    continue
+                for prop in ("angle", "rotation"):  # the point stands at the middle of its owner's box
+                    for w in writers(end.handle.node, prop):
+                        if w is item or before(item, w):
+                            continue
+                        raise NotImplementedError(
+                            f"{what} at {site[0]}:{site[1]}: {type(w).__name__} turns {end.handle!r}, whose members "
+                            "Manim grows from (or shrinks to) the middle of its box as it stands, which a turn moves "
+                            "off the turned middle of its authored box: give the two families the same members, "
+                            "or turn it after the morph")
             if pr.source.faded or pr.target.faded:
                 for end in (pr.source, pr.target):
                     node = _drawn_node(end)

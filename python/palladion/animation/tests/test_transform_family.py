@@ -60,3 +60,43 @@ def test_the_family_morph_draws_in_the_sources_slot(pld_ir, tmp_path) -> None:
 def test_the_target_family_takes_the_slot_in_its_own_order(pld_ir, tmp_path) -> None:
     drawn = _slots(pld_ir, tmp_path)
     assert drawn(31) == ["under", "b0", "b1", "b2", "over"]
+
+
+def test_a_faded_copy_whose_fill_and_stroke_keep_no_one_ratio_is_refused() -> None:
+    """Manim's repeat starts at opacity 0 in fill and stroke alike; the morph node's one
+    opacity can take both there only where they keep one ratio between the two ends."""
+    from palladion import Circle, ReplacementTransform, Square, VGroup
+    from palladion.timeline import Scene, Sequential
+
+    a = VGroup(Square(fill_opacity=0.5))
+    scene = Scene(fps=30)
+    scene.add(a)
+    scene.timeline = Sequential(ReplacementTransform(a, VGroup(Circle(fill_opacity=1.0), Circle(fill_opacity=1.0))))
+    with pytest.raises(NotImplementedError, match=r"fill 0\.5 to 1\.0, stroke 1\.0 to 1\.0.*keep no one ratio"):
+        scene.to_wire()
+
+
+def test_a_faded_copys_paint_changed_before_the_morph_is_refused() -> None:
+    from palladion import Circle, ReplacementTransform, Square, VGroup
+    from palladion.timeline import Scene, Sequential
+
+    s = Square()
+    a = VGroup(s)
+    scene = Scene(fps=30)
+    scene.add(a)
+    scene.timeline = Sequential(s.animate.set_stroke(opacity=0.5),
+                                ReplacementTransform(a, VGroup(Circle(), Circle())))
+    with pytest.raises(NotImplementedError, match="changes the stroke_opacity of .*faded copy"):
+        scene.to_wire()
+
+
+def test_a_point_whose_owner_is_turned_before_the_morph_is_refused() -> None:
+    from palladion import Arrow, Line, ReplacementTransform, Rotate
+    from palladion.timeline import Scene, Sequential
+
+    line = Line()
+    scene = Scene(fps=30)
+    scene.add(line)
+    scene.timeline = Sequential(Rotate(line, 0.5), ReplacementTransform(line, Arrow()))
+    with pytest.raises(NotImplementedError, match="Rotate turns .*middle of its box"):
+        scene.to_wire()
