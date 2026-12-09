@@ -23,8 +23,9 @@ public:
     QueueGate& operator=(const QueueGate&) = delete;
     void close();  // every later submission waits
     // Submission `s` (not yet submitted) runs its command buffers before `piece` (a piece per timestamp, then the
-    // last); that piece and everything after it wait.
-    void closeBeforePiece(SubmitSerial s, uint32_t piece);
+    // last); that piece and everything after it wait. `separate`: an empty commit stands between the earlier piece's
+    // queue operations and the gate's wait.
+    void closeBeforePiece(SubmitSerial s, uint32_t piece, bool separate = false);
     void open();
 
 private:

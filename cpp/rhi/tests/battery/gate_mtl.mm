@@ -30,10 +30,10 @@ void QueueGate::close() {
         metal::test::waitOnQueue(dev_, impl_->event, ++impl_->value);
     }
 }
-void QueueGate::closeBeforePiece(SubmitSerial s, uint32_t piece) {
+void QueueGate::closeBeforePiece(SubmitSerial s, uint32_t piece, bool separate) {
     if (closedAt_ == std::chrono::steady_clock::time_point{}) closedAt_ = std::chrono::steady_clock::now();
     @autoreleasepool {
-        metal::test::holdPiece(dev_, s, piece, impl_->event, ++impl_->value);
+        metal::test::holdPiece(dev_, s, piece, impl_->event, ++impl_->value, separate);
     }
 }
 void QueueGate::open() {

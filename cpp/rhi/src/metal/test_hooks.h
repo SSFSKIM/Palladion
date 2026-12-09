@@ -19,7 +19,8 @@ void waitOnQueue(Device&, id<MTLSharedEvent> event, uint64_t value);
 
 // Makes submission `s`'s command buffer `piece` (with timestamps a submission commits a piece per timestamp and the
 // last) wait on the queue until `event` reaches `value`: its earlier pieces run, it and every later one do not.
-void holdPiece(Device&, SubmitSerial s, uint32_t piece, id<MTLSharedEvent> event, uint64_t value);
+// `separate`: an empty command buffer is committed between the earlier piece's queue operations and the wait.
+void holdPiece(Device&, SubmitSerial s, uint32_t piece, id<MTLSharedEvent> event, uint64_t value, bool separate);
 
 // Makes the next `n` argument tables a pass asks for under the debug layer fail to allocate (the pass is refused).
 void failArgumentTables(Device&, uint32_t n);
@@ -35,6 +36,8 @@ size_t commandBuffersHeld(Device&);
 // check can be shown times the GPU does not produce on demand.
 std::vector<std::pair<double, double>> pieceTimes(Device&, SubmitSerial);
 double committedAt(Device&, SubmitSerial);
+// How many of a tracked submission's commits have had their feedback arrive, without waiting (0 when not tracked).
+uint32_t commitsReported(Device&, SubmitSerial);
 bool setPieceTimes(Device&, SubmitSerial, std::span<const std::pair<double, double>>, bool arrived = true);
 
 // The time (seconds) settleBrackets takes no queued wait to time out within, counted from a submission's first commit

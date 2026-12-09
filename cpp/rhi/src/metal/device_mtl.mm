@@ -853,6 +853,7 @@ public:
         uint32_t piece = 0;
         id<MTLSharedEvent> event = nil;
         uint64_t value = 0;
+        bool separate = false;  // an empty commit between the earlier piece's queue operations and the wait
     } heldPiece;
     void loseCompletionSignal(SubmitSerial s) override { lostSignals.insert(s); }
     void dropFeedback(SubmitSerial s) override {
@@ -1947,6 +1948,12 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
           }
         }];
         if (heldPiece.event && heldPiece.serial == ser && heldPiece.piece == index) {
+            if (heldPiece.separate) {
+                id<MTL4CommandBuffer> sep = [device newCommandBuffer];
+                [sep beginCommandBufferWithAllocator:e->allocator];
+                [sep endCommandBuffer];
+                [queue commit:&sep count:1];
+            }
             [queue waitForEvent:heldPiece.event value:heldPiece.value];
             heldPiece = {};
         }
@@ -2493,8 +2500,8 @@ void waitOnQueue(Device& d, id<MTLSharedEvent> event, uint64_t value) {
 
 void failArgumentTables(Device& d, uint32_t n) { static_cast<detail::MtlDev&>(d).failTables = n; }
 
-void holdPiece(Device& d, SubmitSerial s, uint32_t piece, id<MTLSharedEvent> event, uint64_t value) {
-    static_cast<detail::MtlDev&>(d).heldPiece = {s, piece, event, value};
+void holdPiece(Device& d, SubmitSerial s, uint32_t piece, id<MTLSharedEvent> event, uint64_t value, bool separate) {
+    static_cast<detail::MtlDev&>(d).heldPiece = {s, piece, event, value, separate};
 }
 
 size_t commandBuffersHeld(Device& d) {
@@ -2508,6 +2515,13 @@ std::vector<std::pair<double, double>> pieceTimes(Device& d, SubmitSerial s) {
     std::lock_guard lock(m.feedback->mutex);
     auto p = m.feedback->tracked.find(s);
     return p == m.feedback->tracked.end() ? std::vector<std::pair<double, double>>{} : p->second.times;
+}
+
+uint32_t commitsReported(Device& d, SubmitSerial s) {
+    auto& m = static_cast<detail::MtlDev&>(d);
+    std::lock_guard lock(m.feedback->mutex);
+    auto p = m.feedback->tracked.find(s);
+    return p == m.feedback->tracked.end() ? 0u : p->second.reported;
 }
 
 double committedAt(Device& d, SubmitSerial s) {

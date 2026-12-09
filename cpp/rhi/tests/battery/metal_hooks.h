@@ -16,6 +16,7 @@ using namespace palladion::rhi;
 size_t commandBuffersHeld(Device&);
 std::vector<std::pair<double, double>> pieceTimes(Device&, SubmitSerial);
 double committedAt(Device&, SubmitSerial);
+uint32_t commitsReported(Device&, SubmitSerial);
 bool setPieceTimes(Device&, SubmitSerial, std::span<const std::pair<double, double>>, bool arrived = true);
 double queuedWaitHolds();
 void loseFeedbackFrom(Device&, SubmitSerial, std::chrono::milliseconds wait);

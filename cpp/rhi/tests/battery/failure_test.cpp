@@ -4,14 +4,17 @@
 #include "battery.h"
 #ifdef __APPLE__
 #include "gate.h"
+#include "metal_hooks.h"
 #endif
 #include "palladion/rhi/frames.h"
 #include "palladion/rhi/testing.h"
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <mutex>
+#include <thread>
 
 namespace battery {
 namespace {
@@ -258,32 +261,65 @@ TEST_F(Failures, APartialRewriteMappedInFlightIsRefused) {
 // A submission split into command buffers (a piece per timestamp, then the last) fails at the first error of any
 // piece: wait throws while a later piece is still held behind a gate, not once every piece has run. Its command
 // buffers are recycled only after it has really completed: once the gate opens it completes, and later submissions,
-// which reuse them, run clean. (Metal only: elsewhere a submission is one batch.)
+// which reuse them, run clean. wait runs on a thread of its own and the gate opens after at most 1.5 s whatever it
+// does, so the gate never holds past its 2 s (Metal releases a held queued wait silently, gate.h). The case says
+// whether the first piece's feedback had arrived while the gate held, which separates a wait that missed the failure
+// from feedback Metal did not deliver. It runs twice: the gate's wait directly after the first piece's queue
+// operations, and with an empty commit between them, in case Metal reports a commit only with the queue operations
+// after it. (Metal only: elsewhere a submission is one batch.)
 TEST_F(Failures, AFirstFailedPieceFailsTheSubmissionWhileALaterPieceIsHeld) {
 #ifdef __APPLE__
     if (d->caps().backend != Backend::Metal || !d->caps().timestamps) GTEST_SKIP() << "Metal, with timestamps";
     Buffer* rb = readback("failure.split");
-    QueueGate gate(*d);  // held under 2 s (gate.h)
-    const SubmitSerial s = d->lastSubmitted() + 1;
-    hook::failSubmission(*d, s);  // its first piece's feedback carries the failure
-    gate.closeBeforePiece(s, 1);  // its last piece waits
-    CommandEncoder* enc = d->beginCommands();
-    ASSERT_EQ(enc->writeTimestamp(), 0u);  // ends piece 0
-    enc->copyBufferToBuffer(source, 0, rb, 0, kBytes);
-    ASSERT_EQ(d->submit(enc), s);
-    const auto start = std::chrono::steady_clock::now();
-    EXPECT_THROW(d->wait(s), SubmissionFailed);
-    const auto took = std::chrono::steady_clock::now() - start;
-    const bool held = !d->completed(s);
-    gate.open();
-    EXPECT_TRUE(held) << "the gate did not hold the later piece, so wait may have waited for it";
-    EXPECT_LT(took, std::chrono::milliseconds(1500)) << "wait did not throw before the later piece ran";
-    d->settle(s);
-    EXPECT_TRUE(d->completed(s));
-    EXPECT_EQ(d->mapRead(rb), nullptr);
-    for (uint8_t i = 0; i < 4; ++i) EXPECT_NO_THROW(d->wait(copy(rb, i % 4)));  // reusing its command buffers
-    EXPECT_TRUE(holds(rb, 4));
-    EXPECT_EQ(messagesNaming("injected failure"), 2u);  // reported, and named by the refused read
+    size_t injected = 0;
+    for (const bool separate : {false, true}) {
+        SCOPED_TRACE(separate ? "an empty commit before the gate's wait"
+                              : "the gate's wait right after the first piece");
+        QueueGate gate(*d);  // held under 2 s (gate.h)
+        const SubmitSerial s = d->lastSubmitted() + 1;
+        hook::failSubmission(*d, s);  // its first piece's feedback carries the failure
+        gate.closeBeforePiece(s, 1, separate);  // its last piece waits
+        CommandEncoder* enc = d->beginCommands();
+        ASSERT_EQ(enc->writeTimestamp(), 0u);  // ends piece 0
+        enc->copyBufferToBuffer(source, 0, rb, 0, kBytes);
+        ASSERT_EQ(d->submit(enc), s);
+        std::mutex m;
+        std::condition_variable cv;
+        bool returned = false, threw = false;
+        std::thread waiter([&] {
+            bool t = false;
+            try {
+                d->wait(s);
+            } catch (const SubmissionFailed&) {
+                t = true;
+            }
+            std::lock_guard lock(m);
+            returned = true;
+            threw = t;
+            cv.notify_all();
+        });
+        bool promptly;
+        {
+            std::unique_lock lock(m);
+            promptly = cv.wait_for(lock, std::chrono::milliseconds(1500), [&] { return returned; });
+        }
+        const bool held = !d->completed(s);
+        const uint32_t firstIn = metal_hooks::commitsReported(*d, s);  // of 2 pieces, while the gate still holds
+        gate.open();
+        waiter.join();
+        EXPECT_TRUE(threw) << "wait returned on a failed submission";
+        EXPECT_TRUE(held) << "the gate did not hold the later piece, so the case proves nothing";
+        EXPECT_TRUE(promptly && held) << "wait did not throw while the later piece was held; the first piece's "
+                                      << "feedback had " << (firstIn ? "arrived" : "not arrived") << " by then ("
+                                      << firstIn << " of 2)";
+        d->settle(s);
+        EXPECT_TRUE(d->completed(s));
+        EXPECT_EQ(d->mapRead(rb), nullptr);
+        for (uint8_t i = 0; i < 4; ++i) EXPECT_NO_THROW(d->wait(copy(rb, i % 4)));  // reusing its command buffers
+        EXPECT_TRUE(holds(rb, 4));
+        injected += 2;
+        EXPECT_EQ(messagesNaming("injected failure"), injected);  // reported, and named by the refused read
+    }
 #else
     GTEST_SKIP() << "Metal only";
 #endif
