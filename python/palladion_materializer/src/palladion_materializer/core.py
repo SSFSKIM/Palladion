@@ -40,6 +40,7 @@ from .blobstore.remote import RemoteError, hydrate, open_remote, push, receipt_k
 from .codes import (
     APPROVAL_HASH_MISMATCH,
     ATTEMPT_CAP_EXCEEDED,
+    CONDITIONING_CYCLE,
     LOCK_WRITE_PENDING,
     PROJECT_MISMATCH,
     STALE_CONDITIONING,
@@ -120,9 +121,49 @@ class Report:
         return {"outcomes": [o.as_json() for o in self.outcomes], "walked": [o.as_json() for o in self.walked]}
 
 
-def topo_order(manifest: Mapping[str, Any]) -> list[dict]:
-    """Requests with every ``asset`` conditioning source before the request that reads it."""
+def depends_on(manifest: Mapping[str, Any], shows: Mapping[str, Iterable[str]] = {}) -> dict[str, list[str]]:
+    """Each request's dependencies: its ``asset`` sources, and the clips its conditioning frames
+    show (``shows``, from the frame rows' ``within``; an id no request carries is no edge)."""
+    ids = {r["id"] for r in manifest["requests"]}
+    out = {}
+    for r in manifest["requests"]:
+        deps = [c["source"]["id"] for c in r.get("conditioning", []) if c["source"]["kind"] == "asset"]
+        deps += [b for b in shows.get(r["id"], ()) if b in ids]
+        out[r["id"]] = list(dict.fromkeys(deps))
+    return out
+
+
+def find_cycle(deps: Mapping[str, list[str]]) -> list[str] | None:
+    """A ring of requests each depending on the next (the first repeated at the end), or None."""
+    state: dict[str, int] = {}  # 1 on the path, 2 done
+    path: list[str] = []
+
+    def visit(r: str) -> list[str] | None:
+        state[r] = 1
+        path.append(r)
+        for d in deps.get(r, ()):
+            if state.get(d) == 1:
+                return path[path.index(d):] + [d]
+            if d not in state:
+                ring = visit(d)
+                if ring:
+                    return ring
+        path.pop()
+        state[r] = 2
+        return None
+
+    for r in deps:
+        if r not in state:
+            ring = visit(r)
+            if ring:
+                return ring
+    return None
+
+
+def topo_order(manifest: Mapping[str, Any], shows: Mapping[str, Iterable[str]] = {}) -> list[dict]:
+    """Requests with each one's dependencies (``depends_on``) before it."""
     by_id = {r["id"]: r for r in manifest["requests"]}
+    deps = depends_on(manifest, shows)
     done: dict[str, bool] = {}
     out: list[dict] = []
 
@@ -130,9 +171,8 @@ def topo_order(manifest: Mapping[str, Any]) -> list[dict]:
         if r["id"] in done:
             return
         done[r["id"]] = True
-        for c in r.get("conditioning", []):
-            if c["source"]["kind"] == "asset":
-                visit(by_id[c["source"]["id"]])
+        for d in deps[r["id"]]:
+            visit(by_id[d])
         out.append(r)
 
     for r in manifest["requests"]:
@@ -604,6 +644,48 @@ class Materializer:
                 f"root {found.root}; {rel} would be a second one, and the two would pay for one asset twice. Scene "
                 "script stems are unique within a project", str(path))
 
+    # --- frames that show clips (C6-D10) ---------------------------------------------
+
+    def shows(self, manifest: Mapping[str, Any]) -> dict[str, list[str]]:
+        """For each image or video request with render sources, the clips its conditioning frames
+        show (the frame rows' ``within``), read from the frame source; none without one, since a
+        render source then waits anyway. Only ids the manifest carries. Computes keys only: nothing
+        is rendered or frozen."""
+        out: dict[str, list[str]] = {}
+        if self.conditioner.frame_source is None:
+            return out
+        from .conditioning import final_size
+
+        ids = {r["id"] for r in manifest["requests"]}  # an id no request carries is no edge
+        for r in manifest["requests"]:
+            renders = [c for c in r.get("conditioning", []) if c["source"]["kind"] == "render"]
+            if r["kind"] == "speech" or not renders:
+                continue
+            size = final_size(self.capabilities[(r["spec"]["provider"], r["spec"]["model"])], r)
+            within = [b for c in renders for b in (self.conditioner.frame_row(c, size).get("within") or ()) if b in ids]
+            if within:
+                out[r["id"]] = list(dict.fromkeys(within))
+        return out
+
+    def check_cycles(self, manifest: Mapping[str, Any], shows: Mapping[str, Iterable[str]]) -> None:
+        """``CONDITIONING_CYCLE`` when a request reaches itself over both kinds of edge."""
+        ring = find_cycle(depends_on(manifest, shows))
+        if ring:
+            raise MaterializerError(
+                CONDITIONING_CYCLE,
+                f"{' -> '.join(ring)}: a conditioning frame shows the clip it conditions, directly or through the "
+                "others, so its input would be its own output; move the frame outside the clip's span, or break "
+                "the ring", ids=tuple(sorted(set(ring))))
+
+    def _unbound_shown(self, shows: Iterable[str], lock: LockDirectory) -> str | None:
+        """The first clip a request's frames show that is not bound in this checkout."""
+        for b in shows:
+            try:
+                self.conditioner._bound_blob(b, lock)
+            except (ConditioningUnavailable, MaterializerError):
+                return b
+        return None
+
     # --- materialize --------------------------------------------------------------
 
     def _validate(self, manifest: Mapping[str, Any]) -> dict:
@@ -632,7 +714,8 @@ class Materializer:
             st = binding_status(request, entry, self.store, self.capabilities)
             return replace(st, reason=str(e), inputs_unchecked=True, base=base)
 
-    def _prepare(self, request: dict, lock: LockDirectory, project: str, scene: str, *, regenerate: bool, persist: bool) -> Outcome | tuple[L.Reservation, Adapter]:
+    def _prepare(self, request: dict, lock: LockDirectory, project: str, scene: str, *, regenerate: bool, persist: bool,
+                 shows: Iterable[str] = ()) -> Outcome | tuple[L.Reservation, Adapter]:
         rid, kind = request["id"], request["kind"]
         st = self.status(request, lock, hydrate_missing=persist, remember=persist)
         if st.status in S_REJECTED:
@@ -663,6 +746,10 @@ class Materializer:
                                "nothing reserved", tier=tier)
         model_caps = model.capabilities
         rendition = caps.effective_rendition(model_caps, request, tier)
+        waiting = self._unbound_shown(shows, lock)
+        if waiting is not None:  # frozen now, the frame would be the clip's plate (C6-D10)
+            return Outcome(rid, "waiting", message=f"its conditioning frame shows {waiting}, which is not bound yet",
+                           tier=tier)
         try:
             pins = self.conditioner.freeze(request, model_caps, lock, persist=persist)
         except ConditioningUnavailable as e:
@@ -675,7 +762,8 @@ class Materializer:
         if persist:
             inputs = self.conditioner.sent(pins, request, model_caps, tier)
         else:
-            inputs = [Input(p["role"], p["kind"], p["key"], p["blob"], p["blob"], p.get("width"), p.get("height")) for p in pins]
+            inputs = [Input(p["role"], p["kind"], p["key"], p["blob"], p["blob"], p.get("width"), p.get("height"),
+                            p.get("frame"), p.get("index")) for p in pins]
         rhash = request_hash(request)
         entry = st.entry
         call = Call("", kind, tier, spec, rendition, tuple(inputs))
@@ -716,16 +804,22 @@ class Materializer:
             raise UsageError(f"not in the manifest: {', '.join(sorted(ids - known))}")
         project, scene = manifest["project"], manifest["scene"]
         self.scope(project, scene, lock_dir)
+        shows: dict[str, list[str]] = {}
+        if kinds is None or kinds & {"image", "video"}:
+            shows = self.shows(manifest)
+            self.check_cycles(manifest, shows)  # before any frame is frozen and any reservation
         report = self.walk()
         lock = LockDirectory.create(lock_dir, project, scene)
-        for request in topo_order(manifest):
+        for request in topo_order(manifest, shows):
             if (ids is not None and request["id"] not in ids) or (kinds is not None and request["kind"] not in kinds):
                 continue
-            report.add(self._materialize_one(request, lock, project, scene, regenerate=regenerate))
+            report.add(self._materialize_one(request, lock, project, scene, regenerate=regenerate,
+                                             shows=shows.get(request["id"], ())))
         return report
 
-    def _materialize_one(self, request: dict, lock: LockDirectory, project: str, scene: str, *, regenerate: bool) -> Outcome:
-        prepared = self._prepare(request, lock, project, scene, regenerate=regenerate, persist=True)
+    def _materialize_one(self, request: dict, lock: LockDirectory, project: str, scene: str, *, regenerate: bool,
+                         shows: Iterable[str] = ()) -> Outcome:
+        prepared = self._prepare(request, lock, project, scene, regenerate=regenerate, persist=True, shows=shows)
         if isinstance(prepared, Outcome):
             return prepared
         r, _adapter = prepared
@@ -766,8 +860,10 @@ class Materializer:
         self.scope(manifest["project"], manifest["scene"], lock_dir, record=False)
         lock = LockDirectory(lock_dir)
         exists = lock.header_path.is_file()
+        shows = self.shows(manifest)
+        ring = set(find_cycle(depends_on(manifest, shows)) or ())
         out = []
-        for request in topo_order(manifest):
+        for request in topo_order(manifest, {} if ring else shows):
             rid = request["id"]
             st = self.status(request, lock, hydrate_missing=False, remember=False) if exists else binding_status(request, None, self.store, self.capabilities)
             item: dict[str, Any] = {"id": rid, "kind": request["kind"], "status": st.status}
@@ -775,7 +871,11 @@ class Materializer:
                 item["diagnostic"] = "DRAFT_ASSET_BOUND"
             if st.inputs_unchecked:
                 item["inputs_unchecked"] = True
-            prepared = self._prepare(request, lock, manifest["project"], manifest["scene"], regenerate=False, persist=False)
+            if rid in ring:  # what materialize refuses before anything is frozen or reserved
+                out.append(dict(item, would="refused", code=CONDITIONING_CYCLE))
+                continue
+            prepared = self._prepare(request, lock, manifest["project"], manifest["scene"], regenerate=False, persist=False,
+                                     shows=shows.get(rid, ()))
             if isinstance(prepared, Outcome):
                 item["would"] = prepared.outcome
                 if prepared.code:

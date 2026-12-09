@@ -28,7 +28,7 @@ from palladion_materializer.adapters.mock import MockAdapter
 from palladion_materializer.blobstore import BlobStore
 from palladion_materializer.blobstore.remote import DirectoryRemote
 from palladion_materializer.core import Materializer
-from palladion_materializer.engine import PackageFrames, ScriptBuilder, package_blobs, script_python
+from palladion_materializer.engine import EngineError, PackageFrames, ScriptBuilder, package_blobs, script_python
 from palladion_materializer.formats import LockDirectory, read_lock
 from palladion_materializer.orchestrate import run
 
@@ -38,10 +38,25 @@ EXAMPLE = REPO / "examples" / "circle_area" / "scene.py"
 
 pytestmark = [pytest.mark.engine, pytest.mark.own_project]
 
-if not (CLI.is_file() and (CLI.parent / "palladiond").is_file()):
+
+
+def _missing() -> str | None:
+    """Why the engine tests cannot run here: no release build, or no interpreter with the SDK's packages."""
+    if not (CLI.is_file() and (CLI.parent / "palladiond").is_file()):
+        return f"needs the release build ({CLI.parent})"
+    try:
+        python = script_python()
+    except Exception as e:  # noqa: BLE001 - reported as the reason
+        return str(e)
+    if subprocess.run([python, "-c", "import flatbuffers, numpy"], capture_output=True).returncode != 0:
+        return f"needs the SDK's interpreter (tools/env's python3 or $PALLADION_PYTHON), not {python}"
+    return None
+
+
+if (_why := _missing()) is not None:
     if os.environ.get("PALLADION_REQUIRE_ENGINE") == "1":
-        raise RuntimeError(f"PALLADION_REQUIRE_ENGINE=1 and no release build at {CLI.parent}")
-    pytest.skip(f"needs the release build ({CLI.parent})", allow_module_level=True)
+        raise RuntimeError(f"PALLADION_REQUIRE_ENGINE=1: {_why}")
+    pytest.skip(_why, allow_module_level=True)
 
 VOICE = '{"provider": "elevenlabs", "model": "eleven_multilingual_v2", "voice": "JBFqnCBsd6RMkjVDRZzb", "seed": 1}'
 
@@ -318,6 +333,7 @@ def test_steps_7_and_8_through_the_real_ports(world, tmp_path):
     package = root / "scene.out" / "scene.pldn"
     assert pin["key"] == PackageFrames(CLI, package, "preview", env).render_key({"v": 1, "frame": 25}, (1920, 1080))
     assert (pin["width"], pin["height"]) == (1920, 1080) and store.has(pin["blob"])
+    assert pin["frame"] == {"v": 1, "frame": 25} and "index" not in pin  # today's rows print no index
 
     def status():
         b = builder.build()
@@ -347,6 +363,8 @@ def test_a_rendered_frame_is_the_pixels_of_its_render_key(world, tmp_path):
 
     assert png_size(png) == (320, 180) and fs.renders == 1
     assert fs.render_key({"v": 1, "frame": 0}, (320, 180)) == key
-    with pytest.raises(Exception, match="no frame index"):
-        fs.render_png({"v": 1, "anchor": "x", "edge": "start", "offset": 0}, (320, 180))
+    # An anchor goes to palladion keys as given (today's daemon refuses the form; the port does
+    # not rewrite it into an index of its own).
+    with pytest.raises(EngineError, match="palladion keys exited"):
+        fs.render_png({"v": 1, "anchor": "gen/x", "edge": "start", "offset": 0}, (320, 180))
 

@@ -26,6 +26,15 @@ class FakeFrameSource:
     def render_key(self, descriptor, size) -> str:
         return "rk-" + hashlib.sha256(json.dumps([descriptor, list(size)], sort_keys=True).encode()).hexdigest()[:24]
 
+    def frame_row(self, descriptor, size) -> dict:
+        """As ``palladion keys`` prints it: ``index`` and ``within`` come from the descriptor's own
+        ``index`` and ``within`` when it has them (absent: an older daemon's row)."""
+        row = {"render_key": self.render_key(descriptor, size)}
+        for k in ("index", "within"):
+            if k in descriptor:
+                row[k] = descriptor[k]
+        return row
+
     def render_png(self, descriptor, size) -> bytes:
         self.renders += 1
         w, h = size
@@ -67,6 +76,7 @@ class FakeBuilder:
         if not reached:
             report["diagnostic"] = {"code": "UNMATERIALIZED_SPEECH_DURATION"}
         status = 0 if reached and not unbound else 4
+        package = Path(f"pkg{self.builds}") if status == 0 else None  # a name per build: what a frame source reads
         doc = {"format": "palladion.requests/1", "project": self.project, "scene": self.scene,
                "requests": copy.deepcopy(requests)}
-        return Build(status, doc, report)
+        return Build(status, doc, report, package)

@@ -163,15 +163,17 @@ def _read_manifest(path: Path) -> Any:
 
 
 class PackageFrames:
-    """The frame-source port over one built package: render keys from ``palladion keys``, pixels
-    from ``palladion render``. ``renders`` counts the frames rendered.
+    """The frame-source port over one built package: rows from ``palladion keys``, pixels from
+    ``palladion render``. ``renders`` counts the frames rendered.
 
-    A descriptor goes to ``palladion keys`` as the request carries it, so descriptors the daemon
-    resolves (C1's anchors, ``{"v": 1, "anchor", "edge", "offset"}``) need no change here.
-    ``palladion render`` takes frame indices: a descriptor without ``frame`` needs the resolved
-    index from ``palladion keys``, which C1 is asked to print; until it does, such a descriptor
-    is refused where its pixels are needed. One object serves one package: its memo of keys, by
-    frame index, would be wrong for the package of the next build, which gets a new object.
+    A descriptor goes to ``palladion keys`` as the request carries it, in either of C1's forms
+    (``{"v": 1, "frame": N}``, or an anchor the daemon resolves), and its row is
+    ``{"frame", "index", "within", "frame_key", "render_key"}``; a row without ``index`` or
+    ``within`` is an older daemon's (no index recorded, within nothing). ``palladion render``
+    takes indices: the frame is rendered by the row's ``index``, else the descriptor's own
+    ``frame``, and a descriptor with neither is refused. What this object remembers is per
+    index of its one package, never per descriptor text: the next build's package, where the
+    same text may resolve elsewhere, gets a new object.
     """
 
     def __init__(self, cli: Path, package: str | os.PathLike[str], preset: str,
@@ -179,10 +181,10 @@ class PackageFrames:
         self.cli, self.package, self.preset, self.env = cli, Path(package), preset, env
         self.scratch = Path(scratch) if scratch is not None else None
         self.renders = 0
-        self._keys: dict[tuple[int, tuple[int, int]], str] = {}  # (frame index, size) -> render key
+        self._rows: dict[tuple[int, tuple[int, int]], dict] = {}  # (index, size) -> row
 
     @staticmethod
-    def _index(descriptor: Mapping[str, Any]) -> int | None:
+    def _own_index(descriptor: Mapping[str, Any]) -> int | None:
         frame = descriptor.get("frame")
         if frame is None:
             return None
@@ -193,33 +195,35 @@ class PackageFrames:
     def _size(self, size: tuple[int, int]) -> list[str]:
         return ["--size", f"{size[0]}x{size[1]}"]
 
-    def _keys_of(self, descriptor: Mapping[str, Any], size: tuple[int, int]) -> dict:
+    def frame_row(self, descriptor: Mapping[str, Any], size: tuple[int, int]) -> dict:
+        own = self._own_index(descriptor)
+        if own is not None and (own, tuple(size)) in self._rows:
+            return dict(self._rows[(own, tuple(size))])
         with tempfile.TemporaryDirectory(dir=self.scratch, prefix="pldn-keys-") as tmp:
             frames = Path(tmp) / "frames.json"
             frames.write_text(json.dumps([dict(descriptor)]))
             out = json.loads(_run_cli(self.cli, ["keys", str(self.package), "--preset", self.preset, *self._size(size),
                                                  "--frames", str(frames)], self.env))
-        (one,) = out["frames"]
-        return one
+        (row,) = out["frames"]
+        row = {"render_key": row["render_key"], "index": row.get("index"), "within": list(row.get("within") or ())}
+        index = row["index"] if row["index"] is not None else own
+        if index is not None:
+            self._rows[(index, tuple(size))] = row
+        return dict(row)
 
     def render_key(self, descriptor: Mapping[str, Any], size: tuple[int, int]) -> str:
-        index = self._index(descriptor)
-        if index is not None and (index, tuple(size)) in self._keys:
-            return self._keys[(index, tuple(size))]
-        key = self._keys_of(descriptor, size)["render_key"]
-        if index is not None:
-            self._keys[(index, tuple(size))] = key
-        return key
+        return self.frame_row(descriptor, size)["render_key"]
 
     def render_png(self, descriptor: Mapping[str, Any], size: tuple[int, int]) -> bytes:
         import numpy as np
 
         from .conditioning import encode_png
 
-        frame = self._index(descriptor)
+        row = self.frame_row(descriptor, size)
+        frame = row["index"] if row["index"] is not None else self._own_index(descriptor)
         if frame is None:
-            raise EngineError(f"{json.dumps(dict(descriptor))} names no frame index, and palladion render takes one; "
-                              "palladion keys does not print the index it resolves yet (asked of C1)")
+            raise EngineError(f"{json.dumps(dict(descriptor))}: palladion keys gave no frame index for it, and "
+                              "palladion render takes one")
         with tempfile.TemporaryDirectory(dir=self.scratch, prefix="pldn-frame-") as tmp:
             _run_cli(self.cli, ["render", str(self.package), "--preset", self.preset, *self._size(size),
                                 "--frames", str(frame), "--out", tmp], self.env)
@@ -230,9 +234,7 @@ class PackageFrames:
                 raise EngineError(f"palladion render gave {manifest['layout']} {w}x{h}, not rgba8 {size[0]}x{size[1]}")
             raw = (Path(tmp) / entry["file"]).read_bytes()
         self.renders += 1
-        known = self._keys.get((frame, tuple(size)))
-        if known is not None and entry["render_key"] != known:  # the pixels are the key's, or nothing is frozen
-            raise EngineError(f"frame {frame} rendered under render key {entry['render_key']}, not {known}")
-        self._keys[(frame, tuple(size))] = entry["render_key"]
+        if entry["render_key"] != row["render_key"]:  # the pixels are the key's, or nothing is frozen
+            raise EngineError(f"frame {frame} rendered under render key {entry['render_key']}, not {row['render_key']}")
         rgba = np.frombuffer(raw, dtype=np.uint8).reshape(h, w, 4)
         return encode_png(np.ascontiguousarray(rgba[:, :, :3]))

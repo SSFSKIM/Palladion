@@ -168,7 +168,11 @@ def run(
         # A frame source of this build's package alone: a new one for every run's last build.
         if frames is not None:
             materializer.conditioner.frame_source = frames(b.package) if b.package is not None else None
-        rep = materializer.materialize(b.manifest, lock_dir, kinds=["image", "video"])
+        try:
+            rep = materializer.materialize(b.manifest, lock_dir, kinds=["image", "video"])
+        except MaterializerError as e:  # CONDITIONING_CYCLE, a project check: refused before anything is spent
+            log.code = e.code
+            return log.stop(f"{e.code}: {e.message}", list(e.ids))
         log.step("generation", outcomes=[o.as_json() for o in rep.outcomes], walked=[o.as_json() for o in rep.walked])
         waiting = [o for o in rep.outcomes if o.code or o.outcome not in ("locked", "adopted", "candidate")]
         if waiting:

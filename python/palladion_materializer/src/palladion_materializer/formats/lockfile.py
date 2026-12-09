@@ -143,11 +143,18 @@ def _conditioning(ck: Checker, entry: dict) -> None:
     for i, (pin, want) in enumerate(zip(pins, wanted, strict=True)):
         w = f"$.conditioning[{i}]"
         image = want["role"] in caps.IMAGE_ROLES
-        ck.obj(pin, w, required=("role", "kind", "key", "blob") + (("width", "height") if image else ()))
+        ck.obj(pin, w, required=("role", "kind", "key", "blob") + (("width", "height") if image else ()),
+               optional=("frame", "index") if want["kind"] == "render" else ())
         if (pin["role"], pin["kind"]) != (want["role"], want["kind"]):
             raise ck.fail(w, f"pin is {pin['role']}/{pin['kind']}, request has {want['role']}/{want['kind']}")
         ck.string(pin["key"], f"{w}.key")
         ck.blob_id(pin["blob"], f"{w}.blob")
+        # A render pin's record of its frame (C6-D7): the descriptor as given and the index it
+        # resolved to. No check compares them; neither is part of request identity.
+        if "frame" in pin:
+            ck.open_obj(pin["frame"], f"{w}.frame")
+        if "index" in pin:
+            ck.integer(pin["index"], f"{w}.index", lo=0)
         if image:
             ck.integer(pin["width"], f"{w}.width", lo=1)
             ck.integer(pin["height"], f"{w}.height", lo=1)
