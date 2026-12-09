@@ -272,8 +272,9 @@ def _spectral(g, scale=2, center=None, dim=2, weight="weight", store_pos_as=None
     if pos.shape[1] < dim:
         pos = np.pad(pos, ((0, 0), (0, dim - pos.shape[1])), constant_values=0)
     pos = _first_clear_coordinate_positive(pos)
-    if scale < 0:  # the rescaling turns every axis over, and the rule is on the positions
-        pos = -pos
+    # A negative scale (networkx takes one per axis too) turns its axis over in the rescaling,
+    # and the rule is on the positions.
+    pos = np.where(np.asarray(scale) < 0, -pos, pos)
     return dict(zip(g, layout.rescale_layout(pos, scale=scale) + center))
 
 
