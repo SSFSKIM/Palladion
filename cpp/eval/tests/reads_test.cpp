@@ -544,7 +544,8 @@ TEST(ReadFrame, AReadInAFrameIsTheWorldReadThroughTheFramesInverse) {
   std::vector<Q> qs = {{sq, C::World, f, {}},          {p, C::World, f, {}},           {p, C::World, inner, {}},
                        {p, C::World, p, {}},           {sq, C::World, row, {}},        {f, C::AnchorBox, f, {}},
                        {f, C::PointsBox, f, {}},       {inner, C::PointsBox, inner, {}}, {inner, C::AnchorBox, f, {}},
-                       {f, C::PointsBox, top, {}},     {mesh, C::PointsBox, inner, {}}};
+                       {f, C::PointsBox, top, {}},     {mesh, C::PointsBox, inner, {}}, {sq, C::World, top, {}},
+                       {p, C::World, top, {}}};
   std::vector<E> leaves;
   for (Q& q : qs)
     for (std::uint32_t c = 0; c < (q.channel == C::World ? 16u : 6u); ++c) {
@@ -743,6 +744,9 @@ TEST(ReadFrame, AFramesPlaceFromAReadInItIsNoCycle) {
     for (bool in_frame : {true, false}) {
       Package s;
       s.t().root = s.frames(10);
+      // Before the view in node order, a world box read of the child: it still waits for
+      // the child's transform, which a box read in the frame unhooks its geometry from.
+      const auto watcher = s.group();
       const auto view = s.group();
       s.base(view, P::Scale, constant({2, 2, 1}));
       const auto child = s.path(view, unit_square());
@@ -750,6 +754,7 @@ TEST(ReadFrame, AFramesPlaceFromAReadInItIsNoCycle) {
       const std::uint32_t component = channel == C::World ? 12 : 3;
       const E x = framed(s, child, channel, component, in_frame ? view : kWorldFrame);
       s.base(view, P::Translation, expr({(-x).id, s.b.constant(0).id, s.b.constant(0).id}));
+      if (in_frame) s.base(watcher, P::Opacity, expr({framed(s, child, C::PointsBox, 3, kWorldFrame).id}));
       if (!in_frame) {
         EXPECT_TRUE(refused(s).contains("EXPR_READ_CYCLE")) << int(channel);
         continue;
@@ -761,6 +766,7 @@ TEST(ReadFrame, AFramesPlaceFromAReadInItIsNoCycle) {
       const EvaluatedScene sc = e->evaluate(0);
       EXPECT_EQ(sc.nodes[view].world[12], channel == C::World ? -0.5 : -1.5) << int(channel);
       EXPECT_EQ(sc.nodes[child].world[12], (channel == C::World ? -0.5 : -1.5) + 2 * 0.5) << int(channel);
+      EXPECT_EQ(sc.nodes[watcher][P::Opacity][0], sc.nodes[child].world[12] + 2) << int(channel);
       if (channel != C::World) {  // the child's bounds are placed whichever step ran last
         EXPECT_EQ(sc.nodes[child].bounds.min[0], sc.nodes[view].world[12] + 2 * (0.5 - 1)) << int(channel);
         EXPECT_EQ(sc.nodes[child].bounds.max[0], sc.nodes[view].world[12] + 2 * (0.5 + 1)) << int(channel);
