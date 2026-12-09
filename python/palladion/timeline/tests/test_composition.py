@@ -701,3 +701,76 @@ def test_restructuring_reads_the_kernels_members_not_a_classs_declaring_list() -
     s.add_foreground_mobjects(Declaring(b, c))
     s.bring_to_back(c)
     assert root_order(s) == ["c", "d", "b"]
+
+
+# -- a replacement at an item's start (`Animation.replaces`: a morph node in its source's slot) --------
+class Replace(Animation):
+    """At its start `source` goes off screen and `handle` comes on in its paint slot."""
+
+    def __init__(self, handle, source, **kw):
+        super().__init__(source, handle, **kw)
+        self.handle, self.source = handle, source
+
+    def replaces(self):
+        return [(self.handle, self.source)]
+
+
+class ReplacementTransformish(Animation):
+    """Stands for V5's `ReplacementTransform`: `morph` replaces `source` at the start, `target`
+    takes the morph's slot at the end, and the morph leaves."""
+
+    def __init__(self, source, target, morph, **kw):
+        super().__init__(source, target, morph, **kw)
+        self.source, self.target, self.morph = source, target, morph
+
+    def replaces(self):
+        return [(self.morph, self.source)]
+
+    def introduces_at_end(self):
+        return [(self.target, self.morph)]
+
+    def removes(self):
+        return [self.morph]
+
+
+@pytest.mark.parametrize("case", ["replace", "then introduce the source", "then introduce the handle",
+                                  "the handle on screen", "in a group"])
+def test_a_replacement_takes_the_sources_slot_at_the_start(pld_ir, case) -> None:
+    from palladion.theme.colors import BLUE, GREEN, RED
+
+    r, g, b = painted(RED), painted(GREEN), painted(BLUE)
+    s = TL.Scene(fps=30)
+    if case == "replace":  # g takes r's slot, below b; r leaves at the start
+        s.add(r, b)
+        s.timeline = TL.Sequential(TL.Wait(1), Replace(g, r), TL.Wait(1))
+        want = {15: "rb", 30: "gb", 45: "gb", 75: "gb"}
+    elif case == "then introduce the source":  # r is off screen after the replacement: back at the top
+        s.add(r, b)
+        s.timeline = TL.Sequential(TL.Wait(1), Replace(g, r), Show(r), TL.Wait(1))
+        want = {15: "rb", 45: "gb", 75: "gbr"}
+    elif case == "then introduce the handle":  # g is on screen in r's slot: its introduction keeps it
+        s.add(r, b)
+        s.timeline = TL.Sequential(TL.Wait(1), Replace(g, r), Show(g), TL.Wait(1))
+        want = {15: "rb", 45: "gb", 75: "gb"}
+    elif case == "the handle on screen":  # Manim's `Scene.replace`: b moves into r's slot
+        s.add(r, g, b)
+        s.timeline = TL.Sequential(TL.Wait(1), Replace(b, r), TL.Wait(1))
+        want = {15: "rgb", 45: "bg", 75: "bg"}
+    else:  # forwarded by a group
+        s.add(r, b)
+        s.timeline = TL.Sequential(TL.Wait(1), TL.AnimationGroup(Replace(g, r), TL.Wait(1)), TL.Wait(1))
+        want = {15: "rb", 45: "gb", 75: "gb"}
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    assert {f: "".join(paint_order(pld_ir, f)) for f in want} == want
+
+
+def test_a_succession_of_dependent_morphs_is_refused_naming_the_sequential() -> None:
+    a, b, c, m1, m2 = (subject(k) for k in ("a", "b", "c", "m1", "m2"))
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Succession(ReplacementTransformish(a, b, m1), ReplacementTransformish(b, c, m2))
+    with pytest.raises(NotImplementedError, match=r"Sequential\(ReplacementTransformish"):
+        s.to_wire()
+    s.timeline = TL.Sequential(ReplacementTransformish(a, b, m1), ReplacementTransformish(b, c, m2))
+    s.to_wire()  # two plays: b is on screen when the second begins

@@ -1,8 +1,8 @@
 """Presence and paint order (C3 AD3, AD5; owner V3): the part of the timeline's compile
 (`compile.py`) that writes who is on screen when, and in which order nodes paint.
 
-**Presence** (AD5): per node, from each animation's `introduces`, `introduces_at_end`
-and `removes`: a node is on screen from frame 0 if `scene.add` put it there, else from
+**Presence** (AD5): per node, from each animation's `introduces`, `introduces_at_end`,
+`removes` and `replaces` (at its start, the source off screen and the handle on): a node is on screen from frame 0 if `scene.add` put it there, else from
 its first introduction; introducing a collection or an owner introduces its members;
 introducing an item of an owner that is not on screen brings the owner on as a frame
 only. Each change is a write of `visible`: a removal a step at the remover's end, an
@@ -13,8 +13,12 @@ instant merged in Manim's order (what ends, then what begins).
 **Paint order** (AD5): at every frame, `z_index` first, then the tree order of each
 node's latest placement at or before the frame. A placement is what `scene.add` put on
 screen (in its order), an introduction of a node off screen at that instant (never added,
-or removed before it), a bring to front or back (`Item.places`); a morph's target takes its
-source's rank. An introduction of a node on screen at that instant places nothing: it keeps
+or removed before it), a bring to front or back (`Item.places`); a morph's target, and a
+replacement's handle (`replaces`, at the start), take their source's rank, whether or not
+the handle is on screen (Manim's `Scene.replace`). A replacement is a removal of the source
+and an introduction of the handle at the item's start, in authored order, so later
+introductions weigh them as any other; a Succession whose member replaces what an earlier
+member brings on only at the Succession's cleanup is refused, naming the Sequential. An introduction of a node on screen at that instant places nothing: it keeps
 its place, as Manim's `Animation._setup_scene` adds only what is not in the scene and
 `Scene.add_mobjects_from_animations` skips introducers (`scene.add` itself, before the
 timeline, still moves what it adds again to the top). The tree decides "on screen": where it
@@ -230,10 +234,10 @@ class PresenceMixin:
                             place(top_a, "top", item, iv, which, order)
                         slots.setdefault(id(top_a), (order, len(slots)))
 
-        def remove(h, item: Item, iv, order: int) -> None:
+        def remove(h, item: Item, iv, order: int, which: str = "end") -> None:
             for top in family_nodes([h], type(item).__name__):
                 for n in _subtree(top):  # what an owner draws leaves with it: a later frame-only
-                    add(n, _Event(0.0, iv, "end", item, order))  # return of the owner brings none of it
+                    add(n, _Event(0.0, iv, which, item, order))  # return of the owner brings none of it
                     removed.add(id(n))
 
         def of(item, name: str) -> list:
@@ -245,7 +249,10 @@ class PresenceMixin:
         # screen (`_on_screen`): (kind, the item whose interval it is at, its edge, order).
         changes_of: dict[int, list] = {}
         for item, start_iv, end_iv, start_order, end_order in self.presence_items:
+            swaps = of(item, "replaces")  # at the start, the source off and the handle on in its slot
             for kind, edge, iv, order, hs in (
+                    ("out", "start", start_iv, start_order, [source for _, source in swaps]),
+                    ("in", "start", start_iv, start_order, [h for h, _ in swaps]),
                     ("in", "start", start_iv, start_order, of(item, "introduces")),
                     ("in", "end", end_iv, end_order, [h for h, _ in of(item, "introduces_at_end")]),
                     ("out", "end", end_iv, end_order, of(item, "removes"))):
@@ -260,10 +267,34 @@ class PresenceMixin:
                 verdicts[id(top)] = self._on_screen(id(top) in self.present, changes_of.get(id(top), []))
             return verdicts[id(top)][key]
 
+        def inside(item: Item, group) -> bool:
+            while item is not None:
+                if item is group:
+                    return True
+                item = self.places[id(item)].parent
+            return False
+
+        deferred: dict[int, list] = {}  # node id -> (item, group) whose cleanup at the group's end puts it on
         for item, start_iv, end_iv, start_order, end_order in self.presence_items:
+            for h, source in of(item, "replaces"):  # the source leaves as the handle takes its slot
+                for n in family_nodes([source], type(item).__name__):
+                    for earlier, group in deferred.get(id(n), ()):
+                        if inside(item, group):  # it would come back at the group's end, after this took it off
+                            raise NotImplementedError(
+                                f"{type(item).__name__} at {item.site[0]}:{item.site[1]} replaces {_name(n)}, which "
+                                f"{type(earlier).__name__} puts on screen only when the {type(group).__name__} that "
+                                "holds both ends (Manim cleans a group's members up at its end): write the two "
+                                f"in a Sequential, Sequential({type(earlier).__name__}(...), "
+                                f"{type(item).__name__}(...)), which plays as two plays do")
+                remove(source, item, start_iv, start_order, "start")
+                introduce(h, item, start_iv, "start", start_order, source)
             for h in of(item, "introduces"):
                 introduce(h, item, start_iv, "start", start_order)
             for h, source in of(item, "introduces_at_end"):
+                group = self.item_of.get(id(end_iv))
+                if end_iv is not self.intervals.get(id(item)) and group is not None:  # a cleanup deferred
+                    for n in family_nodes([h], type(item).__name__):
+                        deferred.setdefault(id(n), []).append((item, group))
                 introduce(h, item, end_iv, "end", end_order, source)
             for h in of(item, "removes"):
                 remove(h, item, end_iv, end_order)
@@ -635,7 +666,7 @@ class PresenceMixin:
 
 def _own_presence(g: AnimationGroup) -> frozenset:
     """The presence methods a group overrides: what it adds beyond its members'."""
-    return frozenset(k for k in ("introduces", "introduces_at_end", "removes", "places")
+    return frozenset(k for k in ("introduces", "introduces_at_end", "removes", "replaces", "places")
                      if getattr(type(g), k) is not getattr(AnimationGroup, k))
 
 

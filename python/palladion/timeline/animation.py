@@ -17,8 +17,9 @@ things, both about handles and nodes, never about time:
 
 - *presence* (AD5): `introduces()` (on screen from its start), `introduces_at_end()`
   (on screen from its end, each with the handle whose paint rank it takes, or None),
-  `removes()` (off screen from its end) and `places()` (to the front or back of the
-  paint order at its start);
+  `removes()` (off screen from its end), `replaces()` (at its start, one handle off
+  screen and another on in its paint slot: a morph node in its source's) and
+  `places()` (to the front or back of the paint order at its start);
 - *change*: `changes()`, a list of `Change`: per node and property, the value as a
   function of the animation's linear progress `p` (an expression in [0, 1]) and of the
   property's current value when the animation starts (AD7). A value may read other
@@ -287,6 +288,12 @@ class Animation(Item):
 
     def removes(self):
         """The handles this animation takes off screen at its end."""
+        return ()
+
+    def replaces(self):
+        """`(handle, source)` pairs: at this animation's start `source` goes off screen and
+        `handle` comes on in its paint slot (a morph node, which draws its source from then
+        on: Manim's `Transform` animates the source in place)."""
         return ()
 
     def places(self):

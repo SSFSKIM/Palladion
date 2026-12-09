@@ -106,6 +106,9 @@ class AnimationGroup(Animation):
     def removes(self):
         return [m for a in self.animations for m in a.removes()]
 
+    def replaces(self):
+        return [p for a in self.animations for p in a.replaces()]
+
     def places(self):
         return [p for a in self.animations for p in a.places()]
 
@@ -303,6 +306,9 @@ class Succession(AnimationGroup):
 
     def removes(self):
         return [m for a in self.animations for m in a.removes()]
+
+    def replaces(self):
+        return [p for a in self.animations for p in a.replaces()]
 
     def places(self):
         return [p for a in self.animations for p in a.places()]
