@@ -994,8 +994,24 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
     }
   }, is_sink);
   walker.table(ir::object_of<schema::ScenePackage>(), reinterpret_cast<const flatbuffers::Table&>(pkg), Context{});
-  // A Glyph's Choice is valid from here; refused by name until the evaluator draws it (C3 V1, AD9).
-  const bool chosen = refuse_property(pkg, schema::PropertyId::Choice, "C3 V1, AD9", diagnostics);
+  // A Glyph's Choice is valid from here; refused by name, set or on a track holding a clip (one
+  // without states nothing), until the evaluator draws it (C3 V1, AD9).
+  bool chosen = true;
+  {
+    std::string where;
+    if (const auto* nodes = comp->nodes())
+      for (std::uint32_t i = 0; i < nodes->size() && where.empty(); ++i)
+        if (const auto* props = nodes->Get(i)->properties())
+          for (const schema::Property* p : *props)
+            if (p->id() == schema::PropertyId::Choice) where = "node " + std::to_string(i);
+    if (const auto* tracks = comp->tracks())
+      for (std::uint32_t t = 0; t < tracks->size() && where.empty(); ++t)
+        if (tracks->Get(t)->property() == schema::PropertyId::Choice && tracks->Get(t)->clips() &&
+            tracks->Get(t)->clips()->size())
+          where = "track " + std::to_string(t);
+    if (!where.empty())
+      chosen = unimplemented(diagnostics, where + ": the property choice is not evaluated yet (C3 V1, AD9)");
+  }
   return ok && refuse_spring_reads(pkg, diagnostics) && laid_out && chosen;
 }
 }  // namespace
