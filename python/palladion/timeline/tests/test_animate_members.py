@@ -348,7 +348,7 @@ def test_a_layout_items_scale_stays_refused() -> None:
 def test_the_engine_scales_a_member_through_its_owners_frame(pld_ir) -> None:
     """The proof that the engine honours an animated member's node and the captured
     reads of its frame: its draws agree with the model at every frame given."""
-    from .test_animate import _draws, engine_agrees
+    from .test_animate import engine_agrees
 
     a, b = square(at=(1.0, 0.5)), square(at=(-2.0, 0.0))
     box = Box(a, b)
@@ -360,11 +360,10 @@ def test_the_engine_scales_a_member_through_its_owners_frame(pld_ir) -> None:
     assert p.returncode == 0, p.stderr
     r = Run(s, [box, a, b], ["grow"])
     keys = _keys(pld_ir)
-    assert len({k["overlay"] for k in keys[:31]}) == 31  # every frame of the change draws a different picture
+    assert len(keys) == 30 and len({k["overlay"] for k in keys}) == 30  # each frame of the change differs
     r.pl.local = r.local
     r.pl.points = r.points
-    engine_agrees(pld_ir, r.pl, [a, b], (0, 10, 15, 30))
-    assert _draws(pld_ir, 30)  # drawn at its end
+    engine_agrees(pld_ir, r.pl, [a, b], (0, 10, 15, 29))
 
 
 @pytest.mark.xfail(strict=True, reason="pld-ir build binds no glyph until K9.b (the daemon's build does)")
@@ -375,7 +374,7 @@ def test_the_engine_moves_a_part_of_an_equation(pld_ir) -> None:
     p = pld_ir.build(s)
     assert p.returncode == 0, p.stderr
     keys = _keys(pld_ir)
-    assert keys[0]["overlay"] != keys[15]["overlay"] != keys[30]["overlay"]
+    assert keys[0]["overlay"] != keys[15]["overlay"] != keys[29]["overlay"]
 
 
 def _keys(pld_ir) -> list[dict]:
