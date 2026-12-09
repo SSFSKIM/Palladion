@@ -47,6 +47,15 @@ def line(now: datetime, reason: str) -> str:
     return f"{start:%Y-%m-%dT%H:%MZ} {start + WINDOW:%Y-%m-%dT%H:%MZ} {reason}\n"
 
 
+def carries(path: str, reason: str) -> bool:
+    """Whether the drop-in holds the line of `reason` now."""
+    try:
+        with open(os.path.expanduser(path)) as f:
+            return f.read().split(" ", 2)[2:] == [reason + "\n"]
+    except FileNotFoundError:
+        return False
+
+
 def remove_if_ours(path: str, reason: str) -> bool:
     """Remove the drop-in if its line carries `reason`. Call it only while holding the
     machine's slot, so no gate writes it meanwhile."""

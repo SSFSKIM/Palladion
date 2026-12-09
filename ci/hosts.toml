@@ -13,7 +13,15 @@
 #   announce_file  a file on the machine in which a run keeps one dated line from its
 #                  first node there to its last, so the machine's other CI yields to
 #                  it (tools/lib/gate_announce.py); needs slots = 1. The gate never
-#                  reads that file's directory
+#                  reads that file's directory. A node with a `timed` entry there
+#                  starts only once the run's line has been up 90 s (the other CI
+#                  reads it every 60 s; a job it planned just before can still start)
+#   foreign_job    a process pattern (pgrep -f) that is present while another
+#                  project's CI job runs on the machine. A timed node waits until
+#                  no process matches, keeping the run's line in force; the gate
+#                  only reads the process list
+#   foreign_wait_min  how long a timed node waits for that (default 45); past it
+#                  the node fails and nothing is measured
 #   min_free_gb    free space the machine's home disk needs before a run starts its
 #                  jobs there: a cold `release` plus `sanitize` build of one
 #                  checkout, with headroom (the run fails fast below it). Measured
@@ -36,6 +44,8 @@ status = "premerge (mac)"
 slots = 1
 min_free_gb = 15
 announce_file = "~/.local/state/ci-quiet.d/palladion"
+foreign_job = "Runner.Worker"
+foreign_wait_min = 45
 
 [host.mini]
 description = "the mini specifically (timed runs, the low-memory Mac)"
@@ -44,6 +54,8 @@ status = "premerge (mac)"
 slots = 1
 min_free_gb = 15
 announce_file = "~/.local/state/ci-quiet.d/palladion"
+foreign_job = "Runner.Worker"
+foreign_wait_min = 45
 
 [host.linux]
 description = "Linux without a GPU: GitHub's hosted Ubuntu 22.04 in CI, the L4 in the local loop"
