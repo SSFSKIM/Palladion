@@ -560,7 +560,11 @@ def _equal_when_it_starts(compiler, item, pr: _Pair) -> bool:
 
 
 def _faded_by_clip(node) -> bool:
-    return any(c.prop.name == "opacity" for c in node._clips)
+    """Whether a clip written so far writes `node`'s opacity (the property then reads as
+    the core's `Tracked`)."""
+    from palladion.core.nodes import Tracked
+
+    return isinstance(node.opacity, Tracked)
 
 
 def _opaque(node) -> bool:
