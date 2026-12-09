@@ -409,6 +409,77 @@ TEST(SceneEvaluation, BothStatesOfATravelsStartAreItsFromAndItsUntilsLeftLimitIs
   EXPECT_GT(root(snapshot_of(*e, 29, 8)).overlay()->steps()->size(), 1u);
 }
 
+TEST(SceneEvaluation, TheLayoutStagesTravelVectorsPlaceTheirNode) {
+  // V8's vectors (the layout stage's fixtures at 10 fps): an item of a row at the
+  // origin, its baked boxes and travels, and its origin x at five times (seconds).
+  struct Fixture {
+    const char* name;
+    std::vector<std::pair<std::int64_t, double>> boxes;  // frame, origin x (y 0)
+    std::vector<Travel> travels;                         // node 0 stands for the item
+    bool squared_first = false;                          // the first travel's rate is p^2
+    std::vector<std::pair<double, double>> origins;      // seconds, origin x
+  };
+  const std::vector<Fixture> fixtures = {
+      {"simple span", {{0, 1}, {30, 2}}, {{0, 10, 30, 30, {1, 0}, {2, 0}}}, false,
+       {{0.5, 1}, {1.0, 1}, {2.0, 1.5}, {2.05, 1.525}, {3.0, 2}, {3.5, 2}}},
+      {"simple span, rate p^2", {{0, 1}, {30, 2}}, {{0, 10, 30, 30, {1, 0}, {2, 0}}}, true,
+       {{0.5, 1}, {1.0, 1}, {2.0, 1.25}, {3.0, 2}, {3.5, 2}}},
+      {"take-over", {{0, 1}, {40, 2}, {60, 4}}, {{0, 0, 40, 20, {1, 0}, {2, 0}}, {0, 20, 60, 60, {1.25, 0}, {4, 0}}},
+       true, {{0.0, 1}, {1.0, 1.0625}, {2.0, 1.25}, {4.0, 2.625}, {6.0, 4}, {6.5, 4}}},
+      {"absorbed", {{0, -1.5}, {40, -0.5}, {60, -1}}, {{0, 0, 60, 60, {-1.5, 0}, {-1, 0}}}, false,
+       {{0.0, -1.5}, {2.0, -1.5 + 0.5 / 3}, {4.0, -1.5 + 0.5 * (2.0 / 3)}, {6.0, -1}, {6.5, -1}}},
+  };
+  for (const Fixture& x : fixtures) {
+    Package s(10);
+    S::NodeKindUnion flex;
+    flex.Set(S::FlexContainerT{});
+    const auto row = s.add(std::move(flex), 0, "Row");
+    const auto item = s.path(row, unit_square());
+    const E p = s.b.param(0);
+    const std::uint32_t squared = (p * p).id;
+    s.t().root = s.frames(70);
+    std::vector<Box> boxes;
+    for (const auto& [f, ox] : x.boxes) boxes.push_back({item, f, {ox, 0}, {ox - 1, -1}, {ox + 1, 1}});
+    std::vector<Travel> travels = x.travels;
+    for (Travel& t : travels) t.node = item;
+    if (x.squared_first) travels[0].rate = squared;
+    auto b = build(s, travel(boxes, travels));
+    ASSERT_TRUE(b) << x.name;
+    auto e = evaluator(*b);
+    ASSERT_TRUE(e) << x.name;
+    for (const auto& [seconds, ox] : x.origins) {
+      const std::int64_t t = std::int64_t(std::llround(seconds * 20)) * (s.frame / 2);  // whole half-frames
+      const auto xy = world_xy(*e, t, item);
+      EXPECT_DOUBLE_EQ(xy[0], ox) << x.name << " at " << seconds << " s";
+      EXPECT_EQ(xy[1], 0) << x.name << " at " << seconds << " s";
+    }
+  }
+}
+
+TEST(SceneEvaluation, AStepAtATravelsStartIsWhereTheTravelLeavesFrom) {
+  // A box at frame 10 and a travel from that box's origin starting at 10 (the layout
+  // stage's ordinary case): the step shows at 10, in every state of the instant.
+  Package s(10);
+  const auto sq = s.path(0, unit_square());
+  s.t().root = s.frames(30);
+  auto b = build(s, travel({{sq, 0, {0, 0}, {-1, -1}, {1, 1}},
+                            {sq, 10, {3, 0}, {2, -1}, {4, 1}},
+                            {sq, 20, {5, 0}, {4, -1}, {6, 1}}},
+                           {{sq, 10, 20, 20, {3, 0}, {5, 0}}}));
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  using XY = std::array<double, 2>;
+  const std::int64_t f = s.frame;
+  EXPECT_EQ(world_xy(*e, 10 * f - 1, sq), (XY{0, 0}));
+  for (auto st : {InstantState::LeftLimit, InstantState::StepsApplied})
+    EXPECT_EQ(world_xy(*e, 10 * f, sq, st), (XY{3, 0})) << int(st);
+  EXPECT_EQ(world_xy(*e, 10 * f, sq), (XY{3, 0}));
+  EXPECT_EQ(world_xy(*e, 15 * f, sq), (XY{4, 0}));
+  EXPECT_EQ(world_xy(*e, 20 * f, sq, InstantState::LeftLimit), (XY{5, 0}));
+  EXPECT_EQ(world_xy(*e, 20 * f, sq), (XY{5, 0}));
+}
+
 TEST(SceneEvaluation, ATravellingNodesChildAndAWorldReadOfItFollowIt) {
   Package s(10);
   const auto sq = s.path(s.group(), unit_square());

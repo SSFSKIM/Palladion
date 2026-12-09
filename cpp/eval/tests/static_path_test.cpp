@@ -369,6 +369,39 @@ TEST(StaticPath, TravelsMoveTheirNodesOverTheirFrames) {
   same_as_reference("travel", *built);
 }
 
+TEST(StaticPath, AStepAtATravelsStartAndTheTravelFromIt) {
+  // A box at frame 4 and a travel from its origin over frames 4 to 9; a reader of
+  // the square's world x.
+  Package s;
+  const auto sq = s.path(s.group(), unit_square());
+  const auto reader = s.path(0, unit_square());
+  s.base(reader, P::Translation, expr({read(s, sq, C::World, 12).id, s.b.constant(1).id, s.b.constant(0).id}));
+  s.t().root = s.frames(12);
+  auto built = build(s, [&](ir::PackageBuild& pb) {
+    auto& baked = *pb.object().baked;
+    const std::pair<std::int64_t, double> boxes[] = {{0, 0.0}, {4, 1.0}, {9, 2.5}};
+    for (const auto& [f, x] : boxes) {
+      auto box = std::make_unique<S::LayoutBoxT>();
+      box->node = sq;
+      box->frame = f;
+      box->origin = std::make_unique<S::Vec2>(x, 0);
+      box->min = std::make_unique<S::Vec2>(x - 1, -1);
+      box->max = std::make_unique<S::Vec2>(x + 1, 1);
+      baked.layout.push_back(std::move(box));
+    }
+    auto row = std::make_unique<S::LayoutTravelT>();
+    row->node = sq;
+    row->start = 4;
+    row->end = 9;
+    row->until = 9;
+    row->from = std::make_unique<S::Vec2>(1.0, 0);
+    row->to = std::make_unique<S::Vec2>(2.5, 0);
+    baked.layout_travel.push_back(std::move(row));
+  });
+  ASSERT_TRUE(built);
+  same_as_reference("step at a travel's start", *built);
+}
+
 /// A still filled square whose red channel is `red`, frame 3 at 8 shutter steps: the
 /// snapshot equals the reference path's; returns how many overlay steps it keeps.
 std::uint32_t overlay_steps_with_red(const std::function<E(Package&)>& red) {
