@@ -320,8 +320,13 @@ class Morphing(ManimAnimation):
         end's at its end, and what a writer beside it leaves in between is not what
         Manim draws); so is a writer of a faded copy's paint opacity not ordered after the
         morph (the copy's factor is computed from the authored values)."""
+        self._check_as(compiler, self)
+
+    def _check_as(self, compiler, item) -> None:
+        """`_check` for the timeline's item `item`, which plays these pairs (this
+        animation, or one that holds it)."""
         writers, before = compiler.writers, compiler.before
-        what = type(self).__name__
+        what, site = type(item).__name__, item.site
         seen: set[int] = set()
         for pr in self._ready():
             for role, end in (("source", pr.source), ("target", pr.target)):
@@ -330,10 +335,10 @@ class Morphing(ManimAnimation):
                     continue
                 seen.add(id(node))
                 for w in writers(node, "opacity"):
-                    if w is self or before(w, self) or before(self, w):
+                    if w is item or before(w, item) or before(item, w):
                         continue
                     raise NotImplementedError(
-                        f"{what} at {self.site[0]}:{self.site[1]}: {type(w).__name__} changes its {role}'s opacity "
+                        f"{what} at {site[0]}:{site[1]}: {type(w).__name__} changes its {role}'s opacity "
                         "while it plays; a morph's opacity changing during it is not supported yet. Fade before the "
                         "morph, or fade the result after it")
             if pr.source.faded or pr.target.faded:
@@ -341,10 +346,10 @@ class Morphing(ManimAnimation):
                     node = _drawn_node(end)
                     for prop in ("fill_opacity", "stroke_opacity"):
                         for w in writers(node, prop):
-                            if w is self or before(self, w):
+                            if w is item or before(item, w):
                                 continue
                             raise NotImplementedError(
-                                f"{what} at {self.site[0]}:{self.site[1]}: {type(w).__name__} changes the {prop} of "
+                                f"{what} at {site[0]}:{site[1]}: {type(w).__name__} changes the {prop} of "
                                 f"{end.handle!r}, which this morph draws a faded copy of (Manim repeats a member of the "
                                 "family with fewer), from its authored opacities: change it after the morph, or give "
                                 "the two families the same number of members")

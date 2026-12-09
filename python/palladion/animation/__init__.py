@@ -16,7 +16,7 @@ from .transform import CyclicReplace, FadeToColor, ScaleInPlace, ShrinkToCenter,
 from palladion.morph import ReplacementTransform
 from .movement_warp import Homotopy
 from palladion.morph import ClockwiseTransform, CounterclockwiseTransform, TransformFromCopy
-from palladion.morph import FadeTransform, FadeTransformPieces
+from palladion.morph import FadeTransform, FadeTransformPieces, TransformMatchingShapes
 
 __all__ = ["FadeIn", "FadeOut", "SpringTo", "Rotate", "Rotating", "Create",
            "GrowFromPoint", "GrowFromCenter", "GrowFromEdge", "GrowArrow", "SpinInFromNothing",
@@ -29,3 +29,4 @@ __all__ = ["FadeIn", "FadeOut", "SpringTo", "Rotate", "Rotating", "Create",
 __all__ += ["ReplacementTransform", "Homotopy"]
 __all__ += ["TransformFromCopy", "ClockwiseTransform", "CounterclockwiseTransform"]
 __all__ += ["FadeTransform", "FadeTransformPieces"]
+__all__ += ["TransformMatchingShapes"]

@@ -11,7 +11,9 @@ the subject's members with points in Manim's order, each the i-th aligned pair. 
   members with points are recorded at frame `frames`, after `finish()` and the clean-up
   (what is on screen in the morph's place: a `ReplacementTransform`'s target);
 - `run_time`, `rate_func`, `lag_ratio` as the constructed animation has them;
-- `pairs`: how many aligned members; `points`: per member, (frames) x n x 3 (frame k is
+- `pairs`: how many aligned members (with `group=True`, for an `AnimationGroup` such as
+  `TransformMatchingShapes`, its members' in turn, `groups` giving each member's class
+  and count); `points`: per member, (frames) x n x 3 (frame k is
   `interpolate(k / frames)`); `style`: frames x pairs x 9 (`_v5.style_of`);
 - `after_points`, `after_style`: the `after` names' members at frame `frames`.
 
@@ -32,7 +34,8 @@ from _v5 import FPS, Namespace, f64, resolve, style_of, write  # noqa: E402
 from _v5 import run_program  # noqa: E402
 
 
-def record(name: str, steps: list, play: str, frames: int, *, add=(), after=(), extra=None) -> dict:
+def record(name: str, steps: list, play: str, frames: int, *, add=(), after=(), extra=None,
+           group: bool = False) -> dict:
     objs = run_program(steps, Namespace(**(extra or {})), manim.ManimColor, lambda step, v: None)
     anim = manim.animation.animation.prepare_animation(objs[play])
     scene = manim.Scene()
@@ -44,7 +47,9 @@ def record(name: str, steps: list, play: str, frames: int, *, add=(), after=(), 
     scene.add_mobjects_from_animations([anim])
     anim._setup_scene(scene)
     anim.begin()
-    units = [z[0] for z in anim.get_all_families_zipped()]
+    members = anim.animations if group else [anim]  # a group's members' units in turn (`groups`)
+    per = [[z[0] for z in a.get_all_families_zipped()] for a in members]
+    units = [u for us in per for u in us]
     points: list[list] = [[] for _ in units]
     style = []
     last = 0.0
@@ -66,6 +71,7 @@ def record(name: str, steps: list, play: str, frames: int, *, add=(), after=(), 
     return {"name": name, "steps": steps, "play": play, "fps": FPS, "frames": frames, "add": list(add),
             "after": list(after), "run_time": float(anim.run_time), "rate_func": anim.rate_func.__name__,
             "lag_ratio": float(anim.lag_ratio), "pairs": len(units),
+            "groups": [[type(a).__name__, len(us)] for a, us in zip(members, per, strict=True)],
             "points": [f64(np.array(p)) for p in points], "style": f64(np.array(style)),
             "after_points": [f64(np.array(m.points, dtype=float).reshape(-1, 3)) for m in arrived],
             "after_style": f64(np.array([style_of(m) for m in arrived]))}

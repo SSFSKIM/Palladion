@@ -49,4 +49,5 @@ SAMPLES.update({  # V5 M3's morphs
     "CounterclockwiseTransform": lambda cls: cls(_path(), _path()),
     "FadeTransform": lambda cls: cls(_path(), _path()),
     "FadeTransformPieces": lambda cls: cls(_path(), _path()),
+    "TransformMatchingShapes": lambda cls: cls(_path(), _path()),
 })
