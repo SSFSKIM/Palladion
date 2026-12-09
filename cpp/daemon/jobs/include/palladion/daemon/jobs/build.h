@@ -52,8 +52,13 @@ bool glyph_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
 /// Lays out every flex and grid container at its key poses with the library's layout (Y6) and
 /// writes `baked.layout`: what an item's box is, the coordinates, and what a key pose is are in
 /// src/layout.cpp's header. Refusals are LAYOUT_UNSUPPORTED or TYPESET_*, naming the node.
-/// Makes one counted call into the library, holding one tree per root container per key pose
-/// of that root, or none.
+/// Makes one counted call into the library, holding: one tree per root container per key pose
+/// of that root; one tree per root a spanned pose touches, where that pose's counterfactual
+/// differs from the root's real tree at its end or just before; and one per typeset leaf that a
+/// width reaches and that is out of its container's flow in a state on screen, setting it alone
+/// on one line; or none. Before it, in a build where a turned, stretched or mirrored text in a
+/// container's flow states `width`, or a pose assigns it one, one more, setting those texts
+/// alone in one batch.
 bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
 
 /// The layout trees this process has sent to the library: one per root container per key pose
