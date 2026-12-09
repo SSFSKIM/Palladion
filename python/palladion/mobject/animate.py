@@ -23,6 +23,10 @@ equals for moves, scales and stretches. Differences, named:
   reads boxes, and the box of a turned shape is not the turn of its box. So are edits
   of control points (a warp's, AD8), `z_index`, and a change of a collection's
   members, which is not a value of progress (`Add`, `FadeIn`, `FadeOut`).
+- `put_start_and_end_on` and `Line.set_angle` read the line's two ends themselves (its
+  own points under its node's world transform captured at the start) and move them
+  along Manim's chords, the family following by the similarity that carries the ends
+  (`lowering._ends_changes`).
 
 A layout container (V8) declares, by `_layout_method(name)`, the methods it turns into
 one key pose of its own: the builder keeps those calls, in chain order, and hands
@@ -409,6 +413,7 @@ class _Views:
         self.captured, self.builder = captured, builder
         self.views: dict[int, object] = {}
         self.turning: list = []  # the signed angle of a rotate being recorded
+        self.reading_ends = False  # a line's ends being read for `put_start_and_end_on` (`_View._captured_ends`)
         self.adopted_by: dict[int, list] = {}  # id(member view) -> container views a pose of the chain adds it to
 
     def view(self, handle):
@@ -673,6 +678,8 @@ class _View:
         lo = [Lin.of(node.read_box(which, d, captured=c)) for d in range(3)]
         hi = [Lin.of(node.read_box(which, d + 3, captured=c)) for d in range(3)]
         for op in ops:
+            if op[0] == "ends":
+                raise _after_ends(self._real)
             if op[0] == "shift":
                 v = op[1]
                 lo = [_lin_add(lo[d], v[d]) for d in range(3)]
@@ -740,6 +747,120 @@ class _View:
     def _boxes(self, which: str) -> list:
         return [c._box(which) for c in self._carriers()]
 
+    def _scene_groups(self, anchors: bool) -> list:
+        """While `put_start_and_end_on` reads a line's ends (`_captured_ends`): the path's
+        own points as they are when the animation starts, constant in its node's
+        coordinates under the node's world transform captured there. Every other read of
+        the points, and a handle whose geometry is the build's, keeps the refusal
+        (`_point_groups`)."""
+        local = getattr(self._real, "_local_points", None)
+        if local is None or not self._vs.reading_ends:
+            return self._point_groups(anchors)
+        if not self._real.get_num_points():
+            return []
+        for ov in self._owner_views():
+            if ov._ops:
+                raise NotImplementedError(f"{_caller_name()} under `.animate` reads the points of {self._real!r} "
+                                          f"after its owner {ov._real!r} was moved or sized in the same chain: write "
+                                          "the edit that reads them as an animation of its own after this one")
+        node = self._real.node
+        c = self._vs.captured
+        W = [[node.read_world(4 * col + row, captured=c) for col in range(4)] for row in range(3)]
+        rows = []
+        for p in np.asarray(local(anchors), dtype=float):
+            x = [add(add(add(W[i][0] * p[0] if p[0] else 0.0, W[i][1] * p[1] if p[1] else 0.0),
+                         W[i][2] * p[2] if p[2] else 0.0), W[i][3]) for i in range(3)]
+            for op in self._ops:
+                if op[0] == "ends":
+                    raise _after_ends(self._real)
+                x = [add(x[d], op[1][d]) for d in range(3)] if op[0] == "shift" else affine_vector(op[1], x, op[2])
+            rows.append(x)
+        out = np.empty((len(rows), 3), dtype=object)
+        for i, x in enumerate(rows):
+            out[i] = x
+        return [(out, (None, None, None))]
+
+    # -- a line's ends (V5) -------------------------------------------------------------------
+    def put_start_and_end_on(self, start, end):
+        """Manim's, under `.animate`: its start and end travel on straight lines from where
+        they are when the animation starts (captured) to `start` and `end`, and the family
+        follows by the similarity that carries the one pair to the other at each instant
+        (`lowering._ends_changes`). Manim's target is the family's image under one planar
+        similarity (its `scale`, `rotate` and `shift`), and a chord blend toward such an
+        image is itself a planar similarity at each instant, so every point is Manim's: a
+        point off the line too (an arced `Line`). That holds where the subject's own
+        `scale` is the kernel's plain map (`scales_plainly`); an override (an `Arrow`'s
+        keeps its tips' size and resets its stroke width, a subclass's may set its stroke)
+        refuses. A line its earlier clips collapsed to a point moves as a point, where Manim
+        rebuilds it between the new ends. Written alone in its chain (paint aside): what
+        comes before or after it there is an animation of its own."""
+        a1, b1 = as_point(start, "start"), as_point(end, "end")
+        dz = fold(add(b1[2], -a1[2]))
+        if is_expr(dz) or dz != 0:
+            raise NotImplementedError(f"`.animate.put_start_and_end_on` of {self._real!r} to ends at different "
+                                      "depths: the line would turn out of the scene's plane, which Manim "
+                                      "interpolates along chords")
+        return self._put_ends("put_start_and_end_on", a1, b1, scales=True)
+
+    def _put_ends(self, name: str, a1, b1, *, scales: bool):
+        """Records the ends' travel (`put_start_and_end_on`) on every carrier of the family;
+        `scales` where Manim's target calls the subject's own `scale`."""
+        if self._ops:
+            raise NotImplementedError(f"`.animate.{name}` of {self._real!r} after another move, scale or turn in one "
+                                      "chain: write that edit as an animation of its own before this one")
+        real = self._real
+        base = [fold(add(e, -s)) for s, e in zip(real.get_start(), real.get_end(), strict=True)]
+        if all(not is_expr(d) and d == 0 for d in base):
+            raise NotImplementedError(f"`.animate.{name}` of {real!r}, whose start and end coincide: there is no "
+                                      "direction to turn from (Manim rebuilds the line between the new ends, which "
+                                      "is a morph, C3 AD8); give it a length before the timeline")
+        if is_expr(base[2]) or base[2] != 0:
+            raise NotImplementedError(f"`.animate.{name}` of {real!r}, whose ends are not at one depth: its turn "
+                                      "would leave the scene's plane, which Manim interpolates along chords")
+        if scales and not scales_plainly(real):  # Manim's target calls the subject's own `scale`
+            raise NotImplementedError(f"`.animate.{name}` of {real!r}, whose own `scale` "
+                                      f"({type(real).__qualname__}.scale) is not the plain map of its points: Manim's "
+                                      "target is then not one similarity of the family, which this carries. The form "
+                                      "that will carry it is a ReplacementTransform to a copy put on the new ends, "
+                                      "which is not available yet (it arrives with the morphs)")
+        a0, b0 = self._captured_ends()
+        for m in self._carriers():
+            m._ops.append(("ends", tuple(a0), tuple(b0), tuple(a1), tuple(b1), next(_SEQ)))
+        return self
+
+    def _captured_ends(self) -> tuple:
+        """The line's start and end when the animation starts, through the class's own
+        `get_start` and `get_end` (an arrow's tip-aware ones), the only reads of the
+        points the chain answers."""
+        vs = self._vs
+        vs.reading_ends = True
+        try:
+            return self.get_start(), self.get_end()
+        finally:
+            vs.reading_ends = False
+
+    def set_angle(self, angle, about_point=None):
+        """`Line.set_angle` under `.animate`: Manim turns the line about `about_point` (its
+        start) by the angle it lacks, read when the animation starts, and interpolates
+        the points along chords; here the ends travel those chords and the family follows
+        by the similarity they carry (`put_start_and_end_on`), Manim's point for every
+        point of the family, an arrow's tips included (its `rotate` is the plain map)."""
+        if not callable(getattr(type(self._real), "set_angle", None)):
+            raise AttributeError(f"{type(self._real).__name__!r} object has no attribute 'set_angle'")
+        start, end = self._captured_ends()
+        about = as_point(start if about_point is None else about_point, "about_point")
+        v = [add(e, -s) for s, e in zip(start, end, strict=True)]
+        turn = add(angle, -X.arctan2(v[1], v[0]))
+        cs, sn = X.cos(turn), X.sin(turn)
+
+        def turned(q):
+            dx, dy = add(q[0], -about[0]), add(q[1], -about[1])
+            return point([add(about[0], add(cs * dx, -(sn * dy))), add(about[1], add(sn * dx, cs * dy)), q[2]])
+
+        # Manim's `set_angle` turns the family (`rotate`, the plain map for every subject):
+        # one similarity, which the ends carry; each end keeps its depth
+        return self._put_ends("set_angle", turned(start), turned(end), scales=False)
+
     def get_critical_point(self, direction):
         from .placement import _direction
 
@@ -775,10 +896,14 @@ class _View:
         return func, L, about
 
     def _shift_own(self, v) -> None:
+        if any(op[0] == "ends" for op in self._ops):
+            raise _after_ends(self._real)
         self._ops.append(("shift", as_point(v, "shift"), next(_SEQ)))
         _check_move(self)  # refused at the author's line if it cannot follow its owners' edits before it
 
     def _affine_own(self, func, L, about) -> None:
+        if any(op[0] == "ends" for op in self._ops):
+            raise _after_ends(self._real)
         if L is None:
             raise NotImplementedError(f"{_caller_name()} under `.animate` maps the points of {self._real!r} by a "
                                       "function that is not linear: that is a warp (C3 AD8): write it with V5's "
@@ -1075,6 +1200,7 @@ class _LiveView(_View):
                         f"{self._real!r} itself (before the timeline), or write its `.animate` form on the timeline")
 
     _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _refuse_points = _refuse
+    put_start_and_end_on = set_angle = _refuse
 
     def _set_paint(self, name: str, value) -> None:
         self._refuse()
@@ -1135,6 +1261,22 @@ def _extremum(boxes, dim: int, key) -> Lin:
     if key > 0:
         return lin_reduce([hi[dim] for _, hi in boxes], False)
     return lin_mid(lin_reduce([lo[dim] for lo, _ in boxes], True), lin_reduce([hi[dim] for _, hi in boxes], False))
+
+
+def scales_plainly(handle) -> bool:
+    """Whether `handle`'s own `scale` is the plain map `x -> p + k (x - p)` of its family's
+    points and nothing else: whether the `scale` its class resolves to carries the mark
+    of one (`placement.plain_scale`, set where the kernel defines it). An override without
+    the mark is not taken to be one, whatever it does (an arrow's keeps its tips' size;
+    an author's may call `super().scale` and set the stroke, for some factors only).
+    Where Manim builds a target with the subject's own `scale` (`put_start_and_end_on`, a
+    spiral's), the target is one similarity of the family only where this holds."""
+    return bool(getattr(getattr(type(handle), "scale", None), "plain_scale", False))
+
+
+def _after_ends(real) -> Exception:
+    return NotImplementedError(f"`.animate` moves, sizes or reads {real!r} after `put_start_and_end_on` (or "
+                               "`set_angle`) in one chain: write that as an animation of its own after this one")
 
 
 def _caller_name() -> str:
