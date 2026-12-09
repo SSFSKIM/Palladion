@@ -66,11 +66,37 @@ class Scene:
         file, _ = call_site()
         # The scene's lock directory, read when a narration is declared (C6: `<stem>.lock/`
         # beside the scene's script); set it before `narrate` to read another.
+        self._lock_read = False
         self.lock_dir = Path(file).with_name(Path(file).stem + ".lock") if file != "<unknown>" else Path("scene.lock")
+        self._dir = Path(file).absolute().parent if file != "<unknown>" else Path.cwd()  # where lock paths are named from
         # Where a bound narration's audio must be (C6's local store); set it before `narrate`.
         # The materializer is imported only by a scene that narrates, so core-only callers
         # of `palladion` need nothing beyond `python/` on their path.
         self._blob_store = None
+
+    @property
+    def lock_dir(self):
+        return self._lock_dir
+
+    @lock_dir.setter
+    def lock_dir(self, value) -> None:
+        """Fixed once a narration has read it: every narration of a scene reads one lock
+        directory, the one the runner checks (another directory set again after is refused
+        at its line; the same one again is not a change)."""
+        if self._lock_read:
+            if os.path.realpath(value) == os.path.realpath(self._lock_dir):
+                return  # the directory the narrations read, as they named it
+            raise ValueError(f"scene.lock_dir = {os.fspath(value)!r}: a narration of this scene has read its lock "
+                             f"directory, {os.fspath(self._lock_dir)!r}; every narration of a scene reads one: set "
+                             "lock_dir before the first narrate")
+        self._lock_dir = value
+
+    def _lock_dir_read(self):
+        """The lock directory, for a narration: fixed from now on, as an absolute path (a
+        later change of the working directory does not move it)."""
+        if not self._lock_read:
+            self._lock_dir, self._lock_read = Path(self._lock_dir).absolute(), True  # `..` kept: looked up as written
+        return self._lock_dir
 
     @property
     def blob_store(self):
@@ -229,12 +255,15 @@ class Scene:
         return [n.asset_id for n in self.narrations if not n.bound]
 
     def to_wire(self) -> bytes:
-        from palladion.narration.narration import UnboundSpeech
+        from palladion.narration.narration import MalformedLockEntry, UnboundSpeech
 
         # A Manim scene class handed over with its body in `construct`, empty: nothing added
         # and no timeline (a scene whose own code ran `construct` and added content is content).
         idioms.hook_in_use(self, "Scene", unless=lambda cls: (self.timeline is not None or bool(self._handles)
                                                               or bool(self.core.root.children)))
+        malformed = [n for n in self.narrations if n.malformed is not None]
+        if malformed:
+            raise MalformedLockEntry(malformed)
         unbound = [n for n in self.narrations if not n.bound]
         if unbound:
             raise UnboundSpeech(unbound)
