@@ -47,6 +47,18 @@ from .animation import Item, Parallel, Sequential, played
 from .composition import AnimationGroup, Succession
 
 
+def _anchored(x: Node, src: Node, after: dict) -> bool:
+    """Whether `x` takes `src`'s slot, directly or through a chain of targets: several
+    targets of one source (a family) keep their order after it."""
+    seen = 0
+    while x is not None and seen <= len(after):
+        a = after.get(id(x))
+        if a is src:
+            return True
+        x, seen = a, seen + 1
+    return False
+
+
 def _name(n: Node) -> str:
     return n.type_name if n.key is None else f"{n.type_name} {n.key!r}"
 
@@ -686,9 +698,11 @@ class PresenceMixin:
         late.sort(key=lambda c: slots.get(id(c), (self.order + 1, 0)))
         on_root = {id(c) for c in root.children}
         # a morph's target takes its source's slot whichever the tree visits first: the
-        # others in order, then each target after its source (a chain after its own source)
-        targets = [c for c in late if after.get(id(c)) is not None and id(after[id(c)]) in on_root]
-        order = list(first) + [c for c in late if not any(c is t for t in targets)]
+        # others in order, then each target after its source (a chain after its own source),
+        # one already on screen moved there too, so a family keeps its listed (slot) order
+        targets = [c for c in root.children if after.get(id(c)) is not None and id(after[id(c)]) in on_root]
+        targets.sort(key=lambda c: slots.get(id(c), (self.order + 1, 0)))
+        order = [c for c in list(first) + late if not any(c is t for t in targets)]
         while targets:
             ready = [t for t in targets if any(x is after[id(t)] for x in order)]
             if not ready:  # sources that wait on one another: none is anchored, so in slot order
@@ -696,7 +710,10 @@ class PresenceMixin:
                 break
             for t in ready:
                 src = after[id(t)]
-                order.insert(next(i for i, x in enumerate(order) if x is src) + 1, t)
+                at = next(i for i, x in enumerate(order) if x is src) + 1
+                while at < len(order) and _anchored(order[at], src, after):  # after src's targets placed so far
+                    at += 1
+                order.insert(at, t)
             targets = [t for t in targets if not any(t is r for r in ready)]
         fg = self.foreground()
         root.children[:] = [c for c in order if id(c) not in fg] + [c for c in order if id(c) in fg]
@@ -779,21 +796,37 @@ def _subtree(n: Node) -> list[Node]:
 def _reads_in_scene(root: Node, extra) -> list:
     """The read targets of every expression held by the nodes under `root` (their
     authored properties and geometry) and of `extra`."""
-    from palladion.core.nodes import Prop
-    from palladion.expr import Expr
-    from palladion.ir.schema_fb import ExprOp
-
     exprs = list(extra)
     for n in _subtree(root):
-        for name in dir(type(n)):
-            if isinstance(getattr(type(n), name, None), Prop):
-                v = n.base(name)
-                exprs.extend(x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr))
-        for attr in ("points", "components"):
-            v = getattr(n, attr, None)
-            if isinstance(v, tuple):
-                exprs.extend(x for x in v if isinstance(x, Expr))
-    out, seen, stack = [], set(), exprs
+        exprs.extend(_stated_exprs(n))
+    return _read_targets(exprs)
+
+
+def _stated_exprs(n: Node) -> list:
+    """The expressions `n` holds as authored values: its properties' bases, and its
+    geometry's (an expression path's points, a vector's components)."""
+    from palladion.core.nodes import Prop
+    from palladion.expr import Expr
+
+    exprs = []
+    for name in dir(type(n)):
+        if isinstance(getattr(type(n), name, None), Prop):
+            v = n.base(name)
+            exprs.extend(x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr))
+    for attr in ("points", "components"):
+        v = getattr(n, attr, None)
+        if isinstance(v, tuple):
+            exprs.extend(x for x in v if isinstance(x, Expr))
+    return exprs
+
+
+def _read_targets(exprs, seen: set | None = None) -> list:
+    """The read targets (`ReadTarget`) of `exprs`, each expression walked once; `seen`, the
+    ids of expressions already walked, is shared by a caller walking several sets."""
+    from palladion.ir.schema_fb import ExprOp
+
+    out, stack = [], list(exprs)
+    seen = set() if seen is None else seen
     while stack:
         e = stack.pop()
         if id(e) in seen:

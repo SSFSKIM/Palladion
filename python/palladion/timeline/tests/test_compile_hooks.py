@@ -428,3 +428,152 @@ def test_held_after_a_turn_to_a_quaternion_of_an_input_is_none() -> None:
     s.timeline = TL.Sequential(Turn(a), r)
     s.to_wire()
     assert r.got is None  # not a number at the compile: no answer, and no read of the input
+
+
+# -- the transaction restores what the scene reads (`Compiler.outside`) -------------------------
+class Grows(Animation):
+    """Makes, in `_prepare`, a tracker its subject's opacity reads (through a second
+    tracker when `via`), listed by no `_handles()`, and animates the tracker read last."""
+
+    def __init__(self, mob, *, via: bool = False):
+        super().__init__(mob, rate_func=linear)
+        self.via, self.t = via, None
+
+    def _prepare(self) -> None:
+        super()._prepare()
+        if self.t is None:
+            self.t = M.ValueTracker(0)
+            read = self.t.node.read("value", 0)
+            if self.via:  # the subject reads a tracker whose value reads this one
+                self.middle = Tracker()
+                self.middle.value = (read, 0.0)
+                read = self.middle.read("value", 0)
+            self.mobjects[0].node.opacity = read
+
+    def changes(self):
+        return [Change(self.t.node, "value", lambda p, cur: (p, cur[1]))]
+
+
+@pytest.mark.parametrize("via", [False, True], ids=["read", "read through a tracker"])
+def test_a_tracker_the_scene_reads_and_no_item_names_is_restored(via) -> None:
+    sq = path("sq")
+    s = TL.Scene(fps=10)
+    s.add(sq)
+    s.timeline = Grows(sq, via=via)
+    first = s.to_wire()
+    assert s.timeline.t.node.parent is None
+    assert s.to_wire() == first  # the tracker keeps no clip of the first compile
+
+
+class Drives(Animation):
+    """Makes, in `_prepare`, a tracker no item lists, and writes it and a clip of its
+    subject that reads it: the tracker is reached only by clips this compile writes."""
+
+    def __init__(self, mob):
+        super().__init__(mob, rate_func=linear)
+        self.t = None
+
+    def _prepare(self) -> None:
+        super()._prepare()
+        if self.t is None:
+            self.t = M.ValueTracker(0)
+
+    def changes(self):
+        t = self.t.node
+        return [Change(t, "value", lambda p, cur: (p, cur[1])),
+                Change(self.mobjects[0].node, "opacity", lambda p, cur: (t.read("value", 0),))]
+
+
+def test_a_tracker_only_the_compiles_clips_reach_is_restored() -> None:
+    sq = path("sq")
+    s = TL.Scene(fps=10)
+    s.add(sq)
+    s.timeline = Drives(sq)
+    first = s.to_wire()
+    assert s.timeline.t.node.parent is None
+    assert s.to_wire() == first
+
+
+def test_a_tracker_a_failed_compile_wrote_is_restored() -> None:
+    sq = path("sq")
+    s = TL.Scene(fps=10)
+    s.add(sq)
+    d = Drives(sq)
+
+    class Fails(Animation):
+        def _check(self, compiler) -> None:
+            raise RuntimeError("refused after the clips are written")
+
+    s.timeline = TL.Sequential(d, Fails(sq))
+    with pytest.raises(RuntimeError, match="refused after"):
+        s.to_wire()
+    s.timeline = d
+    s.to_wire()  # the tracker kept no clip of the failed compile
+
+
+def test_outside_walks_an_expression_many_trees_share_once(monkeypatch) -> None:
+    from palladion.timeline import presence
+    from palladion.timeline.compile import Compiler
+
+    walked = [0]
+    walk = presence._read_targets
+
+    def counted(exprs, seen=None):  # each call walks an expression once: count what it adds
+        seen = set() if seen is None else seen
+        before = len(seen)
+        out = walk(exprs, seen)
+        walked[0] += len(seen) - before
+        return out
+
+    monkeypatch.setattr(presence, "_read_targets", counted)
+    n, trackers = 300, 600
+    z = Tracker()
+    shared = z.read("value", 0)
+    for k in range(n):  # one expression of about 3n operations, held by every tracker
+        shared = shared + z.read("value", 0) * float(k)
+    ts = []
+    for _ in range(trackers):
+        t = Tracker()
+        t.value = (shared, 0.0)
+        ts.append(t)
+    total = ts[0].read("value", 0)
+    for t in ts[1:]:
+        total = total + t.read("value", 0)
+    sq = path("sq")
+    sq.node.opacity = total
+    s = TL.Scene(fps=10)
+    s.add(sq)
+    out = Compiler(s).outside()
+    assert len(out) == trackers + 1
+    # the subject's sum (about 2 per tracker) and the shared expression once, not once per tracker
+    assert walked[0] < 3 * trackers + 4 * n, walked[0]
+
+
+class FollowsTime(Animation):
+    """Fades its subject by a detached tracker whose value follows the scene's time, and
+    suspends that tracker: the compile holds it, a node no item names and no base reads."""
+
+    def __init__(self, mob, t):
+        super().__init__(mob, rate_func=linear)
+        self.t = t
+
+    def changes(self):
+        t = self.t
+        return [Change(self.mobjects[0].node, "opacity", lambda p, cur: (t.read("value", 0) * p,))]
+
+    def _suspends_nodes(self):
+        return [*self.subjects(), self.t]
+
+
+def test_a_tracker_a_suspension_holds_is_restored() -> None:
+    from palladion import expr as X
+
+    t = Tracker()
+    t.value = (X.time(), 0.0)
+    sq = path("sq")
+    s = TL.Scene(fps=10)
+    s.add(sq)
+    s.timeline = FollowsTime(sq, t)
+    first = s.to_wire()
+    assert t.parent is None
+    assert s.to_wire() == first

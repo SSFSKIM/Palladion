@@ -74,7 +74,7 @@ def copy_handle(handle, memo: dict):
     for name, v in list(vars(handle).items()):
         if name == "_members_view":  # the copy makes its own when read
             continue
-        if name == "_taken_by":  # a copy is a new handle the timeline has not taken
+        if name in ("_taken_by", "_read_only"):  # a copy is a new handle: not taken, and the author's to write
             new.__dict__.pop(name, None)
             continue
         if name == "_held_handles":  # keyed by node: the copies' nodes

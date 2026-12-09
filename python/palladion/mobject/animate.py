@@ -71,8 +71,8 @@ FAMILY_METHODS = ("add", "insert", "remove", "add_to_back", "sort", "invert", "s
 ANIMATION_ARGS = ("run_time", "rate_func", "lag_ratio", "key")
 # A handle's own bookkeeping, which a view sets itself or shares as it is (every other attribute
 # has its handles rebound to the chain's views, `_Views._make`).
-VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_style", "_background", "_pts", "_points",
-                              "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
+VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_read_only", "_style", "_background", "_pts",
+                              "_points", "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
                               "_turned", "_members_seen", "_made_from", "_on_demand", "_drawn_whole",
                               "_members_view"))
 # Manim's methods that place or transform the handle as a whole: on a container, its own node,
@@ -136,6 +136,7 @@ class AnimationBuilder(Animation):
                     or _is_root(node.parent):
                 continue
             for n in _chain(node):
+                self._collapsed_beside(compiler, v, n)
                 held = compiler.held(n, "scale", at=self)
                 if held is None or all(c != 0 for c in held):
                     continue
@@ -160,6 +161,33 @@ class AnimationBuilder(Animation):
                     "through that map the edit has no measure in the member's coordinates. Edit the member before "
                     "the collapse, or edit the owner")
 
+    def _collapsed_beside(self, compiler, v, n) -> None:
+        """Refuses an edit of a member beside a clip on the scale of `n` (a node it is drawn
+        inside) that starts or ends at 0 (one end known is enough) or changes sign (both
+        known): the solve places the edit's start, where its owners' map is read, and the
+        compile cannot prove that map invertible there. Manim gives no picture to keep:
+        both animations write the member's points, the later in the group winning each
+        frame, and the owner's finish undoes the member's move. Ends not known at compile
+        with no known 0, or a rate that overshoots through 0, are not decided here."""
+        from .lowering import _owner_attr
+
+        for by, start, end in compiler.beside(n, "scale", at=self):
+            zero = any(x is not None and any(c == 0 for c in x) for x in (start, end))  # one known end is enough
+            flips = start is not None and end is not None and any((a < 0) != (b < 0)
+                                                                  for a, b in zip(start, end, strict=True))
+            if not (zero or flips):
+                continue
+            names = ", ".join(type(w).__name__ + (f" {w.key!r}" if w.key is not None else "")
+                              + (f" (at {w.site[0]}:{w.site[1]})" if w.site[1] > 0 else "") for w in by)
+            owner = getattr(n, _owner_attr(), None)
+            inside = repr(owner) if owner is not None else n.type_name
+            raise NotImplementedError(
+                f"`.animate` edits {v._real!r} inside {inside}, and a clip beside it may collapse it to a scale of "
+                f"0: {names} takes its scale from {_fmt(start)} to {_fmt(end)}. Through a map of scale 0 the edit "
+                "has no measure in the member's coordinates, and the timeline does not order the edit's start "
+                "against that instant. Edit the member before or after that clip (in a Sequential), or edit the "
+                "owner")
+
     # -- Manim's builder -----------------------------------------------------------------
     def __call__(self, **kwargs) -> AnimationBuilder:
         if self._sealed:
@@ -183,6 +211,10 @@ class AnimationBuilder(Animation):
         if name.startswith("_") or "_views" not in self.__dict__:
             raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}", name=name, obj=self)
         real = self.mobjects[0]
+        if "_read_only" in real.__dict__ and callable(getattr(type(real), name, None)):  # a method, not a probe
+            from .handle import refuse_read_only
+
+            refuse_read_only(real, f"`.animate.{name}`")
         layout = getattr(real, "_layout_method", None)
         if layout is not None and layout(name):
             def pose(*args, **kwargs):
@@ -507,6 +539,7 @@ class _Views:
         v = object.__new__(cls)
         d = dict(real.__dict__)
         d.pop("_taken_by", None)
+        d.pop("_read_only", None)  # its edits are recorded: a clip on a read-only node is the compile's to refuse
         d.pop("_members_view", None)  # the real handle's bound list: the view binds its own when read
         for k in ("_style", "_background"):
             if k in d:
@@ -1464,5 +1497,13 @@ class Always:
 # Manim's `.animate` names whose meaning is hidden state (`become`, `restore`, ...): each
 # raises MANIM_IDIOM, naming the form (compat/).
 idioms.install(AnimationBuilder, "animate")
+
+
+def _fmt(components) -> str:
+    """Components as numbers, or "a value not known at compile"."""
+    if components is None:
+        return "a value not known at compile"
+    return "(" + ", ".join(f"{c:g}" for c in components) + ")"
+
 
 __all__ = ["AnimationBuilder", "Always", "FAMILY_METHODS", "at_start", "live"]

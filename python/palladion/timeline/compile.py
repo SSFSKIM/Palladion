@@ -74,8 +74,15 @@ def wire(scene) -> bytes:
                 raise _Rollback(core.to_wire())
         except _Rollback as done:
             return done.wire
+        finally:
+            compiler.restore_enrolled()
     finally:
         _STAND_INS.reset(token)
+
+
+def _current(cur):
+    """`begin(current)` of a clip that starts from the property's current value."""
+    return cur
 
 
 class Compiler(PresenceMixin):
@@ -97,27 +104,58 @@ class Compiler(PresenceMixin):
         self.predicates: dict[int, Node] = {}  # node id -> the tracker of its authored visibility predicate
         self.leaf_writers: dict[tuple, list] = {}  # (node id, property) -> the leaves whose clips write it
         self.authors: dict[tuple, list] = {}  # (node id, property) -> the animations that write it (`writers`)
-        self.written: dict[tuple, list] = {}  # (node id, property) -> (leaf, authors, end of the clip) per clip
+        self.written: dict[tuple, list] = {}  # (node id, property) -> (leaf, authors, end, begin) per clip
         self.freezes: list = []  # (item, node, property, interval): a followed property its animation holds
         self.order = 0  # the timeline's order of events, for paint slots
         self.current: Item | None = None
 
     # -- the nodes the transaction restores --------------------------------------------
     def outside(self) -> list[Node]:
-        """Every node the timeline names that is not under the scene's root now: the compile
-        may attach and write them, and the transaction puts them back."""
+        """Every node outside the scene's root that the compile may attach and write, for
+        the transaction to put back: the trees of the nodes the timeline names, and, in
+        turn, of every node that a node of the scene's tree or of one of those trees reads
+        through its authored values or its clips' expressions (a tracker a hook made and
+        bound a subject to, which no item lists)."""
+        from palladion.expr import Expr
         from palladion.mobject.membership import reachable
 
-        out, seen = [], set()
-        handles = [m for it in self.items for m in it._handles()] + self._explicit_groups()
-        for h in reachable(handles):
-            n = getattr(h, "node", None)
-            while n is not None and n.parent is not None:
+        from .presence import _read_targets, _stated_exprs, _subtree
+
+        root = self.core.root
+        out, seen = [], {id(root)}
+
+        def top_of(n):
+            while n.parent is not None:
                 n = n.parent
-            if n is not None and n is not self.core.root and id(n) not in seen:
+            if id(n) not in seen:
                 seen.add(id(n))
                 out.append(n)
+
+        handles = [m for it in self.items for m in it._handles()] + self._explicit_groups()
+        for h in reachable(handles):
+            if getattr(h, "node", None) is not None:
+                top_of(h.node)
+        k, trees, walked = 0, [root], set()  # an expression many trees share is walked once
+        while k < len(trees) + len(out):  # each tree walked once, those its reads bring in after it
+            tree = trees[k] if k < len(trees) else out[k - len(trees)]
+            k += 1
+            exprs = []
+            for n in _subtree(tree):
+                exprs.extend(_stated_exprs(n))
+                for c in n._clips:
+                    for v in (c.start, c.end, c.expr, c.rate, c.spring):
+                        exprs.extend(x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr))
+            for r in _read_targets(exprs, walked):
+                top_of(r.node)
+        self._outside_ids = seen
         return out
+
+    def restore_enrolled(self) -> None:
+        """Puts back the clips of each node outside the transaction that this compile wrote
+        on (`_enroll`): a node only the compile's own clips reach, which `outside()` could
+        not list before they were written. A clip write only appends to the node's clips."""
+        for node, clips in self.__dict__.pop("enrolled", {}).values():
+            node._clips[:] = clips
 
     def _index(self, item: Item, parent: Item | None, index: int) -> None:
         stand = played(item)
@@ -681,6 +719,8 @@ class Compiler(PresenceMixin):
             if id(iv) in self.brief:
                 continue
             for n in self.suspended(item):
+                if self._foreign_to(n, item):  # a read-only node's follow is its owner's to hold
+                    continue
                 for prop in _followed(n):
                     if prop == "z_index":
                         continue
@@ -705,6 +745,7 @@ class Compiler(PresenceMixin):
                     self.core.constrain(cluster[0][1].start, during.start, lo=0, hi=0, label="suspension", site=site)
                     for _, iv in cluster:  # the latest end: the earliest solve puts it there
                         self.core.constrain(iv.end, during.end, lo=0, label="suspension", site=site)
+                self._enroll(target)  # a hold is not an authored change (`_wrote`), but its node is restored
                 self._exprs(target.progress(tprop, lambda p, *cur: cur, during=during, release=True, site=site))
         self.current = None
 
@@ -726,7 +767,8 @@ class Compiler(PresenceMixin):
             start, end, rate = c.tween
             clip = node.tween(c.prop, start=start, to=end, during=interval, rate=rate, release=release, site=site)
             self._exprs(clip)
-            self._clip_written(node, c.prop, c.by, None if release else _tween_end(start, end, rate, c.prop))
+            self._clip_written(node, c.prop, c.by, None if release else _tween_end(start, end, rate, c.prop),
+                               begin=_tween_at(FROM_CURRENT if start is None else start, end, rate, c.prop, 0.0))
             return
         prop = getattr(type(node), c.prop)
         n = prop.components
@@ -756,7 +798,9 @@ class Compiler(PresenceMixin):
         self._wrote(node, prop, planar=_about_out(kw.get("start", FROM_CURRENT)) and _about_out(kw.get("to")))
         clip = self._exprs(node.tween(prop, site=self.current.site, release=release, **kw))
         self._clip_written(node, prop, (), None if release or kw.get("additive")
-                           else _tween_end(clip.start, clip.end, kw.get("rate"), prop))
+                           else _tween_end(clip.start, clip.end, kw.get("rate"), prop),
+                           begin=None if kw.get("additive") else _tween_at(clip.start, clip.end, kw.get("rate"), prop,
+                                                                           0.0))
         return clip
 
     def spring(self, node: Node, prop: str, **kw):
@@ -802,11 +846,13 @@ class Compiler(PresenceMixin):
         for a, iv in self.member_clips:
             a.during = iv
 
-    def _clip_written(self, node: Node, prop: str, by: tuple, end) -> None:
+    def _clip_written(self, node: Node, prop: str, by: tuple, end, begin=_current) -> None:
         """Records a clip written on `node.prop` for `held`: the leaf it is written over,
-        its authors, and `end(current) -> components` (None where its end is not known at
-        compile)."""
-        self.written.setdefault((id(node), prop), []).append((self.current, tuple(by) or (self.current,), end))
+        its authors, `end(current) -> components` (None where its end is not known at
+        compile), and `begin(current)`, the value it starts from (the current value by
+        default; a tween's under its rate; None where it is not known: an additive tween's)."""
+        self.written.setdefault((id(node), prop), []).append((self.current, tuple(by) or (self.current,), end,
+                                                              begin))
 
     # -- what an animation's hooks ask (`Animation._plan`, `Animation._check`) ------------
     def _hooks(self, name: str) -> None:
@@ -888,7 +934,7 @@ class Compiler(PresenceMixin):
         if value is None:
             return None
         before = []
-        for k, (leaf, by, end) in enumerate(recs):
+        for k, (leaf, by, end, _) in enumerate(recs):
             if leaf is at or by == (at,):
                 continue
             if self._before(leaf, at):
@@ -911,14 +957,54 @@ class Compiler(PresenceMixin):
                 return None
         return value
 
+    def beside(self, node: Node, prop: str, *, at: Item) -> list[tuple[tuple, tuple | None, tuple | None]]:
+        """The clips written on `node.prop` that the tree orders neither before nor after
+        `at` (in `Animation._check`): each as `(authors, start, end)`, the components it
+        starts from (`held` at its leaf) and those it ends on, each None where that is not
+        a number known at compile: each end as the clip writes it (a tween's under its rate),
+        from the value held when it starts where it reads that. `at`'s own clips are not
+        among them."""
+        out = []
+        components = getattr(type(node), prop).components
+
+        def known(f, cur):  # an end that does not read the current value is known without it
+            if f is None:
+                return None
+            try:
+                return _numbers(f(cur), components)
+            except (TypeError, ValueError, AttributeError, ArithmeticError):
+                return None  # a value that needs the engine's state, or the current value that is not known
+
+        for leaf, by, end, begin in self.written.get((id(node), prop), []):
+            if leaf is at or by == (at,) or self._before(leaf, at) or self._before(at, leaf):
+                continue
+            cur = self.held(node, prop, at=leaf)
+            out.append((by, known(begin, cur), known(end, cur)))
+        return out
+
     def _touch(self, node: Node) -> None:
         self.touched.setdefault(id(node), (node, self.current))
+        self._enroll(node)
+
+    def _enroll(self, node: Node) -> None:
+        """Before a clip is written on `node`: when its tree is outside the transaction
+        (`outside`), its clips as they are, put back when the wire is done (`restore_enrolled`)."""
+        inside = self.__dict__.get("_outside_ids")  # the trees the transaction restores (`outside`)
+        enrolled = self.__dict__.setdefault("enrolled", {})
+        if inside is not None and id(node) not in enrolled:
+            top = node
+            while top.parent is not None:
+                top = top.parent
+            if id(top) not in inside:  # its clips as they were, put back when the wire is done
+                enrolled[id(node)] = (node, list(node._clips))
 
     def _wrote(self, node: Node, prop: str, stretches: bool = False, from_scene: bool = False,
                chain: object = None, planar: bool = False, deepens: bool = False, by: tuple = ()) -> None:
         """Who writes a node's property, who turns a node and who stretches it: a stretch
         along the scene's axes of a node another animation turns is a shear, which its
-        transform cannot hold."""
+        transform cannot hold. A clip on a read-only handle's node by any item but its
+        owner is refused here (`handle.read_only`)."""
+        self._refuse_read_only(node, prop, by or (self.current,))
         self.leaf_writers.setdefault((id(node), prop), []).append(self.current)
         self.authors.setdefault((id(node), prop), []).extend(by or (self.current,))
         if prop in ("angle", "rotation"):
@@ -935,6 +1021,44 @@ class Compiler(PresenceMixin):
             self.scene_turners.setdefault(id(node), []).append((self.current, chain))
         if deepens:
             self.deepeners.setdefault(id(node), []).append((self.current, chain))
+
+    def _refuse_read_only(self, node: Node, prop: str, writers: tuple) -> None:
+        """READ_ONLY_HANDLE, at the writer's line, when `node` is a read-only handle's
+        (`handle.read_only`, marked on the node however the write reaches it) and a writer
+        of its clip is not that handle's owner (`_owned_by`)."""
+        from palladion.mobject.handle import read_only_by, read_only_node, refuse_read_only
+
+        h = read_only_node(node)
+        if h is None:
+            return
+        owner = read_only_by(h)[0]
+        for w in writers:
+            if w is not None and not self._owned_by(w, owner):
+                refuse_read_only(h, f"{type(w).__name__}'s clip on {prop}", site=w.site)
+
+    def _foreign_to(self, node: Node, item: Item) -> bool:
+        """Whether `node` is read-only (`handle.read_only`) and `item` does not write as its owner."""
+        from palladion.mobject.handle import read_only_by, read_only_node
+
+        h = read_only_node(node)
+        return h is not None and not self._owned_by(item, read_only_by(h)[0])
+
+    def _owned_by(self, w: Item, owner) -> bool:
+        """Whether `w` writes as `owner`: it is the owner, a copy of it (`Item.copy`, the
+        stand-in a wrapper plays, followed back through `_copy_of`), the stand-in played in
+        the owner's place, or an item one of those holds."""
+        x = w
+        while x is not None:
+            if x is self.stood.get(id(owner)):
+                return True
+            y = x
+            while y is not None:
+                if y is owner:
+                    return True
+                y = y.__dict__.get("_copy_of")
+            place = self.places.get(id(x))
+            x = place.parent if place is not None else None
+        return False
 
     def _check_stretches(self) -> None:
         """Refuses an uneven stretch of a node another animation turns, unless the stretch
@@ -1199,25 +1323,36 @@ def _tween_end(start, end, rate, prop: str):
     `start + (end - start) · rate(1)` (`start` FROM_CURRENT reads the current value; no rate
     is linear). A turn (`rotation`) that stops short of its target is the engine's slerp,
     not that blend: not known here (a TypeError, which `held` reads as None)."""
-    def at_end(cur):
+    return _tween_at(start, end, rate, prop, 1.0)
+
+
+def _tween_at(start, end, rate, prop: str, p: float):
+    """`value(current)` of a tween clip at linear progress `p` (0 or 1): `start + (end -
+    start) · rate(p)`, as `_tween_end` reads its end; a turn is known only where the rate is
+    at one of its ends (0 or 1)."""
+    def at(cur):
         if rate is None:
-            r = 1.0
+            r = p
         else:
-            got = _numbers(rate(1.0), 1)
+            got = _numbers(rate(p), 1)
             if got is None:
-                raise TypeError("a rate whose end is not a number at compile")
+                raise TypeError("a rate whose value there is not a number at compile")
             r = got[0]
         s = cur if isinstance(start, FromCurrent) else start
         s, e = (tuple(v) if isinstance(v, tuple) else (v,) for v in (s, end))
         if prop == "rotation":
+            if r == 0.0:
+                return s
             if r != 1.0:
                 raise TypeError("a turn stopped short of its target is a slerp")
             return _turn_end(s, e)
         if r == 1.0:
             return e
+        if r == 0.0:
+            return s
         return tuple(a + (b - a) * r for a, b in zip(s, e, strict=True))
 
-    return at_end
+    return at
 
 
 def _turn_end(start, end) -> tuple:
