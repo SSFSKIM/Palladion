@@ -369,6 +369,15 @@ class Mobject(Placement, StyleMixin):
         """An owner's members' nodes are its node's children: they come with it."""
         return False
 
+    def _placed_members(self) -> list:
+        """What settlement places under this handle (`membership`), apart from the
+        author's list (`submobjects`, indexing, `len`, iteration and `remove` name the
+        members). A container that lays a compound collection out as one item lists in
+        its place a grouping owner over it (V8). A handle listed here and not among the
+        members records this one among its `_parents` (as `membership.link` does), so a
+        change of its members settles this one. The members by default."""
+        return self._submobjects
+
     def _hand_over(self) -> None:
         """Settles, before the scene is compiled, what this handle left until needed."""
 
