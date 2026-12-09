@@ -2,7 +2,8 @@
 and records what `tests/parity/v4_record.py` defines. Runs under the pinned release's
 venv, never in a test.
 
-A case is `(name, steps)`. Its golden holds the steps, `results` (each `get` step's
+A case is `(name, steps)`, or `(name, steps, extra)` whose dict `extra` is copied into
+its golden entry as it is. Its golden holds the steps, `results` (each `get` step's
 value, in order) and `shapes` (the record of every named mobject at the end), or
 `raises` (the class name of the exception Manim raised) and `raises_at` (the index of
 the step that raised, found by running ever longer prefixes) when the program fails.
@@ -92,7 +93,8 @@ def run_cases(name: str, cases: list, generator: str, namespace: Namespace | Non
     ns = namespace or Namespace()
     out = []
     seen: set[str] = set()
-    for case_name, steps in cases:
+    for case_name, steps, *extra in cases:
+        extra = extra[0] if extra else {}
         assert case_name not in seen, case_name
         seen.add(case_name)
         results: list = []
@@ -101,10 +103,10 @@ def run_cases(name: str, cases: list, generator: str, namespace: Namespace | Non
         except Exception as e:  # noqa: BLE001 -- the golden records which, and at which step
             at = raises_at(steps, ns)
             assert at is not None and at[1] == type(e).__name__, (case_name, at, e)
-            out.append({"name": case_name, "steps": steps, "raises": type(e).__name__, "raises_at": at[0]})
+            out.append({"name": case_name, "steps": steps, "raises": type(e).__name__, "raises_at": at[0], **extra})
             continue
         shapes = {k: encode(record(o, is_group, is_label, dashed)) for k, o in objs.items() if isinstance(o, manim.Mobject)}
-        out.append({"name": case_name, "steps": steps, "results": results, "shapes": shapes})
+        out.append({"name": case_name, "steps": steps, "results": results, "shapes": shapes, **extra})
     return write(name, out, generator)
 
 

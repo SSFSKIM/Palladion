@@ -47,6 +47,8 @@ from palladion.mobject.values import constant, split_constant
 from palladion.mobject.vmobject import _identity
 from palladion.theme.colors import WHITE
 
+from ._params import classified
+
 
 def _partial(points: np.ndarray, a: float, b: float) -> np.ndarray:
     """Manim's `pointwise_become_partial` on an array of cubic control points."""
@@ -222,6 +224,16 @@ class DashedVMobject(_Dashed, VMobject):
     tips are kept whole as `tip` and `start_tip`, and its other members whole (none with
     no dashes); each is keyed as its source is under the source's key, else by its role."""
 
+    @classified(
+        expression=("dash_offset",),
+        structural={
+            "num_dashes": "how many dashes it has",
+            "dashed_ratio": "the dash pattern the engine draws",
+            "equal_lengths": "how the dashes are placed along the path",
+        },
+        targets=("vmobject",),
+        inert=("color",),
+    )
     def __init__(self, vmobject, num_dashes: int = 15, dashed_ratio: float = 0.5, dash_offset: float = 0,
                  color=WHITE, equal_lengths: bool = True, **kwargs) -> None:
         self.dashed_ratio = dashed_ratio
@@ -233,8 +245,12 @@ class DashedVMobject(_Dashed, VMobject):
         if hasattr(base, "pop_tips"):
             roles = {id(getattr(base, r)): r for r in ("tip", "start_tip") if getattr(base, f"has_{r}")()}
             tips = [(roles[id(t)], t) for t in base.pop_tips()._submobjects]
-        self._set_points(base._points)
-        self._T = base._T
+        if self.expression_points:  # the source's own path, which knows where its subpaths close
+            self._T = base._T
+            self.append_vectorized_mobject(base)
+        else:
+            self._set_points(base._points)
+            self._T = base._T
         self._set_dash(num_dashes, dashed_ratio, dash_offset, equal_lengths)
         self.match_style(vmobject, family=False)
         if "z_index" not in kwargs:  # Manim draws its dashes, copies of the source, at the source's
