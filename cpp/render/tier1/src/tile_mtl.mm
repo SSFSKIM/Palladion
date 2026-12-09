@@ -276,7 +276,7 @@ kernel void tkTileResolve(imageblock<TileBlk, imageblock_layout_implicit> blk, u
     outOW.write(ow, p);
     outS.write(float4(sm, 0.0f), p);
     outEdge.write(uint4(edge), p);
-    outEntity.write(uint4(front0 != TILE_NO_DRAW ? entities[tileEntitySlot_0(front0, &kc)] : 0u), p);
+    // K6.d E4e: no entity
 }
 )msl";
 

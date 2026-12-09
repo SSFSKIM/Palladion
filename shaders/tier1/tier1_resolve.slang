@@ -118,7 +118,6 @@ void csResolve(uint3 gid : SV_GroupID) {
     float3 sm;
     bool differ;
     combineSamples(WaveReadLaneAt(w, b), WaveReadLaneAt(w, b + 1), WaveReadLaneAt(w, b + 2), WaveReadLaneAt(w, b + 3), ow, sm, differ);
-    uint front0 = WaveReadLaneAt(acc.front, b);
 
     uint edge = 0;
     if (differ) {
@@ -140,7 +139,7 @@ void csResolve(uint3 gid : SV_GroupID) {
         gRes.outOW[p] = ow;
         gRes.outS[p] = float4(sm, 0.0);
         gRes.outEdge[p] = edge;
-        gRes.outEntity[p] = front0 != kNoDraw ? gRes.entities[entitySlot(front0)] : 0u;
+        // K6.d E4e: no entity
         gRes.outDepth[p] = loadMS(gRes.opaqueDepth, p, 0);
     }
 }
