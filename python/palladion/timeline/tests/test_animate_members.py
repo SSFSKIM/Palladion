@@ -614,3 +614,45 @@ def test_a_chain_of_moves_composes_nothing_on_the_scene_and_once_per_move_under_
     box = Chained(a)
     box.animate.move_then_nudge_member(64)
     assert calls.count("conjugated") == 64 and "composed" not in calls
+
+
+# -- V5's cases for round 3 ---------------------------------------------------------------------------
+def test_a_turn_about_out_after_a_tilt_by_a_clip_is_refused() -> None:
+    a = square()
+
+    class Tilt(TL.Animation):
+        def changes(self):
+            q = (math.sin(0.4), 0.0, 0.0, math.cos(0.4))
+            return [TL.Change(self.mobjects[0].node, "rotation", lambda p, cur: q)]
+
+    s = _scene(a)
+    s.timeline = TL.Sequential(Tilt(a), a.animate.rotate(0.3))
+    with pytest.raises(NotImplementedError, match="AnimationBuilder turns VMobject about OUT, and Tilt turns it out"):
+        s.to_wire()
+    s.timeline = TL.Sequential(a.animate.rotate(0.3), Tilt(a))  # the other order is exact
+    s.to_wire()
+
+
+def test_a_family_walk_during_emission_reads_a_path_an_earlier_leaf_moved() -> None:
+    sq, c = square(), square(at=(2.0, 0.0))
+
+    class Walk(TL.Animation):
+        def changes(self):
+            assert all(m._carries() and m._has_own_points() for m in (sq, c))
+            return []
+
+    s = _scene(sq, c)
+    s.timeline = TL.Sequential(sq.animate.shift(C.UP), Walk(M.VGroup(sq, c)))
+    s.to_wire()
+
+
+def test_a_refusal_from_a_constructor_names_the_class() -> None:
+    import palladion
+    from pathlib import Path
+
+    from palladion.mobject.handle import _authored_method
+
+    src = "class Made:\n    def __init__(self, ask):\n        self.name = ask()\n"
+    ns: dict = {}
+    exec(compile(src, str(Path(palladion.__file__).parent / "made.py"), "exec"), ns)
+    assert ns["Made"](_authored_method).name == "Made"

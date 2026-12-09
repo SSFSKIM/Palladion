@@ -545,6 +545,11 @@ def _authored_method() -> str:
     while f is not None and _internal(f.f_code.co_filename):
         inner, f = f, f.f_back
     name = inner.f_code.co_name if inner is not None else "an edit"
+    if name == "__init__":  # a constructor: the class the author made
+        own = inner.f_locals.get("self")
+        return type(own).__name__ if own is not None else "init"
+    if name.startswith("__") and name.endswith("__"):
+        return name[2:-2]
     return name.lstrip("_") or name
 
 

@@ -151,6 +151,7 @@ class Compiler(PresenceMixin):
         root = self.root_item
         self.touched: dict[int, tuple] = {}  # node id -> (node, the animation that writes it)
         self.turners: dict[int, list] = {}  # node id -> the animations that turn it
+        self.tilters: dict[int, list] = {}  # node id -> (node, animation) that turn it out of the plane (rotation)
         self.stretchers: dict[int, list] = {}  # node id -> (node, animation) that stretch it unevenly
         self.scene_turners: dict[int, list] = {}  # node id -> (animation, chain) that turn it from the scene's coordinates
         self.frame_turners: dict[int, list] = {}  # node id -> (animation, chain) that turn it
@@ -171,6 +172,7 @@ class Compiler(PresenceMixin):
         self._check_member_targets()
         self.emit_leaves()
         self._check_stretches()
+        self._check_tilts()
         self.presence_items: list = []
         self.presence_methods: dict[int, frozenset] = {}  # a group's own presence methods, layered on its members
         self.presence_trackers: list = []
@@ -617,6 +619,8 @@ class Compiler(PresenceMixin):
         self.writers.setdefault((id(node), prop), []).append(self.current)
         if prop in ("angle", "rotation"):
             self.turners.setdefault(id(node), []).append(self.current)
+        if prop == "rotation":
+            self.tilters.setdefault(id(node), []).append((node, self.current))
         if stretches:
             self.stretchers.setdefault(id(node), []).append((node, self.current))
         if prop in ("angle", "rotation"):
@@ -641,6 +645,21 @@ class Compiler(PresenceMixin):
                         "cannot hold. Stretch it before the timeline (a base edit), or write the shear as a warp "
                         "(ApplyMatrix, V5)")
         self._check_member_turns()
+
+    def _check_tilts(self) -> None:
+        """Refuses a turn about OUT (a node's `angle`) that is not proved to come before
+        every turn of that node out of the plane (its `rotation`): the node's transform is
+        `T · R · Rz(angle) · S`, so once `R` is not about OUT, a change of `angle` turns the
+        node about its own normal, not the scene's OUT."""
+        for nid, tilts in self.tilters.items():
+            for a in self.writers.get((nid, "angle"), ()):
+                later = [t for _, t in tilts if t is not a and not self._before(a, t)]
+                if later:
+                    raise NotImplementedError(
+                        f"{type(a).__name__} turns {_name(tilts[0][0])} about OUT, and {type(later[0]).__name__} turns "
+                        "it out of the plane before it or beside it: a turn about OUT of a node turned out of the "
+                        "plane is not available yet (its angle would turn it about its own normal). Turn it about OUT "
+                        "before it leaves the plane")
 
     def _check_member_turns(self) -> None:
         """Refuses a member's turn taken from the scene's coordinates (`Change.from_scene`)

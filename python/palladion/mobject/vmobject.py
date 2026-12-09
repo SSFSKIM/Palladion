@@ -316,8 +316,11 @@ class VMobject(VectorFamily, Mobject):
         return [Change(self.node, prop, lambda p, cur, f=f: (f(p),)) for prop, f in ends if f is not None]
 
     # -- the primitives of placement ---------------------------------------------------
-    def _carries(self) -> bool:
-        return len(self._points) > 0
+    def _carries(self) -> bool:  # the path's own points: a clip on the node does not change how many
+        return len(self._pts) > 0
+
+    def _has_own_points(self) -> bool:
+        return len(self._pts) > 0
 
     def _point_groups(self, anchors: bool) -> list:
         if len(self._points) == 0:
