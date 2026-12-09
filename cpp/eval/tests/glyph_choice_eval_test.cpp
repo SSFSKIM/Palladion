@@ -199,6 +199,53 @@ TEST(GlyphChoiceEval, ADigitSlotDrawsEachItemWhereTheTypesetterPlacedIt) {
   }
 }
 
+TEST(GlyphChoiceEval, EachChoiceTakesItsItemsOwnLinearPart) {
+  // Hand items whose placements differ in their linear parts (the digits' share one scale): item
+  // 1 sheared and scaled apart from item 0. A slot whose alternates are items 1 and 2, stepping
+  // through them, has at each frame the world transform of the Glyph of its item, bit for bit.
+  const std::vector<std::array<double, 6>> placements = {
+      {0.5, 0, 0, 0.5, -2, 0}, {0.25, 0.125, -0.375, 0.75, 0, 0.5}, {0.75, 0, 0, 0.375, 2, -0.25}};
+  std::int64_t frame = 0;
+  auto scene = [&](bool slot, HandEquation& h) {
+    Package s;
+    frame = s.frame;
+    s.t().root = s.frames(9);
+    h = three_items(s, !slot);
+    h.placements = placements;
+    if (slot) {
+      S::GlyphT g;
+      g.source_start = 0;
+      g.source_end = 1;
+      for (std::uint32_t k = 1; k < 3; ++k) g.alternates.emplace_back(k, k + 1, 0, 0xFFFFFFFFu);
+      S::NodeKindUnion u;
+      u.Set(std::move(g));
+      const auto n = s.add(std::move(u), h.node, "Glyph");
+      s.pkg->composition->nodes[n]->key = "slot";
+      s.base(n, P::FillColor, constant({0.9, 0.8, 0.2}));
+      s.base(n, P::FillOpacity, constant({1}));
+      s.base(n, P::Choice, expr({stepping(s).id}));
+      h.glyphs = {n};
+    }
+    return build_typeset(s, [&](ir::PackageBuild& pb) { h.typeset(pb); });
+  };
+  HandEquation hs, ho;
+  auto a = scene(true, hs), b = scene(false, ho);
+  ASSERT_TRUE(a && b);
+  auto ea = evaluator(*a), eb = evaluator(*b);
+  ASSERT_TRUE(ea && eb);
+  for (std::int64_t f = 0; f < 9; ++f) {
+    SCOPED_TRACE(f);
+    const std::uint32_t k = std::uint32_t(f / 3);
+    const EvaluatedScene sa = ea->evaluate(f * frame), sb = eb->evaluate(f * frame);
+    const EvaluatedNode &x = sa.nodes[hs.glyphs[0]], &y = sb.nodes[ho.glyphs[k]];
+    ASSERT_EQ(x[P::Choice][0], double(k));
+    EXPECT_TRUE(same_bits(x.world, y.world));
+    EXPECT_EQ(x.geometry.resource, y.geometry.resource);
+    EXPECT_EQ(x.bounds.min, y.bounds.min);
+    EXPECT_EQ(x.bounds.max, y.bounds.max);
+  }
+}
+
 TEST(GlyphChoiceEval, TheEmptyChoiceDrawsNothingAndKeepsChoiceZerosPlacement) {
   // Choice 0 over the first 10 frames, then `empty`: below 0, NaN, not an integer, past the last
   // choice. There the slot has no geometry and no bounds, draws nothing, a box over it holds
