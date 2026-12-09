@@ -2384,8 +2384,15 @@ class EncodeReply(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
+    # EncodeReply
+    def CacheReadbackBytes(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(48))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint64Flags, o + self._tab.Pos)
+        return 0
+
 def EncodeReplyStart(builder):
-    builder.StartObject(22)
+    builder.StartObject(23)
 
 def EncodeReplyAddOutcome(builder, outcome):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
@@ -2452,6 +2459,9 @@ def EncodeReplyAddBackendErrors(builder, backendErrors):
 
 def EncodeReplyAddJobSeconds(builder, jobSeconds):
     builder.PrependFloat64Slot(21, jobSeconds, 0.0)
+
+def EncodeReplyAddCacheReadbackBytes(builder, cacheReadbackBytes):
+    builder.PrependUint64Slot(22, cacheReadbackBytes, 0)
 
 def EncodeReplyEnd(builder):
     return builder.EndObject()

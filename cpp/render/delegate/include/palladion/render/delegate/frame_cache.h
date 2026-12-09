@@ -20,25 +20,35 @@
 //   64  BLAKE3-256 of the raw bytes, 32 bytes
 //   96  raw length           u64 (width x height x 4)
 //   104 compressed length    u64, the bytes after the header
-//   112 reserved             16 bytes, 0
+//   112 header check         the first 16 bytes of the BLAKE3-256 of bytes 0 to 111
 // then one zstd frame of the raw bytes, which states its content size and carries zstd's
 // content checksum.
 //
-// An entry appears by rename of `.<key>.<random>.tmp`, created exclusively in the entry's
+// An entry appears by rename of `.<key>.frame.<random>.tmp`, created exclusively in the entry's
 // directory, so a kill at any instant leaves the whole entry or none, and a temporary is never
-// read. A load verifies the header (the magic and version, the key against the name, the size
-// against the one asked for, both lengths) and decodes under zstd's content checksum, which is
-// what catches a torn or damaged entry (no store is synced, so a power loss can tear one); the
-// BLAKE3 is recomputed only when asked (`verify_digest`). Any failure is a miss, and the next
-// store replaces the entry. A load never modifies an entry, and
-// an entry is never rewritten in place: C7 may unlink one at any time (a vanished entry is a
-// miss), and a temporary older than an hour is a killed writer's.
+// read. A writer may keep its temporaries staged (stage()) and rename them only once the frames
+// they hold are known good (publish(); EntryWriter below): an entry staged from a frame that is
+// not known good is unlinked, never published. A load first bounds the file by the size asked for (a file
+// longer than the header and zstd's bound for that frame is not read), then verifies the header
+// (its check, the magic and version, the key against the name, the size against the one asked
+// for, both lengths) and decodes under zstd's content checksum, which is what catches a torn or
+// damaged entry (no store is synced, so a power loss can tear one); the BLAKE3 of the pixels is
+// recomputed only when asked (`verify_digest`). Any failure is a miss, and the next store
+// replaces the entry. A load never modifies an entry, and an entry is never rewritten in place:
+// C7 may unlink one at any time (a vanished entry is a miss), and a temporary older than a day is
+// a killed writer's (a staged one lives until its frame is published or discarded; one swept from
+// under it is a failed publish, a later miss).
 #pragma once
 #include <cstdint>
+#include <condition_variable>
+#include <deque>
 #include <filesystem>
+#include <functional>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "palladion/ir/hash.h"
@@ -63,10 +73,17 @@ class FrameCache {
   /// The entry when it holds a frame of `width` x `height` under `render_key` and verifies;
   /// nothing otherwise.
   std::optional<Entry> load(const ir::Hash& render_key, std::uint32_t width, std::uint32_t height) const;
-  /// Writes the entry (replacing any). False, with the reason in `error`, when it cannot; a
-  /// failed store leaves no entry and no temporary.
+  /// Writes the entry (replacing any): stage() then publish(). False, with the reason in
+  /// `error`, when it cannot; a failed store leaves no entry and no temporary.
   bool store(const ir::Hash& render_key, std::uint32_t width, std::uint32_t height,
              std::span<const std::uint8_t> rgba8, std::string* error = nullptr) const;
+  /// Writes the entry under a fresh temporary name in its directory, which no load reads, and
+  /// returns that name; nothing, with the reason in `error` and no temporary left, when it cannot.
+  std::optional<std::filesystem::path> stage(const ir::Hash& render_key, std::uint32_t width, std::uint32_t height,
+                                             std::span<const std::uint8_t> rgba8, std::string* error = nullptr) const;
+  /// Renames a staged entry to `render_key`'s entry (replacing any). False, with the reason in
+  /// `error` and the temporary removed, when it cannot.
+  bool publish(const ir::Hash& render_key, const std::filesystem::path& staged, std::string* error = nullptr) const;
 
   /// The entry's bytes (header and compressed frame), and their inverse (nothing when they do
   /// not verify against `render_key`, `width` and `height`), for tests.
@@ -83,6 +100,82 @@ class FrameCache {
  private:
   std::filesystem::path dir_;
   int level_;
+};
+
+/// Writes a sequence of frames' entries on background threads (compression and the file write
+/// stay off the recording thread; push() waits while the writers are behind, so a slow disk slows
+/// the render rather than holding unbounded frames) and publishes them in the order pushed. An entry is published when every entry before it is settled, it is fully staged, and
+/// `good(frame)` holds when its turn comes. Publication stops for good at the first entry whose
+/// `good` is false, or at a frame marked not good (end_before): that entry and every one after it
+/// are unlinked as staged temporaries, never published; every entry published before stays. An
+/// entry that could not be written is counted and skipped. `good` is asked on the thread that
+/// calls publish_ready() and finish(), never on a writer thread.
+///
+/// The render delegate pushes a frame's entry only once the frame's own submission is known to
+/// have completed (the renderer's finish and read returned it, which also means no submission on
+/// the device failed since the renderer was made, frame.h), and passes RenderOptions::may_store
+/// (in the daemon: the job's backend-error count at its baseline) as `good`. So frames are
+/// published in frame order as each is known good, and nothing past the first that is not.
+class EntryWriter {
+ public:
+  /// `threads` 0: min(4, hardware threads / 2), at least 1.
+  EntryWriter(const FrameCache& cache, std::uint32_t width, std::uint32_t height,
+              std::function<bool(std::int64_t frame)> good, unsigned threads = 0);
+  ~EntryWriter();  // finish(false)
+  EntryWriter(const EntryWriter&) = delete;
+  EntryWriter& operator=(const EntryWriter&) = delete;
+
+  /// Queues `frame`'s entry (blocks while the writers are behind). Nothing once not accepting().
+  void push(std::int64_t frame, const ir::Hash& render_key, std::vector<std::uint8_t> rgba8);
+  /// `frame` is not known good: publication stops when it reaches this point, and nothing more is
+  /// queued.
+  void end_before(std::int64_t frame);
+  /// Neither ended nor stopped.
+  bool accepting() const;
+  /// Publishes, in order, what is ready at the front (asking `good` before each); returns at the
+  /// first entry still being written. Never blocks on a writer.
+  void publish_ready();
+  /// Waits for every write; then publishes what remains in order as publish_ready does
+  /// (`publish`), or unlinks every entry not yet published (not `publish`: the staged tail of a
+  /// call that threw is lost). Idempotent.
+  void finish(bool publish);
+
+  struct Counts {
+    std::uint64_t published = 0;
+    std::uint64_t errors = 0;  // entries that could not be written or published (each a later miss)
+    std::string first_error;
+  };
+  Counts counts() const;
+
+ private:
+  struct Item {
+    std::uint64_t seq;
+    ir::Hash key;
+    std::vector<std::uint8_t> rgba8;
+  };
+  enum class State : std::uint8_t { Writing, Staged, Failed, End };
+  struct Slot {
+    std::int64_t frame = 0;
+    ir::Hash key;
+    State state = State::Writing;
+    std::filesystem::path staged;
+  };
+  void work();
+  void fail_locked(const std::string& why);
+  void stop();  // publication over: every staged entry unlinked, the queue dropped
+
+  const FrameCache& cache_;
+  std::uint32_t width_, height_;
+  std::function<bool(std::int64_t)> good_;
+  std::size_t depth_ = 2;
+  mutable std::mutex m_;
+  std::condition_variable ready_, room_;
+  std::deque<Item> queue_;
+  std::deque<Slot> slots_;  // from seq base_, in push order, until published
+  std::uint64_t base_ = 0, next_ = 0;
+  bool ended_ = false, closing_ = false, stopped_ = false, finished_ = false;
+  Counts counts_;
+  std::vector<std::thread> threads_;
 };
 
 }  // namespace palladion::render::delegate

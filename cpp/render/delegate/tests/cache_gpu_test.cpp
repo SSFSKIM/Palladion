@@ -10,8 +10,10 @@
 //  - a frame with entity ids neither reads nor writes the cache.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <map>
+#include <string>
 
 #include "gpu_devices.h"
 #include "palladion/render/delegate/delegate.h"
@@ -78,6 +80,15 @@ class CacheGpu : public ::testing::Test {
     if (fs::exists(root))
       for (const auto& f : fs::recursive_directory_iterator(root))
         if (f.is_regular_file()) ++n;
+    return n;
+  }
+
+  // The entries a load can find: <key>.frame, not a staged temporary.
+  std::size_t public_entries() const {
+    std::size_t n = 0;
+    if (fs::exists(root))
+      for (const auto& f : fs::recursive_directory_iterator(root))
+        if (f.is_regular_file() && f.path().extension() == ".frame" && f.path().filename().string()[0] != '.') ++n;
     return n;
   }
 
@@ -206,38 +217,81 @@ TEST_F(CacheGpu, AKeySeenEarlierInTheCallIsNotRenderedAgain) {
   }
 }
 
-TEST_F(CacheGpu, ACallWhoseGpuReportedAnErrorPublishesNothing) {
+// RenderOptions::may_store false at frame N (a GPU error found there): the frames before N are
+// published, in order, and nothing from N on; no temporary is left.
+TEST_F(CacheGpu, PublicationStopsAtTheFirstFrameNotKnownGood) {
   const auto package = skeleton_package();
   FOR_EACH_DEVICE(dev) {
     SCOPED_TRACE(rhi::backendName(dev->caps().backend));
-    fs::remove_all(root);
-    const dl::FrameCache cache(root / "frames", epoch);
-    int calls = 0;
-    dl::RenderOptions o;
-    o.may_store = [&] { return ++calls <= 3; };  // the "error" comes after three frames
-    const Pass r = render(*dev, package, &cache, {}, o);
-    EXPECT_EQ(r.stats.stored, 0u);
-    EXPECT_EQ(entries(), 0u) << "entries of a call that reported an error were left";
-    // A delivery that throws: what was written stays only if the call may still store.
-    fs::remove_all(root);
-    ir::Diagnostics d;
-    auto pkg = dl::PackageFrames::open(std::vector<std::uint8_t>(package), d);
-    std::string error;
-    auto preset = dl::resolve_builtin("preview", dev->caps(), 160, 90, &error);
-    dl::RenderDelegate delegate(*dev, std::move(*preset));
-    bool failed = false;
-    dl::RenderOptions t;
-    t.epoch = epoch;
-    t.cache = &cache;
-    t.may_store = [&] { return !failed; };
-    const std::int64_t frames[] = {0, 1, 2, 3, 4};
-    EXPECT_THROW(dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
-      if (f.frame == 3) {
-        failed = true;
-        throw std::runtime_error("the GPU reported an error");
+    // The skeleton renders frames 0 to 6 and 13 to 15 (7 to 12 hold frame 6).
+    for (std::int64_t n : {std::int64_t(0), std::int64_t(4), std::int64_t(13), std::int64_t(16)}) {
+      SCOPED_TRACE("first frame not known good: " + std::to_string(n));
+      fs::remove_all(root);
+      const dl::FrameCache cache(root / "frames", epoch);
+      dl::RenderOptions o;
+      o.may_store = [n](std::int64_t frame) { return frame < n; };
+      const Pass r = render(*dev, package, &cache, {}, o);
+      std::size_t want = 0;
+      for (const auto& [frame, source] : r.sources)
+        if (source == dl::FrameSource::Rendered) {
+          const bool published = bool(cache.load(r.render_keys.at(frame), 160, 90));
+          EXPECT_EQ(published, frame < n) << "frame " << frame;
+          want += frame < n;
+        }
+      EXPECT_EQ(r.stats.stored, want);
+      EXPECT_EQ(public_entries(), want);
+      EXPECT_EQ(entries(), want) << "a staged temporary was left";
+    }
+    // A predicate that turns false once and stays false, as a backend error does: what is
+    // published is a prefix of the frames before it, in frame order, and nothing after.
+    {
+      fs::remove_all(root);
+      const dl::FrameCache cache(root / "frames", epoch);
+      std::int64_t latest = -1;
+      dl::RenderOptions o;
+      bool failed = false;
+      o.may_store = [&](std::int64_t frame) {
+        latest = std::max(latest, frame);
+        if (latest >= 4) failed = true;
+        return !failed;
+      };
+      const Pass r = render(*dev, package, &cache, {}, o);
+      bool gap = false;
+      std::size_t published = 0;
+      for (std::int64_t f = 0; f <= 6; ++f) {
+        const bool hit = bool(cache.load(r.render_keys.at(f), 160, 90));
+        if (f >= 4) EXPECT_FALSE(hit) << "frame " << f;
+        if (hit) EXPECT_FALSE(gap) << "frame " << f << " published after an unpublished one";
+        gap = gap || !hit;
+        published += hit;
       }
-    }, t), std::runtime_error);
-    EXPECT_EQ(entries(), 0u);
+      for (std::int64_t f = 13; f <= 15; ++f) EXPECT_FALSE(cache.load(r.render_keys.at(f), 160, 90));
+      EXPECT_EQ(r.stats.stored, published);
+      EXPECT_EQ(entries(), published);
+    }
+    // A delivery that throws: what was published stays (each was known good), the staged tail is
+    // lost, and nothing of the frame that threw or after it is published.
+    {
+      fs::remove_all(root);
+      const dl::FrameCache cache(root / "frames", epoch);
+      ir::Diagnostics d;
+      auto pkg = dl::PackageFrames::open(std::vector<std::uint8_t>(package), d);
+      std::string error;
+      auto preset = dl::resolve_builtin("preview", dev->caps(), 160, 90, &error);
+      dl::RenderDelegate delegate(*dev, std::move(*preset));
+      dl::RenderOptions t;
+      t.epoch = epoch;
+      t.cache = &cache;
+      const std::int64_t frames[] = {0, 1, 2, 3, 4};
+      std::map<std::int64_t, ir::Hash> keys;
+      EXPECT_THROW(dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
+        keys[f.frame] = f.render_key;
+        if (f.frame == 3) throw std::runtime_error("the client went away");
+      }, t), std::runtime_error);
+      EXPECT_EQ(public_entries(), entries()) << "a staged temporary was left";
+      EXPECT_FALSE(cache.load(keys.at(3), 160, 90));
+      EXPECT_LE(public_entries(), 3u);
+    }
     EXPECT_EQ(dev->errorCount(), 0u);
   }
 }

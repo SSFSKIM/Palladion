@@ -3,7 +3,8 @@
 // and its own cache root, under the delegate the daemon uses, and times per frame:
 //   gpu-only    every frame rendered, no read-back, no cache (the zero-copy encode's work)
 //   no-cache    every frame rendered and read back, no cache (the render job with --no-cache)
-//   cold        every frame rendered, read back, and written to an empty cache (workers)
+//   cold        every frame rendered, read back, and written to an empty cache (workers), with
+//               no cache read (so no frame of a hold is served from an entry the pass just wrote)
 //   warm        every frame served from the warm cache
 // and, over the warm entries one at a time, a hit's parts: reading the file, decoding it, hashing
 // the pixels (the BLAKE3 a load does not recompute by default), and delivering them as the render
@@ -11,8 +12,15 @@
 // Reuse of equal frame keys stays off, so every frame is work. One JSON object on stdout.
 //
 //   pld-cache-cost <package> [--preset NAME] [--size WxH] [--frames N] [--level L] --scratch DIR
+//
+// Everything it writes is in a fresh directory of its own under DIR, removed at the end; nothing
+// else under DIR is touched.
+#include <unistd.h>
+
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -88,15 +96,21 @@ int main(int argc, char** argv) {
   const double n = double(frames.size());
   // This process's own epoch (FD6: a tool that renders in process keeps its own id and root).
   const ir::Hash epoch = dl::render_epoch(ir::blake3(std::vector<std::uint8_t>{'c', 'o', 's', 't'}), dev->caps());
-  const fs::path root = fs::path(scratch) / "cache";
-  fs::remove_all(root);
+  std::string run_template = (fs::path(scratch) / "pld-cache-cost.XXXXXX").string();
+  if (!::mkdtemp(run_template.data())) {
+    std::fprintf(stderr, "pld-cache-cost: cannot make a directory under %s: %s\n", scratch.c_str(), std::strerror(errno));
+    return 2;
+  }
+  const fs::path run = run_template;
+  const fs::path root = run / "cache";
   const dl::FrameCache cache(root / "frames", epoch, level);
 
-  auto pass = [&](const dl::FrameCache* c, bool read_pixels) {
+  auto pass = [&](const dl::FrameCache* c, bool read_pixels, bool cache_read = true) {
     dl::RenderOptions o;
     o.reuse = false;
     o.epoch = epoch;
     o.cache = c;
+    o.cache_read = cache_read;
     std::uint64_t sink = 0;
     const auto t0 = Clock::now();
     const dl::RenderStats s = dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& r) {
@@ -109,13 +123,19 @@ int main(int argc, char** argv) {
   pass(nullptr, false);  // warms the pipelines and the device
   const auto [gpu_only, s0] = pass(nullptr, false);
   const auto [no_cache, s1] = pass(nullptr, true);
-  const auto [cold, s2] = pass(&cache, true);
+  const auto [cold, s2] = pass(&cache, true, false);
   const auto [warm, s3] = pass(&cache, true);
+  if (s2.rendered != frames.size() || s2.cached != 0) {
+    std::fprintf(stderr, "pld-cache-cost: the cold pass rendered %llu of %zu frames (%llu cached): not every frame's work\n",
+                 (unsigned long long)s2.rendered, frames.size(), (unsigned long long)s2.cached);
+    fs::remove_all(run);
+    return 1;
+  }
 
   // A hit's parts, entry by entry, and an entry's encode alone.
   double read = 0, decode = 0, hash = 0, deliver = 0, encode = 0, bytes = 0;
   std::size_t entries = 0;
-  const fs::path raw = fs::path(scratch) / "frame.rgba";
+  const fs::path raw = run / "frame.rgba";
   for (std::int64_t f : frames) {
     ir::Diagnostics dd;
     const auto snap = pkg->snapshot(f, delegate.shutter_steps(), dd);
@@ -152,7 +172,6 @@ int main(int argc, char** argv) {
               level, gpu_only, no_cache, cold, warm, (unsigned long long)s2.rendered, (unsigned long long)s2.stored,
               (unsigned long long)s3.rendered, (unsigned long long)s3.cached, read / e, decode / e, hash / e,
               deliver / e, encode / e, bytes / e, w * h * 4);
-  fs::remove(raw);
-  fs::remove_all(root);
+  fs::remove_all(run);
   return 0;
 }

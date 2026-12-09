@@ -193,84 +193,6 @@ frame::CpuFrame RenderDelegate::read(const frame::FrameOutput& output) { return 
 
 // ------------------------------------------------------------------ render_frames
 
-namespace {
-
-// Writes frame cache entries on background threads, so compression and the file write stay off
-// the recording thread. push() waits while `depth` entries are queued: a writer that cannot
-// keep up slows the render rather than holding unbounded frames in memory.
-class CacheWriter {
- public:
-  CacheWriter(const FrameCache& cache, std::uint32_t width, std::uint32_t height)
-      : cache_(cache), width_(width), height_(height) {
-    const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
-    const unsigned n = std::max(1u, std::min(4u, hw / 2));
-    depth_ = 2 * n;
-    for (unsigned i = 0; i < n; ++i) threads_.emplace_back([this] { work(); });
-  }
-  ~CacheWriter() { join(); }
-
-  void push(const ir::Hash& key, std::vector<std::uint8_t> bytes) {
-    std::unique_lock<std::mutex> l(m_);
-    room_.wait(l, [&] { return queue_.size() < depth_; });
-    queue_.push_back({key, std::move(bytes)});
-    ready_.notify_one();
-  }
-
-  // Waits for every queued entry; idempotent.
-  void join() {
-    {
-      std::lock_guard<std::mutex> l(m_);
-      closing_ = true;
-    }
-    ready_.notify_all();
-    for (std::thread& t : threads_) t.join();
-    threads_.clear();
-  }
-
-  // After join(): what was written.
-  std::vector<ir::Hash> stored;
-  std::uint64_t errors = 0;
-  std::string first_error;
-
- private:
-  struct Item {
-    ir::Hash key;
-    std::vector<std::uint8_t> bytes;
-  };
-  void work() {
-    for (;;) {
-      Item item;
-      {
-        std::unique_lock<std::mutex> l(m_);
-        ready_.wait(l, [&] { return closing_ || !queue_.empty(); });
-        if (queue_.empty()) return;
-        item = std::move(queue_.front());
-        queue_.pop_front();
-        room_.notify_one();
-      }
-      std::string error;
-      const bool ok = cache_.store(item.key, width_, height_, item.bytes, &error);
-      std::lock_guard<std::mutex> l(m_);
-      if (ok) {
-        stored.push_back(item.key);
-      } else if (errors++ == 0) {
-        first_error = error;
-      }
-    }
-  }
-
-  const FrameCache& cache_;
-  std::uint32_t width_, height_;
-  std::size_t depth_ = 2;
-  std::mutex m_;
-  std::condition_variable ready_, room_;
-  std::deque<Item> queue_;
-  bool closing_ = false;
-  std::vector<std::thread> threads_;
-};
-
-}  // namespace
-
 RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package, std::span<const std::int64_t> frames,
                           const std::function<void(const FrameResult&)>& deliver, bool entity, bool reuse) {
   RenderOptions o;
@@ -306,9 +228,11 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
   const std::uint32_t width = settings ? settings->output_width : 0, height = settings ? settings->output_height : 0;
   const bool use_cache = o.cache != nullptr && !o.entity;
   const bool read_cache = use_cache && o.cache_read;
-  std::optional<CacheWriter> writer;
-  if (use_cache && o.cache_write) writer.emplace(*o.cache, width, height);
-  bool storing = writer.has_value();
+  // A frame's entry is pushed once the frame is known to have completed (finish and read returned
+  // it, frame.h's device-failure gate included) and published in frame order while `may_store`
+  // holds (EntryWriter).
+  std::optional<EntryWriter> writer;
+  if (use_cache && o.cache_write) writer.emplace(*o.cache, width, height, o.may_store);
   // At most this many entries' pixels wait in `pending` behind a frame in flight.
   constexpr std::size_t kHeld = 4;
 
@@ -316,6 +240,7 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
     if (!last.have_cpu) {
       last.cpu = delegate.read(*last.output);
       last.have_cpu = true;
+      stats.readback_bytes += last.cpu.rgba8.size();
     }
     return last.cpu;
   };
@@ -360,13 +285,13 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
     }
     ++stats.frames;
     deliver(r);
-    if (p.source == FrameSource::Rendered && storing) {
-      if (o.may_store && !o.may_store()) {
-        storing = false;
-      } else {
-        writer->push(p.render_key, fetch().rgba8);
-      }
+    if (p.source == FrameSource::Rendered && writer && writer->accepting()) {
+      if (o.may_store && !o.may_store(p.frame))
+        writer->end_before(p.frame);  // nothing from this frame on is published
+      else
+        writer->push(p.frame, p.render_key, fetch().rgba8);
     }
+    if (writer) writer->publish_ready();
   };
   // Delivers the front frame and every frame behind it that needs no wait, before anything is
   // submitted again: a Reused frame's GPU output is that of the frame before it, whose slot the
@@ -382,18 +307,6 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
   // equal, entity ids included: the frame key leaves the ids out (they are non_semantic).
   std::vector<std::uint8_t> previous_snapshot;
   std::map<ir::Hash, std::int64_t> first_of;  // frame key -> its first frame here
-  auto withdraw = [&] {
-    // Nothing of a call whose GPU reported an error is published (RenderOptions::may_store).
-    if (!writer) return;
-    writer->join();
-    if (o.may_store && !o.may_store()) {
-      for (const ir::Hash& k : writer->stored) {
-        std::error_code ec;
-        std::filesystem::remove(o.cache->path_of(k), ec);
-      }
-      writer->stored.clear();
-    }
-  };
   try {
     for (std::int64_t f : frames) {
       ir::Diagnostics d;
@@ -439,15 +352,16 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
           delegate.finish(*p.ticket);
         } catch (...) {
         }
-    withdraw();
+    // What was published stays (each was known good); the staged tail is lost.
+    if (writer) writer->finish(false);
     throw;
   }
-  withdraw();
   if (writer) {
-    stats.stored = writer->stored.size();
-    stats.stored_keys = std::move(writer->stored);
-    stats.store_errors = writer->errors;
-    stats.store_error = writer->first_error;
+    writer->finish(true);  // the rest, in order, each while may_store holds
+    const EntryWriter::Counts c = writer->counts();
+    stats.stored = c.published;
+    stats.store_errors = c.errors;
+    stats.store_error = c.first_error;
   }
   return stats;
 }

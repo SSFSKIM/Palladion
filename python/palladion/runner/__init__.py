@@ -384,7 +384,7 @@ class Runner:
             "rendered": r.Rendered(), "reused": r.Reused(), "cached": r.Cached(), "size": [r.Width(), r.Height()],
             "rate": [r.RateNum(), r.RateDen()], "bitstream_bytes": r.BitstreamBytes(),
             "frame_bytes_read_on_cpu": r.FrameBytesReadOnCpu(), "host_barriers": r.HostBarriers(),
-            "readbacks": r.Readbacks(), "device": (r.Device() or b"").decode(), "typeset_calls": r.TypesetCalls(),
+            "readbacks": r.Readbacks(), "cache_readback_bytes": r.CacheReadbackBytes(), "device": (r.Device() or b"").decode(), "typeset_calls": r.TypesetCalls(),
             "backend_errors": r.BackendErrors(), "job_seconds": round(r.JobSeconds(), 6)})
         return bool(oc and oc.Ok()) and r.BackendErrors() == 0
 

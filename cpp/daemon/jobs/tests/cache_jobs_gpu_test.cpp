@@ -112,8 +112,12 @@ TEST(CacheJobsGpu, ASecondRenderServesEveryFrameFromTheCache) {
     EXPECT_EQ(bytes_of(s.daemon.dir / "warm" / "frames" / name), bytes_of(s.daemon.dir / "plain" / "frames" / name))
         << "frame " << f;
   }
-  // The manifests name the same render keys, which keys gives too.
+  // The render job is replayable: its manifest is fixed by the request, whether its frames were
+  // rendered or served from the cache.
   const std::string a = text_of(s.daemon.dir / "cold" / "frames.json");
+  EXPECT_EQ(a, text_of(s.daemon.dir / "warm" / "frames.json"));
+  EXPECT_EQ(a.find("cached"), std::string::npos);
+  // The manifests name the same render keys, which keys gives too.
   const auto* k = s.keys({0, 7});
   ASSERT_TRUE(k->outcome()->ok());
   EXPECT_NE(a.find(k->render_keys()->Get(0)->str()), std::string::npos);
@@ -135,7 +139,7 @@ TEST(CacheJobsGpu, AFrameKeySeenEarlierInARenderIsALinkToItsFirstFile) {
     EXPECT_TRUE(fs::equivalent(f / "000007.rgba", f / "000008.rgba"));
     EXPECT_FALSE(fs::equivalent(f / "000007.rgba", f / "000001.rgba"));
     const std::string m = text_of(dir / "frames.json");
-    EXPECT_NE(m.find("\"source\": \"repeated\""), std::string::npos);
+    EXPECT_NE(m.find("\"same_as\": 7"), std::string::npos);
   }
   // With reuse off every frame renders.
   const auto* every = s.render(s.daemon.dir / "e", false, false, &frames);
@@ -176,13 +180,22 @@ TEST(CacheJobsGpu, TheReadbackStreamIsTheRawFramesBitForBit) {
     const auto b = bytes_of(s.daemon.dir / "raw" / "frames" / name);
     want.insert(want.end(), b.begin(), b.end());
   }
+  int pass = 0;
   for (bool cache : {false, true, true}) {  // no cache; cold, writing; warm, every frame uploaded
     SCOPED_TRACE(cache ? "cache" : "no cache");
+    ++pass;
     const fs::path out = s.daemon.dir / "scene.mkv";
     const auto* e = s.encode(out, "readback", cache);
     ASSERT_TRUE(e->outcome()->ok()) << diagnostics(e->outcome());
     EXPECT_EQ(e->frames(), 8u);
     EXPECT_EQ(e->backend_errors(), 0u);
+    // Only the cold pass reads frames back for entries; the readback sink's own copy is not counted here.
+    if (pass == 2) {
+      EXPECT_EQ(e->cache_readback_bytes(), std::uint64_t(e->rendered()) * e->width() * e->height() * 4);
+      EXPECT_GT(e->cache_readback_bytes(), 0u);
+    } else {
+      EXPECT_EQ(e->cache_readback_bytes(), 0u);
+    }
     ASSERT_TRUE(fs::exists(out));
     ASSERT_TRUE(fs::exists(out.string() + ".json"));
     const fs::path dec = s.daemon.dir / "decoded.rgba";
@@ -212,6 +225,7 @@ TEST(CacheJobsGpu, TheHardwareStreamOnTheZeroCopyPathAndFromTheCache) {
   EXPECT_EQ(e->frames(), 24u);
   EXPECT_EQ(e->rendered(), 24u);
   EXPECT_EQ(e->frame_bytes_read_on_cpu(), 0u);
+  EXPECT_EQ(e->cache_readback_bytes(), 0u);
   EXPECT_EQ(e->readbacks(), 0u);
   EXPECT_EQ(e->host_barriers(), 0u);
   EXPECT_GT(e->bitstream_bytes(), 0u);

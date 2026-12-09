@@ -202,8 +202,13 @@ def check(scene: str, flags: list[str], scratch: Path, runtime: Path, no_python:
     b = json.loads((replay / "frames.json").read_text())
     if [f["frame"] for f in a["frames"]] != [f["frame"] for f in b["frames"]]:
         fail("the replay's frames are not the first run's")
-    if not all(f["rendered"] for f in b["frames"]):
-        fail("the replay reused a frame: it must render every frame")
+    replayed = rendered_counts(q.stdout)
+    if replayed is None:
+        fail(f"palladion render did not report its counts: {q.stdout.strip()}")
+    elif replayed["rendered"] != len(b["frames"]) or replayed["frames"] != len(b["frames"]):
+        fail(f"the replay rendered {replayed['rendered']} of {len(b['frames'])} frames: it must render every frame")
+    if any("same_as" in f for f in b["frames"]):
+        fail("the replay's manifest names a reused frame: it must render every frame")
     diff = [f["frame"] for f, g in zip(a["frames"], b["frames"]) if f["blake3"] != g["blake3"]]
     if diff:
         fail(f"{len(diff)} frames differ between the run and the replay, first {diff[:5]}")
@@ -225,12 +230,20 @@ def check(scene: str, flags: list[str], scratch: Path, runtime: Path, no_python:
         fail(f"the warm palladion render exited {w.returncode}: {w.stderr.strip()[-2000:]}")
         return
     c = json.loads((warm / "frames.json").read_text())
-    sources = [f.get("source") for f in c["frames"]]
-    result["warm_cached"] = sources.count("cached")
-    if any(f["rendered"] for f in c["frames"]):
-        fail(f"the warm render rendered {sum(f['rendered'] for f in c['frames'])} frames: a warm cache renders none")
-    if sources.count("cached") < 1:
+    counts = rendered_counts(w.stdout)
+    if counts is None:
+        fail(f"the warm palladion render did not report its counts: {w.stdout.strip()}")
+        return
+    result["warm_cached"] = counts["cached"]
+    if counts["rendered"]:
+        fail(f"the warm render rendered {counts['rendered']} frames: a warm cache renders none")
+    if counts["cached"] < 1:
         fail("the warm render served no frame from the cache")
+    # The whole sequence first: a warm pass that dropped or added a frame is not the replay.
+    if [f["frame"] for f in c["frames"]] != [f["frame"] for f in b["frames"]] or counts["frames"] != len(b["frames"]):
+        fail(f"the warm render's frames are not the replay's ({len(c['frames'])} listed, {counts['frames']} delivered, "
+             f"{len(b['frames'])} replayed)")
+        return
     for f, g in zip(b["frames"], c["frames"]):
         if f["render_key"] != g["render_key"] or (replay / f["file"]).read_bytes() != (warm / g["file"]).read_bytes():
             fail(f"frame {f['frame']}: the cached frame differs from the uncached replay's")
@@ -244,11 +257,18 @@ def check(scene: str, flags: list[str], scratch: Path, runtime: Path, no_python:
         result["picks"] = [g["got"] for g in got]
         for f in failed:
             fail(f)
-    result.update(frames=len(a["frames"]), rendered_first=sum(f["rendered"] for f in a["frames"]),
-                  rendered_replay=sum(f["rendered"] for f in b["frames"]), device=a["device"])
+    result.update(frames=len(a["frames"]), rendered_first=jobs["render"].get("rendered", 0),
+                  rendered_replay=replayed["rendered"] if replayed else 0, device=a["device"])
 
 
 KEPT = ("frames.json", "report.json", "*.pldn", "*.sheet.png", "*.sheet.png.json")  # of each pass
+
+
+def rendered_counts(stdout: str) -> dict | None:
+    """`palladion render`'s counts from its line: frames.json is fixed by the request (the render
+    job is replayable), so whether a frame was rendered or served from the cache is the reply's."""
+    m = re.search(r"rendered (\d+) of (\d+) frames \((\d+) reused, (\d+) cached\)", stdout)
+    return dict(zip(("rendered", "frames", "reused", "cached"), map(int, m.groups()))) if m else None
 
 
 def keep(scratch: Path, dest: Path, result: dict) -> None:

@@ -377,12 +377,13 @@ int encode(cli::Client& c, const Args& a) {
   const bool ok = print_outcome(r->outcome());
   if (ok)
     std::printf("encoded %llu frames (%llu rendered, %llu reused, %llu cached) at %ux%u, %u/%u fps, through the %s "
-                "sink on %s into %s; frame bytes read on the CPU %llu, typeset calls %llu, backend errors %u\n",
+                "sink on %s into %s; frame bytes read on the CPU %llu, cache readback bytes %llu, typeset calls %llu, "
+                "backend errors %u\n",
                 (unsigned long long)r->frames(), (unsigned long long)r->rendered(), (unsigned long long)r->reused(),
                 (unsigned long long)r->cached(), r->width(), r->height(), r->rate_num(), r->rate_den(),
                 r->sink() ? r->sink()->c_str() : "", r->device() ? r->device()->c_str() : "", out.c_str(),
-                (unsigned long long)r->frame_bytes_read_on_cpu(), (unsigned long long)r->typeset_calls(),
-                r->backend_errors());
+                (unsigned long long)r->frame_bytes_read_on_cpu(), (unsigned long long)r->cache_readback_bytes(),
+                (unsigned long long)r->typeset_calls(), r->backend_errors());
   return ok && r->backend_errors() == 0 ? kOk : kError;
 }
 
@@ -398,9 +399,19 @@ int frame(cli::Client& c, const Args& a) {
   const auto* r = reply_as<W::FrameReply>(reply);
   if (!print_outcome(r->outcome())) return kError;
   auto str = [](const flatbuffers::String* s) { return escape(s ? s->str() : std::string()); };
+  // The frame as asked, written as JSON: the index parsed (000007 is 7), or the descriptor as
+  // the parser validated it.
+  std::string asked;
+  if (const std::optional<std::int64_t> n = cli::args::whole(a.descriptor)) {
+    asked = std::to_string(*n);
+  } else {
+    std::string error;
+    const std::optional<cli::json::Value> v = cli::json::parse(a.descriptor, error);
+    asked = v ? write_json(*v) : "null";
+  }
   std::printf("{\"frame\": %s, \"index\": %lld, \"png\": %s, \"frame_key\": %s, \"render_key\": %s, "
               "\"render_epoch\": %s, \"preset_key\": %s, \"source\": %s, \"tier1\": %s}\n",
-              a.descriptor.c_str(), (long long)r->frame(), str(r->out()).c_str(), str(r->frame_key()).c_str(),
+              asked.c_str(), (long long)r->frame(), str(r->out()).c_str(), str(r->frame_key()).c_str(),
               str(r->render_key()).c_str(), str(r->render_epoch()).c_str(), str(r->preset_key()).c_str(),
               str(r->source()).c_str(), r->tier1() ? "true" : "false");
   return r->backend_errors() == 0 ? kOk : kError;

@@ -171,10 +171,10 @@ struct RenderStats {
   std::uint64_t rendered = 0;  // through the frame entry point
   std::uint64_t reused = 0;    // a run of equal frame keys after its first frame
   std::uint64_t cached = 0;    // served from the frame cache
-  std::uint64_t stored = 0;    // entries written to the frame cache
+  std::uint64_t stored = 0;    // entries published to the frame cache
   std::uint64_t store_errors = 0;
   std::string store_error;     // the first store's failure
-  std::vector<ir::Hash> stored_keys;  // the render keys of the entries written, for a caller that withdraws them
+  std::uint64_t readback_bytes = 0;  // frame bytes read back off the GPU (FrameResult::pixels, entries)
 };
 
 struct RenderOptions {
@@ -188,9 +188,11 @@ struct RenderOptions {
   const FrameCache* cache = nullptr;
   bool cache_read = true;   // serve a frame whose entry verifies
   bool cache_write = true;  // write an entry for each frame rendered (which reads it back)
-  /// Asked before each entry is queued for writing: false stops every later write (the job's
-  /// GPU reported an error, so nothing more of it may be published).
-  std::function<bool()> may_store;
+  /// Whether `frame`'s entry may be published, asked on this call's thread before the entry is
+  /// queued and again when its turn to be published comes (EntryWriter): false at a frame ends the
+  /// cache's writes for the rest of the call, and no entry from that frame on is published (the
+  /// job's GPU reported an error). Entries published before stay: each was of a frame known good.
+  std::function<bool(std::int64_t frame)> may_store;
 };
 
 /// Renders `frames` in the order given, keeping the delegate's frames in flight, and calls
@@ -198,10 +200,13 @@ struct RenderOptions {
 /// is not rendered: its pixels are the entry's. A frame whose frame key equals the previously
 /// delivered frame's is not rendered: its pixels are that frame's (with `entity`, the snapshots
 /// must also be equal, since the frame key leaves entity ids out). Each rendered frame's entry is
-/// written by background writers, joined before this returns. Throws std::runtime_error naming
+/// written by background writers under staged names and published in frame order as each is
+/// known good (EntryWriter, RenderOptions::may_store); the writers are joined before this
+/// returns. A call that throws publishes nothing more: its staged entries are unlinked. Throws std::runtime_error naming
 /// the frame, with the evaluator's or the renderer's diagnostics, when a frame cannot be made;
 /// frame::Refused, and whatever `deliver` throws, pass through. Every frame in flight is finished
-/// and every queued entry written before anything is thrown, so the delegate renders the next call.
+/// and every queued entry written (and discarded) before anything is thrown, so the delegate
+/// renders the next call.
 RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package, std::span<const std::int64_t> frames,
                           const std::function<void(const FrameResult&)>& deliver, const RenderOptions& options);
 

@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <memory>
@@ -42,12 +43,14 @@ std::string random_hex() {
   return b;
 }
 
-bool read_all(const std::filesystem::path& path, std::vector<std::uint8_t>& out) {
+// The file's bytes, when it holds at least `min` and at most `max` (checked before anything
+// is allocated for it).
+bool read_bounded(const std::filesystem::path& path, std::size_t min, std::size_t max, std::vector<std::uint8_t>& out) {
   const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
   if (fd < 0) return false;
   bool ok = true;
   const off_t size = ::lseek(fd, 0, SEEK_END);
-  if (size < 0 || ::lseek(fd, 0, SEEK_SET) != 0) ok = false;
+  if (size < 0 || std::uint64_t(size) < min || std::uint64_t(size) > max || ::lseek(fd, 0, SEEK_SET) != 0) ok = false;
   if (ok) {
     out.resize(std::size_t(size));
     std::size_t got = 0;
@@ -63,6 +66,13 @@ bool read_all(const std::filesystem::path& path, std::vector<std::uint8_t>& out)
   }
   ::close(fd);
   return ok;
+}
+
+constexpr std::size_t kCheckAt = 112, kCheckBytes = 16;
+
+void header_check(const std::uint8_t* h, std::uint8_t* out) {
+  const ir::Hash c = ir::blake3(std::span<const std::uint8_t>(h, kCheckAt));
+  std::memcpy(out, c.bytes.data(), kCheckBytes);
 }
 
 }  // namespace
@@ -99,6 +109,7 @@ std::vector<std::uint8_t> FrameCache::encode(const ir::Hash& key, std::uint32_t 
   std::memcpy(h + 64, ir::blake3(rgba8).bytes.data(), 32);
   put64(h + 96, rgba8.size());
   put64(h + 104, n);
+  header_check(h, h + kCheckAt);
   return out;
 }
 
@@ -107,14 +118,15 @@ std::optional<std::vector<std::uint8_t>> FrameCache::decode(std::span<const std:
                                                             bool verify_digest) {
   if (e.size() < kHeaderBytes) return std::nullopt;
   const std::uint8_t* h = e.data();
+  std::uint8_t check[kCheckBytes];
+  header_check(h, check);
+  if (std::memcmp(check, h + kCheckAt, kCheckBytes) != 0) return std::nullopt;
   const std::uint64_t raw = std::uint64_t(width) * height * 4;
   if (std::memcmp(h, kMagic, 8) != 0 || get32(h + 8) != kVersion || get32(h + 12) != kLayoutRgba8 ||
       get32(h + 16) != width || get32(h + 20) != height || get32(h + 24) != kCodecZstd || get32(h + 28) != 0 ||
       std::memcmp(h + 32, key.bytes.data(), 32) != 0 || get64(h + 96) != raw ||
       get64(h + 104) != e.size() - kHeaderBytes)
     return std::nullopt;
-  for (std::size_t i = 112; i < kHeaderBytes; ++i)
-    if (h[i] != 0) return std::nullopt;
   const std::span<const std::uint8_t> body = e.subspan(kHeaderBytes);
   // The frame must state its content size, and state this one: a stream that would expand
   // further is refused before any output is allocated beyond it.
@@ -136,8 +148,10 @@ std::optional<ir::Hash> FrameCache::digest(std::span<const std::uint8_t> e) {
 
 std::optional<FrameCache::Entry> FrameCache::load(const ir::Hash& key, std::uint32_t width,
                                                   std::uint32_t height) const {
+  const std::size_t raw_bytes = std::size_t(width) * height * 4;
   std::vector<std::uint8_t> bytes;
-  if (!read_all(path_of(key), bytes)) return std::nullopt;
+  if (!read_bounded(path_of(key), kHeaderBytes, kHeaderBytes + ZSTD_compressBound(raw_bytes), bytes))
+    return std::nullopt;
   std::optional<std::vector<std::uint8_t>> raw = decode(bytes, key, width, height, verify_digest);
   if (!raw) return std::nullopt;
   return Entry{std::move(*raw), *digest(bytes)};
@@ -145,9 +159,15 @@ std::optional<FrameCache::Entry> FrameCache::load(const ir::Hash& key, std::uint
 
 bool FrameCache::store(const ir::Hash& key, std::uint32_t width, std::uint32_t height,
                        std::span<const std::uint8_t> rgba8, std::string* error) const {
-  auto fail = [&](std::string why) {
+  const std::optional<std::filesystem::path> staged = stage(key, width, height, rgba8, error);
+  return staged && publish(key, *staged, error);
+}
+
+std::optional<std::filesystem::path> FrameCache::stage(const ir::Hash& key, std::uint32_t width, std::uint32_t height,
+                                                       std::span<const std::uint8_t> rgba8, std::string* error) const {
+  auto fail = [&](std::string why) -> std::optional<std::filesystem::path> {
     if (error) *error = std::move(why);
-    return false;
+    return std::nullopt;
   };
   if (rgba8.size() != std::size_t(width) * height * 4) return fail("the frame's bytes do not match its size");
   std::vector<std::uint8_t> bytes;
@@ -183,12 +203,147 @@ bool FrameCache::store(const ir::Hash& key, std::uint32_t width, std::uint32_t h
     left -= std::size_t(n);
   }
   if (::close(fd) != 0 && err == 0) err = errno;
-  if (err == 0 && ::rename(tmp.c_str(), final_path.c_str()) != 0) err = errno;
   if (err != 0) {
     ::unlink(tmp.c_str());
-    return fail("cannot write " + final_path.string() + ": " + std::strerror(err));
+    return fail("cannot write " + tmp.string() + ": " + std::strerror(err));
+  }
+  return tmp;
+}
+
+bool FrameCache::publish(const ir::Hash& key, const std::filesystem::path& staged, std::string* error) const {
+  const std::filesystem::path final_path = path_of(key);
+  if (::rename(staged.c_str(), final_path.c_str()) != 0) {
+    const int err = errno;
+    ::unlink(staged.c_str());
+    if (error) *error = "cannot publish " + final_path.string() + ": " + std::strerror(err);
+    return false;
   }
   return true;
+}
+
+EntryWriter::EntryWriter(const FrameCache& cache, std::uint32_t width, std::uint32_t height,
+                         std::function<bool(std::int64_t)> good, unsigned threads)
+    : cache_(cache), width_(width), height_(height), good_(std::move(good)) {
+  if (threads == 0) threads = std::max(1u, std::min(4u, std::max(1u, std::thread::hardware_concurrency()) / 2));
+  depth_ = 2 * threads;
+  for (unsigned i = 0; i < threads; ++i) threads_.emplace_back([this] { work(); });
+}
+
+EntryWriter::~EntryWriter() { finish(false); }
+
+void EntryWriter::push(std::int64_t frame, const ir::Hash& key, std::vector<std::uint8_t> rgba8) {
+  std::unique_lock<std::mutex> l(m_);
+  room_.wait(l, [&] { return ended_ || stopped_ || closing_ || queue_.size() < depth_; });
+  if (ended_ || stopped_ || closing_) return;
+  const std::uint64_t seq = next_++;
+  slots_.push_back({frame, key, State::Writing, {}});
+  queue_.push_back({seq, key, std::move(rgba8)});
+  ready_.notify_one();
+}
+
+void EntryWriter::end_before(std::int64_t frame) {
+  std::lock_guard<std::mutex> l(m_);
+  if (ended_ || stopped_) return;
+  ended_ = true;
+  ++next_;
+  slots_.push_back({frame, {}, State::End, {}});
+  room_.notify_all();
+}
+
+bool EntryWriter::accepting() const {
+  std::lock_guard<std::mutex> l(m_);
+  return !ended_ && !stopped_;
+}
+
+void EntryWriter::work() {
+  for (;;) {
+    Item item;
+    {
+      std::unique_lock<std::mutex> l(m_);
+      ready_.wait(l, [&] { return closing_ || stopped_ || !queue_.empty(); });
+      if (queue_.empty()) return;  // closing or stopped, with nothing left to write
+      item = std::move(queue_.front());
+      queue_.pop_front();
+      room_.notify_one();
+    }
+    std::string error;
+    std::optional<std::filesystem::path> tmp = cache_.stage(item.key, width_, height_, item.rgba8, &error);
+    std::lock_guard<std::mutex> l(m_);
+    if (stopped_) {  // its slot is gone: nothing of it is published
+      if (tmp) ::unlink(tmp->c_str());
+      continue;
+    }
+    Slot& slot = slots_[std::size_t(item.seq - base_)];
+    if (tmp) {
+      slot.state = State::Staged;
+      slot.staged = std::move(*tmp);
+    } else {
+      slot.state = State::Failed;
+      fail_locked(error);
+    }
+  }
+}
+
+void EntryWriter::fail_locked(const std::string& why) {
+  if (counts_.errors++ == 0) counts_.first_error = why;
+}
+
+void EntryWriter::stop() {
+  std::lock_guard<std::mutex> l(m_);
+  stopped_ = true;
+  queue_.clear();
+  for (const Slot& s : slots_)
+    if (s.state == State::Staged) ::unlink(s.staged.c_str());
+  base_ += slots_.size();
+  slots_.clear();
+  ready_.notify_all();
+  room_.notify_all();
+}
+
+void EntryWriter::publish_ready() {
+  for (;;) {
+    Slot slot;
+    {
+      std::lock_guard<std::mutex> l(m_);
+      if (stopped_ || slots_.empty() || slots_.front().state == State::Writing) return;
+      slot = std::move(slots_.front());
+      slots_.pop_front();
+      ++base_;
+    }
+    if (slot.state == State::Failed) continue;  // counted when it failed; the next one still may go
+    if (slot.state == State::End || (good_ && !good_(slot.frame))) {
+      if (slot.state == State::Staged) ::unlink(slot.staged.c_str());
+      stop();
+      return;
+    }
+    std::string error;
+    const bool ok = cache_.publish(slot.key, slot.staged, &error);
+    std::lock_guard<std::mutex> l(m_);
+    if (ok)
+      ++counts_.published;
+    else
+      fail_locked(error);
+  }
+}
+
+void EntryWriter::finish(bool publish) {
+  {
+    std::lock_guard<std::mutex> l(m_);
+    if (finished_) return;
+    finished_ = true;
+    closing_ = true;
+  }
+  ready_.notify_all();
+  room_.notify_all();
+  for (std::thread& t : threads_) t.join();
+  threads_.clear();
+  if (publish) publish_ready();
+  stop();  // nothing of it is left staged
+}
+
+EntryWriter::Counts EntryWriter::counts() const {
+  std::lock_guard<std::mutex> l(m_);
+  return counts_;
 }
 
 }  // namespace palladion::render::delegate

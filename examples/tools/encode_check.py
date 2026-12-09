@@ -50,11 +50,12 @@ def run(cmd: list[str], env: dict | None = None) -> subprocess.CompletedProcess:
 
 def encoded(stdout: str) -> dict:
     m = re.search(r"encoded (\d+) frames \((\d+) rendered, (\d+) reused, (\d+) cached\) at (\d+)x(\d+), (\d+)/(\d+) "
-                  r"fps.*frame bytes read on the CPU (\d+), typeset calls (\d+), backend errors (\d+)", stdout)
+                  r"fps.*frame bytes read on the CPU (\d+), cache readback bytes (\d+), typeset calls (\d+), "
+                  r"backend errors (\d+)", stdout)
     if not m:
         return {}
     k = ["frames", "rendered", "reused", "cached", "width", "height", "rate_num", "rate_den", "cpu_bytes",
-         "typeset_calls", "backend_errors"]
+         "cache_readback_bytes", "typeset_calls", "backend_errors"]
     return dict(zip(k, map(int, m.groups())))
 
 
@@ -110,6 +111,8 @@ def check(scene: str, flags: list[str], scratch: Path, dest: Path, env: dict, re
             return
         if got["frames"] != n or got["typeset_calls"] or got["backend_errors"]:
             fail(f"{sink}: {got}")
+        if got["cache_readback_bytes"]:  # --no-cache: no frame is read back for an entry either
+            fail(f"{sink}: {got['cache_readback_bytes']} frame bytes read back for the cache under --no-cache")
         streams[sink] = scratch / name
     if result["hardware"].get("cpu_bytes"):
         fail(f"the hardware path read {result['hardware']['cpu_bytes']} frame bytes on the CPU: not zero-copy")

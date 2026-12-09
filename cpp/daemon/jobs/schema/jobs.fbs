@@ -66,8 +66,9 @@ table BuildReply {
 
 // render: frames of a built package, raw, to `<out>/frames/<frame, 6 digits>.rgba` (RGBA8,
 // sRGB-encoded, rows from the top), each by atomic rename, and `<out>/frames.json` listing
-// them with their keys and BLAKE3. Replay::Yes: the bytes are fixed by the package, the preset
-// and the device.
+// them with their keys and BLAKE3 (and `same_as`, the frame whose file a reused or repeated
+// frame's is). Replay::Yes: the bytes are fixed by the package, the preset and the device, and
+// so is frames.json: whether a frame was rendered or served from the cache is in the reply only.
 table RenderRequest {
   jobs_schema: string;
   package: string;
@@ -269,6 +270,7 @@ table EncodeReply {
   typeset_calls: ulong;
   backend_errors: uint;
   job_seconds: double;   // the whole job in the daemon
+  cache_readback_bytes: ulong;  // frame bytes read back on the CPU to write cache entries (0 with no cache)
 }
 
 // frame: one frame, by its index on the package's frame grid, as a PNG (RGBA, sRGB-encoded) at

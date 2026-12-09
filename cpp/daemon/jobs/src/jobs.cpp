@@ -385,13 +385,14 @@ std::optional<dl::FrameCache> cache_of(const JobRequest& q, bool wanted, const i
 }
 
 // The options every render-side job passes: the cache (when any), and the job's guard against
-// publishing a frame of a job whose GPU reported an error.
+// publishing a frame of a job whose GPU reported an error: an entry is published, in frame order,
+// only while the backend's error count is still the job's baseline (dl::EntryWriter).
 dl::RenderOptions render_options(Gpu& g, std::uint32_t errors, const ir::Hash& epoch,
                                  const std::optional<dl::FrameCache>& cache) {
   dl::RenderOptions o;
   o.epoch = epoch;
   o.cache = cache ? &*cache : nullptr;
-  o.may_store = [&g, errors] { return backend_errors(g) == errors; };
+  o.may_store = [&g, errors](std::int64_t) { return backend_errors(g) == errors; };
   return o;
 }
 
@@ -454,7 +455,9 @@ JobReply render_job(const JobRequest& q) {
     stats = dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
       const std::string name = frame_name(f.frame);
       std::string digest;
+      std::int64_t same_as = -1;  // the frame whose file this one's is (a function of the request)
       if (f.repeats >= 0) {
+        same_as = f.repeats;
         detail::link_frame(out / "frames" / (frame_name(f.repeats) + ".rgba"), out / "frames" / (name + ".rgba"), {});
         digest = digest_of.at(f.repeats);
       } else {
@@ -467,7 +470,8 @@ JobReply render_job(const JobRequest& q) {
             detail::link_frame(out / "frames" / (previous + ".entity"), out / "frames" / (name + ".entity"),
                                std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(px.entity.data()),
                                                              px.entity.size() * 4));
-          digest = digest_of.at(std::stoll(previous));
+          same_as = std::stoll(previous);
+          digest = digest_of.at(same_as);
         } else {
           write(out / "frames" / (name + ".rgba"), px.rgba8);
           if (r.entity())
@@ -482,8 +486,8 @@ JobReply render_job(const JobRequest& q) {
       if (!manifest.empty()) manifest += ",\n";
       manifest += "    {\"frame\": " + std::to_string(f.frame) + ", \"file\": \"frames/" + name +
                   ".rgba\", \"frame_key\": \"" + f.frame_key.hex() + "\", \"render_key\": \"" + f.render_key.hex() +
-                  "\", \"blake3\": \"" + digest + "\", \"rendered\": " + (f.rendered ? "true" : "false") +
-                  ", \"source\": \"" + source_name(f) + "\"}";
+                  "\", \"blake3\": \"" + digest + "\"" +
+                  (same_as >= 0 ? ", \"same_as\": " + std::to_string(same_as) : std::string()) + "}";
     }, opts);
   } catch (const render::frame::Refused& e) {
     drop_renderers_on_backend_errors(g, errors);
@@ -492,8 +496,8 @@ JobReply render_job(const JobRequest& q) {
     drop_renderers_on_backend_errors(g, errors);
     throw JobError(e.what());
   }
-  report_store_errors(stats, d);
   refuse_on_backend_errors(g, errors, "render");  // the frames written stay unnamed by any manifest
+  report_store_errors(stats, d);
   write(out / "frames.json", "{\n  \"format\": \"palladion.raw-frames/0\",\n  \"layout\": \"rgba8\",\n  \"width\": " +
                                  std::to_string(width) + ",\n  \"height\": " + std::to_string(height) +
                                  ",\n  \"preset_key\": \"" + delegate.preset().key.hex() + "\",\n  \"render_epoch\": \"" +
@@ -723,6 +727,7 @@ JobReply encode_job(const JobRequest& q) {
   // sink. One is enough: an upload is ordered after every submission made before it, so the
   // sink's pass over the previous frame has read it first.
   rhi::Texture* upload = nullptr;
+  std::optional<ir::Hash> upload_holds;  // the render key of the frame in `upload`
   auto release = [&] {
     if (upload) g.device->destroy(upload);
     upload = nullptr;
@@ -747,7 +752,11 @@ JobReply encode_job(const JobRequest& q) {
           upload = g.device->createTexture(t);
           if (!upload) throw JobError("encode: the upload texture cannot be made");
         }
-        g.device->writeTexture(upload, f.pixels().rgba8.data(), format.width * 4);
+        // A hold of a cached frame uploads it once: every frame of the hold is still submitted.
+        if (upload_holds != f.render_key) {
+          g.device->writeTexture(upload, f.pixels().rgba8.data(), format.width * 4);
+          upload_holds = f.render_key;
+        }
         target = upload;
       }
       rhi::CommandEncoder* enc = g.device->beginCommands();
@@ -784,21 +793,35 @@ JobReply encode_job(const JobRequest& q) {
   }
   if (!finished) {
     fs::remove(tmp, ec);
+    // A final drain that failed on the GPU leaves the renderers as any backend error does.
+    if (drop_renderers_on_backend_errors(g, errors))
+      throw JobError("encode: the " + sink_kind + " sink failed (" + sink_error + ") and the GPU backend reported " +
+                     std::to_string(backend_errors(g) - errors) +
+                     " error(s) during this job (see palladiond's log); nothing was published");
     throw JobError("encode: the " + sink_kind + " sink failed: " + sink_error);
   }
   if (backend_errors(g) != errors) fs::remove(tmp, ec);
   refuse_on_backend_errors(g, errors, "encode");
   report_store_errors(stats, d);
-  write(fs::path(out.string() + ".json"),
+  // The old sidecar describes the old stream: it goes first, the stream takes its name, and the
+  // new sidecar is written last, so a sidecar never describes another stream.
+  const fs::path sidecar(out.string() + ".json");
+  fs::remove(sidecar, ec);
+  if (ec) {
+    fs::remove(tmp, ec);
+    throw JobError("encode: removing the old " + sidecar.string() + ": " + ec.message());
+  }
+  fs::rename(tmp, out, ec);
+  if (ec) {
+    const std::string why = ec.message();
+    fs::remove(tmp, ec);
+    throw JobError("encode: renaming the stream to " + out.string() + ": " + why);
+  }
+  write(sidecar,
         "{\n  \"format\": \"palladion.encode/0\",\n  \"sink\": \"" + sink_kind + "\",\n  \"width\": " +
             std::to_string(format.width) + ",\n  \"height\": " + std::to_string(format.height) + ",\n  \"rate\": \"" +
             format.rate.str() + "\",\n  \"preset_key\": \"" + delegate.preset().key.hex() +
             "\",\n  \"render_epoch\": \"" + epoch.hex() + "\",\n  \"frames\": [\n" + listing + "\n  ]\n}\n");
-  fs::rename(tmp, out, ec);
-  if (ec) {
-    fs::remove(tmp, ec);
-    throw JobError("encode: renaming the stream to " + out.string() + ": " + ec.message());
-  }
   const auto oc = outcome(fbb, true, d);
   const auto o = fbb.CreateString(out.string());
   const auto sk = fbb.CreateString(sink_kind);
@@ -823,6 +846,7 @@ JobReply encode_job(const JobRequest& q) {
   b.add_frame_bytes_read_on_cpu(media::frameBytesReadOnCpu() - cpu_bytes);
   b.add_host_barriers(g.device->syncCounters().hostBarriers - host_barriers);
   b.add_readbacks(readbacks);
+  b.add_cache_readback_bytes(stats.readback_bytes);
   b.add_render_epoch(ep);
   b.add_preset_key(pk);
   b.add_device(dev);
