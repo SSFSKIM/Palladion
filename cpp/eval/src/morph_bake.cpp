@@ -230,7 +230,9 @@ struct Instant {
 ///   base values' targets at its start (the value it may start from); and for a warp the node
 ///   itself at its start (the points it captures).
 /// - A box read targets every node under its node. A read in a frame (Read.frame) brings a
-///   target's ancestors only up to below the frame (reads.h read_targets).
+///   target's ancestors only up to below the frame (reads.h read_targets), and a target that
+///   is its own frame nothing of what places it (reads.h places). A warp's placement is
+///   followed at its start only, in its embedding (reads.h warp_frames).
 ///
 /// Asked about every instant, a node depends on all it reaches (reads.h NodeReach).
 class SampleReach {
@@ -253,7 +255,7 @@ class SampleReach {
     const std::uint32_t count = nodes->size();
     const Graph graph = from_schema(comp->expr());
     const auto children = children_of(*comp);
-    const std::vector<std::uint32_t> placed = point_frames(*comp);
+    const std::vector<std::uint32_t> placed = point_frames(*comp, false), warped = point_frames(*comp);
     out.nodes_.resize(count);
     std::vector<std::uint32_t> stamp(graph.nodes.size(), 0), stack;
     std::uint32_t mark = 0;
@@ -282,11 +284,17 @@ class SampleReach {
       const S::Node& n = *nodes->Get(i);
       Node& node = out.nodes_[i];
       node.parent = n.parent();
-      if (const auto* props = n.properties())
-        for (const S::Property* p : *props)
-          if (p->value_type() == S::Value::ExprRef)
-            if (const auto* outputs = static_cast<const S::ExprRef*>(p->value())->outputs())
-              stack.insert(stack.end(), outputs->begin(), outputs->end());
+      node.warp_frame = warped[i];
+      auto values = [&](bool placing) {
+        if (const auto* props = n.properties())
+          for (const S::Property* p : *props)
+            if (p->value_type() == S::Value::ExprRef && places(p->id()) == placing)
+              if (const auto* outputs = static_cast<const S::ExprRef*>(p->value())->outputs())
+                stack.insert(stack.end(), outputs->begin(), outputs->end());
+      };
+      values(true);
+      targets(node.place, node.place);
+      values(false);
       if (const S::Path2D* path = n.kind_as_Path2D()) {
         if (const S::ParametricCurve* c = path->source_as_ParametricCurve()) {
           stack.insert(stack.end(), {c->x(), c->y(), c->z()});
@@ -308,7 +316,9 @@ class SampleReach {
           each_clip_root(*clip, [&](std::uint32_t o) { stack.push_back(o); });
           targets(c.live, c.captured);
           c.warp = clip->content_type() == S::ClipContent::WarpClip;
-          if (c.live.empty() && c.captured.empty() && !c.warp && out.nodes_[tr->node()].always.empty()) continue;
+          c.place = places(tr->property());
+          const Node& n = out.nodes_[tr->node()];
+          if (c.live.empty() && c.captured.empty() && !c.warp && n.always.empty() && n.place.empty()) continue;
           if (clip->interval() < solved->size()) {
             c.start = solved->Get(clip->interval())->start();
             c.end = solved->Get(clip->interval())->end();
@@ -347,17 +357,23 @@ class SampleReach {
       // Its ancestors strictly below the frame a read in a frame stops them at.
       if (n.parent >= 0 && m != stop && std::uint32_t(n.parent) != stop)
         visit({std::uint32_t(n.parent), stop}, frame, steps);
+      const bool placed = m != stop;  // a node in its own frame: nothing of its place
       for (const ReadTarget& x : n.always) visit(x, frame, steps);
+      if (placed)
+        for (const ReadTarget& x : n.place) visit(x, frame, steps);
       for (const Clip& c : n.clips) {
         if (!(c.start < frame || (c.start == frame && steps))) continue;  // not started
         if (c.released && c.end < frame) continue;                        // over, and holds nothing
+        if (c.place && !placed) continue;
         for (const ReadTarget& x : c.live) {
           visit(x, frame, steps);
           if (c.end < frame) visit(x, c.end, true);
         }
         for (const ReadTarget& x : c.captured) visit(x, c.start, true);
         for (const ReadTarget& x : n.always) visit(x, c.start, true);
-        if (c.warp) visit({m, kWorldFrame}, c.start, true);
+        if (placed)
+          for (const ReadTarget& x : n.place) visit(x, c.start, true);
+        if (c.warp) visit({m, n.warp_frame}, c.start, true);  // its placement in its embedding
       }
     }
     std::sort(out.begin(), out.end());
@@ -372,11 +388,14 @@ class SampleReach {
     std::int64_t start = std::numeric_limits<std::int64_t>::min();
     std::int64_t end = std::numeric_limits<std::int64_t>::max();
     bool released = false, warp = false;
+    bool place = false;  // on a property that places the node (reads.h places)
     std::vector<ReadTarget> live, captured;  // what its reads target: sorted, unique
   };
   struct Node {
     std::int32_t parent = -1;
     std::vector<ReadTarget> always;  // the targets of its base values' and geometry's reads
+    std::vector<ReadTarget> place;   // those of its placing base values' (reads.h places)
+    std::uint32_t warp_frame = kOwnPoints;  // where a warp's start captures its points (reads.h point_frames)
     std::vector<Clip> clips;            // those that bring a dependency
   };
   using State = std::tuple<std::uint32_t, std::int64_t, bool, std::uint32_t>;  // node, frame, steps applied, stop

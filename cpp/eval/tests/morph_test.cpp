@@ -1339,8 +1339,6 @@ TEST(Morph, OnlyClipsThatGiveAValueAtASampleAreDependencies) {
   }
 }
 
-// A cycle among morphs: each one's source follows the other's box, so neither can be baked
-// first. And a morph whose own source follows its box waits for itself.
 // A morph's source placed by a child's position in a view group's coordinates (Read.frame),
 // and the view following the morph's box: the source reads nothing of the view's own place,
 // so the morph does not depend on itself.
@@ -1362,6 +1360,62 @@ TEST(Morph, ASourceReadingInAViewThatFollowsTheMorphIsNoCycle) {
   EXPECT_FALSE(d.contains("EXPR_READ_CYCLE")) << messages(d);
 }
 
+// A morph's source placed by a group's box in the group's own coordinates, and the group
+// following the morph's box: the box reads the group's content, nothing of its own place.
+TEST(Morph, ASourceReadingAGroupsBoxInItsOwnCoordinatesIsNoCycle) {
+  Package s;
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv, s.frames(2)});
+  const auto g = s.group();
+  s.path(g, data_of(kSquare));
+  const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kTriangle));
+  s.base(a, P::Translation, expr({read(s, g, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.pkg->composition->reads.back()->frame = g;
+  const auto m = morph(s, 0, a, z, iv);
+  s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+  s.base(g, P::Translation, expr({read(s, m, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+  ir::Diagnostics d;
+  EXPECT_TRUE(ir::build_package(s.wire(), d)) << messages(d);
+  EXPECT_FALSE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+}
+
+/// A WarpClip on `node` over `interval`: (x, y) to (x + progress y, y).
+void warp(Package& s, std::uint32_t node, std::uint32_t interval) {
+  S::WarpClipT w;
+  w.map = std::make_unique<S::ExprRefT>();
+  w.map->outputs = {(s.b.param(1) + s.b.param(0) * s.b.param(2)).id, s.b.param(2).id};
+  S::ClipContentUnion u;
+  u.Set(std::move(w));
+  s.clip(node, P::Geometry, interval, std::move(u));
+}
+
+// A morph's source placed by a warped square's box in the coordinates of the card it lies
+// on, and the card following the morph's box. The warp, started with the morph, captured
+// the square's placement in the card, below the card's root: the card's own place is not
+// in it, nor, while it has not started, is the screen placement a later warp captures.
+TEST(Morph, ASourceReadingAWarpedBoxInItsEmbeddingIsNoCycle) {
+  for (const bool card : {true, false}) {
+    Package s;
+    s.camera();
+    const auto iv = s.frames(10), later = s.frames(4);
+    s.t().root = s.seq({iv, later});
+    const auto view = card ? s.group(0, S::Embedding::PlanarInWorld) : s.group();
+    const auto sq = s.path(view, data_of(kSquare));
+    warp(s, sq, card ? iv : later);
+    const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kTriangle));
+    s.base(a, P::Translation, expr({read(s, sq, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+    s.pkg->composition->reads.back()->frame = view;
+    const auto m = morph(s, 0, a, z, iv);
+    s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+    s.base(view, P::Translation, expr({read(s, m, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+    ir::Diagnostics d;
+    EXPECT_TRUE(ir::build_package(s.wire(), d)) << card << messages(d);
+    EXPECT_FALSE(d.contains("EXPR_READ_CYCLE")) << card << messages(d);
+  }
+}
+
+// A cycle among morphs: each one's source follows the other's box, so neither can be baked
+// first. And a morph whose own source follows its box waits for itself.
 TEST(Morph, ACycleAmongMorphsIsRefused) {
   {
     Package s;
