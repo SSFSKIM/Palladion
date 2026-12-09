@@ -92,6 +92,9 @@ class ReplacementTransform(ManimAnimation):
         if path_func is not None:
             raise NotImplementedError(f"{what}: a path_func is Python run per frame; the engine's morph moves points "
                                       "straight or along an arc: give path_arc")
+        if remover:  # Manim removes the source, then cannot find it to replace (Scene.replace)
+            raise ValueError(f"{what}: remover=True takes the source off before the target replaces it, which Manim "
+                             "refuses (Could not find it in scene)")
         if path_arc_centers is not None:
             raise NotImplementedError(f"{what}: path_arc_centers (Manim's path_along_circles) is not available; the "
                                       "engine's morph moves points straight or along an arc: give path_arc")
@@ -106,12 +109,12 @@ class ReplacementTransform(ManimAnimation):
     # -- the hand-over ---------------------------------------------------------------
     def _prepare(self) -> None:
         what = type(self).__name__
+        source = _one_path(self.mobject, "source", what)
+        target = _one_path(self.target_mobject, "target", what)
         if not _kernel_replaces():
             raise NotImplementedError(f"{what}: the kernel cannot put the morph node in its source's paint slot at the "
                                       "animation's start, nor take the source off screen there (V3's "
                                       "`Animation.replaces`, not on this base)")
-        source = _one_path(self.mobject, "source", what)
-        target = _one_path(self.target_mobject, "target", what)
         if self.morph is None:
             self.morph = Mobject(Morph(source, target, during=None, path_arc=self._arc))
         node = self.morph.node

@@ -81,6 +81,17 @@ def test_a_source_moved_earlier_is_morphed_from_where_it_then_stands(pld_ir, tmp
                                    err_msg=f"frame {k}")
 
 
+@needs_replaces
+def test_an_arc_about_in_is_the_arc_about_out_reversed(pld_ir, tmp_path) -> None:
+    import copy
+
+    case = copy.deepcopy(next(c for c in CASES if c["name"] == "along an arc clockwise, of more than half a turn"))
+    *_, kwargs = case["steps"][-1]
+    assert kwargs == {"path_arc": -2.5}
+    kwargs.update(path_arc=2.5, path_arc_axis=[0.0, 0.0, -1.0])
+    golden.compare(case, pld_ir, tmp_path, drawn_during={"a": ["play.morph"]})
+
+
 def test_a_family_is_refused_until_family_alignment() -> None:
     from palladion import Circle, ReplacementTransform, Square, VGroup
     from palladion.timeline import Scene, Sequential
@@ -89,14 +100,16 @@ def test_a_family_is_refused_until_family_alignment() -> None:
     scene = Scene(fps=30)
     scene.add(a)
     scene.timeline = Sequential(ReplacementTransform(a, Circle()))
-    with pytest.raises(NotImplementedError, match="family alignment|paint slot"):
+    with pytest.raises(NotImplementedError, match="family alignment"):
         scene.to_wire()
 
 
-def test_a_path_func_or_an_arc_out_of_the_plane_is_refused() -> None:
+def test_a_path_func_an_arc_out_of_the_plane_or_a_remover_is_refused() -> None:
     from palladion import RIGHT, ReplacementTransform, Square
 
     with pytest.raises(NotImplementedError, match="path_arc"):
         ReplacementTransform(Square(), Square(), path_func=lambda a, b, t: a)
     with pytest.raises(NotImplementedError, match="leaves the plane"):
         ReplacementTransform(Square(), Square(), path_arc=1.0, path_arc_axis=RIGHT)
+    with pytest.raises(ValueError, match="remover"):
+        ReplacementTransform(Square(), Square(), remover=True)
