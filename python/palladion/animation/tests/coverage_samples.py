@@ -16,3 +16,5 @@ def _one(cls):
 
 
 SAMPLES = {name: _one for name in ("Create", "FadeIn", "FadeOut", "Rotate")}
+SAMPLES.update({name: _one for name in ("Uncreate", "DrawBorderThenFill", "Write", "Unwrite", "SpiralIn",
+                                        "ShowIncreasingSubsets", "ShowSubmobjectsOneByOne")})
