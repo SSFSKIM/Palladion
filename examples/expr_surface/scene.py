@@ -52,7 +52,7 @@ def ripple(s, a):
     amplitude, then the rings travel outwards."""
     x, y = s * np.cos(a), s * np.sin(a)
     t = time()
-    amplitude = 0.55 * minimum(t / RISE, 1.0)
+    amplitude = 0.75 * minimum(t / RISE, 1.0)
     r = sqrt(x * x + y * y + 1e-9)
     return (x, y, amplitude * exp(-r * r / 4.0) * cos(3.0 * r - 2.4 * t))
 
@@ -69,9 +69,9 @@ title.node.translation = (0.0, 3.45, 0.0)
 equation = MathTex(r"z = A(t)\, e^{-r^2/4} \cos(3r - 2.4\,t)", font_size=34, key="equation")
 equation.node.translation = (0.0, -3.4, 0.0)
 note = Text("ExprIR, evaluated on the GPU", font_size=22, color=GREY_B, key="note")
-note.node.translation = (5.2, -3.6, 0.0)
+note.node.translation = (4.7, -3.6, 0.0)
 
-EYE, LOOK = (4.6, -5.4, 3.6), (0.0, 0.0, -0.2)
+EYE, LOOK = (3.4, -4.0, 2.9), (0.0, 0.0, -0.25)
 camera = Camera(key="camera")
 camera.translation = EYE
 camera.rotation = facing(np.subtract(EYE, LOOK))
