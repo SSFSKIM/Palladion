@@ -316,6 +316,20 @@ def test_an_old_parts_issued_list_keeps_what_it_held(fake) -> None:
     assert members == [old]
 
 
+def test_a_number_out_of_a_layout_stays_where_the_layout_and_the_author_put_it(fake) -> None:
+    """A number is never centred on its ink (its glyphs are where Manim's constructor puts
+    them): the waiver survives a layout's uncentring."""
+    from palladion.layout import Flex
+
+    d = Integer(12)
+    np.testing.assert_allclose(d.get_center(), [0, 0, 0], atol=1e-12)
+    f = Flex(d)
+    d.shift(RIGHT)
+    f.remove(d)
+    np.testing.assert_allclose(d.get_center(), [1, 0, 0], atol=1e-12)
+    assert not d._centring_pending()
+
+
 def test_variable_touches_no_label_when_its_value_is_refused(fake) -> None:
     from palladion.expr import time
     label = MathTex("x")

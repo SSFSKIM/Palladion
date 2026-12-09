@@ -133,7 +133,7 @@ class DecimalNumber(SingleStringMathTex):
         shown = self._shown(value)
         self._setup([group(t) for _, t in shown], "", None, font_size=font_size, stroke_width=stroke_width,
                     fill_opacity=fill_opacity, **kwargs)
-        self._correction = None  # not centred: the glyphs are placed where Manim's constructor puts them
+        self._waive_centring()  # the glyphs are placed where Manim's constructor puts them
         self._place(value, shown, None)
         if include_background_rectangle:
             self.add_background_rectangle()
