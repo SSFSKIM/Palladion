@@ -176,16 +176,20 @@ class Mobject(Placement, StyleMixin):
         from .membership import link
 
         old, self._submobjects = self._submobjects, members
+        self._sync_members_view()  # the hook reads the members it settles, by either name
         link(self, old, members)
         try:
             self._members_changed()
         except BaseException:
             self._submobjects = old
             link(self, members, old)
+            self._sync_members_view()
             raise
+
+    def _sync_members_view(self) -> None:
         view = self.__dict__.get("_members_view")
         if view is not None and view._handle is self:
-            list.__setitem__(view, slice(None), members)
+            list.__setitem__(view, slice(None), self._submobjects)
 
     def _members_changed(self) -> None:
         """What follows a change of the members: the owners at or above this handle settle

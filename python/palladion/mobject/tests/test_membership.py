@@ -424,3 +424,24 @@ def test_a_kept_reference_to_submobjects_reads_the_current_members() -> None:
 def test_an_indexed_read_of_submobjects_does_not_copy_the_members() -> None:
     g = VGroup(*(_path() for _ in range(50)))
     assert g.submobjects is g.submobjects  # one list per handle, not a copy per read
+
+
+def test_the_membership_hook_reads_the_members_it_settles() -> None:
+    # A subclass's hook reads `submobjects` as the new members; one it refuses leaves the
+    # view and the members as they were.
+    class One(VGroup):
+        def _members_changed(self) -> None:
+            if len(self.submobjects) > 1:
+                raise ValueError("one member")
+            super()._members_changed()
+
+    a, b = _path(), _path()
+    g = One(a)
+    members = g.submobjects
+    with pytest.raises(ValueError, match="one member"):
+        g.add(b)
+    assert g.submobjects == [a] and members == [a] and g._submobjects == [a] and id(g) not in b._parents
+    h = One()
+    with pytest.raises(ValueError, match="one member"):
+        h.add(a, b)  # the view is made inside the hook
+    assert h.submobjects == [] and h._submobjects == []
