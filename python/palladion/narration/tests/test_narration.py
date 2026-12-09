@@ -134,3 +134,40 @@ def test_a_cue_needs_its_narration_in_the_timeline(store) -> None:
     s.timeline = Sequential(Wait(1).at(n.cue("strips")))
     with pytest.raises(ValueError, match="not in this scene's timeline"):
         s.to_wire()
+
+
+def test_a_malformed_lock_entry_is_kept_as_a_request_and_refused_at_the_hand_over(tmp_path: Path, store) -> None:
+    # The script runs on (its requests reach the manifest); the build ends with the error.
+    lock = tmp_path / "riemann.lock"
+    shutil.copytree(FIXTURE / "riemann.lock", lock)
+    (lock / "assets" / "narr" / "seg1.json").write_text("{ not json")
+    s = scene(store, lock)
+    n = s.narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)  # no traceback at the script's line
+    assert not n.bound and n.status.status == "malformed" and s.unbound == [REQUEST["id"]]
+    assert [r["id"] for r in s.speech_requests] == [REQUEST["id"]]
+    with pytest.raises(DiagnosticError, match="UNMATERIALIZED_SPEECH_DURATION|malformed") as d:
+        n.duration
+    assert "malformed" in str(d.value)
+    assert n.cue("curve").offset is None
+    s.timeline = Parallel(n)
+    with pytest.raises(DiagnosticError) as e:
+        s.to_wire()
+    assert e.value.code == "LOCK_INVALID"
+    msg = str(e.value)
+    assert REQUEST["id"] in msg and "riemann.lock/assets/narr/seg1.json" in msg and str(tmp_path) not in msg
+
+
+def test_an_entry_of_another_kind_is_an_invalid_entry(tmp_path: Path, store) -> None:
+    # The validator reads it as its kind (an image entry lacks its fields): LOCK_INVALID. A
+    # valid entry made for another request binds nothing instead (unbound).
+    lock = tmp_path / "riemann.lock"
+    shutil.copytree(FIXTURE / "riemann.lock", lock)
+    entry = json.loads((lock / "assets" / "narr" / "seg1.json").read_text())
+    entry["kind"] = "image"
+    (lock / "assets" / "narr" / "seg1.json").write_text(json.dumps(entry))
+    s = scene(store, lock)
+    n = s.narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)  # no traceback at the script's line
+    assert not n.bound and s.unbound == [REQUEST["id"]] and [r["id"] for r in s.speech_requests] == [REQUEST["id"]]
+    with pytest.raises(DiagnosticError) as e:
+        s.to_wire()
+    assert e.value.code == "LOCK_INVALID" and "riemann.lock/assets/narr/seg1.json" in str(e.value)

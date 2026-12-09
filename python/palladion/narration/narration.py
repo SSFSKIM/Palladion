@@ -64,6 +64,27 @@ SPEECH_DURATION = guards.register(guards.Case(
     "timeline, which follow the audio once it is bound, instead of reading its length"))
 
 
+class _Malformed:
+    """The binding status of a narration whose lock entry could not be read."""
+
+    status, bound = "malformed", False
+
+    def __init__(self, reason: str):
+        self.reason = reason
+
+
+class MalformedLockEntry(DiagnosticError, ValueError):
+    """Lock entries the scene's narrations read that do not parse as `palladion.lock/1`:
+    C6's `LOCK_INVALID`, raised at the hand-over after the script ran on and listed its
+    requests, naming each entry by its path relative to the scene's directory."""
+
+    def __init__(self, narrations):
+        self.ids = tuple(n.asset_id for n in narrations)
+        file, line = call_site()
+        super().__init__("LOCK_INVALID", "lock entries the scene's narrations read are invalid: " +
+                         "; ".join(f"{n.asset_id} ({n.malformed})" for n in narrations) + ".", file, line)
+
+
 class NarrationCue:
     """The time of a word of a narration: its first letter's, from the asset's timestamps."""
 
@@ -93,9 +114,17 @@ class Narration(Item):
             self.request["origin"] = {"file": _relpath(file), "line": line}
         from palladion_materializer.formats import LockDirectory, binding_status
 
-        entry = LockDirectory(scene.lock_dir).read_asset(asset_id) if os.path.isdir(scene.lock_dir) else None
-        if entry is not None and entry.get("kind") != "speech":
-            raise ValueError(f"lock entry {asset_id!r} is a {entry.get('kind')} asset, not speech")
+        self.malformed = None
+        lock = LockDirectory(scene.lock_dir)
+        try:
+            entry = lock.read_asset(asset_id) if os.path.isdir(scene.lock_dir) else None
+        except Exception as e:  # recorded, raised at the hand-over: the script runs on, its requests listed
+            path = str(lock.asset_path(asset_id))
+            where = os.path.relpath(path, os.path.dirname(os.path.abspath(scene.lock_dir)))
+            self.malformed = f"{where}: {str(e).replace(path, where)}"
+            self.status, self.entry = _Malformed(self.malformed), None
+            return
+        # An entry of another kind binds nothing: it was made for another request (unbound).
         # Bound means the entry was made for this request, its approval names its blob and
         # the blob is in the local store at its size (C6's binding status).
         self.status = binding_status(self.request, entry, scene.blob_store)
@@ -153,4 +182,4 @@ def _relpath(file: str) -> str:
         return os.path.basename(file)
 
 
-__all__ = ["Narration", "NarrationCue", "UnboundSpeech"]
+__all__ = ["Narration", "NarrationCue", "UnboundSpeech", "MalformedLockEntry"]
