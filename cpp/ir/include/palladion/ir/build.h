@@ -50,9 +50,7 @@ class PackageBuild {
   schema::ScenePackageT& object();
   /// The package packed with every default stored (repacked after object()).
   const schema::ScenePackage& view();
-  /// Adds a resource and returns the index a ResourceRef names it by until finish(),
-  /// which drops the resources nothing refers to, sorts the rest by hash, merges
-  /// equal ones and rewrites every reference.
+  /// Adds a resource and returns the index a ResourceRef names it by in this build; a closed package (closed_so_far, finish) has its own indices.
   std::uint32_t add_resource(std::vector<std::uint8_t> bytes);
   /// The resources a ResourceRef names until finish(): the wire's, then added ones.
   std::size_t resource_count() const { return resources_.size(); }
