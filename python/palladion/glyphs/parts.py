@@ -43,6 +43,30 @@ from palladion.mobject.vector import VectorFamily
 
 from .structure import Item
 
+
+class Ref:
+    """A weak reference that a copy shares and a pickle drops (it restores dead), so a
+    handle can name another without keeping it alive or carrying it across a pickle."""
+
+    __slots__ = ("_ref", "__weakref__")
+
+    def __init__(self, obj=None):
+        import weakref
+
+        self._ref = None if obj is None else weakref.ref(obj)
+
+    def __call__(self):
+        return None if self._ref is None else self._ref()
+
+    def __reduce__(self):
+        return (Ref, ())
+
+
+def copy_ran(handle) -> bool:
+    """Whether `handle`'s own copy hook has run for it (a copy is marked as its hook runs;
+    the mark a copy inherits names the handle it was copied from, so it does not count)."""
+    return handle.__dict__.get("_copy_ran", Ref())() is handle
+
 # What a glyph takes from its typeset when declared: the paint and the z-index.
 _PAINT = (P.FillColor, P.FillOpacity, P.StrokeColor, P.StrokeOpacity, P.StrokeWidth, P.ZIndex)
 
@@ -83,6 +107,10 @@ class TypesetGlyph(VectorFamily, Mobject):
         if glyphs is None or not 0 <= self.index < len(glyphs) or glyphs[self.index] is not self:
             raise ValueError(f"{self!r} was replaced when its {type(eq).__name__}'s value was set (set_value): "
                              "take a part or glyph from the number after setting its value")
+
+    def _copied(self) -> None:
+        super()._copied()
+        self.__dict__["_copy_ran"] = Ref(self)  # its typeset's copy hook tells who the copy began with
 
     def _em(self) -> float:
         return self._equation.node.style.font_size
@@ -203,6 +231,10 @@ class GlyphSelection(VGroup):
             take_with(self, *members)  # taken while lazy: its glyphs are taken with it
             self._sync_members_view()  # a list taken from `submobjects` holds them too
         return self.__dict__["_members"]
+
+    def _copied(self) -> None:
+        super()._copied()
+        self.__dict__["_copy_ran"] = Ref(self)  # its typeset's copy hook tells who the copy began with
 
     def _taken_with(self) -> list:
         """Resolved, its members. Unresolved, its query is evaluated here only when the

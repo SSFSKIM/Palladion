@@ -4,6 +4,8 @@ read, at the hand-over and at the compile; declaring the letters is not refused.
 
 from __future__ import annotations
 
+import copy
+import pickle
 import re
 
 import pytest
@@ -12,7 +14,7 @@ from palladion.animation import FadeIn
 from palladion.geometry import Rectangle, Square
 from palladion.layout import Flex
 from palladion.layout.measure import LayoutBox
-from palladion.mobject import using_measure_provider
+from palladion.mobject import VGroup, using_measure_provider
 from palladion.text import Text
 from palladion.theme import RED
 from palladion.timeline import Scene, Sequential
@@ -109,6 +111,38 @@ def test_a_copy_of_a_text_starts_with_no_read_of_its_own(laid) -> None:
     t[0].get_center()
     c = t.copy()
     scene(Flex(c, width=3.0, key="panel")).to_wire()  # the original's read is not the copy's
+
+
+@pytest.mark.parametrize("copy_of", [lambda t: t.copy(), lambda t: t.copy().copy(), lambda t: copy.deepcopy(t),
+                                     lambda t: VGroup(t).copy()[0]],
+                         ids=["copy", "copy of a copy", "deepcopy", "a group copy"])
+def test_an_authors_copy_of_a_wrapped_text_is_its_own_text(laid, copy_of) -> None:
+    t = Text("hello world", key="t")
+    panel = Flex(t, width=3.0, key="panel")
+    t2 = copy_of(t)
+    t2.next_to(Square())
+    t2[-1].get_center()  # the copy is in no container: its letters read
+    scene(panel, t2).to_wire()  # and the original has no read of its own
+
+
+def test_a_text_read_back_from_a_pickle_is_its_own_text(laid) -> None:
+    from palladion.geometry import Brace
+
+    t = Text("hello world", key="t")
+    u = pickle.loads(pickle.dumps(t))
+    Flex(u, width=1.0, key="panel")
+    with pytest.raises(ValueError, match=r"a letter of Text 'hello world' is read here \(a copy of it is read\), "
+                                         r"and the `width` of Flex 'panel'"):
+        Brace(u[-1])
+
+
+def test_a_brace_on_the_letters_together_measures_for_the_text(laid) -> None:
+    from palladion.geometry import Brace
+
+    t = Text("hello world", key="t")
+    Flex(t, width=1.0, key="panel")
+    with pytest.raises(ValueError, match=r"\(a copy of it is read\), and the `width` of Flex 'panel'"):
+        Brace(t.chars)
 
 
 def test_the_remedy_names_what_gives_the_width_whatever_it_is(laid) -> None:

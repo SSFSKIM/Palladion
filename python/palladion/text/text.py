@@ -37,13 +37,10 @@ after construction; here it is the string given.
 
 from __future__ import annotations
 
-import itertools
-import weakref
-
 from palladion.core import Text as CoreText
 from palladion.core import TextStyle
 from palladion.expr import call_site
-from palladion.glyphs.parts import GlyphSelection, TypesetGlyph
+from palladion.glyphs.parts import GlyphSelection, Ref, TypesetGlyph, copy_ran
 from palladion.glyphs.typeset import GlyphTypeset
 from palladion.mobject.style import apply_style
 from palladion.theme.colors import WHITE
@@ -64,18 +61,6 @@ class TextGlyph(TypesetGlyph):
 
 _REMEDY = ("remove or change what gives the width (named above), or read the letter of a text no layout width "
            "reaches")
-
-# Each text by a token its copies inherit, so a copy (one a brace measures, say) reads for
-# the texts it was copied from: a weak map, so a text alone is not kept alive by it.
-_TEXTS: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
-_TOKENS = itertools.count()
-
-
-def _register(text) -> None:
-    token = next(_TOKENS)
-    text.__dict__["_reach_token"] = token
-    _TEXTS[token] = text
-
 
 def _where(site) -> str:
     return f"{site[0]}:{site[1]}"
@@ -104,8 +89,7 @@ class Text(GlyphTypeset):
         self.text, self._font_size = text, font_size
         self._parts = []
         self._selections_hear = True
-        self._reach_sources = ()  # the tokens of the texts it is a copy of, the first copied first
-        _register(self)
+        self._self_ref = Ref(self)
 
     # -- the lazy base's seams (`palladion.glyphs.typeset`) ------------------------------------
     def _typeset_source(self) -> str:
@@ -133,22 +117,35 @@ class Text(GlyphTypeset):
             text.__dict__.setdefault("_letter_read_at", site)
 
     def _read_for(self) -> list:
-        """The texts a read of its letters reads for: itself, and the texts it is a copy
-        of that still exist (a copy measured for its original, as a brace measures one)."""
-        out = [self]
-        for token in self.__dict__.get("_reach_sources", ()):
-            t = _TEXTS.get(token)
-            if t is not None and all(t is not o for o in out):
-                out.append(t)
+        """The texts a read of its letters reads for: itself, and, for the copy made inside
+        a copy of one of its letters or a selection of them (the copy a brace measures),
+        the text that letter is of, transitively."""
+        out, t = [self], self
+        while (t := t.__dict__.get("_reach_source", Ref())()) is not None and all(t is not o for o in out):
+            out.append(t)
         return out
 
     def _copied(self) -> None:
-        """A copy starts with no read of its own, and reads for the texts it was copied from."""
+        """A copy starts with no read of its own. Only a copy made inside a copy of a
+        letter or a selection of this text is linked to it, weakly, and reads for it: it
+        is the copy a measurement takes of the original's letter. A copy of the whole text
+        (`t.copy()`, `deepcopy`, a group copy holding the text) has no link; such a copy
+        copies the text first, so every letter and selection it holds has run its copy
+        hook by now, where in a copy of a letter that letter's hook has not run yet."""
         super()._copied()
-        source = self.__dict__.get("_reach_token")
-        self._reach_sources = (*self.__dict__.get("_reach_sources", ()), *(() if source is None else (source,)))
+        source = self.__dict__.get("_self_ref", Ref())()
+        members = [*(self.__dict__.get("_glyphs") or ()), *([c] if (c := self.__dict__.get("_chars")) is not None else [])]
+        if source is not None and any(not copy_ran(m) for m in members):
+            self.__dict__["_reach_source"] = Ref(source)
+        else:
+            self.__dict__.pop("_reach_source", None)
         self.__dict__.pop("_letter_read_at", None)
-        _register(self)
+        self._self_ref = Ref(self)
+
+    def __setstate__(self, state) -> None:
+        """Read back from a pickle: its own text, linked to none (a pickle drops a `Ref`)."""
+        super().__setstate__(state)
+        self._self_ref = Ref(self)
 
     def _refuse_reached(self, giver: str, when: str) -> None:
         site = self.__dict__.get("_letter_read_at")
