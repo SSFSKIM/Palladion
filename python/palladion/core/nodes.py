@@ -611,6 +611,13 @@ class Equation(_Shape):
         self.engine = {"typst": fb.TexEngine.Typst, "tex": fb.TexEngine.Tex}[engine]
 
 
+class _Varying:
+    """Glyph.VARYING: a glyph's base choice that is an expression, so no one key."""
+
+    def __repr__(self) -> str:
+        return "Glyph.VARYING"
+
+
 class Glyph(_Shape):
     """A typeset item of its parent Text or Equation as a node (C3 AD9), declared by
     the item's key: its source byte range in the parent's source (None: unknown)
@@ -623,6 +630,7 @@ class Glyph(_Shape):
 
     KIND = fb.NodeKind.Glyph
     UNKNOWN = 0xFFFFFFFF
+    VARYING = _Varying()
     choice = Prop(P.Choice, 1)
 
     def __init__(self, source_range: tuple[int, int] | None, ordinal: int = 0, *children: Node,
@@ -641,6 +649,26 @@ class Glyph(_Shape):
     def _range(cls, source_range: tuple[int, int] | None) -> tuple[int, int]:
         return ((cls.UNKNOWN, cls.UNKNOWN) if source_range is None
                 else (int(source_range[0]), int(source_range[1])))
+
+    def _key(self, start: int, end: int, ordinal: int) -> tuple[tuple[int, int] | None, int]:
+        return (None if (start, end) == (self.UNKNOWN, self.UNKNOWN) else (start, end)), ordinal
+
+    def base_key(self):
+        """The key the base choice selects, whatever clips animate the choice: a
+        `(source_range, ordinal)` key as the constructor takes it (source_range None
+        when unknown) when the base is a constant integer from 0 to len(alternates)
+        (unset is 0, the node's own key; k is alternates[k - 1]); None when it is a
+        constant that selects nothing (the empty choice, which draws nothing);
+        Glyph.VARYING when it is not a number (an expression, whose key the build or
+        the instant decides)."""
+        v = self.base("choice")
+        if not isinstance(v, float):  # an Expr (a constant one is stored as its number)
+            return self.VARYING
+        if not (math.isfinite(v) and 0 <= v <= len(self.alternates) and v == math.floor(v)):
+            return None
+        k = int(v)
+        return (self._key(*self.source_range, self.ordinal) if k == 0
+                else self._key(*self.alternates[k - 1]))
 
     _STEPPED = ("a Glyph's choice selects an item by an integer, and a {} passes through the values "
                 "between two choices, which draw nothing: set it, or step it with follow() (an "
