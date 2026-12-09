@@ -64,6 +64,16 @@ protected:
             if (p[i] != value) return false;
         return true;
     }
+#ifdef __APPLE__
+    // Metal: the feedback bound (10 s) shortened for a case that waits it out, for the watchdog and every reader alike,
+    // through loseFeedbackFrom at the next serial (it lowers no outcome already in, once every earlier one is in: it
+    // clears those that arrived out of order). A drain's wait for feedback becomes the same.
+    static constexpr std::chrono::milliseconds kShortBound{2000};
+    void shortenFeedbackBound() {
+        if (const SubmitSerial last = d->lastSubmitted()) d->wait(last);
+        metal_hooks::loseFeedbackFrom(*d, d->lastSubmitted() + 1, kShortBound);
+    }
+#endif
     size_t messagesNaming(const std::string& fragment) const {
         size_t n = 0;
         for (const std::string& m : nd.messages) n += m.find(fragment) != std::string::npos;
@@ -428,45 +438,52 @@ TEST_F(Failures, ALostCompletionSignalStillCompletesTheLastSubmission) {
     }
 }
 
-// Metal: feedback that never arrives fails its submission once the bound (10 s) has passed, finally: a second wait
-// does not wait again, later submissions' outcomes are known at once, and late feedback cannot reopen it.
+// Metal: feedback that never arrives fails its submission once the bound (shortened to 2 s) has passed, finally: a
+// second wait does not wait again, later submissions' outcomes are known at once, and late feedback cannot reopen it.
 TEST_F(Failures, FeedbackThatNeverArrivesFailsItsSubmissionOnce) {
     if (d->caps().backend != Backend::Metal) GTEST_SKIP() << "Metal's commit feedback";
+#ifdef __APPLE__
+    shortenFeedbackBound();
+#endif
     Buffer* rb = readback("failure.dropped");
     const SubmitSerial s = d->lastSubmitted() + 1;
     hook::dropFeedback(*d, s);
+    const auto start = std::chrono::steady_clock::now();  // before the submission, so before the bound can start
     ASSERT_EQ(copy(rb, 0), s);
-    const auto start = std::chrono::steady_clock::now();
     EXPECT_THROW(d->wait(s), SubmissionFailed);
-    EXPECT_GE(std::chrono::steady_clock::now() - start, std::chrono::seconds(9));
+    EXPECT_GE(std::chrono::steady_clock::now() - start, std::chrono::milliseconds(1900)) << "closed before the bound";
     const auto again = std::chrono::steady_clock::now();
     EXPECT_THROW(d->wait(s), SubmissionFailed);
     const SubmitSerial next = copy(rb, 1);
     EXPECT_NO_THROW(d->wait(next));
-    // The defect this catches is a closed outcome that waits out the 10 s bound again; half the bound separates it from
-    // a slow GPU or a loaded machine (a GPU restart once stretched this stretch to 2.2 s).
-    EXPECT_LT(std::chrono::steady_clock::now() - again, std::chrono::seconds(5)) << "the closed outcome was waited for again";
+    // The defect this catches is a closed outcome that waits out the bound again; half the bound separates it from a
+    // slow GPU or a loaded machine.
+    EXPECT_LT(std::chrono::steady_clock::now() - again, std::chrono::seconds(1)) << "the closed outcome was waited for again";
     EXPECT_TRUE(holds(rb, 2));
     EXPECT_EQ(messagesNaming("did not arrive within"), 1u);
 }
 
 // A feedback missing for S, whose event signals, and then S + 1's event lost while its feedback reports a failure: no
-// reader waits on either, so only the device's watchdog ends it. It closes S once the feedback bound has passed (a
-// failure), and the event rises to S + 1, observed before any wait (a wait's own time-out would close S too); then
-// both waits throw.
+// reader waits on either, so only the device's watchdog ends it. It closes S once the feedback bound (shortened to 2 s)
+// has passed, not before (a failure), and the event rises to S + 1, observed before any wait (a wait's own time-out
+// would close S too); then both waits throw.
 TEST_F(Failures, AMissingFeedbackBeforeALostSignalIsClosedByTheWatchdog) {
     if (d->caps().backend != Backend::Metal) GTEST_SKIP() << "Metal's commit feedback and completion event";
+#ifdef __APPLE__
+    shortenFeedbackBound();
+#endif
     Buffer* rb[2] = {readback("failure.missing"), readback("failure.lostafter")};
     const SubmitSerial s = d->lastSubmitted() + 1;
     hook::dropFeedback(*d, s);
     hook::loseCompletionSignal(*d, s + 1);
     hook::failSubmission(*d, s + 1);
+    const auto start = std::chrono::steady_clock::now();  // before the submissions, so before the bound can start
     ASSERT_EQ(copy(rb[0], 0), s);
     ASSERT_EQ(copy(rb[1], 1), s + 1);
-    const auto start = std::chrono::steady_clock::now();
-    while (!d->completed(s + 1) && std::chrono::steady_clock::now() - start < std::chrono::seconds(15))
+    while (!d->completed(s + 1) && std::chrono::steady_clock::now() - start < std::chrono::seconds(7))
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    ASSERT_TRUE(d->completed(s + 1)) << "the watchdog did not close S within 15 s (past the feedback bound)";
+    ASSERT_TRUE(d->completed(s + 1)) << "the watchdog did not close S within 7 s (past the feedback bound)";
+    EXPECT_GE(std::chrono::steady_clock::now() - start, std::chrono::milliseconds(1900)) << "closed before the bound";
     EXPECT_THROW(d->wait(s + 1), SubmissionFailed);
     EXPECT_THROW(d->wait(s), SubmissionFailed);
     EXPECT_EQ(messagesNaming("did not arrive within"), 1u);
@@ -479,6 +496,9 @@ TEST_F(Failures, AMissingFeedbackBeforeALostSignalIsClosedByTheWatchdog) {
 // its success (wait returns, its bytes read), and B alone is failed by the time-out.
 TEST_F(Failures, ARangeThatTimesOutFailsOnlyTheSerialsWithoutAnOutcome) {
     if (d->caps().backend != Backend::Metal) GTEST_SKIP() << "Metal's commit feedback";
+#ifdef __APPLE__
+    shortenFeedbackBound();
+#endif
     Buffer* rb[3] = {readback("failure.range.a"), readback("failure.range.b"), readback("failure.range.c")};
     const SubmitSerial a = d->lastSubmitted() + 1;
     hook::failSubmission(*d, a);
@@ -486,7 +506,7 @@ TEST_F(Failures, ARangeThatTimesOutFailsOnlyTheSerialsWithoutAnOutcome) {
     ASSERT_EQ(copy(rb[0], 0), a);
     ASSERT_EQ(copy(rb[1], 1), a + 1);
     ASSERT_EQ(copy(rb[2], 2), a + 2);
-    d->settle(a + 2);  // C's feedback arrives well inside the 10 s bound the range waits out
+    d->settle(a + 2);  // C's feedback arrives well inside the 2 s bound the range waits out
     EXPECT_TRUE(d->failedBetween(a - 1, a + 2));
     EXPECT_EQ(messagesNaming("did not arrive within"), 1u) << "only B is closed";
     EXPECT_NO_THROW(d->wait(a + 2));
