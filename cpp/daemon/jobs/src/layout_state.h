@@ -56,8 +56,9 @@ struct Index {
   int parent_of(std::uint32_t i) const { return nodes->Get(i)->parent(); }
 };
 
-/// The package's index; none where it has no container (nothing to lay out).
-std::optional<Index> make_index(const schema::ScenePackage& pkg);
+/// The package's index; none where it has no container (nothing to lay out). `avoids`, when given,
+/// receives whether any node states `avoid`, from the same scan.
+std::optional<Index> make_index(const schema::ScenePackage& pkg, bool* avoids = nullptr);
 
 /// A declared pose of a container (Composition.layout_poses), with its solved interval.
 struct Pose {

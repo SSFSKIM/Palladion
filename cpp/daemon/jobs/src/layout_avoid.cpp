@@ -151,8 +151,9 @@ class Pass {
     a.choice.assign(keys, 0);
     std::int64_t proven = 0;
     for (std::size_t k = 0; k < keys; ++k) {
-      // The frames choice k decides: up to the next key, or the start of a later key's span.
-      std::int64_t until = k + 1 < keys ? a.keys[k + 1] : scene_end + 1;
+      // The frames choice k decides: up to the next key, or the start of a later key's span; the
+      // last, up to the scene's end (frames [0, scene_end) render).
+      std::int64_t until = k + 1 < keys ? a.keys[k + 1] : scene_end;
       for (std::size_t j = k + 1; j < keys; ++j)
         if (a.span_start[j] < a.keys[j]) until = std::min(until, a.span_start[j]);
       until = std::max(until, proven);
@@ -311,22 +312,34 @@ class Pass {
   // `still`. Error where the range evaluator refuses (the refusal passed on).
   Verdict test(const Avoider& a, const Piece& p, std::int64_t t0, std::int64_t t1,
                const std::vector<std::uint32_t>& live, std::vector<std::uint32_t>& still) {
-    ++g_last.ranges;
     still.clear();
+    if (live.empty()) return Verdict::Clear;
+    ++g_last.ranges;
     ir::Diagnostics why;
     const auto refused = [&](std::int64_t obstacle) {
       forward(why, asking(a, obstacle), d_);
       return Verdict::Error;
     };
-    const std::optional<eval::Presence> shown = range_.visible(a.node, t0, t1, why);
-    if (!shown) return refused(-1);
-    if (!shown->may) return Verdict::Clear;
     const auto origin = origin_over(a, p, t0, t1);
     if (!origin) return Verdict::Error;
     if (!finite((*origin)[0]) || !finite((*origin)[1])) {  // proves nothing: every obstacle stays
       still = live;
       return Verdict::Blocked;
     }
+    // The node's presence with its origin on trial, as its box: a Visible that reads the node's
+    // own place sees the candidate. Where the trial is refused (a value a clip takes once may read
+    // the node's place) and presence without it is answered, the node may be visible here.
+    std::optional<eval::Presence> shown = range_.visible(a.node, t0, t1, why, &*origin);
+    if (!shown) {
+      ir::Diagnostics plain;
+      if (!range_.visible(a.node, t0, t1, plain)) {
+        why = std::move(plain);
+        return refused(-1);
+      }
+      ++g_last.unknown_presence;
+      shown = eval::Presence{true, false, true, false};
+    }
+    if (!shown->may) return Verdict::Clear;
     const std::optional<eval::SweptBox> box = range_.box(a.node, t0, t1, why, &*origin);
     if (!box) return refused(-1);
     if (box->empty) return Verdict::Clear;
@@ -336,7 +349,17 @@ class Pass {
       if (!there->may) continue;
       const auto feet = range_.footprint(o, t0, t1, why);
       if (!feet) return refused(o);
+      std::uint32_t asked = o;  // the node whose presence `shows` holds (a node's boxes run together)
+      bool shows = true;
       for (const eval::FootprintBox& f : *feet) {
+        // A box of a node beneath the obstacle obstructs only while that node may be visible.
+        if (f.node != asked) {
+          const std::optional<eval::Presence> its = range_.visible(f.node, t0, t1, why);
+          if (!its) return refused(o);
+          asked = f.node;
+          shows = its->may;
+        }
+        if (!shows) continue;
         if (!(std::isfinite(f.min[0]) && std::isfinite(f.min[1]) && std::isfinite(f.max[0]) &&
               std::isfinite(f.max[1]))) {
           // Unbounded: background, not an obstacle (the schema owner's ruling for a plane with no ranges).
@@ -355,46 +378,72 @@ class Pass {
     return still.empty() ? Verdict::Clear : Verdict::Blocked;
   }
 
-  // Bisects [t0, t1) down to the cutoff. With `leaves`, collects every range left unproven (up to
-  // a bound) instead of stopping at the first.
+  // Bisects [t0, t1) down to the cutoff, stopping at the first range left unproven in time order
+  // (the last, `backward`), which `first`, when given, receives.
   Verdict bisect(const Avoider& a, const Piece& p, std::int64_t t0, std::int64_t t1, const std::vector<std::uint32_t>& live,
-                 std::vector<Leaf>* leaves) {
+                 Leaf* first, bool backward) {
     std::vector<std::uint32_t> still;
     const Verdict v = test(a, p, t0, t1, live, still);
     if (v != Verdict::Blocked) return v;
     if (t1 - t0 <= cutoff_) {
-      if (leaves && leaves->size() < 4096)
-        for (const std::uint32_t o : still) leaves->push_back({o, t0, t1, p.travel >= 0});
+      if (first) *first = {*std::min_element(still.begin(), still.end()), t0, t1, p.travel >= 0};
       return Verdict::Blocked;
     }
     const std::int64_t mid = t0 + (t1 - t0) / 2;
-    const Verdict first = bisect(a, p, t0, mid, still, leaves);
-    if (first == Verdict::Error || (first == Verdict::Blocked && !leaves)) return first;
-    const Verdict second = bisect(a, p, mid, t1, still, leaves);
-    if (second == Verdict::Error) return second;
-    return first == Verdict::Blocked || second == Verdict::Blocked ? Verdict::Blocked : Verdict::Clear;
-  }
-
-  Verdict prove(const Avoider& a, const std::vector<Piece>& pieces, std::vector<Leaf>* leaves,
-                const std::vector<std::uint32_t>* only = nullptr) {
-    Verdict out = Verdict::Clear;
-    for (const Piece& p : pieces) {
-      const Verdict v = bisect(a, p, grid_.frame_start(p.f0), grid_.frame_start(p.f1), only ? *only : a.obstacles, leaves);
-      if (v == Verdict::Error) return v;
-      if (v == Verdict::Blocked) {
-        out = v;
-        if (!leaves) return v;
-      }
+    const std::int64_t halves[2][2] = {{t0, mid}, {mid, t1}};
+    for (int h = 0; h < 2; ++h) {
+      const auto& r = halves[backward ? 1 - h : h];
+      const Verdict x = bisect(a, p, r[0], r[1], still, first, backward);
+      if (x != Verdict::Clear) return x;
     }
-    return out;
+    return Verdict::Clear;
   }
 
-  // "frames 38-52" for the frames of `frames` (ascending, distinct): the first run, gaps of one
-  // frame bridged.
-  static std::string first_run(const std::vector<std::int64_t>& frames) {
-    std::int64_t lo = frames.front(), hi = lo;
-    for (std::size_t k = 1; k < frames.size() && frames[k] <= hi + 2; ++k) hi = frames[k];
-    return lo == hi ? "frame " + std::to_string(lo) : "frames " + std::to_string(lo) + "-" + std::to_string(hi);
+  // Whether the node is proven clear over `pieces` (of `only`, else every obstacle; of the stays
+  // alone with `stays`), stopping at the first range left unproven in time order (the last,
+  // `backward`), which `first`, when given, receives.
+  Verdict prove(const Avoider& a, const std::vector<Piece>& pieces, Leaf* first = nullptr,
+                const std::vector<std::uint32_t>* only = nullptr, bool backward = false, bool stays = false) {
+    for (std::size_t k = 0; k < pieces.size(); ++k) {
+      const Piece& p = pieces[backward ? pieces.size() - 1 - k : k];
+      if (stays && p.travel >= 0) continue;
+      const Verdict v = bisect(a, p, grid_.frame_start(p.f0), grid_.frame_start(p.f1), only ? *only : a.obstacles,
+                               first, backward);
+      if (v != Verdict::Clear) return v;
+    }
+    return Verdict::Clear;
+  }
+
+  // The point check that says "in the way": at the Flick [t, t + 1), both always visible and the
+  // node's box, at its inner bounds, closer than the clearance to a box of obstacle o's footprint
+  // whose node is always visible, along every axis, the gaps unrounded. Exact where everything is
+  // constant over that Flick; where something moves, the footprint is its enclosure over one Flick.
+  // Nothing, with the diagnostics, where the range evaluator refuses.
+  std::optional<bool> meets(const Avoider& a, const Piece& p, std::int64_t t, std::uint32_t o) {
+    ir::Diagnostics why;
+    const auto refused = [&](std::int64_t obstacle) -> std::optional<bool> {
+      forward(why, asking(a, obstacle), d_);
+      return std::nullopt;
+    };
+    const auto origin = origin_over(a, p, t, t + 1);
+    if (!origin) return std::nullopt;
+    if (!finite((*origin)[0]) || !finite((*origin)[1])) return false;
+    const std::optional<eval::Presence> shown = range_.visible(a.node, t, t + 1, why, &*origin);
+    if (!shown || !shown->always) return false;  // a refused trial: not known to show
+    const std::optional<eval::SweptBox> box = range_.box(a.node, t, t + 1, why, &*origin);
+    if (!box) return refused(-1);
+    if (box->empty) return false;
+    const auto& c = box->components;
+    const auto feet = range_.footprint(o, t, t + 1, why);
+    if (!feet) return refused(o);
+    for (const eval::FootprintBox& f : *feet) {
+      const std::optional<eval::Presence> its = range_.visible(f.node, t, t + 1, why);
+      if (!its) return refused(o);
+      if (!its->always) continue;
+      const double gap = std::max({f.min[0] - c[3].lo, c[0].hi - f.max[0], f.min[1] - c[4].lo, c[1].hi - f.max[1]});
+      if (gap < a.clearance) return true;
+    }
+    return false;
   }
 
   std::string pose_at(const Avoider& a, std::size_t k) const {
@@ -416,7 +465,7 @@ class Pass {
         break;
       }
     m += k + 1 < a.keys.size() ? "until frame " + std::to_string(f1) + " (where " + pose_at(a, next) + " takes over)"
-                               : "until the scene's end (frame " + std::to_string(f1 - 1) + ")";
+                               : "until the scene's end (its last frame, " + std::to_string(f1 - 1) + ")";
     m += ", keeping " + exact(a.clearance) + " from each";
     bool any_way = false;
     for (std::size_t c = 0; c < a.candidates.size(); ++c) {
@@ -425,46 +474,56 @@ class Pass {
       if (!pieces) return false;
       m += "\n  candidate " + std::to_string(c) + " (" + exact(a.candidates[c][0]) + ", " + exact(a.candidates[c][1]) +
            "): ";
-      std::vector<Leaf> first;
-      if (prove(a, *pieces, &first) == Verdict::Error) return false;
-      if (first.empty()) {  // not reached: the candidate was refused above
+      // What the message needs, each found by a search that stops: the first range left unproven
+      // and its obstacle o (the lowest-numbered there), the last range at which o is, and whether
+      // the node is unproven anywhere it stays.
+      Leaf first, last;
+      Verdict v = prove(a, *pieces, &first);
+      if (v == Verdict::Error) return false;
+      if (v == Verdict::Clear) {  // not reached: the candidate was refused above
         m += "not proven clear";
         continue;
       }
-      // The first obstacle found, and every range at which it alone is left unproven.
-      const auto earliest = std::min_element(first.begin(), first.end(), [](const Leaf& x, const Leaf& y) {
-        return x.a != y.a ? x.a < y.a : x.obstacle < y.obstacle;
-      });
-      const std::uint32_t o = earliest->obstacle;
-      std::vector<Leaf> leaves;
-      std::copy_if(first.begin(), first.end(), std::back_inserter(leaves), [&](const Leaf& x) { return x.obstacle == o; });
-      const bool on_way = std::all_of(first.begin(), first.end(), [](const Leaf& x) { return x.on_way; });
-      // Where the boxes are found to meet over one Flick: the obstacle in the way.
-      std::set<std::int64_t> met, unseparated;
-      for (const Leaf& x : leaves) {
+      const std::uint32_t o = first.obstacle;
+      const std::vector<std::uint32_t> just{o};
+      v = prove(a, *pieces, &last, &just, true);
+      if (v == Verdict::Error) return false;
+      if (v == Verdict::Clear) last = first;
+      bool stays = !first.on_way;
+      if (!stays) {
+        v = prove(a, *pieces, nullptr, nullptr, false, true);
+        if (v == Verdict::Error) return false;
+        stays = v == Verdict::Blocked;
+      }
+      // "In the way" where a point check finds the gap below the clearance: at the start, middle
+      // and end of the first and last ranges, and midway between them.
+      bool met = false;
+      const std::int64_t at[7] = {first.a, first.a + (first.b - first.a) / 2, first.b - 1, first.a + (last.b - first.a) / 2,
+                                  last.a,  last.a + (last.b - last.a) / 2,    last.b - 1};
+      for (const std::int64_t t : at) {
         const Piece* piece = nullptr;
         for (const Piece& p : *pieces)
-          if (grid_.frame_start(p.f0) <= x.a && x.a < grid_.frame_start(p.f1)) piece = &p;
+          if (grid_.frame_start(p.f0) <= t && t < grid_.frame_start(p.f1)) piece = &p;
         if (!piece) continue;
-        unseparated.insert(grid_.frame_at(x.a));
-        for (const std::int64_t t : {x.a, x.a + (x.b - x.a) / 2, x.b - 1}) {
-          std::vector<std::uint32_t> still;
-          const Verdict v = test(a, *piece, t, t + 1, {o}, still);
-          if (v == Verdict::Error) return false;
-          if (v == Verdict::Blocked) met.insert(grid_.frame_at(t));
-        }
+        const std::optional<bool> at_t = meets(a, *piece, t, o);
+        if (!at_t) return false;
+        if ((met = *at_t)) break;
       }
-      if (!met.empty()) {
-        m += named(pkg_, o) + " is in the way over " + first_run({met.begin(), met.end()});
+      const std::int64_t lo = grid_.frame_at(first.a), hi = std::max(lo, grid_.frame_at(last.b - 1));
+      const std::string frames = lo == hi ? "frame " + std::to_string(lo)
+                                          : "frames " + std::to_string(lo) + "-" + std::to_string(hi);
+      if (met) {
+        m += named(pkg_, o) + " is in the way over " + frames;
       } else {
         m += "the build could not separate it from " + named(pkg_, o) + " at its resolution (ranges of a sixteenth of " +
-             "a frame) over " + first_run({unseparated.begin(), unseparated.end()}) +
-             ", though they are not found to meet at an instant (two things that move together a little apart: a "
-             "larger gap, or one parent for both, separates them)";
+             "a frame) over " + frames +
+             ", though no instant checked finds them closer than the clearance (a gap at the clearance or within "
+             "rounding of it, or two things that move together a little apart: a larger gap, or one parent for "
+             "both, separates them)";
       }
-      if (on_way) {
+      if (!stays) {
         for (const lp::Travel& t : a.travels)
-          if (t.start <= grid_.frame_at(earliest->a) && grid_.frame_at(earliest->a) < t.until) {
+          if (t.start <= grid_.frame_at(first.a) && grid_.frame_at(first.a) < t.until) {
             m += ", on the way there over its span (frames " + std::to_string(t.start) + " to " + std::to_string(t.end) +
                  "), not where it stays";
             break;
@@ -494,7 +553,7 @@ std::vector<std::uint32_t> subtree(const std::vector<std::vector<std::uint32_t>>
 
 const AvoidWork& last_avoid_work() { return g_last; }
 
-bool layout_avoid(ir::PackageBuild& build, ir::Diagnostics& d, AvoidWork* work) {
+bool layout_avoid(ir::PackageBuild& build, ir::Diagnostics& d, bool avoids, AvoidWork* work) {
   g_last = {};
   const auto report = [&](bool ok) {
     if (work) *work = g_last;
@@ -507,21 +566,27 @@ bool layout_avoid(ir::PackageBuild& build, ir::Diagnostics& d, AvoidWork* work) 
   const auto* poses = pkg.composition()->layout_poses();
   bool ok = true;
 
-  std::vector<int> rank(count, -1);  // an avoiding node's place in node order
+  // The avoiding nodes, where the stage's node scan found one: none walked, nothing allocated
+  // otherwise.
+  std::vector<int> rank;  // an avoiding node's place in node order
   std::vector<Avoider> avoiders;
-  for (std::uint32_t i = 0; i < count; ++i)
-    if (nodes->Get(i)->avoid()) {
-      rank[i] = int(avoiders.size());
-      avoiders.push_back({});
-      avoiders.back().node = i;
-    }
+  if (avoids) {
+    rank.assign(count, -1);
+    g_last.scanned = count;
+    for (std::uint32_t i = 0; i < count; ++i)
+      if (nodes->Get(i)->avoid()) {
+        rank[i] = int(avoiders.size());
+        avoiders.push_back({});
+        avoiders.back().node = i;
+      }
+  }
   // A pose with no sets is a re-choice on a node that states `avoid`, and a re-layout that changes
   // nothing on a flex or grid container (the container stage's, as before avoidance); on any
   // other node it is refused.
   for (std::uint32_t k = 0; poses && k < poses->size(); ++k) {
     const S::LayoutPose& p = *poses->Get(k);
     if (p.sets() && p.sets()->size()) continue;
-    if (p.node() < count && (rank[p.node()] >= 0 || nodes->Get(p.node())->kind_as_FlexContainer() ||
+    if (p.node() < count && ((avoids && rank[p.node()] >= 0) || nodes->Get(p.node())->kind_as_FlexContainer() ||
                              nodes->Get(p.node())->kind_as_GridContainer()))
       continue;
     ir::Diagnostic& x = d.add(ir::code("PACKAGE_INVALID"),
@@ -578,8 +643,9 @@ bool layout_avoid(ir::PackageBuild& build, ir::Diagnostics& d, AvoidWork* work) 
     if (!(std::isfinite(a.clearance) && a.clearance > 0)) invalid("clearance " + exact(a.clearance) + " is not a finite positive length");
     if (is_container(i)) {
       at(d, pkg, ir::code("LAYOUT_UNSUPPORTED"), i,
-         me + " states avoid and is a flex or grid container, whose items it places: put the container inside a group "
-              "that avoids");
+         me + " states avoid and is a flex or grid container, whose size the layout solves, while avoidance places "
+              "a node of one extent measured before the solve (so a group holding a container cannot avoid either): "
+              "place the container by its own transform, or let a node that holds no container avoid");
       ok = false;
     }
     if (const int p = nodes->Get(i)->parent(); p >= 0 && is_container(std::uint32_t(p))) {

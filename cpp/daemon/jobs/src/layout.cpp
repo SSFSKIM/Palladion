@@ -366,8 +366,9 @@ std::string signature(const Draft& d, std::size_t begin, std::size_t end, bool o
 // also where the package has no container.
 bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   const S::ScenePackage& pkg = build.view();
-  const std::optional<layout::Index> index = layout::make_index(pkg);
-  if (!index) return layout::layout_avoid(build, d);  // avoidance alone (layout_avoid.h)
+  bool avoids = false;  // whether a node states avoid
+  const std::optional<layout::Index> index = layout::make_index(pkg, &avoids);
+  if (!index) return layout::layout_avoid(build, d, avoids);  // avoidance alone (layout_avoid.h)
   const auto* nodes = index->nodes;
   const std::uint32_t count = index->count();
   const auto& container_of = index->container_of;
@@ -1373,7 +1374,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   for (const std::uint32_t i : reset)
     rewrites.push_back({i, setting[i] == layout::Setting::Leaf ? arena.r : alone.r, content[i], units[i]});
   if (!detail::rewrite_typeset_results(build, rewrites, d)) return false;
-  return layout::layout_avoid(build, d);  // after every container's boxes and travels (layout_avoid.h)
+  return layout::layout_avoid(build, d, avoids);  // after every container's boxes and travels (layout_avoid.h)
 }
 
 }  // namespace palladion::daemon::jobs

@@ -22,8 +22,9 @@ ir::Diagnostic& areas_invalid(ir::Diagnostics& d, const S::ScenePackage& pkg, st
 
 }  // namespace
 
-std::optional<Index> make_index(const S::ScenePackage& pkg) {
+std::optional<Index> make_index(const S::ScenePackage& pkg, bool* avoids) {
   Index index;
+  if (avoids) *avoids = false;
   const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
   if (!nodes) return std::nullopt;
   const std::uint32_t count = nodes->size();
@@ -32,11 +33,16 @@ std::optional<Index> make_index(const S::ScenePackage& pkg) {
   std::vector<int>& container_of = index.container_of;
   container_of.assign(count, -1);
   std::vector<std::uint32_t>& container_nodes = index.container_nodes;
-  for (std::uint32_t i = 0; i < count; ++i)
-    if (nodes->Get(i)->kind_as_FlexContainer() || nodes->Get(i)->kind_as_GridContainer()) {
+  bool any_avoid = false;
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const S::Node& n = *nodes->Get(i);
+    any_avoid = any_avoid || n.avoid();
+    if (n.kind_as_FlexContainer() || n.kind_as_GridContainer()) {
       container_of[i] = int(container_nodes.size());
       container_nodes.push_back(i);
     }
+  }
+  if (avoids) *avoids = any_avoid;
   if (container_nodes.empty()) return std::nullopt;
   const auto parent_of = [&](std::uint32_t i) { return nodes->Get(i)->parent(); };
   std::vector<std::vector<std::uint32_t>>& children = index.children;

@@ -211,6 +211,28 @@ ev::E read(et::Package& s, std::uint32_t node, S::ReadChannel channel, std::uint
   return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
 }
 
+// A read the clip takes once, at its start (captures.h).
+ev::E captured(et::Package& s, std::uint32_t node, S::ReadChannel channel, std::uint32_t component) {
+  auto r = std::make_unique<S::ReadT>();
+  r->node = node;
+  r->channel = channel;
+  r->property = P::Translation;
+  r->component = component;
+  r->captured = true;
+  s.pkg->composition->reads.push_back(std::move(r));
+  return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+}
+
+// A ProgressClip of `node`'s `property` over `interval` holding `value`.
+void progress(et::Package& s, std::uint32_t node, P property, std::uint32_t interval, const std::vector<ev::E>& value) {
+  S::ProgressClipT pc;
+  pc.value = std::make_unique<S::ExprRefT>();
+  for (const ev::E& e : value) pc.value->outputs.push_back(e.id);
+  S::ClipContentUnion u;
+  u.Set(std::move(pc));
+  s.clip(node, property, interval, std::move(u));
+}
+
 void expect_origins(Staged& x, std::uint32_t node, const std::vector<std::pair<std::int64_t, XY>>& want) {
   const auto rows = x.boxes(node);
   ASSERT_EQ(rows.size(), want.size()) << "node " << node;
@@ -286,6 +308,7 @@ TEST(LayoutAvoid, TheFixtureTakesTheSecondCandidateAndReturnsAtItsPose) {
   expect_travels(*x, s.label, {{180, 198, 198, kDR, kUR}});
   EXPECT_TRUE(jl::last_avoid_work().evaluator);
   EXPECT_EQ(jl::last_avoid_work().nodes, 1u);
+  EXPECT_GT(jl::last_avoid_work().scanned, 0u);
 }
 
 // The property, independent of the enclosure: at every frame and each of 8 shutter steps, the
@@ -316,6 +339,7 @@ TEST(LayoutAvoid, TheControlWithoutAvoidanceMeetsTheProbe) {
   auto x = run(s.p, d);
   ASSERT_TRUE(x) << et::messages(d);
   EXPECT_FALSE(jl::last_avoid_work().evaluator) << "no avoid: no evaluator";
+  EXPECT_EQ(jl::last_avoid_work().scanned, 0u) << "no avoid: the pass walks no node";
   Seen seen(*x);
   ASSERT_TRUE(seen.e);
   std::int64_t first = -1;
@@ -553,10 +577,10 @@ TEST(LayoutAvoid, NoCandidateClearIsRefusedNamingEachObstacleAndItsFrames) {
   ASSERT_EQ(m.size(), 1u) << et::messages(d);
   print(d);
   EXPECT_TRUE(has(m[0], "Path (node 3, scene.py:13): at frame 0 no candidate is proven clear of its obstacles until "
-                        "the scene's end (frame 180), keeping 0.1 from each"))
+                        "the scene's end (its last frame, 179), keeping 0.1 from each"))
       << m[0];
   EXPECT_TRUE(has(m[0], "candidate 0 (0.5, 0.5): Path (node 1, scene.py:11) is in the way over frames 64-92")) << m[0];
-  EXPECT_TRUE(has(m[0], "candidate 1 (0.5, -0.5): Path (node 2, scene.py:12) is in the way over frames 0-180")) << m[0];
+  EXPECT_TRUE(has(m[0], "candidate 1 (0.5, -0.5): Path (node 2, scene.py:12) is in the way over frames 0-179")) << m[0];
   for (const ir::Diagnostic& x : d.items())
     if (x.code->code == "AVOID_NO_CLEAR_CANDIDATE") {
       EXPECT_EQ(x.line, 13u);
@@ -640,12 +664,12 @@ TEST(LayoutAvoid, ACandidateBlockedOnlyOnItsWaySaysSo) {
   ASSERT_EQ(m.size(), 1u) << et::messages(d);
   print(d);
   EXPECT_TRUE(has(m[0], "at its pose Composition.layout_poses[0] (scene.py:40) at frame 90 no candidate is proven "
-                        "clear of its obstacles until the scene's end (frame 120)"))
+                        "clear of its obstacles until the scene's end (its last frame, 119)"))
       << m[0];
   EXPECT_TRUE(has(m[0], "candidate 0 (-2, 0): Path (node 2, scene.py:12) is in the way over frames 70-79, on the way "
                         "there over its span (frames 60 to 90), not where it stays"))
       << m[0];
-  EXPECT_TRUE(has(m[0], "candidate 1 (2, 0): Path (node 3, scene.py:13) is in the way over frames 75-120")) << m[0];
+  EXPECT_TRUE(has(m[0], "candidate 1 (2, 0): Path (node 3, scene.py:13) is in the way over frames 75-119")) << m[0];
   EXPECT_TRUE(has(m[0], "run_time=0")) << m[0];
 }
 
@@ -777,7 +801,20 @@ TEST(LayoutAvoid, WhatThePassRefusesBeforeItChooses) {
     EXPECT_FALSE(run(p, d));
     const auto m = messages_of(d, "LAYOUT_UNSUPPORTED");
     ASSERT_EQ(m.size(), 1u) << et::messages(d);
-    EXPECT_TRUE(has(m[0], "put the container inside a group that avoids")) << m[0];
+    EXPECT_TRUE(has(m[0], "place the container by its own transform, or let a node that holds no container avoid"))
+        << m[0];
+    EXPECT_FALSE(has(m[0], "inside a group")) << m[0];
+  }
+  {  // why not a group that avoids: a group holding a container has no extent before the solve
+    et::Package p;
+    p.t().root = p.seq({p.frames(10)});
+    const std::uint32_t g = p.group();
+    const std::uint32_t row = jt::flex(p, g, et::constant({0}));
+    p.path(row, et::unit_square());
+    avoid(p, g, {{0, 0}}, {});
+    ir::Diagnostics d;
+    EXPECT_FALSE(run(p, d));
+    EXPECT_TRUE(d.has_errors()) << et::messages(d);
   }
   {
     et::Package p;
@@ -858,6 +895,7 @@ TEST(LayoutAvoid, AContainersPoseWithNoSetsKeepsTodaysBehaviour) {
       avoid(p, l, {{0, 3}}, {row});
     }
     auto x = run(p, d);
+    if (!label) EXPECT_EQ(jl::last_avoid_work().scanned, 0u) << "no avoid: the pass walks no node";
     std::vector<std::vector<double>> out;
     if (!x) return out;
     EXPECT_EQ(x->travels(a).size() + x->travels(b).size(), 0u);
@@ -882,6 +920,144 @@ TEST(LayoutAvoid, AContainersPoseWithNoSetsKeepsTodaysBehaviour) {
                                    "frames 10 to 30, and moves no node"))
             << warned[0];
     }
+}
+
+// ------------------------------------------------------------------ 12. review fixes
+
+// A label shown only where its own world x exceeds 1, authored at x = 0 (hidden there): its
+// presence is read at the candidate, as its box is. At (5, 0) it would show over a filled obstacle,
+// so that candidate is rejected and (5, 3) is taken. With the visibility taken once, at its clip's
+// start (a captured read, which no trial can answer), the label is counted as possibly visible
+// throughout: the same choice, and the refused reads counted.
+TEST(LayoutAvoid, AVisibilityThatReadsTheNodesOwnPlaceIsReadAtTheCandidate) {
+  for (const bool once : {false, true}) {
+    et::Package p;
+    const std::uint32_t all = p.frames(30);
+    p.t().root = p.seq({all});
+    const std::uint32_t o = square(p, 0.3, {5, 0});
+    filled(p, o);
+    const std::uint32_t label = square(p, 0.2);
+    if (once)
+      progress(p, label, P::Visible, all, {ev::lt(p.b.constant(1), captured(p, label, S::ReadChannel::World, 12))});
+    else
+      p.base(label, P::Visible, et::expr({ev::lt(p.b.constant(1), read(p, label, S::ReadChannel::World, 12)).id}));
+    avoid(p, label, {{5, 0}, {5, 3}}, {o});
+    ir::Diagnostics d;
+    auto x = run(p, d);
+    ASSERT_TRUE(x) << "once " << once << "\n" << et::messages(d);
+    EXPECT_TRUE(d.items().empty()) << et::messages(d);
+    expect_origins(*x, label, {{0, {5, 3}}});
+    EXPECT_EQ(jl::last_avoid_work().unknown_presence > 0, once);
+  }
+}
+
+// A 60-frame scene renders frames 0-59: an obstacle that shows over UR only at frame 60 does not
+// block it. A re-choice whose span ends at the scene's end is proven over all of its travel: the way
+// from B to A meets OA, which shows at A from frame 59, in the travel's last frame; A is rejected
+// and C taken.
+TEST(LayoutAvoid, TheLastChoiceIsProvenToTheScenesLastFrame) {
+  {
+    et::Package p;
+    const std::uint32_t at60 = p.fixed(0);
+    p.t().root = p.par({p.frames(60), p.seq({p.frames(60), at60})});
+    const std::uint32_t o = square(p, 0.3, kUR);
+    filled(p, o);
+    p.base(o, P::Visible, et::constant({0}));
+    show(p, o, at60, 1);
+    const std::uint32_t label = square(p, 0.2);
+    avoid(p, label, {kUR, kDR}, {o});
+    ir::Diagnostics d;
+    auto x = run(p, d);
+    ASSERT_TRUE(x) << et::messages(d);
+    expect_origins(*x, label, {{0, kUR}});
+  }
+  {
+    et::Package p;
+    const XY a{-2, 0}, b{2, 0}, c{0, -2};
+    const std::uint32_t oa1 = square(p, 0.3, a), oc = square(p, 0.3, c), oa2 = square(p, 0.3, a);
+    for (const std::uint32_t o : {oa1, oc, oa2}) filled(p, o);
+    p.base(oa2, P::Visible, et::constant({0}));
+    const std::uint32_t at30 = p.fixed(0), span = p.frames(30), at59 = p.fixed(0);
+    p.t().root = p.par({p.seq({p.frames(30), at30, span}), p.seq({p.frames(59), at59})});
+    show(p, oa1, at30, 0);
+    show(p, oc, at30, 0);
+    show(p, oa2, at59, 1);
+    const std::uint32_t label = square(p, 0.2);
+    avoid(p, label, {a, c, b}, {oa1, oc, oa2});
+    rechoice(p, label, span);
+    ir::Diagnostics d;
+    auto x = run(p, d);
+    ASSERT_TRUE(x) << et::messages(d);
+    expect_origins(*x, label, {{0, b}, {60, c}});
+    expect_travels(*x, label, {{30, 60, 60, b, c}});
+  }
+}
+
+// A group obstacle obstructs by what beneath it may show: its child over UR is hidden throughout,
+// its other child far away, so UR is taken.
+TEST(LayoutAvoid, AGroupObstacleObstructsOnlyByWhatMayShow) {
+  et::Package p;
+  p.t().root = p.seq({p.frames(30)});
+  const std::uint32_t g = p.group();
+  const std::uint32_t hidden = square(p, 0.3, kUR, g), shown = square(p, 0.3, {-3, -3}, g);
+  filled(p, hidden);
+  filled(p, shown);
+  p.base(hidden, P::Visible, et::constant({0}));
+  const std::uint32_t label = square(p, 0.2);
+  avoid(p, label, {kUR, kDR}, {g});
+  ir::Diagnostics d;
+  auto x = run(p, d);
+  ASSERT_TRUE(x) << et::messages(d);
+  expect_origins(*x, label, {{0, kUR}});
+}
+
+// A gap exactly the clearance (0.25: every edge a binary fraction, nothing moving) is not proven
+// (the proof rounds the gap down), and no instant finds the boxes closer than the clearance: the
+// refusal says the build could not separate them, not that the obstacle is in the way.
+TEST(LayoutAvoid, AGapAtTheClearanceIsNotSaidToBeInTheWay) {
+  et::Package p;
+  p.t().root = p.seq({p.frames(10)});
+  const std::uint32_t o = square(p, 0.25);
+  filled(p, o);
+  p.base(o, P::StrokeWidth, et::constant({0}));
+  const std::uint32_t label = square(p, 0.25);
+  avoid(p, label, {{0.75, 0}}, {o}, 0.25);
+  ir::Diagnostics d;
+  EXPECT_FALSE(run(p, d));
+  const auto m = messages_of(d, "AVOID_NO_CLEAR_CANDIDATE");
+  ASSERT_EQ(m.size(), 1u) << et::messages(d);
+  print(d);
+  EXPECT_TRUE(has(m[0], "candidate 0 (0.75, 0): the build could not separate it from Path (node 1, scene.py:11)")) << m[0];
+  EXPECT_FALSE(has(m[0], "in the way")) << m[0];
+}
+
+// A refusal's work is bounded by what its message needs. B is blocked where it stays (OB from frame
+// 10) over 900 frames; A's way from B leaves OB at frame 10 and passes O2 (half-size 1) for some 530
+// frames of the 800-frame span, and A is blocked where it stays (OA). The searches stop at the first and last unproven
+// range: a few hundred range tests, not one per sixteenth of a frame; and A's message does not say
+// it is blocked only on its way.
+TEST(LayoutAvoid, ARefusalsWorkIsBoundedByItsMessage) {
+  et::Package p;
+  const XY a{-2, 0}, b{2, 0};
+  const std::uint32_t ob = square(p, 0.3, b), o2 = square(p, 1.0), oa = square(p, 0.3, a);
+  for (const std::uint32_t o : {ob, o2, oa}) filled(p, o);
+  p.base(ob, P::Visible, et::constant({0}));
+  const std::uint32_t at10 = p.fixed(0), span = p.frames(800);
+  p.t().root = p.par({p.seq({p.frames(10), span, p.frames(100)}), p.seq({p.frames(10), at10})});
+  show(p, ob, at10, 1);
+  const std::uint32_t label = square(p, 0.2);
+  avoid(p, label, {b, a}, {ob, o2, oa});
+  rechoice(p, label, span);
+  ir::Diagnostics d;
+  EXPECT_FALSE(run(p, d));
+  const auto m = messages_of(d, "AVOID_NO_CLEAR_CANDIDATE");
+  ASSERT_EQ(m.size(), 1u) << et::messages(d);
+  print(d);
+  EXPECT_TRUE(has(m[0], "candidate 0 (2, 0): Path (node 1, scene.py:11) is in the way over frames 10-909")) << m[0];
+  EXPECT_TRUE(has(m[0], "candidate 1 (-2, 0): Path (node 1, scene.py:11) is in the way over frames 10-")) << m[0];
+  EXPECT_FALSE(has(m[0], "not where it stays")) << m[0];
+  EXPECT_FALSE(has(m[0], "run_time=0")) << m[0];
+  EXPECT_LT(jl::last_avoid_work().ranges, 2000u);
 }
 
 // ------------------------------------------------------------------ 11. cost
