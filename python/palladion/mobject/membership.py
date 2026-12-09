@@ -338,8 +338,9 @@ class _Undo:
                 stack.extend(p for ref in h._parents.values() if (p := ref()) is not None)
         self.handles = [(h, {k: _kept(v) for k, v in vars(h).items() if k != "_members_view"})
                         for h in handles.values()]
-        settled, seen = [], set(handles)
+        # The walk's own visited set: a handle the whole snapshot holds is still walked through.
         stack = [h for h in handles.values() if isinstance(h, LayoutOwner)]
+        settled, seen = [], {id(h) for h in stack}
         while stack:  # a layout tree's handles, through what each places, none resolved (a lazy one holds none)
             h = stack.pop()
             stack.extend(m for m in ([] if h.__dict__.get("_lazy") else h._placed_members()) if id(m) not in seen

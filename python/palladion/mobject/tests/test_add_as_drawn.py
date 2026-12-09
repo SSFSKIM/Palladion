@@ -228,6 +228,22 @@ def test_a_refusal_undoes_what_a_read_before_the_add_settled() -> None:
     assert t.pending is True and tuple(t.node.base("translation")) == (0.0, 0.0, 0.0)
 
 
+def test_a_refusal_undoes_what_a_read_settled_beside_the_destination_in_its_item() -> None:
+    # The settled handle is in the item that holds the destination: the walk of the layout
+    # tree reaches it through the item, which the add's own snapshot holds too.
+    class Settling(VMobject):
+        _READ_SETTLED = ("pending",)
+
+    t, dest = Settling(key="t").set_points_as_corners([ORIGIN, RIGHT, UP, ORIGIN]), VGroup(tri("a"))
+    t.pending = True
+    g = Collection(dest, t)
+    box = _slotted(g, wrap=[g], touch=t)
+    box.node.scale = (0.0, 1.0, 1.0)
+    with pytest.raises(ValueError, match="collapsed"):
+        add_as_drawn(dest, placed(2.0))
+    assert t.pending is True and tuple(t.node.base("translation")) == (0.0, 0.0, 0.0)
+
+
 def test_an_owner_shared_by_many_paths_above_the_collection_is_read_once() -> None:
     # Twelve levels above the collection, each held by two wrappers of the next: 4096
     # paths up to the owner, whose frame is read once, not once per path.
@@ -270,12 +286,17 @@ def test_an_unrelated_siblings_geometry_is_not_copied() -> None:
     big = VMobject().set_points_as_corners([i * 1e-3 * R for i in range(66667)])
     dest = VGroup()
     top = Collection(big, dest)
-    tracemalloc.start()
+    tracing = tracemalloc.is_tracing()  # a caller's tracer stays on, and its baseline is taken off
+    if not tracing:
+        tracemalloc.start()
     try:
+        base = tracemalloc.get_traced_memory()[0]
+        tracemalloc.reset_peak()
         add_as_drawn(dest, tri("p"))
-        _, peak = tracemalloc.get_traced_memory()
+        peak = tracemalloc.get_traced_memory()[1] - base
     finally:
-        tracemalloc.stop()
+        if not tracing:
+            tracemalloc.stop()
     assert top.submobjects == [big, dest] and peak < big.points.nbytes // 4
 
 
