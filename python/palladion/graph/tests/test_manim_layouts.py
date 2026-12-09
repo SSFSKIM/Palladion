@@ -59,7 +59,106 @@ def test_positions_equal_manims(case):
     got = graph_layout(vertices, edges, case["layout"], directed=case["directed"], **_kwargs(case))
     assert list(got) == vertices
     positions = np.array([got[v] for v in vertices])
-    np.testing.assert_allclose(positions, _expected(case), rtol=0, atol=TOL_SINGLE if case["layout"] == "shell" else TOL)
+    expected = _expected(case)
+    if case["layout"] == "spectral":  # Manim's sign is its host's eigensolver's; ours is the convention's
+        assert "center" not in case.get("layout_config", {})
+        expected = _first_clear_coordinate_positive(expected)
+    np.testing.assert_allclose(positions, expected, rtol=0, atol=TOL_SINGLE if case["layout"] == "shell" else TOL)
+
+
+def _first_clear_coordinate_positive(points: np.ndarray, centre=0.0) -> np.ndarray:
+    """`points` with each axis negated about `centre` where its first coordinate that is not
+    negligible (1e-6 of the axis's largest) is negative: the sign convention of `spectral`."""
+    out = np.array(points, dtype=float)
+    for a in range(out.shape[1]):
+        d = out[:, a] - centre
+        clear = np.flatnonzero(np.abs(d) > 1e-6 * np.abs(d).max()) if np.abs(d).max() > 0 else []
+        if len(clear) and d[clear[0]] < 0:
+            out[:, a] = centre - d
+    return out
+
+
+def _negating(fn, columns):
+    """`fn`, an eigensolver returning `(values, vectors)`, with the given columns of the
+    vectors negated: another host's equally valid answer."""
+    def solve(*args, **kwargs):
+        values, vectors = fn(*args, **kwargs)
+        vectors = np.array(vectors)
+        vectors[:, columns] *= -1
+        return values, vectors
+    return solve
+
+
+# A tree with simple Laplacian eigenvalues, and one of 500 vertices: the dense and the iterative solve.
+SMALL = (list(range(10)), [(0, 1), (1, 2), (2, 3), (3, 4), (1, 5), (5, 6), (2, 7), (7, 8), (8, 9)])
+LARGE = (list(range(520)), [(i, i + 1) for i in range(499)] + [(400, 500 + j) for j in range(20)])
+
+
+@pytest.mark.parametrize("dim", [2, 3])
+@pytest.mark.parametrize("graph", [SMALL, LARGE], ids=["dense", "iterative"])
+def test_spectral_does_not_mirror_with_the_sign_of_an_eigenvector(monkeypatch, graph, dim):
+    """An eigenvector's sign is whatever the host's linear algebra returns; a layout is not
+    mirrored by it."""
+    import scipy.sparse.linalg
+
+    vertices, edges = graph
+    want = graph_layout(vertices, edges, "spectral", layout_config={"dim": dim})
+    for columns in (slice(None), slice(0, None, 2), slice(1, None, 2)):  # all, even, odd: each axis and both
+        with monkeypatch.context() as m:
+            m.setattr(np.linalg, "eig", _negating(np.linalg.eig, columns))
+            m.setattr(scipy.sparse.linalg, "eigsh", _negating(scipy.sparse.linalg.eigsh, columns))
+            got = graph_layout(vertices, edges, "spectral", layout_config={"dim": dim})
+        for v in vertices:
+            np.testing.assert_array_equal(got[v], want[v])
+
+
+@pytest.mark.parametrize("vertices,edges,config", [
+    (list("cabde"), [("a", "b"), ("b", "c"), ("c", "d"), ("d", "e")], {}),  # c, the middle, has x = 0
+    ([1, 0, 2, 3, 4, 5], [(i, i + 1) for i in range(5)], {}),  # 1 has y = 0
+    ([1, 0, 2, 3, 4, 5], [(i, i + 1) for i in range(5)], {"center": [1.0, -2.0], "dim": 2}),
+    ([2, 0, 1, 3, 4], [(i, i + 1) for i in range(4)], {"dim": 3}),
+    ([250, *range(250), *range(251, 501)], [(i, i + 1) for i in range(500)], {}),  # 250, the middle, has x = 0
+])
+def test_spectral_puts_each_axiss_first_clear_coordinate_on_the_positive_side(vertices, edges, config):
+    got = graph_layout(vertices, edges, "spectral", layout_config=config)
+    dim = config.get("dim", 2)
+    points = np.array([got[v][:dim] for v in vertices])
+    centre = np.array(config.get("center", np.zeros(dim)))
+    assert np.abs(points[0] - centre).min() < 1e-9 * np.abs(points - centre).max()  # the case this test is for
+    np.testing.assert_array_equal(_first_clear_coordinate_positive(points - centre) + centre, points)
+
+
+@pytest.mark.parametrize("scale", [-2, (2.0, -1.0), np.array([-2.0, 1.0])], ids=["all", "y", "x-array"])
+@pytest.mark.parametrize("vertices", [list(range(4)), list(range(501))], ids=["dense", "iterative"])
+def test_spectrals_rule_is_on_the_positions_under_a_negative_scale_too(vertices, scale):
+    """A negative `layout_scale`, which networkx also takes per axis, turns an axis over after the
+    solve; the rule is stated on the positions, so the first clear coordinate is on the positive
+    side there as well."""
+    edges = [(i, i + 1) for i in range(len(vertices) - 1)]
+    centre = np.array([1.0, -2.0])
+    got = graph_layout(vertices, edges, "spectral", layout_scale=scale, layout_config={"center": list(centre)})
+    points = np.array([got[v][:2] for v in vertices])
+    assert np.abs(points - centre).max() > 0.5  # laid out, about the centre asked for
+    np.testing.assert_array_equal(_first_clear_coordinate_positive(points - centre) + centre, points)
+
+
+def test_spectral_mirrors_whole_axes_only_whatever_the_scale():
+    """networkx's rescaling broadcasts its scale, one factor per vertex included. The convention
+    turns an axis over whole: every vertex is as far from the centre on each axis as networkx puts it."""
+    import networkx as nx
+
+    vertices, edges = list(range(4)), [(0, 1), (1, 2), (2, 3)]
+    scale, centre = [[2.0], [-2.0], [2.0], [2.0]], np.array([1.0, -2.0])
+    g = nx.Graph()
+    g.add_nodes_from(vertices)
+    g.add_edges_from(edges)
+    theirs = nx.spectral_layout(g, scale=scale, center=centre)
+    got = graph_layout(vertices, edges, "spectral", layout_scale=scale, layout_config={"center": list(centre)})
+    ours, theirs = (np.array([m[v][:2] for v in vertices]) - centre for m in (got, theirs))
+    np.testing.assert_allclose(np.abs(ours), np.abs(theirs), rtol=0, atol=TOL)
+    for axis in range(2):
+        assert np.allclose(ours[:, axis], theirs[:, axis], atol=TOL) or np.allclose(ours[:, axis], -theirs[:, axis], atol=TOL)
+    np.testing.assert_array_equal(_first_clear_coordinate_positive(ours), ours)
 
 
 def test_a_layout_with_no_seed_is_the_layout_of_seed_0():

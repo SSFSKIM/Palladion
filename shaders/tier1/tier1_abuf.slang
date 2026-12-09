@@ -5,8 +5,9 @@
 
 // Per-pixel nodes of 8 words (next, depth at the pixel centre, its two slopes, key = draw << 16 |
 // sub-element, colour as four halves, coverage mask). Node 0 is never allocated; a head of 0 is an
-// empty list. counter[0] counts every allocation asked for, also past the capacity, so the CPU sees
-// an overflow and renders the step again (tier1.h).
+// empty list. counter[0] is the nodes issued; counter[1] and counter[2] the low and high words of the
+// allocations refused, so a refusal is never lost and the CPU sees the overflow and renders the step
+// again (tier1.h). See takeNode for why no node index is issued twice.
 struct BuildParams {
     Texture2DMS<float> opaqueDepth;
     Texture2DMS<uint> opaqueDraw;      // draw index + 1, 0 where nothing opaque is drawn
@@ -39,10 +40,23 @@ uint buildMask(int2 p, uint draw, uint coverage, DepthPlane dp) {
     return m;
 }
 
+// A node index of the pool of `capacity` nodes, or 0 when it is exhausted. An allocation that finds
+// the pool exhausted takes its increment back and counts itself refused, so counter[0] is the nodes
+// issued plus the refusals in flight: it holds below capacity + the invocations resident on the GPU at
+// once, never near 2^32, and so never wraps to issue an index a second time, however many fragments
+// the pass asks for (K6.e). The success path is the one atomic add the counter always took.
+uint takeNode(uint capacity) {
+    uint old = gBuild.counter[0].add(1);
+    if (old < capacity - 1) return old + 1;
+    gBuild.counter[0].sub(1);
+    if (gBuild.counter[1].add(1) == 0xFFFFFFFFu) gBuild.counter[2].add(1);  // the carry of a 64-bit count
+    return 0;
+}
+
 // Appends the node of a fragment (key, premultiplied colour c) at the samples m of pixel p.
 void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
-    uint idx = gBuild.counter[0].add(1) + 1;
-    if (idx >= gScene.step.size.z) return;  // out of nodes: the counter shows the overflow
+    uint idx = takeNode(gScene.step.size.z);
+    if (idx == 0) return;  // out of nodes: counter[1] shows the overflow
     uint cell = uint(p.y) * gScene.step.size.x + uint(p.x);
     uint prev = gBuild.heads[cell].exchange(idx);
     uint b = idx * 8;

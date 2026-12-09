@@ -33,12 +33,16 @@ VSOut vsMesh(VSIn i, uint draw : SV_VulkanInstanceID) {
 
 // ---- shading (palladion/render/tier1/tier1.h states the model) ---------------------------------
 
+// [ForceInline] on what a tile fragment computes: Slang inlines it, so no call of it is left for the
+// Metal compiler to keep, and the tile variant shades at pixel rate (tier1_tile.slang, "Inlining").
+[ForceInline]
 float ggxD(float nh, float a) {
     float a2 = a * a;
     float d = nh * nh * (a2 - 1.0) + 1.0;
     return a2 / (kPi * d * d);
 }
 // Height-correlated Smith visibility, 1 / (4 nl nv) folded in.
+[ForceInline]
 float smithV(float nv, float nl, float a) {
     float a2 = a * a;
     float gv = nl * sqrt(nv * nv * (1.0 - a2) + a2);
@@ -47,6 +51,7 @@ float smithV(float nv, float nl, float a) {
 }
 
 // A SceneReferred surface's radiance, pre-exposed, straight (not times alpha).
+[ForceInline]
 float3 sceneRadiance(DrawRec d, float3 world, float3 nIn, bool front) {
     float3 n = normalize(nIn);
     if (front == (d.meta.y != 0u)) n = -n;  // seen from behind (a mirroring model winds its front faces clockwise)
@@ -73,6 +78,7 @@ float3 sceneRadiance(DrawRec d, float3 world, float3 nIn, bool front) {
 }
 
 // A fragment's premultiplied colour: display-linear for DisplayReferred, else pre-exposed radiance.
+[ForceInline]
 float4 shade(VSOut i, bool front) {
     DrawRec d = gScene.draws[i.draw];
     float alpha = d.base.a;
