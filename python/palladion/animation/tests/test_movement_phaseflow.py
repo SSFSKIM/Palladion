@@ -141,3 +141,58 @@ def test_in_a_lagged_group_the_flow_steps_at_the_groups_frames(monkeypatch) -> N
         want = [min(max((k / 45 * 1.5 - start) / 1.0, 0.0), 1.0) for k in range(45)] + [1.0]
         np.testing.assert_allclose(a, want, rtol=0, atol=1e-15)
     assert seen[1][1][8] == pytest.approx(0.5 / 30)
+
+
+def test_a_member_starting_and_ending_between_frames_moves_straight_between_manims_frames(monkeypatch) -> None:
+    """The second of three 1 s flows under a lag of 0.25 runs from group frame 7.5 to 37.5
+    of 45. Between two group frames its map is the point part of the way from Manim's
+    frame to the next, that part read on the group's clock (the oracle runs Manim's steps
+    at the group's frames on its own, `AnimationGroup.interpolate`'s sub-alpha, and
+    interpolates two of them): halfway into frame 7 it is halfway to frame 8, though its
+    own progress is still 0 there."""
+    from fractions import Fraction
+
+    from palladion.animation.phaseflow import _Frames
+    from palladion.timeline import LaggedStart
+    from palladion.timeline import compile as kernel
+
+    n, start = 45, 0.25
+    clock = kernel.Clock(None, Fraction(1, 6), Fraction(5, 6))
+
+    def alpha(k):  # as PhaseFlow._frames gives it on a group's clock
+        return X.where(k >= n, 1.0, clock.progress(k / n))
+
+    point = (0.4, -0.3)
+    x, frames = np.array([*point, 0.0]), [np.array(point)]
+    last = 0.0
+    for j in range(1, n + 1):  # Manim's frames of the group, then its finish
+        sub = 1.0 if j == n else min(max((j / n * 1.5 - start) / 1.0, 0.0), 1.0)
+        x = x + (linear(sub) - linear(last)) * W.current(x)
+        last = sub
+        frames.append(x[:2].copy())
+    flow = PhaseFlow(W.current, Square())
+    fn = flow._map(n, alpha)
+    for j, part in ((7, 0.0), (7, 0.5), (7, 0.9), (8, 0.0), (20, 0.3), (37, 0.25), (37, 0.5), (37, 0.75), (38, 0.0)):
+        p = (j + part) / n
+        got = np.array([float(v) for v in fn(X.const(p), X.const(point[0]), X.const(point[1]))])
+        oracle = frames[j] + part * (frames[j + 1] - frames[j])
+        np.testing.assert_allclose(got, oracle, rtol=0, atol=1e-13, err_msg=f"frame {j} + {part}")
+    assert np.linalg.norm(frames[8] - frames[7]) > 1e-3  # the partial first step moves
+
+    seen = []  # the compile hands the map the clock's own progress, the member's window kept
+    real = kernel.Compiler.warp
+
+    def spy(self, node, fn, *, during, **kw):
+        seen.append(during)
+        return real(self, node, fn, during=during, **kw)
+
+    monkeypatch.setattr(kernel.Compiler, "warp", spy)
+    squares = [Square().shift((2.0 * i, 0.0, 0.0)) for i in range(3)]
+    scene = Scene(fps=30)
+    scene.add(*squares)
+    scene.timeline = Sequential(LaggedStart(*[PhaseFlow(W.current, s) for s in squares], lag_ratio=0.25),
+                                Wait(1 / 30))
+    scene.to_wire()
+    assert all(isinstance(c, _Frames) and c.progress(0.3) == 0.3 for c in seen)
+    assert [(c.start, c.end) for c in seen] == [(0, Fraction(2, 3)), (Fraction(1, 6), Fraction(5, 6)),
+                                                (Fraction(1, 3), 1)]

@@ -13,8 +13,9 @@ loop (`expr.loop`) over the play's frames at the scene's frame rate, from the po
 captured at the clip's start. The engine carries each handle once through the whole map,
 which equals carrying it through each step in turn: the pulled handle `a + 0.01·d`
 follows the same Euler recurrence as `a`. Step k of the loop is Manim's step of frame
-k, `virtual_time · (rate(a_{k+1}) - rate(a_k))`, times the part of that frame elapsed at
-the clip's progress `p`, `clamp((p - a_k) / (a_{k+1} - a_k), 0, 1)`: the steps already
+k, `virtual_time · (rate(a_{k+1}) - rate(a_k))` (`a_k` the flow's progress at frame k),
+times the part of that frame elapsed on the clock, `clamp(p · n - k, 0, 1)` at the
+clock's progress `p` over its `n` frames: the steps already
 passed are whole, the current one is taken in proportion, the later ones are zero. At a
 frame's instant the map is Manim's frame; between two frames it moves straight from one
 to the next, so the shutter steps inside a frame see the motion, and a jump or a turn of
@@ -57,6 +58,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.core.timing import FLICKS_PER_SECOND, to_flicks
 from palladion.rate import linear
+from palladion.timeline.compile import Clock
 
 from ._base import ManimAnimation
 from ._warp import Z, bind, check_depth, depth, keeps_z, reads, receiver_smooths
@@ -136,9 +138,13 @@ class PhaseFlow(ManimAnimation):
         return n, lambda k: X.where(k >= n, 1.0, clock.progress(k / n))
 
     def _map(self, n: int, alpha, member=None):
-        """The flow's map of `member` at its progress `p` (the clock's, `Compiler.warp`), and
-        the point `(x, y)` captured at the clock's start: the loop over `n` frames, frame k
-        at progress `alpha(k)`, the velocity reading the depth of the captured point."""
+        """The flow's map of `member` at the clock's own progress `p` (`_Frames`), and the
+        point `(x, y)` captured at the clock's start: the loop over the clock's `n` frames,
+        frame k at the clock's progress k / n and the flow's `alpha(k)`, the velocity reading
+        the depth of the captured point. Frame k's step is Manim's, from the flow's progress
+        at its two ends, taken in the part of the frame elapsed on the clock: a member that
+        starts or ends between two of a group's frames moves straight between Manim's two
+        frames there too."""
         vt, rate = self.virtual_time, self.rate_func
         vx, vy = self._velocity
         deep = reads((vx, vy), 3)
@@ -148,9 +154,7 @@ class PhaseFlow(ManimAnimation):
 
             def body(k, x, y):
                 a0, a1 = alpha(k), alpha(k + 1)
-                # the part of frame k elapsed (none where the frame steps nothing, its
-                # progress clamped outside the member's window)
-                elapsed = X.where(a1 > a0, X.minimum(X.maximum((p - a0) / (a1 - a0), 0.0), 1.0), 0.0)
+                elapsed = X.minimum(X.maximum(p * n - k, 0.0), 1.0)  # of frame k, on the clock
                 dt = vt * (rate(a1) - rate(a0)) * elapsed
                 ux, uy = bind((vx, vy), {0: x, 1: y, **z})
                 return x + dt * ux, y + dt * uy
@@ -161,9 +165,22 @@ class PhaseFlow(ManimAnimation):
 
     def _write_clips(self, compiler, interval) -> None:
         n, alpha = self._frames(compiler)
-        clock = compiler.clock(self)
+        clock = _Frames(compiler.clock(self))
         for member, smooth in self._ready():
             compiler.warp(member.node, self._map(n, alpha, member), during=clock, smooth_handles=smooth)
+
+
+class _Frames(Clock):
+    """The kernel's clock for a flow (`Compiler.clock`), handing the map the clock's own
+    progress rather than the member's: a flow steps at the clock's frames, its fraction of a
+    frame read on the clock, its Euler increments from the member's progress at the frames
+    (`PhaseFlow._map`). Its window stays the member's, for what the kernel checks of it."""
+
+    def __init__(self, clock: Clock):
+        super().__init__(clock.interval, clock.start, clock.end)
+
+    def progress(self, p):
+        return p
 
 
 __all__ = ["PhaseFlow"]
