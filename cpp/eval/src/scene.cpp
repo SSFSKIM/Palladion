@@ -153,9 +153,10 @@ Bounds path_bounds(const EvaluatedPath& p) {
 }
 
 /// Whether a plotted curve's polyline is drawn cut to the box about the view (curve_clip.h;
-/// by the snapshot alone, frame_snapshot.cpp drawn_path), fixed at preparation: Screen content that can never show a fill. The snapshot draws
-/// a fill only where FillOpacity is above 0 (frame_snapshot.cpp, `draws`, fill_shows),
-/// closing the outline to fill it, so an outline cut into runs would change the fill.
+/// by the snapshot alone, frame_snapshot.cpp drawn_path), fixed at preparation: Screen
+/// content that can never show a fill. The snapshot draws a fill only where FillOpacity
+/// is above 0 (frame_snapshot.cpp, `draws`, fill_shows), closing the outline to fill it,
+/// so an outline cut into runs would change the fill.
 /// Clipped is only a FillOpacity whose base is a constant not above 0 and that has no
 /// track: every clip kind (a tween, a step, a spring, a progress, expression or
 /// released clip) lives in the property's track, so "no track" is no writer of any

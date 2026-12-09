@@ -166,8 +166,8 @@
 // curve sampled once at rest is cut afresh under each view.
 //
 // Cut, where drawn: Screen content whose FillOpacity is a constant not above 0 with no
-// track, and that has no trim and no dash. The snapshot closes an outline to fill it, so a curve
-// that can show a fill keeps its whole polyline: a filled plot with a pole reaches the
+// track, and that has no trim and no dash. The snapshot closes an outline to fill it, so
+// a curve that can show a fill keeps its whole polyline: a filled plot with a pole reaches the
 // renderer whole, as it did before the clip. Nothing refuses it: through the CPU mirror
 // a filled 1/x on default axes draws, its outline closed from its end to its start (V7
 // M2's report). A trim and a dash are measured along the whole curve, so a trimmed or
