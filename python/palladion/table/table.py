@@ -20,9 +20,9 @@ key (Z4): entry `(i, j)` of the table without labels `child_key("entry.<i>.<j>")
 as `get_entries_without_labels` counts), the lines `"horizontal_line.<n>"` and
 `"vertical_line.<n>"` in the order they are drawn, a cell `add_highlighted_cell` adds
 `"highlight.<i>.<j>"` (then `.2`, `.3`, ... for another at the same place).
-`element_to_mobject` is called as Manim calls it, and what it returns is keyed afterwards
-when it is a new handle with a node and no key (an author's mobject passed through, as
-`MobjectTable` passes them, stays as the author made it). A label or a top-left entry keeps its own key;
+`element_to_mobject` is passed the entry's key when its signature takes one, and is
+otherwise called as Manim calls it, its result left as it is (an author's mobject passed
+through, as `MobjectTable` passes them, is never keyed). A label or a top-left entry keeps its own key;
 `get_cell` and `get_highlighted_cell` return new, unkeyed mobjects.
 
 Under an owner (Z4): the lines, a cell and a highlighted cell are built from the entries
@@ -57,7 +57,7 @@ from palladion.geometry.polygram import Polygon
 from palladion.geometry.shape_matchers import BackgroundRectangle
 from palladion.mobject import VGroup, VMobject
 from palladion.tex import DecimalNumber, Integer, MathTex
-from palladion.tex.matrix import KeyedGroup, keyed
+from palladion.tex.matrix import KeyedGroup, key_for
 from palladion.tex.members_frame import MembersFrame
 from palladion.text import Text
 from palladion.theme.colors import BLACK, PURE_YELLOW, color as as_color
@@ -114,8 +114,9 @@ class Table(KeyedGroup):
             self.add_background_rectangle(color=self.background_rectangle_color)
 
     def _table_to_mob_table(self, table) -> list:
-        return [[keyed(self.element_to_mobject(item, **self.element_to_mobject_config),
-                       self.child_key(f"entry.{i + 1}.{j + 1}"), item)
+        return [[self.element_to_mobject(item, **{**key_for(self.element_to_mobject,
+                                                           self.child_key(f"entry.{i + 1}.{j + 1}")),
+                                                  **self.element_to_mobject_config})
                  for j, item in enumerate(row)]
                 for i, row in enumerate(table)]
 

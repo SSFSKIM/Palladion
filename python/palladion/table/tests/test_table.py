@@ -69,23 +69,19 @@ def test_a_table_keys_what_it_makes_and_keeps_the_authors_keys() -> None:
     assert [m.key for m in MobjectTable(squares, key="m").get_entries()] == ["mine", None]
 
 
-def test_only_what_the_converter_made_is_keyed() -> None:
-    """An author's mobject passed through is left as the author made it, so one square can
-    sit in two keyed tables; a new mobject the converter made takes the entry's key."""
-    sq = Square()
-    MobjectTable([[sq]], key="a")
-    MobjectTable([[sq]], key="b")
-    assert sq.key is None
-    made = MobjectTable([[sq]], element_to_mobject=lambda m: m.copy(), key="c").get_entries()[0]
-    assert made is not sq and made.key == "c.entry.1.1"
-
-
-def test_the_converter_is_called_as_manim_calls_it_and_its_result_keyed_after() -> None:
-    """`element_to_mobject(item, **element_to_mobject_config)`, nothing more: a converter
-    that takes no `key=` works, and a keyed handle it returns without a key takes the
-    table's; a collection (no node) is left as it is."""
+def test_a_converter_is_given_the_entry_key_only_when_it_takes_one() -> None:
+    """D: keys are given at construction or not at all. A converter whose signature takes
+    `key` (by name or `**kwargs`) is passed the entry's derived key, so what it makes keys
+    its own pieces from it; any other is called as Manim calls it and what it returns
+    stays as it is: a collection, an author's subclass taking only the source, an existing
+    mobject a converter returns, an author's mobject passed through."""
+    from palladion.geometry import Vector
     from palladion.mobject import VGroup
     from palladion.tex import MathTex
+
+    vectors = Table([[RIGHT]], element_to_mobject=Vector, key="t")
+    v = vectors.get_entries()[0]
+    assert (v.key, v.tip.key) == ("t.entry.1.1", "t.entry.1.1.tip")
 
     class Plain(MathTex):
         def __init__(self, source):
@@ -93,7 +89,14 @@ def test_the_converter_is_called_as_manim_calls_it_and_its_result_keyed_after() 
 
     t = MobjectTable([[Square()]], element_to_mobject=VGroup, key="t")
     assert isinstance(t.get_entries()[0], VGroup) and t.get_entries()[0].key is None
-    assert Table([["a", "b"]], element_to_mobject=Plain, key="p").get_entries()[1].key == "p.entry.1.2"
+    assert Table([["a", "b"]], element_to_mobject=Plain, key="p").get_entries()[1].key is None
+    q = Square()
+    assert Table([["a"]], element_to_mobject=lambda _: q, key="r").get_entries()[0] is q and q.key is None
+    MobjectTable([[q]], key="a")
+    MobjectTable([[q]], key="b")
+    assert q.key is None
+    assert MobjectTable([[q]], element_to_mobject=lambda m, **kw: m, key="c").get_entries()[0] is q
+    assert q.key is None
 
 
 def test_style_keywords_are_the_kernels_own_setters() -> None:

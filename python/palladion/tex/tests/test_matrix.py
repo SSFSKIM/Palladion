@@ -46,8 +46,9 @@ def test_a_matrix_keys_what_it_makes_and_keeps_the_authors_keys(boxes) -> None:
     plain = Square()
     assert [e.key for e in MobjectMatrix([[mine, plain]], key="mm").get_entries()] == ["mine", None]
     assert plain.key is None  # the author's, passed through: not the matrix's to key
-    assert [e.key for e in Matrix([["a"]], element_to_mobject=lambda s: MathTex(s), key="x").get_entries()] == \
-        ["x.entry.1.1"]
+    assert [e.key for e in Matrix([["a"]], element_to_mobject=lambda s: MathTex(s), key="x").get_entries()] == [None]
+    assert [e.key for e in Matrix([["a"]], element_to_mobject=lambda s, **kw: MathTex(s, **kw),
+                                  key="y").get_entries()] == ["y.entry.1.1"]
 
 
 def test_a_brace_label_keys_its_brace_and_label_and_shift_brace_keeps_drawing_the_old_brace(boxes) -> None:
@@ -155,3 +156,9 @@ def test_a_matrix_of_entries_under_a_scaled_owner_is_built_in_their_frame(boxes)
                          strict=True):
         np.testing.assert_allclose(OW.box(got), OW.mapped(OW.box(want), affine), rtol=0, atol=1e-9)
     assert w is not None
+
+
+def test_a_label_constructor_that_returns_the_authors_mobject_leaves_it_unkeyed(boxes) -> None:
+    q = Square()
+    b = BraceLabel(Square(), [q], label_constructor=lambda m, **kw: m, key="b")
+    assert b.label is q and q.key is None

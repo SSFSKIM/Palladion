@@ -35,7 +35,7 @@ from palladion.text import Text
 from palladion.theme.constants import DEFAULT_FONT_SIZE, DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, DOWN
 
 from .mathtex import MathTex
-from .matrix import KeyedGroup, keyed
+from .matrix import KeyedGroup, key_for
 from .members_frame import MembersFrame
 
 
@@ -51,11 +51,11 @@ class BraceLabel(KeyedGroup):
         if brace_config is None:
             brace_config = {}
         self.brace = Brace(obj, brace_direction, buff, **{"key": self.child_key("brace"), **brace_config})
+        label_key = key_for(label_constructor, self.child_key("label"))
         if isinstance(text, (tuple, list)):
-            self.label = self.label_constructor(*text, font_size=font_size, **kwargs)
+            self.label = self.label_constructor(*text, font_size=font_size, **{**label_key, **kwargs})
         else:
-            self.label = self.label_constructor(str(text), font_size=font_size)
-        keyed(self.label, self.child_key("label"))
+            self.label = self.label_constructor(str(text), font_size=font_size, **label_key)
         self._labels = 1  # how many labels it has had: a replacement is keyed `label.<n>`
         self.brace.put_at_tip(self.label)
         self.add(self.brace, self.label)
@@ -87,7 +87,8 @@ class BraceLabel(KeyedGroup):
         self.remove(self.label)
         self._labels += 1
         role = "label" if self._labels == 1 else f"label.{self._labels}"
-        self.label = keyed(self.label_constructor(*text, **kwargs), self.child_key(role))
+        self.label = self.label_constructor(*text, **{**key_for(self.label_constructor, self.child_key(role)),
+                                                      **kwargs})
         if frame.scene:
             self.brace.put_at_tip(self.label)
         else:  # the new label is detached: its own coordinates are the frame's until it is added

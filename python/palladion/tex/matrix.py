@@ -16,11 +16,11 @@ A matrix, as every table, is a collection (AD2): it has no node, and `get_rows()
 column at once, and editing through either is editing the entry, in scene coordinates.
 Generated pieces are keyed from the matrix's key (Z4): entry `(i, j)` is
 `child_key("entry.<i>.<j>")` (from 1, as a table's positions count), the brackets
-`"left_bracket"` and `"right_bracket"`. `element_to_mobject` is called as Manim calls it
-(the item and `element_to_mobject_config`); what it returns is keyed afterwards when it is
-a new handle with a node and no key (an item passed through, as `MobjectMatrix` passes
-the author's mobjects, a collection, or a keyed handle is left as it is). `get_det_text` returns new, unkeyed mobjects, as a copy is: they are the
-author's to place and key.
+`"left_bracket"` and `"right_bracket"`. `element_to_mobject` is passed the entry's key
+when its signature takes one (a parameter named `key`, or `**kwargs`), and is otherwise
+called as Manim calls it, its result left as it is: nothing is keyed after it is made.
+`get_det_text` returns new, unkeyed mobjects, as a copy is: they are the author's to
+place and key.
 
 Under an owner (Z4): geometry the matrix builds from its entries (their arrangement, the
 brackets, the centring) is computed in the frame the entries share, with Manim's
@@ -41,11 +41,12 @@ after them.
 
 from __future__ import annotations
 
+import inspect
 import itertools as it
 
 import numpy as np
 
-from palladion.mobject import Mobject, VGroup
+from palladion.mobject import VGroup
 from palladion.theme.constants import DOWN, DR, LEFT, MED_SMALL_BUFF, RIGHT
 
 from .mathtex import MathTex, Tex
@@ -56,16 +57,20 @@ from .numbers import DecimalNumber, Integer
 BRACKET_HEIGHT = 0.5977
 
 
-def keyed(mob, key: str | None, item=None):
-    """`mob`, given `key` when it is a new handle the parent made (not `item` passed
-    through: an author's mobject is not the parent's to key) with a node and no key of its
-    own (Z4: what a parent makes is keyed from its key); a collection, or a keyed handle,
-    as it is. The key is the core node's own attribute, set as the kernel's copy sets it
-    (the handle has no setter)."""
-    if (key is not None and mob is not item and isinstance(mob, Mobject) and mob.node is not None
-            and mob.node.key is None):
-        mob.node.key = key
-    return mob
+def key_for(constructor, key: str | None) -> dict:
+    """`{"key": key}` when `constructor` takes a key (a parameter named `key`, or
+    `**kwargs`), else nothing (Z4: a piece is keyed when it is made, or not at all). A
+    `**kwargs` constructor that hands `key` to something refusing it raises the author's
+    error."""
+    if key is None:
+        return {}
+    try:
+        params = inspect.signature(constructor).parameters.values()
+    except (TypeError, ValueError):  # no signature to read (a builtin): called as Manim calls it
+        return {}
+    takes = any(p.name == "key" and p.kind in (p.KEYWORD_ONLY, p.POSITIONAL_OR_KEYWORD) or p.kind == p.VAR_KEYWORD
+                for p in params)
+    return {"key": key} if takes else {}
 
 
 class KeyedGroup(VGroup):
@@ -127,8 +132,9 @@ class Matrix(KeyedGroup):
             self.add_background_rectangle()
 
     def _matrix_to_mob_matrix(self, matrix) -> list[list]:
-        return [[keyed(self.element_to_mobject(item, **self.element_to_mobject_config),
-                       self.child_key(f"entry.{i + 1}.{j + 1}"), item)
+        return [[self.element_to_mobject(item, **{**key_for(self.element_to_mobject,
+                                                           self.child_key(f"entry.{i + 1}.{j + 1}")),
+                                                  **self.element_to_mobject_config})
                  for j, item in enumerate(row)]
                 for i, row in enumerate(matrix)]
 
