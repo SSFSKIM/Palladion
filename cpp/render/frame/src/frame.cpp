@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstring>
 #include <exception>
+#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -92,7 +93,9 @@ class CaptureEncoder final : public CommandEncoder {
  public:
   // `written`: the recording's count of its encoder's timestamps (FrameRenderer::Impl::Stamps), which a
   // capture's own timestamps advance, so the frame's brackets after it stay within the budget.
-  CaptureEncoder(CommandEncoder& e, uint32_t& written) : e_(e), written_(written) {}
+  // `room`: whether one more timestamp leaves the recording's reserved ones (the closes of open
+  // brackets, the frame's last) within the budget; a capture's timestamp past it is refused (~0u).
+  CaptureEncoder(CommandEncoder& e, uint32_t& written, std::function<bool()> room) : e_(e), written_(written), room_(std::move(room)) {}
 
   RenderPass* beginRenderPass(const RenderPassDesc& d) override {
     render_.in = e_.beginRenderPass(d);
@@ -106,6 +109,7 @@ class CaptureEncoder final : public CommandEncoder {
   void copyBufferToBuffer(Buffer* src, uint64_t so, Buffer* dst, uint64_t dof, uint64_t n) override { e_.copyBufferToBuffer(src, so, dst, dof, n); }
   void clearBuffer(Buffer* b, uint64_t off, uint64_t n) override { e_.clearBuffer(b, off, n); }
   uint32_t writeTimestamp() override {
+    if (!room_()) return ~0u;
     const uint32_t i = e_.writeTimestamp();
     if (i != ~0u) written_ = std::max(written_, i + 1);
     return i;
@@ -150,6 +154,7 @@ class CaptureEncoder final : public CommandEncoder {
   };
   CommandEncoder& e_;
   uint32_t& written_;
+  std::function<bool()> room_;
   Render render_;
   Compute compute_;
 };
@@ -362,6 +367,14 @@ struct FrameRenderer::Impl {
     if (i != ~0u) st.written = std::max(st.written, i + 1);
     return i;
   }
+  // Whether the recording writes the frame's pair (FrameOptions::profile): a budget of two at least.
+  bool profiled() const { return profile && ts_budget >= 2; }
+  // Whether a capture may write one more timestamp: always when the recording writes none of its own,
+  // else only while the closes of the brackets still open and the recording's last timestamp fit after it.
+  bool capture_room(const Stamps& st) const {
+    if (!profiled() && !passes) return true;
+    return st.written + 1 + st.open + (profiled() ? 1u : 0u) <= ts_budget;
+  }
   // Opens a bracket around the next instance of pass `p` when FrameOptions::passes names it: its index
   // in st.brackets, or kNoBracket. Written only while the pair, the closes of the brackets still open
   // around it and the recording's last timestamp fit the budget; otherwise kept unwritten, to be
@@ -369,7 +382,7 @@ struct FrameRenderer::Impl {
   size_t open(CommandEncoder& enc, Stamps& st, Pass p) {
     if (!(passes & pass_bit(p))) return kNoBracket;
     Stamps::Bracket b{p};
-    if (st.written + 2 + st.open + (profile ? 1u : 0u) <= ts_budget) {
+    if (st.written + 2 + st.open + (profiled() ? 1u : 0u) <= ts_budget) {
       b.before = stamp(enc, st);
       if (b.before != ~0u) ++st.open;
     }
@@ -414,7 +427,15 @@ struct FrameRenderer::Impl {
     fs.gpu_ns = 0;
     fs.passes = {};
     if (!profile && st.brackets.empty()) return;
-    std::vector<uint64_t> ns(st.written, 0);
+    // The entries read: up to the last of the recording's own pairs with both ends written (a capture's
+    // timestamps are its own, and alone ask for no read).
+    uint32_t n = 0;
+    auto pair = [&](uint32_t a, uint32_t b) {
+      if (a != ~0u && b != ~0u) n = std::max({n, a + 1, b + 1});
+    };
+    pair(st.first, st.last);
+    for (const Stamps::Bracket& b : st.brackets) pair(b.before, b.after);
+    std::vector<uint64_t> ns(n, 0);
     if (!ns.empty() && !dev.readTimestamps(s.serial, ns) &&
         std::find(ns.begin(), ns.end(), Device::kTimestampNotYet) != ns.end()) {
       // An entry the device has not checked yet (on Metal, a recording past 2 s): every entry is checked once the
@@ -555,7 +576,7 @@ struct FrameRenderer::Impl {
       }
       composite(enc, s, k);
       if (s.capture) {
-        CaptureEncoder ce(enc, s.stamps.written);
+        CaptureEncoder ce(enc, s.stamps.written, [&] { return capture_room(s.stamps); });
         try {
           s.capture(ce, StepCapture{k, s.stats.tier1 ? &tier1->y10() : nullptr, &s.y5});
         } catch (...) {
@@ -651,7 +672,7 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
   CommandEncoder* enc = I.dev.beginCommands();
   s.stamps.clear();
   try {
-    if (I.profile) s.stamps.first = I.stamp(*enc, s.stamps);
+    if (I.profiled()) s.stamps.first = I.stamp(*enc, s.stamps);
     if (prepared) I.prepass(*enc, s, *prepared, stats);
     const size_t tier0_bracket = I.open(*enc, s.stamps, Pass::Tier0);
     const tier0::GpuOutput y5 = I.overlay.record(*enc, index, strip_ptrs, in.entity);
@@ -677,7 +698,7 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
     s.capture = nullptr;
     throw;
   }
-  if (I.profile) s.stamps.last = I.stamp(*enc, s.stamps);
+  if (I.profiled()) s.stamps.last = I.stamp(*enc, s.stamps);
   s.serial = I.dev.submit(enc);
   s.stats.cpu_submit_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count());
   I.frame_slots.release(index, s.serial);
@@ -718,7 +739,7 @@ FrameOutput FrameRenderer::finish(Ticket t) {
         CommandEncoder* enc = I.dev.beginCommands();
         s.stamps.clear();
         try {
-          if (I.profile) s.stamps.first = I.stamp(*enc, s.stamps);
+          if (I.profiled()) s.stamps.first = I.stamp(*enc, s.stamps);
           I.prepass(*enc, s, *s.prepared, s.stats);  // a new submission records the pre-pass again
           I.record_frame(*enc, t.slot, s);
         } catch (...) {
@@ -728,7 +749,7 @@ FrameOutput FrameRenderer::finish(Ticket t) {
           I.dev.settle(s.serial);
           throw;
         }
-        if (I.profile) s.stamps.last = I.stamp(*enc, s.stamps);
+        if (I.profiled()) s.stamps.last = I.stamp(*enc, s.stamps);
         s.serial = I.dev.submit(enc);
         I.dev.wait(s.serial);
       }

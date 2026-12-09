@@ -246,7 +246,10 @@ struct FrameOptions {
   // 21 us a timestamp measured on Apple GPUs), so a split is taken one pass, or a few, at a time and
   // checked against the frame's time without them. A frame writes at most its share of the device's
   // timestamps (Caps::maxTimestampsPerSubmission, and Caps::maxTimestampsInFlight over the slots); a
-  // bracket past that is not written and counts as missing.
+  // bracket past that is not written and counts as missing, and so is profile's pair where the share is
+  // below two. A capture's timestamps count against the share too: while the frame writes timestamps
+  // of its own, a capture's writeTimestamp returns ~0u where one more would leave no room for the
+  // frame's reserved ones (the closes of open brackets, the frame's last).
   std::uint32_t passes = 0;
 };
 

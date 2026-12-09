@@ -2435,6 +2435,72 @@ TEST_P(FrameGpuTest, BracketsPastTheTimestampBudgetAreMissingNotErrors) {
   EXPECT_EQ(opaque.missing, 2u);
 }
 
+// K6.d review: a capture's timestamps count against the frame's share and never take the ones the
+// frame has reserved. With 5: the frame's first (1), step 0's composite bracket (3: 1 + 2 + the last
+// <= 5), step 0's capture one timestamp (4: 3 + 1 + the last <= 5), then none; step 1's composite
+// bracket would need 4 + 2 + 1 = 7: missing; the capture none; the frame's last (5). So the frame's
+// time is measured and the capture's later timestamps are refused (~0u), with no device error.
+TEST_P(FrameGpuTest, ACapturesTimestampsLeaveTheFramesReservedOnesFree) {
+  if (GetParam().variant != palladion::render::tier1::kAbufPxCs) GTEST_SKIP() << "the forwarding device has no native passes";
+  if (!dev_->caps().timestamps) GTEST_SKIP() << "the device's timestamps do not bracket work";
+  const cf::Built b = two_steps(331, 197, true);
+  FailingDevice dev(*dev_);
+  dev.caps_.maxTimestampsPerSubmission = 5;
+  fr::FrameOptions o = options();
+  o.profile = true;
+  o.passes = fr::pass_bit(fr::Pass::Composite);
+  const uint32_t seen = dev_->errorCount();
+  fr::FrameRenderer r(dev, resolve(b.preset, dev.caps()), o);
+  r.render(input(b));  // the pools grow on a first frame; the second is recorded once
+  uint32_t accepted = 0, refused = 0;
+  fr::FrameInput in = input(b);
+  in.capture = [&](rhi::CommandEncoder& e, const fr::StepCapture&) {
+    for (int k = 0; k < 8; ++k) (e.writeTimestamp() == ~0u ? refused : accepted)++;
+  };
+  const fr::FrameOutput out = r.render(in);
+  EXPECT_EQ(dev_->errorCount(), seen);
+  ASSERT_EQ(out.stats.renders, 1u);
+  EXPECT_EQ(out.stats.gpu_time, fr::GpuTime::Measured);
+  EXPECT_EQ(accepted, 1u);
+  EXPECT_EQ(refused, 15u);
+  const fr::PassTime c = out.stats.passes[size_t(fr::Pass::Composite)];
+  EXPECT_EQ(c.measured, 1u);
+  EXPECT_EQ(c.missing, 1u);
+}
+
+// K6.d review: a capture's timestamps alone ask for no read. With a share of 1 and no frame pair, the
+// composite brackets are never written; the capture's one timestamp fits, and finish reads nothing.
+TEST_P(FrameGpuTest, ACapturesTimestampsAloneAreNotRead) {
+  if (GetParam().variant != palladion::render::tier1::kAbufPxCs) GTEST_SKIP() << "the forwarding device has no native passes";
+  if (!dev_->caps().timestamps) GTEST_SKIP() << "the device's timestamps do not bracket work";
+  const cf::Built b = two_steps(331, 197, true);
+  FailingDevice dev(*dev_);
+  dev.caps_.maxTimestampsPerSubmission = 1;
+  int reads = 0;
+  dev.read_timestamps = [&](rhi::Device& d, rhi::SubmitSerial s, std::span<uint64_t> ns) {
+    ++reads;
+    return d.readTimestamps(s, ns);
+  };
+  fr::FrameOptions o = options();
+  o.passes = fr::pass_bit(fr::Pass::Composite);
+  const uint32_t seen = dev_->errorCount();
+  fr::FrameRenderer r(dev, resolve(b.preset, dev.caps()), o);
+  r.render(input(b));  // the pools grow on a first frame; the second is recorded once
+  reads = 0;
+  uint32_t accepted = 0;
+  fr::FrameInput in = input(b);
+  in.capture = [&](rhi::CommandEncoder& e, const fr::StepCapture&) { accepted += e.writeTimestamp() != ~0u; };
+  const fr::FrameOutput out = r.render(in);
+  EXPECT_EQ(dev_->errorCount(), seen);
+  ASSERT_EQ(out.stats.renders, 1u);
+  EXPECT_EQ(accepted, 1u);
+  EXPECT_EQ(reads, 0);
+  EXPECT_EQ(out.stats.gpu_time, fr::GpuTime::Off);
+  const fr::PassTime c = out.stats.passes[size_t(fr::Pass::Composite)];
+  EXPECT_EQ(c.measured, 0u);
+  EXPECT_EQ(c.missing, out.stats.steps);
+}
+
 // K6.d, FrameStats::gpu_ns from more than one read: an entry the device has not checked yet
 // (rhi Device::kTimestampNotYet, which Metal reports for a recording past 2 s) is never taken for a
 // time; finish waits for the device's last submission, after which the device vouches for every
