@@ -797,6 +797,7 @@ def main(argv: list[str]) -> int:
     for name in ("busy", "status", "verify"):
         sub.add_parser(name).add_argument("--json", action="store_true")
     sub.choices["verify"].add_argument("--record", action="store_true", help="remember the result for this boot (root)")
+    sub.choices["busy"].add_argument("--observer", action="store_true", help="do not count the asking connection")
     hp = sub.add_parser("hold")
     hs = hp.add_subparsers(dest="hcmd", required=True)
     ha = hs.add_parser("add")
@@ -819,8 +820,9 @@ def main(argv: list[str]) -> int:
     if a.cmd == "tick":
         print(tick(paths, now))
     elif a.cmd == "busy":
-        r = busy(paths, now, dict(load_json(paths.clock, {})))
-        print(json.dumps(r) if a.json else "\n".join(r) or "idle")
+        r = busy(paths, now, dict(load_json(paths.clock, {})), observer=a.observer)
+        if a.json or r:  # plain output: one reason a line, nothing when idle
+            print(json.dumps(r) if a.json else "\n".join(r))
     elif a.cmd == "status":
         s = status(paths, now)
         print(json.dumps(s, indent=1) if a.json else "\n".join(f"{k}: {v}" for k, v in s.items()))
