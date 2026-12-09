@@ -1238,7 +1238,7 @@ def test_a_daemon_started_with_stdin_closed_holds_dev_null_there(rt):
             line += chunk
     finally:
         os.close(r)
-    m = re.fullmatch(rb"ready (\d+)\n", line)
+    m = re.fullmatch(rb"ready (\d+) idle-exit 900 --idle-exit\n", line)
     assert m, (line, rt.log.read_text(errors="replace"))
     pid = int(m.group(1))
     assert descriptor_target(pid, 0) == "/dev/null"
@@ -1866,3 +1866,72 @@ def test_shutdown_stops_the_daemon_and_the_next_client_starts_another(rt):
     assert "exiting on the shutdown job" in rt.log.read_text()
     d = rt.client()
     assert d.measure([Math("x")])[0].ok and d.pid != first and d.started == [d.pid]
+
+
+# ----------------------------------------------------------------- the idle limit
+
+IDLE_VAR = "PALLADION_DAEMON_IDLE_EXIT"
+
+
+def started_by_client(rt, monkeypatch, value: str | None, *args: str) -> tuple[Client, str]:
+    """A daemon started as a scene's `run` starts one: by a client that finds none, here passing
+    no --idle-exit unless `args` does, with $PALLADION_DAEMON_IDLE_EXIT `value` (None: unset)."""
+    if value is None:
+        monkeypatch.delenv(IDLE_VAR, raising=False)
+    else:
+        monkeypatch.setenv(IDLE_VAR, value)
+    events: list[str] = []
+    c = Client(roots=rt.roots("idle"), daemon=DAEMON, socket=rt.socket, daemon_args=("--test-jobs", *args),
+               report=events.append).connect()
+    [line] = [e for e in events if "started palladiond pid" in e]
+    return c, line
+
+
+def test_the_idle_limit_is_the_machines_variable_when_no_flag_names_one(rt, monkeypatch):
+    """Started by the client `palladion.run` makes (`Runner.connect`, the daemon's default
+    arguments, its default socket in the runtime directory), the daemon's limit is the
+    variable's, and it is in force: unused, it ends itself. (A daemon's idle clock runs from its
+    start until a first job; on a loaded host a one-second daemon may end before the client's
+    handshake, and the client starts another, which says the same.)"""
+    from palladion.runner import Runner
+
+    monkeypatch.setenv(IDLE_VAR, "1")
+    monkeypatch.setenv("PALLADION_DAEMON", str(DAEMON))
+    monkeypatch.setenv("PALLADION_RUNTIME_DIR", str(rt.dir))
+    (rt.dir / "scene").mkdir()
+    runner = Runner(out=rt.dir / "scene" / "out", stem="scene", project=rt.dir / "scene")
+    c = runner.connect()
+    assert c.socket == rt.socket
+    lines = runner.report["client"]
+    assert lines and all(line.endswith(", idle exit 1 s (PALLADION_DAEMON_IDLE_EXIT)") for line in lines), lines
+    c.close()
+    pids = rt.daemon_pids()
+    assert pids
+    for pid in pids:
+        wait_dead(pid)
+        assert f"palladiond[{pid}]: exiting on the idle limit" in rt.log.read_text(errors="replace")
+
+
+@pytest.mark.parametrize("value, args, want", [
+    ("1", ("--idle-exit", "900"), ", idle exit 900 s (--idle-exit)"),  # the flag wins
+    ("0", (), ", idle exit never (PALLADION_DAEMON_IDLE_EXIT)"),
+    ("", (), ", idle exit 3600 s (default)"),  # empty is unset
+    (None, (), ", idle exit 3600 s (default)"),
+], ids=["flag", "never", "empty", "unset"])
+def test_the_start_line_names_the_limit_in_force_and_its_source(rt, monkeypatch, value, args, want):
+    c, line = started_by_client(rt, monkeypatch, value, *args)
+    assert line.endswith(want), line
+    c.stop()
+
+
+@pytest.mark.parametrize("value", ["5m", "-1", " 300", "1e3", "9999999999", "7" * 5000])
+def test_a_variable_that_is_not_whole_seconds_refuses_the_start(rt, monkeypatch, value):
+    """A mistyped limit must not leave the hour's default in force unnoticed; however long the
+    value, the error the client shows (the log's tail) names the variable."""
+    with pytest.raises(DaemonError) as e:
+        started_by_client(rt, monkeypatch, value)
+    shown = value if len(value) <= 40 else value[:40] + "..."
+    assert f"{IDLE_VAR}={shown} is not a whole number of seconds" in str(e.value), str(e.value)
+    assert not rt.daemon_pids()
+    # The build id is still read (a client asks it before it starts anything).
+    assert re.fullmatch(r"[0-9a-f]{64}", build_id_of(DAEMON))

@@ -399,17 +399,19 @@ int Client::start() {
     if (::unlink(socket_.c_str()) != 0 && errno != ENOENT)
       throw DaemonError("cannot remove the stale socket " + socket_.string() + ": " + errno_text(errno));
   }
-  const int pid = spawn(lock);
+  std::string limit;
+  const int pid = spawn(lock, limit);
   report((stale ? "found no daemon listening at " + socket_.string() + " (removed its stale socket); " : std::string()) +
          "started palladiond pid " + std::to_string(pid) + " (build " + build_id_.substr(0, 16) + ") at " +
-         socket_.string());
+         socket_.string() + limit);
   return try_connect(o_.hello_timeout);
 }
 
 // Starts `palladiond --detach` holding the start lock: the daemon keeps the locked descriptor
 // until its socket listens. Exit status 1 (it refused to bind, as for a runtime directory that
 // is not this user's and private) is reported with the daemon's own words, not retried.
-int Client::spawn(int lock_fd) {
+// `limit` gets the start line's tail naming the idle limit the ready line gives, with its source.
+int Client::spawn(int lock_fd, std::string& limit) {
   // Every descriptor the child uses sits above 0..2, so its redirection of those cannot
   // overwrite one; only the ready pipe's write end and the lock are inherited.
   int p[2];
@@ -484,7 +486,12 @@ int Client::spawn(int lock_fd) {
     line.append(buf, std::size_t(r));
   }
   std::smatch m;
-  if (!std::regex_match(line, m, std::regex("ready ([0-9]+)\n"))) throw DaemonError("palladiond's ready line is " + line);
+  if (!std::regex_match(line, m, std::regex("ready ([0-9]+)(?: idle-exit ([0-9]+) ([^ \n]+))?\n")))
+    throw DaemonError("palladiond's ready line is " + line);
+  if (m[2].matched) {
+    const std::string seconds = m[2];
+    limit = ", idle exit " + (seconds == "0" ? std::string("never") : seconds + " s") + " (" + m[3].str() + ")";
+  }
   return std::stoi(m[1]);
 }
 

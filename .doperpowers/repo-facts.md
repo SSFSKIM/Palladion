@@ -38,6 +38,15 @@ requirements and never relaxes a plan.
   - The guard is in every test labelled `gpu` and in the RHI battery. The shell and Python GPU
     programs (`run_gpu.sh`, `perf/tools/pdl/gpu_check.py`) do not carry it: on this Mac start
     them only under a load of 30, and stop them above 60.
+  - `PALLADION_DAEMON_IDLE_EXIT` is how long, in whole seconds, a `palladiond` that no client
+    uses lives before it ends itself (0 for never; 3600 when unset or empty). A machine sets it
+    so that an idle daemon holds its GPU memory for less time. The L4 sets 300. A daemon
+    started with `--idle-exit` (only tests pass it) ignores the variable. A value that is not
+    a whole number of seconds stops the daemon from starting, and the error names the
+    variable. A client's start line ("started palladiond pid …") ends with the limit in force
+    and where it came from. The variable reaches a daemon only through the environment of
+    whatever starts it. So a command run outside `tools/env`, which never reads this file,
+    gets the default.
 - Release `ctest` runs with `PALLADION_SELF_CHECK=1` (the test preset sets it; debug and
   sanitizer builds have it always): every snapshot is checked in full where it is produced,
   and every canonical encoding the frame key's plan writes is compared with the reflective

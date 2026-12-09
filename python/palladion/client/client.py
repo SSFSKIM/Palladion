@@ -119,6 +119,15 @@ def default_daemon() -> Path:
     return Path(env) if env else REPO / "build" / "release" / "bin" / "palladiond"
 
 
+def idle_limit(seconds: bytes | None, source: bytes | None) -> str:
+    """The start line's tail naming a daemon's idle limit and its source, from its ready line
+    (empty for a daemon whose ready line names none)."""
+    if seconds is None:
+        return ""
+    n = int(seconds)
+    return f", idle exit {'never' if n == 0 else f'{n} s'} ({source.decode(errors='replace')})"
+
+
 def build_id_of(daemon: Path) -> str:
     """The engine build id of a palladiond binary: BLAKE3-256 of its image, computed by
     the binary itself on every call, so it always names the bytes beside the client."""
@@ -471,18 +480,19 @@ class Client:
             stale = os.path.lexists(self.socket)
             if stale:
                 os.unlink(self.socket)
-            pid = self._spawn(lock)
+            pid, limit = self._spawn(lock)
             self.started.append(pid)
             found = f"found no daemon listening at {self.socket} (removed its stale socket); " if stale else ""
-            self.report(f"{found}started palladiond pid {pid} (build {self.build_id[:16]}) at {self.socket}")
+            self.report(f"{found}started palladiond pid {pid} (build {self.build_id[:16]}) at {self.socket}{limit}")
             return self._try_connect()
         finally:
             os.close(lock)
 
-    def _spawn(self, lock_fd: int) -> int:
+    def _spawn(self, lock_fd: int) -> tuple[int, str]:
         """Starts `palladiond --detach` holding the start lock: the child keeps the locked
         descriptor until its socket listens, so the lock passes to it and is released by
-        publication or by its death, not by this process giving up."""
+        publication or by its death, not by this process giving up. Returns the daemon's pid
+        and, for the start line, the idle limit its ready line names, with its source."""
         r, wfd = os.pipe()
         try:
             wfd = _above_stdio(wfd)
@@ -506,10 +516,10 @@ class Client:
                 if not chunk:
                     raise DaemonError(f"palladiond exited before it listened: {self._log_tail()}")
                 line += chunk
-            m = re.fullmatch(rb"ready (\d+)\n", line)
+            m = re.fullmatch(rb"ready (\d+)(?: idle-exit (\d+) (\S+))?\n", line)
             if not m:
                 raise DaemonError(f"palladiond's ready line is {line!r}")
-            return int(m.group(1))
+            return int(m.group(1)), idle_limit(m.group(2), m.group(3))
         finally:
             os.close(r)
             if wfd >= 0:
