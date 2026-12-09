@@ -65,7 +65,9 @@ TEST(Preset, UnderSharedEveryBackendResolvesTheSharedSourceVariant) {
     ASSERT_TRUE(r.add({"tier1.extra", "tile_only", kBackendMetal, kCapTileMemory}));
     std::string error;
     EXPECT_FALSE(resolvePreset(*builtinPreset("shared", r), r, device(Backend::Metal, true), &error));
-    EXPECT_NE(error.find("tier1.extra"), std::string::npos) << error;
+    EXPECT_NE(error.find("'tier1.extra'"), std::string::npos) << error;
+    EXPECT_NE(error.find("preset 'shared'"), std::string::npos) << error;
+    EXPECT_NE(error.find("registered for every backend"), std::string::npos) << error;
 }
 
 TEST(Preset, ResolutionTakesTheFirstSupportedVariant) {

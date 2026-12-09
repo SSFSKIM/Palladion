@@ -169,7 +169,8 @@ std::optional<ResolvedPreset> resolvePreset(const schema::PresetT& preset, const
     for (const std::string& pass : registry.passes()) {  // sorted
         auto it = lines.find(pass);
         if (it == lines.end())
-            return fail(error, "preset '%s' has no %s list for pass '%s'", name, backendName(backend), pass.c_str());
+            return fail(error, "preset '%s' has no %s list for pass '%s'%s", name, backendName(backend), pass.c_str(),
+                        preset.name == "shared" ? " (no variant of the pass is registered for every backend)" : "");
         const std::string* chosen = nullptr;
         for (const std::string& id : it->second->variants)
             if (VariantRegistry::supports(device, *registry.find(pass, id))) {
