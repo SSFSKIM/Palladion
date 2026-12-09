@@ -8,8 +8,8 @@
 // child's end (a Sequential group's last child; a Parallel group's child with the
 // latest preferred end, the first such in order), or later where a requirement
 // holds it, the gap being its hold. A group without children (an absent children
-// vector or an empty one, alike) ends at its start unless a requirement holds it
-// later, all its length a wait (below), not a hold. A child's preferred end is its
+// vector or an empty one, alike) ends at its start unless held later (the ranks
+// below weigh totals), all its length a wait, not a hold. A child's preferred end is its
 // preferred duration (a group's: its children's, summed for Sequential, the longest
 // for Parallel). Every time is at or after the scene start, every interval ends no
 // earlier than it starts, the root interval starts at the scene start, and a cue
@@ -40,7 +40,10 @@
 //     group ends with that sibling and the named child, if it can stretch, stretches
 //     to the group's end. These hold among the placements with the least total wait:
 //     a requirement tying a wait to a named child (its end to the child's end, say)
-//     can keep that child short and its group holding. A named limit: a Parallel's
+//     can keep that child short and its group holding. The ranks weigh totals: where
+//     several waits share the content before them, a wait or a hold earlier in the
+//     chain can lengthen to shorten them all (the SDK pins the end of every wait it
+//     writes, which keeps its own waits from doing so). A named limit: a Parallel's
 //     hold is measured from its named child, so the time a sibling plays past it is
 //     charged as hold, and where a nested Parallel charges one play twice, a hold in
 //     one group can still be bought with half as much dead hold in another; a
