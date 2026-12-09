@@ -112,8 +112,15 @@ def integer_interpolate(start: float, end: float, alpha: float) -> tuple[int, fl
 
 
 def bezier(points):
-    """The cubic (or lower) Bezier curve through `points` as a function of t."""
+    """The cubic (or lower) Bezier curve through `points` as a function of t. Points with
+    expressions are taken as a `Vector`: its arithmetic adds no node for a 0 or a 1, so
+    the curve at t = 0 and t = 1 is its end points' own objects, and a concrete read of
+    a point it gives keeps root I1's guard."""
     P = np.asarray(points)
+    if P.dtype == object:
+        from .values import Vector
+
+        P = P.view(Vector)
     degree = P.shape[0] - 1
     if degree == 0:
         return lambda t: np.ones_like(t) * P[0]
@@ -237,17 +244,10 @@ def bezier_remap(bezier_tuples, new_number_of_curves: int) -> np.ndarray:
 
 def is_closed(points) -> bool:
     start, end = points[0], points[-1]
-    if np.asarray(points).dtype == object:  # expressions: one object, or numbers by the rule below
-        from palladion.expr import Expr
+    if np.asarray(points).dtype == object:  # expressions: the same value by the rule below (C3 AD6)
+        from .values import same_value
 
-        for d in range(3):
-            a, b = start[d], end[d]
-            if isinstance(a, Expr) or isinstance(b, Expr):
-                if a is not b:
-                    return False
-            elif abs(b - a) > 1e-8 + 1e-5 * a:
-                return False
-        return True
+        return all(same_value(start[d], end[d], lambda a, b: abs(b - a) <= 1e-8 + 1e-5 * a) for d in range(3))
     tolerance = 1e-8 + 1e-5 * start
     if abs(end[0] - start[0]) > tolerance[0]:
         return False

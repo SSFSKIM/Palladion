@@ -127,7 +127,7 @@ def affine_vector(L: np.ndarray, v, about):
         for j in range(3):
             lij = fold(L[i, j])
             if is_expr(lij) or lij != 0:
-                acc = add(acc, d[j] if not is_expr(lij) and lij == 1 else lij * d[j])
+                acc = add(acc, mul(lij, d[j]))
         out.append(add(acc, about[i]))
     return out
 

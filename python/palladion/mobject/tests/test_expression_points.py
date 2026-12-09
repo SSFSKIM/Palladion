@@ -15,12 +15,12 @@ import pytest
 
 from palladion import expr as X
 from palladion import timeline as TL
-from palladion.core import ExprPath
+from palladion.core import ExprPath, Flex
 from palladion.core import Path as CorePath
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp as Op
-from palladion.mobject import ValueTracker, Vector, VGroup, VMobject, point
+from palladion.mobject import CurvesAsSubmobjects, ValueTracker, Vector, VGroup, VMobject, point
 from palladion.theme import DL, DOWN, DR, LEFT, ORIGIN, OUT, RIGHT, UL, UP, UR
 
 V = fb.PathVerb
@@ -167,7 +167,7 @@ def test_points_equal_only_at_some_instants_leave_the_path_open_and_split() -> N
     q.add_cubic_bezier_curve(ORIGIN, UP, point([R, 1, 0]), point([R, 0, 0]))
     q.add_cubic_bezier_curve(point([R, 0, 0]), RIGHT, RIGHT, point([R * 2, 0, 0]))  # the same Expr: continues
     q.add_cubic_bezier_curve(point([R * 2, 0.0, 0]), DOWN, DOWN, ORIGIN)  # an equal Expr is the same object
-    q.add_cubic_bezier_curve(point([R * 1.0 + R, 0.0, 0]), DOWN, DOWN, ORIGIN)  # another Expr: a new subpath
+    q.add_cubic_bezier_curve(point([R - abs(R), 0.0, 0]), DOWN, DOWN, ORIGIN)  # 0 only while R >= 0: a new subpath
     assert list(q.node.verbs) == [V.MoveTo, V.CubicTo, V.CubicTo, V.CubicTo, V.Close, V.MoveTo, V.CubicTo]
     assert len(q.get_subpaths()) == 2
 
@@ -326,3 +326,133 @@ def test_a_circle_of_a_tweened_trackers_radius_builds_and_evaluates(pld_ir) -> N
     moving, at_1, at_2 = keys(make(None), "moving"), keys(make(1.0), "at1"), keys(make(2.0), "at2")
     assert moving[0] == at_1[0] and moving[-1] == at_2[-1]
     assert len(set(moving)) > 20
+
+
+# -- review findings (af9de5dc..7d0726c8), each as it was met ---------------------------------
+
+def test_the_structure_is_decided_without_moving_a_point() -> None:
+    # Manim considers these ends equal (within 1e-5 of 1e6), so the path closes; an
+    # expression map keeps the decision and leaves every coordinate where it was.
+    p = VMobject(expression_points=True).set_points_as_corners([(1e6, 0, 0), (1000001, 2, 0), (1000005, 0, 0)])
+    assert list(p.node.verbs)[-1] == V.Close
+    p.stretch(R, 1, about_point=ORIGIN)
+    assert list(p.node.verbs)[-1] == V.Close
+    assert p.points[-1][0] == 1000005.0 and p.points[0][0] == 1e6
+    # a circle scaled by an expression: its seam differs by 1e-16 times the radius
+    c = circle(R)
+    assert list(c.node.verbs)[-1] == V.Close and c.points[-1][1] is not c.points[0][1]
+
+
+def test_an_expression_map_about_the_origin_leaves_no_zero_product_in_the_translation() -> None:
+    p = VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT]).scale(ValueTracker(2.0).value,
+                                                                                    about_point=ORIGIN)
+    assert tuple(p.node.translation) == (0.0, 0.0, 0.0)
+    assert float(p.get_start()[0]) == 0.0
+
+
+def test_a_refused_append_leaves_the_path_as_it_was() -> None:
+    captured = ValueTracker(1.0).node.read("value", 0, captured=True)
+    p = VMobject(expression_points=True).start_new_path(RIGHT)
+    with pytest.raises(TypeError, match="captured"):
+        p.add_points_as_corners([(captured, 0, 0)])
+    assert np.array_equal(p.points, [RIGHT]) and p.has_new_path_started()
+
+
+def test_a_refused_appended_path_leaves_the_path_as_it_was() -> None:
+    q = VMobject().start_new_path(RIGHT)
+    with pytest.raises(TypeError, match="expression_points=True"):
+        q.append_vectorized_mobject(circle(R))
+    assert np.array_equal(q.points, [RIGHT])
+
+
+def test_a_layout_items_points_are_admitted_and_keep_their_structure() -> None:
+    p = circle(1.0)
+    Flex(p.node)  # an item of a layout container: its node keeps its offset from the slot
+    assert p._in_layout()
+    with pytest.raises(TypeError, match="captured"):
+        p.stretch(ValueTracker(2.0).node.read("value", 0, captured=True), 0, about_point=ORIGIN)
+    p.scale(ValueTracker(2.0).value, about_point=ORIGIN)
+    assert list(p.node.verbs)[-1] == V.Close
+
+
+def test_the_center_of_mass_reduces_to_an_expression() -> None:
+    c = circle(R).shift(point([R, 0, 0]))
+    for r in (0.5, 2.0):
+        ref = circle(r, expression_points=False).shift(RIGHT * r)
+        assert np.allclose(at(c.get_center_of_mass(), radius(r)), ref.get_center_of_mass())
+
+
+def test_an_extremum_of_given_points_reduces_to_an_expression() -> None:
+    c = circle(R).shift(point([R, 0, 0]))
+    for r in (0.5, 2.0):
+        ref = circle(r, expression_points=False).shift(RIGHT * r)
+        for key in (-1, 0, 1):
+            assert ev(c.get_extremum_along_dim(c.points, 0, key), radius(r)) == pytest.approx(
+                ref.get_extremum_along_dim(ref.points, 0, key))
+
+
+def bent(*, exprs: bool) -> VMobject:
+    """A path from the origin to RIGHT through a point off the plane."""
+    return VMobject(expression_points=exprs).set_points_as_corners([ORIGIN, (0.5, 0, 1), RIGHT])
+
+
+def test_put_start_and_end_on_takes_an_expression_in_a_plain_tuple() -> None:
+    p = VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT]).put_start_and_end_on((0, 0, 0),
+                                                                                                    (R, 1, 0))
+    for r in (0.5, 2.0):
+        ref = VMobject().set_points_as_corners([ORIGIN, RIGHT]).put_start_and_end_on(ORIGIN, (r, 1, 0))
+        assert np.allclose(at(p.points, radius(r)), ref.points)
+
+
+def test_put_start_and_end_on_with_numbers_in_an_object_array_turns_in_3d() -> None:
+    q = bent(exprs=True).put_start_and_end_on(np.array([0, 0, 0], dtype=object), np.array([0, 0, 1], dtype=object))
+    assert np.allclose(np.asarray(q.points, dtype=float), bent(exprs=False).put_start_and_end_on(ORIGIN, OUT).points)
+
+
+def test_put_start_and_end_on_scales_the_interior_depth() -> None:
+    p = bent(exprs=True).put_start_and_end_on(ORIGIN, point([R, 0, 0]))
+    for r in (0.5, 2.0):
+        assert np.allclose(at(p.points, radius(r)), bent(exprs=False).put_start_and_end_on(ORIGIN, (r, 0, 0)).points)
+
+
+def test_put_start_and_end_on_two_ends_at_one_symbolic_height_are_level() -> None:
+    line = VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT])
+    s = line.put_start_and_end_on(point([0, 0, R]), point([1, 0, R]))
+    for r in (0.5, 2.0):
+        ref = VMobject().set_points_as_corners([ORIGIN, RIGHT]).put_start_and_end_on((0, 0, r), (1, 0, r))
+        assert np.allclose(at(s.points, radius(r)), ref.points)
+
+
+def test_curves_as_submobjects_of_an_expression_path_are_expression_paths() -> None:
+    parts = CurvesAsSubmobjects(circle(R))
+    assert len(parts.submobjects) == 8 and all(isinstance(m.node, ExprPath) for m in parts.submobjects)
+
+
+def test_a_curve_function_keeps_its_end_points_objects() -> None:
+    c = circle(R)
+    p0, p1 = c.get_nth_curve_function(0)(0), c.get_nth_curve_function(0)(1)
+
+    def same(p, q) -> bool:  # one object per expression component, equal numbers otherwise
+        return all((a is b) if isinstance(b, X.Expr) else (not isinstance(a, X.Expr) and a == b)
+                   for a, b in zip(p, q, strict=True))
+
+    assert isinstance(p0, Vector) and same(p0, c.points[0]) and same(p1, c.points[3])
+    assert any(isinstance(v, X.Expr) for v in list(p0) + list(p1))
+
+
+def test_point_comparisons_take_sequences_of_expressions() -> None:
+    p = VMobject(expression_points=True)
+    assert p.consider_points_equals([R, 0, 0], (R, 0.0, 0)) and not p.consider_points_equals([R, 0, 0], [abs(R), 0, 0])
+    assert p.consider_points_equals_2d([R, 1, 5], (R, 1, 0))
+    rows = [[0, 0, 0], [R, 1, 0], [R, 2, 0], [R, 0, 0], [R, 0, 0], [1, 1, 0], [1, 2, 0], [0, 0, 0]]
+    assert len(p.get_subpaths_from_points(rows)) == 1
+
+
+def test_a_deep_scale_factor_is_formatted_only_on_refusal_and_bounded() -> None:
+    e = R
+    for _ in range(3000):  # deeper than Python's recursion limit as a tree
+        e = e * 1.0001 + 0.5
+    VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, UP]).scale(e, about_point=ORIGIN)
+    with pytest.raises(TypeError, match="expression_points=True") as refused:
+        square().scale(e)
+    assert len(str(refused.value)) < 1500

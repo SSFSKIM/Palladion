@@ -26,9 +26,10 @@ I1's guard. Its points take live reads only: a captured read is a clip's.
 The node's verbs and 2D points are written from the control points on every edit: a
 move to each subpath's start, a cubic per curve, and a close where a subpath ends
 where it began, as Cairo is told. The structure is a resource fixed at build, so it is
-decided without evaluating an expression: two points are the same where each
-component is two numbers equal as Manim considers them, or one expression object
-(equal expressions are one object). Reading `points` gives the array (an object
+decided without evaluating an expression, and without moving a point: two points are
+the same where each component is one expression object (equal expressions are one
+object), or two numbers, or two polynomials in the same leaves, whose numbers
+(coefficients) are equal as Manim considers them (`values.same_value`). Reading `points` gives the array (an object
 `Vector` on an expression path); assigning it is a Manim idiom (`MANIM_IDIOM`, compat/).
 
 **How a class declares itself (Z4).** A shape class subclasses `VMobject`, passes its
@@ -60,7 +61,7 @@ from .handle import Mobject
 from .membership import member_read, owner_of, scene_affine, to_scene
 from .placement import _EXPRESSION_PATH, _stack
 from .vector import VectorFamily
-from .values import Vector, as_point, fold, is_expr, pack, point, split_constant, static
+from .values import Vector, as_point, fold, is_expr, pack, point, same_value, split_constant, static
 
 V = fb.PathVerb
 _NONE3 = (None, None, None)
@@ -78,17 +79,15 @@ def _equal_2d(p0: np.ndarray, p1: np.ndarray, atol: float) -> np.ndarray:
 
 
 def _same(p0, p1, dims: int, atol: float, rtol: float = 1.0e-5) -> bool:
-    """Whether two points are one for the path's structure, decided without evaluating:
-    each of the first `dims` components is two numbers equal as Manim considers them
-    (`|a - b| <= atol + rtol |b|`), or one expression object."""
-    for d in range(dims):
-        a, b = fold(p0[d]), fold(p1[d])
-        if isinstance(a, Expr) or isinstance(b, Expr):
-            if a is not b:
-                return False
-        elif abs(a - b) > atol + rtol * abs(b):
-            return False
-    return True
+    """Whether two points are one for the path's structure, decided without evaluating
+    and without moving either: each of the first `dims` components is the same value by
+    `same_value`, numbers (and a polynomial's coefficients) equal as Manim considers
+    them, `|a - b| <= atol + rtol |b|`. So a circle scaled by an expression still ends
+    where it starts (its seam differs by 1e-16 times the radius)."""
+    def close(a: float, b: float) -> bool:
+        return abs(a - b) <= atol + rtol * abs(b)
+
+    return all(same_value(p0[d], p1[d], close) for d in range(dims))
 
 
 def _objects(p) -> bool:
@@ -418,28 +417,6 @@ class VMobject(VectorFamily, Mobject):
         return (np.array([v for vs in verbs for v in vs], dtype=np.uint8),
                 np.concatenate(out).reshape(-1) if out else np.zeros(0, dtype=P.dtype))
 
-    def _snapped(self, P: np.ndarray) -> np.ndarray:
-        """`P` with each pair of numbers that decides the structure (a curve's end and the
-        next curve's start, a subpath's end and its start) made exactly equal where Manim
-        considers them equal, so an expression map takes them to one expression object
-        and the structure survives it (Manim's arc ends where it starts only to 1e-16)."""
-        P = P.copy()
-        tol = self.tolerance_for_point_equality
-
-        def snap(i: int, j: int) -> None:
-            for d in range(3):
-                a, b = P[i, d], P[j, d]
-                if not isinstance(a, Expr) and not isinstance(b, Expr) and abs(a - b) <= tol + 1.0e-5 * abs(b):
-                    P[j, d] = a
-
-        spans, closes = self._structure(P)
-        for (i1, i2), closed in zip(spans, closes, strict=True):
-            for i in range(i1 + 4, i2, 4):
-                snap(i - 1, i)
-            if closed:
-                snap(i1, i2 - 1)
-        return P
-
     # -- the primitives of placement ---------------------------------------------------
     def _carries(self) -> bool:
         return len(self._points) > 0
@@ -488,8 +465,8 @@ class VMobject(VectorFamily, Mobject):
                     self._refuse_constant(v)
         if self._in_layout() and L is not None:
             self._fold_linear()
-            # about the shape's own origin
-            self._pts = map_rows(self._pts, L) if objects else func(self._pts.astype(float))
+            # about the shape's own origin, admitted as any points are (a captured read is refused)
+            self._pts = self._admit(map_rows(self._pts, L)) if objects else func(self._pts.astype(float))
             self.node.translation = tuple(affine_vector(L, list(self.node.translation), about))
             self._lower_to_node()
             return
@@ -497,8 +474,7 @@ class VMobject(VectorFamily, Mobject):
         if objects and L is not None:
             # An expression path: its points by object arithmetic, the about-point and the
             # translation through the translation (whose constant part folds into the points).
-            P = self._snapped(self._pts) if L.dtype == object else self._pts
-            self._points = map_rows(P, L)
+            self._points = map_rows(self._pts, L)
             self._move_translation(affine_vector(L, [0.0 if c is None else c for c in self._T], about))
             return
         if about.dtype != object and self._T == _NONE3:
@@ -642,14 +618,18 @@ class VMobject(VectorFamily, Mobject):
         end_corners = points
         if objects:  # Manim's interpolation, keeping the corners' expression objects
             start_corners, end_corners = start_corners.view(Vector), np.asarray(end_corners).view(Vector)
-        if self.has_new_path_started():
-            self._points = self._points[:-1]
         new_points = np.empty((4 * start_corners.shape[0], 3), dtype=object if objects else float)
         new_points[::4] = start_corners
         new_points[3::4] = end_corners
         for i, t in enumerate(np.linspace(0, 1, 4)):
             new_points[i::4] = mm.interpolate(start_corners, end_corners, t)
-        return self._append_points(new_points)
+        # Manim drops a new path's lone start first; here the whole result is admitted at
+        # once, so a refused corner leaves the path as it was.
+        return self._set_points(np.concatenate([np.asarray(self._started()), np.asarray(new_points)]))
+
+    def _started(self) -> np.ndarray:
+        """The points without a new path's lone start (which the next curve repeats)."""
+        return self._points[:-1] if self.has_new_path_started() else self._points
 
     def set_points_as_corners(self, points) -> VMobject:
         points = self._local_array(points)
@@ -685,12 +665,12 @@ class VMobject(VectorFamily, Mobject):
     def append_vectorized_mobject(self, vectorized_mobject: VMobject) -> None:
         if vectorized_mobject._T != self._T:
             raise TypeError("append_vectorized_mobject: the two paths are placed by different expressions")
-        if self.has_new_path_started():
-            self._points = self._points[:-1]
         if owner_of(self) is None and owner_of(vectorized_mobject) is None:
-            self._append_points(vectorized_mobject._points)
+            new = vectorized_mobject._points
         else:  # the other path where it is drawn, in this one's coordinates
-            self._append_points(self._local_array(vectorized_mobject.points))
+            new = self._local_array(vectorized_mobject.points)
+        # admitted whole, so a refused path leaves this one as it was
+        self._set_points(np.concatenate([np.asarray(self._started()), np.asarray(new)]))
 
     def _scale_handles_own(self, factor: float) -> None:
         if len(self._points) < 4:
@@ -702,11 +682,13 @@ class VMobject(VectorFamily, Mobject):
     def consider_points_equals(self, p0, p1) -> bool:
         """Manim's; for points with expressions, the structure's rule (`_same`): equal
         numbers or one expression object per component, never an evaluation."""
+        p0, p1 = np.asarray(p0), np.asarray(p1)
         if _objects(p0) or _objects(p1):
             return _same(p0, p1, 3, self.tolerance_for_point_equality)
         return np.allclose(p0, p1, atol=self.tolerance_for_point_equality)
 
     def consider_points_equals_2d(self, p0, p1) -> bool:
+        p0, p1 = np.asarray(p0), np.asarray(p1)
         if _objects(p0) or _objects(p1):
             return _same(p0, p1, 2, self.tolerance_for_point_equality)
         rtol = 1.0e-5
