@@ -44,6 +44,23 @@ class ArrowTip(VMobject):
     def length(self) -> float:
         return float(np.linalg.norm(self.vector))
 
+    # The OpenGL renderer's `OpenGLArrowTip` names these reads as methods
+    # (`manim/mobject/opengl/opengl_geometry.py`); one renderer here, so both forms read.
+    def get_base(self) -> np.ndarray:
+        return self.base
+
+    def get_tip_point(self) -> np.ndarray:
+        return self.tip_point
+
+    def get_vector(self) -> np.ndarray:
+        return self.vector
+
+    def get_angle(self) -> float:
+        return self.tip_angle
+
+    def get_length(self) -> float:
+        return self.length
+
 
 class StealthTip(ArrowTip):
     """A pointed tip with a notched base, after TikZ's stealth."""

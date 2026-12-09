@@ -7,8 +7,8 @@ both ends by `buff` by proportion of its curves; an `Arrow` adds a tip whose len
 at most a quarter of the line's and narrows its stroke on short arrows.
 
 Generated pieces are keyed from the parent's key (Z4): an arrow's tips `"tip"` and
-`"start_tip"` (`arc.py`), an angle's dot `"dot"`. `DashedLine` lands with the dash
-property (V4's second milestone).
+`"start_tip"` (`arc.py`), an angle's dot `"dot"`. `DashedLine` is drawn dashed by the
+engine (`dashed.py`).
 """
 
 from __future__ import annotations
@@ -17,11 +17,12 @@ import numpy as np
 
 from palladion.mobject import Mobject, VGroup, VMobject
 from palladion.theme.colors import WHITE
-from palladion.theme.constants import (DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, DEGREES, LARGE_BUFF, LEFT,
-                                       MED_SMALL_BUFF, ORIGIN, RIGHT, UP)
+from palladion.theme.constants import (DEFAULT_DASH_LENGTH, DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, DEGREES, LARGE_BUFF,
+                                       LEFT, MED_SMALL_BUFF, ORIGIN, RIGHT, UP)
 
 from ._space import angle_of_vector, line_intersection, normalize
 from .arc import Arc, ArcBetweenPoints, Dot, TipableVMobject
+from .dashed import _Dashed
 from .tips import ArrowTriangleFilledTip
 
 
@@ -119,6 +120,48 @@ class Line(TipableVMobject):
     def set_length(self, length: float):
         scale_factor = length / self.get_length()
         return self.scale(scale_factor)
+
+
+class DashedLine(_Dashed, Line):
+    """A line drawn in dashes of about `dash_length`, `dashed_ratio` of it dashed: Manim's
+    count, `max(2, ceil(length / dash_length · dashed_ratio))`, taken when it is built.
+    The engine draws the dashes (`dashed.py`); the reads Manim answers from its first
+    and last submobject (a dash, or a tip added later) are Manim's."""
+
+    def __init__(self, *args, dash_length: float = DEFAULT_DASH_LENGTH, dashed_ratio: float = 0.5,
+                 **kwargs) -> None:
+        self.dash_length = dash_length
+        self.dashed_ratio = dashed_ratio
+        super().__init__(*args, **kwargs)
+        self._set_dash(self._calculate_num_dashes(), dashed_ratio, 0.0, True)
+
+    def _calculate_num_dashes(self) -> int:
+        return max(2, int(np.ceil((self.get_length() / self.dash_length) * self.dashed_ratio)))
+
+    def _first_and_last(self) -> tuple[np.ndarray | None, object]:
+        """Manim's first and last submobject: its first dash, and its last tip or dash."""
+        pieces = self.get_dash_pieces() if self.node.dash is not None else []
+        first = pieces[0] if pieces else None
+        last = self.submobjects[-1] if self.submobjects else (pieces[-1] if pieces else None)
+        return first, last
+
+    def get_start(self):
+        first, _ = self._first_and_last()
+        return super().get_start() if first is None else first[0]
+
+    def get_end(self):
+        _, last = self._first_and_last()
+        if last is None:
+            return super().get_end()
+        return last.get_end() if isinstance(last, Mobject) else last[-1]
+
+    def get_first_handle(self) -> np.ndarray:
+        first, _ = self._first_and_last()
+        return first[1]
+
+    def get_last_handle(self) -> np.ndarray:
+        _, last = self._first_and_last()
+        return last.points[2] if isinstance(last, Mobject) else last[2]
 
 
 class TangentLine(Line):
@@ -321,4 +364,4 @@ class RightAngle(Angle):
         super().__init__(line1, line2, radius=length, elbow=True, **kwargs)
 
 
-__all__ = ["Line", "TangentLine", "Elbow", "Arrow", "Vector", "DoubleArrow", "Angle", "RightAngle"]
+__all__ = ["Line", "DashedLine", "TangentLine", "Elbow", "Arrow", "Vector", "DoubleArrow", "Angle", "RightAngle"]

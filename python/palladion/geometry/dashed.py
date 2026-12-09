@@ -1,0 +1,172 @@
+"""Dashed paths: `DashedVMobject` (C3 V4; AD4, AD8).
+
+The engine draws the dashes (C3 AD8, `cpp/curve/dash.h`): a dashed shape is one path
+node holding the undashed path's control points and Manim's dash parameters, its count,
+ratio and equal lengths as the node's `dash` and its offset, in periods, as the node's
+animatable `dash_offset`. So the dashes follow the path wherever the timeline moves it,
+and with equal lengths they are placed by exact arc length, where Manim estimates the
+length of each curve from ten chords (at most about 1e-4 units apart on curves; equal on
+straight paths).
+
+`manim_dash_pieces` is Manim's own placement, ported from `DashedVMobject.__init__` in
+`manim/mobject/types/vectorized_mobject.py` of Manim CE 0.20.1 (MIT; licences in this
+directory, NOTICE.md): the control points of each dash as Manim makes them. The reads
+Manim answers from its dash submobjects (`DashedLine.get_start`, its handles) use it, and
+the goldens compare it with Manim's dashes; the drawing is the engine's.
+
+Differences, named: a base edit that is not a similarity (a stretch) of a shape dashed
+by equal lengths places equal lengths on the edited path, where Manim stretches the
+dashes it placed (by proportion of curves, `equal_lengths=False`, the two agree). Manim's
+dashed shape has no points of its own and holds each dash as
+a submobject; here the shape holds the undashed path and has no dash submobjects, so
+`len()`, indexing and placement reads see the path (on a curve the box of the dashes and
+of the path can differ by what the voids leave out).
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from palladion.core import Dash
+from palladion.mobject import VMobject
+from palladion.mobject import manim_math as mm
+from palladion.mobject.values import constant
+from palladion.theme.colors import WHITE
+
+
+def _partial(points: np.ndarray, a: float, b: float) -> np.ndarray:
+    """Manim's `pointwise_become_partial` on an array of cubic control points."""
+    if a <= 0 and b >= 1:
+        return points.copy()
+    num_curves = len(points) // 4
+    if num_curves == 0:
+        return np.zeros((0, 3))
+    lower_index, lower_residue = mm.integer_interpolate(0, num_curves, a)
+    upper_index, upper_residue = mm.integer_interpolate(0, num_curves, b)
+    if lower_index == upper_index:
+        return mm.partial_bezier_points(points[4 * lower_index:4 * (lower_index + 1)], lower_residue, upper_residue)
+    out = np.empty((4 * (upper_index - lower_index + 1), 3))
+    out[:4] = mm.partial_bezier_points(points[4 * lower_index:4 * (lower_index + 1)], lower_residue, 1)
+    out[4:-4] = points[4 * (lower_index + 1):4 * upper_index]
+    out[-4:] = mm.partial_bezier_points(points[4 * upper_index:4 * (upper_index + 1)], 0, upper_residue)
+    return out
+
+
+def _closed(points: np.ndarray) -> bool:
+    return bool(np.allclose(points[0], points[-1], atol=VMobject.tolerance_for_point_equality))
+
+
+def _subcurve(points: np.ndarray, a: float, b: float) -> np.ndarray:
+    """Manim's `get_subcurve`: across a closed path's start, the two parts appended."""
+    if _closed(points) and a > b:
+        return np.concatenate([_partial(points, a, 1), _partial(points, 0, b)])
+    return _partial(points, a, b)
+
+
+def _curve_length_pieces(curve: np.ndarray) -> np.ndarray:
+    """Manim's `get_nth_curve_length_pieces`: ten chords of the curve."""
+    f = mm.bezier(curve)
+    sampled = np.array([f(a) for a in np.linspace(0, 1, 10)])
+    return np.linalg.norm(sampled[1:] - sampled[:-1], axis=1)
+
+
+def manim_dash_spans(points: np.ndarray, num_dashes: int, dashed_ratio: float, dash_offset: float = 0
+                     ) -> tuple[list[float], list[float]]:
+    """Where Manim's dashes start and end, as proportions of the path."""
+    r, n = dashed_ratio, num_dashes
+    if n <= 0:
+        return [], []
+    closed = _closed(points)
+    dash_len = r / n
+    if closed:
+        void_len = (1 - r) / n
+    else:
+        void_len = 1 - r if n == 1 else (1 - r) / (n - 1)
+    period = dash_len + void_len
+    phase_shift = (dash_offset % 1) * period
+    pattern_len = 1 if closed else 1 + void_len
+    dash_starts = [(i * period + phase_shift) % pattern_len for i in range(n)]
+    dash_ends = [(i * period + dash_len + phase_shift) % pattern_len for i in range(n)]
+    if not closed:
+        if dash_ends[-1] > 1 and dash_starts[-1] > 1:
+            dash_ends.pop()
+            dash_starts.pop()
+        elif dash_ends[-1] < dash_len:  # the last dash would wrap past the end
+            if dash_starts[-1] < 1:
+                dash_starts.append(0)
+                dash_ends.append(dash_ends[-1])
+                dash_ends[-2] = 1
+            else:
+                dash_starts[-1] = 0
+        elif dash_starts[-1] > 1 - dash_len:
+            dash_ends[-1] = 1
+    return dash_starts, dash_ends
+
+
+def manim_dash_pieces(points: np.ndarray, num_dashes: int, dashed_ratio: float, dash_offset: float = 0,
+                      equal_lengths: bool = True) -> list[np.ndarray]:
+    """The control points of each of Manim's dashes of the path `points`."""
+    points = np.asarray(points, dtype=float).reshape(-1, 3)
+    if len(points) < 4:
+        return []
+    dash_starts, dash_ends = manim_dash_spans(points, num_dashes, dashed_ratio, dash_offset)
+    if not equal_lengths:
+        return [_subcurve(points, a, b) for a, b in zip(dash_starts, dash_ends, strict=True)]
+    norms = np.array(0)
+    for k in range(len(points) // 4):
+        norms = np.append(norms, _curve_length_pieces(points[4 * k:4 * (k + 1)]))
+    length_vals = np.cumsum(norms)
+    ref_points = np.linspace(0, 1, length_vals.size)
+    curve_length = length_vals[-1]
+    return [_subcurve(points, np.interp(a * curve_length, length_vals, ref_points),
+                      np.interp(b * curve_length, length_vals, ref_points))
+            for a, b in zip(dash_starts, dash_ends, strict=True)]
+
+
+class _Dashed:
+    """What a path drawn dashed shares: its dash set on its node, and Manim's dashes read."""
+
+    def _set_dash(self, num_dashes: int, dashed_ratio: float, dash_offset: float, equal_lengths: bool) -> None:
+        self.node.dash = Dash(count=max(0, int(num_dashes)), ratio=float(dashed_ratio),
+                              equal_lengths=bool(equal_lengths))
+        self.node.dash_offset = dash_offset
+
+    def _manim_dash_pieces(self) -> list[np.ndarray]:
+        """Manim's dashes of this path where it stands now, in its own frame (the
+        translation an expression gives is not applied)."""
+        dash = self.node.dash
+        offset = constant(self.node.dash_offset, "a dash read")
+        return manim_dash_pieces(self._points, dash.count, dash.ratio, offset, dash.equal_lengths)
+
+    def get_dash_pieces(self) -> list[np.ndarray]:
+        """The control points of each dash Manim would hold, in scene coordinates."""
+        return [np.array([self._world_point(p) for p in piece]) for piece in self._manim_dash_pieces()]
+
+
+class DashedVMobject(_Dashed, VMobject):
+    """`vmobject`'s path drawn in `num_dashes` dashes, `dashed_ratio` of it dashed; its
+    tips, if it has any, are kept whole and keyed `child_key("tip")` and `"start_tip"`."""
+
+    def __init__(self, vmobject, num_dashes: int = 15, dashed_ratio: float = 0.5, dash_offset: float = 0,
+                 color=WHITE, equal_lengths: bool = True, **kwargs) -> None:
+        self.dashed_ratio = dashed_ratio
+        self.num_dashes = num_dashes
+        super().__init__(color=color, **kwargs)
+        base = vmobject.copy()
+        tips = []
+        if hasattr(base, "pop_tips"):
+            has_end, has_start = base.has_tip(), base.has_start_tip()
+            popped = list(base.pop_tips().submobjects)
+            roles = (["tip"] if has_end else []) + (["start_tip"] if has_start else [])
+            tips = list(zip(roles, popped, strict=True))
+        self._set_points(base._points)
+        self._T = base._T
+        self._set_dash(num_dashes, dashed_ratio, dash_offset, equal_lengths)
+        self.match_style(vmobject, family=False)
+        for role, tip in tips:
+            if tip.key is None and self.key is not None:
+                tip.node.key = self.child_key(role)
+            self.add(tip)
+
+
+__all__ = ["DashedVMobject"]
