@@ -140,6 +140,7 @@ class MoveAlongPath(ManimAnimation):
                 raise NotImplementedError(f"{WALKS_WHOLE_PATH} (its {prop} when the move starts is not {whole})")
         shapers = [w for w in compiler.writers(node, "geometry") if w is not self]
         shapers += [it for it in compiler.items if isinstance(it, Animation) and it is not self
+                    and not getattr(it, "animations", None)  # a group's replaces() are its members'
                     and any(getattr(src, "node", None) is node for _, src in it.replaces())]
         for w in shapers:
             if not compiler.before(self, w):

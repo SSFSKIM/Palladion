@@ -107,9 +107,16 @@ class ShowPartial(_Prepared):
 
 
 def _check_whole(anim, compiler) -> None:
-    """Refuses a reveal of a path whose visible range is not provably [0, 1] when the
-    reveal starts, or that another animation changes beside it: Manim reveals the part
-    of the path as it stands then, and here the part of the whole path."""
+    """Refuses a reveal of a path whose visible range an earlier animation left short of
+    all of it, or that another animation changes beside it: Manim reveals the part of
+    the path as it stands when the reveal starts, and here the part of the whole path.
+
+    What the author set is not refused: a forward reveal moves the end of the range and
+    leaves a start the author set where it is. So an end is checked only where something
+    before the reveal wrote it, and it covers the path where its value is known to reach
+    past its side (`trim_start <= 0`, `trim_end >= 1`: Manim's `pointwise_become_partial`
+    and the engine's trim both give the whole path there, as a lagged reveal whose rate
+    function overshoots leaves it)."""
     what = type(anim).__name__
     seen = set()
     for _, made in anim._ready():
@@ -118,20 +125,25 @@ def _check_whole(anim, compiler) -> None:
             if id(node) in seen or c.prop not in ("trim_start", "trim_end"):
                 continue
             seen.add(id(node))
-            for prop, whole in (("trim_start", 0.0), ("trim_end", 1.0)):
-                beside = [w for w in compiler.writers(node, prop)
-                          if w is not anim and not compiler.before(w, anim) and not compiler.before(anim, w)]
-                held = compiler.held(node, prop, at=anim)
-                if beside or held != (whole,):
-                    why = (f"{type(beside[0]).__name__} changes its {prop} beside it" if beside else
-                           f"its {prop} when it starts is {'not known at compile' if held is None else held[0]}, "
-                           f"not {whole}")
-                    raise NotImplementedError(
-                        f"{what} at {anim.site[0]}:{anim.site[1]} reveals {node.type_name} {node.key or ''}".rstrip()
-                        + f" whose visible range is not all of it ({why}): Manim reveals the part of the path as it "
-                        "stands when the reveal starts, and here the reveal is of the whole path. Make it whole "
-                        "first (an animation that ends with trim_start 0 and trim_end 1, such as a Create played "
-                        "to its end), or reveal a copy of it, the part as its own path")
+            for prop, covers in (("trim_start", lambda v: v <= 0.0), ("trim_end", lambda v: v >= 1.0)):
+                writers = [w for w in compiler.writers(node, prop) if w is not anim]
+                beside = [w for w in writers if not compiler.before(w, anim) and not compiler.before(anim, w)]
+                if beside:
+                    why = f"{type(beside[0]).__name__} changes its {prop} beside it"
+                elif any(compiler.before(w, anim) for w in writers):
+                    held = compiler.held(node, prop, at=anim)
+                    if held is not None and covers(held[0]):
+                        continue
+                    why = (f"its {prop} when it starts is "
+                           f"{'not known at compile' if held is None else f'{held[0]:g}'}, left by an animation "
+                           "before it")
+                else:
+                    continue  # the author's value
+                raise NotImplementedError(
+                    f"{what} at {anim.site[0]}:{anim.site[1]} reveals {node.type_name} {node.key or ''}".rstrip()
+                    + f" whose visible range is not all of it ({why}): Manim reveals the part of the path as it "
+                    "stands when the reveal starts, and here the reveal is of the whole path. Reveal a fresh path, "
+                    "or a copy of this one taken before the earlier animation (`path.copy()`), whose range is whole")
 
 
 class Create(ShowPartial):
@@ -168,12 +180,20 @@ class Uncreate(Create):
 # -- stroke, then fill --------------------------------------------------------------------
 
 
+def _where(cond, then, otherwise):
+    """`X.where`, or the branch itself where the condition is a number (a numeric
+    progress, such as the end the compile folds into what a property holds next)."""
+    if isinstance(cond, (bool, np.bool_)):
+        return then if cond else otherwise
+    return X.where(cond, then, otherwise)
+
+
 def _halves(a):
     """Manim's `integer_interpolate(0, 2, a)` as `(second half, residue)`: the half of a
     member's progress `a` it is in, and the progress within it (0 at or below 0, 1 at or
     above 1)."""
     second = a >= 0.5
-    residue = X.where(a >= 1, 1.0, X.where(a <= 0, 0.0, X.where(second, 2 * a - 1, 2 * a)))
+    residue = _where(a >= 1, 1.0, _where(a <= 0, 0.0, _where(second, 2 * a - 1, 2 * a)))
     return second, residue
 
 
@@ -238,7 +258,7 @@ class DrawBorderThenFill(_Prepared):
         def styled(outline):
             def value(a, cur):
                 second, t = _halves(a)
-                return tuple(X.where(second, _lerp(o, c, t), o) for o, c in zip(outline(cur), cur, strict=True))
+                return tuple(_where(second, _lerp(o, c, t), o) for o, c in zip(outline(cur), cur, strict=True))
             return value
 
         out = [Change(node, "fill_opacity", styled(lambda cur: (0.0,))),
@@ -256,7 +276,7 @@ def _border_end(a):
     """The outline's visible end at member progress `a`: drawn in the first half, whole in
     the second."""
     second, residue = _halves(a)
-    return X.where(second, 1.0, residue)
+    return _where(second, 1.0, residue)
 
 
 def _outline_holders(subject) -> dict:
@@ -410,7 +430,7 @@ class SpiralIn(_Prepared):
         def faded(o):
             def value(a, cur):
                 b = a * o / self.fade_in_fraction
-                return (X.where(b < o, b, o),)  # Python's min(o, b)
+                return (_where(b < o, b, o),)  # Python's min(o, b)
             return value
 
         return [Change(node, prop, faded(o))

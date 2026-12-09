@@ -261,10 +261,30 @@ def test_node_and_paint_opacity_both_changing_is_refused(how) -> None:
     rewrite; the same source into a target at full paint builds (the test above)."""
     case = COMPOSED["a source at half opacity into a target at half fill"]
     scene, _ = _faded_source_scene(case, how)
-    with pytest.raises(NotImplementedError, match=r"an end's node opacity is not 1 \(source 0.5, target 1\) and the "
-                                                  r"fill opacity is not the same at both ends \(source 1, target "
-                                                  r"0.5\).*product of two interpolations"):
+    with pytest.raises(NotImplementedError, match=r"the node opacity is not the same constant at both ends \(source "
+                                                  r"0.5, target 1\) and the fill opacity is not the same at both "
+                                                  r"ends either \(source 1, target 0.5\).*product of two "
+                                                  r"interpolations"):
         scene.to_wire()
+
+
+def test_equal_constant_node_opacities_with_different_fills_draw_manims_opacity(pld_ir, tmp_path) -> None:
+    """The control of the refusal above: both ends at node opacity 0.5, fills 1 and
+    0.5. One constant node opacity times the bake's interpolation is Manim's
+    interpolation of the drawn alphas, (1 - a) 0.5 + a 0.25, and a target whose opacity
+    is a constant (not an expression) builds."""
+    from palladion import Circle, ReplacementTransform, Square
+    from palladion.rate import smooth
+    from palladion.timeline import Sequential, Wait
+
+    a, b = Square(fill_opacity=1.0), Circle(fill_opacity=0.5)
+    a.node.opacity, b.node.opacity = 0.5, 0.5
+    scene = _scene(a)
+    scene.timeline = Sequential(Wait(1 / 30), ReplacementTransform(a, b, key="m"), Wait(1 / 30))
+    ev = golden.Evaluated(pld_ir, scene, tmp_path)
+    for k in range(30):
+        alpha = float(smooth(k / 30))
+        assert abs(ev.style("m.morph", 1 + k)[3] - ((1 - alpha) * 0.5 + alpha * 0.25)) <= golden.TOL, k
 
 
 def test_a_target_whose_opacity_follows_a_tracker_is_refused() -> None:

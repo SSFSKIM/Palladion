@@ -170,7 +170,8 @@ def test_a_reveal_of_a_path_left_partial_is_refused_naming_the_rewrite(first, se
     from palladion.animation import Uncreate
 
     make = Uncreate if first == "Uncreate" else (lambda m: Create(m, rate_func=R.there_and_back))
-    with pytest.raises(NotImplementedError, match="whose visible range is not all of it.*Make it whole first"):
+    with pytest.raises(NotImplementedError, match="whose visible range is not all of it.*left by an animation before "
+                                                  "it.*Reveal a fresh path, or a copy"):
         _second_reveal(make, second).to_wire()
 
 
@@ -182,12 +183,57 @@ def test_a_reveal_beside_another_of_the_same_path_is_refused() -> None:
         s.to_wire()
 
 
-def test_a_reveal_after_one_that_ends_whole_builds() -> None:
-    """Create, then Uncreate, then (added again) Create once Create has made it whole."""
+@pytest.mark.parametrize("first", [Create, Write, DrawBorderThenFill])
+@pytest.mark.parametrize("second", ["Uncreate", "Create"])
+def test_a_reveal_after_one_that_ends_whole_builds(first, second) -> None:
+    """The control of the refusal above: a reveal that ends whole leaves trim_end 1 as a
+    number the compile folds (Write's and DrawBorderThenFill's included), so a reveal
+    after it builds."""
+    import palladion
+
+    _second_reveal(first, getattr(palladion, second)).to_wire()
+
+
+def test_a_reveal_keeps_a_start_the_author_set() -> None:
+    """A forward reveal moves the end of the range and leaves an authored start where it
+    is: nothing before the reveal wrote it, so it is not refused."""
+    sq = Square()
+    sq.node.trim_start = 0.25
+    s = Scene(fps=30)
+    s.timeline = Sequential(Create(sq), Write(sq))
+    s.to_wire()
+
+
+def test_a_range_that_reaches_past_the_path_covers_it() -> None:
+    """A lagged Create whose rate function overshoots leaves the first member's trim_end
+    at 2, which draws the whole path (Manim's `pointwise_become_partial` and the trim
+    alike): a later reveal of it builds."""
     from palladion.animation import Uncreate
 
-    _second_reveal(Create, Uncreate).to_wire()
-    _second_reveal(Create, Create).to_wire()
+    a, b = Square(), Square().shift([2.0, 0.0, 0.0])
+    g = VGroup(a, b)
+    s = Scene(fps=30)
+    s.timeline = Sequential(Create(g, rate_func=lambda t: t), Uncreate(a))
+    s.to_wire()
+
+
+def test_reveals_of_different_paths_side_by_side_build() -> None:
+    """The control of the refusal beside: two reveals in parallel, each of its own path."""
+    s = Scene(fps=30)
+    s.timeline = Sequential(AnimationGroup(Create(Square()), Write(Square())))
+    s.to_wire()
+
+
+def test_a_dashed_shape_fades_in_and_a_plain_line_is_created() -> None:
+    """The controls of the dashed refusal: a fade of the dashed shape, a reveal of an
+    undashed line."""
+    from palladion.animation import FadeIn
+    from palladion.geometry import DashedLine
+
+    s = Scene(fps=30)
+    s.timeline = Sequential(FadeIn(DashedLine([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0])),
+                            Create(Line([-1.0, 1.0, 0.0], [1.0, 1.0, 0.0])))
+    s.to_wire()
 
 
 # -- Manim's base keywords (`_base.py`) ------------------------------------------------------------

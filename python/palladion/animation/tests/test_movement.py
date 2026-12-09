@@ -85,11 +85,17 @@ def test_a_move_after_or_beside_a_change_of_its_paths_shape_is_refused(change, o
         scene.to_wire()
 
 
-def test_a_move_before_a_change_of_its_paths_shape_builds() -> None:
+@pytest.mark.parametrize("group", [Sequential, palladion.Succession])
+@pytest.mark.parametrize("change", ["Homotopy", "ReplacementTransform"])
+def test_a_move_before_a_change_of_its_paths_shape_builds(change, group) -> None:
+    """The control of the refusal above: the move ends before the change starts, in a
+    Sequential or in one Succession (whose own replaces() are its members', not its)."""
     dot, path = _dot_and_path()
     scene = Scene(fps=30)
     scene.add(dot, path)
-    scene.timeline = Sequential(palladion.MoveAlongPath(dot, path), palladion.Homotopy(_bend, path))
+    shaper = (palladion.Homotopy(_bend, path) if change == "Homotopy"
+              else palladion.ReplacementTransform(path, palladion.Circle()))
+    scene.timeline = Sequential(group(palladion.MoveAlongPath(dot, path), shaper))
     scene.to_wire()
 
 

@@ -94,9 +94,9 @@ class ReplacementTransform(ManimAnimation):
     in-between shape yet. Following the target places it after the replacement only:
     the target is still and off screen until the morph ends. Opacity that changes during
     the morph (a fade of either end beside it, a target opacity that follows an
-    expression) is not supported yet; nor is a node opacity other than 1 at either end
-    beside a fill or stroke opacity that differs between the ends, whose drawn opacity
-    would be the product of two interpolations, where Manim's is one (`_check`)."""
+    expression) is not supported yet; nor are node opacities that differ between the
+    ends beside a fill or stroke opacity that differs too, whose drawn opacity would be
+    the product of two interpolations, where Manim's is one (`_check`)."""
 
     def __init__(self, mobject, target_mobject, *, path_func=None, path_arc: float = 0,
                  path_arc_axis=OUT, path_arc_centers=None, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
@@ -170,8 +170,9 @@ class ReplacementTransform(ManimAnimation):
         read at each instant of the morph, so it must be a number known at compile (not
         an expression, which may move while nothing writes it); and where either end's is
         not 1, the drawn opacity is the node's interpolation times the bake's, which is
-        Manim's single interpolation only where the fill and stroke opacity are the same
-        at both ends."""
+        Manim's single interpolation only where the node opacity is the same constant at
+        both ends (nothing moves it: a writer beside the morph is refused above) or the
+        fill and stroke opacity are the same at both ends."""
         where = f"{type(self).__name__} at {self.site[0]}:{self.site[1]}"
         source, target = self.mobject.node, self.target_mobject.node
         ends = {role: compiler.held(n, "opacity", at=self) for role, n in (("source", source), ("target", target))}
@@ -181,18 +182,18 @@ class ReplacementTransform(ManimAnimation):
                 "opacity is not a number known at compile (it follows an expression, or a clip whose end is not "
                 "one), so it may move while the morph plays. Give the target a constant opacity, or fade the result "
                 "after the morph")
-        if ends["source"] == (1.0,) and ends["target"] == (1.0,):
-            return
+        if ends["source"] is not None and ends["source"] == ends["target"]:
+            return  # one constant node opacity: it times the bake's interpolation is Manim's
         for prop in ("fill_opacity", "stroke_opacity"):
             s, t = compiler.held(source, prop, at=self), compiler.held(target, prop, at=self)
             if s is None or t is None or s != t:
                 raise NotImplementedError(
-                    f"{where}: an end's node opacity is not 1 (source {_shown(ends['source'])}, target "
-                    f"{_shown(ends['target'])}) and the {prop.replace('_', ' ')} is not the same at both ends "
-                    f"(source {_shown(s)}, target {_shown(t)}): the drawn opacity would be the product of two "
-                    "interpolations, where Manim's is one. Bring the node opacity to 1 before the morph (fade it in "
-                    "fully) and put the transparency in the fill and stroke opacity, or morph at full opacity and "
-                    "fade after")
+                    f"{where}: the node opacity is not the same constant at both ends (source "
+                    f"{_shown(ends['source'])}, target {_shown(ends['target'])}) and the {prop.replace('_', ' ')} "
+                    f"is not the same at both ends either (source {_shown(s)}, target {_shown(t)}): the drawn "
+                    "opacity would be the product of two interpolations, where Manim's is one. Give both ends the "
+                    "same node opacity (fade the target to the source's before the morph, or the source to 1) and "
+                    "put the difference in the fill and stroke opacity, or morph at full opacity and fade after")
 
     def _handles(self) -> list:
         return [*self.mobjects, self.target_mobject, *([self.morph] if self.morph is not None else [])]
