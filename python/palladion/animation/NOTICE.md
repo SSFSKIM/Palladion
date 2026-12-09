@@ -25,6 +25,7 @@ and of its value when the animation starts, a path's visible range, a warp, a mo
 | `specialized.py` | `manim/animation/specialized.py` | `Broadcast`'s copies are handles it introduces; each `Restore` is an affine map of progress on the copy's nodes and a tween of its opacity |
 | `movement.py`, `_proportion.py` | `manim/animation/movement.py`, `manim/mobject/types/vectorized_mobject.py` (`point_from_proportion`) | The subject's translation follows the path's point, an expression of progress: a choice over the path's curves by their length table, read through the path's world transform |
 | `speedmodifier.py` | `manim/animation/speedmodifier.py` | The speed's piecewise remap is a traced rate function of the held animation, a copy of the author's, compiled as any animation is; the updaters that take a step are refused |
+| `movement_warp.py` (`Homotopy`) | `manim/animation/movement.py` | The function is traced once into each drawn member's warp (the engine's map of the geometry captured at the start, handles carried as `VMobject.apply_function` carries them), driven by the member's progress under the rate function and lag |
 
 The frames equal the pinned release's (goldens `tests/parity/goldens/v5_*.json`, compared
 in evaluation of the built package by `tests/golden.py`).
