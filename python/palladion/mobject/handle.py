@@ -464,6 +464,11 @@ def take(handles, item) -> None:
             stack.extend(h._submobjects)
 
 
+def is_taken(handle) -> bool:
+    """Whether a timeline item has taken `handle` (its base is the timeline's)."""
+    return handle.__dict__.get("_taken_by") is not None
+
+
 def take_with(owner, *handles) -> None:
     """`handles` (made or declared under `owner` after it may have been taken: an
     equation's glyphs, a selection) are taken by whatever took `owner`, with their
@@ -560,4 +565,4 @@ def family_nodes(mobjects, what: str) -> list[Node]:
     return kept[::-1]
 
 
-__all__ = ["Mobject", "family_nodes", "take", "take_with", "settling"]
+__all__ = ["Mobject", "family_nodes", "is_taken", "take", "take_with", "settling"]
