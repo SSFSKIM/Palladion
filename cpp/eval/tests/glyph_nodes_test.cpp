@@ -97,7 +97,10 @@ TEST(GlyphBinding, AlternatesAreKeysOfTheirGlyphTakenFlatInDeclarationOrder) {
     ir::Diagnostics d;  // twice within one glyph
     const std::vector<GlyphDecl> declared = {{keys[0], {keys[1], keys[1]}}, {keys[2], {keys[3], keys[4]}}};
     EXPECT_FALSE(bind_glyphs(declared, keys, GlyphBinding::Declared, "MathTex", d));
-    EXPECT_NE(messages(d).find("glyph 0's alternate 1 declares bytes [1, 2)"), std::string::npos) << messages(d);
+    EXPECT_NE(messages(d).find("glyph 0's alternate 1 declares bytes [1, 2), ordinal 0, whose item 1 an earlier key "
+                               "already names"),
+              std::string::npos)
+        << messages(d);
   }
   {
     ir::Diagnostics d;  // an alternate's key that no item has, and at a re-wrap
