@@ -116,19 +116,39 @@ def test_an_animated_equation_with_declared_glyphs_reaches_the_build(fake, pld_i
     assert p.returncode == 0 or ("SCHEMA_MEMBER_UNIMPLEMENTED" in p.stderr and "K9.b" in p.stderr), p.stderr
 
 
-def test_a_selection_a_subclass_keeps_is_animated_through_the_view(fake) -> None:
+class Labelled(MathTex):
+    """An equation that keeps a selection of its own and paints it in a chain method."""
+
+    def __init__(self, *strings, **kwargs):
+        super().__init__(*strings, **kwargs)
+        self._label = self.select_tex("y")
+
+    def highlight(self):
+        self._label.set_color(RED)
+        return self
+
+
+def _as_made(eq):
+    return eq
+
+
+def _copied(eq):
+    return eq.copy()
+
+
+def _loaded(eq):
+    import pickle
+
+    return pickle.loads(pickle.dumps(eq))
+
+
+@pytest.mark.parametrize("through", [_as_made, _copied, _loaded], ids=["as made", "a copy", "unpickled"])
+def test_a_selection_a_subclass_keeps_is_animated_through_the_view(fake, through) -> None:
     """A selection saved on the equation is the equation's glyphs under another name: a
-    chain method that paints it records on the glyph's view, never on the real glyph."""
-    class Labelled(MathTex):
-        def __init__(self, *strings, **kwargs):
-            super().__init__(*strings, **kwargs)
-            self._label = self.select_tex("y")
-
-        def highlight(self):
-            self._label.set_color(RED)
-            return self
-
-    eq = Labelled("x", "y")
+    chain method that paints it records on the glyph's view, never on the real glyph. A
+    copy and an equation read back from a pickle keep theirs."""
+    eq = through(Labelled("x", "y"))
+    assert eq._label._equation is eq
     pl = play(eq, eq.animate.highlight())
     x, y = eq.declare_glyphs()
     assert tuple(y.get_color()) == pytest.approx(tuple(WHITE))  # the base is the author's, untouched

@@ -175,3 +175,46 @@ def test_what_the_kernel_asks_of_an_equation_for_a_view_and_for_paint(fake) -> N
     lazy = MathTex("x")
     lazy._resolve_for_view()
     assert lazy.glyphs_declared
+
+
+@pytest.mark.parametrize("through", ["a copy", "unpickled"])
+def test_a_copied_or_loaded_equation_keeps_its_selections_for_the_take(fake, through) -> None:
+    """Its registry starts from the selections that came with it: one it keeps among its
+    own attributes is taken with it by name; one held beside it is protected through the
+    equation's glyphs."""
+    import pickle
+
+    from palladion.mobject import VGroup
+
+    eq = MathTex("x", "y")
+    eq._kept = eq.select_tex("y")
+    beside = eq.select_tex("x")
+    eq2, beside2 = (VGroup(eq, beside).copy() if through == "a copy" else pickle.loads(pickle.dumps(VGroup(eq, beside))))
+    assert eq2._kept._equation is eq2 and beside2._equation is eq2 and eq2._kept in eq2._taken_with()
+    taken(eq2)
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE") as e:
+        eq2._kept.set_color(RED)
+    assert "edits the base of TexSelection(tex 'y'" in str(e.value)
+    for edit in (lambda: beside2.set_color(RED), lambda: beside2.shift(UP)):
+        with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
+            edit()  # one held beside the equation is refused through its glyph or by its own name
+    eq._kept.set_color(RED)  # the original was never taken
+    assert tuple(eq.declare_glyphs()[1].get_color()) == pytest.approx(tuple(RED))
+
+
+@pytest.mark.parametrize("declared", [False, True], ids=["taken lazy", "taken declared"])
+def test_a_selection_never_used_is_not_evaluated_when_its_equation_is_taken(fake, declared) -> None:
+    """Taking the whole equation protects every glyph, so a saved selection is marked
+    with it and its query is left alone: one that names nothing raises where it is
+    read, never at the take or at another part's read."""
+    eq = MathTex("x", "y")
+    unused = eq.select_term("z")
+    if declared:
+        eq.declare_glyphs()
+    taken(eq)
+    assert np.allclose(eq[0].get_center(), MathTex("x", "y")[0].get_center())
+    assert len(eq.declare_glyphs()) == 2 and not unused.resolved
+    with pytest.raises(LookupError):
+        len(unused)
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
+        eq[1][0].set_color(RED)

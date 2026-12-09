@@ -28,7 +28,7 @@ from palladion.core.properties import P
 from palladion.expr import call_site
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import frame_of
-from palladion.mobject.handle import Mobject, settling, take_with
+from palladion.mobject.handle import Mobject, is_taken, settling, take_with
 from palladion.mobject.values import fold
 from palladion.mobject.vector import VectorFamily
 
@@ -139,14 +139,23 @@ class TexSelection(VGroup):
             with settling():  # resolving declares; it edits nothing the author drew
                 members = self._equation._select(self)
             self.__dict__["_members"], self.__dict__["_lazy"] = members, False
+            # One loaded beside its equation and held outside it comes back lazy and
+            # unregistered: it is the equation's selection from here, and the timeline's if
+            # the equation is.
+            self._equation._register(self)
+            take_with(self._equation, self)
             take_with(self, *members)  # taken while lazy: its glyphs are taken with it
         return self.__dict__["_members"]
 
     def _taken_with(self) -> list:
-        """Taken while lazy, it passes its mark to the glyphs it selects as soon as they
-        exist: at once when its equation is declared (no provider is asked), else when the
-        equation declares (`_declare` has the kernel walk it again)."""
-        if self.__dict__.get("_lazy") and self._equation._glyphs is None:
+        """Taken on its own while lazy, it passes its mark to the glyphs it selects as soon
+        as they exist: at once when its equation is declared (no provider is asked), else
+        when the equation declares. Taken with its equation it passes nothing: the
+        equation's glyphs are all taken, and its query is not evaluated for that (a
+        selection never used may name what the equation does not hold)."""
+        if not self.__dict__.get("_lazy"):
+            return list(self._submobjects)
+        if is_taken(self._equation) or self._equation._glyphs is None:
             return []
         return list(self._submobjects)
 

@@ -117,7 +117,7 @@ from palladion.expr import call_site
 from palladion.ir.schema_fb import ExprOp
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import add, affine_vector
-from palladion.mobject.handle import settling, take_with
+from palladion.mobject.handle import is_taken, settling, take_with
 from palladion.mobject.membership import _PROBE, last_held, owner_of, register_owner
 from palladion.mobject.owner import LayoutOwner, Owner
 from palladion.mobject.style import apply_style
@@ -604,6 +604,12 @@ class SingleStringMathTex(Typeset):
         registry = self.__dict__.get("_selections")
         if registry is None or not registry.of(self):
             registry = self.__dict__["_selections"] = _Selections(self)
+            # A copy or a loaded equation: the selections that came with it (its parts, and
+            # any it keeps among its own attributes) are its selections from the start.
+            for value in list(self.__dict__.values()):
+                for sel in value if isinstance(value, (list, tuple)) else (value,):
+                    if isinstance(sel, TexSelection) and sel.__dict__.get("_equation") is self:
+                        self._register(sel)
         return registry
 
     def _register(self, selection) -> None:
@@ -678,11 +684,14 @@ class SingleStringMathTex(Typeset):
             raise
         finally:
             del self.__dict__["_resolving"]
-        # A part or a selection the timeline took while the equation was lazy had no glyph
-        # to pass its mark to: it does now (the kernel walks it again only if it is taken),
-        # so a glyph reached another way is the taken selection's glyph too.
-        for sel in self._companions():
-            take_with(sel, sel)
+        # A part or a selection the timeline took on its own while the equation was lazy
+        # had no glyph to pass its mark to: it does now, so a glyph reached another way is
+        # the taken selection's glyph too. When the equation itself is taken every glyph
+        # already is, and no selection's query is evaluated for it.
+        if not is_taken(self):
+            for sel in self._companions():
+                if is_taken(sel):
+                    take_with(sel, *sel._submobjects)
 
     def _assign_parts(self, structure: Structure) -> list[list[int]]:
         """Each part's items: those whose range starts in its span (an inserted span's
