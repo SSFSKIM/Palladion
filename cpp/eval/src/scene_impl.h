@@ -11,6 +11,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <tuple>
 #include <span>
 #include <utility>
 #include <vector>
@@ -143,6 +144,20 @@ struct NodePrep {
   std::uint32_t entity = 0;
   /// The node's layout key poses (package.fbs LayoutBox): frame and origin, by frame.
   std::vector<std::pair<std::int64_t, std::array<double, 2>>> layout;
+  /// The node's travels between layout slots (package.fbs LayoutTravel), by start and
+  /// disjoint in [start, until) (the validator's check_layout): over its frames each
+  /// places the node in place of the box in force.
+  struct Travel {
+    std::int64_t start = 0, until = 0;    // frames
+    std::int64_t t_start = 0, t_end = 0;  // Flicks of the start and of the span's pose (`end`)
+    std::array<double, 2> from{}, to{};
+    std::shared_ptr<const Program> rate;  // null: linear
+    /// The origin at `t` (Flicks): from + (to - from) * rate(p), p from integer Flicks.
+    std::array<double, 2> at(std::int64_t t, std::span<const double> inputs) const;
+  };
+  std::vector<Travel> travels;
+  /// The travel that places the node at frame `frame`, or null.
+  const Travel* travel_at(std::int64_t frame) const;
 
   // Geometry fixed for the evaluator, with its local bounds.
   NodeGeometry geometry;
@@ -178,6 +193,12 @@ struct NodePrep {
   // C3 V2's path operations (path_ops.h), morph (morph_bake.h) and glyph item
   // (glyph_nodes.h); `glyph` is set for a Glyph node.
   PathOpsPrep ops;
+  /// With `ops` on a path resource (a Path2D's, a Glyph's outline): its points, which the
+  /// operations cut. At an instant where they are the identity (draws_as_source) the node's
+  /// geometry stays the resource, by its hash; elsewhere it is the cut path, inline. A frame
+  /// draws the resource by hash only when every shutter step does (frame_snapshot.cpp,
+  /// Impl::ops_on_resources).
+  std::shared_ptr<const EvaluatedPath> ops_source;
   bool morph = false;
   MorphPrep morph_prep;
   bool glyph = false;
@@ -207,6 +228,8 @@ struct SceneEvaluator::Impl {
   std::vector<double> inputs;
   Graph graph;
   std::vector<NodePrep> nodes;
+  /// The nodes with an `ops_source` that can switch between the resource and its cut, ascending.
+  std::vector<std::uint32_t> ops_on_resources;
   std::vector<std::uint32_t> roots;
   std::vector<TrackEval> tracks;
   std::int32_t camera = -1;  // the first Camera node
@@ -216,6 +239,28 @@ struct SceneEvaluator::Impl {
   std::map<ir::Hash, std::vector<std::uint8_t>> derived;  // kernels
   std::array<bool, kPropertyCount> active{};               // properties evaluation computes (scene.cpp)
   EvaluatedNode blank;  // every property at its unset value: the start of each evaluated node
+
+  // Bakes missing, accepted under EvaluatorOptions::defer_missing_bakes: each Spring's
+  // node, property, track and clip, and each Morph's node (prepare_morph left it no
+  // data); the NaN bakes in the springs' place (one sample), and what reaches what; the
+  // nodes a snapshot reads (its draws, camera, lights and cards). Empty when every
+  // spring and morph has its bake.
+  bool defer_missing_bakes = false;
+  struct Unbaked {
+    std::uint32_t node = 0, track = 0, clip = 0;
+    S::PropertyId property = S::PropertyId::Translation;
+    bool morph = false;  // a Morph path source: `node` alone names it
+  };
+  std::vector<Unbaked> unbaked;
+  std::vector<std::vector<std::uint8_t>> nan_bakes;
+  std::optional<NodeReach> reach;
+  std::vector<char> masked;  // per node: it reaches an unbaked spring or morph, so its values are NaN (run_step)
+  std::vector<char> box_masked;  // per node: its subtree holds a masked node, so a box read of it is NaN
+  std::vector<std::uint32_t> snapshot_nodes;  // what a snapshot reads: its draws, and the camera and lights Tier 1 reads
+  /// For each unbaked spring or morph one of `from` reaches, BAKE_INPUT_UNAVAILABLE
+  /// naming the chain (one traversal); with `all`, `from` is every node and each is
+  /// reached from its own. True when none is reached.
+  bool missing_bakes(std::span<const std::uint32_t> from, ir::Diagnostics& diagnostics, bool all = false) const;
 
   // Reads (C3 AD6, reads.h): the steps in order, what each read reads, and which
   // reads share a box (one subtree walk serves them all).
@@ -332,6 +377,11 @@ struct SceneEvaluator::Impl {
   void in_state(const TrackEval& tr, const ClipEval& c, Memo::Kind kind, bool share,
                 const std::function<void(EvaluatedScene&, const Activation&)>& take) const;
   Memo memo_of(const TrackEval& tr, const ClipEval& c, Memo::Kind kind) const;
+  /// Whether some frame state can need `m` (SceneEvaluator::clip_memo), from the set
+  /// found once, when first asked: what the states select, closed under ClipGraph::plan.
+  bool needed(const Memo& m) const;
+  mutable std::once_flag needed_once;
+  mutable std::set<std::tuple<std::uint32_t, std::uint32_t, int>> needed_memos;
 };
 
 /// A clip's captured values written over its captured reads in `reads` for the
@@ -366,6 +416,9 @@ void set_static_path(bool on);
 /// A path's points narrowed to float32 as the snapshot writes an InlinePath
 /// (frame_snapshot.cpp): a segment with a point float32 does not hold is left out.
 S::InlinePathT narrowed_path(const EvaluatedPath& p);
+
+/// The evaluator's prepared state, for tests (scene.cpp).
+const SceneEvaluator::Impl& impl_of(const SceneEvaluator& e);
 
 /// The 2D affine [a b c d e f] of a world matrix's x and y (z dropped).
 std::array<double, 6> affine2(const Mat4& m);

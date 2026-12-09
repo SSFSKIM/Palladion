@@ -16,9 +16,11 @@
 // - 2D draws, in paint order (siblings by z_index, ties in node order; a node before
 //   its children): a fill when its alpha is above zero, then a stroke when its width
 //   and alpha are. A stroke draw holds NonZero whatever the path's rule; a fill keeps
-//   the path's. A path resource of the package (a Path2D's, or typeset outlines) goes
-//   out as PathGeometry, by its hash; a path evaluated for the frame (a curve) inline,
-//   its verbs kept.
+//   the path's. A path resource of the package (a Path2D's, a Glyph's outline, or typeset
+//   outlines) goes out as PathGeometry, by its hash; a path evaluated for the frame (a curve,
+//   or a resource trimmed or dashed) inline, its verbs kept. A resource under path operations
+//   goes out by its hash only when they are the identity at every shutter step of the frame
+//   (path_ops.h draws_as_source), else inline at every step, cut or not.
 // - A draw, card or light that cannot show (hidden, or of zero opacity) is left out,
 //   so it cannot move a key. Opacities and alphas are clamped to [0, 1], NaN to 0.
 //   A display-referred Tier-1 draw, drawn unlit, holds zero emission, metalness and
@@ -123,6 +125,13 @@ class Realizer {
       const Mat4& cam = scenes_[0].nodes[std::size_t(e.camera)].world;
       origin_ = {cam[12], cam[13], cam[14]};
     }
+    // A resource under path operations goes out by its hash only when every step draws it so;
+    // with one scene, each draw is that scene's own route.
+    if (scenes_.size() > 1)
+      for (std::uint32_t i : e.ops_on_resources)
+        if (std::any_of(scenes_.begin(), scenes_.end(),
+                        [&](const EvaluatedScene& sc) { return sc.nodes[i].geometry.kind == NodeGeometry::Kind::Path; }))
+          inline_.push_back(i);
   }
 
   /// The curves a draw of run() read while they were incomplete: (node, Flicks).
@@ -171,17 +180,21 @@ class Realizer {
     }
   }
 
-  /// The node's geometry as a snapshot union, or nothing when it has none to draw.
-  std::optional<S::Geometry2DUnion> geometry(const EvaluatedNode& n) const {
+  /// Node i's geometry as a snapshot union, or nothing when it has none to draw.
+  std::optional<S::Geometry2DUnion> geometry(const EvaluatedNode& n, std::uint32_t i) const {
     S::Geometry2DUnion u;
+    const EvaluatedPath* path = n.geometry.kind == NodeGeometry::Kind::Path ? n.geometry.path.get() : nullptr;
     if (n.geometry.kind == NodeGeometry::Kind::PathResource) {
-      S::PathGeometryT g;
-      g.path = std::make_unique<S::Hash256>(hash256(n.geometry.resource));
-      u.Set(std::move(g));
-      return u;
+      if (inline_.empty() || !std::binary_search(inline_.begin(), inline_.end(), i)) {
+        S::PathGeometryT g;
+        g.path = std::make_unique<S::Hash256>(hash256(n.geometry.resource));
+        u.Set(std::move(g));
+        return u;
+      }
+      path = prep(i).ops_source.get();  // another step of the frame draws it cut: inline here too
     }
-    if (n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path) return std::nullopt;
-    S::InlinePathT g = narrowed_path(*n.geometry.path);
+    if (!path) return std::nullopt;
+    S::InlinePathT g = narrowed_path(*path);
     if (g.verbs.empty()) return std::nullopt;
     u.Set(std::move(g));
     return u;
@@ -191,17 +204,19 @@ class Realizer {
   /// identity for the screen).
   void draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, const Mat4& transform,
              std::vector<std::unique_ptr<S::Draw2DT>>& out) const {
+    if (!opacity_shows(n.opacity)) return;
     const float opacity = f32(clamp01(n.opacity));
-    if (!(opacity > 0)) return;
+    const bool fills = fill_shows(n[S::PropertyId::FillOpacity][0]);
+    const bool strokes = stroke_shows(stroke_width(n), n[S::PropertyId::StrokeOpacity][0]);
+    if (!fills && !strokes) return;
     const float fill = f32(clamp01(n[S::PropertyId::FillOpacity][0]));
-    const float width = f32(n[S::PropertyId::StrokeWidth][0]);
+    const float width = f32(stroke_width(n));
     const float stroke = f32(clamp01(n[S::PropertyId::StrokeOpacity][0]));
-    if (!(fill > 0) && !(width > 0 && stroke > 0)) return;
     if (n.geometry.path && !n.geometry.path->complete) {
       unresolved_.emplace_back(i, time);
       return;
     }
-    const auto geom = geometry(n);
+    const auto geom = geometry(n, i);
     if (!geom) return;
     const std::array<double, 6> a = affine2(transform);
     float m[6];
@@ -218,12 +233,12 @@ class Realizer {
       d->opacity = opacity;
       return d;
     };
-    if (fill > 0) {  // the one fill test: a curve that can reach it is never clipped (scene.cpp clips_curve)
+    if (fills) {  // the one fill test: a curve that can reach it is never clipped (scene.cpp clips_curve)
       auto d = make(S::PropertyId::FillColor, fill);
       d->fill_rule = prep(i).fill_rule;
       out.push_back(std::move(d));
     }
-    if (width > 0 && stroke > 0) {
+    if (strokes) {
       auto d = make(S::PropertyId::StrokeColor, stroke);
       d->fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
       d->stroke = std::make_unique<S::StrokeT>();
@@ -451,6 +466,7 @@ class Realizer {
   std::vector<EvaluatedScene> scenes_;
   mutable std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;  // run()'s, by draws()
   std::array<double, 3> origin_{};
+  std::vector<std::uint32_t> inline_;  // of e_.ops_on_resources, those some step draws cut: ascending
 };
 
 std::atomic<bool> g_static_path{true};
@@ -605,6 +621,13 @@ S::InlinePathT narrowed_path(const EvaluatedPath& p) {
   return g;
 }
 
+bool opacity_shows(double opacity) { return f32(clamp01(opacity)) > 0; }
+bool fill_shows(double fill_opacity) { return f32(clamp01(fill_opacity)) > 0; }
+bool stroke_shows(double stroke_width, double stroke_opacity) {
+  return f32(stroke_width) > 0 && f32(clamp01(stroke_opacity)) > 0;
+}
+double stroke_width(const EvaluatedNode& n) { return n[S::PropertyId::StrokeWidth][0] * n.stroke_scale; }
+
 void set_static_path(bool on) { g_static_path.store(on, std::memory_order_relaxed); }
 
 std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t frame, std::uint32_t shutter_steps,
@@ -618,6 +641,8 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
                     "frame " + std::to_string(frame) + " is outside the Flicks range: its span does not fit in int64");
     return std::nullopt;
   }
+  // A spring or morph without its bake that the frame reaches (EvaluatorOptions::defer_missing_bakes).
+  if (!impl_->unbaked.empty() && !impl_->missing_bakes(impl_->snapshot_nodes, diagnostics)) return std::nullopt;
   const std::vector<std::int64_t> times = step_times(frame, shutter_steps);
   const bool fast = g_static_path.load(std::memory_order_relaxed);
   Realized r = realize(*impl_, times, !fast);

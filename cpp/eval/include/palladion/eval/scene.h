@@ -100,7 +100,7 @@ struct Bounds {
 struct EvaluatedPath {
   std::vector<std::uint8_t> verbs;
   std::vector<double> points;
-  /// False when a curve's sampling ran out of its limits (scene.cpp sample_curve: a
+  /// False when a curve's sampling ran out of its limits (plot.h sample_curve: a
   /// budget of segment visits per piece, a depth of bisection, and no parameter left
   /// between a segment's ends): the points are then not the curve, and no snapshot
   /// draws them (PLOT_UNRESOLVED).
@@ -111,11 +111,12 @@ struct EvaluatedPath {
 struct NodeGeometry {
   enum class Kind : std::uint8_t {
     None,          // a group, container, camera or light
-    PathResource,  // a PathData resource of the package: a Path2D's, or a Text's or Equation's outlines
-    Path,          // evaluated for this instant: a ParametricCurve, a SampledCurve or an ExprPath.
-                   // A Screen curve's points depend on its world transform: unless it can show a
-                   // fill, they are cut to a box about the view through it (curve_clip.h), as its
-                   // sampling tolerance is taken
+    PathResource,  // a PathData resource of the package: a Path2D's, a Glyph's outline, or a Text's or
+                   // Equation's outlines; under a trim, where it is the whole range (path_ops.h draws_as_source)
+    Path,          // evaluated for this instant: a ParametricCurve, a SampledCurve, an ExprPath, a morph or
+                   // a warp, or a path trimmed or dashed. A Screen curve's points depend on its world
+                   // transform: unless it can show a fill or has a trim or a dash, they are cut to a box
+                   // about the view through it (curve_clip.h), as its sampling tolerance is taken
     Mesh,          // a MeshData resource of the package
     Kernel,        // a ParametricSurface: an ExprGraph resource the evaluator derived (resource())
   };
@@ -134,6 +135,9 @@ struct EvaluatedNode {
   std::array<std::array<double, 4>, kPropertyCount> properties{};
   bool visible = true;
   double opacity = 1;
+  /// The product of StrokeScale over the node and its ancestors, root-down as
+  /// opacity's: what its stroke width is multiplied by (stroke_width).
+  double stroke_scale = 1;
   schema::Embedding embedding = schema::Embedding::Screen;
   /// Inherit only where no ancestor sets one: the kind's own default applies.
   schema::RadiometricDomain domain = schema::RadiometricDomain::Inherit;
@@ -154,9 +158,57 @@ struct EvaluatedScene {
   std::vector<char> has_read;
 };
 
+struct Memo;  // captures.h
+
+/// A value the evaluator computes once per clip (captures.h Memo), as frames use it.
+struct ClipMemoValue {
+  /// A Start or an End: the property's value, its components. A Capture: the values of
+  /// the clip's captured reads, in ClipGraph::Clip::captured's order.
+  std::vector<double> values;
+  /// A WarpClip's, whose values are geometry: its End, the geometry after it; its
+  /// Capture, the geometry at its start (local units), and `frame`, the node's
+  /// transform into its embedding then.
+  std::shared_ptr<const EvaluatedPath> geometry;
+  Mat4 frame{};
+};
+
+/// Whether SceneEvaluator::snapshot draws a 2D node, from its evaluated values (one
+/// definition of each test, which the snapshot calls): its inherited opacity shows,
+/// and then a fill, a stroke or both. An opacity is clamped to [0, 1] and each value
+/// rounded to f32 first, as the snapshot holds it: a value that rounds to 0 draws
+/// nothing.
+bool opacity_shows(double opacity);
+bool fill_shows(double fill_opacity);
+bool stroke_shows(double stroke_width, double stroke_opacity);
+/// The width a node's stroke is drawn at: its StrokeWidth times its inherited
+/// stroke scale, the one value the snapshot writes and stroke_shows is asked of.
+double stroke_width(const EvaluatedNode& n);
+
 /// S1 and S2 of an instant, for SceneEvaluator::evaluate_in (the track-semantics
 /// paragraph above).
 enum class InstantState { LeftLimit, StepsApplied };
+
+/// How SceneEvaluator::create takes a package.
+struct EvaluatorOptions {
+  /// For a build stage that runs before the spring and morph bakes (the layout stage),
+  /// never for a package that is rendered. A Spring clip without its bake is then
+  /// accepted at creation instead of refused (PACKAGE_INVALID), and a Morph path source
+  /// without its bake is deferred as such a spring is, not drawn as the empty path it
+  /// is without the option. Each query whose result its value can reach (reads.h
+  /// NodeReach: the nodes queried, their ancestors and what their values read) refuses
+  /// it as BAKE_INPUT_UNAVAILABLE, naming the chain of nodes from the query to the
+  /// spring's or morph's node: `snapshot` (its draws, camera, lights and cards),
+  /// `bakes_available` (the nodes named, with their subtrees), `clip_memo`, and
+  /// `evaluate_in` (every node, which reports each one). Nothing stands in for the
+  /// missing bake: a node that reaches such a spring or morph (its own node included)
+  /// has every property component, its local and world transforms, its opacity and its
+  /// bounds NaN at every instant (such a morph's path a single NaN point), and so does
+  /// a box read of any subtree holding it, in `evaluate` (which reports nothing) and in
+  /// `evaluate_in`; every other node evaluates exactly as without the option. A caller
+  /// of `evaluate` asks `bakes_available` for the nodes it reads before it trusts their
+  /// values.
+  bool defer_missing_bakes = false;
+};
 
 class SceneEvaluator {
  public:
@@ -168,7 +220,7 @@ class SceneEvaluator {
   /// PACKAGE_INVALID, or EVAL_UNSUPPORTED for content evaluation does not support yet,
   /// and returns nothing on error. `package` and its bytes must outlive the evaluator.
   static std::optional<SceneEvaluator> create(const ir::Container& package, ir::Diagnostics& diagnostics,
-                                              std::span<const double> inputs = {});
+                                              std::span<const double> inputs = {}, EvaluatorOptions options = {});
   SceneEvaluator(SceneEvaluator&&) noexcept;
   SceneEvaluator& operator=(SceneEvaluator&&) noexcept;
   ~SceneEvaluator();
@@ -179,6 +231,8 @@ class SceneEvaluator {
   std::span<const double> inputs() const;
 
   /// The scene at `flicks`: S3, what a frame shows (the track-semantics paragraph above).
+  /// Under EvaluatorOptions::defer_missing_bakes, a node that reaches a Spring or Morph
+  /// without its bake holds NaN throughout (EvaluatorOptions): check `bakes_available`.
   EvaluatedScene evaluate(std::int64_t flicks) const;
 
   /// The scene at `t` in S1 (LeftLimit) or S2 (StepsApplied), the states of an
@@ -194,6 +248,31 @@ class SceneEvaluator {
   /// two. Nothing is added for a property this state does not hold that way. The
   /// caller refuses what depends on a property reported.
   EvaluatedScene evaluate_in(std::int64_t t, InstantState state, ir::Diagnostics& diagnostics) const;
+
+  /// Whether the state of each of `nodes` (in range) can be evaluated, its box over its
+  /// subtree included (a PointsBox or AnchorBox read of it): for each Spring or Morph
+  /// without a bake that one of them or a descendant reaches (only under
+  /// EvaluatorOptions::defer_missing_bakes), adds BAKE_INPUT_UNAVAILABLE naming the
+  /// chain from one of those to the spring's or morph's node, and the spring or morph.
+  /// True when none does.
+  bool bakes_available(std::span<const std::uint32_t> nodes, ir::Diagnostics& diagnostics) const;
+
+  /// The value computed once for clip `memo.clip` of Composition.tracks[`memo.track`]
+  /// that frames use: the same value, made by the same computation into the same
+  /// store, so asking computes nothing a frame would not, and nothing twice. Each kind
+  /// is taken in the state and at the instant captures.h's header gives it. Pure and
+  /// thread-safe, as evaluate is.
+  ///
+  /// Nothing, with nothing computed and nothing added to `diagnostics`, for a memo no
+  /// frame state can need: one no state of any instant selects (a clip's Start or
+  /// Capture while it runs, an End while it holds or adds), nor one such memo's
+  /// computation needs (ClipGraph::plan), transitively. So never the End of a
+  /// released clip, nor of a step hidden by clips in force over it until a later one
+  /// outranks it; and nothing for a track or clip out of range. Under
+  /// EvaluatorOptions::defer_missing_bakes, nothing either, with BAKE_INPUT_UNAVAILABLE
+  /// naming the chain, for a memo of a node that reaches a Spring or Morph without its
+  /// bake (as bakes_available for that node).
+  std::optional<ClipMemoValue> clip_memo(const Memo& memo, ir::Diagnostics& diagnostics) const;
 
   /// The times of a frame's shutter steps: step s of n opens at
   /// frame_start(frame) + floor(s * frame length / n), so the steps spread evenly
@@ -214,6 +293,7 @@ class SceneEvaluator {
   std::optional<std::span<const std::uint8_t>> resource(const ir::Hash& hash) const;
 
   struct Impl;
+  friend const Impl& impl_of(const SceneEvaluator&);  // for tests (scene_impl.h)
 
  private:
   explicit SceneEvaluator(std::unique_ptr<Impl> impl);

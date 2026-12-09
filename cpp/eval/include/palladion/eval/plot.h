@@ -1,12 +1,15 @@
 // The plot-break helper (C1 FD11): a plotted ExprIR function is sampled on the CPU,
 // and its discontinuities come from the interval evaluator, so a plot of tan x,
 // 1/x or floor x is drawn as separate pieces instead of joining across a jump.
-// K9's plots (and Tier 0's strip building) sample within the pieces.
+// K9's plots (and Tier 0's strip building) sample within the pieces, as sample_curve
+// does for a ParametricCurve.
 #pragma once
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include "palladion/eval/expr_program.h"
+#include "palladion/eval/scene.h"
 
 namespace palladion::eval {
 
@@ -38,5 +41,31 @@ struct PlotBreakOptions {
 /// parameters (its params[0] is replaced by each range).
 PlotBreaks plot_breaks(const Program& program, double t0, double t1, const Box& context,
                        const PlotBreakOptions& options = {});
+
+/// A ParametricCurve's program (Param 0 = t; outputs x, y) over t from `t0` to `t1`,
+/// sampled for display (FD11) at time `seconds`, with the runtime `inputs` and the
+/// `reads` at that instant (C3 AD6), into a polyline: MoveTo and LineTo verbs, chords
+/// only, never a curve verb and never closed. A descending range runs in its own
+/// direction.
+///
+/// `tolerance` is in the curve's local units (its outputs' own space): every chord
+/// is certified to stay within it of the curve between the chord's two parameters,
+/// distance measured from each point of that stretch of curve to the chord (a
+/// segment), by the interval evaluator's enclosures, not by samples alone.
+///
+/// The curve is drawn only where plot_breaks finds it continuous and defined: a
+/// jump, a pole or a gap where it is undefined (tan x, 1/x, floor x, sqrt below 0)
+/// is left out, within plot_breaks' default resolution of it, and the next piece
+/// starts a new run with a MoveTo, never a chord across it; so does a point that is
+/// not finite. A steep run beside a pole is kept, certified by its monotone box.
+/// `complete` is false, and the points then are not the curve within the tolerance,
+/// when a segment is still uncertified where its bisection stops: no double left
+/// strictly between its ends, the depth limit (60 bisections: deeper than a pole
+/// needs), or the piece's budget of 2^17 segment visits spent (spent at a visit's
+/// entry: a segment met after it is not probed); or when the break search ran out of
+/// its budget. The visits are depth-first in a fixed order, so where the sampling
+/// stops is a function of the curve and the tolerance alone.
+EvaluatedPath sample_curve(const Program& program, double t0, double t1, double seconds,
+                           std::span<const double> inputs, std::span<const double> reads, double tolerance);
 
 }  // namespace palladion::eval
