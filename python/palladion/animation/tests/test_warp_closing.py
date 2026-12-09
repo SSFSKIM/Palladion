@@ -106,14 +106,24 @@ def test_a_flow_whose_field_reads_a_value_changing_beside_it_is_refused_naming_t
 def test_a_flow_whose_field_reads_a_value_changed_before_it_builds_and_flows_at_that_value(pld_ir,
                                                                                          tmp_path) -> None:
     """The tracker changed before the flow holds 1 throughout it: the frames are the flow of
-    the field at 1, as Manim's (numpy oracle, one Euler step per frame)."""
+    the field at 1, as Manim's (numpy oracle: one Euler step per frame, each handle pulled
+    to 0.01 of its distance from its anchor, stepped, and pushed back, as
+    `VMobject.apply_function` carries it)."""
     scene, _ = _with_tracker(lambda s, k: PhaseFlow(_field(k), s), beside=False)
     ev = golden.Evaluated(pld_ir, scene, tmp_path)
-    pts, field = ev.points("s", 30), _field(type("K", (), {"get_value": lambda self: 1.0})())
-    x = pts.copy()
-    for k in range(30):
-        x = x + (1 / 30) * np.array([field(q) for q in x])
-    np.testing.assert_allclose(ev.points("s", 60), x, rtol=0, atol=1e-9)
+    field = _field(type("K", (), {"get_value": lambda self: 1.0})())
+
+    def flow(q):
+        for _ in range(30):
+            q = q + (1 / 30) * field(q)
+        return q
+
+    pts, want = ev.points("s", 30), []
+    for j in range(0, len(pts), 4):
+        a0, h1, h2, a1 = pts[j:j + 4]
+        f0, f1 = flow(a0), flow(a1)
+        want += [f0, f0 + 100 * (flow(a0 + 0.01 * (h1 - a0)) - f0), f1 + 100 * (flow(a1 + 0.01 * (h2 - a1)) - f1), f1]
+    np.testing.assert_allclose(ev.points("s", 60), np.array(want), rtol=0, atol=1e-9)
 
 
 # -- 10: a delayed flow whose subject smooths ----------------------------------------------
