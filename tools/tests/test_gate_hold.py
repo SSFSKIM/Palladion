@@ -41,8 +41,9 @@ def test_the_agent_reads_the_gates_hold_until_it_lapses_and_its_removal(tmp_path
     before = time.time()
     assert remote_sh(paths.home, gate.hold_command("~/locks/l4-holds", name, RUN_ID)).strip() == "hold-written"
     assert re.fullmatch(r"[0-9A-Za-z-]+", name)  # the agent's id rule (`hold release`)
-    held = l4agent.load_hold(paths.holds / f"{name}.json")
+    held = json.loads((paths.holds / f"{name}.json").read_text())
     assert set(held) == {"until", "reason", "by", "created"} and held["by"] == "gate"
+    assert l4agent.load_hold(paths.holds / f"{name}.json", paths.max_hold_s)["until"] == held["until"]
     assert int(before) <= held["created"] <= time.time() and held["until"] == held["created"] + 25 * 60
     now = held["created"]  # the machine's own clock, which the agent reads `until` against
     ours = [h for h in l4agent.holds(paths, now) if h["id"] == name]
@@ -54,17 +55,19 @@ def test_the_agent_reads_the_gates_hold_until_it_lapses_and_its_removal(tmp_path
     assert sorted(p.name for p in paths.holds.iterdir()) == ["someone-else.json"]  # only the run's own
 
 
-def test_a_rewrite_replaces_the_file_so_its_mtime_is_fresh(tmp_path):
-    """The agent caps a hold at its file's mtime plus `max_hold_s`: a refresh must renew it."""
+def test_a_rewrite_renews_the_agents_ceiling(tmp_path):
+    """The agent caps a hold at its file's mtime plus `max_hold_s`: each refresh renews it."""
+    (tmp_path / "etc").mkdir()
+    (tmp_path / "etc/config.json").write_text(json.dumps({"max_hold_s": 60}))
     paths = agent(tmp_path)
     paths.holds.mkdir(parents=True)
     cmd = gate.hold_command("~/locks/l4-holds", "r1", "r1")
     remote_sh(paths.home, cmd)
     f = paths.holds / "r1.json"
-    os.utime(f, (1e9, 1e9))
-    ino = f.stat().st_ino
+    os.utime(f, (time.time() - 120, time.time() - 120))  # written two minutes ago, never refreshed
+    assert l4agent.holds(paths, time.time()) == []
     remote_sh(paths.home, cmd)
-    assert f.stat().st_mtime > 1e9 + 1 and f.stat().st_ino != ino
+    assert [h["id"] for h in l4agent.holds(paths, time.time())] == ["r1"]
 
 
 def test_a_half_written_hold_is_never_one_the_agents_sweep_meets(tmp_path):
