@@ -428,3 +428,38 @@ def test_held_after_a_turn_to_a_quaternion_of_an_input_is_none() -> None:
     s.timeline = TL.Sequential(Turn(a), r)
     s.to_wire()
     assert r.got is None  # not a number at the compile: no answer, and no read of the input
+
+
+# -- the transaction restores what the scene reads (`Compiler.outside`) -------------------------
+class Grows(Animation):
+    """Makes, in `_prepare`, a tracker its subject's opacity reads (through a second
+    tracker when `via`), listed by no `_handles()`, and animates the tracker read last."""
+
+    def __init__(self, mob, *, via: bool = False):
+        super().__init__(mob, rate_func=linear)
+        self.via, self.t = via, None
+
+    def _prepare(self) -> None:
+        super()._prepare()
+        if self.t is None:
+            self.t = M.ValueTracker(0)
+            read = self.t.node.read("value", 0)
+            if self.via:  # the subject reads a tracker whose value reads this one
+                self.middle = Tracker()
+                self.middle.value = (read, 0.0)
+                read = self.middle.read("value", 0)
+            self.mobjects[0].node.opacity = read
+
+    def changes(self):
+        return [Change(self.t.node, "value", lambda p, cur: (p, cur[1]))]
+
+
+@pytest.mark.parametrize("via", [False, True], ids=["read", "read through a tracker"])
+def test_a_tracker_the_scene_reads_and_no_item_names_is_restored(via) -> None:
+    sq = path("sq")
+    s = TL.Scene(fps=10)
+    s.add(sq)
+    s.timeline = Grows(sq, via=via)
+    first = s.to_wire()
+    assert s.timeline.t.node.parent is None
+    assert s.to_wire() == first  # the tracker keeps no clip of the first compile

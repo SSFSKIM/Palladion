@@ -779,21 +779,35 @@ def _subtree(n: Node) -> list[Node]:
 def _reads_in_scene(root: Node, extra) -> list:
     """The read targets of every expression held by the nodes under `root` (their
     authored properties and geometry) and of `extra`."""
-    from palladion.core.nodes import Prop
-    from palladion.expr import Expr
-    from palladion.ir.schema_fb import ExprOp
-
     exprs = list(extra)
     for n in _subtree(root):
-        for name in dir(type(n)):
-            if isinstance(getattr(type(n), name, None), Prop):
-                v = n.base(name)
-                exprs.extend(x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr))
-        for attr in ("points", "components"):
-            v = getattr(n, attr, None)
-            if isinstance(v, tuple):
-                exprs.extend(x for x in v if isinstance(x, Expr))
-    out, seen, stack = [], set(), exprs
+        exprs.extend(_stated_exprs(n))
+    return _read_targets(exprs)
+
+
+def _stated_exprs(n: Node) -> list:
+    """The expressions `n` holds as authored values: its properties' bases, and its
+    geometry's (an expression path's points, a vector's components)."""
+    from palladion.core.nodes import Prop
+    from palladion.expr import Expr
+
+    exprs = []
+    for name in dir(type(n)):
+        if isinstance(getattr(type(n), name, None), Prop):
+            v = n.base(name)
+            exprs.extend(x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr))
+    for attr in ("points", "components"):
+        v = getattr(n, attr, None)
+        if isinstance(v, tuple):
+            exprs.extend(x for x in v if isinstance(x, Expr))
+    return exprs
+
+
+def _read_targets(exprs) -> list:
+    """The read targets (`ReadTarget`) of `exprs`, each expression walked once."""
+    from palladion.ir.schema_fb import ExprOp
+
+    out, seen, stack = [], set(), list(exprs)
     while stack:
         e = stack.pop()
         if id(e) in seen:

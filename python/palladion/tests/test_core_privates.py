@@ -41,8 +41,9 @@ ALLOWED: dict[tuple[str, str], str] = {
     # typeset's centring from a later write of equal numbers (`Node.base` builds a new value).
     ("mobject/frame.py", "_props"): "a public read of the object a node stores for a property (C1)",
     # `Compiler.held`: whether every clip on a node's property is one the compile wrote (an
-    # animation may write one on the node directly), counted.
-    ("timeline/compile.py", "_clips"): "a public read of the clips on a node's property (C1)",
+    # animation may write one on the node directly), counted; `Compiler.outside`: what a
+    # node's clips read, for the transaction to restore.
+    ("timeline/compile.py", "_clips"): "K9's `Node.clips(prop=None)`",
 }
 
 

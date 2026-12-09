@@ -105,19 +105,42 @@ class Compiler(PresenceMixin):
 
     # -- the nodes the transaction restores --------------------------------------------
     def outside(self) -> list[Node]:
-        """Every node the timeline names that is not under the scene's root now: the compile
-        may attach and write them, and the transaction puts them back."""
+        """Every node outside the scene's root that the compile may attach and write, for
+        the transaction to put back: the trees of the nodes the timeline names, and, in
+        turn, of every node that a node of the scene's tree or of one of those trees reads
+        through its authored values or its clips' expressions (a tracker a hook made and
+        bound a subject to, which no item lists)."""
+        from palladion.expr import Expr
         from palladion.mobject.membership import reachable
 
-        out, seen = [], set()
-        handles = [m for it in self.items for m in it._handles()] + self._explicit_groups()
-        for h in reachable(handles):
-            n = getattr(h, "node", None)
-            while n is not None and n.parent is not None:
+        from .presence import _read_targets, _stated_exprs, _subtree
+
+        root = self.core.root
+        out, seen = [], {id(root)}
+
+        def top_of(n):
+            while n.parent is not None:
                 n = n.parent
-            if n is not None and n is not self.core.root and id(n) not in seen:
+            if id(n) not in seen:
                 seen.add(id(n))
                 out.append(n)
+
+        handles = [m for it in self.items for m in it._handles()] + self._explicit_groups()
+        for h in reachable(handles):
+            if getattr(h, "node", None) is not None:
+                top_of(h.node)
+        k, trees = 0, [root]
+        while k < len(trees) + len(out):  # each tree walked once, those its reads bring in after it
+            tree = trees[k] if k < len(trees) else out[k - len(trees)]
+            k += 1
+            exprs = []
+            for n in _subtree(tree):
+                exprs.extend(_stated_exprs(n))
+                for c in n._clips:
+                    for v in (c.start, c.end, c.expr, c.rate, c.spring):
+                        exprs.extend(x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr))
+            for r in _read_targets(exprs):
+                top_of(r.node)
         return out
 
     def _index(self, item: Item, parent: Item | None, index: int) -> None:
