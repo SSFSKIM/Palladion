@@ -146,7 +146,7 @@ class Morphing(ManimAnimation):
     def morph(self) -> Mobject:
         """The handle that draws the morph (the module's docstring): read only."""
         if self._group is None:
-            self._group = Mobject(CoreGroup(type_name="Morph"))
+            self._group = Mobject(CoreGroup(type_name="Morphs"))
             _read_only(self._group, self)
         return self._group
 
@@ -196,6 +196,10 @@ class Morphing(ManimAnimation):
     def _end_node(self, end: End):
         """The node the bake reads for `end`: the leaf's own, or the point's."""
         node = end.handle.node
+        if isinstance(node, Morph) or node.type_name == "Morphs":
+            raise NotImplementedError(f"{type(self).__name__} at {self.site[0]}:{self.site[1]}: {end.handle!r} draws "
+                                      "a morph, and a morph's end cannot be one (the build's MORPH_ENDPOINT): morph "
+                                      "from that morph's target, which stands where it ends")
         if not end.point:
             return node
         ghost = self._ghosts.get(id(node))

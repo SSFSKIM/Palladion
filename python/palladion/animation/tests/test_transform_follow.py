@@ -1,0 +1,169 @@
+"""A follower of a morph (C3 V5 M3): the handle `morph` of a `ReplacementTransform` draws
+the in-betweens, and something placed by a read of it follows them as Manim's follower
+of the morphing source does (golden `v5_transform_follow`); it is read only, a scene that
+never reads it builds what it built before, and an animation never played adds nothing."""
+
+from __future__ import annotations
+
+import pytest
+
+from . import golden
+
+CASES = golden.load("v5_transform_follow")
+FOLLOWING = [c for c in CASES if not c["name"].startswith("a follower of the source")]
+
+
+def follow(dot, f):
+    """What the author writes for Manim's updater on the source: follow `f.morph`."""
+    from palladion import UP
+
+    dot.always.next_to(f.morph, UP)
+    return dot
+
+
+@pytest.mark.parametrize("case", FOLLOWING, ids=[c["name"] for c in FOLLOWING])
+def test_a_follower_of_the_morph_equals_manims_follower_of_its_source(case, pld_ir, tmp_path) -> None:
+    golden.compare(case, pld_ir, tmp_path, extra={"follow": follow})
+
+
+def _scene(*adds):
+    from palladion.timeline import Scene
+
+    scene = Scene(fps=30)
+    scene.add(*adds)
+    return scene
+
+
+def test_one_path_unread_is_one_morph_node_and_read_is_a_group_over_it() -> None:
+    from palladion import Circle, ReplacementTransform, Square
+    from palladion.timeline import Sequential
+
+    a, b = Square(), Circle()
+    rt = ReplacementTransform(a, b, key="m")
+    scene = _scene(a)
+    scene.timeline = Sequential(rt)
+    scene.to_wire()
+    assert rt._group is None and rt._single.node.key == "m.morph" and rt._single.node.parent is None
+    handle = rt.morph
+    scene.to_wire()
+    assert handle is rt.morph and [n.key for n in handle.node.children] == ["m.morph.0"]
+    assert handle.node.key == "m.morph"
+
+
+def test_an_animation_never_played_adds_nothing() -> None:
+    from palladion import Circle, ReplacementTransform, Square
+    from palladion.timeline import Sequential, Wait
+
+    def built(make: bool) -> bytes:
+        a = Square()
+        a.node.key = "a"
+        scene = _scene(a)
+        if make:
+            ReplacementTransform(a, Circle(), key="m").morph  # noqa: B018 (read, never played)
+        scene.timeline = Sequential(Wait(1))
+        return scene.to_wire()
+
+    assert built(True) == built(False)
+
+
+def test_a_copy_has_its_own_handle() -> None:
+    from palladion import Circle, ReplacementTransform, Square
+
+    rt = ReplacementTransform(Square(), Circle())
+    assert rt.copy().morph is not rt.morph
+
+
+READ_ONLY = pytest.mark.xfail(strict=True, raises=pytest.fail.Exception,
+                              reason="V3's `read_only(handle, owner=item, why=...)` (palladion.mobject.handle), not on "
+                                     "this base: until it is, nothing refuses a write of the morph handle")
+
+
+@READ_ONLY
+def test_a_base_edit_of_the_morph_handle_is_refused() -> None:
+    from palladion import UP, Circle, ReplacementTransform, Square
+
+    rt = ReplacementTransform(Square(), Circle())
+    with pytest.raises(Exception, match="read only|read-only"):
+        rt.morph.shift(UP)
+
+
+@READ_ONLY
+def test_an_animation_of_the_morph_handle_is_refused() -> None:
+    from palladion import Circle, FadeOut, ReplacementTransform, Square
+    from palladion.timeline import Sequential
+
+    a = Square()
+    rt = ReplacementTransform(a, Circle())
+    scene = _scene(a)
+    with pytest.raises(Exception, match="read only|read-only"):
+        scene.timeline = Sequential(rt, FadeOut(rt.morph))
+        scene.to_wire()
+
+
+def _build(pld_ir, scene, tmp_path):
+    import subprocess
+
+    wire = tmp_path / "s.wire"
+    wire.write_bytes(scene.to_wire())
+    return subprocess.run([pld_ir, "build", str(wire), "-o", str(tmp_path / "s.pldn")], capture_output=True,
+                          text=True)
+
+
+def test_the_morph_handle_as_a_morphs_endpoint_is_refused() -> None:
+    from palladion import Circle, ReplacementTransform, Square, Triangle
+    from palladion.timeline import Sequential
+
+    a = Square()
+    rt = ReplacementTransform(a, Circle())
+    scene = _scene(a)
+    scene.timeline = Sequential(rt, ReplacementTransform(rt.morph, Triangle()))
+    with pytest.raises(NotImplementedError, match=r"test_transform_follow.py:\d+: .* draws a morph.*MORPH_ENDPOINT"):
+        scene.to_wire()
+
+
+def test_a_spring_reading_the_morph_handle_is_refused_by_the_build(pld_ir, tmp_path) -> None:
+    from palladion import Circle, Dot, ReplacementTransform, Square, SpringTo
+    from palladion.timeline import Parallel, Sequential
+
+    a, dot = Square(), Dot()
+    rt = ReplacementTransform(a, Circle())
+    scene = _scene(a, dot)
+    scene.timeline = Sequential(Parallel(rt, SpringTo(dot, rt.morph.live.get_center(), stiffness=100.0, damping=10.0)))
+    built = _build(pld_ir, scene, tmp_path)
+    assert built.returncode != 0 and "BAKE_INPUT_UNAVAILABLE" in built.stderr, built.stderr
+
+
+
+def test_both_named_differences_in_one_case(pld_ir, tmp_path) -> None:
+    """The target is sampled at the morph's end, and a follower of the source reads the
+    source. Manim copies its target when the play begins and morphs its source in place:
+    with the target moved beside the morph, its in-betweens head for where the target
+    stood, and a dot next to the source rides on them. Here the morph heads for where the
+    target ends (each in-between Manim's plus alpha times the move), and the dot next to
+    the source stays where the source stood (a follower of the morph writes `t.morph`)."""
+    import numpy as np
+
+    from palladion import RIGHT, UP, ReplacementTransform
+    from palladion.rate import smooth
+    from palladion.timeline import Parallel, Scene, Sequential, Wait
+
+    case = next(c for c in CASES if c["name"].startswith("a follower of the source"))
+    objs = golden.PROGRAMS.run(case["steps"][:-2], golden.Namespace(), golden.Color, lambda step, v: None)
+    a, b, dot = objs["a"], objs["b"], objs["dot"]
+    for h, k in ((a, "a"), (b, "b"), (dot, "dot")):
+        h.node.key = k
+    dot.always.next_to(a, UP)
+    scene = Scene(fps=30)
+    scene.add(a, dot)
+    scene.timeline = Sequential(Wait(1 / 30), Parallel(ReplacementTransform(a, b, run_time=0.5, key="m"),
+                                                       b.animate(run_time=0.5).shift(RIGHT)), Wait(1 / 30))
+    ev = golden.Evaluated(pld_ir, scene, tmp_path)
+    manim_a, manim_dot = (golden.decode(p) for p in case["points"])
+    still = ev.points("dot", 0)
+    for k in range(case["frames"]):
+        alpha = float(smooth(k / case["frames"]))
+        np.testing.assert_allclose(ev.points("m.morph", 1 + k) - manim_a[k],
+                                   np.tile(alpha * RIGHT, (len(manim_a[k]), 1)), rtol=0, atol=golden.TOL)
+        np.testing.assert_allclose(ev.points("dot", 1 + k), still, rtol=0, atol=golden.TOL)
+    np.testing.assert_allclose(manim_dot[0], still, rtol=0, atol=golden.TOL)  # the two agree at the start
+    assert np.abs(manim_dot[case["frames"] - 1] - still).max() > 0.5  # and part as Manim's dot rides the morph
