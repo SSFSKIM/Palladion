@@ -26,9 +26,10 @@ Python >= 3.10 (the image's python3).
   - GPU utilisation above zero;
   - a process outside any session (re-parented, detached) that is ours (a regular
     user's, not the per-user systemd) and used CPU since the previous tick. Such a
-    process under ~/c1, a gate run, or holding the GPU counts while it works; an idle
-    one (palladiond warming the GPU until its own idle exit, the sccache server, a
-    stray test leftover) does not keep the machine up for the hour it may linger.
+    process under ~/c1, a gate run, or holding the GPU counts for its lifetime; any
+    other counts only while it works, so an idle one (palladiond warming the GPU until
+    its own idle exit, the sccache server, a stray test leftover) does not keep the
+    machine up for the hour it may linger.
     Processes inside a live session are covered by the session.
 
 A pause that races new work is made harmless: before pausing, the agent writes /run/nologin (sshd's
@@ -59,8 +60,8 @@ IDLE_S = 20 * 60          # pause after this long with nothing in use (config.js
 GRACE_S = 5               # fence up, waiting for logins under way to show as sessions
 MAX_HOLD_S = 12 * 3600    # a hold may not reach further than this (config.json "max_hold_s")
 REQUEST_TTL_S = 5 * 60    # a pause request lapses after this
-PAUSE_SETTLE_S = 10 * 60  # a pause the provider accepted but that has not happened by then failed
-UNKNOWN_SETTLE_S = 3 * 60 # a pause whose outcome is unknown keeps ssh fenced this long before reopening
+PAUSE_SETTLE_S = 10 * 60  # a pause accepted, or of unknown outcome, that has not happened by then failed;
+                          # the fence stands that long either way, since a pause taken takes minutes
 TICK_GAP_S = 5 * 60       # a longer silence between ticks means the machine was paused and is back
 DRAIN_S = 30              # how long the fenced machine waits for logins already under way to land
 DECISIONS_MAX = 20_000_000  # bytes of decisions.jsonl before it rotates to decisions.jsonl.1
@@ -599,7 +600,7 @@ def _tick(paths: Paths, now: float, *, seen: list, fence=None, gpu=gpu_busy, sle
     elif clock.get("pause_requested_at") and now - clock.get("last_tick", now) > TICK_GAP_S:
         # A resume that kept memory: a tick runs at all, so the pause is over. The clock starts now.
         event(paths, now, f"resumed after a {int(now - clock['last_tick'])} s gap (memory kept); fence removed")
-        for k in ("pause_requested_at", "settle_s"):
+        for k in ("pause_requested_at", "unknown"):
             clock.pop(k, None)
         clock["last_activity"] = now
         clock["resumed_gap"] = True
@@ -611,7 +612,7 @@ def _tick(paths: Paths, now: float, *, seen: list, fence=None, gpu=gpu_busy, sle
         this_boot = read(paths.pausing).strip() == bid  # the marker names the boot that made the call
         if 0 <= age < FENCE_MAX_S and this_boot and not clock.get("resumed_gap"):
             clock["pause_requested_at"] = paths.pausing.stat().st_mtime
-            clock["settle_s"] = UNKNOWN_SETTLE_S
+            clock["unknown"] = True
             event(paths, now, "found a pause call in flight from an interrupted tick; the fence stays")
     clock.pop("resumed_gap", None)
     if not clock.get("pause_requested_at"):
@@ -619,17 +620,16 @@ def _tick(paths: Paths, now: float, *, seen: list, fence=None, gpu=gpu_busy, sle
         paths.pausing.unlink(missing_ok=True)
 
     if clock.get("pause_requested_at"):  # a pause was accepted (or may have been); we are going down
-        settle = clock.get("settle_s", PAUSE_SETTLE_S)
-        if now - clock["pause_requested_at"] < settle:
+        if now - clock["pause_requested_at"] < PAUSE_SETTLE_S:
             write_json(paths.clock, clock)
             return "pausing"
         fence.open()
         paths.pausing.unlink(missing_ok=True)
-        how = "was accepted" if settle == PAUSE_SETTLE_S else "had an unknown outcome"
+        how = "had an unknown outcome" if clock.get("unknown") else "was accepted"
         fail(paths, clock, now, f"a pause that {how} {int(now - clock['pause_requested_at'])} s ago "
                                 f"has not happened; logins are open again")
         clock.pop("pause_requested_at", None)
-        clock.pop("settle_s", None)
+        clock.pop("unknown", None)
         clock["last_activity"] = now
         write_json(paths.clock, clock)
         return "pause did not happen"
@@ -698,6 +698,7 @@ def _tick(paths: Paths, now: float, *, seen: list, fence=None, gpu=gpu_busy, sle
     fingerprint(paths, later)
     paths.pausing.write_text(bid + "\n")
     outcome, msg = provider_pause(paths, run)
+    clock["last_tick"] = clock_fn()  # the call may have taken minutes: the next tick's gap runs from here
     if outcome == "failed":
         fence.open()
         paths.pausing.unlink(missing_ok=True)
@@ -707,10 +708,10 @@ def _tick(paths: Paths, now: float, *, seen: list, fence=None, gpu=gpu_busy, sle
     paths.request.unlink(missing_ok=True)
     if outcome == "unknown":  # it may yet happen: keep the fence a while rather than admit work it would cut
         clock["pause_requested_at"] = later
-        clock["settle_s"] = UNKNOWN_SETTLE_S
+        clock["unknown"] = True
         write_json(paths.clock, clock)
         event(paths, later, f"pause outcome unknown ({msg or 'no output'}); logins stay closed for "
-                            f"{UNKNOWN_SETTLE_S} s")
+                            f"{PAUSE_SETTLE_S} s")
         return "pause outcome unknown"
     clock["pause_requested_at"] = later
     clock.pop("failures", None)

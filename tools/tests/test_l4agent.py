@@ -99,6 +99,17 @@ def tick(box, now, fw=None, gpu=no_gpu, during_grace=None):
     return l4agent.tick(box.paths, now, fence=fw, gpu=gpu, sleep=sleep, clock_fn=lambda: now + l4agent.GRACE_S), fw
 
 
+def minute_ticks(box, start, end, fw):
+    """Tick once a minute after `start` up to `end`, as the timer does; every tick but the last must be
+    "pausing". Returns the last tick's outcome."""
+    t = start + 60
+    while t < end:
+        what, fw = tick(box, t, fw=fw)
+        assert what == "pausing" and fw.closed, (t - start, what)
+        t += 60
+    return tick(box, end, fw=fw)
+
+
 # ------------------------------------------------------------------ in use
 
 def test_logged_in_sessions_count_and_internet_preauth_does_not(box):
@@ -425,9 +436,7 @@ def test_an_unknown_pause_outcome_keeps_ssh_fenced_then_reopens(box):
     now = T0 + l4agent.IDLE_S
     what, fw = tick(box, now)
     assert what == "pause outcome unknown" and fw.closed
-    what, fw = tick(box, now + 60, fw=fw)
-    assert what == "pausing" and fw.closed
-    what, fw = tick(box, now + 5 + l4agent.UNKNOWN_SETTLE_S, fw=fw)
+    what, fw = minute_ticks(box, now, now + 5 + l4agent.PAUSE_SETTLE_S, fw)
     assert what == "pause did not happen" and not fw.closed and box.clock()["failures"]
 
 
@@ -521,7 +530,7 @@ def test_a_pause_call_from_an_interrupted_tick_keeps_the_fence(box):
     fw.closed = True
     what, fw = tick(box, now, fw=fw)
     assert what == "pausing" and fw.closed and box.paths.pausing.exists()
-    what, fw = tick(box, now + l4agent.UNKNOWN_SETTLE_S, fw=fw)
+    what, fw = minute_ticks(box, now, T0 + l4agent.PAUSE_SETTLE_S, fw)
     assert what == "pause did not happen" and not fw.closed and not box.paths.pausing.exists()
 
 
@@ -647,3 +656,27 @@ def test_a_hold_without_a_real_expiry_neither_keeps_the_machine_up_nor_lingers(b
     assert l4agent.holds(box.paths, T0) == []
     l4agent.sweep_holds(box.paths, T0)
     assert not f.exists()
+
+
+def test_a_slow_pause_call_is_not_mistaken_for_a_resume(box):
+    box.paths.state.mkdir()
+    box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
+    now = T0 + l4agent.IDLE_S
+    times = iter([now + 35, now + 35 + 240])  # after the drain; after a pause call that took 4 min
+    fw = FakeFence()
+    what = l4agent.tick(box.paths, now, fence=fw, gpu=no_gpu, sleep=lambda _s: None, clock_fn=lambda: next(times))
+    assert what == "paused" and fw.closed
+    what, fw = tick(box, now + 35 + 240 + 65, fw=fw)  # the next tick, a minute after that one ended
+    assert what == "pausing" and fw.closed
+
+
+def test_an_unknown_outcome_keeps_the_fence_as_long_as_an_accepted_pause(box):
+    box.paths.state.mkdir()
+    box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
+    box.pause_rc(2, "relay: no answer")  # the provider may have taken it, and pausing takes minutes
+    now = T0 + l4agent.IDLE_S
+    what, fw = tick(box, now)
+    assert what == "pause outcome unknown" and fw.closed
+    what, fw = minute_ticks(box, now, now + 5 + l4agent.PAUSE_SETTLE_S, fw)  # pausing at every tick before
+    assert what == "pause did not happen" and not fw.closed
+    assert "had an unknown outcome" in box.paths.events.read_text()
