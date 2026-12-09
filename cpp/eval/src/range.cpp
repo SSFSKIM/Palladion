@@ -10,8 +10,8 @@
 //   Source here, so a constant is the evaluator's own double. A varying one is
 //   Program::evaluate(Box) over the range's seconds with its live reads as intervals.
 // - A track (track_value): the range is cut at every clip boundary inside it; in each
-//   piece ClipIndex::select (captures.h, the evaluator's own selection) picks the same
-//   active or held clip at every instant. Active: the clip's value over the piece;
+//   piece ClipIndex::select (captures.h, the evaluator's own selection, with its equal
+//   steps from equal_steps.h) picks the same active or held clip at every instant. Active: the clip's value over the piece;
 //   held: its end value as a point; neither: the base. Additive clips add their value
 //   while they run and their end after, in track order, released ones nothing after
 //   their end. Rotation: a constant base only (normalized by unit_quaternion, as
@@ -29,14 +29,15 @@
 //   ClipIndex selects there, held ends, the geometry and transforms a box or world
 //   read reaches) and refuses what a range over it would refuse; trial_free refuses
 //   one that may read a node on trial; and clip_memo itself refuses one whose node
-//   reaches a Spring without its bake (forwarded as the one message). A memo the
+//   reaches a Spring or a Morph without its bake (forwarded as the one message). A memo the
 //   evaluator gives nothing for (no frame state needs it) is refused by name.
 //   Two need no scene evaluator: a start from a constant base (its own double), and a
 //   read-free clip's end (no live reads, no captures): end_value_of restated in f64
 //   through the same programs' point kernels and tween_value, bit for bit the
 //   evaluator's (signed zeros included), else the memo. Both are outside the memo's
 //   bake gate by construction: neither reads anything, so on a node the deferred
-//   evaluator masks (an ancestor follows a Spring without its bake) they give the
+//   evaluator masks (an ancestor follows a Spring without its bake, or is a Morph
+//   without one) they give the
 //   value the clip has once the bake exists, where clip_memo would refuse.
 // - Progress, clip-local seconds and time: one ulp outward at each end, then no
 //   further than their real values reach ([0, 1]; at or above 0).
@@ -53,7 +54,8 @@
 //   sampled curve's polyline from its resource, as Preparer::geometry realizes it; a
 //   trimmed or dashed path's points where its trim is constant over the range, from the
 //   evaluator's own scene. Every control point (or anchor) through its world interval,
-//   min and max per axis. Everything else that draws is refused by name.
+//   min and max per axis. Everything else that draws is refused by name: a Morph's
+//   points, and its fill and stroke (morph_style), are its bake's, made after layout.
 // - Paint (the paint step, frame_snapshot.cpp's draws): presence is the conjunction of
 //   the chain's Visible on the pieces between their tracks' steps; a footprint applies
 //   the snapshot's draw tests (opacity_shows, fill_shows, stroke_shows) to upper bounds
@@ -83,6 +85,7 @@
 #include "palladion/eval/resources.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/time.h"
+#include "equal_steps.h"
 
 namespace palladion::eval {
 
@@ -225,6 +228,7 @@ struct RangeClip {
   std::int64_t start = 0, end = 0;
   bool absolute = true;
   bool released = false;  // Clip.release: absent from its end (ClipIndex)
+  std::int32_t equal_step = -1;  // equal_steps.h: equal steps share an id, and are no tie (ClipIndex)
   S::ClipContent kind = S::ClipContent::NONE;
   bool from_current = false;    // a Tween from the current value
   bool starts_current = false;  // from_current, or a ProgressClip: it has a Start
@@ -282,6 +286,7 @@ struct NodeInfo {
   std::shared_ptr<const Program> curve;  // Curve: x, y of Param 0 over [t_min, t_max]
   double t_min = 0, t_max = 0;
   bool ops = false;  // a trim or dash is declared: a box read takes what apply_path_ops leaves
+  bool morph = false;  // a Morph path: its fill and stroke are its bake's at its progress (morph_style)
 };
 
 struct ReadInfo {
@@ -424,6 +429,24 @@ struct RangeEvaluator::Impl {
   bool invalid(ir::Diagnostics& d, std::int64_t node, const std::string& what) const {
     return refuse(d, ir::code("PACKAGE_INVALID"), node, (node >= 0 ? name(std::uint32_t(node)) + ": " : "") + what);
   }
+  /// A Morph's fill and stroke (colour, opacity, width) are its bake's at its progress
+  /// (scene.cpp's property step, morph_style), in place of what the node sets: refused
+  /// by name, as its geometry is, since the bake stage runs after layout.
+  bool style_enclosed(std::uint32_t node, S::PropertyId id, ir::Diagnostics& d) const {
+    switch (id) {
+      case S::PropertyId::FillColor:
+      case S::PropertyId::FillOpacity:
+      case S::PropertyId::StrokeColor:
+      case S::PropertyId::StrokeOpacity:
+      case S::PropertyId::StrokeWidth:
+        if (!nodes[node].morph) return true;
+        return unavailable(d, node,
+                           "its " + std::string(property_info(id)->name) +
+                               " is a Morph's style, its bake's at its progress, made by the bake stage after layout");
+      default:
+        return true;
+    }
+  }
   bool runtime_input(ir::Diagnostics& d, std::uint32_t node, const std::string& what) const {
     return refuse(d, ir::code("RUNTIME_INPUT_IN_BAKED_SINK"), node,
                   name(node) + ": " + what + " depends on a runtime input, and a range at build has no slider's value");
@@ -464,9 +487,8 @@ struct RangeEvaluator::Impl {
   const SceneEvaluator* evaluator(ir::Diagnostics& d) const;
   /// The frame the scene evaluator shows at `t` (its state 3).
   const EvaluatedScene* state(std::int64_t t, ir::Diagnostics& d) const;
-  /// Whether no Spring without its bake reaches what reads `rs` take (each target, a
-  /// box read's subtree) or `targets`: else BAKE_INPUT_UNAVAILABLE for `reader`, with
-  /// the evaluator's chain to the spring and ours.
+  /// Whether no Spring or Morph without its bake reaches `targets` (bakes_available):
+  /// else BAKE_INPUT_UNAVAILABLE, the evaluator's chain to it and ours.
   bool baked_nodes(std::vector<std::uint32_t> targets, ir::Diagnostics& d) const;
   /// The scene evaluator's refusals in `why`, each with this answer's chain added: one
   /// message per cause, never a second of this file's beside it.
@@ -871,6 +893,7 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
     if (p.parent < -1 || p.parent >= std::int32_t(i)) return invalid(d, i, "its parent does not precede it");
     if (p.parent >= 0) children[std::size_t(p.parent)].push_back(i);
     p.kind = n.kind_type();
+    p.morph = n.kind_as_Path2D() && n.kind_as_Path2D()->source_type() == S::PathSource::Morph;
     p.track.fill(-1);
     p.embedding = n.embedding() != S::Embedding::Inherit ? n.embedding()
                   : p.parent >= 0                         ? nodes[std::size_t(p.parent)].embedding
@@ -929,6 +952,7 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
   if (baked && baked->resolved_from())
     for (const S::ResolvedFrom* r : *baked->resolved_from()) resolved[{r->track(), r->clip()}] = r->predecessor();
   const auto* trs = comp->tracks();
+  const EqualSteps equal_steps(*comp);
   for (std::uint32_t t = 0; trs && t < trs->size(); ++t) {
     const S::Track& str = *trs->Get(t);
     const PropertyInfo* info = property_info(str.property());
@@ -1036,6 +1060,17 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
       if (pc >= tr.clips.size() || pc == c || tr.clips[pc].end > ce.start || tr.clips[pc].released)
         return invalid(d, tr.node, ti.info[c].what + ": its predecessor does not end at or before its start");
     }
+    // Equal steps (zero-length clips at one instant that write one value) are one
+    // write, not a tie: the evaluator's own classification (equal_steps.h).
+    {
+      std::vector<std::int64_t> starts, ends;
+      for (const RangeClip& ce : tr.clips) {
+        starts.push_back(ce.start);
+        ends.push_back(ce.end);
+      }
+      const std::vector<std::int32_t> equal = equal_step_ids(equal_steps, str, starts, ends);
+      for (std::size_t c = 0; c < tr.clips.size(); ++c) tr.clips[c].equal_step = equal[c];
+    }
     tr.index = ClipIndex::of(tr.clips);
     for (std::size_t k = 1; k < tr.index.by_start.size(); ++k)
       if (tr.clips[tr.index.by_start[k]].start < tr.clips[tr.index.by_start[k - 1]].end)
@@ -1051,8 +1086,8 @@ const SceneEvaluator* RangeEvaluator::Impl::evaluator(ir::Diagnostics& d) const 
   if (!scene_tried) {
     scene_tried = true;
     ir::Diagnostics why;
-    // A package at layout has its springs unbaked: each query that reaches one is
-    // refused by bakes_available, and one that reaches none is answered.
+    // A package at layout has its springs and morphs unbaked: each query that reaches
+    // one is refused (clip_memo, bakes_available), and one that reaches none is answered.
     EvaluatorOptions o;
     o.defer_missing_bakes = true;
     scene = SceneEvaluator::create(placed_container ? *placed_container : *container, why, {}, o);
@@ -1103,7 +1138,7 @@ std::optional<std::vector<double>> RangeEvaluator::Impl::memo(Memo::Kind kind, s
   // The one place a value a clip takes once is read: the evaluator's own (clip_memo),
   // only after what it depends on has been checked (instant_read, trial_free), and
   // never taken where the evaluator gives none. clip_memo refuses, before computing
-  // it, a memo whose node reaches a Spring without its bake (its ancestors, its read
+  // it, a memo whose node reaches a Spring or a Morph without its bake (its ancestors, its read
   // targets, a box read's subtree, transitively: the condition under which its value
   // is NaN); that refusal is forwarded as the one message. A memo it gives nothing for
   // and refuses nothing is one no frame state needs: refused by name. (A read-free end
@@ -1360,6 +1395,7 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
   const NodeInfo& n = nodes[node];
   const std::string what = n.name + "." + std::string(info->name);
   const Link link(chain, what + " at " + std::to_string(t));
+  if (!style_enclosed(node, id, d)) return false;
   const Source& base = n.base[std::size_t(id)];
   const std::int32_t k = n.track[std::size_t(id)];
   bool ok = false, known = false;  // the cases of property(), at an instant
@@ -1654,6 +1690,7 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
   if (info == nullptr) return invalid(d, node, "an unknown property"), std::nullopt;
   const NodeInfo& n = nodes[node];
   const Link link(chain, n.name + "." + std::string(info->name));
+  if (!style_enclosed(node, id, d)) return std::nullopt;
   const auto busy_key = std::tuple{0, node, std::uint32_t(id), a, b};
   if (!busy.insert(busy_key).second)
     return refuse(d, ir::code("EXPR_READ_CYCLE"), node, n.name + "." + std::string(info->name) + " reads itself"),

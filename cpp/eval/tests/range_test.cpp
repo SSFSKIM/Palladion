@@ -96,6 +96,20 @@ std::vector<std::uint8_t> every_verb() {
                    {0, 0, 1, 0, 1.5, 0.5, 1, 1, 0.5, 1.5, -0.25, 1.25, 0, 1});
 }
 
+/// A Morph path from `source` to `target` over `interval` (C3 AD8).
+std::uint32_t morph(Package& s, std::uint32_t parent, std::uint32_t source, std::uint32_t target,
+                    std::uint32_t interval) {
+  S::MorphT m;
+  m.source = source;
+  m.target = target;
+  m.interval = interval;
+  S::Path2DT p;
+  p.source.Set(std::move(m));
+  S::NodeKindUnion k;
+  k.Set(std::move(p));
+  return s.add(std::move(k), parent, "Morph");
+}
+
 struct Pose {
   std::uint32_t node;
   std::int64_t frame;
@@ -149,8 +163,10 @@ Later typeset(std::uint32_t node, std::vector<std::uint8_t> outline) {
   };
 }
 
-/// Builds without the bake stage: the package at layout, a Spring unbaked.
-std::unique_ptr<Built> build_unbaked(Package& p, const Later& later = {}) {
+/// Builds without the bake stage: the package at layout, a Spring unbaked. With
+/// `so_far`, closed as the build hands it to layout (PackageBuild::closed_so_far), which
+/// does not ask finish()'s question of whether every Morph has its bake.
+std::unique_ptr<Built> build_unbaked(Package& p, const Later& later = {}, bool so_far = false) {
   ir::Diagnostics d;
   auto out = std::make_unique<Built>();
   const std::vector<std::uint8_t> wire = p.wire();
@@ -161,7 +177,7 @@ std::unique_ptr<Built> build_unbaked(Package& p, const Later& later = {}) {
     return nullptr;
   }
   if (later) later(*pb);
-  auto built = pb->finish(d);
+  auto built = so_far ? pb->closed_so_far(d) : pb->finish(d);
   if (!built) {
     ADD_FAILURE() << messages(d);
     return nullptr;
@@ -1227,26 +1243,95 @@ TEST(RangeRefusals, ASpringInTheChainIsNamedWithTheChain) {
 }
 
 TEST(RangeRefusals, AMorphIsALaterStagesOutput) {
+  // At layout no morph is baked: the bake stage runs after it (C3 AD8), and a morph's
+  // geometry is its bake. An obstacle that is or holds a morph is refused by name,
+  // BAKE_INPUT_UNAVAILABLE, one message with the chain that reached it: the morph's box
+  // and footprint, a group's and the scene's over it, a live read of its box or of its
+  // group's, and a value a clip takes once from its box. Its endpoints, its own
+  // properties and what reads nothing of it are answered.
   Package s;
-  const auto a = s.path(0, unit_square());
-  const auto b = s.path(0, unit_square());
-  const auto iv = s.frames(10);
-  s.t().root = iv;
-  // The morph stage is not on this base: the source is set after validation, as a
-  // package at layout holds it.
-  auto built = build(s, [&](ir::PackageBuild& pb) {
-    S::MorphT m;
-    m.source = b;
-    m.target = b;
-    m.interval = iv;
-    pb.object().composition->nodes[a]->kind.AsPath2D()->source.Set(std::move(m));
-  });
+  const auto iv = s.frames(20), after = s.frames(5);
+  s.t().root = s.seq({s.frames(5), iv, after});
+  const auto g = s.group();
+  const auto a = s.path(0, unit_square()), z = s.path(0, every_verb());
+  const auto m = morph(s, g, a, z, iv);
+  s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+  const auto by_morph = s.path(0, unit_square()), by_group = s.path(0, unit_square());
+  s.base(by_morph, P::Translation,
+         expr({read(s, m, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.base(by_group, P::Translation,
+         expr({read(s, g, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+  const auto by_style = s.path(0, unit_square());
+  s.base(by_style, P::Translation,
+         expr({read(s, m, C::Property, 0, P::FillOpacity).id, s.b.constant(0).id, s.b.constant(0).id}));
+  const auto taker = s.path(0, unit_square());  // takes the morph's box once, at its clip's start
+  progress(s, taker, P::Translation, after,
+           {captured(s, m, C::PointsBox, 3) + s.b.param(0), s.b.param(2), s.b.param(3)});
+  const auto seer = s.path(0, unit_square());  // takes the morph's opacity once
+  progress(s, seer, P::Translation, after,
+           {captured(s, m, C::Property, 0, P::Opacity) + s.b.param(0), s.b.param(2), s.b.param(3)});
+  const auto free = s.path(0, unit_square());
+  s.tween(free, P::Translation, iv, constant({0, 0, 0}), constant({1, 0, 0}));
+  auto built = build_unbaked(s, {}, true);
   ASSERT_TRUE(built);
+  ASSERT_FALSE(built->container->package()->baked() && built->container->package()->baked()->morphs() &&
+               built->container->package()->baked()->morphs()->size());
   auto r = ranges(*built);
   ASSERT_TRUE(r);
-  const auto d = refusal([&](ir::Diagnostics& d) { return bool(r->box(0, 0, s.frame, d)); });
-  EXPECT_TRUE(says(d, "BAKE_INPUT_UNAVAILABLE", {"Path (node 1)", "Morph", "the box of Scene (node 0)"}))
-      << messages(d);
+  const std::int64_t f = s.frame;
+  const std::string morph_node = "Morph (node " + std::to_string(m) + ")";
+  const std::string geometry = morph_node + ": a Morph's geometry is the morph stage's output";
+  auto once = [&](const ir::Diagnostics& d, std::initializer_list<std::string_view> parts) {
+    EXPECT_TRUE(says(d, "BAKE_INPUT_UNAVAILABLE", parts)) << messages(d);
+    EXPECT_EQ(d.items().size(), 1u) << messages(d);
+  };
+  const auto box_of = [&](std::uint32_t n) {
+    return refusal([&](ir::Diagnostics& d) { return bool(r->box(n, 10 * f, 11 * f, d)); });
+  };
+  once(box_of(m), {geometry, "reached through the box of " + morph_node});
+  once(box_of(g), {geometry, "the box of Group (node " + std::to_string(g) + ")"});
+  once(box_of(0), {geometry, "the box of Scene (node 0)"});
+  for (const std::uint32_t n : {m, g})
+    once(refusal([&](ir::Diagnostics& d) { return bool(r->footprint(n, 10 * f, 11 * f, d)); }), {geometry});
+  // A live read of the morph's box, and of the group's that holds it.
+  const auto read_of = [&](std::uint32_t n) {
+    return refusal([&](ir::Diagnostics& d) { return bool(r->property(n, P::Translation, 0, 10 * f, 11 * f, d)); });
+  };
+  once(read_of(by_morph), {geometry, "Path (node " + std::to_string(by_morph) + ").translation",
+                           "(the points box of " + morph_node + ")"});
+  once(read_of(by_group), {geometry, "Path (node " + std::to_string(by_group) + ").translation",
+                           "(the points box of Group (node " + std::to_string(g) + "))"});
+  // Its fill and stroke are its bake's at its progress (scene.cpp's morph_style), not what
+  // the node sets: refused alike, asked directly or read.
+  once(refusal([&](ir::Diagnostics& d) { return bool(r->property(m, P::StrokeWidth, 0, 10 * f, 11 * f, d)); }),
+       {morph_node + ": its stroke_width is a Morph's style"});
+  once(read_of(by_style), {morph_node + ": its fill_opacity is a Morph's style",
+                           "(the property of " + morph_node + ")"});
+  // A capture of the morph's box, over the clip that takes it and after it (its end):
+  // this file's refusal, before the evaluator is asked for the value.
+  for (const auto& [t0, t1] : {std::pair{25 * f, 26 * f}, std::pair{30 * f, 31 * f}})
+    once(refusal([&](ir::Diagnostics& d) { return bool(r->property(taker, P::Translation, 0, t0, t1, d)); }),
+         {geometry, "Path (node " + std::to_string(taker) + ").translation", "the captures of",
+          "(the points box of " + morph_node + ")"});
+  // A capture of a value of the morph that is not its bake's (its opacity): this file
+  // encloses it, and the evaluator, which masks every value of a node without its bake,
+  // refuses it (clip_memo): its message, the one, with this answer's chain.
+  once(refusal([&](ir::Diagnostics& d) { return bool(r->property(seer, P::Translation, 0, 25 * f, 26 * f, d)); }),
+       {morph_node + " draws a Morph (its Path2D source) that is not baked yet",
+        "reached through Path (node " + std::to_string(seer) + ").translation"});
+  // Answered: the endpoints, the morph's own progress and presence, what reads nothing of it.
+  ir::Diagnostics d;
+  for (const std::uint32_t n : {a, z, free}) {
+    EXPECT_TRUE(r->box(n, 10 * f, 11 * f, d)) << n;
+    EXPECT_TRUE(r->footprint(n, 10 * f, 11 * f, d)) << n;
+  }
+  const auto progress_of = r->property(m, P::MorphProgress, 0, 5 * f, 25 * f, d);
+  ASSERT_TRUE(progress_of) << messages(d);
+  EXPECT_LE(progress_of->lo, 0);
+  EXPECT_GE(progress_of->hi, 1);
+  EXPECT_TRUE(r->visible(m, 10 * f, 11 * f, d));
+  EXPECT_TRUE(r->property(free, P::Translation, 0, 10 * f, 11 * f, d));
+  EXPECT_TRUE(d.items().empty()) << messages(d);
 }
 
 TEST(RangeRefusals, ARuntimeInputIsNeverADefaultValue) {
@@ -2425,6 +2510,38 @@ TEST(RangeEvaluator, AFunctionCurveAtPlaybacksToleranceFloor) {
   std::size_t checks = 0;
   realized_inside(t, wave, s.frame, 3, checks);
   EXPECT_GT(checks, 0u);
+}
+
+TEST(RangeEvaluator, EqualStepsAtOneInstantAreOneWrite) {
+  // Two zero-length tweens on y at frame 5 that write the same constant are one write
+  // (equal_steps.h), not a tie: the hold after them, a live read of it and a capture
+  // of it in the state with the steps applied are answered, and lie around the
+  // evaluator's values at every instant (the differential test, none refused).
+  Package s;
+  const auto y = tracker(s);
+  s.base(y, P::Value, constant({2, 0}));
+  const auto n = s.path(0, unit_square()), c = s.path(0, unit_square());
+  const auto z1 = s.elastic(0), z2 = s.elastic(0), take = s.frames(5);
+  s.t().root = s.seq({s.frames(5), s.par({z1, z2}), take, s.frames(5)});
+  s.tween(y, P::Value, z1, constant({7, 0}), constant({7, 0}));
+  s.tween(y, P::Value, z2, constant({7, 0}), constant({7, 0}));
+  s.base(n, P::Translation, expr({read(s, y, C::Property, 0, P::Value).id, s.b.constant(0).id, s.b.constant(0).id}));
+  progress(s, c, P::Translation, take,
+           {captured(s, y, C::Property, 0, P::Value) + s.b.param(0), s.b.param(2), s.b.param(3)});
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  ir::Diagnostics d;
+  const auto held = t.r->property(y, P::Value, 0, 6 * f, 7 * f, d);
+  ASSERT_TRUE(held) << messages(d);
+  EXPECT_TRUE(held->is_point());
+  EXPECT_EQ(held->lo, 7);
+  const auto taken = t.r->property(c, P::Translation, 0, 5 * f, 6 * f, d);
+  ASSERT_TRUE(taken) << messages(d);
+  EXPECT_EQ(taken->lo, 7);  // the capture, at progress 0
+  Tally tally;
+  t.check("equal steps", tally, {y, n, c});
+  EXPECT_EQ(tally.refused, 0u);
 }
 
 TEST(RangeEvaluator, ALongChainOfClipsCostsWhatItReaches) {
