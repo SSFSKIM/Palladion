@@ -15,6 +15,8 @@ diagnostic for it, raised at the author's line.
 
 from __future__ import annotations
 
+import threading
+
 from palladion.client import DaemonError, Math, MeasureStatus, ProtocolError, Text
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
@@ -26,10 +28,13 @@ CODES = {MeasureStatus.CONVERT: "TYPESET_CONVERT", MeasureStatus.COMPILE: "TYPES
 
 
 class DaemonMeasure:
-    """`ink_box(request)` through `connect()`, a callable returning a connected client."""
+    """`ink_box(request)` through `connect()`, a callable returning a connected client. One
+    measurement at a time: the client is not for use from several threads at once (its replies
+    would cross), and a scene may measure from any thread."""
 
     def __init__(self, connect):
         self._connect = connect
+        self._lock = threading.Lock()
 
     def ink_box(self, request) -> tuple[float, float, float, float]:
         if request.kind == "math":
@@ -42,7 +47,8 @@ class DaemonMeasure:
         else:
             raise ValueError(f"a measure request is math or text, not {request.kind!r}")
         try:
-            [m] = self._connect().measure([item])
+            with self._lock:
+                [m] = self._connect().measure([item])
         except (OSError, ProtocolError) as e:  # the daemon could not be started or reached, or its reply not read
             raise DaemonError(f"measuring {request.kind} {request.source!r} through the daemon failed: {e}") from e
         if not m.ok:
