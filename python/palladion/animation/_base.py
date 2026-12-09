@@ -25,6 +25,16 @@ so they mean here what they mean in Manim, with Manim's defaults:
 A subclass keeps Manim's own signature (its positional parameters and their defaults,
 and the keywords its Manim class fixes, such as `Write`'s `introducer`, left out) and
 adds `key=`.
+
+**Set up at the hand-over, emitted from what was set up.** What a class needs of its
+subjects (the family, the drawn members a lag staggers, the pivot or box it reads as it
+stands when the animation starts, a recorded chain) it sets up in `_set_up()`, which
+`_prepare()` calls: the kernel asks `_prepare()` of every timeline item at the
+hand-over, after the scene's tree settles and before any clip is written, and again at
+each hand-over, so what is kept is made afresh each time. `changes()` (and whatever it
+calls) reads what was kept through `_ready()`, never the family itself; a family walk
+while clips are written would read a node an earlier leaf has animated, or declare an
+equation's glyphs too late.
 """
 
 from __future__ import annotations
@@ -33,7 +43,30 @@ from palladion.rate import smooth
 from palladion.timeline.animation import Animation
 
 
-class ManimAnimation(Animation):
+class HandOver:
+    """Set-up at the hand-over (the module's docstring), for a leaf and a group alike."""
+
+    def _prepare(self) -> None:
+        self._prepared = self._set_up()
+
+    def _set_up(self):
+        """What `changes()` is written from, made at the hand-over; nothing by default."""
+        return None
+
+    def _ready(self):
+        """What the hand-over set up for this compile."""
+        if "_prepared" not in self.__dict__:
+            raise RuntimeError(f"internal error: {type(self).__name__}'s clips are written before the hand-over asked "
+                               "its _prepare() (the kernel asks every timeline item, before any clip)")
+        return self._prepared
+
+    def _copy_tree(self, made: dict):
+        new = super()._copy_tree(made)
+        new.__dict__.pop("_prepared", None)  # a copy is set up at its own hand-over
+        return new
+
+
+class ManimAnimation(HandOver, Animation):
     """The timeline's `Animation` with Manim's base keywords (the module's docstring)."""
 
     def __init__(self, *mobjects, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
@@ -58,4 +91,4 @@ class ManimAnimation(Animation):
         return self.mobjects if self.remover else ()
 
 
-__all__ = ["ManimAnimation"]
+__all__ = ["HandOver", "ManimAnimation"]

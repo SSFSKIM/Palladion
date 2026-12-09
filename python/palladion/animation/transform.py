@@ -22,6 +22,7 @@ from palladion.theme import constants as C
 from palladion.timeline.animation import Animation, Change, _handles_only
 
 from . import _direct as D
+from ._base import HandOver
 from .growing import STRAIGHT_PATH_THRESHOLD
 from .recorded import Recorded
 
@@ -53,7 +54,7 @@ class ShrinkToCenter(ScaleInPlace):
         super().__init__(mobject, 0, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
 
 
-class CyclicReplace(Animation):
+class CyclicReplace(HandOver, Animation):
     """Moves each of `mobjects` to the centre of the next (the last to the first's) along
     an arc of `path_arc`; Manim's `Group(*mobjects)` is the subject."""
 
@@ -67,13 +68,13 @@ class CyclicReplace(Animation):
         super().__init__(self.group, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
         self.path_arc = path_arc
 
-    def _prepare(self) -> None:
+    def _set_up(self) -> dict:
         """At the hand-over: the members as the group holds them (Manim's Group ignores a
         repeated one), each one's centre as a captured read through a chain's view (taken
         when the animation starts, AD7), and the drawn members a lag staggers."""
         members = list(self.group.submobjects)
         reads = self.group.animate
-        self._prepared = {
+        return {
             "members": members,
             "centres": [D.captured_point(reads, m, C.ORIGIN) for m in members],
             "lagged": {id(n): (i, k) for n, i, k in D.placed(self.group, type(self).__name__,
@@ -82,7 +83,7 @@ class CyclicReplace(Animation):
         }
 
     def changes(self) -> list[Change]:
-        made = D.prepared(self)
+        made = self._ready()
         members, centres, lagged = made["members"], made["centres"], made["lagged"]
         arc = float(self.path_arc)
         straight = abs(arc) < STRAIGHT_PATH_THRESHOLD

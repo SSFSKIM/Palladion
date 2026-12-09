@@ -25,7 +25,7 @@ from palladion.theme import constants as C
 from palladion.timeline.animation import Change, _handles_only
 from palladion.timeline.composition import LaggedStart
 
-from .indication import at_start, child_key, key_copy, prepared
+from .indication import at_start, child_key, key_copy
 from .recorded import Recorded
 
 
@@ -48,10 +48,7 @@ class _Restore(Recorded):
     def removes(self):
         return self.mobjects if self.remover else ()
 
-    def _prepare(self) -> None:
-        self._box = self._read_box()
-
-    def _read_box(self) -> tuple:
+    def _set_up(self) -> tuple:
         v = at_start(self.mobjects[0])
         return v.get_center(), v.width
 
@@ -61,7 +58,7 @@ class _Restore(Recorded):
         of the copy's own points `x` (centre `c` at the start) that is `f + m (x - c)`,
         `m = (1 - a) k0 + a`: on a node, `T -> f + m (T - c)` and the scale times m. A copy
         of no width is not resized (Manim's `rescale_to_fit` leaves it): `k0 = 1`."""
-        c, width = prepared(self, "_box", self._read_box)
+        c, width = self._ready()
         flat = X.eq(width, 0.0)
         k0 = X.where(flat, 1.0, self.initial_width / X.where(flat, 1.0, width))
         f = self.focal_point

@@ -47,7 +47,7 @@ class _Turn(Recorded):
         # the turn is written directly (`changes`).
         self._axis = a / np.linalg.norm(a) if abs(a[0]) > _TOL or abs(a[1]) > _TOL else None
 
-    def _prepare(self) -> None:
+    def _set_up(self) -> dict:
         """At the hand-over, on a fresh chain each time: the turn recorded on it, or, out of
         the plane, the pivot (a captured read, AD7) and the nodes the turn writes."""
         h = self.mobjects[0]
@@ -55,8 +55,7 @@ class _Turn(Recorded):
         self.target.site = self.site
         if self._axis is None:
             self.target.rotate(self.angle, self.axis, about_point=self.about_point, about_edge=self._edge)
-            self._prepared = {}
-            return
+            return {}
         if self.about_point is not None:
             from palladion.mobject.values import as_point
 
@@ -64,10 +63,10 @@ class _Turn(Recorded):
         else:
             centre = D.captured_point(self.target, h, C.ORIGIN if self._edge is None else self._edge)
         members = D.drawn(h, self.lag_ratio if self.staggered else 0)
-        self._prepared = {"centre": centre, "nodes": D.placed(h, type(self).__name__, members)}
+        return {"centre": centre, "nodes": D.placed(h, type(self).__name__, members)}
 
     def changes(self) -> list[Change]:
-        made = D.prepared(self)
+        made = self._ready()
         if self._axis is None:
             return super().changes()
         centre, u, theta = made["centre"], self._axis, float(self.angle)

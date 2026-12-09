@@ -45,7 +45,7 @@ class GrowFromPoint(Recorded):
 
         return [self.mobjects[0]] + ([self.point] if isinstance(self.point, Mobject) else [])
 
-    def _prepare(self) -> None:
+    def _set_up(self) -> dict:
         """At the hand-over: the start's edits on a fresh chain (they walk the family and
         set up captured reads), so each hand-over records its own."""
         self.target = self.mobjects[0].animate(lag_ratio=self.lag_ratio)
@@ -53,7 +53,7 @@ class GrowFromPoint(Recorded):
         self._start(self.target)
         if self.point_color is not None:
             self.target.set_color(self.point_color)
-        self._prepared = self._more()
+        return self._more()
 
     def _start(self, target) -> None:
         """Manim's `create_starting_mobject`, on the chain: the subject at nothing, at the point."""
@@ -66,7 +66,7 @@ class GrowFromPoint(Recorded):
         return {}
 
     def changes(self) -> list[Change]:
-        D.prepared(self)
+        self._ready()
         return super().changes()
 
 
@@ -152,7 +152,7 @@ class SpinInFromNothing(GrowFromCenter):
                 "nodes": D.placed(h, type(self).__name__, D.drawn(h, self.lag_ratio))}
 
     def changes(self) -> list[Change]:
-        made = D.prepared(self)
+        made = self._ready()
         out = Recorded.changes(self)
         c = made["centre"]
         theta = 0.0 if abs(self.angle) < STRAIGHT_PATH_THRESHOLD else float(self.angle)

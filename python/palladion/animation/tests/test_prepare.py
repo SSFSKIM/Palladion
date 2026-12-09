@@ -80,3 +80,12 @@ def test_an_add_with_a_run_time_leaves_what_follows_an_expression_following_it(p
     for frame in range(1, 17):
         np.testing.assert_allclose(ev.points("a", frame).mean(axis=0) - ev.points("b", frame).mean(axis=0), offset,
                                    rtol=0, atol=golden.TOL, err_msg=f"frame {frame}")
+
+
+def test_clips_written_before_the_hand_over_are_an_internal_error() -> None:
+    """What a class writes is set up at the hand-over (`_base.HandOver`); written without
+    it, it says so rather than walk the family while clips are written."""
+    from palladion import Create
+
+    with pytest.raises(RuntimeError, match="before the hand-over asked its _prepare"):
+        Create(Square()).changes()

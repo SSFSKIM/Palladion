@@ -20,7 +20,7 @@ box `Circumscribe` frames are captured reads that place the animation's own mobj
 so a subject moved earlier on the timeline is framed where it then is. `FocusOn`
 follows its mobject while it plays (Manim's target has an updater). The reads are made
 at the hand-over (`_prepare`), never at the author's line, so nothing asks a typeset
-subject's measures before the hand-over's batch (`prepared`).
+subject's measures before the hand-over's batch (`_base.HandOver`).
 
 Forms: `Indicate` is recorded on the subject's `.animate` chain (`recorded.py`); the
 flashes are reveals with both ends moving (`creation.py`'s `ShowPartial`); `Wiggle`
@@ -49,8 +49,8 @@ from palladion.timeline.composition import AnimationGroup, Succession
 
 from .creation import Create, ShowPartial
 from .fading import FadeIn, FadeOut
+from ._base import HandOver
 from .recorded import Recorded
-from .reveal import reveal
 
 
 def child_key(key: str | None, role: str) -> str | None:
@@ -75,12 +75,6 @@ def at_start(handle):
     from palladion.mobject.animate import _Views
 
     return _Views(captured=True).view(handle)
-
-
-def prepared(anim, name: str, read):
-    """What `anim._prepare()` read at the hand-over into `name`, where the kernel asked it;
-    else `read()` now, while the clips are written (a kernel that does not ask yet)."""
-    return anim.__dict__[name] if name in anim.__dict__ else read()
 
 
 def _num(v) -> bool:
@@ -110,7 +104,7 @@ def _top_level(node, what: str) -> None:
 
 
 # -- FocusOn ---------------------------------------------------------------------------------
-class FocusOn(Animation):
+class FocusOn(HandOver, Animation):
     """Shrinks a spotlight onto `focus_point` (a point, or a mobject's centre, followed
     while it plays): a disc of `color` that covers the frame and is clear becomes a dot
     of no size at `opacity`, and leaves the scene.
@@ -138,16 +132,13 @@ class FocusOn(Animation):
     def _handles(self) -> list:
         return [*self.mobjects, *([self.focus_point] if isinstance(self.focus_point, Mobject) else [])]
 
-    def _prepare(self) -> None:
-        self._target = self._read_target()
-
-    def _read_target(self):
+    def _set_up(self):
         return self.focus_point.live.get_center() if isinstance(self.focus_point, Mobject) else self.focus_point
 
     def changes(self) -> list[Change]:
         """Manim interpolates the disc's points toward the dot's, every one of which is
         the focus: the node's translation goes to the focus and its scale to 0."""
-        target = prepared(self, "_target", self._read_target)
+        target = self._ready()
         node = self.mobject.node
 
         def translation(p, cur):
@@ -201,18 +192,17 @@ class ShowPassingFlash(ShowPartial):
         upper = a * (1 + tw)  # Manim's interpolate(0, 1 + tw, a)
         return (_max(upper - tw, 0.0), _min(upper, 1.0))
 
-    def _prepare(self) -> None:
+    def _set_up(self) -> list[Change]:
         """Each member's range, and what it is left with: Manim's `clean_up_from_scene`
         makes each path whole again (`pointwise_become_partial(start, 0, 1)`), which the
         member's answer for the range [0, 1] says."""
-        super()._prepare()
         whole = {}
         for m in self.mobjects[0].family_members_with_points():
-            for c in reveal(m, lambda p: 0.0, lambda p: 1.0):
+            for c in m._reveal(lambda p: 0.0, lambda p: 1.0):
                 whole[(id(c.node), c.prop)] = c
-        self._revealed = [Change(c.node, c.prop, c.value, stretches=c.stretches,
-                                 finish=lambda cur, w=whole[(id(c.node), c.prop)]: tuple(w.value(1.0, cur)))
-                          for c in self._revealed]
+        return [Change(c.node, c.prop, c.value, stretches=c.stretches,
+                       finish=lambda cur, w=whole[(id(c.node), c.prop)]: tuple(w.value(1.0, cur)))
+                for c in super()._set_up()]
 
 
 class ShowPassingFlashWithThinningStrokeWidth(AnimationGroup):
@@ -237,7 +227,7 @@ class ShowPassingFlashWithThinningStrokeWidth(AnimationGroup):
         super().__init__(*flashes, key=key)
 
 
-class Flash(AnimationGroup):
+class Flash(HandOver, AnimationGroup):
     """`num_lines` lines of `color` sent out from `point` (a point, or a mobject's centre
     when the flash starts), each a passing flash of `time_width`. The other keywords are
     the lines' flashes' (`rate_func`, ...), as in Manim."""
@@ -273,21 +263,20 @@ class Flash(AnimationGroup):
     def _handles(self) -> list:
         return [*super()._handles(), *([self.focus] if self.focus is not None else [])]
 
-    def _prepare(self) -> None:
-        if self.focus is not None:
-            self._focus_centre = at_start(self.focus).get_center()
+    def _set_up(self):
+        return None if self.focus is None else at_start(self.focus).get_center()
 
     def changes(self) -> list[Change]:
         out = super().changes()
+        centre = self._ready()
         if self.focus is not None:
-            centre = prepared(self, "_focus_centre", lambda: at_start(self.focus).get_center())
             out.extend(Change(line.node, "translation",
                               lambda p, cur: tuple(cur[i] + centre[i] for i in range(3))) for line in self.lines)
         return out
 
 
 # -- Wiggle ----------------------------------------------------------------------------------
-class Wiggle(Animation):
+class Wiggle(HandOver, Animation):
     """Scales `mobject` by up to `scale_value` and back (`there_and_back`) about
     `scale_about_point`, and turns it `n_wiggles` times by up to `rotation_angle` either
     way (`wiggle`) about `rotate_about_point`; a point not given is the centre (for the
@@ -314,23 +303,20 @@ class Wiggle(Animation):
         member at its own progress, asked at the hand-over (`_prepare`)."""
         if not self.lag_ratio:
             return [(n, 0, 1) for n in self.subjects()]
-        members = prepared(self, "_members", self.mobjects[0].family_members_with_points)
+        members = self._ready()["members"]
         if len(members) <= 1:
             return [(n, 0, 1) for n in self.subjects()]
         return [(m.node, i, len(members)) for i, m in enumerate(members)]
 
-    def _prepare(self) -> None:
-        self._pivot_centre = self._read_centre()
-        if self.lag_ratio:  # the drawn members, in Manim's order (an equation declares its glyphs here)
-            self._members = self.mobjects[0].family_members_with_points()
-
-    def _read_centre(self):
+    def _set_up(self) -> dict:
+        centre = None
         if self.scale_about_point is None or self.rotate_about_point is None:
-            return at_start(self.mobjects[0]).get_center()
-        return None
+            centre = at_start(self.mobjects[0]).get_center()
+        # the drawn members, in Manim's order (an equation declares its glyphs here)
+        return {"centre": centre, "members": self.mobjects[0].family_members_with_points() if self.lag_ratio else None}
 
     def changes(self) -> list[Change]:
-        centre = prepared(self, "_pivot_centre", self._read_centre)
+        centre = self._ready()["centre"]
         q = centre if self.scale_about_point is None else self.scale_about_point
         out = []
         for node, i, n in self._units():
@@ -397,7 +383,7 @@ def _placed(cls: type) -> type:
     return out
 
 
-class Circumscribe(Succession):
+class Circumscribe(HandOver, Succession):
     """Draws a frame around `mobject` for a moment: a `Rectangle` (`buff` from its box,
     or `(x_buff, y_buff)` along each axis) or a `Circle` (through its box's corners,
     `buff` wider), `color`, `stroke_width`;
@@ -448,10 +434,7 @@ class Circumscribe(Succession):
         new.animations[0]._placement = new._placement  # the copy's first member places from the copy's reads
         return new
 
-    def _prepare(self) -> None:
-        self._box = self._read_box()
-
-    def _read_box(self) -> tuple:
+    def _set_up(self) -> tuple:
         v = at_start(self.subject)
         return v.width, v.height, v.get_center()
 
@@ -461,7 +444,7 @@ class Circumscribe(Succession):
         twice the buffer along each, centred on its anchors' centre) or
         `Circle().surround(m)` scaled by `(radius + buff) / radius`, `radius` half the
         diagonal of that box."""
-        w, h, c = prepared(self, "_box", self._read_box)
+        w, h, c = self._ready()
         if self.shape is Rectangle:
             bx, by = self.buff if isinstance(self.buff, tuple) else (self.buff, self.buff)
             k = (w + 2 * bx, h + 2 * by, 1.0)

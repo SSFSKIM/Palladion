@@ -9,7 +9,6 @@ import pytest
 
 from palladion import (Circle, Circumscribe, Dot, Flash, Rectangle, ShowPassingFlash,
                        ShowPassingFlashWithThinningStrokeWidth, Square, SurroundingRectangle)
-from palladion.animation import creation
 from palladion.theme import constants as C
 from palladion.timeline import Scene, Sequential, Wait
 
@@ -20,8 +19,6 @@ CASES = golden.load("v5_indication_flash")
 
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
 def test_the_evaluated_package_equals_manim_at_every_frame(case, pld_ir, tmp_path) -> None:
-    if "undrawn" in case["name"] and not hasattr(creation, "Uncreate"):
-        pytest.skip("Circumscribe(fade_in=True) undraws its frame with Uncreate, a sibling task's (creation.py)")
     ev, keys = golden.compare(case, pld_ir, tmp_path)
     # A flash leaves each path whole (Manim's clean_up_from_scene: pointwise_become_partial(start, 0, 1)),
     # off screen: a range of exactly [0, 1], so a later introduction draws it whole.
@@ -32,15 +29,6 @@ def test_the_evaluated_package_equals_manim_at_every_frame(case, pld_ir, tmp_pat
 
 
 # -- beyond the goldens ----------------------------------------------------------------------
-# V3's pending kernel asks `_prepare` at the hand-over, before any clip is written. On this
-# base the reads run while the clips are written, where a Python read of a handle an earlier
-# animation moved raises (`mobject/vmobject.py:134` reads `node.translation`, Tracked once a
-# clip is on it). Strict: these pass once the hook is under this branch, and the mark goes.
-AFTER_HAND_OVER_PREPARE = pytest.mark.xfail(strict=True, raises=TypeError,
-                                            reason="reads at the hand-over: V3's pending `_prepare` hook")
-
-
-@AFTER_HAND_OVER_PREPARE
 def test_circumscribe_frames_the_subject_where_it_stands_when_it_starts(pld_ir, tmp_path) -> None:
     """Manim builds the frame when the line runs, from the subject as it then is: here the
     box is read when the animation starts, so a subject moved and scaled before is framed
@@ -65,7 +53,6 @@ def test_circumscribe_frames_the_subject_where_it_stands_when_it_starts(pld_ir, 
             np.testing.assert_allclose(ev.points("c.frame", k), points, rtol=0, atol=1e-12, err_msg=f"frame {k}")
 
 
-@AFTER_HAND_OVER_PREPARE
 def test_flash_about_a_mobject_is_drawn_where_it_stands_when_it_starts(pld_ir, tmp_path) -> None:
     d = Dot([1.0, 0.5, 0.0])
     s = Scene(fps=30)
@@ -97,12 +84,12 @@ def test_circumscribe_with_a_circle_takes_one_buff() -> None:
         Circumscribe(Square(), Circle, buff=(0.4, 0.1))
 
 
-# Kernel finding for V3: Manim's `_setup_scene` adds an introducer's mobject only when it is
-# not in the scene, so a flash (or a Create, a FadeIn) of an object on screen keeps its place
-# in the paint order; the presence compile places it on top of its z_index band. Strict: the
-# mark goes when the compile keeps the place.
+# Manim's `_setup_scene` adds an introducer's mobject only when it is not in the scene, so a
+# flash (or a Create, a FadeIn) of an object on screen keeps its place in the paint order.
+# Strict: it waits for V3's rule (accepted for its next head) that an introduction of a node
+# already on screen places nothing; the presence compile of this base places it on top.
 @pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="presence places an introduced node that is already on screen on top (V3)")
+                   reason="waits for V3's rule: an introduction of a node already on screen places nothing")
 def test_a_flash_of_an_object_on_screen_keeps_its_place_in_the_paint_order(pld_ir, tmp_path) -> None:
     low, high = Square(side_length=2.0, key="low"), Square(side_length=2.0, key="high").shift([0.5, 0.5, 0.0])
     s = Scene(fps=30)

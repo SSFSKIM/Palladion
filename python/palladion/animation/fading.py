@@ -56,10 +56,10 @@ class _Fade(Recorded):
         if not _is_one(scale):
             self.target.scale(scale)
 
-    def _prepare(self) -> None:
+    def _set_up(self):
         """At the hand-over: under a lag the drawn members fade one after another, so the
         family is asked for them here (an equation declares its glyphs)."""
-        self._members = self.mobjects[0].family_members_with_points() if self.lag_ratio else None
+        return self.mobjects[0].family_members_with_points() if self.lag_ratio else None
 
     def _faded(self) -> list[tuple]:
         """`(node, index, count)` of each node whose opacity fades: the subjects' nodes
@@ -67,7 +67,7 @@ class _Fade(Recorded):
         under a lag each drawn member's in Manim's order."""
         if not self.lag_ratio:
             return [(n, 0, 1) for n in self.outermost_subjects()]
-        members = self.__dict__.get("_members") or self.mobjects[0].family_members_with_points()
+        members = self._ready()
         return [(m.node, i, len(members)) for i, m in enumerate(members)]
 
     def changes(self) -> list[Change]:

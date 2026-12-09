@@ -23,8 +23,10 @@ from __future__ import annotations
 from palladion.rate import smooth
 from palladion.timeline.animation import Animation, Change
 
+from ._base import HandOver
 
-class Recorded(Animation):
+
+class Recorded(HandOver, Animation):
     """`self.target` is the subject's `.animate` chain: the subclass calls Manim's
     methods on it once, in its constructor."""
 

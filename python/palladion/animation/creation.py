@@ -28,30 +28,22 @@ from palladion.theme import constants as C
 from palladion.timeline.animation import Change, _handles_only
 
 from ._base import ManimAnimation
-from .reveal import drawn_members, refuse_typeset_items, reveal
+from .reveal import drawn_members, refuse_typeset_items
 
 
 class _Prepared(ManimAnimation):
-    """An animation whose changes are built from its subjects' members, asked at the
-    hand-over (`_prepare`, V3's `Item._prepare`): `_build()` returns them."""
-
-    def _build(self) -> list[Change]:
-        raise NotImplementedError
-
-    def _prepare(self) -> None:
-        self._prepared = self._build()
+    """An animation whose changes are built at the hand-over (`_set_up`, from its
+    subjects' members as they stand then) and written from what was built."""
 
     def changes(self) -> list[Change]:
-        if "_prepared" not in self.__dict__:  # a kernel that does not ask `_prepare` yet
-            self._prepare()
-            return self.__dict__.pop("_prepared")
-        return list(self._prepared)
+        return list(self._ready())
 
 
-class ShowPartial(ManimAnimation):
+class ShowPartial(_Prepared):
     """The base of the reveals: of each drawn member (the subject's family members with
     points, in Manim's order) the part `_bounds(a)` shows at the member's own progress
-    `a`, which is the animation's under its rate function and lag (`alpha`).
+    `a`, which is the animation's under its rate function and lag (`alpha`), as the
+    member answers for that part (`Mobject._reveal`: a path its trim).
 
     The members are asked at the hand-over (`_prepare`), where an equation declares its
     glyphs: a reveal of an equation is always per glyph, each with its own range under
@@ -61,21 +53,15 @@ class ShowPartial(ManimAnimation):
         """`(start, end)` proportions at member progress `a`; None for an end that stays."""
         raise NotImplementedError
 
-    def _prepare(self) -> None:
+    def _set_up(self) -> list[Change]:
         members = drawn_members(self.mobjects[0])
         n = len(members)
         lo, hi = self._bounds(0.0)
-        self._revealed = []
+        out = []
         for i, m in enumerate(members):
-            self._revealed.extend(reveal(
-                m, None if lo is None else (lambda p, i=i: self._bounds(self.alpha(p, i, n))[0]),
-                None if hi is None else (lambda p, i=i: self._bounds(self.alpha(p, i, n))[1])))
-
-    def changes(self) -> list[Change]:
-        if "_revealed" not in self.__dict__:  # a kernel that does not ask `_prepare` yet
-            self._prepare()
-            return self.__dict__.pop("_revealed")
-        return list(self._revealed)
+            out.extend(m._reveal(None if lo is None else (lambda p, i=i: self._bounds(self.alpha(p, i, n))[0]),
+                                 None if hi is None else (lambda p, i=i: self._bounds(self.alpha(p, i, n))[1])))
+        return out
 
 
 class Create(ShowPartial):
@@ -145,7 +131,7 @@ class DrawBorderThenFill(_Prepared):
         """The drawn members, in the order the lag takes them."""
         return drawn_members(self.mobjects[0])
 
-    def _build(self) -> list[Change]:
+    def _set_up(self) -> list[Change]:
         members = self._members()
         n = len(members)
         out: list[Change] = []
@@ -157,7 +143,7 @@ class DrawBorderThenFill(_Prepared):
                 second, residue = _halves(a(p))
                 return X.where(second, 1.0, residue)
 
-            out.extend(reveal(m, None, end))
+            out.extend(m._reveal(None, end))
             for node in m._paint_nodes():
                 out.extend(self._paint(node, a))
         return out
@@ -293,7 +279,7 @@ class SpiralIn(_Prepared):
                          suspend_mobject_updating=suspend_mobject_updating, introducer=True, key=key)
         self.scale_factor, self.fade_in_fraction = scale_factor, fade_in_fraction
 
-    def _build(self) -> list[Change]:
+    def _set_up(self) -> list[Change]:
         from palladion.mobject.animate import _Views
 
         whole = self.mobjects[0]
@@ -390,7 +376,7 @@ class ShowIncreasingSubsets(_Prepared):
     def _opacity(self, p, i: int, n: int):
         return X.where(i < self._count(p, n), 1.0, 0.0)
 
-    def _build(self) -> list[Change]:
+    def _set_up(self) -> list[Change]:
         refuse_typeset_items(self.mobjects[0], type(self).__name__)
         subs = self._submobjects()
         n = len(subs)

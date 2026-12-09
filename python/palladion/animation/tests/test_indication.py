@@ -26,15 +26,6 @@ def test_the_evaluated_package_equals_manim_at_every_frame(case, pld_ir, tmp_pat
 P = fb.PropertyId
 
 
-# V3's pending kernel asks `_prepare` at the hand-over, before any clip is written. On this
-# base the reads run while the clips are written, where a Python read of a handle an earlier
-# animation moved raises (`mobject/vmobject.py:134` reads `node.translation`, Tracked once a
-# clip is on it). Strict: these pass once the hook is under this branch, and the mark goes.
-AFTER_HAND_OVER_PREPARE = pytest.mark.xfail(strict=True, raises=TypeError,
-                                            reason="reads at the hand-over: V3's pending `_prepare` hook")
-
-
-@AFTER_HAND_OVER_PREPARE
 def test_focus_on_follows_its_mobject_while_it_plays(pld_ir, tmp_path) -> None:
     """Manim's target dot has an updater: it is where the mobject is at each frame."""
     d = Dot([1.0, 0.5, 0.0], key="d")
@@ -90,15 +81,20 @@ def test_indicate_recolours_a_part_of_an_equation_glyph_by_glyph(fake) -> None:
         np.testing.assert_allclose(pl.prop(other, P.FillColor, k), tuple(WHITE), atol=1e-12)
 
 
-def test_a_move_of_a_part_waits_for_member_moves(fake) -> None:
+def test_a_move_of_a_part_goes_through_its_equation(fake) -> None:
+    """The kernel moves a member through its owner's transform: `Indicate` of a part
+    (recorded on its chain) builds; `Wiggle` (written directly) still refuses."""
     from palladion import MathTex
 
-    for anim in (lambda eq: Indicate(eq[0]), lambda eq: Wiggle(eq[0])):
+    for anim, refused in ((lambda eq: Indicate(eq[0]), False), (lambda eq: Wiggle(eq[0]), True)):
         eq = MathTex("x", "+", "y")
         s = Scene(fps=30)
         s.add(eq)
         s.timeline = Sequential(anim(eq))
-        with pytest.raises(NotImplementedError, match="drawn inside another's"):
+        if refused:
+            with pytest.raises(NotImplementedError, match="drawn inside another's"):
+                s.to_wire()
+        else:
             s.to_wire()
 
 
