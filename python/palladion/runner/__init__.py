@@ -591,12 +591,14 @@ def exit_on_diagnostic(error: Exception, scenes: list) -> NoReturn:
     `run` ends a build that met it (called by the exit hook `import palladion` installs, which
     decides that it applies). `error` is a diagnostic, or a typeset node's refused measurement
     (`TypesetMeasureError`). `<out>` is run's, from the same command line; `requests.json` is
-    written first, for the scenes made so far (`_Joined`); then the error and `report.json`.
+    written first, for the scenes made so far (`_Joined`); then the error and `report.json`,
+    whose `client` holds the default measure provider's lines (`default_measure_provider`).
     A diagnostic's status is the unbound one for a speech length read before its speech was
     materialized, else the error one; a refused measurement's is `_measure_failed`'s, as at the
     hand-over (the daemon's status for a daemon that could not be started, reached or read).
     A manifest the project cannot have, or a `--blob-root` that would bind the speech
-    differently, is run's usage status. Does not return."""
+    differently, is run's usage status, and the error is printed after the usage text; with
+    `--help`, the help alone and status 0. Does not return."""
     from palladion.mobject.typeset import TypesetMeasureError
 
     try:
