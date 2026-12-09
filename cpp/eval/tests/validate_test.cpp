@@ -470,7 +470,6 @@ TEST(Layout, EachMemberNotLaidOutYetIsRefusedByName) {
   using Edit = std::function<void(LayoutPkg&)>;
   const std::vector<std::pair<std::string, Edit>> uses = {
       {"Composition.layout_poses", [](LayoutPkg& p) { p.pose(1); }},
-      {"Baked.layout_travel", [](LayoutPkg& p) { p.travel(2, 0, 10, 10); }},
   };
   for (const auto& [member, use] : uses) {
     LayoutPkg p;
@@ -588,7 +587,7 @@ TEST(Layout, TravelsArePerNodeSortedDisjointSpansBetweenFinitePoints) {
     p.travel(2, 0, 10, 6);
     p.travel(2, 6, 12, 12).rate = (p.b.param(0) * p.b.param(0)).id;
     p.travel(3, 0, 4, 4);
-    EXPECT_TRUE(messages(p.validate(), "PACKAGE_INVALID").empty());
+    EXPECT_TRUE(p.validate().items().empty());  // nothing refused: the evaluator places nodes by them
   }
   const std::vector<std::pair<std::function<void(LayoutPkg&)>, std::string>> bad = {
       {[](LayoutPkg& p) { p.travel(9, 0, 10, 10); }, "layout_travel[0]: node 9 does not exist"},
