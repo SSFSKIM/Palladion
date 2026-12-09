@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 
 SEED = "2"
-if os.environ.get("PYTHONHASHSEED") != SEED:
+if os.environ.get("PYTHONHASHSEED") != SEED or sys.flags.ignore_environment:  # `-I` drops the variable
     os.execve(sys.executable, [sys.executable, "-s", "-P", __file__, *sys.argv[1:]],
               {**os.environ, "PYTHONHASHSEED": SEED})
 
