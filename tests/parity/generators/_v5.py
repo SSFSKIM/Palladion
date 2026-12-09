@@ -13,7 +13,9 @@ more (frame `frames`, the next play's first, shows the end state). The golden ho
 
 - `steps`, `play` (a name, or a list of names played together, of one run time, the
   first the one whose run time, rate function and lag ratio are recorded), `fps`, `frames`, and `add`: the
-  names put on the scene before the play;
+  names put on the scene before the play; `add_after`, where a case has it: the names
+  put on the scene again after the play's clean-up, before frame `frames` is recorded
+  (`Add` at the play's end on Palladion's side);
 - `run_time`, `rate_func` (the function's name) and `lag_ratio`, as the constructed
   animation has them (Manim's defaults as executed, AD5), with `introducer` and `remover`;
 - `watch`: the names recorded, and `members`, how many family members with points each
@@ -97,7 +99,8 @@ def style_of(m) -> list:
     return [*fill, *stroke, float(getattr(m, "stroke_width", 0.0))]
 
 
-def record(name: str, steps: list, play: str, watch: list, frames: int, *, add=(), extra=None) -> dict:
+def record(name: str, steps: list, play: str, watch: list, frames: int, *, add=(), add_after=(),
+           extra=None) -> dict:
     """Runs one case (the module's docstring) and returns its golden."""
     objs = run_program(steps, Namespace(**(extra or {})), manim.ManimColor, lambda step, v: None)
     # `play` names one animation, or several played together as `Scene.play(a, b)` plays
@@ -148,6 +151,8 @@ def record(name: str, steps: list, play: str, watch: list, frames: int, *, add=(
     for a in anims:
         a.finish()
         a.clean_up_from_scene(scene)
+    for n in add_after:
+        scene.add(objs[n])
     scene.update_mobjects(0)
     sample()
     after = present()
@@ -157,11 +162,14 @@ def record(name: str, steps: list, play: str, watch: list, frames: int, *, add=(
             return f64(np.array(frames_of_points))
         return [f64(p) for p in frames_of_points]
 
-    return {"name": name, "steps": steps, "play": play, "fps": FPS, "frames": frames, "add": list(add),
+    out = {"name": name, "steps": steps, "play": play, "fps": FPS, "frames": frames, "add": list(add),
             "run_time": float(anim.run_time), "rate_func": anim.rate_func.__name__, "lag_ratio": float(anim.lag_ratio),
             "introducer": bool(anim.is_introducer()), "remover": bool(anim.is_remover()),
             "watch": list(watch), "members": counts, "points": [stored(p) for p in points], "style": f64(np.array(style)),
             "present": {"before": before, "during": during, "after": after}}
+    if add_after:
+        out["add_after"] = list(add_after)
+    return out
 
 
 def generate(stem: str, cases: list, generator: str) -> None:

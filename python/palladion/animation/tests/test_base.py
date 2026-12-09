@@ -124,3 +124,29 @@ def test_a_remover_takes_its_subject_off_at_the_end(name, pld_ir, tmp_path) -> N
     assert kept.spans["play"] == (start, end)
     assert removed.visible(key, end - 1) and kept.visible(key, end - 1)
     assert not removed.visible(key, end) and kept.visible(key, end)
+
+
+def test_an_animation_groups_introducer_changes_nothing(pld_ir, tmp_path) -> None:
+    """Manim's `AnimationGroup._setup_scene` sets up its members only: its `introducer`
+    decides whether a play adds the group's mobjects, and no play adds anything here.
+    (A `Succession`'s puts its members' subjects on screen at its start: the golden
+    "Blink of a shape not on screen, as an introducer".)"""
+    from palladion import Broadcast
+
+    def evaluated(tag, **kw):
+        s = _subjects()
+        scene = Scene(fps=FPS)
+        scene.add(s["a"])
+        anim = Broadcast(s["a"], n_mobs=2, run_time=RUN, key="play", **kw)
+        scene.timeline = Sequential(Wait(1 / FPS), anim, Wait(1 / FPS))
+        return golden.Evaluated(pld_ir, scene, tmp_path, tag)
+
+    got, want = evaluated("introducer", introducer=True), evaluated("default")
+    assert got.ids.keys() == want.ids.keys()
+    for key in got.ids:
+        if key == "play" or "geometry" not in got.node(key, 0):
+            continue
+        for k in range(len(got.frames)):
+            assert got.visible(key, k) == want.visible(key, k), f"{key}, frame {k}"
+            if got.visible(key, k):
+                np.testing.assert_array_equal(got.points(key, k), want.points(key, k))

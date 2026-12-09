@@ -34,10 +34,13 @@ A group of the vocabulary whose Manim class passes `**kwargs` to its `AnimationG
 `remover` makes every member take its subject off at the group's end (Manim's
 `clean_up_from_scene` sets each member's `remover`), `suspend_mobject_updating` freezes
 the group's subjects (the compile reads the group's), `name` is kept, and
-`reverse_rate_function` and `introducer` are kept and change nothing, as in Manim (the
-group runs its own rate function on its members' timings, and its `introducer` only
-decides whether a play adds the members' mobjects, which here are on screen by the
-members' own presence).
+`reverse_rate_function` is kept and changes nothing, as in Manim (the group runs its own
+rate function on its members' timings). `introducer` is Manim's: a `Succession`'s
+`_setup_scene` puts the mobject of each member that does not introduce its own on
+screen at the group's start (here its first member, which starts then, introduces them
+too, set at the hand-over); an `AnimationGroup`'s only decides whether a play adds the
+members' mobjects, and a play adds nothing here (what is animated is on screen by
+`scene.add` or an introduction), so it changes nothing.
 
 **Set up at the hand-over, emitted from what was set up.** What a class needs of its
 subjects (the family, the drawn members a lag staggers, the pivot or box it reads as it
@@ -54,6 +57,7 @@ from __future__ import annotations
 
 from palladion.rate import smooth
 from palladion.timeline.animation import Animation
+from palladion.timeline.composition import Succession
 
 
 class HandOver:
@@ -76,6 +80,7 @@ class HandOver:
     def _copy_tree(self, made: dict):
         new = super()._copy_tree(made)
         new.__dict__.pop("_prepared", None)  # a copy is set up at its own hand-over
+        new.__dict__.pop("_introduces_too", None)  # set by its group's, if any
         return new
 
 
@@ -98,7 +103,8 @@ class ManimAnimation(HandOver, Animation):
         return self.rate_func(1 - (p * full - index * lag))
 
     def introduces(self):
-        return self.mobjects if self.introducer else ()
+        own = self.mobjects if self.introducer else ()
+        return (*own, *self.__dict__.get("_introduces_too", ()))
 
     def removes(self):
         return self.mobjects if self.remover else ()
@@ -121,6 +127,18 @@ class ManimGroup(HandOver):
         self.suspend_mobject_updating = own["suspend_mobject_updating"]
         if self.remover:  # Manim's `clean_up_from_scene`: each member a remover, at the group's end
             _all_removers(self.animations)
+
+    def _set_up(self):
+        """Manim's `Succession._setup_scene` under `introducer`: what its members that do
+        not introduce their own act on comes on screen at the group's start, so the first
+        member (which starts then) introduces it as well."""
+        if isinstance(self, Succession) and self.animations:
+            first = self.animations[0]
+            assert isinstance(first, ManimAnimation), f"{type(self).__name__}'s first member introduces for it"
+            first._introduces_too = tuple(a.mobject for a in self.animations
+                                          if self.introducer and not getattr(a, "introducer", False)
+                                          and a.mobject is not None)
+        return super()._set_up()
 
 
 def _all_removers(animations) -> None:

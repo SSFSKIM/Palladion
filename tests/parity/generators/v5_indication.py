@@ -47,6 +47,10 @@ CASES = [
     case("Blink a group twice and hide it at the end", 30, PAIR,
          ["new", "f", "Blink", "$g", {"time_on": 0.2, "time_off": 0.3, "blinks": 2, "hide_at_end": True}],
          ["g"], add=["g"]),
+    # `introducer`: a Succession's `_setup_scene` adds what its members act on at its start.
+    case("Blink of a shape not on screen, as an introducer", 45, [
+        ["new", "c", "Circle", {"radius": 0.75, "fill_opacity": 0.5}], ["do", "c", "shift", [[0.5, -0.5, 0.0]]]],
+        ["new", "f", "Blink", "$c", {"introducer": True}], ["c"]),
 ]
 
 if __name__ == "__main__":

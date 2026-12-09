@@ -31,6 +31,7 @@ import numpy as np
 
 import palladion
 from palladion import rate as R
+from palladion.animation import Add
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.mobject import STROKE_WIDTH_UNIT
@@ -273,7 +274,8 @@ def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, compiler=No
     scene.add(*[objs[n] for n in case["add"]])
     anim.key = "play"
     played = anim if len(names) == 1 else Parallel(*[objs[n] for n in names])
-    scene.timeline = Sequential(Wait(1 / fps), played, Wait(1 / fps))
+    again = [Add(*[objs[n] for n in case["add_after"]])] if case.get("add_after") else []
+    scene.timeline = Sequential(Wait(1 / fps), played, *again, Wait(1 / fps))
     if compiler is not None:
         plan(played, compiler)
     ev = Evaluated(pld_ir, scene, tmp)

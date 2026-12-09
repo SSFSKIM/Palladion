@@ -52,6 +52,15 @@ CASES = [
          add=["sq", "d"]),
     fade("FadeOut of two mobjects, linear", "FadeOut", steps=PAIR + [["new", "lin", "rate_linear"]],
          subjects=("$a", "$b"), watch=("a", "b"), shift=[1.0, 0.0, 0.0], scale=0.5, rate_func="$lin"),
+    # What the clean-up leaves (`interpolate(0)`), seen by adding the subject again after it.
+    dict(fade("FadeOut with a shift and a scale, then added again: whole", "FadeOut", shift=[0.0, 1.0, 0.0], scale=0.5),
+         add_after=["sq"]),
+    dict(fade("FadeOut with a shift and a scale, its rate reversed, then added again: faded", "FadeOut",
+              shift=[0.0, 1.0, 0.0], scale=0.5, reverse_rate_function=True), add_after=["sq"]),
+    dict(fade("FadeOut of a group under a lag, linear, its rate reversed, then added again", "FadeOut", frames=30,
+              steps=PAIR + [["new", "g", "VGroup", "$a", "$b"], ["new", "lin", "rate_linear"]], subjects=("$g",),
+              watch=("g",), shift=[1.0, 0.0, 0.0], lag_ratio=0.5, rate_func="$lin", reverse_rate_function=True),
+         add_after=["g"]),
 ]
 
 if __name__ == "__main__":

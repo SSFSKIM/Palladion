@@ -9,12 +9,15 @@ opacity, which multiplies what the node and its subtree paint (so a fill at 0.5 
 recorded on the kernel's view (`recorded.py`). Several subjects are one collection, as
 Manim's `Group(*mobjects)`: one about-point for the scale.
 
-`FadeOut` leaves its subject as it was before it, off screen: Manim's
+`FadeOut` takes its subject off screen and leaves it as its progress 0 shows it: Manim's
 `clean_up_from_scene` removes it and then calls `interpolate(0)`, so an object added
-again later shows whole.
+again later shows whole, or faded where `reverse_rate_function` makes progress 0 the
+faded end.
 """
 
 from __future__ import annotations
+
+from dataclasses import replace
 
 from palladion.timeline.animation import Change, _handles_only
 
@@ -23,6 +26,10 @@ from .recorded import Recorded
 
 def _as_it_was(cur):
     return cur
+
+
+def _at_start(value):
+    return lambda cur: value(0.0, cur)
 
 
 class _Fade(Recorded):
@@ -91,8 +98,10 @@ class _Fade(Recorded):
                 out.append(Change(n, "opacity", lambda p, cur, i=i, count=count:
                                   (cur[0] * (1.0 - self.alpha(p, i, count)),)))
         out.extend(super().changes())
-        if not self.fade_in:  # it ends as it began, off screen
-            out = [Change(c.node, c.prop, c.value, stretches=c.stretches, finish=_as_it_was) for c in out]
+        if not self.fade_in:  # off screen, as `interpolate(0)` leaves it
+            count = len(self._ready() or ()) if self.lag_ratio else 1
+            whole = all(self.alpha(0.0, i, max(count, 1)) == 0 for i in range(max(count, 1)))
+            out = [replace(c, tween=None, finish=_as_it_was if whole else _at_start(c.value)) for c in out]
         return out
 
 
