@@ -3,10 +3,13 @@
 //
 // A ParametricCurve's or SampledCurve's complete polyline, in its node's local units,
 // is cut to the box of half extents `half` (frame units) about the frame's centre, the
-// origin of Screen overlay coordinates (render/tier0/overlay.h), taken through the
-// node's world transform's 2D affine (x' = w0 x + w4 y + w12, y' = w1 x + w5 y + w13,
-// as the overlay draws it). A world half-plane is a local one, so no inverse is
-// taken. Each segment is decided on its ends' world images as the clip computes them
+// origin of Screen overlay coordinates (render/tier0/overlay.h): 2^7 frames each way,
+// grown, when a stroke's reach exceeds it, to the frame plus that reach
+// (curve_clip_half_extents; frame_snapshot.cpp drawn_half_extents), so a stroke whose
+// centerline lies beyond the box but whose width reaches the frame is drawn. The box is
+// taken through the node's world transform's 2D affine (x' = w0 x + w4 y + w12,
+// y' = w1 x + w5 y + w13, as the overlay draws it). A world half-plane is a local one,
+// so no inverse is taken. Each segment is decided on its ends' world images as the clip computes them
 // (binary64, in the order x' = w0 x + w4 y + w12): both in, it is kept as it is; both
 // beyond one edge, both far (beyond 2^48 half extents from the box's centre on an
 // axis), or either extreme (beyond 2^1016 half extents), nothing of it is drawn.
@@ -199,6 +202,12 @@ namespace palladion::eval {
 /// the box is 2^8 frames wide and high. A frame size that is not positive and finite
 /// is taken as the 8-unit-high frame the evaluator's curve tolerance falls back to.
 std::array<double, 2> curve_clip_half_extents(const std::array<double, 2>& frame_size);
+
+/// The same box for a stroke that reaches `reach` frame units from its centerline (half
+/// its width times its join's or cap's factor): on each axis the larger of 2^7 frames and
+/// half the frame plus `reach`, so it grows only for a stroke wider than about 255 frames.
+/// A `reach` that is not positive and finite leaves the box as it is.
+std::array<double, 2> curve_clip_half_extents(const std::array<double, 2>& frame_size, double reach);
 
 /// `path` cut to the box. `local_bounds` are `path`'s bounds (held with it): when
 /// their corners lie in the box through `world`, `path` itself is returned. An

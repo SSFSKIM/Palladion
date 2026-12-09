@@ -1974,6 +1974,72 @@ TEST(CurveClip, AStaticPlotIsCutOnceAFrame) {
   ir::set_self_check(checked);
 }
 
+TEST(CurveClip, AStrokeThatReachesTheFrameFromBeyondTheBoxIsDrawn) {
+  // The box grows to the frame plus the stroke's reach (curve_clip.h). At the default frame
+  // (8 high), an unfilled horizontal segment at local y = 3/256, x = +-1/1024, under a
+  // parent of XY scale 2^17 and StrokeScale 2^17, StrokeWidth 1/32: its centerline lies at
+  // world y 1536, beyond the 2^7-frame box (1024), and its stroke, 4096 frame units wide
+  // (a width is written in frame units), covers the frame. It draws what the same segment
+  // draws unclipped (FillOpacity tracked, so clips_curve leaves it whole).
+  const std::array<double, 2> frame{8.0 * 16 / 9, 8};
+  EXPECT_EQ(curve_clip_half_extents(frame, 0.02), curve_clip_half_extents(frame));  // an ordinary stroke
+  EXPECT_EQ(curve_clip_half_extents(frame, std::numeric_limits<double>::infinity()), curve_clip_half_extents(frame));
+  EXPECT_EQ(curve_clip_half_extents(frame, 8192), (std::array<double, 2>{frame[0] / 2 + 8192, 4 + 8192}));
+  auto stroke_of = [](bool clipped, bool scale_moves) {
+    Package s;
+    const auto iv = s.frames(10, "move");
+    s.t().root = s.seq({iv});
+    const auto group = s.group();
+    s.base(group, P::Scale, constant({0x1p17, 0x1p17, 1}));
+    if (scale_moves)
+      s.tween(group, P::StrokeScale, iv, constant({0x1p17}), constant({0x1p18}));
+    else
+      s.base(group, P::StrokeScale, constant({0x1p17}));
+    const auto line = s.sampled(group, 0, 1, 2, {-1.0 / 1024, 3.0 / 256, 1.0 / 1024, 3.0 / 256});
+    s.base(line, P::StrokeWidth, constant({1.0 / 32}));
+    s.base(line, P::StrokeOpacity, constant({1}));
+    if (!clipped) s.tween(line, P::FillOpacity, iv, constant({0}), constant({0}));
+    auto b = build(s);
+    EXPECT_TRUE(b);
+    auto e = evaluator(*b);
+    EXPECT_TRUE(e);
+    EXPECT_EQ(impl_of(*e).nodes[line].clipped_curve, clipped);
+    const std::uint64_t before = clip_entries();
+    auto bytes = snapshot_of(*e, 5, 8);
+    return std::pair{std::move(bytes), clip_entries() - before};
+  };
+  const bool checked = ir::self_check();  // its second realization of a frame would count
+  ir::set_self_check(false);
+  for (bool scale_moves : {false, true}) {
+    const auto [cut, entries] = stroke_of(true, scale_moves);
+    const auto [whole, none] = stroke_of(false, scale_moves);
+    EXPECT_EQ(none, 0u) << scale_moves;
+    const auto& steps = *root(cut).overlay()->steps();
+    ASSERT_EQ(steps.size(), root(whole).overlay()->steps()->size()) << scale_moves;
+    for (std::uint32_t k = 0; k < steps.size(); ++k) {
+      const auto& a = *steps.Get(k)->draws();
+      const auto& b = *root(whole).overlay()->steps()->Get(k)->draws();
+      ASSERT_EQ(a.size(), 1u) << scale_moves << " step " << k;
+      ASSERT_EQ(b.size(), 1u) << scale_moves << " step " << k;
+      const auto *g = a.Get(0)->geometry_as_InlinePath(), *h = b.Get(0)->geometry_as_InlinePath();
+      ASSERT_TRUE(g && h) << scale_moves << " step " << k;
+      EXPECT_EQ(std::vector<std::uint8_t>(g->verbs()->begin(), g->verbs()->end()),
+                std::vector<std::uint8_t>(h->verbs()->begin(), h->verbs()->end()));
+      ASSERT_EQ(g->points()->size(), 2u);
+      ASSERT_EQ(h->points()->size(), 2u);
+      for (std::uint32_t q = 0; q < 2; ++q) {
+        EXPECT_EQ(g->points()->Get(q)->x(), h->points()->Get(q)->x());
+        EXPECT_EQ(g->points()->Get(q)->y(), h->points()->Get(q)->y());
+      }
+      EXPECT_EQ(a.Get(0)->stroke()->width(), b.Get(0)->stroke()->width());
+    }
+    // The box is in the cut's key: a stroke scale that moves within the frame, the path and
+    // the world held, grows the box at each step, so each is cut anew.
+    EXPECT_EQ(entries, scale_moves ? 8u : 1u);
+  }
+  ir::set_self_check(checked);
+}
+
 TEST(CurveClip, DISABLED_TheClipsTimePerCall) {
   // Not a test, and on a shared machine not a timing: the clip's own time per call on the
   // displayed polyline of each plot bench_plot.py times per frame (its "beside a mover"

@@ -445,6 +445,10 @@ S::InlinePathT narrowed_path(const EvaluatedPath& p);
 /// curve for every reader; only the drawing is cut.
 std::shared_ptr<const EvaluatedPath> drawn_path(const SceneEvaluator::Impl& e, const EvaluatedNode& n,
                                                 std::uint32_t i);
+/// The half extents of the box drawn_path cuts node i to: curve_clip_half_extents for the
+/// composition's frame, grown by the reach of the stroke the snapshot writes (its width,
+/// in frame units, as the writer writes it, halved, times its join's or cap's factor).
+std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const EvaluatedNode& n, std::uint32_t i);
 /// Whether the snapshot cuts a clipped curve once within a frame while its path and world are
 /// unchanged between shutter steps (on by default), or at every step: the same bytes either
 /// way; for tests (curve_clip_test.cpp), which compare the two. And the number of times

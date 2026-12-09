@@ -179,9 +179,14 @@ bool span_in_box(const Affine& m, const std::array<double, 2>& half, const std::
 }  // namespace
 
 std::array<double, 2> curve_clip_half_extents(const std::array<double, 2>& frame_size) {
+  return curve_clip_half_extents(frame_size, 0);
+}
+
+std::array<double, 2> curve_clip_half_extents(const std::array<double, 2>& frame_size, double reach) {
   const bool ok = frame_size[0] > 0 && std::isfinite(frame_size[0]) && frame_size[1] > 0 && std::isfinite(frame_size[1]);
   const double w = ok ? frame_size[0] : 8.0 * 16 / 9, h = ok ? frame_size[1] : 8.0;
-  return {kBoxFrames * w, kBoxFrames * h};
+  if (!(reach > 0 && std::isfinite(reach))) return {kBoxFrames * w, kBoxFrames * h};
+  return {std::max(kBoxFrames * w, w / 2 + reach), std::max(kBoxFrames * h, h / 2 + reach)};
 }
 
 std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const EvaluatedPath>& path,

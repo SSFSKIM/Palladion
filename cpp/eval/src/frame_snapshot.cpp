@@ -187,15 +187,17 @@ class Realizer {
   }
 
   /// Node i's Path as drawn (drawn_path), a clipped curve cut once within the frame while its
-  /// path, local bounds and world matrix are bit-identical from one shutter step to the next
+  /// path, local bounds, world matrix and box (drawn_half_extents: a stroke scale can change
+  /// while the rest holds) are bit-identical from one shutter step to the next
   /// (the steps' scenes hold every path alive while the frame is realized). Never kept past it.
   std::shared_ptr<const EvaluatedPath> drawn_once(const EvaluatedNode& n, std::uint32_t i) const {
     if (!prep(i).clipped_curve || !g_clip_reuse.load(std::memory_order_relaxed)) return drawn_path(e_, n, i);
     Cut& c = cuts_[i];
+    const std::array<double, 2> half = drawn_half_extents(e_, n, i);
     if (c.drawn && c.source == n.geometry.path.get() && same_bits(c.world, n.world) &&
-        same_bits(c.local_bounds, n.local_bounds))
+        same_bits(c.local_bounds, n.local_bounds) && same_bits(c.half, half))
       return c.drawn;
-    c = {n.geometry.path.get(), n.world, n.local_bounds, drawn_path(e_, n, i)};
+    c = {n.geometry.path.get(), n.world, n.local_bounds, half, drawn_path(e_, n, i)};
     return c.drawn;
   }
 
@@ -492,6 +494,7 @@ class Realizer {
     const EvaluatedPath* source = nullptr;
     Mat4 world{};
     Bounds local_bounds;
+    std::array<double, 2> half{};
     std::shared_ptr<const EvaluatedPath> drawn;
   };
   // Mutable in a const Realizer: each realize() call builds its own Realizer and runs it on one
@@ -658,7 +661,18 @@ std::shared_ptr<const EvaluatedPath> drawn_path(const SceneEvaluator::Impl& e, c
   if (!e.nodes[i].clipped_curve || n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path)
     return n.geometry.path;
   g_clip_entries.fetch_add(1, std::memory_order_relaxed);
-  return clip_curve(n.geometry.path, n.local_bounds, n.world, curve_clip_half_extents(e.frame_size));
+  return clip_curve(n.geometry.path, n.local_bounds, n.world, drawn_half_extents(e, n, i));
+}
+
+std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const EvaluatedNode& n, std::uint32_t i) {
+  // The stroke's width is written in frame units after the transform (snapshot.fbs Stroke),
+  // so the reach is in the box's units whatever the node's matrix. A Miter join reaches
+  // miter_limit half widths at most (never less than 1), a square cap sqrt(2) (the corner
+  // of its square), a round or bevel join and a butt or round cap one.
+  const NodePrep& p = e.nodes[i];
+  double factor = p.join == S::LineJoin::Miter ? std::max(1.0, p.miter_limit) : 1.0;
+  if (p.cap == S::LineCap::Square) factor = std::max(factor, std::sqrt(2.0));
+  return curve_clip_half_extents(e.frame_size, std::abs(stroke_width(n)) / 2 * factor);
 }
 
 bool opacity_shows(double opacity) { return f32(clamp01(opacity)) > 0; }
