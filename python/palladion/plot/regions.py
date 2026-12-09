@@ -3,22 +3,23 @@ a tracker (C3 V7, the M2 follow-up). Each is a closed core `ExprPath`, a polygon
 vertices are expressions, which the engine evaluates at every frame on which a value it
 reads moves (V1's expression paths).
 
-**Placement reads the box at the base values, once, as Manim does.** `next_to`,
-`get_center`, `width` and the reads built on them take the box of the region's finite
-vertices with every value they read at its base value (the value authored for it, the
-scene's start for time), its transform's and its owners' included, evaluated in Python:
-Manim places beside an area where the area is when placed. To follow the region as it
-moves, read `region.live` (or place with `.always`), which reads the engine's box of the
-drawn points (`node.read_box`) at every frame. `get_start` and `get_end` are the
-polygon's first vertex (where Manim's closed polygon starts and ends) as an expression of
-what it reads, so a point placed there follows. A read of the points themselves
-(`points`, `get_all_points`, `point_from_proportion`, ..., on the region or on a group
-that holds it) is refused: they are the engine's at each frame, not numbers in Python.
+**Its box for placement is its vertices at their base values; offsets of the region and
+its owners follow as for any shape.** `next_to`, `get_center`, `width` and the reads built
+on them take the box of the region's finite vertices with every value its vertices read at
+its base value (the value authored for it, the scene's start for time): a box of vertices
+that are expressions has no cheap expression form, so a tracker that moves the vertices
+does not move a plain placement, as Manim places beside an area where it is when placed.
+The region's transform and its owners' are mapped as for any handle, so a shift by an
+expression is followed. To follow the vertices too, read `region.live` (or place with
+`.always`), which reads the engine's box of the drawn points (`node.read_box`) at every
+frame. `get_start` and `get_end` are the polygon's first vertex (where Manim's closed
+polygon starts and ends) as an expression of what it reads, so a point placed there
+follows. A read of the points themselves (`points`, `get_all_points`,
+`point_from_proportion`, ..., on the region or on a group that holds it) is refused: they
+are the engine's at each frame, not numbers in Python.
 
-Two limits until V3's box hook is under this package: a region inside a rigid owner
-(`InWorld(VGroup(region))`) is refused by the owner's read of its points, and a group's
-read of its owners' transforms is V3's (`_base_box` gives the region's box through its
-own transform only).
+Until V3's box hook is under this package, a region inside a rigid owner
+(`InWorld(VGroup(region))`) is refused by the owner's read of its points.
 
 **Not clipped.** A constant region is clipped to the engine's box at build
 (`graphing.clip_to_box`); a moving region reaches the renderer whole, as a filled plot
@@ -43,7 +44,7 @@ from palladion.mobject import Mobject, VMobject
 from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import _authored_method
 from palladion.mobject.membership import member_read, to_scene
-from palladion.mobject.placement import _row, _stack
+from palladion.mobject.placement import _row
 from palladion.theme.colors import Color
 from palladion.theme.default import current_theme
 
@@ -145,26 +146,13 @@ class MovingRegion(Mobject):
         pole's vertex is not finite)."""
         return at_base(self._vertices, type(self).__name__)
 
-    def _base_placed(self, owners: bool) -> np.ndarray:
-        """The finite vertices at the base values, through the node's transform and, with
-        `owners`, its owners' up to the scene: every value read there, a transform's
-        included, at its base value, so a plain placement places once."""
-        pts = self._base_vertices()
-        pts = pts[np.all(np.isfinite(pts), axis=1)]  # a pole's vertex is not drawn: not placed either
-        if len(pts) == 0:
-            return np.zeros((0, 3))
-        groups = frame_of(self).map_groups([(pts, _NONE3)])
-        if owners:
-            member_read(self)
-            groups = to_scene(self, groups)
-        return at_base(_stack(groups), type(self).__name__)
-
     def _base_box(self, which: str = "points"):
-        """The box (lo, hi) of the finite vertices at the base values where its points are
-        (through its node's transform, at the base values), which placement composes
-        through the owners (V3's hook); a polygon's anchors are its points, so `which`
-        names the same box."""
-        pts = self._base_placed(owners=False)
+        """The box (lo, hi) of the finite vertices at the base values, in the region's own
+        coordinates (V3's hook: placement maps it through the node's transform and its
+        owners' as it maps any handle's points); a pole's vertex, not drawn, is not in it. A
+        polygon's anchors are its points, so `which` names the same box."""
+        pts = self._base_vertices()
+        pts = pts[np.all(np.isfinite(pts), axis=1)]
         if len(pts) == 0:
             return [0.0] * 3, [0.0] * 3
         return list(pts.min(axis=0)), list(pts.max(axis=0))
@@ -172,16 +160,16 @@ class MovingRegion(Mobject):
     # -- placement: the box at the base values -------------------------------------------
     def _scene_groups(self, anchors: bool) -> list:
         """What placement reduces, its own and a group's that holds it (`get_center`,
-        `next_to`, `width`, ...): the corners of the box of the finite vertices at the base
-        values, in the scene (`_base_placed`). A read of points themselves, through a
-        group too, is refused (`_POINT_READS`)."""
+        `next_to`, `width`, ...): the corners of `_base_box`, mapped through the node's
+        transform and its owners' as the kernel maps any handle's points (an offset that
+        is an expression stays one). A read of points themselves, through a group too, is
+        refused (`_POINT_READS`)."""
         if _authored_method() in _POINT_READS:
             self._point_groups(anchors)
-        pts = self._base_placed(owners=True)
-        if len(pts) == 0:
-            return []
-        lo, hi = pts.min(axis=0), pts.max(axis=0)
-        return [(np.array([[(lo, hi)[i >> k & 1][k] for k in range(3)] for i in range(8)]), _NONE3)]
+        lo, hi = self._base_box()
+        corners = np.array([[(lo, hi)[i >> k & 1][k] for k in range(3)] for i in range(8)])
+        member_read(self)
+        return to_scene(self, frame_of(self).map_groups([(corners, _NONE3)]))
 
     def get_start(self):
         """Manim's first point of the polygon, its first vertex: an expression of what the

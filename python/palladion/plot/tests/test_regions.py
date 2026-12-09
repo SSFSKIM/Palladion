@@ -196,18 +196,39 @@ def test_a_poles_vertex_is_neither_drawn_nor_placed() -> None:
         assert area.width == pytest.approx(2 * 12 / 14, abs=1e-12)
 
 
-def test_a_plain_placement_reads_the_transform_at_its_base_value_too() -> None:
+def test_placement_follows_offsets_as_for_any_shape_and_reads_the_vertices_at_base() -> None:
+    from palladion.geometry import Square
+
     t = _tracker(0.5)
     k = t.read("value")
+
+    def follows(make) -> float:
+        """How far a dot placed next to the shape moves as k goes from 0.5 to 1.5."""
+        dot = Dot().next_to(make(), RIGHT)
+        xs = []
+        for v in (0.5, 1.5):
+            t.value = (v, 0.0)
+            xs.append(float(at_base([dot.get_center()[0]], "dot")[0]))
+        t.value = (0.5, 0.0)
+        return xs[1] - xs[0]
+
     ax = Axes()
-    area = ax.get_area(ax.plot(np.sin), x_range=(0, _tracker(2.0).read("value")))
-    right = area.get_right()[0]
-    area.shift((k, 0.0, 0.0))
-    dot = Dot().next_to(area, RIGHT)
-    assert all(isinstance(c, float) for c in dot.get_center())  # placed once, nothing read live
-    assert dot.get_left()[0] == pytest.approx(right + 0.5 + 0.25, abs=1e-12)
-    lo, hi = area._base_box()  # its own box, where its points are: through its own transform
-    assert hi[0] == pytest.approx(right + 0.5, abs=1e-12)
+
+    def area():
+        return ax.get_area(ax.plot(np.sin), x_range=(0, _tracker(2.0).read("value")))
+
+    for shifted in (lambda m: m.shift((k, 0.0, 0.0)), lambda m: VGroup(m).shift((k, 0.0, 0.0))):
+        assert follows(lambda: shifted(Square())) == pytest.approx(1.0)  # the kernel's rule for any shape
+        assert follows(lambda: shifted(area())) == pytest.approx(1.0)
+    # A tracker that moves the vertices does not move a plain placement: the box is the base's.
+    b = _tracker(2.0)
+    moving = ax.get_area(ax.plot(np.sin), x_range=(0, b.read("value")))
+    dot = Dot().next_to(moving, RIGHT)
+    assert all(isinstance(c, float) for c in dot.get_center())
+    assert dot.get_left()[0] == pytest.approx(ax.c2p(2.0)[0] + 0.25, abs=1e-12)
+    lo, hi = moving._base_box()  # in its own coordinates, before its transform
+    moving.shift((1.0, 0.0, 0.0))
+    assert moving._base_box() == (lo, hi) and moving.get_right()[0] == pytest.approx(hi[0] + 1.0)
 
 
 def test_reads_of_its_points_are_refused_and_its_ends_follow() -> None:
@@ -337,26 +358,22 @@ def test_the_engine_draws_each_region_as_python_evaluates_it(pld_ir_build) -> No
                 _exact(np.array(_colour(draw)), np.asarray(shape.get_fill_color(), dtype=float)[:3])
 
 
-def test_next_to_places_once_and_a_live_read_follows(pld_ir_build) -> None:
+def _dots_beside(pld_ir_build, area, move, ax):
+    """A plain `next_to` dot and an `.always` one beside `area`, `move` animating a value
+    tracker: (the area's right edge, each dot's centre) at the start and the end of the
+    move, each dot found by its entity (its paint in the first frame)."""
     from palladion import timeline as TL
-    from palladion.mobject import ValueTracker
     from palladion.theme.colors import RED
 
-    b = ValueTracker(2.0)
-    ax = Axes()
-    area = ax.get_area(ax.plot(lambda x: 1.5 * np.sin(x)), x_range=(-1, b.get_value()), key="area")
     placed = Dot(key="placed", color=RED).next_to(area, RIGHT)
     follows = Dot(key="follows", color=BLUE)
     follows.always.next_to(area, RIGHT)
     s = Scene(fps=30)
-    s.add(b, area, placed, follows)
-    move = b.animate.set_value(3.0)
-    move.key = "move"
-    s.timeline = TL.Sequential(move)
+    s.add(move.mobject, area, placed, follows)
+    move.anim.key = "move"
+    s.timeline = TL.Sequential(move.anim)
     p = pld_ir_build(s)
     assert p.returncode == 0, p.stderr
-    offset = 0.25 + follows.radius  # MED_SMALL_BUFF and the dot's radius: centre from the area's right edge
-    # Each dot by its entity, found by its paint in the first frame.
     snap0 = pld_ir_build.snapshot_json(0)
     by_colour = {tuple(np.round(_colour(d), 3)): d["entity"] for d in snap0["overlay"]["steps"][0]["draws"]
                  if d["geometry"]["type"] != "InlinePath"}
@@ -368,18 +385,42 @@ def test_next_to_places_once_and_a_live_read_follows(pld_ir_build) -> None:
 
     def frame(n: int):
         snap = snap0 if n == 0 else pld_ir_build.snapshot_json(n)
-        right = max(pts[:, 0].max() for pts, _, _ in _fills(snap) if len(pts) > 20)  # the area's edge
+        right = max(pts[:, 0].max() + _hex(d["transform"]["m"][4]) for pts, _, d in _fills(snap) if len(pts) > 20)
         centre = {name: _hex(d["transform"]["m"][4]) + local[name] for name in entity
                   for d in snap["overlay"]["steps"][0]["draws"] if d["entity"] == entity[name]}
         return right, centre
 
-    right0, centre0 = frame(0)
-    right1, centre1 = frame(30)  # the end of the move
+    return frame(0), frame(30), 0.25 + follows.radius  # MED_SMALL_BUFF and the radius: centre from the edge
+
+
+class _Move:
+    def __init__(self, tracker, to):
+        self.mobject, self.anim = tracker, tracker.animate.set_value(to)
+
+
+def test_next_to_follows_offsets_and_a_live_read_follows_the_vertices(pld_ir_build) -> None:
+    from palladion.mobject import ValueTracker
+
+    # The vertices move (b): a plain next_to stays where it was placed; `.always` follows.
+    b = ValueTracker(2.0)
+    ax = Axes()
+    area = ax.get_area(ax.plot(lambda x: 1.5 * np.sin(x)), x_range=(-1, b.get_value()), key="area")
+    (right0, c0), (right1, c1), offset = _dots_beside(pld_ir_build, area, _Move(b, 3.0), ax)
     assert right1 - right0 == pytest.approx(ax.c2p(3.0)[0] - ax.c2p(2.0)[0], abs=1e-5)
-    for name in entity:  # both start beside the area's right edge at the start
-        assert centre0[name] == pytest.approx(right0 + offset, abs=1e-5), name
-    assert centre1["placed"] == pytest.approx(centre0["placed"], abs=1e-6)  # placed once
-    assert centre1["follows"] == pytest.approx(right1 + offset, abs=1e-5)  # follows the edge
+    for name in c0:
+        assert c0[name] == pytest.approx(right0 + offset, abs=1e-5), name
+    assert c1["placed"] == pytest.approx(c0["placed"], abs=1e-6)
+    assert c1["follows"] == pytest.approx(right1 + offset, abs=1e-5)
+    # The region is moved by an offset (k): both follow, as beside any shape.
+    k = ValueTracker(0.0)
+    ax = Axes()
+    area = ax.get_area(ax.plot(lambda x: 1.5 * np.sin(x)), x_range=(-1, ValueTracker(2.0).get_value()),
+                       key="area").shift((k.get_value(), 0.0, 0.0))
+    (right0, c0), (right1, c1), offset = _dots_beside(pld_ir_build, area, _Move(k, 1.0), ax)
+    assert right1 - right0 == pytest.approx(1.0, abs=1e-5)
+    for name in c0:
+        assert c0[name] == pytest.approx(right0 + offset, abs=1e-5), name
+        assert c1[name] == pytest.approx(right1 + offset, abs=1e-5), name
 
 
 def test_a_trim_draws_the_first_part_of_the_outline(pld_ir_build) -> None:
