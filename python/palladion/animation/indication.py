@@ -31,6 +31,8 @@ different functions of progress, one map per frame); `Circumscribe` and `Blink` 
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 
 from palladion import expr as X
@@ -162,7 +164,7 @@ class ShowPassingFlash(ShowPartial):
         upper = a * (1 + tw)  # Manim's interpolate(0, 1 + tw, a)
         return (_max(upper - tw, 0.0), _min(upper, 1.0))
 
-    def _set_up(self) -> list[Change]:
+    def _set_up(self) -> list:
         """Each member's range, and what it is left with: Manim's `clean_up_from_scene`
         makes each path whole again (`pointwise_become_partial(start, 0, 1)`), which the
         member's answer for the range [0, 1] says."""
@@ -170,9 +172,9 @@ class ShowPassingFlash(ShowPartial):
         for m in self.mobjects[0].family_members_with_points():
             for c in m._reveal(lambda p: 0.0, lambda p: 1.0):
                 whole[(id(c.node), c.prop)] = c
-        return [Change(c.node, c.prop, c.value, stretches=c.stretches,
-                       finish=lambda cur, w=whole[(id(c.node), c.prop)]: tuple(w.value(1.0, cur)))
-                for c in super()._set_up()]
+        return [(f, [replace(c, finish=lambda cur, w=whole[(id(c.node), c.prop)]: tuple(w.value(1.0, cur)))
+                     for c in made])
+                for f, made in super()._set_up()]
 
 
 class ShowPassingFlashWithThinningStrokeWidth(AnimationGroup):

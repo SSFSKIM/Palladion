@@ -18,6 +18,8 @@ line, and so are the defaults `Write` computes from their number.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 
 from palladion import expr as X
@@ -35,10 +37,40 @@ from .reveal import drawn_members, refuse_typeset_items
 
 class _Prepared(ManimAnimation):
     """An animation whose changes are built at the hand-over (`_set_up`, from its
-    subjects' members as they stand then) and written from what was built."""
+    subjects' members as they stand then) and written at the progress of the instance
+    that writes them.
+
+    `_set_up` answers `(progress, changes)` pairs: each change's value is a function of
+    what `progress(animation, p)` gives (a member's own progress, a count), never of the
+    animation's linear progress, and `changes()` composes the two with the animation that
+    emits. That is not always the one that set up: a wrapper's stand-in (a
+    `ChangeSpeed`'s) is a copy of the held animation with the wrapper's rate function
+    and length, which shares what the hand-over made, so a change that read the progress
+    of the animation that set up would play the held rate under the wrapper's."""
 
     def changes(self) -> list[Change]:
-        return list(self._ready())
+        return [replace(c, value=lambda p, cur, c=c, f=f: c.value(f(self, p), cur))
+                for f, made in self._ready() for c in made]
+
+
+def _member(i: int, n: int):
+    """Member `i` of `n`'s own progress (`alpha`, rate function, lag and reversal applied)."""
+    return lambda anim, p: anim.alpha(p, i, n)
+
+
+def _revealed(m, start, end, what: str) -> list:
+    """`m._reveal(start, end)`, refused for a dashed path: Manim reveals a
+    `DashedVMobject` dash after dash (its dashes are its members), and here its dashes
+    are one path node's pattern laid along the whole path, which the trim cuts, gaps
+    included (the execution file's open decision on `Create` of a dashed shape)."""
+    node = m.node
+    if getattr(node, "dash", None) is not None:
+        raise NotImplementedError(
+            f"{what} of {m!r}, a dashed path: Manim draws it dash after dash, and here its dashes are one path's "
+            "pattern, which a reveal trims along the whole path, the gaps taking their share of the time. Until a "
+            "reveal by dash exists, reveal a VGroup of the dashes as separate paths (each a path of its own), or "
+            "fade the dashed shape in")
+    return m._reveal(start, end)
 
 
 class ShowPartial(_Prepared):
@@ -49,21 +81,57 @@ class ShowPartial(_Prepared):
 
     The members are asked at the hand-over (`_prepare`), where an equation declares its
     glyphs: a reveal of an equation is always per glyph, each with its own range under
-    the lag, as Manim's is."""
+    the lag, as Manim's is.
+
+    Manim reveals the part of the member as it stands when the animation starts (a
+    copy, `pointwise_become_partial` of it); here the part of the whole path. Where the
+    path's visible range at the start is not provably all of it (an earlier reveal left
+    it partial, or one beside this changes it), the reveal is refused once the clips are
+    written (`_check`)."""
 
     def _bounds(self, a) -> tuple:
         """`(start, end)` proportions at member progress `a`; None for an end that stays."""
         raise NotImplementedError
 
-    def _set_up(self) -> list[Change]:
+    def _set_up(self) -> list:
         members = drawn_members(self.mobjects[0])
         n = len(members)
         lo, hi = self._bounds(0.0)
-        out = []
-        for i, m in enumerate(members):
-            out.extend(m._reveal(None if lo is None else (lambda p, i=i: self._bounds(self.alpha(p, i, n))[0]),
-                                 None if hi is None else (lambda p, i=i: self._bounds(self.alpha(p, i, n))[1])))
-        return out
+        start = None if lo is None else (lambda a: self._bounds(a)[0])
+        end = None if hi is None else (lambda a: self._bounds(a)[1])
+        what = type(self).__name__
+        return [(_member(i, n), _revealed(m, start, end, what)) for i, m in enumerate(members)]
+
+    def _check(self, compiler) -> None:
+        _check_whole(self, compiler)
+
+
+def _check_whole(anim, compiler) -> None:
+    """Refuses a reveal of a path whose visible range is not provably [0, 1] when the
+    reveal starts, or that another animation changes beside it: Manim reveals the part
+    of the path as it stands then, and here the part of the whole path."""
+    what = type(anim).__name__
+    seen = set()
+    for _, made in anim._ready():
+        for c in made:
+            node = c.node
+            if id(node) in seen or c.prop not in ("trim_start", "trim_end"):
+                continue
+            seen.add(id(node))
+            for prop, whole in (("trim_start", 0.0), ("trim_end", 1.0)):
+                beside = [w for w in compiler.writers(node, prop)
+                          if w is not anim and not compiler.before(w, anim) and not compiler.before(anim, w)]
+                held = compiler.held(node, prop, at=anim)
+                if beside or held != (whole,):
+                    why = (f"{type(beside[0]).__name__} changes its {prop} beside it" if beside else
+                           f"its {prop} when it starts is {'not known at compile' if held is None else held[0]}, "
+                           f"not {whole}")
+                    raise NotImplementedError(
+                        f"{what} at {anim.site[0]}:{anim.site[1]} reveals {node.type_name} {node.key or ''}".rstrip()
+                        + f" whose visible range is not all of it ({why}): Manim reveals the part of the path as it "
+                        "stands when the reveal starts, and here the reveal is of the whole path. Make it whole "
+                        "first (an animation that ends with trim_start 0 and trim_end 1, such as a Create played "
+                        "to its end), or reveal a copy of it, the part as its own path")
 
 
 class Create(ShowPartial):
@@ -115,10 +183,17 @@ def _lerp(start, end, t):
 
 
 class DrawBorderThenFill(_Prepared):
-    """Draws each member's outline (its own stroke colour, or `stroke_color`, at
+    """Draws each member's outline (`stroke_color`, or Manim's outline colour, at
     `stroke_width`, no fill) in the first half of the member's progress, then takes its
     style from the outline's to its own in the second (Manim's `interpolate_submobject`):
-    the outline is the member's visible range, then its paint."""
+    the outline is the member's visible range, then its paint.
+
+    Manim's outline is a copy of the subject whose members with points, in family order,
+    each set the stroke of their whole family (`set_stroke(color, width)`, `family=True`)
+    to the colour `get_stroke_color` gives of them as the walk leaves them; so with no
+    `stroke_color` every member's outline colour is the stroke colour, at the start, of
+    the outermost member with points that holds it (itself, for a member no other with
+    points holds): a red square holding a blue circle outlines both in red."""
 
     def __init__(self, vmobject, run_time=2, rate_func=double_smooth, stroke_width: float = 2, stroke_color=None,
                  introducer: bool = True, *, lag_ratio: float = 0.0, reverse_rate_function: bool = False,
@@ -133,35 +208,36 @@ class DrawBorderThenFill(_Prepared):
         """The drawn members, in the order the lag takes them."""
         return drawn_members(self.mobjects[0])
 
-    def _set_up(self) -> list[Change]:
+    def _set_up(self) -> list:
         members = self._members()
         n = len(members)
-        out: list[Change] = []
+        holder = _outline_holders(self.mobjects[0]) if self.stroke_color is None else {}
+        what = type(self).__name__
+        out = []
         for i, m in enumerate(members):
-            def a(p, i=i):
-                return self.alpha(p, i, n)
-
-            def end(p, a=a):  # the outline drawn in the first half, whole in the second
-                second, residue = _halves(a(p))
-                return X.where(second, 1.0, residue)
-
-            out.extend(m._reveal(None, end))
+            made = list(_revealed(m, None, _border_end, what))
+            source = holder.get(id(m), m)
             for node in m._paint_nodes():
-                out.extend(self._paint(node, a))
+                made.extend(self._paint(node, None if source is m else source._paint_nodes()[0]))
+            out.append((_member(i, n), made))
         return out
 
-    def _paint(self, node, a) -> list[Change]:
-        """The member's paint on `node`: the outline's (no fill, the outline's stroke) in
-        the first half, interpolated to its own (`cur`, its value at the start) in the
-        second. The outline keeps the fill's colour and the stroke's opacity, and takes
-        the stroke's own colour unless `stroke_color` is given (Manim's
-        `get_stroke_color` of the outline, whose fill is already transparent, is the
-        stroke's colour whatever its width), so only these change."""
+    def _check(self, compiler) -> None:
+        _check_whole(self, compiler)
+
+    def _paint(self, node, source) -> list[Change]:
+        """The member's paint on `node`, at the member's progress `a`: the outline's (no
+        fill, the outline's stroke) in the first half, interpolated to its own (`cur`,
+        its value at the start) in the second. The outline keeps the fill's colour and
+        the stroke's opacity, and takes `stroke_color` if given, else the stroke colour
+        of `source`'s node at the start where another member's outline colours it
+        (Manim's `get_stroke_color` of the outline, whose fill is already transparent,
+        is the stroke's colour whatever its width), else its own, so only these change."""
         width = self.stroke_width * STROKE_WIDTH_UNIT
 
         def styled(outline):
-            def value(p, cur):
-                second, t = _halves(a(p))
+            def value(a, cur):
+                second, t = _halves(a)
                 return tuple(X.where(second, _lerp(o, c, t), o) for o, c in zip(outline(cur), cur, strict=True))
             return value
 
@@ -170,7 +246,28 @@ class DrawBorderThenFill(_Prepared):
         if self.stroke_color is not None:
             color = tuple(float(c) for c in _paint_color(self.stroke_color))
             out.append(Change(node, "stroke_color", styled(lambda cur: color)))
+        elif source is not None:
+            out.append(Change(node, "stroke_color", styled(
+                lambda cur: tuple(source.read("stroke_color", k, captured=True) for k in range(len(cur))))))
         return out
+
+
+def _border_end(a):
+    """The outline's visible end at member progress `a`: drawn in the first half, whole in
+    the second."""
+    second, residue = _halves(a)
+    return X.where(second, 1.0, residue)
+
+
+def _outline_holders(subject) -> dict:
+    """`id(member) -> the member whose stroke colour its outline takes`: the outermost
+    member with points that holds it (the class's docstring). Family order puts a holder
+    before what it holds, so the first to claim a member is the outermost."""
+    out: dict = {}
+    for m in subject.family_members_with_points():
+        for d in m.family_members_with_points():
+            out.setdefault(id(d), m)
+    return out
 
 
 # Manim's `get_outline` builds the outline copy each frame reads: a per-frame hook (MANIM_IDIOM).
@@ -196,7 +293,7 @@ class Write(DrawBorderThenFill):
     def __init__(self, vmobject, rate_func=linear, reverse: bool = False, *, run_time=None, lag_ratio=None,
                  remover=None, stroke_width: float = 2, stroke_color=None, reverse_rate_function: bool = False,
                  name: str | None = None, suspend_mobject_updating: bool = True, key: str | None = None):
-        self._given = (run_time, lag_ratio)
+        given = (run_time, lag_ratio)
         super().__init__(vmobject, run_time=1 if run_time is None else run_time, rate_func=rate_func,
                          stroke_width=stroke_width, stroke_color=stroke_color, introducer=not reverse,
                          lag_ratio=0.0 if lag_ratio is None else lag_ratio,
@@ -204,6 +301,9 @@ class Write(DrawBorderThenFill):
                          remover=reverse if remover is None else remover,
                          suspend_mobject_updating=suspend_mobject_updating, key=key)
         self.reverse = reverse
+        for attr, value in zip(("_length", "_lag_ratio"), given, strict=True):
+            if value is None:  # the constructor's stand-in value: the default is counted when first read
+                del self.__dict__[attr]
 
     def _from_length(self) -> tuple:
         """Manim's `_set_default_config_from_length`, `(run_time, lag_ratio)`: counted at
@@ -214,11 +314,13 @@ class Write(DrawBorderThenFill):
             held = self.__dict__["_defaults"] = ((1 if length < 15 else 2), min(4.0 / max(1.0, length), 0.2))
         return held
 
+    # Each of the two is the value given or assigned since (a wrapper's stand-in takes the
+    # wrapper's length), else the default counted from the members.
     @property
     def length(self):
-        if self.__dict__["_given"][0] is None:
-            return ("fixed", self._from_length()[0])
-        return self.__dict__["_length"]
+        if "_length" in self.__dict__:
+            return self.__dict__["_length"]
+        return ("fixed", self._from_length()[0])
 
     @length.setter
     def length(self, value) -> None:
@@ -226,9 +328,9 @@ class Write(DrawBorderThenFill):
 
     @property
     def lag_ratio(self):
-        if self.__dict__["_given"][1] is None:
-            return self._from_length()[1]
-        return self.__dict__["_lag_ratio"]
+        if "_lag_ratio" in self.__dict__:
+            return self.__dict__["_lag_ratio"]
+        return self._from_length()[1]
 
     @lag_ratio.setter
     def lag_ratio(self, value) -> None:
@@ -281,7 +383,7 @@ class SpiralIn(_Prepared):
                          suspend_mobject_updating=suspend_mobject_updating, introducer=True, key=key)
         self.scale_factor, self.fade_in_fraction = scale_factor, fade_in_fraction
 
-    def _set_up(self) -> list[Change]:
+    def _set_up(self) -> list:
         whole = self.mobjects[0]
         refuse_typeset_items(whole, type(self).__name__)
         c = at_start(whole).get_center()  # reads of the state when the animation starts
@@ -291,30 +393,35 @@ class SpiralIn(_Prepared):
             f, m = view.get_center(), _center_of_mass(shape)
             out.extend(self._spiral(shape, m - c, (f - c) * self.scale_factor))
             out.extend(self._fade(shape, view.get_fill_opacity(), view.get_stroke_opacity()))
-        return out
+        return [(_rated, out)]
 
     def _spiral(self, shape, mc, fc) -> list[Change]:
-        def offset(p):
-            a = self.rate_func(p)  # Manim's `interpolate_mobject` applies it alone: no lag, no reversal
+        def offset(a):
             v = [mc[i] + fc[i] * (1 - a) for i in range(3)]
             cos, sin = X.cos(C.TAU * a), X.sin(C.TAU * a)
             return (v[0] * cos - v[1] * sin - mc[0], v[0] * sin + v[1] * cos - mc[1], v[2] - mc[2])
 
         def moved(frame):  # the shape's displacement, where the node is drawn
-            return lambda p, cur: tuple(x + d for x, d in zip(cur, frame.vector(offset(p)), strict=True))
+            return lambda a, cur: tuple(x + d for x, d in zip(cur, frame.vector(offset(a)), strict=True))
 
         return [Change(node, "translation", moved(frame)) for node, _, _, frame in placed(shape, "SpiralIn")]
 
     def _fade(self, shape, fill, stroke) -> list[Change]:
         def faded(o):
-            def value(p, cur):
-                b = self.rate_func(p) * o / self.fade_in_fraction
+            def value(a, cur):
+                b = a * o / self.fade_in_fraction
                 return (X.where(b < o, b, o),)  # Python's min(o, b)
             return value
 
         return [Change(node, prop, faded(o))
                 for m in drawn_members(shape) for node in m._paint_nodes()
                 for prop, o in (("fill_opacity", fill), ("stroke_opacity", stroke))]
+
+
+def _rated(anim, p):
+    """The rate function of progress alone: Manim's `SpiralIn.interpolate_mobject` applies
+    it itself (no lag, no reversal)."""
+    return anim.rate_func(p)
 
 
 def _center_of_mass(shape):
@@ -377,13 +484,18 @@ class ShowIncreasingSubsets(_Prepared):
     def _opacity(self, p, i: int, n: int):
         return X.where(i < self._count(p, n), 1.0, 0.0)
 
-    def _set_up(self) -> list[Change]:
+    def _set_up(self) -> list:
         refuse_typeset_items(self.mobjects[0], type(self).__name__)
         subs = self._submobjects()
         n = len(subs)
-        return [Change(node, prop, lambda p, cur, i=i: (self._opacity(p, i, n),))
-                for i, s in enumerate(subs) for m in drawn_members(s) for node in m._paint_nodes()
-                for prop in ("fill_opacity", "stroke_opacity")]
+        return [(lambda anim, p, i=i: anim._opacity(p, i, n),
+                 [Change(node, prop, _shown) for m in drawn_members(s) for node in m._paint_nodes()
+                  for prop in ("fill_opacity", "stroke_opacity")])
+                for i, s in enumerate(subs)]
+
+
+def _shown(opacity, cur):
+    return (opacity,)
 
 
 class ShowSubmobjectsOneByOne(ShowIncreasingSubsets):

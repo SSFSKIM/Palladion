@@ -75,6 +75,20 @@ CASES = [
                                                   ["new", "lin", "rate_linear"],
                                                   ["new", "f", "ChangeSpeed", "$r", "$info"],
                                                   ["do", "f", "set_rate_func", ["$lin"]]], ["sq"], ["sq"]),
+    # The held reveal plays at the remapped rate: its member progress is the wrapper's.
+    case("ChangeSpeed of a linear Create, its speed rising from zero", 30,
+         SQUARE + info((0.0, 0.0), (1.0, 2.0)) + [["new", "lin", "rate_linear"],
+                                                  ["new", "c", "Create", "$sq", {"rate_func": "$lin"}],
+                                                  ["new", "f", "ChangeSpeed", "$c", "$info"]], ["sq"], []),
+    # Write's run time is its default (1 s for fewer than 15 members), and the wrapper's
+    # is that under the speeds.
+    case("ChangeSpeed of a Write by its defaults, faster as it goes", 15,
+         PAIR + [["new", "g", "VGroup", "$a", "$b"]] + info((0.0, 1.0), (1.0, 3.0)) + [
+             ["new", "w", "Write", "$g"], ["new", "f", "ChangeSpeed", "$w", "$info"]], ["g"], []),
+    case("ChangeSpeed of a ShowIncreasingSubsets, its speed rising from zero", 30,
+         PAIR + [["new", "g", "VGroup", "$a", "$b"]] + info((0.0, 0.0), (1.0, 2.0)) + [
+             ["new", "lin", "rate_linear"], ["new", "s", "ShowIncreasingSubsets", "$g", {"rate_func": "$lin"}],
+             ["new", "f", "ChangeSpeed", "$s", "$info"]], ["g"], ["g"]),
     # A Succession runs its own clock (each member hands off when the remapped time passes
     # its end): ChangeSpeed rebuilds it with the remapped rate function.
     case("ChangeSpeed of a Succession: its members hand off on the remapped clock", 30,

@@ -38,6 +38,14 @@ TRIANGLES = [["new", "a", "Triangle", {"fill_opacity": 0.8}], ["do", "a", "set_f
 FILLED_SQUARE = [["new", "sq", "Square", {"side_length": 1.5, "fill_opacity": 1.0}],
                  ["do", "sq", "set_fill", [{"color": "#FFFF00"}]], ["do", "sq", "shift", [[1.0, 0.5, 0.0]]]]
 LIN = [["new", "lin", "rate_linear"]]
+# A red-stroked square holding a blue-stroked circle: Manim's outline sets each member's
+# stroke over its family, the outermost first, so both are outlined in red.
+NESTED = [["new", "sq", "Square", {"side_length": 1.5, "fill_opacity": 0.6}],
+          ["do", "sq", "set_fill", [{"color": "#FFFF00"}]], ["do", "sq", "set_stroke", [{"color": "#FC6255"}]],
+          ["new", "ci", "Circle", {"radius": 0.4, "fill_opacity": 0.8}],
+          ["do", "ci", "set_fill", [{"color": "#83C167"}]], ["do", "ci", "set_stroke", [{"color": "#58C4DD"}]],
+          ["do", "sq", "add", ["$ci"]],
+          ["do", "sq", "shift", [[1.0, 0.5, 0.0]]]]
 
 
 def lines(n: int, name: str = "g") -> list:
@@ -83,6 +91,10 @@ CASES = [
          add=("g",), run_time=0.5, rate_func="$lin", reverse_rate_function=True, introducer=False),
     # Write: run time and lag from the number of drawn members.
     case("Write a short group (3 members: 1 s, lag 0.2)", 30, FILLED, "Write", "$g"),
+    case("DrawBorderThenFill of a square holding a circle: both outlined in the square's stroke colour", 30,
+         NESTED + LIN, "DrawBorderThenFill", "$sq", watch=("sq",), run_time=1, rate_func="$lin"),
+    case("Write a square holding a circle: both outlined in the square's stroke colour", 30, NESTED, "Write", "$sq",
+         watch=("sq",)),
     # Long groups: every member is drawn, a few are recorded (the first, the middle, the last).
     case("Write at its threshold (15 members: 2 s, lag 0.2)", 60, lines(15), "Write", "$g", watch=("l0", "l14")),
     case("Write a long group (21 members: 2 s, lag 4/21)", 60, long_group(), "Write", "$g",

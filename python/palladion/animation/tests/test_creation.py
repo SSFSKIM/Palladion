@@ -136,6 +136,60 @@ def test_a_reveal_of_members_refuses_a_typeset_subject_before_reading_a_member(c
         assert not getattr(subject, "glyphs_declared", False)
 
 
+@pytest.mark.parametrize("cls", ["Create", "Uncreate", "DrawBorderThenFill", "Write", "ShowPassingFlash"])
+@pytest.mark.parametrize("dashed", ["DashedLine", "DashedVMobject"])
+def test_a_reveal_of_a_dashed_path_is_refused_naming_separate_dash_paths(cls, dashed) -> None:
+    """Manim reveals a dashed shape dash after dash; here its dashes are one path's
+    pattern, which the trim cuts along the whole path, gaps included (an open decision
+    of the execution file)."""
+    import palladion
+    from palladion.geometry import Circle, DashedLine, DashedVMobject
+
+    shape = DashedLine([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]) if dashed == "DashedLine" else DashedVMobject(Circle())
+    s = Scene(fps=30)
+    s.add(shape)
+    s.timeline = Sequential(getattr(palladion, cls)(shape))
+    with pytest.raises(NotImplementedError, match="a dashed path: Manim draws it dash after dash.*separate paths"):
+        s.to_wire()
+
+
+def _second_reveal(first, second_cls):
+    sq = Square()
+    s = Scene(fps=30)
+    s.add(sq)
+    s.timeline = Sequential(first(sq), second_cls(sq))
+    return s
+
+
+@pytest.mark.parametrize("second", [Create, Write, DrawBorderThenFill])
+@pytest.mark.parametrize("first", ["Uncreate", "Create there and back"])
+def test_a_reveal_of_a_path_left_partial_is_refused_naming_the_rewrite(first, second) -> None:
+    """Manim reveals the part of the path as it stands when the reveal starts (a copy of
+    it); here the reveal is of the whole path, so a range an earlier reveal left short of
+    [0, 1] is refused."""
+    from palladion.animation import Uncreate
+
+    make = Uncreate if first == "Uncreate" else (lambda m: Create(m, rate_func=R.there_and_back))
+    with pytest.raises(NotImplementedError, match="whose visible range is not all of it.*Make it whole first"):
+        _second_reveal(make, second).to_wire()
+
+
+def test_a_reveal_beside_another_of_the_same_path_is_refused() -> None:
+    sq = Square()
+    s = Scene(fps=30)
+    s.timeline = Sequential(AnimationGroup(Create(sq), Write(sq, run_time=1)))
+    with pytest.raises(NotImplementedError, match="changes its trim_end beside it"):
+        s.to_wire()
+
+
+def test_a_reveal_after_one_that_ends_whole_builds() -> None:
+    """Create, then Uncreate, then (added again) Create once Create has made it whole."""
+    from palladion.animation import Uncreate
+
+    _second_reveal(Create, Uncreate).to_wire()
+    _second_reveal(Create, Create).to_wire()
+
+
 # -- Manim's base keywords (`_base.py`) ------------------------------------------------------------
 def test_suspend_mobject_updating_decides_whether_a_followed_property_is_frozen() -> None:
     from palladion.ir import schema_fb as fb

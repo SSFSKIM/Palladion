@@ -50,7 +50,10 @@ hand-over, after the scene's tree settles and before any clip is written, and ag
 each hand-over, so what is kept is made afresh each time. `changes()` (and whatever it
 calls) reads what was kept through `_ready()`, never the family itself; a family walk
 while clips are written would read a node an earlier leaf has animated, or declare an
-equation's glyphs too late.
+equation's glyphs too late. What is kept is data, never a function of this instance's
+progress: a wrapper's stand-in (a `ChangeSpeed`'s) is a shallow copy that shares it and
+plays at the wrapper's rate and length, so progress is read in `changes()` (or
+`_write_clips`), of the instance that writes.
 """
 
 from __future__ import annotations
