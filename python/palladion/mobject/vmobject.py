@@ -1001,6 +1001,14 @@ class VMobject(VectorFamily, Mobject):
         return [np.sum(self._length_pieces(a[4 * n:4 * (n + 1)], sample_points)) for n in range(len(a) // 4)]
 
     def point_from_proportion(self, alpha: float):
+        """Manim's: the point at proportion `alpha` of the path's length, by its curves'
+        length table. A number outside [0, 1] raises, as Manim's does. An expression is
+        a point of expressions (`proportion.py`, a choice over the curves); outside
+        [0, 1] it holds the nearer end, since an expression cannot raise at the frame."""
+        alpha = fold(alpha)
+        if is_expr(alpha):  # a choice over the curves by the constant length table (V5's)
+            from .proportion import point_from_proportion
+            return point_from_proportion(self, alpha)
         if alpha < 0 or alpha > 1:
             raise ValueError(f"Alpha {alpha} not between 0 and 1.")
         self.throw_error_if_no_points()
