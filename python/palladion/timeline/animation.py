@@ -181,9 +181,9 @@ class Change:
     # a group's (each member's own finish), which is not its progress 1 (under a rate
     # function that turns back, progress 1 is where it began). The clip ends on it.
     finish: Callable | None = None
-    # A turn of a member taken from the scene's coordinates into the frame its owners draw
-    # it in, as that frame stands at the start: right only while no owner above it is
-    # stretched unevenly, so the compile refuses it beside such a stretch. A clip of the
+    # A turn about OUT taken from the scene's coordinates (`.animate`'s lowering): right only
+    # while the node is not turned out of the plane and, for a member, while no owner above
+    # it is stretched unevenly, so the compile refuses it beside either. A clip of the
     # node's own angle is not one.
     from_scene: bool = False  # after finish: a Change's positional arguments stay as they were
     # The `.animate` chain that wrote it (its builder), None for any other: one chain orders

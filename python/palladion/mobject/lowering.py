@@ -203,7 +203,6 @@ def _node_changes(v, node, A, b, theta, centre, k, r_of, local_point=None) -> li
     """`x -> A x + b` as the node's translation, angle and scale, in the coordinates the
     node is drawn in; `local_point` takes a scene point there (None at the scene's root,
     where nothing above the node turns or stretches what it draws)."""
-    member = local_point is not None
     chain = v._vs.builder
     out = []
     if centre is None:  # no turn: Manim's straight lines (a stretch of an unturned node)
@@ -230,7 +229,7 @@ def _node_changes(v, node, A, b, theta, centre, k, r_of, local_point=None) -> li
         c = (centre if local_point is None else local_point(centre))[:2]
         e = [add(add(add(A2[i, 0] * c[0], A2[i, 1] * c[1]), b[i]), -c[i]) for i in range(2)]
     out.append(Change(node, "translation", _translation_turn(theta, k, kz, c, e, b[2], r_of), chain=chain))
-    out.append(Change(node, "angle", lambda p, cur: (add(cur[0], r_of(p) * theta),), from_scene=member, chain=chain))
+    out.append(Change(node, "angle", lambda p, cur: (add(cur[0], r_of(p) * theta),), from_scene=True, chain=chain))
     if abs(k - 1) > _TOL or abs(kz - 1) > _TOL:
         out.append(Change(node, "scale", _scale_lines(np.array([k, k, kz]), r_of), chain=chain))
     return out

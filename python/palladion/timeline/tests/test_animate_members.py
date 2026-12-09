@@ -627,7 +627,7 @@ def test_a_turn_about_out_after_a_tilt_by_a_clip_is_refused() -> None:
 
     s = _scene(a)
     s.timeline = TL.Sequential(Tilt(a), a.animate.rotate(0.3))
-    with pytest.raises(NotImplementedError, match="AnimationBuilder turns VMobject about OUT, and Tilt turns it out"):
+    with pytest.raises(NotImplementedError, match="AnimationBuilder turns VMobject about OUT, and Tilt writes its rotation"):
         s.to_wire()
     s.timeline = TL.Sequential(a.animate.rotate(0.3), Tilt(a))  # the other order is exact
     s.to_wire()
@@ -656,3 +656,50 @@ def test_a_refusal_from_a_constructor_names_the_class() -> None:
     ns: dict = {}
     exec(compile(src, str(Path(palladion.__file__).parent / "made.py"), "exec"), ns)
     assert ns["Made"](_authored_method).name == "Made"
+
+
+# -- the verification's tilt cases (66268642) ----------------------------------------------------------
+class Tilt(TL.Animation):
+    def changes(self):
+        q = (math.sin(math.pi / 4), 0.0, 0.0, math.cos(math.pi / 4))
+        return [TL.Change(self.mobjects[0].node, "rotation", lambda p, cur: q)]
+
+
+def test_a_tilt_beside_a_turn_about_out_in_one_group_is_refused() -> None:
+    a = square()
+    s = _scene(a)
+    s.timeline = TL.AnimationGroup(Tilt(a), a.animate.rotate(math.pi / 2, about_point=C.ORIGIN))
+    with pytest.raises(NotImplementedError, match="may turn it out of the plane"):
+        s.to_wire()
+
+
+def test_a_local_angle_after_a_tilt_compiles() -> None:
+    """A clip of the node's own angle is what `T · R · Rz(angle)` draws: nothing to refuse."""
+    class LocalAngle(TL.Animation):
+        def changes(self):
+            return [TL.Change(self.mobjects[0].node, "angle", lambda p, cur: (cur[0] + 0.3 * p,))]
+
+    a = square()
+    s = _scene(a)
+    s.timeline = TL.Sequential(Tilt(a), LocalAngle(a))
+    s.to_wire()
+
+
+def test_a_rotation_writer_is_planar_only_when_its_tween_says_so() -> None:
+    class SetIdentity(TL.Animation):
+        def changes(self):
+            return [TL.Change(self.mobjects[0].node, "rotation", lambda p, cur: (0.0, 0.0, 0.0, 1.0))]
+
+    class SpinAboutOut(TL.Animation):
+        def changes(self):
+            end = (0.0, 0.0, math.sin(0.2), math.cos(0.2))
+            return [TL.Change(self.mobjects[0].node, "rotation", lambda p, cur: end,
+                              tween=((0.0, 0.0, 0.0, 1.0), end, linear))]
+
+    a = square()
+    s = _scene(a)
+    s.timeline = TL.Sequential(SetIdentity(a), a.animate.rotate(0.2))
+    with pytest.raises(NotImplementedError, match="SetIdentity writes its rotation, which may turn it out of the plane"):
+        s.to_wire()
+    s.timeline = TL.Sequential(SpinAboutOut(a), a.animate.rotate(0.2))
+    s.to_wire()

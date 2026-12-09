@@ -151,7 +151,7 @@ class Compiler(PresenceMixin):
         root = self.root_item
         self.touched: dict[int, tuple] = {}  # node id -> (node, the animation that writes it)
         self.turners: dict[int, list] = {}  # node id -> the animations that turn it
-        self.tilters: dict[int, list] = {}  # node id -> (node, animation) that turn it out of the plane (rotation)
+        self.tilters: dict[int, list] = {}  # node id -> (node, animation, chain) that may turn it out of the plane
         self.stretchers: dict[int, list] = {}  # node id -> (node, animation) that stretch it unevenly
         self.scene_turners: dict[int, list] = {}  # node id -> (animation, chain) that turn it from the scene's coordinates
         self.frame_turners: dict[int, list] = {}  # node id -> (animation, chain) that turn it
@@ -566,7 +566,8 @@ class Compiler(PresenceMixin):
         where it suspends a followed property."""
         node = c.node
         self._touch(node)
-        self._wrote(node, c.prop, c.stretches, c.from_scene, c.chain)
+        self._wrote(node, c.prop, c.stretches, c.from_scene, c.chain,
+                    planar=c.tween is not None and _about_out(c.tween[0]) and _about_out(c.tween[1]))
         release = self.released(node, c.prop, interval)
         if release is None:
             return
@@ -595,7 +596,7 @@ class Compiler(PresenceMixin):
     def tween(self, node: Node, prop: str, **kw):
         """A tween on `node` for the animation being compiled, at its author's line."""
         self._touch(node)
-        self._wrote(node, prop)
+        self._wrote(node, prop, planar=_about_out(kw.get("start", FROM_CURRENT)) and _about_out(kw.get("to")))
         release = self.released(node, prop, kw["during"])
         if release is None:
             return None
@@ -613,14 +614,14 @@ class Compiler(PresenceMixin):
         self.touched.setdefault(id(node), (node, self.current))
 
     def _wrote(self, node: Node, prop: str, stretches: bool = False, from_scene: bool = False,
-               chain: object = None) -> None:
+               chain: object = None, planar: bool = False) -> None:
         """Who turns a node and who stretches it: a stretch along the scene's axes of a node
         another animation turns is a shear, which its transform cannot hold."""
         self.writers.setdefault((id(node), prop), []).append(self.current)
         if prop in ("angle", "rotation"):
             self.turners.setdefault(id(node), []).append(self.current)
-        if prop == "rotation":
-            self.tilters.setdefault(id(node), []).append((node, self.current))
+        if prop == "rotation" and not planar:  # a writer not known to stay about OUT may tilt it
+            self.tilters.setdefault(id(node), []).append((node, self.current, chain))
         if stretches:
             self.stretchers.setdefault(id(node), []).append((node, self.current))
         if prop in ("angle", "rotation"):
@@ -647,19 +648,22 @@ class Compiler(PresenceMixin):
         self._check_member_turns()
 
     def _check_tilts(self) -> None:
-        """Refuses a turn about OUT (a node's `angle`) that is not proved to come before
-        every turn of that node out of the plane (its `rotation`): the node's transform is
-        `T · R · Rz(angle) · S`, so once `R` is not about OUT, a change of `angle` turns the
-        node about its own normal, not the scene's OUT."""
+        """Refuses a turn about OUT lowered from the scene's coordinates (an `angle` change
+        with `from_scene`) that is not proved to come before every writer of that node's
+        `rotation` not known to stay about OUT: the node's transform is `T · R · Rz(angle) ·
+        S`, so once `R` is not about OUT, a change of `angle` turns the node about its own
+        normal, not the scene's OUT. Writers are told apart by their chain, so two in one
+        group, which run together, are weighed against each other. A clip of the node's own
+        angle is what that transform draws, and is not refused."""
         for nid, tilts in self.tilters.items():
-            for a in self.writers.get((nid, "angle"), ()):
-                later = [t for _, t in tilts if t is not a and not self._before(a, t)]
+            for a, a_chain in self.scene_turners.get(nid, ()):
+                later = [t for _, t, t_chain in tilts if not _one_chain(a_chain, t_chain) and not self._before(a, t)]
                 if later:
                     raise NotImplementedError(
-                        f"{type(a).__name__} turns {_name(tilts[0][0])} about OUT, and {type(later[0]).__name__} turns "
-                        "it out of the plane before it or beside it: a turn about OUT of a node turned out of the "
-                        "plane is not available yet (its angle would turn it about its own normal). Turn it about OUT "
-                        "before it leaves the plane")
+                        f"{type(a).__name__} turns {_name(tilts[0][0])} about OUT, and {type(later[0]).__name__} "
+                        "writes its rotation, which may turn it out of the plane, before it or beside it: a turn "
+                        "about OUT of a node turned out of the plane is not available yet (its angle would turn it "
+                        "about its own normal). Turn it about OUT before its rotation is written")
 
     def _check_member_turns(self) -> None:
         """Refuses a member's turn taken from the scene's coordinates (`Change.from_scene`)
@@ -762,6 +766,12 @@ class Compiler(PresenceMixin):
                 self.change(Change(c.node, c.prop, g.member_value(k, span, c), finish=_finish_of(c),
                                    stretches=c.stretches, from_scene=c.from_scene, chain=c.chain), iv)
         self.current = None
+
+
+def _about_out(q) -> bool:
+    """Whether a quaternion value is known to be a turn about OUT (x = y = 0)."""
+    return (isinstance(q, (tuple, list)) and len(q) == 4
+            and all(isinstance(c, (int, float)) and c == 0 for c in q[:2]))
 
 
 def _one_chain(a: object, b: object) -> bool:
