@@ -48,8 +48,12 @@ later is laid out with it, one removed leaves it. What settlement places
 it is the container's own member: inside a plain collection given to the container (or a
 path holding parts) it is refused, since an edit of that collection does not pass through
 the container, which could then neither make the group nor let it go; give it to the
-container itself. A member of an object another owner already holds is refused by the
-kernel's one-parent rule.
+container itself. An object another container holds is refused, naming it; one another
+owner holds, by the kernel's one-parent rule; so is `scene.add(obj)` while its container
+is not on that scene (beside it, the object is drawn once, with the container, as any
+owner's member is). A named limit, the kernel's: `add_as_drawn` refuses a piece a layout
+places, so `Table.add_highlighted_cell` and `BraceLabel.change_label` are refused on an
+object a container holds (nothing changes); `add`, `add_to_back` and `remove` on it are not.
 
 **On `.animate`** the same methods, `layout` and `reorder` are a key pose of the
 container whose span is the animation's interval and whose rate is its rate function
@@ -184,9 +188,9 @@ class _Container(LayoutOwner):
                 o._parents.pop(id(g), None)
                 g._submobjects = []
             raise
-        for o, g in stale:
+        for o, g in stale:  # released (V3's second rule): emptied, so the object's nodes are free
             g._parents.pop(id(self), None)
-            g._set_members([])  # settles the group alone: what it still holds is detached
+            g.remove(o)
 
     def _check_one_owner(self, m) -> None:
         """The kernel's one-parent rule for an object another container's group holds, in its

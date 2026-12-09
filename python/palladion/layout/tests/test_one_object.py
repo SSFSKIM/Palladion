@@ -137,6 +137,22 @@ def test_outside_a_container_nothing_changes(make) -> None:
     assert p_left.keys == p_alone.keys and w_left == w_alone  # having been an item leaves nothing behind
 
 
+def test_an_object_removed_from_its_container_goes_to_the_scene_and_back_into_a_container() -> None:
+    t = table()
+    row = Flex(rect(key="a"), t, key="row")
+    group = owner_of(t.get_entries((1, 1)))
+    row.remove(t)
+    assert row._item_groups == [] and group.submobjects == [] and id(row) not in group._parents
+    s = TL.Scene(fps=30)
+    s.add(row, t)  # its nodes are free: on the scene's root beside the container
+    assert [n.key for n in s.core.root.children] == ["row", *pieces(t)]
+    s.remove(t)
+    row.add(t)  # and an item again, under a new group
+    assert [n.key for n in row.node.children] == ["a", "t"] and owner_of(t.get_entries((1, 1))) is not group
+    p = Package(s.to_wire())
+    assert p.children("row") == ["a", "t"] and p.children("t") == pieces(t)
+
+
 # -- members added and removed later ---------------------------------------------------------------------
 
 def test_a_member_added_to_the_object_later_joins_its_group_and_one_removed_leaves_it() -> None:
@@ -325,3 +341,88 @@ def test_a_pickled_container_keeps_its_object_under_its_group() -> None:
     t.add(rect(key="t.late"))
     g = back.node.children[1]
     assert g.key == "t" and g.children[-1].key == "t.late"
+
+
+# -- the request for a Group item: the stage's arithmetic ----------------------------------------------------
+
+def test_a_group_items_request_is_the_stages_measure_of_its_subtree() -> None:
+    """The SDK's `GroupExtent` (measure.py, `_group_extent` and `GroupExtent.extent`) against
+    the stage's `Items` (cpp/daemon/jobs/src/layout_items.cpp), line for line. No stage runs
+    on this host, so the box below is the stage's arithmetic worked by hand:
+
+    - `measure(node)`: `m = transform(node, false)`, the group's linear part without its
+      translation, is `measured_linear(n)` with a zero fourth column: the group's own scale 2
+      counts, its translation (5, 5) does not.
+    - each child k: `contribute(node, k, m * transform(k, true))`, the child's T · R · Rz · S
+      with its translation (`_affine`), composed by `_mul` in `Affine::operator*`'s order;
+      below it, `to_item * transform(kk, true)` again (the stack's `_mul(above, _affine(c))`).
+    - a Path2D: each (x, y) of its path data through `Bounds::add`, which takes a point as it
+      is under a planar identity and maps it otherwise (`_put`). The square [0, 1]^2 at x + 1:
+      x in [2, 4], y in [0, 2]; the segment (0, 0)-(1, 0) turned a quarter and lowered 1:
+      x = 0, y in [-2, 0].
+    - a Text or Equation: the corners (0, -depth) and (width, height) of its typeset box under
+      the same affine; the stage reads them from the baked typeset result, the request carries
+      the typeset request, its em and the affine, and the provider answers the metrics. A box
+      1 wide, 0.5 high, 0.25 deep, raised 3: x in [0, 2], y in [5.5, 7].
+    - a Group, Glyph or Tracker beneath adds nothing of its own; any other kind is refused
+      (the stage's `at_node` message names the group item; so does the SDK's).
+    - `Bounds::extent`: (x1 - x0, y1 - y0, -x0, y1), an empty one a point at the origin; no
+      baseline (the stage sets `baseline` only for a typeset item), so the stage aligns a
+      group item by its bottom edge, which the provider does from the box alone.
+    """
+    from palladion.core import Group as CoreGroup
+    from palladion.core import Path, Text
+    from palladion.layout.measure import GroupExtent
+    from palladion.mobject import Mobject
+    from palladion.mobject.typeset import TypesetRequest
+
+    V = fb.PathVerb
+    square = Path([V.MoveTo, V.LineTo, V.LineTo, V.LineTo, V.Close], [(0, 0), (1, 0), (1, 1), (0, 1)], key="sq")
+    square.translation = (1.0, 0.0, 0.0)
+    segment = Path([V.MoveTo, V.LineTo], [(0, 0), (1, 0)], key="seg")
+    turned = CoreGroup(segment, key="turned")
+    turned.angle, turned.translation = np.pi / 2, (0.0, -1.0, 0.0)
+    text = Text("t", key="text")
+    text.translation = (0.0, 3.0, 0.0)
+    g = CoreGroup(square, turned, text, key="g")
+    g.scale, g.translation = (2.0, 2.0, 1.0), (5.0, 5.0, 0.0)
+    row = Flex(Mobject(g), key="row")
+    node = layout_request(row).nodes[1]
+    assert node.linear is None and node.item is None  # the group's own linear part is in the extent
+    ext = node.group
+    assert np.allclose(ext.bounds, (0, -2, 4, 2))
+    (request, em, a), = ext.typeset
+    assert request == TypesetRequest("text", "t") and em == 1.0 and np.allclose(a, ((2, 0, 0, 0), (0, 2, 0, 6),
+                                                                                     (0, 0, 1, 0)))
+    assert np.allclose(ext.extent(lambda r, em: (1.0, 0.5, 0.25)), (4, 9, 0, 7))
+    assert GroupExtent(None).extent() == (0.0, 0.0, 0.0, 0.0)  # empty: a point at the origin
+    with pytest.raises(ValueError, match="metrics"):
+        ext.extent()
+
+
+def test_a_tables_pieces_are_measured_in_its_group_and_its_texts_centred_first() -> None:
+    t = table()
+    row = Flex(t, key="row")
+    ext = layout_request(row).nodes[1].group
+    assert ext is not None and len(ext.typeset) == 4 and ext.bounds is not None
+    # the lines reach h_buff / 2 and v_buff / 2 beyond the entries, which the box holds
+    x0, y0, x1, y1 = ext.bounds
+    assert x1 - x0 > 0 and y1 - y0 > 0
+    assert not any(e._centring_pending() for e in t.get_entries())  # as the hand-over leaves them
+
+
+# -- a width reaches no text inside a group --------------------------------------------------------------------
+
+def test_a_width_reaches_no_text_inside_an_objects_group() -> None:
+    from palladion.layout.reach import width_reaches
+    from palladion.text import Text
+
+    t = Table([["a", "b"]], key="t")
+    loose = Text("free", key="free")
+    row = Flex(t, loose, width=6.0, key="row")
+    entry = t.get_entries((1, 1))
+    assert isinstance(entry, Text) and owner_of(owner_of(entry)) is row
+    assert width_reaches(entry) is None  # not an item: the group is, and the stage sets no text in it
+    assert width_reaches(loose) == "the `width` of Flex 'row'"
+    row.layout(t, width=2.0)
+    assert width_reaches(entry) is None
