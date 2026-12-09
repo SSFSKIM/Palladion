@@ -2,7 +2,9 @@
 
 from .creation import Create
 from .fading import FadeIn, FadeOut
+from .growing import GrowArrow, GrowFromCenter, GrowFromEdge, GrowFromPoint, SpinInFromNothing
 from .rotation import Rotate
 from .spring import SpringTo
 
-__all__ = ["FadeIn", "FadeOut", "SpringTo", "Rotate", "Create"]
+__all__ = ["FadeIn", "FadeOut", "SpringTo", "Rotate", "Create",
+           "GrowFromPoint", "GrowFromCenter", "GrowFromEdge", "GrowArrow", "SpinInFromNothing"]
