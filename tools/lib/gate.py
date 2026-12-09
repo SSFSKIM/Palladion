@@ -1655,6 +1655,13 @@ def cmd_run(a) -> int:
     def worker(mkey: str, m: Machine) -> None:
         try:
             work(mkey, m)
+        except BaseException as e:  # e.g. printing to a reader that went away: fail this machine's
+            with cv:                # nodes, so no other machine's worker waits on them for ever
+                for k in order:
+                    if machine_of[k] == mkey and nodes[k].status in ("pending", "running"):
+                        nodes[k].status, nodes[k].reason = "fail", f"gate error: {e!r}"
+                cv.notify_all()
+            raise
         finally:  # the line stays from the run's first node on the machine to its last
             m.release(ROOT, run_id, cfg.hosts)
 

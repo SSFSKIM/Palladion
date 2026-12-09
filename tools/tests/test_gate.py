@@ -3,9 +3,10 @@
 import json
 import os
 import subprocess
+import time
 
 import pytest
-from conftest import REPO, sh, write
+from conftest import REPO, run_group, sh, write
 
 HOSTS = """
 [host.a]
@@ -20,8 +21,7 @@ description = "where comparisons run"
 def gate(root, *args, check=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith("PALLADION_GATE")}
     env["PALLADION_GATE_SLOTS_DIR"] = str(root / ".slots")  # never wait on the machine's real slots
-    return subprocess.run([str(root / "tools/gate"), *args], cwd=root, capture_output=True, text=True, env=env,
-                          check=check)
+    return run_group([str(root / "tools/gate"), *args], cwd=root, env=env, check=check)
 
 
 def run(root, tmp_path, *args):
@@ -198,10 +198,10 @@ def test_the_hosted_runner_keeps_its_own_free_space_floor(repo, tmp_path):
     assert status[("build", "a")] == "fail" and "needs 1e+06" in r.stdout  # here, a's machine's floor
     env = {"GITHUB_ACTIONS": "true"}
     rd = tmp_path / "hosted"
-    r = subprocess.run([str(repo / "tools/gate"), "run", "build", "--as", "a", "--no-remote", "--run-dir", str(rd)],
-                       cwd=repo, capture_output=True, text=True,
-                       env={**{k: v for k, v in os.environ.items() if not k.startswith("PALLADION_GATE")}, **env,
-                            "PALLADION_GATE_SLOTS_DIR": str(repo / ".slots")})
+    r = run_group([str(repo / "tools/gate"), "run", "build", "--as", "a", "--no-remote", "--run-dir", str(rd)],
+                  cwd=repo,
+                  env={**{k: v for k, v in os.environ.items() if not k.startswith("PALLADION_GATE")}, **env,
+                       "PALLADION_GATE_SLOTS_DIR": str(repo / ".slots")})
     assert r.returncode == 0, r.stdout + r.stderr  # on GitHub's runner, the runner's own floor
 
 
@@ -416,8 +416,8 @@ def test_a_gate_run_niced_sends_its_compiles_to_a_niced_server_and_fails_a_timed
     seen = {}
     for extra in (0, 10):
         rd = tmp_path / f"run{extra}"
-        r = subprocess.run(["nice", "-n", str(extra), str(repo / "tools/gate"), "run", "build", "bench", "--as", "a",
-                            "--run-dir", str(rd)], cwd=repo, env=env, capture_output=True, text=True)
+        r = run_group(["nice", "-n", str(extra), str(repo / "tools/gate"), "run", "build", "bench", "--as", "a",
+                       "--run-dir", str(rd)], cwd=repo, env=env)
         level = min(os.nice(0) + extra, 19)
         server = (rd / "a/build/artifacts/server.txt").read_text().split()
         if level == 0:
@@ -477,8 +477,7 @@ def test_a_sync_is_refused_while_a_gate_run_uses_the_worktrees_checkouts(repo, t
     env["HOME"] = str(home)
 
     def on(*args, **extra):
-        return subprocess.run([str(repo / "tools/on"), *args], cwd=repo, capture_output=True, text=True,
-                              env={**env, **extra}, timeout=120)
+        return run_group([str(repo / "tools/on"), *args], cwd=repo, env={**env, **extra}, timeout=120)
 
     with open(lock, "w") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
@@ -493,8 +492,8 @@ def test_a_sync_is_refused_while_a_gate_run_uses_the_worktrees_checkouts(repo, t
         assert "is using" not in on("a", "--no-sync", "true").stderr
         assert "is using" not in on("a", "true", PALLADION_GATE_LIVE_RUN="20261208-000000-wt-abc-1").stderr
         # a second gate run from this worktree is refused before it reaches any machine
-        r = subprocess.run([str(repo / "tools/gate"), "run", "x", "--run-dir", str(tmp_path / "run")], cwd=repo,
-                           capture_output=True, text=True, env={**env, "PALLADION_GATE_SLOTS_DIR": str(repo / ".slots")})
+        r = run_group([str(repo / "tools/gate"), "run", "x", "--run-dir", str(tmp_path / "run")], cwd=repo,
+                      env={**env, "PALLADION_GATE_SLOTS_DIR": str(repo / ".slots")})
         assert r.returncode != 0 and "run 20261208-000000-wt-abc-1 is using this worktree's checkouts" in r.stderr
     r = on("a", "true")  # free again: the sync starts (and cannot reach the machine)
     assert r.returncode != 0 and "is using" not in r.stderr
@@ -538,3 +537,17 @@ def test_a_stopped_run_kills_its_transfers_in_flight():
         assert gate_mod.bounded(["true"], 10).stderr == "the run is stopping\n"
     finally:
         gate_mod.STOPPING.clear()
+
+
+def test_a_tool_under_test_leaves_nothing_of_its_group_behind(tmp_path):
+    pid_file = tmp_path / "pid"
+    with pytest.raises(subprocess.TimeoutExpired):
+        run_group(["bash", "-c", f'sleep 60 & echo $! > "{pid_file}"; wait'], timeout=2)
+    pid = int(pid_file.read_text())
+    for _ in range(100):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"the tool's child {pid} outlived its call")

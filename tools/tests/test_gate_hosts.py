@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import REPO, write
+from conftest import REPO, run_group, write
 
 FAKES = Path(__file__).resolve().parent / "fake_remote"
 
@@ -106,8 +106,8 @@ def world(checkout, tmp_path):
 
 def gate(world, *args, extra=None, timeout=300):
     checkout, machines, env = world
-    return subprocess.run([str(checkout / "tools/gate"), *args], cwd=checkout, env={**env, **(extra or {})},
-                          capture_output=True, text=True, timeout=timeout)
+    return run_group([str(checkout / "tools/gate"), *args], cwd=checkout, env={**env, **(extra or {})},
+                     timeout=timeout)
 
 
 def run(world, tmp_path, *names, extra=None, run_dir="run"):

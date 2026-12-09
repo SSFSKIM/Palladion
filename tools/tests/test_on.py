@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from conftest import write
+from conftest import run_group, write
 
 FAKES = Path(__file__).resolve().parent / "fake_remote"
 
@@ -20,8 +20,7 @@ def machine(checkout, tmp_path):
     write(checkout, "ci/hosts.toml", "")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PALLADION", "FAKE_"))}
     env.update(HOME=str(home), PATH=f"{FAKES}:{env['PATH']}", FAKE_REAL_RSYNC=shutil.which("rsync"))
-    on = lambda *a: subprocess.run([str(checkout / "tools/on"), *a], cwd=checkout, env=env,  # noqa: E731
-                                   capture_output=True, text=True, timeout=120)
+    on = lambda *a: run_group([str(checkout / "tools/on"), *a], cwd=checkout, env=env, timeout=120)  # noqa: E731
     r = on("fakehost", "--no-sync", "true")  # tools/env there needs nothing for a bare `true`
     r = on("fakehost", "true")
     assert r.returncode == 0, r.stdout + r.stderr
@@ -85,8 +84,8 @@ def test_a_sync_to_a_machine_that_does_not_answer_exits_as_ssh_does(machine, tmp
     machines.mkdir()
     (machines / "fakehost").symlink_to(home)
     (machines / "fakehost.down").touch()
-    r = subprocess.run([str(checkout / "tools/on"), "fakehost", "true"], cwd=checkout,
-                       env={**env, "FAKE_MACHINES": str(machines)}, capture_output=True, text=True, timeout=60)
+    r = run_group([str(checkout / "tools/on"), "fakehost", "true"], cwd=checkout,
+                  env={**env, "FAKE_MACHINES": str(machines)}, timeout=60)
     assert r.returncode == 255, r.stdout + r.stderr
     assert "Connection refused" in r.stderr
 
