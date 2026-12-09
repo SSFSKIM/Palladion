@@ -68,8 +68,11 @@ class Scene:
         aspect = theme_aspect
         self.core = CoreScene(fps, background=color(background), frame_height=frame_height, aspect=aspect,
                               key=key)
+        self._pixel_aspect = theme_aspect  # the frame's pixel aspect, reduced: a generated asset's default
         self._timeline: Item | None = None
         self.narrations: list = []
+        self.generated: list = []  # images and videos (`image`, `video`), in declaration order
+        self._declared: list = []  # narrations and generated assets, in declaration order
         self._handles: list = []  # what `add` was given, in Manim's order of `scene.mobjects`
         self._foreground: list = []  # Manim's foreground mobjects: painted above the rest of their z_index
         self._placed: set[int] = set()  # the root's children those handles put there
@@ -316,15 +319,86 @@ class Scene:
         part of the request."""
         from palladion.narration.narration import Narration
 
-        if any(n.asset_id == asset_id for n in self.narrations):
-            raise ValueError(f"narration {asset_id!r} is declared twice")
+        self._unique(asset_id)
         n = Narration(self, asset_id, text, spec, key=key)
         self.narrations.append(n)
+        self._declared.append(n)
         return n
+
+    def image(self, asset_id: str, prompt: str, *, model, aspect=None, background=None, seed=None, references=(),
+              tier="draft", quality=None, attempt_cap=None, **extra):
+        """Declares a generated image request (C6's `palladion.requests/1`, kind `image`,
+        provider openrouter) and returns its `GeneratedImage`: a handle, not a drawn node
+        (C2's image layer takes it). An unbound one carries C6's placeholder plate and does
+        not stop the build. `references` are images of this scene or blob ids
+        ("sha256:..."), each a `reference` input. `quality` (low, medium or high) is the
+        final rendition's; the draft's is C6's. C6's validator refuses a request at this line.
+
+        The spec written is the request's identity, so the rule that writes it is frozen:
+        changing it later marks every asset bound under it stale. `aspect` is always written,
+        the author's or else the scene's frame (pixel_width:pixel_height, reduced), so
+        changing the scene's aspect marks stale every asset whose author gave none (intended:
+        it would be regenerated anyway). `seed` and `background` are written only when given;
+        a keyword not given leaves its key out, never null; any other keyword goes into the
+        spec unchanged (C6 refuses one the model does not take). `tier`, `quality` and
+        `attempt_cap` (`{"draft": n, "final": n}`, either optional) are outside the identity."""
+        from palladion.generation.generation import GeneratedImage
+
+        return self._generated(asset_id, lambda: GeneratedImage(
+            self, asset_id, prompt, model=model, aspect=aspect, background=background, seed=seed,
+            references=references, tier=tier, quality=quality, attempt_cap=attempt_cap, **extra))
+
+    def video(self, asset_id: str, prompt: str, *, duration_s, model="alibaba/wan-3.0", aspect=None, audio=False,
+              seed=None, references=(), reference_video=None, tier="draft", resolution=None, attempt_cap=None,
+              **extra):
+        """Declares a generated video request (C6's `palladion.requests/1`, kind `video`,
+        provider openrouter; `duration_s` whole seconds, 2 to 30) and returns its
+        `GeneratedVideo`: a timeline leaf, placed like any leaf, lasting `duration_s`
+        rounded up to the frame grid whether or not it is bound. An unbound one carries
+        C6's placeholder plate and does not stop the build. `references` are images or blob
+        ids (`reference` inputs), `reference_video` a video of this scene or a blob id; C6's
+        validator checks the combination at this line. `resolution` ("720p" or "1080p") is
+        the final rendition's. First- and last-frame conditioning (`first=`, `last=`) come
+        with the frame descriptor.
+
+        The spec written is the request's identity, so the rule that writes it is frozen:
+        changing it later marks every asset bound under it stale. `aspect` and `audio` are
+        always written, `aspect` the author's or else the scene's frame
+        (pixel_width:pixel_height, reduced), so changing the scene's aspect marks stale every
+        video whose author gave none (intended: it would be regenerated anyway). `seed` is
+        written only when given; a keyword not given leaves its key out, never null; any
+        other keyword goes into the spec unchanged (C6 refuses one the model does not take).
+        `tier`, `resolution` and `attempt_cap` (`{"draft": n, "final": n}`, either optional)
+        are outside the identity."""
+        from palladion.generation.generation import GeneratedVideo
+
+        return self._generated(asset_id, lambda: GeneratedVideo(
+            self, asset_id, prompt, duration_s=duration_s, model=model, aspect=aspect, audio=audio, seed=seed,
+            references=references, reference_video=reference_video, tier=tier, resolution=resolution,
+            attempt_cap=attempt_cap, **extra))
+
+    def _generated(self, asset_id: str, make):
+        self._unique(asset_id)
+        g = make()
+        self.generated.append(g)
+        self._declared.append(g)
+        return g
+
+    def _unique(self, asset_id: str) -> None:
+        """Asset ids are unique across every kind of request in a scene."""
+        if any(d.asset_id == asset_id for d in self._declared):
+            raise ValueError(f"asset {asset_id!r} is declared twice in this scene: an id names one request of any "
+                             "kind")
+
+    @property
+    def requests(self) -> list[dict]:
+        """The scene's requests of every kind (speech, image, video), in declaration order,
+        for the request manifest (C1 FD3; C6-D6)."""
+        return [d.request for d in self._declared]
 
     @property
     def speech_requests(self) -> list[dict]:
-        """The scene's speech requests, for the request manifest (C1 FD3)."""
+        """The scene's speech requests: `requests`' speech view."""
         return [n.request for n in self.narrations]
 
     @property
@@ -340,12 +414,17 @@ class Scene:
         # and no timeline (a scene whose own code ran `construct` and added content is content).
         idioms.hook_in_use(self, "Scene", unless=lambda cls: (self.timeline is not None or bool(self._handles)
                                                               or bool(self.core.root.children)))
-        malformed = [n for n in self.narrations if n.malformed is not None]
+        malformed = [d for d in self._declared if d.malformed is not None]
         if malformed:
             raise MalformedLockEntry(malformed)
         unbound = [n for n in self.narrations if not n.bound]
         if unbound:
             raise UnboundSpeech(unbound)
+        rejected = [g for g in self.generated if g.rejected]
+        if rejected:  # an unbound image or video does not stop the build; an unhonoured entry does
+            from palladion.generation.generation import RejectedAssetBlob
+
+            raise RejectedAssetBlob(rejected)
         from palladion.mobject.handle import emitting
 
         from .compile import wire

@@ -182,7 +182,7 @@ def _lock_dirs(scene, script: Path) -> list[Path]:
 def _scoped(scene, script: Path) -> bool:
     """Whether the scene has something a project scopes (C6-D6): a request or a lock directory.
     The SDK has no file reference yet; when it gains one, it is read here."""
-    return bool(getattr(scene, "speech_requests", ())) or any(os.path.lexists(d) for d in _lock_dirs(scene, script))
+    return bool(getattr(scene, "requests", ())) or any(os.path.lexists(d) for d in _lock_dirs(scene, script))
 
 
 def write_requests(scene, script: Path, path: Path) -> dict | None:
@@ -208,7 +208,7 @@ def write_requests(scene, script: Path, path: Path) -> dict | None:
                                 "scene.lock_dir at its default", str(read))
     project = find_project(script)  # PROJECT_NOT_FOUND, PROJECT_MISMATCH, LOCK_INVALID
     doc = {"format": FORMAT, "project": project.id, "scene": script.stem,
-           "requests": list(getattr(scene, "speech_requests", ()))}
+           "requests": list(getattr(scene, "requests", ()))}
     write_manifest(path, doc)  # validates first: MANIFEST_INVALID
     return doc
 
@@ -464,18 +464,19 @@ def _finish(runner: Runner, status: int) -> None:
 
 
 class _Joined:
-    """The scenes a script made, as one scene for the request manifest: every speech request
+    """The scenes a script made, as one scene for the request manifest: every request
     any of them declared, in order, each once. `run` lists the one scene it is handed; at a
     raise before it, which scene that would be is unknown, and a manifest without the request
     whose length was read would leave the script raising there after every materialization."""
 
     def __init__(self, scenes: list, own: Path):
-        self.narrations, self.speech_requests = [], []
+        self.narrations, self.speech_requests, self.requests = [], [], []
         for s in scenes:
             for n, r in zip(getattr(s, "narrations", ()), getattr(s, "speech_requests", ())):
                 if r not in self.speech_requests:
                     self.narrations.append(n)
                     self.speech_requests.append(r)
+            self.requests += [r for r in getattr(s, "requests", ()) if r not in self.requests]
         self.unbound = [n.asset_id for n in self.narrations if not n.bound]
         # The store the narrations were bound against (read unforced, as `run` reads it).
         self._blob_store = next((s._blob_store for s in scenes if getattr(s, "narrations", ())), None)

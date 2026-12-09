@@ -74,14 +74,14 @@ class _Malformed:
 
 
 class MalformedLockEntry(DiagnosticError, ValueError):
-    """Lock entries the scene's narrations read that do not parse as `palladion.lock/1`:
+    """Lock entries the scene's narrations or generated assets read that do not parse as `palladion.lock/1`:
     C6's `LOCK_INVALID`, raised at the hand-over after the script ran on and listed its
     requests, naming each entry by its path relative to the scene's directory."""
 
     def __init__(self, narrations):
         self.ids = tuple(n.asset_id for n in narrations)
         file, line = call_site()
-        super().__init__("LOCK_INVALID", "lock entries the scene's narrations read are invalid: " +
+        super().__init__("LOCK_INVALID", "lock entries the scene read are invalid: " +
                          "; ".join(f"{n.asset_id} ({n.malformed})" for n in narrations) + ".", file, line)
 
 
@@ -112,24 +112,10 @@ class Narration(Item):
         self.request = {"id": asset_id, "kind": "speech", "spec": {"text": text, **spec}}
         if line > 0:
             self.request["origin"] = {"file": _relpath(file), "line": line}
-        from palladion_materializer.formats import LockDirectory, binding_status
+        from palladion_materializer.formats import binding_status
 
-        self.malformed = None
-        lock_dir = scene._lock_dir_read()
-        lock = LockDirectory(lock_dir)
-        from palladion_materializer.codes import MaterializerError
-
-        try:
-            entry = lock.read_asset(asset_id) if os.path.isdir(lock_dir) else None
-        except MaterializerError as e:  # an entry that is not palladion.lock/1 (an I/O error propagates):
-            if e.code != "LOCK_INVALID":  # recorded, raised at the hand-over, the script running on
-                raise
-            raw = str(lock.asset_path(asset_id))
-            where = os.path.relpath(os.path.abspath(raw), os.path.abspath(scene._dir))  # the entry, not a link's target
-            message = f"{e.where}: {e.message}" if e.where else e.message  # the field the validator names
-            for form in {raw, os.path.abspath(raw), os.path.realpath(raw)}:
-                message = message.replace(form, where)
-            self.malformed = message if message.startswith(where) else f"{where}: {message}"
+        entry, self.malformed = read_lock_entry(scene, asset_id)
+        if self.malformed is not None:
             self.status, self.entry = _Malformed(self.malformed), None
             return
         # An entry of another kind binds nothing: it was made for another request (unbound).
@@ -182,6 +168,35 @@ class Narration(Item):
         raise ValueError(f"narration {self.asset_id}: {word_or_phrase!r} occurs {seen} time(s) in its text, "
                          f"not {occurrence}")
 
+
+def read_lock_entry(scene, asset_id: str, kind: str | None = None):
+    """`(entry, malformed)`: the scene's lock entry for `asset_id` (None when there is
+    none), or, for an entry that is not `palladion.lock/1` (C6's `LOCK_INVALID`) or, with
+    `kind`, an entry of another kind, None and why, naming the entry by its path relative
+    to the scene's directory. An I/O error propagates. Reading fixes the scene's lock
+    directory (`Scene._lock_dir_read`)."""
+    from palladion_materializer.codes import MaterializerError
+    from palladion_materializer.formats import LockDirectory
+
+    lock_dir = scene._lock_dir_read()
+    lock = LockDirectory(lock_dir)
+
+    def named(message: str) -> str:
+        raw = str(lock.asset_path(asset_id))
+        where = os.path.relpath(os.path.abspath(raw), os.path.abspath(scene._dir))  # the entry, not a link's target
+        for form in {raw, os.path.abspath(raw), os.path.realpath(raw)}:
+            message = message.replace(form, where)
+        return message if message.startswith(where) else f"{where}: {message}"
+
+    try:
+        entry = lock.read_asset(asset_id) if os.path.isdir(lock_dir) else None
+    except MaterializerError as e:  # recorded, raised at the hand-over, the script running on
+        if e.code != "LOCK_INVALID":
+            raise
+        return None, named(f"{e.where}: {e.message}" if e.where else e.message)  # the field the validator names
+    if kind is not None and entry is not None and entry["kind"] != kind:
+        return None, named(f"a {entry['kind']} entry where the scene declares a {kind} request")
+    return entry, None
 
 def _relpath(file: str) -> str:
     try:
