@@ -85,7 +85,8 @@ requirements and never relaxes a plan.
   worktree to `~/c1/<worktree>/` there and runs the line inside `tools/env`. The same
   works for `tools/on mini` (the Metal Mac).
   - A sync is refused while a process still works in that checkout there (an earlier run's node, a
-    test's `palladiond`). The message names each pid and command; `--no-sync` runs beside them.
+    test's `palladiond`). The message names each pid, its command and any gate run that left
+    it; `--no-sync` runs beside them.
   - On a machine whose cores hand builds share (`build_load`: `palladion-cpu`), `tools/on`
     exports `PALLADION_BUILD_LOAD`. Build by hand with ninja's load limit:
     `cmake --build --preset release ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD}`.
@@ -181,8 +182,14 @@ requirements and never relaxes a plan.
   - `summary.json` gives each node `run_s` (its job on the machine, from its slot to its end)
     and `wait_s` (reaching the machine, transfers, the slot and foreign-job waits); `seconds`
     is their sum. Quote `run_s` for machine use.
-  - Before a node starts in a checkout that an earlier run's processes still work in, the gate
-    fails it, naming the pids. It stops nothing there.
+  - A run's own processes are its own: a `palladiond` one of its nodes left (each node's
+    daemons live in `/tmp/pld-run-<tag>`, `PALLADION_RUNTIME_DIR`) passes the checks, and when
+    a machine's last node is done the gate ends them there (`ended the run's own processes`).
+    A resume keeps the run id, so a killed attempt's leftovers are the resume's.
+  - Before a node starts in a checkout where another run or command still has processes, the
+    gate fails it, naming each pid, its command and the run that left it. It stops nothing
+    there. A leftover whose run has no live `tools/gate run` (with that id, on the machine that
+    started it) is safe to `kill <pid>`; otherwise wait for that run.
   - Before a run starts jobs on a machine, the gate checks its free disk against
     `min_free_gb`. A machine below it fails at once with `<machine> has N GB free, needs M`.
     Free space there before running again. In the same check, a machine without the
