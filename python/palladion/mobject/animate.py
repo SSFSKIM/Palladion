@@ -122,7 +122,7 @@ class AnimationBuilder(Animation):
     def _collapsed_owners(self, compiler) -> None:
         """Refuses an edit of a member whose owners' map is singular when it starts: a node
         it is drawn inside holds a scale with a component 0 there, left by a clip the tree
-        proves before this chain (`Compiler.held`), named. Through that map the edit has no
+        proves before this chain (`Compiler.held`), refused naming the clip that took it to 0. Through that map the edit has no
         measure in the member's coordinates (the lowering's solve would give none), where
         Manim moves the member's points wherever the owner left them. A base of 0 is the
         lowering's to refuse (`lowering._uncollapsed`); a scale that is not a number known
@@ -139,11 +139,17 @@ class AnimationBuilder(Animation):
                 held = compiler.held(n, "scale", at=self)
                 if held is None or all(c != 0 for c in held):
                     continue
+                # the writer that took a component from nonzero to 0, in the tree's order
                 before = [w for w in compiler.writers(n, "scale") if w is not self and compiler.before(w, self)]
-                last = [w for w in before if not any(compiler.before(w, o) for o in before if o is not w)]
+                before.sort(key=lambda w: sum(1 for o in before if o is not w and compiler.before(o, w)))
+                values = [compiler.held(n, "scale", at=w) for w in before] + [held]  # at each start, then now
+                culprit = None
+                for w, v0, v1 in zip(before, values, values[1:]):
+                    if v0 is not None and v1 is not None and any(x != 0 and y == 0 for x, y in zip(v0, v1)):
+                        culprit = w  # the latest such writer: a later one may have restored and collapsed again
                 by = ""
-                if last:
-                    w = last[-1]
+                if culprit is not None:
+                    w = culprit
                     name = type(w).__name__ + (f" {w.key!r}" if w.key is not None else "")
                     by = f" by {name}" + (f" (at {w.site[0]}:{w.site[1]})" if w.site[1] > 0 else "")
                 owner = getattr(n, _owner_attr(), None)

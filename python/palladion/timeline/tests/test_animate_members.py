@@ -358,8 +358,9 @@ def test_a_members_edit_before_its_owner_is_collapsed_compiles_and_a_later_scale
     a = square()
     box = Box(a)
     s = _scene(box)
-    s.timeline = TL.Sequential(box.animate.scale(0.0), box.animate.scale(0.5), a.animate.shift(C.RIGHT))
-    with pytest.raises(NotImplementedError, match="collapsed"):  # 0 times 0.5 is still 0
+    s.timeline = TL.Sequential(box.animate(key="collapse").scale(0.0), box.animate(key="halve").scale(0.5),
+                               a.animate.shift(C.RIGHT))
+    with pytest.raises(NotImplementedError, match="by AnimationBuilder 'collapse'"):  # 0 times 0.5 is still 0
         s.to_wire()
 
 
