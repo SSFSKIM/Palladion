@@ -9,9 +9,15 @@
 // evaluator is prepared, with the evaluator's runtime inputs, and every instant
 // shares that one realization (as a constant ParametricCurve's samplings are
 // shared); any other is realized in its node's geometry step at each instant, after
-// the steps its live reads wait for (reads.h). Nothing of it is baked. A point that
-// is not finite stays in the path: the snapshot leaves out the segments it touches,
-// and boxes skip it, as for a curve.
+// the steps its live reads wait for (reads.h). Nothing of it is baked.
+//
+// A point that is not finite (in float32) stays in the path, with no diagnostic: a
+// pole is a legitimate frame, as for a curve. Boxes skip it. The snapshot leaves out
+// each segment it touches and starts the next drawn segment at the next finite point.
+// A closed subpath that lost a segment so is drawn open: its Close becomes a line back
+// to its first point, and its surviving pieces join into one run that starts after
+// the last gap (frame_snapshot.cpp), so a fill closes across the gap (the pole's
+// neighbours joined) and a stroke shows it.
 #pragma once
 #include <cstdint>
 #include <functional>
