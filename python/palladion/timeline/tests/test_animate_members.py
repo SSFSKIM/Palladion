@@ -364,6 +364,19 @@ def test_a_members_edit_before_its_owner_is_collapsed_compiles_and_a_later_scale
         s.to_wire()
 
 
+def test_the_collapse_is_named_in_the_timelines_order_not_the_order_clips_were_written() -> None:
+    # a Succession's member under a rate other than linear is written after the leaves: the
+    # order of writing is not the order of the timeline
+    a = square()
+    box = Box(a)
+    s = _scene(box)
+    double = TL.Succession(box.animate(key="double").scale(2.0), rate_func=lambda p: p * p)
+    s.timeline = TL.Sequential(double, box.animate(key="collapse").scale(0.0), box.animate(key="halve").scale(0.5),
+                               a.animate.shift(C.RIGHT))
+    with pytest.raises(NotImplementedError, match="by AnimationBuilder 'collapse'"):
+        s.to_wire()
+
+
 def test_a_layout_items_scale_stays_refused() -> None:
     a = square()
     row = LayoutStub(a)

@@ -141,7 +141,8 @@ class AnimationBuilder(Animation):
                     continue
                 # the writer that took a component from nonzero to 0, in the tree's order
                 before = [w for w in compiler.writers(n, "scale") if w is not self and compiler.before(w, self)]
-                before.sort(key=lambda w: sum(1 for o in before if o is not w and compiler.before(o, w)))
+                snapshot = list(before)  # a list being sorted reads as empty to its key
+                before.sort(key=lambda w: sum(1 for o in snapshot if o is not w and compiler.before(o, w)))
                 values = [compiler.held(n, "scale", at=w) for w in before] + [held]  # at each start, then now
                 culprit = None
                 for w, v0, v1 in zip(before, values, values[1:]):
