@@ -109,8 +109,10 @@ struct EvaluatedPath {
 struct NodeGeometry {
   enum class Kind : std::uint8_t {
     None,          // a group, container, camera or light
-    PathResource,  // a PathData resource of the package: a Path2D's, or a Text's or Equation's outlines
-    Path,          // evaluated for this instant: a ParametricCurve, a SampledCurve or an ExprPath
+    PathResource,  // a PathData resource of the package: a Path2D's, a Glyph's outline, or a Text's or
+                   // Equation's outlines; under a trim, where it is the whole range (path_ops.h draws_as_source)
+    Path,          // evaluated for this instant: a ParametricCurve, a SampledCurve, an ExprPath, a morph or
+                   // a warp, or a path trimmed or dashed
     Mesh,          // a MeshData resource of the package
     Kernel,        // a ParametricSurface: an ExprGraph resource the evaluator derived (resource())
   };
@@ -287,6 +289,7 @@ class SceneEvaluator {
   std::optional<std::span<const std::uint8_t>> resource(const ir::Hash& hash) const;
 
   struct Impl;
+  friend const Impl& impl_of(const SceneEvaluator&);  // for tests (scene_impl.h)
 
  private:
   explicit SceneEvaluator(std::unique_ptr<Impl> impl);

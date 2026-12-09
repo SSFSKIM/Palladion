@@ -7,6 +7,7 @@
 // poses and travels; every frame of each, at 1, 2 and 8 shutter steps.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -14,6 +15,7 @@
 
 #include "../src/scene_impl.h"
 #include "palladion/ir/hash.h"
+#include "hand_glyphs.h"
 #include "scene_build.h"
 
 namespace palladion::eval::test {
@@ -275,6 +277,69 @@ TEST(StaticPath, ExpressionPaths) {
   const double low[1] = {0.25}, high[1] = {0.75};
   same_as_reference("expr-paths-low", *built, low);
   same_as_reference("expr-paths-high", *built, high);
+}
+
+TEST(StaticPath, ACreateOnAGlyphAndAPath) {
+  // Trimmed resources (C3 AD8), drawn by hash only where every step is at the whole range: a
+  // Create (TrimEnd 0 to 1 under Manim's smooth) on a path and, lagged, on each glyph of an
+  // equation; an Uncreate from a frame's start (its first step at exactly [0, 1]); a static
+  // partial trim; and a path placed by a box read of a revealing glyph.
+  Package s;
+  Spans span{s, {}};
+  const auto h = three_items(s, true);
+  const std::uint32_t rate = manim_smooth(s.b, s.b.param(0)).id;
+  const auto p = s.path(0, unit_square());
+  s.base(p, P::StrokeWidth, constant({0.05}));
+  s.tween(p, P::TrimEnd, span(2, 12), constant({0}), constant({1}), S::ClipMode::Absolute, 0, rate);
+  for (std::int64_t k = 0; k < 3; ++k)
+    s.tween(h.glyphs[std::size_t(k)], P::TrimEnd, span(4 + 3 * k, 8), constant({0}), constant({1}),
+            S::ClipMode::Absolute, 0, rate);
+  const auto gone = s.path(0, unit_square());
+  s.tween(gone, P::TrimEnd, span(20, 6), constant({1}), constant({0}));
+  const auto partial = s.path(0, unit_square());
+  s.base(partial, P::TrimStart, constant({0.2}));
+  s.base(partial, P::TrimEnd, constant({0.6}));
+  const auto follower = s.path(0, unit_square());
+  s.base(follower, P::Translation,
+         expr({read(s, h.glyphs[1], C::PointsBox, 3).id, s.b.constant(1).id, s.b.constant(0).id}));
+  span.finish(30);
+  auto built = build_typeset(s, [&](ir::PackageBuild& pb) { h.typeset(pb); });
+  ASSERT_TRUE(built);
+  same_as_reference("trimmed-resources", *built);
+}
+
+TEST(StaticPath, AHeldTrimUnderAFadeKeepsItsGeometry) {
+  // A trim held after its tween (partial on a glyph, whole on a path) and a fade afterwards: the
+  // geometry steps hold through the fade (path operations read only TrimStart, TrimEnd and
+  // DashOffset), and the frames are the reference's.
+  Package s;
+  Spans span{s, {}};
+  const auto h = three_items(s, true);
+  const auto p = s.path(0, unit_square());
+  s.tween(h.glyphs[0], P::TrimEnd, span(0, 5), constant({0}), constant({0.6}));
+  s.tween(p, P::TrimEnd, span(0, 5), constant({0}), constant({1}));
+  for (std::uint32_t n : {h.glyphs[0], p}) s.tween(n, P::Opacity, span(8, 10), constant({1}), constant({0.2}));
+  span.finish(20);
+  auto built = build_typeset(s, [&](ir::PackageBuild& pb) { h.typeset(pb); });
+  ASSERT_TRUE(built);
+  same_as_reference("held-trim-fade", *built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const SceneEvaluator::Impl& impl = impl_of(*e);
+  for (std::uint32_t n : {h.glyphs[0], p}) {
+    std::uint32_t geometry = 0, opacity = 0;
+    for (std::uint32_t k = 0; k < impl.order.size(); ++k)
+      if (impl.order[k].node == n) {
+        if (impl.order[k].kind == EvalStep::Kind::Geometry) geometry = k;
+        if (impl.order[k].kind == EvalStep::Kind::Property && impl.order[k].property == P::Opacity) opacity = k;
+      }
+    for (std::int64_t f = 8; f < 18; ++f) {
+      const auto times = e->step_times(f, 8);
+      const auto rerun = impl.varying_steps(times.front(), times.back());
+      EXPECT_TRUE(std::count(rerun.begin(), rerun.end(), opacity)) << n << " frame " << f;
+      EXPECT_FALSE(std::count(rerun.begin(), rerun.end(), geometry)) << n << " frame " << f;
+    }
+  }
 }
 
 TEST(StaticPath, ThreeDContentAndAnInWorldCard) {
