@@ -29,6 +29,7 @@ mod spec;
 mod syntax;
 mod dots_table;
 mod texclass_table;
+mod script_chars_table;
 mod texspace;
 mod text;
 mod world;
