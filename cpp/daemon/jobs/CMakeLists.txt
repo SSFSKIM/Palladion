@@ -40,7 +40,8 @@ pld_library(pld_daemon_jobs SOURCES src/jobs.cpp src/png.cpp
 # The jobs in process: refusals that come before a device (jobs_test) and the render-side ones
 # (jobs_gpu_test, on this host's device).
 pld_test(pld_daemon_jobs_test SOURCES tests/jobs_test.cpp DEPS pld_daemon_jobs pld_ir_build)
-target_include_directories(pld_daemon_jobs_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
+target_include_directories(pld_daemon_jobs_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src")  # frame_files.h
 pld_test(pld_daemon_jobs_gpu_test SOURCES tests/jobs_gpu_test.cpp DEPS pld_daemon_jobs pld_ir_build pld_typeset LABELS gpu)
 target_include_directories(pld_daemon_jobs_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
   "${CMAKE_SOURCE_DIR}/cpp/render/delegate/tests")

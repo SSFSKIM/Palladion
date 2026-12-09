@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from palladion import runner
-from palladion.client import Client, Math, Roots, Text
+from palladion.client import Client, DaemonError, Math, Roots, Text
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.typeset import RecordedBoxes, TypesetRequest, measure_provider, using_measure_provider
 from palladion.runner.measure import DaemonMeasure
@@ -79,3 +81,25 @@ def test_a_provider_the_script_set_stays(tmp_path, monkeypatch):
         assert measure_provider() is mine
     em = m.node.style.font_size
     assert tuple(m.node.translation) == pytest.approx((-1.0 * em, -0.5 * em, 0.0))
+
+
+def test_a_diagnostic_at_the_hand_over_is_the_failed_runs_report(tmp_path, monkeypatch):
+
+    s = Scene(fps=30)
+    s.add(MathTex("x", engine="tex", key="eq"))  # refused by the measure provider, before any daemon
+    out = tmp_path / "out"
+    assert runner.run(s, ["--out", str(out)], script=tmp_path / "probe.py") == runner.EXIT_ERROR
+    d = json.loads((out / "report.json").read_text())["diagnostic"]
+    assert d["code"] == "TYPESET_INVALID" and 'engine="tex"' in d["message"], d
+    assert d["file"] and d["line"] > 0, d
+    assert measure_provider() is None
+
+    # A transport failure while measuring keeps its own status.
+    def unreachable(self):
+        raise DaemonError("no daemon at the socket")
+
+    monkeypatch.setattr(runner.Runner, "connect", unreachable)
+    s = Scene(fps=30)
+    s.add(MathTex("x", key="eq"))
+    assert runner.run(s, ["--out", str(out)], script=tmp_path / "probe.py") == runner.EXIT_DAEMON
+    assert "daemon_error" in json.loads((out / "report.json").read_text())
