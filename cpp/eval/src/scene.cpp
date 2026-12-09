@@ -431,6 +431,26 @@ class Preparer {
       if (o < facts_.size() && facts_[o].has_read) return true;
     return false;
   }
+  /// Whether a warp's map is the same at every instant of its clip (C3 AD8's constant
+  /// input): it reads neither its progress (Param 0), time nor a live read, any live read
+  /// counting as one that varies. Two leaves are treated as fixed: a captured read, taken
+  /// once at the clip's start, and a runtime input, which has one value for an evaluator.
+  bool fixed_map(std::span<const std::uint32_t> outputs) const {
+    const auto* reads = comp_->reads();
+    std::vector<std::uint32_t> stack(outputs.begin(), outputs.end());
+    std::vector<char> seen(e_.graph.nodes.size(), 0);
+    while (!stack.empty()) {
+      const std::uint32_t x = stack.back();
+      stack.pop_back();
+      if (x >= e_.graph.nodes.size() || seen[x]) continue;
+      seen[x] = 1;
+      const ExprNode& n = e_.graph.nodes[x];
+      if (n.op == ExprOp::Time || (n.op == ExprOp::Param && n.index == 0)) return false;
+      if (n.op == ExprOp::Read && !(reads && n.index < reads->size() && reads->Get(n.index)->captured())) return false;
+      for (std::uint32_t o : n.operands()) stack.push_back(o);
+    }
+    return true;
+  }
 
   /// A Value of `components`: a constant, or an expression evaluated once when it
   /// does not depend on time.
@@ -905,8 +925,30 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       p.morph = true;
       p.geometry.kind = NodeGeometry::Kind::Path;
       return prepare_morph(*e_.container, i, *path.source_as_Morph(), p.morph_prep, name, d_);
-    case S::PathSource::ExprPath:
-      return unimplemented(d_, name + ": an ExprPath is not evaluated yet (C3 V1, M4)");
+    case S::PathSource::ExprPath: {  // C3 AD6 (expr_path.h)
+      const S::ExprPath& src = *path.source_as_ExprPath();
+      if (auto why = expr_path_refusal(src, std::uint32_t(e_.container->resources.size()),
+                                       [&](std::uint32_t r) { return e_.container->resource(r); });
+          !why.empty())
+        return invalid(name + ": " + why, std::int32_t(i));
+      ExprPathPrep& x = p.expr_path;
+      if (const auto* o = src.points() ? src.points()->outputs() : nullptr) x.points.assign(o->begin(), o->end());
+      const auto bytes = e_.container->resource(src.verbs()->index());
+      const auto* verbs = flatbuffers::GetRoot<S::PathVerbs>(bytes.data())->verbs();
+      if (verbs) x.verbs.assign(verbs->begin(), verbs->end());
+      x.program = compile(x.points, 0, name + "'s points", std::int32_t(i));
+      if (!x.program) return false;
+      // A read's value only an instant gives, and time: realized per instant;
+      // otherwise once, here, with the evaluator's runtime inputs.
+      x.per_instant = expr_path_varies(facts_, x.points) || reads(x.points);
+      p.expr_path_time = x.per_instant && timed(x.points);
+      p.geometry.kind = NodeGeometry::Kind::Path;
+      if (!x.per_instant) {
+        p.geometry.path = realize_expr_path(x, 0.0, e_.inputs, {});
+        p.local_bounds = path_bounds(*p.geometry.path);
+      }
+      return true;
+    }
     default:
       return invalid(name + ": a Path2D with no source", std::int32_t(i));
   }
@@ -1047,6 +1089,7 @@ bool Preparer::tracks() {
                      !progress_clip_varies(*e_.pkg, e_.graph, *through_, outputs, out.components);
           if (warp) {
             ce.smooth_handles = clip.content_as_WarpClip()->smooth_handles();
+            ce.warp_fixed = fixed_map(outputs);
           } else {
             auto it = resolved_.find({t, c});
             if (it == resolved_.end())
@@ -1379,6 +1422,10 @@ void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::i
     case EvalStep::Kind::Property: {
       const std::size_t k = std::size_t(step.property);
       if (step.property == S::PropertyId::Geometry) break;  // no value: run_geometry applies its warps
+      // C3 V2: a morph's fill and stroke are its endpoints' at its progress, whose step this
+      // one waits for (reads.h), in place of what the node sets or animates.
+      if (p.morph && morph_style(p.morph_prep, step.property, n[S::PropertyId::MorphProgress][0], n.properties[k]))
+        break;
       if (p.track[k] >= 0)
         track_value(*this, tracks[std::size_t(p.track[k])], p.base[k], t, scene, activation, n.properties[k]);
       else
@@ -1475,9 +1522,12 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
     }
   } else if (p.surface_varies) {
     local_bounds = surface_bounds(*p.surface, p.kernel, seconds, inputs, scene.reads);
+  } else if (p.expr_path.per_instant) {  // C3 AD6: its points now, its live reads taken (run_step)
+    n.geometry.path = realize_expr_path(p.expr_path, seconds, inputs, scene.reads);
+    local_bounds = path_bounds(*n.geometry.path);
   }
-  if (p.morph) {  // C3 V2: the morph at its progress, its style written into the node
-    n.geometry.path = morph_at(p.morph_prep, n);
+  if (p.morph) {  // C3 V2: the morph at its progress (its style is its property steps')
+    n.geometry.path = morph_at(p.morph_prep, n[S::PropertyId::MorphProgress][0]);
     local_bounds = n.geometry.path ? path_bounds(*n.geometry.path) : Bounds{};
   }
   if (const std::int32_t w = p.track[std::size_t(S::PropertyId::Geometry)]; w >= 0) {

@@ -32,7 +32,7 @@ fix = "Write the form the message names instead (the C3 coverage table gives eve
 
 [SCHEMA_MEMBER_UNIMPLEMENTED]
 severity = "error"
-summary = "The package uses a schema member whose evaluation has not landed yet (C3's reads, trackers, state-at-start clips, expression paths, stroke fields, trim, dash, warps, morphs or glyph nodes)."
+summary = "The package uses a schema member whose evaluation has not landed yet (C3's expression paths, stroke scale, stroke joins and caps, baked values and spring tracks that read another node, or glyph nodes no typeset item is bound to)."
 fix = "Use the form trunk evaluates today, or build with the engine milestone the message names."
 
 [EXPR_READ_CYCLE]
@@ -54,3 +54,8 @@ fix = "Declare the glyphs from the structure of the same source and engine the b
 severity = "error"
 summary = "Text the build re-wrapped at its solved width typesets items whose keys differ from its declared glyphs (a hyphen inserted, a ligature split), so its glyph nodes cannot be kept."
 fix = "Give the text an authored width, so it wraps where its glyphs were declared."
+
+[MORPH_ENDPOINT]
+severity = "error"
+summary = "A morph's source or target cannot be its endpoint: it is itself a morph, which has no points of its own to align (its geometry is what the build bakes from two other shapes), or it is drawn in a plane the morph is not drawn in (one on the screen and one on an in-world card, or cards that do not lie in one plane)."
+fix = "Name a shape with points of its own (the shape the other morph ends at, or the one it starts from), and put the morph and its endpoints on the screen together or on cards in one plane."

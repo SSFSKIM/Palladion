@@ -37,8 +37,13 @@ bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
 /// Lays out every flex and grid container at its key poses with the library's layout (Y6) and
 /// writes `baked.layout`: what an item's box is, the coordinates, and what a key pose is are in
 /// src/layout.cpp's header. Refusals are LAYOUT_UNSUPPORTED or TYPESET_*, naming the node.
-/// Makes one counted call into the library for every pose of every container, or none.
+/// Makes one counted call into the library, holding one tree per root container per key pose
+/// of that root, or none.
 bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
+
+/// The layout trees this process has sent to the library: one per root container per key pose
+/// of that root (a measure of the stage's work, for its tests).
+std::uint64_t layout_trees();
 
 /// One blob a package names (its `blobs` table), and what the blob store holds for it.
 struct BlobEntry {

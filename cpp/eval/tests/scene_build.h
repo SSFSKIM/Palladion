@@ -33,6 +33,18 @@ inline std::vector<std::uint8_t> path_data(const std::vector<S::PathVerb>& verbs
   return finish(fbb, S::CreatePathDataDirect(fbb, &v, &points));
 }
 
+/// A PathVerbs resource (an ExprPath's verbs).
+inline std::vector<std::uint8_t> path_verbs(const std::vector<std::uint8_t>& verbs) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  return finish(fbb, S::CreatePathVerbsDirect(fbb, &verbs));
+}
+inline std::vector<std::uint8_t> path_verbs(const std::vector<S::PathVerb>& verbs) {
+  std::vector<std::uint8_t> v;
+  for (S::PathVerb x : verbs) v.push_back(std::uint8_t(x));
+  return path_verbs(v);
+}
+
 /// The square [-1, 1]^2, closed.
 inline std::vector<std::uint8_t> unit_square() {
   using V = S::PathVerb;
@@ -109,6 +121,19 @@ struct Package : Scene {
     S::NodeKindUnion k;
     k.Set(std::move(p));
     return add(std::move(k), parent, "ParametricCurve");
+  }
+  /// A Path2D whose points are expressions, x and y per point interleaved, its
+  /// verbs a PathVerbs resource (path_verbs).
+  std::uint32_t expr_path(std::uint32_t parent, std::vector<std::uint8_t> verbs, const std::vector<E>& xy) {
+    S::ExprPathT e;
+    e.verbs = std::make_unique<S::ResourceRef>(ref(std::move(verbs)));
+    e.points = std::make_unique<S::ExprRefT>();
+    for (const E& c : xy) e.points->outputs.push_back(c.id);
+    S::Path2DT p;
+    p.source.Set(std::move(e));
+    S::NodeKindUnion k;
+    k.Set(std::move(p));
+    return add(std::move(k), parent, "ExprPath");
   }
   std::uint32_t sampled(std::uint32_t parent, double lo, double hi, std::uint32_t dims, const std::vector<double>& v) {
     S::SampledCurveT c;

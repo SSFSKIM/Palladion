@@ -1,0 +1,64 @@
+// What an item of a flex or grid container is to the layout stage (layout.cpp): the box it
+// takes, measured from the package before the solve. The rule is stated in layout.cpp's
+// header comment.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "palladion/eval/expr_graph.h"
+#include "palladion/ir/build.h"
+#include "palladion/ir/diagnostics.h"
+
+namespace palladion::daemon::jobs::layout {
+
+/// An item's box in frame units (the request's em), and where its local origin sits from the
+/// box's top-left corner (x right, y down). `baseline`: a typeset item's first baseline lies
+/// `oy` below the top (the origin is the left end of its baseline); a box without one aligns
+/// on baselines by its bottom edge.
+struct Extent {
+  double w = 0, h = 0, ox = 0, oy = 0;
+  bool baseline = false;
+};
+
+/// LAYOUT_UNSUPPORTED naming node `i` by its type name, index, id and provenance.
+ir::Diagnostic& at_node(ir::Diagnostics& d, const schema::ScenePackage& pkg, std::uint32_t i, std::string message);
+
+/// Measures items of one package. `graph` gives the package's expression graph, built once by
+/// the caller (the stage's one call site); it is asked for only when a base Rotation, Angle or
+/// Scale is an expression.
+class Items {
+ public:
+  Items(ir::PackageBuild& build, std::function<const eval::Graph&()> graph);
+
+  /// The box of item `node`, a child of a container that is not itself a container; nothing,
+  /// with LAYOUT_UNSUPPORTED added, for what is not an item.
+  std::optional<Extent> measure(std::uint32_t node, ir::Diagnostics& d);
+
+  /// The positive uniform scale of a nested container's whole 3x3 constant linear part (1 for
+  /// the identity); nothing, with LAYOUT_UNSUPPORTED added, under anything else.
+  std::optional<double> container_scale(std::uint32_t node, ir::Diagnostics& d);
+
+ private:
+  struct Affine;  // a 3x4 transform, rows of (linear | translation)
+  struct Bounds;
+  std::array<double, 4> base(std::uint32_t node, schema::PropertyId id, ir::Diagnostics& d);
+  Affine transform(std::uint32_t node, bool translation, ir::Diagnostics& d);
+  static std::optional<double> uniform_scale(const Affine& a);
+  static std::optional<double> uniform_scale3(const Affine& a);
+  bool contribute(std::uint32_t item, std::uint32_t node, const Affine& to_item, Bounds& b, ir::Diagnostics& d);
+  const schema::PathData* path_data(const schema::Node& n) const;
+
+  ir::PackageBuild& build_;
+  const schema::ScenePackage& pkg_;
+  std::function<const eval::Graph&()> graph_;
+  std::vector<std::vector<std::uint32_t>> children_;
+  std::vector<const schema::TypesetResult*> typeset_;
+  std::optional<std::vector<eval::NodeFacts>> facts_;  // binding times, asked for once
+  bool refused_ = false;  // a base value was refused during the current measure
+};
+
+}  // namespace palladion::daemon::jobs::layout
