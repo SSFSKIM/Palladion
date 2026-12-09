@@ -130,8 +130,10 @@ def land(a) -> int:
         raise Refused(f"pull request #{pr['number']} is {pr['state'].lower()}"
                       f"{', a draft' if pr['isDraft'] else ''}, into {pr['baseRefName']}")
     head = pr["headRefOid"]
-    git("fetch", "--quiet", "origin", f"refs/pull/{pr['number']}/head", cwd=main_co)
-    if git("rev-parse", "FETCH_HEAD", cwd=main_co) != head:
+    # Into a ref of its own: the main checkout's FETCH_HEAD is shared with every session's fetch.
+    ref = f"refs/palladion-land/pr-{pr['number']}"
+    git("fetch", "--quiet", "--no-write-fetch-head", "origin", f"+refs/pull/{pr['number']}/head:{ref}", cwd=main_co)
+    if git("rev-parse", ref, cwd=main_co) != head:
         raise Refused("the pull request's head moved while landing; run again")
 
     # The policy is trunk's: the candidate may add contexts, never remove one.
