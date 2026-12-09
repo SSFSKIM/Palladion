@@ -26,9 +26,15 @@ from . import guards
 
 
 def fold(v):
-    """A number for a number or a constant expression; the expression otherwise."""
+    """A number for a number or a constant expression (one that reads no time, runtime
+    input, domain parameter or loop leaf, however it is built: the core's evaluation of
+    it, AD3); the expression otherwise."""
     if isinstance(v, Expr):
-        return v.value if v.op == ExprOp.Const else v
+        if v.op == ExprOp.Const:
+            return v.value
+        if v.has_time or v.has_runtime_input or v.has_param or v.has_loop:
+            return v
+        return float(v)
     if isinstance(v, (bool, np.bool_)):
         return v
     return float(v) if isinstance(v, (int, float, np.integer, np.floating)) else v
@@ -223,21 +229,34 @@ def split_constant(v) -> tuple[Expr | None, float]:
     v = fold(v)
     if not isinstance(v, Expr):
         return None, float(v)
+    return _split(v, {})
+
+
+def _split(v: Expr, memo: dict) -> tuple[Expr | None, float]:
+    """`split_constant` of an expression, each shared subexpression once per walk (an
+    expression is a shared graph: walked as a tree it is exponential)."""
+    got = memo.get(id(v))
+    if got is not None:
+        return got
     op, args = v.op, v.args
-    if op in (ExprOp.Add, ExprOp.Sub):
-        (ea, ca), (eb, cb) = split_constant(args[0]), split_constant(args[1])
+    if not isinstance(fold(v), Expr):  # a constant, however it is built
+        out = (None, float(fold(v)))
+    elif op in (ExprOp.Add, ExprOp.Sub):
+        (ea, ca), (eb, cb) = _split(args[0], memo), _split(args[1], memo)
         if op == ExprOp.Sub:
             eb, cb = (None if eb is None else -eb), -cb
-        core = ea if eb is None else (eb if ea is None else ea + eb)
-        return core, ca + cb
-    if op == ExprOp.Mul and (args[0].op == ExprOp.Const or args[1].op == ExprOp.Const):
+        out = (ea if eb is None else (eb if ea is None else ea + eb)), ca + cb
+    elif op == ExprOp.Mul and (args[0].op == ExprOp.Const or args[1].op == ExprOp.Const):
         k, x = (args[0].value, args[1]) if args[0].op == ExprOp.Const else (args[1].value, args[0])
-        e, c = split_constant(x)
-        return (None if e is None else (e if k == 1 else k * e)), k * c
-    if op == ExprOp.Neg:
-        e, c = split_constant(args[0])
-        return (None if e is None else -e), -c
-    return v, 0.0
+        e, c = _split(x, memo)
+        out = (None if e is None else (e if k == 1 else k * e)), k * c
+    elif op == ExprOp.Neg:
+        e, c = _split(args[0], memo)
+        out = (None if e is None else -e), -c
+    else:
+        out = (v, 0.0)
+    memo[id(v)] = out
+    return out
 
 
 class Lin:

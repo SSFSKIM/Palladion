@@ -1,0 +1,133 @@
+"""A dashed shape hands the engine Manim's dash parameters (C3 V4, M2): the goldens
+(`v4_dashed.json`) compare Manim's dashes with those placed from the node's own `dash`
+and `dash_offset`, so what is checked here is what the goldens cannot see."""
+
+from __future__ import annotations
+
+import pytest
+
+import palladion.geometry as G
+from palladion import expr as X
+from palladion.core import Dash
+
+
+def test_a_dashed_line_gives_its_node_manims_count_and_ratio() -> None:
+    line = G.DashedLine((0, 0, 0), (3, 0, 0), dash_length=0.4, dashed_ratio=0.6)
+    assert line.node.dash == Dash(count=5, ratio=0.6, equal_lengths=True)  # ceil(3 / 0.4 * 0.6)
+    assert line.node.dash_offset == 0.0
+    assert line.get_num_points() == 4 and line.get_family() == [line]
+
+
+def test_a_dashed_shape_gives_its_node_the_offset_and_draws_no_dash_for_a_count_of_none() -> None:
+    m = G.DashedVMobject(G.Circle(), num_dashes=0, dash_offset=1.7, equal_lengths=False)
+    assert m.node.dash == Dash(count=0, ratio=0.5, equal_lengths=False)
+    assert m.node.dash_offset == 1.7
+    assert m.get_dash_pieces() == []
+
+
+def test_a_dashed_arrow_keeps_its_tips_whole_and_keyed() -> None:
+    m = G.DashedVMobject(G.DoubleArrow(key="src"), key="d")
+    assert (m.tip.key, m.start_tip.key) == ("d.tip", "d.start_tip")
+    assert m.get_family() == [m, m.tip, m.start_tip]
+    assert m.tip.node.dash is None and m.start_tip.node.dash is None
+
+
+def test_a_dash_read_with_an_offset_that_varies_names_the_reactive_form() -> None:
+    m = G.DashedVMobject(G.Circle())
+    m.node.dash_offset = X.time()
+    with pytest.raises(Exception, match="TIME_VARYING_READ|varies"):
+        m.get_dash_pieces()
+
+
+@pytest.mark.parametrize("read", [lambda d: d[0], lambda d: len(d), lambda d: d.submobjects, lambda d: d.split(),
+                                  lambda d: [x for x in d]])
+@pytest.mark.parametrize("make", [lambda: G.DashedLine(), lambda: G.DashedVMobject(G.Arrow())])
+def test_reading_the_dashes_as_members_refuses_at_the_authors_line(read, make) -> None:
+    from palladion.ir.diagnostics import DiagnosticError
+
+    dashed = make()
+    with pytest.raises(DiagnosticError, match="drawn by|draws them") as e:
+        read(dashed)
+    assert e.value.code == "MANIM_IDIOM" and e.value.file == __file__
+
+
+def test_the_sdk_still_walks_a_dashed_shapes_tips() -> None:
+    from palladion.theme.colors import RED
+
+    m = G.DashedVMobject(G.Arrow())
+    m.set_color(RED)
+    assert m.tip.get_fill_color() == RED and m.get_stroke_color() == RED
+
+
+def test_dash_reads_place_the_dashes_before_the_nodes_own_transform_as_the_engine_does() -> None:
+    from palladion.mobject import VMobject
+
+    corner = G.DashedVMobject(VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0), (1, 1, 0)]),
+                              num_dashes=2)
+    corner.node.scale = (3.0, 1.0, 1.0)
+    assert corner.get_dash_pieces()[0][-1] == pytest.approx([1.5, 0.0, 0.0])
+
+
+def test_an_index_into_the_dashes_is_refused_from_a_placement_too() -> None:
+    from palladion.ir.diagnostics import DiagnosticError
+
+    with pytest.raises(DiagnosticError, match="MANIM_IDIOM"):
+        G.DashedLine().next_to((0, 0, 0), index_of_submobject_to_align=0)
+
+
+def test_a_dash_read_under_an_expression_translation_keeps_the_expression_behaviour() -> None:
+    import numpy as np
+
+    from palladion.ir.diagnostics import DiagnosticError
+
+    line = G.DashedLine().shift((X.time(), 0, 0))
+    np.sin(line.get_start())
+    with pytest.raises(DiagnosticError, match="TIME_VARYING_READ"):
+        bool(line.get_start()[0] > 0)
+
+
+def test_a_tips_end_is_read_without_the_dash_offset() -> None:
+    line = G.DashedLine().add_tip()
+    line.node.dash_offset = X.time()
+    assert line.get_end() == pytest.approx(line.tip.get_end())
+
+
+def test_a_dash_pattern_set_on_the_node_is_not_read_as_manims_dashes() -> None:
+    line = G.DashedLine()
+    line.node.dash = Dash(pattern=(1.0, 1.0))
+    with pytest.raises(ValueError, match="pattern"):
+        line.get_dash_pieces()
+
+
+def test_the_sources_other_members_are_kept_whole_and_keyed_and_its_z_index_drawn() -> None:
+    m = G.DashedVMobject(G.Rectangle(grid_xstep=1.0, key="r", z_index=4), num_dashes=2, key="d")
+    lines = [x for x in m.get_family()[1:] if x.node is not None]
+    assert [x.key for x in lines] == ["d.grid_x1", "d.grid_x2", "d.grid_x3"]
+    assert all(x.node.dash is None and len(x.get_all_points()) == 4 for x in lines)
+    assert m.z_index == 4
+
+
+def test_repeated_tips_keep_distinct_keys_and_manims_paint_order() -> None:
+    src = G.Line(key="l").add_tip(at_start=True).add_tip().add_tip()
+    m = G.DashedVMobject(src, key="d")
+    keys = [x.key for x in m.get_family()[1:]]
+    assert len(keys) == len(set(keys)) == 3
+    assert m.get_family()[-2:] == [m.tip, m.start_tip] and m.tip.key == "d.tip2"
+
+
+def test_an_unkeyed_sources_members_are_keyed_by_role_and_dropped_with_no_dashes() -> None:
+    m = G.DashedVMobject(G.Rectangle(grid_xstep=1.0), num_dashes=2, key="d")
+    assert all(x.key is not None for x in m.get_family() if x.node is not None)
+    assert len(G.DashedVMobject(G.Rectangle(grid_xstep=1.0), num_dashes=0).get_family()) == 1
+    arrow = G.DashedVMobject(G.Arrow(), num_dashes=0)
+    assert arrow.get_family() == [arrow, arrow.tip]
+
+
+def test_a_role_key_never_takes_a_key_kept_from_the_source() -> None:
+    from palladion.geometry.tips import ArrowTriangleFilledTip
+
+    src = G.Line(key="l").add_tip()
+    src.add_tip(tip=ArrowTriangleFilledTip())  # unkeyed: the older tip keeps `l.tip`
+    m = G.DashedVMobject(src, key="d")
+    keys = [x.key for x in m.get_family()[1:]]
+    assert len(keys) == len(set(keys)) == 2 and "d.tip" in keys and m.tip.key == "d.tip2"

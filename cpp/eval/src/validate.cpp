@@ -257,16 +257,6 @@ void each_path(const schema::ScenePackage& pkg, F&& visit) {
     if (const schema::Path2D* p = nodes->Get(i)->kind_as_Path2D()) visit(i, *p);
 }
 
-/// Calls `visit(track, clip index, Clip)` on every clip.
-template <class F>
-void each_clip(const schema::ScenePackage& pkg, F&& visit) {
-  const auto* tracks = pkg.composition() ? pkg.composition()->tracks() : nullptr;
-  if (tracks == nullptr) return;
-  for (std::uint32_t t = 0; t < tracks->size(); ++t)
-    if (const auto* clips = tracks->Get(t)->clips())
-      for (std::uint32_t c = 0; c < clips->size(); ++c) visit(t, c, *clips->Get(c));
-}
-
 /// Refuses the property by name when the package uses it.
 bool refuse_property(const schema::ScenePackage& pkg, schema::PropertyId id, const char* owner,
                      ir::Diagnostics& d) {
@@ -395,30 +385,6 @@ bool check_trim_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
 /// reads that member; the checks of check_layout stay.
 const std::vector<std::string_view>& layout_members_not_laid_out() {
   static const std::vector<std::string_view> members = {
-      "FlexContainer.width",
-      "FlexContainer.height",
-      "GridContainer.width",
-      "GridContainer.height",
-      "GridContainer.padding",
-      "GridContainer.column_tracks",
-      "GridContainer.row_tracks",
-      "GridContainer.areas",
-      "GridContainer.align",
-      "GridContainer.justify_items",
-      "LayoutItem.in_flow",
-      "LayoutItem.order",
-      "LayoutItem.grow",
-      "LayoutItem.shrink",
-      "LayoutItem.basis",
-      "LayoutItem.align_self",
-      "LayoutItem.justify_self",
-      "LayoutItem.area",
-      "LayoutItem.column",
-      "LayoutItem.row",
-      "LayoutItem.column_span",
-      "LayoutItem.row_span",
-      "LayoutItem.width",
-      "LayoutItem.height",
       "Composition.layout_poses",
       "Baked.layout_travel",
   };
@@ -747,53 +713,6 @@ bool unimplemented(ir::Diagnostics& diagnostics, std::string message) {
   return false;
 }
 
-bool refuse_path_ops_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
-  bool ok = true;
-  each_path(pkg, [&](std::uint32_t i, const schema::Path2D& p) {
-    if (p.dash() || p.trim_mode() != schema::TrimMode::Proportion)
-      ok = unimplemented(d, "node " + std::to_string(i) + ": a dash pattern or an arc-length trim is not evaluated "
-                                                          "yet (C3 V2)") && ok;
-  });
-  for (schema::PropertyId id : {schema::PropertyId::TrimStart, schema::PropertyId::TrimEnd,
-                                schema::PropertyId::DashOffset})
-    ok = refuse_property(pkg, id, "C3 V2", d) && ok;
-  each_clip(pkg, [&](std::uint32_t t, std::uint32_t c, const schema::Clip& clip) {
-    if (clip.content_type() == schema::ClipContent::WarpClip)
-      ok = unimplemented(d, "track " + std::to_string(t) + ", clip " + std::to_string(c) +
-                                ": a WarpClip is not evaluated yet (C3 V2)") && ok;
-  });
-  return ok;
-}
-
-bool refuse_morph_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
-  bool ok = true;
-  each_path(pkg, [&](std::uint32_t i, const schema::Path2D& p) {
-    if (p.source_type() == schema::PathSource::Morph)
-      ok = unimplemented(d, "node " + std::to_string(i) + ": a Morph is not evaluated yet (C3 V2)") && ok;
-  });
-  ok = refuse_property(pkg, schema::PropertyId::MorphProgress, "C3 V2", d) && ok;
-  if (pkg.baked() && pkg.baked()->morphs() && pkg.baked()->morphs()->size())
-    ok = unimplemented(d, "Baked.morphs: a morph bake is not evaluated yet (C3 V2)") && ok;
-  return ok;
-}
-
-bool refuse_glyph_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
-  bool ok = true;
-  if (const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr)
-    for (std::uint32_t i = 0; i < nodes->size(); ++i)
-      if (nodes->Get(i)->kind_type() == schema::NodeKind::Glyph) {
-        ok = unimplemented(d, "node " + std::to_string(i) + ": a Glyph node is not evaluated yet (C3 V2)") && ok;
-        break;
-      }
-  if (pkg.baked() && pkg.baked()->typeset())
-    for (const schema::TypesetResult* r : *pkg.baked()->typeset())
-      if (r->items() && r->items()->size()) {
-        ok = unimplemented(d, "TypesetResult.items: typeset items are not evaluated yet (C3 V2)") && ok;
-        break;
-      }
-  return ok;
-}
-
 namespace {
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const SinkRule& is_sink,
                           std::vector<NodeFacts>* through_out);
@@ -818,7 +737,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
                           std::vector<NodeFacts>* through_out) {
   const schema::Composition* comp = pkg.composition();
   if (comp == nullptr) return true;
-  // C3's members not evaluated yet: each refused by name (validate.h).
+  // V1's members not evaluated yet, each refused by name (validate.h), and V2's checks.
   bool members = refuse_v1_members(pkg, diagnostics);
   members = check_stroke_styles(pkg, diagnostics) && members;
   members = check_trim_kinds(pkg, diagnostics) && members;

@@ -43,6 +43,13 @@ def is_group(m) -> bool:
     return isinstance(m, Group)
 
 
+def dashed(m):
+    """A dashed path's dashes as Manim would hold them (the engine draws them)."""
+    if m.node is None or getattr(m.node, "dash", None) is None:
+        return None
+    return m.get_dash_pieces(), [], m
+
+
 def is_label(m) -> bool:
     return isinstance(m, Typeset)
 
@@ -72,7 +79,7 @@ class Snapshot:
     """A mobject's record, taken when it was read."""
 
     def __init__(self, mob) -> None:
-        self.record = RECORD.record(mob, is_group, is_label)
+        self.record = RECORD.record(mob, is_group, is_label, dashed)
 
 
 def snapshot(v):
@@ -140,4 +147,4 @@ def run_case(case: dict, namespace: Namespace | None = None) -> None:
     shapes = {k: o for k, o in objs.items() if isinstance(o, Mobject)}
     assert sorted(shapes) == sorted(case["shapes"]), f"shapes {sorted(shapes)}, Manim's {sorted(case['shapes'])}"
     for name, o in shapes.items():
-        check(case["shapes"][name], RECORD.record(o, is_group, is_label), name)
+        check(case["shapes"][name], RECORD.record(o, is_group, is_label, dashed), name)

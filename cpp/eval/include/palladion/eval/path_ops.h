@@ -14,7 +14,8 @@
 
 namespace palladion::eval {
 
-/// The validation stage: a dash pattern's numbers, and the members not evaluated yet (warps).
+/// The validation stage: a trim mode and a dash pattern's numbers. A WarpClip's shape, and
+/// that its node has control points of its own, is check_tracks' (tracks.h).
 bool check_path_ops(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
 /// What a node's kind declares of its path operations: a Path2D's trim mode and dash, read from
@@ -65,6 +66,11 @@ EvaluatedPath evaluated_path(const schema::PathData& data);
 using WarpMap = std::function<std::array<double, 2>(double x, double y)>;
 /// `start` captured at the clip's start in local units, `start_to_embedding` the
 /// node's transform into its embedding's coordinates then; local-unit geometry out.
+/// The points go into the embedding by that transform's 2D affine (its x and y rows),
+/// are warped there under the carried handle rule (curve/warp.h: lines and quadratics
+/// come out as cubics), and come back by the affine's inverse, so the node's transform
+/// at any later time carries the warped shape. Where the affine cannot be inverted (its
+/// determinant m[0] * m[5] - m[1] * m[4] is zero or not finite) the result is empty.
 EvaluatedPath apply_warp(const EvaluatedPath& start, const Mat4& start_to_embedding, const WarpMap& map,
                          bool smooth_handles);
 
