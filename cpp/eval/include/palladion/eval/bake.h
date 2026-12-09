@@ -25,6 +25,7 @@
 #include <span>
 #include <vector>
 
+#include "palladion/eval/expr_graph.h"
 #include "palladion/eval/tracks.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/schema.h"
@@ -37,7 +38,7 @@ struct Bake {
 };
 
 /// Sorted by (track, clip). `threads` 0 uses the hardware's concurrency.
-std::optional<std::vector<Bake>> bake_stateful(const schema::ScenePackage& package,
+std::optional<std::vector<Bake>> bake_stateful(const schema::ScenePackage& package, const PackageResources& resources,
                                                std::span<const schema::SolvedInterval> solved,
                                                std::span<const Predecessor> predecessors, unsigned threads,
                                                ir::Diagnostics& diagnostics);

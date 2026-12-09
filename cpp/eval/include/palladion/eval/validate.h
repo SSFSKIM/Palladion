@@ -35,6 +35,11 @@ namespace palladion::eval {
 
 /// Adds PACKAGE_INVALID or RUNTIME_INPUT_IN_BAKED_SINK diagnostics; true when none.
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
+/// The same, keeping in `through` the graph's facts through reads it computed
+/// (facts_through_reads; the evaluator's binding times, K1.e). Left empty when the
+/// package has no composition or fails before they are computed.
+bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics,
+                          std::vector<NodeFacts>& through);
 
 /// The narration clips (Composition.narrations, C1 K9): each names a blob in range whose role
 /// is "narration", and a Leaf interval under Timing.root whose min, preferred and max are its
@@ -64,7 +69,8 @@ struct BakedSink {
 std::vector<BakedSink> baked_sinks(const schema::ScenePackage& package);
 
 /// The fields that name ExprGraph nodes themselves, as "Table.field": ExprRef.outputs
-/// and the node indices of ParametricCurve, ParametricSurface and Tween.rate. A
+/// and the node indices of ParametricCurve, ParametricSurface, Tween.rate, LayoutPose.rate
+/// and LayoutTravel.rate. A
 /// sink is one of these, or a table or union field holding ExprRefs.
 std::vector<std::string> direct_expression_fields();
 

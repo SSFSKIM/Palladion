@@ -32,7 +32,9 @@ from __future__ import annotations
 
 import contextvars
 import functools
+import hashlib
 import math
+import operator
 import struct
 import sys
 import weakref
@@ -49,7 +51,8 @@ __all__ = [
     "Expr", "Op", "Type", "time", "param", "runtime_input", "const", "lift", "call_site", "where", "select", "eq", "logical_not",
     "logical_and", "logical_or", "sin", "cos", "tan", "arcsin", "arccos", "arctan", "arctan2", "sinh",
     "cosh", "tanh", "exp", "log", "sqrt", "floor", "ceil", "minimum", "maximum", "trace", "Graph", "loop",
-    "summation", "read", "leaves", "add_escape_case", "set_reactive_form",
+    "summation", "read", "leaves", "add_escape_case", "set_reactive_form", "mod", "floor_divide", "SampledTable",
+    "sampled", "sampled_function_bytes",
 ]
 
 _PKG = str(Path(__file__).resolve().parents[1])
@@ -150,6 +153,8 @@ class Expr:
                 args.append("…")
                 break
             args.append(a._render(sub, budget))
+        if self.op == Op.Sampled:
+            return f"sampled({self.owner!r}, {args[0] if args else '…'}, {self.index})"
         if self.op == Op.Loop:
             m = min(len(self.args) // 2, len(args))
             return f"Loop({self.index}, init=({', '.join(args[:m])}), update=({', '.join(args[m:])}))"
@@ -229,6 +234,12 @@ class Expr:
     def __abs__(self): return _unary(Op.Abs, self)
     def __floor__(self): return _unary(Op.Floor, self)
     def __ceil__(self): return _unary(Op.Ceil, self)
+    def __mod__(self, o): return mod(self, o)
+    def __rmod__(self, o): return mod(o, self)
+    def __floordiv__(self, o): return floor_divide(self, o)
+    def __rfloordiv__(self, o): return floor_divide(o, self)
+    def __divmod__(self, o): return floor_divide(self, o), mod(self, o)
+    def __rdivmod__(self, o): return floor_divide(o, self), mod(o, self)
     def __lt__(self, o): return _compare(Op.Lt, self, o)
     def __le__(self, o): return _compare(Op.Le, self, o)
     def __gt__(self, o): return _compare(Op.Lt, o, self)
@@ -260,7 +271,7 @@ class Expr:
             raise TypeError(f"numpy.{ufunc.__name__} ({method}) has no ExprIR form; traced ufuncs: "
                             f"{', '.join(sorted(u.__name__ for u in UFUNCS))}")
         if any(isinstance(x, np.ndarray) and x.ndim > 0 for x in inputs):
-            return np.vectorize(fn, otypes=[object])(*inputs)
+            return np.vectorize(fn, otypes=[object] * ufunc.nout)(*inputs)
         return fn(*inputs)
 
     def __array_function__(self, func, types, args, kwargs):
@@ -362,6 +373,103 @@ def read(target) -> Expr:
     return Expr(Op.Read, Type.F64, (), 0.0, 0, target)
 
 
+def sampled_function_bytes(domain_min: float, domain_max: float, values) -> bytes:
+    """A SampledFunction resource's bytes: `values` of shape (count,) or (count, dims),
+    float64, sample-major. The one builder of that resource (a SampledCurve's and a
+    SampledTable's), so equal samples are one resource whatever wrote them."""
+    import flatbuffers
+
+    from palladion.ir import schema_fb as fb
+
+    vals = np.asarray(values, dtype=np.float64)
+    vals = vals.reshape(vals.shape[0], -1)
+    flat = np.ascontiguousarray(vals.reshape(-1), dtype="<f8")
+    rb = flatbuffers.Builder(1024 + flat.nbytes)
+    rb.ForceDefaults(True)
+    vec = rb.CreateNumpyVector(flat)
+    fb.SampledFunctionStart(rb)
+    fb.SampledFunctionAddDomainMin(rb, float(domain_min))
+    fb.SampledFunctionAddDomainMax(rb, float(domain_max))
+    fb.SampledFunctionAddDims(rb, vals.shape[1])
+    fb.SampledFunctionAddValues(rb, vec)
+    rb.Finish(fb.SampledFunctionEnd(rb))
+    return bytes(rb.Output())
+
+
+class SampledTable:
+    """A sampled function (C3 B2): `count` >= 2 uniform samples of `dims` components
+    over [domain_min, domain_max], both ends included. Immutable; its identity is its
+    content: equal and hashed by the digest of `resource_bytes()`, the exact buffer the
+    package stores, so equal tables are one node and one resource.
+
+    Read with `sampled(table, x, component)`."""
+
+    __slots__ = ("domain_min", "domain_max", "dims", "_values", "_bytes", "_digest")
+
+    def __init__(self, domain_min: float, domain_max: float, values) -> None:
+        lo, hi = float(domain_min), float(domain_max)
+        vals = np.array(values, dtype=np.float64)
+        if vals.ndim == 1:
+            vals = vals.reshape(-1, 1)
+        if vals.ndim != 2 or vals.shape[0] < 2 or vals.shape[1] < 1:
+            raise ValueError(f"a sampled function has at least 2 samples of at least 1 component, not shape {vals.shape}")
+        if not (lo < hi and math.isfinite(hi - lo)):
+            raise ValueError(f"a sampled function's domain is finite with its minimum below its maximum and a finite "
+                             f"width, not [{lo}, {hi}]")
+        if not np.isfinite(vals).all():
+            raise ValueError("a sampled function's samples are finite")
+        with np.errstate(over="ignore", invalid="ignore"):
+            if not np.isfinite(np.diff(vals, axis=0)).all():
+                raise ValueError("a sampled function's neighbouring samples have a finite difference")
+        data = sampled_function_bytes(lo, hi, vals)
+        # Read from a copy of the stored samples that no one can make writable.
+        vals = np.frombuffer(vals.astype("<f8").tobytes(), dtype="<f8").reshape(vals.shape)
+        for name, v in (("domain_min", lo), ("domain_max", hi), ("dims", vals.shape[1]), ("_values", vals),
+                        ("_bytes", data), ("_digest", hashlib.sha256(data).digest())):
+            object.__setattr__(self, name, v)
+
+    def __setattr__(self, name, value):
+        raise AttributeError("a SampledTable is immutable")
+
+    @property
+    def values(self) -> np.ndarray:
+        """The samples, (count, dims), read-only: a fresh view, so nothing done to it
+        reaches what the table evaluates."""
+        return self._values.view()
+
+    def resource_bytes(self) -> bytes:
+        return self._bytes
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, SampledTable) and self._digest == other._digest
+
+    def __hash__(self) -> int:
+        return hash(self._digest)
+
+    def __repr__(self) -> str:
+        return (f"SampledTable([{self.domain_min}, {self.domain_max}], {self.values.shape[0]} x {self.dims}, "
+                f"{self._digest.hex()[:12]})")
+
+
+def sampled(table: SampledTable, x, component: int = 0) -> Expr:
+    """Component `component` of `table` at `x`: linear between samples, held at the
+    nearest end outside the domain, NaN at a NaN or infinite `x` (ExprIR's Sampled).
+    A sample comes back exactly only at the domain's two ends: at an interior sample's
+    own argument the rounded position may fall just below it, giving the left segment
+    at a fraction just under 1, so a caller that needs the sample itself reads the
+    table, not this. Its binding
+    time is `x`'s. Evaluated on the CPU only: a parametric surface may not reach it."""
+    if not isinstance(table, SampledTable):
+        raise TypeError(f"sampled() reads a SampledTable, not {type(table).__name__}")
+    try:
+        c = operator.index(component) if not isinstance(component, bool) else -1
+    except TypeError:
+        c = -1
+    if not 0 <= c < table.dims:
+        raise ValueError(f"component {component!r} of a sampled function of {table.dims}")
+    return Expr(Op.Sampled, Type.F64, (_f64(x),), 0.0, c, table)
+
+
 def runtime_input(slot: int, owner: object = None) -> Expr:
     """The value of runtime-input slot `slot` of `owner`. Use `Scene.runtime_input`,
     which declares the slot; a scene emits only its own slots."""
@@ -417,6 +525,53 @@ def minimum(a, b) -> Expr: return _binary(Op.Min, a, b)
 def maximum(a, b) -> Expr: return _binary(Op.Max, a, b)
 
 
+def mod(a, b) -> Expr:
+    """`a % b` as Python computes it on floats, which is NumPy's np.mod: the result has
+    the sign of `b` (ExprIR's Mod): fmod, exact where a and b share a sign, plus b rounded
+    once where they differ (-1e-20 % 1.0 is 1.0). A zero divisor gives NaN, as
+    NumPy's does: `float(c % 0.0)` of a constant is NaN where Python's float raises
+    ZeroDivisionError, a deliberate difference (the renderer has no exception to raise)."""
+    return _binary(Op.Mod, a, b)
+
+
+def floor_divide(a, b) -> Expr:
+    """`a // b` as Python computes it on floats (CPython's float_floor_div, NumPy's
+    npy_divmod), built from Mod and existing ops so a constant gives Python's answer bit
+    for bit (`1.0 // 0.1` is 9.0, where floor(1.0 / 0.1) is 10.0). A zero divisor gives
+    a / b (+-inf, or NaN), as NumPy's does, where Python's float raises
+    ZeroDivisionError; a NaN result's sign bit is not specified.
+
+    Where |a / b| < 2^49 and b is finite, Python's answer is the floor Q of the real
+    quotient (its roundings stay below half a unit there), a zero signed as a / b: Q is
+    floor(a / b), less 1 where a / b rounded up to that integer (then fmod is nonzero and
+    the remainder is more than half a period from zero). That form keeps an enclosure
+    exact between multiples, so a plot of `x // 3` has its steps. Elsewhere it is
+    CPython's own steps: the quotient (a - fmod(a, b)) / b, less 1 where fmod's sign is
+    not b's, snapped to the nearest integer (halves down)."""
+    a, b = _f64(a), _f64(b)
+    q = a / b
+    signed_zero = where(1.0 / q < 0, -0.0, 0.0)  # copysign(0, a / b): 1 / q has q's sign
+    # Near: the floor of the real quotient.
+    q0 = floor(q)
+    m = mod(a, b)
+    rounded_up = logical_and(eq(q, q0), abs(b) < 2.0 * abs(m))
+    near = where(rounded_up, q0 - 1.0, q0)
+    near = where(eq(near, 0.0), signed_zero, near)
+    # Far: CPython's float_floor_div.
+    f = mod(abs(a), abs(b))  # fmod(|a|, |b|): Mod with no sign step
+    fm = where(a < 0, -f, f)  # fmod(a, b), exact (its zero's sign is not read)
+    step = logical_and(logical_not(eq(fm, 0.0)), where(b < 0, logical_not(fm < 0), fm < 0))
+    div = (a - fm) / b
+    div = where(step, div - 1.0, div)
+    fl = floor(div)
+    snapped = where(0.5 < div - fl, fl + 1.0, fl)
+    far = where(eq(b, 0.0), q, where(eq(div, 0.0), signed_zero, snapped))
+    # 0 b is 0 exactly where b is finite, NaN where not: no infinite constant (f32's error
+    # bound would have none, and the expression with it), and one occurrence of b, so an
+    # enclosure decides it (b - b over a box would hold nonzero values).
+    return where(logical_and(abs(q) < 2.0 ** 49, eq(0.0 * b, 0.0)), near, far)
+
+
 def where(cond, if_true, if_false) -> Expr:
     """`if_true` where `cond` holds, else `if_false` (ExprIR's Select)."""
     t, f = lift(if_true), lift(if_false)
@@ -451,6 +606,9 @@ UFUNCS: dict[np.ufunc, Callable] = {
     np.arctan2: arctan2, np.sinh: sinh, np.cosh: cosh, np.tanh: tanh, np.exp: exp, np.log: log,
     np.sqrt: sqrt, np.floor: floor, np.ceil: ceil, np.minimum: minimum, np.maximum: maximum,
     np.square: _square,
+    np.remainder: mod,  # np.mod is np.remainder; np.fmod (C's sign) is not traced
+    np.floor_divide: floor_divide,
+    np.divmod: lambda a, b: (floor_divide(a, b), mod(a, b)),  # divmod(np.float64(5), x) dispatches here
     np.less: lambda a, b: _compare(Op.Lt, a, b),
     np.less_equal: lambda a, b: _compare(Op.Le, a, b),
     np.greater: lambda a, b: _compare(Op.Lt, b, a),
@@ -605,6 +763,18 @@ def _max(a, b):
     return a if a > b or (a == b and not np.signbit(a)) else b
 
 
+# The table's Mod (cpp/eval expr_ops mod_natural): C's fmod, exact, then the sign of b.
+def _mod(a, b):
+    a, b = _f(a), _f(b)
+    m = np.fmod(a, b)
+    if m != 0:  # NaN included, as in C
+        if (b < 0) != (m < 0):
+            m = m + b
+    else:
+        m = np.copysign(_f(0.0), b)
+    return m
+
+
 def _libm() -> dict[int, Callable]:
     """The C library's functions, which the table's value rules call: NumPy's own
     vector paths differ from them in corners (x86 np.power gives NaN for (-inf, 0.5)
@@ -632,8 +802,30 @@ _EVAL = {
     Op.Sqrt: np.sqrt, Op.Abs: np.fabs, Op.Floor: np.floor, Op.Ceil: np.ceil, Op.Min: _min, Op.Max: _max,
     Op.Lt: lambda a, b: _f(a < b), Op.Le: lambda a, b: _f(a <= b), Op.Eq: lambda a, b: _f(a == b),
     Op.Not: lambda a: _f(a == 0), Op.And: lambda a, b: _f(a != 0 and b != 0),
-    Op.Or: lambda a, b: _f(a != 0 or b != 0),
+    Op.Or: lambda a, b: _f(a != 0 or b != 0), Op.Mod: _mod,
 }
+
+
+def _sampled_value(t: SampledTable, c: int, x) -> np.float64:
+    """The engine's Sampled value rule (cpp/eval expr_ops sampled_value), op for op."""
+    x = _f(x)
+    if not np.isfinite(x):
+        return _f(math.nan)
+    v = t._values
+    n = v.shape[0]
+    lo, hi = _f(t.domain_min), _f(t.domain_max)
+    if x <= lo:
+        return v[0, c]
+    if x >= hi:
+        return v[n - 1, c]
+    n1 = _f(n - 1)
+    s = (x - lo) / (hi - lo) * n1
+    fi = min(np.floor(s), n1 - _f(1))
+    f = s - fi
+    i = int(fi)
+    a, b = v[i, c], v[i + 1, c]
+    r = a + f * (b - a)
+    return min(max(r, min(a, b)), max(a, b))
 
 
 def _evaluate(e: Expr) -> float:
@@ -665,6 +857,8 @@ class _Eval:
             v = self.value(e.args[1], frame) if c != 0 else self.value(e.args[2], frame)
         elif e.op == Op.LoopResult:
             v = self.loop(e.args[0], frame)[e.index]
+        elif e.op == Op.Sampled:
+            v = _sampled_value(e.owner, e.index, self.value(e.args[0], frame))
         else:
             v = _f(_EVAL[e.op](*(self.value(a, frame) for a in e.args)))
         memo[id(e)] = v
@@ -690,10 +884,15 @@ class Graph:
 
     NONE = 0xFFFFFFFF
 
-    def write(self, b) -> int:
-        """Writes the nodes as an ExprGraph table into the FlatBuffers builder `b`."""
+    def write(self, b, tables=None) -> int:
+        """Writes the nodes as an ExprGraph table into the FlatBuffers builder `b`.
+        `tables` maps each SampledTable in `self.tables` to its resource index (the
+        emitter's); a graph with a Sampled node is refused without it."""
         from palladion.ir import schema_fb as fb
 
+        if self.tables and tables is None:
+            raise ValueError("a graph that reads a sampled function needs each table's resource index "
+                             "(Graph.write(b, tables)); a bare graph has no resources")
         index = self._index
         offs = []
         for e in self.nodes:
@@ -713,6 +912,8 @@ class Graph:
             fb.ExprNodeAddIndex(b, self._read_index[e.owner] if e.op == Op.Read else e.index)
             if args is not None:
                 fb.ExprNodeAddArgs(b, args)
+            if e.op == Op.Sampled:
+                fb.ExprNodeAddResource(b, fb.CreateResourceRef(b, tables[e.owner]))
             offs.append(fb.ExprNodeEnd(b))
         fb.ExprGraphStartNodesVector(b, len(offs))
         for off in reversed(offs):
@@ -722,14 +923,14 @@ class Graph:
         fb.ExprGraphAddNodes(b, vec)
         return fb.ExprGraphEnd(b)
 
-    def to_bytes(self) -> bytes:
+    def to_bytes(self, tables=None) -> bytes:
         """The graph as a buffer whose root is ExprGraph (the kernel-resource form,
-        and what `pld-ir eval` reads)."""
+        and what `pld-ir eval` reads); `tables` as for write()."""
         import flatbuffers
 
         b = flatbuffers.Builder(1024)
         b.ForceDefaults(True)
-        b.Finish(self.write(b))
+        b.Finish(self.write(b, tables))
         return bytes(b.Output())
 
     def __init__(self) -> None:
@@ -737,6 +938,8 @@ class Graph:
         self._index: dict[int, int] = {}
         self.reads: list = []  # the targets of Read leaves, in order of first use
         self._read_index: dict = {}
+        self.tables: list[SampledTable] = []  # the tables of Sampled nodes, in order of first use
+        self._table_set: set = set()
 
     def index(self, e: Expr) -> int:
         i = self._index.get(id(e))
@@ -753,6 +956,9 @@ class Graph:
                 if x.op == Op.Read and x.owner not in self._read_index:
                     self._read_index[x.owner] = len(self.reads)
                     self.reads.append(x.owner)
+                if x.op == Op.Sampled and x.owner not in self._table_set:
+                    self._table_set.add(x.owner)
+                    self.tables.append(x.owner)
             else:
                 stack.append((x, True))
                 stack.extend((a, False) for a in reversed(x.args) if id(a) not in self._index)
