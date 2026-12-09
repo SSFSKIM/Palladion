@@ -90,3 +90,66 @@ def test_a_machine_without_cc_or_the_pinned_rust_is_told_before_anything_is_buil
     have = {}
     missing = bootstrap.missing_prerequisites(REPO, which, run)
     assert len(missing) == 2 and missing[0].startswith("a C toolchain") and missing[1].startswith("rustup with Rust")
+
+
+def test_a_flaky_service_is_retried_and_its_last_failure_names_it():
+    calls, waits = [], []
+
+    def flaky(fail_times):
+        def step():
+            calls.append(1)
+            if len(calls) <= fail_times:
+                raise subprocess.CalledProcessError(1, ["add-apt-repository", "-y"])
+        return step
+
+    bootstrap.retrying(flaky(2), "Launchpad (ppa:x/y)", waits=(10, 20, 30, 40, 0), sleep=waits.append)
+    assert len(calls) == 3 and waits == [10, 20]
+    calls.clear()
+    with pytest.raises(SystemExit) as e:
+        bootstrap.retrying(flaky(9), "Launchpad (ppa:x/y)", waits=(10, 20, 30, 40, 0), sleep=waits.append)
+    assert "Launchpad (ppa:x/y) did not answer after 5 attempts" in str(e.value) and len(calls) == 5
+
+
+def test_a_configured_source_is_recognised(tmp_path):
+    (tmp_path / "llvm-20.list").write_text("deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-20 main\n")
+    (tmp_path / "ubuntu-toolchain-r-ubuntu-test-jammy.list").write_text(
+        "deb https://ppa.launchpadcontent.net/ubuntu-toolchain-r/test/ubuntu/ jammy main\n")
+    assert bootstrap.source_configured({"name": "llvm-20", "list": "x", "key": "y"}, tmp_path)
+    assert not bootstrap.source_configured({"name": "llvm-21", "list": "x", "key": "y"}, tmp_path)
+    assert bootstrap.source_configured({"ppa": "ubuntu-toolchain-r/test"}, tmp_path)
+    assert not bootstrap.source_configured({"ppa": "someone/else"}, tmp_path)
+
+
+def test_only_the_sources_a_missing_package_needs_are_added(monkeypatch):
+    """A hosted runner lacks only the LLVM packages: apt.llvm.org is added, Launchpad never."""
+    candidates = {"g++-14"}  # what the configured sources offer
+    added, ran = [], []
+    ctx = bootstrap.Ctx.__new__(bootstrap.Ctx)
+    ctx.platform = "linux-x86_64"
+    system = {"linux-x86_64": {"apt": ["clang-20", "g++-14"], "apt_sources": [
+        {"list": "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-20 main", "key": "https://apt.llvm.org/k",
+         "name": "llvm-20"}, {"ppa": "ubuntu-toolchain-r/test"}]}}
+
+    def fake_subprocess_run(cmd, **k):
+        if cmd[:2] == ["dpkg-query", "-W"]:
+            return subprocess.CompletedProcess(cmd, 0, "", "")  # nothing installed yet
+        if cmd[:2] == ["apt-cache", "policy"]:
+            have = cmd[2] in candidates
+            return subprocess.CompletedProcess(cmd, 0, f"{cmd[2]}:\n  Candidate: {'1.0' if have else '(none)'}\n", "")
+        if "install" in cmd:
+            return subprocess.CompletedProcess(cmd, 0 if {"clang-20", "g++-14"} <= candidates else 100, "", "")
+        raise AssertionError(cmd)
+
+    def fake_add(src, sudo):
+        added.append(src.get("name") or src["ppa"])
+        if src.get("name") == "llvm-20":
+            candidates.add("clang-20")
+
+    monkeypatch.setattr(bootstrap.subprocess, "run", fake_subprocess_run)
+    monkeypatch.setattr(bootstrap, "run", lambda cmd, **k: ran.append(cmd))
+    monkeypatch.setattr(bootstrap, "add_source", fake_add)
+    monkeypatch.setattr(bootstrap, "source_configured", lambda src: False)
+    monkeypatch.setattr(bootstrap.os, "geteuid", lambda: 0)
+    bootstrap.ensure_system(ctx, system, dry=False)
+    assert added == ["llvm-20"]
+    assert ran[-1] == ["apt-get", "install", "-y", "-q", "clang-20", "g++-14"]
