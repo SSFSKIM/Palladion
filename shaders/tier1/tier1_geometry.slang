@@ -82,7 +82,6 @@ float3 sceneRadiance(DrawRec d, float3 world, float3 nIn, bool front) {
 float4 shade(VSOut i, bool front) {
     DrawRec d = gScene.draws[i.draw];
     float alpha = d.base.a;
-    if ((d.meta.x & kFlagDisplay) != 0) return float4(d.base.rgb * alpha, alpha);
-    return float4(sceneRadiance(d, i.world, i.nrm, front) * alpha, alpha);
+    return float4(d.base.rgb * alpha, alpha);  // K6.d F2 (measurement only): no lighting, a bound on shading's cost
 }
 
