@@ -1,4 +1,4 @@
-"""Golden: Manim CE 0.20.1's pointwise transforms, frame by frame (C3 V5, M4): 
+"""Golden: Manim CE 0.20.1's pointwise transforms, frame by frame (C3 V5, M4):
 `ApplyPointwiseFunction`, `ApplyComplexFunction`, `ApplyMatrix` and
 `ApplyPointwiseFunctionToCenter` (the runner and the golden's fields are `_v5.py`'s, the
 functions `_v5_warps.py`'s).
