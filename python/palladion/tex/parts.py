@@ -148,14 +148,16 @@ class TexSelection(VGroup):
         return self.__dict__["_members"]
 
     def _taken_with(self) -> list:
-        """Taken on its own while lazy, it passes its mark to the glyphs it selects as soon
-        as they exist: at once when its equation is declared (no provider is asked), else
-        when the equation declares. Taken with its equation it passes nothing: the
-        equation's glyphs are all taken, and its query is not evaluated for that (a
-        selection never used may name what the equation does not hold)."""
+        """Resolved, its members. Unresolved, its query is evaluated here only when the
+        timeline took it on its own and its equation's glyphs exist (no provider is
+        asked): it then passes its mark to the glyphs it selects, and when they do not
+        exist yet the equation's declaration passes it. Taken with its equation it passes
+        nothing, since every glyph of the equation is taken; and one that is not taken
+        answers nothing, so a view of the equation never evaluates a selection that was
+        never used (it may name what the equation does not hold)."""
         if not self.__dict__.get("_lazy"):
             return list(self._submobjects)
-        if is_taken(self._equation) or self._equation._glyphs is None:
+        if not is_taken(self) or is_taken(self._equation) or self._equation._glyphs is None:
             return []
         return list(self._submobjects)
 

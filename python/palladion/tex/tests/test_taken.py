@@ -218,3 +218,19 @@ def test_a_selection_never_used_is_not_evaluated_when_its_equation_is_taken(fake
         len(unused)
     with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
         eq[1][0].set_color(RED)
+
+
+def test_a_view_of_an_equation_never_evaluates_a_selection_that_was_not_used(fake) -> None:
+    """The kernel finds a view's family through `_taken_with()`: a saved selection that
+    is unresolved and not itself taken answers nothing there, so its query is left
+    alone whether or not the equation's glyphs are declared."""
+    for declared in (False, True):
+        eq = MathTex("x", "y")
+        unused = eq.select_term("z")
+        if declared:
+            eq.declare_glyphs()
+        s = Scene(fps=30)
+        s.add(eq)
+        s.timeline = Sequential(eq.animate.set_color(RED))
+        s.to_wire()
+        assert not unused.resolved and unused._taken_with() == []

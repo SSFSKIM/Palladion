@@ -123,8 +123,26 @@ class Labelled(MathTex):
         super().__init__(*strings, **kwargs)
         self._label = self.select_tex("y")
 
+    def saved(self):
+        return [self._label]
+
     def highlight(self):
         self._label.set_color(RED)
+        return self
+
+
+class Marked(MathTex):
+    """An equation that keeps its selections in containers of its own."""
+
+    def __init__(self, *strings, **kwargs):
+        super().__init__(*strings, **kwargs)
+        self._marks = {"second": [self.select_tex("y")], "others": (frozenset({self.select_tex("x")}),)}
+
+    def saved(self):
+        return [self._marks["second"][0], *self._marks["others"][0]]
+
+    def highlight(self):
+        self._marks["second"][0].set_color(RED)
         return self
 
 
@@ -143,12 +161,18 @@ def _loaded(eq):
 
 
 @pytest.mark.parametrize("through", [_as_made, _copied, _loaded], ids=["as made", "a copy", "unpickled"])
-def test_a_selection_a_subclass_keeps_is_animated_through_the_view(fake, through) -> None:
+@pytest.mark.parametrize("kind", [Labelled, Marked], ids=["an attribute", "inside a dict, a list and a set"])
+def test_a_selection_a_subclass_keeps_is_animated_through_the_view(fake, kind, through) -> None:
     """A selection saved on the equation is the equation's glyphs under another name: a
     chain method that paints it records on the glyph's view, never on the real glyph. A
-    copy and an equation read back from a pickle keep theirs."""
-    eq = through(Labelled("x", "y"))
-    assert eq._label._equation is eq
+    copy and an equation read back from a pickle keep theirs, in whatever container."""
+    eq = through(kind("x", "y"))
+    own = [sel for sel in eq.saved() if sel._equation is eq]
+    # The kernel's copy leaves the contents of a set shared with the original, so a copy's
+    # set still holds the original's selection; every other one is the equation's own.
+    assert own[0] is eq.saved()[0] and (through is _copied or len(own) == len(eq.saved()))
+    taken = eq._taken_with()
+    assert all(any(sel is t for t in taken) for sel in own)
     pl = play(eq, eq.animate.highlight())
     x, y = eq.declare_glyphs()
     assert tuple(y.get_color()) == pytest.approx(tuple(WHITE))  # the base is the author's, untouched

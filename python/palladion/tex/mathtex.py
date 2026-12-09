@@ -605,11 +605,18 @@ class SingleStringMathTex(Typeset):
         if registry is None or not registry.of(self):
             registry = self.__dict__["_selections"] = _Selections(self)
             # A copy or a loaded equation: the selections that came with it (its parts, and
-            # any it keeps among its own attributes) are its selections from the start.
-            for value in list(self.__dict__.values()):
-                for sel in value if isinstance(value, (list, tuple)) else (value,):
-                    if isinstance(sel, TexSelection) and sel.__dict__.get("_equation") is self:
-                        self._register(sel)
+            # any it keeps among its own attributes, in whatever list, tuple, set or dict)
+            # are its selections from the start.
+            seen: set[int] = set()
+            stack = list(self.__dict__.values())
+            while stack:
+                value = stack.pop()
+                if isinstance(value, TexSelection):
+                    if value.__dict__.get("_equation") is self:
+                        self._register(value)
+                elif isinstance(value, (list, tuple, set, frozenset, dict)) and id(value) not in seen:
+                    seen.add(id(value))
+                    stack.extend(value.values() if isinstance(value, dict) else value)
         return registry
 
     def _register(self, selection) -> None:
