@@ -256,13 +256,12 @@ def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, compiler=No
     (an idiom's), naming the same objects and playing one animation.
 
     `drawn_during` maps a watched name to what draws each of its members while the play
-    runs, where that is another node (a morph's source is drawn by the morph node): a
-    node's key for the whole play, or `{first_frame: key or None, ...}` for a member drawn
-    by different nodes in turn (None: its own). Where another node draws it, the member's
-    points, paint and presence are that node's, and its own node is off screen; before
-    and after the play that node is off. A stand-in draws one member only, and is not a
-    watched member itself. `keys` gives the program's animations named there their `key=`
-    (a group's members, whose nodes a stand-in names)."""
+    runs, where that is another node (a morph's source is drawn by the morph node): that
+    node's key, for the whole play. While the play runs the member's points, paint and
+    presence are that node's, and its own node is off screen; before and after the play
+    that node is off. A stand-in draws one member only, and is not a watched member.
+    `keys` gives the program's animations named there their `key=` (a group's members,
+    whose nodes a stand-in names)."""
     objs = PROGRAMS.run(case["steps"] if steps is None else steps, Namespace(**(extra or {})), Color,
                         lambda step, v: None)
     names = [case["play"]] if isinstance(case["play"], str) else case["play"]
@@ -280,11 +279,12 @@ def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, compiler=No
         units.extend(members)
         drawn = (drawn_during or {}).get(name)
         assert drawn is None or len(drawn) == count, f"{name}: {len(drawn)} nodes draw it during the play, not {count}"
-        stand_ins.extend({0: d} if isinstance(d, str) else d for d in drawn or [None] * count)
+        assert drawn is None or all(isinstance(d, str) for d in drawn), f"{name}: a stand-in is a node's key"
+        stand_ins.extend(drawn or [None] * count)
     for i, u in enumerate(units):
         if u.node.key is None:
             u.node.key = f"watched{i}"
-    keys = [k for s in stand_ins if s is not None for k in s.values() if k is not None]
+    keys = [k for k in stand_ins if k is not None]
     assert len(keys) == len(set(keys)), f"a stand-in draws one member: {keys}"
     assert not set(keys) & {u.node.key for u in units}, f"a stand-in is not a watched member: {keys}"
     scene = Scene(fps=fps)
@@ -303,16 +303,14 @@ def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, compiler=No
         own, stand_in, what = u.node.key, stand_ins[i], f"{case['name']}: member {i}"
         assert ev.visible(own, 0) == present["before"][i], f"{what}: on screen before the play"
         assert ev.visible(own, 1 + frames) == present["after"][i], f"{what}: on screen after the play"
-        for other in (stand_in or {}).values():
-            if other is not None:
-                assert not ev.visible(other, 0), f"{what}: {other} on screen before the play"
-                assert not ev.visible(other, 1 + frames), f"{what}: {other} on screen after the play"
+        if stand_in is not None:
+            assert not ev.visible(stand_in, 0), f"{what}: {stand_in} on screen before the play"
+            assert not ev.visible(stand_in, 1 + frames), f"{what}: {stand_in} on screen after the play"
         stored = case["points"][i]
         expected = decode(stored) if isinstance(stored, dict) else [decode(p) for p in stored]
         for k in range(frames + 1):
             at = f"{what}, frame {k}"
-            key = own if stand_in is None or k == frames else \
-                [v for f, v in sorted(stand_in.items()) if f <= k][-1] or own
+            key = own if stand_in is None or k == frames else stand_in
             if k < frames:
                 assert ev.visible(key, 1 + k) == present["during"][i], f"{at}: on screen"
                 if key != own:

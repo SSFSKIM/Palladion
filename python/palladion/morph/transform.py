@@ -99,10 +99,12 @@ class ReplacementTransform(ManimAnimation):
     Differences from Manim: the target is read where it stands at the morph's end, where
     Manim copies it at the start; the two differ only if the target moves during the
     morph. Something that follows the source (`always_next_to(source)`) does not follow
-    the morph, since the source stays still, off screen: make it follow the target. Where
-    the source's or the target's node opacity is below 1 and the fill or stroke opacity
-    differs too, the drawn opacity is the product of two interpolations, where Manim's
-    is one."""
+    the morph, since the source stays still, off screen; nothing can follow the
+    in-between shape yet. Following the target places it after the replacement only:
+    the target is still and off screen until the morph ends. Where the source's or the
+    target's node opacity is below 1 and the fill or stroke opacity differs too, the drawn
+    opacity is the product of two interpolations, where Manim's is one. Opacity that
+    changes during the morph (a fade of either end beside it) is not supported yet."""
 
     def __init__(self, mobject, target_mobject, *, path_func=None, path_arc: float = 0,
                  path_arc_axis=OUT, path_arc_centers=None, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
@@ -150,6 +152,23 @@ class ReplacementTransform(ManimAnimation):
         new = super()._copy_tree(made)
         new.morph = None  # each place on the timeline owns its morph node
         return new
+
+    def _check(self, compiler) -> None:
+        """After emission (V3's coming kernel asks it): a writer of either end's node
+        opacity that overlaps the morph is refused. The morph reads the source's opacity
+        at its start and the target's at its end, and what a writer beside it leaves in
+        between is not what Manim draws."""
+        writers, before = getattr(compiler, "writers", None), getattr(compiler, "before", None)
+        if writers is None or before is None:  # a kernel without them does not ask this
+            return
+        for role, handle in (("source", self.mobject), ("target", self.target_mobject)):
+            for w in writers(handle.node, "opacity"):
+                if w is self or before(w, self) or before(self, w):
+                    continue
+                raise NotImplementedError(
+                    f"{type(self).__name__} at {self.site[0]}:{self.site[1]}: {type(w).__name__} changes its "
+                    f"{role}'s opacity while it plays; a morph's opacity changing during it is not supported yet. "
+                    "Fade before the morph, or fade the result after it")
 
     def _handles(self) -> list:
         return [*self.mobjects, self.target_mobject, *([self.morph] if self.morph is not None else [])]
