@@ -642,6 +642,20 @@ class Glyph(_Shape):
         return ((cls.UNKNOWN, cls.UNKNOWN) if source_range is None
                 else (int(source_range[0]), int(source_range[1])))
 
+    _STEPPED = ("a Glyph's choice selects an item by an integer, and a {} passes through the values "
+                "between two choices, which draw nothing: set it, or step it with follow() (an "
+                "expression that gives an integer from the clip's start)")
+
+    def tween(self, prop: str, **kw) -> Clip:
+        if prop == "choice":
+            raise ValueError(self._STEPPED.format("tween"))
+        return super().tween(prop, **kw)
+
+    def spring(self, prop: str, **kw) -> Clip:
+        if prop == "choice":
+            raise ValueError(self._STEPPED.format("spring"))
+        return super().spring(prop, **kw)
+
 
 class Tracker(Node):
     """A value tracker (C3 AD6): no geometry, one property `value` (the second
