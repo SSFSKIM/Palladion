@@ -328,3 +328,43 @@ def test_the_unmatched_target_fades_in_as_a_copy_and_the_target_arrives_untouche
     ev = golden.Evaluated(pld_ir, _unmatched_in(rate, on_screen=True), tmp_path, name=f"on-{rate}")
     for k in (0, 1, 15, 31):
         assert ev.visible("c", k) and abs(ev.style("c", k)[7] - 1.0) <= golden.TOL, k
+
+
+def test_an_unmatched_arrow_fades_in_as_one_copy_of_its_family(pld_ir, tmp_path) -> None:
+    """Manim's family of an arrow is its shaft and one tip: the copy of an unmatched arrow
+    has those two members, each drawn while it fades in."""
+    from palladion import Arrow, Square, TransformMatchingShapes, VGroup
+
+    a, b = VGroup(Square()), VGroup(Square(), Arrow())
+    sc = Scene(fps=30)
+    sc.add(a)
+    play = TransformMatchingShapes(a, b, key="t")
+    sc.timeline = Sequential(play, Wait(1 / 30))
+    ev = golden.Evaluated(pld_ir, sc, tmp_path)
+    copy = next(x for x in play._ready()[1] if getattr(x, "_target_copy", False))
+    assert [m.node.key for m in copy.mobject.family_members_with_points()] == ["t.part.0.target.0",
+                                                                              "t.part.0.target.1"]
+    assert ev.visible("t.part.0.target.0", 15) and ev.visible("t.part.0.target.1", 15)
+
+
+def _moved_unmatched(back: bool):
+    """A matching whose unmatched circle was moved right by an earlier play (and back)."""
+    from palladion import RIGHT, Circle, Square, TransformMatchingShapes, VGroup
+
+    a, c = VGroup(Square()), Circle().shift([2.0, 0.0, 0.0])
+    b = VGroup(Square(), c)
+    sc = Scene(fps=30)
+    sc.add(a, c)
+    moves = [c.animate(run_time=1 / 30).shift(RIGHT)]
+    if back:
+        moves.append(c.animate(run_time=1 / 30).shift(-RIGHT))
+    sc.timeline = Sequential(*moves, TransformMatchingShapes(a, b, key="t"), Wait(1 / 30))
+    return sc
+
+
+def test_an_unmatched_target_moved_before_is_refused_and_one_moved_back_builds(pld_ir, tmp_path) -> None:
+    """What is left of the target fades in as a copy made as authored, as the pieces'
+    copies are: a part moved by an earlier play is refused; moved back, it builds."""
+    with pytest.raises(NotImplementedError, match=r"TransformMatchingShapes at .*changes translation of the target"):
+        _moved_unmatched(back=False).to_wire()
+    assert golden.Evaluated(pld_ir, _moved_unmatched(back=True), tmp_path).visible("t.part.0.target.0", 10)

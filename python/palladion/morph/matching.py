@@ -61,7 +61,7 @@ from palladion.rate import linear, smooth
 from palladion.theme.constants import ORIGIN
 from palladion.timeline.animation import _handles_only
 
-from .fade import FadeTransformPieces
+from .fade import FadeTransformPieces, check_copied
 from .family import align, group, tree
 from .morphing import Morphing, child_key
 
@@ -249,8 +249,9 @@ class TransformMatchingShapes(ManimAnimation):
                 toward = _collection(*in_parts) if in_parts else ORIGIN
                 inner.append(FadeOut(_collection(*out_parts), target_position=toward, **self._for(None)))
             if in_parts:  # Manim fades in a copy (`fade_target.copy()`); the clean-up adds the target
-                fade_in = FadeIn(_collection(*[p.copy() for p in in_parts]), **self._for(None))
-                fade_in._target_copy = True
+                tops = _outermost(in_parts)  # a part's family is copied with it, once
+                fade_in = FadeIn(_collection(*[p.copy() for p in tops]), **self._for(None))
+                fade_in._target_copy, fade_in._originals = True, tops
                 inner.append(fade_in)
         for j, a in enumerate(inner):
             a.site = self.site
@@ -329,6 +330,22 @@ class TransformMatchingShapes(ManimAnimation):
         for a in inner:  # the pieces' copies are of their targets as authored
             if isinstance(a, FadeTransformPieces):
                 a._check_as(compiler, self)
+            elif getattr(a, "_target_copy", False):  # so is the copy of what is left of the target
+                check_copied(compiler, self, a._originals)
+
+
+def _outermost(parts: list) -> list:
+    """The parts no other of them holds (a tip is copied with its arrow)."""
+    def family(h):
+        out, stack = [], list(h.submobjects)
+        while stack:
+            x = stack.pop()
+            out.append(x)
+            stack.extend(x.submobjects)
+        return out
+
+    held = {id(x) for p in parts for x in family(p)}
+    return [p for p in parts if id(p) not in held]
 
 
 def _collection(*members):

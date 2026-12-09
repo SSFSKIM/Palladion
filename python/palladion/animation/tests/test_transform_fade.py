@@ -8,7 +8,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from palladion.morph.fade import _family
+from palladion.morph.fade import _draws, _family
 from palladion.tex.matching import _distribute
 
 from . import golden, morph_golden
@@ -33,7 +33,7 @@ def _pieces(a, b) -> list:
     out = []
     for root, own, other in ((a, xs, ys), (b, ys, xs)):  # each family from its root (Manim's get_family)
         aligned = [(root, False), *_family(_distribute([(m, False) for m in own], max(0, len(other) - len(own))))]
-        out += [None if faded else copy.get(id(h), h) for h, faded in aligned if h._has_own_points()]
+        out += [None if faded else copy.get(id(h), h) for h, faded in aligned if _draws(h)]
     return out
 
 
@@ -246,3 +246,30 @@ def test_a_target_off_screen_comes_on_at_the_top_at_the_clean_up(cls_name, pld_i
 def _two(ev, frame: int) -> list:
     """The circle's and the triangle's keys in paint order at `frame`."""
     return [k for k in _drawn(ev, frame) if k in ("b", "o")]
+
+
+def _pieces_of(owned: bool):
+    """`FadeTransformPieces` of a square in a rigid owner (or a VGroup) into a circle in one."""
+    from palladion import Circle, FadeTransformPieces, Square, VGroup
+    from palladion.timeline import Scene, Sequential, Wait
+
+    from .golden import Owned
+
+    s = Square()
+    s.node.key = "s"
+    make = Owned if owned else VGroup
+    a = make(s)
+    scene = Scene(fps=30)
+    scene.add(a)
+    scene.timeline = Sequential(FadeTransformPieces(a, make(Circle()), key="f"), Wait(1 / 30))
+    return scene
+
+
+def test_pieces_of_a_rigid_owner_fade_once_as_a_groups_do(pld_ir, tmp_path) -> None:
+    """A rigid owner's points are its members', which its node only carries: its member
+    fades, not the owner too (which drew the square at 0.25 where Manim draws 0.5). The
+    same play of a VGroup is the control."""
+    owned = golden.Evaluated(pld_ir, _pieces_of(owned=True), tmp_path, name="owned")
+    grouped = golden.Evaluated(pld_ir, _pieces_of(owned=False), tmp_path, name="grouped")
+    for k in (4, 8, 12):
+        assert abs(owned.style("s", k)[7] - grouped.style("s", k)[7]) <= golden.TOL, k

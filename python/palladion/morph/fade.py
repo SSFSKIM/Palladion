@@ -216,10 +216,6 @@ class FadeTransform(ManimAnimation):
     def _check_as(self, compiler, item) -> None:
         """`_check` for the timeline's item `item` that plays this one (itself, or a
         `TransformMatchingShapes` that holds it)."""
-        from palladion.mobject.handle import family_nodes
-
-        from palladion.mobject.membership import _is_root
-
         if _delayed(compiler, item):
             raise NotImplementedError(
                 f"{type(item).__name__} at {item.site[0]}:{item.site[1]} begins after its lagged group does, and "
@@ -227,29 +223,40 @@ class FadeTransform(ManimAnimation):
                 "the target where the target stands, at its own opacity (the state before ghosting), which the "
                 "group's one clip cannot hold before the window. Put it first in the group (no delay), or play it "
                 "after the group in a Sequential")
-        writers, before = compiler.writers, compiler.before
-        nodes = family_nodes([self.target_mobject], type(self).__name__)
-        ids = {id(n) for n in nodes}
-        owners, seen = [], set(ids)
-        for n in nodes:  # the owners the target is drawn inside: their transform places it too
-            p = n.parent
-            while p is not None and not _is_root(p) and id(p) not in seen:
-                seen.add(id(p))
-                owners.append(p)
-                p = p.parent
-        for n, props in [*((n, _MOVED) for n in nodes), *((p, _PLACED) for p in owners)]:
-            for prop in props:
-                for w in writers(n, prop):
-                    if w is item or before(item, w):
-                        continue
-                    held = None if prop == "geometry" else compiler.held(n, prop, at=item)
-                    if held is not None and _same(held, n.base(prop)):
-                        continue
-                    whose = "the target" if id(n) in ids else "an owner the target is drawn inside"
-                    raise NotImplementedError(
-                        f"{type(item).__name__} at {item.site[0]}:{item.site[1]}: {type(w).__name__} changes "
-                        f"{prop} of {whose} before it, and the play fades in a copy of the target as authored: "
-                        "write the change into the target before the timeline, or apply it after the fade")
+        check_copied(compiler, item, [self.target_mobject])
+
+
+def check_copied(compiler, item, targets) -> None:
+    """Refuses a writer of `targets` (or of the owners they are drawn inside) that the
+    tree does not prove to start after `item`, unless the timeline holds the authored value
+    when `item` starts: `item` plays a copy of them made as authored (Manim copies them as
+    they stand when the animation is built)."""
+    from palladion.mobject.handle import family_nodes
+    from palladion.mobject.membership import _is_root
+
+    writers, before = compiler.writers, compiler.before
+    nodes = family_nodes(list(targets), type(item).__name__)
+    ids = {id(n) for n in nodes}
+    owners, seen = [], set(ids)
+    for n in nodes:  # the owners the target is drawn inside: their transform places it too
+        p = n.parent
+        while p is not None and not _is_root(p) and id(p) not in seen:
+            seen.add(id(p))
+            owners.append(p)
+            p = p.parent
+    for n, props in [*((n, _MOVED) for n in nodes), *((p, _PLACED) for p in owners)]:
+        for prop in props:
+            for w in writers(n, prop):
+                if w is item or before(item, w):
+                    continue
+                held = None if prop == "geometry" else compiler.held(n, prop, at=item)
+                if held is not None and _same(held, n.base(prop)):
+                    continue
+                whose = "the target" if id(n) in ids else "an owner the target is drawn inside"
+                raise NotImplementedError(
+                    f"{type(item).__name__} at {item.site[0]}:{item.site[1]}: {type(w).__name__} changes "
+                    f"{prop} of {whose} before it, and the play fades in a copy of the target as authored: "
+                    "write the change into the target before the timeline, or apply it after the fade")
 
 
 def _delayed(compiler, item) -> bool:
@@ -304,15 +311,15 @@ class FadeTransformPieces(FadeTransform):
                              "FadeTransform")
         index = {}  # each side's members with points, faded copies included, in Manim's order
         for side, fam in ((0, fa), (1, fb)):
-            with_points = [k for k, (h, _) in enumerate(fam) if h._has_own_points()]
-            base = 0 if side == 0 else sum(1 for h, _ in fa if h._has_own_points())
+            with_points = [k for k, (h, _) in enumerate(fam) if _draws(h)]
+            base = 0 if side == 0 else sum(1 for h, _ in fa if _draws(h))
             for j, k in enumerate(with_points):
                 index[(side, k)] = base + j
-        self._pieces_count = sum(1 for h, _ in (*fa, *fb) if h._has_own_points())
+        self._pieces_count = sum(1 for h, _ in (*fa, *fb) if _draws(h))
         out = []
         for k, ((ha, ga), (hb, gb)) in enumerate(zip(fa, fb, strict=True)):
             for side, h, faded, onto, forward in ((0, ha, ga, hb, True), (1, hb, gb, ha, False)):
-                if faded or not h._has_own_points():  # a faded copy draws nothing; a group has no points
+                if faded or not _draws(h):  # a faded copy draws nothing; a group has no points
                     continue
                 # a member with points and members: its own points move with its family's box onto
                 # its partner's (Manim's replace of the family), its members then by their own
@@ -330,6 +337,14 @@ class FadeTransformPieces(FadeTransform):
             g.chain.replace(g.onto, dim_to_match=self.dim_to_match, stretch=self.stretch)
             g.fading = [(g.handle.node, g.index)]
         return ghosts, self._count(ghosts)
+
+
+def _draws(h) -> bool:
+    """Whether `h` has points its own node draws (a rigid owner's points are its members',
+    which its node only carries: they are ghosted as the members)."""
+    from palladion.core import Group as CoreGroup
+
+    return bool(h._has_own_points()) and not isinstance(h.node, CoreGroup)
 
 
 def _family(members: list[tuple]) -> list[tuple]:
