@@ -38,6 +38,9 @@ class Stand(Animation):
     def _stands_for(self):
         return self.anim
 
+    def _hold(self, held) -> None:
+        self.anim = held
+
     def _stand_in_rate(self, rate):
         shape = self.rate
         return lambda t: shape(rate(t))
@@ -152,14 +155,44 @@ def test_a_wrapper_inside_a_group_traces_the_rate_it_plays_with() -> None:
     s.to_wire()  # the replaced rate is never played, so never traced
 
 
-def test_a_copy_of_a_wrapper_copies_what_it_holds() -> None:
+class ListStand(Animation):
+    """A wrapper that keeps what it holds as its group's list does: `animations = [held]`."""
+
+    def __init__(self, anim, *, run_time):
+        held = anim.copy()
+        super().__init__(*held.mobjects, run_time=run_time, rate_func=linear)
+        self.animations = [held]
+
+    def _stands_for(self):
+        return self.animations[0]
+
+    def _hold(self, held) -> None:
+        self.animations = [held]
+
+
+class Forgetful(ListStand):
+    _hold = Animation._hold
+
+
+@pytest.mark.parametrize("wrap", [lambda h: Stand(h, run_time=2), lambda h: ListStand(h, run_time=2)],
+                         ids=["attribute", "list"])
+def test_a_copy_of_a_wrapper_copies_what_it_holds(wrap) -> None:
     from palladion.animation import FadeIn
 
     a = subject("a")
-    w = Stand(TL.Succession(TL.Wait(1), FadeIn(a)), run_time=2)
-    s = TL.Scene(fps=30)
-    s.timeline = TL.Sequential(w, w.copy())
-    s.to_wire()
+    for held in (TL.Succession(TL.Wait(1), FadeIn(a)), TL.Succession(TL.Wait(1), TL.Wait(1))):
+        w = wrap(held)
+        c = w.copy()
+        assert c._stands_for() is not w._stands_for()
+        s = TL.Scene(fps=30)
+        s.timeline = TL.Sequential(w, c)
+        s.to_wire()
+
+
+def test_a_wrapper_that_does_not_say_where_it_holds_refuses_a_copy() -> None:
+    w = Forgetful(TL.Succession(TL.Wait(1), TL.Wait(1)), run_time=2)
+    with pytest.raises(NotImplementedError, match="_hold"):
+        w.copy()
 
 
 def test_a_group_of_a_wrapper_suspends_what_the_wrapper_holds_suspends() -> None:

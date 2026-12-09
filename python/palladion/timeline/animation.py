@@ -152,10 +152,8 @@ class Item:
         new = _copy.copy(self)
         made[id(self)] = new
         held = self._stands_for()
-        if held is not None:  # what a wrapper plays is copied with it, wherever it keeps it
-            for k, v in list(new.__dict__.items()):
-                if v is held:
-                    new.__dict__[k] = held._copy_tree(made)
+        if held is not None:  # what a wrapper plays is copied with it, kept where it says (`_hold`)
+            new._hold(held._copy_tree(made))
         return new
 
     @property
@@ -180,9 +178,19 @@ class Item:
         hooks are the stand-in's (this item is asked no hook), and a pin to this item's
         start or end is one to the stand-in's (`played`). Whatever the answer holds the
         scene must reach through this item (`animations`), so the hand-over prepares it;
-        an attribute holding the answer is copied with this item (`copy`). Asked at each
-        compile; None by default."""
+        a copy of this item holds a copy of it (`_hold`). Asked at each compile; None by
+        default."""
         return None
+
+    def _hold(self, held) -> None:
+        """Keeps `held` where this item keeps what it stands for (`_stands_for`): `copy`
+        asks it of the copy, with a copy of the answer, so the copy plays its own. A
+        wrapper overrides it wherever it keeps the answer (`self.anim = held`,
+        `self.animations = [held]`); one that computes the answer from its state keeps
+        nothing (a no-op)."""
+        raise NotImplementedError(f"{type(self).__name__} stands for an item it holds (_stands_for) and does not "
+                                  "say where it keeps it: define _hold(self, held), which copy() asks with a copy "
+                                  "of the held item, or the copy would share the held tree")
 
     def _stand_in_rate(self, rate):
         """The rate function what this item stands for plays with in its place
