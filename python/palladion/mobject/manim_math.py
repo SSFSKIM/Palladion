@@ -244,10 +244,17 @@ def bezier_remap(bezier_tuples, new_number_of_curves: int) -> np.ndarray:
 
 def is_closed(points) -> bool:
     start, end = points[0], points[-1]
-    if np.asarray(points).dtype == object:  # expressions: the same value by the rule below (C3 AD6)
-        from .values import same_value
+    if np.asarray(points).dtype == object:  # expressions: one object, or numbers by the rule below (C3 AD6)
+        from palladion.expr import Expr
 
-        return all(same_value(start[d], end[d], lambda a, b: abs(b - a) <= 1e-8 + 1e-5 * a) for d in range(3))
+        for d in range(3):
+            a, b = start[d], end[d]
+            if isinstance(a, Expr) or isinstance(b, Expr):
+                if a is not b:
+                    return False
+            elif abs(b - a) > 1e-8 + 1e-5 * a:
+                return False
+        return True
     tolerance = 1e-8 + 1e-5 * start
     if abs(end[0] - start[0]) > tolerance[0]:
         return False
@@ -256,7 +263,7 @@ def is_closed(points) -> bool:
     return bool(abs(end[2] - start[2]) <= tolerance[2])
 
 
-def get_smooth_cubic_bezier_handle_points(anchors):
+def get_smooth_cubic_bezier_handle_points(anchors, closed: bool | None = None):
     anchors = np.asarray(anchors)
     n_anchors = anchors.shape[0]
     if n_anchors == 1:
@@ -265,7 +272,7 @@ def get_smooth_cubic_bezier_handle_points(anchors):
     if n_anchors == 2:
         val = interpolate(anchors[0], anchors[1], np.array([[1 / 3], [2 / 3]]))
         return (val[0], val[1])
-    if is_closed(anchors):
+    if closed if closed is not None else is_closed(anchors):  # `closed`: the path's own decision (C3 AD6)
         return _smooth_closed(anchors)
     return _smooth_open(anchors)
 

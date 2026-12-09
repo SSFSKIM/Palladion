@@ -240,60 +240,6 @@ def split_constant(v) -> tuple[Expr | None, float]:
     return v, 0.0
 
 
-# -- comparing values without evaluating them (an expression path's structure, AD6) ----------
-# A value as a polynomial in its leaves: {monomial: coefficient}, a monomial the sorted ids
-# of the non-polynomial subexpressions it multiplies (a read, an input, a sin, ...), the
-# constant term under (). Equal expressions are one object, so a monomial names the same
-# atoms in both values compared. Depth and size are bounded: past them a subexpression is
-# an atom (compared by identity), so a deep or wide expression costs a bounded walk.
-_POLY_DEPTH = 32
-_POLY_TERMS = 32
-
-
-def _poly(v, depth: int = 0) -> dict:
-    v = fold(v)
-    if not isinstance(v, Expr):
-        return {(): float(v)} if v != 0 else {}
-    if depth < _POLY_DEPTH:
-        op, args = v.op, v.args
-        if op in (ExprOp.Add, ExprOp.Sub):
-            a, b = _poly(args[0], depth + 1), _poly(args[1], depth + 1)
-            out = dict(a)
-            for k, c in b.items():
-                out[k] = out.get(k, 0.0) + (c if op == ExprOp.Add else -c)
-            if len(out) <= _POLY_TERMS:
-                return out
-        elif op == ExprOp.Neg:
-            return {k: -c for k, c in _poly(args[0], depth + 1).items()}
-        elif op == ExprOp.Mul:
-            a, b = _poly(args[0], depth + 1), _poly(args[1], depth + 1)
-            if len(a) * len(b) <= _POLY_TERMS:
-                out: dict = {}
-                for ka, ca in a.items():
-                    for kb, cb in b.items():
-                        k = tuple(sorted(ka + kb))
-                        out[k] = out.get(k, 0.0) + ca * cb
-                return out
-        elif op == ExprOp.Div and args[1].op == ExprOp.Const and args[1].value != 0:
-            return {k: c / args[1].value for k, c in _poly(args[0], depth + 1).items()}
-    return {(id(v),): 1.0}
-
-
-def same_value(a, b, numbers_equal) -> bool:
-    """Whether `a` and `b` are one value for a decision made at build (a path's subpath
-    split and close), without evaluating either: the same object, two numbers
-    `numbers_equal(a, b)` accepts, or two polynomials in the same leaves whose
-    coefficients that rule accepts term by term (a constant counts as the term of no
-    leaf). Values equal only at some instants (`R` and `abs(R)`) are never one."""
-    a, b = fold(a), fold(b)
-    if a is b:
-        return True
-    if not isinstance(a, Expr) and not isinstance(b, Expr):
-        return bool(numbers_equal(a, b))
-    pa, pb = _poly(a), _poly(b)
-    return all(numbers_equal(pa.get(k, 0.0), pb.get(k, 0.0)) for k in pa.keys() | pb.keys())
-
-
 class Lin:
     """The value `c + e`: a number plus an expression (or `None`)."""
 
@@ -343,5 +289,5 @@ def lin_sub(a: Lin, b: Lin) -> Lin:
     return Lin.of(a.value() - b.value())
 
 
-__all__ = ["Vector", "pack", "point", "as_point", "fold", "constant", "is_expr", "split_constant", "same_value", "Lin",
-           "lin_reduce", "lin_mid", "lin_sub"]
+__all__ = ["Vector", "pack", "point", "as_point", "fold", "constant", "is_expr", "split_constant", "Lin", "lin_reduce",
+           "lin_mid", "lin_sub"]

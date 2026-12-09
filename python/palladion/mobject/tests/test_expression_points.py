@@ -456,3 +456,56 @@ def test_a_deep_scale_factor_is_formatted_only_on_refusal_and_bounded() -> None:
     with pytest.raises(TypeError, match="expression_points=True") as refused:
         square().scale(e)
     assert len(str(refused.value)) < 1500
+
+
+# -- review round 2 (f0e3ca1f): the joins are carried, never inferred from arithmetic -----------
+
+def test_independently_written_expressions_join_by_identity_only() -> None:
+    # equal coefficients up to Manim's tolerance, yet five units apart at R = 1
+    p = VMobject(expression_points=True).set_points_as_corners(
+        [point([R * 1e6 - 1e6, 0, 0]), UP * 5, point([R * 1e6 - 999995, 0, 0])])
+    assert list(p.node.verbs)[-1] != V.Close and not p.is_closed()
+    # equal by exact algebra, not in f64
+    q = VMobject(expression_points=True).set_points_as_corners(
+        [point([(R + 2.0 ** 54) - 2.0 ** 54, 0, 0]), UP, point([R, 0, 0])])
+    assert list(q.node.verbs)[-1] != V.Close
+
+
+def test_a_shared_doubling_is_compared_in_constant_time() -> None:
+    import time
+
+    v = R
+    for _ in range(24):
+        v = v + v
+    start = time.perf_counter()
+    p = VMobject(expression_points=True).set_points_as_corners([point([v, 0, 0]), UP, point([v * 1.5, 0, 0])])
+    assert time.perf_counter() - start < 1.0 and list(p.node.verbs)[-1] != V.Close
+
+
+def test_a_circle_stays_closed_through_many_expression_scales_and_a_reversal() -> None:
+    c = circle(1.0)
+    for _ in range(40):
+        c.scale(R, about_point=ORIGIN)
+    assert list(c.node.verbs) == [V.MoveTo] + [V.CubicTo] * 8 + [V.Close] and c.is_closed()
+    c.shift(RIGHT).reverse_points()
+    assert list(c.node.verbs) == [V.MoveTo] + [V.CubicTo] * 8 + [V.Close]
+    c.make_smooth()
+    assert list(c.node.verbs)[-1] == V.Close
+
+
+def test_a_refused_layout_edit_leaves_the_node_as_it_was() -> None:
+    p = circle(1.0)
+    Flex(p.node)
+    p.node.scale = (2.0, 1.0, 1.0)
+    before = tuple(p.node.scale), tuple(p.node.points), np.array(p._pts)
+    with pytest.raises(TypeError, match="captured"):
+        p.stretch(ValueTracker(2.0).node.read("value", 0, captured=True), 0, about_point=ORIGIN)
+    assert tuple(p.node.scale) == before[0] and tuple(p.node.points) == before[1]
+    assert np.array_equal(p._pts, before[2])
+
+
+def test_a_captured_operand_is_refused_before_a_zero_coordinate_hides_it() -> None:
+    p = VMobject(expression_points=True).set_points_as_corners([ORIGIN, UP])
+    with pytest.raises(TypeError, match="captured"):
+        p.stretch(ValueTracker(2.0).node.read("value", 0, captured=True), 0, about_point=RIGHT)
+    assert tuple(p.node.translation) == (0.0, 0.0, 0.0)

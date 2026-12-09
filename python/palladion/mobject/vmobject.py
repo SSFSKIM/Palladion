@@ -27,9 +27,13 @@ The node's verbs and 2D points are written from the control points on every edit
 move to each subpath's start, a cubic per curve, and a close where a subpath ends
 where it began, as Cairo is told. The structure is a resource fixed at build, so it is
 decided without evaluating an expression, and without moving a point: two points are
-the same where each component is one expression object (equal expressions are one
-object), or two numbers, or two polynomials in the same leaves, whose numbers
-(coefficients) are equal as Manim considers them (`values.same_value`). Reading `points` gives the array (an object
+the same where each component is two numbers equal as Manim considers them, or one
+expression object (equal expressions are one object). An affine map sends equal points
+to equal points, so on an expression path the joins (a curve continuing the last, a
+subpath closing) decided before an affine edit are carried through it (`_carried`):
+a circle built from numbers and scaled by an expression still closes, though its seam
+now differs by 1e-16 times an expression. An edit that rewrites the points (setting,
+appending) decides anew from the points as they are. Reading `points` gives the array (an object
 `Vector` on an expression path); assigning it is a Manim idiom (`MANIM_IDIOM`, compat/).
 
 **How a class declares itself (Z4).** A shape class subclasses `VMobject`, passes its
@@ -61,7 +65,7 @@ from .handle import Mobject
 from .membership import member_read, owner_of, scene_affine, to_scene
 from .placement import _EXPRESSION_PATH, _stack
 from .vector import VectorFamily
-from .values import Vector, as_point, fold, is_expr, pack, point, same_value, split_constant, static
+from .values import Vector, as_point, fold, is_expr, pack, point, split_constant, static
 
 V = fb.PathVerb
 _NONE3 = (None, None, None)
@@ -79,15 +83,17 @@ def _equal_2d(p0: np.ndarray, p1: np.ndarray, atol: float) -> np.ndarray:
 
 
 def _same(p0, p1, dims: int, atol: float, rtol: float = 1.0e-5) -> bool:
-    """Whether two points are one for the path's structure, decided without evaluating
-    and without moving either: each of the first `dims` components is the same value by
-    `same_value`, numbers (and a polynomial's coefficients) equal as Manim considers
-    them, `|a - b| <= atol + rtol |b|`. So a circle scaled by an expression still ends
-    where it starts (its seam differs by 1e-16 times the radius)."""
-    def close(a: float, b: float) -> bool:
-        return abs(a - b) <= atol + rtol * abs(b)
-
-    return all(same_value(p0[d], p1[d], close) for d in range(dims))
+    """Whether two points are one for the path's structure, decided without evaluating:
+    each of the first `dims` components is two numbers equal as Manim considers them
+    (`|a - b| <= atol + rtol |b|`), or one expression object."""
+    for d in range(dims):
+        a, b = fold(p0[d]), fold(p1[d])
+        if isinstance(a, Expr) or isinstance(b, Expr):
+            if a is not b:
+                return False
+        elif abs(a - b) > atol + rtol * abs(b):
+            return False
+    return True
 
 
 def _objects(p) -> bool:
@@ -118,6 +124,7 @@ class VMobject(VectorFamily, Mobject):
         Mobject.__init__(self, (ExprPath if exprs else Path)([], [], key=key, type_name=type(self).__name__))
         self.expression_points = exprs
         self._pts = np.zeros((0, 3), dtype=object if exprs else float)
+        self._carried: frozenset = frozenset()  # joins carried through affine edits (module docstring)
         fill_opacity = theme.fill_opacity if fill_opacity is None else fill_opacity
         stroke_opacity = theme.stroke_opacity if stroke_opacity is None else stroke_opacity
         stroke_width = theme.stroke_width if stroke_width is None else stroke_width
@@ -232,6 +239,7 @@ class VMobject(VectorFamily, Mobject):
 
         _guard_edit(self)
         value = self._admit(value)
+        self._carried = frozenset()  # new points: their joins are decided from them
         if self._in_layout():
             node = self.node
             c = np.array([split_constant(v)[1] for v in node.translation])
@@ -278,7 +286,8 @@ class VMobject(VectorFamily, Mobject):
             seen.add(id(e))
             for leaf in X.leaves(e):
                 if leaf.op == fb.ExprOp.Read and getattr(leaf.owner, "captured", False):
-                    raise TypeError(f"{type(self).__name__}: a control point reads {leaf.owner!r}, a captured read "
+                    raise TypeError(f"{type(self).__name__}: the path's base state (a control point, or its "
+                                    f"translation) would read {leaf.owner!r}, a captured read "
                                     "(the state at a clip's start). A captured read belongs to a clip's expression "
                                     "(`.animate`, a progress clip); a path's points are base values and take live "
                                     "reads: read the other object through `mob.live`, or without captured=True")
@@ -384,13 +393,15 @@ class VMobject(VectorFamily, Mobject):
     def _structure(self, P: np.ndarray) -> tuple[list, list]:
         """The subpaths Cairo is told, as (start, end) index pairs of whole curves, and
         whether each closes: a curve continues the last where its first point is the
-        last's end, and a subpath closes where it ends at its start (2D, `_same`)."""
+        last's end, and a subpath closes where it ends at its start (2D, `_same`), or
+        where a join carried through an affine edit says so (`P` is the path's own)."""
         tol = self.tolerance_for_point_equality
+        carried = self._carried
         idx = np.arange(4, len(P), 4)
         if P.dtype != object:
             cut = idx[~_equal_2d(P[idx - 1], P[idx], tol)] if idx.size else idx
         else:
-            cut = [i for i in idx if not _same(P[i - 1], P[i], 2, tol)]
+            cut = [i for i in idx if ("seam", int(i)) not in carried and not _same(P[i - 1], P[i], 2, tol)]
         bounds = [0, *[int(i) for i in cut], len(P)]
         spans, closes = [], []
         for i1, i2 in zip(bounds[:-1], bounds[1:], strict=True):
@@ -398,8 +409,25 @@ class VMobject(VectorFamily, Mobject):
                 continue
             spans.append((i1, i1 + 4 * ((i2 - i1) // 4)))
             closes.append(bool(_equal_2d(P[i1:i1 + 1], P[i2 - 1:i2], tol)[0]) if P.dtype != object
-                          else _same(P[i1], P[i2 - 1], 2, tol))
+                          else ("close", i1, i2) in carried or _same(P[i1], P[i2 - 1], 2, tol))
         return spans, closes
+
+    def _joins(self) -> frozenset:
+        """The path's joins as `_structure` decides them now: ("seam", i) where curve i/4
+        continues the last, ("close", i1, i2) where the subpath [i1, i2) closes."""
+        P = self._pts
+        spans, closes = self._structure(P)
+        cuts = {i1 for i1, _ in spans}
+        seams = {("seam", int(i)) for i in range(4, len(P), 4) if i not in cuts}
+        return frozenset(seams | {("close", i1, i2) for (i1, i2), c in zip(spans, closes, strict=True) if c})
+
+    def _map_points(self, new, joins=None) -> None:
+        """Points that are an affine image of the path's own, index for index: on an
+        expression path the joins decided before the map are carried through it (or
+        `joins`, the carried joins re-indexed by the caller)."""
+        carried = (self._joins() if joins is None else joins) if self._expression_path else frozenset()
+        self._points = new
+        self._carried = carried
 
     def _lower(self) -> tuple[np.ndarray, np.ndarray]:
         P = self._pts
@@ -441,7 +469,16 @@ class VMobject(VectorFamily, Mobject):
             self._pts = map_rows(self._pts, linear_of(self.node))
             self.node.rotation, self.node.angle, self.node.scale = (0.0, 0.0, 0.0, 1.0), 0.0, (1.0, 1.0, 1.0)
 
+    def _refuse_captured_operands(self, *values) -> None:
+        """An edit's symbolic operands, refused for a captured read before any arithmetic
+        (a product by a zero coordinate would hide it from the points)."""
+        found = [c for v in values if v is not None for c in np.asarray(v, dtype=object).reshape(-1)
+                 if isinstance(c, Expr)]
+        if found:
+            self._refuse_captured(found)
+
     def _shift_own(self, v) -> None:
+        self._refuse_captured_operands(v)
         if self._in_layout():
             self.node.translation = tuple(add(t, v[i]) for i, t in enumerate(self.node.translation))
             self._lower_to_node()
@@ -449,7 +486,7 @@ class VMobject(VectorFamily, Mobject):
         self._fold()
         if v.dtype != object and self._T == _NONE3:
             if self._pts.dtype == object:
-                self._points = map_rows(self._pts, None, v)
+                self._map_points(map_rows(self._pts, None, v))
             else:
                 self._points = self._points.astype("float")
                 self._points += v
@@ -463,18 +500,24 @@ class VMobject(VectorFamily, Mobject):
             for v in L.reshape(-1):
                 if isinstance(v, Expr):
                     self._refuse_constant(v)
+        self._refuse_captured_operands(L, about)  # refused before anything changes
         if self._in_layout() and L is not None:
-            self._fold_linear()
-            # about the shape's own origin, admitted as any points are (a captured read is refused)
-            self._pts = self._admit(map_rows(self._pts, L)) if objects else func(self._pts.astype(float))
-            self.node.translation = tuple(affine_vector(L, list(self.node.translation), about))
+            node = self.node
+            P = self._pts if _identity(node) else map_rows(self._pts, linear_of(node))
+            # about the shape's own origin; computed whole before anything is written
+            P = map_rows(P, L) if objects else func(P.astype(float))
+            T = tuple(affine_vector(L, list(node.translation), about))
+            carried = self._joins() if objects else frozenset()
+            node.rotation, node.angle, node.scale = (0.0, 0.0, 0.0, 1.0), 0.0, (1.0, 1.0, 1.0)
+            self._pts, self._carried = P, carried
+            node.translation = T
             self._lower_to_node()
             return
         self._fold()
         if objects and L is not None:
             # An expression path: its points by object arithmetic, the about-point and the
             # translation through the translation (whose constant part folds into the points).
-            self._points = map_rows(self._pts, L)
+            self._map_points(map_rows(self._pts, L))
             self._move_translation(affine_vector(L, [0.0 if c is None else c for c in self._T], about))
             return
         if about.dtype != object and self._T == _NONE3:
@@ -507,6 +550,13 @@ class VMobject(VectorFamily, Mobject):
         self._set_points(np.concatenate([self._points] * count))
 
     def _reverse_points(self) -> None:
+        n = len(self._pts)
+        if self._expression_path and n % 4 == 0:  # the joins, index for index reversed
+            joins = frozenset(("seam", n - j[1]) if j[0] == "seam" else ("close", n - j[2], n - j[1])
+                              for j in self._joins())
+            self._map_points(self._points[::-1], joins)
+            self._lower_to_node()
+            return
         self._set_points(self._points[::-1])
 
     def _local_points(self, anchors: bool) -> np.ndarray:
@@ -597,6 +647,9 @@ class VMobject(VectorFamily, Mobject):
         return self._world_point(self._points[-1])
 
     def is_closed(self) -> bool:
+        P = self._pts
+        if self._carried and len(P) % 4 == 0 and ("close", 0, len(P)) in self._joins():
+            return True  # one subpath, closed by a join carried through an affine edit
         return self.consider_points_equals(self._points[0], self._points[-1])
 
     def close_path(self) -> None:
@@ -642,12 +695,15 @@ class VMobject(VectorFamily, Mobject):
 
     def _change_anchor_mode_own(self, mode: str) -> None:
         new = []
-        for subpath in self._subpaths_local():
+        P, joins = self._points, self._joins() if self._carried else frozenset()
+        for i1, i2 in self._subpath_spans():
+            subpath = P[i1:i2]
             anchors = np.append(subpath[::4], subpath[-1:], 0)
             if anchors.dtype == object:
                 anchors = anchors.view(Vector)
-            if mode == "smooth":
-                h1, h2 = mm.get_smooth_cubic_bezier_handle_points(anchors)
+            if mode == "smooth":  # a subpath closed by a carried join is smoothed as closed
+                closed = True if ("close", i1, i1 + 4 * ((i2 - i1) // 4)) in joins else None
+                h1, h2 = mm.get_smooth_cubic_bezier_handle_points(anchors, closed)
             else:
                 a1, a2 = anchors[:-1], anchors[1:]
                 h1 = mm.interpolate(a1, a2, 1.0 / 3)
@@ -656,7 +712,12 @@ class VMobject(VectorFamily, Mobject):
             new_subpath[1::4] = h1
             new_subpath[2::4] = h2
             new.append(new_subpath)
-        self._set_points(np.concatenate(new) if new else np.zeros((0, 3)))
+        out = np.concatenate(new) if new else np.zeros((0, 3))
+        if len(out) == len(P):  # the anchors stay, index for index: so do the joins
+            self._map_points(out)
+            self._lower_to_node()
+        else:
+            self._set_points(out)
 
     def add_subpath(self, points) -> VMobject:
         assert len(points) % 4 == 0
@@ -721,8 +782,20 @@ class VMobject(VectorFamily, Mobject):
         return self._gen_subpaths_from_points(
             points, lambda n: not self.consider_points_equals_2d(points[n - 1], points[n]))
 
+    def _subpath_spans(self) -> list:
+        """Manim's subpaths of the path's own points, as (start, end) index pairs: split
+        where a curve does not start where the last ended (3D), unless a join carried
+        through an affine edit says it does."""
+        P = self._points
+        carried = self._carried
+        split = [n for n in range(4, len(P), 4)
+                 if ("seam", n) not in carried and not self.consider_points_equals(P[n - 1], P[n])]
+        bounds = [0, *split, len(P)]
+        return [(i1, i2) for i1, i2 in zip(bounds[:-1], bounds[1:], strict=True) if i2 - i1 >= 4]
+
     def _subpaths_local(self) -> list:
-        return self.get_subpaths_from_points(self._points)
+        P = self._points
+        return [P[i1:i2] for i1, i2 in self._subpath_spans()]
 
     def get_subpaths(self) -> list:
         return [self._world(s) for s in self._subpaths_local()]
