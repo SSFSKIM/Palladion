@@ -70,6 +70,67 @@ def add(a, b):
     return fold(a + b)
 
 
+def mul(a, b):
+    """`a * b` for numbers and expressions, adding no node for a factor 0 or 1."""
+    a, b = fold(a), fold(b)
+    for x, y in ((a, b), (b, a)):
+        if not is_expr(x):
+            if x == 0:
+                return 0.0
+            if x == 1:
+                return y
+    return fold(a * b)
+
+
+def map_rows(a: np.ndarray, M=None, c=None) -> np.ndarray:
+    """The rows of `a` (points, n×3) mapped by `x -> M x + c` (`M` the identity, `c` zero
+    when not given): numpy's arithmetic when everything is a number; otherwise an object
+    array, component by component with no node for a coefficient 0 or 1, so rows that
+    hold the same values map to the same values (equal expressions are one object)."""
+    numeric = (a.dtype != object and (M is None or np.asarray(M).dtype != object)
+               and (c is None or not any(is_expr(fold(x)) for x in c)))
+    if numeric:
+        out = a if M is None else a @ np.asarray(M, dtype=float).T
+        return out if c is None else out + np.asarray([fold(x) for x in c], dtype=float)
+    out = np.empty(a.shape, dtype=object)
+    for r in range(a.shape[0]):
+        row = [fold(x) for x in a[r]]
+        for i in range(3):
+            if M is None:
+                v = row[i]
+            else:
+                v = 0.0
+                for j in range(3):
+                    v = add(v, mul(M[i, j], row[j]))
+            out[r, i] = v if c is None else add(v, c[i])
+    return out
+
+
+def matmul3(A, B) -> np.ndarray:
+    """`A @ B` for 3×3 matrices: numpy's for numbers; with an expression among them, an
+    object matrix with no node for a coefficient 0 or 1."""
+    A, B = np.asarray(A), np.asarray(B)
+    if A.dtype != object and B.dtype != object:
+        return A @ B
+    out = np.empty((3, 3), dtype=object)
+    for i in range(3):
+        for j in range(3):
+            v = 0.0
+            for k in range(3):
+                v = add(v, mul(A[i, k], B[k, j]))
+            out[i, j] = v
+    return out
+
+
+def add_column(a: np.ndarray, i: int, c: float) -> None:
+    """Adds the number `c` to column `i` of `a` in place (folding, for an object array)."""
+    if a.dtype == object:
+        for r in range(a.shape[0]):
+            a[r, i] = add(a[r, i], c)
+    else:
+        a[:, i] += c
+
+
 def affine_vector(L: np.ndarray, v, about):
     """`L (v - about) + about`, componentwise, where `v` and `about` may hold expressions."""
     d = [add(v[j], -about[j]) for j in range(3)]
@@ -79,7 +140,7 @@ def affine_vector(L: np.ndarray, v, about):
         for j in range(3):
             lij = fold(L[i, j])
             if is_expr(lij) or lij != 0:
-                acc = add(acc, d[j] if not is_expr(lij) and lij == 1 else lij * d[j])
+                acc = add(acc, mul(lij, d[j]))
         out.append(add(acc, about[i]))
     return out
 
@@ -93,29 +154,30 @@ def authored(node, name: str):
 
 
 def linear_of(node) -> np.ndarray:
-    """The node's linear part `R · Rz(angle) · S`, read from its properties now."""
-    R = quaternion_matrix(node.rotation)
-    a = float(node.angle)
+    """The node's linear part `R · Rz(angle) · S`, read from its base properties now
+    (whatever clips the compile has written on them: those are the engine's)."""
+    R = quaternion_matrix(node.base("rotation"))
+    a = float(node.base("angle"))
     c, s = math.cos(a), math.sin(a)
     Rz = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
-    return (R @ Rz) * np.array([float(k) for k in node.scale])
+    return (R @ Rz) * np.array([float(k) for k in node.base("scale")])
 
 
 class Frame:
-    """A node's transform as `x -> M x + t`, read from the node when made: the node's
-    properties are the state (an author may set them directly), so a frame is made
-    for each read or edit and holds nothing between them."""
+    """A node's transform as `x -> M x + t`, read from the node's base properties when
+    made: they are the state (an author may set them directly), so a frame is made for
+    each read or edit and holds nothing between them."""
 
     def __init__(self, node):
         self.node = node
         self.M = linear_of(node)
-        self.t = [fold(c) for c in node.translation]
+        self.t = [fold(c) for c in node.base("translation")]
 
     def map_groups(self, groups):
         """Point groups in the node's coordinates, mapped to its parent's."""
         out = []
         for a, off in groups:
-            mapped = a @ self.M.T
+            mapped = map_rows(a, self.M)
             exprs = []
             for i in range(3):
                 v = self.t[i]
@@ -123,7 +185,8 @@ class Frame:
                     if off[j] is not None and self.M[i, j] != 0:
                         v = add(v, self.M[i, j] * off[j])
                 e, c = split_constant(v)
-                mapped[:, i] += c
+                if c != 0:
+                    add_column(mapped, i, c)
                 exprs.append(e)
             out.append((mapped, tuple(exprs)))
         return out
@@ -165,4 +228,5 @@ def frame_of(handle) -> Frame:
     return Frame(handle.node)
 
 
-__all__ = ["Frame", "frame_of", "authored", "linear_of", "add", "affine_vector", "quaternion_matrix", "matrix_quaternion"]
+__all__ = ["Frame", "frame_of", "authored", "linear_of", "add", "mul", "map_rows", "matmul3", "add_column",
+           "affine_vector", "quaternion_matrix", "matrix_quaternion"]

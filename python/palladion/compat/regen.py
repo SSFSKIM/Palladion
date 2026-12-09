@@ -134,7 +134,7 @@ def generate() -> list[Row]:
             add(name, section, family, cls, counterpart, "kept", "top", "call", k[0], k[1], where)
         else:
             check = "bare" if name == "Mobject" else "raise"
-            add(name, section, family, cls, counterpart, check, "top", "call", "V3",
+            add(name, section, family, cls, O.COUNTERPART.get(name, counterpart), check, "top", "call", "V3",
                 _form(section, family, name, note), where)
     for c in inv["classes"]:  # every other OpenGL class: its Cairo twin's (render.py's rule)
         name = c["name"]

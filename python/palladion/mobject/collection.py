@@ -146,7 +146,7 @@ class CurvesAsSubmobjects(VGroup):
     def __init__(self, vmobject: VMobject):
         super().__init__()
         for tup in vmobject.get_cubic_bezier_tuples():
-            part = VMobject()
+            part = VMobject(expression_points=vmobject._expression_path)  # the source's node class (AD6)
             part._set_points(tup)
             part.match_style(vmobject)
             self.add(part)

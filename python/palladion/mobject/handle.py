@@ -574,6 +574,17 @@ def is_taken(handle) -> bool:
     return handle.__dict__.get("_taken_by") is not None
 
 
+def is_view(handle) -> bool:
+    """Whether `handle` is a view of a handle rather than the handle itself: a `.animate`
+    chain's (the `self` its methods run on, whose edits are recorded), `mob.live`, or
+    `at_start(mob)`. A method that reads differently through a view than on the real
+    handle (a view's reads are expressions of the engine's state, the real one's are its
+    base) asks this; the real handle is the view's `_real`."""
+    from .animate import _View
+
+    return isinstance(handle, _View)
+
+
 def take_with(owner, *handles) -> None:
     """`handles` (made or declared under `owner` after it may have been taken: an
     equation's glyphs, a selection) are taken by whatever took `owner`, with their
@@ -678,4 +689,4 @@ def family_nodes(mobjects, what: str) -> list[Node]:
     return kept[::-1]
 
 
-__all__ = ["Mobject", "family_nodes", "is_taken", "take", "take_with", "settling"]
+__all__ = ["Mobject", "family_nodes", "is_taken", "is_view", "take", "take_with", "settling"]

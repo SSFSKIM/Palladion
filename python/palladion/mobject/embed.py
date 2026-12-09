@@ -18,7 +18,7 @@ from palladion.core import Group, Node
 from palladion.core.nodes import FromCurrent
 from palladion.ir import schema_fb as fb
 
-from .frame import authored, quaternion_matrix
+from .frame import authored, mul, quaternion_matrix
 from .handle import Mobject
 from .owner import Owner
 from .values import fold, is_expr
@@ -81,22 +81,40 @@ def refuse_off_plane(handle) -> None:
         return  # a base given as the clips' current value: theirs to say
     out = _out_of_plane(q)
     tz, sz = fold(t[2]), fold(sc[2])
-    pz = handle._own_depths()
-    deep = bool(np.any(pz))  # a scale scales no depth into points that have none
     if out:
         why = "its node is turned out of the plane"
     elif out is None:
         why = "its node's turn out of the plane varies with an expression"
-    elif is_expr(tz) or (deep and is_expr(sz)):
+    elif is_expr(tz):
         why = "its depth varies with an expression"
     else:
-        z = np.array([tz])
-        if deep:  # a turn about Z alone keeps z, whatever its angle
-            Rzz = 1.0 if any(is_expr(fold(c)) for c in q) else quaternion_matrix(q)[2, 2]
-            z = Rzz * float(sz) * pz + tz
-        if not np.any(np.abs(z) > 1e-9):
-            return
-        why = f"its depth runs from {np.min(z):g} to {np.max(z):g}" if np.ptp(z) > 1e-9 else f"its depth is {z[0]:g}"
+        # A point's depth on the plane is k * pz + tz, k the node's linear part along z (a turn
+        # about Z alone keeps z, whatever its angle; a flip about an axis in the plane negates it).
+        # Where k is 0 the points' depths draw nothing; else each depth is classified as it is
+        # stored, never read: a symbolic one that contributes varies with an expression.
+        # The depths are not collected where k is 0, go to numpy whole as a float array, and are
+        # walked one by one only on an expression path's object array.
+        rzz = 1.0 if any(is_expr(fold(c)) for c in q) else float(quaternion_matrix(q)[2, 2])
+        k = mul(rzz, sz)
+        flattened = not is_expr(k) and k == 0
+        numbers, symbolic = np.zeros(0), False
+        if not flattened:
+            pz = np.asarray(handle._own_depths()).reshape(-1)
+            if pz.dtype == object:
+                depths = [fold(c) for c in pz]
+                symbolic = any(is_expr(c) for c in depths)
+                numbers = np.array([c for c in depths if not is_expr(c)], dtype=float)
+            else:
+                numbers = pz.astype(float, copy=False)
+        if symbolic or (is_expr(k) and np.any(numbers)):
+            why = "its depth varies with an expression"
+        else:
+            # no depth k reaches (flattened, depths all 0, or an expression k over them): the translation's
+            z = np.array([tz]) if flattened or is_expr(k) or not np.any(numbers) else k * numbers + tz
+            if not np.any(np.abs(z) > 1e-9):
+                return
+            why = (f"its depth runs from {np.min(z):g} to {np.max(z):g}" if np.ptp(z) > 1e-9
+                   else f"its depth is {z[0]:g}")
     raise ValueError(f"{handle!r} lies on the in-world plane of {card.type_name} {card.key or ''}".rstrip()
                      + f", and {why} there: a plane draws what it holds flat (each node by its x and y), so that "
                      "depth would not be drawn: put it in an InWorld of its own, placed at that depth, with its "

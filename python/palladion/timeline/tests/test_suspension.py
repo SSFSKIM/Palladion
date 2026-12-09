@@ -144,6 +144,63 @@ def test_an_animation_that_does_not_suspend_updating_writes_no_release() -> None
     assert releases(s, a, P.Translation) == [] and releases(s, a, P.Opacity) == [False]
 
 
+class _Unsuspending(Animation):
+    """Writes its subjects' translation toward `to` and opacity toward 0.5, suspending
+    nothing (as Manim's `MoveAlongPath`, `UpdateFromFunc`)."""
+
+    suspend_mobject_updating = False
+
+    def __init__(self, mob, to, **kwargs):
+        super().__init__(mob, **kwargs)
+        self.to = to
+
+    def changes(self):
+        n = self.mobjects[0].node
+        return [Change(n, "translation", lambda p, cur: tuple(c + p * (t - c) for c, t in zip(cur, self.to))),
+                Change(n, "opacity", lambda p, cur: (cur[0] + p * (0.5 - cur[0]),))]
+
+
+def test_an_animation_that_does_not_suspend_updating_writes_no_clip_on_a_followed_property(pld_ir) -> None:
+    """The design owner's ruling: Manim runs an updater after the animation's frame, so a
+    property that follows an expression keeps following it, during the play and after;
+    a property that follows nothing takes the ordinary held clip."""
+    a, b = pair()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(keyed(_Unsuspending(a, (0.0, -2.0, 0.0)), "u"),
+                               keyed(b.animate(rate_func=linear).shift(C.RIGHT), "b1"))
+    assert releases(s, a, P.Translation) == [] and releases(s, a, P.Opacity) == [False]
+    got = centres(pld_ir, s, a, b, (15, 45, 60), "u", "b1")
+    near(got, {15: (3.5, 1.75), 45: (4.0, 1.75), 60: (4.5, 1.75)})  # above b throughout
+
+
+def test_whether_a_property_follows_is_decided_for_the_whole_property() -> None:
+    """A translation whose x follows an expression and whose y is a number, under an
+    animation that suspends nothing and sets the whole point (Manim's `MoveAlongPath`):
+    no clip is written on any component, so y stays where it was authored too.
+
+    Manim decides by what the updater sets, after the animation's frame: an updater that
+    places the object (`move_to((tracker, 1, 0))`, `next_to`, `always_redraw`) sets every
+    component, so the move is overwritten whole and y stays at 1; one that sets x alone
+    (`set_x(tracker)`) leaves y to the move, which then walks the path in y. (Measured on
+    Manim CE 0.20.1: a dot on `Line((-2, -1, 0), (2, 1, 0))` under `MoveAlongPath`, at
+    half time, is at y = 1 under the first updater and y = 0 under the second.) Both are
+    authored here as the same value, x an expression and y a number, so the one cannot
+    be told from the other; deciding for the whole property equals Manim for the first,
+    the updater that places the object, and the second is a named difference (y held
+    where Manim moves it). Golden `v5_movement` holds the first case under
+    `MoveAlongPath`."""
+    from palladion import mobject as M
+
+    t = M.ValueTracker(-1.0)
+    a = square()
+    a.node.translation = (t.value, 1.0, 0.0)
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Parallel(_Unsuspending(a, (2.0, -1.0, 0.0)), t.animate.set_value(1.5))
+    assert releases(s, a, P.Translation) == []
+
+
 # -- suspension spans planned together ------------------------------------------------------------
 def test_two_animations_of_a_followed_object_in_a_parallel_hold_it_once(pld_ir) -> None:
     a, b = pair()
@@ -195,3 +252,161 @@ def test_a_brief_animation_that_may_take_a_frame_keeps_its_released_clip() -> No
     assert releases(s, a, P.Translation) == [True]
     s.timeline = TL.Sequential(a.animate(run_time=0.01).shift(C.LEFT))
     assert releases(s, a, P.Translation) == []
+
+
+# -- the node's effective suspension, runtime inputs, a path's points ----------------------------
+class SteadyTrim(Animation):
+    """Does not suspend updating, and writes its subject's `trim_end` through the compiler
+    on its own interval (`_write_clips`)."""
+
+    suspend_mobject_updating = False
+
+    def _write_clips(self, compiler, interval) -> None:
+        compiler.tween(self.mobject.node, "trim_end", to=(0.2,), during=interval)
+
+
+class Fade(Animation):
+    def changes(self):
+        return [Change(n, "opacity", lambda p, cur: (p,)) for n in self.subjects()]
+
+
+def _followed_trim():
+    from palladion.mobject import ValueTracker
+
+    a, b = square(), square(at=(2.0, 0.0))
+    t = ValueTracker(0.7)
+    a.node.trim_end = t.value  # follows the tracker
+    return a, b
+
+
+def test_a_member_that_does_not_suspend_writes_where_its_group_suspends_its_node() -> None:
+    a, b = _followed_trim()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.AnimationGroup(SteadyTrim(a), Fade(b))  # the group suspends a over the member's window
+    model = Model(s.to_wire())
+    clips = model.clips(Played(s).order.index(a.node), P.TrimEnd)
+    assert [(c.kind, c.release) for c in clips if c.kind == "tween"] == [("tween", True)]  # its clip, released
+
+
+def test_a_runtime_input_is_an_expression_a_property_follows() -> None:
+    from .test_compile_hooks import Probe
+
+    a = square()
+    s = TL.Scene(fps=30)
+    x = s.core.runtime_input("x", 0.0, min=-2, max=2)
+    a.node.translation = (x, 0.0, 0.0)
+    s.add(a)
+    probe = Probe(a)
+    s.timeline = TL.Sequential(probe, a.animate.shift(C.UP))
+    assert releases(s, a, P.Translation) == [True, True]  # the probe's hold, the shift: then the input again
+    assert probe.answer is True
+
+
+def test_a_warp_of_a_path_whose_points_follow_an_expression_is_released() -> None:
+    from palladion.mobject import ValueTracker, VMobject
+
+    from .test_compile_hooks import Bend
+
+    t = ValueTracker(1.0)
+    a = VMobject(expression_points=True).set_points_as_corners([[0, 0, 0], [t.get_value(), 0, 0], [1, 1, 0]])
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Sequential(Bend(a))
+    assert releases(s, a, P.Geometry) == [True]
+
+
+class SteadyStart(SteadyTrim):
+    def _write_clips(self, compiler, interval) -> None:
+        compiler.tween(self.mobject.node, "trim_start", to=(0.1,), during=interval)
+
+
+def _tween_releases(s, a, prop) -> list:
+    model = Model(s.to_wire())
+    return [c.release for c in model.clips(Played(s).order.index(a.node), prop) if c.kind == "tween"]
+
+
+def test_the_effective_suspension_is_asked_once_per_write_and_twice_is_fine() -> None:
+    a, b = _followed_trim()
+    a.node.trim_start = a.node.trim_end * 0.0  # follows the tracker too
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.AnimationGroup(SteadyTrim(a), SteadyStart(a), Fade(a))
+    assert _tween_releases(s, a, P.TrimEnd) == [True] and _tween_releases(s, a, P.TrimStart) == [True]
+
+
+def test_a_suspender_pinned_elsewhere_may_still_overlap_and_is_refused() -> None:
+    """A pin need not keep the two apart (the solve places it): only the tree's order proves
+    them disjoint, and the clip is refused rather than guessed."""
+    a, b = _followed_trim()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Parallel(SteadyTrim(a), Fade(a).at(5.0))
+    with pytest.raises(NotImplementedError, match="suspends"):
+        s.to_wire()
+
+
+@pytest.mark.parametrize("timeline", [
+    lambda a, b: TL.LaggedStart(SteadyTrim(a), Fade(b)),  # the group suspends a after the member's clip
+    lambda a, b: TL.Parallel(SteadyTrim(a), Fade(a, run_time=2))],  # the sibling outlasts it
+    ids=["lagged member", "longer sibling"])
+def test_a_clip_on_a_followed_property_inside_a_longer_suspension_is_refused(timeline) -> None:
+    a, b = _followed_trim()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = timeline(a, b)
+    with pytest.raises(NotImplementedError, match="suspends"):
+        s.to_wire()
+
+
+@pytest.mark.parametrize("timeline", [
+    lambda a, b: TL.Parallel(SteadyTrim(a), Fade(a)),  # a sibling: not a suspension proved to span it
+    lambda a, b: TL.Parallel(SteadyTrim(a, run_time=2), Fade(a)),  # the writer outlasts the suspender
+    lambda a, b: TL.Parallel(SteadyTrim(a), Fade(a).at(0)),  # one instant, named two ways
+    lambda a, b: TL.Parallel(SteadyTrim(a), TL.Succession(Fade(a, run_time=2), run_time=0.5))],
+    ids=["sibling", "writer outlasts", "pinned at its start", "retimed succession"])
+def test_a_non_suspending_writer_beside_a_suspender_it_may_overlap_is_refused(timeline) -> None:
+    a, b = _followed_trim()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = timeline(a, b)
+    with pytest.raises(NotImplementedError, match="suspends"):
+        s.to_wire()
+
+
+def test_a_non_suspending_writer_disjoint_from_every_suspender_writes_nothing() -> None:
+    a, b = _followed_trim()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(Fade(a), SteadyTrim(a), Fade(a))
+    assert _tween_releases(s, a, P.TrimEnd) == []
+
+
+def test_suspenders_are_found_by_node_not_by_scanning_every_leaf(monkeypatch) -> None:
+    from palladion.timeline import compile as Cm
+
+    calls = [0]
+    for name in ("_holds", "_before"):
+        orig = getattr(Cm.Compiler, name)
+
+        def counted(self, a, b, orig=orig):
+            calls[0] += 1
+            return orig(self, a, b)
+
+        monkeypatch.setattr(Cm.Compiler, name, counted)
+
+    def work(n: int) -> int:
+        from palladion.mobject import ValueTracker
+
+        a = square()
+        t = ValueTracker(0.5)
+        a.node.opacity = t.value  # follows the tracker
+        s = TL.Scene(fps=30)
+        s.add(a)
+        s.timeline = TL.Sequential(*[Fade(a, run_time=1 / 30) for _ in range(n)])
+        calls[0] = 0
+        s.to_wire()
+        return calls[0]
+
+    small, large = work(100), work(400)
+    assert large <= 5 * small  # linear in the fades, not quadratic

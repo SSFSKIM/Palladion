@@ -61,6 +61,24 @@ def owner_of(handle):
     return None if p is None else getattr(p, _OWNER, None)
 
 
+def placed_by_layout(handle) -> bool:
+    """Whether a layout container (`LayoutOwner`) in the chain of owners above `handle`
+    sets its place in the scene: the slot is solved at build, so where the handle is
+    drawn is not a function of node properties Python holds (a check that reads its
+    transforms, or snapshots its points, cannot know it). A collection, which has no node
+    of its own, is placed by layout when any of its members is."""
+    from .owner import LayoutOwner
+
+    if handle.node is None:
+        return any(placed_by_layout(m) for m in handle._submobjects)
+    h = handle
+    while (o := owner_of(h)) is not None:
+        if isinstance(o, LayoutOwner):
+            return True
+        h = o
+    return False
+
+
 def member_read(handle) -> None:
     """Asks each owner up the chain above `handle` whether its member may be read now
     (`Owner._member_read`), before the member's own geometry is evaluated."""
@@ -554,5 +572,5 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
     return keep
 
 
-__all__ = ["settle", "members_now", "reachable", "held", "last_held", "add_as_drawn", "drawn_through", "register_owner", "owner_of", "member_read", "to_scene", "scene_affine",
+__all__ = ["settle", "members_now", "reachable", "held", "last_held", "add_as_drawn", "drawn_through", "register_owner", "owner_of", "placed_by_layout", "member_read", "to_scene", "scene_affine",
            "scene_linear", "link", "follow"]
