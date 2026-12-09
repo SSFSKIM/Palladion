@@ -197,6 +197,40 @@ requirements and never relaxes a plan.
    lock file is unlinked on exit and the next two writers lock different files):
    `lockf -k -t 300 "$(git rev-parse --path-format=absolute --git-common-dir)/palladion-land.lock" <command>`.
 
+## The L4 on demand
+
+- The L4 is rented by the hour, so it pauses itself when nothing of ours needs it and comes back
+  when something does. `ssh palladion-l4` (so `tools/on l4`, the gate and its artifact fetches)
+  finds it running, or waits while it resumes: a delay of minutes, never a failure the pause caused.
+  A resumed machine is checked before anyone reaches it. A different GPU, driver, Vulkan version or
+  disk, or a lost blob or compiler cache, is refused with the difference named, until
+  `tools/l4 accept --reason R` takes it as the new baseline. Checkouts and dependency installs come and
+  go with sessions' work: one missing since the pause is logged, not refused.
+- "In use" is decided on the machine by its idle agent (`tools/l4agent/l4agent.py`). It counts:
+  - a logged-in ssh session;
+  - the measurement lock (`~/locks/measure`) while held;
+  - an unexpired hold. A gate run with jobs there keeps one (`gate run <id>`) from before its
+    first sync to its end; a run killed outright leaves it to lapse within 25 minutes;
+  - GPU utilisation;
+  - a detached process of ours that is using CPU.
+  It pauses after 20 idle minutes (the machine-local config sets the figure).
+- Keep it up deliberately with a hold: `tools/l4 hold --for 2h --reason "<why>"` (or
+  `--until 2026-12-08T18:00Z`). A hold expires on its own and reaches at most 12 hours ahead.
+  `tools/l4 release <id>` ends it early. `tools/l4 status` shows what keeps it up, the holds, and
+  any failed pause. `tools/l4 pause` lets it pause as soon as nothing is in use.
+- A resume may land on other hardware, so a timing comparison never spans one:
+  - `tools/l4 token` prints the uptime token (the kernel's boot id).
+  - A timed run records the token beside its figures.
+  - A before-and-after pair is valid only when both halves carry the same token.
+- A host-key error for `palladion-l4` is never overridden (no `ssh-keygen -R`, no
+  `StrictHostKeyChecking=no`): a paused machine's address passes to other customers, so the error may
+  mean the alias points at a stranger's machine. Tell the C1 session instead.
+- A resume is a real boot (seen 2026-12-09: new boot id, `/run` cleared, new address, new host keys).
+- The client probes port 22 with a bare TCP connection before each ssh, so the L4's sshd and
+  fail2ban must not count a connection that closes before authentication as a failed login.
+  fail2ban's `normal` mode does not; its `aggressive` and `ddos` modes, and sshd's
+  `PerSourcePenalties` (OpenSSH 9.8 and later), would ban the client.
+
 ## Public repository
 
 - No session approves a fork's workflow run. A fork controls its own copy of the
