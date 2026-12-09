@@ -37,6 +37,7 @@ from .manifest import (
     sha256_id,
     submission_hash,
     validate_manifest,
+    validate_requests,
     write_manifest,
 )
 
@@ -89,6 +90,7 @@ __all__ = [
     "validate_header",
     "validate_import",
     "validate_manifest",
+    "validate_requests",
     "validate_tex",
     "write_manifest",
     "write_tex",
