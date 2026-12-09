@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <map>
 
 namespace palladion::daemon::jobs::layout {
@@ -12,13 +13,20 @@ namespace S = palladion::schema;
 
 namespace {
 
-// A factor with no unit (flex-grow, flex-shrink, fr): fixed-point, since the library reads a
-// letter after the digits as a unit, so an exponent would not parse.
-std::string factor(double v) {
-  if (v == 0) return "0";
-  char buf[64];
-  std::snprintf(buf, sizeof buf, "%.9f", v);
-  return buf;
+// `v` fixed-point with `places` decimals, and with as many more as keep a nonzero value nonzero
+// where those would print it as zero.
+std::string decimal(double v, int places) {
+  auto print = [&](int n) {
+    const int size = std::snprintf(nullptr, 0, "%.*f", n, v);
+    std::string out(std::size_t(size) + 1, '\0');
+    std::snprintf(out.data(), out.size(), "%.*f", n, v);
+    out.pop_back();
+    return out;
+  };
+  std::string out = print(places);
+  if (v != 0 && std::isfinite(v) && out.find_first_of("123456789") == std::string::npos)
+    out = print(places + int(std::ceil(-std::log10(std::abs(v)))) + 1);
+  return out;
 }
 
 const char* flex_align(S::FlexAlign a) {
@@ -63,18 +71,52 @@ const char* justify_css(S::FlexJustify j) {
   }
 }
 
-std::string tracks_css(const flatbuffers::Vector<flatbuffers::Offset<S::GridTrack>>& tracks, double k) {
+// What composes one node's declarations: its lengths are multiplied by `k`, and a number the
+// library cannot carry is recorded as a fault (its text is then never sent).
+struct Out {
+  double k;
+  Faults& faults;
+  std::string length(const char* member, double scaled) {
+    if (const std::optional<std::string> why = uncarried(scaled)) {
+      faults.push_back({member, *why});
+      return "0em";
+    }
+    return em(scaled, k);
+  }
+  std::string number(const char* member, double v) {
+    if (const std::optional<std::string> why = uncarried(v)) {
+      faults.push_back({member, *why});
+      return "0";
+    }
+    return factor(v);
+  }
+  bool count(const char* member, std::size_t n, const char* what) {
+    if (n <= kMaxTracks) return true;
+    faults.push_back({member, std::to_string(n) + " " + what + ", beyond the " + std::to_string(kMaxTracks) +
+                                  " tracks the layout holds on an axis"});
+    return false;
+  }
+};
+
+std::string tracks_css(const flatbuffers::Vector<flatbuffers::Offset<S::GridTrack>>& tracks, const char* member,
+                       Out& out) {
   std::string s;
   for (const S::GridTrack* t : tracks) {
     if (!s.empty()) s += ' ';
     switch (t->sizing()) {
-      case S::TrackSizing::Fixed: s += em(t->value() * k, k); break;
-      case S::TrackSizing::Fraction: s += factor(t->value()) + "fr"; break;
+      case S::TrackSizing::Fixed: s += out.length(member, t->value() * out.k); break;
+      case S::TrackSizing::Fraction: s += out.number(member, t->value()) + "fr"; break;
       case S::TrackSizing::MinContent: s += "min-content"; break;
       case S::TrackSizing::MaxContent: s += "max-content"; break;
       default: s += "auto";
     }
   }
+  return s;
+}
+
+std::string autos(std::uint32_t n) {
+  std::string s;
+  for (std::uint32_t i = 0; i < n; ++i) s += i ? " auto" : "auto";
   return s;
 }
 
@@ -118,65 +160,102 @@ std::string areas_css(std::span<const std::string> rows) {
 
 std::string em(double v, double k) {
   const int places = k < 1 ? 9 + int(std::ceil(-std::log10(k))) : 9;
-  char buf[64];
-  std::snprintf(buf, sizeof buf, "%.*fem", places, v);
-  return buf;
+  return decimal(v, places) + "em";
 }
 
-std::string container_css(const Container& c, const Values& v, double k) {
+std::string factor(double v) { return v == 0 ? "0" : decimal(v, 9); }
+
+std::optional<std::string> uncarried(double v) {
+  char text[32];
+  std::snprintf(text, sizeof text, "%g", v);
+  if (!(std::abs(v) <= double(std::numeric_limits<float>::max())))
+    return std::string(text) + " in the request, which is not finite in the layout's single precision";
+  if (v != 0 && float(v) == 0)
+    return std::string(text) + " in the request, which rounds to zero in the layout's single precision";
+  return std::nullopt;
+}
+
+std::string container_css(const Container& c, const Values& v, double k, Faults& faults) {
+  Out out{k, faults};
   std::string s;
   if (c.grid) {
-    std::string cols, rows;
-    if (c.column_tracks && c.column_tracks->size())
-      cols = tracks_css(*c.column_tracks, k);
-    else
-      for (std::uint32_t i = 0; i < c.columns; ++i) cols += i ? " auto" : "auto";
-    s = "display: grid; grid-template-columns: " + cols + "; column-gap: " + em(v(c.a) * k, k) +
-        "; row-gap: " + em(v(c.b) * k, k);
-    if (c.row_tracks && c.row_tracks->size()) {
-      s += "; grid-template-rows: " + tracks_css(*c.row_tracks, k);
-    } else if (c.rows) {
-      for (std::uint32_t i = 0; i < c.rows; ++i) rows += i ? " auto" : "auto";
-      s += "; grid-template-rows: " + rows;
+    std::string cols;
+    if (c.column_tracks && c.column_tracks->size()) {
+      if (out.count("GridContainer.column_tracks", c.column_tracks->size(), "tracks"))
+        cols = tracks_css(*c.column_tracks, "GridContainer.column_tracks", out);
+    } else if (out.count("GridContainer.columns", c.columns, "tracks")) {
+      cols = autos(c.columns);
     }
-    if (!c.areas.empty()) s += "; grid-template-areas: " + areas_css(c.areas);
+    s = "display: grid; grid-template-columns: " + cols +
+        "; column-gap: " + out.length("GridContainer.column_gap", v(c.a) * k) +
+        "; row-gap: " + out.length("GridContainer.row_gap", v(c.b) * k);
+    if (c.row_tracks && c.row_tracks->size()) {
+      if (out.count("GridContainer.row_tracks", c.row_tracks->size(), "tracks"))
+        s += "; grid-template-rows: " + tracks_css(*c.row_tracks, "GridContainer.row_tracks", out);
+    } else if (c.rows && out.count("GridContainer.rows", c.rows, "tracks")) {
+      s += "; grid-template-rows: " + autos(c.rows);
+    }
+    if (!c.areas.empty() && out.count("GridContainer.areas", c.areas.size(), "rows") &&
+        out.count("GridContainer.areas", cells_of(c.areas.front())->size(), "columns"))
+      s += "; grid-template-areas: " + areas_css(c.areas);
     if (c.align != S::FlexAlign::Start) s += std::string("; align-items: ") + grid_align(c.align);
     if (c.justify_items != S::FlexAlign::Start) s += std::string("; justify-items: ") + grid_align(c.justify_items);
-    if (c.padding.present) s += "; padding: " + em(v(c.padding) * k, k);
+    if (c.padding.present) s += "; padding: " + out.length("GridContainer.padding", v(c.padding) * k);
+    if (c.width.present) s += "; width: " + out.length("GridContainer.width", v(c.width) * k);
+    if (c.height.present) s += "; height: " + out.length("GridContainer.height", v(c.height) * k);
   } else {
     s = std::string("display: flex; flex-direction: ") + (c.direction == S::FlexDirection::Column ? "column" : "row") +
         "; flex-wrap: " + (c.wrap ? "wrap" : "nowrap") + "; align-items: " + flex_align(c.align) +
-        "; justify-content: " + justify_css(c.justify) + "; gap: " + em(v(c.a) * k, k) +
-        "; padding: " + em(v(c.b) * k, k);
+        "; justify-content: " + justify_css(c.justify) + "; gap: " + out.length("FlexContainer.gap", v(c.a) * k) +
+        "; padding: " + out.length("FlexContainer.padding", v(c.b) * k);
+    if (c.width.present) s += "; width: " + out.length("FlexContainer.width", v(c.width) * k);
+    if (c.height.present) s += "; height: " + out.length("FlexContainer.height", v(c.height) * k);
   }
-  if (c.width.present) s += "; width: " + em(v(c.width) * k, k);
-  if (c.height.present) s += "; height: " + em(v(c.height) * k, k);
   return s;
 }
 
 std::string item_css(const Member& m, bool grid, const std::optional<std::array<double, 2>>& size, const Values& v,
-                     double k) {
+                     double k, Faults& faults) {
+  Out out{k, faults};
   std::string s;
   if (size)
-    s = "width: " + em(m.width.present ? v(m.width) * k : (*size)[0], k) +
-        "; height: " + em(m.height.present ? v(m.height) * k : (*size)[1], k) + "; ";
-  s += "flex-shrink: " + factor(m.shrink);
+    s = "width: " +
+        (m.width.present ? out.length("LayoutItem.width", v(m.width) * k) : out.length("measured width", (*size)[0])) +
+        "; height: " +
+        (m.height.present ? out.length("LayoutItem.height", v(m.height) * k)
+                          : out.length("measured height", (*size)[1])) +
+        "; ";
+  s += "flex-shrink: " + out.number("LayoutItem.shrink", m.shrink);
   if (!grid) {
-    if (m.grow != 0) s += "; flex-grow: " + factor(m.grow);
-    if (m.basis.present) s += "; flex-basis: " + em(v(m.basis) * k, k);
+    if (m.grow != 0) s += "; flex-grow: " + out.number("LayoutItem.grow", m.grow);
+    if (m.basis.present) s += "; flex-basis: " + out.length("LayoutItem.basis", v(m.basis) * k);
   }
   if (m.align_self != S::ItemAlign::Auto) s += std::string("; align-self: ") + self_align(m.align_self, grid);
   if (grid) {
     if (m.justify_self != S::ItemAlign::Auto) s += std::string("; justify-self: ") + self_align(m.justify_self, true);
-    if (!m.area.empty()) {
-      s += "; grid-area: " + m.area;  // checked against the grid's areas
+    if (m.area) {
+      // By the lines of its checked rectangle, never by its name, which CSS could read as a keyword.
+      s += "; grid-row: " + std::to_string(m.area->r0 + 1) + " / " + std::to_string(m.area->r1 + 2) +
+           "; grid-column: " + std::to_string(m.area->c0 + 1) + " / " + std::to_string(m.area->c1 + 2);
     } else {
-      auto line = [](std::uint32_t start, std::uint32_t span) -> std::string {
+      // A start line with its span reaches track start + span - 1; a span alone, its span.
+      auto line = [&](const char* start_member, const char* span_member, std::uint32_t start,
+                      std::uint32_t span) -> std::string {
+        const std::uint64_t reach = start > 0 ? std::uint64_t(start) + span - 1 : span;
+        if (reach > kMaxTracks) {
+          faults.push_back({start > 0 ? start_member : span_member,
+                            "reaches track " + std::to_string(reach) + ", beyond the " + std::to_string(kMaxTracks) +
+                                " tracks the layout holds on an axis"});
+          return "";
+        }
         if (start > 0) return std::to_string(start) + " / span " + std::to_string(span);
         return span > 1 ? "span " + std::to_string(span) : "";
       };
-      if (const std::string l = line(m.column, m.column_span); !l.empty()) s += "; grid-column: " + l;
-      if (const std::string l = line(m.row, m.row_span); !l.empty()) s += "; grid-row: " + l;
+      if (const std::string l = line("LayoutItem.column", "LayoutItem.column_span", m.column, m.column_span);
+          !l.empty())
+        s += "; grid-column: " + l;
+      if (const std::string l = line("LayoutItem.row", "LayoutItem.row_span", m.row, m.row_span); !l.empty())
+        s += "; grid-row: " + l;
     }
   }
   return s;
@@ -222,12 +301,20 @@ std::optional<std::string> check_areas(std::span<const std::string> rows) {
   return std::nullopt;
 }
 
-bool has_area(std::span<const std::string> rows, std::string_view name) {
-  for (const std::string& row : rows) {
-    const auto cells = cells_of(row);
-    if (cells && std::find(cells->begin(), cells->end(), name) != cells->end()) return true;
+std::optional<Area> area_of(std::span<const std::string> rows, std::string_view name) {
+  std::optional<Area> found;
+  if (name.empty()) return found;
+  for (std::uint32_t r = 0; r < rows.size(); ++r) {
+    const auto cells = cells_of(rows[r]);
+    if (!cells) continue;
+    for (std::uint32_t c = 0; c < cells->size(); ++c) {
+      if ((*cells)[c] != name) continue;
+      if (!found) found = Area{r, r, c, c};
+      found->r0 = std::min(found->r0, r), found->r1 = std::max(found->r1, r);
+      found->c0 = std::min(found->c0, c), found->c1 = std::max(found->c1, c);
+    }
   }
-  return false;
+  return found;
 }
 
 }  // namespace palladion::daemon::jobs::layout

@@ -410,6 +410,11 @@ TEST(LayoutMembers, NestedContainersWithSizes) {
   expect_box(*l, beside, {0, -0.5, 2, 1.5});
   expect_box(*l, inner, {-4, -1.5, 2, 1.5});
   expect_box(*l, in_grid, {-1.25, -0.5, -0.25, 0.5});
+  // The scaled grid's first baseline is its square's bottom edge (a box without a baseline): 0.5
+  // below its own origin, so 1 below it in the row, where the grid's box is written. Converted
+  // with the grid's own scale in place of its parent's it would be 0.25 above.
+  EXPECT_NEAR(l->of(inner)[0]->baseline(), -1, kTol);
+  EXPECT_NEAR(l->of(in_grid)[0]->baseline(), -0.5, kTol);
   expect_box(*l, next, {2, -0.5, 4, 1.5});
 }
 
@@ -436,8 +441,17 @@ TEST(LayoutMembers, AnItemsSizeIsTheBoxItIsGiven) {
 TEST(LayoutMembers, CssAreaRowsAreAccepted) {
   const std::vector<std::string> rows{"title title", "eq note", "eq  caption"};
   EXPECT_EQ(lc::check_areas(rows), std::nullopt);
-  EXPECT_TRUE(lc::has_area(rows, "caption"));
-  EXPECT_FALSE(lc::has_area(rows, "foot"));
+  const std::optional<lc::Area> caption = lc::area_of(rows, "caption");
+  ASSERT_TRUE(caption);
+  EXPECT_EQ(caption->r0, 2u);
+  EXPECT_EQ(caption->r1, 2u);
+  EXPECT_EQ(caption->c0, 1u);
+  EXPECT_EQ(caption->c1, 1u);
+  const std::optional<lc::Area> eq = lc::area_of(rows, "eq");
+  ASSERT_TRUE(eq);
+  EXPECT_EQ(eq->r0, 1u);
+  EXPECT_EQ(eq->r1, 2u);
+  EXPECT_FALSE(lc::area_of(rows, "foot"));
   EXPECT_EQ(lc::check_areas(std::vector<std::string>{"a . b", "a ... b"}), std::nullopt);
 }
 
@@ -602,6 +616,298 @@ TEST(LayoutMembers, GrowInARowWithAWidth) {
   expect_box(*l, a, {-5, -1, 0, 1});
   expect_box(*l, b, {0, -1, 5, 1});
   expect_origin(*l, a, -4, 0);
+}
+
+}  // namespace
+
+namespace {
+
+// Fix round 1 (the task review).
+
+// An item's area is placed by the lines of its checked rectangle, never by its name: an area
+// named `auto` or `span` (or any CSS keyword) is an ordinary name in grid-template-areas, but
+// `grid-area: auto` is CSS's keyword. Areas "auto span" / "auto ." over two fixed columns and rows
+// of 2: `auto` is column 1 down both rows, `span` the top of column 2. Each 1 by 1 square sits at
+// the start of its area: auto at [-2, -1] x [1, 2] (the grid is 4 by 4, centred), span at
+// [0, 1] x [1, 2]; a third square placed automatically takes the free cell, [0, 1] x [-1, 0].
+TEST(LayoutMembers, AnAreaNamedLikeAKeywordIsPlacedByItsLines) {
+  et::Package p;
+  const std::uint32_t g = jt::grid(p, 0, 0, 0, et::constant({0}), et::constant({0}));
+  S::GridContainerT& gc = grid_of(p, g);
+  for (int i = 0; i < 2; ++i) {
+    track(gc.column_tracks, S::TrackSizing::Fixed, 2);
+    track(gc.row_tracks, S::TrackSizing::Fixed, 2);
+  }
+  gc.areas = {"auto span", "auto ."};
+  const std::uint32_t a = p.path(g, rect(1, 1)), b = p.path(g, rect(1, 1)), c = p.path(g, rect(1, 1));
+  item(p, a).area = "auto";
+  item(p, b).area = "span";
+  p.t().root = p.seq({p.frames(1)});
+  auto l = built(p);
+  ASSERT_TRUE(l);
+  expect_box(*l, a, {-2, 1, -1, 2});
+  expect_box(*l, b, {0, 1, 1, 2});
+  expect_box(*l, c, {0, -1, 1, 0});
+}
+
+// A member is read only where a declaration reads it, so it is swept, checked and counted in key
+// poses only there. A grid item's basis is unread (flex-basis is a flex item's): one that changes
+// over time makes no pose (one tree, one box per node), and a negative one builds. An item out of
+// the flow is in no tree as an item: a negative width on it builds.
+TEST(LayoutMembers, AnUnreadMemberIsNotSweptCheckedOrCounted) {
+  et::Package p(10);
+  const ev::E t = p.b.time();
+  const std::uint32_t g = jt::grid(p, 0, 2, 0, et::constant({0}), et::constant({0}));
+  const std::uint32_t a = p.path(g, rect(1, 1)), b = p.path(g, rect(1, 1));
+  const ev::E grows = 1.0 + ev::floor(2.0 * t);
+  item(p, a).basis = et::expr({grows.id});
+  item(p, b).basis = et::constant({-3});
+  const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
+  const std::uint32_t c = p.path(row, rect(1, 1)), out = p.path(row, rect(1, 1));
+  item(p, out).in_flow = false;
+  item(p, out).width = et::constant({-2});
+  p.t().root = p.seq({p.frames(14)});
+  ir::Diagnostics d;
+  const std::uint64_t trees = jobs::layout_trees();
+  auto l = jt::build(p, d);
+  ASSERT_TRUE(l) << et::messages(d);
+  EXPECT_EQ(jobs::layout_trees(), trees + 2);
+  EXPECT_EQ(l->of(a).size(), 1u);
+  EXPECT_EQ(l->of(b).size(), 1u);
+  EXPECT_EQ(l->of(c).size(), 1u);
+  EXPECT_TRUE(l->of(out).empty());
+}
+
+// A number the request cannot carry is refused, naming the node and the member, before the
+// library is called; the library would otherwise change it without a word (taffy reads lengths
+// in single precision, lines and spans within its 10000 tracks an axis, areas likewise).
+std::string refusal(et::Package& p) {
+  p.t().root = p.seq({p.frames(1)});
+  ir::Diagnostics d;
+  const std::uint64_t trees = jobs::layout_trees();
+  EXPECT_FALSE(jt::build(p, d));
+  EXPECT_EQ(jobs::layout_trees(), trees) << "refused before the request";
+  EXPECT_TRUE(d.contains("LAYOUT_UNSUPPORTED")) << et::messages(d);
+  return et::messages(d);
+}
+
+TEST(LayoutMembers, ALengthBeyondSinglePrecisionIsRefused) {
+  et::Package p;
+  const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
+  const std::uint32_t a = p.path(row, rect(1, 1));
+  item(p, a).width = et::constant({1e39});
+  const std::string m = refusal(p);
+  EXPECT_NE(m.find("Path (node " + std::to_string(a) + "): its LayoutItem.width"), std::string::npos) << m;
+  EXPECT_NE(m.find("single precision"), std::string::npos) << m;
+}
+
+TEST(LayoutMembers, ALengthThatRoundsToZeroIsRefused) {
+  et::Package p;
+  const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
+  const std::uint32_t a = p.path(row, rect(1, 1));
+  item(p, a).basis = et::constant({1e-50});
+  const std::string m = refusal(p);
+  EXPECT_NE(m.find("Path (node " + std::to_string(a) + "): its LayoutItem.basis"), std::string::npos) << m;
+  EXPECT_NE(m.find("rounds to zero"), std::string::npos) << m;
+}
+
+// After the nested scale: a gap of 1e36 is carried at scale 1, and not in a row scaled 2^10.
+TEST(LayoutMembers, ALengthIsCheckedAfterTheNestedScale) {
+  et::Package p;
+  const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
+  const std::uint32_t inner = jt::flex(p, row, et::constant({1e36}));
+  p.base(inner, S::PropertyId::Scale, et::constant({1024, 1024, 1024}));
+  p.path(inner, rect(1, 1));
+  const std::string m = refusal(p);
+  EXPECT_NE(m.find("Flex (node " + std::to_string(inner) + "): its FlexContainer.gap"), std::string::npos) << m;
+}
+
+TEST(LayoutMembers, AFactorBeyondSinglePrecisionIsRefused) {
+  et::Package p;
+  const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
+  const std::uint32_t a = p.path(row, rect(1, 1));
+  item(p, a).grow = 1e39;
+  const std::string m = refusal(p);
+  EXPECT_NE(m.find("Path (node " + std::to_string(a) + "): its LayoutItem.grow"), std::string::npos) << m;
+}
+
+TEST(LayoutMembers, ALineOrASpanBeyondTheTracksIsRefused) {
+  for (const auto& [column, span, member] : {std::tuple{10001u, 1u, "LayoutItem.column"},
+                                             std::tuple{9999u, 3u, "LayoutItem.column"},
+                                             std::tuple{0u, 10001u, "LayoutItem.column_span"}}) {
+    et::Package p;
+    const std::uint32_t g = jt::grid(p, 0, 1, 0, et::constant({0}), et::constant({0}));
+    const std::uint32_t a = p.path(g, rect(1, 1));
+    item(p, a).column = column;
+    item(p, a).column_span = span;
+    const std::string m = refusal(p);
+    EXPECT_NE(m.find("Path (node " + std::to_string(a) + "): its " + member), std::string::npos) << m;
+    EXPECT_NE(m.find("10000"), std::string::npos) << m;
+  }
+  // The last track it may reach is the 10000th: column 9999 spanning 2 lays out.
+  et::Package p;
+  const std::uint32_t g = jt::grid(p, 0, 1, 0, et::constant({0}), et::constant({0}));
+  const std::uint32_t a = p.path(g, rect(1, 1));
+  item(p, a).column = 9999;
+  item(p, a).column_span = 2;
+  p.t().root = p.seq({p.frames(1)});
+  ir::Diagnostics d;
+  EXPECT_TRUE(jt::build(p, d)) << et::messages(d);
+}
+
+TEST(LayoutMembers, ACountOfTracksBeyondTheLimitIsRefused) {
+  {
+    et::Package p;
+    const std::uint32_t g = jt::grid(p, 0, 0, 0, et::constant({0}), et::constant({0}));
+    for (int i = 0; i < 10001; ++i) track(grid_of(p, g).column_tracks, S::TrackSizing::Auto);
+    p.path(g, rect(1, 1));
+    const std::string m = refusal(p);
+    EXPECT_NE(m.find("Grid (node " + std::to_string(g) + "): its GridContainer.column_tracks"), std::string::npos)
+        << m;
+  }
+  {
+    et::Package p;
+    const std::uint32_t g = jt::grid(p, 0, 1, 10001, et::constant({0}), et::constant({0}));
+    p.path(g, rect(1, 1));
+    const std::string m = refusal(p);
+    EXPECT_NE(m.find("Grid (node " + std::to_string(g) + "): its GridContainer.rows"), std::string::npos) << m;
+  }
+}
+
+TEST(LayoutMembers, AreasBeyondTheLimitAreRefused) {
+  std::string wide;
+  for (int i = 0; i < 10001; ++i) wide += i ? " ." : ".";
+  for (const std::vector<std::string>& areas : {std::vector<std::string>(10001, "a"), std::vector<std::string>{wide}}) {
+    et::Package p;
+    const std::uint32_t g = jt::grid(p, 0, 1, 0, et::constant({0}), et::constant({0}));
+    grid_of(p, g).areas = areas;
+    p.path(g, rect(1, 1));
+    const std::string m = refusal(p);
+    EXPECT_NE(m.find("Grid (node " + std::to_string(g) + "): its GridContainer.areas"), std::string::npos) << m;
+  }
+}
+
+// A factor and a length keep a nonzero value nonzero in the request's text.
+TEST(LayoutMembers, ANonzeroNumberStaysNonzeroInTheRequest) {
+  for (const std::string& text : {lc::factor(4e-10), lc::em(1e-12, 1), lc::em(3e-20, 0.5)}) {
+    const double v = std::strtod(text.c_str(), nullptr);
+    EXPECT_GT(v, 0) << text;
+  }
+  EXPECT_NEAR(std::strtod(lc::factor(4e-10).c_str(), nullptr), 4e-10, 4e-19);
+  EXPECT_EQ(lc::factor(0), "0");
+  EXPECT_EQ(lc::factor(1.5), "1.500000000");
+  EXPECT_EQ(lc::em(0.5, 1), "0.500000000em") << "a value that printed nonzero prints as it did";
+}
+
+// The task review's case of a record whose only change is a nested container's baseline. An
+// end-justified column (gap 0, then 1 from frame 5) of two 2 by 2 squares beside a 1 by 10
+// rectangle in a grid's auto row: the row is 10 tall and the column stretches to it (a nested
+// container has no size of its own), so its box, [-1.5, 0.5] x [-5, 5], and its origin hold. Its
+// items sit at its end: with gap 0 they fill [-5, -1] and its first baseline (a column's first
+// item, a square, which has none, so its bottom edge) is at -3; with gap 1 they fill [-5, 0] and
+// it is at -2. So the column has two records where K9's stage wrote one: that stage wrote min.y
+// for the baseline and compared min, max and origin, which do not change.
+TEST(LayoutMembers, ABaselineAloneChangesMakeASecondRecord) {
+  et::Package p(10);
+  const ev::E gap = ev::floor(2.0 * p.b.time());  // 0 on [0, 0.5), 1 from 0.5 s
+  const std::uint32_t g = jt::grid(p, 0, 2, 0, et::constant({0}), et::constant({0}));
+  const std::uint32_t col = jt::flex(p, g, et::expr({gap.id}), S::FlexAlign::Start, S::FlexDirection::Column);
+  flex_of(p, col).justify = S::FlexJustify::End;
+  const std::uint32_t first = p.path(col, rect(2, 2));
+  p.path(col, rect(2, 2));
+  p.path(g, rect(1, 10));
+  p.t().root = p.seq({p.frames(9)});
+  auto l = built(p);
+  ASSERT_TRUE(l);
+  const auto r = l->of(col);
+  ASSERT_EQ(r.size(), 2u);
+  EXPECT_EQ(r[1]->frame(), 5);
+  for (const S::LayoutBox* b : r) {
+    EXPECT_NEAR(b->min()->x(), -1.5, kTol);
+    EXPECT_NEAR(b->max()->x(), 0.5, kTol);
+    EXPECT_NEAR(b->min()->y(), -5, kTol);
+    EXPECT_NEAR(b->max()->y(), 5, kTol);
+  }
+  EXPECT_EQ(r[0]->min()->x(), r[1]->min()->x());
+  EXPECT_EQ(r[0]->min()->y(), r[1]->min()->y());
+  EXPECT_EQ(r[0]->max()->x(), r[1]->max()->x());
+  EXPECT_EQ(r[0]->max()->y(), r[1]->max()->y());
+  EXPECT_EQ(r[0]->origin()->x(), r[1]->origin()->x());
+  EXPECT_EQ(r[0]->origin()->y(), r[1]->origin()->y());
+  EXPECT_NEAR(r[0]->baseline(), -3, kTol);
+  EXPECT_NEAR(r[1]->baseline(), -2, kTol);
+  EXPECT_EQ(l->of(first).size(), 2u);
+}
+
+// A grid with a definite height: two fixed columns of 2, two rows of 1fr and 3fr, height 9.5 and
+// a row gap of 0.5, so the free 9 goes 2.25 and 6.75. Its 1 by 1 squares sit at the start of
+// their cells: the grid is 4 by 9.5, centred (top at 4.75), so row 2 starts at
+// 4.75 - 2.25 - 0.5 = 2.
+TEST(LayoutMembers, AGridWithAHeightSharesItsFractions) {
+  et::Package p;
+  const std::uint32_t g = jt::grid(p, 0, 0, 0, et::constant({0}), et::constant({0.5}));
+  S::GridContainerT& gc = grid_of(p, g);
+  gc.height = et::constant({9.5});
+  track(gc.column_tracks, S::TrackSizing::Fixed, 2);
+  track(gc.column_tracks, S::TrackSizing::Fixed, 2);
+  track(gc.row_tracks, S::TrackSizing::Fraction, 1);
+  track(gc.row_tracks, S::TrackSizing::Fraction, 3);
+  const std::uint32_t a = p.path(g, rect(1, 1)), b = p.path(g, rect(1, 1)), c = p.path(g, rect(1, 1));
+  p.t().root = p.seq({p.frames(1)});
+  auto l = built(p);
+  ASSERT_TRUE(l);
+  expect_box(*l, a, {-2, 3.75, -1, 4.75});
+  expect_box(*l, b, {0, 3.75, 1, 4.75});
+  expect_box(*l, c, {-2, 1, -1, 2});
+}
+
+// MinContent and MaxContent tracks differ for an item whose content can wrap: a nested wrapping
+// row (gap 0) of two 2 by 2 squares. Under min-content its width is its widest item, 2, and it
+// wraps to two lines, 4 tall; under max-content it is both items on one line, 4 wide. The grid is
+// 2 + 4 wide and 4 tall (its auto row is the taller row's), centred: the first row at
+// [-3, -1] x [-2, 2] and the second, stretched to the row, at [-1, 3] x [-2, 2]. In the first,
+// the squares are stacked (its own coordinates, centred): [-1, 1] x [0, 2] and [-1, 1] x [-2, 0].
+// Neither row is warned for wrapping without a width: each is an item, which its grid sizes.
+TEST(LayoutMembers, MinContentAndMaxContentTracksDiffer) {
+  et::Package p;
+  const std::uint32_t g = jt::grid(p, 0, 0, 0, et::constant({0}), et::constant({0}));
+  track(grid_of(p, g).column_tracks, S::TrackSizing::MinContent);
+  track(grid_of(p, g).column_tracks, S::TrackSizing::MaxContent);
+  std::uint32_t rows[2], squares[2][2];
+  for (int k = 0; k < 2; ++k) {
+    rows[k] = jt::flex(p, g, et::constant({0}), S::FlexAlign::Start);
+    flex_of(p, rows[k]).wrap = true;
+    squares[k][0] = p.path(rows[k], rect(2, 2));
+    squares[k][1] = p.path(rows[k], rect(2, 2));
+  }
+  p.t().root = p.seq({p.frames(1)});
+  auto l = built(p);
+  ASSERT_TRUE(l);
+  expect_box(*l, rows[0], {-3, -2, -1, 2});
+  expect_box(*l, rows[1], {-1, -2, 3, 2});
+  expect_box(*l, squares[0][0], {-1, 0, 1, 2});
+  expect_box(*l, squares[0][1], {-1, -2, 1, 0});
+  expect_box(*l, squares[1][0], {-2, 0, 0, 2});
+  expect_box(*l, squares[1][1], {0, 0, 2, 2});
+}
+
+// The wrap warning is for a container nothing can give a main size: a nested wrapping row that
+// its parent gives a basis of 5 wraps there (two 2 by 2 squares on its first line, the third on
+// its second: 5 by 4) and is not warned; a root wrapping row with no width still is.
+TEST(LayoutMembers, ANestedWrappingRowIsNotWarned) {
+  et::Package p;
+  const std::uint32_t outer = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start);
+  const std::uint32_t inner = jt::flex(p, outer, et::constant({0}), S::FlexAlign::Start);
+  flex_of(p, inner).wrap = true;
+  item(p, inner).basis = et::constant({5});
+  p.path(inner, rect(2, 2));
+  p.path(inner, rect(2, 2));
+  const std::uint32_t third = p.path(inner, rect(2, 2));
+  p.t().root = p.seq({p.frames(1)});
+  auto l = built(p);
+  ASSERT_TRUE(l);
+  expect_box(*l, inner, {-2.5, -2, 2.5, 2});
+  expect_box(*l, third, {-2.5, -2, -0.5, 0});
 }
 
 }  // namespace

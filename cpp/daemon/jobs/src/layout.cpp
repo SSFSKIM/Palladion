@@ -72,18 +72,19 @@
 // whose leaves are sized boxes (a box with a width and a height and no content).
 // - A container's `width` and `height` are its border box in its own coordinates; absent, that
 //   axis sizes to the items. A grid's `padding` is its padding on all four sides. A flex row
-//   wraps where its width is stated (a column where its height is); without that size `wrap` is
-//   warned (FLEX_WRAP_NO_WIDTH) and sizes to its items, unless the container's own container
-//   gives it a main size (a stretch, a grow).
+//   wraps at its width (a column at its height), stated or given by its own container (a basis,
+//   a grow, a stretch, a track); a wrapping root container that states none is warned
+//   (FLEX_WRAP_NO_WIDTH): nothing can give it one, so it sizes to its items.
 // - A grid's tracks, when present, are its tracks on that axis (its `columns` or `rows` count
 //   unread): auto, a fixed length, a fraction (fr), min-content, max-content. An item placed, or
 //   an area named, beyond them adds auto tracks (CSS's implicit tracks). `areas` is CSS
 //   grid-template-areas, checked against its grammar before it is composed (names and `.`
 //   separated by spaces, every row as long, every name one rectangle), and an item's `area` must
 //   be one of its grid's names: anything else is refused, naming the node (LAYOUT_AREAS_INVALID).
-//   No author string reaches the request unchecked. An item's `area`, else its `column` and
-//   `row` (1-based start lines, 0 automatic) with their spans, place it; with none it is placed
-//   automatically, row-major.
+//   No author string reaches the request unchecked, and an item's area never reaches it at all:
+//   it is placed by the lines of its checked rectangle (a name such as `auto` or `span` is CSS's
+//   keyword in grid-area). An item's `area`, else its `column` and `row` (1-based start lines, 0
+//   automatic) with their spans, place it; with none it is placed automatically, row-major.
 // - A grid's `align` and `justify_items` at Start, their default, state nothing, which is the
 //   grid as it always was: CSS's `normal`, under which a sized item sits at the start of its
 //   cell and a nested container (which has no size of its own) stretches across it. Center, End,
@@ -102,7 +103,8 @@
 //   `basis` are flex-grow, flex-shrink and flex-basis; `align_self` is align-self in both
 //   containers, `justify_self` justify-self in a grid. A member of the other kind of container
 //   is unread, as CSS reads it: grow, shrink and basis in a grid, justify_self and placement in a
-//   flex container.
+//   flex container. A member is read only where a declaration reads it (an item in the flow;
+//   width and height on a leaf), and only a read length is swept, checked or a key pose.
 // - The flow: items are laid out in the order of their `order`, then of node order. An item with
 //   `in_flow` false is left out of the tree: it is not measured and has no box, so it is placed
 //   by its authored transform alone. A nested container out of the flow is laid out as a root
@@ -112,6 +114,11 @@
 //   height) is finite and not negative at every key pose, else refused naming the node and the
 //   frame. Under nested containers' scales an item's members are lengths of its container's
 //   coordinates and a container's own are lengths of its own.
+// - What the request cannot carry is refused (LAYOUT_UNSUPPORTED, naming the node, the member and
+//   the frame) before it is sent, since the library would change it without a word: a length
+//   after the nested scale, or a factor, that is not finite in its single precision or that
+//   rounds there from nonzero to zero; a line or span that reaches beyond the 10000 tracks taffy
+//   holds on an axis, or that many stated tracks, `columns`, `rows`, or area rows or columns.
 //
 // Coordinates: the request's em is one frame unit. A container's border box is centred on its
 // local origin; an item's box (`min`, `max`) and `origin` are in its container's local
@@ -135,6 +142,7 @@
 #include <deque>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -241,13 +249,6 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       c.b = input(f->padding_type(), f->padding(), i, "FlexContainer.padding");
       c.width = size(f->width_type(), f->width(), i, "FlexContainer.width");
       c.height = size(f->height_type(), f->height(), i, "FlexContainer.height");
-      const bool row = c.direction == S::FlexDirection::Row;
-      if (c.wrap && !(row ? c.width.present : c.height.present))
-        at_node(d, pkg, i,
-                std::string("wrap=True wraps at a stated size on the main axis, and this ") + (row ? "row" : "column") +
-                    " states no " + (row ? "width" : "height") +
-                    ": it sizes to its items and does not wrap, unless its own container gives it that size")
-            .code = &ir::code("FLEX_WRAP_NO_WIDTH");
     } else if (const S::GridContainer* g = n->kind_as_GridContainer()) {
       c.grid = true;
       c.columns = std::max<std::uint32_t>(1, g->columns());
@@ -280,6 +281,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   // Each item's members, read only under a container.
   std::vector<std::vector<std::uint32_t>> children(count);
   std::vector<Member> member(count);
+  std::vector<const S::LayoutItem*> stated(count, nullptr);
   for (std::uint32_t i = 1; i < count; ++i) {
     const int p = nodes->Get(i)->parent();
     if (p < 0) continue;
@@ -287,30 +289,18 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
     if (container_of[std::uint32_t(p)] < 0) continue;
     const S::LayoutItem* item = nodes->Get(i)->layout_item();
     if (!item) continue;
+    stated[i] = item;
     Member& m = member[i];
     m.in_flow = item->in_flow();
     m.order = item->order();
     m.grow = item->grow();
     m.shrink = item->shrink();
-    m.basis = size(item->basis_type(), item->basis(), i, "LayoutItem.basis");
-    m.width = size(item->width_type(), item->width(), i, "LayoutItem.width");
-    m.height = size(item->height_type(), item->height(), i, "LayoutItem.height");
     m.align_self = item->align_self();
     m.justify_self = item->justify_self();
     m.column = item->column();
     m.row = item->row();
     m.column_span = item->column_span();
     m.row_span = item->row_span();
-    const Container& parent = containers[std::size_t(container_of[std::uint32_t(p)])];
-    if (item->area() && parent.grid) {
-      m.area = item->area()->str();
-      if (!areas_refused[std::uint32_t(p)] && !layout::has_area(parent.areas, m.area)) {
-        areas_invalid(d, pkg, i,
-                      "its LayoutItem.area \"" + m.area + "\" is not a name of its grid's areas (node " +
-                          std::to_string(p) + "): name one of them, or place it by column and row");
-        ok = false;
-      }
-    }
   }
   // A container's items in the flow, in the flow's order: by `order`, then node order.
   auto nested = [&](std::uint32_t i) {
@@ -323,6 +313,40 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       if (member[i].in_flow) flow[c.node].push_back(i);
     std::stable_sort(flow[c.node].begin(), flow[c.node].end(),
                      [&](std::uint32_t x, std::uint32_t y) { return member[x].order < member[y].order; });
+  }
+  // An item's lengths and its area, only where a declaration reads them (an item in the flow:
+  // basis in a flex container, width and height on a leaf, the area in a grid), so an unread
+  // member is not swept, checked or counted in a key pose.
+  for (const Container& c : containers)
+    for (const std::uint32_t i : flow[c.node]) {
+      const S::LayoutItem* item = stated[i];
+      if (!item) continue;
+      Member& m = member[i];
+      if (!c.grid) m.basis = size(item->basis_type(), item->basis(), i, "LayoutItem.basis");
+      if (container_of[i] < 0) {
+        m.width = size(item->width_type(), item->width(), i, "LayoutItem.width");
+        m.height = size(item->height_type(), item->height(), i, "LayoutItem.height");
+      }
+      if (c.grid && item->area() && !areas_refused[c.node]) {
+        m.area = layout::area_of(c.areas, item->area()->string_view());
+        if (!m.area) {
+          areas_invalid(d, pkg, i,
+                        "its LayoutItem.area \"" + item->area()->str() + "\" is not a name of its grid's areas (node " +
+                            std::to_string(c.node) + "): name one of them, or place it by column and row");
+          ok = false;
+        }
+      }
+    }
+  // The wrap warning is for a container nothing can give a main size: one that is not an item in
+  // another container's flow and states none of its own.
+  for (const Container& c : containers) {
+    const bool row = c.direction == S::FlexDirection::Row;
+    if (!c.grid && c.wrap && !nested(c.node) && !(row ? c.width.present : c.height.present))
+      at_node(d, pkg, c.node,
+              std::string("wrap=True wraps at a stated size on the main axis, and this ") + (row ? "row" : "column") +
+                  " states no " + (row ? "width" : "height") +
+                  " and is no container's item: it sizes to its items and does not wrap")
+          .code = &ir::code("FLEX_WRAP_NO_WIDTH");
   }
 
   // The package's expression graph, built here once for whatever the stage evaluates.
@@ -425,6 +449,19 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   // The requests: per root container, one tree at each of its own key poses (frame 0 and each
   // pose at which a length of its own subtree changes); a root whose inputs hold still is solved
   // once, however many other roots move.
+  // A number the request cannot carry is refused, naming the node, the member and the frame,
+  // once per node and member, and nothing is sent.
+  layout::Faults faults;
+  std::set<std::pair<std::uint32_t, std::string>> faulted;
+  auto report = [&](std::uint32_t node, std::int64_t frame) {
+    for (const layout::Fault& f : faults)
+      if (faulted.emplace(node, f.member).second)
+        at_node(d, pkg, node,
+                "its " + f.member + " is " + f.why + " at frame " + std::to_string(frame) +
+                    ", so the layout cannot take it as it is");
+    if (!faults.empty()) ok = false;
+    faults.clear();
+  };
   std::deque<std::string> styles;
   std::deque<std::vector<PldTsLayoutNode>> trees_nodes;
   std::vector<PldTsRequest> requests;
@@ -474,16 +511,22 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
             if (container_of[i] >= 0) {
               const Container& ic = containers[std::size_t(container_of[i])];
               const double ki = k * scale[i];
-              self(i, me, layout::container_css(ic, at, ki) + "; " + layout::item_css(member[i], grid, std::nullopt, at, k),
-                   ki, self);
+              std::string css = layout::container_css(ic, at, ki, faults) + "; " +
+                                layout::item_css(member[i], grid, std::nullopt, at, k, faults);
+              report(i, t.frame);
+              self(i, me, std::move(css), ki, self);
             } else {
               const std::array<double, 2> box{extent[i].w * k, extent[i].h * k};
-              self(i, me, layout::item_css(member[i], grid, box, at, k), k, self);
+              std::string css = layout::item_css(member[i], grid, box, at, k, faults);
+              report(i, t.frame);
+              self(i, me, std::move(css), k, self);
             }
           }
         }
       };
-      add(root.node, PLD_TS_NONE, layout::container_css(root, at, 1.0), 1.0, add);
+      std::string css = layout::container_css(root, at, 1.0, faults);
+      report(root.node, t.frame);
+      add(root.node, PLD_TS_NONE, std::move(css), 1.0, add);
       PldTsRequest r{};
       r.kind = PLD_TS_LAYOUT;
       r.nodes = ln.data();
@@ -493,6 +536,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
     }
   }
 
+  if (!ok) return false;
   g_layout_trees.fetch_add(requests.size(), std::memory_order_relaxed);
   detail::Arena arena;
   const std::int32_t status = detail::typeset(requests.data(), requests.size(), &arena.r);

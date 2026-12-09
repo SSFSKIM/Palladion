@@ -42,6 +42,27 @@ struct Container {
   Input a, b, padding, width, height;
 };
 
+/// A named area's rectangle in its grid's areas: rows r0 to r1 and columns c0 to c1, 0-based and
+/// inclusive.
+struct Area {
+  std::uint32_t r0 = 0, r1 = 0, c0 = 0, c1 = 0;
+};
+
+/// The tracks the library holds on an axis from the grid's first line (taffy's MAX_GRID_TRACKS):
+/// a line, a span, a count of tracks or of area rows or columns beyond it is clamped there.
+inline constexpr std::uint32_t kMaxTracks = 10000;
+
+/// A number of the request the library cannot carry: the member, and why.
+struct Fault {
+  std::string member;
+  std::string why;
+};
+using Faults = std::vector<Fault>;
+
+/// Why the library cannot carry `v` as it is (a length after the nested scale, or a factor): not
+/// finite in its single precision, or nonzero and rounding to zero there; nothing when it can.
+std::optional<std::string> uncarried(double v);
+
 /// An item's members (Node.layout_item; the defaults where it has none).
 struct Member {
   bool in_flow = true;
@@ -49,7 +70,7 @@ struct Member {
   double grow = 0, shrink = 0;
   Input basis, width, height;
   schema::ItemAlign align_self = schema::ItemAlign::Auto, justify_self = schema::ItemAlign::Auto;
-  std::string area;
+  std::optional<Area> area;  // a grid item's named area, resolved against its grid's areas
   std::uint32_t column = 0, row = 0, column_span = 1, row_span = 1;
 };
 
@@ -58,17 +79,23 @@ using Values = std::function<double(const Input&)>;
 
 /// A length of the request at `k`, the product of nested scales where it lies: nine decimals,
 /// and as many more as k is below 1 takes away, so a length in a container scaled down keeps
-/// its significant digits (at k = 1 the text is exactly what it always was).
+/// its significant digits (at k = 1 the text is exactly what it always was). A nonzero value that
+/// would print as zero takes as many more places as keep it nonzero.
 std::string em(double v, double k);
 
+/// A factor with no unit (flex-grow, flex-shrink, fr), fixed-point with nine decimals, and more
+/// where a nonzero value would print as zero; 0 is "0".
+std::string factor(double v);
+
 /// The container's own declarations, its lengths multiplied by `k` (its own coordinates' scale).
-std::string container_css(const Container& c, const Values& v, double k);
+/// A number the library cannot carry is added to `faults`, and the text is then not a request.
+std::string container_css(const Container& c, const Values& v, double k, Faults& faults);
 
 /// An item's declarations in a container (`grid` when the container is a grid), its lengths
 /// multiplied by `k` (the container's coordinates' scale). `size` is a leaf's box in the
 /// request's em (already multiplied by k); a nested container has none, and sizes itself.
 std::string item_css(const Member& m, bool grid, const std::optional<std::array<double, 2>>& size, const Values& v,
-                     double k);
+                     double k, Faults& faults);
 
 /// Checks the rows of a grid's `areas` against CSS grid-template-areas: each row is names and
 /// `.` cells separated by spaces, every row has the same number of cells, and every name covers
@@ -80,7 +107,8 @@ std::optional<std::string> check_areas(std::span<const std::string> rows);
 /// Whether `name` is a name `check_areas` accepts (an item's `area`).
 bool area_name(std::string_view name);
 
-/// Whether a grid whose `areas` are `rows` (already checked) names `name`.
-bool has_area(std::span<const std::string> rows, std::string_view name);
+/// The rectangle of `name` in a grid whose `areas` are `rows` (already checked); nothing where it
+/// names no such area.
+std::optional<Area> area_of(std::span<const std::string> rows, std::string_view name);
 
 }  // namespace palladion::daemon::jobs::layout
