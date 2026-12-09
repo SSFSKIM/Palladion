@@ -125,10 +125,13 @@ SAMPLED: list[tuple[str, list, list]] = [
     ("ArrowCircleTip length", shape("ArrowCircleTip", length=V), [0.1, 0.35]),
     ("ArrowSquareTip length", shape("ArrowSquareTip", length=V), [0.1, 0.35]),
     # The count, max(2, ceil(length / dash_length · ratio)), crosses several values.
+    # Lengths 2.0 and 3.0, and the diagonal's 3.0 (1.8, 2.4), sit exactly on a count change,
+    # where the engine's chord and numpy's can differ in the last bit.
     ("DashedLine end", shape("DashedLine", [0.0, 0.0, 0.0], at(0, [1.0, 0.0, 0.0]), dash_length=0.5),
-     [0.3, 1.5, 2.2, 2.9, 3.6, 5.5]),
+     [0.3, 1.5, 2.0, 2.2, 2.9, 3.0, 3.6, 5.5]),
+    ("DashedLine diagonal end", shape("DashedLine", [0.0, 0.0, 0.0], at(1, [1.8, 0.0, 0.0]), dash_length=0.5),
+     [1.0, 2.4, 3.5]),
     ("DashedLine start", shape("DashedLine", at(1, A), B, dash_length=0.3), [-3.0, -0.5, 1.0]),
-    ("DashedLine dash_length", shape("DashedLine", A, B, dash_length=V), [0.2, 0.35, 0.6, 1.5, 3.0]),
     ("DashedVMobject dash_offset", [new("c", "Circle", radius=1.5), new("m", "DashedVMobject", "$c", dash_offset=V)],
      [-0.3, 0.0, 0.25, 1.7]),
     ("SurroundingRectangle buff", [*SQUARE, new("m", "SurroundingRectangle", "$sq", buff=V)], [0.0, 0.1, 0.5]),
@@ -151,6 +154,10 @@ SAMPLED: list[tuple[str, list, list]] = [
 
 CASES = [(f"{name} = {value:g}", substitute(steps, value), {"sampled": {"template": steps, "value": value}})
          for name, steps, values in SAMPLED for value in values]
+# A dashed line's dash length is a constant of its dash (the engine counts by it): swept
+# as constants, beside the sampled cases.
+CASES += [(f"DashedLine dash_length {v:g}", shape("DashedLine", A, B, dash_length=v))
+          for v in (0.2, 0.35, 0.6, 1.5, 3.0)]
 
 if __name__ == "__main__":
     print(run_cases("v4_expression", CASES, "tests/parity/generators/v4_expression.py"))

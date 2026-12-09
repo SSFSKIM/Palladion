@@ -46,7 +46,8 @@ def test_a_structural_parameter_given_a_constant_expression_builds_from_its_numb
     assert len(G.Star(X.const(5.0), density=X.const(2.0)).get_vertices()) == 10
 
 
-def test_a_dashed_lines_count_follows_its_length_and_varying_it_waits_for_the_schema() -> None:
+def test_a_dashed_lines_dash_length_is_a_number() -> None:
+    # Ends that vary reach the count once Line builds from expression ends (B, on V3's kernel).
     assert G.DashedLine((0, 0, 0), (3, 0, 0), dash_length=X.const(0.4), dashed_ratio=0.6).node.dash.count == 5
-    with pytest.raises(DiagnosticError, match="how many dashes"):
+    with pytest.raises(DiagnosticError, match="dash length the engine counts"):
         G.DashedLine((0, 0, 0), (3, 0, 0), dash_length=0.4 + X.time())
