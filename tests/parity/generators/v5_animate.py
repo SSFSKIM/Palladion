@@ -49,6 +49,16 @@ CASES = [
              ["let", "then", "ln", "animate", []],
              ["let", "then", "then", "put_start_and_end_on", [[-2.0, -1.0, 0.0], [0.0, 0.5, 0.0]]],
              ["new", "s", "Succession", "$first", "$then"]]),
+    # Manim's target is one planar similarity of the family, and a chord blend toward it
+    # is a similarity at every instant: points off the line are exact too.
+    dict(name="An arced line's ends put on others", frames=30, play="c", watch=["ln"], add=["ln"],
+         steps=[["new", "ln", "Line", [-1.0, 0.0, 0.0], [1.0, 0.5, 0.0], {"path_arc": 1.2}]] + chain(
+             ("put_start_and_end_on", [[0.0, -1.0, 0.0], [2.5, 1.0, 0.0]]))),
+    dict(name="An arced line set to an angle", frames=30, play="c", watch=["ln"], add=["ln"],
+         steps=[["new", "ln", "Line", [-1.0, 0.0, 0.0], [1.0, 0.5, 0.0], {"path_arc": -0.8}]] + chain(
+             ("set_angle", [2.5]))),
+    dict(name="An arrow set to an angle: its tip turns with it", frames=30, play="c", watch=["ln"], add=["ln"],
+         steps=[["new", "ln", "Arrow", [-1.0, 0.0, 0.0], [1.5, 0.5, 0.0]]] + chain(("set_angle", [2.0]))),
 ]
 
 if __name__ == "__main__":
