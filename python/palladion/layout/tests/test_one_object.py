@@ -364,7 +364,7 @@ def test_a_group_items_request_is_the_stages_measure_of_its_subtree() -> None:
       the same affine; the stage reads them from the baked typeset result, the request carries
       the typeset request, its em and the affine, and the provider answers the metrics. A box
       1 wide, 0.5 high, 0.25 deep, raised 3: x in [0, 2], y in [5.5, 7].
-    - a Group, Glyph or Tracker beneath adds nothing of its own; any other kind is refused
+    - a Group, Glyph, Tracker or AudioStemNode beneath adds nothing of its own; any other kind is refused
       (the stage's `at_node` message names the group item; so does the SDK's).
     - `Bounds::extent`: (x1 - x0, y1 - y0, -x0, y1), an empty one a point at the origin; no
       baseline (the stage sets `baseline` only for a typeset item), so the stage aligns a
@@ -426,3 +426,131 @@ def test_a_width_reaches_no_text_inside_an_objects_group() -> None:
     assert width_reaches(loose) == "the `width` of Flex 'row'"
     row.layout(t, width=2.0)
     assert width_reaches(entry) is None
+
+
+# -- review findings on 663af1a9: each a case that went wrong before its fix -----------------------------------
+
+def _groups_of(obj) -> list:
+    """The grouping owners that hold `obj` now."""
+    from palladion.layout.containers import _ItemGroup
+
+    return [g for r in obj._parents.values() if isinstance(g := r(), _ItemGroup) and any(x is obj for x in g._submobjects)]
+
+
+def test_f1_a_batch_refused_for_one_object_makes_no_group_for_another() -> None:
+    owned, free = table("owned"), table("free")
+    Flex(owned, key="other")
+    row = Flex(rect(key="a"), key="row")
+    with pytest.raises(ValueError, match="Table 'owned' is an item of Flex 'other'"):
+        row.add(free, owned)
+    assert _groups_of(free) == [] and [n.key for n in row.node.children] == ["a"]
+    piece = rect(key="free.late")
+    free.add(piece)  # settles nothing of the row's: no abandoned group takes it
+    assert piece.node.parent is None
+
+
+def test_f2_an_emptied_object_another_container_holds_is_refused() -> None:
+    t = table()
+    t.submobjects.clear()
+    first = Flex(t, key="first")
+    with pytest.raises(ValueError, match="Table 't' is an item of Flex 'first'"):
+        Flex(t, key="second")
+    assert len(_groups_of(t)) == 1 and first._group_of(t) is _groups_of(t)[0]
+
+
+def test_f2_a_cyclic_family_ends_in_the_kernels_refusal_and_changes_nothing() -> None:
+    t = table()
+    t.add(VGroup(t))  # a cycle: the kernel's walk refuses it, as on a scene
+    with pytest.raises(RecursionError):
+        Flex(t, key="row")
+    assert _groups_of(t) == []
+
+
+def test_f3_an_object_on_the_scene_beside_its_container_is_adopted_as_a_plain_item_is() -> None:
+    t, a = table(), rect(key="a")
+    row = Flex(a, key="row")
+    s = TL.Scene(fps=30)
+    s.add(row, t)
+    row.add(t)
+    assert [n.key for n in s.core.root.children] == ["row"] and [n.key for n in row.node.children] == ["a", "t"]
+    assert Package(s.to_wire()).children("t") == pieces(t)
+
+
+def test_f3_an_object_on_screen_joins_its_container_on_animate() -> None:
+    t, a = table(), rect(key="a")
+    row = Flex(a, key="row")
+    p, _ = emitted(row, t, timeline=TL.Sequential(TL.Wait(1), row.animate.add(t)))
+    assert p.children("row") == ["a", "t"] and p.children("") == ["row"]
+    assert p.poses()[0].sets == {"a": {"order": 0}, "t": {"in_flow": True, "order": 1}}
+
+
+def test_f4_a_member_that_is_also_a_piece_of_an_object_is_refused() -> None:
+    t, a = table(), rect(key="a")
+    row = Flex(t, a, key="row")
+    with pytest.raises(ValueError, match=r"VMobject 'a' is an item of Flex 'row' and a piece of Table 't'.*one place"):
+        t.add(a)
+    assert a.node.parent is row.node and not any(m is a for m in t.submobjects)
+    entry = t.get_entries((1, 1))
+    with pytest.raises(ValueError, match=r"is an item of Flex 'other' and a piece of Table 't2'"):
+        t2 = table("t2")
+        Flex(t2, t2.get_entries((1, 1)), key="other")
+    with pytest.raises(ValueError, match="and a piece of Table 't'"):
+        row.add(VGroup(entry))
+    assert row.submobjects == [t, a]
+
+
+def test_f5_an_object_added_to_a_plain_member_is_refused_at_that_add() -> None:
+    t, g = table(), VGroup()
+    row = Flex(g, t, key="row")
+    with pytest.raises(TypeError, match="one item only when it is given to the container"):
+        g.add(t)
+    assert g.submobjects == [] and row.submobjects == [g, t]
+    row.remove(t)
+    assert all(n.parent is None for n in t.family_nodes())
+
+
+def test_f6_an_objects_piece_replacing_the_object_is_one_reversible_change() -> None:
+    t = table()
+    row = Flex(t, key="row")
+    entry = t.get_entries((1, 1))
+    row.submobjects = [entry]
+    assert [n.key for n in row.node.children] == ["t.entry.1.1"] and row._item_groups == []
+    assert all(n.parent is None for n in t.family_nodes() if n is not entry.node)
+    with pytest.raises(TypeError, match="one item only when it is given to the container"):
+        row.submobjects = [t, VGroup(table("t3"))]  # refused after the group was released: taken back
+    assert [n.key for n in row.node.children] == ["t.entry.1.1"]
+    row2 = Flex(t2 := table("t2"), key="row2")
+    with pytest.raises(TypeError, match="one item only when it is given to the container"):
+        row2.submobjects = [VGroup(table("t4"))]
+    assert [n.key for n in row2.node.children] == ["t2"] and row2._group_of(t2) is not None
+    assert row2.node.children[0].children[0].parent is row2.node.children[0]
+
+
+def test_f7_a_transform_read_from_the_scene_beneath_a_group_item_is_refused_as_the_stage_refuses_it() -> None:
+    from palladion.core import Group as CoreGroup
+    from palladion.core import Path, Tracker
+    from palladion.mobject import Mobject
+
+    tracker = Tracker(key="k")
+    path = Path([fb.PathVerb.MoveTo, fb.PathVerb.LineTo], [(0, 0), (1, 0)], key="p")
+    path.translation = (tracker.read("value"), 0.0, 0.0)
+    row = Flex(Mobject(CoreGroup(path, key="g")), key="row")
+    with pytest.raises(TypeError, match=r"Path 'p': its base translation is read from the scene"):
+        layout_request(row)
+    item = Path([fb.PathVerb.MoveTo, fb.PathVerb.LineTo], [(0, 0), (1, 0)], key="q")
+    item.scale = (tracker.read("value"), 1.0, 1.0)
+    with pytest.raises(TypeError, match=r"Path 'q': its base scale is read from the scene"):
+        layout_request(Flex(Mobject(item), key="row2"))
+
+
+def test_f8_an_audio_stem_beneath_a_group_item_adds_nothing_and_its_children_count() -> None:
+    from palladion.core import Group as CoreGroup
+    from palladion.core import Node, Path
+    from palladion.mobject import Mobject
+
+    class Stem(Node):  # the kind only: the stage's switch reads nothing else of it
+        KIND = fb.NodeKind.AudioStemNode
+
+    path = Path([fb.PathVerb.MoveTo, fb.PathVerb.LineTo], [(0, 0), (1, 2)], key="p")
+    row = Flex(Mobject(CoreGroup(Stem(path, key="stem"), key="g")), key="row")
+    assert layout_request(row).nodes[1].group.bounds == (0.0, 0.0, 1.0, 2.0)

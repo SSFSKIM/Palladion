@@ -48,7 +48,9 @@ later is laid out with it, one removed leaves it. What settlement places
 it is the container's own member: inside a plain collection given to the container (or a
 path holding parts) it is refused, since an edit of that collection does not pass through
 the container, which could then neither make the group nor let it go; give it to the
-container itself. An object another container holds is refused, naming it; one another
+container itself; an object added later to such a member is refused at that add. A member
+that is also a piece of an object the container holds is refused (a handle has one place).
+An object another container holds is refused, naming it; one another
 owner holds, by the kernel's one-parent rule; so is `scene.add(obj)` while its container
 is not on that scene (beside it, the object is drawn once, with the container, as any
 owner's member is). A named limit, the kernel's: `add_as_drawn` refuses a piece a layout
@@ -156,57 +158,116 @@ class _Container(LayoutOwner):
 
     # -- one object, one item (AD11): the groups over the members that are one object --------
     def _placed_members(self) -> list:
-        """The members, each that is one object replaced by its group (V3's hook)."""
+        """The members, each that is one object replaced by its group (V3's hook). Every
+        settlement of this container asks it before any link changes, whatever changed (a
+        member of a collection held here included), so it refuses there what cannot be
+        placed: an object inside a plain member, and a member that is also a piece of an
+        object (`_check_placement`)."""
+        self._check_placement()
         groups = self.__dict__.get("_item_groups")
         if not groups:
             return self._submobjects
         return [next((g for o, g in groups if o is m), m) for m in self._submobjects]
 
+    def _check_placement(self) -> None:
+        groups = self.__dict__.get("_item_groups") or ()
+        plain = [m for m in self._submobjects if not any(m is o for o, _ in groups)]
+        call = f"{_members.var(self)}'s members"
+        for m in plain:
+            if m.node is None or not m._owns_members():
+                _relayout.check_one_object(self, call, m)
+        if not groups:
+            return
+        piece_of: dict[int, Mobject] = {}  # every handle in an object's family -> the object
+        for o, _ in groups:
+            stack = list(members_now(o))
+            while stack:
+                h = stack.pop()
+                if id(h) not in piece_of:
+                    piece_of[id(h)] = o
+                    stack.extend(members_now(h))
+        for m in plain:  # what the member stands for as items, walked as the membership walks it
+            stack, seen = [m], set()
+            while stack:
+                h = stack.pop()
+                if id(h) in seen:
+                    continue
+                seen.add(id(h))
+                o = piece_of.get(id(h))
+                if o is not None:
+                    inside = "" if h is m else f" (inside {_members.label(m)})"
+                    raise ValueError(
+                        f"{call}: {_members.label(h)}{inside} is an item of {_members.label(self)} and a piece of "
+                        f"{_members.label(o)}, which {_members.label(self)} lays out as one item: a handle has one "
+                        f"place, so take it out of one of them (`{_members.var(self)}.remove(...)`, or "
+                        f"`{_members.label(o).split()[0].lower()}.remove(...)` on the object)")
+                if h.node is None or not h._owns_members():
+                    stack.extend(members_now(h))
+
     def _set_members(self, members: list) -> None:
-        """Every change of the members: a member that is one object joining gets a group of
-        its own before the settlement (which places its pieces under the group); one leaving
-        lets its group go after it, the group's settlement detaching the pieces it still
-        holds. A refused change leaves the groups as they were."""
+        """Every change of the members, as one reversible change: each member that is one
+        object and joins is checked first (the whole batch, before any link), then gets a
+        group of its own, whose node is born under this container's (so a settlement adopting
+        the object's pieces from this container's scene sees it there); each object that
+        leaves has its group released (V3's second rule: emptied, so the object's nodes are
+        free) before the settlement, which then detaches the group's node. A refused change
+        leaves the members, the groups and every link as they were."""
         before = list(self.__dict__.get("_item_groups", ()))
-        keep, made = [], []
+        keep: list = []
+        joining: list = []
         for m in members:
-            if not _relayout.is_one_object(m) or any(m is o for o, _ in keep):
+            if not _relayout.is_one_object(m) or any(m is o for o, _ in keep) or any(m is o for o in joining):
                 continue
             g = next((g for o, g in before if o is m), None)
             if g is None:
-                self._check_one_owner(m)
-                g = _ItemGroup(m, self)
-                made.append((m, g))
-            keep.append((m, g))
+                joining.append(m)
+            else:
+                keep.append((m, g))
+        for m in joining:  # the whole batch, before anything is made
+            self._check_one_owner(m)
         stale = [(o, g) for o, g in before if not any(o is k for k, _ in keep)]
-        self._item_groups = keep
+        made: list = []
+        released: list = []
         try:
+            for m in joining:
+                g = _ItemGroup(m, self)
+                g.node.parent = self.node  # born under this container; the settlement adds the child link
+                made.append((m, g))
+            by_obj = {id(o): g for o, g in [*keep, *made]}
+            self._item_groups = list({id(m): (m, by_obj[id(m)]) for m in members if id(m) in by_obj}.values())
+            for o, g in stale:
+                g._parents.pop(id(self), None)
+                released.append((o, g))
+                g.remove(o)  # settles the group alone: the object's pieces are detached
             super()._set_members(members)
         except BaseException:
             self._item_groups = before
             for o, g in made:
                 o._parents.pop(id(g), None)
                 g._submobjects = []
+                if g.node.parent is self.node and not any(c is g.node for c in self.node.children):
+                    g.node.parent = None
+            for o, g in reversed(released):  # the group takes its object back, under this container
+                g._parents[id(self)] = weakref.ref(self)
+                if not any(x is o for x in g._submobjects):
+                    g.add(o)
             raise
-        for o, g in stale:  # released (V3's second rule): emptied, so the object's nodes are free
-            g._parents.pop(id(self), None)
-            g.remove(o)
 
     def _check_one_owner(self, m) -> None:
-        """The kernel's one-parent rule for an object another container's group holds, in its
-        words, naming that container (the group is not the author's to name)."""
-        stack = [m]
-        while stack:
-            h = stack.pop()
-            if h.node is None:
-                stack.extend(members_now(h))
+        """Refuses an object another container lays out as one item, naming that container:
+        the object's own grouping owner is read directly from the handles whose member it is
+        (the group is not the author's to name)."""
+        for ref in list(m._parents.values()):
+            g = ref()
+            if not isinstance(g, _ItemGroup) or not any(x is m for x in g._submobjects):
                 continue
-            g = owner_of(h)
-            c = owner_of(g) if isinstance(g, _ItemGroup) else None
-            if c is not None and c is not self:
-                raise ValueError(
-                    f"{type(self).__name__}: {_members.label(m)} is an item of {measure.label(c.node)}, which is not added with it: "
-                    f"add the {c.node.type_name} instead, or remove it from there first (`{_members.var(c)}.remove(...)`)")
+            for cref in list(g._parents.values()):
+                c = cref()
+                if c is not None and c is not self and c._group_of(m) is g:
+                    raise ValueError(
+                        f"{type(self).__name__}: {_members.label(m)} is an item of {measure.label(c.node)}, which is "
+                        f"not added with it: add the {c.node.type_name} instead, or remove it from there first "
+                        f"(`{_members.var(c)}.remove(...)`)")
 
     def _group_of(self, m):
         """The group standing for `m` as an item, or None."""
@@ -274,16 +335,6 @@ class _Container(LayoutOwner):
         if b is None:  # out of the flow, or inside a container that is
             raise measure.out_of_flow(node, subject)
         return b
-
-    def _members_moving(self, entering: list, leaving: list):
-        """Before a settlement links nodes under this container, however its members
-        changed (a family method, `submobjects` assigned, a held group edited): refuses a
-        collection that is one object held inside another member, where it cannot be grouped,
-        so nothing changes (`relayout.check_one_object`)."""
-        if entering:
-            for m in members_now(self):
-                _relayout.check_one_object(self, f"{_members.var(self)}'s members", m)
-        return super()._members_moving(entering, leaving)
 
     def _member_read(self, member: Mobject) -> None:
         """Before a read evaluates `member`'s own geometry (V3's hook, asked up the chain):

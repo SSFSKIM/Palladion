@@ -153,8 +153,8 @@ class GroupExtent:
     no path has any); `typeset` is each text and equation beneath it as `(request, em,
     affine)`, its 3x4 affine into the frame (rows x, y, z), since its box is the
     provider's to typeset: the corners `(0, -depth)` to `(width, height)` of its typeset
-    box go under that affine. A glyph, a tracker or a group beneath it adds nothing of its
-    own. `extent` is the box the stage computes from them."""
+    box go under that affine. A glyph, a tracker, an audio stem or a group beneath it adds
+    nothing of its own. `extent` is the box the stage computes from them."""
 
     bounds: tuple[float, float, float, float] | None
     typeset: tuple[tuple[TypesetRequest, float, tuple], ...] = ()
@@ -314,28 +314,54 @@ def _grid_align(v) -> str:
 _IDENTITY = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 
 
-def _base(node: Node, prop: str, unset: tuple) -> tuple:
+def _read_only(v) -> bool:
+    """Whether expression `v` reads the scene (a node's value) and nothing that varies of
+    itself (time, a runtime input, a parameter, a loop variable)."""
+    from palladion.expr import leaves
+
+    found = False
+    for x in leaves(v):
+        if x.op == fb.ExprOp.Read:
+            found = True
+        elif x.op in (fb.ExprOp.Time, fb.ExprOp.RuntimeInput, fb.ExprOp.Param, fb.ExprOp.LoopIndex,
+                      fb.ExprOp.LoopState):
+            return False
+    return found
+
+
+def _base(node: Node, prop: str, unset: tuple, *, refuse: bool = False) -> tuple:
     """A property's constant base value (`Node.base`: authored, never evaluated); `unset`
     where it varies or is FROM_CURRENT: the stage measures only the constant part, and a
-    value that varies acts as a clip does."""
+    value that varies acts as a clip does. With `refuse`, a value read from the scene and
+    varying by nothing else is refused, as the stage refuses it (layout_items.cpp, `base`:
+    constant only through a read, it cannot be evaluated before layout). The stage measures
+    such a read as varying when a clip animates the node it reads; Python, asking before the
+    timeline exists, cannot tell the two apart, so it refuses both."""
     v = node.base(prop)
-    out = tuple(fold(c) for c in (v if isinstance(v, tuple) else (v,)))
+    comps = v if isinstance(v, tuple) else (v,)
+    if refuse:
+        for c in comps:
+            if isinstance(c, Expr) and _read_only(c):
+                raise TypeError(f"{label(node)}: its base {prop} is read from the scene (another node's value), which "
+                                "the build cannot evaluate before layout, so the room it takes is unknown: write the "
+                                "value itself, or read the item through the engine, as `item.live`")
+    out = tuple(fold(c) for c in comps)
     return out if all(isinstance(c, float) for c in out) else unset
 
 
-def measured_linear(node: Node) -> tuple[tuple[float, float, float], ...]:
+def measured_linear(node: Node, *, refuse: bool = False) -> tuple[tuple[float, float, float], ...]:
     """`node`'s base linear part as the build's layout stage measures it, R · Rz(angle) · S
     (cpp/daemon/jobs/src/layout_items.cpp, `Items::transform` without the translation),
     as the rows of a 3x3 matrix. A rotation is normalized as the evaluator's is; one of
     no finite length is the identity."""
-    x, y, z, w = _base(node, "rotation", (0.0, 0.0, 0.0, 1.0))
+    x, y, z, w = _base(node, "rotation", (0.0, 0.0, 0.0, 1.0), refuse=refuse)
     norm = math.sqrt(x * x + y * y + z * z + w * w)
     if math.isfinite(norm) and norm > 0:
         x, y, z, w = x / norm, y / norm, z / norm, w / norm
     else:
         x, y, z, w = 0.0, 0.0, 0.0, 1.0
-    (a,) = _base(node, "angle", (0.0,))
-    s = _base(node, "scale", (1.0, 1.0, 1.0))
+    (a,) = _base(node, "angle", (0.0,), refuse=refuse)
+    s = _base(node, "scale", (1.0, 1.0, 1.0), refuse=refuse)
     r = ((1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)),
          (2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)),
          (2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)))
@@ -358,15 +384,15 @@ def uniform_scale(m) -> float | None:
 def _affine(node: Node) -> tuple:
     """`node`'s base T · R · Rz(angle) · S as the stage measures it (`Items::transform` with
     the translation), a 3x4 affine; a translation that varies acts as unset."""
-    m = measured_linear(node)
-    t = _base(node, "translation", (0.0, 0.0, 0.0))
+    m = measured_linear(node, refuse=True)
+    t = _base(node, "translation", (0.0, 0.0, 0.0), refuse=True)
     return tuple((*m[i], t[i]) for i in range(3))
 
 
 def _group_extent(n: Node, item_of: Node, typeset_handles) -> GroupExtent:
     """The stage's measure of Group item `n` (`Items::measure` for a Group, and
     `Items::contribute` beneath it), refusing what the stage refuses beneath a group."""
-    m = tuple((*row, 0.0) for row in measured_linear(n))  # the measured linear part, no translation
+    m = tuple((*row, 0.0) for row in measured_linear(n, refuse=True))  # the measured linear part, no translation
     xs: list[float] = []
     ys: list[float] = []
     typeset: list = []
@@ -385,7 +411,7 @@ def _group_extent(n: Node, item_of: Node, typeset_handles) -> GroupExtent:
                 px, py = _put(a, float(x), float(y))
                 xs.append(px)
                 ys.append(py)
-        elif c.KIND not in (fb.NodeKind.Group, fb.NodeKind.Glyph, fb.NodeKind.Tracker):
+        elif c.KIND not in (fb.NodeKind.Group, fb.NodeKind.Glyph, fb.NodeKind.Tracker, fb.NodeKind.AudioStemNode):
             what = (", a container, whose size is the layout's to solve" if c.KIND in _CONTAINERS else
                     " (a path the layout reads no path data of)" if c.KIND == fb.NodeKind.Path2D else "")
             raise TypeError(f"{label(n)}, an item of {label(item_of)}, is laid out as one box over the paths, texts "
@@ -424,7 +450,7 @@ def _describe(root) -> tuple[LayoutRequest, list[Node]]:
         nodes.append(n)
         out.append(None)  # its place, before its subtree
         item = None if parent is None else _item(n, isinstance(container, Grid))
-        linear = None if parent is None else measured_linear(n)
+        linear = None if parent is None else measured_linear(n, refuse=True)
         if linear == _IDENTITY:
             linear = None
         if isinstance(n, Flex):
