@@ -734,6 +734,31 @@ class ReplacementTransformish(Animation):
         return [self.morph]
 
 
+class ReplaceFamily(Animation):
+    """At its start `source` goes off screen and each of `targets` comes on in its slot (a
+    family morph: one morph node per part of the target)."""
+
+    def __init__(self, source, *targets, **kw):
+        super().__init__(source, *targets, **kw)
+        self.source, self.targets = source, targets
+
+    def replaces(self):
+        return [(t, self.source) for t in self.targets]
+
+
+def test_several_targets_of_one_source_keep_their_order_in_its_slot() -> None:
+    from .test_animate import square
+
+    src, below, above, *targets = (square() for _ in range(6))
+    for h, key in zip((src, below, above, *targets), ("src", "below", "above", "t1", "t2", "t3"), strict=True):
+        h.node.key = key
+    s = TL.Scene(fps=30)
+    s.add(below, src, above)
+    s.timeline = TL.Sequential(TL.Wait(1), ReplaceFamily(src, *targets), TL.Wait(1))
+    order = root_order(s)
+    assert [k for k in order if k != "src"] == ["below", "t1", "t2", "t3", "above"]
+
+
 @pytest.mark.parametrize("case", ["replace", "then introduce the source", "then introduce the handle",
                                   "the handle on screen", "in a group"])
 def test_a_replacement_takes_the_sources_slot_at_the_start(pld_ir, case) -> None:

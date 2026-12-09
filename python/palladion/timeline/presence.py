@@ -47,6 +47,18 @@ from .animation import Item, Parallel, Sequential, played
 from .composition import AnimationGroup, Succession
 
 
+def _anchored(x: Node, src: Node, after: dict) -> bool:
+    """Whether `x` takes `src`'s slot, directly or through a chain of targets: several
+    targets of one source (a family) keep their order after it."""
+    seen = 0
+    while x is not None and seen <= len(after):
+        a = after.get(id(x))
+        if a is src:
+            return True
+        x, seen = a, seen + 1
+    return False
+
+
 def _name(n: Node) -> str:
     return n.type_name if n.key is None else f"{n.type_name} {n.key!r}"
 
@@ -696,7 +708,10 @@ class PresenceMixin:
                 break
             for t in ready:
                 src = after[id(t)]
-                order.insert(next(i for i, x in enumerate(order) if x is src) + 1, t)
+                at = next(i for i, x in enumerate(order) if x is src) + 1
+                while at < len(order) and _anchored(order[at], src, after):  # after src's targets placed so far
+                    at += 1
+                order.insert(at, t)
             targets = [t for t in targets if not any(t is r for r in ready)]
         fg = self.foreground()
         root.children[:] = [c for c in order if id(c) not in fg] + [c for c in order if id(c) in fg]
