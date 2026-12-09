@@ -165,6 +165,129 @@ def GroupsReduceDifferentPoints() -> Scene:
     return still(upper, lower, beside_anchors, beside_points)
 
 
+def CircleArrowDashedLine() -> Scene:
+    circle = Circle(radius=1.25, color=R).move_to([-4.0, 0.5, 0])
+    arrow = Arrow([-1.0, -2.0, 0], [2.0, 1.0, 0], color=G, buff=0)
+    dashed = DashedLine([3.0, 3.0, 0], [6.0, -1.0, 0], color=B)
+    return still(circle, arrow, dashed)
+
+
+# ---------------------------------------------------------------------------- animated coordinates
+# Manim's `self.play(*animations, run_time=..., rate_func=...)` sets those on each
+# animation: here each `.animate(...)` carries them, and the play is a `Parallel`.
+def played(mobjects, *items) -> Scene:
+    scene = Scene(fps=30)
+    scene.add(*mobjects)
+    scene.timeline = Sequential(*items)
+    return scene
+
+
+def AnimateMoveShiftScale() -> Scene:
+    a = Square(side_length=0.8, color=R, **SOLID).move_to([-5.0, 2.0, 0])
+    b = Circle(radius=0.4, color=G, **SOLID).move_to([-5.0, 0, 0])
+    c = Rectangle(width=1.0, height=0.4, color=B, **SOLID).move_to([0, -2.5, 0])
+    fast = {"run_time": 0.5, "rate_func": linear}
+    return played([a, b, c],
+                  Parallel(a.animate.move_to([4.0, 2.5, 0]), b.animate.shift(8 * RIGHT), c.animate.scale(2.5)),
+                  Wait(0.2),
+                  Parallel(a.animate(**fast).shift(3 * DOWN).scale(0.5), b.animate(**fast).move_to(ORIGIN)),
+                  Wait(0.2))
+
+
+def AnimatePlacement() -> Scene:
+    base = Rectangle(width=2.0, height=1.0, color=R, **SOLID).move_to([-3.0, 1.0, 0])
+    g = Square(side_length=0.6, color=G, **SOLID).move_to([4.0, -2.0, 0])
+    b = Rectangle(width=1.0, height=1.0, color=B, **SOLID).move_to([2.0, 2.0, 0])
+    return played([base, g, b],
+                  Parallel(g.animate.next_to(base, DOWN, buff=0.3), b.animate.stretch_to_fit_width(3.0)),
+                  Parallel(g.animate.set_x(-6.0), b.animate.to_edge(DOWN, buff=0.4), base.animate.stretch(0.5, 1)),
+                  Wait(0.2))
+
+
+def TrackerDrivesShapes() -> Scene:
+    # always_redraw's shapes are built once from the tracker's value, and the updater's
+    # placement is the placement of an expression: nothing runs per frame.
+    t = ValueTracker(0)
+    dot = Dot([-5 + 10 * t.get_value(), 2.0, 0], radius=0.25, color=R)
+    bar = Rectangle(width=0.5 + 6 * t.get_value(), height=0.6, color=G, **SOLID).move_to([-5.0, 0, 0],
+                                                                                         aligned_edge=LEFT)
+    box = Square(side_length=0.8, color=B, **SOLID).move_to([-5.0, -2.0, 0]).set_x(-5 + 10 * t.get_value() ** 2)
+    return played([dot, bar, box],
+                  t.animate(run_time=1.5).set_value(1),
+                  t.animate(run_time=1, rate_func=linear).set_value(0.25),
+                  Wait(0.5))
+
+
+def FollowersOfMovingShapes() -> Scene:
+    t = ValueTracker(0)
+    lead = Square(side_length=0.6, color=R, **SOLID).move_to([-4.0, -1.0, 0])
+    tag = Rectangle(width=1.2, height=0.3, color=G, **SOLID).next_to(lead.live, UP, buff=0.2)
+    link = Line([3.0, 3.5, 0], [3.5 + 3 * t.get_value(), 3.5 - 6 * t.get_value(), 0], color=B)
+    return played([lead, tag, link],
+                  Parallel(lead.animate(run_time=2).shift(6 * RIGHT + 2 * UP), t.animate(run_time=2).set_value(1)),
+                  lead.animate(run_time=0.5).scale(2),
+                  Wait(0.2))
+
+
+def LaggedGroups() -> Scene:
+    a, b, c = [Square(side_length=0.6, color=col, **SOLID).move_to([-5.0, y, 0])
+               for col, y in zip((R, G, B), (2.0, 0.0, -2.0))]
+    return played([a, b, c],
+                  LaggedStart(a.animate.shift(4 * RIGHT), b.animate.shift(4 * RIGHT), c.animate.shift(4 * RIGHT),
+                              lag_ratio=0.25, run_time=2),
+                  AnimationGroup(a.animate.shift(4 * RIGHT), b.animate.shift(4 * RIGHT), c.animate.shift(4 * RIGHT),
+                                 lag_ratio=0.5, rate_func=linear, run_time=2),
+                  Wait(0.2))
+
+
+# ---------------------------------------------------------------------------- rate functions
+# The order of `composed_manim.RATE_FUNCTIONS`, three to a scene; the two that take a
+# function are registered on `smooth`.
+RATE_FUNCTIONS = [
+    "linear", "smooth", "there_and_back",
+    "ease_in_out_sine", "rush_into", "ease_in_quad",
+    "rush_from", "ease_out_sine", "ease_in_sine",
+    "ease_out_cubic", "there_and_back_with_pause", "ease_out_quad",
+    "ease_out_back", "wiggle", "smoothstep",
+    "ease_in_cubic", "ease_in_expo", "ease_out_bounce",
+    "squish_rate_func", "lingering", "ease_in_out_cubic",
+    "smoothererstep", "exponential_decay", "double_smooth",
+    "slow_into", "ease_out_elastic", "ease_out_quint",
+    "ease_in_out_quad", "running_start", "not_quite_there",
+    "ease_out_quart", "ease_out_expo", "ease_out_circ",
+    "ease_in_quint", "ease_in_quart", "ease_in_out_quint",
+    "ease_in_out_quart", "ease_in_out_expo", "ease_in_out_elastic",
+    "ease_in_out_circ", "ease_in_out_bounce", "ease_in_out_back",
+    "ease_in_elastic", "ease_in_circ", "ease_in_bounce",
+    "ease_in_back", "smootherstep",
+]
+RATE_ARGUMENTS = {"squish_rate_func": (smooth, 0.2, 0.8), "not_quite_there": (smooth, 0.7)}
+
+
+def rate_function(name):
+    f = globals()[name]
+    return f(*RATE_ARGUMENTS[name]) if name in RATE_ARGUMENTS else f
+
+
+def rate_scene(rates):
+    def scene() -> Scene:
+        """Up to three tiles start at x = -2 and shift 4 to the right in one second, each
+        under its own rate function."""
+        tiles = [Square(side_length=0.5, color=col, **SOLID).move_to([-2.0, y, 0])
+                 for col, y in zip((R, G, B), (2.0, 0.0, -2.0))][:len(rates)]
+        return played(tiles,
+                      Parallel(*[m.animate(rate_func=rate_function(name)).shift(4 * RIGHT)
+                                 for m, name in zip(tiles, rates)]),
+                      Wait(0.2))
+    return scene
+
+
+RATE_SCENES = {f"RateFunctions{i // 3 + 1:02d}": rate_scene(tuple(RATE_FUNCTIONS[i:i + 3]))
+               for i in range(0, len(RATE_FUNCTIONS), 3)}
+for _name, _scene in RATE_SCENES.items():
+    _scene.__name__ = _scene.__qualname__ = _name
+
+
 # ---------------------------------------------------------------------------- opacity
 def HalfOpacityOverBlack() -> Scene:
     filled = Square(side_length=2.0, color=WHITE, fill_opacity=0.5, stroke_width=0).move_to([-4.0, 0, 0])
@@ -177,8 +300,23 @@ SCENES = {f.__name__: f for f in (
     MoveToAndShift, MoveToAlignedEdge, NextTo, NextToDiagonalAndPoint, GroupPlacement, Arrange, ArrangeDownAligned,
     ToEdgeAndCorner, ScaleAndStretch, AlignTo, FitAndRotate, ArrangeInGridAndMatch, LineDotRectangle,
     SurroundingAndRounded, PolygonArcSquare, TriangleDoubleArrowEllipse, GroupsReduceDifferentPoints,
-    HalfOpacityOverBlack)}
+    HalfOpacityOverBlack, CircleArrowDashedLine, AnimateMoveShiftScale, AnimatePlacement, TrackerDrivesShapes,
+    FollowersOfMovingShapes, LaggedGroups, *RATE_SCENES.values())}
 
-# A scene whose milestones are on trunk and whose script still cannot be written: the name
-# of the vocabulary it waits for. Nothing is written around a missing name.
-PENDING = {"CircleArrowDashedLine": "DashedLine"}
+# Every registered scene not in `SCENES`, with what its script waits for. A name is a
+# name of `from palladion import *`, or `Scene(<parameter>)`, and is checked: once every
+# name a scene waits for is there, its script is owed (`tests/parity/test_composed.py`
+# reports it). A milestone in angle brackets has no name to check yet, so the scene is
+# read again by hand at each rerun. Nothing is written around a missing name.
+WAITS = {
+    "FadeWithShiftAndScale": ("FadeIn", "FadeOut"),
+    "CreateShapes": ("Create",),
+    "IndicateShapes": ("Indicate",),
+    "GrowShapes": ("GrowFromCenter", "GrowFromEdge", "GrowArrow"),
+    "RotateAndMoveAlongPath": ("Rotate", "MoveAlongPath"),
+    "ShortMemberInAPlay": ("Scene(frame_clock)",),
+    "FractionalPlayAndWaits": ("Scene(frame_clock)", "<V5.M5: a time-step updater and its zero step>"),
+    "ElapsedTimeUpdaters": ("<V1: elapsed seconds>", "<V5.M5: a time-step updater>"),
+    "TimeStepAcrossPlays": ("Scene(frame_clock)", "<V1: elapsed seconds>",
+                            "<V5.M5: a time-step updater and its zero step>"),
+}

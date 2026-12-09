@@ -1,14 +1,16 @@
 """`pld-ir` for the parity tests that build a package: PALLADION_PLD_IR, else this
 checkout's release build. Without one those tests skip, unless PALLADION_REQUIRE_PLD_IR=1
-(C3's gate job)."""
+(C3's gate job). And the composed set's debts, in the run's summary."""
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
 
 
 @pytest.fixture(scope="session")
@@ -19,3 +21,19 @@ def pld_ir() -> str:
             pytest.fail("PALLADION_REQUIRE_PLD_IR=1 and no pld-ir: build it or set PALLADION_PLD_IR")
         pytest.skip("no pld-ir (build the release preset, or set PALLADION_PLD_IR)")
     return exe
+
+
+def pytest_terminal_summary(terminalreporter) -> None:
+    """The composed set's debts, in every run that loads this directory: a scene owed its
+    script fails only on V10's own line (`test_composed.py`), so elsewhere this summary,
+    and `parity-owed.txt` among a gate node's artifacts, is where a landing's debts are read."""
+    sys.path[:0] = [str(HERE), str(HERE / "scenes")]
+    import parity_owed
+
+    lines = parity_owed.report()
+    terminalreporter.write_sep("-", "composed parity: scripts owed")
+    for line in lines:
+        terminalreporter.write_line(line)
+    artifacts = os.environ.get("PALLADION_ARTIFACTS")
+    if artifacts:
+        Path(artifacts, "parity-owed.txt").write_text("\n".join(lines) + "\n")

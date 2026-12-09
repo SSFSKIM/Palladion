@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -21,10 +22,10 @@ import palladion  # noqa: E402
 import composed_palladion  # noqa: E402
 import evaluated  # noqa: E402
 import measure  # noqa: E402
+import parity_owed  # noqa: E402
 import registry  # noqa: E402
 
 GOLDEN = {c["scene"]: c for c in json.loads((HERE / "goldens" / "v10_composed.json").read_text())["cases"]}
-ON_TRUNK = {"V3.M2", "V4"}  # the milestones whose vocabulary trunk holds
 
 
 def build(scene, pld_ir, tmp_path) -> Path:
@@ -35,12 +36,22 @@ def build(scene, pld_ir, tmp_path) -> Path:
     return package
 
 
-def test_every_scene_whose_vocabulary_is_on_trunk_has_its_script():
-    due = {s["scene"] for s in registry.ALL if set(s["needs"]) <= ON_TRUNK}
-    assert set(composed_palladion.SCENES) | set(composed_palladion.PENDING) == due
-    assert not set(composed_palladion.SCENES) & set(composed_palladion.PENDING)
-    for scene, name in composed_palladion.PENDING.items():  # once the name is there, the script is owed
-        assert not hasattr(palladion, name), f"{name} is on trunk: write {scene}"
+def test_every_registered_scene_has_its_script_or_says_what_it_waits_for():
+    assert set(composed_palladion.SCENES) | set(composed_palladion.WAITS) == set(registry.BY_NAME)
+    assert not set(composed_palladion.SCENES) & set(composed_palladion.WAITS)
+    assert all(composed_palladion.WAITS.values())
+
+
+def test_no_script_is_owed_on_v10s_own_line():
+    """A scene whose every awaited name is on trunk is owed its script. Another lane's
+    landing brings such a name, so elsewhere the debt is reported (`conftest.py`: the run's
+    summary, and `parity-owed.txt` among a gate node's artifacts) and fails nothing; on
+    V10's own line (PALLADION_PARITY_LINE=v10) it fails, so a V10 head is not reported for
+    a slot with a debt open."""
+    owed = parity_owed.owed()
+    if os.environ.get("PALLADION_PARITY_LINE") != "v10":
+        pytest.skip(f"not V10's line; {len(owed)} owed: reported in the run's summary")
+    assert not owed, "owed: " + "; ".join(f"{s} ({', '.join(n)} on trunk)" for s, n in owed.items())
 
 
 @pytest.mark.parametrize("name", sorted(composed_palladion.SCENES))
@@ -126,3 +137,10 @@ def test_a_visible_draw_of_an_unregistered_colour_is_refused():
         evaluated.quantities([red, {"colour": "green", "opacity": 1.0, "box": box}], [{"colour": "red"}])
     (got,) = evaluated.quantities([red, red, {"colour": None, "opacity": 0.0, "box": box}], [{"colour": "red"}])
     assert got["draws"] == 2 and got["width"] == 1.0
+
+
+def test_a_scene_is_owed_once_every_name_it_waits_for_is_on_trunk(monkeypatch):
+    monkeypatch.setattr(composed_palladion, "WAITS", {"A": ("Circle", "Scene(fps)"), "B": ("Circle", "NoSuchName"),
+                                                      "C": ("Circle", "<a milestone>"), "D": ("Scene(no_such)",)})
+    assert parity_owed.owed() == {"A": ("Circle", "Scene(fps)")}
+    assert parity_owed.report()[0] == "parity owed: 1 of 4 unwritten composed scenes"
