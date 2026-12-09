@@ -7,13 +7,19 @@ Each case runs a small script in its own process, since the hook acts at the pro
 
 from __future__ import annotations
 
+import gc
 import json
 import os
 import subprocess
 import sys
+import weakref
 from pathlib import Path
 
+import pytest
+
 from palladion import runner
+from palladion.core import scene as core_scene
+from palladion.timeline import scene as timeline_scene
 from palladion_materializer.blobstore.local import BlobStore
 from palladion_materializer.formats import load_manifest
 
@@ -222,3 +228,20 @@ def test_a_blob_root_that_would_bind_the_speech_is_refused_as_run_refuses_it(tmp
     assert "scene.blob_store" in p.stderr
     report = json.loads((out / "report.json").read_text())
     assert report["status"] == runner.EXIT_USAGE and report["blob_root_error"]["ids"] == ["narr/seams"]
+
+
+@pytest.mark.parametrize("module", [timeline_scene, core_scene], ids=["timeline", "core"])
+def test_the_registry_the_hook_reads_holds_the_live_scenes(module):
+    """What the hook rests on: a scene is weak-referenceable and registered once made; one
+    dropped leaves the registry, and one whose construction raised was never in it."""
+    gc.collect()  # earlier tests' scenes held only by cycles leave first
+    before = len(module.scenes())
+    s = module.Scene(fps=30)
+    dropped = weakref.ref(s)
+    assert module.scenes()[-1] is s and len(module.scenes()) == before + 1
+    del s
+    gc.collect()
+    assert dropped() is None and len(module.scenes()) == before
+    with pytest.raises(ValueError):
+        module.Scene(fps=0)
+    assert len(module.scenes()) == before
