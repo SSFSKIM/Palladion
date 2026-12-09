@@ -63,11 +63,14 @@ TEST(CliPaths, DefaultBlobRootReadsHomeAsPythonDoes) {
   EXPECT_EQ(cli::default_blob_root(), std::filesystem::path("/h/user/.local/share/palladion/blobs"));
   setenv("HOME", "", 1);  // Python: "" + "" or "/"
   EXPECT_EQ(cli::default_blob_root(), std::filesystem::path("/.local/share/palladion/blobs"));
-  unsetenv("HOME");  // Python asks the password database, never a relative path
-  const passwd* pw = getpwuid(getuid());
-  ASSERT_NE(pw, nullptr);
-  EXPECT_EQ(cli::default_blob_root(), std::filesystem::path(pw->pw_dir) / ".local/share/palladion/blobs");
-  EXPECT_TRUE(cli::default_blob_root().is_absolute());
+  unsetenv("HOME");  // Python asks the password database; a uid with no entry (a container) keeps ~
+  if (const passwd* pw = getpwuid(getuid()); pw != nullptr && pw->pw_dir != nullptr) {
+    std::string dir = pw->pw_dir;
+    while (!dir.empty() && dir.back() == '/') dir.pop_back();
+    EXPECT_EQ(cli::default_blob_root(), std::filesystem::path(dir.empty() ? "/" : dir) / ".local/share/palladion/blobs");
+  } else {
+    EXPECT_EQ(cli::default_blob_root(), std::filesystem::path("~/.local/share/palladion/blobs"));
+  }
 }
 
 }  // namespace
