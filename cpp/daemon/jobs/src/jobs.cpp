@@ -808,8 +808,9 @@ JobReply encode_job(const JobRequest& q) {
   const fs::path sidecar(out.string() + ".json");
   fs::remove(sidecar, ec);
   if (ec) {
+    const std::string why = ec.message();
     fs::remove(tmp, ec);
-    throw JobError("encode: removing the old " + sidecar.string() + ": " + ec.message());
+    throw JobError("encode: removing the old " + sidecar.string() + ": " + why);
   }
   fs::rename(tmp, out, ec);
   if (ec) {

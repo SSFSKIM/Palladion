@@ -279,6 +279,44 @@ TEST_F(EntryWriterTest, AnEntryThatCannotBeWrittenIsCountedAndSkipped) {
   EXPECT_TRUE(cache.load(hash_of(2), 8, 8));
 }
 
+TEST_F(EntryWriterTest, AFrameNotGoodEndsPublicationEvenWhenItsEntryFailedToStage) {
+  const dl::FrameCache cache(root / "frames", epoch);
+  {
+    dl::EntryWriter w(cache, 8, 8, [](std::int64_t f) { return f != 1; }, 2);
+    w.push(0, hash_of(0), frame_bytes(8, 8, 0));
+    w.push(1, hash_of(1), std::vector<std::uint8_t>(5));  // fails to stage, and is not good
+    w.push(2, hash_of(2), frame_bytes(8, 8, 2));           // good, but after a frame that was not
+    w.finish(true);
+    EXPECT_EQ(w.counts().published, 1u);
+  }
+  EXPECT_TRUE(cache.load(hash_of(0), 8, 8));
+  EXPECT_FALSE(cache.load(hash_of(2), 8, 8));
+  EXPECT_EQ(files(), 1u);
+}
+
+TEST_F(EntryWriterTest, StagedEntriesStayBoundedWithoutAnExplicitPublish) {
+  // Pushed without publish_ready between: the writer publishes the oldest itself at its cap, so
+  // the temporaries on disk never exceed the cap (2 threads: 8) however many frames are pushed.
+  const dl::FrameCache cache(root / "frames", epoch);
+  std::size_t most = 0;
+  {
+    dl::EntryWriter w(cache, 8, 8, [](std::int64_t) { return true; }, 2);
+    for (std::int64_t f = 0; f < 64; ++f) {
+      w.push(f, hash_of(std::uint8_t(f)), frame_bytes(8, 8, std::uint32_t(f)));
+      std::size_t staged = 0;
+      std::error_code ec;
+      for (auto it = fs::recursive_directory_iterator(root, ec); !ec && it != fs::recursive_directory_iterator();
+           it.increment(ec))
+        if (it->path().extension() == ".tmp") ++staged;
+      most = std::max(most, staged);
+    }
+    w.finish(true);
+    EXPECT_EQ(w.counts().published, 64u);
+  }
+  EXPECT_LE(most, 8u);
+  EXPECT_EQ(files(), 64u);
+}
+
 TEST_F(FrameCacheTest, ATemporaryIsNeverRead) {
   const dl::FrameCache cache(root / "frames", epoch);
   const Hash key = hash_of(7);

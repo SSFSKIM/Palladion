@@ -226,12 +226,25 @@ EntryWriter::EntryWriter(const FrameCache& cache, std::uint32_t width, std::uint
     : cache_(cache), width_(width), height_(height), good_(std::move(good)) {
   if (threads == 0) threads = std::max(1u, std::min(4u, std::max(1u, std::thread::hardware_concurrency()) / 2));
   depth_ = 2 * threads;
+  cap_ = 2 * depth_;
   for (unsigned i = 0; i < threads; ++i) threads_.emplace_back([this] { work(); });
 }
 
 EntryWriter::~EntryWriter() { finish(false); }
 
 void EntryWriter::push(std::int64_t frame, const ir::Hash& key, std::vector<std::uint8_t> rgba8) {
+  // Staged entries are bounded as well as queued ones (a stalled oldest entry would otherwise let
+  // the other writers stage without limit): at the cap, the oldest is waited for and published or
+  // dropped here, on the thread that asks good_.
+  for (;;) {
+    {
+      std::unique_lock<std::mutex> l(m_);
+      if (ended_ || stopped_ || closing_) return;
+      if (slots_.size() < cap_) break;
+      settled_.wait(l, [&] { return stopped_ || slots_.empty() || slots_.front().state != State::Writing; });
+    }
+    publish_ready();
+  }
   std::unique_lock<std::mutex> l(m_);
   room_.wait(l, [&] { return ended_ || stopped_ || closing_ || queue_.size() < depth_; });
   if (ended_ || stopped_ || closing_) return;
@@ -281,6 +294,7 @@ void EntryWriter::work() {
       slot.state = State::Failed;
       fail_locked(error);
     }
+    settled_.notify_all();
   }
 }
 
@@ -298,6 +312,7 @@ void EntryWriter::stop() {
   slots_.clear();
   ready_.notify_all();
   room_.notify_all();
+  settled_.notify_all();
 }
 
 void EntryWriter::publish_ready() {
@@ -310,12 +325,14 @@ void EntryWriter::publish_ready() {
       slots_.pop_front();
       ++base_;
     }
-    if (slot.state == State::Failed) continue;  // counted when it failed; the next one still may go
+    // The gate first, even for an entry that failed to stage: a frame not known good ends
+    // publication whether or not its own entry exists.
     if (slot.state == State::End || (good_ && !good_(slot.frame))) {
       if (slot.state == State::Staged) ::unlink(slot.staged.c_str());
       stop();
       return;
     }
+    if (slot.state == State::Failed) continue;  // counted when it failed; the next one still may go
     std::string error;
     const bool ok = cache_.publish(slot.key, slot.staged, &error);
     std::lock_guard<std::mutex> l(m_);

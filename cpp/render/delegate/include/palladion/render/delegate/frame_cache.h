@@ -111,11 +111,13 @@ class FrameCache {
 /// entry that could not be written is counted and skipped. `good` is asked on the thread that
 /// calls publish_ready() and finish(), never on a writer thread.
 ///
-/// The render delegate pushes a frame's entry only once the frame's own submission is known to
-/// have completed (the renderer's finish and read returned it, which also means no submission on
-/// the device failed since the renderer was made, frame.h), and passes RenderOptions::may_store
-/// (in the daemon: the job's backend-error count at its baseline) as `good`. So frames are
-/// published in frame order as each is known good, and nothing past the first that is not.
+/// A frame is known good when it was delivered by the renderer, whose gate covers every submission
+/// since it was made (frame.h), and the job's backend-error count is still at its baseline (in the
+/// daemon, RenderOptions::may_store, passed as `good` and asked when the frame's turn comes). The
+/// render delegate pushes a frame's entry only once the renderer delivered it, so frames are
+/// published in frame order as each is known good, and nothing past the first that is not. At most
+/// `2 x depth` entries are outstanding (queued, being written or staged): at that cap push()
+/// waits for the oldest and publishes it before queuing more.
 class EntryWriter {
  public:
   /// `threads` 0: min(4, hardware threads / 2), at least 1.
@@ -167,9 +169,10 @@ class EntryWriter {
   const FrameCache& cache_;
   std::uint32_t width_, height_;
   std::function<bool(std::int64_t)> good_;
-  std::size_t depth_ = 2;
+  std::size_t depth_ = 2;  // queued, not yet being written
+  std::size_t cap_ = 4;    // every entry not yet published (queued, being written, staged)
   mutable std::mutex m_;
-  std::condition_variable ready_, room_;
+  std::condition_variable ready_, room_, settled_;
   std::deque<Item> queue_;
   std::deque<Slot> slots_;  // from seq base_, in push order, until published
   std::uint64_t base_ = 0, next_ = 0;
