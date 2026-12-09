@@ -767,3 +767,16 @@ def test_a_background_of_an_equation_turned_off_a_quarter_turn_is_refused(fake) 
         with pytest.raises(NotImplementedError, match="not by a quarter turn"):
             eq.add_background_rectangle()
         assert not hasattr(eq, "background_rectangle")
+
+
+def test_a_background_under_a_rigid_owner_inside_an_equation_is_put_back_by_the_kernel(fake) -> None:
+    # The InWorld received it, not the equation: the equation's hook converted nothing.
+    from palladion.geometry import Square
+
+    eq = MathTex("a")
+    sq = Square()
+    eq.add(InWorld(sq))
+    eq.shift(2 * RIGHT)
+    centre = sq.get_center()
+    sq.add_background_rectangle()
+    assert np.allclose(sq.background_rectangle.get_center(), centre)
