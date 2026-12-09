@@ -210,3 +210,50 @@ def test_the_controls_build_packages_the_engine_accepts(pld_ir, tmp_path) -> Non
                    Homotopy(W.sink, s, run_time=1), adds=[s]), pld_ir, tmp_path)
     s = Square()
     build(scene_of(ApplyComplexFunction(lambda z: np.sqrt(z + 3.0), s), adds=[s]), pld_ir, tmp_path)
+
+
+# -- a field that reads the flow's own geometry, or a channel nothing writes ---------------
+def _reading(source_of):
+    """A flow of a square at x = 1 whose x velocity is `source_of(square).live.get_x()`."""
+    from palladion import Circle
+
+    s, other = Square().shift(RIGHT), Circle().shift((0.0, 2.0, 0.0))
+    src = source_of(s, other)
+    flow = PhaseFlow(lambda p: np.array([src.live.get_x(), 0.0, 0.0]), s)
+    return s, other, flow
+
+
+@pytest.mark.parametrize("source_of", [lambda s, o: s, lambda s, o: VGroup(s, o)],
+                         ids=["its own centre", "a group that holds it"])
+def test_a_field_that_reads_the_geometry_the_flow_writes_is_refused(source_of) -> None:
+    """Manim's x velocity is the square's centre at each step (from x = 1 it ends at
+    2.674 after 30 steps); one value for every step would end at 2."""
+    s, other, flow = _reading(source_of)
+    with pytest.raises(NotImplementedError, match="may change while the flow plays.*stepped bake"):
+        build(scene_of(flow, adds=[s, other]))
+
+
+def test_a_field_that_reads_a_shape_the_flow_does_not_move_builds() -> None:
+    s, other, flow = _reading(lambda s, o: o)
+    build(scene_of(flow, adds=[s, other]))
+
+
+def test_a_field_reads_only_the_channel_it_depends_on() -> None:
+    """A fade of the circle beside the flow changes its opacity, not the centre the field
+    reads: it builds. A shift of the circle beside it is refused."""
+    from palladion import FadeIn
+
+    s, other, flow = _reading(lambda s, o: o)
+    build(scene_of(Parallel(flow, FadeIn(other, run_time=1)), adds=[s]))
+    s, other, flow = _reading(lambda s, o: o)
+    with pytest.raises(NotImplementedError, match="may change while the flow plays"):
+        build(scene_of(Parallel(flow, other.animate(run_time=1).shift(RIGHT)), adds=[s, other]))
+
+
+def test_the_last_controls_build_packages_the_engine_accepts(pld_ir, tmp_path) -> None:
+    from palladion import FadeIn
+
+    s, other, flow = _reading(lambda s, o: o)
+    build(scene_of(flow, adds=[s, other]), pld_ir, tmp_path)
+    s, other, flow = _reading(lambda s, o: o)
+    build(scene_of(Parallel(flow, FadeIn(other, run_time=1)), adds=[s]), pld_ir, tmp_path)
