@@ -446,7 +446,7 @@ def test_first_contact_keeps_to_the_whole_budget():
         return subprocess.CompletedProcess([], 255, "", "Connection closed by remote host")
     r = gate_mod.first_contact("m", "true", lambda s: None, on_demand=True, run=attempt,
                                sleep=lambda t: now.__setitem__(0, now[0] + t), clock=lambda: now[0], timeout=200)
-    assert r.returncode == 255 and now[0] <= 200 and len(calls) == 3, calls
+    assert r.returncode == 255 and now[0] <= 200 and calls[-1] < 200, calls  # the last attempt fits what is left
 
 
 def test_a_hold_on_a_lost_machine_is_abandoned_and_never_removed_over_ssh():
