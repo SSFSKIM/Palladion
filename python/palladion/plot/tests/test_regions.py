@@ -302,6 +302,23 @@ def _exact(engine: np.ndarray, python) -> None:
     assert np.array_equal(engine, want), np.max(np.abs(engine - want))
 
 
+def test_a_region_reading_two_trackers_is_drawn_as_python_evaluates_it(pld_ir_build) -> None:
+    for v1, v2 in ((2.312, 3.718), (-1.25, 0.5)):  # each read its own value, summed in one expression
+        t1, t2 = Tracker(key="t1"), Tracker(key="t2")
+        t1.value, t2.value = (v1, 0.0), (v2, 0.0)
+        r1, r2 = t1.read("value"), t2.read("value")
+        ax = Axes()
+        area = ax.get_area(ax.plot(lambda x: r1 + r2 * np.cos(x)), x_range=(r1 - 3, 2), key="area")
+        s = Scene(fps=30)
+        s.add(Mobject(t1), Mobject(t2), area)
+        p = pld_ir_build(s)
+        assert p.returncode == 0, p.stderr
+        (pts, _, _), = _fills(pld_ir_build.snapshot_json(0))
+        python = area._base_vertices()[:, :2]
+        np.testing.assert_allclose(python[1:-1, 1], (v1 + v2 * np.cos(python[1:-1, 0] * 14 / 12)) * 0.75, atol=1e-12)
+        _exact(pts, python)
+
+
 def test_the_engine_draws_each_region_as_python_evaluates_it(pld_ir_build) -> None:
     for a, b, k in SETTINGS:
         for which in range(3):  # the area, the area between two graphs, the rectangles
@@ -323,12 +340,13 @@ def test_the_engine_draws_each_region_as_python_evaluates_it(pld_ir_build) -> No
 def test_next_to_places_once_and_a_live_read_follows(pld_ir_build) -> None:
     from palladion import timeline as TL
     from palladion.mobject import ValueTracker
+    from palladion.theme.colors import RED
 
     b = ValueTracker(2.0)
     ax = Axes()
     area = ax.get_area(ax.plot(lambda x: 1.5 * np.sin(x)), x_range=(-1, b.get_value()), key="area")
-    placed = Dot(key="placed").next_to(area, RIGHT)
-    follows = Dot(key="follows")
+    placed = Dot(key="placed", color=RED).next_to(area, RIGHT)
+    follows = Dot(key="follows", color=BLUE)
     follows.always.next_to(area, RIGHT)
     s = Scene(fps=30)
     s.add(b, area, placed, follows)
@@ -337,26 +355,38 @@ def test_next_to_places_once_and_a_live_read_follows(pld_ir_build) -> None:
     s.timeline = TL.Sequential(move)
     p = pld_ir_build(s)
     assert p.returncode == 0, p.stderr
+    offset = 0.25 + follows.radius  # MED_SMALL_BUFF and the dot's radius: centre from the area's right edge
+    # Each dot by its entity, found by its paint in the first frame.
+    snap0 = pld_ir_build.snapshot_json(0)
+    by_colour = {tuple(np.round(_colour(d), 3)): d["entity"] for d in snap0["overlay"]["steps"][0]["draws"]
+                 if d["geometry"]["type"] != "InlinePath"}
+    entity = {name: by_colour[tuple(np.round(np.asarray(dot.get_fill_color(), dtype=float)[:3], 3))]
+              for name, dot in (("placed", placed), ("follows", follows))}
+    assert entity["placed"] != entity["follows"]
+    local = {name: (dot._points[:, 0].min() + dot._points[:, 0].max()) / 2  # its centre in its own points
+             for name, dot in (("placed", placed), ("follows", follows))}
 
     def frame(n: int):
-        snap = pld_ir_build.snapshot_json(n)
+        snap = snap0 if n == 0 else pld_ir_build.snapshot_json(n)
         right = max(pts[:, 0].max() for pts, _, _ in _fills(snap) if len(pts) > 20)  # the area's edge
-        dots = sorted((_hex(d["transform"]["m"][4]), d["entity"]) for d in snap["overlay"]["steps"][0]["draws"]
-                      if d["geometry"]["type"] != "InlinePath" or len(d["geometry"]["value"]["points"]) < 20)
-        return right, dots
+        centre = {name: _hex(d["transform"]["m"][4]) + local[name] for name in entity
+                  for d in snap["overlay"]["steps"][0]["draws"] if d["entity"] == entity[name]}
+        return right, centre
 
-    right0, dots0 = frame(0)
-    right1, dots1 = frame(30)  # the end of the move
+    right0, centre0 = frame(0)
+    right1, centre1 = frame(30)  # the end of the move
     assert right1 - right0 == pytest.approx(ax.c2p(3.0)[0] - ax.c2p(2.0)[0], abs=1e-5)
-    x0, x1 = dict((e, x) for x, e in dots0), dict((e, x) for x, e in dots1)
-    moved = {e: x1[e] - x0[e] for e in x0}
-    assert sorted(moved.values()) == pytest.approx([0.0, right1 - right0], abs=1e-5)
+    for name in entity:  # both start beside the area's right edge at the start
+        assert centre0[name] == pytest.approx(right0 + offset, abs=1e-5), name
+    assert centre1["placed"] == pytest.approx(centre0["placed"], abs=1e-6)  # placed once
+    assert centre1["follows"] == pytest.approx(right1 + offset, abs=1e-5)  # follows the edge
 
 
 def test_a_trim_draws_the_first_part_of_the_outline(pld_ir_build) -> None:
     a, b, k = SETTINGS[0]
     ts, _, _, area, _, _ = _regions(a, b, k)
-    area.node.trim_start, area.node.trim_end = 0.0, 0.5  # what Create draws half way
+    (end,) = area._reveal(None, lambda p: p)  # what a reveal (Create) asks of it
+    area.node.trim_end = end.value(0.5, (1.0,))[0]  # half way
     s = Scene(fps=30)
     s.add(*(Mobject(t) for t in ts), area)
     p = pld_ir_build(s)
