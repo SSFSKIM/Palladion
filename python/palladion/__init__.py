@@ -57,6 +57,8 @@ def _escaped_main(tb) -> bool:
     path = getattr(main, "__file__", None)
     if not path or not _sys.argv or not _sys.argv[0] or _sys.flags.inspect:
         return False
+    if _os.environ.get("PYTHONINSPECT") and not _sys.flags.ignore_environment:
+        return False  # set by the script: the prompt still follows the traceback
     try:
         if not _os.path.samefile(path, _sys.argv[0]):
             return False
