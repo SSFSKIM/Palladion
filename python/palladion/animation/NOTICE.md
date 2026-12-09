@@ -23,6 +23,7 @@ and of its value when the animation starts, a path's visible range, a warp, a mo
 | `_base.py` | `manim/animation/animation.py` | Manim's base keywords (`reverse_rate_function`, `remover`, `introducer`, `suspend_mobject_updating`, `name`) and `get_sub_alpha`'s reversed form, for every class here |
 | `indication.py` | `manim/animation/indication.py` (all but `ApplyWave`) | The mobjects an animation makes are handles it introduces and removes, placed from what they read when it starts; a passing flash is a visible range with both ends moving; `Wiggle` is each node's translation, angle and scale |
 | `specialized.py` | `manim/animation/specialized.py` | `Broadcast`'s copies are handles it introduces; each `Restore` is an affine map of progress on the copy's nodes and a tween of its opacity |
+| `movement.py`, `_proportion.py` | `manim/animation/movement.py`, `manim/mobject/types/vectorized_mobject.py` (`point_from_proportion`) | The subject's translation follows the path's point, an expression of progress: a choice over the path's curves by their length table, read through the path's world transform |
 
 The frames equal the pinned release's (goldens `tests/parity/goldens/v5_*.json`, compared
 in evaluation of the built package by `tests/golden.py`).

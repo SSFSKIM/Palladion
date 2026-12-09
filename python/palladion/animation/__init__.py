@@ -7,6 +7,7 @@ from .fading import FadeIn, FadeOut
 from .growing import GrowArrow, GrowFromCenter, GrowFromEdge, GrowFromPoint, SpinInFromNothing
 from .indication import (Blink, Circumscribe, Flash, FocusOn, Indicate, ShowPassingFlash,
                          ShowPassingFlashWithThinningStrokeWidth, Wiggle)
+from .movement import MoveAlongPath
 from .rotation import Rotate, Rotating
 from .specialized import Broadcast
 from .spring import SpringTo
@@ -18,4 +19,5 @@ __all__ = ["FadeIn", "FadeOut", "SpringTo", "Rotate", "Rotating", "Create",
            "Uncreate", "DrawBorderThenFill", "Write", "Unwrite", "SpiralIn", "ShowIncreasingSubsets",
            "ShowSubmobjectsOneByOne",
            "FocusOn", "Indicate", "Flash", "ShowPassingFlash", "ShowPassingFlashWithThinningStrokeWidth", "Wiggle",
-           "Circumscribe", "Blink", "Broadcast"]
+           "Circumscribe", "Blink", "Broadcast",
+           "MoveAlongPath"]

@@ -29,3 +29,4 @@ SAMPLES.update({name: _one for name in ("Uncreate", "DrawBorderThenFill", "Write
 SAMPLES.update({name: _one for name in ("FocusOn", "Indicate", "Flash", "ShowPassingFlash",
                                          "ShowPassingFlashWithThinningStrokeWidth", "Wiggle", "Circumscribe", "Blink",
                                          "Broadcast")})
+SAMPLES["MoveAlongPath"] = lambda cls: cls(_path(), _path())
