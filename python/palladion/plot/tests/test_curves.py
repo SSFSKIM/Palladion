@@ -367,3 +367,72 @@ def test_a_sampled_curve_with_a_z_is_refused() -> None:
     with pytest.raises(NotImplementedError, match="Curve3D"):
         ParametricFunction(lambda t: (t, t * t, 3), samples=2)
 
+
+def test_placement_sampling_never_blocks_drawing() -> None:
+    # Manim's placement grid is computed at construction, its failure kept for the first
+    # read that needs it: a range too long for its step, a function that fails between
+    # the drawn samples.
+    long = ParametricFunction(lambda t: (t, 0.0 * t), t_range=(0, 1e20), samples=2)
+    assert isinstance(long.node, CoreCurve) or isinstance(long.node, SampledCurve)
+    with pytest.raises(ValueError, match="placement points"):
+        long.get_start()
+    f = FunctionGraph(lambda x: 1 / float(x), x_range=(-1, 1, 0.5), samples=2)  # the grid meets 0
+    assert isinstance(f.node, SampledCurve)
+    with pytest.raises(ZeroDivisionError):
+        f.get_center()
+
+
+def test_a_missing_z_is_zero_and_a_set_z_is_refused_on_every_path() -> None:
+    flat = ParametricFunction(lambda t: (t, t * t))
+    np.testing.assert_allclose(flat.get_end(), (1.0, 1.0, 0.0))
+    vec = ParametricFunction(lambda t: np.array([t, t * t]), use_vectorized=True, samples=8)
+    np.testing.assert_allclose(vec.get_end(), (1.0, 1.0, 0.0))
+    for make in (lambda: ParametricFunction(lambda t: (t, t * t, 3.0)),
+                 lambda: ParametricFunction(lambda t: (t, t * t, 3.0), samples=4),
+                 lambda: ParametricFunction(lambda t: (t, math.floor(t), 3.0)),
+                 lambda: ParametricFunction(lambda t: (t, t * t, 3.0), use_vectorized=True, samples=4)):
+        with pytest.raises(NotImplementedError, match="Curve3D"):
+            make()
+
+
+def test_an_area_the_box_empties_is_an_empty_styled_path() -> None:
+    ax = Axes(x_range=(0, 1, 1), y_range=(0, 1, 1), x_length=1, y_length=1)
+    ax.shift((5000.0, 0.0, 0.0))
+    area = ax.get_area(ax.plot(lambda x: x), x_range=(0, 1), color=BLUE)
+    assert area.get_num_points() == 0
+    np.testing.assert_allclose(np.asarray(area.get_fill_color(), dtype=float)[:3], np.asarray(BLUE, dtype=float)[:3])
+
+
+def test_one_rgb_triple_is_one_colour() -> None:
+    ax = Axes()
+    area = ax.get_area(ax.plot(np.sin), x_range=(0, 2), color=(1.0, 0.0, 0.0))
+    np.testing.assert_allclose(np.asarray(area.get_fill_color(), dtype=float)[:3], (1.0, 0.0, 0.0))
+
+
+def test_a_derived_graph_is_traced_when_any_input_varies() -> None:
+    ax = Axes()
+    end = Tracker().read("value")
+    g = ax.plot(lambda x: x * x)
+    d = ax.plot_derivative_graph(g, x_range=(0, end))
+    np.testing.assert_allclose(_traced(d, 1.0, 2.0), ax.c2p(2.0, 4.0)[:2], atol=1e-9)  # at its end, x = 2
+    a = ax.plot_antiderivative_graph(g, y_intercept=end)
+    np.testing.assert_allclose(_traced(a, 1.5, 0.5), ax.c2p(1.5, 1.5**3 / 3 + 0.5)[:2], rtol=1e-3)
+
+
+def test_a_constant_expression_is_a_constant() -> None:
+    one = X.lift(1.0)
+    f = ParametricFunction(lambda t: (t, t * t), t_range=(0, one))
+    np.testing.assert_allclose(f.get_end(), (1.0, 1.0, 0.0))
+    s = ParametricFunction(lambda t: (t, math.floor(t)), t_range=(0, one), samples=4)
+    assert isinstance(s.node, SampledCurve)
+
+
+def test_riemann_rectangles_bounded_by_a_varying_graph_name_the_expression_path() -> None:
+    ax = Axes()
+    end = Tracker().read("value")
+    g = ax.plot(np.sin, x_range=(0, end))
+    for make in (lambda: ax.get_riemann_rectangles(g, bounded_graph=ax.plot(np.cos)),
+                 lambda: ax.get_riemann_rectangles(ax.plot(np.cos), bounded_graph=g)):
+        with pytest.raises(NotImplementedError, match="ExprPath"):
+            make()
+

@@ -96,6 +96,14 @@ def clip_to_box(polygon) -> list:
     return pts
 
 
+def _colour_sequence(color) -> bool:
+    """Whether `color` is a sequence of colours, not one colour (a Color, a name, or an
+    RGB(A) triple of numbers)."""
+    if isinstance(color, (Color, str)) or not isinstance(color, (list, tuple, np.ndarray)):
+        return False
+    return not all(isinstance(c, (int, float, np.number)) for c in color)
+
+
 def _midpoint_colour(colours) -> Color:
     """The middle of Manim's gradient through `colours` (color_gradient, interpolate_color)."""
     rgbs = [np.asarray(Color(c), dtype=float)[:3] for c in colours]
@@ -248,13 +256,14 @@ class GraphMethods:
         from palladion.geometry import Rectangle
         from palladion.mobject import VectorizedPoint
 
+        _numbers_only([*([] if x_range is None else list(x_range)[:2]), graph, bounded_graph],
+                      "get_riemann_rectangles")  # before any comparison of the ends
         if x_range is None:
             if bounded_graph is None:
                 x_range = [graph.t_min, graph.t_max]
             else:
                 x_range = [max(graph.t_min, bounded_graph.t_min), min(graph.t_max, bounded_graph.t_max)]
         x_range = [*x_range[:2], dx]
-        _numbers_only([*x_range, graph, bounded_graph], "get_riemann_rectangles")
         rectangles = VGroup()
         x_range_array = np.arange(*x_range)
         color = [Color(c) for c in color] if isinstance(color, (list, tuple)) and not isinstance(color, Color) \
@@ -319,9 +328,11 @@ class GraphMethods:
                 for g in (graph, bounded_graph))
             points = graph_points + bounded_graph_points[::-1]
         points = clip_to_box(points)
-        if isinstance(color, (list, tuple)) and not isinstance(color, Color):
+        if _colour_sequence(color):
             color = _midpoint_colour(color)
-        return Polygon(*points, **kwargs).set_opacity(opacity).set_color(color)
+        # A region the box leaves nothing of is a path with no points, styled as asked.
+        region = Polygon(*points, **kwargs) if points else VMobject(**kwargs)
+        return region.set_opacity(opacity).set_color(color)
 
     def angle_of_tangent(self, x, graph, dx: float = 1e-8):
         from palladion.geometry._space import angle_of_vector
@@ -335,17 +346,18 @@ class GraphMethods:
 
     def plot_derivative_graph(self, graph, color=GREEN, **kwargs) -> ParametricFunction:
         """Manim's: the slope of the secant 1e-8 wide at each x, Manim's numbers sampled at
-        build. Of a graph that reads a tracker, which Manim cannot animate, a traced
-        central difference 1e-2 wide: the engine cannot certify a quotient over 1e-8 (its
-        interval of the difference is far wider than the difference, so the sampling runs
-        out of budget, PLOT_UNRESOLVED), and it certifies this one in about 10 to 20 ms a
-        sampling. Its error against the derivative is h^2/6 times the third derivative's
-        size: none on a quadratic, under 4e-5 graph units on 2 sin x, a few thousandths
-        of a pixel on default axes."""
-        varies = isinstance(graph, ParametricFunction) and graph._varies()
+        build. Where anything it reads varies (the graph, or the range's end), which Manim
+        cannot animate, a traced central difference of half-width h = 1e-2: the engine
+        cannot certify a quotient over 1e-8 (its interval of the difference is far wider
+        than the difference, so the sampling runs out of budget, PLOT_UNRESOLVED), and it
+        certifies this one in about 10 to 20 ms a sampling. Its error against the
+        derivative is h^2/6 times the third derivative: none on a quadratic, under a pixel
+        on default axes while the third derivative is below about 600, and visibly off on
+        a fast oscillation (about 0.13 graph units on sin 20x)."""
+        traced = (isinstance(graph, ParametricFunction) and graph._varies()) or contains_expr(kwargs.get("x_range"))
 
         def deriv(x):
-            if varies:
+            if traced:
                 f, h = graph.underlying_function, _TRACED_DIFFERENCE
                 return (f(x + h) - f(x - h)) / (2 * h)
             if contains_expr(x):
@@ -357,16 +369,20 @@ class GraphMethods:
     def plot_antiderivative_graph(self, graph, y_intercept: float = 0, samples: int = 50,
                                   use_vectorized: bool = False, **kwargs) -> ParametricFunction:
         """Manim's: the trapezoid sum of `samples` values of the graph's function from 0 to
-        x. Of a graph that reads a tracker, the same sum traced (one loop), so the curve
-        follows the tracker (the engine certifies it, at some 70 to 110 ms a sampling for
-        50 samples); of a constant graph, Manim's numbers, sampled at build."""
+        x, plus `y_intercept`. Where anything it reads varies (the graph, `y_intercept`, or
+        the range's end), the same sum traced (one loop), so the curve follows it: then each
+        frame on which it moves pays a sampling of about ten times a plain graph's (some 70
+        to 110 ms against 8 to 10 for k x^2 with its 50 terms, process start included).
+        Fewer terms (`samples=`) cost less; where nothing it reads varies it is Manim's
+        numbers, sampled once at build."""
         from palladion.expr import summation
 
-        varies = isinstance(graph, ParametricFunction) and graph._varies()
+        traced = ((isinstance(graph, ParametricFunction) and graph._varies()) or contains_expr(y_intercept)
+                  or contains_expr(kwargs.get("x_range")))
         f = graph.underlying_function
 
         def antideriv(x):
-            if varies:
+            if traced:
                 h = x / (samples - 1)  # numpy.linspace's step, its last value x itself
 
                 def term(k):

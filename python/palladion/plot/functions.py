@@ -41,6 +41,7 @@ from palladion.core import SampledCurve
 from palladion.expr import Expr
 from palladion.mobject import Mobject, VMobject
 from palladion.mobject.frame import frame_of
+from palladion.mobject.values import fold
 from palladion.theme.colors import PURE_YELLOW
 from palladion.theme.default import current_theme
 
@@ -50,12 +51,33 @@ from .scale import LinearBase
 DEFAULT_SAMPLES = 1024
 
 
-def _components(p) -> tuple:
-    """A point's x and y, and z where it is not the number 0 (the engine draws 2D curves)."""
+_PLACEMENT_LIMIT = 2 ** 22  # points of Manim's placement grid computed at construction at most
+
+
+def _z_refused(name: str) -> NotImplementedError:
+    return NotImplementedError(f"{name}: a 3D curve (z set) needs Curve3D, which is not evaluated yet")
+
+
+def _planar(p, name: str) -> tuple:
+    """A point's x and y: a missing z is 0, and a z that is not the number 0 is refused
+    (the engine draws 2D curves), on every path alike."""
     seq = list(p) if not isinstance(p, Expr) else [p]
-    if len(seq) == 3 and not isinstance(seq[2], Expr) and float(seq[2]) == 0:
+    if len(seq) == 3:
+        z = fold(seq[2])
+        if isinstance(z, Expr) or z != 0:
+            raise _z_refused(name)
         seq = seq[:2]
     return tuple(seq)
+
+
+def _planar_rows(out, n: int, name: str):
+    """A vectorized function's x and y rows over n parameters, its z as `_planar`'s."""
+    rows = list(out)
+    if len(rows) == 3:
+        z = rows[2]
+        if not contains_expr(z) and np.any(np.asarray(z, dtype=float) != 0):
+            raise _z_refused(name)
+    return np.broadcast_to(rows[0], (n,)), np.broadcast_to(rows[1], (n,))
 
 
 class ParametricFunction(Mobject):
@@ -69,7 +91,8 @@ class ParametricFunction(Mobject):
                  samples: int | None = None, key: str | None = None, **style):
         def internal_parametric_function(t):
             out = function(t)
-            return out if contains_expr(out) else np.asarray(out)
+            # A vectorized function's rows may mix arrays and a number (a constant z).
+            return out if contains_expr(out) or use_vectorized else np.asarray(out)
 
         self.function = internal_parametric_function
         if len(t_range) == 2:
@@ -79,11 +102,17 @@ class ParametricFunction(Mobject):
         self.discontinuities = discontinuities
         self.use_smoothing = use_smoothing
         self.use_vectorized = use_vectorized
-        self.t_min, self.t_max, self.t_step = t_range
+        t_min, t_max, self.t_step = t_range
+        self.t_min, self.t_max = fold(t_min), fold(t_max)  # a constant expression is its number
         node = self._curve_node(samples, key)
         # What placement reads, fixed now: a function that reads another handle (a plot's
-        # axes, through c2p) gives the points it gives at construction, as in Manim.
-        self._manim_points = self._generate_points()
+        # axes, through c2p) gives the points it gives at construction, as in Manim. A
+        # failure of that grid (a range too long for its step, a function that fails where
+        # the drawn samples do not fall) is kept and raised by the first read that needs it.
+        try:
+            self._manim_points = self._generate_points()
+        except Exception as e:  # noqa: BLE001 -- raised again, as it is, at the first read
+            self._manim_points = e
         super().__init__(node)
         self._init_style(**style)
 
@@ -124,12 +153,14 @@ class ParametricFunction(Mobject):
                 raise NotImplementedError(f"{name}: a range whose end varies is traced over the range as it moves; "
                                           "samples= and discontinuities= take a range of numbers")
             a, b = self.t_min, self.t_max
-            return CoreCurve(lambda u: _components(self.function(scale(a + u * (b - a)))), (0.0, 1.0), key=key,
+            return CoreCurve(lambda u: _planar(self.function(scale(a + u * (b - a))), name), (0.0, 1.0), key=key,
                              type_name=name)
         if samples is None:
             try:
-                return CoreCurve(lambda u: _components(self.function(scale(u))), (self.t_min, self.t_max), key=key,
+                return CoreCurve(lambda u: _planar(self.function(scale(u)), name), (self.t_min, self.t_max), key=key,
                                  type_name=name)
+            except NotImplementedError:
+                raise
             except Exception:  # it needs a number (math, float(), a branch): sampled below; a real error shows there
                 pass
         n = DEFAULT_SAMPLES if samples is None else int(samples)
@@ -142,19 +173,18 @@ class ParametricFunction(Mobject):
                 rows.append((np.nan, np.nan))
             ts = np.linspace(t1, t2, n)  # in the range's own direction
             if self.use_vectorized:
-                x, y, *z = self.function(scale(ts))
-                points = list(zip(x, y, z[0] if z and isinstance(z[0], np.ndarray) else np.zeros(n), strict=True))
+                out = self.function(scale(ts))
+                points = [] if contains_expr(out) else list(zip(*_planar_rows(out, n, name), strict=True))
+                if contains_expr(out):
+                    points = [out]
             else:
                 points = [self.function(float(scale(t))) for t in ts]
             for p in points:
                 if contains_expr(p):
                     raise TypeError("a curve whose function needs a number cannot also read a value that varies: "
                                     "write the function with numpy's functions so it traces")
-                c = np.asarray(p, dtype=float)
-                if len(c) > 2 and c[2] != 0:
-                    raise NotImplementedError(f"{name}: a 3D curve (z set) needs Curve3D, which is not evaluated "
-                                              "yet")
-                rows.append((float(c[0]), float(c[1])))
+                x, y = _planar(p, name)
+                rows.append((float(x), float(y)))
         return SampledCurve(lambda i: rows[int(i)], (0, len(rows) - 1), len(rows), key=key, type_name=name)
 
     # -- Manim's names ---------------------------------------------------------------------
@@ -173,23 +203,27 @@ class ParametricFunction(Mobject):
                    "are not numbers in Python: read a point of it as axes.i2gp(x, graph), which follows the value")
         if self._ranged():
             return varying
+        name = type(self).__name__
         calc = VMobject()
         times = self._boundary_times()
+        count = sum(abs(t2 - t1) for t1, t2 in zip(times[0::2], times[1::2], strict=True)) / abs(self.t_step)
+        if not count <= _PLACEMENT_LIMIT:
+            raise ValueError(f"{name}: Manim's placement points are the function at every step of {self.t_step} "
+                             f"over the range, {count:.3g} of them: give the range a larger step to read placement")
         for t1, t2 in zip(times[0::2], times[1::2], strict=True):
             step = abs(self.t_step) if t2 >= t1 else -abs(self.t_step)  # along the range's direction
             t_range = np.array([*self.scaling.function(np.arange(t1, t2, step)), self.scaling.function(t2)])
             if self.use_vectorized:
-                x, y, z = self.function(t_range)
-                if contains_expr((x, y, z)):
+                out = self.function(t_range)
+                if contains_expr(out):
                     return varying
-                if not isinstance(z, np.ndarray):
-                    z = np.zeros_like(x)
-                points = np.stack([x, y, z], axis=1)
+                x, y = _planar_rows(out, len(t_range), name)
+                points = np.stack([x, y, np.zeros(len(t_range))], axis=1).astype(float)
             else:
-                points = [self.function(t) for t in t_range]
-                if any(contains_expr(p) for p in points):
+                values = [self.function(t) for t in t_range]
+                if any(contains_expr(p) for p in values):
                     return varying
-                points = np.array(points, dtype=float)
+                points = np.array([(*_planar(p, name), 0.0) for p in values], dtype=float)
             calc.start_new_path(points[0])
             calc.add_points_as_corners(points[1:])
         if self.use_smoothing:
@@ -203,6 +237,8 @@ class ParametricFunction(Mobject):
     def _construction_points(self) -> np.ndarray:
         if isinstance(self._manim_points, str):
             raise TypeError(self._manim_points)
+        if isinstance(self._manim_points, Exception):
+            raise self._manim_points
         return self._manim_points
 
     def _point_groups(self, anchors: bool) -> list:
