@@ -183,3 +183,16 @@ def test_overlapping_first_reads_make_one_default() -> None:
     finally:
         register_default_measure_provider(previous)
     assert len(made) == 1 and got[0] is got[1]
+
+
+def test_a_box_given_as_any_iterable_of_four_is_measured():
+    class Iterating(RecordedBoxes):
+        def ink_box(self, request):
+            return iter(super().ink_box(request))
+
+    set_measure_provider(Iterating(default=BOX))
+    try:
+        box = MathTex("x").ink_box()
+    finally:
+        set_measure_provider(None)
+    assert box == tuple(c * MathTex("x").node.style.font_size for c in BOX)

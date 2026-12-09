@@ -180,7 +180,9 @@ class Typeset(VectorFamily, Mobject):
             em = self.node.style.font_size
             try:
                 got = measure_provider().ink_box(self._request())
-                if isinstance(got, (str, bytes)) or len(got) != 4:
+                if not isinstance(got, (str, bytes)):
+                    got = tuple(got)  # any iterable of four, an unsized one included
+                if not isinstance(got, tuple) or len(got) != 4:
                     raise ValueError(f"the provider gave {got!r}, not an ink box (x0, y0, x1, y1)")
                 x0, y0, x1, y1 = (float(c) for c in got)
                 if not all(math.isfinite(c) for c in (x0, y0, x1, y1)) or x0 > x1 or y0 > y1:
