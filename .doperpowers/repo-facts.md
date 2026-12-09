@@ -202,6 +202,8 @@ requirements and never relaxes a plan.
 - The L4 is rented by the hour, so it pauses itself when nothing of ours needs it and comes back
   when something does. `ssh palladion-l4` (so `tools/on l4`, the gate and its artifact fetches)
   finds it running, or waits while it resumes: a delay of minutes, never a failure the pause caused.
+  A login refused while the machine is going down shows a "palladion-l4 is pausing" line or a bare
+  connection close; rerun it a minute later (the gate's first contact does so on its own).
   A resumed machine is checked before anyone reaches it. A different GPU, driver, Vulkan version or
   disk, or a lost blob or compiler cache, is refused with the difference named, until
   `tools/l4 accept --reason R` takes it as the new baseline. Checkouts and dependency installs come and
@@ -213,7 +215,8 @@ requirements and never relaxes a plan.
     first sync to its end; a run killed outright leaves it to lapse within 25 minutes;
   - GPU utilisation;
   - detached work of a checkout or a gate run, or on the GPU, for its lifetime; any other
-    detached process of ours while it uses CPU.
+    detached process of ours (a tmux or screen server, `nohup sleep`, a process run as root) only
+    while it uses CPU. When it sits idle, the machine pauses under it and the process is gone.
   It pauses after 20 idle minutes (the machine-local config sets the figure).
 - Keep it up deliberately with a hold: `tools/l4 hold --for 2h --reason "<why>"` (or
   `--until 2026-12-08T18:00Z`). A hold expires on its own and reaches at most 12 hours ahead.
@@ -225,8 +228,10 @@ requirements and never relaxes a plan.
   - A before-and-after pair is valid only when both halves carry the same token.
 - A host-key error for `palladion-l4` is never overridden (no `ssh-keygen -R`, no
   `StrictHostKeyChecking=no`): a paused machine's address passes to other customers, so the error may
-  mean the alias points at a stranger's machine. Tell the C1 session instead.
-- A resume is a real boot (seen 2026-12-09: new boot id, `/run` cleared, new address, new host keys).
+  mean the alias points at a stranger's machine. Stop and report it.
+- A resume is a real boot (seen 2026-12-09: new boot id, `/run` cleared, new address, always with
+  new host keys). `/tmp` is probably empty too, and palladiond and the compiler-cache server start
+  cold; the cache itself is kept.
 - The client probes port 22 with a bare TCP connection before each ssh, so the L4's sshd and
   fail2ban must not count a connection that closes before authentication as a failed login.
   fail2ban's `normal` mode does not; its `aggressive` and `ddos` modes, and sshd's
