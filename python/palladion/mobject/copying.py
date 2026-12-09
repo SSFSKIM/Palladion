@@ -131,7 +131,10 @@ def copy_placed(handle, memo: dict | None = None):
             continue
         if o is None or id(o) in memo:
             continue
-        A, b = scene_affine(orig)
+        got = scene_affine(orig)
+        if got is None:  # its owner is the frame `points_in` reads in: its coordinates are already that frame's
+            continue
+        A, b = got
         _bake(orig, memo, A, point(b), held)
         memo[("placed", id(orig))] = (A, b)
     return new

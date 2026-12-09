@@ -94,7 +94,8 @@ def points_in(owner, mobject, boundary: bool = False, own: bool = False):
     reads them on screen with the chain above `owner` left out (its owners' permission
     to read included, and the turned-box test of a typeset over the maps below `owner`
     only): those defining its boundary (Manim's `get_points_defining_boundary`), all of
-    them (`get_all_points`), or its own alone (`own`, no members'). What a collection
+    them (`get_all_points`), or its own (`own`: Manim's `get_points` of that one
+    mobject, as the kernel's own reduce reads a node, a carrier's included). What a collection
     under `owner` does Manim's arithmetic in. Every handle read must be under `owner`,
     and `owner` must place its members by a known map: a layout's slots are known only
     at build."""
@@ -103,9 +104,10 @@ def points_in(owner, mobject, boundary: bool = False, own: bool = False):
     if isinstance(owner, LayoutOwner):
         raise ValueError(f"points_in({owner!r}, ...): a layout places its items only at build, so its members have "
                          "no coordinates of its own to read in before then")
-    for h in [mobject, *mobject.get_family()]:
-        if h.node is None:
-            continue
+    def placed(m) -> list:  # the outermost handles with a node, read without resolving anything lazy
+        return [m] if m.node is not None else [h for s in m.__dict__.get("_submobjects", ()) for h in placed(s)]
+
+    for h in placed(mobject):
         o = owner_of(h)
         while o is not None and o is not owner:
             o = owner_of(o)

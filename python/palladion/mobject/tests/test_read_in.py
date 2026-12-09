@@ -63,3 +63,14 @@ def test_an_owner_above_the_frame_is_not_asked() -> None:
     w = InWorld(p)
     _refusing(w)
     assert np.allclose(points_in(w, p, boundary=True).mean(axis=0)[:2], [1.0, 0.0])
+
+
+def test_a_read_that_copies_its_mobject_reads_in_the_frame() -> None:
+    class Inset(Square):
+        def get_points_defining_boundary(self):
+            return self.copy().scale(0.8).points
+
+    p = Inset()
+    w = InWorld(p).shift(3 * RIGHT)
+    pts = points_in(w, p, boundary=True)
+    assert np.allclose(pts.min(axis=0)[:2], [-0.8, -0.8]) and np.allclose(pts.max(axis=0)[:2], [0.8, 0.8])
