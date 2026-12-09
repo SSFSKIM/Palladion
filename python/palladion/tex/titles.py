@@ -34,7 +34,7 @@ class BulletedList(Tex):
         self.buff = buff
         self.dot_scale_factor = dot_scale_factor
         super().__init__(*[s + "\\\\" for s in items], tex_environment=tex_environment, **kwargs)
-        self._declare()
+        self._resolve_for_view()
         # Manim's dot is made after the list is sized and transformed, so it keeps its own
         # size: undo the list's font size and the scale its constructor applied.
         frame_scale = float(np.linalg.norm(frame_of(self).M[:, 1]))

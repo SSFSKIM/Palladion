@@ -207,7 +207,8 @@ class Tier1Pass {
   // pools grow (or the A-buffer build splits into more horizontal bands) for the next record, and
   // the capacities carry over to later frames. Throws Refused: TIER1_POOL_EXHAUSTED when the frame
   // cannot be made exact within one storage binding, TIER1_LAYERS_EXCEEDED when a pixel's list is
-  // longer than the resolve walks (4096 fragments).
+  // longer than the resolve walks (4096 fragments). Throws std::runtime_error when the device refuses
+  // the counters' readback (a failed submission, rhi.h's mapRead).
   Usage check(std::uint32_t slot);
 
   const Resolved3D& y10() const;

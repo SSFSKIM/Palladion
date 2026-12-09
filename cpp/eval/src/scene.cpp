@@ -16,6 +16,7 @@
 #include "palladion/eval/reads.h"
 #include "palladion/eval/tracks.h"
 #include "palladion/eval/validate.h"
+#include "equal_steps.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -437,6 +438,26 @@ class Preparer {
     for (std::uint32_t o : outputs)
       if (o < facts_.size() && facts_[o].has_read) return true;
     return false;
+  }
+  /// Whether a warp's map is the same at every instant of its clip (C3 AD8's constant
+  /// input): it reads neither its progress (Param 0), time nor a live read, any live read
+  /// counting as one that varies. Two leaves are treated as fixed: a captured read, taken
+  /// once at the clip's start, and a runtime input, which has one value for an evaluator.
+  bool fixed_map(std::span<const std::uint32_t> outputs) const {
+    const auto* reads = comp_->reads();
+    std::vector<std::uint32_t> stack(outputs.begin(), outputs.end());
+    std::vector<char> seen(e_.graph.nodes.size(), 0);
+    while (!stack.empty()) {
+      const std::uint32_t x = stack.back();
+      stack.pop_back();
+      if (x >= e_.graph.nodes.size() || seen[x]) continue;
+      seen[x] = 1;
+      const ExprNode& n = e_.graph.nodes[x];
+      if (n.op == ExprOp::Time || (n.op == ExprOp::Param && n.index == 0)) return false;
+      if (n.op == ExprOp::Read && !(reads && n.index < reads->size() && reads->Get(n.index)->captured())) return false;
+      for (std::uint32_t o : n.operands()) stack.push_back(o);
+    }
+    return true;
   }
 
   /// A Value of `components`: a constant, or an expression evaluated once when it
@@ -1010,6 +1031,7 @@ bool Preparer::tracks() {
   const auto* tracks = comp_->tracks();
   if (tracks == nullptr) return true;
   e_.tracks.resize(tracks->size());
+  const EqualSteps equal_steps(*comp_);
   for (std::uint32_t t = 0; t < tracks->size(); ++t) {
     const S::Track& tr = *tracks->Get(t);
     const PropertyInfo* info = property_info(tr.property());
@@ -1083,6 +1105,7 @@ bool Preparer::tracks() {
                      !progress_clip_varies(*e_.pkg, e_.graph, *through_, outputs, out.components);
           if (warp) {
             ce.smooth_handles = clip.content_as_WarpClip()->smooth_handles();
+            ce.warp_fixed = fixed_map(outputs);
           } else {
             auto it = resolved_.find({t, c});
             if (it == resolved_.end())
@@ -1121,6 +1144,13 @@ bool Preparer::tracks() {
         return invalid(where + ": clip " + std::to_string(it->first.second) + "'s predecessor, clip " +
                            std::to_string(it->second) + ", is released: it holds nothing to start from",
                        std::int32_t(tr.node()));
+    std::vector<std::int64_t> starts, ends;
+    for (const ClipEval& c : out.clips) {
+      starts.push_back(c.start);
+      ends.push_back(c.end);
+    }
+    const std::vector<std::int32_t> equal = equal_step_ids(equal_steps, tr, starts, ends);
+    for (std::size_t c = 0; c < out.clips.size(); ++c) out.clips[c].equal_step = equal[c];
     out.index = ClipIndex::of(out.clips);
     // Absolute clips of positive length on one track do not overlap (the build's
     // PROPERTY_CONFLICT): the selection rule (ClipIndex) holds by it.
@@ -1311,7 +1341,7 @@ void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const Value
   const std::span<double> reads = scene.reads;
   const std::uint32_t dims = tr.components;
   const ClipIndex::Selection sel =
-      tr.index.select(tr.clips, t, [&](std::uint32_t k) { return activation.leaves_out(tr.clips[k]); });
+      tr.index.select(tr.clips, t, [&](std::uint32_t k) { return activation.leaves_out(tr.clips[k]); }, false);
   const std::int32_t active = sel.active, held = sel.held;
   if (active >= 0) {
     e.take_in_force(tr, &tr.clips[std::size_t(active)], scene);
@@ -1415,6 +1445,10 @@ void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::i
     case EvalStep::Kind::Property: {
       const std::size_t k = std::size_t(step.property);
       if (step.property == S::PropertyId::Geometry) break;  // no value: run_geometry applies its warps
+      // C3 V2: a morph's fill and stroke are its endpoints' at its progress, whose step this
+      // one waits for (reads.h), in place of what the node sets or animates.
+      if (p.morph && morph_style(p.morph_prep, step.property, n[S::PropertyId::MorphProgress][0], n.properties[k]))
+        break;
       if (p.track[k] >= 0)
         track_value(*this, tracks[std::size_t(p.track[k])], p.base[k], t, scene, activation, n.properties[k]);
       else
@@ -1547,8 +1581,8 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
     n.geometry.path = realize_expr_path(p.expr_path, seconds, inputs, scene.reads);
     local_bounds = path_bounds(*n.geometry.path);
   }
-  if (p.morph) {  // C3 V2: the morph at its progress, its style written into the node
-    n.geometry.path = morph_at(p.morph_prep, n);
+  if (p.morph) {  // C3 V2: the morph at its progress (its style is its property steps')
+    n.geometry.path = morph_at(p.morph_prep, n[S::PropertyId::MorphProgress][0]);
     local_bounds = n.geometry.path ? path_bounds(*n.geometry.path) : Bounds{};
   }
   if (const std::int32_t w = p.track[std::size_t(S::PropertyId::Geometry)]; w >= 0) {
@@ -1556,7 +1590,7 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
     // and dash: the active one at its progress, else the latest that ended, held.
     const TrackEval& tr = tracks[std::size_t(w)];
     const ClipIndex::Selection sel =
-        tr.index.select(tr.clips, t, [&](std::uint32_t k) { return activation.leaves_out(tr.clips[k]); });
+        tr.index.select(tr.clips, t, [&](std::uint32_t k) { return activation.leaves_out(tr.clips[k]); }, false);
     const ClipEval* active = sel.active >= 0 ? &tr.clips[std::size_t(sel.active)] : nullptr;
     const ClipEval* held = sel.held >= 0 ? &tr.clips[std::size_t(sel.held)] : nullptr;
     if (active || held) {
@@ -1604,8 +1638,8 @@ EvaluatedScene SceneEvaluator::evaluate_in(std::int64_t t, InstantState state,
                                            ir::Diagnostics& diagnostics) const {
   const Impl& e = *impl_;
   const Activation activation{t, nullptr, state == InstantState::LeftLimit};
-  // A hold this state selects with a tie (ClipIndex::Selection::tie). K1.i's
-  // same-value relaxation, when it lands, applies here too.
+  // A hold this state selects with a tie (ClipIndex::Selection::tie): clips at one
+  // instant that are not equal steps of each other (equal_steps.h).
   const auto* nodes = e.pkg->composition()->nodes();
   const auto* tracks = e.pkg->composition()->tracks();
   for (std::size_t k = 0; k < e.tracks.size(); ++k) {
