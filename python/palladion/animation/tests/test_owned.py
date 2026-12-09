@@ -208,7 +208,7 @@ def _member_scene(make, *, owner=None, pose=None):
                                   lambda a, b, box: Rotating(a, 1.0, axis=C.RIGHT)],
                          ids=["Rotate", "Rotating"])
 def test_a_turn_of_a_member_out_of_the_plane_is_refused(make) -> None:
-    with pytest.raises(NotImplementedError, match=r"turns <.*> out of the plane, drawn inside <Owned.*the compile "
+    with pytest.raises(NotImplementedError, match=r"turns <.*> out of the plane, drawn inside Owned: .*the compile "
                                                   r"does not weigh that for a turn out of the plane yet"):
         _member_scene(make).to_wire()
 
@@ -262,6 +262,26 @@ def test_a_direct_turn_about_out_after_a_turn_out_of_the_plane_is_refused() -> N
     s.timeline = Sequential(Rotate(sq, 1.0, axis=UP), Wiggle(sq))
     with pytest.raises(NotImplementedError, match=r"Wiggle turns Square 'sq' about OUT, and Rotate writes its "
                                                   r"rotation"):
+        s.to_wire()
+
+
+@pytest.mark.parametrize("where", ["on the scene", "a member"])
+@pytest.mark.parametrize("make", [lambda m: Wiggle(m), lambda m: SpinInFromNothing(m, angle=2.0)],
+                         ids=["Wiggle", "SpinInFromNothing"])
+def test_a_turn_about_out_of_a_node_tilted_by_its_own_rotation_is_refused(make, where) -> None:
+    """The node's `angle` turns it about its own normal, which its own `rotation` has
+    tilted away from the scene's OUT: the kernel refuses `.animate.rotate` there by the
+    node's base (`lowering._node_changes`), and so do the direct forms. (Before this
+    check both built a picture off Manim's by up to 0.14 in x and y.)"""
+    from palladion import Square
+
+    tilted = golden.Owned(Square(1.0).shift((0.5, 0.25, 0.0)))
+    tilted.rotate(0.7, axis=C.RIGHT)
+    s = Scene(fps=30)
+    s.add(tilted if where == "on the scene" else golden.Owned(tilted))
+    s.timeline = Sequential(make(tilted))
+    with pytest.raises(NotImplementedError, match=r"turns <.*> about the scene's OUT, whose node is turned by its "
+                                                  r"own `rotation`"):
         s.to_wire()
 
 
