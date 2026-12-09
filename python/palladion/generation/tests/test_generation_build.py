@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from palladion import runner
-from palladion.timeline import Parallel, Scene, Sequential, Wait
+from palladion.timeline import AnimationGroup, Parallel, Scene, Sequential, Succession, Wait
 from palladion_materializer.blobstore.local import BlobStore
 from palladion_materializer.formats import load_manifest
 
@@ -78,3 +78,59 @@ def test_the_scenes_a_script_made_join_every_kind_of_request(tmp_path) -> None:
     joined = runner._Joined([a, b], tmp_path / "scene.py")
     assert [r["id"] for r in joined.requests] == ["gen/still", "narr/intro", "gen/clip"]
     assert [r["id"] for r in joined.speech_requests] == ["narr/intro"]
+
+
+def test_a_video_of_another_scene_is_refused_on_this_timeline(tmp_path) -> None:
+    vid = scene(tmp_path).video("gen/clip", "push in", duration_s=5)
+    other = scene(tmp_path, 24)
+    other.timeline = Sequential(vid)
+    with pytest.raises(ValueError, match="another scene"):
+        other.to_wire()
+
+
+@pytest.mark.parametrize("group", [
+    lambda v: AnimationGroup(v, run_time=1),
+    lambda v: AnimationGroup(v, Wait(1)),
+    lambda v: Succession(Wait(1), v),
+    lambda v: Sequential(AnimationGroup(v)),
+])
+def test_a_group_that_would_retime_or_absorb_a_video_is_refused(tmp_path, group) -> None:
+    s = scene(tmp_path)
+    s.timeline = group(s.video("gen/clip", "push in", duration_s=5))
+    with pytest.raises(ValueError, match="gen/clip.*Sequential or Parallel"):
+        s.to_wire()
+
+
+def test_a_video_as_the_whole_timeline_or_in_nested_groups_builds(tmp_path) -> None:
+    s = scene(tmp_path)
+    s.timeline = s.video("gen/clip", "push in", duration_s=5)
+    s.to_wire()
+    s = scene(tmp_path)
+    s.timeline = Parallel(Sequential(Wait(1), s.video("gen/clip", "push in", duration_s=5).at(2.0)))
+    s.to_wire()
+
+
+def _foreign_lock(tmp_path: Path) -> Path:
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "palladion.json").write_text(json.dumps({"format": "palladion.project/1", "project": "v3-test"}))
+    other = tmp_path / "other.lock"
+    other.mkdir()
+    (other / "lock.json").write_text(json.dumps({"format": "palladion.lock/1", "project": "elsewhere",
+                                                 "scene": "other"}))
+    return other
+
+
+def test_a_scene_whose_generated_assets_read_another_lock_directory_is_refused(tmp_path) -> None:
+    from palladion_materializer.codes import MaterializerError
+
+    other = _foreign_lock(tmp_path)
+    s = scene(tmp_path)
+    s.lock_dir = other
+    s.video("gen/clip", "push in", duration_s=5)
+    with pytest.raises(MaterializerError) as e:
+        runner.write_requests(s, tmp_path / "scene.py", tmp_path / "requests.json")
+    assert e.value.code == "PROJECT_MISMATCH" and not (tmp_path / "requests.json").exists()
+    joined = runner._Joined([s], tmp_path / "scene.py")
+    with pytest.raises(MaterializerError) as e:
+        runner.write_requests(joined, tmp_path / "scene.py", tmp_path / "requests.json")
+    assert e.value.code == "PROJECT_MISMATCH"

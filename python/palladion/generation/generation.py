@@ -19,9 +19,10 @@ import math
 import warnings
 from fractions import Fraction
 
-from palladion.expr import call_site
-from palladion.ir.diagnostics import DiagnosticError
 from palladion.core.timing import FLICKS_PER_SECOND
+from palladion.expr import call_site
+from palladion.generation.lock import Malformed, read_lock_entry, relpath
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import linear
 from palladion.timeline.animation import Animation
 
@@ -106,6 +107,42 @@ def _validate(scene, request: dict) -> None:
                              file, line) from None
 
 
+def _status(request: dict, entry, scene):
+    """C6's binding status, its conditioning inputs checked as C6's driver checks them
+    (`Conditioner.input_fresh`) for the blob and asset sources this verb takes: a changed
+    reference is STALE_CONDITIONING. An input that cannot be read yet (an asset not bound,
+    a blob not in the store) leaves the status unchecked, as the driver leaves it."""
+    from palladion_materializer.codes import MaterializerError
+    from palladion_materializer.conditioning import Conditioner, ConditioningUnavailable
+    from palladion_materializer.formats import LockDirectory, binding_status
+
+    store = scene.blob_store
+    if entry is None or not request.get("conditioning"):
+        return binding_status(request, entry, store)
+    inner = Conditioner(store).input_fresh(request, LockDirectory(scene.lock_dir), remember=False)
+
+    def fresh(i, pin) -> bool:
+        try:
+            return inner(i, pin)
+        except ImportError:  # a changed reference image, whose pixels the SDK cannot compare
+            return False     # (the materializer's image libraries): stale, still bound
+    try:
+        return binding_status(request, entry, store, input_fresh=fresh)
+    except (ConditioningUnavailable, MaterializerError):
+        return binding_status(request, entry, store)
+
+
+def _extend(spec: dict, extra: dict) -> None:
+    """Puts the author's other keywords into the spec unchanged (C6's validator judges them),
+    refusing one that would overwrite a field the verb writes (`prompt`, `provider`)."""
+    clash = sorted(set(extra) & set(spec))
+    if clash:
+        file, line = call_site()
+        raise RequestRefused("MANIFEST_INVALID", f"spec field(s) {', '.join(clash)} given twice: the verb writes "
+                             "them from its own arguments", file, line)
+    spec.update(extra)
+
+
 class _Generated:
     """What an image and a video share: the request, and its binding read back."""
 
@@ -119,20 +156,14 @@ class _Generated:
             request["renditions"] = renditions
         if attempt_cap is not None:
             request["attempt_cap"] = attempt_cap
-        from palladion.narration.narration import _relpath
-
         file, line = call_site()
         if line > 0:
-            request["origin"] = {"file": _relpath(file), "line": line}
+            request["origin"] = {"file": relpath(file), "line": line}
         _validate(scene, request)
         self.request = request
         self._read_binding(file, line)
 
     def _read_binding(self, file: str, line: int) -> None:
-        # Imported here, as the scene imports narration: imported with this module, narration
-        # would register its guard before pytest's importlib mode collects a second copy of it,
-        # whose registration would then replace the one the SDK's narrations answer to.
-        from palladion.narration.narration import _Malformed, read_lock_entry
         from palladion_materializer.formats import binding_status
         from palladion_materializer.formats import capabilities as caps
         from palladion_materializer.plates import plate
@@ -148,9 +179,9 @@ class _Generated:
         # The kind check is C6's `binding_status` (LOCK_KIND_MISMATCH) once c6/tex-entry is on main.
         entry, self.malformed = read_lock_entry(self.scene, self.asset_id, self.request["kind"])
         if self.malformed is not None:
-            self.status, self.entry = _Malformed(self.malformed), None
+            self.status, self.entry = Malformed(self.malformed), None
         else:
-            self.status = binding_status(self.request, entry, self.scene.blob_store)
+            self.status = _status(self.request, entry, self.scene)
             self.entry = entry if self.status.bound else None
         self.plate = None if self.bound else plate(self.request, self.scene.blob_store)
         if self.status.status == "STALE_CONDITIONING":
@@ -188,17 +219,17 @@ class GeneratedImage(_Generated):
     """A generated image declared by `Scene.image`: a handle, not a drawn node.
 
     Carries `.request`, `.status` (C6's binding status), `.bound`, `.size` (the final
-    rendition's declared output size, whatever the tier and whether or not bound), `.entry`, `.blob` and `.media` when bound, and `.plate` (C6's
-    placeholder) when not."""
+    rendition's declared output size, whatever the tier and whether or not bound),
+    `.entry`, `.blob` and `.media` when bound, and `.plate` (C6's placeholder) when not."""
 
-    def __init__(self, scene, asset_id: str, prompt: str, *, model, aspect=None, background=None, seed=None,
+    def __init__(self, scene, asset_id: str, prompt: str, /, *, model, aspect=None, background=None, seed=None,
                  references=(), tier="draft", quality=None, attempt_cap=None, **extra):
         spec = {"provider": PROVIDER, "model": model, "prompt": prompt, "aspect": _aspect(scene, aspect)}
         if background is not None:
             spec["background"] = background
         if seed is not None:
             spec["seed"] = seed
-        spec.update(extra)
+        _extend(spec, extra)
         self._declare(scene, asset_id, "image", spec, tier=tier,
                       conditioning=_conditioning(scene, references, None),
                       renditions={"final": {"quality": quality}} if quality is not None else None,
@@ -210,20 +241,22 @@ class GeneratedImage(_Generated):
 
 class GeneratedVideo(_Generated, Animation):
     """A generated video declared by `Scene.video`: a fixed leaf of the timeline, placed
-    like any leaf (a parent, `.at`). Its length is `duration_s` seconds rounded up to the
-    scene's frame grid, from the declaration whether or not it is bound, so the solve is
-    the same before and after; fitting the clip's own 30 fps frames to that slot is C7's.
+    like any leaf (a parent, `.at`), its parent a Sequential or Parallel: an animation group
+    or a wrapper would retime it, and is refused at the compile. Its length is `duration_s`
+    seconds rounded up to the scene's frame grid, from the declaration whether or not it is
+    bound, so the solve is the same before and after; fitting the clip's own 30 fps frames
+    to that slot is C7's.
     It draws nothing and writes nothing of its own into the package yet (the package's
     member for it, GeneratedClip, is being drafted). Carries what a `GeneratedImage` does."""
 
-    def __init__(self, scene, asset_id: str, prompt: str, *, duration_s, model=VIDEO_MODEL, aspect=None,
+    def __init__(self, scene, asset_id: str, prompt: str, /, *, duration_s, model=VIDEO_MODEL, aspect=None,
                  audio=False, seed=None, references=(), reference_video=None, tier="draft", resolution=None,
                  attempt_cap=None, **extra):
         spec = {"provider": PROVIDER, "model": model, "prompt": prompt, "duration_s": duration_s,
                 "aspect": _aspect(scene, aspect), "audio": audio}
         if seed is not None:
             spec["seed"] = seed
-        spec.update(extra)
+        _extend(spec, extra)
         self._declare(scene, asset_id, "video", spec, tier=tier,
                       conditioning=_conditioning(scene, references, reference_video),
                       renditions={"final": {"resolution": resolution}} if resolution is not None else None,
@@ -232,6 +265,26 @@ class GeneratedVideo(_Generated, Animation):
         frames = math.ceil(Fraction(duration_s * FLICKS_PER_SECOND, frame))
         Animation.__init__(self, run_time=Fraction(frames * frame, FLICKS_PER_SECOND), rate_func=linear,
                            key=asset_id)
+        self._declared_length = self.length
+
+    def _plan(self, compiler) -> None:
+        """Refuses, at the compile, a video on another scene's timeline (its request is that
+        scene's, its length rounded on that scene's grid) and one a group would retime or
+        absorb: its length is fixed by its request, so it is a child of a Sequential or a
+        Parallel, or the whole timeline, never a member of an animation group or a wrapper."""
+        if compiler.s is not self.scene:
+            raise ValueError(f"video {self.asset_id!r} belongs to another scene: declare it with this scene's "
+                             "video()")
+        place = compiler.places.get(id(self))
+        parent = place.parent if place is not None else None
+        from palladion.timeline.animation import Parallel, Sequential
+
+        retimed = self.length != self._declared_length  # a wrapper's stand-in takes the wrapper's length
+        if retimed or (parent is not None and not isinstance(parent, (Sequential, Parallel))):
+            held = type(parent).__name__ if parent is not None else "a wrapper"
+            raise ValueError(f"video {self.asset_id!r} is held by {held}, which would retime it or absorb it into "
+                             "its own interval; its length is fixed by its request: place it in a Sequential or "
+                             "Parallel (or with .at)")
 
     @property
     def duration_flicks(self) -> int:

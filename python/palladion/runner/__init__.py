@@ -25,7 +25,7 @@ The project and the two builds (FD3, as C6 drives them; C6-D6). A scene that has
 file reference or a lock directory (`<stem>.lock/` beside the script) belongs to the project
 `palladion_materializer.formats.find_project(script)` names, from the nearest `palladion.json`
 and from nowhere else; the lock directory's `lock.json` is checked against it, and a scene that
-reads its narrations from any other lock directory is refused (`PROJECT_MISMATCH`). Such a run
+reads its lock entries from any other lock directory is refused (`PROJECT_MISMATCH`). Such a run
 first writes `requests.json` through `formats.write_manifest`, listing exactly this script's
 requests, before anything else can fail (a lock directory with no request left gets `requests:
 []`); whether the second build's set drifted from the first's is the materialization driver's
@@ -171,7 +171,7 @@ def _write_atomic(path: Path, text: str) -> None:
 
 def _lock_dirs(scene, script: Path) -> list[Path]:
     """The scene's lock directory by C6's rule (`<stem>.lock/` beside the script), and the one
-    the scene reads its narrations from when it names another."""
+    the scene reads its lock entries from when it names another."""
     dirs = [script.with_name(script.stem + ".lock")]
     own = getattr(scene, "lock_dir", None)
     if own is not None and Path(own).resolve() != dirs[0]:
@@ -200,10 +200,10 @@ def write_requests(scene, script: Path, path: Path) -> dict | None:
 
     own = script.with_name(script.stem + ".lock")
     read = getattr(scene, "lock_dir", None)
-    if getattr(scene, "narrations", ()) and read is not None and os.path.realpath(read) != os.path.realpath(own):
+    if getattr(scene, "requests", ()) and read is not None and os.path.realpath(read) != os.path.realpath(own):
         # find_project checks only `own`, and the materializer writes only there: entries read
         # from anywhere else were never checked against this project and scene.
-        raise MaterializerError(PROJECT_MISMATCH, f"the scene reads its narrations from {read}, not from {own}, the "
+        raise MaterializerError(PROJECT_MISMATCH, f"the scene reads its lock entries from {read}, not from {own}, the "
                                 f"lock directory of {script.name}; its entries are not this scene's. Leave "
                                 "scene.lock_dir at its default", str(read))
     project = find_project(script)  # PROJECT_NOT_FOUND, PROJECT_MISMATCH, LOCK_INVALID
@@ -480,9 +480,9 @@ class _Joined:
         self.unbound = [n.asset_id for n in self.narrations if not n.bound]
         # The store the narrations were bound against (read unforced, as `run` reads it).
         self._blob_store = next((s._blob_store for s in scenes if getattr(s, "narrations", ())), None)
-        # The lock directory the narrations were read from: one other than the script's own,
+        # The lock directory the requests were read from: one other than the script's own,
         # where any scene named one, so that write_requests refuses it as run would.
-        reads = [Path(s.lock_dir) for s in scenes if getattr(s, "narrations", ()) and s.lock_dir is not None]
+        reads = [Path(s.lock_dir) for s in scenes if getattr(s, "requests", ()) and s.lock_dir is not None]
         self.lock_dir = next((d for d in reads if os.path.realpath(d) != os.path.realpath(own)),
                              reads[0] if reads else None)
 

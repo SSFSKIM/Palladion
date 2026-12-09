@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from palladion.core.timing import to_flicks
-from palladion.generation import GeneratedImage, GeneratedVideo
+from palladion.generation import GeneratedImage, GeneratedVideo, GenerationWarning
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.theme.default import current_theme, set_theme
 from palladion.timeline import Scene
@@ -204,12 +204,18 @@ def test_requests_are_every_kind_in_declaration_order_and_ids_are_unique_across_
     assert [(r["id"], r["kind"]) for r in scene.requests] == [
         ("gen/clip", "video"), ("narr/intro", "speech"), ("gen/sky", "image")]
     assert scene.speech_requests == [n.request]
-    with pytest.raises(ValueError, match="declared twice"):
-        scene.image("narr/intro", "a nebula", model=IMAGE_MODEL)
-    with pytest.raises(ValueError, match="declared twice"):
-        scene.video("gen/sky", "push in", duration_s=5)
-    with pytest.raises(ValueError, match="declared twice"):
-        scene.narrate("gen/clip", SPEECH["spec"]["text"], **SPEECH_SPEC)
+    lines, errors = [], []
+    with pytest.raises(DiagnosticError, match="declared twice") as e:  # the runner's diagnostic exit
+        lines.append(here()), scene.image("narr/intro", "a nebula", model=IMAGE_MODEL)
+    errors.append(e.value)
+    with pytest.raises(DiagnosticError, match="declared twice") as e:
+        lines.append(here()), scene.video("gen/sky", "push in", duration_s=5)
+    errors.append(e.value)
+    with pytest.raises(DiagnosticError, match="declared twice") as e:
+        lines.append(here()), scene.narrate("gen/clip", SPEECH["spec"]["text"], **SPEECH_SPEC)
+    errors.append(e.value)
+    assert [(err.code, Path(err.file).name, err.line) for err in errors] == [
+        ("MANIFEST_INVALID", "test_generation.py", line - 1) for line in lines]
     assert len(scene.requests) == 3
 
 
@@ -231,14 +237,14 @@ def test_an_unbound_asset_carries_its_plate_and_the_final_declared_size(scene, s
 
 
 def _bind(scene, store, handle_request: dict, *, tier: str = "final", media: dict | None = None,
-          rendition: dict | None = None, request: dict | None = None) -> dict:
+          rendition: dict | None = None, request: dict | None = None, pins: list | None = None) -> dict:
     """Writes a valid lock entry for `request` (by default the handle's) under its id, its
     blob in `store`, built with the materializer's own entry builder."""
     blob = store.put_bytes(b"delivered " + handle_request["id"].encode())
     request = request or handle_request
     entry = _entries().video_entry(blob, request)
     size = len(b"delivered " + handle_request["id"].encode())
-    entry.update(kind=request["kind"], tier=tier, size=size, conditioning=[],
+    entry.update(kind=request["kind"], tier=tier, size=size, conditioning=pins or [],
                  rendition=rendition or entry["rendition"])
     entry["request"] = request_identity(request)
     entry["provenance"]["generated_rendition"] = entry["rendition"]
@@ -359,3 +365,75 @@ def test_the_video_leaf_lasts_its_duration_rounded_up_to_the_frame_grid(tmp_path
     assert frames == math.ceil(duration_s * fps)
     assert vid.length[0] == "fixed" and to_flicks(vid.length[1]) == frames * s.core.frame
     assert to_flicks(vid.length[1]) >= duration_s * FLICKS
+
+
+# -- review fixes ---------------------------------------------------------------------------
+@pytest.mark.parametrize("extra", [{"scene": "x"}, {"asset_id": "gen/other"}, {"prompt": "again"}, {"self": 1}])
+def test_any_unknown_keyword_reaches_the_spec_and_c6s_refusal(scene, extra) -> None:
+    for declare in (lambda: scene.video("gen/clip", "push in", duration_s=5, **extra),
+                    lambda: scene.image("gen/sky", "a nebula", model=IMAGE_MODEL, **extra)):
+        with pytest.raises(DiagnosticError) as e:
+            declare()
+        assert e.value.code == "MANIFEST_INVALID" and next(iter(extra)) in str(e.value)
+
+
+def _reference_video_bound(scene, store, pinned: str) -> None:
+    """A final video entry made with `pinned` as its reference video."""
+    req = _request("video", "gen/clip", "final", prompt="push in", duration_s=5)
+    req["conditioning"] = [{"role": "reference_video", "source": {"kind": "blob", "blob": pinned}}]
+    _bind(scene, store, req, pins=[{"role": "reference_video", "kind": "blob", "key": pinned, "blob": pinned}])
+
+
+def test_a_changed_reference_video_blob_is_stale(scene, store) -> None:
+    a, b = "sha256:" + "a1" * 32, "sha256:" + "b2" * 32
+    _reference_video_bound(scene, store, a)
+    with pytest.warns(GenerationWarning, match="STALE_CONDITIONING.*gen/clip"):
+        vid = scene.video("gen/clip", "push in", duration_s=5, tier="final", reference_video=b)
+    assert vid.bound and vid.status.status == "STALE_CONDITIONING"
+
+
+def test_an_unchanged_reference_video_blob_is_locked_and_checked(scene, store) -> None:
+    a = "sha256:" + "a1" * 32
+    _reference_video_bound(scene, store, a)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        vid = scene.video("gen/clip", "push in", duration_s=5, tier="final", reference_video=a)
+    assert vid.status.status == "LOCKED" and not vid.status.inputs_unchecked
+
+
+def test_a_reference_whose_asset_is_not_bound_yet_stays_unchecked(scene, store) -> None:
+    ref = scene.image("gen/ref", "a style", model=IMAGE_MODEL)  # unbound
+    req = _request("image", "gen/sky", "draft", model=IMAGE_MODEL, prompt="a nebula")
+    req["conditioning"] = [{"role": "reference", "source": {"kind": "asset", "id": "gen/ref"}}]
+    pin = {"role": "reference", "kind": "asset", "key": BLOB, "blob": BLOB, "width": 1536, "height": 864}
+    _bind(scene, store, req, tier="draft", rendition={"quality": "low"}, media=IMAGE_MEDIA, pins=[pin])
+    img = scene.image("gen/sky", "a nebula", model=IMAGE_MODEL, references=(ref,))
+    assert img.bound and img.status.status == "LOCKED" and img.status.inputs_unchecked
+
+
+def test_declaring_a_video_does_not_import_narration(tmp_path) -> None:
+    """The speech guard keeps the registration of whichever copy of narration ran last, and
+    pytest's importlib mode imports a second copy while collecting; declaring a generated
+    asset must not run the SDK's copy first."""
+    import subprocess
+    import sys
+
+    root = Path(__file__).resolve().parents[4]
+    code = f"""
+import sys
+from pathlib import Path
+from palladion.timeline import Scene
+from palladion_materializer.blobstore.local import BlobStore
+s = Scene(fps=30)
+s.lock_dir, s.blob_store = Path({str(tmp_path / "scene.lock")!r}), BlobStore(Path({str(tmp_path / "blobs")!r}))
+s.video("gen/clip", "push in", duration_s=5)
+s.image("gen/sky", "a nebula", model={IMAGE_MODEL!r})
+assert "palladion.narration.narration" not in sys.modules, "declaring imported narration"
+sys.path.insert(0, {str(root)!r})
+import python.palladion.narration.narration  # pytest's second copy, collected later
+from palladion.mobject import guards
+n = s.narrate("narr/absent", "Nothing is bound here.", voice="v")
+assert guards.CASES["UNMATERIALIZED_SPEECH_DURATION"].applies(n)
+"""
+    p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
