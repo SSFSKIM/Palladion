@@ -41,9 +41,9 @@
 // of it outside the f64 enclosure (near 1, a translation of 1 + 3 * 2^-25 is drawn at
 // 1 + 2^-23), which grows with the coordinate and passes a frame unit near 2^25.
 //
-// Answers are cached by (node, range); place() clears them, and a trial origin keeps
-// its own. Not thread-safe: one
-// stage pass asks it.
+// Answers are cached by (node, range); place() forgets those of the nodes the placed
+// one may change, and a trial origin keeps its own. Not thread-safe: one stage pass
+// asks it.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -114,6 +114,9 @@ struct RangeWork {
   std::uint64_t boundaries = 0;
   /// Whole evaluated frames held now (a trimmed path's points are kept per node): 0 or 1.
   std::uint64_t frames_held = 0;
+  /// Packages packed with place()'s rows: once per scene evaluator made after a
+  /// place(), none while no value at an instant is needed.
+  std::uint64_t repacks = 0;
 };
 
 /// A layout travel the stage writes after creation (LayoutTravel's fields): over
@@ -185,6 +188,8 @@ class RangeEvaluator {
   /// already has a pose (in the package or the batch), a travel whose frames are out of
   /// order, that overlaps another of the node's or whose rate reads; a Glyph's
   /// placement is its item's and is refused.
+  /// Answers of nodes the placed node's origin cannot change stay cached; the rows are
+  /// packed only when a value at an instant is next needed (RangeWork::repacks).
   bool place(std::uint32_t node, std::span<const PlacedPose> poses, ir::Diagnostics& diagnostics,
              std::span<const PlacedTravel> travels = {});
 

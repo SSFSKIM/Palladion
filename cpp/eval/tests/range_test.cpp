@@ -1668,9 +1668,19 @@ void same_answers(const RangeEvaluator& x, const RangeEvaluator& y, std::uint32_
       if (fx) {
         ASSERT_EQ(fx->size(), fy->size()) << at;
         for (std::size_t k = 0; k < fx->size(); ++k) {
+          EXPECT_EQ((*fx)[k].node, (*fy)[k].node) << at;
           EXPECT_EQ((*fx)[k].min, (*fy)[k].min) << at;
           EXPECT_EQ((*fx)[k].max, (*fy)[k].max) << at;
+          EXPECT_EQ((*fx)[k].may_jump, (*fy)[k].may_jump) << at;
         }
+      }
+      const auto vx = x.visible(n, t0, t1, dx), vy = y.visible(n, t0, t1, dy);
+      ASSERT_EQ(bool(vx), bool(vy)) << at;
+      if (vx) {
+        EXPECT_EQ(vx->may, vy->may) << at;
+        EXPECT_EQ(vx->always, vy->always) << at;
+        EXPECT_EQ(vx->may_jump, vy->may_jump) << at;
+        EXPECT_EQ(vx->may_be_nan, vy->may_be_nan) << at;
       }
     }
 }
@@ -1728,6 +1738,100 @@ TEST(RangeEvaluator, APlacedPoseIsAnsweredAsABakedOne) {
   same_answers(*p.r, *b.r, count, spans, "after refused batches");
   // And the scene evaluator's own values agree: c's held end is a's world x at frame 4.
   EXPECT_EQ(b.e->evaluate(20 * f).nodes[3][P::Translation][0], 6);
+}
+
+/// a and b, squares the layout stage places in turn; under a, a trimmed path; `live`
+/// follows a's world x; `once` captures a's box when its clip starts at frame 5; `cut`
+/// trims itself by a's world x (points from the evaluator); `seen` shows by b's world x;
+/// `apart` reads nothing placed. 7 nodes and the root.
+std::uint32_t forget_scene(Package& s, std::uint32_t& b) {
+  const auto a = s.path(0, unit_square());
+  const auto under = s.path(a, every_verb());
+  s.base(under, P::TrimEnd, constant({0.5}));
+  const auto live = s.group();
+  s.base(live, P::Translation, expr({(read(s, a, C::World, 12) * 0.5).id, s.b.constant(0).id, s.b.constant(0).id}));
+  const auto once = s.path(0, unit_square());
+  const auto cut = s.path(0, every_verb());
+  s.base(cut, P::TrimEnd, expr({(read(s, a, C::World, 12) * 0.05 + 0.3).id}));
+  b = s.path(0, unit_square());
+  const auto seen = s.path(0, unit_square());
+  s.base(seen, P::Visible, expr({lt(s.b.constant(-3.5), read(s, b, C::World, 12)).id}));
+  const auto apart = s.path(0, unit_square());
+  const auto lead = s.frames(5), iv = s.frames(10), rest = s.frames(15);
+  s.t().root = s.seq({lead, iv, rest});
+  progress(s, once, P::Translation, iv, {captured(s, a, C::PointsBox, 3) + s.b.param(0), s.b.param(2), s.b.param(3)});
+  s.tween(apart, P::Translation, iv, constant({0, 0, 0}), constant({4, 1, 0}));
+  return a;
+}
+
+TEST(RangeEvaluator, PlacingKeepsOnlyAnswersThePlacedNodeCannotChange) {
+  // place() forgets the answers of what reaches the placed node and keeps the rest: with
+  // every answer cached before each place(), the answers after it are bit for bit those
+  // of a fresh evaluator on the package with the rows baked, for every node (a live
+  // read of a's world, a value taken once from a's box, a trimmed path under a and one
+  // trimmed by a's place, a presence read from b's place, a node that reads neither).
+  Package plain, zero, one, two;
+  std::uint32_t b = 0;
+  const auto a = forget_scene(plain, b);
+  for (Package* s : {&zero, &one, &two}) forget_scene(*s, b);
+  const auto a_rows = travels({{a, 13, 22, 18, 2, 2, 8, 4}}, poses({{a, 0, 5, 0}, {a, 3, 6, 1}, {a, 12, 2, 2}}));
+  const auto b_rows = [&](ir::PackageBuild& pb) {
+    travels({{b, 5, 10, 10, -3, 1, -4, 2}}, poses({{b, 0, -3, 1}}))(pb);
+  };
+  Subject p(plain), fresh0(zero), fresh1(one, a_rows), fresh2(two, [&](ir::PackageBuild& pb) {
+    a_rows(pb);
+    b_rows(pb);
+  });
+  ASSERT_TRUE(p.ok() && fresh0.ok() && fresh1.ok() && fresh2.ok());
+  const std::int64_t f = plain.frame;
+  const std::uint32_t count = 8;
+  const auto spans = {std::pair{0 * f, 5 * f}, std::pair{4 * f, 6 * f}, std::pair{5 * f, 15 * f},
+                      std::pair{11 * f, 13 * f}, std::pair{15 * f, 30 * f}, std::pair{0 * f, 30 * f},
+                      std::pair{6 * f, 6 * f + 1}};
+  same_answers(*p.r, *fresh0.r, count, spans, "before placing");  // every answer cached
+  ir::Diagnostics d;
+  const PlacedPose a_poses[3] = {{0, {5, 0}}, {3, {6, 1}}, {12, {2, 2}}};
+  const PlacedTravel a_travel[1] = {{13, 22, 18, {2, 2}, {8, 4}}};
+  ASSERT_TRUE(p.r->place(a, a_poses, d, a_travel)) << messages(d);
+  same_answers(*p.r, *fresh1.r, count, spans, "a placed");
+  const PlacedPose b_poses[1] = {{0, {-3, 1}}};
+  const PlacedTravel b_travel[1] = {{5, 10, 10, {-3, 1}, {-4, 2}}};
+  ASSERT_TRUE(p.r->place(b, b_poses, d, b_travel)) << messages(d);
+  same_answers(*p.r, *fresh2.r, count, spans, "b placed");
+  EXPECT_GE(p.r->work().repacks, 1u) << "the trimmed paths' points need the scene";
+}
+
+TEST(RangeEvaluator, PlacingPacksOnlyWhenAValueAtAnInstantIsNeeded) {
+  // Boxes and presence of plain squares need no point value: three place() calls pack
+  // nothing. A trimmed path's box needs the evaluator's frame: one pack, then none
+  // until the scene is needed after the next place().
+  Package s;
+  const auto a = s.path(0, unit_square()), c = s.path(0, unit_square());
+  const auto cut = s.path(0, every_verb());
+  s.base(cut, P::TrimEnd, constant({0.5}));
+  s.t().root = s.frames(20);
+  Subject x(s);
+  ASSERT_TRUE(x.ok());
+  const std::int64_t f = s.frame;
+  ir::Diagnostics d;
+  for (std::int64_t k = 0; k < 3; ++k) {
+    const PlacedPose pose[1] = {{k, {double(k), 0}}};
+    ASSERT_TRUE(x.r->place(a, pose, d)) << messages(d);
+    ASSERT_TRUE(x.r->box(c, 0, 20 * f, d) && x.r->box(a, 0, 20 * f, d) && x.r->visible(a, 0, 20 * f, d))
+        << messages(d);
+  }
+  EXPECT_EQ(x.r->work().repacks, 0u);
+  ASSERT_TRUE(x.r->box(cut, 0, f, d)) << messages(d);
+  ASSERT_TRUE(x.r->box(cut, f, 2 * f, d)) << messages(d);
+  EXPECT_EQ(x.r->work().repacks, 1u);
+  // Placing c keeps cut's answers (cut does not reach c); a range not asked before
+  // needs the scene again, made once with c's row.
+  const PlacedPose later[1] = {{5, {9, 9}}};
+  ASSERT_TRUE(x.r->place(c, later, d)) << messages(d);
+  ASSERT_TRUE(x.r->box(cut, 0, f, d)) << messages(d);
+  EXPECT_EQ(x.r->work().repacks, 1u);
+  ASSERT_TRUE(x.r->box(cut, 2 * f, 3 * f, d)) << messages(d);
+  EXPECT_EQ(x.r->work().repacks, 2u);
 }
 
 /// p, a square the layout stage tries at candidate origins; q, outside p's subtree,
