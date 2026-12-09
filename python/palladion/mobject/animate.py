@@ -100,6 +100,21 @@ class AnimationBuilder(Animation):
         self._sealed = False  # animation arguments come once, before the first method
         self._adopted: list | None = None  # the handles the container's adoption brought in
         self._edits_family = False  # a call of the chain edits its handle's family (not NODE_ONLY)
+        self._ends_nodes: list = []  # the nodes whose own points `put_start_and_end_on` read (`_check`)
+
+    def _check(self, compiler) -> None:
+        """A line's ends (`put_start_and_end_on`, `set_angle`) are read from its own points
+        under its node's transform captured at the start: refused where a writer of the
+        node's geometry (a warp) is not proved to come after this chain, since the points
+        it moved are not where the read looks."""
+        for node in self._ends_nodes:
+            for w in compiler.writers(node, "geometry"):
+                if w is not self and not compiler.before(self, w):
+                    where = f" (at {w.site[0]}:{w.site[1]})" if w.site[1] > 0 else ""
+                    raise NotImplementedError(
+                        f"`.animate.put_start_and_end_on` (or `set_angle`) of {self.mobjects[0]!r} reads its ends from "
+                        f"its own points, and {type(w).__name__}{where} writes its geometry before it or beside it: "
+                        "the ends it read are not where the line is. Write the ends' change before the geometry's")
 
     # -- Manim's builder -----------------------------------------------------------------
     def __call__(self, **kwargs) -> AnimationBuilder:
@@ -794,6 +809,9 @@ class _View:
         refuses. A line its earlier clips collapsed to a point moves as a point, where Manim
         rebuilds it between the new ends. Written alone in its chain (paint aside): what
         comes before or after it there is an animation of its own."""
+        own = _overridden(self, "put_start_and_end_on")
+        if own is not None:  # a subclass's own method: run on the view, as any other method
+            return own(self, start, end)
         a1, b1 = as_point(start, "start"), as_point(end, "end")
         dz = fold(add(b1[2], -a1[2]))
         if is_expr(dz) or dz != 0:
@@ -824,6 +842,9 @@ class _View:
                                       "that will carry it is a ReplacementTransform to a copy put on the new ends, "
                                       "which is not available yet (it arrives with the morphs)")
         a0, b0 = self._captured_ends()
+        builder = self._vs.builder
+        if builder is not None and real.node is not None:
+            builder._ends_nodes.append(real.node)
         for m in self._carriers():
             m._ops.append(("ends", tuple(a0), tuple(b0), tuple(a1), tuple(b1), next(_SEQ)))
         return self
@@ -847,6 +868,9 @@ class _View:
         point of the family, an arrow's tips included (its `rotate` is the plain map)."""
         if not callable(getattr(type(self._real), "set_angle", None)):
             raise AttributeError(f"{type(self._real).__name__!r} object has no attribute 'set_angle'")
+        own = _overridden(self, "set_angle")
+        if own is not None:  # a subclass's own method: run on the view, as any other method
+            return own(self, angle, about_point) if about_point is not None else own(self, angle)
         start, end = self._captured_ends()
         about = as_point(start if about_point is None else about_point, "about_point")
         v = [add(e, -s) for s, e in zip(start, end, strict=True)]
@@ -1272,6 +1296,19 @@ def scales_plainly(handle) -> bool:
     Where Manim builds a target with the subject's own `scale` (`put_start_and_end_on`, a
     spiral's), the target is one similarity of the family only where this holds."""
     return bool(getattr(getattr(type(handle), "scale", None), "plain_scale", False))
+
+
+def _overridden(view, name: str):
+    """The method `name` of the view's real class when it is not the kernel's (Placement's
+    `put_start_and_end_on`) or V4's `Line` one, which the view's own form stands for: a
+    subclass's override, which then runs on the view as any other method does."""
+    from palladion.geometry.line import Line
+
+    from .placement import Placement
+
+    f = getattr(type(view._real), name, None)
+    known = {getattr(Line, name, None), getattr(Placement, name, None)}
+    return None if f is None or f in known else f
 
 
 def _after_ends(real) -> Exception:

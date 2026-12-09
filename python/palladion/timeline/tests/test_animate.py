@@ -1849,3 +1849,42 @@ def test_a_lines_ends_inside_an_owner_are_refused_until_its_owners_frame_is_take
     s.timeline = TL.Sequential(ln.animate.put_start_and_end_on(C.DOWN, C.UP))
     with pytest.raises(NotImplementedError, match="drawn inside another's"):
         s.to_wire()
+
+
+@pytest.mark.parametrize("order", ["warp first", "warp after"])
+def test_put_start_and_end_on_after_a_warp_of_the_line_is_refused(order) -> None:
+    """The ends are read from the line's own points: a geometry writer before the chain (a
+    warp) moves them where the read does not look."""
+    from .test_compile_hooks import Bend
+
+    ln = _geometry_line(C.LEFT, C.RIGHT)
+    s = TL.Scene(fps=30)
+    s.add(ln)
+    ends = ln.animate.put_start_and_end_on(C.DOWN, C.UP)
+    s.timeline = TL.Sequential(Bend(ln), ends) if order == "warp first" else TL.Sequential(ends, Bend(ln))
+    if order == "warp first":
+        with pytest.raises(NotImplementedError, match="geometry"):
+            s.to_wire()
+    else:
+        s.to_wire()
+
+
+def test_a_subclass_of_line_keeps_its_own_put_start_and_end_on_and_set_angle() -> None:
+    from palladion.geometry import Line
+    from palladion.mobject.handle import is_view
+
+    calls = []
+
+    class Nudged(Line):
+        def put_start_and_end_on(self, start, end):
+            calls.append(("ends", is_view(self)))
+            return self.shift(C.UP)
+
+        def set_angle(self, angle, about_point=None):
+            calls.append(("angle", is_view(self)))
+            return self.shift(C.RIGHT)
+
+    ln = Nudged(C.LEFT, C.RIGHT)
+    for chain in (ln.animate.put_start_and_end_on(C.DOWN, C.UP), ln.animate.set_angle(1.0)):
+        assert {c.prop for c in chain.changes()} == {"translation"}  # its own method's shift, recorded
+    assert calls == [("ends", True), ("angle", True)]
