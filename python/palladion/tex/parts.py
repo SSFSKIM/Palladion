@@ -5,8 +5,9 @@ is a core `Glyph` keyed by the item's source range and ordinal (AD9), a child of
 equation's node. The item's ink box is the typesetter's, in the equation's
 coordinates; the glyph's own node transform composes about the item's placed origin,
 as the evaluator draws it (`glyph_nodes.h`: world = equation · T(origin) · local ·
-outline). Unlike other members of a rigid owner, a glyph reads and takes base edits
-in the equation's parent's coordinates, as Manim's glyphs live in the scene: a part
+outline). The equation is its owner (Z4): its own groups and edits are in the
+equation's coordinates, and like every handle it reads and takes base edits in scene
+coordinates through the owners above it, as Manim's glyphs live in the scene: a part
 placed next to something, braced or moved is where the author sees it.
 
 **A selection** (`TexSelection`) is a collection of an equation's glyphs: a part
@@ -26,7 +27,7 @@ from palladion.core import Glyph
 from palladion.core.properties import P
 from palladion.expr import call_site
 from palladion.mobject.collection import VGroup
-from palladion.mobject.frame import affine_vector, frame_of
+from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import Mobject
 from palladion.mobject.values import fold
 from palladion.mobject.vector import VectorFamily
@@ -37,13 +38,9 @@ from .structure import Item
 _PAINT = (P.FillColor, P.FillOpacity, P.StrokeColor, P.StrokeOpacity, P.StrokeWidth, P.ZIndex)
 
 
-def _to_local(frame, v):
-    """`M⁻¹ v`: a vector of the equation's parent space in the equation's coordinates."""
-    return affine_vector(np.linalg.inv(frame.M), list(v), [0.0, 0.0, 0.0])
-
-
 class TexGlyph(VectorFamily, Mobject):
-    """One typeset item of an equation, as a node (AD9)."""
+    """One typeset item of an equation, as a node (AD9). `index` is the item's index
+    in the structure (the typesetter's order, not the order it is handed out in)."""
 
     _BOUNDARY_ANCHORS = True
     _VECTOR = True
@@ -81,10 +78,12 @@ class TexGlyph(VectorFamily, Mobject):
         return out
 
     # -- the four primitives (Z4) -------------------------------------------------------
+    # Its owner is its equation (Z4): its groups and edits are in the equation's
+    # coordinates, which the kernel maps to and from the scene's.
     def _point_groups(self, anchors: bool) -> list:
         if self.item.ink is None:
             return []
-        return self._equation._typeset_frame(reading=True).map_groups(self._local_groups())
+        return self._local_groups()
 
     def _has_own_points(self) -> bool:
         return self.item.ink is not None
@@ -93,22 +92,24 @@ class TexGlyph(VectorFamily, Mobject):
         return 4 if self.item.ink is not None else 0
 
     def _shift_own(self, v) -> None:
-        E = self._equation._typeset_frame()
-        frame_of(self).edit(np.identity(3), None, _to_local(E, v))
+        frame_of(self).edit(np.identity(3), None, v)
 
     def _affine_own(self, func, L, about) -> None:
         if L is None:
             raise TypeError("TexGlyph: a map that is not linear bends the glyph's outline: a warp does (C3 AD8)")
-        E = self._equation._typeset_frame()
-        Minv = np.linalg.inv(E.M)
-        L_local = Minv @ np.asarray(L, dtype=float) @ E.M
-        about_local = _to_local(E, [fold(about[i] - E.t[i]) for i in range(3)])
         em, o = self._em(), self.item.origin
-        about_x = [fold(about_local[0] - o[0] * em), fold(about_local[1] - o[1] * em), about_local[2]]
-        frame_of(self).edit(L_local, about_x, None)
+        about_x = [fold(about[0] - o[0] * em), fold(about[1] - o[1] * em), about[2]]
+        frame_of(self).edit(np.asarray(L, dtype=float), about_x, None)
 
     def _geometry_children(self) -> list:
         return []
+
+    def _assert_valid_submobjects(self, mobjects) -> None:
+        super()._assert_valid_submobjects(mobjects)
+        if mobjects:
+            raise TypeError(f"{self!r} holds nothing: a glyph and other mobjects are one collection as "
+                            f"VGroup(part, mobject), and a mobject drawn with the equation is added to the equation "
+                            f"itself")
 
 
 class TexSelection(VGroup):
