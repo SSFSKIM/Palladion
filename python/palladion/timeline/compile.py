@@ -54,6 +54,40 @@ class _Rollback(BaseException):
         self.wire = wire
 
 
+@dataclass(frozen=True, eq=False)
+class Clock:
+    """What an animation's own clips (`Animation._write_clips`) run on (C3 AD5,
+    `Compiler.clock`): `interval`, whose linear progress p runs from 0 to 1, and the
+    animation's window there, `start` to `end`, exact fractions of that progress. An
+    animation on a clock of its own has the window (0, 1). A lagged group's member runs on
+    the group's clock, as `AnimationGroup.begin` begins every member at the group's start:
+    what it captures is captured there, and its progress is Manim's member alpha.
+    `Compiler.warp` and `Compiler.tween` take one as `during` (a morph's progress clip is
+    a tween of `morph_progress`; its `Morph` node is made `during=clock.interval`)."""
+
+    interval: T.Interval
+    start: Fraction = Fraction(0)
+    end: Fraction = Fraction(1)
+
+    def progress(self, p):
+        """The animation's linear progress at the clock's progress `p` (an expression or a
+        number): Manim's `clip((p - start) / (end - start), 0, 1)`; a window of no length
+        is 0 before its start and 1 from it, as Manim's group finishes a member of no run
+        time once begun."""
+        if (self.start, self.end) == (0, 1):
+            return p
+        from palladion import expr as X
+
+        s, e = float(self.start), float(self.end)
+        if isinstance(p, X.Expr):
+            if e == s:
+                return X.where(p >= s, 1.0, 0.0)
+            return X.minimum(X.maximum((p - s) / (e - s), 0.0), 1.0)
+        if e == s:
+            return 1.0 if p >= s else 0.0
+        return min(max((p - s) / (e - s), 0.0), 1.0)
+
+
 @dataclass
 class _Place:
     """Where an item sits in the tree: its parent group and its index there."""
@@ -222,6 +256,7 @@ class Compiler(PresenceMixin):
         self.runs = 0  # runs of members finishing at one frame, numbered for the compile
         self.member_clips: list = []  # (member, its own interval): a lagged group's member that writes its own clips
         self.member_span: dict[int, tuple] = {}  # member id -> (first frame, end frame, the group's frames)
+        self.member_clock: dict[int, Clock] = {}  # member id -> the outermost lagged group's clock, its window
         self.item_of: dict[int, Item] = {}  # core interval id -> the item it is
         iv = self.item(root)
         root = played(root)
@@ -403,7 +438,8 @@ class Compiler(PresenceMixin):
         offset, rounded to a frame, and each member that writes clips of its own a beat from
         its start to its end on the group's clock (its run time in whole frames, which the
         group's own beat then is; a uniform linear retiming scales the windows): its
-        `_write_clips` written there, its changes still composed into the group's clip."""
+        `_write_clips` written there, its changes still composed into the group's clip. Its
+        clock (`clock`) is the group's, its window its exact start and end there."""
         found = g._branches()
         retimed = Fraction(g.run_time) != Fraction(g.max_end_time)
         if not g._linear() or (retimed and any(isinstance(a, Succession) for a, _, _ in found)):
@@ -438,6 +474,8 @@ class Compiler(PresenceMixin):
             self.item_of[id(ivm)] = a
             self.member_clips.append((a, ivm))
             self.member_span[id(a)] = (b0, b1, N)
+            self.member_clock[id(a)] = (Clock(iv, Fraction(start) / M, Fraction(end) / M) if M
+                                        else Clock(iv, Fraction(0), Fraction(0)))
             branches.append(self.core.seq(wait, ivm, label="lagged member", site=a.site))
         return self.core.par(*branches, label=g.key or type(g).__name__, site=g.site)
 
@@ -788,7 +826,12 @@ class Compiler(PresenceMixin):
         self._clip_written(node, c.prop, c.by, None if release else (lambda cur: fn(1.0, *cur)))
 
     def tween(self, node: Node, prop: str, **kw):
-        """A tween on `node` for the animation being compiled, at its author's line."""
+        """A tween on `node` for the animation being compiled, at its author's line.
+        `during` is an interval or a `Clock`: on a clock, the tween is written over its
+        interval, its rate given the animation's progress there (`Clock.progress`)."""
+        if isinstance(kw["during"], Clock):
+            clock = kw["during"]
+            kw["during"], kw["rate"] = clock.interval, _rate_on(clock, kw.get("rate"))
         if _draws_nothing(node):
             return None
         self._touch(node)
@@ -820,7 +863,12 @@ class Compiler(PresenceMixin):
         the animation being compiled, at its author's line: recorded as `tween` and
         `spring` record theirs, released where it suspends followed geometry, nothing
         written over an interval of no frames. A node with no geometry is refused, naming
-        the animation."""
+        the animation. `during` is an interval or a `Clock`: on a clock, the warp is
+        written over its interval (the points captured at its start) and `fn` is given
+        the animation's progress there (`Clock.progress`)."""
+        if isinstance(during, Clock):
+            clock, during = during, during.interval
+            fn = _on(clock, fn)
         if not hasattr(node, "warp"):
             raise TypeError(f"{type(self.current).__name__}: a {node.type_name} node has no geometry to warp")
         if _draws_nothing(node):
@@ -867,6 +915,15 @@ class Compiler(PresenceMixin):
         alone (see `_before`): what an animation's check orders two items by. Both are
         items of this timeline."""
         return self._before(a, b)
+
+    def clock(self, item: Item) -> Clock:
+        """The clock `item`'s own clips run on (`Clock`): for a member of a lagged group
+        that writes clips of its own (its `_write_clips` is handed its own interval), the
+        outermost group's, with the member's exact window on it; else `item`'s own
+        interval, with the window (0, 1). Pass it as `during` to `warp` and `tween`, and
+        make a node that captures at its start (a `Morph`) `during=clock.interval`."""
+        got = self.member_clock.get(id(item))
+        return got if got is not None else Clock(self.intervals[id(item)])
 
     def may_change_during(self, node: Node, item: Item) -> bool:
         """Whether `node` may change while `item` plays, decided from the tree before any
@@ -1298,6 +1355,20 @@ class Compiler(PresenceMixin):
         self.current = None
 
 
+def _on(clock: Clock, fn):
+    """`fn(p, x, y)` of the animation's progress, as a map of `clock`'s progress."""
+    if (clock.start, clock.end) == (0, 1):
+        return fn
+    return lambda p, x, y: fn(clock.progress(p), x, y)
+
+
+def _rate_on(clock: Clock, rate):
+    """A tween's rate of the animation's progress (None: linear), as a rate of `clock`'s."""
+    if (clock.start, clock.end) == (0, 1):
+        return rate
+    return clock.progress if rate is None else (lambda p: rate(clock.progress(p)))
+
+
 def _draws_nothing(node: Node) -> bool:
     """Whether `node` draws nothing and holds nothing at any instant: a path of no control
     points (its points are fixed at build; a clip never adds one) with no children (a
@@ -1465,5 +1536,5 @@ def _seconds_of(v) -> float:
     return float(v)
 
 
-__all__ = ["Compiler", "wire"]
+__all__ = ["Clock", "Compiler", "wire"]
 _ = FROM_CURRENT, Hold
