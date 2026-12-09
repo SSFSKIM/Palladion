@@ -131,3 +131,26 @@ def test_a_role_key_never_takes_a_key_kept_from_the_source() -> None:
     m = G.DashedVMobject(src, key="d")
     keys = [x.key for x in m.get_family()[1:]]
     assert len(keys) == len(set(keys)) == 2 and "d.tip" in keys and m.tip.key == "d.tip2"
+
+
+def test_a_dash_length_on_the_node_counts_the_dashes_from_the_chord_as_the_engine_does() -> None:
+    line = G.DashedLine((0, 0, 0), (3, 0, 0))
+    line.node.dash = Dash(dash_length=0.5)  # count 15 is not read: max(2, ceil(3 / 0.5 * 0.5)) = 3
+    assert len(line.get_dash_pieces()) == 3
+    line.node.dash = Dash(dash_length=0.5, ratio=0.0)  # below two
+    assert len(line.get_dash_pieces()) == 2
+    line.node.dash = Dash(dash_length=2.0**-40)  # past the engine's limit: none drawn
+    assert line.get_dash_pieces() == []
+
+
+def test_a_dashed_line_whose_ends_vary_gives_the_engine_its_dash_length() -> None:
+    from palladion.ir.diagnostics import DiagnosticError
+
+    line = G.DashedLine((0, 0, 0), (3 + X.time(), 0, 0), dash_length=0.4, dashed_ratio=0.6)
+    assert (line.node.dash.dash_length, line.node.dash.ratio) == (0.4, 0.6)
+    assert G.DashedLine((0, 0, 0), (3, 0, 0), dash_length=0.4).node.dash.dash_length == 0.0  # built as before
+    with pytest.raises(DiagnosticError, match="points vary") as e:
+        line.get_dash_pieces()
+    assert e.value.code == "TIME_VARYING_READ" and e.value.file == __file__
+    with pytest.raises(ValueError, match="above 0"):
+        G.DashedLine((0, 0, 0), (3 + X.time(), 0, 0), dash_length=0.0)

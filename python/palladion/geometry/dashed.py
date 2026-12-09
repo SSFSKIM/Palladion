@@ -139,6 +139,23 @@ def manim_dash_pieces(points: np.ndarray, num_dashes: int, dashed_ratio: float, 
             for a, b in zip(dash_starts, dash_ends, strict=True)]
 
 
+MAX_DASHES = 1 << 20  # the engine's limit (curve::manim_dashes); past it no dash is drawn
+
+
+def manim_line_count(points: np.ndarray, dash_length: float, ratio: float) -> int | None:
+    """Manim's DashedLine count as the engine takes it from a dash length
+    (`curve::manim_dash_count`): `max(2, ceil((chord / dash_length) * ratio))` in binary64,
+    in that order, the chord from the path's first point to its last in its plane. A count
+    that is not a number is 2; one past the engine's limit is None (no dash drawn)."""
+    (x0, y0), (x1, y1) = points[0][:2], points[-1][:2]
+    dx, dy = float(x1) - float(x0), float(y1) - float(y0)
+    with np.errstate(all="ignore"):
+        count = np.ceil((np.sqrt(np.float64(dx * dx + dy * dy)) / np.float64(dash_length)) * np.float64(ratio))
+    if count > MAX_DASHES:
+        return None
+    return 2 if not count >= 2 else int(count)
+
+
 def _from_sdk() -> bool:
     """Whether the frame that asked (two up: past the property or dunder) is the SDK's."""
     return _internal(sys._getframe(2).f_code.co_filename)
@@ -208,7 +225,24 @@ class _Dashed:
                              f"({dash.pattern}), which Manim's dash reads do not describe: they read a count "
                              "and ratio")
         offset = constant(node.dash_offset, "a dash read")
-        pieces = manim_dash_pieces(self._pts, dash.count, dash.ratio, offset, dash.equal_lengths)
+        pts = self._pts
+        if len(pts) and pts.dtype == object:
+            try:
+                pts = np.array(pts, dtype=float)  # the path where it stands, if that is one answer
+            except DiagnosticError as e:
+                raise DiagnosticError(
+                    e.code, f"a dash read of a {type(self).__name__} whose points vary: the engine places its dashes "
+                    "on the path at each instant (and, given a dash length, counts them from its chord then), so "
+                    "where they are has no one answer when the scene is written. Animate the shape itself, or its "
+                    "dash offset; its dashes follow it", e.file, e.line) from None
+        count = dash.count
+        if dash.dash_length > 0:  # Manim's DashedLine: counted from the chord (the engine's rule)
+            if len(pts) == 0:
+                return []
+            count = manim_line_count(pts, dash.dash_length, dash.ratio)
+            if count is None:
+                return []
+        pieces = manim_dash_pieces(pts, count, dash.ratio, offset, dash.equal_lengths)
         c = np.array([split_constant(v)[1] for v in node.translation])
         L = None if _identity(node) else linear_of(node).T
         return [(p if L is None else p @ L) + c for p in pieces]
