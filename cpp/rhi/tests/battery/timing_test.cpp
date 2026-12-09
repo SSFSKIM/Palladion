@@ -596,6 +596,50 @@ TEST(TimestampBracket, ASubmissionsLastTimestampIsCheckedAgainstTheWorkCommitted
 #endif
 }
 
+// A submission committed after one whose last timestamp was written past the 2 s (injected times, as above), whose
+// feedback never arrives: once it is closed (its outcome a failure, here by the wait on it), its GPU start stays
+// unknown for good, so the earlier submission's timestamps that need it are refused (0, the read false), never
+// kTimestampNotYet, and the check no longer holds it open.
+TEST(TimestampBracket, ALaterSubmissionClosedWithoutItsFeedbackRefusesTheTimestampsThatNeedIt) {
+#ifdef __APPLE__
+    std::unique_ptr<NegativeDevice> nd = metalDeviceWithTimestamps();
+    if (!nd) GTEST_SKIP() << "Metal only, with timestamps";
+    Device& d = *nd->dev;
+    using Piece = std::pair<double, double>;
+    SubmitSerial s = 0, t = 0;
+    {
+        QueueGate gate(d);  // so the second is committed before the first was seen to complete
+        gate.close();
+        CommandEncoder* enc = d.beginCommands();
+        EXPECT_EQ(enc->writeTimestamp(), 0u);
+        EXPECT_EQ(enc->writeTimestamp(), 1u);
+        s = d.submit(enc);
+        t = d.submit(d.beginCommands());
+        gate.open();
+        d.wait(t);
+    }
+    const double c = metal_hooks::committedAt(d, s);
+    const Piece slow[] = {{c + 0.1, c + 0.2}, {c + 0.3, c + 5.0}, {c + 5.0, c + 5.1}};
+    ASSERT_TRUE(metal_hooks::setPieceTimes(d, s, slow));
+    const Piece unknown[] = {{0, 0}};
+    ASSERT_TRUE(metal_hooks::setPieceTimes(d, t, unknown, false));  // its feedback not in
+    metal_hooks::loseFeedbackFrom(d, t, std::chrono::milliseconds(20));  // and never to arrive
+    EXPECT_THROW(d.wait(t), SubmissionFailed);
+    // Closed: its feedback counts as in, its time unknown (the first read below may settle and release it).
+    EXPECT_EQ(metal_hooks::commitsReported(d, t), 1u);
+    std::array<uint64_t, 2> ts{};
+    EXPECT_FALSE(d.readTimestamps(s, ts));
+    // Its start is unknown, and it was committed after both brackets: each needs it.
+    EXPECT_EQ(ts[0], 0u);
+    EXPECT_EQ(ts[1], 0u);
+    EXPECT_FALSE(d.readTimestamps(s, ts)) << "read again: the same";
+    EXPECT_EQ(ts[0], 0u);
+    EXPECT_EQ(ts[1], 0u);
+#else
+    GTEST_SKIP() << "Metal only";
+#endif
+}
+
 // On demand (PALLADION_GPU_HANG_TESTS=1, the rhi-gpu-hang job; run_battery.sh never runs them): a command buffer kept
 // busy past Metal's release of an idle queued wait (3.9 to 4.2 s, rhi.h at writeTimestamp) with a timestamp after it.
 // Whether the wait behind that timestamp times out while the work it waits for runs is what the case observes and

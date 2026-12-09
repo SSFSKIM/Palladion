@@ -305,6 +305,8 @@ struct VkEnc final : CommandEncoder {
     VkNative np;
     PassRules rules;
     std::vector<Use> uses;
+    std::vector<Buffer*> readbackWrites;  // detail::noteReadbackWrites
+    std::vector<Buffer*> readbackWholes;  // of those, the ones a copy or clear wrote all of (noteReadbackWrite)
     Derived derived;
     std::vector<QueueWait> waits;   // on the other queue's batches
     SyncLocal hostWrites;           // the producers of host-readable buffers' contents (several resources)
@@ -350,7 +352,7 @@ void setName(VkDevice dev, PFN_vkSetDebugUtilsObjectNameEXT fn, VkObjectType typ
     fn(dev, &ni);
 }
 
-class VkDev final : public Device {
+class VkDev final : public DeviceBase {
 public:
     Errors errors;
     Caps caps_;
@@ -442,7 +444,7 @@ public:
     bool hasCopy = false;
 
     // Serials. `outstanding` holds each queue's submitted serials that have not been seen complete (any thread).
-    std::mutex serialMutex;
+    mutable std::mutex serialMutex;
     std::deque<SubmitSerial> outstanding[kQueues];
     SubmitSerial lastSerial = 0;                // guarded by serialMutex once submitted
     std::atomic<SubmitSerial> completedSerial{0};  // every submission up to it has completed
@@ -535,7 +537,7 @@ public:
     // notifyCompleted
     std::mutex notifyMutex;
     std::condition_variable notifyCv;
-    std::multimap<SubmitSerial, std::function<void()>> callbacks;
+    std::multimap<SubmitSerial, std::function<void(SubmitOutcome)>> callbacks;
     bool stopping = false;
     std::thread notifier;
 
@@ -622,6 +624,9 @@ public:
             vkDestroyBuffer(d, buf, nullptr);
             vkFreeMemory(d, mem, nullptr);
         });
+        if (open) std::erase(open->readbackWrites, b), std::erase(open->readbackWholes, b);
+        std::erase(uploadReadbacks, b);
+        std::erase(uploadWholes, b);
         delete x;
     }
     void destroy(Sampler* s) override {
@@ -705,13 +710,20 @@ public:
     bool mainCompleted(SubmitSerial s) {
         if (s <= completedSerial.load()) return true;
         uint64_t v = 0;
-        return counter(0, v) == VK_SUCCESS && s <= v;
+        counterValue(0, v);
+        return s <= v;
+    }
+    // A queue's timeline value, read through counter (so the trace sees it); a lost device aborts, naming the queue,
+    // as the blocking wait does (waitFor).
+    void counterValue(uint32_t q, uint64_t& v) {
+        if (const VkResult r = counter(q, v); r != VK_SUCCESS)
+            vkAbort(q ? "vkGetSemaphoreCounterValue (copy queue)" : "vkGetSemaphoreCounterValue (main queue)", r);
     }
     // The serial through which every submission has completed.
     SubmitSerial refreshCompleted() {
         uint64_t v[kQueues] = {};
         for (uint32_t q = 0; q < kQueues; ++q)
-            if (queues[q].timeline) counter(q, v[q]);
+            if (queues[q].timeline) counterValue(q, v[q]);
         std::lock_guard lock(serialMutex);
         SubmitSerial through = lastSerial;
         for (uint32_t q = 0; q < kQueues; ++q) {
@@ -767,12 +779,78 @@ public:
         }
         return r == VK_SUCCESS;
     }
-    void wait(SubmitSerial s) override {
+    // The stall clock (kStallBound, rhi.h: Device::wait), observed by every wait: with work outstanding and the
+    // timelines not moved for kStallBound, the process aborts, naming the oldest outstanding serial. The driver's
+    // device-lost report usually ends a hang first; this is the backstop (StallClock: what counts as observed).
+    std::mutex stallMutex;
+    StallClock stall;
+    void noteProgress(SubmitSerial done) {
+        const SubmitSerial last = lastSubmitted();
+        const auto now = std::chrono::steady_clock::now();
+        std::lock_guard lock(stallMutex);
+        if (stall.observe(done, done < last, now)) {
+            // The queue whose oldest outstanding submission is the oldest of all.
+            uint32_t queue = 0;
+            SubmitSerial oldest = done + 1;
+            {
+                std::lock_guard serials(serialMutex);
+                SubmitSerial best = ~SubmitSerial(0);
+                for (uint32_t q = 0; q < kQueues; ++q)
+                    if (!outstanding[q].empty() && outstanding[q].front() < best) {
+                        best = outstanding[q].front();
+                        queue = q;
+                    }
+                if (best != ~SubmitSerial(0)) oldest = best;
+            }
+            stallAbort("[rhi][vulkan] watchdog: submission %llu on the %s queue is outstanding with no progress "
+                       "observed for %.1f s (completed through %llu, last submitted %llu; bound %lld s): aborting "
+                       "(crash-only)\n",
+                       (unsigned long long)oldest, queue ? "copy" : "main",
+                       std::chrono::duration<double>(stall.stalled()).count(), (unsigned long long)done,
+                       (unsigned long long)last, (long long)kStallBound.count());
+        }
+    }
+    void settle(SubmitSerial s) override {
         if (completed(s)) return;
-        waitFor(s, UINT64_MAX);
+        while (!waitFor(s, 1'000'000'000)) noteProgress(refreshCompleted());  // a second at a time
         completed(s);
     }
-    void notifyCompleted(SubmitSerial s, std::function<void()> fn) override {
+    // Core Vulkan reports no error for one submission: a fault loses the device, and the wait that sees it aborts
+    // (waitFor), as does a submission the queue refuses (VK_CHECK on vkQueueSubmit2). So the failures here are the
+    // test hook's only (C1 K2.g).
+    std::mutex failedMutex;
+    std::map<SubmitSerial, std::string> failed;
+    std::optional<std::string> failure(SubmitSerial s) override {
+        std::lock_guard lock(failedMutex);
+        const auto f = failed.find(s);
+        return f == failed.end() ? std::nullopt : std::optional<std::string>(f->second);
+    }
+    void injectFailure(SubmitSerial s) override {
+        const std::string message = "submission " + std::to_string(s) + ": injected failure";
+        errors.report("vulkan: %s", message.c_str());
+        std::lock_guard lock(failedMutex);
+        failed.emplace(s, "vulkan: " + message);
+    }
+    Errors& errorSink() override { return errors; }
+    bool failedBetween(SubmitSerial after, SubmitSerial through) override {
+        if (through <= after) return false;
+        settle(through);
+        std::lock_guard lock(failedMutex);
+        const auto f = failed.upper_bound(after);
+        return f != failed.end() && f->first <= through;
+    }
+    SubmitSerial lastSubmitted() const override {
+        std::lock_guard lock(serialMutex);
+        return lastSerial;
+    }
+    void loseCompletionSignal(SubmitSerial) override {
+        errors.report("testing::loseCompletionSignal: Vulkan's completion is the device's timeline (a fault loses the "
+                      "device, which aborts)");
+    }
+    void dropFeedback(SubmitSerial) override { errors.report("testing::dropFeedback: Vulkan has no commit feedback"); }
+    std::vector<Buffer*> uploadReadbacks;  // readback buffers the queued uploads write (SyncState::uploadedBy)
+    std::vector<Buffer*> uploadWholes;     // of those, the ones an upload writes all of (noteReadbackWrite)
+    void notifyCompleted(SubmitSerial s, std::function<void(SubmitOutcome)> fn) override {
         {
             std::lock_guard lock(notifyMutex);
             callbacks.emplace(s, std::move(fn));
@@ -788,6 +866,7 @@ public:
             errors.report("mapRead: buffer '%s' was not created with readback usage", b ? b->desc.label : "(null)");
             return nullptr;
         }
+        if (refuseRead(x->sync, b->desc.label)) return nullptr;
         return x->mapped;
     }
     bool readTimestamps(SubmitSerial s, std::span<uint64_t> out) override {
@@ -797,6 +876,7 @@ public:
             errors.report("readTimestamps: submission %llu has not completed", (unsigned long long)s);
             return false;
         }
+        if (refuseTimestamps(s)) return false;
         collect();
         if (!timestamps.read(s, out)) {
             errors.report("readTimestamps: submission %llu has no %zu timestamps (or they expired)",
@@ -1442,12 +1522,14 @@ void VkDev::notifyLoop() {
         // Wait a little at a time: a callback registered meanwhile for an earlier serial is served next round.
         if (!completed(s)) waitFor(s, 2'000'000);
         const SubmitSerial v = refreshCompleted();
+        noteProgress(v);  // a notification waited on alone is bounded too
         lock.lock();
         while (!callbacks.empty() && callbacks.begin()->first <= v) {
+            const SubmitSerial done = callbacks.begin()->first;
             auto fn = std::move(callbacks.begin()->second);
             callbacks.erase(callbacks.begin());
             lock.unlock();
-            fn();
+            fn(failure(done) ? SubmitOutcome::Failed : SubmitOutcome::Completed);
             lock.lock();
         }
         if (stopping && callbacks.empty()) return;
@@ -2093,7 +2175,12 @@ void VkDev::writeBuffer(Buffer* b, uint64_t offset, const void* data, uint64_t s
     VkBuffer src;
     uint64_t srcOffset;
     std::memcpy(stage(size, src, srcOffset), data, size);
-    if (x->desc.usage & kBufReadback) produce(uploadHost, kUseCopy, kAccTransferWrite, 0, {});
+    if (x->desc.usage & kBufReadback) {
+        produce(uploadHost, kUseCopy, kAccTransferWrite, 0, {});
+        if (std::find(uploadReadbacks.begin(), uploadReadbacks.end(), b) == uploadReadbacks.end())
+            uploadReadbacks.push_back(b);
+        if (offset == 0 && size == b->desc.size) uploadWholes.push_back(b);
+    }
     addUpload({src, srcOffset, x->buffer, VK_NULL_HANDLE, {}, 0, 0, 0, offset, size, {}}, uploadUse(b), x->sync);
 }
 
@@ -2483,6 +2570,12 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
         }
         chunks.clear();
         if (uploadBatch) batches.push_back({uploadBatch, 0, s});
+        for (Buffer* b : uploadReadbacks) {  // the serial that ran them
+            static_cast<VkBuf*>(b)->sync.uploadedBy = s;
+            noteReadbackWrite(static_cast<VkBuf*>(b)->sync, s, std::ranges::find(uploadWholes, b) != uploadWholes.end());
+        }
+        uploadReadbacks.clear();
+        uploadWholes.clear();
         uploadBatch = 0;
         uploadSync = {};
         uploadHost = {};
@@ -2514,10 +2607,14 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
     batches.push_back({e->id, e->queue, serial});
     for (VkBuf* b : e->handedOff) b->sync.heldFrom = serial;
     for (VkBuf* b : e->takenBack) b->sync.reacquiring = false;
+    for (Buffer* b : e->readbackWrites) {
+        static_cast<VkBuf*>(b)->sync.writtenBy = serial;
+        noteReadbackWrite(static_cast<VkBuf*>(b)->sync, serial, std::ranges::find(e->readbackWholes, b) != e->readbackWholes.end());
+    }
     for (auto it = garbage.rbegin(); it != garbage.rend() && !it->serial; ++it) it->serial = serial;
     open = nullptr;
     delete e;
-    if (oracle()) wait(serial);  // one frame in flight
+    if (oracle()) settle(serial);  // one frame in flight
     return serial;
 }
 
@@ -2526,7 +2623,7 @@ void VkDev::collect() {
         QueueCtx& qc = queues[q];
         if (!qc.timeline) continue;
         uint64_t v = 0;
-        counter(q, v);
+        counterValue(q, v);
         while (!qc.pending.empty() && qc.pending.front().serial <= v) {
             Pending& p = qc.pending.front();
             if (!p.queries.empty()) {
@@ -2568,6 +2665,7 @@ bool VkEnc::barrier(const char* what) {
     // An exported buffer is the main queue's: refused in a copy-only encoder whichever queue runs it (oracle mode or a
     // device without a copy queue runs copy-only encoders on the main queue).
     if (!admitUses(dev->errors, uses, stateOf, what, copyOnly)) return false;
+    noteReadbackWrites(readbackWrites, uses);
     dev->tally([](SyncCounters& k) { ++k.passes; });
     if (dev->oracle()) {
         oracleBarrier(what);
@@ -2770,6 +2868,7 @@ void VkEnc::copyTextureToBuffer(Texture* src, Buffer* dst, uint64_t dstOffset, u
     r.imageSubresource = t->first();
     r.imageExtent = {src->desc.width, src->desc.height, 1};
     vkCmdCopyImageToBuffer(cmd, t->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, static_cast<VkBuf*>(dst)->buffer, 1, &r);
+    if (copiesWhole(src, dst, dstOffset, bytesPerRow)) readbackWholes.push_back(dst);
 }
 
 void VkEnc::copyBufferToBuffer(Buffer* src, uint64_t so, Buffer* dst, uint64_t dso, uint64_t size) {
@@ -2779,6 +2878,7 @@ void VkEnc::copyBufferToBuffer(Buffer* src, uint64_t so, Buffer* dst, uint64_t d
     if (!barrier("copyBufferToBuffer")) return;
     const VkBufferCopy r{so, dso, size};
     vkCmdCopyBuffer(cmd, static_cast<VkBuf*>(src)->buffer, static_cast<VkBuf*>(dst)->buffer, 1, &r);
+    if (dso == 0 && size == dst->desc.size) readbackWholes.push_back(dst);
 }
 
 void VkEnc::clearBuffer(Buffer* b, uint64_t offset, uint64_t size) {
@@ -2786,6 +2886,7 @@ void VkEnc::clearBuffer(Buffer* b, uint64_t offset, uint64_t size) {
     uses.push_back(clearUse(b));
     if (!barrier("clearBuffer")) return;
     vkCmdFillBuffer(cmd, static_cast<VkBuf*>(b)->buffer, offset, size, 0);
+    if (offset == 0 && size == b->desc.size) readbackWholes.push_back(b);
 }
 
 NativePass* VkEnc::beginNativePass(const NativePassDesc& d) {

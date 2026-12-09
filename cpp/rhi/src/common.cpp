@@ -1,9 +1,17 @@
 #include "common.h"
 
 #include "palladion/rhi/shader.h"
+#include "palladion/rhi/testing.h"
+
+#include <fcntl.h>
+#include <pthread.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
+#include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <unordered_map>
 
@@ -1188,6 +1196,80 @@ bool checkEntryBindings(Errors& err, const char* pipeline, const ShaderEntryPoin
     return true;
 }
 
+bool DeviceBase::refuseRead(const SyncState& st, const char* label) {
+    // No mapping is handed out before every writer whose bytes may survive has an outcome: a pointer taken while the
+    // last writer runs would read an earlier failed writer's bytes that it leaves in place.
+    const SubmitSerial last = std::max(st.writtenBy, st.uploadedBy);
+    if (last) settle(last);
+    for (SubmitSerial by : {st.writtenBy, st.uploadedBy}) {
+        if (!by) continue;
+        const std::optional<std::string> f = failure(by);
+        if (!f) continue;
+        errorSink().report("mapRead: buffer '%s' was last written by submission %llu, which failed (%s): nothing of it "
+                           "is read", label, (unsigned long long)by, f->c_str());
+        return true;
+    }
+    // An earlier writer whose bytes a later partial write left in place.
+    if (!last || !st.coveredFrom || st.coveredFrom >= last) return false;
+    if (!failedBetween(st.coveredFrom - 1, last - 1)) return false;
+    for (SubmitSerial s = st.coveredFrom; s < last; ++s)
+        if (const std::optional<std::string> f = failure(s)) {
+            errorSink().report("mapRead: buffer '%s': submission %llu failed (%s), between the last write that covered "
+                               "all of the buffer and its last writer: nothing of it is read", label,
+                               (unsigned long long)s, f->c_str());
+            break;
+        }
+    return true;
+}
+
+bool copiesWhole(const Texture* src, const Buffer* dst, uint64_t dstOffset, uint32_t bytesPerRow) {
+    return dstOffset == 0 && bytesPerRow == uint64_t(src->desc.width) * formatInfo(src->desc.format).bytesPerTexel &&
+           uint64_t(bytesPerRow) * src->desc.height >= dst->desc.size;
+}
+
+void stallAbort(const char* format, ...) {
+    char text[512];
+    va_list args;
+    va_start(args, format);
+    const int n = std::vsnprintf(text, sizeof text, format, args);
+    va_end(args);
+    // Written only where the write cannot wait on a reader: a regular file (a log, a test's capture: O_NONBLOCK does
+    // not apply, and no reader holds it back), or anything else once fd 2 is made non-blocking. A destination that
+    // cannot be made so (fcntl failed) gets no diagnostic; the abort happens regardless. A reader that has gone (a
+    // closed pipe) would raise SIGPIPE, whose default ends the process before the abort: blocked on this thread from
+    // here to the abort, so the write only fails.
+    sigset_t sigpipe;
+    sigemptyset(&sigpipe);
+    sigaddset(&sigpipe, SIGPIPE);
+    (void)pthread_sigmask(SIG_BLOCK, &sigpipe, nullptr);
+    struct stat st{};
+    const bool regular = fstat(STDERR_FILENO, &st) == 0 && S_ISREG(st.st_mode);
+    const int flags = regular ? -1 : fcntl(STDERR_FILENO, F_GETFL);
+    const bool nonBlocking = flags != -1 && fcntl(STDERR_FILENO, F_SETFL, flags | O_NONBLOCK) != -1;
+    if (n > 0 && (regular || nonBlocking)) (void)!write(STDERR_FILENO, text, std::min<size_t>(size_t(n), sizeof text - 1));
+    // fd 2's file status is shared with whatever else holds the open file (a parent shell, a pipe's writer): put it back.
+    if (nonBlocking) (void)fcntl(STDERR_FILENO, F_SETFL, flags);
+    std::abort();
+}
+
+void noteReadbackWrite(SyncState& st, SubmitSerial s, bool whole) {
+    if (whole || !st.coveredFrom) st.coveredFrom = s;
+}
+
+bool DeviceBase::refuseTimestamps(SubmitSerial s) {
+    const std::optional<std::string> f = failure(s);
+    if (!f) return false;
+    errorSink().report("readTimestamps: submission %llu failed (%s)", (unsigned long long)s, f->c_str());
+    return true;
+}
+
+void noteReadbackWrites(std::vector<Buffer*>& out, std::span<const Use> merged) {
+    for (const Use& u : merged)
+        if (u.buffer && u.write && (u.buffer->desc.usage & kBufReadback) &&
+            std::find(out.begin(), out.end(), u.buffer) == out.end())
+            out.push_back(u.buffer);
+}
+
 SubmitSerial TimestampHistory::add(SubmitSerial s, std::vector<uint64_t> ns) {
     if (ring_.size() < kKeep) {
         ring_.emplace_back(s, std::move(ns));
@@ -1212,3 +1294,32 @@ bool TimestampHistory::read(SubmitSerial s, std::span<uint64_t> out) const {
 
 }  // namespace detail
 }  // namespace palladion::rhi
+
+namespace palladion::rhi::testing {
+
+void failSubmission(Device& device, SubmitSerial serial) {
+    auto* d = dynamic_cast<detail::DeviceBase*>(&device);
+    if (!d) {
+        std::fprintf(stderr, "[rhi] testing::failSubmission: not a backend's device\n");
+        std::abort();
+    }
+    d->injectFailure(serial);
+}
+
+namespace {
+detail::DeviceBase& base(Device& device, const char* hook) {
+    auto* d = dynamic_cast<detail::DeviceBase*>(&device);
+    if (!d) {
+        std::fprintf(stderr, "[rhi] testing::%s: not a backend's device\n", hook);
+        std::abort();
+    }
+    return *d;
+}
+}  // namespace
+
+void loseCompletionSignal(Device& device, SubmitSerial serial) {
+    base(device, "loseCompletionSignal").loseCompletionSignal(serial);
+}
+void dropFeedback(Device& device, SubmitSerial serial) { base(device, "dropFeedback").dropFeedback(serial); }
+
+}  // namespace palladion::rhi::testing
