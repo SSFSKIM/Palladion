@@ -98,3 +98,18 @@ def test_a_refused_background_rectangle_is_not_left_behind() -> None:
     with pytest.raises(TypeError, match="layout"):
         f.add_background_rectangle(buff=0.5)
     assert f.submobjects == [] and not hasattr(f, "background_rectangle")
+
+
+def test_an_owner_that_keeps_its_members_placed_puts_the_rectangle_back_itself() -> None:
+    # Such an owner converts what enters it (#62's hook), so the method leaves the
+    # rectangle as made, in scene coordinates, for the hook; it is not mapped twice.
+    from palladion.geometry import Square
+    from palladion.mobject import InWorld
+    from palladion.theme import RIGHT
+
+    class Keeping(InWorld):
+        KEEPS_MEMBERS_PLACED = True  # a stub with no hook: what the method does is all there is
+
+    w = Keeping(Square()).shift(2 * RIGHT)
+    w.add_background_rectangle()
+    assert np.allclose(w.background_rectangle.get_center(), 4 * RIGHT)  # not put back by the method

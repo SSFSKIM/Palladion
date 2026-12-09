@@ -106,6 +106,25 @@ def using_measure_provider(provider: MeasureProvider):
 _CONTAINERS = (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
 
 
+def refuse_turned(handle, M: np.ndarray, what: str) -> None:
+    """Refuses a read of the extent of ink given as an upright box, mapped by `M` in
+    `handle`'s frame (a typeset's whole ink, or one glyph's). Manim reduces the glyphs'
+    outline points; the provider gives the upright ink box. Its corners give the
+    glyphs' extremes along each scene axis exactly when each axis reads one of the
+    box's two axes (a quarter turn, a flip, a turn about an axis in its plane), and not
+    after any other turn, where a corner sticks out past every glyph: such a read is
+    refused, not answered with the corners. `what` names the thing in the message (a
+    typeset: its class and source)."""
+    A = scene_linear(handle)
+    C = (M if A is None else A @ M)[:, :2]
+    tol = 1e-12 * float(np.max(np.abs(C)))
+    if np.any((np.abs(C[:, 0]) > tol) & (np.abs(C[:, 1]) > tol)):
+        raise NotImplementedError(
+            f"{what} is turned, not by a quarter turn, so its extent is that of its glyphs' outlines, which the "
+            "measure provider does not give yet (only the upright ink box): place and measure it before turning "
+            "it, and turn it about an explicit about_point")
+
+
 class Typeset(VectorFamily, Mobject):
     """The base of `MathTex` and `Text` while each is one node (until V2's glyph nodes)."""
 
@@ -180,12 +199,23 @@ class Typeset(VectorFamily, Mobject):
         f.edit(np.identity(3), None, vector)
         self._correction = (vector, self._mark())
 
+    def _centring_pending(self) -> bool:
+        """Whether the node is still to be centred on its ink box (at its first need)."""
+        return "_correction" not in self.__dict__
+
+    def _waive_centring(self) -> None:
+        """Never centres the node on its ink (Manim's `should_center=False`): what
+        holds now stays, with no centring vector to take off later; a layout's
+        uncentring leaves the waiver."""
+        self._correction = None
+        self._centring_waived = True
+
     def _uncentre(self) -> None:
         """Takes off the centring of `_center_on_ink` that the translation still holds: a
         layout places an item by its ink box, so the item's translation is then its
         authored offset from its slot alone, whether or not a read centred it before.
         It reads no frame: an item never centred has nothing to take off."""
-        if "_correction" not in self.__dict__:
+        if "_correction" not in self.__dict__ or self.__dict__.get("_centring_waived"):
             return
         vector = self._correction_now()
         del self._correction
@@ -218,19 +248,7 @@ class Typeset(VectorFamily, Mobject):
         return f.map_groups([(corners, (None, None, None))])
 
     def _refuse_turned(self, M: np.ndarray) -> None:
-        """Manim reduces the glyphs' outline points; the provider gives the upright ink
-        box. Its corners give the glyphs' extremes along each scene axis exactly when
-        each axis reads one of the box's two axes (a quarter turn, a flip, a turn about
-        an axis in its plane), and not after any other turn, where a corner sticks out
-        past every glyph: such a read is refused, not answered with the corners."""
-        A = scene_linear(self)
-        C = (M if A is None else A @ M)[:, :2]
-        tol = 1e-12 * float(np.max(np.abs(C)))
-        if np.any((np.abs(C[:, 0]) > tol) & (np.abs(C[:, 1]) > tol)):
-            raise NotImplementedError(
-                f"{type(self).__name__} {self.node.source!r} is turned, not by a quarter turn, so its extent is "
-                "that of its glyphs' outlines, which the measure provider does not give yet (only the upright "
-                "ink box): place and measure it before turning it, and turn it about an explicit about_point")
+        refuse_turned(self, M, f"{type(self).__name__} {self.node.source!r}")
 
     def _shift_own(self, v) -> None:
         self._edit(np.identity(3), None, v)
@@ -273,16 +291,28 @@ class Typeset(VectorFamily, Mobject):
         self.scale(value / self.font_size)
 
     # Manim's glyphs are the typeset mobject's members, so a member put at the back is
-    # drawn beneath them; here the glyphs are one node, drawn before every member.
+    # drawn beneath them. While the glyphs here are one node, drawn before every member,
+    # a member at the back would be drawn over them, and both are refused; a subclass
+    # whose glyphs are its member nodes says so (`_glyphs_are_members`), and Manim's apply.
+    def _glyphs_are_members(self) -> bool:
+        return False
+
     def add_to_back(self, *mobjects):
         if not mobjects:  # Manim's: adding none changes nothing
             return self
+        if self._glyphs_are_members():
+            return super().add_to_back(*mobjects)
         raise NotImplementedError(
             f"{type(self).__name__} {self.node.source!r}.add_to_back: its glyphs are one node until V2's glyph nodes, "
             "drawn before its members, so a member at the back would be drawn over them: group them instead, "
             "the member first (VGroup(member, t))")
 
     def add_background_rectangle(self, color=None, opacity: float = 0.75, **kwargs):
+        # Sized off the extent: refused off a quarter turn, as a read of it is, before the
+        # glyphs are asked (their corners stick out past the outlines as the box's do).
+        self._refuse_turned(self._typeset_frame().M)
+        if self._glyphs_are_members():
+            return super().add_background_rectangle(color, opacity, **kwargs)
         raise NotImplementedError(
             f"{type(self).__name__} {self.node.source!r}.add_background_rectangle: its glyphs are one node until V2's "
             "glyph nodes, drawn before its members, so the rectangle would be drawn over them: group them instead, "
@@ -290,4 +320,4 @@ class Typeset(VectorFamily, Mobject):
 
 
 __all__ = ["TypesetRequest", "MeasureProvider", "RecordedBoxes", "set_measure_provider", "measure_provider",
-           "using_measure_provider", "Typeset"]
+           "using_measure_provider", "Typeset", "refuse_turned"]

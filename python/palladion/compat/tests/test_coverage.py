@@ -72,8 +72,7 @@ def _arrow_tip(cls):
 # How a counterpart constructs (or a function is called), where it needs arguments.
 SAMPLES = {
     "FadeIn": lambda cls: cls(VMobject()),
-    # Measured once when made: its font size is read off its height, as Manim's.
-    "MathTex": _measured(lambda cls: (lambda eq: (eq.ink_box(), eq)[1])(cls("x"))),
+    "MathTex": lambda cls: cls("x"),
     "SingleStringMathTex": lambda cls: cls("x"),
     "Tex": lambda cls: cls("x"),
     "Title": _structured(lambda cls: cls("x")),

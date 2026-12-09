@@ -674,11 +674,12 @@ class Placement:
         paint order among this mobject's own points is Manim's too (the mobject's own
         path, then the rectangle). The rectangle is made around where this mobject is
         on screen, so once a member it is put back there, in the coordinates of the owner
-        that now holds it (a member's points are its owner's)."""
+        that now holds it (a member's points are its owner's); an owner that
+        `KEEPS_MEMBERS_PLACED` converts it on entry itself."""
         from palladion.geometry import BackgroundRectangle
 
         from .frame import add
-        from .membership import scene_affine
+        from .membership import _placing_owner, scene_affine
         from .values import split_constant
 
         def less(v, w):
@@ -692,6 +693,10 @@ class Placement:
 
         rect = BackgroundRectangle(self, color=color, fill_opacity=opacity, **kwargs)
         self.add_to_back(rect)
+        if getattr(_placing_owner(rect), "KEEPS_MEMBERS_PLACED", False):  # its hook converted it (#62), as
+            # `add_as_drawn` reads it: the nearest owner that places it, through any grouping owners
+            self.background_rectangle = rect
+            return self
         try:
             chain = scene_affine(rect)
             if chain is not None:  # x -> A^-1 (x - b): its offset, then its points and offset by A^-1

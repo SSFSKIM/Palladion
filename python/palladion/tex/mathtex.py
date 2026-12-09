@@ -349,7 +349,7 @@ class SingleStringMathTex(Typeset):
         if z_index:
             self.z_index = z_index
         if not should_center:
-            self._correction = None  # centred, nothing to undo (the kernel's mark)
+            self._waive_centring()
         # Manim's move_into_position, then its font size: a given height is kept; a given
         # width is scaled by font_size / 960 after it (as the pinned release executes it).
         if height is not None:
@@ -518,6 +518,9 @@ class SingleStringMathTex(Typeset):
                 self.set_style(**vmobject.get_style(), family=family)
             return self
         self._declare()
+        declare = getattr(vmobject, "_declare", None)
+        if declare is not None:  # matched member by member: the source's glyphs are its members too
+            declare()
         return super().match_style(vmobject, family)
 
     # Operations on the members' order see the logical members (the kernel's own
@@ -539,28 +542,19 @@ class SingleStringMathTex(Typeset):
         self._declare()
         return super().insert(index, mobject)
 
-    # The kernel refuses a member at the back of a whole-node typeset (`Typeset.add_to_back`:
-    # it would be drawn over the ink). Declared, an equation's ink is its glyph nodes, its
-    # members, so a member at the back is drawn beneath them, as Manim's is: the refusal's
-    # lift condition holds once the glyphs are declared, which these declare first.
+    # The kernel refuses a member at the back of a typeset whose glyphs are one node
+    # (`Typeset.add_to_back`: it would be drawn over the ink). An equation's ink is its
+    # glyph nodes, its members, once declared, so a member at the back is drawn beneath
+    # them, as Manim's is: the answer declares, and the kernel's own methods apply.
+    def _glyphs_are_members(self) -> bool:
+        self._declare()
+        return True
+
     def add_to_back(self, *mobjects):
         if not mobjects:  # Manim's: adding none changes nothing
             return self
         self._assert_valid_submobjects(mobjects)
-        self._declare()
-        return super(Typeset, self).add_to_back(*mobjects)
-
-    def add_background_rectangle(self, color=None, opacity: float = 0.75, **kwargs):
-        """Manim's body: an equation converts what enters it to stay where it was drawn,
-        so the rectangle made around it is added as it is (the kernel's version maps it
-        into the owner's coordinates itself, which would map it twice here)."""
-        from palladion.geometry import BackgroundRectangle
-
-        self._declare()
-        rect = BackgroundRectangle(self, color=color, fill_opacity=opacity, **kwargs)
-        self.add_to_back(rect)
-        self.background_rectangle = rect
-        return self
+        return super().add_to_back(*mobjects)
 
     def remove(self, *mobjects):
         own = next((m for m in mobjects if self._is_own(m)), None)
@@ -665,7 +659,7 @@ class SingleStringMathTex(Typeset):
         try:
             for h, src, dst, _ in plans:  # an equation a chain centres is put back by the undo
                 for o in {id(x): x for x in _owners_up(src) + _owners_up(dst)}.values():
-                    if isinstance(o, Typeset) and "_correction" not in o.__dict__:
+                    if isinstance(o, Typeset) and o._centring_pending():
                         saved.append(_snapshot(o))
             edits = []
             for h, src, dst, shared in plans:

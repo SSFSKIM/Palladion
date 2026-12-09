@@ -342,7 +342,7 @@ def test_a_background_at_the_back_of_whole_node_typeset_is_refused(boxes) -> Non
     # Manim draws it beneath the glyphs, its members; here they are one node, drawn first.
     from palladion.geometry import BackgroundRectangle, Square
 
-    for t in (Text("label"), MathTex("a+b")):
+    for t in (Text("label"),):  # an equation whose glyphs are members (V6's) takes them: next test
         with pytest.raises(NotImplementedError, match=r"VGroup\(BackgroundRectangle\(t\), t\)"):
             t.add_background_rectangle()
         with pytest.raises(NotImplementedError, match=r"VGroup\(member, t\)"):
@@ -350,6 +350,43 @@ def test_a_background_at_the_back_of_whole_node_typeset_is_refused(boxes) -> Non
         assert t.submobjects == [] and not hasattr(t, "background_rectangle")
         g = VGroup(BackgroundRectangle(t), t)  # the rewrite: the rectangle drawn first
         assert g.family_nodes().index(g[0].node) < g.family_nodes().index(t.node)
+
+
+def test_typeset_whose_glyphs_are_members_takes_a_background_at_the_back(boxes) -> None:
+    # The refusal holds while the ink is one node; a subclass whose glyphs are members
+    # (an equation that declares its glyphs, #62) says so, and Manim's add_to_back applies.
+    from palladion.geometry import Square
+
+    class Declared(Text):
+        def _glyphs_are_members(self) -> bool:
+            return True
+
+    t = Declared("label")
+    sq = Square()
+    assert t.add_to_back(sq) is t and t.submobjects[0] is sq
+    assert Declared("label").add_background_rectangle().background_rectangle is not None
+
+
+def test_the_centring_mark_is_read_and_waived_through_methods(boxes) -> None:
+    t = Text("x")
+    assert t._centring_pending()
+    t._waive_centring()  # Manim's should_center=False: never centred on its ink
+    assert not t._centring_pending()
+
+
+def test_a_waived_centring_survives_a_layout() -> None:
+    from palladion.layout import Flex
+    from palladion.theme import RIGHT
+
+    with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 3.0, 0.75))):
+        t = Text("x")
+        t._waive_centring()
+        f = Flex(t)
+        t.shift(RIGHT)
+        f.remove(t)
+        before = tuple(t.node.translation)
+        t.get_center()
+        assert tuple(t.node.translation) == before and not t._centring_pending()
 
 
 def test_an_authored_translation_equal_to_the_centring_is_kept_in_a_layout() -> None:
