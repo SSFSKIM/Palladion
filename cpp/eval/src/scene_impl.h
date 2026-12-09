@@ -159,6 +159,7 @@ struct NodePrep {
   // An ExprPath (expr_path.h): realized into `geometry` once when `per_instant` is
   // not set, else at each instant in run_geometry.
   ExprPathPrep expr_path;
+  bool expr_path_time = false;  // its points read time, themselves or through a read (K1.e)
   // A ParametricSurface: its kernel, and its points over (u, v) for its bounds.
   std::shared_ptr<const Program> surface;
   bool surface_varies = false;

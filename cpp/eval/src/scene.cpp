@@ -921,6 +921,7 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       // A read's value only an instant gives, and time: realized per instant;
       // otherwise once, here, with the evaluator's runtime inputs.
       x.per_instant = expr_path_varies(facts_, x.points) || reads(x.points);
+      p.expr_path_time = x.per_instant && timed(x.points);
       p.geometry.kind = NodeGeometry::Kind::Path;
       if (!x.per_instant) {
         p.geometry.path = realize_expr_path(x, 0.0, e_.inputs, {});
