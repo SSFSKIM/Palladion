@@ -317,7 +317,8 @@ class Table(KeyedGroup):
         entry there names as its `background_rectangle`."""
         refuse_on_view(self, "add_highlighted_cell", "adds a highlighted cell behind it",
                        "add the cell before the timeline names the table, or make it with "
-                       "`get_highlighted_cell(pos)` and introduce it with `FadeIn` or `Add`")
+                       "`get_highlighted_cell(pos)`, put it behind the entries (`.set_z_index(-1)`) and "
+                       "introduce it with `FadeIn`")
         at = (pos[0], pos[1])
         n = self._highlights[at] = self._highlights.get(at, 0) + 1
         role = f"highlight.{at[0]}.{at[1]}" + (f".{n}" if n > 1 else "")

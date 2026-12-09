@@ -378,12 +378,12 @@ def test_a_label_the_timeline_took_is_not_replaced(fake, taken) -> None:
                          ids=["change_label", "shift_brace", "change_brace_label"])
 def test_a_brace_labels_change_through_a_view_is_refused_naming_the_rewrite(boxes, call) -> None:
     """A new label or a brace measured for a label is a change of members, which no view
-    records as a value of progress: refused at the call, naming a second brace label."""
+    records as a value of progress: refused at the call, naming the rewrite."""
     b = BraceLabel(Square(), "x")
     brace, label = b.brace, b.label
     for view in (b.animate, b.live):
-        with pytest.raises(TypeError, match=r"through `\.animate`, `\.live` or `at_start` on .*not a value that "
-                                            r"moves: make a second brace label"):
+        with pytest.raises(TypeError, match=r"through a view of .*record no edit, and a change of members is not "
+                                            r"a value `\.animate` moves: make it before the timeline names"):
             call(view)
     assert (b.brace, b.label) == (brace, label) and b.submobjects == [brace, label]
 

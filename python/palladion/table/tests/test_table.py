@@ -463,8 +463,9 @@ def test_a_change_of_a_tables_members_through_a_view_is_refused_naming_the_rewri
     records as a value of progress: refused at the call with the rewrite, nothing changed."""
     t = MathTable([["a", "b"], ["c", "d"]])
     before = list(t.submobjects)
-    with pytest.raises(TypeError, match=r"through `\.animate`, `\.live` or `at_start` on .*not a value that moves: "
-                                        r".*(`get_highlighted_cell\(pos\)`|`BackgroundRectangle\(entry\)`)"):
+    with pytest.raises(TypeError, match=r"through a view of .*record no edit, and a change of members is not a "
+                                        r"value `\.animate` moves: .*(`get_highlighted_cell\(pos\)`|"
+                                        r"`BackgroundRectangle\(entry\)`).*`\.set_z_index\(-1\)`.*`FadeIn`$"):
         call(getattr(t, view))
     assert t.submobjects == before and not t._highlights
     assert all("background_rectangle" not in e.__dict__ for e in t.get_entries())
@@ -486,5 +487,16 @@ def test_a_row_read_through_a_live_view_answers_as_the_rows_own_live_read() -> N
     centre is an expression, as `t.get_rows()[0].live.get_center()` is."""
     t = MathTable([["a", "b"], ["c", "d"]])
     got, want = t.live.get_rows()[0].get_center(), t.get_rows()[0].live.get_center()
-    assert type(got) is type(want)
-    assert len(got) == len(want) == 3
+    assert _nodes_read(got) == _nodes_read(want) != _nodes_read(t.get_rows()[1].live.get_center())
+
+
+def _nodes_read(v) -> set:
+    """The nodes a vector of expressions reads, by identity."""
+    out, stack = set(), list(v)
+    while stack:
+        e = stack.pop()
+        if e.args:
+            stack.extend(e.args)
+        elif hasattr(e.owner, "node"):  # a read leaf: its owner is what it reads
+            out.add(id(e.owner.node))
+    return out

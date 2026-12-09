@@ -89,15 +89,17 @@ def key_for(constructor, key: str | None, /, *args, **kwargs) -> dict:
 
 def refuse_on_view(handle, method: str, change: str, how: str) -> None:
     """Refuses `method` called on a view (`.animate`, `.live`, `at_start`) of a table, a
-    matrix or a brace label: what it does is a change of members, which no view records
-    as a value of progress; `change` says what it changes and `how` what to write instead."""
+    matrix or a brace label: `.live` and `at_start` record no edit, and what `method`
+    does is a change of members, which `.animate` does not record as a value of
+    progress; `change` says what it changes and `how` what to write instead."""
     if is_view(handle):
-        raise TypeError(f"`{method}` through `.animate`, `.live` or `at_start` on {handle._real!r} {change}, "
-                        f"which is not a value that moves: {how}")
+        raise TypeError(f"`{method}` through a view of {handle._real!r} {change}: `.live` and `at_start` record no "
+                        f"edit, and a change of members is not a value `.animate` moves: {how}")
 
 
-_BACKGROUNDS_HOW = ("add the backgrounds before the timeline names it, or make each with "
-                    "`BackgroundRectangle(entry)` and introduce them with `FadeIn` or `Add`")
+_BACKGROUNDS_HOW = ("add the backgrounds before the timeline names it (an equation or a shape takes one; a `Text` "
+                    "entry not yet), or make each with `BackgroundRectangle(entry)`, put it behind the entry "
+                    "(`.set_z_index(-1)`) and introduce it with `FadeIn`")
 _NONE = object()  # an entry that had no `background_rectangle`
 
 

@@ -595,8 +595,8 @@ def test_a_value_set_through_a_view_is_refused_as_a_following_number(fake) -> No
     (not built yet): refused at the call, saying so, and the number is as it was."""
     d = Integer(12)
     for view in (d.animate, d.live):
-        with pytest.raises(NotImplementedError, match=r"Integer showing 12: `set_value` through `\.animate`.*"
-                                                      r"following number .*not built yet"):
+        with pytest.raises(NotImplementedError, match=r"Integer showing 12: `set_value` through a view: `\.live` and "
+                                                      r"`at_start` record no edit.*following number .*not built yet"):
             view.set_value(34)
     with pytest.raises(NotImplementedError, match="following number"):
         d.animate.increment_value(1)
