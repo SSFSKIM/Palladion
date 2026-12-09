@@ -83,6 +83,13 @@ requirements and never relaxes a plan.
   `tools/on l4 '<command line>'` (`tools/on` takes a host or any ssh alias). It syncs this
   worktree to `~/c1/<worktree>/` there and runs the line inside `tools/env`. The same
   works for `tools/on mini` (the Metal Mac).
+  - `palladion-cpu` (32 cores) is shared by every session's builds, so three rules hold there.
+    A build passes ninja a load limit, `cmake --build --preset <p> -- -l 32`: without it a dozen
+    builds at once each take ten times as long. One build or test run per checkout at a time:
+    ninja does not lock a build directory, and a remote run outlives a local command that timed
+    out or was stopped, so look for processes under your checkout first and wait for them or
+    stop them by pid. Never stop processes by a pattern that lacks your own checkout's path
+    (`pkill -f` on a command name matches every session's).
 
 ## Gate
 
