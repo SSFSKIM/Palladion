@@ -1,13 +1,16 @@
 """What a scene script is: the one rule `palladion.run`, the daemon's default measure provider,
 the exit hook `import palladion` installs and a scene's default lock directory all apply.
 
-A scene script is the file Python was started on: `python3 scene.py` (or `./scene.py`), where
-`__main__` is that file's module, with a `__file__` and no `__spec__`. A process started any
-other way has none: `python3 -m pkg.scene` and `python3 -m pytest` (their `__main__` has a
-spec), `python3 -c` and a REPL (no file). One case the rule cannot tell apart: a tool started
-through its console script (`pytest`, say) has that script as `__main__`, so it reads as the
-scene script. Code run under such a tool names the script it means, `run(scene, script=...)`,
-and the SDK's tests empty the measure slot (`python/palladion/conftest.py`).
+A scene script is an existing file whose name ends in `.py` that Python was started on:
+`python3 scene.py` (or `./scene.py`), where `__main__` is that file's module, with a `__file__`
+and no `__spec__`. A process started any other way has none: `python3 -m pkg.scene` and
+`python3 -m pytest` (their `__main__` has a spec), `python3 -c` and a REPL (no file), a program
+read from standard input (`python3 -`, a pipe or a heredoc: its `__file__` is `<stdin>`), and a
+launcher with no `.py` (a console script such as `pytest`, run bare). Scenes are `<scene>.py`
+wherever else a scene's name is read (its lock directory, the project file's stem rule), so
+the suffix is what separates a scene from a tool that happens to be a file. Code run some other
+way names the script it means, `run(scene, script=...)`, and sets its measure provider
+(`palladion.mobject.set_measure_provider`).
 """
 
 from __future__ import annotations
@@ -19,12 +22,13 @@ from pathlib import Path
 def scene_script() -> Path | None:
     """The scene script this process was started on, resolved (CPython gives
     `__main__.__file__` absolute, so a later `os.chdir` does not change it); None when the
-    process was not started on a file."""
+    process was not started on an existing `.py` file."""
     main = sys.modules.get("__main__")
     file = getattr(main, "__file__", None)
-    if not file or getattr(main, "__spec__", None) is not None:
+    if not isinstance(file, str) or not file.endswith(".py") or getattr(main, "__spec__", None) is not None:
         return None
-    return Path(file).resolve()
+    path = Path(file).resolve()
+    return path if path.is_file() else None
 
 
 __all__ = ["scene_script"]

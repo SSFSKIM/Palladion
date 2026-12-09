@@ -5,6 +5,7 @@ process, started the way it names."""
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -121,6 +122,7 @@ def test_the_default_provider_accepts_exactly_what_run_accepts(tmp_path, monkeyp
     `script=` refuses; where it is a file, both take that file."""
     from palladion.mobject.typeset import MeasureProviderUnavailable
 
+    monkeypatch.setattr(runner, "_measuring", None)  # made here, it must not outlive the test
     monkeypatch.setattr(runner, "scene_script", lambda: None)
     with pytest.raises(MeasureProviderUnavailable):
         runner.default_measure_provider()
@@ -133,3 +135,102 @@ def test_the_default_provider_accepts_exactly_what_run_accepts(tmp_path, monkeyp
     monkeypatch.setattr(sys, "argv", [str(file)])
     assert runner._invocation(None, None)[1] == file.resolve()
     assert isinstance(runner.default_measure_provider(), runner.DaemonMeasure)
+
+
+def test_a_program_on_standard_input_or_a_launcher_without_py_is_no_scene_script(tmp_path) -> None:
+    """`python3 -` reading a file or a heredoc has `<stdin>` as `__main__.__file__`, and a console
+    script (`pytest`, run bare) is a file without `.py`: neither is a scene, so neither gets the
+    daemon's provider, `run` without `script=`, or the exit hook."""
+    source = tmp_path / "piped.py"
+    source.write_text(SHOW + "\n")
+    with source.open() as f:
+        p = subprocess.run([sys.executable, "-"], cwd=tmp_path, stdin=f, capture_output=True, text=True)
+    assert (p.returncode, p.stdout.strip()) == (0, "None"), p.stderr
+    p = subprocess.run([sys.executable, "-"], cwd=tmp_path, input=SHOW + "\n", capture_output=True, text=True)
+    assert (p.returncode, p.stdout.strip()) == (0, "None"), p.stderr
+    launcher = tmp_path / "tool"
+    launcher.write_text(SHOW + "\n")
+    assert python([str(launcher)], tmp_path).stdout.strip() == "None"
+    assert python([str(source)], tmp_path).stdout.strip() == str(source.resolve())  # the same text, as a file
+
+    # A launcher that measures: refused with the way out, no client made, no daemon started.
+    launcher.write_text(MEASURES.replace("a.width, b.width", "a.width"))
+    p = python([str(launcher)], tmp_path)
+    assert p.returncode == 1 and "before 0" in p.stdout and "after" not in p.stdout, (p.stdout, p.stderr)
+    assert "MeasureProviderUnavailable" in p.stderr and "set_measure_provider" in p.stderr, p.stderr
+
+
+TOOL = """\
+import sys
+import palladion
+from palladion import runner
+from palladion.mobject.typeset import MeasureProviderUnavailable, TypesetMeasureError
+from palladion.tex import MathTex
+from palladion.timeline import Scene
+
+class FakeClient:
+    made = 0
+    def __init__(self, roots, report):
+        FakeClient.made += 1
+
+runner.Client = FakeClient
+scene = Scene(fps=30)
+try:
+    MathTex("x", key="a").width
+except TypesetMeasureError as e:
+    assert isinstance(e.__cause__, MeasureProviderUnavailable), repr(e.__cause__)
+    print("refused:", e.__cause__)
+print("went on, clients", FakeClient.made)
+"""
+
+
+def test_a_command_line_run_would_refuse_never_ends_the_process_at_a_measurement(tmp_path) -> None:
+    """A tool that is a `.py` file but not a scene, with flags of its own: the measurement is
+    refused naming the argument, and the tool goes on (it may set a provider, or call
+    `run(scene, argv=..., script=...)` later)."""
+    tool = tmp_path / "tool.py"
+    tool.write_text(TOOL)
+    p = python([str(tool), "--verbose"], tmp_path)
+    assert p.returncode == 0, p.stderr
+    assert "went on, clients 0" in p.stdout, p.stdout
+    assert "--verbose" in p.stdout and "set_measure_provider" in p.stdout, p.stdout
+    assert "usage:" not in p.stderr, p.stderr
+
+
+def test_a_scene_script_with_a_bad_flag_that_measures_still_ends_with_the_usage_status(tmp_path) -> None:
+    script = tmp_path / "scene.py"
+    script.write_text("import palladion\nfrom palladion.tex import MathTex\nfrom palladion.timeline import Scene\n"
+                      "scene = Scene(fps=30)\nMathTex('x', key='a').width\npalladion.run(scene)\n")
+    (tmp_path / ".git").mkdir()
+    p = python([str(script), "--size", "wide"], tmp_path)
+    assert p.returncode == runner.EXIT_USAGE, p.stderr
+    assert "usage:" in p.stderr and "--size takes WxH" in p.stderr, p.stderr
+    assert not (tmp_path / "scene.out").exists(), "a usage error writes nothing"
+
+
+REPORTS = MEASURES.replace("""    def connect(self):
+        return self
+    def measure(self, items):
+        return [Measurement() for _ in items]""", """        self.report = report
+    def connect(self):
+        self.report("started palladiond pid 0 (a fake)")
+        return self
+    def measure(self, items):
+        return [Refused() for _ in items]
+
+class Refused:
+    ok, status, message = False, None, "refused by the fake"
+""")
+
+
+def test_the_default_providers_daemon_start_is_in_the_exit_hooks_report(tmp_path) -> None:
+    """A cold start made by the provider's own client, before `run` and so before any run's
+    client, is in the report the exit hook writes (and the one `run` writes, test_measure)."""
+    script = tmp_path / "scene.py"
+    script.write_text(REPORTS)
+    (tmp_path / ".git").mkdir()
+    p = python([str(script)], tmp_path)
+    assert p.returncode == runner.EXIT_ERROR, p.stderr
+    report = json.loads((tmp_path / "scene.out" / "report.json").read_text())
+    assert report["client"] == ["measure provider: started palladiond pid 0 (a fake)"], report
+    assert report["diagnostic"]["code"] == "TYPESET_INVALID", report

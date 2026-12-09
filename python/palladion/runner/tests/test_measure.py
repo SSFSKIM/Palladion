@@ -136,3 +136,102 @@ def test_a_daemon_that_cannot_answer_a_measure_is_the_daemons_status(tmp_path, m
     out = tmp_path / "out"
     assert runner.run(s, ["--out", str(out)], script=tmp_path / "probe.py") == runner.EXIT_DAEMON
     assert str(failure) in json.loads((out / "report.json").read_text())["daemon_error"]
+
+
+class _Fake:
+    """A client for `runner.Client`: one build, a line on connect, a measurement on request."""
+
+    build_id = "a" * 64
+
+    def __init__(self, roots=None, report=print):
+        self.report = report
+
+    def connect(self):
+        self.report(f"started palladiond pid 0 (build {self.build_id[:16]})")
+        return self
+
+    def measure(self, items):
+        self.report("replayed measure")
+        return [type("M", (), {"ok": True, "ink": (0.0, -0.25, 1.0, 0.75)})() for _ in items]
+
+    def close(self):
+        pass
+
+
+def test_one_measurement_at_a_time_through_the_providers_client():
+    """The client is not for several threads at once: a second measurement waits for the first."""
+    import threading
+    import time
+
+    entered, release, inside, most = threading.Event(), threading.Event(), [0], [0]
+
+    class Blocking(_Fake):
+        def measure(self, items):
+            inside[0] += 1
+            most[0] = max(most[0], inside[0])
+            entered.set()
+            release.wait(5)
+            inside[0] -= 1
+            return super().measure(items)
+
+    client = Blocking(report=lambda line: None)
+    provider = DaemonMeasure(lambda: client)
+    request = TypesetRequest("math", "x", "typst", "", 400, False)
+    threads = [threading.Thread(target=provider.ink_box, args=(request,)) for _ in range(2)]
+    threads[0].start()
+    assert entered.wait(5)
+    threads[1].start()
+    time.sleep(0.2)  # the second has had its chance to enter
+    assert inside[0] == 1
+    release.set()
+    for t in threads:
+        t.join(5)
+    assert most[0] == 1
+
+
+def test_the_run_and_the_provider_are_one_daemon_build(tmp_path, monkeypatch):
+    """Measured through one build and built through another, glyphs would be drawn with other
+    metrics than placement used: the second client is refused, naming both builds."""
+    class Other(_Fake):
+        build_id = "b" * 64
+
+    measuring = runner.Runner(out=tmp_path / "m", stem="scene", project=tmp_path, label="measure provider")
+    measuring.client = _Fake()
+    monkeypatch.setattr(runner, "Client", Other)
+    building = runner.Runner(out=tmp_path / "out", stem="scene", project=tmp_path, peer=measuring)
+    with pytest.raises(runner.BuildMismatch) as e:
+        building.connect()
+    assert "a" * 64 in str(e.value) and "b" * 64 in str(e.value)
+    assert building.client is None
+    monkeypatch.setattr(runner, "Client", _Fake)
+    assert isinstance(building.connect(), _Fake)
+
+    # Through run: the daemon's status, both named in the report.
+    monkeypatch.setattr(runner, "Client", Other)
+    monkeypatch.setattr(runner, "_measuring", measuring)
+    out = tmp_path / "run"
+    assert runner.run(Scene(fps=30), ["--out", str(out)], script=tmp_path / "scene.py") == runner.EXIT_DAEMON
+    error = json.loads((out / "report.json").read_text())["daemon_error"]
+    assert "a" * 64 in error and "b" * 64 in error, error
+    assert measuring.peer is None and measuring.forward is None
+
+
+def test_the_providers_daemon_starts_are_in_the_runs_report(tmp_path, monkeypatch):
+    """The provider's own client started the daemon before `run` and answered during the
+    hand-over: both lines are in the run's report, marked, and the next run does not repeat them."""
+    monkeypatch.setattr(runner, "Client", _Fake)
+    monkeypatch.setattr(runner.Runner, "build", lambda self, wire, package: True)
+    measuring = runner.Runner(out=tmp_path / "m", stem="scene", project=tmp_path, label="measure provider")
+    monkeypatch.setattr(runner, "_measuring", measuring)
+    provider = DaemonMeasure(measuring.connect)
+    provider.ink_box(TypesetRequest("math", "y", "typst", "", 400, False))  # before run: a cold start
+    s, _ = equation()
+    with using_measure_provider(provider):
+        out = tmp_path / "out"
+        assert runner.run(s, ["--out", str(out)], script=tmp_path / "scene.py") == runner.EXIT_OK
+        lines = json.loads((out / "report.json").read_text())["client"]
+        assert lines == ["measure provider: started palladiond pid 0 (build aaaaaaaaaaaaaaaa)",
+                         "measure provider: replayed measure", "measure provider: replayed measure"], lines
+        again = tmp_path / "again"
+        assert runner.run(Scene(fps=30), ["--out", str(again)], script=tmp_path / "scene.py") == runner.EXIT_OK
+        assert json.loads((again / "report.json").read_text())["client"] == []
