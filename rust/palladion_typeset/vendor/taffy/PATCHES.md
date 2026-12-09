@@ -96,15 +96,33 @@ Each change is marked `Palladion:` in the source.
   padding against, so a floor there would measure the item at a height whose padding it does
   not subtract.
 
+- **`src/compute/flexbox.rs`, `collect_flex_lines` and `collect_balanced_flex_lines`: a
+  multi-line column under a min-content height broke a line before every item.** A column
+  with no definite height already ignores a definite available height when it collects its
+  lines (its automatic height is content-based); it now ignores a min-content one too, and
+  keeps every item on one line (unless a max-height bounds it). A column's main axis is the
+  block axis, whose min-content size is its max-content size (css-sizing-3 §5.1), and
+  Chromium lays such a column out in one line under every intrinsic height. taffy hands a
+  min-content height to a column wherever it measures one intrinsically: a grid's auto
+  track, an item's automatic minimum height (css-flexbox-1 §4.5), a block's width probe, and
+  `height: min-content`. The column then came out as wide as one line per item and as tall
+  as one item, while its own layout under an indefinite height had one line. The container's
+  main size under a min-content height is computed as before, from its lines' flex bases
+  (now one line). Examples, each as Chromium lays it out: a grid with one auto track holding
+  a column that holds a wrapping column of two 3 × 4 items is 3 wide, not 6; a wrapping
+  column with `flex-basis: 0; flex-grow: 1` in a 6-em column, holding three 3 × 4 items,
+  keeps its one line 12 tall (its automatic minimum height) and overflows, where taffy gave
+  it 6 and three lines; a grid item with `width: max-content; height: min-content` holding a
+  column that holds that wrapping column is 3 × 8, not 6 × 4.
+
 - **`src/compute/block.rs`, `determine_content_based_container_width`: a block with no width
   measured its children's widths under a min-content height.** A block's height in flow is
   indefinite, which taffy writes `MaxContent` and which `compute_block_layout` passes when
-  it lays the children out; the width probe passed `MinContent`. A wrapping column measured
-  under a min-content height breaks a line per item, so the block came out as wide as those
-  lines while the column, laid out under the indefinite height, has one: the block's width
-  disagreed with its own layout. The probe now passes `MaxContent`. A min-content height
-  asked for by a layout that means it (a grid item with `height: min-content`) still reaches
-  a column's width contributions. Example: a block with no width holding a single-line
-  column that holds an auto-height wrapping column of two 3 × 4 items: CSS gives all three 3
-  wide; taffy with the column patch gave 6. Without that patch the same block grows likewise
-  with a wrapping column as its direct child.
+  it lays the children out; the width probe passed `MinContent`, so a child whose width
+  depends on its available height was measured otherwise than it is laid out, and the
+  block's width disagreed with its own layout. The probe now passes `MaxContent`. Its first
+  case, a wrapping column that broke a line per item under the probe, is also covered by the
+  line rule above; over generated trees it still changes one in 140,000 beyond that rule (a
+  row whose text item was set narrower under the min-content height). Example: a block with
+  no width holding a single-line column that holds an auto-height wrapping column of two 3 ×
+  4 items: CSS gives all three 3 wide; taffy with the column patch gave 6.

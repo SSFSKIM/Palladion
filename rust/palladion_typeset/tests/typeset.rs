@@ -2339,11 +2339,10 @@ fn a_stretched_item_in_a_row_is_measured_with_the_padding_it_is_laid_out_with() 
 }
 
 #[test]
-fn a_min_content_height_reaches_a_columns_width_contributions() {
-    // a grid item whose width is max-content and height min-content is measured in both at
-    // once: under that min-content height its wrapping column breaks a line per item, 6 em
-    // wide, and the column is as wide; a min-content height is a constraint the column passes
-    // on, not the unconstrained probe of a block's width
+fn a_min_content_height_leaves_a_wrapping_column_on_one_line() {
+    // a grid item whose width is max-content and height min-content: a column's min-content
+    // height is its max-content height, so the wrapping column inside stays on one line, 3 em
+    // wide and 8 tall, as Chromium lays it out (the reading that broke a line per item gave 6)
     let b = layout(vec![
         LayoutNode { parent: None, style: "display: grid", ..Default::default() },
         LayoutNode { parent: Some(0), style: "display: flex; flex-direction: column; width: max-content; height: min-content", ..Default::default() },
@@ -2351,5 +2350,47 @@ fn a_min_content_height_reaches_a_columns_width_contributions() {
         LayoutNode { parent: Some(2), style: "width: 3em; height: 4em", ..Default::default() },
         LayoutNode { parent: Some(2), style: "width: 3em; height: 4em", ..Default::default() },
     ]);
-    assert_eq!((b[1].width, b[2].width), (6.0, 6.0));
+    let size = |x: &LayoutBox| (x.width, x.height);
+    assert_eq!((size(&b[1]), size(&b[2])), ((3.0, 8.0), (3.0, 8.0)));
+    assert_eq!((b[4].left, b[4].top), (b[3].left, b[3].top + 4.0));
+    // the same where a package can state it: a grid's auto track, which measures its items
+    // under a min-content height, holding a column that holds the wrapping column; and two
+    // auto tracks in a 6-em grid, beside a 1-em box (Chromium: tracks 3 and 1, row 8)
+    let wrapping = |grid: &'static str, extra: bool| {
+        let mut n = vec![
+            LayoutNode { parent: None, style: grid, ..Default::default() },
+            LayoutNode { parent: Some(0), style: "display: flex; flex-direction: column", ..Default::default() },
+            LayoutNode { parent: Some(1), style: "display: flex; flex-direction: column; flex-wrap: wrap", ..Default::default() },
+            LayoutNode { parent: Some(2), style: "width: 3em; height: 4em", ..Default::default() },
+            LayoutNode { parent: Some(2), style: "width: 3em; height: 4em", ..Default::default() },
+        ];
+        if extra {
+            n.push(LayoutNode { parent: Some(0), style: "width: 1em; height: 1em", ..Default::default() });
+        }
+        layout(n)
+    };
+    let b = wrapping("display: grid", false);
+    assert_eq!((b[0].width, size(&b[1]), size(&b[2])), (3.0, (3.0, 8.0), (3.0, 8.0)));
+    let b = wrapping("display: grid; grid-template-columns: auto auto; height: 6em", true);
+    assert_eq!((b[0].width, size(&b[1]), size(&b[2]), b[5].left), (4.0, (3.0, 8.0), (3.0, 8.0), 3.0));
+    assert_eq!((b[4].left, b[4].top), (b[3].left, b[3].top + 4.0));
+}
+
+#[test]
+fn a_grown_wrapping_column_is_at_least_its_one_line_tall() {
+    // a wrapping column with basis 0 grown in a 6-em column: its automatic minimum height is
+    // its content's min-content height, which for a column is its one line, 12 em; it keeps
+    // that line, 3 em wide, and overflows the column, as Chromium lays it out (taffy gave it
+    // 6 em and three lines in a 3-em box); a box after it starts at 12 em
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; flex-direction: column; height: 6em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: flex; flex-direction: column; flex-wrap: wrap; flex-basis: 0em; flex-grow: 1", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "width: 3em; height: 4em", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "width: 3em; height: 4em", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "width: 3em; height: 4em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "width: 1em; height: 1em; flex-shrink: 0", ..Default::default() },
+    ]);
+    assert_eq!((b[0].width, b[1].width, b[1].height), (3.0, 3.0, 12.0));
+    assert_eq!([b[2].left, b[3].left, b[4].left], [0.0, 0.0, 0.0]);
+    assert_eq!([b[3].top, b[4].top, b[5].top], [4.0, 8.0, 12.0]);
 }

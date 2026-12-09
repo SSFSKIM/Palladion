@@ -1338,9 +1338,13 @@ fn collect_flex_lines<'a>(
             // A column container's automatic main size is content-based, so definite available space
             // handed down by an ancestor does not constrain where its lines wrap. Automatic widths
             // resolve against available space, so rows do wrap against it.
+            // Palladion: nor does a min-content height, under which taffy broke a line before every
+            // item: a column's main axis is the block axis, whose min-content size is its
+            // max-content size (css-sizing-3 §5.1), as Chromium lays it out (vendor/taffy/PATCHES.md).
             None if !constants.dir.is_row()
                 && !constants.has_definite_main_size
-                && available_space.main(constants.dir).is_definite() =>
+                && (available_space.main(constants.dir).is_definite()
+                    || available_space.main(constants.dir) == AvailableSpace::MinContent) =>
             {
                 AvailableSpace::MaxContent
             }
@@ -1428,9 +1432,13 @@ fn collect_balanced_flex_lines<'a>(
             // A column container's automatic main size is content-based, so definite available space
             // handed down by an ancestor does not constrain where its lines wrap. Automatic widths
             // resolve against available space, so rows do wrap against it.
+            // Palladion: nor does a min-content height, under which taffy broke a line before every
+            // item: a column's main axis is the block axis, whose min-content size is its
+            // max-content size (css-sizing-3 §5.1), as Chromium lays it out (vendor/taffy/PATCHES.md).
             None if !constants.dir.is_row()
                 && !constants.has_definite_main_size
-                && available_space.main(constants.dir).is_definite() =>
+                && (available_space.main(constants.dir).is_definite()
+                    || available_space.main(constants.dir) == AvailableSpace::MinContent) =>
             {
                 AvailableSpace::MaxContent
             }
