@@ -38,14 +38,16 @@ def compare_paint(got: np.ndarray, want: np.ndarray, at: str, tol: float = golde
 
 
 def compare(case: dict, pld_ir: str, tmp, *, objs: dict | None = None, timeline=None, first: int = 1,
-            gone=(), after=None, stays=()) -> tuple:
+            gone=(), after=None, stays=(), drawers=None) -> tuple:
     """Compares `case` (the module's docstring) and returns the evaluation and the
     program's objects. `timeline`, given the objects and the animation, builds another
     timeline in which the play starts at frame `first`; `gone` names handles that must
     be off screen from the play's start on (a replaced source), `stays` handles on screen
     throughout; `after` names on this side what is compared with the case's `after`
     (where Manim's `Transform` leaves its source wearing the target's shape and here the
-    target takes its place)."""
+    target takes its place). `drawers(objs)`, where no morph node draws the aligned
+    members, gives the handle whose own node draws each, or None for a member Manim
+    draws at opacity 0 throughout (a faded copy), which is not drawn here."""
     if objs is None:
         objs = golden.PROGRAMS.run(case["steps"], golden.Namespace(), golden.Color, lambda step, v: None)
     anim = objs[case["play"]]
@@ -60,21 +62,35 @@ def compare(case: dict, pld_ir: str, tmp, *, objs: dict | None = None, timeline=
     for name in (*gone, *stays):
         for i, m in enumerate(golden.resolve(objs, name).family_members_with_points()):
             m.node.key = m.node.key or f"{name}.{i}"
+    if drawers is not None:
+        handles = drawers(objs)
+        assert len(handles) == case["pairs"], f"{len(handles)} drawers, Manim's {case['pairs']} members"
+        for i, h in enumerate(handles):
+            if h is not None:
+                h.node.key = h.node.key or f"drawn{i}"
     anim.key = "play"
     scene = Scene(fps=fps)
     scene.add(*[objs[n] for n in case["add"]])
     scene.timeline = Sequential(Wait(1 / fps), anim, Wait(1 / fps)) if timeline is None else timeline(objs, anim)
     ev = golden.Evaluated(pld_ir, scene, tmp)
-    keys = drawn_keys(case)
-    stand = "play.morph"
-    assert not ev.visible(stand, first - 1), "the morph is on screen before the play"
-    assert not ev.visible(stand, first + frames), "the morph is on screen after the play"
     style = golden.decode(case["style"])
+    if drawers is None:
+        keys = drawn_keys(case)
+        stand = "play.morph"
+        assert not ev.visible(stand, first - 1), "the morph is on screen before the play"
+        assert not ev.visible(stand, first + frames), "the morph is on screen after the play"
+    else:
+        keys = [None if h is None else h.node.key for h in handles]
+        for i, h in enumerate(handles):
+            if h is None:
+                assert not style[:, i][:, [3, 7]].any(), f"{case['name']}: member {i} drawn by Manim"
     for i, key in enumerate(keys):
+        if key is None:
+            continue
         expected = golden.decode(case["points"][i])
         for k in range(frames):
             at = f"{case['name']}: pair {i}, frame {k}"
-            assert ev.visible(stand, first + k), f"{at}: the morph off screen"
+            assert ev.visible(stand if drawers is None else key, first + k), f"{at}: off screen"
             got = ev.points(key, first + k)
             assert got.shape == expected[k].shape, f"{at}: {len(got)} points, Manim's {len(expected[k])}"
             np.testing.assert_allclose(got, expected[k], rtol=0, atol=golden.TOL, err_msg=at)

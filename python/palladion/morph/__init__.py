@@ -2,7 +2,9 @@
 which leaf morphs into which. The classes are the vocabulary's through
 `palladion.animation`."""
 
+from .fade import FadeTransform, FadeTransformPieces
 from .kin import ClockwiseTransform, CounterclockwiseTransform, TransformFromCopy
 from .transform import ReplacementTransform
 
-__all__ = ["ReplacementTransform", "TransformFromCopy", "ClockwiseTransform", "CounterclockwiseTransform"]
+__all__ = ["ReplacementTransform", "TransformFromCopy", "ClockwiseTransform", "CounterclockwiseTransform",
+           "FadeTransform", "FadeTransformPieces"]
