@@ -187,7 +187,6 @@ bool plan_states(const S::ScenePackage& pkg, const Index& index, const Poses& de
     L.member.resize(ni);
     L.width_pose.assign(ni, -1);
     L.flow_pose.assign(ni, -1);
-    L.leaf_em.assign(ni, 0);
     auto size = [&](S::Value type, const void* value, std::uint32_t node, const char* member) -> Input {
       const Input in = input(type, value, node, member);
       if (in.present) L.sizes.push_back({in, node, member});
@@ -456,7 +455,7 @@ std::uint32_t root_in(const Index& index, const Layout& L, std::uint32_t node) {
 }
 
 bool bake_travels(const Poses& declared, std::uint32_t count,
-                  std::span<const std::unique_ptr<S::LayoutBoxT>> boxes, std::span<const Without> without,
+                  std::span<const std::unique_ptr<S::LayoutBoxT>> boxes, const WithoutOf& without,
                   const eval::FrameGrid& grid, const std::function<const eval::Graph&()>& graph, Said& said,
                   ir::Diagnostics& d, std::vector<std::unique_ptr<S::LayoutTravelT>>& out) {
   const auto& poses = declared.poses;
@@ -489,9 +488,10 @@ bool bake_travels(const Poses& declared, std::uint32_t count,
     std::vector<std::vector<lp::Span>> spans(count);
     std::vector<std::size_t> moves(poses.size(), 0);
     for (std::uint32_t k = 0; k < poses.size(); ++k) {
-      const std::map<std::uint32_t, std::array<double, 2>>& there = without[k].origin;
+      const Without w = without(k);
+      const std::map<std::uint32_t, std::array<double, 2>>& there = w.origin;
       std::set<std::uint32_t> seen;
-      for (const std::uint32_t n : without[k].present) {
+      for (const std::uint32_t n : w.present) {
         if (!seen.insert(n).second) continue;
         const std::optional<std::array<double, 2>> at_end = origin_at(n, poses[k].end, false);
         const auto it = there.find(n);

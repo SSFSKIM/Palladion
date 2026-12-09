@@ -390,7 +390,6 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   layout::States plan;
   if (!layout::plan_states(pkg, *index, declared, said, d, plan)) return false;
   std::vector<Layout>& states = plan.states;
-  const auto& real = plan.real;
   const auto& counterfactual = plan.counterfactual;
   const auto& outputs = plan.outputs;
   const auto& owner = plan.owner;
@@ -457,6 +456,16 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   std::vector<std::uint32_t> reset;      // the texts set again, in node order
   std::deque<detail::TypesetAsk> asks;   // never moved from: a leaf's request points into its ask
   std::vector<int> ask_of(count, -1);
+  // Per state, the text work on it: a typeset leaf's PLD_TS_NODE_SCALE in its request, and a
+  // counterfactual's own extent of a turned text whose width there is one no state on screen gives
+  // it (set at that width only to lay that state out).
+  struct Texts {
+    std::vector<float> leaf_em;
+    std::map<std::uint32_t, Extent> extent;
+  };
+  std::vector<Texts> texts(states.size());
+  for (Texts& t : texts) t.leaf_em.assign(index->item_nodes.size(), 0);
+  const auto texts_of = [&](const Layout& L) -> Texts& { return texts[std::size_t(&L - states.data())]; };
   for (const Layout& L : states) {
     if (!shown(L)) continue;
     std::vector<std::optional<layout::Giver>> reached(container_nodes.size());
@@ -522,7 +531,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   // containers above it, in single precision, in the interface's range, and one value in the scene.
   {
     std::vector<float> sent(count, 0);
-    for (Layout& L : states)
+    for (const Layout& L : states)
       for (std::size_t ci = 0; ci < container_nodes.size(); ++ci)
         for (const std::uint32_t i : L.flow[ci]) {
           if (setting[i] != layout::Setting::Leaf) continue;
@@ -543,7 +552,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
             ok = false;
             continue;
           }
-          L.leaf_em[std::size_t(item_of[i])] = f;
+          texts_of(L).leaf_em[std::size_t(item_of[i])] = f;
           if (!shown(L)) continue;
           if (sent[i] == 0) {
             sent[i] = f;
@@ -599,9 +608,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
     return in.slot >= 0 ? values[p][std::size_t(in.slot)] : in.constant;
   };
   // The real state at key pose p, and the key pose of each end.
-  const auto state_at = [&](std::size_t p) {
-    return real[std::size_t(std::upper_bound(ends.begin(), ends.end(), frames_at[p]) - ends.begin())];
-  };
+  const auto state_at = [&](std::size_t p) { return plan.real_at(declared, frames_at[p]); };
   const auto pose_at = [&](std::int64_t frame) {
     return std::size_t(std::lower_bound(frames_at.begin(), frames_at.end(), frame) - frames_at.begin());
   };
@@ -741,7 +748,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
           if (std::optional<Extent> e = items.measure_set(x.node, size * double(r.content.width),
                                                           size * double(r.content.height),
                                                           size * double(r.content.depth), d))
-            states[std::size_t(x.state)].extent[x.node] = *e;
+            texts[std::size_t(x.state)].extent[x.node] = *e;
           else
             ok = false;
           continue;
@@ -802,8 +809,9 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   // ---------------------------------------------------------------- the requests
   // An item's extent in a state: its own there, else the one measured.
   const auto extent_in = [&](const Layout& L, std::uint32_t node) -> const Extent& {
-    const auto it = L.extent.find(node);
-    return it != L.extent.end() ? it->second : extent[node];
+    const auto& own = texts_of(L).extent;
+    const auto it = own.find(node);
+    return it != own.end() ? it->second : extent[node];
   };
   // A number the request cannot carry is refused, naming the node, the member and the frame,
   // once per node and member, and nothing is sent.
@@ -829,7 +837,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
     e.written = written;
     if (setting[node] == layout::Setting::Leaf) {  // a typeset leaf, set by the library at its solved width
       e.ask = ask_of[node];
-      e.scale = L.leaf_em[std::size_t(item_of[node])];
+      e.scale = texts_of(L).leaf_em[std::size_t(item_of[node])];
     } else if (const Extent& x = extent_in(L, node); container_of[node] < 0 && x.baseline) {
       e.baseline = true;
       e.below = float(x.oy * k);
@@ -1100,7 +1108,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
     const std::size_t ci = std::size_t(container_of[std::uint32_t(parent_of(i))]), ii = std::size_t(item_of[i]);
     float em = 0;
     for (const Layout& L : states)
-      if (shown(L) && L.leaf_em[ii] > 0) em = L.leaf_em[ii];
+      if (shown(L) && texts_of(L).leaf_em[ii] > 0) em = texts_of(L).leaf_em[ii];
     for (std::size_t p = 0; p < frames_at.size(); ++p) {
       const Layout& L = states[state_at(p)];
       if (std::find(L.flow[ci].begin(), L.flow[ci].end(), i) != L.flow[ci].end()) continue;
@@ -1311,16 +1319,18 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   });
 
   // ---------------------------------------------------------------- travels
-  // Where each spanned pose's nodes are without it: the origins of its counterfactual's sources.
-  std::vector<layout::Without> without(poses.size());
-  for (std::uint32_t k = 0; k < poses.size(); ++k) {
+  // Where a spanned pose's nodes are without it: the origins of its counterfactual's sources, made
+  // when the travels ask for that pose.
+  const layout::WithoutOf without = [&](std::uint32_t k) {
+    layout::Without w;
     for (const Source& src : cf[k].sources) {
       const Draft& dr = trees[std::size_t(src.tree)].draft;
       for (std::size_t e = src.begin; e < src.end; ++e)
-        if (dr[e].written) without[k].origin[dr[e].node] = origin_of[std::size_t(src.tree)][e];
+        if (dr[e].written) w.origin[dr[e].node] = origin_of[std::size_t(src.tree)][e];
     }
-    without[k].present = cf[k].present;
-  }
+    w.present = cf[k].present;
+    return w;
+  };
   std::vector<std::unique_ptr<S::LayoutTravelT>> travel;
   if (!layout::bake_travels(declared, count, boxes, without, grid, graph, said, d, travel)) return false;
 
@@ -1338,7 +1348,8 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
     units[i] = size;
     if (setting[i] == layout::Setting::Leaf)
       for (const Layout& L : states)
-        if (const float em = L.leaf_em[std::size_t(item_of[i])]; shown(L) && em > 0) units[i] = size / double(em);
+        if (const float em = texts_of(L).leaf_em[std::size_t(item_of[i])]; shown(L) && em > 0)
+          units[i] = size / double(em);
   }
   if (!ok) return false;
 

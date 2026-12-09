@@ -5,6 +5,10 @@
 // trees are solved, the travels the spans bake and what they warn of. The layout stage
 // (layout.cpp) composes and solves the trees of these states; layout_poses.h holds the rules they
 // follow. Diagnostics are given as the stage gives them, in its order.
+//
+// `Index`, `Poses` and `States` borrow the package view they were made from (its node vector, its
+// poses' tables, a grid's tracks): they live no longer than that view, so no longer than the
+// stage's last read of it before build.object() invalidates it.
 #pragma once
 
 #include <array>
@@ -69,6 +73,8 @@ struct Pose {
 struct Poses {
   const schema::ScenePackage* pkg = nullptr;
   std::vector<Pose> poses;
+  // The declared poses' solved ends only, ascending and distinct: not every key frame of the
+  // layout (a swept length's changes and frame 0 are key poses too, and are not here).
   std::vector<std::int64_t> ends;
   std::vector<std::vector<std::uint32_t>> by_end;
   /// A pose as a message names it.
@@ -107,11 +113,7 @@ struct Layout {
   std::vector<Member> member;
   std::vector<int> width_pose;                   // the pose that set an item's width, -1 for its own
   std::vector<int> flow_pose;                    // the pose that set an item's in_flow, -1 for its own
-  std::vector<float> leaf_em;                    // a typeset leaf's PLD_TS_NODE_SCALE
   std::vector<Size> sizes;
-  // A counterfactual's own extent of a turned text whose width there is one no state on screen
-  // gives it (set at that width only to lay this state out).
-  std::map<std::uint32_t, Extent> extent;
 };
 
 /// The states in the order of time, and what each spanned pose changes.
@@ -135,7 +137,8 @@ struct States {
 };
 
 /// Each state's members from the sources the declared poses give (layout_poses.h), in the order of
-/// time. False where a member is refused (a length that is no Value of time, areas that are not
+/// time, into `out`, which is a States made fresh for it (the swept registry and the states are
+/// appended to). False where a member is refused (a length that is no Value of time, areas that are not
 /// grid-template-areas, an area that names none).
 bool plan_states(const schema::ScenePackage& pkg, const Index& index, const Poses& poses, Said& said,
                  ir::Diagnostics& d, States& out);
@@ -152,18 +155,22 @@ std::uint32_t root_in(const Index& index, const Layout& L, std::uint32_t node);
 
 /// Where a spanned pose's nodes are without it at its end: the origins its counterfactual trees
 /// give them, and the nodes with a box at its end in the real trees of the roots that hold the
-/// containers it touches.
+/// containers it touches (borrowed from the caller).
 struct Without {
   std::map<std::uint32_t, std::array<double, 2>> origin;
-  std::vector<std::uint32_t> present;
+  std::span<const std::uint32_t> present;
 };
+
+/// A pose's Without, asked for once per pose, in pose order, each dropped before the next is asked
+/// for.
+using WithoutOf = std::function<Without(std::uint32_t pose)>;
 
 /// The travels of the declared spans (Baked.layout_travel) from each node's boxes as written (by
 /// node, then frame) and each pose's `without`, each rate evaluated through `graph` on `grid`; and
 /// the warnings of spans that move nothing or govern nothing. False where a rate does not compile
 /// or a take-over's point is not finite.
 bool bake_travels(const Poses& poses, std::uint32_t count,
-                  std::span<const std::unique_ptr<schema::LayoutBoxT>> boxes, std::span<const Without> without,
+                  std::span<const std::unique_ptr<schema::LayoutBoxT>> boxes, const WithoutOf& without,
                   const eval::FrameGrid& grid, const std::function<const eval::Graph&()>& graph, Said& said,
                   ir::Diagnostics& d, std::vector<std::unique_ptr<schema::LayoutTravelT>>& out);
 
