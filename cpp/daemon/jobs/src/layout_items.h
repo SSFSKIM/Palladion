@@ -19,11 +19,13 @@ namespace palladion::daemon::jobs::layout {
 /// box's top-left corner (x right, y down). `baseline`: a typeset item's first baseline lies
 /// `oy` below the top (the origin is the left end of its baseline); a box without one aligns
 /// on baselines by its bottom edge (a typeset item has one exactly when it is set at its own
-/// positive uniform scale). `text`: the item is a Text (an Equation never wraps).
+/// positive uniform scale). `text`: the item is a Text (an Equation never wraps). `scale`: that
+/// positive uniform scale where it has a baseline, 0 otherwise.
 struct Extent {
   double w = 0, h = 0, ox = 0, oy = 0;
   bool baseline = false;
   bool text = false;
+  double scale = 0;
 };
 
 /// LAYOUT_UNSUPPORTED naming node `i` by its type name, index, id and provenance.
@@ -40,6 +42,12 @@ class Items {
   /// with LAYOUT_UNSUPPORTED added, for what is not an item.
   std::optional<Extent> measure(std::uint32_t node, ir::Diagnostics& d);
 
+  /// The box of text item `node` set at `width` by `height` + `depth` (frame units, its first
+  /// baseline `height` below its top), under its measured linear part, with no baseline: the
+  /// extent of a turned, stretched or mirrored text set again at its stated width. Nothing, with
+  /// LAYOUT_UNSUPPORTED added, where measure() would refuse its linear part.
+  std::optional<Extent> measure_set(std::uint32_t node, double width, double height, double depth, ir::Diagnostics& d);
+
   /// The positive uniform scale of a nested container's whole 3x3 constant linear part (1 for
   /// the identity); nothing, with LAYOUT_UNSUPPORTED added, under anything else.
   std::optional<double> container_scale(std::uint32_t node, ir::Diagnostics& d);
@@ -51,6 +59,7 @@ class Items {
   Affine transform(std::uint32_t node, bool translation, ir::Diagnostics& d);
   static std::optional<double> uniform_scale(const Affine& a);
   static std::optional<double> uniform_scale3(const Affine& a);
+  static Extent sized(const Affine& m, double width, double height, double depth);
   bool contribute(std::uint32_t item, std::uint32_t node, const Affine& to_item, Bounds& b, ir::Diagnostics& d);
   const schema::PathData* path_data(const schema::Node& n) const;
 

@@ -9,6 +9,12 @@
 // Nothing else is a trigger: a column's height, a stretch (a grid's default included) and a
 // grid's count of auto columns cannot change the width a text is set at, and today's packages,
 // which state none of the new members, bake as they did.
+//
+// How such a text is set (layout.cpp). An upright one is a typeset leaf of the layout's request:
+// the library sets it at its solved width inside the layout's one call, and the leaf's content
+// becomes its TypesetResult. A turned, stretched or mirrored one is set alone at its stated width
+// along its own axis, in one more counted call made only for such texts, before the layout's,
+// and the box of that setting under its transform is its size in the layout.
 #pragma once
 #include <cstdint>
 #include <optional>
@@ -16,6 +22,7 @@
 
 #include "layout_css.h"
 #include "layout_items.h"
+#include "palladion_typeset.h"
 
 namespace palladion::daemon::jobs::layout {
 
@@ -61,9 +68,14 @@ std::optional<Giver> reach(const Container& c, const Member* as_item, const Cont
 TextSetting text_setting(std::uint32_t node, const Extent& e, const Member& m, const Container& in,
                          const std::optional<Giver>& reached);
 
-/// Why text item `node`, whose setting `s` is not a Box, is refused while setting a text at a
-/// width is not built: what gives it the width (its own member, or the member and the node that
-/// states it), and what its author can write today.
-std::string unbuilt_setting(std::uint32_t node, const TextSetting& s);
+/// What gives text item `node` its width, as a message names it: "its own <member>", or "the
+/// <member> of node <n>".
+std::string named(std::uint32_t node, const Giver& by);
+
+/// Whether two contents of one call's arena are the same setting: the same lengths and ink, and
+/// the same items (outline, flags, transform, colour, syntax node, source range), bit for bit.
+/// What a TypesetResult holds is a function of these, so two contents that compare equal write
+/// the same result.
+bool same_setting(const PldTsContent& a, const PldTsContent& b);
 
 }  // namespace palladion::daemon::jobs::layout

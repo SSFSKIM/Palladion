@@ -219,13 +219,17 @@ std::string item_css(const Member& m, bool grid, const std::optional<std::array<
                      double k, Faults& faults) {
   Out out{k, faults};
   std::string s;
-  if (size)
+  if (size) {
     s = "width: " +
         (m.width.present ? out.length("LayoutItem.width", v(m.width) * k) : out.length("measured width", (*size)[0])) +
         "; height: " +
         (m.height.present ? out.length("LayoutItem.height", v(m.height) * k)
                           : out.length("measured height", (*size)[1])) +
         "; ";
+  } else {
+    if (m.width.present) s += "width: " + out.length("LayoutItem.width", v(m.width) * k) + "; ";
+    if (m.height.present) s += "height: " + out.length("LayoutItem.height", v(m.height) * k) + "; ";
+  }
   if (grid) {
     s += "flex-shrink: 0";  // unread in a grid: the literal the request has always carried
   } else {
