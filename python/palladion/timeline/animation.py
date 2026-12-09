@@ -438,6 +438,12 @@ class Animation(Item):
         `_stands_for`). The compile adds what the nodes draw."""
         return list(self.subjects()) if self.suspend_mobject_updating else []
 
+    def _grouped_mobjects(self) -> list:
+        """The handles a group holding this animation gathers into its group (Manim's
+        `AnimationGroup.group` of its members' `mobject`), whose updaters it suspends: its
+        subjects, or the one Manim animates where that differs (`TransformFromCopy`'s target)."""
+        return list(self.mobjects)
+
     def _groupable(self) -> bool:
         """Whether a lagged group can compose this animation's changes (its `emit` is the base's)."""
         return type(self).emit is Animation.emit

@@ -1497,6 +1497,32 @@ def test_an_animation_groups_explicit_group_is_suspended() -> None:
     assert clips and all(c.release for c in clips)  # held over the group (Manim suspends the group given)
 
 
+def test_an_animation_groups_group_holds_what_each_member_names_for_it() -> None:
+    # Manim's group holds each member's `mobject`, which for TransformFromCopy is the
+    # target, not the source it names first: a source following a tracker keeps following
+    # it while the group plays.
+    class FromCopy(TL.Animation):
+        def __init__(self, source, target, **kw):
+            super().__init__(source, **kw)
+            self.target = target
+
+        def _grouped_mobjects(self) -> list:
+            return [self.target]
+
+        def _suspends_nodes(self):
+            return [self.target.node]
+
+    t = M.ValueTracker(0.3, key="t")
+    a, b = square(), square(at=(2.0, 0.0))
+    a.node.key = "a"
+    a.node.fill_opacity = t.value
+    s = TL.Scene(fps=30)
+    s.add(a, b, t)
+    s.timeline = TL.AnimationGroup(FromCopy(a, b), t.animate.set_value(0.2))
+    model = Model(s.to_wire())
+    assert model.clips(model.node("a"), P.FillOpacity) == []  # it follows t throughout: nothing holds it
+
+
 def test_an_elastic_succession_is_refused() -> None:
     a = square()
     s = TL.Scene(fps=30)
