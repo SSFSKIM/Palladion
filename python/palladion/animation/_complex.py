@@ -257,11 +257,22 @@ def _log(z):
 
 
 def _sqrt(z):
-    """The principal root: sqrt((|z| + a) / 2) + i·sign(b)·sqrt((|z| - a) / 2)."""
-    a, b = _parts(z)
-    r = X.sqrt(_add(_mul(a, a), _mul(b, b)))
-    im = X.sqrt((r - a) / 2)
-    return Traced(X.sqrt((r + a) / 2), X.where(X.lift(b) < 0, -im, im))
+    """The principal root as C99's `csqrt` (numpy's) computes it, without cancellation:
+    for a >= 0, t = sqrt((a + |z|) / 2) and the root is t + i·b / (2t) (b itself where
+    t = 0, so a zero keeps its sign); for a < 0, t = sqrt((|z| - a) / 2) and the root is
+    |b| / (2t) + i·copysign(t, b). The sign of b is read through atan2(b, -1), negative
+    for b < 0 and for b = -0, so the side of the cut along the negative reals is kept."""
+    a, b = (X.lift(v) for v in _parts(z))
+    r = X.sqrt(a * a + b * b)
+    t_right = X.sqrt((a + r) / 2)
+    t_left = X.sqrt((r - a) / 2)
+    over_right = X.where(t_right > 0, t_right, 1.0)  # a divisor that is never 0
+    over_left = X.where(t_left > 0, t_left, 1.0)
+    below = X.arctan2(b, -1.0) < 0
+    right = a >= 0
+    real = X.where(right, t_right, abs(b) / (2 * over_left))
+    imag = X.where(right, b / (2 * over_right), X.where(below, -t_left, t_left))
+    return Traced(real, imag)
 
 
 def _sin(z):

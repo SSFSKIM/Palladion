@@ -61,7 +61,7 @@ from palladion.rate import linear
 from palladion.timeline.compile import Clock
 
 from ._base import ManimAnimation
-from ._warp import Z, bind, check_depth, depth, keeps_z, reads, receiver_smooths
+from ._warp import Z, bind, captured, check_depth, depth, keeps_z, live_reads, reads, receiver_smooths
 
 _X, _Y = X.param(0), X.param(1)
 
@@ -109,6 +109,28 @@ class PhaseFlow(ManimAnimation):
     def _check(self, compiler) -> None:
         check_depth(self, compiler, type(self).__name__, "its velocity", reads_z=reads(self._velocity, 3),
                     plane_only=self._plane_only)
+        self._refuse_varying_field(compiler)
+
+    def _refuse_varying_field(self, compiler) -> None:
+        """Refuses a velocity field whose outside inputs may change while the flow plays:
+        Manim reads them afresh at every step, where the loop's every step reads them at
+        the clip's start (`_write_clips` captures them). Constant inputs: nothing the tree
+        does not order against the flow writes the node read (`may_change_during`), and a
+        property read holds a number the compile knows when the flow starts (`held`)."""
+        what = type(self).__name__
+        for e in live_reads(self._velocity):
+            varying = e.op == X.Op.Time
+            if not varying:
+                target = e.owner
+                varying = compiler.may_change_during(target.node, self)
+                if not varying and target.channel == "property":
+                    varying = compiler.held(target.node, _prop_name(target.node, target.property), at=self) is None
+            if varying:
+                raise NotImplementedError(
+                    f"{what}: its velocity field reads {e!r}, which may change while the flow plays: Manim reads it "
+                    "afresh at each frame's step, and the loop of the warp's map reads one value for every step. "
+                    "The form for a field that varies over the flow is a stepped bake of the points (AD13), which "
+                    "does not exist yet; play the change of what it reads before or after the flow")
 
     def _frames(self, compiler):
         """`(n, alpha)`: the frames Manim steps this flow at, the clock's (`Clock.frames`),
@@ -140,7 +162,7 @@ class PhaseFlow(ManimAnimation):
         starts or ends between two of a group's frames moves straight between Manim's two
         frames there too."""
         vt, rate = self.virtual_time, self.rate_func
-        vx, vy = self._velocity
+        vx, vy = self.__dict__.get("_velocity_now", self._velocity)
         deep = reads((vx, vy), 3)
 
         def fn(p, x, y):
@@ -160,8 +182,28 @@ class PhaseFlow(ManimAnimation):
     def _write_clips(self, compiler, interval) -> None:
         n, alpha = self._frames(compiler)
         clock = _Frames(compiler.clock(self))
-        for member, smooth in self._ready():
+        members = self._ready()
+        if clock.start > 0 and any(smooth for _, smooth in members):
+            raise NotImplementedError(
+                f"{type(self).__name__}: its subject smooths its handles after each step "
+                "(make_smooth_after_applying_functions), and its lagged group starts it later than the group: Manim "
+                "smooths on its first step, the warp from the group's start, rounding the corners while it waits. "
+                "Give it no lag (the first member, or a group without one), or a subject that does not smooth")
+        # The field's outside inputs are constant over the flow (`_check`): read at the start.
+        self._velocity_now = captured(self._velocity)
+        for member, smooth in members:
             compiler.warp(member.node, self._map(n, alpha, member), during=clock, smooth_handles=smooth)
+
+
+def _prop_name(node, pid: int) -> str:
+    """The name of `node`'s animatable property `pid`."""
+    from palladion.core.nodes import Prop
+
+    for cls in type(node).__mro__:
+        for name, v in vars(cls).items():
+            if isinstance(v, Prop) and v.pid == pid:
+                return name
+    raise AttributeError(f"{type(node).__name__} has no property {pid}")
 
 
 class _Frames(Clock):
