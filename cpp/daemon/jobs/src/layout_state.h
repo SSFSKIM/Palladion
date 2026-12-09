@@ -85,9 +85,10 @@ struct Poses {
                      std::string message) const;
 };
 
-/// The package's declared poses of containers at their solved intervals: those with sets. A pose
-/// with none is a re-choice of a node that states `avoid` (package.fbs's LayoutPose), the
-/// avoidance pass's (layout_avoid.h), and is not read here.
+/// The package's declared poses of containers at their solved intervals. A pose with no sets on a
+/// node that is no flex or grid container is a re-choice of a node that states `avoid`
+/// (package.fbs's LayoutPose), the avoidance pass's (layout_avoid.h), and is not read here; one on
+/// a container is read as any pose, and changes nothing (with a span, LAYOUT_SPAN_MOVES_NOTHING).
 Poses read_poses(const schema::ScenePackage& pkg);
 
 /// The tie rule: at one end a member of a node is assigned by at most one pose. Each tie is refused

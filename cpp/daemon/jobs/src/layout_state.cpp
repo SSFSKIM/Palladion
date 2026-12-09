@@ -64,9 +64,15 @@ Poses read_poses(const S::ScenePackage& pkg) {
   std::vector<std::vector<std::uint32_t>>& by_end = out.by_end;  // the poses of each end, in the vector's order
   if (const auto* declared = pkg.composition()->layout_poses(); declared && declared->size()) {
     const auto* solved = pkg.baked() ? pkg.baked()->solved() : nullptr;
+    const auto* nodes = pkg.composition()->nodes();
     for (std::uint32_t k = 0; k < declared->size(); ++k) {
       const S::LayoutPose& t = *declared->Get(k);
-      if (!t.sets() || t.sets()->size() == 0) continue;  // a re-choice (layout_avoid.h)
+      // A pose with no sets on a node that is no container is a re-choice (layout_avoid.h); on a
+      // container it is read as any pose, and changes nothing.
+      if ((!t.sets() || t.sets()->size() == 0) &&
+          !(nodes && t.node() < nodes->size() &&
+            (nodes->Get(t.node())->kind_as_FlexContainer() || nodes->Get(t.node())->kind_as_GridContainer())))
+        continue;
       Pose x;
       x.index = k;
       x.node = lp::pose_node(t);

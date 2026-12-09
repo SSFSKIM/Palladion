@@ -515,15 +515,20 @@ bool layout_avoid(ir::PackageBuild& build, ir::Diagnostics& d, AvoidWork* work) 
       avoiders.push_back({});
       avoiders.back().node = i;
     }
-  // A pose with no sets is a re-choice: on a node that states `avoid` only.
+  // A pose with no sets is a re-choice on a node that states `avoid`, and a re-layout that changes
+  // nothing on a flex or grid container (the container stage's, as before avoidance); on any
+  // other node it is refused.
   for (std::uint32_t k = 0; poses && k < poses->size(); ++k) {
     const S::LayoutPose& p = *poses->Get(k);
     if (p.sets() && p.sets()->size()) continue;
-    if (p.node() < count && rank[p.node()] >= 0) continue;
+    if (p.node() < count && (rank[p.node()] >= 0 || nodes->Get(p.node())->kind_as_FlexContainer() ||
+                             nodes->Get(p.node())->kind_as_GridContainer()))
+      continue;
     ir::Diagnostic& x = d.add(ir::code("PACKAGE_INVALID"),
-                              "Composition.layout_poses[" + std::to_string(k) + "]: it has no sets, so it is a re-choice, " +
-                                  "and its node " + std::to_string(p.node()) +
-                                  " does not state avoid: a pose on a container sets what it changes");
+                              "Composition.layout_poses[" + std::to_string(k) + "]: it has no sets, and its node " +
+                                  std::to_string(p.node()) +
+                                  " is neither a flex or grid container nor a node that states avoid: a pose with no "
+                                  "sets is a re-choice of a node that avoids");
     if (const S::Provenance* pr = p.provenance()) {
       if (pr->file()) x.file = pr->file()->str();
       x.line = pr->line();

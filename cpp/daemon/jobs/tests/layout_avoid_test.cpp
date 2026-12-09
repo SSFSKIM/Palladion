@@ -829,8 +829,59 @@ TEST(LayoutAvoid, WhatThePassRefusesBeforeItChooses) {
     EXPECT_FALSE(run(p, d));
     const auto m = messages_of(d, "PACKAGE_INVALID");
     ASSERT_EQ(m.size(), 1u) << et::messages(d);
-    EXPECT_TRUE(has(m[0], "does not state avoid")) << m[0];
+    EXPECT_TRUE(has(m[0], "is neither a flex or grid container nor a node that states avoid")) << m[0];
   }
+}
+
+// A container's pose with no sets (what `row.animate.add()` with no items declares) keeps the
+// behaviour it had before avoidance: with a span it moves nothing and warns of it
+// (LAYOUT_SPAN_MOVES_NOTHING); with none it is silent; the boxes are those of the package without
+// it, and no travel is written. A label that avoids beside it is placed as usual.
+TEST(LayoutAvoid, AContainersPoseWithNoSetsKeepsTodaysBehaviour) {
+  const auto rows_of = [](bool posed, bool spanned, bool label, ir::Diagnostics& d) {
+    et::Package p;
+    const std::uint32_t row = jt::flex(p, 0, et::constant({0.5}));
+    const std::uint32_t a = p.path(row, et::unit_square()), b = p.path(row, et::unit_square());
+    const std::uint32_t before = p.frames(10), span = spanned ? p.frames(20) : p.fixed(0), after = p.frames(10);
+    p.t().root = p.seq({before, span, after});
+    if (posed) {
+      auto x = std::make_unique<S::LayoutPoseT>();
+      x->node = row;
+      x->interval = span;
+      x->rate = kLinear;
+      x->provenance = et::at_line(40);
+      p.pkg->composition->layout_poses.push_back(std::move(x));
+    }
+    std::uint32_t l = 0;
+    if (label) {
+      l = square(p, 0.2);
+      avoid(p, l, {{0, 3}}, {row});
+    }
+    auto x = run(p, d);
+    std::vector<std::vector<double>> out;
+    if (!x) return out;
+    EXPECT_EQ(x->travels(a).size() + x->travels(b).size(), 0u);
+    for (const std::uint32_t n : {a, b, l})
+      for (const S::LayoutBox* box : x->boxes(n))
+        out.push_back({double(n), double(box->frame()), box->origin()->x(), box->origin()->y()});
+    return out;
+  };
+  for (const bool spanned : {true, false})
+    for (const bool label : {false, true}) {
+      ir::Diagnostics plain, posed;
+      const auto want = rows_of(false, spanned, label, plain);
+      const auto got = rows_of(true, spanned, label, posed);
+      ASSERT_FALSE(want.empty()) << et::messages(plain);
+      EXPECT_EQ(got, want) << "spanned " << spanned << ", label " << label << "\n" << et::messages(posed);
+      EXPECT_TRUE(plain.items().empty()) << et::messages(plain);
+      const auto warned = messages_of(posed, "LAYOUT_SPAN_MOVES_NOTHING");
+      EXPECT_EQ(warned.size(), spanned ? 1u : 0u) << et::messages(posed);
+      EXPECT_EQ(posed.items().size(), warned.size()) << et::messages(posed);
+      if (spanned && !warned.empty())
+        EXPECT_TRUE(has(warned[0], "the layout pose Composition.layout_poses[0] (scene.py:40): it declares a span, "
+                                   "frames 10 to 30, and moves no node"))
+            << warned[0];
+    }
 }
 
 // ------------------------------------------------------------------ 11. cost
