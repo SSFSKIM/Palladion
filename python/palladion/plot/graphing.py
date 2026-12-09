@@ -34,7 +34,7 @@ from palladion.theme.colors import BLACK, BLUE, GREEN, PURE_YELLOW, WHITE, Color
 from palladion.theme.constants import DOWN, MED_SMALL_BUFF, PI, RIGHT, UP
 from palladion.theme.default import current_theme
 
-from ._values import contains_expr
+from ._values import constant, contains_expr, varies
 from .functions import ImplicitFunction, ParametricFunction
 
 _BOX_FRAMES = 2 ** 7  # half the clip box, in frames: the engine's curve clip (cpp/eval curve_clip.h)
@@ -117,7 +117,7 @@ def _midpoint_colour(colours) -> Color:
 def _numbers_only(values, what: str) -> None:
     graphs = [v for v in values if isinstance(v, ParametricFunction)]
     numbers = [v for v in values if v is not None and not isinstance(v, ParametricFunction)]
-    if contains_expr(numbers) or any(g._varies() for g in graphs):
+    if varies(numbers) or any(g._varies() for g in graphs):
         raise NotImplementedError(f"{what} whose bounds or function read a value that varies is a path whose points "
                                   "are expressions (an ExprPath), which the engine does not evaluate yet: it lands "
                                   "with V1's expression paths (C3 AD6); until then give it numbers")
@@ -256,8 +256,14 @@ class GraphMethods:
         from palladion.geometry import Rectangle
         from palladion.mobject import VectorizedPoint
 
+        if varies(dx):
+            raise TypeError("get_riemann_rectangles: the count of rectangles is fixed when the scene is built, so it "
+                            "needs a fixed step: give dx a number, not a value that varies")
+        dx = constant(dx)
         _numbers_only([*([] if x_range is None else list(x_range)[:2]), graph, bounded_graph],
                       "get_riemann_rectangles")  # before any comparison of the ends
+        if x_range is not None:
+            x_range = [constant(v) for v in list(x_range)[:2]]
         if x_range is None:
             if bounded_graph is None:
                 x_range = [graph.t_min, graph.t_max]
@@ -312,6 +318,7 @@ class GraphMethods:
         else:
             a, b = x_range
         _numbers_only((a, b, graph, bounded_graph), "get_area")
+        a, b = constant(a), constant(b)
         if bounded_graph is not None:
             if bounded_graph.t_min > b:
                 raise ValueError(f"Ranges not matching: {bounded_graph.t_min} < {b}")
@@ -354,7 +361,7 @@ class GraphMethods:
         derivative is h^2/6 times the third derivative: none on a quadratic, under a pixel
         on default axes while the third derivative is below about 600, and visibly off on
         a fast oscillation (about 0.13 graph units on sin 20x)."""
-        traced = (isinstance(graph, ParametricFunction) and graph._varies()) or contains_expr(kwargs.get("x_range"))
+        traced = (isinstance(graph, ParametricFunction) and graph._varies()) or varies(kwargs.get("x_range"))
 
         def deriv(x):
             if traced:
@@ -377,9 +384,11 @@ class GraphMethods:
         numbers, sampled once at build."""
         from palladion.expr import summation
 
-        traced = ((isinstance(graph, ParametricFunction) and graph._varies()) or contains_expr(y_intercept)
-                  or contains_expr(kwargs.get("x_range")))
+        traced = ((isinstance(graph, ParametricFunction) and graph._varies()) or varies(y_intercept)
+                  or varies(kwargs.get("x_range")))
         f = graph.underlying_function
+        if not traced:
+            y_intercept = constant(y_intercept)
 
         def antideriv(x):
             if traced:

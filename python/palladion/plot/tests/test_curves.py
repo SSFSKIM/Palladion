@@ -436,3 +436,71 @@ def test_riemann_rectangles_bounded_by_a_varying_graph_name_the_expression_path(
         with pytest.raises(NotImplementedError, match="ExprPath"):
             make()
 
+
+
+def test_constant_is_decided_by_binding_time_not_by_shape() -> None:
+    zero, one = X.lift(1.0) - X.lift(1.0), X.lift(1.0)
+    f = ParametricFunction(lambda t: (t, t * t, zero), t_range=(zero, 1))
+    assert not f._varies() and f.node.t_range == (0.0, 1.0)
+    np.testing.assert_allclose(f.get_end(), (1.0, 1.0, 0.0))
+    ax = Axes()
+    g = ax.plot(lambda x: np.sin(20 * x))
+    # A constant end keeps Manim's 1e-8 quotient: 20 at 0, not the traced difference's 19.87.
+    d = ax.plot_derivative_graph(g, x_range=(0, one))
+    assert ax.p2c(d.get_start())[1] == pytest.approx(20.0, rel=1e-6)
+    a = ax.plot_antiderivative_graph(ax.plot(lambda x: x), y_intercept=zero + 2.0, x_range=(0, 1))
+    assert ax.p2c(a.get_end())[1] == pytest.approx(2.5, rel=1e-3)
+    area = ax.get_area(g, x_range=(zero, one))
+    assert area.get_num_points() > 0
+    assert len(ax.get_riemann_rectangles(g, x_range=(zero, one), dx=one / 4)) == 4
+
+
+def test_whether_a_graph_varies_comes_from_what_it_reads() -> None:
+    ax = Axes()
+    k = Tracker().read("value")
+    g = ax.plot(lambda x: k * x * x, x_range=(0, 1, 1e-7))  # a placement grid past its limit
+    assert g._varies()
+    d = ax.plot_derivative_graph(g)
+    np.testing.assert_allclose(_traced(d, 0.5, 2.0), ax.c2p(0.5, 2.0)[:2], atol=1e-9)
+    with pytest.raises(NotImplementedError, match="ExprPath"):
+        ax.get_area(g, x_range=(0, 1))
+
+
+def test_a_callbacks_own_not_implemented_falls_back_to_sampling() -> None:
+    from palladion.expr import Expr
+
+    def f(t):
+        if isinstance(t, Expr):
+            raise NotImplementedError("numbers only")
+        return (t, t * t)
+
+    p = ParametricFunction(f, samples=4)
+    q = ParametricFunction(f)
+    assert isinstance(p.node, SampledCurve) and isinstance(q.node, SampledCurve)
+    np.testing.assert_allclose(q.get_end(), (1.0, 1.0, 0.0))
+
+
+def test_a_vectorized_function_graph_is_sampled() -> None:
+    g = FunctionGraph(lambda x: x * x, x_range=(0, 2), use_vectorized=True, samples=2)
+    assert isinstance(g.node, SampledCurve)
+    np.testing.assert_allclose(np.asarray(g.node.values).reshape(-1, 2)[-1], (2.0, 4.0))
+    np.testing.assert_allclose(g.get_end(), (2.0, 4.0, 0.0))
+
+
+def test_riemann_rectangles_need_a_fixed_step() -> None:
+    ax = Axes()
+    k = Tracker().read("value")
+    with pytest.raises(TypeError, match="fixed step"):
+        ax.get_riemann_rectangles(ax.plot(np.sin), x_range=(0, 1), dx=k)
+
+
+def test_a_placement_failure_is_raised_afresh_at_each_read() -> None:
+    long = ParametricFunction(lambda t: (t, 0.0 * t), t_range=(0, 1e20), samples=2)
+    assert not isinstance(long._manim_points, BaseException)  # no frames kept alive with the plot
+    raised = []
+    for _ in range(2):
+        with pytest.raises(ValueError, match="placement points") as e:
+            long.get_start()
+        raised.append(e.value)
+    assert raised[0] is not raised[1]
+    assert any("at construction" in n and "_generate_points" in n for n in raised[1].__notes__)

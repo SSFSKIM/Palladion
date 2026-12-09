@@ -38,14 +38,14 @@ import numpy as np
 
 from palladion.core import ParametricCurve as CoreCurve
 from palladion.core import SampledCurve
+from palladion import expr as X
 from palladion.expr import Expr
 from palladion.mobject import Mobject, VMobject
 from palladion.mobject.frame import frame_of
-from palladion.mobject.values import fold
 from palladion.theme.colors import PURE_YELLOW
 from palladion.theme.default import current_theme
 
-from ._values import contains_expr
+from ._values import constant, contains_expr, varies
 from .scale import LinearBase
 
 DEFAULT_SAMPLES = 1024
@@ -54,8 +54,12 @@ DEFAULT_SAMPLES = 1024
 _PLACEMENT_LIMIT = 2 ** 22  # points of Manim's placement grid computed at construction at most
 
 
-def _z_refused(name: str) -> NotImplementedError:
-    return NotImplementedError(f"{name}: a 3D curve (z set) needs Curve3D, which is not evaluated yet")
+class _ZRefused(NotImplementedError):
+    """A curve with a z: the refusal is its own, not a callback's NotImplementedError."""
+
+
+def _z_refused(name: str) -> _ZRefused:
+    return _ZRefused(f"{name}: a 3D curve (z set) needs Curve3D, which is not evaluated yet")
 
 
 def _planar(p, name: str) -> tuple:
@@ -63,8 +67,8 @@ def _planar(p, name: str) -> tuple:
     (the engine draws 2D curves), on every path alike."""
     seq = list(p) if not isinstance(p, Expr) else [p]
     if len(seq) == 3:
-        z = fold(seq[2])
-        if isinstance(z, Expr) or z != 0:
+        z = constant(seq[2])
+        if z is None or z != 0:
             raise _z_refused(name)
         seq = seq[:2]
     return tuple(seq)
@@ -75,9 +79,38 @@ def _planar_rows(out, n: int, name: str):
     rows = list(out)
     if len(rows) == 3:
         z = rows[2]
-        if not contains_expr(z) and np.any(np.asarray(z, dtype=float) != 0):
+        if varies(z) or np.any(np.asarray(z, dtype=float) != 0):
             raise _z_refused(name)
     return np.broadcast_to(rows[0], (n,)), np.broadcast_to(rows[1], (n,))
+
+
+def _reads_varying(node) -> bool:
+    """Whether a traced curve reads a value that varies (a tracker, an input, time)."""
+    from palladion.ir.schema_fb import ExprOp as Op
+
+    if not isinstance(node, CoreCurve):
+        return False  # a sampled curve holds numbers
+    return any(isinstance(c, Expr) and any(leaf.op in (Op.Read, Op.RuntimeInput, Op.Time) for leaf in X.leaves(c))
+               for c in node.components)
+
+
+class _Deferred:
+    """A placement failure kept for the reads that need it: its class, its arguments and
+    where it was raised, never the instance (its traceback holds the frames)."""
+
+    def __init__(self, e: Exception) -> None:
+        import traceback
+
+        self.cls, self.args = type(e), e.args
+        self.where = "".join(traceback.format_exception(e)).rstrip()
+
+    def raise_(self):
+        try:
+            fresh = self.cls(*self.args)
+        except Exception:  # noqa: BLE001 -- a class that will not take its own arguments back
+            fresh = ValueError(*self.args)
+        fresh.add_note("raised when the plot's placement points were computed, at construction:\n" + self.where)
+        raise fresh
 
 
 class ParametricFunction(Mobject):
@@ -103,16 +136,18 @@ class ParametricFunction(Mobject):
         self.use_smoothing = use_smoothing
         self.use_vectorized = use_vectorized
         t_min, t_max, self.t_step = t_range
-        self.t_min, self.t_max = fold(t_min), fold(t_max)  # a constant expression is its number
+        # A constant expression at an end is its number.
+        self.t_min, self.t_max = (v if constant(v) is None else constant(v) for v in (t_min, t_max))
         node = self._curve_node(samples, key)
+        self._reads_varying = self._ranged() or _reads_varying(node)
         # What placement reads, fixed now: a function that reads another handle (a plot's
         # axes, through c2p) gives the points it gives at construction, as in Manim. A
         # failure of that grid (a range too long for its step, a function that fails where
         # the drawn samples do not fall) is kept and raised by the first read that needs it.
         try:
             self._manim_points = self._generate_points()
-        except Exception as e:  # noqa: BLE001 -- raised again, as it is, at the first read
-            self._manim_points = e
+        except Exception as e:  # noqa: BLE001 -- raised afresh at each read that needs it
+            self._manim_points = _Deferred(e)
         super().__init__(node)
         self._init_style(**style)
 
@@ -140,8 +175,8 @@ class ParametricFunction(Mobject):
         return list(times if self.t_min <= self.t_max else times[::-1])
 
     def _ranged(self) -> bool:
-        """Whether an end of the range is an expression (a tracker's value: the reveal)."""
-        return contains_expr((self.t_min, self.t_max))
+        """Whether an end of the range varies (a tracker's value: the reveal)."""
+        return varies((self.t_min, self.t_max))
 
     def _curve_node(self, samples, key):
         scale = self.scaling.function
@@ -159,7 +194,7 @@ class ParametricFunction(Mobject):
             try:
                 return CoreCurve(lambda u: _planar(self.function(scale(u)), name), (self.t_min, self.t_max), key=key,
                                  type_name=name)
-            except NotImplementedError:
+            except _ZRefused:
                 raise
             except Exception:  # it needs a number (math, float(), a branch): sampled below; a real error shows there
                 pass
@@ -201,7 +236,7 @@ class ParametricFunction(Mobject):
         a value that varies."""
         varying = (f"{type(self).__name__}: its function or its range reads a value that varies, so its points "
                    "are not numbers in Python: read a point of it as axes.i2gp(x, graph), which follows the value")
-        if self._ranged():
+        if self._reads_varying:
             return varying
         name = type(self).__name__
         calc = VMobject()
@@ -215,13 +250,13 @@ class ParametricFunction(Mobject):
             t_range = np.array([*self.scaling.function(np.arange(t1, t2, step)), self.scaling.function(t2)])
             if self.use_vectorized:
                 out = self.function(t_range)
-                if contains_expr(out):
+                if varies(out):
                     return varying
                 x, y = _planar_rows(out, len(t_range), name)
                 points = np.stack([x, y, np.zeros(len(t_range))], axis=1).astype(float)
             else:
                 values = [self.function(t) for t in t_range]
-                if any(contains_expr(p) for p in values):
+                if any(varies(p) for p in values):
                     return varying
                 points = np.array([(*_planar(p, name), 0.0) for p in values], dtype=float)
             calc.start_new_path(points[0])
@@ -231,14 +266,15 @@ class ParametricFunction(Mobject):
         return np.array(calc.points, dtype=float)
 
     def _varies(self) -> bool:
-        """Whether the function or the range reads a value that varies (no constant points)."""
-        return isinstance(self._manim_points, str)
+        """Whether the function or the range reads a value that varies (no constant points):
+        from the traced curve and the range, not from the placement pass."""
+        return self._reads_varying
 
     def _construction_points(self) -> np.ndarray:
         if isinstance(self._manim_points, str):
             raise TypeError(self._manim_points)
-        if isinstance(self._manim_points, Exception):
-            raise self._manim_points
+        if isinstance(self._manim_points, _Deferred):
+            self._manim_points.raise_()
         return self._manim_points
 
     def _point_groups(self, anchors: bool) -> list:
@@ -299,7 +335,11 @@ class FunctionGraph(ParametricFunction):
 
         def parametric_function(t):
             y = function(t)
-            return np.array([t, y, 0]) if not contains_expr((t, y)) else _point(t, y)
+            if contains_expr((t, y)):
+                return _point(t, y)
+            if np.ndim(t) > 0:  # vectorized: the parameters at once
+                return t, y, np.zeros_like(t, dtype=float)
+            return np.array([t, y, 0])
 
         self.parametric_function = parametric_function
         self.underlying_function = function
