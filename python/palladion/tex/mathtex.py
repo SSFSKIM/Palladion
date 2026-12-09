@@ -57,9 +57,9 @@ scene coordinates, through the equation and the owners above it.
 The supported surface, a design decision. A foreign mobject is added to an equation
 itself or to a group the equation holds. Every owner between the two sides of a move,
 up to the transform they share, is a placed transform in the picture plane. Membership
-is changed by `add`, `add_to_back`, `insert`, `remove` and assignment to `submobjects`;
-a `submobjects` list edited in place is not seen by the equation, so nothing added that
-way is converted or refused. Everything else is refused at the call with the rewrite
+is changed by `add`, `add_to_back`, `insert`, `remove` and assignment to `submobjects`,
+and an in-place edit of `submobjects` (`append`, `remove`, item assignment) is such an
+assignment (the kernel's bound list). Everything else is refused at the call with the rewrite
 named, leaving no trace (points, tree, the equation's centring and its parts' lazy
 state are as they were): a mobject added into a part or a glyph (`VGroup(part,
 mobject)`); a part or glyph of another equation (`VGroup(recipient, donor[0])`); an
@@ -353,7 +353,7 @@ class SingleStringMathTex(Typeset):
         exists, so paint, like a transform of the whole, stays lazy."""
         if not self.__dict__.get("_paint_walk"):
             self._declare()
-        return self._submobjects
+        return super().submobjects  # the kernel's bound list: an in-place edit is an assignment
 
     @submobjects.setter
     def submobjects(self, value) -> None:
@@ -431,17 +431,40 @@ class SingleStringMathTex(Typeset):
             with self._whole():
                 self.set_style(**vmobject.get_style(), family=family)
             return self
+        self._declare()
         return super().match_style(vmobject, family)
 
-    # Operations on the members' order see the logical members.
+    # Operations on the members' order see the logical members (the kernel's own
+    # walks read the declared members only, so each declares first).
+    def arrange(self, *args, **kwargs):
+        self._declare()
+        return super().arrange(*args, **kwargs)
+
+    def arrange_in_grid(self, *args, **kwargs):
+        self._declare()
+        return super().arrange_in_grid(*args, **kwargs)
+
+    def space_out_submobjects(self, *args, **kwargs):
+        self._declare()
+        return super().space_out_submobjects(*args, **kwargs)
+
     def insert(self, index: int, mobject) -> None:
         self._assert_valid_submobjects([mobject])
         self._declare()
         return super().insert(index, mobject)
 
-    def add_to_back(self, *mobjects):
-        self._assert_valid_submobjects(mobjects)
+    # The kernel refuses a member at the back of a typeset whose glyphs are one node
+    # (`Typeset.add_to_back`: it would be drawn over the ink). An equation's ink is its
+    # glyph nodes, its members, once declared, so a member at the back is drawn beneath
+    # them, as Manim's is: the answer declares, and the kernel's own methods apply.
+    def _glyphs_are_members(self) -> bool:
         self._declare()
+        return True
+
+    def add_to_back(self, *mobjects):
+        if not mobjects:  # Manim's: adding none changes nothing
+            return self
+        self._assert_valid_submobjects(mobjects)
         return super().add_to_back(*mobjects)
 
     def remove(self, *mobjects):
@@ -498,8 +521,8 @@ class SingleStringMathTex(Typeset):
         It reads the frames of the owners as they stand. That assumes one settlement
         never both converts an equation entering or leaving another and changes what
         that equation holds, which holds for the calls that change membership (`add`,
-        `add_to_back`, `insert`, `remove`, assignment to `submobjects`): each settles at
-        once. A `submobjects` list edited in place breaks it, and is outside the surface.
+        `add_to_back`, `insert`, `remove`, assignment to `submobjects`, an in-place edit
+        of that list): each settles at once.
 
         A refused `add_to_back`, `insert` or `remove` on an undeclared equation can leave
         its glyphs declared: declaration draws the same picture as glyph nodes and is not
