@@ -396,6 +396,7 @@ import types
 
 from palladion.mobject import guards
 
+guards.CASES.pop("UNFINISHED_LAYOUT_READ", None)  # the test's own in this process, whoever registered it at import
 source = ("from palladion.mobject import guards\\n"
           "guards.register(guards.Case('UNFINISHED_LAYOUT_READ', lambda c: False, 'is {name}', 'form'))\\n")
 first, second = types.ModuleType("first_in_memory"), types.ModuleType("second_in_memory")
