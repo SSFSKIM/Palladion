@@ -155,9 +155,10 @@ class DashedLine(_Dashed, Line):
         length = self.get_length()
         if isinstance(length, Expr) and (length.has_time or length.has_runtime_input or length.has_param
                                          or length.has_loop):
-            # Ends that vary: the engine will recount from the chord each instant, given
-            # the dash length on the path's dash (proposed to the schema owner); until
-            # that field exists the count is refused.
+            # Ends that vary: the engine recounts each instant from the chord of the path
+            # before any trim (so `Create` does not recount), given `Dash.dash_length`
+            # (approved, id 4; not with a pattern). Until the field is on this base the
+            # count is refused; then this is where it is emitted.
             _refuse(type(self).__name__, "length", "how many dashes it has", length)
         return max(2, int(np.ceil((float(length) / self.dash_length) * self.dashed_ratio)))
 
