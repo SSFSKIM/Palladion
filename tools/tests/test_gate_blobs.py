@@ -11,6 +11,7 @@ import os
 import shutil
 import stat
 import subprocess
+from pathlib import Path
 
 import pytest
 from conftest import REPO, sh, write
@@ -58,10 +59,16 @@ def repo(checkout, tmp_path):
 
 
 def env_for(tmp_path, **extra):
+    (tmp_path / "home").mkdir(exist_ok=True)
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("PALLADION_GATE", "PALLADION_BLOB", "PALLADION_HOME")) and k != "GITHUB_ACTIONS"}
     env.update(PATH=f"{tmp_path / 'bin'}:{env['PATH']}", FAKE_REMOTE_HOME=str(tmp_path / "remote-home"),
-               PALLADION_BLOB_ROOT=str(tmp_path / "local-store"), PALLADION_GATE_SLOTS_DIR=str(tmp_path / "slots"))
+               PALLADION_BLOB_ROOT=str(tmp_path / "local-store"), PALLADION_GATE_SLOTS_DIR=str(tmp_path / "slots"),
+               # A home of the test's own: every test checkout is `wt`, and a run that reaches a
+               # machine takes ~/.local/share/palladion-gate/live/wt.lock, which two test runs on
+               # one machine would otherwise share. The dependency install stays the machine's.
+               HOME=str(tmp_path / "home"),
+               PALLADION_DEPS=os.environ.get("PALLADION_DEPS") or str(Path.home() / ".local/share/palladion-deps"))
     env.update(extra)
     return env
 
@@ -75,6 +82,8 @@ def run(root, tmp_path, job, **extra):
     rd = tmp_path / "run"
     shutil.rmtree(rd, ignore_errors=True)
     r = gate(root, tmp_path, "run", job, "--as", "a", "--run-dir", str(rd), **extra)
+    assert (rd / "summary.json").is_file(), \
+        f"the run left no summary (exit {r.returncode}):\n{r.stdout}\n{r.stderr}"
     summary = json.loads((rd / "summary.json").read_text())
     return r, {n["host"]: n for n in summary["nodes"]}, rd
 

@@ -8,10 +8,12 @@
 #include <array>
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <span>
@@ -471,10 +473,50 @@ std::vector<BlobEntry> list_blobs(const schema::ScenePackage& package, const std
 
 namespace {
 
+std::atomic<std::uint64_t> g_blob_hashes{0};
+std::atomic<std::int64_t> g_blob_clock_offset{0};
+
+// C6-D8's memo: the digest this process computed for a blob file, by what fstat says of the
+// file. Sound because a blob is never modified in place and is replaced only by rename: other
+// bytes at a path are another inode, or a new change time, which nothing can set back.
+struct FileTime {
+  std::int64_t sec = 0, nsec = 0;  // since the epoch, as the file system states it
+  auto operator<=>(const FileTime&) const = default;
+};
+
+struct FileKey {
+  std::uint64_t dev = 0, ino = 0, size = 0;
+  FileTime mtime, ctime;
+  auto operator<=>(const FileKey&) const = default;
+};
+
+FileKey key_of(const struct stat& st) {
+  const auto time = [](const struct timespec& t) { return FileTime{std::int64_t(t.tv_sec), std::int64_t(t.tv_nsec)}; };
+#ifdef __APPLE__
+  return {std::uint64_t(st.st_dev), std::uint64_t(st.st_ino), std::uint64_t(st.st_size), time(st.st_mtimespec),
+          time(st.st_ctimespec)};
+#else
+  return {std::uint64_t(st.st_dev), std::uint64_t(st.st_ino), std::uint64_t(st.st_size), time(st.st_mtim),
+          time(st.st_ctim)};
+#endif
+}
+
+// A digest is remembered only for a file whose times are both this much older than the start
+// of its hash (git's racy-clean rule: a write in the same tick of a coarse clock as the hash
+// would leave the key unchanged), and whose change time has a non-zero nanosecond part: where
+// the file system records whole seconds, a backward clock step can repeat a change time on a
+// reused inode, so nothing there is remembered. The memo is emptied when it reaches its cap.
+constexpr std::int64_t kRacyMargin = 1'000'000'000;
+constexpr std::size_t kMemoCap = 16384;
+
+std::mutex g_memo_mutex;
+std::map<FileKey, std::array<std::uint8_t, 32>> g_memo;  // guarded by g_memo_mutex
+
 // The SHA-256 of the file at `path`, read through a read-only mapping (the store's files are
 // immutable: C6 writes each under a temporary name and renames it in), or nothing with the
 // reason in `error`. `size` is the length of the bytes hashed (fstat of the same descriptor), so
-// a size check against it and the digest describe one file.
+// a size check against it and the digest describe one file. A file whose key the memo holds is
+// not read: its remembered digest is returned, to be compared with the id like any other.
 std::optional<std::string> file_sha256_hex(const std::filesystem::path& path, std::uint64_t& size,
                                            std::string& error) {
   const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
@@ -490,6 +532,21 @@ std::optional<std::string> file_sha256_hex(const std::filesystem::path& path, st
   }
   const std::size_t n = std::size_t(st.st_size);
   size = std::uint64_t(st.st_size);
+  const FileKey key = key_of(st);
+  {
+    const std::lock_guard lock(g_memo_mutex);
+    if (const auto it = g_memo.find(key); it != g_memo.end()) {
+      ::close(fd);
+      return curve::to_hex(it->second);
+    }
+  }
+  // The latest time a file may carry to be remembered: the margin before the hash starts.
+  const std::int64_t latest =
+      std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch())
+          .count() +
+      g_blob_clock_offset.load(std::memory_order_relaxed) - kRacyMargin;
+  FileTime before{latest / 1'000'000'000, latest % 1'000'000'000};
+  if (before.nsec < 0) before = {before.sec - 1, before.nsec + 1'000'000'000};
   void* map = nullptr;
   if (n != 0) {
     map = ::mmap(nullptr, n, PROT_READ, MAP_PRIVATE, fd, 0);
@@ -499,13 +556,30 @@ std::optional<std::string> file_sha256_hex(const std::filesystem::path& path, st
       return std::nullopt;
     }
   }
-  ::close(fd);
+  g_blob_hashes.fetch_add(1, std::memory_order_relaxed);
   const auto digest = curve::sha256(std::span(static_cast<const std::uint8_t*>(map), n));
   if (map) ::munmap(map, n);
+  // Remembered only when the file was old enough and did not change while it was hashed.
+  struct stat after {};
+  const bool unchanged = ::fstat(fd, &after) == 0 && key_of(after) == key;
+  ::close(fd);
+  if (unchanged && key.ctime.nsec != 0 && key.mtime < before && key.ctime < before) {
+    const std::lock_guard lock(g_memo_mutex);
+    if (g_memo.size() >= kMemoCap) g_memo.clear();
+    g_memo.emplace(key, digest);
+  }
   return curve::to_hex(digest);
 }
 
 }  // namespace
+
+std::uint64_t blob_hashes() { return g_blob_hashes.load(std::memory_order_relaxed); }
+
+void detail::set_blob_clock_offset(std::chrono::nanoseconds offset) {
+  const std::lock_guard lock(g_memo_mutex);
+  g_blob_clock_offset.store(offset.count(), std::memory_order_relaxed);
+  g_memo.clear();
+}
 
 bool blob_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir::Diagnostics& d) {
   bool ok = true;
