@@ -1,0 +1,128 @@
+"""Manim's `PhaseFlow` as a warp (C3 V5, M4; AD8, AD13's table row), on the warp form of
+`movement_warp.py`.
+
+Ported from `manim/animation/movement.py` of Manim CE 0.20.1 (MIT; licences and what
+changed in NOTICE.md beside this file). Manim moves the subject one Euler step per frame:
+at frame k it applies `p -> p + dt_k · function(p)`, `dt_k = virtual_time · (rate(a_k) -
+rate(a_{k-1}))`, `a_k` the play's progress at that frame (`k / fps / run_time`, and 1 at
+`finish`), through `VMobject.apply_function`, so each handle is carried with its anchor at
+every step. Its frames therefore depend on the frame rate.
+
+Here each drawn member gets one warp clip whose map iterates those steps in a bounded
+loop (`expr.loop`) over the play's frames at the scene's frame rate, from the point
+captured at the clip's start. The engine carries each handle once through the whole map,
+which equals carrying it through each step in turn: the pulled handle `a + 0.01·d`
+follows the same Euler recurrence as `a`. Step k of the loop is
+`virtual_time · (rate(clamp(p, a_k, a_{k+1})) - rate(a_k))` at the clip's progress `p`:
+the steps already passed are whole, the current one is taken in proportion, the later ones
+are zero. At a frame's instant the map is Manim's frame, and between frames it moves
+continuously, so the shutter steps inside a frame see the motion.
+
+- **Cost**: the loop runs every step of the clip for each point it maps, so a frame costs
+  in proportion to the clip's length in frames (a whole run costs its frame count squared).
+- **A fixed run time of whole frames** at the scene's frame rate: the loop's count is a
+  build constant, Manim's frame count. An elastic length is refused at the author's line,
+  one that is not whole frames at the compile.
+- **A function that cannot be traced** is refused with the tracer's reason (its form would
+  be a stepped bake of the points, AD13); one that moves z is refused.
+- Manim's `suspend_mobject_updating=False` and `rate_func=linear` are the defaults; the
+  rate function is applied to the play's progress as Manim's `interpolate_mobject` applies
+  it, so `lag_ratio` and `reverse_rate_function` change nothing, as there.
+"""
+
+from __future__ import annotations
+
+from fractions import Fraction
+
+import numpy as np
+
+from palladion import expr as X
+from palladion.core.timing import FLICKS_PER_SECOND
+from palladion.rate import linear
+
+from ._base import ManimAnimation
+from .movement_warp import _bind
+from .pointwise import _zero
+
+_X, _Y = X.param(0), X.param(1)
+
+
+def _traced_flow(function, what: str) -> tuple:
+    """`function` of a point `[x, y, 0]` as the velocity's two expressions of params 0 and 1."""
+    if not callable(function):
+        raise TypeError(f"{what}: the function maps a point to a velocity, not {type(function).__name__}")
+    try:
+        out = function(np.array([_X, _Y, 0.0], dtype=object))
+        out = [X.lift(o) for o in np.asarray(out, dtype=object).reshape(-1)]
+    except Exception as e:  # what the tracer met: its own reason, kept as the cause
+        raise TypeError(f"{what}: its function cannot be traced into the warp's map, so it is refused rather than "
+                        f"sampled: {str(e).rstrip('.')}. The form for a function that cannot be traced is a stepped "
+                        "bake of the points, which does not exist yet; one written with numpy's functions on its "
+                        "argument (a branch as np.where) traces") from e
+    if len(out) != 3:
+        raise ValueError(f"{what}: the function gives a velocity of 3 coordinates, got {len(out)}")
+    if not _zero(out[2]):
+        raise NotImplementedError(f"{what}: its velocity moves z ({out[2]!r} at z = 0); a node's warp maps the two "
+                                  "coordinates of its plane: keep z")
+    return out[0], out[1]
+
+
+class PhaseFlow(ManimAnimation):
+    """Flows `mobject` along `function` (a point to its velocity) for `virtual_time`, one
+    Euler step per frame as Manim takes them. Each frame costs in proportion to the run's
+    length in frames."""
+
+    def __init__(self, function, mobject, virtual_time: float = 1, suspend_mobject_updating: bool = False,
+                 rate_func=linear, *, run_time=1.0, lag_ratio: float = 0.0, reverse_rate_function: bool = False,
+                 name: str | None = None, remover: bool = False, introducer: bool = False, key: str | None = None):
+        what = type(self).__name__
+        if isinstance(run_time, tuple):
+            raise ValueError(f"{what}: an elastic run time has no frame count to step by (Manim takes one step per "
+                             "frame): give a fixed run_time")
+        super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio,
+                         reverse_rate_function=reverse_rate_function, name=name, remover=remover,
+                         suspend_mobject_updating=suspend_mobject_updating, introducer=introducer, key=key)
+        self.function, self.virtual_time = function, virtual_time
+        self._velocity = _traced_flow(function, what)
+
+    def _set_up(self):
+        return [m.node for m in self.mobject.family_members_with_points()]
+
+    def _steps(self, compiler) -> int:
+        """Manim's frame count for this run at the scene's frame rate, refused unless the
+        run is whole frames (the clip's frames are then Manim's)."""
+        frame = compiler.core.frame  # Flicks per frame
+        fps = Fraction(FLICKS_PER_SECOND, frame)
+        n = len(np.arange(0, self.run_time, 1 / float(fps)))
+        if Fraction(self.run_time) * FLICKS_PER_SECOND != n * frame:
+            raise ValueError(f"{type(self).__name__}: a run time of {self.run_time} s is not whole frames at "
+                             f"{fps} fps; Manim's steps are its frames: give a run time of whole frames")
+        return n
+
+    def _map(self, n: int, step: float):
+        """The flow's map at the clip's progress (params 0 progress, 1 x, 2 y): the loop."""
+        rt, vt, rate = self.run_time, self.virtual_time, self.rate_func
+        vx, vy = self._velocity
+
+        def alpha(k):  # Manim's progress at frame k: t_k / run_time, 1 at the end
+            return X.where(k >= n, 1.0, (k * step) / rt)
+
+        def fn(p, x, y):
+            def body(k, x, y):
+                a0, a1 = alpha(k), alpha(k + 1)
+                dt = vt * (rate(X.minimum(X.maximum(p, a0), a1)) - rate(a0))
+                ux, uy = _bind((vx, vy), {0: x, 1: y})
+                return x + dt * ux, y + dt * uy
+
+            return X.loop(n, (x, y), body)
+
+        return fn
+
+    def _write_clips(self, compiler, interval) -> None:
+        n = self._steps(compiler)
+        fn = self._map(n, 1 / float(Fraction(FLICKS_PER_SECOND, compiler.core.frame)))
+        for node in self._ready():
+            compiler.warp(node, fn, during=interval)
+
+
+__all__ = ["PhaseFlow"]

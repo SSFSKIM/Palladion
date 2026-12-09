@@ -1,4 +1,5 @@
-"""Functions the M4 warp goldens pass (`v5_movement_homotopies.py`, `v5_transform_pointwise.py`)
+"""Functions the M4 warp goldens pass (`v5_movement_homotopies.py`, `v5_transform_pointwise.py`,
+`v5_movement_phaseflow.py`)
 and their tests trace: maps written with numpy's functions and Python's arithmetic on their
 arguments, so the same function runs on Manim's floats and complex numbers and traces on
 Palladion's expressions. Composed for the mechanism, nothing more."""
@@ -70,9 +71,20 @@ def inverted(z):
     return 1 / (z + 3)
 
 
+# -- velocity fields p -> v (PhaseFlow) ----------------------------------------------------
+def current(p):
+    """Nonlinear: a shear flow that bends as it goes."""
+    return np.array([0.8 * np.sin(p[1]), -0.6 * p[0] + 0.2 * p[1] ** 2, 0.0])
+
+
+def climb(p):
+    """Moves z: out of a 2D node's plane."""
+    return np.array([0.0, 0.0, 1.0])
+
+
 FUNCTIONS = {"spin": spin, "blend": blend, "bulge": bulge, "twist": twist, "branch": branch,
              "bend": bend, "swirl": swirl, "lift": lift, "toward": toward,
-             "quarter": quarter, "squash": squash, "inverted": inverted}
+             "quarter": quarter, "squash": squash, "inverted": inverted, "current": current, "climb": climb}
 
 
 def namespace() -> dict:

@@ -53,3 +53,4 @@ SAMPLES.update({  # M4's warps
     "MatrixTransform": lambda cls: cls([[1, 1], [0, 1]], _path()),
     "ApplyWave": _one,
 })
+SAMPLES["PhaseFlow"] = lambda cls: cls(lambda p: p * 0.5, _path())
