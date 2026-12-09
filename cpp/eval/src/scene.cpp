@@ -9,6 +9,7 @@
 #include <string>
 
 #include "palladion/eval/bake.h"
+#include "palladion/eval/curve_clip.h"
 #include "palladion/eval/plot.h"
 #include "palladion/eval/resources.h"
 #include "palladion/eval/properties.h"
@@ -887,6 +888,7 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       }
       p.local_bounds = path_bounds(*out);
       p.geometry = {NodeGeometry::Kind::Path, {}, std::move(out)};
+      p.sampled_curve = true;
       return true;
     }
     case S::PathSource::Morph:
@@ -1413,6 +1415,16 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
   n.domain = p.domain;
   n.geometry = p.geometry;
   Bounds local_bounds = p.local_bounds;
+  // A plotted curve's polyline cut to the box about the view (curve_clip.h), on Screen
+  // content: its points then depend on the node's world transform.
+  auto clip = [&](EvaluatedNode& node, Bounds& bounds) {
+    if (p.embedding != S::Embedding::Screen) return;
+    auto cut = clip_curve(node.geometry.path, bounds, node.world, curve_clip_half_extents(frame_size));
+    if (cut != node.geometry.path) {
+      bounds = path_bounds(*cut);
+      node.geometry.path = std::move(cut);
+    }
+  };
   if (p.curve) {
     // The frame tolerance in local units, through the largest stretch (singular
     // value) of the map the content is drawn through, rounded down to a power of
@@ -1445,6 +1457,9 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
       local_bounds = slot.bounds;
       n.geometry.path = slot.path;
     }
+    clip(n, local_bounds);
+  } else if (p.sampled_curve) {
+    clip(n, local_bounds);
   } else if (p.surface_varies) {
     local_bounds = surface_bounds(*p.surface, p.kernel, seconds, inputs, scene.reads);
   }

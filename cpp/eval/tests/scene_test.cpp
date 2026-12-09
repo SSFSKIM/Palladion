@@ -1096,17 +1096,25 @@ TEST(SceneEvaluation, ATracedCurveBreaksAtDiscontinuitiesAndMeetsItsTolerance) {
   ASSERT_TRUE(e);
   const auto path = e->evaluate(0).nodes[plot].geometry.path;  // held: the scene is a temporary
   const EvaluatedPath& p = *path;
-  // Three pieces, split at -pi/2 and pi/2.
-  std::vector<double> starts;
+  // Three pieces, split at -pi/2 and pi/2. The clip (curve_clip.h) cuts each branch
+  // where it leaves the box 2^7 frame heights (1024 units) about the view's centre, so
+  // the middle piece starts on the box's lower edge, just right of the pole.
+  std::vector<std::size_t> starts;
   for (std::size_t k = 0; k < p.verbs.size(); ++k)
-    if (p.verbs[k] == std::uint8_t(V::MoveTo)) starts.push_back(p.points[2 * k]);
+    if (p.verbs[k] == std::uint8_t(V::MoveTo)) starts.push_back(k);
   ASSERT_EQ(starts.size(), 3u);
-  EXPECT_LT(starts[1], -std::numbers::pi / 2 + 1e-6);
-  EXPECT_GT(starts[1], -std::numbers::pi / 2);
-  EXPECT_GT(starts[2], std::numbers::pi / 2);
-  // Every point is on the curve, and the curve is within the tolerance of the
-  // polyline throughout (the frame's 8 units * 2^-16), steep runs by the poles too.
-  for (std::size_t k = 0; k < p.verbs.size(); ++k) EXPECT_EQ(p.points[2 * k + 1], std::tan(p.points[2 * k]));
+  // (The cut lies on a chord, so within the tolerance of where the curve meets the edge.)
+  EXPECT_LT(p.points[2 * starts[1]], -std::numbers::pi / 2 + std::atan(1.0 / 1024) + 8 * 0x1p-16);
+  EXPECT_GT(p.points[2 * starts[1]], -std::numbers::pi / 2);
+  EXPECT_NEAR(p.points[2 * starts[1] + 1], -1024, 1e-9);
+  EXPECT_GT(p.points[2 * starts[2]], std::numbers::pi / 2);
+  // Every point inside the box is on the curve (a cut point at its edge lies on a
+  // certified chord), and the curve is within the tolerance of the polyline
+  // throughout (the frame's 8 units * 2^-16), steep runs by the poles too.
+  for (std::size_t k = 0; k < p.verbs.size(); ++k) {
+    EXPECT_LE(std::abs(p.points[2 * k + 1]), 1024 * (1 + 1e-15));
+    if (std::abs(p.points[2 * k + 1]) < 1024 * (1 - 1e-12)) EXPECT_EQ(p.points[2 * k + 1], std::tan(p.points[2 * k]));
+  }
   const double tolerance = 8 * 0x1p-16;
   EXPECT_LE(stray(p, [](double u) { return std::array{u, std::tan(u)}; }, [](double x) { return x; }), tolerance);
   EXPECT_LT(p.verbs.size(), 20000u);
@@ -1464,8 +1472,9 @@ TEST(SceneEvaluation, APoleUnderZoomResolvesWithinTheTolerance) {
   // Beside a pole only the monotone box certifies, on a segment no wider than the
   // tolerance; a zoom shrinks the tolerance in local units, so the bisection goes as
   // deep as that needs. tan t, 1/t and t tan t, each at four zooms (a scale on a
-  // parent group): complete, every point on the curve, and the curve within the local
-  // tolerance of its polyline. The last is measured on what of each chord lies in the
+  // parent group): complete, every point inside the box the clip cuts to on the curve
+  // (a cut point at its edge lies on a certified chord), and the curve within the
+  // local tolerance of its polyline. The last is measured on what of each chord lies in the
   // box of 2^7 frames each way about the view's centre (what the curve clip leaves
   // drawn), a chord that crosses the box's edge by its part inside: beside a pole the
   // polyline reaches |y| ~ 1e9, where neighbouring doubles are farther apart than the
@@ -1487,10 +1496,12 @@ TEST(SceneEvaluation, APoleUnderZoomResolvesWithinTheTolerance) {
       const auto path = scaled_curve([&](E t) { return std::pair{t, c.y(t)}; }, c.t0, c.t1, scale);
       ASSERT_TRUE(path);
       EXPECT_TRUE(path->complete) << c.name << " x" << scale;
+      const double hx = 128 * (8.0 * 16 / 9) / scale, hy = 128 * 8 / scale;
       for (std::size_t k = 0; k < path->verbs.size(); ++k)
-        EXPECT_EQ(path->points[2 * k + 1], c.f(path->points[2 * k])) << c.name << " x" << scale;
+        if (std::abs(path->points[2 * k]) < hx * (1 - 1e-12) && std::abs(path->points[2 * k + 1]) < hy * (1 - 1e-12))
+          EXPECT_EQ(path->points[2 * k + 1], c.f(path->points[2 * k])) << c.name << " x" << scale;
       const double tolerance = 8 * 0x1p-16 / scale;
-      const EvaluatedPath drawn = chords_in_box(*path, 128 * (8.0 * 16 / 9) / scale, 128 * 8 / scale);
+      const EvaluatedPath drawn = chords_in_box(*path, hx, hy);
       EXPECT_GT(drawn.verbs.size(), 100u) << c.name << " x" << scale;
       EXPECT_LE(stray(drawn, [&](double u) { return std::array{u, c.f(u)}; }, [](double x) { return x; }), tolerance)
           << c.name << " x" << scale;
