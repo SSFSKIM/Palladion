@@ -276,7 +276,10 @@ def test_verify_passes_on_the_same_machine_and_names_each_difference(box):
     f = l4agent.verify(box.paths, gpu=lambda: {"gpu": "NVIDIA L4", "driver": "580.196.07"}, vk=lambda h: "")
     assert any("driver is 580.196.07, pinned 615.71.10" in x for x in f)
     assert any("Vulkan API is unreadable" in x for x in f)
-    assert any("c1: missing wt-b" in x for x in f)
+    assert not any("wt-b" in x for x in f)  # a checkout gone is a note, not a failure
+    notes = []
+    l4agent.verify(box.paths, gpu=same_gpu, vk=lambda h: "1.4.351", notes=notes)
+    assert notes == ["c1: missing wt-b"]
     assert any("disk token differs" in x for x in f)
 
 
@@ -394,11 +397,11 @@ def test_handshakes_accepted_before_the_fence_are_drained(box):
 
     sleeps = []
 
+    accepted(None)  # under way when the fence goes up
+
     def sleep(s):
         sleeps.append(s)
-        if s == l4agent.GRACE_S:
-            accepted(None)
-        elif len(sleeps) == 3:  # it authenticates while the agent waits
+        if len(sleeps) == 3:  # it authenticates while the agent waits
             box.proc(85, "sshd", "sshd: dev@notty", ppid=83)
             box.gone(84)
 
@@ -459,15 +462,81 @@ def test_the_pause_request_is_not_part_of_the_fingerprint(box):
     assert l4agent.verify(box.paths, gpu=same_gpu, vk=lambda h: "1.4.351") == []
 
 
-def test_a_refused_boot_keeps_the_last_trusted_fingerprint(box):
+def new_boot(box, n):
+    (box.tmp / "proc/sys/kernel/random/boot_id").write_text(f"{n:08d}-0000-4000-8000-000000000000\n")
+
+
+def lose_a_blob(box):
+    store = box.paths.blob_store / "sha256/ab"
+    store.mkdir(parents=True, exist_ok=True)
+    (store / "cdef").write_text("x")
+    return store / "cdef"
+
+
+def test_a_refused_or_unchecked_boot_keeps_the_last_trusted_fingerprint(box):
     stage_install(box)
-    l4agent.fingerprint(box.paths, T0)
-    import shutil
-    shutil.rmtree(box.paths.home / "c1/wt-b")
+    blob = lose_a_blob(box)
+    l4agent.fingerprint(box.paths, T0)  # taken before a pause
+    new_boot(box, 2)  # resumed
+    blob.unlink()
     fails = l4agent.verify(box.paths, gpu=same_gpu, vk=lambda h: "1.4.351")
     l4agent.record_verify(box.paths, T0, fails)
     l4agent.fingerprint(box.paths, T0 + 60)  # the refused machine idles and pauses again
-    assert any("wt-b" in f for f in l4agent.verify(box.paths, gpu=same_gpu, vk=lambda h: "1.4.351"))
+    assert l4agent.verify(box.paths, gpu=same_gpu, vk=lambda h: "1.4.351") == ["blob store: 1 blob(s) missing"]
+    new_boot(box, 3)  # resumed again, and nobody ran the check this time
+    l4agent.fingerprint(box.paths, T0 + 120)
+    assert l4agent.verify(box.paths, gpu=same_gpu, vk=lambda h: "1.4.351") == ["blob store: 1 blob(s) missing"]
+    l4agent.record_verify(box.paths, T0, [])  # a boot that passed may move it
+    l4agent.fingerprint(box.paths, T0 + 180)
+    assert l4agent.verify(box.paths, gpu=same_gpu, vk=lambda h: "1.4.351") == []
+
+
+def test_split_process_sshd_titles_count(box):
+    box.proc(80, "sshd", "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups", uid=0)
+    box.proc(81, "sshd-session", "sshd-session: dev [priv]", uid=0, ppid=80)
+    box.proc(82, "sshd-session", "sshd-session: dev@notty", ppid=81)
+    assert l4agent.busy(box.paths, T0, {}, gpu=no_gpu) == ["1 ssh session(s)"]
+
+
+def test_a_system_nologin_is_never_replaced_or_removed(box, tmp_path):
+    f = l4agent.Fence(tmp_path / "nologin")
+    (tmp_path / "nologin").write_text("System is going down.\n")
+    with pytest.raises(FileExistsError):
+        f.close(1200)
+    box.paths.state.mkdir()
+    box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
+    what = l4agent.tick(box.paths, T0 + l4agent.IDLE_S, fence=f, gpu=no_gpu, sleep=lambda s: None,
+                        clock_fn=lambda: T0 + l4agent.IDLE_S)
+    assert what.startswith("not pausing: a nologin that is not ours") and box.pause_calls() == 0
+    assert (tmp_path / "nologin").read_text() == "System is going down.\n"
+
+
+def test_a_pause_call_from_an_interrupted_tick_keeps_the_fence(box):
+    box.paths.state.mkdir()
+    box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
+    box.paths.pausing.touch()  # the call went out; the tick died before recording it
+    now = box.paths.pausing.stat().st_mtime + 30
+    fw = FakeFence()
+    fw.closed = True
+    what, fw = tick(box, now, fw=fw)
+    assert what == "pausing" and fw.closed and box.paths.pausing.exists()
+    what, fw = tick(box, now + l4agent.UNKNOWN_SETTLE_S, fw=fw)
+    assert what == "pause did not happen" and not fw.closed and not box.paths.pausing.exists()
+
+
+def test_handshakes_that_begin_after_the_fence_do_not_hold_the_pause(box):
+    box.proc(80, "sshd", "sshd: /usr/sbin/sshd -D [listener] 1 of 10-100 startups", uid=0)
+    box.paths.state.mkdir()
+    box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
+    n = [0]
+
+    def sleep(_s):  # a scanner opens a new pre-auth connection every second
+        n[0] += 1
+        box.proc(200 + n[0], "sshd", "sshd: [accepted]", uid=0, ppid=80)
+
+    what = l4agent.tick(box.paths, T0 + l4agent.IDLE_S, fence=FakeFence(), gpu=no_gpu, sleep=sleep,
+                        clock_fn=lambda: T0 + l4agent.IDLE_S + 5)
+    assert what == "paused"
 
 
 def test_blobs_are_compared_by_id(box):

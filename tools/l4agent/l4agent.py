@@ -197,7 +197,9 @@ def processes(paths: Paths) -> dict[int, Proc]:
 
 
 def is_sshd(p: Proc) -> bool:
-    return p.comm.startswith("sshd") and p.cmdline.startswith("sshd:") and "[listener]" not in p.cmdline
+    # "sshd: ..." up to OpenSSH 9.7; "sshd-session: ..." from 9.8, where per-connection processes are split out
+    return (p.comm.startswith("sshd") and p.cmdline.startswith(("sshd:", "sshd-session:"))
+            and "[listener]" not in p.cmdline)
 
 
 def ssh_sessions(procs: dict[int, Proc]) -> list[Proc]:
@@ -391,6 +393,10 @@ class Fence:
         self.path = path
 
     def close(self, idle_s: float) -> None:
+        """Raises FileExistsError when someone else's nologin stands (shutdown, maintenance): not ours to replace."""
+        current = read(self.path)
+        if current and FENCE_TAG not in current:
+            raise FileExistsError("a nologin that is not ours stands (shutdown or maintenance)")
         tmp = self.path.with_name(self.path.name + ".palladion")
         tmp.write_text(f"palladion-l4 is pausing: nothing used it for {idle_s / 60:.0f} minutes. Run your command "
                        f"again in a minute and it will be resumed. {FENCE_TAG}\n")
@@ -471,12 +477,15 @@ def snapshot(paths: Paths) -> dict:
 
 
 def fingerprint(paths: Paths, now: float, force: bool = False) -> dict:
-    """Record what a resume must bring back. A boot whose post-resume check failed keeps the last trusted
-    fingerprint (pausing a refused machine must not make its losses the baseline); only accept-baseline
-    (force) moves it then."""
+    """Record what a resume must bring back. It replaces an earlier fingerprint only on the boot that took
+    it, or on a boot whose post-resume check passed: pausing a refused or unchecked machine must not make
+    its losses the baseline. accept-baseline (force) moves it regardless."""
     v = load_json(paths.verified, {})
-    if not force and v.get("boot_id") == boot_id(paths) and not v.get("ok") and paths.fingerprint.exists():
-        return load_json(paths.fingerprint, {})
+    old = load_json(paths.fingerprint, None)
+    bid = boot_id(paths)
+    trusted = v.get("boot_id") == bid and v.get("ok")  # this boot passed its post-resume check
+    if not force and isinstance(old, dict) and old.get("boot_id") != bid and not trusted:
+        return old  # a boot nobody verified keeps the last trusted fingerprint
     fp = {**snapshot(paths), "taken": now, "boot_id": boot_id(paths)}
     write_json(paths.fingerprint, fp)
     os.chmod(paths.fingerprint, 0o644)
@@ -487,8 +496,10 @@ def record_verify(paths: Paths, now: float, fails: list[str]) -> None:
     write_json(paths.verified, {"boot_id": boot_id(paths), "ok": not fails, "at": now, "failures": fails})
 
 
-def verify(paths: Paths, gpu=gpu_identity, vk=vulkan_api) -> list[str]:
-    """What differs from the pinned identity and the fingerprint taken before the pause."""
+def verify(paths: Paths, gpu=gpu_identity, vk=vulkan_api, notes: list | None = None) -> list[str]:
+    """What differs from the pinned identity and the fingerprint taken before the pause. Checkouts, lock
+    files and dependency installs come and go with sessions' work: one missing is a note, not a failure."""
+    notes = [] if notes is None else notes
     fails = []
     expect = load_json(paths.expect, {})
     ident = gpu()
@@ -508,7 +519,7 @@ def verify(paths: Paths, gpu=gpu_identity, vk=vulkan_api) -> list[str]:
     for k in ("c1", "locks", "deps"):
         missing = sorted(set(fp.get(k, [])) - set(now[k]))
         if missing:
-            fails.append(f"{k}: missing {', '.join(missing[:8])}{' ...' if len(missing) > 8 else ''}")
+            notes.append(f"{k}: missing {', '.join(missing[:8])}{' ...' if len(missing) > 8 else ''}")
     lost = sorted(set(fp.get("blobs", [])) - set(now["blobs"]))
     if lost:
         fails.append(f"blob store: {len(lost)} blob(s) missing")
@@ -570,8 +581,17 @@ def _tick(paths: Paths, now: float, *, seen: list, fence=None, gpu=gpu_busy, sle
         for k in ("pause_requested_at", "settle_s"):
             clock.pop(k, None)
         clock["last_activity"] = now
+        clock["resumed_gap"] = True
     clock["last_tick"] = now
     sweep_holds(paths, now)
+    if not clock.get("pause_requested_at") and paths.pausing.exists():
+        # A tick was cut off after calling the pause and before recording it: the call may yet take effect.
+        age = now - paths.pausing.stat().st_mtime
+        if 0 <= age < FENCE_MAX_S and not clock.get("resumed_gap"):
+            clock["pause_requested_at"] = paths.pausing.stat().st_mtime
+            clock["settle_s"] = UNKNOWN_SETTLE_S
+            event(paths, now, "found a pause call in flight from an interrupted tick; the fence stays")
+    clock.pop("resumed_gap", None)
     if not clock.get("pause_requested_at"):
         fence.open()  # nothing is in flight: no fence may stand
         paths.pausing.unlink(missing_ok=True)
@@ -621,21 +641,29 @@ def _tick(paths: Paths, now: float, *, seen: list, fence=None, gpu=gpu_busy, sle
     # Pause, harmlessly against a racing caller.
     try:
         fence.close(idle)
+    except FileExistsError as e:
+        write_json(paths.clock, clock)
+        return f"not pausing: {e}"
     except OSError as e:
         fail(paths, clock, now, f"could not write the login fence: {e}")
         write_json(paths.clock, clock)
         return "pause failed"
+    # Logins under way when the fence went up may still land: wait for those (and only those) to finish.
+    early = {(p.pid, p.start) for p in preauth(procs_fn())}
     sleep(GRACE_S)
-    # Connections accepted before the rule went in may still be authenticating: wait for them to finish.
     waited = 0
     procs = procs_fn()
-    while preauth(procs) and waited < DRAIN_S:
+
+    def unfinished(ps):
+        return [p for p in preauth(ps) if (p.pid, p.start) in early]
+
+    while unfinished(procs) and waited < DRAIN_S:
         sleep(1)
         waited += 1
         procs = procs_fn()
     later = clock_fn()
     again = busy(paths, later, clock, procs=procs, gpu=gpu)
-    pending = len(preauth(procs))
+    pending = len(unfinished(procs))
     why = "; ".join(again + ([f"{pending} ssh handshake(s) still unfinished"] if pending else []))
     seen.extend(again)
     if why:
@@ -791,10 +819,11 @@ def main(argv: list[str]) -> int:
         s = status(paths, now)
         print(json.dumps(s, indent=1) if a.json else "\n".join(f"{k}: {v}" for k, v in s.items()))
     elif a.cmd == "verify":
-        f = verify(paths)
+        notes: list[str] = []
+        f = verify(paths, notes=notes)
         if a.record:
             record_verify(paths, now, f)
-        print(json.dumps({"ok": not f, "failures": f}) if a.json else ("\n".join(f) or "ok"))
+        print(json.dumps({"ok": not f, "failures": f, "notes": notes}) if a.json else ("\n".join(f + notes) or "ok"))
         return 1 if f else 0
     elif a.cmd == "hold":
         if a.hcmd == "add":

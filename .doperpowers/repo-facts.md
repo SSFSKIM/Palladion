@@ -148,9 +148,10 @@ requirements and never relaxes a plan.
 - The L4 is rented by the hour, so it pauses itself when nothing of ours needs it and comes back
   when something does. `ssh palladion-l4` (so `tools/on l4`, the gate and its artifact fetches)
   finds it running, or waits while it resumes: a delay of minutes, never a failure the pause caused.
-  A resumed machine is checked before anyone reaches it (GPU, driver and Vulkan versions, the disk,
-  the checkouts, the dependency install, the blob store, the compiler cache). One that differs is
-  refused with the difference named, until `tools/l4 accept --reason R` takes it as the new baseline.
+  A resumed machine is checked before anyone reaches it. A different GPU, driver, Vulkan version or
+  disk, or a lost blob or compiler cache, is refused with the difference named, until
+  `tools/l4 accept --reason R` takes it as the new baseline. Checkouts and dependency installs come and
+  go with sessions' work: one missing since the pause is logged, not refused.
 - "In use" is decided on the machine by its idle agent (`tools/l4agent/l4agent.py`). It counts:
   - a logged-in ssh session;
   - the measurement lock (`~/locks/measure`) while held;
