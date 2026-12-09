@@ -290,10 +290,10 @@ def _refusing(*items):
 
 
 def test_an_owner_refuses_a_members_read_before_the_member_is_measured() -> None:
-    from palladion.mobject import measure_provider, set_measure_provider
+    from palladion.mobject import current_measure_provider, set_measure_provider
     from palladion.tex import MathTex
 
-    previous = measure_provider()
+    previous = current_measure_provider()
     set_measure_provider(None)
     try:
         eq, p = MathTex("a+b"), tri("p")
