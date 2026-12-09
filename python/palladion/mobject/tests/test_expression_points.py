@@ -304,10 +304,14 @@ def test_a_captured_read_in_a_paths_points_is_refused_naming_live_reads() -> Non
 # -- end to end ------------------------------------------------------------------------------
 
 def test_a_circle_of_a_tweened_trackers_radius_builds_and_evaluates(pld_ir) -> None:
+    # The reference at radius r is the tracked circle's own points evaluated in Python
+    # at r (constant leaves): the evaluator draws what the SDK's expressions mean.
     def make(r) -> TL.Scene:
         s = TL.Scene(fps=30)
         t = ValueTracker(1.0, key="t")
-        c = circle(t.value if r is None else r, key="c")
+        c = circle(t.value, key=None if r is not None else "c")
+        if r is not None:
+            c = VMobject(expression_points=True, key="c")._set_points(at(c.points, radius(r)))
         s.add(t, c)
         s.timeline = TL.Sequential(TL.Wait(0.2), t.animate(run_time=1).set_value(2.0), TL.Wait(0.2))
         return s
