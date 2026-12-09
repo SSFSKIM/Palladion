@@ -445,7 +445,9 @@ def test_fade_in_of_a_parent_and_its_selected_child_fades_the_subtree_once() -> 
 
     p = VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0)])
     w = InWorld(p)
-    changed = [(c.node, c.prop) for c in FadeIn(w, p).changes()]
+    fade = FadeIn(w, p)
+    fade._prepare()  # the hand-over's set-up, which a V5 animation's changes are written from
+    changed = [(c.node, c.prop) for c in fade.changes()]
     assert changed == [(w.node, "opacity")]  # the child's opacity is its parent's times its own
 
 
