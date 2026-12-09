@@ -4,7 +4,7 @@
 // A generated set: static steps under moving ancestors, live and captured reads,
 // constant expressions, runtime inputs with two input sets, ProgressClips reading
 // their progress and their elapsed time, 3D content and an in-world card, layout
-// poses; every frame of each, at 1, 2 and 8 shutter steps.
+// poses and travels; every frame of each, at 1, 2 and 8 shutter steps.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -131,6 +131,41 @@ TEST(StaticPath, StaticStepsUnderMovingAncestors) {
   auto built = build(s);
   ASSERT_TRUE(built);
   same_as_reference("moving-ancestors", *built);
+}
+
+TEST(StaticPath, AnAncestorsVaryingStrokeScaleMovesAStillStroke) {
+  // The camera content's zoom (C3 AD4): a group's stroke scale tweens and springs
+  // while the strokes under it hold every value of their own; a stroke scale of
+  // their own, still, and an opacity tween beside them.
+  Package s;
+  Spans span{s, {}};
+  const auto zoom = s.group();
+  s.tween(zoom, P::StrokeScale, span(4, 20), constant({1}), constant({3}));
+  s.spring(zoom, P::StrokeScale, span(26, 10), constant({0.5}), 120, 8);
+  const auto inner = s.group(zoom);
+  s.base(inner, P::StrokeScale, constant({0.7}));
+  for (int k = 0; k < 3; ++k) {
+    const auto p = s.path(inner, unit_square());
+    s.base(p, P::Translation, constant({double(k), 0, 0}));
+    s.base(p, P::StrokeWidth, constant({0.05}));
+  }
+  const auto fading = s.path(zoom, unit_square());
+  s.tween(fading, P::Opacity, span(10, 6), constant({1}), constant({0.25}));
+  s.path(0, unit_square());  // beside the zoom: never moves
+  span.finish(40);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  same_as_reference("stroke-scale", *built);
+  // The strokes follow the scale within a frame: its steps differ in width alone.
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const auto bytes = snapshot_of(*e, 10, 8);
+  const auto* steps = root(bytes).overlay()->steps();
+  ASSERT_EQ(steps->size(), 8u);
+  const float first = steps->Get(0)->draws()->Get(0)->stroke()->width();
+  const float last = steps->Get(7)->draws()->Get(0)->stroke()->width();
+  EXPECT_LT(first, last);
+  EXPECT_GT(first, float(0.05 * 0.7));
 }
 
 TEST(StaticPath, LiveReadsOfMovingAndStillNodes) {
@@ -383,6 +418,88 @@ TEST(StaticPath, LayoutPosesChangeAtFrames) {
   });
   ASSERT_TRUE(built);
   same_as_reference("layout", *built);
+}
+
+TEST(StaticPath, TravelsMoveTheirNodesOverTheirFrames) {
+  // A square under a plain group travels at rate p^2 over frames 2 to 10, is taken over
+  // at 6 by a linear travel to the scene's last frame; a child rides on it; one node
+  // reads its world x, another its anchor box. A still sibling holds throughout.
+  Package s;
+  const auto g = s.group();
+  const auto sq = s.path(g, unit_square());
+  const auto child = s.path(sq, unit_square());
+  s.base(child, P::Translation, constant({0, 1.5, 0}));
+  const auto still = s.path(g, unit_square());
+  s.base(still, P::Translation, constant({0, -2, 0}));
+  const auto reader = s.path(0, unit_square());
+  s.base(reader, P::Translation, expr({read(s, sq, C::World, 12).id, s.b.constant(1).id, s.b.constant(0).id}));
+  const auto boxer = s.path(0, unit_square());
+  s.base(boxer, P::Translation, expr({read(s, child, C::AnchorBox, 3).id, s.b.constant(-1).id, s.b.constant(0).id}));
+  const E p = s.b.param(0);
+  const std::uint32_t squared = (p * p).id;
+  s.t().root = s.frames(14);
+  auto built = build(s, [&](ir::PackageBuild& pb) {
+    auto& baked = *pb.object().baked;
+    const std::pair<std::int64_t, double> boxes[] = {{0, 0.0}, {10, 2.0}, {14, 3.0}};
+    for (const auto& [f, x] : boxes) {
+      auto box = std::make_unique<S::LayoutBoxT>();
+      box->node = sq;
+      box->frame = f;
+      box->origin = std::make_unique<S::Vec2>(x, 0);
+      box->min = std::make_unique<S::Vec2>(x - 1, -1);
+      box->max = std::make_unique<S::Vec2>(x + 1, 1);
+      baked.layout.push_back(std::move(box));
+    }
+    auto travel = [&](std::int64_t start, std::int64_t end, std::int64_t until, double from, double to,
+                      std::uint32_t rate) {
+      auto row = std::make_unique<S::LayoutTravelT>();
+      row->node = sq;
+      row->start = start;
+      row->end = end;
+      row->until = until;
+      row->from = std::make_unique<S::Vec2>(from, 0);
+      row->to = std::make_unique<S::Vec2>(to, 0.5);
+      row->rate = rate;
+      baked.layout_travel.push_back(std::move(row));
+    };
+    travel(2, 10, 6, 0, 2, squared);
+    travel(6, 14, 14, 0.5, 3, kNone);
+  });
+  ASSERT_TRUE(built);
+  same_as_reference("travel", *built);
+}
+
+TEST(StaticPath, AStepAtATravelsStartAndTheTravelFromIt) {
+  // A box at frame 4 and a travel from its origin over frames 4 to 9; a reader of
+  // the square's world x.
+  Package s;
+  const auto sq = s.path(s.group(), unit_square());
+  const auto reader = s.path(0, unit_square());
+  s.base(reader, P::Translation, expr({read(s, sq, C::World, 12).id, s.b.constant(1).id, s.b.constant(0).id}));
+  s.t().root = s.frames(12);
+  auto built = build(s, [&](ir::PackageBuild& pb) {
+    auto& baked = *pb.object().baked;
+    const std::pair<std::int64_t, double> boxes[] = {{0, 0.0}, {4, 1.0}, {9, 2.5}};
+    for (const auto& [f, x] : boxes) {
+      auto box = std::make_unique<S::LayoutBoxT>();
+      box->node = sq;
+      box->frame = f;
+      box->origin = std::make_unique<S::Vec2>(x, 0);
+      box->min = std::make_unique<S::Vec2>(x - 1, -1);
+      box->max = std::make_unique<S::Vec2>(x + 1, 1);
+      baked.layout.push_back(std::move(box));
+    }
+    auto row = std::make_unique<S::LayoutTravelT>();
+    row->node = sq;
+    row->start = 4;
+    row->end = 9;
+    row->until = 9;
+    row->from = std::make_unique<S::Vec2>(1.0, 0);
+    row->to = std::make_unique<S::Vec2>(2.5, 0);
+    baked.layout_travel.push_back(std::move(row));
+  });
+  ASSERT_TRUE(built);
+  same_as_reference("step at a travel's start", *built);
 }
 
 /// A still filled square whose red channel is `red`, frame 3 at 8 shutter steps: the
