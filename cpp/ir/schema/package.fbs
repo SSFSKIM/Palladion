@@ -744,17 +744,17 @@ table TypesetResult {
 /// container's own `grow`, `shrink` or `basis`. An Equation is never set again. A Text
 /// laid out at its scale wraps at the width of its box in its own em. Its box is its
 /// stated size, the area or line a stretch gives it, or its main size in a row (never
-/// narrower than its longest word), else its longest line; a word wider than a stated
-/// or stretched width overflows it to the right. Its lines are at the box's top-left
-/// corner; `origin` is the left end of its first baseline. Its result is the text set
-/// alone at that width, where the width is positive, up to single-precision rounding
-/// of each length and outline coordinate; the two are not bit-identical. At a width of
-/// 0 the text breaks at every opportunity. A Text under any other linear part wraps
-/// only at its own stated `width`, along its own x axis before its transform, and a
-/// `height` beside that width is refused. Its box is the box of that setting's
-/// transformed extent, which `grow`, `shrink` and `basis` resize without changing its
-/// lines. A text has one setting in a scene: a build whose key poses would set it on
-/// different lines is refused.
+/// narrower than the smaller of its longest word and its stated `width`), else its
+/// longest line; a word wider than its box overflows it to the right. Its lines are at
+/// the box's top-left corner; `origin` is the left end of its first baseline. Its
+/// result is the text set alone at that width, where the width is positive, up to
+/// single-precision rounding of each length and outline coordinate; the two are not
+/// bit-identical. At a width of 0 the text breaks at every opportunity. A Text under
+/// any other linear part wraps only at its own stated `width`, along its own x axis
+/// before its transform, and a `height` beside that width is refused. Its box is the
+/// box of that setting's transformed extent, which `grow`, `shrink` and `basis` resize
+/// without changing its lines. A text has one setting in a scene: a build whose key
+/// poses would set it on different lines is refused.
 ///
 /// The box in force at a time is the node's box with the greatest `frame` at or
 /// before the time's frame; before its first key pose the first applies, so
