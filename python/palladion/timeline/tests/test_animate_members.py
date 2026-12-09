@@ -22,6 +22,7 @@ from palladion.mobject.typeset import using_measure_provider
 from palladion.rate import linear
 from palladion.tex import MathTex, TexGlyph
 from palladion.theme import constants as C
+from palladion.theme.colors import RED
 
 from .test_animate import LayoutStub, Played, square
 
@@ -94,9 +95,12 @@ class Run:
             out = out @ L
         return out
 
-    def points(self, h, frame, left=False) -> np.ndarray:
+    def points(self, h, frame, left=False, anchors=False) -> np.ndarray:
         W = self.world(h.node, frame, left)
-        return self.local[id(h)] @ W[:3, :3].T + W[:3, 3]
+        local = self.local[id(h)]
+        if anchors and "_pts" in h.__dict__:  # a path's anchors: each cubic's ends (Manim's `get_anchors`)
+            local = np.concatenate([local[0::4], local[3::4]])
+        return local @ W[:3, :3].T + W[:3, 3]
 
     def _reads(self, frame, node, channel, prop, comp, captured, left=False):
         n = self.pl.order[node]
@@ -105,8 +109,8 @@ class Run:
         if channel == fb.ReadChannel.World:
             return self.world(n, frame, left)[comp % 4, comp // 4]
         assert channel in (fb.ReadChannel.AnchorBox, fb.ReadChannel.PointsBox)
-        p = np.concatenate([self.points(h, frame, left) for m, h in self.handles.items()
-                            if _under(m, n) and self.local[id(h)] is not None])
+        p = np.concatenate([self.points(h, frame, left, anchors=channel == fb.ReadChannel.AnchorBox)
+                            for m, h in self.handles.items() if _under(m, n) and self.local[id(h)] is not None])
         return (p.min(axis=0) if comp < 3 else p.max(axis=0))[comp % 3]
 
 
@@ -407,6 +411,60 @@ def test_a_members_edit_beside_a_clip_that_keeps_its_owner_uncollapsed_compiles(
     s.timeline = TL.Parallel(box.animate(run_time=2, rate_func=linear).scale(by),
                              TL.Sequential(TL.Wait(1), a.animate(rate_func=linear).shift(C.RIGHT)))
     s.to_wire()
+
+
+# -- an owner's box is Manim's VGroup's: its members' anchors ----------------------------------------
+def _curved():
+    from palladion.geometry import Arc, Square
+
+    return Arc(radius=1, start_angle=0.25, angle=2.5), Square(0.5).shift((1, -1, 0))
+
+
+def test_an_owners_box_with_a_curved_member_is_its_members_anchors() -> None:
+    # Manim's VGroup of these (pinned 0.20.1) centres at (0.16285, -0.12625); every control
+    # point (Manim's Group) gives -0.12256
+    box, group = Box(*_curved()), M.VGroup(*_curved())
+    np.testing.assert_allclose(box.get_center(), group.get_center(), atol=1e-12)
+    np.testing.assert_allclose(box.get_center()[:2], [0.16285, -0.12625], atol=1e-5)
+    np.testing.assert_allclose(box.get_corner(C.UL), group.get_corner(C.UL), atol=1e-12)
+    box.scale(2).rotate(0.4)
+    group.scale(2).rotate(0.4)
+    for m, g in zip(box.submobjects, group.submobjects, strict=True):
+        np.testing.assert_allclose(m.get_all_points(), g.get_all_points(), atol=1e-12)
+
+
+def test_an_owners_animated_scale_with_a_curved_member_ends_on_manims_points() -> None:
+    arc, sq = _curved()
+    box = Box(arc, sq)
+    want = M.VGroup(*_curved()).scale(2).rotate(0.4)
+    r = run([box], [box, arc, sq], box.animate(rate_func=linear).scale(2).rotate(0.4))
+    for h, g in zip((arc, sq), want.submobjects, strict=True):
+        np.testing.assert_allclose(r.points(h, 30), g.get_all_points(), atol=1e-9)
+
+
+def test_the_engine_scales_an_owner_with_a_curved_member_about_manims_centre(pld_ir) -> None:
+    from .test_animate import _affine, _draws
+
+    arc, sq = _curved()
+    for h in (arc, sq):
+        h.set_stroke(width=0).set_fill(RED, opacity=1.0)
+    box = Box(arc, sq)
+    start = [h.get_all_points() for h in (arc, sq)]
+    want = [g.get_all_points() for g in M.VGroup(*_curved()).scale(2).rotate(0.4).submobjects]
+    s = _scene(box)
+    s.timeline = box.animate(rate_func=linear, key="own").scale(2).rotate(0.4)
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    local = [h._pts for h in (arc, sq)]
+
+    def engine(frame):
+        return [(np.c_[pts[:, :2], np.ones(len(pts))] @ _affine(d).T)[:, :2]
+                for pts, d in zip(local, _draws(pld_ir, frame), strict=True)]
+
+    S0 = np.concatenate([x[:, :2] for x in start])
+    V, *_ = np.linalg.lstsq(np.c_[S0, np.ones(len(S0))], np.concatenate(engine(0)), rcond=None)
+    W = np.concatenate([x[:, :2] for x in want])
+    np.testing.assert_allclose(np.concatenate(engine(30)), np.c_[W, np.ones(len(W))] @ V, atol=2e-4)
 
 
 def test_a_layout_items_scale_stays_refused() -> None:
