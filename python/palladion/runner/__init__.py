@@ -19,10 +19,37 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
     <stem>.sheet.png   the contact sheet (--sheet), with <stem>.sheet.png.json naming its frames
     frames/            raw frames (--render): <frame>.rgba, and frames.json with their keys
     report.json        each job's result, diagnostics, timings, and the client's report lines
+    requests.json      the request manifest, when the scene has something a project scopes
 
-Exit status: 0 done; 1 the build or a job reported an error; 2 a usage error; 3 the daemon
-could not be reached or lost the job (its message names the socket, the build id and what
-recovers it).
+The project and the two builds (FD3, as C6 drives them; C6-D6). A scene that has a request, a
+file reference or a lock directory (`<stem>.lock/` beside the script) belongs to the project
+`palladion_materializer.formats.find_project(script)` names, from the nearest `palladion.json`
+and from nowhere else; the lock directory's `lock.json` is checked against it, and a scene that
+reads its narrations from any other lock directory is refused (`PROJECT_MISMATCH`). Such a run
+first writes `requests.json` through `formats.write_manifest`, listing exactly this script's
+requests, before anything else can fail (a lock directory with no request left gets `requests:
+[]`); whether the second build's set drifted from the first's is the materialization driver's
+check, over the two manifests. A scene with none of these needs no project, writes no manifest,
+and removes one an earlier run left, since the materializer spends from that file. A
+`--blob-root` that would bind a narration differently from the store the scene bound against is
+refused after the manifest with status 2: the script has already used those bindings, so the
+store is selected in the script (`scene.blob_store`) or with `PALLADION_BLOB_ROOT`. When the
+lock directory does not bind a speech request, the run stops after the manifest, names the
+unbound requests and exits 4; materializing the manifest and running again builds with the
+bound words, of which only `trust: cue` ones place anything (the narration vocabulary's rule).
+The SDK has no file reference yet: when it gains one, it joins `_scoped`.
+
+While the scene is handed over, typeset handles measure themselves through the daemon's
+`measure` job on this run's client (`measure.DaemonMeasure`), unless the script set a measure
+provider of its own. A script that reads or places a `MathTex` or `Text` before it calls
+`palladion.run` needs a provider before then.
+
+Exit status: 0 done; 1 the build or a job reported an error, or the script raised a diagnostic
+while the scene was handed over (report.json's `diagnostic`); 2 a usage error (a `--blob-root`
+that rebinds speech among them), or a project the run cannot decide (`PROJECT_NOT_FOUND`,
+`PROJECT_MISMATCH`, `LOCK_INVALID`, or a manifest C6's formats refuse); 3 the daemon could not
+be reached or lost the job (its message names the socket, the build id and what recovers it); 4
+speech the lock directory does not bind (materialize `requests.json`, then run again).
 """
 
 from __future__ import annotations
@@ -41,13 +68,15 @@ import flatbuffers
 
 from palladion.client import Client, DaemonError, JobFailed, Roots
 from palladion.client.verify import VerifyError, parse_schema, verify
+from palladion.ir.diagnostics import DiagnosticError
 
 from . import jobs_fb as J
+from .measure import DaemonMeasure
 
 SCHEMA = Path(__file__).resolve().parents[3] / "cpp" / "daemon" / "jobs" / "schema" / "jobs.fbs"
-EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_DAEMON = 0, 1, 2, 3
+EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_DAEMON, EXIT_UNBOUND = 0, 1, 2, 3, 4
 
-__all__ = ["run", "Runner", "main_flags", "EXIT_OK", "EXIT_ERROR", "EXIT_USAGE", "EXIT_DAEMON"]
+__all__ = ["run", "Runner", "main_flags", "EXIT_OK", "EXIT_ERROR", "EXIT_USAGE", "EXIT_DAEMON", "EXIT_UNBOUND"]
 
 
 def _schema_id() -> str:
@@ -75,7 +104,8 @@ def main_flags(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--out", default=None, help="output directory (default <stem>.out beside the script)")
     p.add_argument("--no-cache", action="store_true", help="read and write no frame cache")
     p.add_argument("--blob-root", default=None,
-                   help="the blob store the build checks the package's blobs in (default: the "
+                   help="the blob store the build checks the package's blobs in; it may not bind the "
+                        "scene's speech differently from the store the scene used (default: the "
                         "scene's blob_store when it sets one, else C6's rule: $PALLADION_BLOB_ROOT, "
                         "else $PALLADION_HOME/blobs)")
     flags = p.parse_args(argv)
@@ -122,6 +152,50 @@ def _write_atomic(path: Path, text: str) -> None:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+def _lock_dirs(scene, script: Path) -> list[Path]:
+    """The scene's lock directory by C6's rule (`<stem>.lock/` beside the script), and the one
+    the scene reads its narrations from when it names another."""
+    dirs = [script.with_name(script.stem + ".lock")]
+    own = getattr(scene, "lock_dir", None)
+    if own is not None and Path(own).resolve() != dirs[0]:
+        dirs.append(Path(own).resolve())
+    return dirs
+
+
+def _scoped(scene, script: Path) -> bool:
+    """Whether the scene has something a project scopes (C6-D6): a request or a lock directory.
+    The SDK has no file reference yet; when it gains one, it is read here."""
+    return bool(getattr(scene, "speech_requests", ())) or any(os.path.lexists(d) for d in _lock_dirs(scene, script))
+
+
+def write_requests(scene, script: Path, path: Path) -> dict | None:
+    """The request manifest of a scene a project scopes, written through C6's formats at
+    `path`; for a scene with nothing scoped, no manifest. Returns the document written, or
+    None. MaterializerError when the project cannot be decided or the formats refuse the
+    document. Either way a manifest an earlier run left at `path` is gone first: the
+    materializer spends from that file, so it is only ever this run's."""
+    path.unlink(missing_ok=True)
+    if not _scoped(scene, script):
+        return None
+    from palladion_materializer.codes import PROJECT_MISMATCH, MaterializerError
+    from palladion_materializer.formats import find_project, write_manifest
+    from palladion_materializer.formats.manifest import FORMAT
+
+    own = script.with_name(script.stem + ".lock")
+    read = getattr(scene, "lock_dir", None)
+    if getattr(scene, "narrations", ()) and read is not None and os.path.realpath(read) != os.path.realpath(own):
+        # find_project checks only `own`, and the materializer writes only there: entries read
+        # from anywhere else were never checked against this project and scene.
+        raise MaterializerError(PROJECT_MISMATCH, f"the scene reads its narrations from {read}, not from {own}, the "
+                                f"lock directory of {script.name}; its entries are not this scene's. Leave "
+                                "scene.lock_dir at its default", str(read))
+    project = find_project(script)  # PROJECT_NOT_FOUND, PROJECT_MISMATCH, LOCK_INVALID
+    doc = {"format": FORMAT, "project": project.id, "scene": script.stem,
+           "requests": list(getattr(scene, "speech_requests", ()))}
+    write_manifest(path, doc)  # validates first: MANIFEST_INVALID
+    return doc
 
 
 def _diagnostic_line(d: dict) -> str:
@@ -290,6 +364,87 @@ class Runner:
         _write_atomic(self.out / "report.json", json.dumps(self.report, indent=2) + "\n")
 
 
+class _Never(Exception):
+    """Matches nothing: what a handler of C6's errors catches while C6 is not imported."""
+
+
+def _materializer_error() -> type[Exception]:
+    """C6's error class once something has imported it (only then can it be raised); the run
+    never imports the materializer for a scene that requests nothing."""
+    codes = sys.modules.get("palladion_materializer.codes")
+    return codes.MaterializerError if codes is not None else _Never
+
+
+class _Stop(Exception):
+    def __init__(self, status: int):
+        super().__init__(status)
+        self.status = status
+
+
+def _rebound(scene, store) -> list[str]:
+    """Ids of the narrations whose bound status against `store` differs from the one the scene
+    took at construction (C6-D7: bound includes the audio being in the store that is read).
+    Reads the lock directory and the store; changes nothing."""
+    from palladion_materializer.formats import LockDirectory, binding_status
+
+    lock = getattr(scene, "lock_dir", None)
+    out = []
+    for n in scene.narrations:
+        entry = LockDirectory(lock).read_asset(n.asset_id) if lock is not None and os.path.isdir(lock) else None
+        if binding_status(n.request, entry, store).bound != n.bound:
+            out.append(n.asset_id)
+    return out
+
+
+def _requests(runner: Runner, scene, script: Path, out: Path, blob_root: str | None) -> bool:
+    """Writes the request manifest (or removes a stale one) and reports it. With `blob_root`
+    (a `--blob-root` other than the store the scene bound its narrations against), stops with
+    the usage status when that store would bind a narration differently. False when the lock
+    directory does not bind every speech request, which is reported."""
+    doc = write_requests(scene, script, out / "requests.json")
+    if doc is not None:
+        runner.report["requests"] = {"file": "requests.json", "project": doc["project"],
+                                     "ids": [r["id"] for r in doc["requests"]]}
+    if blob_root is not None:
+        from palladion_materializer.blobstore.local import BlobStore
+        changed = _rebound(scene, BlobStore(blob_root))
+        if changed:
+            message = (f"--blob-root {blob_root} would change which narrations are bound ({', '.join(changed)}) "
+                       "after the script has already used them; select the store in the script "
+                       "(scene.blob_store) or with PALLADION_BLOB_ROOT")
+            print(f"palladion: {message}", file=sys.stderr)
+            runner.report["blob_root_error"] = {"message": message, "ids": changed}
+            raise _Stop(EXIT_USAGE)
+    unbound = list(getattr(scene, "unbound", ()))
+    if not unbound:
+        return True
+    why = "; ".join(f"{n.asset_id} ({n.status.status}{': ' + n.status.reason if n.status.reason else ''})"
+                    for n in getattr(scene, "narrations", ()) if n.asset_id in unbound)
+    print(f"palladion: speech not bound by its lock directory: {why or ', '.join(unbound)}. Materialize "
+          f"{out / 'requests.json'}, then run again", file=sys.stderr)
+    runner.report["unbound"] = unbound
+    return False
+
+
+def _measure_failed(runner: Runner, e: Exception) -> int:
+    """The status of a typeset node's measurement refused at the hand-over: C3 wraps the
+    provider's error in one that names the node's line and source (kept as the message), and
+    the wrapped error decides the status, as `run`'s own handlers decide it."""
+    cause, text = e.__cause__, str(e)
+    print(f"palladion: {text}", file=sys.stderr)
+    if isinstance(cause, DiagnosticError):
+        runner.report["diagnostic"] = {"code": cause.code, "message": text, "file": cause.file, "line": cause.line}
+        return EXIT_ERROR
+    if isinstance(cause, JobFailed):  # the daemon answered: the job's error
+        runner.report["job_error"] = text
+        return EXIT_ERROR
+    if isinstance(cause, (DaemonError, VerifyError)):
+        runner.report["daemon_error"] = text
+        return EXIT_DAEMON
+    runner.report["measure_error"] = text  # the script's own provider, or a box it gave
+    return EXIT_ERROR
+
+
 def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | None = None) -> int:
     """Builds `scene` through the daemon and makes the artifacts the command line asks for;
     exits the process with the run's status (returns it when `argv` is given, for tests)."""
@@ -305,18 +460,28 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     core = getattr(scene, "core", scene)  # the vocabulary's scene holds the core one
     # The store the build checks blobs in: --blob-root, else the one the scene selected (the
     # timeline scene's `blob_store`, read unforced so an unset one imports nothing), the store
-    # its narrations' bindings were read from; else C6's default rule.
+    # its narrations' bindings were read from; else C6's default rule. A --blob-root other than
+    # the scene's store may not bind a narration differently from it (`_rebound`).
     store = getattr(scene, "_blob_store", None)
     blob_root = flags.blob_root if flags.blob_root is not None else (store.root if store is not None else None)
+    other_store = (flags.blob_root is not None and bool(getattr(scene, "narrations", ()))
+              and (store is None or Path(flags.blob_root).resolve() != Path(store.root).resolve()))
     runner = Runner(out=out, stem=stem, project=_project_root(script_path.parent), blob_root=blob_root,
-                    needs_blobs=bool(getattr(core, "_blobs", None)))
+                    needs_blobs=bool(core.blobs))
     runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size)})
     status = EXIT_OK
+    from palladion.mobject.typeset import TypesetMeasureError, current_measure_provider, set_measure_provider
+
+    provide = current_measure_provider() is None  # a provider the script set stays in place
     try:
+        out.mkdir(parents=True, exist_ok=True)
+        if not _requests(runner, scene, script_path, out, flags.blob_root if other_store else None):
+            raise _Stop(EXIT_UNBOUND)
+        if provide:
+            set_measure_provider(DaemonMeasure(runner.connect))
         t0 = time.perf_counter()
         wire = scene.to_wire()
         runner.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
-        out.mkdir(parents=True, exist_ok=True)
         package = out / f"{stem}.pldn"
         if not runner.build(wire, package):
             status = EXIT_ERROR
@@ -329,6 +494,18 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 status = EXIT_ERROR
             if want_render and not runner.render(package, out, flags.preset, size):
                 status = EXIT_ERROR
+    except _Stop as e:
+        status = e.status
+    except TypesetMeasureError as e:  # a measurement refused while the scene was handed over
+        status = _measure_failed(runner, e)
+    except _materializer_error() as e:  # C6 refused the project, the manifest or a lock entry
+        print(f"palladion: {e}", file=sys.stderr)
+        runner.report["requests_error"] = str(e)
+        status = EXIT_USAGE
+    except DiagnosticError as e:  # raised in the script's own terms while the scene was handed over
+        print(f"palladion: {e}", file=sys.stderr)
+        runner.report["diagnostic"] = {"code": e.code, "message": str(e), "file": e.file, "line": e.line}
+        status = EXIT_ERROR
     except JobFailed as e:  # the daemon answered: the job's error, not an unreachable daemon
         print(f"palladion: {e}", file=sys.stderr)
         runner.report["job_error"] = str(e)
@@ -341,6 +518,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         print(f"palladion: the daemon's reply does not verify: {e}", file=sys.stderr)
         status = EXIT_DAEMON
     finally:
+        if provide:
+            set_measure_provider(None)
         if runner.client is not None:
             runner.client.close()
     runner.report["status"] = status
