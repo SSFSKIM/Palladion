@@ -171,3 +171,39 @@ def test_a_fade_without_a_lag_fades_the_nodes_the_hand_over_found(cls) -> None:
     fade._prepare()
     g.add(b)
     assert [c.node for c in fade.changes() if c.prop == "opacity"] == [a.node]
+
+
+def test_an_override_of_scale_is_not_plain_whatever_factor_it_is_asked_with() -> None:
+    """The question is the class's `scale` (one of the kernel's own plain definitions),
+    not a sample call: an override that does more for some factors only (here at 0, the
+    factor a grower starts from) is refused, by every class that asks."""
+    from palladion import GrowFromCenter, Indicate
+
+    class Odd(Square):
+        def scale(self, scale_factor, **kwargs):
+            super().scale(scale_factor, **kwargs)
+            if scale_factor == 0:
+                self.set_stroke(width=8)
+            return self
+
+    for make in (GrowFromCenter, Indicate):
+        odd = Odd()
+        scene = Scene(fps=FPS)
+        scene.add(odd)
+        scene.timeline = Sequential(make(odd))
+        with pytest.raises(NotImplementedError, match="does more than scale its points"):
+            scene.to_wire()
+
+
+def test_the_kernels_answer_is_taken_where_the_base_has_it(monkeypatch) -> None:
+    """Once V3's `animate.scales_plainly` is on the base, its answer is the one asked."""
+    from palladion import Indicate
+    from palladion.mobject import animate
+
+    monkeypatch.setattr(animate, "scales_plainly", lambda handle: False, raising=False)
+    sq = Square()
+    scene = Scene(fps=FPS)
+    scene.add(sq)
+    scene.timeline = Sequential(Indicate(sq))
+    with pytest.raises(NotImplementedError, match="does more than scale its points"):
+        scene.to_wire()

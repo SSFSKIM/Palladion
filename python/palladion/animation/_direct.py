@@ -19,8 +19,6 @@ read: an expression taken when the animation starts) is set up at the hand-over
 
 from __future__ import annotations
 
-import numpy as np
-
 from palladion import expr as X
 from palladion.mobject.frame import add
 
@@ -205,38 +203,22 @@ def placed(handle, what: str, members=None, *, turns: bool = False, scales: bool
 
 def scales_plainly(handle) -> bool:
     """Whether `handle`'s own `scale` is the plain map `x -> p + k (x - p)` of its family's
-    points and nothing else: its `scale(k, about_point=p)`, recorded on a chain that is
-    discarded, edits each carrier by exactly that map, once, and records nothing more (no
-    paint or style, no value, no turn). A `scale` that also sets the stroke, or keeps tips
-    at their size (and reads the points to do it, which the chain refuses), is not.
+    points and nothing else, for every factor: the kernel's question
+    (`mobject.animate.scales_plainly`, from the line-ends patch V3 takes) where the base
+    has it. Until then the same answer from here, the same way: whether the `scale` the
+    handle's class resolves to is one of the kernel's own plain definitions (the two the
+    patch marks, `Placement.scale` and `VectorFamily.scale`). An override is not taken to
+    be one, whatever it does (an arrow's keeps its tips' size; an author's may do more for
+    some factors only)."""
+    from palladion.mobject import animate
 
-    The kernel's own question (`scales_plainly` of `mobject/animate.py`, in the line-ends
-    patch V3 takes) is the same; once it is on the base this is a call to it."""
-    k, about = 0.75, np.array([0.375, -0.25, 0.125])  # a factor and a point no default coincides with
-    chain = handle.animate
-    try:
-        chain.scale(k, about_point=about)
-    except NotImplementedError:  # the class's `scale` reads the points: it is more than the map
-        return False
-    vs = chain._views
-    carriers = {id(c) for c in vs.view(handle)._carriers()}
-    for v in vs.views.values():
-        real, ops = v._real, v._ops
-        style, real_style = v.__dict__.get("_style"), real.__dict__.get("_style")
-        if v._paint or v._values or v._drawn_whole or v._turned or (style is not None and (
-                style.keys() != real_style.keys() or any(style[key] is not real_style[key] for key in style))):
-            return False
-        if id(v) not in carriers:
-            if ops:
-                return False
-            continue
-        if len(ops) != 1 or ops[0][0] != "affine" or ops[0][3] is not None:
-            return False
-        L, at = np.asarray(ops[0][1]), np.asarray(ops[0][2])
-        if L.dtype == object or at.dtype == object or not (np.array_equal(L, k * np.identity(3))
-                                                           and np.array_equal(at, about)):
-            return False
-    return not vs.turning
+    kernel = getattr(animate, "scales_plainly", None)
+    if kernel is not None:
+        return kernel(handle)
+    from palladion.mobject.placement import Placement
+    from palladion.mobject.vector import VectorFamily
+
+    return getattr(type(handle), "scale", None) in (Placement.scale, VectorFamily.scale)
 
 
 def own_scale(handle, what: str, how: str, *, grows: bool = False) -> None:
