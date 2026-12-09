@@ -71,33 +71,39 @@
 // columns are no trigger: none of them can change the width a text is set at, and a package that
 // states none of the new members bakes as it always did, `baked.typeset` included. An Equation
 // never wraps and is always a box. Such a text is set again, and its result replaces the node's
-// one TypesetResult (typeset_call.h; the replaced result's resources stay in the package
-// unreferenced, since a build cannot remove one):
+// one TypesetResult (typeset_call.h; the replaced result's resources are referred to no more,
+// and PackageBuild::finish() drops them):
 // - Upright (its own positive uniform scale s): a typeset leaf of the layout's request, the
 //   typeset stage's request for it with PLD_TS_NODE_SCALE at font size times s times k (k the
 //   scales of the nested containers above it), set by the library at its solved content-box width
-//   inside the layout's own call. It is CSS's box: it wraps at the width it is given, a stretch
-//   (a grid's default) stretches it, and with no stretch its box is its longest line
-//   (fit-content). Its stated `width` and `height` are its box; it has no measured size. Its
-//   `LayoutBox` is the border box the layout gave it, `origin` the left end of its first baseline
-//   (the content's origin, at the box's top-left corner plus its height above that baseline) and
-//   `baseline` that origin's y, in its container's coordinates. Its content comes back in the
-//   tree's em, each length multiplied by the scale in single precision, and is written in its own
-//   frame units (em times font size, before s) by dividing out the scale as sent: against the
-//   text set alone at that width, each of width, height and depth is within 2^-24 of its own
-//   magnitude, and each outline coordinate (a x + c y + e of an item's transform) within 2^-24
-//   of the sum of its terms' magnitudes, not of the coordinate itself, which can cancel to zero.
-//   The scale is refused, naming the text, outside 2^-16 to 2^16 in single precision.
+//   inside the layout's own call. It is CSS's box. Where its width is given (its stated `width`, a
+//   stretch such as a grid's default, its main size in a row) it breaks at that width, and a word
+//   wider than its box overflows it to the right. In a row its main size is never narrower than
+//   the smaller of its longest word and its stated `width` (CSS's automatic minimum): one that
+//   states no width is never narrower than that word, one that does may flex below it. Where its
+//   box takes its content's width (no stated width and nothing stretching it: CSS's fit-content)
+//   the box is its longest line, which a word wider than the room widens past it. Its stated
+//   `width` and `height` are its box; it has no measured size. Its `LayoutBox` is the border box
+//   the layout gave it, `origin` the left end of its first baseline (the content's origin, at the
+//   box's top-left corner plus its height above that baseline) and `baseline` that origin's y, in
+//   its container's coordinates. Its content comes back in the tree's em, each length multiplied
+//   by the scale in single precision, and is written in its own frame units (em times font size,
+//   before s) by dividing out the scale as sent: against the text set alone at that width, each of
+//   width, height and depth is within 2^-24 of its own magnitude, and each outline coordinate (a x
+//   + c y + e of an item's transform) within 2^-24 of the sum of its terms' magnitudes, not of the
+//   coordinate itself, which can cancel to zero. The scale is refused, naming the text, outside
+//   2^-16 to 2^16 in single precision.
 // - Turned, stretched or mirrored: set again only where it states `width`, alone, at that width
 //   along its own axis (AD11: the width over its font size, in its own em, which neither its own
 //   scale nor a container's divides), exactly as the typeset stage sets a text, in one more
 //   counted call made only in a build that holds such a text (one batch for all of them, one
 //   request per value its width takes over the key poses, before the layout's request is
 //   composed). That setting's box through its linear part is its size in the layout, as for
-//   every turned text, with no baseline: its width is not its box, and its grow, shrink, basis
-//   and the containers' widths move its box and never its lines. A `height` beside that width is
-//   refused (the two lengths would lie in two frames), and so is a width of 0 (the library reads
-//   it as one line).
+//   every turned text, with no baseline: its width is not its box. Its `grow`, `shrink` and
+//   `basis` resize that box without changing its lines, and a stretch does not resize it (a box
+//   of definite size, as every sized box); a container's width only places it. A `height`
+//   beside that width is refused (the two lengths would lie in two frames), and so is a width of
+//   0 (the library reads it as one line).
 // - A node has one TypesetResult, so a text has one setting in a scene: where two key poses of its
 //   root set it on other lines (any difference in what its result would hold), it is refused,
 //   naming the text, the two frames, the width it is given at each, every swept input of its root
@@ -169,15 +175,6 @@
 //   decimals (more under a nested scale below 1), so one under that resolution is sent as zero.
 //   And what the library's own sums overflow: a solved box that is not finite is refused, naming
 //   the node and the frame, and nothing of the package's layout is written.
-// - Limits of the layout library, refused rather than baked wrong (marked LAYOUT-LIBRARY-LIMIT
-//   in the code, deleted when the library's fix is on trunk). A nested grid with no item in its
-//   flow that states tracks on an axis whose size it does not state (column tracks without a
-//   width, row tracks without a height): the library sizes a childless node as a leaf, which
-//   takes its width, height and padding but no tracks. And a flex container with a gap on its
-//   main axis (as sent, at a pose) and two or more items in the flow, one of which has a grow or
-//   shrink strictly between 0 and 1: the library takes the gap from the free space twice when a
-//   line's unfrozen factors sum below 1 (taffy 0.16.1, resolve_flexible_lengths), and which
-//   factors are unfrozen is known only in the solve.
 //
 // Coordinates: the request's em is one frame unit. A container's border box is centred on its
 // local origin; an item's box (`min`, `max`) and `origin` are in its container's local
@@ -324,7 +321,6 @@ struct Layout {
   std::vector<std::vector<std::uint32_t>> flow;  // a container's items in the flow, in its order
   std::vector<bool> nested;                      // a container in its parent's flow
   std::vector<bool> departed;                    // out of its parent's flow, and in it at an earlier pose
-  std::vector<bool> fractional;                  // LAYOUT-LIBRARY-LIMIT: a factor in (0, 1) in the flow
   std::vector<double> product;                   // the scale of a container's own coordinates in its tree
   std::vector<std::uint32_t> roots;              // containers no container's flow holds, node order
   std::vector<Member> member;
@@ -536,7 +532,6 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
     L.flow.resize(nc);
     L.nested.assign(nc, false);
     L.departed.assign(nc, false);
-    L.fractional.assign(nc, false);
     L.product.assign(nc, 1);
     L.member.resize(ni);
     L.width_pose.assign(ni, -1);
@@ -668,23 +663,6 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
         }
       }
     }
-    // LAYOUT-LIBRARY-LIMIT (deleted when the library's fix is on trunk). A limit of the pinned
-    // layout library (taffy 0.16.1, compute/flexbox.rs, resolve_flexible_lengths): where the flex
-    // factors of a line's unfrozen items sum to a positive value below 1, it takes the line's gaps
-    // from the free space a second time. Items freeze during the solve, so which factors are left
-    // unfrozen is not known before it; but that sum needs a factor strictly between 0 and 1. So a
-    // flex container with two or more items in the flow, one of which has a grow or a shrink
-    // strictly between 0 and 1, is refused at a pose where its gap as sent is not zero (below). This
-    // is wider than the fault (two halves that never freeze are laid out rightly), for a guard that
-    // lives until the library's fix.
-    for (std::size_t ci = 0; ci < nc; ++ci) {
-      if (L.containers[ci].grid || L.flow[ci].size() < 2) continue;
-      const auto below_one = [](double v) { return v > 0 && v < 1; };
-      for (const std::uint32_t i : L.flow[ci]) {
-        const Member& m = L.member[std::size_t(item_of[i])];
-        if (below_one(m.grow) || below_one(m.shrink)) L.fractional[ci] = true;
-      }
-    }
     return L;
   };
 
@@ -726,7 +704,9 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   // The package's expression graph, built here once for whatever the stage evaluates.
   std::optional<eval::Graph> graph_store;
   auto graph = [&]() -> const eval::Graph& {
-    if (!graph_store) graph_store = eval::from_schema(pkg.composition()->expr());
+    if (!graph_store)
+      graph_store = eval::package_graph(
+          pkg, {[&](std::uint32_t r) { return build.resource(r); }, std::uint32_t(build.resource_count())});
     return *graph_store;
   };
 
@@ -1231,48 +1211,17 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
     dr.push_back(std::move(e));
     return std::uint32_t(dr.size() - 1);
   };
-  // The items of container `node` under entry `me`, its own (sized by its items, where a library
-  // limit applies) or the box laid over a departed container's last one. `k`: the product of the
+  // The items of container `node` under entry `me`, its own or the box laid over a departed
+  // container's last one. `k`: the product of the
   // scales of the nested containers from the root down to this node's own coordinates, by which
   // every length of the request is multiplied there.
   auto items_under = [&](Draft& dr, const Layout& L, std::size_t p, std::uint32_t node, std::uint32_t me, double k,
-                         bool own_box, auto& self) -> void {
+                         auto& self) -> void {
     const std::size_t ci = std::size_t(container_of[node]);
     const Container& self_c = L.containers[ci];
     const std::int64_t frame = frames_at[p];
     const layout::Values at = [&](const Input& in) { return value(in, p); };
     const bool grid = self_c.grid;
-    // LAYOUT-LIBRARY-LIMIT (deleted when the library's fix is on trunk): the library's
-    // dispatch (rust/palladion_typeset/src/boxtree.rs, child_layout) lays a childless node
-    // out as a leaf, which takes its stated width, height and padding but no tracks, so a
-    // nested grid with no item in its flow reserves no room for the tracks of an axis whose
-    // size it does not state. Per axis: column tracks without a width, row tracks without a
-    // height. A count of columns or rows, or areas alone, are auto tracks, which an empty
-    // grid sizes to zero either way; a root grid has no box of its own.
-    if (own_box && grid && dr[me].parent != PLD_TS_NONE && L.flow[ci].empty()) {
-      const bool columns = self_c.column_tracks && self_c.column_tracks->size() && !self_c.width.present;
-      const bool rows = self_c.row_tracks && self_c.row_tracks->size() && !self_c.height.present;
-      if ((columns || rows) && faulted.emplace(node, "empty grid tracks").second) {
-        const std::string size = columns && rows ? "width and height" : columns ? "width" : "height";
-        at_node(d, pkg, node,
-                std::string("it states ") + (columns && rows ? "column and row" : columns ? "column" : "row") +
-                    " tracks without its " + size + " and has no item in its flow at frame " + std::to_string(frame) +
-                    ", and the layout library lays a nested grid with no item out as if it had no tracks (a "
-                    "limit of the library): state the grid's " + size + ", or keep an item in its flow");
-        ok = false;
-      }
-    }
-    if (L.fractional[ci] && std::strtod(layout::em(at(self_c.a) * k, k).c_str(), nullptr) != 0 &&
-        faulted.emplace(node, "fractional factors").second) {
-      at_node(d, pkg, node,
-              "one of its items has a grow or shrink factor above 0 and below 1, beside a gap at frame " +
-                  std::to_string(frame) +
-                  ", which the layout library can lay out wrongly (a limit of the library: it takes the gap "
-                  "from the free space twice when a line's unfrozen factors sum below 1): with a gap, write "
-                  "whole factors (0, or 1 and above), or set the gap to 0 and space the items by padding or a "
-                  "nested container");
-      ok = false;
-    }
     for (const std::uint32_t i : L.flow[ci]) {
       const Member& m = L.member[std::size_t(item_of[i])];
       if (container_of[i] >= 0) {
@@ -1287,7 +1236,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
         report(i, frame);
         const std::uint32_t child = entry(dr, L, i, me, std::move(css), ki, true);
         dr[child].core = std::move(core);
-        self(dr, L, p, i, child, ki, true, self);
+        self(dr, L, p, i, child, ki, self);
       } else if (setting[i] == layout::Setting::Leaf) {  // no measured size: the library's
         std::string css = layout::item_css(m, grid, std::nullopt, at, k, faults);
         report(i, frame);
@@ -1338,7 +1287,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       std::string css = layout::container_css(c, at, 1.0, faults);
       report(root, frames_at[p]);
       const std::uint32_t me = entry(dr, L, root, PLD_TS_NONE, std::move(css), 1.0, false);
-      items_under(dr, L, p, root, me, 1.0, true, items_under);
+      items_under(dr, L, p, root, me, 1.0, items_under);
       return;
     }
     [[maybe_unused]] const auto [at0, end0] = held(root);
@@ -1353,7 +1302,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
                       layout::container_css(c, at, k, faults);
     report(root, frames_at[p]);
     const std::uint32_t me = entry(dr, L, root, std::uint32_t(at0), std::move(css), k, false);
-    items_under(dr, L, p, root, me, k, false, items_under);
+    items_under(dr, L, p, root, me, k, items_under);
   };
   // Whether a departed container's subtree is the one the last tree that held it laid out.
   auto as_left = [&](const Layout& L, std::size_t p, std::uint32_t root) {
@@ -1366,7 +1315,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
     report(root, frames_at[p]);
     entry(sub, L, root, PLD_TS_NONE, css, dr0[at0].k, false);
     sub[0].core = std::move(css);  // its width and height were cleared when it departed
-    items_under(sub, L, p, root, 0, dr0[at0].k, false, items_under);
+    items_under(sub, L, p, root, 0, dr0[at0].k, items_under);
     return signature(sub, 0, sub.size(), true) == signature(dr0, at0, end0, true);
   };
   // The swept inputs a root's subtree reads (a text set alone at its stated width does not send it).

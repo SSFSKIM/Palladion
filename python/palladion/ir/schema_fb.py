@@ -85,6 +85,8 @@ class ExprOp(object):
     Loop = 37
     LoopResult = 38
     Read = 39
+    Mod = 40
+    Sampled = 41
 
 
 # Tuple is a Loop's type: several values that only LoopResult reads.
@@ -839,8 +841,18 @@ class ExprNode(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
         return o == 0
 
+    # ExprNode
+    def Resource(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def ExprNodeStart(builder):
-    builder.StartObject(8)
+    builder.StartObject(9)
 
 def ExprNodeAddOp(builder, op):
     builder.PrependUint16Slot(0, op, 0)
@@ -868,6 +880,9 @@ def ExprNodeAddArgs(builder, args):
 
 def ExprNodeStartArgsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def ExprNodeAddResource(builder, resource):
+    builder.PrependStructSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(resource), 0)
 
 def ExprNodeEnd(builder):
     return builder.EndObject()
@@ -1455,6 +1470,15 @@ def SampledCurveEnd(builder):
 # local units. Evaluated on the CPU per frame into the snapshot's inline path with
 # its verbs kept; realized once when no output varies with time. Runtime inputs are
 # allowed: nothing of it is baked.
+# A point that is not finite in float32 is no error (a pole is a legitimate frame):
+# each segment touching it is left out and drawing resumes at the next finite point.
+# A closed subpath that lost a segment is drawn open: its Close stays a line back to
+# its first point, so the run after its last gap continues through it into the run
+# that starts there. (A fill closes each run as it closes any open subpath.)
+# Where a subpath's first point is itself not finite, its Close is among the segments
+# left out and every run stays open; after that Close the pen is at the same point, so
+# a segment drawn next without a MoveTo is left out too, and the subpath it begins
+# starts there.
 class ExprPath(object):
     __slots__ = ['_tab']
 
@@ -4256,14 +4280,20 @@ def ProgressClipEnd(builder):
 
 
 # A pointwise map of the node's geometry over the clip (C3 AD8), on its Geometry
-# track: each control point becomes `map`'s two outputs, an expression of Param 0,
-# the clip's linear progress, and Params 1 and 2, the point's x and y captured at the
-# clip's start in the coordinates of the node's embedding (the scene's frame, or its
-# in-world plane), carried back through the node's transform into those coordinates
-# then. Captured reads are taken at the start; Time, runtime inputs and live reads
-# are the shutter step's. After the clip the geometry holds the map at progress 1.
-# `smooth_handles` recomputes handles by Manim's smoothing; otherwise every control
-# point maps as a point and the verbs are kept.
+# track: lines and quadratics are raised to cubics, then each anchor becomes `map`'s
+# two outputs, an expression of Param 0, the clip's linear progress, and Params 1 and
+# 2, the point's x and y captured at the clip's start in the coordinates of the node's
+# embedding (the scene's frame, or its in-world plane), carried back through the
+# node's transform into those coordinates then; each handle is carried as Manim's
+# apply_function carries it (a cubic's first handle with its start anchor, its second
+# with its end anchor: pulled to 0.01 of its distance from that anchor, mapped, and
+# pushed back by 100 from the mapped anchor). Subpaths and curve counts are kept.
+# Captured reads are taken at the start; Time, runtime inputs and live reads are the
+# shutter step's. After the clip the geometry holds the map at progress 1, with Time
+# at the clip's end and its live reads taken in the left limit of that instant (C3
+# AD7), as a Tween's end value is. `smooth_handles` then recomputes handles by Manim's
+# smoothing. Where the node's transform at the clip's start cannot be inverted, the
+# geometry is empty during the clip and after it.
 class WarpClip(object):
     __slots__ = ['_tab']
 
@@ -5730,16 +5760,18 @@ def TypesetResultEnd(builder):
 # of a container above it; or a container above it that a row sizes through that
 # container's own `grow`, `shrink` or `basis`. An Equation is never set again. A Text
 # laid out at its scale wraps at the width of its box in its own em. Its box is its
-# stated size, or the area or line a stretch gives it, else its longest line (a word
-# longer than the width overflows to the right), with its lines at the box's top-left
-# corner; `origin` is the left end of its first baseline. Its result is the text set
-# alone at that width up to single-precision rounding of each length and outline
-# coordinate; the two are not bit-identical. A Text under any other linear part
-# wraps only at its own stated `width`, along its own x axis before its transform,
-# and a `height` beside that width is refused. Its box is the box of that setting's
-# transformed extent, which `grow`, `shrink`, `basis` and a stretch resize without
-# changing its lines. A text has one setting in a scene: a build whose key poses
-# would set it on different lines is refused.
+# stated size, the area or line a stretch gives it, or its main size in a row (never
+# narrower than the smaller of its longest word and its stated `width`), else its
+# longest line; a word wider than its box overflows it to the right. Its lines are at
+# the box's top-left corner; `origin` is the left end of its first baseline. Its
+# result is the text set alone at that width, where the width is positive, up to
+# single-precision rounding of each length and outline coordinate; the two are not
+# bit-identical. At a width of 0 the text breaks at every opportunity. A Text under
+# any other linear part wraps only at its own stated `width`, along its own x axis
+# before its transform, and a `height` beside that width is refused. Its box is the
+# box of that setting's transformed extent, which `grow`, `shrink` and `basis` resize
+# without changing its lines. A text has one setting in a scene: a build whose key
+# poses would set it on different lines is refused.
 #
 # The box in force at a time is the node's box with the greatest `frame` at or
 # before the time's frame; before its first key pose the first applies, so

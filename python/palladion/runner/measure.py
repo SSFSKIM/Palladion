@@ -15,7 +15,7 @@ diagnostic for it, raised at the author's line.
 
 from __future__ import annotations
 
-from palladion.client import Math, MeasureStatus, Text
+from palladion.client import DaemonError, Math, MeasureStatus, ProtocolError, Text
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
 
@@ -41,7 +41,10 @@ class DaemonMeasure:
             item = Text(request.source, font=request.font_family, weight=request.weight, italic=request.italic)
         else:
             raise ValueError(f"a measure request is math or text, not {request.kind!r}")
-        [m] = self._connect().measure([item])
+        try:
+            [m] = self._connect().measure([item])
+        except (OSError, ProtocolError) as e:  # the daemon could not be started or reached, or its reply not read
+            raise DaemonError(f"measuring {request.kind} {request.source!r} through the daemon failed: {e}") from e
         if not m.ok:
             raise DiagnosticError(CODES.get(m.status, "TYPESET_INVALID"),
                                   f"{request.kind} {request.source!r}: {m.message}", *call_site())

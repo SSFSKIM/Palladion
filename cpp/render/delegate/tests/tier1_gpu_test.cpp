@@ -3,7 +3,8 @@
 // daemon's build, rendered through render_frames as the daemon's jobs render.
 //   - The elements render, and the entity buffer maps known pixels to their nodes: the lit
 //     surface, the in-world card's text, the screen label, the glyphs of a screen equation.
-//     Same-host identity holds over them: replay, 1 to 3 frames in flight, oracle mode.
+//     Same-host identity holds over them: replay, 1 to 3 frames in flight (over a hold, and over
+//     distinct frames rendered each), oracle mode.
 //   - The lit surface under each expression evaluator, chosen by preset (`preview`: tape,
 //     `master-1080p`: kernel).
 //   - Both transparency variants on Metal (a preset that lists only `abuf_px_cs` beside the
@@ -18,6 +19,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "gpu_devices.h"
 #include "palladion/render/delegate/delegate.h"
@@ -33,6 +35,7 @@ namespace {
 using namespace palladion::render::delegate::test;
 
 constexpr std::uint32_t kW = 320, kH = 180;
+constexpr std::int64_t kMoving = 6;  // frames of the moving package: more than 3 in flight
 
 struct Frame {
   ir::Hash key;
@@ -82,6 +85,27 @@ Frame render(rhi::Device& dev, const std::vector<std::uint8_t>& package, rhi::Re
   EXPECT_EQ(stats.rendered, 1u) << "the hold renders once";
   EXPECT_EQ(f.entity.size(), std::size_t(kW) * kH);
   return f;
+}
+
+// Every frame of `package` in order, each through the frame entry point (reuse off), with
+// `slots` frames in flight.
+std::vector<Frame> render_all(rhi::Device& dev, const std::vector<std::uint8_t>& package, rhi::ResolvedPreset preset,
+                              std::uint32_t slots) {
+  ir::Diagnostics d;
+  auto pkg = dl::PackageFrames::open(std::vector<std::uint8_t>(package), d);
+  if (!pkg) throw std::runtime_error("the package does not open");
+  fr::FrameOptions o;
+  o.slots = slots;
+  o.worker_threads = 2;
+  dl::RenderDelegate delegate(dev, std::move(preset), o);
+  std::vector<std::int64_t> frames;
+  for (std::int64_t f = 0; f < pkg->frame_count(); ++f) frames.push_back(f);
+  std::vector<Frame> out(frames.size());
+  const dl::RenderStats stats = dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& r) {
+    out[std::size_t(r.frame)] = {r.frame_key, r.pixels->rgba8, r.pixels->entity};
+  }, true, false);
+  EXPECT_EQ(stats.rendered, frames.size()) << "reuse is off";
+  return out;
 }
 
 // The package's entity id of the node keyed `key` (FD5: entry i + 1 names node i).
@@ -155,6 +179,7 @@ std::pair<int, std::size_t> difference(const Frame& a, const Frame& b) {
 TEST(Tier1Gpu, TheFixturesElementsRenderAndKnownPixelsMapToTheirNodes) {
   const auto package = tier1_package();
   const auto unlit = tier1_package({.lit = false});
+  const auto moving = tier1_package({.moving = kMoving});
   const std::uint32_t surface = entity_of(package, kSurface.key), card_text = entity_of(package, kCardText.key),
                       label = entity_of(package, kLabel.key), equation = entity_of(package, kEquation.key);
   std::set<std::uint32_t> glyphs;
@@ -196,6 +221,22 @@ TEST(Tier1Gpu, TheFixturesElementsRenderAndKnownPixelsMapToTheirNodes) {
     EXPECT_EQ(again.rgba, f.rgba) << "replay";
     EXPECT_EQ(again.entity, f.entity) << "replay";
     for (std::uint32_t slots : {1u, 2u, 3u}) EXPECT_EQ(render(*dev, package, builtin(*dev, "preview"), slots).rgba, f.rgba) << slots;
+    // Distinct frames in flight at once: each delivered frame equals the one-slot result, so a
+    // Tier-1 resource the next in-flight frame overwrites before this one resolves shows.
+    const std::vector<Frame> one = render_all(*dev, moving, builtin(*dev, "preview"), 1);
+    ASSERT_EQ(one.size(), std::size_t(kMoving));
+    for (std::size_t i = 1; i < one.size(); ++i) {
+      EXPECT_NE(one[i].key, one[i - 1].key) << "frame " << i << " repeats the one before it";
+      EXPECT_NE(one[i].rgba, one[i - 1].rgba) << "frame " << i << " looks like the one before it";
+    }
+    for (std::uint32_t slots : {2u, 3u}) {
+      const std::vector<Frame> many = render_all(*dev, moving, builtin(*dev, "preview"), slots);
+      ASSERT_EQ(many.size(), one.size());
+      for (std::size_t i = 0; i < one.size(); ++i) {
+        EXPECT_EQ(many[i].rgba, one[i].rgba) << slots << " in flight, frame " << i;
+        EXPECT_EQ(many[i].entity, one[i].entity) << slots << " in flight, frame " << i;
+      }
+    }
     auto oracle = device(backend, rhi::SyncMode::Oracle);
     ASSERT_NE(oracle, nullptr);
     const Frame o = render(*oracle, package, builtin(*oracle, "preview"), 1);

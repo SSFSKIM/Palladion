@@ -35,6 +35,11 @@ namespace palladion::eval {
 
 /// Adds PACKAGE_INVALID or RUNTIME_INPUT_IN_BAKED_SINK diagnostics; true when none.
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
+/// The same, keeping in `through` the graph's facts through reads it computed
+/// (facts_through_reads; the evaluator's binding times, K1.e). Left empty when the
+/// package has no composition or fails before they are computed.
+bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics,
+                          std::vector<NodeFacts>& through);
 
 /// The narration clips (Composition.narrations, C1 K9): each names a blob in range whose role
 /// is "narration", and a Leaf interval under Timing.root whose min, preferred and max are its
@@ -75,17 +80,11 @@ std::vector<std::string> baked_sink_fields();
 // C3's schema members (C3 AD6-AD9) reach the engine milestone by milestone; until a
 // member is evaluated, the validation stage refuses every use of it by
 // SCHEMA_MEMBER_UNIMPLEMENTED, naming it, so a package that uses one never renders
-// wrong. validate_expressions refuses V1's members and calls V2's checks
-// (check_path_ops, check_morphs, check_glyph_nodes), which refuse V2's through the
-// three functions below until V2 evaluates them.
+// wrong. validate_expressions refuses V1's members that way. V2's members (trim, dash
+// and warps; morphs; glyph nodes) are evaluated: it calls their checks (check_path_ops,
+// check_morphs, check_glyph_nodes in their own headers).
 
 /// Adds SCHEMA_MEMBER_UNIMPLEMENTED with `message`; returns false.
 bool unimplemented(ir::Diagnostics& diagnostics, std::string message);
-/// Trim and dash fields, TrimStart, TrimEnd and DashOffset set or tracked, WarpClip clips.
-bool refuse_path_ops_members(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
-/// Morph path sources, MorphProgress set or tracked, Baked.morphs.
-bool refuse_morph_members(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
-/// Glyph nodes, TypesetResult.items.
-bool refuse_glyph_members(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
 }  // namespace palladion::eval

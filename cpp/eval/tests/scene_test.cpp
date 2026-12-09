@@ -541,6 +541,88 @@ TEST(FrameSnapshot, OneEncodingForPathsStrokesAndSteps) {
   }
 }
 
+// ------------------------------------------------------------------ stroke style
+
+/// The snapshot at frame 0 of a stroked unit square whose Path2D `style` edits.
+std::vector<std::uint8_t> stroked(const std::function<void(S::Path2DT&)>& style = {}) {
+  Package s;
+  const auto shape = s.path(0, unit_square());
+  s.base(shape, P::StrokeWidth, constant({0.1}));
+  if (style) style(*s.pkg->composition->nodes[shape]->kind.AsPath2D());
+  auto b = build(s);
+  if (!b) return {};
+  auto e = evaluator(*b);
+  if (!e) return {};
+  return snapshot_of(*e, 0);
+}
+
+const S::Stroke& stroke_of(const std::vector<std::uint8_t>& bytes) {
+  return *root(bytes).overlay()->steps()->Get(0)->draws()->Get(0)->stroke();
+}
+
+TEST(FrameSnapshot, APathsJoinCapAndMiterLimitReachItsStroke) {
+  using J = S::LineJoin;
+  using C = S::LineCap;
+  for (auto [join, cap] : {std::pair{J::Round, C::Round}, {J::Bevel, C::Square}, {J::Miter, C::Round}}) {
+    const auto bytes = stroked([&](S::Path2DT& p) {
+      p.join = join;
+      p.cap = cap;
+    });
+    ASSERT_FALSE(bytes.empty());
+    EXPECT_EQ(stroke_of(bytes).join(), join);
+    EXPECT_EQ(stroke_of(bytes).cap(), cap);
+    EXPECT_EQ(stroke_of(bytes).miter_limit(), 4.0f);
+  }
+  const auto ten = stroked([](S::Path2DT& p) { p.miter_limit = 10; });
+  ASSERT_FALSE(ten.empty());
+  EXPECT_EQ(stroke_of(ten).join(), J::Miter);
+  EXPECT_EQ(stroke_of(ten).miter_limit(), 10.0f);
+  // Past float's range: float's largest, which bevels the same corners.
+  const auto huge = stroked([](S::Path2DT& p) { p.miter_limit = 1e300; });
+  ASSERT_FALSE(huge.empty());
+  EXPECT_EQ(stroke_of(huge).miter_limit(), std::numeric_limits<float>::max());
+}
+
+TEST(FrameSnapshot, AMiterLimitNoJoinReadsChangesNoByte) {
+  // snapshot.fbs: the limit holds its default unless the join is Miter.
+  for (S::LineJoin join : {S::LineJoin::Round, S::LineJoin::Bevel}) {
+    const auto plain = stroked([&](S::Path2DT& p) { p.join = join; });
+    const auto stated = stroked([&](S::Path2DT& p) {
+      p.join = join;
+      p.miter_limit = 10;
+    });
+    ASSERT_FALSE(plain.empty());
+    EXPECT_EQ(plain, stated);
+  }
+}
+
+TEST(FrameSnapshot, APathStatingNoStrokeStyleGivesTheStrokeItAlwaysGave) {
+  // Before the Path2D's style reached the snapshot (trunk c3fdac9a), every stroke was
+  // written as a fresh Stroke with its width: Miter, Butt and the default limit. A
+  // package that states nothing gives those bytes still: the fixture's snapshot as
+  // c3fdac9a wrote it. A later change to the snapshot that moves these bytes on
+  // purpose re-pins the digest; the rest of the test still checks the stroke.
+  const auto bytes = stroked();
+  ASSERT_FALSE(bytes.empty());
+  EXPECT_EQ(ir::blake3(bytes).hex(), "31302868970fb91a17283bc382b8d25bd66ac50dd770e975728925070fcb6716");
+  std::unique_ptr<S::FrameSnapshotT> snap(root(bytes).UnPack());
+  auto pack = [&] {
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.ForceDefaults(true);
+    fbb.Finish(S::FrameSnapshot::Pack(fbb, snap.get()));
+    return std::vector<std::uint8_t>(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+  };
+  ASSERT_EQ(pack(), bytes);  // the evaluator's own packing
+  auto& d = *snap->overlay->steps[0]->draws[0];
+  ASSERT_TRUE(d.stroke);
+  auto before = std::make_unique<S::StrokeT>();
+  before->width = d.stroke->width;
+  before->join = S::LineJoin::Miter;
+  before->cap = S::LineCap::Butt;
+  d.stroke = std::move(before);
+  EXPECT_EQ(pack(), bytes);
+}
+
 TEST(FrameSnapshot, EachPerStepVectorCollapsesOnItsOwn) {
   Package s;
   const auto all = s.frames(30);
@@ -1583,6 +1665,19 @@ TEST(BuildStages, AMalformedGeometryResourceIsRefusedByTheBuild) {
         mesh_data({0, 0, 0, 1, 0, 0}, {0, 1, 2});
   });
   EXPECT_NE(mesh.find("index past its vertices"), std::string::npos) << mesh;
+}
+
+TEST(BuildStages, AnExpressionPathWhoseVerbsAndPointsDisagreeIsRefusedByTheBuild) {
+  // MoveTo, LineTo over the outputs of three points (C3 AD6, expr_path.h): refused
+  // before a package is written, in the words evaluation uses.
+  Package s;
+  const E c = s.b.constant(0);
+  s.expr_path(0, path_verbs({V::MoveTo, V::LineTo}), {c, c, c, c, c, c});
+  ir::Diagnostics d;
+  EXPECT_FALSE(ir::build_package(s.wire(), d));
+  EXPECT_NE(messages(d).find("PACKAGE_INVALID: ExprPath (node 1): its ExprPath has verbs that consume 2 points"),
+            std::string::npos)
+      << messages(d);
 }
 
 TEST(SceneEvaluation, UnsupportedContentIsNamed) {

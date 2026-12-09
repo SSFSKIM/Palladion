@@ -32,12 +32,20 @@ written here (upstream's inherit workspace keys). What changed, and why:
   lexer read, macro arguments, bodies of macros the input defines), its offset in the
   input, found from the slice's address. `parse_limited` returns these `TokenOrigin`s,
   from which the library maps tree offsets to source offsets without searching the text.
+- **mitex-parser: a script at the start of an alignment cell or row has no base.**
+  `item_list` kept the list's last attachable item across `&` and `\\`, so `a & ^2`
+  and `a \\ ^2` attached the script to `a` (after a row break, setting it on the previous
+  row); TeX gives it an empty base in the new cell. The last item is now forgotten after
+  either separator.
 - **mitex-spec: no rkyv.** The zero-copy archive format (`stream.rs`) is not used here;
   the specification is read from JSON (`../../mitex-specs/default-spec.json`).
 - **mitex-glob:** upstream's reference copy of the glob matcher (`src/origin`) is
   dropped; it is not compiled.
 
 `../../mitex-specs/` is mitex's Typst scope (`packages/mitex/specs`) at the same commit,
-unmodified, with its licence; `regen_spec.py` there regenerates the JSON the parser
+with its licence and one change: `\pmod`'s definition (`latex/standard.typ`) writes its
+`mod` as `op(#[mod])`, the same operator as Typst's predefined `mod` but made from text
+with a position in the file, so that the library can attribute its letters to the
+command (Typst's predefined operators are detached content); `regen_spec.py` there regenerates the JSON the parser
 reads. Two command shapes are overridden at load time in `src/spec.rs` (the extensible
 arrows' optional argument), not in these files.

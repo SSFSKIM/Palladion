@@ -35,6 +35,8 @@ struct Tier1Options {
   bool lit = true;               // false: no light, so the surface is black
   double surface_opacity = 1.0;  // under 1: a translucent surface (both transparency variants)
   bool glyphs = true;            // false: the equation as one node, without Glyph children
+  std::int64_t moving = 0;       // over 0: that many frames, each distinct (the surface and the card
+                                 // slide, the light brightens); else a two-frame hold
 };
 
 /// The nodes' keys and source lines (what a pick names).
@@ -167,7 +169,21 @@ inline std::vector<std::uint8_t> tier1_package(const Tier1Options& o = {}) {
   const std::vector<std::function<void()>> in_order = {camera, light, surface, card, label, equation};
   const std::vector<std::function<void()>> scrambled = {equation, label, card, surface, light, camera};
   for (const auto& add : o.scrambled ? scrambled : in_order) add();
-  p.t().root = p.seq({p.frames(2)});
+  if (o.moving > 0) {
+    const auto& nodes = p.pkg->composition->nodes;
+    auto keyed_node = [&](const char* key) {
+      for (std::uint32_t n = 0; n < nodes.size(); ++n)
+        if (nodes[n]->key == key) return n;
+      throw std::runtime_error(std::string("no node keyed ") + key);
+    };
+    const std::uint32_t all = p.frames(o.moving);
+    p.tween(keyed_node(kSurface.key), P::Translation, all, et::constant({-0.4, 0, -0.2}), et::constant({0.4, 0, 0.2}));
+    p.tween(keyed_node(kCard.key), P::Translation, all, et::constant({-1.2, -2, 1.0}), et::constant({-0.9, -2, 1.2}));
+    if (o.lit) p.tween(keyed_node(kLight.key), P::Illuminance, all, et::constant({2}), et::constant({6}));
+    p.t().root = p.seq({all});
+  } else {
+    p.t().root = p.seq({p.frames(2)});
+  }
   ir::Diagnostics d;
   std::optional<ir::BuiltPackage> built = daemon::jobs::build_package(p.wire(), d);
   if (!built) throw std::runtime_error("the Tier-1 package does not build: " + et::messages(d));
