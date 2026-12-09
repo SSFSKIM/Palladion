@@ -35,6 +35,7 @@ import re
 import numpy as np
 
 from palladion import expr as X
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import VMobject
 from palladion.mobject.values import Vector, as_point
 from palladion.mobject.values import point as point_of
@@ -239,8 +240,11 @@ class Brace(VMobject):
         self.shift(left - self.get_corner(UP + LEFT) + (Vector(DOWN) * buff if varies(buff) else buff * DOWN))
         if isinstance(angle, np.ndarray):  # a turn given by its matrix
             self.apply_matrix(angle, about_point=ORIGIN)
+            self._built_direction = None
         else:
             self.rotate(angle, about_point=ORIGIN)
+            # The tip points DOWN before the turn (the template is symmetric about its cusp).
+            self._built_direction = np.array([np.sin(angle), -np.cos(angle), 0.0])
 
     def _measure(self, mobject, direction):
         """The lower left corner and the width of the target turned by `-angle` about the
@@ -301,9 +305,29 @@ class Brace(VMobject):
         return self.points[28]
 
     def get_direction(self) -> np.ndarray:
-        """The unit vector from the brace's centre to its tip."""
-        vect = self.get_tip() - self.get_center()
-        return vect / np.linalg.norm(vect)
+        """The unit vector from the brace's centre to its tip.
+
+        A translation does not turn it, so on an expression path it is read from the path's
+        own points (a `buff` or a target's place that varies moves the brace, not its
+        direction). Where those points vary too (a target whose size varies), it is the
+        direction the brace was built with, which they keep: the template is symmetric about
+        its cusp, so stretching it along its width leaves the tip straight out from the
+        centre. A brace whose own turn varies has no one direction, and the read refuses."""
+        if not self._expression_path:
+            vect = self.get_tip() - self.get_center()
+            return vect / np.linalg.norm(vect)
+        try:
+            local = np.array(self._points, dtype=float)
+        except (DiagnosticError, TypeError):
+            local = None
+        if local is not None:
+            vect = local[28] - (local.min(axis=0) + local.max(axis=0)) / 2
+            return vect / np.linalg.norm(vect)
+        if self._built_direction is None:
+            raise TypeError(f"{type(self).__name__}.get_direction: the brace is turned by a segment whose direction "
+                            "varies, so its direction has no one value when the scene is written; give it a "
+                            "`direction`, or place what goes at its tip from `get_tip()`")
+        return self._built_direction.copy()
 
 
 class BraceBetweenPoints(Brace):
@@ -375,6 +399,7 @@ class ArcBrace(Brace):
             self.shift(RIGHT * np.log(0.3))
 
         self.apply_complex_function(np.exp)
+        self._built_direction = None  # mapped through exp: no longer the direction it was built with
         self.shift(arc.get_arc_center())
 
 

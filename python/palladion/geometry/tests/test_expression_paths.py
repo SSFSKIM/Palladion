@@ -211,3 +211,25 @@ def test_a_triangle_tips_base_is_manims_where_it_is_symmetric_about_its_axis() -
 def test_what_has_no_expression_form_is_refused_naming_why(build, says) -> None:
     with pytest.raises((TypeError, DiagnosticError), match=says):
         build()
+
+
+@pytest.mark.parametrize("make", [
+    lambda r: G.Brace(G.Square(), buff=0.2 + r),
+    lambda r: G.Brace(G.Square().shift((r, 0, 0)), direction=(1.0, 1.0, 0.0)),
+    lambda r: G.Brace(G.Square(side_length=1 + r), direction=(1.0, 0.0, 0.0)),
+], ids=["buff varies", "target moved, diagonal", "target resized"])
+@pytest.mark.parametrize("use_next_to", [True, False])
+def test_a_brace_whose_points_vary_puts_a_mobject_at_its_tip_as_the_numeric_brace_does(make, use_next_to) -> None:
+    brace, numeric = make(V), make(0.0)
+    np.testing.assert_allclose(brace.get_direction(), numeric.get_direction(), atol=1e-12)
+    mark, expected = G.Square(side_length=0.3), G.Square(side_length=0.3)
+    brace.put_at_tip(mark, use_next_to=use_next_to)
+    numeric.put_at_tip(expected, use_next_to=use_next_to)
+    with bound(0.0):
+        np.testing.assert_allclose(np.asarray(mark.get_center(), dtype=float), expected.get_center(), atol=1e-12)
+
+
+def test_a_brace_turned_by_a_segment_that_varies_has_no_one_direction() -> None:
+    brace = G.BraceBetweenPoints((0, 0, 0), (2 + X.time(), 1, 0))
+    with pytest.raises(TypeError, match="no one value"):
+        brace.get_direction()
