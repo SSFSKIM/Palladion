@@ -235,3 +235,27 @@ def test_the_providers_daemon_starts_are_in_the_runs_report(tmp_path, monkeypatc
         again = tmp_path / "again"
         assert runner.run(Scene(fps=30), ["--out", str(again)], script=tmp_path / "scene.py") == runner.EXIT_OK
         assert json.loads((again / "report.json").read_text())["client"] == []
+
+
+def test_a_line_from_another_thread_while_a_run_attaches_lands_in_its_report(tmp_path, monkeypatch):
+    """Draining the provider's earlier lines and attaching to the run are one step: a line a
+    measurement on another thread reports in between is the run's, not lost."""
+    import threading
+
+    measuring = runner.Runner(out=tmp_path / "m", stem="scene", project=tmp_path, label="measure provider")
+    building = runner.Runner(out=tmp_path / "out", stem="scene", project=tmp_path)
+    take, late = measuring._take, []
+
+    def take_then_race(into):
+        take(into)
+        t = threading.Thread(target=measuring._client_line, args=("restarted palladiond",))
+        t.start()
+        t.join(0.2)  # attached atomically, it waits for the attach
+        late.append(t)
+
+    monkeypatch.setattr(measuring, "_take", take_then_race)
+    measuring.attach(building)
+    late[0].join(5)
+    assert building.report["client"] == ["measure provider: restarted palladiond"]
+    measuring.detach()
+    assert measuring.forward is None and measuring.peer is None

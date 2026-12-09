@@ -190,11 +190,12 @@ def test_a_command_line_run_would_refuse_never_ends_the_process_at_a_measurement
     `run(scene, argv=..., script=...)` later)."""
     tool = tmp_path / "tool.py"
     tool.write_text(TOOL)
-    p = python([str(tool), "--verbose"], tmp_path)
-    assert p.returncode == 0, p.stderr
-    assert "went on, clients 0" in p.stdout, p.stdout
-    assert "--verbose" in p.stdout and "set_measure_provider" in p.stdout, p.stdout
-    assert "usage:" not in p.stderr, p.stderr
+    for flag in ("--verbose", "--help"):  # `--help` too: run's would print run's help and exit
+        p = python([str(tool), flag], tmp_path)
+        assert p.returncode == 0, p.stderr
+        assert "went on, clients 0" in p.stdout, p.stdout
+        assert flag in p.stdout and "set_measure_provider" in p.stdout, p.stdout
+        assert "usage:" not in p.stderr + p.stdout, (p.stdout, p.stderr)
 
 
 def test_a_scene_script_with_a_bad_flag_that_measures_still_ends_with_the_usage_status(tmp_path) -> None:
@@ -234,3 +235,18 @@ def test_the_default_providers_daemon_start_is_in_the_exit_hooks_report(tmp_path
     report = json.loads((tmp_path / "scene.out" / "report.json").read_text())
     assert report["client"] == ["measure provider: started palladiond pid 0 (a fake)"], report
     assert report["diagnostic"]["code"] == "TYPESET_INVALID", report
+
+
+def test_the_default_provider_is_made_once_per_process(tmp_path, monkeypatch) -> None:
+    """Made again after the slot was emptied, it answers through the same runner, so the build
+    `run` compares against is the one the scene's cached boxes came from; and the script is
+    resolved once, so a property read cannot reach the usage exit of a script gone meanwhile."""
+    file = tmp_path / "scene.py"
+    seen = iter([file])
+    monkeypatch.setattr(runner, "_measuring", None)
+    monkeypatch.setattr(runner, "scene_script", lambda: next(seen, None))
+    monkeypatch.setattr(sys, "argv", [str(file)])
+    first = runner.default_measure_provider()  # the one lookup: a second would find the script gone
+    monkeypatch.setattr(runner, "scene_script", lambda: file)
+    second = runner.default_measure_provider()
+    assert first._connect.__self__ is second._connect.__self__ is runner._measuring
