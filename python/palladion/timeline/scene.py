@@ -347,6 +347,8 @@ class Scene:
             self._sync_root()
             for m in reachable(list(self._handles) + self._timeline_handles()):
                 m._hand_over()
+            for item in self._timeline_items():
+                item._prepare()
 
     def _timeline_items(self) -> list:
         """The timeline's items in authored order (preorder, left to right): the order the

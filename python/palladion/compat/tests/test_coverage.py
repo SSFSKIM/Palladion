@@ -161,6 +161,25 @@ CALLS = {
 }
 
 
+def _child_samples() -> dict:
+    """A child's own samples, kept in its package (`<package>.tests.coverage_samples`)."""
+    import importlib
+
+    out = {}
+    for package in ("palladion.animation",):
+        try:
+            module = importlib.import_module(f"{package}.tests.coverage_samples")
+        except ModuleNotFoundError as e:
+            if e.name not in (f"{package}.tests", f"{package}.tests.coverage_samples"):
+                raise
+            continue
+        out.update(module.SAMPLES)
+    return out
+
+
+SAMPLES.update(_child_samples())
+
+
 def _construct(name: str):
     target = getattr(palladion, name)
     if name in SAMPLES:

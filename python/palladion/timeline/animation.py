@@ -96,6 +96,15 @@ class Item:
         self._until = None
         self.site = call_site()
 
+    def _prepare(self) -> None:
+        """Asked of every item at the hand-over, after the scene's tree is settled and
+        before any clip is written: what an item needs of its subjects' members (an
+        equation's glyphs, which declaring asks a provider for) it asks here, since no
+        handle's members may change once the clips are being written (`handle.emitting`).
+        Every item of the tree is asked, groups' and successions' members included, in
+        authored order, under `settling()`; it is asked again at each hand-over (a scene
+        written twice), so what it keeps it computes afresh."""
+
     def at(self, point):
         """Starts this item at `point`: a narration cue, another item's `.start` or
         `.end`, or seconds from the scene's start. Returns the item."""
