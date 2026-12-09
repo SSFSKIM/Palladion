@@ -43,8 +43,8 @@ REMOVE_TIMEOUT = 15 * 60
 # The machine's half, in bash: `root` is ~/c1 resolved, `$1` (removal) a checked name.
 _BUSY = on.PROCS_SH + r'''
 busy() {  # "busy <name> <pid>" per process whose working directory is inside ~/c1/<name>
-  procs_under "$root" | awk -F'\t' -v r="$root/" '{ n = substr($4 "/", length(r) + 1); sub(/\/.*/, "", n);
-    if (n != "") printf "busy\t%s\t%s\n", n, $2 }'
+  procs_under "$root" | awk -F'\t' -v r="$root/" '/^scan-failed/ { print; next }
+    { n = substr($4 "/", length(r) + 1); sub(/\/.*/, "", n); if (n != "") printf "busy\t%s\t%s\n", n, $2 }'
 }
 '''
 LIST_SCRIPT = r'''set -u
@@ -74,7 +74,9 @@ root=$(cd "$HOME/c1" 2>/dev/null && pwd -P) || { printf 'absent\t%s\n' "$n"; exi
 if [ "$2" != fresh ] && [ -n "$(find "$root/$n" -mmin -@FRESH_MIN@ -print -quit 2>/dev/null)" ]; then
   printf 'fresh\t%s\n' "$n"; exit 0
 fi
-b=$(busy | awk -F'\t' -v n="$n" '$2 == n { print $3; exit }')
+all=$(busy)
+case "$all" in *scan-failed*) printf 'unscanned\t%s\n' "$n"; exit 0;; esac
+b=$(printf '%s\n' "$all" | awk -F'\t' -v n="$n" '$2 == n { print $3; exit }')
 if [ -n "$b" ]; then printf 'busy\t%s\t%s\n' "$n" "$b"; exit 0; fi
 rm -rf -- "$root/$n" && printf 'removed\t%s\n' "$n"
 '''.replace("@MARKER@", MARKER).replace("@FRESH_MIN@", str(FRESH_MIN))
@@ -103,6 +105,8 @@ def parse_listing(machine: str, out: str) -> Listing:
             lst.free_kb = int(f[1])
         elif f[0] == "busy" and len(f) == 3:
             lst.busy.setdefault(f[1], f[2])
+        elif f[0] == "scan-failed":
+            lst.error = "could not list the processes there, so nothing can be judged idle"
         elif f[0] == "other" and len(f) == 2:
             lst.other.append(f[1])
         elif f[0] == "dir" and len(f) == 5 and f[2].isdigit() and f[3].isdigit():
@@ -164,12 +168,16 @@ def gb(kb: int) -> str:
     return f"{b / 1e9:.1f} GB" if b >= 1e9 else f"{b / 1e6:.0f} MB"
 
 
-def remove_one(ssh: list[str], target: str, name: str, fresh: bool = False) -> tuple[str, str]:
+def remove_one(ssh: list[str], target: str, name: str, fresh: bool = False,
+               root: Path | None = None) -> tuple[str, str]:
     """Remove ~/c1/<name> on the machine under this machine's live lock for that name:
-    (state, why)."""
+    (state, why). With `root`, a worktree of that name made since the listing keeps it."""
     fd = on.take_live(f"sweep {os.getpid()} {target}", wait=False, name=name)
     if fd is None:
         return "kept", f"{live_here(name) or 'someone'} took its live lock here"
+    if root is not None and name in local_names(root):
+        os.close(fd)
+        return "kept", "a worktree of that name exists here now"
     try:
         r = subprocess.run([*ssh, target, f"bash -s -- {shlex.quote(name)} {'fresh' if fresh else 'old'}"], input=REMOVE_SCRIPT,
                            capture_output=True, text=True, timeout=REMOVE_TIMEOUT)
@@ -182,6 +190,8 @@ def remove_one(ssh: list[str], target: str, name: str, fresh: bool = False) -> t
         return "removed", ""
     if first[0] == "busy":
         return "kept", f"a process there (pid {first[2] if len(first) > 2 else '?'})"
+    if first[0] == "unscanned":
+        return "kept", "could not list the processes there"
     if first[0] == "fresh":
         return "kept", "written in the last 24 h (--fresh removes it)"
     if first[0] == "other":
@@ -218,7 +228,7 @@ def sweep(root: Path, machines: list[tuple[str, str]], remove: bool, ssh: list[s
         width = max((len(v.name) for v in verdicts), default=0)
         for v in verdicts:
             if remove and (v.state == "gone" or (fresh and v.state == "fresh")):
-                v.state, v.why = remove_one(ssh, target, v.name, fresh)
+                v.state, v.why = remove_one(ssh, target, v.name, fresh, root)
                 rc = rc or (v.state != "removed")
             when = time.strftime("%Y-%m-%d", time.gmtime(v.synced))
             say(f"  {v.state:7} {v.name:{width}}  {gb(v.kb):>8}  synced {when}" + (f"  {v.why}" if v.why else ""))

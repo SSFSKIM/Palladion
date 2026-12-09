@@ -86,7 +86,7 @@ requirements and never relaxes a plan.
   works for `tools/on mini` (the Metal Mac).
   - A sync is refused while a process still works in that checkout there (an earlier run's node, a
     test's `palladiond`). The message names each pid and command; `--no-sync` runs beside them.
-  - On a machine whose cores hand builds share (`build_load`: `palladion-cpu`, the L4), `tools/on`
+  - On a machine whose cores hand builds share (`build_load`: `palladion-cpu`), `tools/on`
     exports `PALLADION_BUILD_LOAD`. Build by hand with ninja's load limit:
     `cmake --build --preset release ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD}`.
     Cargo's own jobs do not follow it.

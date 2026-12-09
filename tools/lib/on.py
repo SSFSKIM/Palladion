@@ -44,18 +44,18 @@ SSH_LOST = 255  # ssh's own exit status: the machine did not answer or the conne
 
 
 def machine_spec(host: str) -> tuple[str, dict]:
-    """(ssh target, its [machine.*] keys) for a role, a machine or an ssh alias. A role
-    reaches its `machine` (never a pick: `tools/on l4` is the L4)."""
+    """(ssh target, its [machine.*] keys) for a machine, a role or an ssh alias, in that
+    order. A role reaches its `machine` (never a pick: `tools/on l4` is the L4)."""
     table = tomllib.loads((ROOT / "ci/hosts.toml").read_text())
     hosts, machines = table.get("host", {}), table.get("machine", {})
+    if host in machines:  # before roles: the gate names the machine it picked
+        return machines[host].get("ssh", host), machines[host]
     if host in hosts:
         name = hosts[host].get("machine") or hosts[host].get("ssh")
         if not name:
             raise SystemExit(f"tools/on: host {host!r} has no ssh machine")
         spec = machines.get(name, {})
         return spec.get("ssh", name), spec
-    if host in machines:
-        return machines[host].get("ssh", host), machines[host]
     return host, next((m for m in machines.values() if m.get("ssh") == host), {})
 
 
@@ -71,13 +71,15 @@ LIVE_ENV = "PALLADION_GATE_LIVE_RUN"  # set by a gate run for its own syncs
 
 # A bash function for the machine's side: `procs_under DIR` prints `proc<TAB>pid<TAB>
 # command name<TAB>working directory` for every process of this user whose working
-# directory is DIR or inside it (DIR resolved: pwd -P). Linux reads /proc, macOS lsof.
+# directory is DIR or inside it (DIR resolved: pwd -P). Linux reads /proc, macOS lsof;
+# when lsof fails it prints `scan-failed` (and returns 1), so no caller reads it as idle.
 PROCS_SH = (  # one line, so it travels inside another command's line
     "procs_under() { local root=$1 p c; "
     "if [ -d /proc/self ]; then for p in /proc/[0-9]*; do c=$(readlink \"$p/cwd\" 2>/dev/null) || continue; "
     "case \"$c/\" in \"$root\"/*) printf 'proc\\t%s\\t%s\\t%s\\n' \"${p#/proc/}\" "
     "\"$(cat \"$p/comm\" 2>/dev/null)\" \"$c\";; esac; done; "
-    "else lsof -a -d cwd -u \"$(id -u)\" -Fpcn 2>/dev/null | awk -v root=\"$root/\" "
+    "else _o=$(lsof -a -d cwd -u \"$(id -u)\" -Fpcn 2>/dev/null) || { echo scan-failed; return 1; }; "
+    "printf '%s\\n' \"$_o\" | awk -v root=\"$root/\" "
     "'/^p/ { pid = substr($0, 2) } /^c/ { cmd = substr($0, 2) } /^n/ { n = substr($0, 2); "
     "if (index(n \"/\", root) == 1) printf \"proc\\t%s\\t%s\\t%s\\n\", pid, cmd, n }'; fi; }\n")
 DAEMON = "palladiond"

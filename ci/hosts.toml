@@ -118,9 +118,9 @@ description = "the rented NVIDIA L4, paused when idle (tools/l4)"
 slots = 2
 min_free_gb = 20
 hold_dir = "~/locks/l4-holds"
-# one first-contact attempt: above the on-demand hook's own 1500 s, as the L4 hold
-# (pull request of c1/k0-l4-hold) set it, with its retries of a turned-away login
-wake_s = 1560
+# the L4 hold's longest first contact (tools/lib/gate.py CONTACT_LONGEST): attempts of up to
+# 1560 s, above the on-demand hook's own 1500, and a turned-away login retried for 1020 s
+wake_s = 2760
 
 [machine.palladion-cpu]
 description = "the CPU build machine (16 cores, no GPU), powered off after 30 idle minutes"

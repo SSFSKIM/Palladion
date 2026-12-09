@@ -140,3 +140,11 @@ def test_the_removal_rechecks_the_marker_and_freshness_on_the_machine(machine):
     (home / "c1/gone-a/new").write_text("")
     assert gate_sweep.remove_one(FAKE_SSH, "fakehost", "gone-a")[0] == "kept"
     assert (home / "c1/theirs").is_dir() and (home / "c1/gone-a").is_dir()
+
+
+def test_a_worktree_made_since_the_listing_keeps_its_copy(machine, tmp_path):
+    checkout, home = machine
+    sh("git", "worktree", "add", "-q", str(tmp_path / "gone-a"), cwd=checkout)
+    assert gate_sweep.remove_one(FAKE_SSH, "fakehost", "gone-a", fresh=True, root=checkout) == \
+        ("kept", "a worktree of that name exists here now")
+    assert (home / "c1/gone-a").is_dir()

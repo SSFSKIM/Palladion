@@ -301,8 +301,10 @@ def test_a_machine_that_wakes_slowly_is_brought_up_on_its_own_budget(world, tmp_
     checkout, machines, _ = world
     (machines / "cpu.wake").write_text("3")
     r, s, _ = run(world, tmp_path, "build", "--host", "lin")
-    assert nodes(s)[("build", "lin")]["status"] == "pass", r.stdout + r.stderr
+    n = nodes(s)[("build", "lin")]
+    assert n["status"] == "pass", r.stdout + r.stderr
     assert "gate: lin: bringing up cpu (up to 20 s)" in r.stdout
+    assert n["wait_s"] >= 3  # bringing it up is the first node's wait
 
 
 def test_a_machine_that_does_not_wake_within_its_budget_is_lost(world, tmp_path):
@@ -379,3 +381,81 @@ def test_sweep_names_machines_by_host_machine_or_all_and_is_a_dry_run(world, tmp
     assert gate(world, "sweep", "cpu", "--fresh").returncode != 0  # --fresh goes with --remove
     r = gate(world, "sweep", "cpu", "--remove")
     assert r.returncode == 0 and not gone.exists(), r.stdout + r.stderr
+
+
+# ------------------------------------------------------------------ what the review asked
+
+def test_local_is_not_a_machine_name(world):
+    checkout, _, _ = world
+    write(checkout, "ci/hosts.toml", HOSTS + '\n[machine.local]\nssh = "elsewhere"\n')
+    r = gate(world, "list")
+    assert r.returncode != 0 and "`local` is the gate's name for this machine" in r.stderr
+
+
+def test_no_remote_probes_nothing(world, tmp_path):
+    checkout, machines, _ = world
+    r, s, _ = run(world, tmp_path, "gpu-test", "--host", "g", "--no-remote")
+    assert {n["status"] for n in s["nodes"]} == {"fail"} and s["picks"] == []
+    assert ssh_calls(machines, "pref") == [] and ssh_calls(machines, "main") == []
+
+
+def test_a_refused_login_on_the_chosen_machine_is_a_failure_that_says_why(world, tmp_path):
+    checkout, machines, _ = world
+    (machines / "main.prompt").touch()
+    r, s, _ = run(world, tmp_path, "gpu-test", "--host", "g", "--machine", "g=main")
+    n = nodes(s)[("build", "g")]
+    assert n["status"] == "fail" and "main refused the connection: main: Permission denied" in n["reason"], n
+    assert r.returncode == 1 and not s["lost"]
+
+
+def test_a_resumed_pass_that_does_not_say_where_it_ran_runs_again(world, tmp_path):
+    r, s, rd = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main")
+    st = rd / "g/build/status.json"
+    rec = json.loads(st.read_text())
+    del rec["machine"]
+    st.write_text(json.dumps(rec))
+    shutil.copytree(rd, tmp_path / "resumed")
+    r, s, _ = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main", run_dir="resumed")
+    assert nodes(s)[("build", "g")]["reason"] != "resumed", r.stdout
+
+
+def test_a_skip_behind_a_skip_behind_a_lost_node_is_still_not_a_failure():
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+
+    def node(job, status, cause=""):
+        n = gate_mod.Node(job, "g", [])
+        n.status, n.machine, n.cause = status, "pref", cause
+        return n
+    lost = {"pref": "gone"}
+    assert gate_mod.context_state([node("a", "lost"), node("b", "skip", "lost"), node("c", "skip", "lost")],
+                                  lost)[0] == "error"
+    assert gate_mod.context_state([node("a", "lost"), node("b", "fail"), node("c", "skip", "fail")],
+                                  lost)[0] == "failure"
+
+
+def test_first_contact_keeps_to_the_whole_budget():
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+    now = [0.0]
+    calls = []
+
+    def attempt():
+        calls.append(now[0])
+        now[0] += 5  # a login turned away at once
+        return subprocess.CompletedProcess([], 255, "", "Connection closed by remote host")
+    r = gate_mod.first_contact("m", "true", lambda s: None, on_demand=True, run=attempt,
+                               sleep=lambda t: now.__setitem__(0, now[0] + t), clock=lambda: now[0], timeout=200)
+    assert r.returncode == 255 and now[0] <= 200 and len(calls) == 3, calls
+
+
+def test_a_hold_on_a_lost_machine_is_abandoned_and_never_removed_over_ssh():
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+    h = gate_mod.MachineHold("~/locks/l4-holds", "20261209-x", lambda s: None)
+    h.ssh, h.contacted = "main", True
+    sent = []
+    h.ssh_run = lambda cmd, timeout, keep=False: sent.append(cmd)
+    h.abandon()
+    h.remove()
+    assert sent == [] and h.stop.is_set()
