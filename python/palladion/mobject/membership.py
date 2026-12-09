@@ -106,9 +106,14 @@ def scene_affine(handle):
     expressions), read through the same chain as every read; None when no owner holds it."""
     if owner_of(handle) is None:
         return None
+    (a, off), = to_scene(handle, [(_PROBE.copy(), (None, None, None))])
+    return _affine(a, off)
+
+
+def _affine(a, off):
+    """`(A, b)` from the probe (`_PROBE`) mapped to `a`, with offset `off`."""
     from .frame import add
 
-    (a, off), = to_scene(handle, [(_PROBE.copy(), (None, None, None))])
     return (a[1:] - a[0]).T, [a[0][i] if off[i] is None else add(off[i], a[0][i]) for i in range(3)]
 
 
@@ -152,29 +157,52 @@ def _placing(h) -> tuple:
     return o, (child if isinstance(o, LayoutOwner) else None)
 
 
-def _slots(collection) -> dict:
-    """The slots a piece added to `collection` may land in, read now: for each grouping
-    owner a layout container holds directly in the chains above the collection's outermost
-    handles with a node, `id(item) -> (container, affine, error)`, the affine
-    `scene_affine(item)` (the map of the item's members, since a grouping owner holds no
-    transform) or the error reading it raised."""
+def _chain(h) -> tuple:
+    """The owners above `h`, by identity, innermost first."""
+    out = []
+    while (h := owner_of(h)) is not None:
+        out.append(id(h))
+    return tuple(out)
+
+
+def _layout_item(h):
+    """The handle in `h`'s chain that the nearest layout container above it holds
+    directly (through any owners), or None under no layout container."""
     from .owner import LayoutOwner
 
-    out, tops, stack = {}, [], [collection]
+    child = h
+    while (o := owner_of(child)) is not None:
+        if isinstance(o, LayoutOwner):
+            return child
+        child = o
+    return None
+
+
+def _frames(collection) -> dict:
+    """The frames a piece added to `collection` may land in, read before the add: for each
+    owner the collection is a member of, directly or through other handles (`_parents`,
+    each handle walked once), `id(owner) -> (chain, affine, error)`, where `affine` maps
+    the owner's members' coordinates to the scene, through each layout slot above it as it
+    reads now, or `error` is what reading it raised, and `chain` is `_chain(owner)`. An
+    owner's member map does not depend on the member (`Owner._member_groups`), save a
+    layout container's, which has none here: what it holds directly is an item with a
+    slot of its own."""
+    from .owner import LayoutOwner
+
+    out, seen, stack = {}, set(), [collection]
     while stack:
         h = stack.pop()
-        if h.node is not None:
-            tops.append(h)
-        else:
-            stack.extend(members_now(h))
-    for child in tops:
-        while (o := owner_of(child)) is not None:
-            if isinstance(o, LayoutOwner) and child._owns_members() and not child.RIGID and id(child) not in out:
-                try:
-                    out[id(child)] = (o, scene_affine(child), None)
-                except Exception as e:
-                    out[id(child)] = (o, None, e)
-            child = o
+        if id(h) in seen:
+            continue
+        seen.add(id(h))
+        stack.extend(p for ref in h._parents.values() if (p := ref()) is not None)
+        if h.node is None or not h._owns_members() or isinstance(h, LayoutOwner):
+            continue
+        try:
+            (a, off), = to_scene(h, h._member_groups(None, [(_PROBE.copy(), (None, None, None))]))
+            out[id(h)] = (_chain(h), _affine(a, off), None)
+        except Exception as e:
+            out[id(h)] = (_chain(h), None, e)
     return out
 
 
@@ -184,14 +212,17 @@ def add_as_drawn(collection, *mobjects):
     cell, a replaced label). A plain add into an in-world plane places in the plane's
     frame; this maps each handle whose owner changed by the inverse of its new owners'
     affine composed with its old. An owner that `KEEPS_MEMBERS_PLACED` converts in its own
-    hook and is left to. A piece that lands, through grouping owners, in an item a layout
-    container already lays out (a table or brace label a `Flex` holds) is mapped by that
-    item's slot as read before the add: the add changes the item's extent, which may move
-    the slot, and the piece was built against the slot the item had. Refused where the map
-    has no form (a collapsed or varying owner chain, a piece that would be a layout
-    container's own item, whose slot does not exist yet) or its result does (a piece drawn
-    flat off its in-world plane, a node transform that cannot hold it); a refusal leaves
-    the scene graph and every piece exactly as they were."""
+    hook and is left to. The new owners' affine is read before the add, whole (`_frames`):
+    a piece that lands in an item a layout container already lays out (a table or brace
+    label a `Flex` holds), under grouping or rigid owners, is mapped through that item's
+    slot as it was, since the add changes the item's extent, which may move the slot, and
+    the piece was built against the slot the item had. Refused where the map has no form
+    (a collapsed or varying owner chain; a piece that would be a layout container's own
+    item, whose slot does not exist yet; a layout's own item moving into another item,
+    whose drawn geometry may change with the move; an owner the add makes or moves) or its
+    result does (a piece drawn flat off its in-world plane, a node transform that cannot
+    hold it); a refusal leaves the scene graph, every piece, and every handle in the trees
+    they are in exactly as they were, reads before the add included."""
     from collections.abc import Iterable
 
     from .collection import VDict
@@ -210,16 +241,17 @@ def add_as_drawn(collection, *mobjects):
     cards = {id(h): _card_above(h.node) for h in family}
     handles = [t for h in family for t in _targets(h)]
     handles = list({id(h): h for h in handles}.values())
-    before = {}
-    for h in handles:
-        try:  # read only if its placing owner changes: a layout's item may not be read now
-            old, err = scene_affine(h), None
-        except Exception as e:
-            old, err = None, e
-        before[id(h)] = (_placing(h), old, err)
-    slots = _slots(collection)  # before the add, which may move them
-    undo = _Undo(collection, pieces)
+    undo = _Undo(collection, pieces)  # before any read: a read may settle what was pending (a typeset's centring)
+    moved = {id(h) for h in reachable(pieces)}
     try:
+        before = {}
+        for h in handles:
+            try:  # read only if its placing owner changes: a layout's item may not be read now
+                old, err = scene_affine(h), None
+            except Exception as e:
+                old, err = None, e
+            before[id(h)] = (_placing(h), old, err)
+        frames = _frames(collection)  # before the add, which may move a slot in them
         collection.add(*args)
         edits = []
         for h in handles:
@@ -229,21 +261,30 @@ def add_as_drawn(collection, *mobjects):
                 continue
             if any(getattr(o, "KEEPS_MEMBERS_PLACED", False) for o in (old_owner, new_owner)):  # the hook converts (#62)
                 continue
-            if isinstance(new_owner, LayoutOwner):
-                slot = slots.get(id(new_item)) if new_item is not h else None
-                if slot is None or slot[0] is not new_owner:
-                    raise TypeError(f"add_as_drawn: {h!r} would be an item of a layout container of its own, whose "
-                                    "slot is solved at build: add it to a collection outside the layout, or to one "
-                                    "the container already lays out as one item")
-                if err is not None:
-                    raise err
-                _, new, new_err = slot
+            if old_item is h and _layout_item(h) not in (None, h):
+                raise TypeError(f"add_as_drawn: {h!r} is an item of a layout container, and would be drawn inside "
+                                "another item it lays out, where what it draws may differ (a text is centred on its "
+                                "ink there): take it out of the container first (`remove`), place it, and add it "
+                                "then, or add a copy built where it should be drawn")
+            o = owner_of(h)
+            while o is not None and id(o) not in frames and not o.RIGID and id(o) in moved:
+                o = owner_of(o)  # a grouping owner among the pieces comes with them: it holds no transform
+            if isinstance(o, LayoutOwner):
+                raise TypeError(f"add_as_drawn: {h!r} would be an item of a layout container of its own, whose "
+                                "slot is solved at build: add it to a collection outside the layout, or to one "
+                                "the container already lays out as one item")
+            if err is not None:
+                raise err
+            new = None
+            if o is not None:
+                got = frames.get(id(o))
+                if got is None or got[0] != _chain(o):
+                    raise TypeError(f"add_as_drawn: {h!r} would be drawn under {o!r}, which the add makes or moves, "
+                                    "so where it draws had no reading before the add: add it with add() and place it "
+                                    "after")
+                _, new, new_err = got
                 if new_err is not None:
                     raise new_err
-            else:
-                if err is not None:
-                    raise err
-                new = scene_affine(h)
             S, s = old if old is not None else (np.identity(3), [0.0, 0.0, 0.0])
             D, d = new if new is not None else (np.identity(3), [0.0, 0.0, 0.0])
             off = [fold(v) for v in (*s, *d)]
@@ -276,9 +317,12 @@ def add_as_drawn(collection, *mobjects):
 
 
 class _Undo:
-    """What an add and the conversions after it may change, kept to put back whole: each
-    handle's state at or above the collection and in the pieces' families, and each node
-    in the trees their nodes are in (parent, children, properties)."""
+    """What an add, the reads before it and the conversions after it may change, kept to
+    put back whole: the state of each handle in the trees the collection and the pieces
+    are in (up through the handles whose members they are, as `follow` walks them, then
+    down through what each places: a read may settle what an item elsewhere in a layout
+    left pending, as a typeset's centring), and each node in the trees their nodes are in
+    (parent, children, properties)."""
 
     def __init__(self, collection, pieces) -> None:
         handles, stack = {}, [collection, *reachable(pieces), *reachable([collection])]
@@ -287,6 +331,8 @@ class _Undo:
             if id(h) not in handles:
                 handles[id(h)] = h
                 stack.extend(p for ref in h._parents.values() if (p := ref()) is not None)
+        for h in reachable(list(handles.values())):  # and everything those place
+            handles.setdefault(id(h), h)
         self.handles = [(h, {k: _kept(v) for k, v in vars(h).items() if k != "_members_view"})
                         for h in handles.values()]
         tops = {id(t): t for h in handles.values() if h.node is not None for t in [_top(h.node)]}

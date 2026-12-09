@@ -114,16 +114,20 @@ def test_a_layout_container_is_refused() -> None:
     _refused(g, placed(2.0), "layout")
 
 
-def _slotted(*members, wrap=()):
+def _slotted(*members, wrap=(), touch=None):
     """A test layout container in the style of `test_membership._placing`: each collection
     in `wrap` is one item, under a grouping owner of its own that settlement places in its
-    place. An item's slot is a translation that moves with its extent, modelled here by its
-    count of pieces (10 units per piece along x), then the container's transform."""
+    place. An item's slot is a translation that moves with its extent, modelled here by the
+    nodes under the item's (10 units each along x; 5 for an item with none), then the
+    container's transform. A read of a slot settles what `touch`, an item, left pending, as
+    a layout's measurement may centre a typeset: its node moves and its flag clears."""
     import weakref
 
     from palladion.mobject.frame import frame_of
-    from palladion.mobject.membership import held
     from palladion.mobject.owner import LayoutOwner
+
+    def below(n) -> int:
+        return sum(1 + below(c) for c in n.children)
 
     class ItemGroup(Owner):
         RIGID = False
@@ -142,7 +146,10 @@ def _slotted(*members, wrap=()):
             return [next((g for c, g in self.__dict__.get("_wrapped", ()) if c is m), m) for m in self._submobjects]
 
         def _member_groups(self, member, groups):
-            o = np.array([10.0 * len(held(member)) if member._owns_members() else 5.0, 0.0, 0.0])
+            if touch is not None and getattr(touch, "pending", False):
+                touch.node.translation = (-1.0, -0.5, 0.0)
+                touch.pending = False
+            o = np.array([10.0 * below(member.node) or 5.0, 0.0, 0.0])
             return frame_of(self).map_groups([(a + o, off) for a, off in groups])
 
     return Slotted()
@@ -166,17 +173,76 @@ def test_a_piece_added_to_an_item_a_layout_lays_out_is_mapped_by_the_slot_read_b
     assert np.allclose(a.get_center(), built - 2 * UP + 2 * 10 * RIGHT)  # the slot did move, by 10 at scale 2
 
 
-def test_a_piece_moved_from_one_slot_to_another_of_one_layout_is_mapped() -> None:
-    # Its placing owner is the same container before and after: the slot is what changed.
+def test_a_piece_under_a_rigid_owner_inside_an_item_is_mapped_by_the_slot_read_before() -> None:
+    # The whole destination frame is read before the add: the rigid owner's transform and
+    # the item's slot under it, which the add moves.
     from palladion.mobject.membership import owner_of
 
+    a = tri("a")
+    inner = VGroup(a)
+    w = Owner(Group(type_name="Rigid"), inner)
+    w.node.scale = 0.5
+    g = Collection(w)
+    box = _slotted(g, wrap=[g])
+    p = tri("p").move_to(a.get_center() + 10 * RIGHT)
+    add_as_drawn(inner, p)
+    assert owner_of(p) is w
+    assert np.allclose(p.get_center() - a.get_center(), 10 * RIGHT)
+
+
+def test_a_piece_added_to_an_empty_collection_in_an_item_is_mapped_by_its_slot() -> None:
+    a, sub = tri("a"), VGroup()
+    g = Collection(a, sub)
+    _slotted(g, wrap=[g])
+    p = tri("p").move_to(a.get_center() + 3 * UP)
+    add_as_drawn(sub, p)
+    assert np.allclose(p.get_center() - a.get_center(), 3 * UP)
+
+
+def test_a_layouts_own_item_moving_into_another_item_is_refused() -> None:
+    # What it draws may change with the move (a text is centred on its ink only inside an
+    # item), so its place is not kept by a map: refused, and nothing changes.
     p, b = tri("p"), tri("b")
     h = Collection(b, tri("c"))
-    _slotted(p, h, wrap=[h])
-    gap = p.get_center() - b.get_center()  # p's own slot is at 5 along x, h's at 20
-    add_as_drawn(h, p)  # into h's, which moves to 30 as p joins
-    assert owner_of(p) is owner_of(b)
-    assert np.allclose(p.get_center() - b.get_center(), gap)
+    box = _slotted(p, h, wrap=[h])
+    before, pts = _tree(box.node, p.node, b.node), p.get_center()
+    with pytest.raises(TypeError, match="remove"):
+        add_as_drawn(h, p)
+    assert h.submobjects[0] is b and len(h.submobjects) == 2 and _tree(box.node, p.node, b.node) == before
+    assert np.allclose(p.get_center(), pts)
+
+
+def test_a_refusal_undoes_what_a_read_before_the_add_settled() -> None:
+    # Reading the slot settles an item elsewhere in the layout; the collapsed container
+    # refuses the add, and that item is put back as it was, pending.
+    t, a = tri("t"), tri("a")
+    t.pending = True
+    g = Collection(a)
+    box = _slotted(t, g, wrap=[g], touch=t)
+    box.node.scale = (0.0, 1.0, 1.0)
+    with pytest.raises(ValueError, match="collapsed"):
+        add_as_drawn(g, placed(2.0))
+    assert t.pending is True and tuple(t.node.base("translation")) == (0.0, 0.0, 0.0)
+
+
+def test_shared_collections_are_walked_once_each() -> None:
+    # Twelve levels, each collection held by two wrappers of the next: one walk per handle,
+    # not one per path (4096 paths to the bottom).
+    import palladion.mobject.membership as M
+
+    c = VGroup(tri("a"))
+    for _ in range(12):
+        c = VGroup(VGroup(c), VGroup(c))
+    top = Collection(c)
+    _slotted(top, wrap=[top])
+    calls = []
+    real = M.members_now
+    M.members_now = lambda h: calls.append(h) or real(h)
+    try:
+        add_as_drawn(c, placed(1.0))
+    finally:
+        M.members_now = real
+    assert len(calls) <= 4 * 37
 
 
 def test_a_piece_that_would_be_a_layouts_own_item_is_refused() -> None:
