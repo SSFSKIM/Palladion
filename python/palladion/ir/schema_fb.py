@@ -2194,8 +2194,8 @@ class LayoutItem(object):
         return 0
 
     # The item's own border box, frame units; absent is its content's size. A Text
-    # wraps at its width. Refused on an item that is itself a container, which has
-    # its own.
+    # wraps at its width (LayoutBox: a Text that a width reaches). Refused on an item
+    # that is itself a container, which has its own.
     # LayoutItem
     def Width(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
@@ -5705,8 +5705,8 @@ def TypesetResultEnd(builder):
 # bounds from the evaluated scene.
 #
 # Where the layout gives an item another size than its extent's (the item states
-# `width` or `height`, or grows or shrinks), `min` and `max` are the border box
-# the layout gave it. The extent sits at that box's top-left corner, as
+# `width` or `height`, grows or shrinks, or is stretched), `min` and `max` are the
+# border box the layout gave it. The extent sits at that box's top-left corner, as
 # CSS places the content of a start-aligned block, and overflows a box smaller than
 # it to the right and down. A nested container's box is its own border box.
 #
@@ -5723,6 +5723,23 @@ def TypesetResultEnd(builder):
 # reports min.y. Every baseline is in the coordinates of `min` and `max`. A box is
 # written where it differs from the node's previous one, also where only `baseline`
 # differs.
+#
+# A Text that a width reaches is set again at build, at the width the layout solves
+# for it, and that setting replaces its TypesetResult. A width reaches it through its
+# own `width`; its `grow`, `shrink` or `basis` in a row; the `width` or column tracks
+# of a container above it; or a container above it that a row sizes through that
+# container's own `grow`, `shrink` or `basis`. An Equation is never set again. A Text
+# laid out at its scale wraps at the width of its box in its own em. Its box is its
+# stated size, or the area or line a stretch gives it, else its longest line (a word
+# longer than the width overflows to the right), with its lines at the box's top-left
+# corner; `origin` is the left end of its first baseline. Its result is the text set
+# alone at that width up to single-precision rounding of each length and outline
+# coordinate; the two are not bit-identical. A Text under any other linear part
+# wraps only at its own stated `width`, along its own x axis before its transform,
+# and a `height` beside that width is refused. Its box is the box of that setting's
+# transformed extent, which `grow`, `shrink`, `basis` and a stretch resize without
+# changing its lines. A text has one setting in a scene: a build whose key poses
+# would set it on different lines is refused.
 #
 # The box in force at a time is the node's box with the greatest `frame` at or
 # before the time's frame; before its first key pose the first applies, so
