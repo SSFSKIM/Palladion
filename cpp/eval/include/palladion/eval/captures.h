@@ -15,7 +15,8 @@
 //   then are in, zero-length steps among them; clips of positive length that start
 //   then are left out (an absolute one leaves its property at its current value, an
 //   additive one adds nothing);
-// - its end, held after it as a tween's is: its expression at its end with its
+// - its end, held after it as a tween's is (never a released clip's: from its end
+//   the property is what it would be without the clip): its expression at its end with its
 //   start, its captures and its own live reads taken in state 1 of its end instant,
 //   so the clip is continuous from the left at its end. A zero-length step reads
 //   its live reads in state 2, with the steps it reads applied.
@@ -60,12 +61,14 @@ struct Memo {
 
 /// A track's clips sorted for selection at an instant, the rule of track_value
 /// (scene.cpp): the absolute clip that spans t, else the latest absolute clip that
-/// ended by t (by end, then start, then index), skipping the clips `left_out` names;
-/// and the additive clips. Absolute clips of positive length on one track do not
-/// overlap (PROPERTY_CONFLICT), so each lookup is a binary search.
+/// ended by t (by end, then start, then index) and holds its end, skipping the clips
+/// `left_out` names; and the additive clips. A released clip (Clip.release) never
+/// holds: from its end the selection is what it would be without it. Absolute clips
+/// of positive length on one track do not overlap (PROPERTY_CONFLICT), so each
+/// lookup is a binary search.
 struct ClipIndex {
   std::vector<std::uint32_t> by_start;  // absolute, positive length: by start
-  std::vector<std::uint32_t> by_end;    // absolute: by (end, start, index)
+  std::vector<std::uint32_t> by_end;    // absolute and not released: by (end, start, index)
   std::vector<std::uint32_t> additive;  // by index
 
   template <class Clips>
@@ -76,7 +79,7 @@ struct ClipIndex {
         out.additive.push_back(k);
         continue;
       }
-      out.by_end.push_back(k);
+      if (!clips[k].released) out.by_end.push_back(k);
       if (clips[k].end > clips[k].start) out.by_start.push_back(k);
     }
     std::sort(out.by_start.begin(), out.by_start.end(),
@@ -89,10 +92,14 @@ struct ClipIndex {
 
   struct Selection {
     std::int32_t active = -1, held = -1;
-    std::int32_t tie = -1;  // with no active clip, another clip held as late as `held`
+    /// With no active clip, another clip held as late as `held` that is not an equal
+    /// step of it (the clips' `equal_step`: equal steps are one write).
+    std::int32_t tie = -1;
   };
+  /// `tie` is looked for only when `find_tie` is set (a frame's value needs none)
+  /// and no clip is active.
   template <class Clips, class LeftOut>
-  Selection select(const Clips& clips, std::int64_t t, LeftOut&& left_out) const {
+  Selection select(const Clips& clips, std::int64_t t, LeftOut&& left_out, bool find_tie = true) const {
     Selection out;
     auto s = std::upper_bound(by_start.begin(), by_start.end(), t,
                               [&](std::int64_t x, std::uint32_t k) { return x < clips[k].start; });
@@ -107,10 +114,12 @@ struct ClipIndex {
       if (left_out(k)) continue;
       if (out.held < 0) {
         out.held = std::int32_t(k);
+        if (!find_tie || out.active >= 0) break;  // a tie matters only to a hold
         continue;
       }
       const auto& h = clips[std::size_t(out.held)];
       if (clips[k].end != h.end || clips[k].start != h.start) break;
+      if (h.equal_step >= 0 && clips[k].equal_step == h.equal_step) continue;
       out.tie = std::int32_t(k);
       break;
     }
@@ -125,6 +134,8 @@ class ClipGraph {
   struct Clip {
     std::int64_t start = 0, end = 0;  // solved frames, half-open
     bool absolute = true;
+    bool released = false;  // Clip.release: absent from its end, so its end is never needed
+    std::int32_t equal_step = -1;  // eval/src/equal_steps.h: equal steps share an id
     schema::ClipContent kind = schema::ClipContent::NONE;
     bool from_current = false;  // starts from the current value: has a Start
     std::int32_t pred = -1;     // that value's clip, or -1 for the base value

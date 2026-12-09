@@ -1,6 +1,8 @@
 # The schema version (C1 FD4): hashed into every package, so a package is rebuilt
-# across versions, never migrated. Bump `version` with any change to the schema
-# files, and set `fingerprint` to what the failing test `SchemaVersion.Fingerprint`
-# prints: the BLAKE3-256 of the binary schema flatc builds from them.
-version = 8
-fingerprint = "b8b45daf3c66e665650a85a96422b371e3ccbbcc63284d0a3d62f9b56a49b3a2"
+# across versions, never migrated. Bump `version` with any change to the binary
+# schema, or to what bytes a package may already hold mean; a comment that changes
+# neither takes no number (the schema owner rules). Set `fingerprint` to what the
+# failing test `SchemaVersion.Fingerprint` prints: the BLAKE3-256 of the binary
+# schema flatc builds from the schema files.
+version = 15
+fingerprint = "be4840c4b30e28107ccf94833a63ddc6ca687163499649992706b206ac5bb9dd"

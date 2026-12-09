@@ -39,7 +39,9 @@ about-point down it (`membership.to_scene`, `Owner._member_groups`).
 
 from __future__ import annotations
 
+import contextlib
 import random
+import sys
 import weakref
 
 import numpy as np
@@ -115,6 +117,7 @@ class Mobject(Placement, StyleMixin):
             base = 1.0 if value else 0.0
         else:
             raise TypeError(f"visible is a bool or a boolean expression, not {type(value).__name__}")
+        guard_family(self)  # a base edit: refused once the timeline has taken the family, before it changes
         if self.node is not None:
             self.node.visible = base
         for m in self._submobjects if self.node is None else ():
@@ -142,18 +145,31 @@ class Mobject(Placement, StyleMixin):
         self._frame_edit(L, about, None)
 
     def _geometry_children(self) -> list:
-        return self.submobjects
+        return self._submobjects
 
     # A wrapped node: its transform holds the edits.
     def _frame_edit(self, L, about, v) -> None:
         from .frame import frame_of
 
+        _guard_edit(self)
         frame_of(self).edit(L, about, v)
 
     # -- family ------------------------------------------------------------------------
     @property
     def submobjects(self) -> list:
-        return self._submobjects
+        """The members, as a list bound to this handle: an in-place edit of it
+        (`x.submobjects[i] = y`, `append`, `del`, ...) goes through the setter, as an
+        assignment does, so it is validated and settled, and one refused changes
+        neither the handle nor the list. It is one list per handle, kept current by every
+        change of membership, so a reference kept to it reads the members as they are.
+        Internal code reads `_submobjects`. A handle whose members are declared on demand
+        (an equation) declares them here, asking its typeset provider; `members_now(h)` in
+        `membership` reads what is there without declaring."""
+        members = self._submobjects  # read each time: a view's members catch up with its handle's
+        view = self.__dict__.get("_members_view")
+        if view is None or view._handle is not self:  # none yet, or a copy's original's
+            view = self._members_view = _Members(self, members)
+        return view
 
     @submobjects.setter
     def submobjects(self, value) -> None:
@@ -163,17 +179,67 @@ class Mobject(Placement, StyleMixin):
 
     def _set_members(self, members: list) -> None:
         """Every change of membership or order comes here: an owner's node follows it,
-        and a change the owner refuses leaves the members as they were."""
+        and a change the owner refuses leaves the members as they were. Once the timeline
+        has taken the handle, its members are the timeline's too (the hand-over settles
+        them, as the SDK's own)."""
+        _guard_edit(self, membership=True)
+        if _EMITTING[0]:
+            raise RuntimeError(f"internal: the members of {self!r} changed while the timeline's clips were being "
+                               "written; members (an equation's glyphs) are declared before emission starts, at "
+                               "the hand-over, so every clip written after sees them: what needs them asks there")
         from .membership import link
 
         old, self._submobjects = self._submobjects, members
+        self._sync_members_view()  # the hook reads the members it settles, by either name
         link(self, old, members)
         try:
             self._members_changed()
         except BaseException:
             self._submobjects = old
             link(self, members, old)
+            self._sync_members_view()
             raise
+
+    def _sync_members_view(self) -> None:
+        view = self.__dict__.get("_members_view")
+        if view is not None and view._handle is self:
+            list.__setitem__(view, slice(None), self._submobjects)
+    def _taken_with(self) -> list:
+        """Handles that exist beside the members and are taken with this one when the
+        timeline takes it (a lazy equation's parts and glyphs); none by default."""
+        return []
+
+    def _paint_nodes(self) -> list:
+        """The nodes that draw this handle's paint, asked while the clips are written
+        (after the hand-over, when nothing declares any more: `emitting`): its own node by
+        default; a lazy equation's glyph nodes once they are declared. A paint animation
+        of the handle (`.animate`, and any animation that paints a handle as a whole)
+        writes on each of these, each from its own value then, and also on the handle's
+        own node: that clip draws nothing once the glyphs draw, but keeps a later read of
+        the handle's own paint (a captured read, `fade_to`) true. Only paint goes there:
+        what the subtree carries (opacity, transforms, stroke scale) stays on the node."""
+        return [self.node]
+
+    def _resolve_for_view(self) -> None:
+        """Makes the members a view of this handle copies as they will be read: nothing
+        by default; a lazy equation declares its glyphs, a selection resolves. The
+        kernel calls it under `settling()` when a view needs the members."""
+
+    def _reveal(self, start, end) -> list:
+        """How this drawn member shows the part of itself between two proportions (C3 AD8):
+        the question a reveal (`Create` and its kin, V5) asks each family member with
+        points. `start` and `end` are each None (that end stays where it is, at 0 or 1)
+        or `f(p)`, the proportion in [0, 1] at the animation's linear progress `p`, its
+        rate function and lag already applied; the answer is the changes
+        (`timeline.animation.Change`) that show that part. The engine trims a Path2D or a
+        Glyph node only (a Text or Equation node refuses trim, pointing at its glyphs): a
+        path answers with its visible range (`VMobject`), a plot with its parameter range
+        (V7); any other handle has no proportion to show."""
+        kind = "a collection" if self.node is None else f"a {self.node.type_name} node"
+        raise NotImplementedError(f"{self!r} cannot be revealed by proportion: it is {kind}, and the engine's trim "
+                                  "(a visible range, C3 AD8) is a Path2D's or a Glyph node's only (a Text or "
+                                  "Equation node refuses it, pointing at its glyphs); reveal its paths or glyphs, "
+                                  "or fade it in")
 
     def _members_changed(self) -> None:
         """What follows a change of the members: the owners at or above this handle settle
@@ -238,6 +304,8 @@ class Mobject(Placement, StyleMixin):
         return ([self] if own else []) + list(self._submobjects)
 
     def __getitem__(self, value):
+        # Indexing, `len` and iteration read `split()`, which may declare an equation's
+        # glyphs; `membership.members_now(h)` never does.
         parts = self.split()
         if isinstance(value, slice):
             return self.get_group_class()(*parts[value])
@@ -304,19 +372,75 @@ class Mobject(Placement, StyleMixin):
     def _hand_over(self) -> None:
         """Settles, before the scene is compiled, what this handle left until needed."""
 
+    def _own_depths(self) -> np.ndarray:
+        """The depths of the points this handle's node draws, in the node's coordinates
+        (none of its own here): what `embed.refuse_off_plane` checks on an in-world plane."""
+        return np.zeros(0)
+    # -- the timeline ---------------------------------------------------------------------
+    @property
+    def animate(self):
+        """Manim's builder: `mob.animate.shift(UP).scale(2)` is one animation of the
+        timeline, a change from the state when it starts (`animate.py`);
+        `mob.animate(run_time=2, rate_func=linear)` gives its arguments first."""
+        from .animate import AnimationBuilder
+
+        return AnimationBuilder(self)
+
+    @property
+    def live(self):
+        """This handle read through the engine (C3 AD6): `mob.live.get_center()` is an
+        expression of its evaluated state at each instant, tracks included, never a
+        number in Python. Its edits are refused."""
+        from .animate import live
+
+        return live(self)
+
+    @property
+    def always(self):
+        """Manim's continuous anchoring: `a.always.next_to(b, UP)` is `a.next_to(b.live, UP)`."""
+        from .animate import Always
+
+        return Always(self)
+
+    # -- Manim's `Mobject.set_default` (ported from Manim CE 0.20.1, `mobject/mobject.py`;
+    # licences beside this file): changes the defaults of a class's constructor; called
+    # with nothing, restores them.
+    def __init_subclass__(cls, **kwargs) -> None:
+        super().__init_subclass__(**kwargs)
+        cls._original__init__ = cls.__init__
+
+    @classmethod
+    def set_default(cls, **kwargs) -> None:
+        import functools
+
+        if kwargs:
+            cls.__init__ = functools.partialmethod(cls.__init__, **kwargs)
+        else:
+            cls.__init__ = cls._original__init__
+
     # -- pickling: the links to parents are weak, and are made again from the members -----
     def __getstate__(self):
         state = dict(self.__dict__)
         state.pop("_parents", None)
+        state.pop("_members_view", None)
         return state
 
     def __setstate__(self, state) -> None:
+        # In a cyclic graph (an owner's node names its owner) a member can be restored
+        # before or after this handle: keep the links another handle already installed.
         self.__dict__.update(state)
-        self._parents = {}
+        self.__dict__.setdefault("_parents", {})
         for m in self.__dict__.get("_submobjects", ()):
-            m._parents[id(self)] = weakref.ref(self)
+            m.__dict__.setdefault("_parents", {})[id(self)] = weakref.ref(self)
+        if "_held_handles" in state:  # node ids are new after a load
+            self._held_handles = {id(n): (n, h) for n, h in state["_held_handles"].values()}
 
     # -- copy ----------------------------------------------------------------------------
+    def _copied(self) -> None:
+        """Called on a copy once its attributes are copied (not on an unpickled handle,
+        which is the same object): a subclass resets what a copy must not keep, as a node's
+        copy is unkeyed, and calls `super()._copied()`."""
+
     def copy(self) -> Mobject:
         """A new handle, and a new node with the same values, for this one and each of its
         family; identities are new (a copy is unkeyed) and the family's sharing is kept.
@@ -337,7 +461,183 @@ class Mobject(Placement, StyleMixin):
 
 # Manim's methods and attributes that rest on mutable state or per-frame Python: each
 # raises MANIM_IDIOM on every handle, naming the form to write (compat/).
+Mobject._original__init__ = Mobject.__init__
 idioms.install(Mobject, "Mobject")
+
+
+class _Members(list):
+    """A handle's members as a list whose every in-place edit is the handle's: the new
+    member list goes through `handle.submobjects = ...` (validation, `_set_members`,
+    the settlement of owners), and only then does this list take it (`_set_members`
+    writes it in place). Reads are a list's."""
+
+    __slots__ = ("_handle",)
+
+    def __init__(self, handle: Mobject, members) -> None:
+        super().__init__(members)
+        self._handle = handle
+
+    def _edit(self, change):
+        new = list(self)
+        result = change(new)
+        self._handle.submobjects = new  # raises before anything changes; else updates this list
+        return result
+
+    def __setitem__(self, index, value) -> None:
+        self._edit(lambda m: m.__setitem__(index, value))
+
+    def __delitem__(self, index) -> None:
+        self._edit(lambda m: m.__delitem__(index))
+
+    def __iadd__(self, other):
+        self._edit(lambda m: m.extend(other))
+        return self
+
+    def __imul__(self, n):
+        self._edit(lambda m: m.__imul__(n))
+        return self
+
+    def append(self, value) -> None:
+        self._edit(lambda m: m.append(value))
+
+    def extend(self, values) -> None:
+        values = list(values)
+        self._edit(lambda m: m.extend(values))
+
+    def insert(self, index, value) -> None:
+        self._edit(lambda m: m.insert(index, value))
+
+    def remove(self, value) -> None:
+        self._edit(lambda m: m.remove(value))
+
+    def pop(self, index=-1):
+        return self._edit(lambda m: m.pop(index))
+
+    def clear(self) -> None:
+        self._edit(lambda m: m.clear())
+
+    def reverse(self) -> None:
+        self._edit(lambda m: m.reverse())
+
+    def sort(self, *, key=None, reverse=False) -> None:
+        self._edit(lambda m: m.sort(key=key, reverse=reverse))
+
+    def __reduce_ex__(self, protocol):
+        return (list, (list(self),))  # pickled or copied, it is a plain list
+# -- the timeline takes a handle's base (AD2, BASE_EDIT_AFTER_TIMELINE) ---------------------
+_QUIET = [0]  # > 0 while the SDK itself settles a base (the hand-over, a typeset node's centring)
+
+
+@contextlib.contextmanager
+def settling():
+    """Base edits the SDK makes on the author's behalf (the hand-over) are not the author's."""
+    _QUIET[0] += 1
+    try:
+        yield
+    finally:
+        _QUIET[0] -= 1
+
+
+_EMITTING = [0]  # > 0 while a scene's clips are written, after the hand-over settled its tree
+
+
+@contextlib.contextmanager
+def emitting():
+    """The compile writes clips: no handle's members change from here on (an invariant,
+    not the author's rule: `Mobject._paint_nodes` is asked during emission, and a
+    declaration inside it would leave the clips written before it off the new nodes)."""
+    _EMITTING[0] += 1
+    try:
+        yield
+    finally:
+        _EMITTING[0] -= 1
+
+
+def take(handles, item) -> None:
+    """`item` joined a timeline tree: the bases of `handles` and of their families are the
+    timeline's from now on (the first item to take a handle is the one named)."""
+    seen, stack = set(), list(handles)
+    while stack:  # the family as it stands, without resolving a lazy selection (that asks a provider)
+        h = stack.pop()
+        if id(h) in seen or not isinstance(h, Mobject):
+            continue
+        seen.add(id(h))
+        if "_taken_by" not in h.__dict__:
+            h._taken_by = item
+        stack.extend(h._taken_with())  # what exists beside its members, taken with it (a lazy equation's parts)
+        if not h.__dict__.get("_lazy"):
+            stack.extend(h._submobjects)
+
+
+def is_taken(handle) -> bool:
+    """Whether a timeline item has taken `handle` (its base is the timeline's)."""
+    return handle.__dict__.get("_taken_by") is not None
+
+
+def take_with(owner, *handles) -> None:
+    """`handles` (made or declared under `owner` after it may have been taken: an
+    equation's glyphs, a selection) are taken by whatever took `owner`, with their
+    families; nothing when `owner` is not taken, and a handle already taken keeps its mark."""
+    item = owner.__dict__.get("_taken_by")
+    if item is not None:
+        take(handles, item)
+
+
+def _guard_edit(handle, *, membership: bool = False) -> None:
+    """Raises BASE_EDIT_AFTER_TIMELINE when an author edits the base of a handle the
+    timeline has taken: the edit would change the object from the first frame. A change
+    of its members (`membership`, or a method of `FAMILY_METHODS`), however the author
+    wrote it (`submobjects.append`, ...), names the membership remedy: `.animate` does
+    not change members."""
+    item = handle.__dict__.get("_taken_by")
+    if item is None or _QUIET[0]:
+        return
+    from palladion.expr import call_site
+    from palladion.ir.diagnostics import DiagnosticError
+
+    from .animate import FAMILY_METHODS
+
+    file, line = call_site()
+    method = _authored_method()
+    where = f" at {item.site[0]}:{item.site[1]}" if item.site[1] > 0 else ""
+    if membership or method in FAMILY_METHODS or method in ("set_members", "members_changed"):
+        how = ("change its members before the timeline names it; to bring a member on screen at a point of the "
+               "timeline, add it to the collection before then and introduce it there with `Add(x)` or `FadeIn(x)`")
+    else:
+        how = (f"to change it at that point of the timeline, write `mob.animate.{method}(...)` there, or "
+               f"`mob.animate(run_time=0).{method}(...)` to change it at once; to change it from the start, edit "
+               "it before the timeline names it")
+    raise DiagnosticError(
+        "BASE_EDIT_AFTER_TIMELINE",
+        f"{method}(...) edits the base of {handle!r} after the timeline took it (the {type(item).__name__}{where}): "
+        f"it would change the object from the first frame. {how[0].upper()}{how[1:]}.", file, line)
+
+
+def guard_family(handle) -> None:
+    """Raises BASE_EDIT_AFTER_TIMELINE before an edit of `handle`'s family changes any of
+    it, when the timeline has taken one of its members."""
+    if _QUIET[0]:
+        return
+    for m in handle.get_family():
+        if "_taken_by" in m.__dict__:
+            _guard_edit(m)
+
+
+def _authored_method() -> str:
+    """The SDK method the author's line called: the last frame inside palladion before
+    the author's."""
+    from palladion.expr import _internal
+
+    f, inner = sys._getframe(1), None
+    while f is not None and _internal(f.f_code.co_filename):
+        inner, f = f, f.f_back
+    name = inner.f_code.co_name if inner is not None else "an edit"
+    if name == "__init__":  # a constructor: the class the author made
+        own = inner.f_locals.get("self")
+        return type(own).__name__ if own is not None else "init"
+    if name.startswith("__") and name.endswith("__"):
+        return name[2:-2]
+    return name.lstrip("_") or name
 
 
 def _without(members: list, mobjects) -> list:
@@ -378,4 +678,4 @@ def family_nodes(mobjects, what: str) -> list[Node]:
     return kept[::-1]
 
 
-__all__ = ["Mobject", "family_nodes"]
+__all__ = ["Mobject", "family_nodes", "is_taken", "take", "take_with", "settling"]

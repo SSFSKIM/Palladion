@@ -171,11 +171,14 @@ def test_generated_logarithmic_labels_are_keyed() -> None:
 
 # 13 ------------------------------------------------------------------------------------
 def _build_time(n: int) -> float:
+    """This process's CPU time for one build, the best of five: a clock that other
+    processes do not move, and a minimum that a cold cache or a slowed core does not
+    raise, so a loaded host cannot make a linear build look quadratic (which is 64x)."""
     best = math.inf
-    for _ in range(2):
-        start = time.perf_counter()
+    for _ in range(5):
+        start = time.process_time()
         Axes(x_range=(0, n, 1))
-        best = min(best, time.perf_counter() - start)
+        best = min(best, time.process_time() - start)
     return best
 
 
@@ -253,3 +256,42 @@ def test_get_labels_shows_the_default_numbers() -> None:
         line = NumberLine(x_range=[-2, 2, 1], numbers_to_exclude=[0])
         labels = line.get_labels()
     assert [m.node.source for m in labels] == ["-2", "-1", "1", "2"]
+
+
+# A negative number's minus sign is measured without the number's members --------------------
+class InkBoxesOnly:
+    """A provider that answers ink boxes and nothing else, recording what it was asked."""
+
+    def __init__(self):
+        self.asked = []
+
+    def ink_box(self, request):
+        self.asked.append(request.source)
+        w = 0.25 * len(request.source)
+        return (-w, -0.35, w, 0.35)
+
+
+def test_a_negative_number_is_placed_from_ink_boxes_alone() -> None:
+    p = InkBoxesOnly()
+    with using_measure_provider(p):
+        line = NumberLine(x_range=[-2, 2, 1], include_numbers=True)
+        ref = NumberLine(x_range=[-2, 2, 1]).get_number_mobject(-2.0)
+    assert set(p.asked) == {"-2", "-1", "0", "1", "2", "-"}  # the sign alone: a box, never a structure
+    np.testing.assert_array_equal(line.numbers[0].get_center(), ref.get_center())
+
+
+def test_a_number_whose_members_exist_is_aligned_by_its_first_member() -> None:
+    from palladion.mobject import VGroup, VMobject
+
+    def square(side):
+        return VMobject().set_points_as_corners([(0, 0, 0), (side, 0, 0), (side, side, 0), (0, side, 0), (0, 0, 0)])
+
+    class Glyphs(VGroup):  # an author's constructor whose members are made with it
+        def __init__(self, text, font_size=48, key=None):
+            super().__init__(*(square(0.3 if c == "-" else 0.2) for c in text))
+            self.arrange(RIGHT, buff=0.05)
+
+    line = NumberLine(x_range=[-2, 2, 1])
+    num = line.get_number_mobject(-1.0, label_constructor=Glyphs)
+    plain = Glyphs("-1").next_to(line.n2p(-1.0), direction=line.label_direction, buff=line.line_to_number_buff)
+    np.testing.assert_allclose(num.get_center(), plain.get_center() - (0.15, 0, 0), rtol=0, atol=1e-12)

@@ -3,55 +3,24 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <memory>
 
-#include "palladion/daemon/jobs/build.h"
+#include "layout_fixtures.h"
 #include "palladion/daemon/lint/lint.h"
+#include "palladion/eval/resources.h"
 #include "palladion/eval/scene.h"
-#include "palladion/ir/container.h"
-#include "scene_build.h"
 
 namespace jobs = palladion::daemon::jobs;
 namespace et = palladion::eval::test;
 namespace ev = palladion::eval;
 namespace ir = palladion::ir;
+namespace jt = palladion::daemon::jobs::test;
 namespace S = palladion::schema;
 
 namespace {
 
-std::uint32_t flex(et::Package& p, std::uint32_t parent, S::ValueUnion gap, S::FlexAlign align = S::FlexAlign::Center,
-                   S::FlexDirection direction = S::FlexDirection::Row) {
-  S::FlexContainerT f;
-  f.direction = direction;
-  f.align = align;
-  f.gap = std::move(gap);
-  f.padding = et::constant({0});
-  S::NodeKindUnion k;
-  k.Set(std::move(f));
-  return p.add(std::move(k), parent, "Flex");
-}
-
-struct Laid {
-  std::unique_ptr<ir::Container> c;
-  std::vector<std::uint8_t> file;
-  const S::Baked& baked() const { return *c->package()->baked(); }
-  std::vector<const S::LayoutBox*> of(std::uint32_t node) const {
-    std::vector<const S::LayoutBox*> out;
-    for (const S::LayoutBox* b : *baked().layout())
-      if (b->node() == node) out.push_back(b);
-    return out;
-  }
-};
-
-std::optional<Laid> build(et::Package& p, ir::Diagnostics& d) {
-  auto built = jobs::build_package(p.wire(), d);
-  if (!built) return std::nullopt;
-  Laid l;
-  l.file = std::move(built->file);
-  auto c = ir::parse_container(l.file, ir::Verify::Full, d);
-  if (!c) return std::nullopt;
-  l.c = std::make_unique<ir::Container>(std::move(*c));
-  return l;
-}
+using jt::build;
+using jt::flex;
 
 // Two 2x2 squares in a centred row with a gap of 0.5: the row is 4.5 wide, centred on the
 // container's origin, so the squares' boxes are [-2.25, -0.25] and [0.25, 2.25], and a
@@ -153,6 +122,25 @@ TEST(LayoutStage, TimeVaryingGapGivesAPosePerChange) {
   EXPECT_NEAR(at10 - at9, 0.05, 1e-5) << "the second square moves by half the gap's step";
 }
 
+// A gap read from a sampled function of time (K1.h): the stage evaluates it with the
+// package's table bound, so it lays out rather than refusing an unbound node.
+TEST(LayoutStage, GapFromASampledFunction) {
+  et::Package p(10);
+  auto bytes = et::sampled_function(0, 1, 1, {0.2, 0.2});
+  const auto table = ev::sampled_table(bytes);
+  ASSERT_TRUE(table);
+  const std::uint32_t r = p.resource(std::move(bytes));
+  const ev::E gap = p.b.sampled(std::make_shared<const ev::SampledTable>(*table), r, p.b.time());
+  const std::uint32_t row = flex(p, 0, et::expr({gap.id}));
+  const std::uint32_t a = p.path(row, et::unit_square()), c = p.path(row, et::unit_square());
+  p.t().root = p.seq({p.frames(14)});
+  ir::Diagnostics d;
+  auto l = build(p, d);
+  ASSERT_TRUE(l) << et::messages(d);
+  ASSERT_EQ(l->of(a).size(), 1u);
+  EXPECT_NEAR(l->of(c)[0]->origin()->x() - l->of(a)[0]->origin()->x(), 2.2, 1e-5);
+}
+
 TEST(LayoutStage, ContainerWithoutSweptInputsMakesOnePose) {
   et::Package p;
   const std::uint32_t row = flex(p, 0, et::constant({0}));
@@ -172,22 +160,53 @@ TEST(LayoutStage, ContainerWithoutSweptInputsMakesOnePose) {
   EXPECT_NEAR(l->of(a)[0]->origin()->y(), 1.05, 1e-5);
 }
 
-TEST(LayoutStage, RefusesBaselineAlignmentAndUnsupportedItems) {
+// Two root rows, one with a gap that steps twice and one that holds still: the moving row is
+// solved at its three key poses and the still one once, four trees in all (not six), and the
+// still row's items keep their one box.
+TEST(LayoutStage, ARootWhoseInputsHoldStillIsSolvedOnce) {
+  et::Package p(10);
+  auto& b = p.b;
+  const ev::E gap = 0.1 * ev::floor(2.0 * b.time());
+  const std::uint32_t moving = flex(p, 0, et::expr({gap.id}));
+  const std::uint32_t a = p.path(moving, et::unit_square());
+  p.path(moving, et::unit_square());
+  const std::uint32_t still = flex(p, 0, et::constant({0.5}));
+  const std::uint32_t c = p.path(still, et::unit_square()), e = p.path(still, et::unit_square());
+  p.t().root = p.seq({p.frames(14)});
+  ir::Diagnostics d;
+  const std::uint64_t trees = jobs::layout_trees();
+  auto l = build(p, d);
+  ASSERT_TRUE(l) << et::messages(d);
+  EXPECT_EQ(jobs::layout_trees(), trees + 4);
+  EXPECT_EQ(l->of(a).size(), 3u);
+  ASSERT_EQ(l->of(c).size(), 1u);
+  ASSERT_EQ(l->of(e).size(), 1u);
+  EXPECT_EQ(l->of(c)[0]->frame(), 0);
+  EXPECT_NEAR(l->of(e)[0]->origin()->x() - l->of(c)[0]->origin()->x(), 2.5, 1e-5);
+}
+
+// What is not an item is refused naming the node: a camera in a row, and a Group whose subtree
+// holds a container (whose size is the layout's to solve, so it cannot be inside a group's box).
+TEST(LayoutStage, RefusesWhatIsNotAnItem) {
   et::Package p;
   const std::uint32_t row = flex(p, 0, et::constant({0}), S::FlexAlign::Baseline);
   p.path(row, et::unit_square());
+  const std::uint32_t cam = p.camera(row);
   const std::uint32_t g = p.group(row);
   p.pkg->composition->nodes[g]->provenance = et::at_line(77);
+  const std::uint32_t inner = flex(p, g, et::constant({0}));
+  p.path(inner, et::unit_square());
   p.t().root = p.seq({p.frames(1)});
   ir::Diagnostics d;
   EXPECT_FALSE(build(p, d));
   ASSERT_TRUE(d.contains("LAYOUT_UNSUPPORTED")) << et::messages(d);
-  bool baseline = false, group = false;
+  bool camera = false, group = false;
   for (const ir::Diagnostic& x : d.items()) {
-    baseline |= x.message.find("baseline") != std::string::npos && x.message.find("Flex") == 0;
-    group |= x.message.find("Group") == 0 && x.line == 77;
+    camera |= x.message.find("Camera (node " + std::to_string(cam) + ")") == 0;
+    group |= x.message.find("Group") == 0 && x.line == 77 &&
+             x.message.find("node " + std::to_string(inner) + " beneath it is of kind FlexContainer") != std::string::npos;
   }
-  EXPECT_TRUE(baseline && group) << et::messages(d);
+  EXPECT_TRUE(camera && group) << et::messages(d);
 }
 
 // A runtime input cannot reach a container's gap: the validator refuses it at the baked sink,

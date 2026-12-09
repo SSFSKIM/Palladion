@@ -28,6 +28,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -83,6 +84,10 @@ std::string build_id_of(const fs::path& daemon);
 fs::path runtime_dir();
 fs::path socket_path(const std::string& build_id, const fs::path& directory = {});
 
+namespace testing {
+struct Seam;  // src/testing.h: the probe's, not the product's
+}
+
 class Client {
  public:
   explicit Client(ClientOptions options);
@@ -134,6 +139,9 @@ class Client {
   std::size_t buffered() const { return rbuf_.size() - rpos_; }
   Reply await(const std::string& job, std::uint64_t request);
   void report(const std::string& line) const;
+
+  friend struct testing::Seam;
+  std::function<void()> stop_expired_;  // testing::on_stop_expired's barrier; empty in the product
 
   ClientOptions o_;
   std::string build_id_;

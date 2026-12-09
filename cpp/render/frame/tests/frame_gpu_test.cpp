@@ -25,6 +25,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <random>
 #include <stdexcept>
 #include <span>
@@ -42,6 +43,7 @@
 #include "palladion/eval/expr_program.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/frame/view_transform.h"
+#include "palladion/rhi/testing.h"
 #include "palladion_typeset.h"
 
 namespace rhi = palladion::rhi;
@@ -149,11 +151,26 @@ fr::FrameOptions options(uint32_t slots = 1) {
   return o;
 }
 
+// Fails on the device errors since `seen`, naming the stage of the fixture they came after (the
+// fixture's name is the caller's SCOPED_TRACE), and moves `seen` past them. Metal reports a GPU error
+// only when its feedback is drained, which errorCount() does (device_mtl.mm), so a test that renders
+// several fixtures looks after each stage; the count is cumulative, so each look compares with the
+// last.
+void expect_no_new_errors(rhi::Device& dev, uint32_t& seen, const char* stage) {
+  const uint32_t now = dev.errorCount();
+  EXPECT_EQ(now, seen) << now - seen << " device error(s) new after the " << stage;
+  seen = now;
+}
+
 fr::CpuFrame render(rhi::Device& dev, const cf::Built& b, fr::FrameOptions o = options(), fr::FrameStats* stats = nullptr) {
+  uint32_t seen = dev.errorCount();
   fr::FrameRenderer r(dev, resolve(b.preset, dev.caps()), o);
   const fr::FrameOutput out = r.render(input(b));
+  expect_no_new_errors(dev, seen, "render");
   if (stats) *stats = out.stats;
-  return r.read(out);
+  fr::CpuFrame f = r.read(out);
+  expect_no_new_errors(dev, seen, "read");
+  return f;
 }
 
 // A frame with what the fixtures lack: triangles at odd angles, opaque and translucent, scene- and
@@ -282,6 +299,13 @@ class Y10Capture {
   }
   uint32_t calls() const { return calls_; }
   size_t steps() const { return steps_.size(); }
+  // How many of its buffers mapRead hands out (none of a frame whose submission failed).
+  size_t readable() const {
+    size_t n = 0;
+    for (const Step& st : steps_)
+      for (rhi::Buffer* b : {st.ow, st.s, st.edge, st.store}) n += b && dev_.mapRead(b);
+    return n;
+  }
 
   // Step k's backdrop parts at pixel i: (O, W, S) per 3D sample, all four equal where the pixel's
   // samples are (read after finish).
@@ -695,7 +719,13 @@ void expect_same(const fr::CpuFrame& a, const fr::CpuFrame& b, const std::string
 }  // namespace
 
 TEST_P(FrameGpuTest, EveryClosedFormFixturePassesWithinFD15) {
-  const std::vector<cf::Result> results = cf::run([&](const cf::RenderInput& in) { return fr::testing::render(*dev_, in, {}, g_transparency); });
+  const std::vector<cf::Result> results = cf::run([&](const cf::RenderInput& in) {
+    SCOPED_TRACE(in.name);
+    uint32_t seen = dev_->errorCount();
+    cf::Rendered f = fr::testing::render(*dev_, in, {}, g_transparency);
+    expect_no_new_errors(*dev_, seen, "render and read");
+    return f;
+  });
   ASSERT_GE(results.size(), 14u);
   for (const cf::Result& r : results) {
     std::string worst;
@@ -717,14 +747,19 @@ TEST_P(FrameGpuTest, TheCompositeRecomputedInFloat64FromTheGpusIntermediatesAgre
   frames.emplace_back("two steps, split runs", two_steps(331, 197, true));
   uint64_t partial = 0;
   for (const auto& [name, b] : frames) {
+    SCOPED_TRACE(name);
+    uint32_t seen = dev_->errorCount();
     fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), options());
     Y10Capture y10(*dev_);
     fr::FrameInput in = input(b);
     in.capture = y10.fn();
     const fr::FrameOutput out = r.render(in);
+    expect_no_new_errors(*dev_, seen, "render (its Y10 captures recorded in it)");
     const fr::CpuFrame frame = r.read(out);
+    expect_no_new_errors(*dev_, seen, "read");
     EXPECT_EQ(y10.calls(), out.stats.steps * out.stats.renders) << name << ": the capture is called per step and per render";
     const Recompute rc = recompute(*dev_, out, y10, frame, *flatbuffers::GetRoot<S::FrameSnapshot>(b.snapshot.data()));
+    expect_no_new_errors(*dev_, seen, "recompute's reads (Y5, the captured Y10)");
     EXPECT_EQ(rc.beyond_one, 0u) << name << ": largest difference " << rc.max_code;
     partial += rc.unresolved_partial;
     if (name == "two steps, one run") {
@@ -762,7 +797,10 @@ TEST_P(FrameGpuTest, DerivedSynchronisationIsBitIdenticalToOracleModeIncludingPa
     frames.emplace_back("translucent off screen", std::move(b));
   }
   frames.emplace_back("slug card", slug_card("Sphinx of black quartz", 17.0, 5.0).built);
-  for (const auto& [name, b] : frames) expect_same(render(*dev_, b), render(*oracle, b), name);
+  for (const auto& [name, b] : frames) {
+    SCOPED_TRACE(name);
+    expect_same(render(*dev_, b), render(*oracle, b), name);
+  }
   EXPECT_EQ(oracle->errorCount(), 0u);
 }
 
@@ -774,14 +812,26 @@ TEST_P(FrameGpuTest, ThreeFramesInFlightAreBitIdenticalToOne) {
   std::vector<fr::CpuFrame> one;
   {
     fr::FrameRenderer r(*dev_, resolve(frames[0].preset, dev_->caps()), options(1));
-    for (const cf::Built& b : frames) one.push_back(r.read(r.render(input(b))));
+    uint32_t seen = dev_->errorCount();
+    for (const cf::Built& b : frames) {
+      SCOPED_TRACE("one slot, frame " + std::to_string(one.size()));
+      const fr::FrameOutput out = r.render(input(b));
+      expect_no_new_errors(*dev_, seen, "render");
+      one.push_back(r.read(out));
+      expect_no_new_errors(*dev_, seen, "read");
+    }
   }
   fr::FrameRenderer r(*dev_, resolve(frames[0].preset, dev_->caps()), options(3));
   std::vector<std::pair<fr::Ticket, size_t>> queue;
   size_t finished = 0;
+  uint32_t seen = dev_->errorCount();
   auto finish_front = [&] {
+    SCOPED_TRACE("in flight, frame " + std::to_string(finished) + " (fixture " + std::to_string(queue.front().second) + ")");
     const fr::FrameOutput out = r.finish(queue.front().first);
-    expect_same(r.read(out), one[queue.front().second], "in flight, frame " + std::to_string(finished++));
+    expect_no_new_errors(*dev_, seen, "render (submitted with up to two others in flight, finished)");
+    const fr::CpuFrame f = r.read(out);
+    expect_no_new_errors(*dev_, seen, "read");
+    expect_same(f, one[queue.front().second], "in flight, frame " + std::to_string(finished++));
     queue.erase(queue.begin());
   };
   for (size_t i = 0; i < 3 * frames.size(); ++i) {
@@ -836,8 +886,164 @@ TEST_P(FrameGpuTest, PoolsTooSmallEndInTheExactFrameOrAnError) {
   }
 }
 
+// K6.e: a node allocation counter is 32 bits, and at any fragment count no node index is issued twice
+// and a pass that ran out of nodes says so. Each counter (abuf_px_cs: one; tile: each of its
+// kTileStripes stripes, all asked for the same) starts kMargin below 2^32 (Limits::test_counter_seed),
+// as if 2^32 - kMargin nodes had been asked for already, and the frame asks it for more than kMargin,
+// so every allocation finds its pool exhausted:
+//  * the first recording issues no node: each counter ends where it started (an allocation that took
+//    its increment and kept it would carry the counter past 2^32, where it issues node 0 and indices
+//    from 1 again), and its refusals are the frame's whole demand;
+//  * with the low word of each refusal count started where those refusals end it at 2^32
+//    (Limits::test_refused_seed), the count carries into its high word and the recording still says
+//    the pool ran out;
+//  * through the frame entry point the frame is recorded again and is exact.
+// The test's precondition: a counter rises above its start by the allocations in flight at once, up to
+// the invocations the GPU holds resident, so the seed's headroom (kMargin) has to exceed those. A
+// device with more resident invocations than kMargin carries the counter past 2^32 by the rollback's
+// own in-flight increments, and the test fails there although the allocator is right. Production
+// never meets this: its headroom is 2^32 minus the capacity (at most 2^29 abuf nodes, 2^32 words over
+// 5 for a tile pool). Measured: on an NVIDIA L40S on driver 570.211.01 the threshold lies between
+// 2^17 and 2^18 (a 2^17 margin failed 3 times in 3, 2^18 passed 3 in 3).
+//  * abuf_px_cs: kMargin 2^20, under its counter's demand (about 2.1M nodes), so an allocator that
+//    keeps its increment still wraps here.
+//  * tile (Metal): kMargin 7/8 of a stripe's demand (200,704 of 229,376), which still leaves an
+//    allocator that keeps its increment to wrap.
+TEST_P(FrameGpuTest, ANodeCounterPastTwoToThe32IssuesNoNodeTwiceAndReportsTheOverflow) {
+  namespace t1 = palladion::render::tier1;
+  const bool tile = GetParam().variant == t1::kTile;
+  constexpr uint32_t W = 1024, H = 512;
+  // A tile stripe holds 1/64 of the pixels (16 x 16 screen tiles, W a multiple of 64 tiles: every
+  // stripe the same share) and allocates every layer of a sample after its first: 8192 x 4 x 7.
+  const uint32_t layers = tile ? 8 : 4, counters = tile ? 64 : 1;
+  const uint32_t kMargin = tile ? uint32_t(W) * H * 4 * (layers - 1) / counters / 8 * 7 : 1u << 20;
+  kit::Scene s(W, H, 1);
+  for (uint32_t i = 0; i < layers; ++i)
+    s.draw(s.quad_mesh({0, 0, double(W), double(H)}, 5.0 + i), i + 1, S::RadiometricDomain::DisplayReferred, true,
+           {0.1 + 0.1 * i, 0.9 - 0.1 * i, 0.5}, 0.2, {0, 0, 0});
+  cf::Built b;
+  s.finish(b, "test:reinhard-w4", 4);
+  t1::Limits lim;
+  lim.initial_nodes = tile ? uint64_t(64) << 18 : uint64_t(1) << 22;  // every node fits: one recording
+  lim.binding_limit = 512ull << 20;  // the most a recording that asks for 2^32 nodes grows the pool to
+  // The first recording of a pass made with `l`: what it asked of the pools.
+  auto first_recording = [&](const t1::Limits& l) {
+    t1::Tier1Pass pass(*dev_, W, H, 1, l, GetParam().variant);
+    t1::PreparedPtr p = pass.prepare(*flatbuffers::GetRoot<S::FrameSnapshot>(b.snapshot.data()), 1, input(b).resources);
+    pass.begin(0, *p);
+    rhi::CommandEncoder* e = dev_->beginCommands();
+    pass.record(*e, 0, *p, 0);
+    dev_->wait(dev_->submit(e));
+    return pass.check(0);
+  };
+  const t1::Usage clean = first_recording(lim);
+  ASSERT_FALSE(clean.overflow);
+  ASSERT_EQ(clean.refused, 0u);
+  // The frame's demand: a tile sample takes every layer after its first; abuf_px_cs's one counter
+  // also counts the fragments of the quads' diagonals, so it is read from the clean recording.
+  const uint64_t demand = tile ? uint64_t(W) * H * 4 * (layers - 1) : clean.issued;
+  if (tile) ASSERT_EQ(clean.issued * counters, demand) << "the stripes are not asked for the same";
+  ASSERT_GT(demand / counters, kMargin) << "a counter is asked for too few nodes to wrap";
+
+  lim.test_counter_seed = 0u - kMargin;
+  const t1::Usage seeded = first_recording(lim);
+  EXPECT_TRUE(seeded.overflow) << "the recording that ran out of nodes did not say so";
+  // Nodes issued and fewer refusals than the demand are what a counter that wrapped past 2^32 leaves:
+  // the allocator keeping its increment, or more allocations in flight at once than the seed's headroom
+  // (the precondition). They are evidence of a wrap, not proof of one.
+  const std::string wrapped = seeded.issued != 0 && seeded.refused < demand
+      ? "; this is consistent with the counter wrapping past 2^32. Either an allocation kept its increment, "
+        "or this device holds more than " + std::to_string(kMargin) + " allocations in flight at once, the "
+        "seed's headroom (the test's precondition, not the allocator's). kMargin has to stay below a "
+        "counter's demand, so a device that needs more headroom needs a larger frame here"
+      : "";
+  EXPECT_EQ(seeded.issued, 0u) << "a counter past its capacity issued nodes (it moved from where it started)" << wrapped;
+  EXPECT_EQ(seeded.refused, demand) << "the refusals are not the frame's demand" << wrapped;
+
+  lim.test_refused_seed = uint32_t(0u - uint32_t(demand / counters));  // the refusals end each low word at 2^32
+  const t1::Usage carried = first_recording(lim);
+  EXPECT_TRUE(carried.overflow) << "2^32 refusals read as none";
+  EXPECT_EQ(carried.refused, uint64_t(counters) << 32) << "a refusal count did not carry into its high word";
+
+  fr::FrameOptions o = options();
+  o.limits.initial_nodes = lim.initial_nodes;
+  fr::FrameStats base_stats;
+  const fr::CpuFrame base = render(*dev_, b, o, &base_stats);
+  ASSERT_EQ(base_stats.renders, 1u);
+  o.limits.test_counter_seed = 0u - kMargin;
+  fr::FrameStats stats;
+  expect_same(render(*dev_, b, o, &stats), base, "counters started kMargin below 2^32");
+  EXPECT_GT(stats.renders, 1u) << "the frame that ran out of nodes was not recorded again";
+}
+
+// A node binding that holds only the sentinel (node 0, never issued; for tile one per stripe) is
+// kept at that, within the caller's binding limit, and a frame that needs a node is refused; one
+// that holds not even the sentinel is refused before anything is recorded.
+TEST_P(FrameGpuTest, ANodeBindingThatHoldsOnlyTheSentinelIsKeptWithinTheLimitAndRefused) {
+  namespace t1 = palladion::render::tier1;
+  const bool tile = GetParam().variant == t1::kTile;
+  const uint64_t sentinel = tile ? 64 * 20 : 32;  // the smallest pool's bytes
+  kit::Scene s(1, 1, 1);
+  for (uint32_t i = 0; i < 2; ++i)  // two layers: one at a tile sample stays in tile memory
+    s.draw(s.quad_mesh({0, 0, 1, 1}, 5.0 + i), i + 1, S::RadiometricDomain::DisplayReferred, true, {0.5, 0.5, 0.5}, 0.5, {0, 0, 0});
+  cf::Built b;
+  s.finish(b, "test:reinhard-w4", 4);
+  fr::FrameOptions o = options();
+  o.limits.binding_limit = sentinel;
+  {
+    t1::Tier1Pass pass(*dev_, 1, 1, 1, o.limits, GetParam().variant);
+    EXPECT_EQ(pass.node_capacity(), tile ? 64u : 1u);
+  }
+  try {
+    fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), o);
+    r.render(input(b));
+    ADD_FAILURE() << "a frame whose nodes do not fit was rendered";
+  } catch (const fr::Refused& e) {
+    EXPECT_TRUE(e.diagnostics.contains("TIER1_POOL_EXHAUSTED")) << e.what();
+  }
+  o.limits.binding_limit = sentinel - 1;
+  EXPECT_THROW(t1::Tier1Pass(*dev_, 1, 1, 1, o.limits, GetParam().variant), t1::Refused);
+  // At submit, where the pass is made, before anything is recorded: 1 x 1, where abuf_px_cs's list
+  // heads fit, and 64 x 64, where they do not either.
+  auto refused_at_submit = [&](const cf::Built& f, uint64_t limit, const std::string& what) {
+    fr::FrameOptions lo = options();
+    lo.limits.binding_limit = limit;
+    fr::FrameRenderer r(*dev_, resolve(f.preset, dev_->caps()), lo);
+    try {
+      r.submit(input(f));
+      ADD_FAILURE() << what << ": submitted";
+    } catch (const fr::Refused& e) {
+      EXPECT_TRUE(e.diagnostics.contains("TIER1_POOL_EXHAUSTED")) << what << ": " << e.what();
+    }
+  };
+  refused_at_submit(b, sentinel - 1, "1 x 1, a binding below the sentinel");
+  kit::Scene big(64, 64, 1);
+  for (uint32_t i = 0; i < 2; ++i)
+    big.draw(big.quad_mesh({0, 0, 64, 64}, 5.0 + i), i + 1, S::RadiometricDomain::DisplayReferred, true, {0.5, 0.5, 0.5}, 0.5, {0, 0, 0});
+  cf::Built bb;
+  big.finish(bb, "test:reinhard-w4", 4);
+  refused_at_submit(bb, sentinel - 1, "64 x 64, a binding below the sentinel and the list heads");
+  // A binding that holds the sentinel and not abuf_px_cs's list heads (64 x 64 x 4 bytes): refused at
+  // submit for abuf_px_cs; tile has no heads, and refuses the frame at finish (its nodes do not fit).
+  if (!tile) {
+    refused_at_submit(bb, 64 * 64 * 4 - 1, "64 x 64, a binding below the list heads");
+  } else {
+    fr::FrameOptions lo = options();
+    lo.limits.binding_limit = sentinel;
+    fr::FrameRenderer r(*dev_, resolve(bb.preset, dev_->caps()), lo);
+    const fr::Ticket t = r.submit(input(bb));
+    try {
+      r.finish(t);
+      ADD_FAILURE() << "a frame whose nodes do not fit was finished";
+    } catch (const fr::Refused& e) {
+      EXPECT_TRUE(e.diagnostics.contains("TIER1_POOL_EXHAUSTED")) << e.what();
+    }
+  }
+}
+
 TEST_P(FrameGpuTest, EntityFieldsNeverReachColour) {
   for (const char* n : {"f12", "swap-pixel-a", "k6-partial-coverage"}) {
+    SCOPED_TRACE(n);
     const cf::Built b = fixture(n).build();
     cf::Built scrambled = b;
     S::FrameSnapshotT t = unpack_snapshot(b.snapshot);
@@ -988,6 +1194,7 @@ TEST_P(FrameGpuTest, EachOpenColorIOViewIsWithinOneCodeOfItsCpuProcessorOnK4sPat
     ++seen;
     const auto it = cpu.find(std::string(v.name));
     ASSERT_NE(it, cpu.end()) << v.name << " has no CPU view in this test";
+    SCOPED_TRACE(std::string(v.name));
     cf::Built b;
     s.finish(b, std::string(v.name), 4);
     const fr::CpuFrame f = render(*dev_, b);
@@ -1020,12 +1227,17 @@ TEST_P(FrameGpuTest, RefusesWhatTheFrameDoesNotDrawWithRegisteredDiagnostics) {
   refused(fixture("k6-grey-card").build(), "FRAME_VIEW_TRANSFORM_UNAVAILABLE", "no-such-view");
   for (const char* n : {"k6-half-white-over-background", "swap-pixel-a-display"})
     for (const char* view : {"AgX", "ACES 2.1", "no-such-view"}) {
+      SCOPED_TRACE(std::string(n) + " under " + view);
       const cf::Built b = fixture(n).build();
       S::PresetT p;
       flatbuffers::GetRoot<S::Preset>(b.preset.data())->UnPackTo(&p);
       p.settings->view_transform = view;
+      uint32_t seen = dev_->errorCount();
       fr::FrameRenderer r(*dev_, resolve(pack(p), dev_->caps()), options());
-      const fr::CpuFrame f = r.read(r.render(input(b)));
+      const fr::FrameOutput out = r.render(input(b));
+      expect_no_new_errors(*dev_, seen, "render");
+      const fr::CpuFrame f = r.read(out);
+      expect_no_new_errors(*dev_, seen, "read");
       EXPECT_EQ(f.rgba8, render(*dev_, b).rgba8) << n << " under " << view;
     }
   {  // kernel geometry
@@ -1285,6 +1497,164 @@ TEST_P(FrameGpuTest, ARefusedSubmitLeavesTheSlotRotationAsItWas) {
 // the frame's encoder submitted, no backend error (TearDown), the slot consumed; at finish the ticket
 // ends. What reaches the caller is FrameLost with the capture's exception nested, never a Refused,
 // also when the capture threw a Refused. The renderer goes on with the next slot.
+// C1 K2.g: failures are injected (rhi/testing.h, by serial), never real GPU faults. A device whose errors
+// the test collects, for the injected failures it expects.
+namespace {
+struct CollectingDevice {
+  std::mutex m;
+  std::vector<std::string> errors;
+  std::unique_ptr<rhi::Device> dev;
+  explicit CollectingDevice(rhi::Backend b) {
+    rhi::DeviceOptions o;
+    o.validation = true;
+    o.onError = [this](const char* msg) {
+      std::lock_guard lock(m);
+      errors.emplace_back(msg);
+    };
+    dev = rhi::createDevice(b, o);
+  }
+  // Every error names an injected failure (the failure itself, or a read it refused).
+  void expect_only_injected() {
+    std::lock_guard lock(m);
+    for (const std::string& e : errors)
+      EXPECT_NE(e.find("injected failure"), std::string::npos) << "an error other than the injected failures: " << e;
+  }
+};
+
+// Whether a FrameFailed carries FRAME_SUBMISSION_FAILED, and whether the device's SubmissionFailed is nested.
+std::pair<bool, bool> frame_failed(const std::function<void()>& call) {
+  try {
+    call();
+  } catch (const fr::FrameFailed& e) {
+    bool nested = false;
+    try {
+      std::rethrow_if_nested(e);
+    } catch (const rhi::SubmissionFailed&) {
+      nested = true;
+    }
+    EXPECT_TRUE(e.diagnostics.contains("FRAME_SUBMISSION_FAILED")) << e.what();
+    return {true, nested};
+  }
+  return {false, false};
+}
+}  // namespace
+
+// A failed submission spends its renderer from its serial on (frame.h, Device failures): with three
+// frames in flight and the failure on each in turn, the frames before it are byte-identical to a device
+// that never failed, the failed one throws FrameFailed with the device's error nested and its capture's
+// readbacks refused, and every later one throws too; read() then refuses an earlier output. A new
+// renderer on the same device renders every frame as the device that never failed does.
+TEST_P(FrameGpuTest, AFailedSubmissionSpendsItsRendererFromItsSerialOn) {
+  CollectingDevice cd(backend());
+  rhi::Device& dev = *cd.dev;
+  const std::vector<cf::Built> frames = {fixture("f12").build(), stress(1920, 1080), fixture("swap-pixel-a").build()};
+  std::vector<fr::CpuFrame> want;  // the test's own device, which never fails
+  {
+    fr::FrameRenderer r(*dev_, resolve(frames[0].preset, dev_->caps()), options(3));
+    for (const cf::Built& b : frames) want.push_back(r.read(r.render(input(b))));
+  }
+  for (size_t failing = 0; failing < frames.size(); ++failing) {
+    fr::FrameRenderer r(dev, resolve(frames[0].preset, dev.caps()), options(3));
+    const fr::FrameOutput before = r.render(input(frames[0]));
+    std::vector<fr::Ticket> tickets;
+    std::vector<std::unique_ptr<Y10Capture>> captures;
+    for (size_t i = 0; i < frames.size(); ++i) {
+      if (i == failing) palladion::rhi::testing::failSubmission(dev, dev.lastSubmitted() + 1);  // the frame's one submission
+      captures.push_back(std::make_unique<Y10Capture>(dev));
+      fr::FrameInput in = input(frames[i]);
+      in.capture = captures.back()->fn();
+      tickets.push_back(r.submit(in));
+    }
+    for (size_t i = 0; i < frames.size(); ++i) {
+      const std::string what = "frame " + std::to_string(i) + " with the failure at " + std::to_string(failing);
+      if (i < failing) {
+        expect_same(r.read(r.finish(tickets[i])), want[i], what);
+        continue;
+      }
+      const auto [failed, nested] = frame_failed([&] { r.finish(tickets[i]); });
+      EXPECT_TRUE(failed) << what << ": finish returned the frame";
+      EXPECT_EQ(nested, i == failing) << what << ": the device's error is nested in the failed frame's alone";
+      if (i == failing && captures[i]->steps()) EXPECT_EQ(captures[i]->readable(), 0u) << what << ": its capture was readable";
+      EXPECT_THROW(r.finish(tickets[i]), std::logic_error) << what << ": the ticket ended";
+    }
+    // `before` is slot 0's; slot 0 then took the round's last frame, at or after every failure here: stale, refused.
+    EXPECT_TRUE(frame_failed([&] { r.read(before); }).first) << "read() of a stale output of a slot whose frame failed";
+    fr::FrameRenderer fresh(dev, resolve(frames[0].preset, dev.caps()), options(3));
+    for (size_t i = 0; i < frames.size(); ++i)
+      expect_same(fresh.read(fresh.render(input(frames[i]))), want[i],
+                  "frame " + std::to_string(i) + " on a new renderer after a failure at " + std::to_string(failing));
+  }
+  cd.expect_only_injected();
+}
+
+// The window holds every submission on the device, whoever made it: a failure on read()'s copy, on
+// finish's re-render after a pool overflow, on the re-render's encoder abandoned when its capture threw,
+// or on another renderer's frame spends the renderer.
+TEST_P(FrameGpuTest, AFailureAnywhereOnTheDeviceSinceTheRendererWasMadeSpendsIt) {
+  CollectingDevice cd(backend());
+  rhi::Device& dev = *cd.dev;
+  namespace hook = palladion::rhi::testing;
+  const cf::Built a = fixture("f12").build(), st = stress(331, 197);
+  {  // read()'s copy
+    fr::FrameRenderer r(dev, resolve(a.preset, dev.caps()), options(2));
+    const fr::FrameOutput out = r.render(input(a));
+    hook::failSubmission(dev, dev.lastSubmitted() + 1);
+    const auto [failed, nested] = frame_failed([&] { r.read(out); });
+    EXPECT_TRUE(failed && nested) << "read() returned bytes its failed copy wrote";
+    EXPECT_TRUE(frame_failed([&] { r.render(input(a)); }).first) << "the frame after a failed read()";
+  }
+  {  // finish's re-render after a pool overflow, a submission later than the frame's own
+    fr::FrameOptions o = options(1);
+    o.limits.initial_nodes = 1000;
+    o.limits.initial_store = 64;
+    fr::FrameRenderer r(dev, resolve(st.preset, dev.caps()), o);
+    hook::failSubmission(dev, dev.lastSubmitted() + 2);  // the frame's submission, then its re-render
+    EXPECT_TRUE(frame_failed([&] { r.render(input(st)); }).first) << "the frame whose re-render failed";
+    EXPECT_TRUE(frame_failed([&] { r.render(input(st)); }).first) << "the frame after it";
+  }
+  // An encoder abandoned when its capture throws, at submit (the frame's own) or in finish's re-render after a pool
+  // overflow: submitted unfinished and settled, never waited on. It may have written the slot's target, so a read()
+  // of the slot's earlier output and the next frame's finish refuse.
+  for (const uint32_t throw_at : {1u, 2u}) {
+    SCOPED_TRACE(throw_at == 1 ? "abandoned at submit" : "abandoned in the re-render");
+    const cf::Built c = stress(256, 160, true, true, 1), flat = stress(256, 160, false, true, 1);
+    fr::FrameOptions o = options(1);
+    o.limits.initial_nodes = 1000;
+    o.limits.initial_store = 64;
+    fr::FrameRenderer r(dev, resolve(c.preset, dev.caps()), o);
+    const fr::FrameOutput earlier = r.render(input(flat));  // no Tier-1 content: no overflow, the pools stay small
+    struct CaptureFailed : std::runtime_error {
+      CaptureFailed() : std::runtime_error("capture failed") {}
+    };
+    auto calls = std::make_shared<uint32_t>(0);
+    fr::FrameInput in = input(c);
+    in.capture = [calls, throw_at](rhi::CommandEncoder&, const fr::StepCapture&) {
+      if (++*calls == throw_at) throw CaptureFailed();  // call 1 is the frame's own recording
+    };
+    if (throw_at == 1) {
+      hook::failSubmission(dev, dev.lastSubmitted() + 1);  // the frame's own encoder, abandoned
+      EXPECT_THROW(r.submit(in), fr::FrameLost) << "the capture's exception";
+    } else {
+      const fr::Ticket t = r.submit(in);
+      hook::failSubmission(dev, dev.lastSubmitted() + 1);  // the abandoned re-render's encoder
+      EXPECT_THROW(r.finish(t), fr::FrameLost) << "the capture's exception";
+      ASSERT_EQ(*calls, 2u) << "the frame did not overflow into a re-render";
+    }
+    EXPECT_TRUE(frame_failed([&] { r.read(earlier); }).first) << "read() copied a target the failed encoder wrote";
+    EXPECT_TRUE(frame_failed([&] { r.render(input(c)); }).first) << "the frame after a failed abandoned encoder";
+  }
+  {  // another renderer's frame on the same device
+    fr::FrameRenderer r1(dev, resolve(a.preset, dev.caps()), options(1)), r2(dev, resolve(a.preset, dev.caps()), options(1));
+    const fr::CpuFrame good = r2.read(r2.render(input(a)));
+    hook::failSubmission(dev, dev.lastSubmitted() + 1);
+    EXPECT_TRUE(frame_failed([&] { r1.render(input(a)); }).first);
+    EXPECT_TRUE(frame_failed([&] { r2.render(input(a)); }).first) << "the other renderer's failure did not spend it";
+    fr::FrameRenderer r3(dev, resolve(a.preset, dev.caps()), options(1));
+    expect_same(r3.read(r3.render(input(a))), good, "a new renderer after another's failure");
+  }
+  cd.expect_only_injected();
+}
+
 TEST_P(FrameGpuTest, ACaptureThatThrowsLosesItsFrameAndLeavesNothingOpen) {
   struct CaptureFailed : std::runtime_error {
     CaptureFailed() : std::runtime_error("capture failed") {}
@@ -1516,13 +1886,17 @@ TEST_P(FrameGpuTest, ASlugCardOfTypesetOutlinesIsWithinFD15OfItsExactAreaCoverag
   const std::string text = "Sphinx of black quartz, judge my vow: 2026 & Palladion!";
   size_t inside = 0;
   for (const auto& [size, degrees] : {std::pair{8.0, 0.0}, std::pair{20.0, 30.0}, std::pair{41.0, 7.0}, std::pair{128.0, 0.0}}) {
+    SCOPED_TRACE("size " + std::to_string(size) + ", " + std::to_string(degrees) + " degrees");
     const SlugCard c = slug_card(text, size, degrees);
+    uint32_t seen = dev_->errorCount();
     Y10Capture y10(*dev_);
     fr::FrameRenderer r(*dev_, resolve(c.built.preset, dev_->caps()), options());
     fr::FrameInput in = input(c.built);
     in.capture = y10.fn();
     const fr::FrameOutput out = r.render(in);
+    expect_no_new_errors(*dev_, seen, "render (its Y10 capture recorded in it)");
     const fr::CpuFrame f = r.read(out);
+    expect_no_new_errors(*dev_, seen, "read");
     ASSERT_EQ(y10.steps(), 1u);
     const auto& O = c.oracle;
     double sum = 0, most = 0;
@@ -1690,6 +2064,7 @@ TEST_P(FrameGpuTest, ACardQuadCoversItsGlyphAtTheStepWhereItIsSmallest) {
 TEST_P(FrameGpuTest, APathAndItsInverselyScaledEquivalentRenderTheSame) {
   const fr::CpuFrame base = render(*dev_, slug_card("Sphinx QS@", 21.0, 0.0).built);
   for (const double k : {std::ldexp(1.0, -24), std::ldexp(1.0, 16)}) {
+    SCOPED_TRACE("path scale " + std::to_string(k));
     const fr::CpuFrame f = render(*dev_, slug_card("Sphinx QS@", 21.0, 0.0, k).built);
     ASSERT_EQ(f.rgba8.size(), base.rgba8.size());
     int most = 0;
@@ -1783,7 +2158,10 @@ class FailingDevice final : public rhi::Device {
   rhi::SubmitSerial submit(rhi::CommandEncoder* e) override { return d_.submit(e); }
   bool completed(rhi::SubmitSerial s) override { return d_.completed(s); }
   void wait(rhi::SubmitSerial s) override { d_.wait(s); }
-  void notifyCompleted(rhi::SubmitSerial s, std::function<void()> fn) override { d_.notifyCompleted(s, std::move(fn)); }
+  void settle(rhi::SubmitSerial s) override { d_.settle(s); }
+  bool failedBetween(rhi::SubmitSerial a, rhi::SubmitSerial b) override { return d_.failedBetween(a, b); }
+  rhi::SubmitSerial lastSubmitted() const override { return d_.lastSubmitted(); }
+  void notifyCompleted(rhi::SubmitSerial s, std::function<void(rhi::SubmitOutcome)> fn) override { d_.notifyCompleted(s, std::move(fn)); }
   const void* mapRead(rhi::Buffer* b) override { return d_.mapRead(b); }
   bool readTimestamps(rhi::SubmitSerial s, std::span<uint64_t> ns) override { return d_.readTimestamps(s, ns); }
   uint32_t errorCount() override { return d_.errorCount(); }
@@ -1855,6 +2233,20 @@ TEST_P(FrameGpuTest, APrePassJobTheDeviceFailsIsADeviceFailureThatConsumesTheSlo
   expect_same(r.read(r.finish(t)), render(*dev_, b), "the next frame");
 }
 
+// C1 K2.g, the expression pre-pass's share (cpp/render/expr): its kernels record into the frame's
+// submission, so a failed one fails the frame, and a new renderer's frame equals a fresh device's.
+TEST_P(FrameGpuTest, AKernelFrameWhoseSubmissionFailedIsADeviceFailure) {
+  const cf::Built b = kernel_frame({{8, 8}}, 1);
+  CollectingDevice cd(backend());
+  rhi::Device& dev = *cd.dev;
+  fr::FrameRenderer r(dev, resolve(b.preset, dev.caps()), options(2));
+  palladion::rhi::testing::failSubmission(dev, dev.lastSubmitted() + 1);
+  EXPECT_TRUE(frame_failed([&] { r.render(input(b)); }).first) << "finish returned the failed frame";
+  fr::FrameRenderer fresh(dev, resolve(b.preset, dev.caps()), options(2));
+  expect_same(fresh.read(fresh.render(input(b))), render(*dev_, b), "a new renderer's frame");
+  cd.expect_only_injected();
+}
+
 // Profiling (FrameStats::gpu_ns) is opt-in. Off, nothing is read, so a frame finished after more
 // submissions than the device keeps timestamps for raises nothing; on, gpu_ns spans the recording
 // by its own timestamps' indices, past those a capture writes.
@@ -1909,6 +2301,7 @@ TEST_P(FrameGpuTest, TheTileVariantIsWithinOneCodeOfAbufPxCsWithTheSameEntityBuf
   frames.emplace_back("slug card", slug_card("Sphinx of black quartz, judge my vow", 23.0, 4.0).built);
   frames.emplace_back("card of tiny alpha, high radiance", tiny_alpha_card(8));
   for (const auto& [name, b] : frames) {
+    SCOPED_TRACE(name);
     const fr::CpuFrame tile = render(*dev_, b);
     g_transparency = std::string(palladion::render::tier1::kAbufPxCs);
     const fr::CpuFrame abuf = render(*dev_, b);

@@ -7,18 +7,43 @@ segmentation (four points per cubic curve, subpaths split where a curve does not
 where the last ended), the reads of curves, anchors and subpaths, and how Cairo draws
 the points (`Camera.set_cairo_context_path`), operation for operation.
 
-The base state (Z4, settled before M2) is Manim's control points as a constant n×3
-array plus a translation, the node's, which may be an `Expr`. While the translation
-is constant it is folded into the points, so every edit is Manim's arithmetic on
-Manim's arrays. A shift by an expression moves the translation; an affine base edit
-with a constant linear part then transforms the points and maps the translation.
-A linear part that is an expression is refused, naming the expression path (AD6),
-which lands with V1's schema.
+The base state (Z4, settled before M2) is Manim's control points as an n×3 array plus
+a translation, the node's, which may be an `Expr`. While the translation is constant
+it is folded into the points, so every edit is Manim's arithmetic on Manim's arrays.
+A shift by an expression moves the translation; an affine base edit with a constant
+linear part then transforms the points and maps the translation.
 
-The node is a core `Path` whose verbs and 2D points are written from the control
-points on every edit: a move to each subpath's start, a cubic per curve, and a close
-where a subpath ends where it began, as Cairo is told. Reading `points` gives the
-constant array; assigning it is a Manim idiom (`MANIM_IDIOM`, compat/).
+**Two node classes, chosen at construction and never swapped** (AD6, M5): a node is
+referenced from the start by clips, other handles' live reads and keys. A constant
+path (the default) is a core `Path`: its points are numbers, and a point or a linear
+part that is an expression is refused, naming the other class. An expression path,
+`VMobject(..., expression_points=True)` or a class whose `expression_points` is True,
+is a core `ExprPath`: its points are an object array of numbers and `Expr`s, edits
+map them by object arithmetic (a scale, stretch or matrix may itself be an
+expression), reads reduce to expressions, and a read that needs a number raises root
+I1's guard. Its points take live reads only: a captured read is a clip's.
+
+The node's verbs and 2D points are written from the control points on every edit: a
+move to each subpath's start, a cubic per curve, and a close where a subpath ends
+where it began, as Cairo is told. The structure is a resource fixed at build, so it is
+decided without evaluating an expression, and without moving a point, by each reader
+with its own rule from the points as they are: two components are the same where they
+are two numbers equal by that rule (Manim's), one expression object (equal expressions
+are one object), or two values the path knows as one (`_alias`). An affine map sends
+equal points to equal points, so where it maps a pair of points that are the same (in
+3D, or in the plane by a map that keeps z out of it) to components no rule can decide
+(two expression objects, or an expression and a number), it records each such pair of
+values as one: a circle built from numbers and scaled by an expression still closes,
+though its seam now differs by 1e-16 times an expression. An alias names values, not
+indices, so it follows the anchors that keep those values (a reversal, a repeat, a
+subcurve, an inserted curve, an appended path) and is dropped when the points are set
+anew, so a path's structure never depends on what it held before; numbers are always
+decided afresh. The smoother keeps Manim's own closure predicate, with aliases learned
+under that predicate (`_alias_closed`). Reading `points` gives the array (an object
+`Vector` on an expression path); assigning it is a Manim idiom (`MANIM_IDIOM`, compat/).
+On screen the depth is not drawn, as Manim's camera drops it; on an in-world plane,
+which draws its content flat, a path with depth is refused at the hand-over
+(`embed.refuse_off_plane`).
 
 **How a class declares itself (Z4).** A shape class subclasses `VMobject`, passes its
 style defaults to `super().__init__` as Manim's classes do, and builds its points
@@ -33,20 +58,23 @@ from __future__ import annotations
 
 import numpy as np
 
+from palladion import expr as X
 from palladion.compat import idioms
-from palladion.core import Path
+from palladion.core import ExprPath, Path
+from palladion.expr import Expr, lift
 from palladion.ir import schema_fb as fb
 from palladion.theme import constants as C
 from palladion.theme.colors import BLACK
 from palladion.theme.default import current_theme
 
+from . import guards
 from . import manim_math as mm
-from .frame import add, affine_vector, linear_of
+from .frame import add, add_column, affine_vector, linear_of, map_rows
 from .handle import Mobject
 from .membership import member_read, owner_of, scene_affine, to_scene
-from .placement import _stack
+from .placement import _EXPRESSION_PATH, _stack
 from .vector import VectorFamily
-from .values import as_point, fold, is_expr, pack, point, split_constant, static
+from .values import Vector, as_point, fold, is_expr, pack, point, split_constant, static
 
 V = fb.PathVerb
 _NONE3 = (None, None, None)
@@ -63,20 +91,70 @@ def _equal_2d(p0: np.ndarray, p1: np.ndarray, atol: float) -> np.ndarray:
             & (np.abs(p0[:, 1] - p1[:, 1]) <= atol + rtol * np.abs(p1[:, 1])))
 
 
+def _same(p0, p1, dims: int, atol: float, rtol: float = 1.0e-5, alias: frozenset = frozenset()) -> bool:
+    """Whether two points are one for the path's structure, decided without evaluating:
+    each of the first `dims` components is two numbers equal as Manim considers them
+    (`|a - b| <= atol + rtol |b|`), one expression object, or a pair in `alias`."""
+    for d in range(dims):
+        a, b = fold(p0[d]), fold(p1[d])
+        if isinstance(a, Expr) or isinstance(b, Expr):
+            if a is not b and frozenset((a, b)) not in alias:
+                return False
+        elif abs(a - b) > atol + rtol * abs(b):
+            return False
+    return True
+
+
+def _interleave(anchors1, handles1, handles2, anchors2) -> np.ndarray:
+    """Manim's `set_anchors_and_handles` array: four points per curve."""
+    assert len(anchors1) == len(handles1) == len(handles2) == len(anchors2)
+    arrays = [np.asarray(a) for a in (anchors1, handles1, handles2, anchors2)]
+    points = np.empty((4 * len(anchors1), 3), dtype=object if any(_objects(a) for a in arrays) else float)
+    for index, array in enumerate(arrays):
+        points[index::4] = array
+    return points
+
+
+def _mixes_z(L) -> bool:
+    """Whether a linear map's x or y takes anything from z."""
+    return any(isinstance(fold(L[i, 2]), Expr) or fold(L[i, 2]) != 0 for i in (0, 1))
+
+
+def _objects(p) -> bool:
+    return isinstance(p, np.ndarray) and p.dtype == object
+
+
+def _brief(e) -> str:
+    return e._shown() if isinstance(e, Expr) else repr(e)
+
+
 class VMobject(VectorFamily, Mobject):
     _BOUNDARY_ANCHORS = True
     _VECTOR = True
     _PATH = True
     n_points_per_cubic_curve = 4
     tolerance_for_point_equality = 1e-6
+    expression_points = False  # a class whose points are expressions sets it (AD6)
 
     def __init__(self, fill_color=None, fill_opacity=None, stroke_color=None, stroke_opacity=None,
-                 stroke_width=None, *, color=None, z_index=0, key: str | None = None):
+                 stroke_width=None, *, color=None, z_index=0, key: str | None = None,
+                 expression_points: bool | None = None):
         """Paint not given is the current theme's (Manim's defaults in the default theme:
-        white, no fill, strokes of width 4 at full opacity)."""
+        white, no fill, strokes of width 4 at full opacity, mitred at a limit of 10 with
+        butt caps, as Cairo leaves them). As in Manim (`init_colors` after
+        `generate_points`), the path's paint as it stands after `generate_points` (which
+        may have changed it) reaches the members it made. `expression_points=True`
+        (default: the class's attribute) makes the node an `ExprPath`, whose control
+        points may be expressions; it cannot change later."""
         theme = current_theme()
-        Mobject.__init__(self, Path([], [], key=key, type_name=type(self).__name__))
-        self._pts = np.zeros((0, 3))
+        exprs = type(self).expression_points if expression_points is None else bool(expression_points)
+        Mobject.__init__(self, (ExprPath if exprs else Path)([], [], join=theme.line_join, cap=theme.line_cap,
+                                                             miter_limit=theme.miter_limit, key=key,
+                                                             type_name=type(self).__name__))
+        self.expression_points = exprs
+        self._pts = np.zeros((0, 3), dtype=object if exprs else float)
+        self._alias: frozenset = frozenset()  # pairs of values known as one (module docstring)
+        self._alias_closed: frozenset = frozenset()  # the same, under the smoother's closure predicate
         fill_opacity = theme.fill_opacity if fill_opacity is None else fill_opacity
         stroke_opacity = theme.stroke_opacity if stroke_opacity is None else stroke_opacity
         stroke_width = theme.stroke_width if stroke_width is None else stroke_width
@@ -86,12 +164,51 @@ class VMobject(VectorFamily, Mobject):
         if z_index:
             self.z_index = z_index
         self.generate_points()
+        if self._submobjects:
+            self._paint_members()
+
+    _PAINT = ("fill_color", "fill_opacity", "stroke_color", "stroke_width", "stroke_opacity")
+
+    def _paint_members(self) -> None:
+        """Manim's `init_colors`: the path's paint as it stands reaches the members it made,
+        each by its own paint rules (the setters: a surface's fill on its material, a
+        collection's own style). A colour `generate_points` gave as an expression
+        (`self.node.fill_color = (r, 0, 0)`), which a colour of the SDK cannot hold, is
+        written as the node stores it on each member node that stores that paint, never
+        evaluated; a member that holds its colour otherwise (a surface's linear material)
+        refuses it before anything changes."""
+        from .handle import guard_family
+
+        stored = {k: self.node.base(k) for k in self._PAINT}
+        raw = {k for k in ("fill_color", "stroke_color") if any(is_expr(fold(c)) for c in stored[k])}
+        paint = {k: None if k in raw else self._get_paint(k) for k in self._PAINT}
+        if raw:
+            for s in self._submobjects:
+                guard_family(s)
+                for m in s.get_family():
+                    if m._material():
+                        raise NotImplementedError(
+                            f"{type(self).__name__}: its {' and '.join(sorted(raw))} is an expression, and its member "
+                            f"{type(m).__name__}'s colour is its material's, held linear, which an expression "
+                            "colour of the path cannot become: colour that member with a colour of its own")
+        for s in self._submobjects:
+            s.set_fill(paint["fill_color"], paint["fill_opacity"])
+            s.set_stroke(paint["stroke_color"], paint["stroke_width"], paint["stroke_opacity"])
+            for m in s.get_family() if raw else ():
+                if m._paints():
+                    for k in raw:
+                        setattr(m.node, k, stored[k])
 
     def generate_points(self) -> None:
         """Builds the points of a shape class (Manim's hook); a plain path has none."""
 
     def child_key(self, role: str) -> str | None:
         return None if self.key is None else f"{self.key}.{role}"
+
+    @property
+    def _expression_path(self) -> bool:
+        """Whether the node is an `ExprPath` (a view of the handle shares its node)."""
+        return isinstance(self.node, ExprPath)
 
     def get_group_class(self):
         from .collection import VGroup
@@ -136,9 +253,9 @@ class VMobject(VectorFamily, Mobject):
             T.append(e)
         A = self._pts
         if not _identity(node):
-            A = A @ linear_of(node).T
+            A = map_rows(A, linear_of(node))
         if c.any():
-            A = A + c
+            A = map_rows(A, None, c)
         return A, tuple(T)
 
     def _clear_transform(self) -> None:
@@ -158,31 +275,86 @@ class VMobject(VectorFamily, Mobject):
         """Before an edit: the node's constant transform goes into the points (not for a
         layout container's item, whose node keeps its offset and turn: `_points` writes
         through them)."""
+        from .handle import _guard_edit
+
+        _guard_edit(self)  # every edit folds first: refused before anything changes
         if self._in_layout():
             return
         A, _ = self._view()
         if A is not self._pts:
+            self._learn(A, mixes_z=True)
             self._pts = A
             self._clear_transform()
             self._lower_to_node()
 
     @property
     def _points(self) -> np.ndarray:
-        return self._view()[0]
+        """The points with the node's constant transform applied: on an expression path a
+        `Vector`, whose arithmetic adds no node for a 0 or a 1 (Manim's interpolations
+        keep their ends' expression objects, which decide the structure)."""
+        A = self._view()[0]
+        return A.view(Vector) if A.dtype == object else A
 
     @_points.setter
     def _points(self, value) -> None:
         """Points as they read (the node's constant transform applied) become the path's
         own. A layout container's item keeps its node's transform (its offset from the
         slot): the points are written back through it."""
+        from .handle import _guard_edit
+
+        _guard_edit(self)
+        value = self._admit(value)
         if self._in_layout():
             node = self.node
             c = np.array([split_constant(v)[1] for v in node.translation])
-            p = np.asarray(value, dtype=float) - c
-            self._pts = p if _identity(node) else p @ np.linalg.inv(linear_of(node)).T
+            p = map_rows(value, None, -c)
+            self._pts = p if _identity(node) else map_rows(p, np.linalg.inv(linear_of(node)))
             return
         self._clear_transform()
         self._pts = value
+
+    def _admit(self, points) -> np.ndarray:
+        """`points` as the path holds them, n×3: float64 on a constant path, an object array
+        of numbers and `Expr`s on an expression path. Refused before anything changes: an
+        expression on a constant path, and a captured read anywhere."""
+        exprs = self._expression_path
+        if isinstance(points, np.ndarray) and points.dtype != object:
+            a = points.astype(float).reshape(-1, 3) if points.size else np.zeros((0, 3))
+            return a.astype(object) if exprs else a
+        a = np.array(points, dtype=object)
+        if a.size == 0:
+            return np.zeros((0, 3), dtype=object if exprs else float)
+        flat = [fold(v) for v in a.reshape(-1)]
+        found = [v for v in flat if isinstance(v, Expr)]
+        if not found:
+            a = np.array(flat, dtype=float).reshape(-1, 3)
+            return a.astype(object) if exprs else a
+        if not exprs:
+            self._refuse_constant(found[0])
+        self._refuse_captured(found)
+        out = np.empty(len(flat), dtype=object)
+        out[:] = flat
+        return out.reshape(-1, 3)
+
+    def _refuse_constant(self, e) -> None:
+        name = type(self).__name__
+        raise TypeError(f"{name}: a control point given here is an expression ({_brief(e)}), and this path's points "
+                        f"are numbers (a core Path, chosen when it was made): {_EXPRESSION_PATH} "
+                        f"(`{name}(..., expression_points=True)`)")
+
+    def _refuse_captured(self, exprs) -> None:
+        seen: set[int] = set()
+        for e in exprs:
+            if id(e) in seen:
+                continue
+            seen.add(id(e))
+            for leaf in X.leaves(e):
+                if leaf.op == fb.ExprOp.Read and getattr(leaf.owner, "captured", False):
+                    raise TypeError(f"{type(self).__name__}: the path's base state (a control point, or its "
+                                    f"translation) would read {leaf.owner!r}, a captured read "
+                                    "(the state at a clip's start). A captured read belongs to a clip's expression "
+                                    "(`.animate`, a progress clip); a path's points are base values and take live "
+                                    "reads: read the other object through `mob.live`, or without captured=True")
 
     @property
     def _T(self) -> tuple:
@@ -191,6 +363,9 @@ class VMobject(VectorFamily, Mobject):
 
     @_T.setter
     def _T(self, T) -> None:
+        from .handle import _guard_edit
+
+        _guard_edit(self)
         T = tuple(T)
         if T != _NONE3 or tuple(self.node.translation) != (0.0, 0.0, 0.0):
             self.node.translation = tuple(0.0 if c is None else c for c in T)
@@ -198,7 +373,7 @@ class VMobject(VectorFamily, Mobject):
     @property
     def points(self) -> np.ndarray:
         """The control points, n×3 (scene coordinates, the translation applied): a copy,
-        read-only where they are numbers."""
+        read-only where they are numbers; on an expression path an object `Vector`."""
         a = self._world(self._points)
         if a.dtype != object:
             a.flags.writeable = False
@@ -214,7 +389,7 @@ class VMobject(VectorFamily, Mobject):
         member_read(self)
         T = self._T
         if T == _NONE3 and owner_of(self) is None:
-            return static(np.array(a))
+            return np.array(a, dtype=object).view(Vector) if a.dtype == object else static(np.array(a))
         return _stack(to_scene(self, [(a, T)]))
 
     def _world_point(self, p: np.ndarray):
@@ -222,22 +397,29 @@ class VMobject(VectorFamily, Mobject):
         member_read(self)
         T = self._T
         if T == _NONE3 and owner_of(self) is None:
-            return static(np.array(p, dtype=float))
+            return point(list(p)) if p.dtype == object else static(np.array(p, dtype=float))
         return point(list(_stack(to_scene(self, [(p.reshape(1, 3), T)]))[0]))
 
-    def _set_points(self, points) -> VMobject:
-        p = np.array(points, dtype=float)
-        self._points = p.reshape(-1, 3) if p.size else np.zeros((0, 3))
+    def _set_points(self, points, keep: bool = False) -> VMobject:
+        """Numbers, or numbers and `Expr`s on an expression path (the shape's own Manim
+        arithmetic gives either). New points drop the aliases; `keep` is for points made
+        from the path's own as they read (reversed, repeated, appended to, subdivided),
+        which keep the values the aliases name: the node's transform is folded first, so
+        those values are the path's own."""
+        if keep:
+            self._admit(points)  # refused before the fold writes anything
+            self._fold()
+        self._points = points
+        if not keep:
+            self._alias = self._alias_closed = frozenset()
         self._lower_to_node()
         return self
 
     def _append_points(self, new_points) -> VMobject:
-        new_points = np.asarray(new_points, dtype=float).reshape(-1, 3)
-        n = len(self._points)
-        points = np.empty((n + len(new_points), 3))
-        points[:n] = self._points
-        points[n:] = new_points
-        return self._set_points(points)
+        new_points = self._admit(new_points)  # refused before anything changes
+        points = self._points
+        return self._set_points(np.concatenate([np.asarray(points), new_points]) if len(points) else new_points,
+                                keep=True)
 
     def _clear_points(self) -> None:
         self._set_points(np.zeros((0, 3)))
@@ -252,47 +434,139 @@ class VMobject(VectorFamily, Mobject):
             p = point(affine_vector(np.linalg.inv(A), [add(p[i], -b[i]) for i in range(3)], np.zeros(3)))
         if self._T != _NONE3:
             p = point([fold(p[i] - self._T[i]) if self._T[i] is not None else p[i] for i in range(3)])
-        if p.dtype == object:
-            raise TypeError(f"{type(self).__name__}: control points are numbers, and a point given here would vary "
-                            "with an expression: that is an expression path (C3 AD6), which lands with V1's schema; "
-                            "build the path from numbers, then move it")
+        if p.dtype == object and not self._expression_path:
+            self._refuse_constant(next(c for c in p if isinstance(c, Expr)))
         return p
 
     def _local_array(self, points) -> np.ndarray:
+        """Points an author gives, in the frame of the path's own points: float64, or a
+        `Vector` where an expression is among them."""
         a = np.asarray(points)
         if a.dtype != object and self._T == _NONE3 and owner_of(self) is None:
             return a.astype(float).reshape(-1, 3)
-        return np.array([self._local(p) for p in a.reshape(-1, 3)]).reshape(-1, 3)
+        rows = [self._local(p) for p in a.reshape(-1, 3)]
+        if not any(r.dtype == object for r in rows):
+            return np.array(rows, dtype=float).reshape(-1, 3)
+        out = np.empty((len(rows), 3), dtype=object)
+        for i, r in enumerate(rows):
+            out[i] = list(r)
+        return out.view(Vector)
 
     def _lower_to_node(self) -> None:
+        from .handle import _guard_edit
+
+        _guard_edit(self)
         node = self.node
-        node.verbs, node.points = self._lower()
+        verbs, points = self._lower()
+        if isinstance(node, ExprPath):
+            node.verbs, node.points = verbs, tuple(lift(fold(c)) for c in points)
+        else:
+            node.verbs, node.points = verbs, points.astype(float)
+
+    def _structure(self, P: np.ndarray) -> tuple[list, list]:
+        """The subpaths Cairo is told, as (start, end) index pairs of whole curves, and
+        whether each closes: a curve continues the last where its first point is the
+        last's end, and a subpath closes where it ends at its start (2D, `_same`)."""
+        tol, alias = self.tolerance_for_point_equality, self._alias
+        idx = np.arange(4, len(P), 4)
+        if P.dtype != object:
+            cut = idx[~_equal_2d(P[idx - 1], P[idx], tol)] if idx.size else idx
+        else:
+            cut = [i for i in idx if not _same(P[i - 1], P[i], 2, tol, alias=alias)]
+        bounds = [0, *[int(i) for i in cut], len(P)]
+        spans, closes = [], []
+        for i1, i2 in zip(bounds[:-1], bounds[1:], strict=True):
+            if i2 - i1 < 4:
+                continue
+            spans.append((i1, i1 + 4 * ((i2 - i1) // 4)))
+            closes.append(bool(_equal_2d(P[i1:i1 + 1], P[i2 - 1:i2], tol)[0]) if P.dtype != object
+                          else _same(P[i1], P[i2 - 1], 2, tol, alias=alias))
+        return spans, closes
+
+    def _learned(self, new: np.ndarray, mixes_z: bool) -> tuple[set, set]:
+        """For `new`, an affine image of the path's own points index for index: each pair of
+        points the structure compares (a curve's end and the next one's start, a subpath's
+        ends; a new path's lone start is none) that is the same now (in 3D, or in the plane
+        when the map keeps z out of x and y) maps to components that are the same; those no
+        rule could decide (not two numbers, not one object) are the aliases it gives, under
+        the structure's rule and, for a subpath's ends, under the smoother's."""
+        P = self._pts
+        if len(P) < 4 or np.asarray(new).dtype != object:  # numbers are decided afresh where they land
+            return set(), set()
+        tol, alias, closed = self.tolerance_for_point_equality, self._alias, self._alias_closed
+        n = len(P) - len(P) % 4
+        spans = self._subpath_spans()
+        pairs = {(i - 1, i) for i in range(4, n, 4)}
+        pairs |= {(i1, i2 - 1) for i1, i2 in self._structure(P)[0]}
+        pairs |= {(i1, i1 + 4 * ((i2 - i1) // 4) - 1) for i1, i2 in spans}
+
+        def undecided(a: int, b: int, dims: int) -> set:
+            out = set()
+            for d in range(dims):
+                x, y = fold(new[a][d]), fold(new[b][d])
+                if x is not y and (isinstance(x, Expr) or isinstance(y, Expr)):
+                    out.add(frozenset((x, y)))
+            return out
+
+        draw, smooth = set(), set()
+        for a, b in pairs:
+            dims = 3 if _same(P[a], P[b], 3, tol, alias=alias) else (
+                2 if not mixes_z and _same(P[a], P[b], 2, tol, alias=alias) else 0)
+            draw |= undecided(a, b, dims)
+        for i1, i2 in spans:
+            a, b = i1, i1 + 4 * ((i2 - i1) // 4) - 1
+            if mm.is_closed(np.array([P[a], P[b]], dtype=object), closed):
+                smooth |= undecided(a, b, 3)
+        return draw, smooth
+
+    def _learn(self, new: np.ndarray, mixes_z: bool) -> None:
+        """Records the aliases `new` (an affine image of the own points) gives."""
+        draw, smooth = self._learned(new, mixes_z)
+        if draw:
+            self._alias = self._alias | draw
+        if smooth:
+            self._alias_closed = self._alias_closed | smooth
+
+    def _map_points(self, new, mixes_z: bool = True) -> None:
+        """Points that are an affine image of the path's own, index for index."""
+        self._learn(np.asarray(new), mixes_z)
+        self._points = new
 
     def _lower(self) -> tuple[np.ndarray, np.ndarray]:
         P = self._pts
         if len(P) == 0:
-            return np.zeros(0, dtype=np.uint8), np.zeros(0)
-        idx = np.arange(4, len(P), 4)
-        cut = idx[~_equal_2d(P[idx - 1], P[idx], self.tolerance_for_point_equality)] if idx.size else idx
-        bounds = [0, *cut.tolist(), len(P)]
+            return np.zeros(0, dtype=np.uint8), np.zeros(0, dtype=P.dtype)
         verbs, out = [], []
-        for i1, i2 in zip(bounds[:-1], bounds[1:], strict=True):
-            if i2 - i1 < 4:
-                continue
-            sub = P[i1:i2]
-            m = len(sub) // 4
-            quads = sub[: 4 * m].reshape(m, 4, 3)
+        for (i1, i2), closed in zip(*self._structure(P), strict=True):
+            m = (i2 - i1) // 4
+            quads = P[i1:i2].reshape(m, 4, 3)
             verbs.append([V.MoveTo] + [V.CubicTo] * m)
-            out.append(sub[0:1, :2])
+            out.append(P[i1:i1 + 1, :2])
             out.append(quads[:, 1:, :2].reshape(-1, 2))
-            if _equal_2d(sub[0:1], sub[-1:], self.tolerance_for_point_equality)[0]:
+            if closed:
                 verbs.append([V.Close])
         return (np.array([v for vs in verbs for v in vs], dtype=np.uint8),
-                np.concatenate(out).reshape(-1) if out else np.zeros(0))
+                np.concatenate(out).reshape(-1) if out else np.zeros(0, dtype=P.dtype))
+
+    def _reveal(self, start, end) -> list:
+        """A path shows a part of itself by its visible range (`Mobject._reveal`): the
+        node's trim, Manim's proportion of curves (`pointwise_become_partial`), for the
+        ends given."""
+        from palladion.timeline.animation import Change
+
+        if self.node.trim_mode == fb.TrimMode.ArcLength:
+            raise NotImplementedError(f"a reveal of {self!r}, whose trim is measured in ArcLength mode: Manim reveals a "
+                                      "path by its proportion of curves, which that trim does not measure; reveal it "
+                                      "with the node's trim in Proportion mode, or animate trim_start and trim_end")
+        ends = (("trim_start", start), ("trim_end", end))
+        return [Change(self.node, prop, lambda p, cur, f=f: (f(p),)) for prop, f in ends if f is not None]
 
     # -- the primitives of placement ---------------------------------------------------
-    def _carries(self) -> bool:
-        return len(self._points) > 0
+    def _carries(self) -> bool:  # the path's own points: a clip on the node does not change how many
+        return len(self._pts) > 0
+
+    def _has_own_points(self) -> bool:
+        return len(self._pts) > 0
 
     def _point_groups(self, anchors: bool) -> list:
         if len(self._points) == 0:
@@ -311,30 +585,62 @@ class VMobject(VectorFamily, Mobject):
     def _fold_linear(self) -> None:
         """The node's constant linear part goes into the points; its translation stays."""
         if not _identity(self.node):
-            self._pts = self._pts @ linear_of(self.node).T
+            A = map_rows(self._pts, linear_of(self.node))
+            self._learn(A, mixes_z=True)
+            self._pts = A
             self.node.rotation, self.node.angle, self.node.scale = (0.0, 0.0, 0.0, 1.0), 0.0, (1.0, 1.0, 1.0)
 
+    def _refuse_captured_operands(self, *values) -> None:
+        """An edit's symbolic operands, refused for a captured read before any arithmetic
+        (a product by a zero coordinate would hide it from the points)."""
+        found = [c for v in values if v is not None for c in np.asarray(v, dtype=object).reshape(-1)
+                 if isinstance(c, Expr)]
+        if found:
+            self._refuse_captured(found)
+
     def _shift_own(self, v) -> None:
+        self._refuse_captured_operands(v)
         if self._in_layout():
             self.node.translation = tuple(add(t, v[i]) for i, t in enumerate(self.node.translation))
             self._lower_to_node()
             return
         self._fold()
         if v.dtype != object and self._T == _NONE3:
-            self._points = self._points.astype("float")
-            self._points += v
+            if self._pts.dtype == object:
+                self._map_points(map_rows(self._pts, None, v), mixes_z=False)
+            else:
+                self._points = self._points.astype("float")
+                self._points += v
             self._lower_to_node()
             return
         self._move_translation([add(self._T[i] if self._T[i] is not None else 0.0, v[i]) for i in range(3)])
 
     def _affine_own(self, func, L, about) -> None:
+        objects = self._pts.dtype == object
+        if L is not None and L.dtype == object and not objects:
+            for v in L.reshape(-1):
+                if isinstance(v, Expr):
+                    self._refuse_constant(v)
+        self._refuse_captured_operands(L, about)  # refused before anything changes
         if self._in_layout() and L is not None:
-            self._fold_linear()
-            self._pts = func(self._pts.astype(float))  # about the shape's own origin
-            self.node.translation = tuple(affine_vector(L, list(self.node.translation), about))
+            node = self.node
+            P = self._pts if _identity(node) else map_rows(self._pts, linear_of(node))
+            # about the shape's own origin; computed whole before anything is written
+            P = map_rows(P, L) if objects else func(P.astype(float))
+            T = tuple(affine_vector(L, list(node.translation), about))
+            self._learn(P, mixes_z=True)
+            node.rotation, node.angle, node.scale = (0.0, 0.0, 0.0, 1.0), 0.0, (1.0, 1.0, 1.0)
+            self._pts = P
+            node.translation = T
             self._lower_to_node()
             return
         self._fold()
+        if objects and L is not None:
+            # An expression path: its points by object arithmetic, the about-point and the
+            # translation through the translation (whose constant part folds into the points).
+            self._map_points(map_rows(self._pts, L), mixes_z=_mixes_z(L))
+            self._move_translation(affine_vector(L, [0.0 if c is None else c for c in self._T], about))
+            return
         if about.dtype != object and self._T == _NONE3:
             points = self._points - about
             points = func(points)
@@ -349,20 +655,36 @@ class VMobject(VectorFamily, Mobject):
 
     def _move_translation(self, t) -> None:
         """Sets the translation, folding its constant components into the points."""
-        T = []
+        from .handle import _guard_edit
+
+        _guard_edit(self)
+        T, P = [], self._pts.copy()
         for i, v in enumerate(t):
             e, c = split_constant(v)
             if c != 0:
-                self._pts[:, i] += c
+                add_column(P, i, c)
             T.append(e)
+        self._learn(P, mixes_z=False)
+        self._pts = P
         self._T = tuple(T)
         self._lower_to_node()
 
+    def _own_depths(self) -> np.ndarray:
+        return self._pts[:, 2]
+
     def _repeat_points(self, count: int) -> None:
-        self._set_points(np.concatenate([self._points] * count))
+        self._set_points(np.concatenate([self._points] * count), keep=True)
 
     def _reverse_points(self) -> None:
-        self._set_points(self._points[::-1])
+        self._set_points(self._points[::-1], keep=True)
+
+    def _local_points(self, anchors: bool) -> np.ndarray:
+        """The path's points in its node's own coordinates (what the engine draws under the
+        node's world transform): its anchors, or every control point."""
+        P = self._pts
+        if not anchors or P.shape[0] <= 1:
+            return P
+        return np.array(list(zip(P[::4], P[3::4], strict=True))).reshape(-1, 3)
 
     def _anchor_array(self) -> np.ndarray:
         if self._points.shape[0] == 1:
@@ -372,17 +694,13 @@ class VMobject(VectorFamily, Mobject):
 
     # -- building points (Manim's names) ------------------------------------------------
     def set_anchors_and_handles(self, anchors1, handles1, handles2, anchors2) -> VMobject:
-        assert len(anchors1) == len(handles1) == len(handles2) == len(anchors2)
-        points = np.empty((4 * len(anchors1), 3))
-        for index, array in enumerate([anchors1, handles1, handles2, anchors2]):
-            points[index::4] = array
-        return self._set_points(points)
+        return self._set_points(_interleave(anchors1, handles1, handles2, anchors2))
 
     def start_new_path(self, point) -> VMobject:
         point = self._local(point)
         n_points = len(self._points)
         if n_points % 4 != 0:
-            last_anchor = self.get_start_anchors_local()[-1]
+            last_anchor = self._points[::4][-1]
             closure = [last_anchor] * (4 - (n_points % 4))
             return self._append_points(closure + [point])
         return self._append_points([point])
@@ -443,11 +761,16 @@ class VMobject(VectorFamily, Mobject):
         return self._world_point(self._points[-1])
 
     def is_closed(self) -> bool:
-        return self.consider_points_equals(self._points[0], self._points[-1])
+        """Manim's; on an expression path, on its own points (the values its aliases name;
+        the node's transform maps equal points to equal points)."""
+        P = self._pts if self._expression_path else self._points
+        return self.consider_points_equals(P[0], P[-1])
 
     def close_path(self) -> None:
+        """Manim's, with the subpath's start taken in the path's own frame (not through the
+        scene and back), so the line ends on that very point, an expression object included."""
         if not self.is_closed():
-            self.add_line_to(self.get_subpaths()[-1][0])
+            self._line_to(self._subpaths_local()[-1][0])
 
     def add_points_as_corners(self, points) -> VMobject:
         self.throw_error_if_no_points()
@@ -455,18 +778,25 @@ class VMobject(VectorFamily, Mobject):
         num_points = points.shape[0]
         if num_points == 0:
             return self
-        start_corners = np.empty((num_points, 3))
+        objects = _objects(points) or self._pts.dtype == object
+        start_corners = np.empty((num_points, 3), dtype=object if objects else float)
         start_corners[0] = self._points[-1]
         start_corners[1:] = points[:-1]
         end_corners = points
-        if self.has_new_path_started():
-            self._points = self._points[:-1]
-        new_points = np.empty((4 * start_corners.shape[0], 3))
+        if objects:  # Manim's interpolation, keeping the corners' expression objects
+            start_corners, end_corners = start_corners.view(Vector), np.asarray(end_corners).view(Vector)
+        new_points = np.empty((4 * start_corners.shape[0], 3), dtype=object if objects else float)
         new_points[::4] = start_corners
         new_points[3::4] = end_corners
         for i, t in enumerate(np.linspace(0, 1, 4)):
             new_points[i::4] = mm.interpolate(start_corners, end_corners, t)
-        return self._append_points(new_points)
+        # Manim drops a new path's lone start first; here the whole result is admitted at
+        # once, so a refused corner leaves the path as it was.
+        return self._set_points(np.concatenate([np.asarray(self._started()), np.asarray(new_points)]), keep=True)
+
+    def _started(self) -> np.ndarray:
+        """The points without a new path's lone start (which the next curve repeats)."""
+        return self._points[:-1] if self.has_new_path_started() else self._points
 
     def set_points_as_corners(self, points) -> VMobject:
         points = self._local_array(points)
@@ -478,11 +808,16 @@ class VMobject(VectorFamily, Mobject):
         return self
 
     def _change_anchor_mode_own(self, mode: str) -> None:
+        self._fold()  # the anchors as the path holds them, the values its aliases name
         new = []
-        for subpath in self._subpaths_local():
+        P = self._points
+        for i1, i2 in self._subpath_spans():
+            subpath = P[i1:i2]
             anchors = np.append(subpath[::4], subpath[-1:], 0)
-            if mode == "smooth":
-                h1, h2 = mm.get_smooth_cubic_bezier_handle_points(anchors)
+            if anchors.dtype == object:
+                anchors = anchors.view(Vector)
+            if mode == "smooth":  # Manim's own closure predicate, expression pairs by identity or alias
+                h1, h2 = mm.get_smooth_cubic_bezier_handle_points(anchors, alias=self._alias_closed)
             else:
                 a1, a2 = anchors[:-1], anchors[1:]
                 h1 = mm.interpolate(a1, a2, 1.0 / 3)
@@ -491,33 +826,50 @@ class VMobject(VectorFamily, Mobject):
             new_subpath[1::4] = h1
             new_subpath[2::4] = h2
             new.append(new_subpath)
-        self._set_points(np.concatenate(new) if new else np.zeros((0, 3)))
+        self._set_points(np.concatenate(new) if new else np.zeros((0, 3)), keep=True)
 
     def add_subpath(self, points) -> VMobject:
         assert len(points) % 4 == 0
         return self._append_points(self._local_array(points))
 
     def append_vectorized_mobject(self, vectorized_mobject: VMobject) -> None:
+        from .handle import _guard_edit
+
+        _guard_edit(self)  # refused before any alias is written
         if vectorized_mobject._T != self._T:
             raise TypeError("append_vectorized_mobject: the two paths are placed by different expressions")
-        if self.has_new_path_started():
-            self._points = self._points[:-1]
         if owner_of(self) is None and owner_of(vectorized_mobject) is None:
-            self._append_points(vectorized_mobject._points)
+            new = vectorized_mobject._points
         else:  # the other path where it is drawn, in this one's coordinates
-            self._append_points(self._local_array(vectorized_mobject.points))
+            new = self._local_array(vectorized_mobject.points)
+        # admitted whole, so a refused path leaves this one as it was; its aliases come with its
+        # values, through the map that took its own points to `new`
+        draw, smooth = vectorized_mobject._learned(np.asarray(new), mixes_z=True)
+        points = np.concatenate([np.asarray(self._started()), np.asarray(new)])
+        self._admit(points)  # refused before the aliases change
+        self._alias = self._alias | vectorized_mobject._alias | draw
+        self._alias_closed = self._alias_closed | vectorized_mobject._alias_closed | smooth
+        self._set_points(points, keep=True)
 
     def _scale_handles_own(self, factor: float) -> None:
         if len(self._points) < 4:
             return
         a1, h1, h2, a2 = [self._points[i::4] for i in range(4)]
-        self.set_anchors_and_handles(a1, a1 + factor * (h1 - a1), a2 + factor * (h2 - a2), a2)
+        self._set_points(_interleave(a1, a1 + factor * (h1 - a1), a2 + factor * (h2 - a2), a2), keep=True)
 
     # -- reading points (Manim's names) -------------------------------------------------
     def consider_points_equals(self, p0, p1) -> bool:
+        """Manim's; for points with expressions, the structure's rule (`_same`): equal
+        numbers or one expression object per component, never an evaluation."""
+        p0, p1 = np.asarray(p0), np.asarray(p1)
+        if _objects(p0) or _objects(p1):
+            return _same(p0, p1, 3, self.tolerance_for_point_equality, alias=self._alias)
         return np.allclose(p0, p1, atol=self.tolerance_for_point_equality)
 
     def consider_points_equals_2d(self, p0, p1) -> bool:
+        p0, p1 = np.asarray(p0), np.asarray(p1)
+        if _objects(p0) or _objects(p1):
+            return _same(p0, p1, 2, self.tolerance_for_point_equality, alias=self._alias)
         rtol = 1.0e-5
         atol = self.tolerance_for_point_equality
         if abs(p0[0] - p1[0]) > atol + rtol * abs(p1[0]):
@@ -548,8 +900,18 @@ class VMobject(VectorFamily, Mobject):
         return self._gen_subpaths_from_points(
             points, lambda n: not self.consider_points_equals_2d(points[n - 1], points[n]))
 
+    def _subpath_spans(self) -> list:
+        """Manim's subpaths of the path's own points, as (start, end) index pairs: split
+        where a curve does not start where the last ended (3D)."""
+        # an expression path's own points, whose values its aliases name; a constant path's as read
+        P = self._pts if self._expression_path else self._points
+        split = [n for n in range(4, len(P), 4) if not self.consider_points_equals(P[n - 1], P[n])]
+        bounds = [0, *split, len(P)]
+        return [(i1, i2) for i1, i2 in zip(bounds[:-1], bounds[1:], strict=True) if i2 - i1 >= 4]
+
     def _subpaths_local(self) -> list:
-        return self.get_subpaths_from_points(self._points)
+        P = self._points
+        return [P[i1:i2] for i1, i2 in self._subpath_spans()]
 
     def get_subpaths(self) -> list:
         return [self._world(s) for s in self._subpaths_local()]
@@ -572,6 +934,25 @@ class VMobject(VectorFamily, Mobject):
         (a, off), = to_scene(self, [(P, self._T)])
         return a, off
 
+    def _numeric_curves(self, what: str) -> tuple[np.ndarray, tuple]:
+        """`_scene_curves` for a read that needs the points as numbers (a length, a
+        proportion along the path): root I1's guard at the author's line where a control
+        point varies."""
+        a, off = self._scene_curves()
+        return self._numbers(a, what), off
+
+    def _numbers(self, a: np.ndarray, what: str) -> np.ndarray:
+        if a.dtype != object:
+            return a
+        found = guards.case_of(a)
+        if found is not None:
+            case, c = found
+            guards.raise_case(case, f"{type(self).__name__}.{what}() needs this path's control points as numbers, and "
+                                    f"a control point {case.reads} ({_brief(c)}): it has no number in Python. Compute "
+                                    "it as an expression of the values the points are built from, or read it from a "
+                                    "path built from numbers.")
+        return np.array([[float(c) for c in row] for row in a]).reshape(-1, 3)
+
     def _shown(self, p: np.ndarray, off: tuple):
         """A point of the constant scene curve, with the expression translation added."""
         return static(np.array(p, dtype=float)) if off == _NONE3 else point(list(_stack([(p.reshape(1, 3), off)])[0]))
@@ -590,13 +971,14 @@ class VMobject(VectorFamily, Mobject):
         return np.linalg.norm(points[1:] - points[:-1], axis=1)
 
     def get_nth_curve_length_pieces(self, n: int, sample_points: int | None = None) -> np.ndarray:
-        return self._length_pieces(self._scene_curves()[0][4 * n:4 * (n + 1)], sample_points)
+        return self._length_pieces(self._numeric_curves("get_nth_curve_length_pieces")[0][4 * n:4 * (n + 1)],
+                                   sample_points)
 
     def get_nth_curve_length(self, n: int, sample_points: int | None = None) -> float:
         return np.sum(self.get_nth_curve_length_pieces(n, sample_points=sample_points))
 
     def get_nth_curve_function_with_length(self, n: int, sample_points: int | None = None):
-        curves = self._scene_curves()
+        curves = self._numeric_curves("get_nth_curve_function_with_length")
         return (self._curve_function(n, curves),
                 np.sum(self._length_pieces(curves[0][4 * n:4 * (n + 1)], sample_points)))
 
@@ -609,7 +991,7 @@ class VMobject(VectorFamily, Mobject):
             yield self._curve_function(n, curves)
 
     def get_curve_functions_with_lengths(self, sample_points: int | None = None):
-        curves = self._scene_curves()
+        curves = self._numeric_curves("get_curve_functions_with_lengths")
         for n in range(self.get_num_curves()):
             yield (self._curve_function(n, curves),
                    np.sum(self._length_pieces(curves[0][4 * n:4 * (n + 1)], sample_points)))
@@ -623,7 +1005,7 @@ class VMobject(VectorFamily, Mobject):
         self.throw_error_if_no_points()
         if alpha == 1:
             return self.get_last_point()
-        a, off = self._scene_curves()
+        a, off = self._numeric_curves("point_from_proportion")
         lengths = self._curve_lengths(a)
         target_length = alpha * sum(lengths)
         current_length = 0
@@ -636,7 +1018,7 @@ class VMobject(VectorFamily, Mobject):
 
     def proportion_from_point(self, point) -> float:
         self.throw_error_if_no_points()
-        a, off = self._scene_curves()
+        a, off = self._numeric_curves("proportion_from_point")
         p = as_point(point, "proportion_from_point")
         p = np.array([fold(p[i] - off[i]) if off[i] is not None else p[i] for i in range(3)], dtype=object)
         if any(is_expr(c) for c in p):
@@ -658,9 +1040,6 @@ class VMobject(VectorFamily, Mobject):
     def get_anchors_and_handles(self) -> list:
         return [self._world(self._points[i::4]) for i in range(4)]
 
-    def get_start_anchors_local(self) -> np.ndarray:
-        return self._points[::4]
-
     def get_start_anchors(self):
         return self._world(self._points[::4])
 
@@ -671,7 +1050,7 @@ class VMobject(VectorFamily, Mobject):
         return self._world(self._anchor_array())
 
     def get_arc_length(self, sample_points_per_curve: int | None = None) -> float:
-        return sum(self._curve_lengths(self._scene_curves()[0], sample_points_per_curve))
+        return sum(self._curve_lengths(self._numeric_curves("get_arc_length")[0], sample_points_per_curve))
 
     def get_num_points(self) -> int:
         return len(self._points)
@@ -681,7 +1060,7 @@ class VMobject(VectorFamily, Mobject):
         new_points = self.insert_n_curves_to_point_list(n, self._points)
         if new_path_point is not None:
             new_points = np.concatenate([new_points, [new_path_point]])
-        return self._set_points(new_points)
+        return self._set_points(new_points, keep=True)
 
     def insert_n_curves_to_point_list(self, n: int, points) -> np.ndarray:
         if len(points) == 1:
@@ -693,9 +1072,13 @@ class VMobject(VectorFamily, Mobject):
     def _become_partial(self, vmobject: VMobject, a: float, b: float) -> VMobject:
         """Manim's `pointwise_become_partial`: the part of `vmobject` from proportion `a`
         to `b` of its curves. Internal: the public name is a Manim idiom (compat/)."""
+        aliases = vmobject._alias, vmobject._alias_closed
         if a <= 0 and b >= 1:
+            draw, smooth = vmobject._learned(np.asarray(vmobject._points), mixes_z=True)
+            aliases = aliases[0] | draw, aliases[1] | smooth
             self._T = vmobject._T
-            return self._set_points(vmobject._points)
+            self._alias, self._alias_closed = self._alias | aliases[0], self._alias_closed | aliases[1]
+            return self._set_points(vmobject._points, keep=True)
         num_curves = vmobject.get_num_curves()
         if num_curves == 0:
             return self
@@ -705,12 +1088,13 @@ class VMobject(VectorFamily, Mobject):
         if lower_index == upper_index:
             points = mm.partial_bezier_points(vp[4 * lower_index:4 * (lower_index + 1)], lower_residue, upper_residue)
         else:
-            points = np.empty((4 * (upper_index - lower_index + 1), 3))
+            points = np.empty((4 * (upper_index - lower_index + 1), 3), dtype=vp.dtype)
             points[:4] = mm.partial_bezier_points(vp[4 * lower_index:4 * (lower_index + 1)], lower_residue, 1)
             points[4:-4] = vp[4 * (lower_index + 1):4 * upper_index]
             points[-4:] = mm.partial_bezier_points(vp[4 * upper_index:4 * (upper_index + 1)], 0, upper_residue)
         self._T = vmobject._T
-        return self._set_points(points)
+        self._alias, self._alias_closed = self._alias | aliases[0], self._alias_closed | aliases[1]
+        return self._set_points(points, keep=True)
 
     def get_subcurve(self, a: float, b: float) -> VMobject:
         if self.is_closed() and a > b:
@@ -730,10 +1114,10 @@ class VMobject(VectorFamily, Mobject):
         return point
 
     def get_direction(self) -> str:
-        return mm.shoelace_direction(self._points[::4])
+        return mm.shoelace_direction(self._numbers(self._points[::4], "get_direction"))
 
     def reverse_direction(self) -> VMobject:
-        return self._set_points(self._points[::-1])
+        return self._set_points(self._points[::-1], keep=True)
 
     def force_direction(self, target_direction: str) -> VMobject:
         if target_direction not in ("CW", "CCW"):

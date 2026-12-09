@@ -384,11 +384,28 @@ def _tex(text: str, key: str | None):
 
 
 def _leading_width(num_mob, mob_class, font_size: float) -> float:
-    """The width of a number's first character (its minus sign): that part's, when the
-    number has parts, else that character typeset alone at the number's size."""
-    if num_mob.submobjects:
-        return num_mob[0].width
-    return mob_class(num_mob.node.source[0], font_size=font_size).width
+    """The width of a number's first character (its minus sign), as Manim reads
+    `num_mob[0].width`.
+
+    A typeset handle (V3's `Typeset`) is never asked for its members: reading them
+    (`submobjects`, `len`, `bool`, `[0]`) makes a lazy equation ask the provider for its
+    structure and declare its glyphs. Its first character is typeset alone, with the
+    same class at the same size, which asks only for an ink box, as any placement of a
+    typeset handle does; that width equals the first glyph's (the goldens pin it). The
+    first character is read from the string as written: `tex_string` where the handle
+    has it (a `Tex` node's source is the composed TeX, whose first character is not the
+    sign), else the node's source. Anything else is a group whose members exist: its
+    first member's width, as Manim's.
+
+    When V6's `DecimalNumber` is what `plot.numbers.decimal_number` returns, its members
+    exist from construction and `num_mob[0].width` is Manim's own read again: this branch
+    must then ask whether the handle's members already exist (V6's `glyphs_declared`, or
+    what its number class answers) before taking the typeset-alone route; that test may
+    be V3's `palladion.mobject.membership.members_now(h)` once it is on this base."""
+    if isinstance(num_mob, Typeset):
+        written = getattr(num_mob, "tex_string", None) or num_mob.node.source
+        return mob_class(written[0], font_size=font_size).width
+    return num_mob[0].width
 
 
 class UnitInterval(NumberLine):

@@ -33,13 +33,29 @@ from palladion.mobject import RecordedBoxes, VMobject, using_measure_provider
 from palladion.timeline import Animation, Scene, Wait
 
 # The children whose rows are not all built: a row of theirs whose place is missing is pending.
-PENDING = {"C2+C5", "V3-M3", "V3-helpers", "V4", "V5", "V6", "V7", "V8", "V9"}
+PENDING = {"C2+C5", "V3-helpers", "V3-marks", "V5", "V6", "V7", "V8", "V9"}
 
 
 def _measured(make):
     """`make` run with recorded ink boxes: a typeset label measures at construction, nothing else should."""
     def run(*args):
         with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))):
+            return make(*args)
+    return run
+
+
+def _structured(make):
+    """`make` run under a provider that also answers a source's structure, as one inked
+    item: a class placed (`Title`) or split into items (`BulletedList`) at construction
+    asks for it."""
+    from palladion.tex.structure import Item, RecordedStructure, Structure
+
+    class OneItem(RecordedStructure):
+        def structure(self, request):
+            return Structure((Item((0, len(request.source.encode())), None, (0.0, 0.0, 1.0, 1.0)),))
+
+    def run(*args):
+        with using_measure_provider(OneItem({})):
             return make(*args)
     return run
 
@@ -56,7 +72,16 @@ def _arrow_tip(cls):
 # How a counterpart constructs (or a function is called), where it needs arguments.
 SAMPLES = {
     "FadeIn": lambda cls: cls(VMobject()),
+    "LaggedStartMap": lambda cls: cls(palladion.FadeIn, palladion.VGroup(_path(), _path())),
     "MathTex": lambda cls: cls("x"),
+    "SingleStringMathTex": lambda cls: cls("x"),
+    "Tex": lambda cls: cls("x"),
+    "Title": _structured(lambda cls: cls("x")),
+    "BulletedList": _structured(lambda cls: cls("x")),
+    # V6's numbers: digits are parts, so one digit (one item) each
+    "DecimalNumber": _structured(lambda cls: cls(0, num_decimal_places=0)),
+    "Integer": _structured(lambda cls: cls(0)),
+    "Variable": _structured(lambda cls: cls(0, "x", var_type=palladion.Integer)),
     "CurvesAsSubmobjects": lambda cls: cls(VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0), (1, 1, 0)])),
     # V4's geometry
     "ArcBetweenPoints": lambda cls: cls((0, 0, 0), (1, 0, 0)),
@@ -81,6 +106,7 @@ SAMPLES = {
     "Brace": lambda cls: cls(_path()),
     "ArrowTip": _arrow_tip,
     "BraceBetweenPoints": lambda cls: cls((0, 0, 0), (2, 0, 0)),
+    "DashedVMobject": lambda cls: cls(_path()),
     # V7's curves
     "FunctionGraph": lambda cls: cls(lambda x: x * x),
     "ParametricFunction": lambda cls: cls(lambda t: (t, t * t, 0.0)),
@@ -118,9 +144,12 @@ ARGUMENTS = {
     **dict.fromkeys(["handle2", "end", "p1"], lambda: np.array(_Q)),
     **dict.fromkeys(["count", "n", "n_rows", "n_cols", "z_index_value"], lambda: 2),
     "direction": lambda: np.array((1.0, 0.0, 0.0)), "points": lambda: [(0, 0, 0), (1, 0, 0), (1, 1, 0)],
-    "angle": lambda: 0.3, "dim": lambda: 0, "alpha": lambda: 0.5, "a": lambda: 0.2, "b": lambda: 0.7,
+    "d_value": lambda: 1.0, "rate_func": lambda: palladion.linear, "angle": lambda: 0.3, "dim": lambda: 0, "alpha": lambda: 0.5, "a": lambda: 0.2, "b": lambda: 0.7,
     "opacity": lambda: 0.5, "color": lambda: palladion.RED, "index": lambda: 0, "cap_style": lambda: "round",
     "function": lambda: (lambda p: p), "matrix": lambda: np.identity(3),
+    # A TeX string the sample equation does not hold: the call finds nothing, as Manim's
+    # does, and asks no measure provider for structure (this file sets none).
+    "tex": lambda: "y", "texs_to_color_map": lambda: {"y": palladion.RED},
     "length": lambda: 2.0, "mob": _path,
     **dict.fromkeys(["A", "p1"], lambda: np.array((1.0, 0.0, 0.0))),
     **dict.fromkeys(["B", "p2"], lambda: np.array((0.0, 0.0, 0.0))),
@@ -134,9 +163,12 @@ CALLS = {
     "Mobject.set_submobject_colors_by_gradient": lambda m: m(palladion.RED, palladion.BLUE),
     "Mobject.proportion_from_point": lambda m: m(np.array((1.0, 0.5, 0.0))),
     "Scene.replace": _scene_replace,
+    "class:MathTex.index_of_part": lambda m: m(m.__self__[0]),
     "class:Line.position_tip": lambda m: m(palladion.ArrowTriangleTip()),
     "class:Brace.get_tex": _measured(lambda m: m("x")),
     "class:Line.get_tip": lambda m: (m.__self__.add_tip(), m()),  # Manim's: a line without a tip has none
+    "class:DecimalNumber.set_value": _structured(lambda m: m(0)),
+    "class:DecimalNumber.increment_value": _structured(lambda m: m(0)),
     # V7's coordinate systems
     "class:NumberLine.n2p": lambda m: m(1.5),
     "class:NumberLine.number_to_point": lambda m: m(1.5),
@@ -152,6 +184,25 @@ CALLS = {
     "class:FunctionGraph.get_point_from_function": lambda m: m(0.5),
     "class:ParametricFunction.get_point_from_function": lambda m: m(0.5),
 }
+
+
+def _child_samples() -> dict:
+    """A child's own samples, kept in its package (`<package>.tests.coverage_samples`)."""
+    import importlib
+
+    out = {}
+    for package in ("palladion.animation",):
+        try:
+            module = importlib.import_module(f"{package}.tests.coverage_samples")
+        except ModuleNotFoundError as e:
+            if e.name not in (f"{package}.tests", f"{package}.tests.coverage_samples"):
+                raise
+            continue
+        out.update(module.SAMPLES)
+    return out
+
+
+SAMPLES.update(_child_samples())
 
 
 def _construct(name: str):
@@ -174,7 +225,7 @@ def _instance(receiver: str):
     if receiver == "camera":
         return getattr(Scene(), "camera", _MISSING)
     if receiver == "animate":
-        return getattr(VMobject(), "animate", _MISSING)
+        return getattr(_family(), "animate", _MISSING)
     if receiver == "tracker":
         return getattr(palladion, "ValueTracker", _MISSING)
     if receiver.startswith("class:"):
@@ -186,8 +237,21 @@ def _instance(receiver: str):
 _BASES = {"subclass:Mobject": VMobject, "subclass:Scene": Scene, "subclass:Animation": Animation}
 
 
+def _animated(name: str):
+    """A handle whose `.animate` a row of the builder reads `name` on: the first of a path
+    family, a tracker, an equation and a line whose class has the method (Manim's builder
+    is every mobject's), or _MISSING."""
+    for make in (_family, lambda: palladion.ValueTracker(0.0), lambda: palladion.MathTex("x"), palladion.Line):
+        h = make()
+        if hasattr(type(h), name):
+            return h
+    return _MISSING
+
+
 def _missing(row) -> str | None:
     """What of the row's place does not exist yet, or None."""
+    if row.receiver == "animate" and row.check == "has":
+        return f"animate.{row.name}" if _animated(row.name) is _MISSING else None
     if row.receiver == "top":
         name = row.counterpart if row.check in ("construct", "call", "name", "covered") else row.name
         return None if hasattr(palladion, name) else f"palladion.{name}"
@@ -228,8 +292,10 @@ def _op(row):
 # name) -> that child. Each raises NotImplementedError until then (a strict xfail, so a
 # built one passes the gate only once it leaves this list).
 DEFERRED = {("Mobject", "set_sheen"): "C2", ("Mobject", "set_cap_style"): "V1",
-            ("Mobject", "add_background_rectangle"): "V4",
-            ("class:Vector", "coordinate_label"): "V6", ("class:Brace", "get_text"): "V6"}
+            ("class:Vector", "coordinate_label"): "V6", ("class:Brace", "get_text"): "V6",
+            # `.animate` refuses these, naming V5's animation (owners.ROW_CHILD)
+            ("animate", "apply_function"): "V5", ("animate", "apply_complex_function"): "V5",
+            ("animate", "put_start_and_end_on"): "V5", ("animate", "set_angle"): "V5"}
 
 
 def _param(r):
@@ -260,6 +326,8 @@ def test_row(row):
     elif row.check == "bare":
         _assert_raises(_op(row), row.form[:40])
         palladion.Mobject(VMobject().node)  # Mobject(node) stays the wrapper (design ruling D, M2)
+    elif row.receiver == "tracker":  # a tracker's value used as a number: root I1's diagnostic (AD3)
+        _assert_raises(_op(row), code="TIME_VARYING_READ")
     elif row.check in ("raise", "hook", "covered"):
         _assert_raises(_op(row), "" if row.check == "covered" else row.form[:60])
     elif row.receiver == "top":  # kept
@@ -274,13 +342,20 @@ def test_row(row):
 
 
 def _call(row) -> None:
-    """A `call` row: the name is a method at its receiver, and a call with samples runs."""
-    method = getattr(_instance(row.receiver), row.name)
+    """A `call` row: the name is a method at its receiver, and a call with samples runs.
+    A method of `.animate` takes its arguments as the handle's own method does."""
+    if row.receiver == "animate":
+        handle = _animated(row.name)
+        method, own = getattr(handle.animate, row.name), getattr(handle, row.name)
+        key = f"{'Mobject' if isinstance(handle, VMobject) else type(handle).__name__}.{row.name}"
+    else:
+        method = own = getattr(_instance(row.receiver), row.name)
+        key = f"{row.receiver}.{row.name}"
     assert callable(method), f"{row.where}: {row.receiver}.{row.name} is not a method"
-    if f"{row.receiver}.{row.name}" in CALLS:
-        return CALLS[f"{row.receiver}.{row.name}"](method)
+    if key in CALLS:
+        return CALLS[key](method)
     args = []
-    for p in inspect.signature(method).parameters.values():
+    for p in inspect.signature(own).parameters.values():
         if p.default is not p.empty or p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD, p.KEYWORD_ONLY):
             continue
         assert p.name in ARGUMENTS, f"{row.where}: no sample for {row.name}'s parameter {p.name!r} (ARGUMENTS)"
@@ -290,11 +365,11 @@ def _call(row) -> None:
         list(result)
 
 
-def _assert_raises(op, form: str = "") -> None:
+def _assert_raises(op, form: str = "", code: str = "MANIM_IDIOM") -> None:
     with pytest.raises(DiagnosticError) as info:
         op()
     e = info.value
-    assert e.code == "MANIM_IDIOM", str(e)
+    assert e.code == code, str(e)
     assert (e.file, e.line) == (__file__, op.__code__.co_firstlineno), str(e)
     assert form in str(e), str(e)
 

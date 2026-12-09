@@ -32,7 +32,7 @@ while [ $# -gt 0 ]; do
   case "$1" in -o|-p|-l|-i|-F|-J|-b|-c|-E|-S|-W) shift 2 ;; -*) shift ;; *) break ;; esac
 done
 shift
-unset PALLADION_BLOB_ROOT PALLADION_HOME XDG_DATA_HOME
+unset PALLADION_BLOB_ROOT PALLADION_HOME PALLADION_DEPS XDG_DATA_HOME
 export HOME="$FAKE_REMOTE_HOME"
 cd "$HOME" && exec bash -c "$*"
 """
@@ -48,7 +48,12 @@ def repo(checkout, tmp_path):
     bin_dir.mkdir()
     (bin_dir / "ssh").write_text(FAKE_SSH)
     (bin_dir / "ssh").chmod(0o755)
-    (tmp_path / "remote-home").mkdir()
+    # the remote machine has the dependency install for the lock (the gate checks it first)
+    tool = lambda arg: subprocess.run([str(checkout / "tools/env"), arg], capture_output=True, text=True,  # noqa: E731
+                                      check=True).stdout.strip()
+    install = tmp_path / "remote-home/.local/share/palladion-deps" / tool("--platform") / tool("--lock-hash")
+    install.mkdir(parents=True)
+    (install / "env.sh").write_text("")
     return checkout
 
 

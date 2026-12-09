@@ -8,6 +8,56 @@ use crate::math::{MAX_SOURCE_BYTES, compile, page_setup};
 use crate::world::{self, EM_PT, TEXT_FAMILY};
 use crate::{ErrorKind, NONE, TextRequest, TsError, Typeset};
 
+/// The form of a character Unicode decomposes as `<super>`, `<sub>` or `<fraction>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Script {
+    Super,
+    Sub,
+    Fraction,
+}
+
+/// A character Text and `\text{}` set from its decomposition: its form and its base
+/// (for a fraction, numerator, U+2044 and denominator). The vulgar fractions ¼ ½ ¾ keep
+/// the face's own glyphs, and so does a letter or symbol in its own right (category Lo or
+/// So: ª º ™ ℠) that a linked face covers.
+pub(crate) fn script_char(c: char) -> Option<(Script, &'static str)> {
+    if matches!(c, '¼' | '½' | '¾') {
+        return None;
+    }
+    let t = crate::script_chars_table::SCRIPT_CHARS;
+    let (_, kind, base, keep) = t[t.binary_search_by_key(&c, |e| e.0).ok()?];
+    if keep && world::covered(c) {
+        return None;
+    }
+    Some((kind, base))
+}
+
+/// The pieces that set a script character: `(markup before, base characters, markup
+/// after)` for each raised or lowered run, and the bare characters between them (a
+/// fraction's slash). `base` is written by the caller in its own escaping, each base
+/// character attributed to the source character.
+pub(crate) fn script_pieces(kind: Script, base: &'static str) -> Vec<(Option<Script>, &'static str)> {
+    match kind {
+        Script::Super | Script::Sub => vec![(Some(kind), base)],
+        Script::Fraction => {
+            let (num, den) = base.split_once('\u{2044}').unwrap_or((base, ""));
+            let mut v = vec![(Some(Script::Super), num), (None, &base[num.len()..num.len() + 3])];
+            if !den.is_empty() {
+                v.push((Some(Script::Sub), den));
+            }
+            v
+        }
+    }
+}
+
+/// The call that raises or lowers what follows it in markup, up to `]`.
+pub(crate) fn shift_open(kind: Script) -> String {
+    let s = world::script_shift();
+    let baseline = if kind == Script::Super { -s.up } else { s.down };
+    let f = if kind == Script::Super { "super" } else { "sub" };
+    format!("#std.{f}(typographic: false, size: {}em, baseline: {}em)[", s.size, baseline)
+}
+
 /// A Typst string literal holding `s` verbatim.
 fn literal(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
@@ -27,7 +77,55 @@ fn literal(s: &str) -> String {
     out
 }
 
-pub(crate) fn document(t: &TextRequest, wrap: Option<f64>) -> Result<String, TsError> {
+/// A stretch of the document's body and the source it sets: a string literal holding
+/// source text verbatim from `src.0` (`plain`), or one base character of a rewritten
+/// script character whose every glyph carries that character's range `src`.
+struct Piece {
+    doc: std::ops::Range<usize>,
+    src: (u32, u32),
+    plain: bool,
+}
+
+/// The body that sets `text`: one string literal when no character is rewritten (the
+/// body text has always had), else literals between the calls that raise or lower the
+/// script characters' bases, with the pieces that map the document back to the source.
+fn body(text: &str) -> (String, Option<Vec<Piece>>) {
+    if !text.chars().any(|c| script_char(c).is_some()) {
+        return (format!("#{}", literal(text)), None);
+    }
+    let mut out = String::new();
+    let mut pieces = Vec::new();
+    let lit = |out: &mut String, pieces: &mut Vec<Piece>, s: &str, src: (u32, u32), plain: bool| {
+        out.push('#');
+        let at = out.len();
+        out.push_str(&literal(s));
+        pieces.push(Piece { doc: at..out.len(), src, plain });
+    };
+    let mut run = 0;
+    for (i, c) in text.char_indices() {
+        let Some((kind, base)) = script_char(c) else { continue };
+        if run < i {
+            lit(&mut out, &mut pieces, &text[run..i], (run as u32, i as u32), true);
+        }
+        let src = (i as u32, (i + c.len_utf8()) as u32);
+        for (shift, chars) in script_pieces(kind, base) {
+            if let Some(k) = shift {
+                out.push_str(&shift_open(k));
+            }
+            lit(&mut out, &mut pieces, chars, src, false);
+            if shift.is_some() {
+                out.push_str("];");
+            }
+        }
+        run = i + c.len_utf8();
+    }
+    if run < text.len() {
+        lit(&mut out, &mut pieces, &text[run..], (run as u32, text.len() as u32), true);
+    }
+    (out, Some(pieces))
+}
+
+fn document(t: &TextRequest, wrap: Option<f64>) -> Result<(String, Option<Vec<Piece>>), TsError> {
     if t.text.len() > MAX_SOURCE_BYTES {
         return Err(TsError::new(
             ErrorKind::Limit,
@@ -43,7 +141,7 @@ pub(crate) fn document(t: &TextRequest, wrap: Option<f64>) -> Result<String, TsE
         return Err(TsError::new(ErrorKind::Invalid, format!("weight {weight} is outside 100-900")));
     }
     let style = if t.italic { "italic" } else { "normal" };
-    let body = literal(t.text);
+    let (body, mut pieces) = body(t.text);
     let wrap = match wrap {
         // zero is a layout's min-content measure: every break taken
         Some(w) if w.is_finite() && w >= 0.0 => Some(w),
@@ -54,13 +152,25 @@ pub(crate) fn document(t: &TextRequest, wrap: Option<f64>) -> Result<String, TsE
     };
     let placed = match wrap {
         // A positive width wraps; the smallest width Typst accepts stands for zero.
-        Some(w) => format!("#block(width: {}pt)[#{body}]", (w * EM_PT).max(0.01)),
-        None => format!("#box[#{body}]"),
+        // The width gets `wrap_slack`: Typst keeps a line whole only within about 1e-6 pt
+        // of the block's width, and a width read back from a setting's f32 width rounds
+        // either way by a few 1e-6 pt, which would break that setting's own longest line.
+        Some(w) => format!("#block(width: {}pt)[{body}]", ((w + f64::from(wrap_slack(w as f32))) * EM_PT).max(0.01)),
+        None => format!("#box[{body}]"),
     };
-    Ok(format!(
-        "{}#set smartquote(enabled: false)\n#set text(font: \"{family}\", weight: {weight}, style: \"{style}\")\n{placed}\n",
-        page_setup()
-    ))
+    let head = format!("{}#set smartquote(enabled: false)\n#set text(font: \"{family}\", weight: {weight}, style: \"{style}\")\n", page_setup());
+    let at = head.len() + placed.find(&body).expect("the body is placed");
+    for p in pieces.iter_mut().flatten() {
+        p.doc = p.doc.start + at..p.doc.end + at;
+    }
+    Ok((format!("{head}{placed}\n"), pieces))
+}
+
+/// How far, in em, a line may exceed a wrap width `w` and still fit it: 1e-4 em, or
+/// 2e-7 of the width where that is more. Above an f32 width's rounding (at most 6e-8 of
+/// it) at every size, far below any piece of text.
+pub(crate) fn wrap_slack(w: f32) -> f32 {
+    (w.abs() * 2e-7).max(1e-4)
 }
 
 /// First baseline (page y, pt) and the right end of the longest line.
@@ -85,19 +195,44 @@ pub(crate) fn typeset(t: &TextRequest) -> Result<Typeset, TsError> {
 
 /// Typeset text at a wrap width in em (`None`: unwrapped).
 pub(crate) fn typeset_at(t: &TextRequest, wrap: Option<f64>) -> Result<Typeset, TsError> {
-    let doc = document(t, wrap)?;
+    let (doc, pieces) = document(t, wrap)?;
     let w = world::shared().world(doc);
     let doc = compile(&w)?;
     let page = &doc.pages()[0].frame;
     let mut first = None;
     let mut right = 0.0f64;
     metrics(page, Point::zero(), &mut first, &mut right);
+    if pieces.is_some() {
+        // a raised script's run is not the first line's baseline: the box or block that
+        // holds the text states that line's
+        let held = page.items().find_map(|(p, it)| if let FrameItem::Group(g) = it { Some((p, g)) } else { None });
+        if let Some((p, g)) = held.filter(|(_, g)| g.frame.has_baseline()) {
+            first = Some((p.y + g.frame.baseline()).to_pt());
+        }
+    }
     let base = first.unwrap_or(0.0);
     let origin = Point::new(typst::layout::Abs::zero(), typst::layout::Abs::pt(base));
     let mut raw = Vec::new();
     frame::collect(page, Affine::IDENTITY, &Output { origin, em: EM_PT }, &mut raw)?;
     let height = page.height().to_pt();
     let mut ts = Typeset::new(right / EM_PT, base / EM_PT, (height - base) / EM_PT);
+    if let Some(pieces) = pieces {
+        // a glyph's span names the literal it was set from, and its place in that text
+        let spans = crate::math::span_table(&w);
+        let by_doc: std::collections::HashMap<_, _> = pieces.iter().map(|p| (p.doc.clone(), p)).collect();
+        for item in raw {
+            let source = spans.get(&item.span).and_then(|r| by_doc.get(r)).map(|p| {
+                if p.plain {
+                    let s = p.src.0 + u32::from(item.span_off);
+                    (s, (s + item.text_range.len() as u32).min(p.src.1))
+                } else {
+                    p.src
+                }
+            });
+            ts.push(item, NONE, source);
+        }
+        return Ok(ts);
+    }
     // Each text run is a contiguous slice of the source, in reading order.
     let mut cursor = 0usize;
     let mut run_start: Option<(u32, usize)> = None; // (run, its offset in the source)
@@ -121,3 +256,4 @@ pub(crate) fn typeset_at(t: &TextRequest, wrap: Option<f64>) -> Result<Typeset, 
     }
     Ok(ts)
 }
+

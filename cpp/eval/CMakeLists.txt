@@ -6,7 +6,9 @@ pld_library(pld_eval
   SOURCES src/expr_ops.cpp src/expr_graph.cpp src/expr_program.cpp src/plot.cpp src/validate.cpp
           src/time.cpp src/timing.cpp src/timing_optimize.cpp src/properties.cpp src/tracks.cpp src/bake.cpp
           src/scene.cpp src/frame_snapshot.cpp src/resources.cpp
-          src/path_ops.cpp src/morph_bake.cpp src/glyph_nodes.cpp src/reads.cpp src/captures.cpp
+          src/path_ops.cpp src/morph_bake.cpp src/glyph_nodes.cpp src/reads.cpp src/captures.cpp src/equal_steps.cpp
+          src/expr_path.cpp
+          src/static_path.cpp
           src/curve_clip.cpp
   PUBLIC_DEPS pld_ir pld_curve)
 
@@ -16,16 +18,21 @@ pld_library(pld_eval_testing SOURCES testing/reference_exprs.cpp PUBLIC_DEPS pld
 pld_test(pld_eval_test
   SOURCES tests/op_table_test.cpp tests/evaluator_test.cpp tests/interval_test.cpp tests/loop_test.cpp
           tests/plot_test.cpp tests/validate_test.cpp tests/time_test.cpp tests/timing_test.cpp
-          tests/tracks_test.cpp tests/bake_test.cpp
+          tests/tracks_test.cpp tests/bake_test.cpp tests/sampled_expr_test.cpp
   DEPS pld_eval_testing)
 
 # Scene evaluation, FrameSnapshot and keys (K1.d), on packages built through K1's stages.
 pld_test(pld_eval_scene_test SOURCES tests/scene_test.cpp tests/reads_test.cpp tests/captures_test.cpp
+  tests/sampled_scene_test.cpp tests/static_path_test.cpp tests/equal_steps_test.cpp
   tests/curve_clip_test.cpp DEPS pld_ir_build)
 
 # C3 V2's path operations, glyph nodes and morphs on built packages.
 pld_test(pld_eval_paths_test SOURCES tests/path_ops_test.cpp tests/glyph_nodes_test.cpp tests/glyph_tiling.cpp
+          tests/warp_test.cpp tests/morph_test.cpp
   DEPS pld_ir_build pld_typeset pld_render_tier0_overlay)
+# C3 V2's goldens of the pinned Manim (tests/parity/goldens), read by warp_test.cpp; morph_test.cpp holds its own.
+target_compile_definitions(pld_eval_paths_test PRIVATE
+  PALLADION_PARITY_GOLDENS="${CMAKE_SOURCE_DIR}/tests/parity/goldens")
 
 # The closed-package slider test (K1.b): the SDK writes the package in a fixture
 # step, and the test reads it in a process with no Python (none on its PATH).
