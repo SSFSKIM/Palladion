@@ -48,8 +48,8 @@
 //   min and max per axis. Everything else that draws is refused by name.
 // - Paint (the paint step, frame_snapshot.cpp's draws): presence is the conjunction of
 //   the chain's Visible on the pieces between their tracks' steps; a footprint applies
-//   the caller's draw tests (RangeOptions) to upper bounds and inflates by the stroke's
-//   reach.
+//   the caller's draw tests (RangeOptions) to upper bounds and inflates by half the
+//   stroke's width.
 #include "palladion/eval/range.h"
 
 #include <algorithm>
@@ -313,6 +313,8 @@ struct RangeEvaluator::Impl {
     const std::vector<char>* box = nullptr;
   };
   mutable std::optional<Trial> trial;
+  mutable std::set<std::pair<std::uint32_t, std::uint32_t>> trial_free_ends;  // this trial's verdicts
+  mutable RangeWork work;
   mutable std::map<std::uint32_t, std::pair<std::vector<char>, std::vector<char>>> trial_reach;
 
   // Answers, by (node, range); place() clears them.
@@ -1022,6 +1024,7 @@ bool RangeEvaluator::Impl::reaches_step(std::span<const std::uint32_t> rs, std::
 
 std::optional<std::vector<double>> RangeEvaluator::Impl::captures_point(std::uint32_t k, std::uint32_t c,
                                                                         ir::Diagnostics& d) const {
+  ++work.memo_calls;
   const TrackInfo& tr = tracks[k];
   const ClipEval& ce = tr.eval.clips[c];
   const ClipInfo& ci = tr.info[c];
@@ -1044,6 +1047,7 @@ std::optional<std::vector<double>> RangeEvaluator::Impl::captures_point(std::uin
 }
 
 std::optional<Vec4> RangeEvaluator::Impl::start_point(std::uint32_t k, std::uint32_t c, ir::Diagnostics& d) const {
+  ++work.memo_calls;
   const TrackInfo& tr = tracks[k];
   const ClipEval& ce = tr.eval.clips[c];
   const Link link(chain, "the value " + tr.info[c].what + " starts from");
@@ -1062,6 +1066,12 @@ std::optional<Vec4> RangeEvaluator::Impl::start_point(std::uint32_t k, std::uint
 }
 
 std::optional<Vec4> RangeEvaluator::Impl::end_point(std::uint32_t k, std::uint32_t c, ir::Diagnostics& d) const {
+  ++work.memo_calls;
+  // A cached end is returned at once; under a trial, once this trial has found it
+  // free of the trial (its start's chain walked once, its verdict kept).
+  const auto key = std::pair{k, c};
+  const auto cached = ends.find(key);
+  if (cached != ends.end() && (!trial || trial_free_ends.count(key))) return cached->second;
   const TrackInfo& tr = tracks[k];
   const ClipEval& ce = tr.eval.clips[c];
   const ClipInfo& ci = tr.info[c];
@@ -1083,7 +1093,8 @@ std::optional<Vec4> RangeEvaluator::Impl::end_point(std::uint32_t k, std::uint32
     if (!caps) return std::nullopt;
     for (std::size_t j = 0; j < ci.captured.size(); ++j) rd[ci.captured[j]] = (*caps)[j];
   }
-  if (auto it = ends.find({k, c}); it != ends.end()) return it->second;
+  if (trial) trial_free_ends.insert(key);
+  if (cached != ends.end()) return cached->second;
   if (!read_points(ci.live, ce.end, ce.end > ce.start ? 1 : 2, rd, d)) return std::nullopt;
   Vec4 out{};
   end_value_of(tr.eval, ce, start, inputs, rd, out);
@@ -1765,6 +1776,7 @@ void RangeEvaluator::Impl::begin_trial(std::uint32_t node, const std::array<Inte
     it = trial_reach.emplace(node, std::pair{std::move(value), std::move(box)}).first;
   }
   tried.clear();
+  trial_free_ends.clear();
   trial = Trial{node, origin, &it->second.first, &it->second.second};
 }
 
@@ -1791,8 +1803,12 @@ std::optional<std::vector<FootprintBox>> RangeEvaluator::Impl::footprint(std::ui
       return unsupported(d, m, std::string("it is ") + S::EnumNameEmbedding(n.embedding) +
                                    " content; answers are in the Screen frame"),
              std::nullopt;
+    // Every value the answer takes, whether it shapes a box or decides that one exists,
+    // carries its jump mark into it.
+    bool jump = false;
     auto value = [&](std::uint32_t at, S::PropertyId id) -> std::optional<Interval> {
       auto v = property(at, id, a, b, d);
+      if (v) jump = jump || (*v)[0].may_jump;
       return v ? std::optional<Interval>((*v)[0]) : std::nullopt;
     };
     if (tests.node) {
@@ -1810,6 +1826,7 @@ std::optional<std::vector<FootprintBox>> RangeEvaluator::Impl::footprint(std::ui
         o = o ? mul(*o, *own) : *own;
         opacity.emplace(*i, *o);
       }
+      jump = jump || o->may_jump;
       if (!tests.node(top(*o))) continue;
     }
     bool fill = true, stroke = true;
@@ -1827,20 +1844,19 @@ std::optional<std::vector<FootprintBox>> RangeEvaluator::Impl::footprint(std::ui
     }
     if (!fill && !stroke) continue;
     // A stroke reaches half its width (as the snapshot narrows it, float) from the path,
-    // and a mitred corner up to the miter limit times that (the snapshot strokes with
-    // Miter joins at the schema's default limit); in frame units, whatever the transform.
+    // in frame units whatever the transform: the ruled proxy. A mitred corner's tip
+    // reaches further (range.h); the caller's clearance margin stands in front of it.
     double reach = 0;
     if (stroke && width->hi > 0) {
       if (!finite(*width))
         return unsupported(d, m, "its stroke width may be NaN or unbounded over the range"), std::nullopt;
-      const double limit = std::max(1.0, double(S::StrokeT{}.miter_limit));
-      reach = above(above(std::max(width->hi, double(float(width->hi))) * 0.5) * limit);
+      reach = above(std::max(width->hi, double(float(width->hi))) * 0.5);
       if (!std::isfinite(reach))
         return unsupported(d, m, "its stroke's reach over the range is not finite"), std::nullopt;
     }
     auto w = world(m, a, b, d);
     if (!w) return std::nullopt;
-    const bool jump = width->may_jump || std::any_of(w->begin(), w->end(), [](const Interval& v) { return v.may_jump; });
+    jump = jump || std::any_of(w->begin(), w->end(), [](const Interval& v) { return v.may_jump; });
     // Boxes of the world points of local points [first, last), each inflated by the reach.
     bool ok = true;
     auto emit = [&](std::span<const std::size_t> at) {
@@ -1963,7 +1979,7 @@ std::optional<Presence> RangeEvaluator::Impl::visible(std::uint32_t node, std::i
   }
   std::sort(cuts.begin(), cuts.end());
   cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
-  Presence out{false, true, false};
+  Presence out{false, true, false, false};
   for (std::size_t p = 0; p + 1 < cuts.size(); ++p) {
     bool may = true, always = true;
     for (std::uint32_t i : path) {
@@ -1973,6 +1989,7 @@ std::optional<Presence> RangeEvaluator::Impl::visible(std::uint32_t node, std::i
       may = may && (x.may_be_nan || (!x.empty() && !(x.lo == 0 && x.hi == 0)));
       always = always && (x.empty() ? x.may_be_nan : !(x.lo <= 0 && 0 <= x.hi));
       out.may_jump = out.may_jump || x.may_jump;
+      out.may_be_nan = out.may_be_nan || x.may_be_nan;
     }
     out.may = out.may || may;
     out.always = out.always && always;
@@ -2024,10 +2041,13 @@ std::optional<SweptBox> RangeEvaluator::box(std::uint32_t node, std::int64_t t0,
     ~End() {
       e.trial.reset();
       e.tried.clear();
+      e.trial_free_ends.clear();
     }
   } end{e};
   return e.box(node, t0, t1, false, d);
 }
+
+RangeWork RangeEvaluator::work() const { return impl_->work; }
 
 std::optional<std::vector<FootprintBox>> RangeEvaluator::footprint(std::uint32_t node, std::int64_t t0,
                                                                    std::int64_t t1, ir::Diagnostics& d) const {

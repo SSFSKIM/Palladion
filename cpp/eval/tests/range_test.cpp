@@ -7,6 +7,8 @@
 // end; each refusal by name; every schema enum switched over; place().
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdio>
@@ -1690,7 +1692,9 @@ TEST(RangeEvaluator, ARateDefinedOnlyInsideTheClipIsAnsweredAtItsEnds) {
   Subject t(s);
   ASSERT_TRUE(t.ok());
   const std::int64_t f = s.frame;
-  for (auto [t0, t1] : {std::pair{0 * f, f}, std::pair{9 * f, 10 * f}, std::pair{10 * f - 1, 10 * f}, std::pair{0l, 1l}})
+  const std::array<std::pair<std::int64_t, std::int64_t>, 4> spans = {
+      {{0, f}, {9 * f, 10 * f}, {10 * f - 1, 10 * f}, {0, 1}}};
+  for (auto [t0, t1] : spans)
     for (std::uint32_t n : {a, b, c, g}) {
       ir::Diagnostics d;
       const auto v = t.r->property(n, n == g ? P::Opacity : P::Translation, 0, t0, t1, d);
@@ -1704,9 +1708,10 @@ TEST(RangeEvaluator, ARateDefinedOnlyInsideTheClipIsAnsweredAtItsEnds) {
 
 // ------------------------------------------------------------------ footprints
 
-TEST(RangeEvaluator, AFootprintTakesTheDrawTestsAndTheStrokesReach) {
-  // A V of two chords meeting at 1/3.5 of a right angle's sine: its mitred tip reaches
-  // 3.5 times the half width past the vertex, inside the miter limit of 4.
+TEST(RangeEvaluator, AFootprintTakesTheDrawTestsAndHalfTheStroke) {
+  // A V of two chords whose half angle has sine 1/3.5: the snapshot's mitred tip
+  // reaches 3.5 half widths past the vertex (inside the miter limit of 4), past the
+  // footprint's half width: the named limit the caller's clearance margin covers.
   Package s;
   const double half = std::asin(1 / 3.5);  // half the corner's angle
   const double dx = std::cos(half), dy = std::sin(half);
@@ -1734,14 +1739,15 @@ TEST(RangeEvaluator, AFootprintTakesTheDrawTestsAndTheStrokesReach) {
       if (b.node == n) out.push_back(b);
     return out;
   };
-  // Every test may: each node whole, inflated by its stroke's reach (limit 4 x half).
+  // Every test may: each node whole, inflated by half its stroke's width.
   ir::Diagnostics d;
   {
     const auto fp = t.r->footprint(v, 0, f, d);
     ASSERT_TRUE(fp) << messages(d);
     ASSERT_EQ(fp->size(), 1u);
-    EXPECT_GE((*fp)[0].max[0], tip_x);
-    EXPECT_LT((*fp)[0].max[0], 4 * 0.25 + 1e-12);
+    EXPECT_GE((*fp)[0].max[0], 0.25);
+    EXPECT_LT((*fp)[0].max[0], 0.25 + 1e-12);
+    EXPECT_LT((*fp)[0].max[0], tip_x);  // the named limit
   }
   // A huge stroke's reach is not finite: refused by name.
   auto refused = refusal([&](ir::Diagnostics& d) { return bool(t.r->footprint(huge, 0, f, d)); });
@@ -1767,10 +1773,12 @@ TEST(RangeEvaluator, AFootprintTakesTheDrawTestsAndTheStrokesReach) {
       ASSERT_TRUE(one) << messages(d);
       EXPECT_EQ(boxes_of(*one, n).size(), want) << n;
     }
-    const auto vb = *r2->footprint(v, 0, f, d);
-    bool tip = false;
-    for (const FootprintBox& b : vb) tip = tip || (b.max[0] >= tip_x && b.min[1] <= 0 && 0 <= b.max[1]);
-    EXPECT_TRUE(tip) << "the mitred tip lies in a segment's box";
+    const auto vb = r2->footprint(v, 0, f, d);
+    ASSERT_TRUE(vb) << messages(d);
+    for (const FootprintBox& b : *vb) {
+      EXPECT_GE(b.max[0], 0.25);
+      EXPECT_LT(b.max[0], 0.25 + 1e-12);
+    }
     const auto runs = *r2->footprint(curve, 0, f, d);
     EXPECT_LE(runs.front().min[0], 0);
     EXPECT_GE(runs.back().max[0], 20);
@@ -1809,6 +1817,80 @@ TEST(RangeEvaluator, AFootprintTakesTheDrawTestsAndTheStrokesReach) {
   EXPECT_EQ(asked, 0.25);
 }
 
+TEST(RangeEvaluator, WhatDecidesAFootprintCarriesItsJump) {
+  // A fill that shows from frame 5 (a FillOpacity step from 0 to 1), no stroke, the
+  // engine's fill test: no box before, the whole box after, and a range across the step
+  // has the box marked as one that may jump; so does a step of the node's opacity or
+  // its stroke opacity under the node and stroke tests.
+  Package s;
+  const auto a = s.path(0, unit_square()), b = s.path(0, unit_square()), c = s.path(0, unit_square());
+  s.base(a, P::FillOpacity, constant({0}));
+  s.base(a, P::StrokeWidth, constant({0}));
+  s.base(b, P::Opacity, constant({0}));
+  s.base(b, P::FillOpacity, constant({1}));
+  s.base(c, P::FillOpacity, constant({0}));
+  s.base(c, P::StrokeOpacity, constant({0}));
+  s.base(c, P::StrokeWidth, constant({0.1}));
+  const auto step = s.elastic(0);
+  s.t().root = s.seq({s.frames(5), step, s.frames(5)});
+  s.tween(a, P::FillOpacity, step, constant({1}), constant({1}));
+  s.tween(b, P::Opacity, step, constant({1}), constant({1}));
+  s.tween(c, P::StrokeOpacity, step, constant({1}), constant({1}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  auto shows = [](double x) { return float(std::clamp(x, 0.0, 1.0)) > 0; };
+  ir::Diagnostics d;
+  auto r = RangeEvaluator::create(*t.built->container, d,
+                                  {{[&](double o) { return shows(o); }, [&](double x) { return shows(x); },
+                                    [&](double w, double o) { return w > 0 && shows(o); }}});
+  ASSERT_TRUE(r) << messages(d);
+  for (std::uint32_t n : {a, b, c}) {
+    const auto before = r->footprint(n, 0, 4 * f, d), across = r->footprint(n, 4 * f, 6 * f, d),
+               after = r->footprint(n, 6 * f, 8 * f, d);
+    ASSERT_TRUE(before && across && after) << messages(d);
+    EXPECT_TRUE(before->empty()) << n;
+    ASSERT_FALSE(across->empty()) << n;
+    ASSERT_FALSE(after->empty()) << n;
+    for (const FootprintBox& x : *across) EXPECT_TRUE(x.may_jump) << n;
+    for (const FootprintBox& x : *after) EXPECT_FALSE(x.may_jump) << n;
+  }
+}
+
+TEST(RangeEvaluator, ALongChainOfClipsCostsWhatItReaches) {
+  // 300 clips, each from the value the one before ends at: the values a clip takes
+  // once are computed once each, and a warm query takes each held end from its cache.
+  Package s;
+  const auto a = s.path(0, unit_square());
+  constexpr std::uint32_t kClips = 300;
+  std::vector<std::uint32_t> ivs;
+  for (std::uint32_t k = 0; k < kClips; ++k) ivs.push_back(s.frames(1));
+  ivs.push_back(s.frames(5));
+  s.t().root = s.seq(ivs);
+  for (std::uint32_t k = 0; k < kClips; ++k)
+    s.tween(a, P::Translation, ivs[k], from_current(), constant({double(k + 1), 0, 0}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto r = ranges(*built);
+  ASSERT_TRUE(r);
+  const std::int64_t f = s.frame, end = std::int64_t(kClips) * f;
+  ir::Diagnostics d;
+  const auto cold = r->property(a, P::Translation, 0, 0, end + f, d);
+  ASSERT_TRUE(cold) << messages(d);
+  EXPECT_EQ(cold->hi, double(kClips));
+  const std::uint64_t first = r->work().memo_calls;
+  EXPECT_LE(first, 6u * kClips);
+  // Warm: every clip's piece again, over ranges not asked before.
+  for (std::uint32_t k = 0; k < kClips; ++k) ASSERT_TRUE(r->property(a, P::Translation, 0, k * f + 1, (k + 1) * f, d));
+  ASSERT_TRUE(r->property(a, P::Translation, 0, end + 1, end + f, d));
+  EXPECT_LE(r->work().memo_calls - first, 6u * kClips);
+  // And a trial over the chain walks it once.
+  const std::uint64_t before = r->work().memo_calls;
+  const std::array<Interval, 2> trial = {Interval::point(1), Interval::point(0)};
+  ASSERT_TRUE(r->box(a, end, end + f, d, &trial)) << messages(d);
+  EXPECT_LE(r->work().memo_calls - before, 6u * kClips);
+}
+
 // ------------------------------------------------------------------ presence
 
 TEST(RangeEvaluator, PresenceFollowsVisibleAndTheAncestors) {
@@ -1832,6 +1914,26 @@ TEST(RangeEvaluator, PresenceFollowsVisibleAndTheAncestors) {
   EXPECT_EQ(at(10 * f, 20 * f), (std::pair{false, false}));
   EXPECT_EQ(at(9 * f, 11 * f), (std::pair{true, false}));
   EXPECT_EQ(at(20 * f, 30 * f), (std::pair{true, true}));
+}
+
+TEST(RangeEvaluator, PresenceCarriesAVisibleThatMayBeNaN) {
+  // Visible = sqrt(time - 0.1): NaN before a tenth of a second (shown: NaN is not 0),
+  // a number after. Presence says which.
+  Package s;
+  const auto a = s.path(0, unit_square());
+  s.base(a, P::Visible, expr({sqrt(s.b.time() - 0.1).id}));
+  s.t().root = s.frames(20);
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  ir::Diagnostics d;
+  const auto early = t.r->visible(a, 0, f, d), late = t.r->visible(a, 10 * f, 11 * f, d);
+  ASSERT_TRUE(early && late) << messages(d);
+  EXPECT_TRUE(early->may_be_nan);
+  EXPECT_TRUE(early->may);
+  EXPECT_FALSE(late->may_be_nan);
+  Tally tally;
+  t.check("a Visible that may be NaN", tally, {0, a});
 }
 
 TEST(RangeEvaluator, AParentHidingWhereItsChildShowsIsNeverPresent) {
@@ -1859,6 +1961,7 @@ TEST(RangeEvaluator, AParentHidingWhereItsChildShowsIsNeverPresent) {
   const auto parent = t.r->visible(g, 5 * f, 15 * f, d);
   ASSERT_TRUE(parent);
   EXPECT_TRUE(parent->may && !parent->always && parent->may_jump);
+  EXPECT_FALSE(parent->may_be_nan);
   Tally tally;
   t.check("complementary steps", tally, {0, g, a});
 }

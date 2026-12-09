@@ -67,8 +67,9 @@ struct SweptBox {
 /// A box of what a drawn node may cover over a range, in world x and y: its whole
 /// outer box where a fill may show, otherwise one per segment of its path (the hull of
 /// the segment's control points) or per run of a sampled curve's chords; inflated by
-/// the reach of its stroke where a stroke may draw. `may_jump` when a value it is made
-/// of may be discontinuous over the range.
+/// half its stroke's width where a stroke may draw. `may_jump` when a value it is made
+/// of, or one that decides whether it exists (an opacity, a fill or stroke test's
+/// input), may be discontinuous over the range.
 struct FootprintBox {
   std::uint32_t node = 0;
   std::array<double, 2> min{}, max{};
@@ -78,11 +79,13 @@ struct FootprintBox {
 /// Whether a node may be visible at some instant of a range, and whether it is at
 /// every instant (its own Visible and every ancestor's, taken together on the pieces
 /// between the steps of their tracks; opacity does not count). `may_jump` when its
-/// visibility may change inside the range.
+/// visibility may change inside the range; `may_be_nan` when a Visible it is taken
+/// from may be NaN (which is not 0, so it counts as shown).
 struct Presence {
   bool may = false;
   bool always = false;
   bool may_jump = false;
+  bool may_be_nan = false;
 };
 
 /// A layout pose the stage writes after creation (LayoutBox's frame and origin).
@@ -102,6 +105,13 @@ struct DrawTests {
   std::function<bool(double fill_opacity)> fill;
   /// Whether its stroke may draw at its StrokeWidth and StrokeOpacity.
   std::function<bool(double stroke_width, double stroke_opacity)> stroke;
+};
+
+/// What answers have cost so far, for tests and the performance record.
+struct RangeWork {
+  /// Calls of the computations of what a clip takes once (its start, captures, end),
+  /// cache hits included: on warm queries, constant per clip a query reaches.
+  std::uint64_t memo_calls = 0;
 };
 
 struct RangeOptions {
@@ -138,8 +148,11 @@ class RangeEvaluator {
   /// What `node`'s subtree may draw over [t0, t1): an obstacle's footprint, as
   /// FootprintBoxes. A path counts by its untrimmed points (a trimmed or dashed piece
   /// lies in the hull of the segment it is cut from); the draw tests (RangeOptions)
-  /// decide whether a node, its fill and its stroke may draw. A stroke reaches half its
-  /// width from the path, and at a mitred corner up to the miter limit times that.
+  /// decide whether a node, its fill and its stroke may draw. A box is inflated by half
+  /// the stroke's width (in frame units), the proxy for what a stroke covers. Named
+  /// limit: the snapshot draws Miter joins at limit 4, so a sharp corner's tip can
+  /// reach past half the width (up to 4 times it), as can an arrow's tip; the caller's
+  /// clearance margin stands in front of them.
   std::optional<std::vector<FootprintBox>> footprint(std::uint32_t node, std::int64_t t0, std::int64_t t1,
                                                      ir::Diagnostics& diagnostics) const;
 
@@ -154,6 +167,8 @@ class RangeEvaluator {
   /// node out of range, an origin that is not finite or a frame that already has a pose
   /// (in the package or the batch); a Glyph's placement is its item's and is refused.
   bool place(std::uint32_t node, std::span<const PlacedPose> poses, ir::Diagnostics& diagnostics);
+
+  RangeWork work() const;
 
   struct Impl;
 
