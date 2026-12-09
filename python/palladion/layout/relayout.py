@@ -52,6 +52,7 @@ from palladion.mobject.handle import family_nodes
 from palladion.mobject.membership import held, owner_of
 
 from . import members as _members
+from . import reach as _reach
 from .measure import flowing
 
 METHODS = ("add", "insert", "remove", "add_to_back", "sort", "invert", "shuffle", "layout", "reorder")
@@ -536,6 +537,7 @@ def declared(container, scene) -> list:
 def declare(container, scene, sets: list, **pose) -> None:
     """Declares the pose on `scene` and records it for the poses after it."""
     scene.layout_pose(container.node, dict(sets), **pose)
+    _reach.record_pose(container, scene, sets)
     items = [(id(node), dict(m)) for node, m in sets if node is not container.node]
     per = _DECLARED.setdefault(container, weakref.WeakKeyDictionary())
     per[scene] = (weakref.ref(scene.timeline), [*declared(container, scene), items])
