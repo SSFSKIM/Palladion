@@ -665,14 +665,20 @@ std::shared_ptr<const EvaluatedPath> drawn_path(const SceneEvaluator::Impl& e, c
 }
 
 std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const EvaluatedNode& n, std::uint32_t i) {
-  // The stroke's width is written in frame units after the transform (snapshot.fbs Stroke),
-  // so the reach is in the box's units whatever the node's matrix. A Miter join reaches
-  // miter_limit half widths at most (never less than 1), a square cap sqrt(2) (the corner
-  // of its square), a round or bevel join and a butt or round cap one.
+  // The reach of the stroke as `draws` writes it: its width as float32 (in frame units after
+  // the transform, snapshot.fbs Stroke, so in the box's units whatever the node's matrix)
+  // and a Miter join's limit capped at float32's largest, both promoted to double. A Miter
+  // join reaches miter_limit half widths at most (never less than 1), a square cap sqrt(2)
+  // (the corner of its square), a round or bevel join and a butt or round cap one. A width
+  // float32 writes as infinite is taken at float32's largest, so the reach stays under
+  // about 2^255.
+  constexpr double kFloatMax = std::numeric_limits<float>::max();
   const NodePrep& p = e.nodes[i];
-  double factor = p.join == S::LineJoin::Miter ? std::max(1.0, p.miter_limit) : 1.0;
+  const double written = std::abs(double(f32(stroke_width(n))));
+  const double width = written > kFloatMax ? kFloatMax : written;  // NaN stays: it reaches nothing
+  double factor = p.join == S::LineJoin::Miter ? std::max(1.0, double(f32(std::min(p.miter_limit, kFloatMax)))) : 1.0;
   if (p.cap == S::LineCap::Square) factor = std::max(factor, std::sqrt(2.0));
-  return curve_clip_half_extents(e.frame_size, std::abs(stroke_width(n)) / 2 * factor);
+  return curve_clip_half_extents(e.frame_size, width / 2 * factor);
 }
 
 bool opacity_shows(double opacity) { return f32(clamp01(opacity)) > 0; }

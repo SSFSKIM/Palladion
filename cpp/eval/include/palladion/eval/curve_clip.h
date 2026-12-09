@@ -42,11 +42,17 @@
 // image exceeds 2^1024. It does not make every crossing's parameter normal (half extent
 // 1, ends nextafter(1, 0) and 2^1015: the exit's parameter from the nearer end is about
 // 2^-1068); a cut such a parameter misplaces beyond the grown box is not drawn, and one
-// inside it holds the bounds below.
+// inside it holds the bounds below. No half extent exceeds about 2^256
+// (curve_clip_half_extents: a frame float32 holds, a stroke the snapshot can emit), so
+// nothing the cut is solved on overflows: of a segment that reaches the cut one end is
+// not far, its image within 2^48 half extents (about 2^304), and its difference from any
+// finite image, or the box's edge's, rounds to at most the largest double (whose half
+// spacing is 2^970). A box near 2^1023 would let that difference overflow, and the
+// bounds below fail there.
 //
 // Nothing that reads a clipped plot's geometry sees the cut (reads, captures, morph and
 // warp endpoints, bounds, layout): only the frame's drawing does. Within a frame, a
-// clipped plot whose path and world are unchanged between shutter steps is cut once;
+// clipped plot whose path, world and box are unchanged between shutter steps is cut once;
 // across frames the clip runs on every frame, in constant time for a plot inside the box
 // and in one pass over its segments for one that reaches past it.
 //
@@ -158,7 +164,8 @@
 //
 // What the clip reads is the node's world matrix, the polyline as displayed (the cached
 // sampling, or its warp at this time) with its local bounds, and the half extents (from
-// the composition's frame size); and one fact fixed at preparation, whether the node
+// the composition's frame size and the stroke the snapshot writes: its width and its
+// join's and cap's reach); and one fact fixed at preparation, whether the node
 // can show a fill or carries a trim or a dash (scene.cpp `clips_curve`). The result is
 // a function of those, in binary64 with a fixed order of operations. The snapshot's
 // writer calls it (frame_snapshot.cpp drawn_path) on the evaluated scene's path, after
@@ -199,14 +206,17 @@
 namespace palladion::eval {
 
 /// The clip box's half extents for a composition's frame size: 2^7 frames each way, so
-/// the box is 2^8 frames wide and high. A frame size that is not positive and finite
-/// is taken as the 8-unit-high frame the evaluator's curve tolerance falls back to.
+/// the box is 2^8 frames wide and high. A frame size that is not positive, or that the
+/// snapshot cannot write as a finite float32, is taken as the 8-unit-high frame the
+/// evaluator's curve tolerance falls back to.
 std::array<double, 2> curve_clip_half_extents(const std::array<double, 2>& frame_size);
 
 /// The same box for a stroke that reaches `reach` frame units from its centerline (half
 /// its width times its join's or cap's factor): on each axis the larger of 2^7 frames and
-/// half the frame plus `reach`, so it grows only for a stroke wider than about 255 frames.
-/// A `reach` that is not positive and finite leaves the box as it is.
+/// half the frame plus `reach`, so it grows only when the reach exceeds 127.5 frame sizes
+/// on an axis. A `reach` that is not positive (NaN included) leaves the box as it is; one
+/// beyond the largest the snapshot can emit (a width and a miter limit of float32's
+/// largest: about 2^255) is taken as that, so no half extent exceeds about 2^256.
 std::array<double, 2> curve_clip_half_extents(const std::array<double, 2>& frame_size, double reach);
 
 /// `path` cut to the box. `local_bounds` are `path`'s bounds (held with it): when

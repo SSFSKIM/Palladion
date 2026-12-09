@@ -388,10 +388,18 @@ double off_chord(const Mat4& m, const std::array<double, 2>& a0, const std::arra
   e.add_product(po, bj);
   e.add_product(pj, DD{-bo.hi, -bo.lo});
   const double offset = std::ldexp(e.value() / value_of(bj), -shift);
-  const double col[2] = {m[4 * o], m[4 * o + 1]};  // the image of a unit step in coordinate o
+  // The matrix's 2x2 part scaled by a power of two to a largest entry near 1 (exactly, so the
+  // sweep's matrices give the same bits), and the distance scaled back: under a matrix near
+  // the double limit col x d would overflow before the division by |d|.
+  double big = 0;
+  for (int k : {0, 1, 4, 5}) big = std::max(big, std::abs(m[std::size_t(k)]));
+  const int ms = big > 0 && std::isfinite(big) ? -std::ilogb(big) : 0;
+  const double w0 = std::ldexp(m[0], ms), w1 = std::ldexp(m[1], ms), w4 = std::ldexp(m[4], ms),
+               w5 = std::ldexp(m[5], ms);
+  const double col[2] = {o == 0 ? w0 : w4, o == 0 ? w1 : w5};  // the image of a unit step in coordinate o
   // The chord's world direction (its length does not matter, so the scaled one serves).
-  const double d[2] = {m[0] * (b[0] - a[0]) + m[4] * (b[1] - a[1]), m[1] * (b[0] - a[0]) + m[5] * (b[1] - a[1])};
-  return std::abs(offset) * std::abs(col[0] * d[1] - col[1] * d[0]) / std::hypot(d[0], d[1]);
+  const double d[2] = {w0 * (b[0] - a[0]) + w4 * (b[1] - a[1]), w1 * (b[0] - a[0]) + w5 * (b[1] - a[1])};
+  return std::ldexp(std::abs(offset) * std::abs(col[0] * d[1] - col[1] * d[0]) / std::hypot(d[0], d[1]), -ms);
 }
 
 /// The parameter of local point p along a -> b, by the coordinate the chord moves most in.
@@ -2006,12 +2014,20 @@ TEST(CurveClip, AStrokeThatReachesTheFrameFromBeyondTheBoxIsDrawn) {
   // parent of XY scale 2^17 and StrokeScale 2^17, StrokeWidth 1/32: its centerline lies at
   // world y 1536, beyond the 2^7-frame box (1024), and its stroke, 4096 frame units wide
   // (a width is written in frame units), covers the frame. It draws what the same segment
-  // draws unclipped (FillOpacity tracked, so clips_curve leaves it whole).
+  // draws unclipped (FillOpacity tracked, so clips_curve leaves it whole). So does it with
+  // a miter limit of 1e306, whose reach the writer caps where it caps the limit (float32's
+  // largest), so the box grows rather than overflowing back to 2^7 frames.
   const std::array<double, 2> frame{8.0 * 16 / 9, 8};
+  constexpr double kFloatMax = std::numeric_limits<float>::max();
   EXPECT_EQ(curve_clip_half_extents(frame, 0.02), curve_clip_half_extents(frame));  // an ordinary stroke
-  EXPECT_EQ(curve_clip_half_extents(frame, std::numeric_limits<double>::infinity()), curve_clip_half_extents(frame));
   EXPECT_EQ(curve_clip_half_extents(frame, 8192), (std::array<double, 2>{frame[0] / 2 + 8192, 4 + 8192}));
-  auto stroke_of = [](bool clipped, bool scale_moves) {
+  const auto largest = curve_clip_half_extents(frame, kFloatMax / 2 * kFloatMax);
+  EXPECT_EQ(curve_clip_half_extents(frame, std::numeric_limits<double>::infinity()), largest);
+  EXPECT_EQ(curve_clip_half_extents(frame, 1e300), largest);
+  EXPECT_LE(largest[0], 0x1p256);
+  EXPECT_EQ(curve_clip_half_extents(frame, std::numeric_limits<double>::quiet_NaN()), curve_clip_half_extents(frame));
+  EXPECT_EQ(curve_clip_half_extents({1e300, 1e300}), curve_clip_half_extents(frame));  // float32 holds no such frame
+  auto stroke_of = [](bool clipped, bool scale_moves, double miter_limit = 4) {
     Package s;
     const auto iv = s.frames(10, "move");
     s.t().root = s.seq({iv});
@@ -2022,6 +2038,7 @@ TEST(CurveClip, AStrokeThatReachesTheFrameFromBeyondTheBoxIsDrawn) {
     else
       s.base(group, P::StrokeScale, constant({0x1p17}));
     const auto line = s.sampled(group, 0, 1, 2, {-1.0 / 1024, 3.0 / 256, 1.0 / 1024, 3.0 / 256});
+    s.pkg->composition->nodes[line]->kind.AsPath2D()->miter_limit = miter_limit;
     s.base(line, P::StrokeWidth, constant({1.0 / 32}));
     s.base(line, P::StrokeOpacity, constant({1}));
     if (!clipped) s.tween(line, P::FillOpacity, iv, constant({0}), constant({0}));
@@ -2036,9 +2053,11 @@ TEST(CurveClip, AStrokeThatReachesTheFrameFromBeyondTheBoxIsDrawn) {
   };
   const bool checked = ir::self_check();  // its second realization of a frame would count
   ir::set_self_check(false);
-  for (bool scale_moves : {false, true}) {
-    const auto [cut, entries] = stroke_of(true, scale_moves);
-    const auto [whole, none] = stroke_of(false, scale_moves);
+  for (const auto& [scale_moves, miter_limit] :
+       {std::pair{false, 4.0}, std::pair{true, 4.0}, std::pair{false, 1e306}}) {
+    SCOPED_TRACE(miter_limit);
+    const auto [cut, entries] = stroke_of(true, scale_moves, miter_limit);
+    const auto [whole, none] = stroke_of(false, scale_moves, miter_limit);
     EXPECT_EQ(none, 0u) << scale_moves;
     const auto& steps = *root(cut).overlay()->steps();
     ASSERT_EQ(steps.size(), root(whole).overlay()->steps()->size()) << scale_moves;
@@ -2064,6 +2083,80 @@ TEST(CurveClip, AStrokeThatReachesTheFrameFromBeyondTheBoxIsDrawn) {
     EXPECT_EQ(entries, scale_moves ? 8u : 1u);
   }
   ir::set_self_check(checked);
+}
+
+TEST(CurveClip, AtTheLargestBoxAStrokeCanGrowTheBoundHolds) {
+  // The largest box the writer can ask for: the default frame grown by a stroke of
+  // float32's largest width and miter limit (half extents about 2^255). Under matrices near
+  // the double limit (the reviewer's X scale of 2^1023 (1 + 2^-11), a rotation and a shear
+  // at 2^1018..2^1022, a scale of 2^1000 translated by 2^1022), every chord between local
+  // points whose images are the sweep's multiples of the half extents and (1 + 2^-11) of
+  // them, out to the largest double: what is written is finite in float32, its binary64 image in the grown box, its
+  // exact image outside the box by at most kOutside units and off the exact chord by at
+  // most kOffChord (curve_clip.h's bounds, which a box near 2^1023 breaks).
+  constexpr double kFloatMax = std::numeric_limits<float>::max();
+  const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8}, kFloatMax / 2 * kFloatMax);
+  ASSERT_LE(std::max(half[0], half[1]), 0x1p256);
+  struct Case {
+    const char* name;
+    double k, q[4], e[2];  // x' = k (q0 x + q2 y) + e0, y' = k (q1 x + q3 y) + e1
+  };
+  const double r = std::sqrt(0.5);
+  const Case cases[] = {
+      {"X and Y scale 2^1023 (1 + 2^-11)", 0x1p1023 * (1 + 0x1p-11), {1, 0, 0, 1}, {0, 0}},
+      {"rotation 45 at 2^1022", 0x1p1022, {r, r, -r, r}, {0, 0}},
+      {"shear at 2^1018", 0x1p1018, {1, 1, -1, -5}, {0, 0}},
+      {"scale 2^1000, translation 2^1022", 0x1p1000, {1, 0, 0, 1}, {0x1p1022, -0x1p1022}},
+  };
+  std::size_t written = 0, cut = 0;
+  for (const Case& c : cases) {
+    Mat4 m = kIdentity;
+    m[0] = c.k * c.q[0], m[1] = c.k * c.q[1], m[4] = c.k * c.q[2], m[5] = c.k * c.q[3];
+    m[12] = c.e[0], m[13] = c.e[1];
+    const double det = c.q[0] * c.q[3] - c.q[2] * c.q[1];
+    auto local = [&](double x, double y) -> std::array<double, 2> {
+      const double u = (x - c.e[0]) / c.k, v = (y - c.e[1]) / c.k;
+      return {(c.q[3] * u - c.q[2] * v) / det, (-c.q[1] * u + c.q[0] * v) / det};
+    };
+    std::vector<double> xs, ys;
+    for (int k = 0; k < 2; ++k) {
+      const double h = half[std::size_t(k)];
+      auto& v = k == 0 ? xs : ys;
+      v = {0, 1, h, std::nextafter(h, 0.0), std::nextafter(h, 1e300), (1 + 0x1p-11) * h, 2 * h, 3 * h, 5e5 * h,
+           kFarRatio * (1 - 0x1p-20) * h, 2 * kFarRatio * h, 0x1p1020, 0x1.fffp1023};
+      const std::size_t n = v.size();
+      for (std::size_t i = 1; i < n; ++i) v.push_back(-v[i]);
+    }
+    std::vector<std::array<double, 2>> pts;
+    for (double x : xs)
+      for (double y : ys)
+        if (const auto p = local(x, y); std::isfinite(p[0]) && std::isfinite(p[1])) pts.push_back(p);
+    for (const auto& a : pts)
+      for (const auto& b : pts) {
+        const auto p = polyline({{V::MoveTo, a}, {V::LineTo, b}});
+        const auto out = clip_curve(p, bounds_of(*p), m, half);
+        if (out == p) continue;  // returned whole: its points as given, in the box
+        for (std::size_t i = 0; i < out->points.size(); i += 2) {
+          const double x = out->points[i], y = out->points[i + 1];
+          ++written;
+          if (!(x == a[0] && y == a[1]) && !(x == b[0] && y == b[1])) ++cut;
+          ASSERT_TRUE(std::isfinite(float(x)) && std::isfinite(float(y))) << c.name;
+          EXPECT_TRUE(in_grown(m, x, y, half)) << c.name << " (" << a[0] << ", " << a[1] << ") -> (" << b[0] << ", "
+                                               << b[1] << ")";
+          for (int k = 0; k < 2; ++k) {
+            const double w = std::abs(value_of(image(m, k, x, y))) - half[std::size_t(k)];
+            EXPECT_LE(std::max(0.0, w) / unit_on(m, k, x, y, a, b), kOutside) << c.name;
+          }
+          if (a != b) {
+            const double oc = off_chord(m, a, b, {x, y}), u = unit_on(m, 0, x, y, a, b) + unit_on(m, 1, x, y, a, b);
+            EXPECT_LE(oc / u, kOffChord) << c.name << ": off " << oc << ", units " << u << " at (" << x << ", " << y
+                                         << "), (" << a[0] << ", " << a[1] << ") -> (" << b[0] << ", " << b[1] << ")";
+          }
+        }
+      }
+  }
+  EXPECT_GT(cut, 1000u);  // the chords reach the cut, not only the fast return
+  EXPECT_GT(written, cut);
 }
 
 TEST(CurveClip, DISABLED_TheClipsTimePerCall) {

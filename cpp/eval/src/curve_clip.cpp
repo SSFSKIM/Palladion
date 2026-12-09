@@ -183,10 +183,16 @@ std::array<double, 2> curve_clip_half_extents(const std::array<double, 2>& frame
 }
 
 std::array<double, 2> curve_clip_half_extents(const std::array<double, 2>& frame_size, double reach) {
-  const bool ok = frame_size[0] > 0 && std::isfinite(frame_size[0]) && frame_size[1] > 0 && std::isfinite(frame_size[1]);
+  // A frame size the snapshot writes as a finite float32, as f32 decides it; a reach no
+  // larger than the largest the writer can emit (a width and a miter limit of float32's
+  // largest). So no half extent exceeds about 2^256 (curve_clip.h).
+  const bool ok = frame_size[0] > 0 && f32(frame_size[0], frame_size[1]) && frame_size[1] > 0;
   const double w = ok ? frame_size[0] : 8.0 * 16 / 9, h = ok ? frame_size[1] : 8.0;
-  if (!(reach > 0 && std::isfinite(reach))) return {kBoxFrames * w, kBoxFrames * h};
-  return {std::max(kBoxFrames * w, w / 2 + reach), std::max(kBoxFrames * h, h / 2 + reach)};
+  constexpr double kFloatMax = std::numeric_limits<float>::max();
+  constexpr double kMaxReach = kFloatMax / 2 * kFloatMax;
+  if (!(reach > 0)) return {kBoxFrames * w, kBoxFrames * h};  // NaN included
+  const double r = std::min(reach, kMaxReach);
+  return {std::max(kBoxFrames * w, w / 2 + r), std::max(kBoxFrames * h, h / 2 + r)};
 }
 
 std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const EvaluatedPath>& path,
