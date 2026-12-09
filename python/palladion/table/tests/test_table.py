@@ -322,3 +322,37 @@ def test_add_as_drawn_refuses_a_varying_owner_with_the_add_undone() -> None:
     with pytest.raises(ValueError, match="time or a runtime input"):
         add_as_drawn(g, Square(0.5))
     assert g.submobjects == before
+
+
+def test_a_small_uniform_scale_is_a_frame_and_only_a_flattening_owner_is_refused() -> None:
+    """`_affine_of`'s criterion is relative to the transform's own scale: `scale(1e-5)` is
+    invertible, so the table's accessors are the unowned ones mapped by it; an owner
+    that flattens the plane has no inverse and is refused."""
+    ref, t = _squares(), _squares()
+    affine = OW.small_inworld(t, t.get_entries()[0])
+    OW.assert_mapped(t.get_cell((1, 1)), ref.get_cell((1, 1)), affine, "cell")
+    flat = _squares()
+    InWorld(flat).stretch(1e-14, 1)  # the kernel refuses a scale by 0 itself; this one flattens in all but name
+    with pytest.raises(ValueError, match="flattens"):
+        flat.get_cell((1, 1))
+
+
+def test_a_converter_whose_positional_parameter_is_named_key_is_called_as_manims() -> None:
+    """`key_for` binds the call it is for: a converter whose one positional parameter is
+    named `key` is given the item there, and no entry key."""
+    icons = {"a": Square(0.5), "b": Square(0.7)}
+    t = Table([["a", "b"]], element_to_mobject=lambda key: icons[key], key="t")
+    assert list(t.get_entries()) == [icons["a"], icons["b"]] and icons["a"].key is None
+
+
+def test_add_highlighted_cell_forwards_the_colour_as_manims_does() -> None:
+    """An override of `get_highlighted_cell` that maps its own colour names is reached with
+    the name: the default converts at the point of use."""
+    from palladion.theme.colors import RED
+
+    class Named(MobjectTable):
+        def get_highlighted_cell(self, pos=(1, 1), color="warning", **kwargs):
+            return super().get_highlighted_cell(pos, color={"warning": RED}.get(color, color), **kwargs)
+
+    t = Named([[Square()]]).add_highlighted_cell((1, 1), color="warning")
+    assert t.submobjects[0].get_fill_color() == RED

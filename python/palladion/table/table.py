@@ -124,11 +124,12 @@ class Table(KeyedGroup):
             self.add_background_rectangle(color=self.background_rectangle_color)
 
     def _table_to_mob_table(self, table) -> list:
-        return [[self.element_to_mobject(item, **{**key_for(self.element_to_mobject,
-                                                           self.child_key(f"entry.{i + 1}.{j + 1}")),
-                                                  **self.element_to_mobject_config})
-                 for j, item in enumerate(row)]
+        return [[self._convert(item, self.child_key(f"entry.{i + 1}.{j + 1}")) for j, item in enumerate(row)]
                 for i, row in enumerate(table)]
+
+    def _convert(self, item, key):
+        config = self.element_to_mobject_config
+        return self.element_to_mobject(item, **{**key_for(self.element_to_mobject, key, item, **config), **config})
 
     def _refuse_placed_entries(self, table) -> None:
         """A table is arranged by the kernel's `arrange_in_grid`, in scene coordinates, so
@@ -300,8 +301,8 @@ class Table(KeyedGroup):
         at = (pos[0], pos[1])
         n = self._highlights[at] = self._highlights.get(at, 0) + 1
         role = f"highlight.{at[0]}.{at[1]}" + (f".{n}" if n > 1 else "")
-        bg_cell = self.get_highlighted_cell(pos, color=as_color(color),
-                                            **{**key_for(self.get_highlighted_cell, self.child_key(role)), **kwargs})
+        key = key_for(self.get_highlighted_cell, self.child_key(role), pos, color=color, **kwargs)
+        bg_cell = self.get_highlighted_cell(pos, color=color, **{**key, **kwargs})
         add_as_drawn(self, bg_cell)
         self.add_to_back(bg_cell)
         entry = self.get_entries(pos)

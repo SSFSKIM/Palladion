@@ -246,3 +246,77 @@ def test_a_brace_label_under_a_scaled_lifted_owner_against_manims_change_label()
     assert height == pytest.approx(2 * GB.decode(manim["height"])[0], abs=1e-9)
     assert top[1] == pytest.approx(tip[1] - 2 * 0.25, abs=1e-9)
     np.testing.assert_allclose(centre, [0.5, -2.4439, 2.0], rtol=0, atol=1e-4)
+
+
+def test_an_entry_of_members_without_ink_counts_in_the_frame_as_the_kernel_counts_it(fakes) -> None:
+    """An owner entry whose members draw nothing (a declared `MathTex(r"\\quad")`) counts
+    as the kernel's own read counts it on the scene path, so under `InWorld(...).scale(2)`
+    the brackets are the unowned ones twice over (1.3 high unowned)."""
+    from palladion.tex.structure import Item, Structure, SyntaxNode
+
+    src = r"\quad"
+    quad = Structure((Item(source=(0, len(src)), node=1, ink=None, origin=(0.0, 0.0), glyph=None, font="Fake"),),
+                     (SyntaxNode(None, 0, len(src), "ScopeRoot"), SyntaxNode(0, 0, len(src), "Char")))
+
+    def entries():
+        e = MathTex(src)
+        assert e.submobjects  # declared: its member draws nothing
+        return [[e], [Square(0.1)]]
+
+    with using_measure_provider(fakes({src: quad})):
+        ref = MobjectMatrix(entries())
+        cells = entries()
+        InWorld(*[m for row in cells for m in row]).scale(2)
+        m = MobjectMatrix(cells)
+        assert ref.get_brackets()[0].height == pytest.approx(1.3)
+        for got, want in zip(m.get_brackets(), ref.get_brackets(), strict=True):
+            assert got.height == pytest.approx(2 * want.height, abs=1e-9)
+
+
+def test_constructors_whose_positional_parameter_is_named_key_are_called_as_manims(boxes) -> None:
+    """`key_for` binds the call it is for, positional arguments included: a converter or a
+    label constructor that takes `key` positionally gets the item there and no key."""
+    icons = {1: Square(0.5), 2: Circle(radius=0.3)}
+    m = MobjectMatrix([[1, 2]], element_to_mobject=lambda key: icons[key], key="m")
+    assert list(m.get_entries()) == [icons[1], icons[2]] and icons[1].key is None
+    parts = []
+
+    def label(first, key, **kw):
+        parts.append((first, key, sorted(kw)))
+        return VGroup(Square(0.25))
+
+    b = BraceLabel(Square(), ["x", "y"], label_constructor=label, key="b")
+    b.change_label("u", "v")
+    assert parts == [("x", "y", ["font_size"]), ("u", "v", [])] and b.label.key is None
+
+
+def test_a_refused_change_label_leaves_the_label_it_had(boxes) -> None:
+    def label(text, **kw):
+        if text == "bad":
+            raise ValueError("refused")
+        return MathTex(text, **kw)
+
+    b = BraceLabel(Square(), "x", label_constructor=label, key="b")
+    old = b.label
+    with pytest.raises(ValueError, match="refused"):
+        b.change_label("bad")
+    assert b.label is old and old in b.submobjects
+    b.change_label("y")
+    assert old not in b.submobjects and b.label.key == "b.label.2"
+
+
+def test_a_matrix_put_under_its_entries_owner_with_add_as_drawn_keeps_its_brackets(boxes) -> None:
+    """What the docstring names: a matrix of an entry drawn in a shifted `InWorld`, put
+    under that owner with `add_as_drawn`, keeps both brackets where they were drawn and
+    the entry where the owner draws it (a plain `w.add(m)` would move the brackets by the
+    owner's shift)."""
+    from palladion.tex.members_frame import add_as_drawn
+
+    c = Circle(radius=0.3)
+    w = InWorld(c).shift(3 * RIGHT)
+    m = MobjectMatrix([[c]])
+    before = [br.get_center().copy() for br in m.get_brackets()]
+    add_as_drawn(w, m)
+    for br, at in zip(m.get_brackets(), before, strict=True):
+        np.testing.assert_allclose(br.get_center(), at, rtol=0, atol=1e-9)
+    assert c.get_center()[0] == pytest.approx(3.0, abs=1e-9)

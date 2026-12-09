@@ -54,7 +54,8 @@ def _affine_of(handle, rewrite: str, got=False) -> tuple[np.ndarray, np.ndarray]
         raise ValueError(f"{handle!r} is drawn under an owner whose transform varies (time or a runtime input), so "
                          f"what is built from it has no one place: {rewrite}")
     A, b = np.asarray(A, dtype=float), np.asarray([float(v) for v in b])
-    if abs(np.linalg.det(A)) < 1e-12:
+    sv = np.linalg.svd(A, compute_uv=False)  # relative to its own scale: a tiny uniform scale is invertible
+    if sv[-1] <= 1e-12 * sv[0]:
         raise ValueError(f"{handle!r} is drawn under an owner that flattens it (a singular transform): {rewrite}")
     return A, b
 
@@ -94,18 +95,18 @@ class MembersFrame:
             result[d] = (hi + lo) / 2 if direction[d] == 0 else (lo if direction[d] < 0 else hi)
         return result
 
-    def _reduce(self, m, dim: int, take_min: bool):
-        """Manim's `reduce_across_dimension` in this frame: a mobject with neither points
-        nor members counts as the frame's 0, as Manim's counts as 0."""
-        if m._owns_members() or not m._submobjects:
-            pts = self._in(m.get_all_points())
-            if len(pts) == 0:
-                return 0.0 if not m._submobjects else None
-            return pts[:, dim].min() if take_min else pts[:, dim].max()
+    def _reduce(self, m, dim: int, take_min: bool, skip: frozenset = frozenset()):
+        """Manim's `reduce_across_dimension` in this frame, walked as the kernel walks it on
+        the scene's (`Placement._reduce_across_dimension`): a leaf with no points counts as
+        the frame's 0; a branch left with nothing only because the walk skipped what it held
+        is absent (None)."""
         own = self._in(m._own_points())
+        kids, skip = m._geo_kids(skip)
+        if not len(own) and not m._geometry_children():
+            return 0.0
         rv = (own[:, dim].min() if take_min else own[:, dim].max()) if len(own) else None
-        for s in m._submobjects:
-            v = self._reduce(s, dim, take_min)
+        for k in kids:
+            v = self._reduce(k, dim, take_min, skip)
             if v is not None:
                 rv = v if rv is None else (min(rv, v) if take_min else max(rv, v))
         return rv

@@ -26,9 +26,12 @@ Under an owner (Z4), the rule of `members_frame.py`: a matrix lives in the frame
 innermost owner its entries share. Its arrangement, brackets and centring are Manim's
 arithmetic in that frame, and the brackets are drawn in it (`add_as_drawn`), so a matrix
 of entries drawn under an owner is the unowned one's, mapped by the owner. Its entries
-stay where the owner draws them: add the matrix to that owner, as any collection built
-across an owner's boundary is (given to a scene beside the owner, the brackets are drawn
-on the scene and the entries with the owner).
+stay where the owner draws them; put the matrix under that owner with
+`add_as_drawn(owner, matrix)` (`palladion.tex.members_frame`, interim of the kernel's),
+which keeps the brackets where they are drawn. A plain `owner.add(matrix)` places the
+brackets in the owner's frame, by the kernel's design, so they move with its transform
+while the entries stay; given to a scene beside the owner, the brackets are drawn on the
+scene and the entries with the owner.
 
 Differences from Manim 0.20.1, named: `get_det_text`'s parentheses are two equations,
 each scaled and stretched to the matrix's height, where Manim's are the two parts of
@@ -60,20 +63,24 @@ from .numbers import DecimalNumber, Integer
 BRACKET_HEIGHT = 0.5977
 
 
-def key_for(constructor, key: str | None) -> dict:
-    """`{"key": key}` when `constructor` takes a key (a parameter named `key`, or
-    `**kwargs`), else nothing (Z4: a piece is keyed when it is made, or not at all). A
-    `**kwargs` constructor that hands `key` to something refusing it raises the author's
-    error."""
-    if key is None:
+def key_for(constructor, key: str | None, *args, **kwargs) -> dict:
+    """`{"key": key}` when `constructor`'s signature binds the call it is for (`args` and
+    `kwargs`, what the call site will pass) together with `key=key`, else nothing (Z4: a
+    piece is keyed when it is made, or not at all). A converter whose positional parameter
+    is named `key` is so given its item and no key. Recorded, not handled: a callable whose
+    signature reads `(*args, **kwargs)` but refuses keywords (`operator.itemgetter`) is
+    given the key and raises; nothing retries after a `TypeError`."""
+    if key is None or "key" in kwargs:
         return {}
     try:
-        params = inspect.signature(constructor).parameters.values()
+        sig = inspect.signature(constructor)
     except (TypeError, ValueError):  # no signature to read (a builtin): called as Manim calls it
         return {}
-    takes = any(p.name == "key" and p.kind in (p.KEYWORD_ONLY, p.POSITIONAL_OR_KEYWORD) or p.kind == p.VAR_KEYWORD
-                for p in params)
-    return {"key": key} if takes else {}
+    try:
+        sig.bind(*args, **kwargs, key=key)
+    except TypeError:
+        return {}
+    return {"key": key}
 
 
 class KeyedGroup(VGroup):
@@ -135,11 +142,12 @@ class Matrix(KeyedGroup):
             self.add_background_rectangle()
 
     def _matrix_to_mob_matrix(self, matrix) -> list[list]:
-        return [[self.element_to_mobject(item, **{**key_for(self.element_to_mobject,
-                                                           self.child_key(f"entry.{i + 1}.{j + 1}")),
-                                                  **self.element_to_mobject_config})
-                 for j, item in enumerate(row)]
+        return [[self._convert(item, self.child_key(f"entry.{i + 1}.{j + 1}")) for j, item in enumerate(row)]
                 for i, row in enumerate(matrix)]
+
+    def _convert(self, item, key):
+        config = self.element_to_mobject_config
+        return self.element_to_mobject(item, **{**key_for(self.element_to_mobject, key, item, **config), **config})
 
     def _organize_mob_matrix(self, matrix: list[list]):
         frame = MembersFrame([m for row in matrix for m in row])

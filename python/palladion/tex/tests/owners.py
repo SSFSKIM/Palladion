@@ -29,6 +29,11 @@ def scaled_inworld(m, probe):
     return _owner_affine(probe)
 
 
+def small_inworld(m, probe):
+    InWorld(m).scale(1e-5).shift(RIGHT)
+    return _owner_affine(probe)
+
+
 def moved_vgroup(m, probe):
     VGroup(m).shift(MOVE)
     return np.identity(3), MOVE

@@ -61,11 +61,10 @@ class BraceLabel(KeyedGroup):
         if brace_config is None:
             brace_config = {}
         self.brace = Brace(obj, brace_direction, buff, **{"key": self.child_key("brace"), **brace_config})
-        label_key = key_for(label_constructor, self.child_key("label"))
-        if isinstance(text, (tuple, list)):
-            self.label = self.label_constructor(*text, font_size=font_size, **{**label_key, **kwargs})
-        else:
-            self.label = self.label_constructor(str(text), font_size=font_size, **label_key)
+        args, config = (tuple(text), {"font_size": font_size, **kwargs}) if isinstance(text, (tuple, list)) else \
+            ((str(text),), {"font_size": font_size})
+        label_key = key_for(label_constructor, self.child_key("label"), *args, **config)
+        self.label = self.label_constructor(*args, **{**label_key, **config})
         self._labels = 1  # how many labels it has had: a replacement is keyed `label.<n>`
         self.brace.put_at_tip(self.label)
         self.add(self.brace, self.label)
@@ -94,17 +93,18 @@ class BraceLabel(KeyedGroup):
     def change_label(self, *text, **kwargs):
         """A new label of `text` (the constructor's keywords) in place of the old, at the tip."""
         frame = MembersFrame(self.submobjects)
-        self.remove(self.label)
-        self._labels += 1
-        role = "label" if self._labels == 1 else f"label.{self._labels}"
-        self.label = self.label_constructor(*text, **{**key_for(self.label_constructor, self.child_key(role)),
-                                                      **kwargs})
+        role = f"label.{self._labels + 1}"
+        label = self.label_constructor(*text, **{**key_for(self.label_constructor, self.child_key(role), *text,
+                                                           **kwargs), **kwargs})
         if frame.scene:
-            self.brace.put_at_tip(self.label)
+            self.brace.put_at_tip(label)
         else:  # the new label is made detached, in the frame's coordinates, then drawn in the frame
-            self._put_at_tip(MembersFrame([]), frame.copy_in(self.brace), self.label)
-            frame.to_scene(self.label)
-        add_as_drawn(self, self.label)
+            self._put_at_tip(MembersFrame([]), frame.copy_in(self.brace), label)
+            frame.to_scene(label)
+        add_as_drawn(self, label)  # the old label goes only once the new one is in: a refusal keeps it
+        if self.label is not label:
+            self.remove(self.label)
+        self.label, self._labels = label, self._labels + 1
         return self
 
     def change_brace_label(self, obj, *text, **kwargs):
