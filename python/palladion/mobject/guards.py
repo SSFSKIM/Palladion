@@ -7,8 +7,9 @@ Python yet, at the author's line and with the reactive form in the message, befo
 script can branch on it.
 
 A **case** is one reason a value has no number yet: its registry code, how the message
-names it, and the form to write. `register(case)` is the one entry point, and a value
-reaches its case in one of two ways (binding on every case):
+names it, and the form to write. `register(case)` is the one entry point (one code, one
+registering module), and a value reaches its case in one of two ways (binding on every
+case):
 
 - **held by the SDK**: an object of the SDK raises the case's code itself where a number
   is asked of it (a narration's duration with no bound speech asset, a point or an
@@ -32,6 +33,8 @@ the guard matrix (`mobject/tests/test_guard_matrix.py`): the container read
 from __future__ import annotations
 
 import operator
+import os
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -85,10 +88,56 @@ if hasattr(X, "set_reactive_form"):
     X.set_reactive_form("bool()", _BRANCH)
 
 
-def register(case: Case) -> Case:
-    """Adds `case`, or replaces the case of its code. A scalar case is also given to the
+# The SDK's package as this module was imported (`palladion`), and its directory.
+# pytest's importlib mode imports a second copy of an SDK module under another name
+# (`python.palladion.…`) beside the SDK's own, and the copy's classes are not the SDK's:
+# its case would miss the objects the SDK hands out.
+_PACKAGE = __name__.rsplit(".", 2)[0]
+_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+# Each case registered, by id, with the module that registered it: its name and its
+# source file (None for a module with no source file, known by its name alone).
+_ORIGINS: dict[int, tuple[Case, str, str | None]] = {
+    id(c): (c, __name__, os.path.realpath(__file__)) for c in CASES.values()}
+
+
+def _canonical(module: str, source: str | None) -> str | None:
+    """The name the SDK imports `source` under: its path in the package (`palladion.
+    narration.narration`); None for a file outside the package; a module with no source
+    file is its own name."""
+    if source is None:
+        return module
+    rel = os.path.relpath(source, _ROOT)
+    if rel.startswith(os.pardir) or not rel.endswith(".py"):
+        return None
+    parts = rel[:-3].split(os.sep)
+    return ".".join([_PACKAGE, *(parts[:-1] if parts[-1] == "__init__" else parts)])
+
+
+def register(case: Case, *, replace: bool = False) -> Case:
+    """Adds `case` and returns the case its code now has. A case belongs to the module
+    that registers it, known by its source file (by its name where it has none): the
+    same module imported again (a second copy under another name, or a reload)
+    registers the same case, kept from the copy under the name the SDK imports that
+    file under (`_canonical`) whichever copy comes last, and another copy's call returns
+    the case kept; another module's case under a code already held is refused, unless
+    it stands in for it (`replace=True`, a test's). A scalar case is also given to the
     core's escape rule, when the core has the hook (C1's `add_escape_case`)."""
     registry()[case.code]  # the code is in the registry (KeyError otherwise)
+    caller = sys._getframe(1).f_globals
+    module, file = str(caller.get("__name__")), caller.get("__file__")
+    source = os.path.realpath(file) if isinstance(file, str) else None
+    held = CASES.get(case.code)
+    if held is case:
+        return case
+    if held is not None and not replace:
+        _, held_module, held_source = _ORIGINS.get(id(held), (held, "an unknown module", ""))
+        if held_source != source or (source is None and held_module != module):
+            raise ValueError(f"guard case {case.code!r} is registered by {held_module}, and {module} registers another "
+                             "case under it: give that case its own code in the diagnostics registry "
+                             "(cpp/ir/diagnostics/), or stand in for the case with register(case, replace=True)")
+        if module != _canonical(module, source):  # another copy of the module that registered it
+            return held
+    _ORIGINS.setdefault(id(case), (case, module, source))
     CASES[case.code] = case
     if case.scalar and hasattr(X, "add_escape_case"):
         X.add_escape_case(case.code, case.applies, case.reads, case.reactive)

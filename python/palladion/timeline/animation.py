@@ -150,6 +150,7 @@ class Item:
         if id(self) in made:  # reached twice (a wrapper's own copy of what it holds): one copy
             return made[id(self)]
         new = _copy.copy(self)
+        new._copy_of = self  # its provenance: an owner's copy writes what the owner may (`read_only`)
         made[id(self)] = new
         held = self._stands_for()
         if held is not None:  # what a wrapper plays is copied with it, kept where it says (`_hold`)
@@ -470,6 +471,7 @@ def _stand_in(item, held):
     """A copy of `held` in `item`'s place: its length, anchors, key and line, and the rate
     function it gives (`Item._stand_in_rate`)."""
     stand = _copy.copy(held)
+    stand._copy_of = held  # its provenance (`Compiler._owned_by`)
     if isinstance(item, Animation):  # a group of the timeline has no length or rate of its own
         stand.length = item.length
         stand.rate_func = item._stand_in_rate(item.rate_func)

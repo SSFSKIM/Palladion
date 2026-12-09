@@ -293,7 +293,7 @@ def follow(handle) -> None:
             found.append(h)
         for ref in list(h._parents.values()):
             p = ref()
-            if p is not None and any(m is h for m in p._submobjects):
+            if p is not None and any(m is h for m in (*p._submobjects, *p._placed_members())):
                 stack.append(p)
     if found:
         settle(found, what=type(handle).__name__)
@@ -324,7 +324,9 @@ def members_now(handle) -> list:
 
 
 def reachable(handles) -> list:
-    """The handles `handles` reach through their families, owners' members included."""
+    """The handles `handles` reach through what each places (`_placed_members`: its
+    members, unless a container places a compound collection under an owner of its own),
+    owners' members included."""
     out, seen = [], set()
     stack = list(handles)[::-1]
     while stack:
@@ -333,7 +335,7 @@ def reachable(handles) -> list:
             continue
         seen.add(id(m))
         out.append(m)
-        stack.extend(m._submobjects[::-1])
+        stack.extend(m._placed_members()[::-1])
     return out
 
 
@@ -348,7 +350,7 @@ def _resolve(reach: list, what: str):
     claimants: dict[int, list[int]] = {}
     nodes: dict[int, Node] = {}
     for oid, h in owners.items():
-        lst = family_nodes(h._submobjects, type(h).__name__)
+        lst = family_nodes(h._placed_members(), type(h).__name__)
         claims[oid] = lst
         for n in lst:
             nodes[id(n)] = n
@@ -393,7 +395,7 @@ def held(owner) -> list:
             by_node.setdefault(id(h.node), h)
     from .handle import family_nodes
 
-    return [by_node[id(n)] for n in family_nodes(owner._submobjects, type(owner).__name__) if id(n) in by_node]
+    return [by_node[id(n)] for n in family_nodes(owner._placed_members(), type(owner).__name__) if id(n) in by_node]
 
 
 def last_held(owner) -> list:
