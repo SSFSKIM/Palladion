@@ -113,6 +113,12 @@ CASES = [
          BOTH, add=ON),
     case("FadeIn of a member, shifted and scaled, its owner off the scene", 15, OWNED,
          ["new", "f", "FadeIn", "$a", {"shift": [0.0, 1.0, 0.0], "scale": 0.5, "run_time": 0.5}], BOTH),
+    # A lag staggers the painted members (Manim's VGroup has no points of its own); the
+    # owner, which carries them, takes no share of it.
+    case("FadeIn of the owner under a lag: its members staggered", 15, OWNED,
+         ["new", "f", "FadeIn", "$box", {"lag_ratio": 0.5, "run_time": 0.5}], BOTH),
+    case("FadeOut of the owner under a lag: its members staggered", 15, OWNED,
+         ["new", "f", "FadeOut", "$box", {"lag_ratio": 0.5, "run_time": 0.5}], BOTH, add=ON),
     case("MoveAlongPath of a member along a line", 15, OWNED + LINE,
          ["new", "f", "MoveAlongPath", "$a", "$ln", {"run_time": 0.5}], BOTH, add=ON + ["ln"]),
     case("MoveAlongPath of a dot along a path that is a member", 15, OWNED_PATH,

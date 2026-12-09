@@ -73,12 +73,13 @@ class _Fade(Recorded):
     def _set_up(self) -> list[tuple]:
         """At the hand-over: the chain, and `(node, index, count)` of each node whose
         opacity fades: the subjects' nodes together (those no other subject holds: opacity
-        multiplies down the tree), or under a lag each drawn member's in Manim's order
-        (an equation declares its glyphs here)."""
+        multiplies down the tree), or under a lag each painted member's in Manim's order
+        (an equation declares its glyphs here), never the node of an owner that carries
+        others, whose opacity would multiply theirs (`_painted`)."""
         super()._set_up()
         if not self.lag_ratio:
             return [(n, 0, 1) for n in self.outermost_subjects()]
-        members = self.mobjects[0].family_members_with_points()
+        members = _painted(self.mobjects[0].family_members_with_points(), type(self).__name__)
         return [(m.node, i, len(members)) for i, m in enumerate(members)]
 
     def changes(self) -> list[Change]:
@@ -116,6 +117,30 @@ class FadeOut(_Fade):
     def __init__(self, *mobjects, shift=None, target_position=None, scale: float = 1, **kwargs):
         super().__init__(*mobjects, shift=shift, target_position=target_position, scale=scale, fade_in=False,
                          remover=True, **kwargs)
+
+
+def _painted(members: list, what: str) -> list:
+    """The members a lagged fade staggers: those whose node carries no other member's.
+    A rigid owner counts among the members with points (its members' points move as
+    one), but paints nothing itself, and its node's opacity multiplies all it carries,
+    so it takes no share of the lag (Manim's group, which has no points, has none). A
+    node that carries members and paints as well cannot be faded apart from them by its
+    opacity, and is refused."""
+    below = set()
+    for m in members:
+        n = m.node.parent
+        while n is not None:
+            below.add(id(n))
+            n = n.parent
+    out = []
+    for m in members:
+        if id(m.node) not in below:
+            out.append(m)
+        elif any(hasattr(m.node, prop) for prop in ("fill_opacity", "stroke_opacity")):
+            raise NotImplementedError(f"{what} with a lag fades each member on its own, and {m!r} paints and also "
+                                      "carries other members, whose opacity its own multiplies: fade it without a "
+                                      "lag, or fade its members as a group of their own")
+    return out
 
 
 def _times(v, k: float):
