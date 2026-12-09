@@ -463,9 +463,9 @@ def test_a_change_of_a_tables_members_through_a_view_is_refused_naming_the_rewri
     records as a value of progress: refused at the call with the rewrite, nothing changed."""
     t = MathTable([["a", "b"], ["c", "d"]])
     before = list(t.submobjects)
-    with pytest.raises(TypeError, match=r"through a view of .*record no edit, and a change of members is not a "
-                                        r"value `\.animate` moves: .*(`get_highlighted_cell\(pos\)`|"
-                                        r"`BackgroundRectangle\(entry\)`).*`\.set_z_index\(-1\)`.*`FadeIn`$"):
+    with pytest.raises(TypeError, match=r"through a view of .*record no edit, and `\.animate` records no change of "
+                                        r"members .*(`get_highlighted_cell\(pos\)`|"
+                                        r"`BackgroundRectangle\(entry, color='.*'\)`).*`FadeIn`$"):
         call(getattr(t, view))
     assert t.submobjects == before and not t._highlights
     assert all("background_rectangle" not in e.__dict__ for e in t.get_entries())

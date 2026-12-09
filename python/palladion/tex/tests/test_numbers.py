@@ -601,6 +601,9 @@ def test_a_value_set_through_a_view_is_refused_as_a_following_number(fake) -> No
     with pytest.raises(NotImplementedError, match="following number"):
         d.animate.increment_value(1)
     assert d.get_value() == 12
+    boxed = Integer(1, include_background_rectangle=True)  # refuses `set_value` itself: no advice to call it
+    with pytest.raises(NotImplementedError, match=r"not built yet: show a second number"):
+        boxed.live.set_value(2)
 
 
 def test_a_number_whose_value_was_set_goes_on_the_timeline(fake) -> None:

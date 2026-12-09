@@ -50,14 +50,10 @@ from .mathtex import MathTex
 from .matrix import KeyedGroup, key_for, refuse_on_view
 from .members_frame import MembersFrame
 
-_NEW_LABEL = ("make it before the timeline names the brace label, or make a new label, put it at the brace's tip "
-              "(`b.brace.put_at_tip(new)`) and fade from the old label to it")
-_NEW_LABEL_AT_NEW_BRACE = ("make it before the timeline names the brace label, or make a new label, put it at a new "
-                           "brace's tip (`Brace(obj, b.brace_direction).put_at_tip(new)`) and fade from the old label "
-                           "to it (the brace drawn stays, as `change_brace_label` leaves it)")
-_LABEL_TO_TIP = ("make it before the timeline names the brace label, or move the label where a new brace's tip "
-                 "puts it: `target = b.label.copy(); Brace(obj, b.brace_direction).put_at_tip(target)`, then "
-                 "`b.label.animate.move_to(target.get_center())` (the brace drawn stays, as `shift_brace` leaves it)")
+_NEW_LABEL = ("change it before the timeline names the brace label, or make the new label beside it and fade from "
+              "the old label to the new one (which is then not the brace label's member)")
+_LABEL_MOVES = ("shift it before the timeline names the brace label, or animate the label itself to its new place "
+                "(the brace drawn stays, as `shift_brace` leaves it)")
 
 
 class BraceLabel(KeyedGroup):
@@ -89,7 +85,7 @@ class BraceLabel(KeyedGroup):
     def shift_brace(self, obj, **kwargs):
         """A new `brace` for `obj` (a list is grouped), and the label at its tip; the brace
         drawn stays the old one, as in Manim."""
-        refuse_on_view(self, "shift_brace", "measures a new brace and moves its label to the tip", _LABEL_TO_TIP)
+        refuse_on_view(self, "shift_brace", "a brace measured anew (`brace` rebound)", _LABEL_MOVES)
         if isinstance(obj, list):
             obj = self.get_group_class()(*obj)
         frame = MembersFrame(self.submobjects)
@@ -107,7 +103,7 @@ class BraceLabel(KeyedGroup):
         """A new label of `text` (the constructor's keywords) in place of the old, at the tip.
         Refused, before anything is made, when the timeline has taken the old label or a
         part of it: it would leave the screen it is animated on."""
-        refuse_on_view(self, "change_label", "replaces its label with a new member", _NEW_LABEL)
+        refuse_on_view(self, "change_label", "a change of members (a new label)", _NEW_LABEL)
         self._keeps_a_taken_label()
         frame = MembersFrame(self.submobjects)
         role = f"label.{self._labels + 1}"
@@ -133,8 +129,7 @@ class BraceLabel(KeyedGroup):
                 "brace.put_at_tip) and fade from one to the other")
 
     def change_brace_label(self, obj, *text, **kwargs):
-        refuse_on_view(self, "change_brace_label", "replaces its label with a new member at a new brace's tip",
-                       _NEW_LABEL_AT_NEW_BRACE)
+        refuse_on_view(self, "change_brace_label", "a change of members (a new label)", _NEW_LABEL)
         self._keeps_a_taken_label()  # before the brace moves
         self.shift_brace(obj)
         self.change_label(*text, **kwargs)

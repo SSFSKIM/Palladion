@@ -87,19 +87,22 @@ def key_for(constructor, key: str | None, /, *args, **kwargs) -> dict:
     return {"key": key}
 
 
-def refuse_on_view(handle, method: str, change: str, how: str) -> None:
+def refuse_on_view(handle, method: str, what: str, how: str) -> None:
     """Refuses `method` called on a view (`.animate`, `.live`, `at_start`) of a table, a
-    matrix or a brace label: `.live` and `at_start` record no edit, and what `method`
-    does is a change of members, which `.animate` does not record as a value of
-    progress; `change` says what it changes and `how` what to write instead."""
+    matrix or a brace label: `.live` and `at_start` record no edit, and `.animate`
+    records no `what` (a change of members, not a value of progress); `how` is what
+    to write instead."""
     if is_view(handle):
-        raise TypeError(f"`{method}` through a view of {handle._real!r} {change}: `.live` and `at_start` record no "
-                        f"edit, and a change of members is not a value `.animate` moves: {how}")
+        raise TypeError(f"`{method}` through a view of {handle._real!r}: `.live` and `at_start` record no edit, and "
+                        f"`.animate` records no {what}: {how}")
 
 
-_BACKGROUNDS_HOW = ("add the backgrounds before the timeline names it (an equation or a shape takes one; a `Text` "
-                    "entry not yet), or make each with `BackgroundRectangle(entry)`, put it behind the entry "
-                    "(`.set_z_index(-1)`) and introduce it with `FadeIn`")
+def backgrounds_how(color: str | None = None) -> str:
+    """The rewrite of `add_background_to_entries` named when a view refuses it."""
+    return ("add the backgrounds before the timeline names it (an equation or a shape takes one; a `Text` entry not "
+            f"yet), or make each with `BackgroundRectangle(entry{'' if color is None else f', color={color}'})`, drawn "
+            "above what is behind it and "
+            "below the entry (a z_index between theirs), and introduce it with `FadeIn`")
 _NONE = object()  # an entry that had no `background_rectangle`
 
 
@@ -261,8 +264,8 @@ class Matrix(KeyedGroup):
 
     def add_background_to_entries(self):
         """Manim's, all or none: an entry refusing leaves every entry as it was."""
-        refuse_on_view(self, "add_background_to_entries", "adds a background rectangle to each entry",
-                       _BACKGROUNDS_HOW)
+        refuse_on_view(self, "add_background_to_entries", "change of members (a rectangle per entry)",
+                       backgrounds_how())
         add_backgrounds(self.get_entries())
         return self
 

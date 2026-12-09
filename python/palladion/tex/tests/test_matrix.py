@@ -382,8 +382,8 @@ def test_a_brace_labels_change_through_a_view_is_refused_naming_the_rewrite(boxe
     b = BraceLabel(Square(), "x")
     brace, label = b.brace, b.label
     for view in (b.animate, b.live):
-        with pytest.raises(TypeError, match=r"through a view of .*record no edit, and a change of members is not "
-                                            r"a value `\.animate` moves: make it before the timeline names"):
+        with pytest.raises(TypeError, match=r"through a view of .*record no edit, and `\.animate` records no "
+                                            r".*: (change|shift) it before the timeline names the brace label"):
             call(view)
     assert (b.brace, b.label) == (brace, label) and b.submobjects == [brace, label]
 
