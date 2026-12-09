@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import manim  # noqa: E402
 from _v5_morph import generate  # noqa: E402
 
 BLUE, RED, YELLOW, GREEN = ({"color": c} for c in ("#58C4DD", "#FC6255", "#FFFF00", "#83C167"))
@@ -51,6 +52,12 @@ def case(name, steps, kwargs=None, frames=15):
                                 {"run_time": frames / 30, **(kwargs or {})}]])
 
 
+def key_mapped(a, b):
+    """A key_map pairing the source's square with the target's pentagon (Manim's keys)."""
+    key = manim.TransformMatchingShapes.get_mobject_key
+    return manim.TransformMatchingShapes(a, b, key_map={key(a[0]): key(b[2])}, run_time=0.5)
+
+
 CASES = [
     case("the matching shapes morph, the rest fade toward the target's", SOURCE + TARGET),
     case("transform_mismatches: the rest morph too", SOURCE + TARGET, {"transform_mismatches": True}),
@@ -61,6 +68,8 @@ CASES = [
     case("a lag and an arc, given to the members, the mismatches morphing", SOURCE + TARGET,
          {"lag_ratio": 0.2, "path_arc": 1.0, "transform_mismatches": True}),
     case("a lag given to the members, the rest fading", SOURCE + TARGET, {"lag_ratio": 0.5}),
+    dict(name="a key_map: the square fade-transforms onto the pentagon", frames=15, play="f", add=["a"], after=["b"],
+         group=True, extra={"key_mapped": key_mapped}, steps=SOURCE + TARGET + [["new", "f", "key_mapped", "$a", "$b"]]),
 ]
 
 if __name__ == "__main__":

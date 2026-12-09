@@ -22,6 +22,14 @@ from . import golden, morph_golden
 CASES = golden.load("v5_transform_matching")
 
 
+def key_mapped(a, b):
+    """The golden's key_map, written with this side's keys (`shape_key`)."""
+    from palladion import TransformMatchingShapes
+    from palladion.morph.matching import shape_key
+
+    return TransformMatchingShapes(a, b, key_map={shape_key(a[0]): shape_key(b[2])}, run_time=0.5)
+
+
 def _same(ev, key, case, i, first=1) -> bool:
     points, style = case["_points"][i], case["_style"]
     for k in range(case["frames"]):
@@ -65,7 +73,8 @@ def _candidates(objs, anim) -> list[list]:
 
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
 def test_the_evaluated_package_equals_manim_at_every_frame(case, pld_ir, tmp_path) -> None:
-    objs = golden.PROGRAMS.run(case["steps"], golden.Namespace(), golden.Color, lambda step, v: None)
+    objs = golden.PROGRAMS.run(case["steps"], golden.Namespace(key_mapped=key_mapped), golden.Color,
+                               lambda step, v: None)
     anim = objs[case["play"]]
     assert anim.run_time == case["run_time"] and anim.rate_func.__name__ == case["rate_func"]
     assert anim.lag_ratio == case["lag_ratio"]
@@ -88,16 +97,23 @@ def test_the_evaluated_package_equals_manim_at_every_frame(case, pld_ir, tmp_pat
     other = [g for g in groups if g[0] != "Transform" and g[1]]
     assert len(morph_groups) == len(morphs), (case["groups"], morphs)
     assert len(other) == len(fades), (case["groups"], fades)
+    everything = [k for ks in [*morphs, *fades] for k in ks if k is not None]
+    overridden = []  # Manim's Transform units of a key_map's key, which its later pieces draw over
     for (cls, units), keys in [*zip(morph_groups, morphs), *zip(other, fades)]:
-        assert len(units) == len(keys), f"{case['name']}: {cls} has {len(units)} units, {len(keys)} here"
         free = list(keys)
         for i in units:
             if not case["_style"][:, i][:, [3, 7]].any() and None in free:
                 free.remove(None)
                 continue
             hit = next((k for k in free if k is not None and _same(ev, k, case, i)), None)
+            if hit is None and cls == "Transform" and anim.key_map:
+                overridden.append(i)
+                continue
             assert hit is not None, f"{case['name']}: {cls} unit {i} equals none of {free}"
             free.remove(hit)
+        assert not [k for k in free if k is not None], f"{case['name']}: {cls}: {free} draw no unit of Manim's"
+    for i in overridden:  # drawn by the piece that overrides it each frame
+        assert any(_same(ev, k, case, i) for k in everything), f"{case['name']}: unit {i} equals nothing drawn"
     after = golden.decode(case["after_style"])
     for i, m in enumerate(objs["b"].family_members_with_points()):
         np.testing.assert_allclose(ev.points(m.node.key, 1 + case["frames"]), golden.decode(case["after_points"][i]),
