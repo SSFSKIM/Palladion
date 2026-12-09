@@ -676,3 +676,14 @@ def test_a_refused_set_value_reports_its_own_reason_beside_a_query_never_read(fa
     with pytest.raises(ValueError, match="picture plane"):
         d.set_value(34)
     assert d.get_value() == 12 and not unused.resolved
+
+
+def test_reading_the_members_of_a_view_of_a_part_registers_no_selection(fake) -> None:
+    """A view (`.live`, `.animate`) is not a selection of the number: paint set on the
+    number afterwards reaches the number's own selections only."""
+    d = Integer(12)
+    before = len(d._registry().refs)
+    assert len(d[0].live.submobjects) == 1
+    assert len(d._registry().refs) == before
+    d.set_color(RED)
+    assert d[0][0].get_fill_color() == d[1][0].get_fill_color()

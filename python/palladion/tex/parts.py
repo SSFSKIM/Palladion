@@ -211,7 +211,10 @@ class TexSelection(VGroup):
         One copied or loaded beside its equation, already resolved, becomes the equation's
         selection here, so the list it hands out follows a later change of the source."""
         self._submobjects
-        self._equation._register(self)
+        # Only the selection itself: a view of it (`.animate`, `.live`) reads its members
+        # through the kernel's descriptor, not this class's, and is no selection of the equation.
+        if type(self)._submobjects is TexSelection._submobjects:
+            self._equation._register(self)
         return super().submobjects
 
     @submobjects.setter
