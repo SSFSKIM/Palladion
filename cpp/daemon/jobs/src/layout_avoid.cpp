@@ -337,6 +337,7 @@ class Pass {
         return refused(-1);
       }
       ++g_last.unknown_presence;
+      why = ir::Diagnostics{};  // the trial's refusal is answered by the fallback, not a cause
       shown = eval::Presence{true, false, true, false};
     }
     if (!shown->may) return Verdict::Clear;
@@ -414,10 +415,12 @@ class Pass {
     return Verdict::Clear;
   }
 
-  // The point check that says "in the way": at the Flick [t, t + 1), both always visible and the
-  // node's box, at its inner bounds, closer than the clearance to a box of obstacle o's footprint
-  // whose node is always visible, along every axis, the gaps unrounded. Exact where everything is
-  // constant over that Flick; where something moves, the footprint is its enclosure over one Flick.
+  // The point check that says "in the way": at the Flick [t, t + 1), both always visible, and the
+  // node's box at its inner bounds closer than the clearance, along every axis, to a box of
+  // obstacle o's footprint (of a node always visible) pulled inward by what may make it outer: 8
+  // ulps of each edge (the footprint's outward rounding) and the spread of that node's points box
+  // over the Flick (its motion). The range evaluator gives a footprint no inner bound, so this is
+  // the witness in its place: a gap at the clearance, or within rounding of it, is not a hit.
   // Nothing, with the diagnostics, where the range evaluator refuses.
   std::optional<bool> meets(const Avoider& a, const Piece& p, std::int64_t t, std::uint32_t o) {
     ir::Diagnostics why;
@@ -440,7 +443,16 @@ class Pass {
       const std::optional<eval::Presence> its = range_.visible(f.node, t, t + 1, why);
       if (!its) return refused(o);
       if (!its->always) continue;
-      const double gap = std::max({f.min[0] - c[3].lo, c[0].hi - f.max[0], f.min[1] - c[4].lo, c[1].hi - f.max[1]});
+      const std::optional<eval::SweptBox> points = range_.box(f.node, t, t + 1, why);
+      if (!points) return refused(o);
+      double spread = 0;
+      for (const Interval& x : points->components) spread = std::max(spread, x.hi - x.lo);
+      const auto in = [&](double edge, double toward) {
+        const double ulp = std::nextafter(std::fabs(edge), kInf) - std::fabs(edge);
+        return edge + toward * (8 * ulp + spread);
+      };
+      const double gap = std::max({in(f.min[0], 1) - c[3].lo, c[0].hi - in(f.max[0], -1), in(f.min[1], 1) - c[4].lo,
+                                   c[1].hi - in(f.max[1], -1)});
       if (gap < a.clearance) return true;
     }
     return false;
@@ -498,6 +510,7 @@ class Pass {
       // "In the way" where a point check finds the gap below the clearance: at the start, middle
       // and end of the first and last ranges, and midway between them.
       bool met = false;
+      std::int64_t witness = 0;  // the Flick of the point check that found the gap below the clearance
       const std::int64_t at[7] = {first.a, first.a + (first.b - first.a) / 2, first.b - 1, first.a + (last.b - first.a) / 2,
                                   last.a,  last.a + (last.b - last.a) / 2,    last.b - 1};
       for (const std::int64_t t : at) {
@@ -507,13 +520,19 @@ class Pass {
         if (!piece) continue;
         const std::optional<bool> at_t = meets(a, *piece, t, o);
         if (!at_t) return false;
-        if ((met = *at_t)) break;
+        if ((met = *at_t)) {
+          witness = t;
+          break;
+        }
       }
       const std::int64_t lo = grid_.frame_at(first.a), hi = std::max(lo, grid_.frame_at(last.b - 1));
       const std::string frames = lo == hi ? "frame " + std::to_string(lo)
                                           : "frames " + std::to_string(lo) + "-" + std::to_string(hi);
+      // The witnessed frame and the unproven span apart: the first and last frames not proven
+      // clear need not bound one obstruction.
       if (met) {
-        m += named(pkg_, o) + " is in the way over " + frames;
+        m += named(pkg_, o) + " is in the way at frame " + std::to_string(grid_.frame_at(witness)) +
+             " (not proven clear over " + frames + ")";
       } else {
         m += "the build could not separate it from " + named(pkg_, o) + " at its resolution (ranges of a sixteenth of " +
              "a frame) over " + frames +

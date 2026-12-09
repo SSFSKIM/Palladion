@@ -428,12 +428,14 @@ table Node {
 /// obstacle may both be visible, the node's box keeps `clearance` from the obstacle.
 /// The node's presence is evaluated at its trial origin (the candidate, or the
 /// enclosure of a travel's origins), as its box is, so a node whose visibility depends
-/// on its own position is proven where it would show there; over a range where its
+/// on its own position is proven where it would show there. Over a range where its
 /// presence cannot be evaluated so (a value taken once may read the node's own
-/// placement), the node is counted as possibly visible throughout that range. The
-/// proof is conservative, so a clear candidate may be passed over (a tighter proof
-/// later is a build change, not a format change); a pose at which none is proven clear
-/// fails the build. A runtime input reaching an obstacle or the node's placement is
+/// placement) but can be without the trial origin, the node is counted as possibly
+/// visible throughout that range; where it can be evaluated neither way (a Visible that
+/// reads a Spring not yet baked, say), the build is refused with the reason the
+/// evaluation without the trial origin gives. The proof is conservative, so a clear
+/// candidate may be passed over (a tighter proof later is a build change, not a format
+/// change); a pose at which none is proven clear fails the build. A runtime input reaching an obstacle or the node's placement is
 /// refused at validation.
 table Avoid {
   /// Layout origins in the parent's coordinates, in order of preference: at least one,

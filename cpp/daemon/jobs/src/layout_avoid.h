@@ -26,9 +26,9 @@
 // published to the range evaluator (place) before the next node is tried.
 //
 // Refusals: no candidate proven clear (AVOID_NO_CLEAR_CANDIDATE, per candidate the first obstacle
-// left unproven with the first and last frames at which it is, said to be in the way where a check
-// at one Flick finds the gap below the clearance (meets() states the rule), else not separated at
-// the build's resolution; each found by a search that stops, so the work is bounded by the
+// left unproven with the first and last frames at which it is, said to be in the way, at the frame
+// witnessed, where a check at one Flick finds the gap below the clearance beyond rounding (meets()
+// states the rule), else not separated at the build's resolution; each found by a search that stops, so the work is bounded by the
 // message); what the range evaluator refuses, passed on with its code
 // and chain, prefixed by the avoiding node and the obstacle that asked; an avoiding node that is a
 // container or an item in a container's flow, an obstacle or a box that depends on a node avoidance

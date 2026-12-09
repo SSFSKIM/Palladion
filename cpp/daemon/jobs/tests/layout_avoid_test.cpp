@@ -579,8 +579,11 @@ TEST(LayoutAvoid, NoCandidateClearIsRefusedNamingEachObstacleAndItsFrames) {
   EXPECT_TRUE(has(m[0], "Path (node 3, scene.py:13): at frame 0 no candidate is proven clear of its obstacles until "
                         "the scene's end (its last frame, 179), keeping 0.1 from each"))
       << m[0];
-  EXPECT_TRUE(has(m[0], "candidate 0 (0.5, 0.5): Path (node 1, scene.py:11) is in the way over frames 64-92")) << m[0];
-  EXPECT_TRUE(has(m[0], "candidate 1 (0.5, -0.5): Path (node 2, scene.py:12) is in the way over frames 0-179")) << m[0];
+  EXPECT_TRUE(has(m[0], "candidate 0 (0.5, 0.5): Path (node 1, scene.py:11) is in the way at frame ")) << m[0];
+  EXPECT_TRUE(has(m[0], " (not proven clear over frames 64-92)")) << m[0];
+  EXPECT_TRUE(has(m[0], "candidate 1 (0.5, -0.5): Path (node 2, scene.py:12) is in the way at frame 0 (not proven clear "
+                        "over frames 0-179)"))
+      << m[0];
   for (const ir::Diagnostic& x : d.items())
     if (x.code->code == "AVOID_NO_CLEAR_CANDIDATE") {
       EXPECT_EQ(x.line, 13u);
@@ -666,10 +669,13 @@ TEST(LayoutAvoid, ACandidateBlockedOnlyOnItsWaySaysSo) {
   EXPECT_TRUE(has(m[0], "at its pose Composition.layout_poses[0] (scene.py:40) at frame 90 no candidate is proven "
                         "clear of its obstacles until the scene's end (its last frame, 119)"))
       << m[0];
-  EXPECT_TRUE(has(m[0], "candidate 0 (-2, 0): Path (node 2, scene.py:12) is in the way over frames 70-79, on the way "
-                        "there over its span (frames 60 to 90), not where it stays"))
+  EXPECT_TRUE(has(m[0], "candidate 0 (-2, 0): Path (node 2, scene.py:12) is in the way at frame ")) << m[0];
+  EXPECT_TRUE(has(m[0], " (not proven clear over frames 70-79), on the way there over its span (frames 60 to 90), not "
+                        "where it stays"))
       << m[0];
-  EXPECT_TRUE(has(m[0], "candidate 1 (2, 0): Path (node 3, scene.py:13) is in the way over frames 75-119")) << m[0];
+  EXPECT_TRUE(has(m[0], "candidate 1 (2, 0): Path (node 3, scene.py:13) is in the way at frame 75 (not proven clear over "
+                        "frames 75-119)"))
+      << m[0];
   EXPECT_TRUE(has(m[0], "run_time=0")) << m[0];
 }
 
@@ -1053,11 +1059,89 @@ TEST(LayoutAvoid, ARefusalsWorkIsBoundedByItsMessage) {
   const auto m = messages_of(d, "AVOID_NO_CLEAR_CANDIDATE");
   ASSERT_EQ(m.size(), 1u) << et::messages(d);
   print(d);
-  EXPECT_TRUE(has(m[0], "candidate 0 (2, 0): Path (node 1, scene.py:11) is in the way over frames 10-909")) << m[0];
-  EXPECT_TRUE(has(m[0], "candidate 1 (-2, 0): Path (node 1, scene.py:11) is in the way over frames 10-")) << m[0];
+  EXPECT_TRUE(has(m[0], "candidate 0 (2, 0): Path (node 1, scene.py:11) is in the way at frame 10 (not proven clear over "
+                        "frames 10-909)"))
+      << m[0];
+  EXPECT_TRUE(has(m[0], "candidate 1 (-2, 0): Path (node 1, scene.py:11) is in the way at frame 10 (not proven clear "
+                        "over frames 10-"))
+      << m[0];
   EXPECT_FALSE(has(m[0], "not where it stays")) << m[0];
   EXPECT_FALSE(has(m[0], "run_time=0")) << m[0];
   EXPECT_LT(jl::last_avoid_work().ranges, 2000u);
+}
+
+// The bounded check's findings.
+
+// An outline square of half-size 0.25 with a stroke 0.5 wide: its edge segments reach x = 0.5, the
+// footprint's edge rounded outward to 0.5000000000000001. A label of half-size 0.25 at x = 1 is
+// exactly the clearance (0.25) from it: not proven, and no hit witnessed beyond rounding, so the
+// build says it could not separate them.
+TEST(LayoutAvoid, AnOutwardRoundedFootprintIsNoWitness) {
+  et::Package p;
+  p.t().root = p.seq({p.frames(10)});
+  const std::uint32_t o = square(p, 0.25);
+  p.base(o, P::StrokeWidth, et::constant({0.5}));
+  const std::uint32_t label = square(p, 0.25);
+  avoid(p, label, {{1, 0}}, {o}, 0.25);
+  ir::Diagnostics d;
+  EXPECT_FALSE(run(p, d));
+  const auto m = messages_of(d, "AVOID_NO_CLEAR_CANDIDATE");
+  ASSERT_EQ(m.size(), 1u) << et::messages(d);
+  print(d);
+  EXPECT_TRUE(has(m[0], "candidate 0 (1, 0): the build could not separate it from Path (node 1, scene.py:11)")) << m[0];
+  EXPECT_FALSE(has(m[0], "in the way")) << m[0];
+}
+
+// An obstacle over the label's one candidate shows only at frames 0 and 99: the frame witnessed
+// and the span not proven clear are said apart.
+TEST(LayoutAvoid, TheWitnessedFrameIsSaidApartFromTheUnprovenSpan) {
+  et::Package p;
+  const std::uint32_t at0 = p.fixed(0), at1 = p.fixed(0), at99 = p.fixed(0);
+  p.t().root = p.par({p.frames(100), p.seq({at0, p.frames(1), at1}), p.seq({p.frames(99), at99})});
+  const std::uint32_t o = square(p, 0.3, kUR);
+  filled(p, o);
+  p.base(o, P::Visible, et::constant({0}));
+  show(p, o, at0, 1);
+  show(p, o, at1, 0);
+  show(p, o, at99, 1);
+  const std::uint32_t label = square(p, 0.2);
+  avoid(p, label, {kUR}, {o});
+  ir::Diagnostics d;
+  EXPECT_FALSE(run(p, d));
+  const auto m = messages_of(d, "AVOID_NO_CLEAR_CANDIDATE");
+  ASSERT_EQ(m.size(), 1u) << et::messages(d);
+  print(d);
+  EXPECT_TRUE(has(m[0], "candidate 0 (0.5, 0.5): Path (node 1, scene.py:11) is in the way at frame 0 (not proven clear "
+                        "over frames 0-99)"))
+      << m[0];
+}
+
+// The label's presence is taken once (the trial refused, the fallback answered); its obstacle
+// follows a Spring, which the range evaluator refuses: the refusal names the Spring and not the
+// trial, which the fallback answered.
+TEST(LayoutAvoid, AnAnsweredTrialRefusalIsNoCause) {
+  et::Package p;
+  const std::uint32_t sprung = square(p, 0.1, {-3, -3});
+  const std::uint32_t all = p.frames(30);
+  p.t().root = p.seq({all});
+  p.spring(sprung, P::Translation, all, et::constant({-2, -3, 0}), 40, 6);
+  const std::uint32_t o = square(p, 0.3);
+  filled(p, o);
+  p.base(o, P::Translation,
+         et::expr({read(p, sprung, S::ReadChannel::Property, 0).id, p.b.constant(3).id, p.b.constant(0).id}));
+  const std::uint32_t label = square(p, 0.2);
+  progress(p, label, P::Visible, all, {ev::lt(p.b.constant(1), captured(p, label, S::ReadChannel::World, 12))});
+  avoid(p, label, {{5, 0}}, {o});
+  ir::Diagnostics d;
+  EXPECT_FALSE(run(p, d));
+  print(d);
+  ASSERT_TRUE(d.has_errors());
+  bool spring = false;
+  for (const ir::Diagnostic& x : d.items()) {
+    EXPECT_FALSE(has(x.message, "on trial")) << x.message;
+    spring = spring || has(x.message, "Spring");
+  }
+  EXPECT_TRUE(spring) << et::messages(d);
 }
 
 // ------------------------------------------------------------------ 11. cost
