@@ -571,11 +571,13 @@ TEST(TimestampBracket, ASubmissionsLastTimestampIsCheckedAgainstTheWorkCommitted
 }
 
 // On demand (PALLADION_GPU_HANG_TESTS=1, the rhi-gpu-hang job; run_battery.sh never runs them): a command buffer kept
-// busy past Metal's release of a queued wait (rhi.h at writeTimestamp) with a timestamp after it. The wait behind that
-// timestamp times out and the work after it starts early, which its commit feedback must show: the timestamp is then
-// refused and no error counted, unless the GPU reported an error; it is never returned as a figure. The work after it
-// writes a buffer of its own, so nothing but the queued wait orders it after the long work. Each case busies the GPU
-// for over 5 s, which can stall a display it drives, and records the machine, the OS and the release measured.
+// busy past Metal's release of an idle queued wait (3.9 to 4.2 s, rhi.h at writeTimestamp) with a timestamp after it.
+// Whether the wait behind that timestamp times out while the work it waits for runs is what the case observes and
+// records (on the mini, macOS 27.0, it held through 5.5 s of work). Either way the contract holds: if the work after it
+// started before the long work ended, by its commit feedback, the timestamp is refused, and otherwise it is read and
+// brackets the long work; no error is counted unless the GPU reported one. The work after it writes a buffer of its
+// own, so nothing but the queued wait orders it after the long work. Each case busies the GPU for over 5 s, which can
+// stall a display it drives, and records the machine, the OS and the release measured.
 bool hangTestsOn() {
     const char* on = std::getenv("PALLADION_GPU_HANG_TESTS");
     return on && std::strcmp(on, "1") == 0;
@@ -677,12 +679,27 @@ struct LongLoad {
         record(name, "release-s", nextStart > 0 && longStart > 0 ? std::to_string(nextStart - longStart) : "unknown");
         for (const std::string& m : nd->messages) std::printf("  %s\n", m.c_str());
     }
+    // The contract either way: a broken bracket (work after timestamp 1 started before the long work ended) is
+    // refused; a held one is read and spans the long work (its GPU time, longSeconds).
+    void checkBracket(const std::string& name, bool broke, bool read, uint64_t ts0, uint64_t ts1, double longSeconds) {
+        record(name, "bracket", broke ? "broken: the queued wait released" : "held: the queued wait did not release");
+        EXPECT_NE(ts0, 0u) << "a timestamp whose bracket held was refused";
+        if (broke) {
+            EXPECT_EQ(ts1, 0u) << "a timestamp whose bracket broke was returned as a figure";
+            EXPECT_FALSE(read);
+        } else {
+            EXPECT_TRUE(read);
+            ASSERT_NE(ts1, 0u) << "a timestamp whose bracket held was refused";
+            ASSERT_NE(ts1, Device::kTimestampNotYet) << "read after its submission and every later one completed";
+            EXPECT_GE(double(ts1 - ts0) / 1e9, 0.9 * longSeconds) << "the pair does not span the long work";
+        }
+    }
 };
 #endif
 
-// Within a submission: [timestamp 0, the long work, timestamp 1, work after it, timestamp 2]. Timestamp 1 is refused,
-// timestamp 0 is not.
-TEST(GpuHang, ATimestampWhoseQueuedWaitTimedOutIsRefused) {
+// Within a submission: [timestamp 0, the long work, timestamp 1, work after it, timestamp 2]. Timestamp 1 is refused if
+// the work after it started early; timestamp 0 never is.
+TEST(GpuHang, ATimestampAfterWorkPastTheReleaseIsReadOnlyIfItsBracketHeld) {
     if (!hangTestsOn()) GTEST_SKIP() << "on demand: PALLADION_GPU_HANG_TESTS=1";
 #ifdef __APPLE__
     LongLoad L;
@@ -703,23 +720,20 @@ TEST(GpuHang, ATimestampWhoseQueuedWaitTimedOutIsRefused) {
     const uint32_t errors = d.errorCount();
     ASSERT_EQ(p.size(), 4u);
     L.recordRun("within", p[1].first, p[1].second, p[2].first);
-    EXPECT_EQ(ts[1], 0u) << "a timestamp whose queued wait timed out was returned as a figure";
-    EXPECT_FALSE(read);
     if (L.gpuError()) return;
-    EXPECT_LT(p[2].first, p[1].second) << "the work after the timestamp did not start before the long work ended";
+    L.checkBracket("within", p[2].first < p[1].second, read, ts[0], ts[1], p[1].second - p[1].first);
     // Timestamp 2 may be refused too: the work after it starts once its own wait times out, maybe still before the
     // long work ended, and timestamp 2 is written after that work as well.
-    EXPECT_NE(ts[0], 0u) << "a timestamp whose bracket held was refused";
     EXPECT_EQ(errors, 0u) << "a refused timestamp counted as an error";
 #else
     GTEST_SKIP() << "Metal only";
 #endif
 }
 
-// Across submissions: the first ends [timestamp 0, the long work, timestamp 1], the next is [work, timestamps]. The
-// next submission's work starts when the wait after timestamp 1 times out, before the long work ends, so timestamp 1
-// is refused by the next submission's start (and maybe by the first's own last command buffer's as well).
-TEST(GpuHang, ATimestampWhoseQueuedWaitTimedOutAtTheEndOfItsSubmissionIsRefused) {
+// Across submissions: the first ends [timestamp 0, the long work, timestamp 1], the next is [work, timestamps]. If the
+// wait after timestamp 1 times out before the long work ends, the next submission's work starts early and timestamp 1
+// is refused by its start (and maybe by the first's own last command buffer's as well).
+TEST(GpuHang, ATimestampAtTheEndOfItsSubmissionAfterWorkPastTheReleaseIsReadOnlyIfItsBracketHeld) {
     if (!hangTestsOn()) GTEST_SKIP() << "on demand: PALLADION_GPU_HANG_TESTS=1";
 #ifdef __APPLE__
     LongLoad L;
@@ -746,11 +760,9 @@ TEST(GpuHang, ATimestampWhoseQueuedWaitTimedOutAtTheEndOfItsSubmissionIsRefused)
     ASSERT_EQ(q.size(), 3u);
     L.recordRun("boundary", p[1].first, p[1].second, q[0].first);
     L.record("boundary", "own-last-start-s", std::to_string(p[2].first - p[1].first));
-    EXPECT_EQ(ts[1], 0u) << "a timestamp whose queued wait timed out was returned as a figure";
-    EXPECT_FALSE(read);
     if (L.gpuError()) return;
-    EXPECT_LT(q[0].first, p[1].second) << "the next submission did not start before the long work ended";
-    EXPECT_NE(ts[0], 0u) << "a timestamp whose bracket held was refused";
+    L.checkBracket("boundary", std::min(q[0].first, p[2].first) < p[1].second, read, ts[0], ts[1],
+                   p[1].second - p[1].first);
     EXPECT_EQ(errors, 0u) << "a refused timestamp counted as an error";
 #else
     GTEST_SKIP() << "Metal only";
@@ -770,7 +782,7 @@ TEST(GpuHang, AQueuedWaitStillHoldsPastTheBracketChecksMargin) {
     Device& d = *nd->dev;
     const std::chrono::duration<double> hold(1.5 * metal_hooks::queuedWaitHolds());
     ASSERT_GT(hold.count(), 0.0);
-    Buffer* b = d.createBuffer({256, kBufStorage, "behind-the-wait"});
+    Buffer* b = d.createBuffer({256, kBufStorage | kBufCopyDst, "behind-the-wait"});
     ASSERT_TRUE(b);
     bool held = false;
     {
@@ -791,6 +803,7 @@ TEST(GpuHang, AQueuedWaitStillHoldsPastTheBracketChecksMargin) {
     EXPECT_TRUE(held) << "a queued wait released within " << hold.count()
                       << " s: the bracket check's margin (kQueuedWaitHolds) no longer holds on this machine";
     EXPECT_EQ(d.errorCount(), 0u);
+    for (const std::string& m : nd->messages) std::printf("  %s\n", m.c_str());
     d.destroy(b);
 #else
     GTEST_SKIP() << "Metal only";

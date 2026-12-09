@@ -49,9 +49,10 @@ timeout = 90
 [[job]]
 # K2's on-demand hang tests (no group: `tools/gate run rhi-gpu-hang`; never in
 # rhi-battery, whose script unsets the variable and excludes them): a command
-# buffer kept busy past Metal's release of a queued wait (about 4 s), with a
-# timestamp after it, inside a submission and at its end, which readTimestamps
-# must refuse without counting an error (rhi.h at writeTimestamp), and a
+# buffer kept busy past Metal's release of an idle queued wait (about 4 s),
+# with a timestamp after it, inside a submission and at its end, which
+# readTimestamps must refuse if the work after it started early and read
+# otherwise, without counting an error (rhi.h at writeTimestamp), and a
 # queued wait that still holds at 1.5 times the bracket check's margin
 # (kQueuedWaitHolds), the premise that margin rests on. The first two busy the
 # GPU for over 5 s each, so they run on the mini only, in a slot C1 gives; run

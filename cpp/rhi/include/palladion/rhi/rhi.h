@@ -534,7 +534,10 @@ public:
     // if a pending commit counts once its object is reused.
     // On Metal a queued wait (a command queue's waitForEvent) times out. Apple documents that it does, and that a wait
     // that times out unblocks the work queued after it (MTLEvent's documentation), but not after how long: measured
-    // 3.9 to 4.2 s on the mini (an Apple M2 Pro, macOS 27.0), with and without validation. The release reports
+    // 3.9 to 4.2 s on the mini (an Apple M2 Pro, macOS 27.0), with and without validation, for a wait on an event the
+    // CPU signals with the GPU idle. A wait on an event that earlier work on the queue signals held through 5.5 s of
+    // that work (the same machine, without validation: the rhi-gpu-hang job), so the time-out may not apply while the
+    // work it waits for runs; that is one observation, and the check below does not rely on it. The release reports
     // nothing: no error, no feedback, no log line. Nothing whose correctness matters rests on a queued wait outlasting
     // that. writeTimestamp's ordering is the one queued wait in the backend. A timestamp whose bracket the time-out
     // broke (the next command buffer started on the GPU before the previous one ended, by their commit feedback) is
