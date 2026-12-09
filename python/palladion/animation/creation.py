@@ -28,6 +28,7 @@ from palladion.theme import constants as C
 from palladion.timeline.animation import Change, _handles_only
 
 from ._base import ManimAnimation
+from ._direct import placed
 from .reveal import drawn_members, refuse_typeset_items
 
 
@@ -301,8 +302,10 @@ class SpiralIn(_Prepared):
             cos, sin = X.cos(C.TAU * a), X.sin(C.TAU * a)
             return (v[0] * cos - v[1] * sin - mc[0], v[0] * sin + v[1] * cos - mc[1], v[2] - mc[2])
 
-        return [Change(node, "translation", lambda p, cur: tuple(x + d for x, d in zip(cur, offset(p), strict=True)))
-                for node in shape.family_nodes()]
+        def moved(frame):  # the shape's displacement, where the node is drawn
+            return lambda p, cur: tuple(x + d for x, d in zip(cur, frame.vector(offset(p)), strict=True))
+
+        return [Change(node, "translation", moved(frame)) for node, _, _, frame in placed(shape, "SpiralIn")]
 
     def _fade(self, shape, fill, stroke) -> list[Change]:
         def faded(o):

@@ -82,20 +82,17 @@ def test_indicate_recolours_a_part_of_an_equation_glyph_by_glyph(fake) -> None:
 
 
 def test_a_move_of_a_part_goes_through_its_equation(fake) -> None:
-    """The kernel moves a member through its owner's transform: `Indicate` of a part
-    (recorded on its chain) builds; `Wiggle` (written directly) still refuses."""
+    """A part is moved through its equation's transform: `Indicate` on its chain (the
+    kernel's lowering), `Wiggle` directly (`_direct.Frame`). Their arithmetic is
+    `test_owned.py`'s."""
     from palladion import MathTex
 
-    for anim, refused in ((lambda eq: Indicate(eq[0]), False), (lambda eq: Wiggle(eq[0]), True)):
+    for anim in (lambda eq: Indicate(eq[0]), lambda eq: Wiggle(eq[0])):
         eq = MathTex("x", "+", "y")
         s = Scene(fps=30)
         s.add(eq)
         s.timeline = Sequential(anim(eq))
-        if refused:
-            with pytest.raises(NotImplementedError, match="drawn inside another's"):
-                s.to_wire()
-        else:
-            s.to_wire()
+        s.to_wire()
 
 
 def test_blink_sets_a_part_s_glyphs_outright(fake) -> None:

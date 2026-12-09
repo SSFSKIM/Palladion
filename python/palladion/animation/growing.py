@@ -131,21 +131,26 @@ class SpinInFromNothing(GrowFromCenter):
     def _start(self, target) -> None:
         """The start's place is written directly (`changes`); the chain keeps its colour only."""
 
+    def _theta(self) -> float:
+        return 0.0 if abs(self.angle) < STRAIGHT_PATH_THRESHOLD else float(self.angle)
+
     def _more(self) -> dict:
         h = self.mobjects[0]
         return {"centre": D.captured_point(self.target, h, C.ORIGIN),
-                "nodes": D.placed(h, type(self).__name__, D.drawn(h, self.lag_ratio))}
+                "nodes": D.placed(h, type(self).__name__, D.drawn(h, self.lag_ratio), turns=bool(self._theta()),
+                                  scales=True)}
 
     def changes(self) -> list[Change]:
         made = self._ready()
         out = Recorded.changes(self)
-        c = made["centre"]
-        theta = 0.0 if abs(self.angle) < STRAIGHT_PATH_THRESHOLD else float(self.angle)
-        for node, i, n in made["nodes"]:
+        theta = self._theta()
+        for node, i, n, frame in made["nodes"]:
+            c = frame.point(made["centre"])  # the spiral's centre where the node is drawn
+
             def a_of(p, i=i, n=n):
                 return self.alpha(p, i, n)
 
-            def translation(p, cur, a_of=a_of):
+            def translation(p, cur, a_of=a_of, c=c):
                 a = a_of(p)
                 return D.about(D.turn_matrix(C.OUT, (a - 1.0) * theta) if theta else _IDENTITY, cur, c, a)
 
@@ -157,8 +162,8 @@ class SpinInFromNothing(GrowFromCenter):
                 return tuple(a * x for x in cur)
 
             out += [Change(node, "translation", translation), Change(node, "scale", scale)]
-            if theta:
-                out.append(Change(node, "angle", angle))
+            if theta:  # a turn about the scene's OUT (the compile weighs it against tilts and owners' stretches)
+                out.append(Change(node, "angle", angle, from_scene=True))
         return out
 
 

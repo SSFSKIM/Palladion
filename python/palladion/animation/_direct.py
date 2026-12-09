@@ -8,7 +8,9 @@ the node's translation, angle, scale or rotation from their values when the anim
 starts and from reads captured then (the about-point, a mobject's centre). A node holds
 `T · R · Rz(angle) · S` (the evaluator's `local_transform`): a map `x -> M x + c - M c`
 of the scene, `M` a turn times a factor, is `T -> c + M (T - c)` with the turn on `R`
-(or on `angle` about OUT) and the factor on `S`.
+(or on `angle` about OUT) and the factor on `S`, `c` and any vector taken into the
+coordinates the node is drawn in (`Frame`: a member under an owner is drawn in its
+owner's, read as the kernel reads them for a member's `.animate`).
 
 What these read (the family, the drawn members a lag staggers, the pivot as a captured
 read: an expression taken when the animation starts) is set up at the hand-over
@@ -23,12 +25,117 @@ from palladion import expr as X
 from palladion.mobject.frame import add
 
 
-def placed(handle, what: str, members=None) -> list[tuple]:
-    """`(node, index, count)` of each node a map of `handle`'s family moves: each node at
-    the scene's root (or still to be put there), one drawn inside another of the family
-    moving with it. Under a lag, `members` are the drawn members in Manim's order
-    (`family_members_with_points()`, asked before any clip is written: once a node is
-    animated its points are not read), and each node is one of them, at its index."""
+class Frame:
+    """The coordinates a node is drawn in, as they stand when the animation starts: the
+    identity at the scene's root; for a member drawn inside an owner's node, the frame
+    `y -> W y + t` the kernel's lowering reads for a member's `.animate`
+    (`lowering._member_changes`): `W` the linear part of its parent's world transform,
+    `t` its world translation less `W` times its own (what the engine places before the
+    node's own transform, a glyph's origin, included), both captured reads.
+
+    A direct form writes a scene map `x -> c + M (x - c) + v` on such a node as the same
+    map in these coordinates, which holds where `M` commutes with `W`: always for a move
+    and a uniform scale, for a turn about OUT where every owner above is turned only
+    about OUT and scaled evenly in its plane (checked here on the bases; the compile
+    refuses a clip that breaks it beside or before the turn, `Change.from_scene`)."""
+
+    def __init__(self, node=None):
+        from palladion.mobject.lowering import _world_linear
+
+        self.node = node
+        self.W = None if node is None else _world_linear(node.parent, True)
+        self._t = None
+
+    def _origin(self) -> list:
+        """`t`, read once (the lowering's own reading, `_member_changes`)."""
+        if self._t is None:
+            from palladion.mobject.lowering import _dot
+
+            node, W = self.node, self.W
+            world = [node.read_world(12 + i, captured=True) for i in range(3)]
+            own = [node.read("translation", i, captured=True) for i in range(3)]
+            self._t = [add(world[i], -_dot([W[j][i] for j in range(3)], own)) for i in range(3)]
+        return self._t
+
+    def vector(self, v) -> list:
+        """A scene vector in these coordinates: `W^-1 v`."""
+        if self.W is None:
+            return list(v)
+        from palladion.mobject.lowering import _solve
+
+        return _solve(self.W, list(v))
+
+    def point(self, p) -> list:
+        """A scene point in these coordinates: `W^-1 (p - t)`."""
+        if self.W is None:
+            return list(p)
+        t = self._origin()
+        return self.vector([add(p[i], -t[i]) for i in range(3)])
+
+
+ROOT = Frame()
+
+
+def _framed(node, handle, what: str, turns: bool, scales: bool, tilts: bool) -> Frame:
+    """The frame of `node`, drawn inside another's, where a direct form's map can be
+    written there; refused, as the kernel's lowering refuses a member's `.animate`, where
+    it cannot."""
+    from palladion.mobject.embed import _card_above, _draws_flat
+    from palladion.mobject.lowering import _chain, _owner_attr, _plane_turn_only
+    from palladion.mobject.owner import LayoutOwner
+    from palladion.mobject.values import fold, is_expr
+
+    chain = _chain(node)
+    owners = [getattr(n, _owner_attr(), None) for n in chain]
+    where = f"drawn inside {owners[0]!r}" if owners[0] is not None else f"drawn inside {node.parent.type_name}"
+    if any(o is None for o in owners):
+        raise NotImplementedError(f"{what} moves {handle!r}, whose node is drawn inside another's "
+                                  f"({node.parent.type_name}), which no owner stands for: a move in the scene's "
+                                  "coordinates through its transform is not available yet; animate the owner, or move "
+                                  "the part before the timeline")
+    if tilts:
+        raise NotImplementedError(
+            f"{what} turns {handle!r} out of the plane, {where}: through the owner's transform the turn is taken "
+            "into the owner's coordinates as they stand when it starts, which holds only while nothing stretches the "
+            "owner unevenly before or beside it, and the compile does not weigh that for a turn out of the plane yet; "
+            "turn the owner, or turn the member before the timeline")
+    if isinstance(owners[0], LayoutOwner) and (turns or scales):
+        raise NotImplementedError(f"{what} turns or sizes {handle!r}, an item of a layout container: only a move is "
+                                  "available, as a turn or scale about the item's own centre needs its slot, which "
+                                  "the layout places at build; turn or size it before the timeline, or animate the "
+                                  "container")
+    if turns:
+        for n, o in zip(chain, owners, strict=True):
+            if not _plane_turn_only(n):
+                raise NotImplementedError(
+                    f"{what} turns {handle!r}, drawn inside {o!r}, which is stretched unevenly or turned out of the "
+                    "plane: through its transform the turn is a shear, which the member's node cannot hold; animate "
+                    "the owner, or turn the member before the timeline")
+    for n, o in zip(chain, owners, strict=True):
+        if any(not is_expr(c) and c == 0 for c in (fold(x) for x in n.base("scale"))):
+            raise NotImplementedError(f"{what} moves {handle!r} inside {o!r}, which is collapsed (a scale of 0): a "
+                                      "move has no measure in its coordinates; move it once the container has its "
+                                      "size, or move the container")
+    card = _card_above(node)
+    if card is not None and _draws_flat(node):
+        raise NotImplementedError(f"{what} moves {handle!r}, drawn on the in-world plane of "
+                                  f"{card.type_name} {card.key or ''}".rstrip()
+                                  + ", by a map read when it starts (a centre or a pivot), which cannot be proved to "
+                                    "keep it on that plane: a plane draws what it holds flat, so that depth would not "
+                                    "be drawn; animate the card, or move it with `.animate` by vectors and about "
+                                    "points given as numbers")
+    return Frame(node)
+
+
+def placed(handle, what: str, members=None, *, turns: bool = False, scales: bool = False,
+           tilts: bool = False) -> list[tuple]:
+    """`(node, index, count, frame)` of each node a map of `handle`'s family moves: each
+    node no other node of the family draws, at the scene's root (or still to be put
+    there) or drawn inside an owner (its `Frame`, where the map can be written there:
+    `turns` about OUT, `scales` uniformly, `tilts` out of the plane); one drawn inside
+    another of the family moves with it. Under a lag, `members` are the drawn members in
+    Manim's order (`family_members_with_points()`, asked at the hand-over), and each node
+    is one of them, at its index."""
     from palladion.mobject.handle import family_nodes
     from palladion.mobject.membership import _is_root
 
@@ -37,25 +144,22 @@ def placed(handle, what: str, members=None) -> list[tuple]:
     top = []
     for n in nodes:
         if n.parent is None or _is_root(n.parent):
-            top.append(n)
+            top.append((n, ROOT))
             continue
         p = n.parent
         while p is not None and not _is_root(p) and id(p) not in ids:
             p = p.parent
-        if p is None or _is_root(p):
-            raise NotImplementedError(f"{what} moves {handle!r}, whose node is drawn inside another's "
-                                      f"({n.parent.type_name}): a move in the scene's coordinates through its owner's "
-                                      "transform is not available yet; animate the owner, or move the part before the "
-                                      "timeline")
+        if p is None or _is_root(p):  # drawn inside an owner the family does not hold
+            top.append((n, _framed(n, handle, what, turns, scales, tilts)))
     if members is None:
-        return [(n, 0, 1) for n in top]
+        return [(n, 0, 1, f) for n, f in top]
     index = {id(m.node): i for i, m in enumerate(members) if m.node is not None}
-    roots = {id(n) for n in top}
+    roots = {id(n) for n, _ in top}
     if len(members) > 1 and (len(index) != len(members) or roots != set(index)):
         raise NotImplementedError(f"{what}(lag_ratio=...) staggers the drawn members of {handle!r}, which a node of it "
                                   "carries as one: one transform cannot stagger what it carries; write it without a "
                                   "lag_ratio, or stagger animations of its own members")
-    return [(n, index.get(id(n), 0), len(members)) for n in top]
+    return [(n, index.get(id(n), 0), len(members), f) for n, f in top]
 
 
 def scales_plainly(handle) -> bool:
@@ -190,4 +294,4 @@ def _one(v) -> bool:
     return isinstance(v, (int, float)) and v == 1
 
 
-__all__ = ["scales_plainly", "own_scale", "placed", "drawn", "captured_point", "turn_matrix", "about", "compose"]
+__all__ = ["Frame", "ROOT", "scales_plainly", "own_scale", "placed", "drawn", "captured_point", "turn_matrix", "about", "compose"]

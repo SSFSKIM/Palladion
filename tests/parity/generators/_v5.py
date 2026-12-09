@@ -28,8 +28,10 @@ the end state). The golden holds:
 
 The namespace a program sees is Manim's, plus `rate_<name>()`, which gives the rate
 function `name`, and `class_<Name>()`, which gives the class `Name`, so a program can
-pass one by reference (`Circumscribe(m, shape=Circle)`), and `numpy_<name>()`, numpy's
-function `name` (an `int_func`).
+pass one by reference (`Circumscribe(m, shape=Circle)`), `numpy_<name>()`, numpy's
+function `name` (an `int_func`), and `Owned`, Manim's `VGroup` here and a rigid owner of
+its members on Palladion's side (`golden.py`): a member under an owner placed, scaled
+and turned has Manim's own points.
 """
 
 from __future__ import annotations
@@ -60,6 +62,8 @@ class Namespace:
     def __getattr__(self, name):
         if name in self.extra:
             return self.extra[name]
+        if name == "Owned":
+            return manim.VGroup
         if name.startswith("rate_") and name[5:] in RATES:
             f = getattr(manim.rate_functions, name[5:])
             return lambda: f

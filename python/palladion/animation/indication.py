@@ -90,20 +90,6 @@ def _max(a, b):
     return max(a, b) if _num(a) else X.maximum(a, b)
 
 
-def _top_level(node, what: str) -> None:
-    """Refuses a node drawn inside another's (a part of an equation, a member under an
-    owner): a move, scale or turn of it in the scene's coordinates goes through its
-    owner's transform, which V3's lowering of member moves gives (not on this base)."""
-    from palladion.mobject.membership import _is_root
-
-    if node.parent is not None and not _is_root(node.parent):
-        name = node.type_name if node.key is None else f"{node.type_name} {node.key!r}"
-        raise NotImplementedError(f"{what} moves {name}, whose node is drawn inside another's "
-                                  f"({node.parent.type_name}): a move in the scene's coordinates through its owner's "
-                                  "transform is not available yet; animate the owner, or a member of a plain group at "
-                                  "the scene's root")
-
-
 # -- FocusOn ---------------------------------------------------------------------------------
 class FocusOn(ManimAnimation):
     """Shrinks a spotlight onto `focus_point` (a point, or a mobject's centre, followed
@@ -287,46 +273,48 @@ class Wiggle(ManimAnimation):
         self.rotate_about_point = None if rotate_about_point is None else as_point(rotate_about_point,
                                                                                    "rotate_about_point")
 
-    def _units(self) -> list[tuple]:
-        """`(node, index, count)`: what each member's progress moves. Without a lag every
-        member moves alike, so each node of the subjects' families takes the map (an
-        owner carries its members) and no member is asked for; under one, each drawn
-        member at its own progress, asked at the hand-over (`_prepare`)."""
-        if not self.lag_ratio:
-            return [(n, 0, 1) for n in self.subjects()]
-        members = self._ready()["members"]
-        if len(members) <= 1:
-            return [(n, 0, 1) for n in self.subjects()]
-        return [(m.node, i, len(members)) for i, m in enumerate(members)]
-
     def _set_up(self) -> dict:
+        """At the hand-over: the centre a point not given is, and what each member's
+        progress moves (`_direct.placed`): without a lag every member moves alike, so each
+        node of the family no other draws takes the map (an owner carries its members);
+        under one, each drawn member at its own progress, in Manim's order (an equation
+        declares its glyphs here)."""
+        h = self.mobjects[0]
         centre = None
         if self.scale_about_point is None or self.rotate_about_point is None:
-            centre = at_start(self.mobjects[0]).get_center()
-        for m in self.mobjects[0].family_members_with_points():  # Manim scales each with its own `scale`
+            centre = at_start(h).get_center()
+        members = h.family_members_with_points()
+        for m in members:  # Manim scales each with its own `scale`
             D.own_scale(m, "Wiggle", "scales each drawn member", grows=False)
-        # the drawn members, in Manim's order (an equation declares its glyphs here)
-        return {"centre": centre, "members": self.mobjects[0].family_members_with_points() if self.lag_ratio else None}
+        lagged = members if self.lag_ratio and len(members) > 1 else None
+        return {"centre": centre, "units": D.placed(h, "Wiggle", lagged, turns=True, scales=True)}
 
     def changes(self) -> list[Change]:
-        centre = self._ready()["centre"]
+        made = self._ready()
+        centre = made["centre"]
         q = centre if self.scale_about_point is None else self.scale_about_point
         out = []
-        for node, i, n in self._units():
-            _top_level(node, "Wiggle")
-            out.extend(self._node_changes(node, i, n, q, centre))
+        for node, i, n, frame in made["units"]:
+            out.extend(self._node_changes(node, i, n, q, centre, frame))
         return out
 
-    def _node_changes(self, node, i: int, n: int, q, centre) -> list[Change]:
+    def _node_changes(self, node, i: int, n: int, q, centre, frame) -> list[Change]:
         """Manim's map of each point at member progress `a`, `x -> R(θ)(s (x - q) + q - r) + r`,
         on the node's transform `T · Rz(angle) · S`: `T -> R(θ)(s (T - q) + q - r) + r`,
-        the angle turned by θ, the scale times s."""
+        the angle turned by θ, the scale times s; the points in the coordinates the node
+        is drawn in (`frame`), where the map is the same."""
+        q = frame.point(q)
+        if self.rotate_about_point is not None:
+            fixed = frame.point(self.rotate_about_point)
+        else:
+            centre = frame.point(centre)
+
         def shape(p):
             a = self.alpha(p, i, n)
             t = there_and_back(a)
             s = (1 - t) * 1 + t * self.scale_value  # Manim's interpolate(1, scale_value, t)
             theta = wiggle(a, self.n_wiggles) * self.rotation_angle
-            r = self.rotate_about_point if self.rotate_about_point is not None else \
+            r = fixed if self.rotate_about_point is not None else \
                 [q[k] + s * (centre[k] - q[k]) for k in range(3)]  # the centre after the scale
             return s, theta, r
 
@@ -343,7 +331,7 @@ class Wiggle(ManimAnimation):
             s = shape(p)[0]
             return tuple(s * c for c in cur)
 
-        return [Change(node, "translation", translation), Change(node, "angle", angle),
+        return [Change(node, "translation", translation), Change(node, "angle", angle, from_scene=True),
                 Change(node, "scale", scale)]
 
 

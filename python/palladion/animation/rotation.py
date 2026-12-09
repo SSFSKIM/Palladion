@@ -65,7 +65,7 @@ class _Turn(Recorded):
         else:
             centre = D.captured_point(self.target, h, C.ORIGIN if self._edge is None else self._edge)
         members = D.drawn(h, self.lag_ratio if self.staggered else 0)
-        return {"centre": centre, "nodes": D.placed(h, type(self).__name__, members)}
+        return {"centre": centre, "nodes": D.placed(h, type(self).__name__, members, tilts=True)}
 
     def changes(self) -> list[Change]:
         made = self._ready()
@@ -73,7 +73,7 @@ class _Turn(Recorded):
             return super().changes()
         centre, u, theta = made["centre"], self._axis, float(self.angle)
         out = []
-        for node, i, n in made["nodes"]:
+        for node, i, n, _ in made["nodes"]:  # at the scene's root (`tilts`: a member under an owner refuses)
             def phi(p, i=i, n=n):
                 return self.alpha(p, i, n) * theta if self.staggered else self.rate_func(p) * theta  # Rotating's own
 

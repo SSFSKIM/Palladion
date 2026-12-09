@@ -57,11 +57,27 @@ def decode(v) -> np.ndarray:
     return np.frombuffer(base64.b64decode(v["f64le"]), "<f8").reshape(v["shape"])
 
 
+class Owned(palladion.mobject.Owner):
+    """A rigid owner of the members given (a core group node holds their nodes): edits
+    of it before the timeline place its node, and the members are drawn in its
+    coordinates. Manim's counterpart in a golden is a `VGroup` of the same members
+    (`_v5.py`), whose edits move their points: the same picture, so a member under an
+    owner placed, scaled and turned is compared with Manim's own points."""
+
+    def __init__(self, *members, key: str | None = None):
+        from palladion.core import Group
+
+        super().__init__(Group(key=key, type_name="Owned"), *members)
+
+
 class Namespace:
     """Palladion's vocabulary, `rate_<name>()` giving a rate function and `class_<Name>()`
-    a class by reference, and `numpy_<name>()` numpy's function `name` (an `int_func`)."""
+    a class by reference, `numpy_<name>()` numpy's function `name` (an `int_func`), and
+    `Owned`, a rigid owner of its members."""
 
     def __getattr__(self, name):
+        if name == "Owned":
+            return Owned
         if name.startswith("rate_") and hasattr(R, name[5:]):
             f = getattr(R, name[5:])
             return lambda: f

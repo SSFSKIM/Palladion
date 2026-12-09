@@ -77,9 +77,9 @@ class CyclicReplace(ManimAnimation):
         return {
             "members": members,
             "centres": [D.captured_point(reads, m, C.ORIGIN) for m in members],
-            "lagged": {id(n): (i, k) for n, i, k in D.placed(self.group, type(self).__name__,
-                                                               D.drawn(self.group, self.lag_ratio))},
-            "nodes": [[n for n, _, _ in D.placed(m, type(self).__name__)] for m in members],
+            "lagged": {id(n): (i, k) for n, i, k, _ in D.placed(self.group, type(self).__name__,
+                                                                  D.drawn(self.group, self.lag_ratio))},
+            "nodes": [[(n, f) for n, _, _, f in D.placed(m, type(self).__name__)] for m in members],
         }
 
     def changes(self) -> list[Change]:
@@ -97,16 +97,18 @@ class CyclicReplace(ManimAnimation):
                 t = math.tan(arc / 2)
                 w = [add(w[0], -0.5 * v[1] / t if not _zero(v[1]) else 0.0),
                      add(w[1], 0.5 * v[0] / t if not _zero(v[0]) else 0.0), w[2]]
-            for node in made["nodes"][j]:
+            for node, frame in made["nodes"][j]:
                 i, k = lagged[id(node)]
 
-                def translation(p, cur, i=i, k=k, v=v, w=w):
+                def translation(p, cur, i=i, k=k, v=v, w=w, frame=frame):
                     a = self.alpha(p, i, k)
                     if straight:  # Manim's straight path
-                        return tuple(add(cur[d], a * v[d] if not _zero(v[d]) else 0.0) for d in range(3))
-                    R = D.turn_matrix(C.OUT, a * arc)
-                    # s + w + R (s - (s + w)) = s + (I - R) w, the same for every point of the subject
-                    return tuple(add(cur[d], add(w[d], -_dot(R[d], w))) for d in range(3))
+                        d = [a * v[d] if not _zero(v[d]) else 0.0 for d in range(3)]
+                    else:  # s + w + R (s - (s + w)) = s + (I - R) w, the same for every point of the subject
+                        R = D.turn_matrix(C.OUT, a * arc)
+                        d = [add(w[d], -_dot(R[d], w)) for d in range(3)]
+                    d = frame.vector(d)  # where the node is drawn
+                    return tuple(add(cur[e], d[e]) for e in range(3))
 
                 out.append(Change(node, "translation", translation))
         return out
