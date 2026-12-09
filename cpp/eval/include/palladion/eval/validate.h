@@ -16,6 +16,9 @@
 //   value, or the node a field naming ExprGraph nodes directly holds (a
 //   ParametricCurve coordinate). The walk is driven by the attribute through the
 //   binary schema, so a sink added to the schema needs no code here.
+// - A Glyph's Choice (C3 AD9) is refused on any other node kind, when it varies with
+//   time on a glyph whose geometry a WarpClip writes, and as a constant that selects
+//   no item (not an integer from 0 to the number of the glyph's alternates).
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -51,6 +54,17 @@ bool check_narrations(const schema::ScenePackage& package, ir::Diagnostics& diag
 /// frames) overlap: mixing is not defined yet. NARRATION_OVERLAP names both and the frames.
 bool check_narration_overlap(const schema::ScenePackage& package, std::span<const schema::SolvedInterval> solved,
                              ir::Diagnostics& diagnostics);
+
+/// A Glyph's Choice (C3 AD9), given the graph's binding times through reads (`through`,
+/// facts_through_reads', indexed as `graph`): PACKAGE_INVALID naming the node when it varies
+/// with time on a glyph whose Geometry track holds a WarpClip (the clip's geometry holds after
+/// it, and belongs to one item), and when it is constant and not an integer from 0 to the number
+/// of the glyph's alternates. A constant is checked where the build can evaluate it: a Constant,
+/// or an expression of constants alone; one that is constant through what it reads of another
+/// node needs the scene, and is the empty choice there. validate_expressions calls it; true when
+/// it adds nothing.
+bool check_choices(const schema::ScenePackage& package, const Graph& graph, std::span<const NodeFacts> through,
+                   ir::Diagnostics& diagnostics);
 
 /// Which fields are baked sinks. The build's rule is the schema's `baked_sink`
 /// attribute; a test passes another to show the walk honours whatever field the

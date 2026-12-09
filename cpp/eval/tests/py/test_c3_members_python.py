@@ -181,6 +181,87 @@ def test_every_member_round_trips_through_the_wire() -> None:
     assert [params(wc.Map().Outputs(i)) for i in range(2)] == [{0, 1, 2}, {2}]
 
 
+def glyph_of(comp, i: int):
+    n = comp.Nodes(i)
+    assert n.KindType() == fb.NodeKind.Glyph
+    g = fb.Glyph()
+    g.Init(n.Kind().Bytes, n.Kind().Pos)
+    return g
+
+
+def test_a_glyphs_alternates_and_choice_round_trip_through_the_wire() -> None:
+    # Choice 0 is the node's own key, alternates[i] choice i + 1, each item left for the build to
+    # bind; `choice` is the Choice property, on a Glyph only.
+    s = Scene(fps=30)
+    g = Glyph((0, 1), alternates=[((1, 2), 0), (None, 3), [(2, 3), 1]], key="g")
+    g.choice = 2
+    plain = Glyph((3, 4), key="p")
+    s.add(Equation("xyzw", g, plain))
+    assert g.alternates == ((1, 2, 0), (0xFFFFFFFF, 0xFFFFFFFF, 3), (2, 3, 1))
+    assert g.choice == 2.0 and plain.choice == 0.0
+    assert not hasattr(Group, "choice") and not hasattr(Path, "choice")
+    pkg, _ = package(s)
+    comp = pkg.Composition()
+    at = nodes_by_key(comp)
+    x = glyph_of(comp, at["g"])
+    assert (x.SourceStart(), x.SourceEnd(), x.Ordinal(), x.Item()) == (0, 1, 0, 0xFFFFFFFF)
+    alts = [x.Alternates(i) for i in range(x.AlternatesLength())]
+    assert [(a.SourceStart(), a.SourceEnd(), a.Ordinal(), a.Item()) for a in alts] == [
+        (1, 2, 0, 0xFFFFFFFF), (0xFFFFFFFF, 0xFFFFFFFF, 3, 0xFFFFFFFF), (2, 3, 1, 0xFFFFFFFF)]
+    n = comp.Nodes(at["g"])
+    props = {n.Properties(i).Id(): n.Properties(i) for i in range(n.PropertiesLength())}
+    c = fb.Constant()
+    c.Init(props[fb.PropertyId.Choice].Value().Bytes, props[fb.PropertyId.Choice].Value().Pos)
+    assert list(c.ValuesAsNumpy()) == [2.0]
+    # No alternates: no vector at all, so the glyph is byte for byte today's.
+    assert glyph_of(comp, at["p"]).AlternatesIsNone()
+    # A copy keeps them.
+    assert g.copy().alternates == g.alternates
+
+
+def test_a_glyph_without_alternates_writes_todays_bytes() -> None:
+    def wire(**kw) -> bytes:
+        s = Scene(fps=30)
+        s.add(Equation("x", Glyph((0, 1), key="g", **kw)))
+        return s.to_wire()
+
+    assert wire() == wire(alternates=())
+
+
+def test_an_alternate_is_a_key() -> None:
+    with pytest.raises(TypeError, match="source_range, ordinal"):
+        Glyph((0, 1), alternates=[(1, 2, 0)])
+    with pytest.raises(TypeError, match="source_range, ordinal"):
+        Glyph((0, 1), alternates=[3])
+
+
+@pytest.mark.parametrize("case,named", [
+    ("on_a_group", "node 1 (Group): choice selects the item a Glyph draws"),
+    ("on_an_equation", "node 1 (Equation): choice selects the item a Glyph draws; set it on its Glyph nodes"),
+    ("not_an_integer", "its choice is the constant 1.5, which selects no item"),
+    ("past_the_alternates", "its choice is the constant 2, which selects no item: a constant choice is an "
+                            "integer from 0 to 1"),
+])
+def test_the_build_refuses_a_choice_that_selects_nothing_or_is_not_a_glyphs(tmp_path: FsPath, case: str,
+                                                                            named: str) -> None:
+    s = Scene(fps=30)
+    s.timeline = s.beat(1)
+    g = Glyph((0, 1), alternates=[((1, 2), 0)])
+    if case == "on_a_group":
+        n = Group()
+        n._props[fb.PropertyId.Choice] = (1.0,)
+        s.add(n)
+    elif case == "on_an_equation":
+        eq = Equation("xy", g)
+        eq._props[fb.PropertyId.Choice] = (1.0,)
+        s.add(eq)
+    else:
+        g.choice = 1.5 if case == "not_an_integer" else 2
+        s.add(Equation("xy", g))
+    out = build_fails(tmp_path, s)
+    assert "PACKAGE_INVALID" in out and named in out, out
+
+
 def test_a_plain_path_keeps_todays_stroke() -> None:
     s = Scene(fps=30)
     s.add(Path(*SQUARE, key="a"))
@@ -272,13 +353,17 @@ def one(member: str) -> Scene:
         g = Glyph((0, 1))
         g.warp(lambda p, x, y: (x, y * (1 + p)), during=b)
         s.add(Equation("x", g))
+    elif member == "choice":
+        g = Glyph((0, 1), alternates=[((1, 2), 0)])
+        g.choice = 1
+        s.add(Equation("xy", g))
     return s
 
 
 @pytest.mark.parametrize("member,named", [
     ("stroke_scale", "stroke_scale"),
     ("WarpClip", "WarpClip"), ("Morph", "Morph"),
-    ("Glyph", "Glyph"), ("glyph_warp", "WarpClip"),
+    ("Glyph", "Glyph"), ("glyph_warp", "WarpClip"), ("choice", "choice"),
 ])
 def test_the_build_refuses_each_member_not_evaluated_yet(tmp_path: FsPath, member: str, named: str) -> None:
     out = build_fails(tmp_path, one(member))

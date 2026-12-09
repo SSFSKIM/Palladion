@@ -613,16 +613,33 @@ class Equation(_Shape):
 class Glyph(_Shape):
     """A typeset item of its parent Text or Equation as a node (C3 AD9), declared by
     the item's key: its source byte range in the parent's source (None: unknown)
-    and its ordinal among items sharing that range."""
+    and its ordinal among items sharing that range.
+
+    `alternates` declares further items the node may draw, each a `(source_range,
+    ordinal)` key: the node's own key is choice 0 and `alternates[i]` choice i + 1.
+    `choice` selects which one it draws at each instant; a value that is not an
+    integer from 0 to len(alternates) draws nothing (package.fbs PropertyId.Choice)."""
 
     KIND = fb.NodeKind.Glyph
     UNKNOWN = 0xFFFFFFFF
+    choice = Prop(P.Choice, 1)
 
-    def __init__(self, source_range: tuple[int, int] | None, ordinal: int = 0, *children: Node, **kw):
+    def __init__(self, source_range: tuple[int, int] | None, ordinal: int = 0, *children: Node,
+                 alternates=(), **kw):
         super().__init__(*children, **kw)
-        self.source_range = ((self.UNKNOWN, self.UNKNOWN) if source_range is None
-                             else (int(source_range[0]), int(source_range[1])))
+        self.source_range = self._range(source_range)
         self.ordinal = int(ordinal)
+        alts = []
+        for alt in alternates:
+            if not (isinstance(alt, (tuple, list)) and len(alt) == 2):
+                raise TypeError("an alternate is a (source_range, ordinal) key")
+            alts.append((*self._range(alt[0]), int(alt[1])))
+        self.alternates = tuple(alts)  # (source_start, source_end, ordinal) per alternate
+
+    @classmethod
+    def _range(cls, source_range: tuple[int, int] | None) -> tuple[int, int]:
+        return ((cls.UNKNOWN, cls.UNKNOWN) if source_range is None
+                else (int(source_range[0]), int(source_range[1])))
 
 
 class Tracker(Node):

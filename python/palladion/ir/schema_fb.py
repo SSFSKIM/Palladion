@@ -138,6 +138,7 @@ class PropertyId(object):
     DashOffset = 27
     MorphProgress = 28
     Geometry = 29
+    Choice = 30
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -3016,7 +3017,19 @@ def TrackerEnd(builder):
 # ordinal among the items that share that range, in the typesetter's order. An item
 # whose range is unknown has source_start = source_end = 0xFFFFFFFF. `item` is the
 # index of the bound item in the parent's TypesetResult.items, written by the
-# build; 0xFFFFFFFF in the wire form.
+# build; 0xFFFFFFFF in the wire form. The node's own key is choice 0 and
+# alternates[i] is choice i + 1; its Choice property selects which one it draws at
+# each instant, with outline, origin and linear part the chosen item's, and every
+# other property, and its entity, its own. At the empty choice the node keeps choice
+# 0's placement. Every item of the request is named exactly once over its glyph
+# nodes, as a node's own key or as one alternate. A box read of the node is over the
+# chosen item at the instant read; at the empty choice the node contributes nothing
+# to a box. A Morph endpoint that is this node takes the item chosen at the
+# endpoint's instant (the Morph's start for `source`, its end for `target`); a Choice
+# that is a runtime input is then refused at build (RUNTIME_INPUT_IN_BAKED_SINK), and
+# an endpoint at the empty choice is an empty path at choice 0's placement, so the
+# Morph grows from or shrinks to that point. With no alternates the node draws its own
+# item.
 class Glyph(object):
     __slots__ = ['_tab']
 
@@ -3067,8 +3080,31 @@ class Glyph(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # Glyph
+    def Alternates(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 16
+            obj = GlyphAlt()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Glyph
+    def AlternatesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Glyph
+    def AlternatesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        return o == 0
+
 def GlyphStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def GlyphAddSourceStart(builder, sourceStart):
     builder.PrependUint32Slot(0, sourceStart, 0)
@@ -3082,9 +3118,47 @@ def GlyphAddOrdinal(builder, ordinal):
 def GlyphAddItem(builder, item):
     builder.PrependUint32Slot(3, item, 4294967295)
 
+def GlyphAddAlternates(builder, alternates):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(alternates), 0)
+
+def GlyphStartAlternatesVector(builder, numElems):
+    return builder.StartVector(16, numElems, 4)
+
 def GlyphEnd(builder):
     return builder.EndObject()
 
+
+
+# A further item a Glyph may draw (C3 AD9), declared by the same key as the Glyph's
+# own; `item` as Glyph.item (the build writes it; 0xFFFFFFFF in the wire form, since a
+# struct has no default).
+class GlyphAlt(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 16
+
+    # GlyphAlt
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # GlyphAlt
+    def SourceStart(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(0))
+    # GlyphAlt
+    def SourceEnd(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(4))
+    # GlyphAlt
+    def Ordinal(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(8))
+    # GlyphAlt
+    def Item(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(12))
+
+def CreateGlyphAlt(builder, sourceStart, sourceEnd, ordinal, item):
+    builder.Prep(4, 16)
+    builder.PrependUint32(item)
+    builder.PrependUint32(ordinal)
+    builder.PrependUint32(sourceEnd)
+    builder.PrependUint32(sourceStart)
+    return builder.Offset()
 
 
 # A camera looks along its local -Z with +Y up; the scene's camera is the first
@@ -5293,7 +5367,10 @@ def BlobEnd(builder):
 
 
 # An entry of the entity table (FD5): what an entity-id buffer value names.
-# Entry 0 is the null entity. `sub_element` is a glyph or term index, or -1.
+# Entry 0 is the null entity. `sub_element` is a glyph or term index, or -1. For a
+# Glyph with alternates `sub_element` is choice 0's item at every choice: the entry
+# stands for all of the node's choices, and which one a frame draws is the node's
+# Choice there, not a value of this table.
 class Entity(object):
     __slots__ = ['_tab']
 
