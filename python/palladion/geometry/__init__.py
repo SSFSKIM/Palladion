@@ -6,6 +6,8 @@ from .arc import *  # noqa: F401,F403
 from .arc import __all__ as _arc
 from .brace import *  # noqa: F401,F403
 from .brace import __all__ as _brace
+from .dashed import *  # noqa: F401,F403
+from .dashed import __all__ as _dashed
 from .frame import *  # noqa: F401,F403
 from .frame import __all__ as _frame
 from .labeled import *  # noqa: F401,F403
@@ -19,4 +21,4 @@ from .shape_matchers import __all__ as _shape_matchers
 from .tips import *  # noqa: F401,F403
 from .tips import __all__ as _tips
 
-__all__ = [*_arc, *_line, *_polygram, *_tips, *_shape_matchers, *_frame, *_labeled, *_brace]
+__all__ = [*_arc, *_line, *_polygram, *_tips, *_shape_matchers, *_frame, *_labeled, *_brace, *_dashed]

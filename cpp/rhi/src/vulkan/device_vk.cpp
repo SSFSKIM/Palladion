@@ -2007,13 +2007,20 @@ RenderPipeline* VkDev::createRenderPipeline(const RenderPipelineDesc& d) {
     ri.colorAttachmentCount = uint32_t(formats.size());
     ri.pColorAttachmentFormats = formats.data();
     ri.depthAttachmentFormat = toVk(d.depth.format);
+    // The feedback carries an entry per stage: the spec allows 0 or the pipeline's stage count, and the cache-hit bit
+    // is optional. An NVIDIA L40S on driver 570.211.01 sets it only when the stage entries are supplied (the L4's 615
+    // sets it either way), so countCache read every warm pipeline as a miss there.
+    const uint32_t stageCount = fs ? 2u : 1u;  // the vertex stage, and the fragment stage when there is one
     VkPipelineCreationFeedback feedback{};
+    VkPipelineCreationFeedback stageFeedback[2]{};
     VkPipelineCreationFeedbackCreateInfo fi{VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO};
     fi.pPipelineCreationFeedback = &feedback;
+    fi.pipelineStageCreationFeedbackCount = stageCount;
+    fi.pPipelineStageCreationFeedbacks = stageFeedback;
     ri.pNext = &fi;
     VkGraphicsPipelineCreateInfo ci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
     ci.pNext = &ri;
-    ci.stageCount = fs ? 2 : 1;
+    ci.stageCount = stageCount;
     ci.pStages = stages;
     ci.pVertexInputState = &vi;
     ci.pInputAssemblyState = &ia;
@@ -2047,8 +2054,11 @@ ComputePipeline* VkDev::createComputePipeline(const ComputePipelineDesc& d) {
     p->layout = pipelineLayout(d.bindGroupLayouts, p->layouts);
     p->usedGroups = usedGroups(*e);
     VkPipelineCreationFeedback feedback{};
+    VkPipelineCreationFeedback stageFeedback{};  // one entry per stage, as createRenderPipeline gives
     VkPipelineCreationFeedbackCreateInfo fi{VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO};
     fi.pPipelineCreationFeedback = &feedback;
+    fi.pipelineStageCreationFeedbackCount = 1;
+    fi.pPipelineStageCreationFeedbacks = &stageFeedback;
     VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.pNext = &fi;
     ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, cs->module,

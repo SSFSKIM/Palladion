@@ -1470,6 +1470,15 @@ def SampledCurveEnd(builder):
 # local units. Evaluated on the CPU per frame into the snapshot's inline path with
 # its verbs kept; realized once when no output varies with time. Runtime inputs are
 # allowed: nothing of it is baked.
+# A point that is not finite in float32 is no error (a pole is a legitimate frame):
+# each segment touching it is left out and drawing resumes at the next finite point.
+# A closed subpath that lost a segment is drawn open: its Close stays a line back to
+# its first point, so the run after its last gap continues through it into the run
+# that starts there. (A fill closes each run as it closes any open subpath.)
+# Where a subpath's first point is itself not finite, its Close is among the segments
+# left out and every run stays open; after that Close the pen is at the same point, so
+# a segment drawn next without a MoveTo is left out too, and the subpath it begins
+# starts there.
 class ExprPath(object):
     __slots__ = ['_tab']
 
@@ -2098,7 +2107,9 @@ class LayoutItem(object):
     # Whether the item takes part in the layout. An item out of the flow has no slot:
     # it gets no LayoutBox at such a pose, so its last box stays in force (its first,
     # if none came before). Independent of Visible: a hidden item in the flow keeps
-    # its slot (C3 AD5).
+    # its slot (C3 AD5). A container that was never in its parent's flow has no box:
+    # it is placed by its authored transform alone, and its own items are laid out
+    # in it as in a root container.
     # LayoutItem
     def InFlow(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
@@ -2207,8 +2218,8 @@ class LayoutItem(object):
         return 0
 
     # The item's own border box, frame units; absent is its content's size. A Text
-    # wraps at its width. Refused on an item that is itself a container, which has
-    # its own.
+    # wraps at its width (LayoutBox: a Text that a width reaches). Refused on an item
+    # that is itself a container, which has its own.
     # LayoutItem
     def Width(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
@@ -2658,19 +2669,23 @@ class GridContainer(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
         return o == 0
 
+    # CSS align-items and justify-items. The default, Stretch, is CSS's `normal`: an
+    # item with no stated size on an axis (a nested container, a text a width
+    # reaches) fills its area there, and an item with a stated size keeps it and sits
+    # at the area's start. Start places every item at the start at its own size.
     # GridContainer
     def Align(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
-        return 0
+        return 3
 
     # GridContainer
     def JustifyItems(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
-        return 0
+        return 3
 
 def GridContainerStart(builder):
     builder.StartObject(17)
@@ -2730,10 +2745,10 @@ def GridContainerStartAreasVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
 def GridContainerAddAlign(builder, align):
-    builder.PrependUint8Slot(15, align, 0)
+    builder.PrependUint8Slot(15, align, 3)
 
 def GridContainerAddJustifyItems(builder, justifyItems):
-    builder.PrependUint8Slot(16, justifyItems, 0)
+    builder.PrependUint8Slot(16, justifyItems, 3)
 
 def GridContainerEnd(builder):
     return builder.EndObject()
@@ -4265,14 +4280,20 @@ def ProgressClipEnd(builder):
 
 
 # A pointwise map of the node's geometry over the clip (C3 AD8), on its Geometry
-# track: each control point becomes `map`'s two outputs, an expression of Param 0,
-# the clip's linear progress, and Params 1 and 2, the point's x and y captured at the
-# clip's start in the coordinates of the node's embedding (the scene's frame, or its
-# in-world plane), carried back through the node's transform into those coordinates
-# then. Captured reads are taken at the start; Time, runtime inputs and live reads
-# are the shutter step's. After the clip the geometry holds the map at progress 1.
-# `smooth_handles` recomputes handles by Manim's smoothing; otherwise every control
-# point maps as a point and the verbs are kept.
+# track: lines and quadratics are raised to cubics, then each anchor becomes `map`'s
+# two outputs, an expression of Param 0, the clip's linear progress, and Params 1 and
+# 2, the point's x and y captured at the clip's start in the coordinates of the node's
+# embedding (the scene's frame, or its in-world plane), carried back through the
+# node's transform into those coordinates then; each handle is carried as Manim's
+# apply_function carries it (a cubic's first handle with its start anchor, its second
+# with its end anchor: pulled to 0.01 of its distance from that anchor, mapped, and
+# pushed back by 100 from the mapped anchor). Subpaths and curve counts are kept.
+# Captured reads are taken at the start; Time, runtime inputs and live reads are the
+# shutter step's. After the clip the geometry holds the map at progress 1, with Time
+# at the clip's end and its live reads taken in the left limit of that instant (C3
+# AD7), as a Tween's end value is. `smooth_handles` then recomputes handles by Manim's
+# smoothing. Where the node's transform at the clip's start cannot be inverted, the
+# geometry is empty during the clip and after it.
 class WarpClip(object):
     __slots__ = ['_tab']
 
@@ -5703,10 +5724,54 @@ def TypesetResultEnd(builder):
 # a node has at most one box per frame. `origin`, `min`, `max` and `baseline` are in
 # the parent container's local coordinates, scene units, y up. `origin` is where
 # the node's local origin sits (a leaf's content origin, which `min` cannot give
-# when the leaf has padding); `min` and `max` are the border box at rest, before
-# the node's authored transform, so a rotated or scaled node's drawn extent is not
-# [min, max] (the dump and lint take bounds from the evaluated scene). Evaluation
-# reads `origin` and requires it.
+# when the leaf has padding). Evaluation reads `origin` and requires it.
+#
+# `min` and `max` are the border box of the node's extent under its measured linear
+# part, R * Rz(angle) * S in PropertyId's composition order. Each of Rotation, Angle
+# and Scale is taken at its base value where that value's binding time is Constant,
+# and as the identity otherwise. The extent is projected onto the container's plane
+# (its x and y), as Manim's `arrange` reads a 3D box. Translation is never measured:
+# a base translation offsets the node from its slot. The dump and lint take drawn
+# bounds from the evaluated scene.
+#
+# Where the layout gives an item another size than its extent's (the item states
+# `width` or `height`, grows or shrinks, or is stretched), `min` and `max` are the
+# border box the layout gave it. The extent sits at that box's top-left corner, as
+# CSS places the content of a start-aligned block, and overflows a box smaller than
+# it to the right and down. A nested container's box is its own border box.
+#
+# A Text or Equation whose measured linear part acts in the container's plane as a
+# positive uniform scale within the typesetting interface's range (2^-16 to 2^16) is
+# laid out at that scale with its first baseline. Under any other linear part (a turn,
+# a stretch or a mirror in that plane, a scale out of that range) it is placed by the
+# box of its transformed extent and has no baseline of its own. `baseline` is the first
+# baseline of a text laid out at its scale, and min.y, the bottom edge, for every other
+# leaf box. For a nested container it is the first baseline of the container's final
+# layout by CSS's rule: that of the item of its first line or row that aligns on
+# baselines, else of its first item in the flow's order, an item without a baseline
+# giving the bottom edge of its own box; a nested container with no item in the flow
+# reports min.y. Every baseline is in the coordinates of `min` and `max`. A box is
+# written where it differs from the node's previous one, also where only `baseline`
+# differs.
+#
+# A Text that a width reaches is set again at build, at the width the layout solves
+# for it, and that setting replaces its TypesetResult. A width reaches it through its
+# own `width`; its `grow`, `shrink` or `basis` in a row; the `width` or column tracks
+# of a container above it; or a container above it that a row sizes through that
+# container's own `grow`, `shrink` or `basis`. An Equation is never set again. A Text
+# laid out at its scale wraps at the width of its box in its own em. Its box is its
+# stated size, the area or line a stretch gives it, or its main size in a row (never
+# narrower than the smaller of its longest word and its stated `width`), else its
+# longest line; a word wider than its box overflows it to the right. Its lines are at
+# the box's top-left corner; `origin` is the left end of its first baseline. Its
+# result is the text set alone at that width, where the width is positive, up to
+# single-precision rounding of each length and outline coordinate; the two are not
+# bit-identical. At a width of 0 the text breaks at every opportunity. A Text under
+# any other linear part wraps only at its own stated `width`, along its own x axis
+# before its transform, and a `height` beside that width is refused. Its box is the
+# box of that setting's transformed extent, which `grow`, `shrink` and `basis` resize
+# without changing its lines. A text has one setting in a scene: a build whose key
+# poses would set it on different lines is refused.
 #
 # The box in force at a time is the node's box with the greatest `frame` at or
 # before the time's frame; before its first key pose the first applies, so

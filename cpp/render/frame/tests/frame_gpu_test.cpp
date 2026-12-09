@@ -887,10 +887,10 @@ TEST_P(FrameGpuTest, PoolsTooSmallEndInTheExactFrameOrAnError) {
 }
 
 // K6.e: a node allocation counter is 32 bits, and at any fragment count no node index is issued twice
-// and a pass that ran out of nodes says so. The frame asks each counter for more than 2^17 nodes
-// (abuf_px_cs: one counter; tile: each of its kTileStripes stripes, all asked for the same), and the
-// counters start 2^17 below 2^32 (Limits::test_counter_seed), as if 2^32 - 2^17 nodes had been asked
-// for already, so every allocation finds its pool exhausted:
+// and a pass that ran out of nodes says so. Each counter (abuf_px_cs: one; tile: each of its
+// kTileStripes stripes, all asked for the same) starts kMargin below 2^32 (Limits::test_counter_seed),
+// as if 2^32 - kMargin nodes had been asked for already, and the frame asks it for more than kMargin,
+// so every allocation finds its pool exhausted:
 //  * the first recording issues no node: each counter ends where it started (an allocation that took
 //    its increment and kept it would carry the counter past 2^32, where it issues node 0 and indices
 //    from 1 again), and its refusals are the frame's whole demand;
@@ -898,15 +898,25 @@ TEST_P(FrameGpuTest, PoolsTooSmallEndInTheExactFrameOrAnError) {
 //    (Limits::test_refused_seed), the count carries into its high word and the recording still says
 //    the pool ran out;
 //  * through the frame entry point the frame is recorded again and is exact.
-// A counter rises above its start only by the allocations in flight at once, which a GPU's resident
-// invocations bound far below the 2^17 of margin.
+// The test's precondition: a counter rises above its start by the allocations in flight at once, up to
+// the invocations the GPU holds resident, so the seed's headroom (kMargin) has to exceed those. A
+// device with more resident invocations than kMargin carries the counter past 2^32 by the rollback's
+// own in-flight increments, and the test fails there although the allocator is right. Production
+// never meets this: its headroom is 2^32 minus the capacity (at most 2^29 abuf nodes, 2^32 words over
+// 5 for a tile pool). Measured: on an NVIDIA L40S on driver 570.211.01 the threshold lies between
+// 2^17 and 2^18 (a 2^17 margin failed 3 times in 3, 2^18 passed 3 in 3).
+//  * abuf_px_cs: kMargin 2^20, under its counter's demand (about 2.1M nodes), so an allocator that
+//    keeps its increment still wraps here.
+//  * tile (Metal): kMargin 7/8 of a stripe's demand (200,704 of 229,376), which still leaves an
+//    allocator that keeps its increment to wrap.
 TEST_P(FrameGpuTest, ANodeCounterPastTwoToThe32IssuesNoNodeTwiceAndReportsTheOverflow) {
   namespace t1 = palladion::render::tier1;
   const bool tile = GetParam().variant == t1::kTile;
-  constexpr uint32_t W = 1024, H = 512, kMargin = 1u << 17;
+  constexpr uint32_t W = 1024, H = 512;
   // A tile stripe holds 1/64 of the pixels (16 x 16 screen tiles, W a multiple of 64 tiles: every
   // stripe the same share) and allocates every layer of a sample after its first: 8192 x 4 x 7.
   const uint32_t layers = tile ? 8 : 4, counters = tile ? 64 : 1;
+  const uint32_t kMargin = tile ? uint32_t(W) * H * 4 * (layers - 1) / counters / 8 * 7 : 1u << 20;
   kit::Scene s(W, H, 1);
   for (uint32_t i = 0; i < layers; ++i)
     s.draw(s.quad_mesh({0, 0, double(W), double(H)}, 5.0 + i), i + 1, S::RadiometricDomain::DisplayReferred, true,
@@ -938,8 +948,17 @@ TEST_P(FrameGpuTest, ANodeCounterPastTwoToThe32IssuesNoNodeTwiceAndReportsTheOve
   lim.test_counter_seed = 0u - kMargin;
   const t1::Usage seeded = first_recording(lim);
   EXPECT_TRUE(seeded.overflow) << "the recording that ran out of nodes did not say so";
-  EXPECT_EQ(seeded.issued, 0u) << "a counter past its capacity issued nodes (it moved from where it started)";
-  EXPECT_EQ(seeded.refused, demand) << "the refusals are not the frame's demand";
+  // Nodes issued and fewer refusals than the demand are what a counter that wrapped past 2^32 leaves:
+  // the allocator keeping its increment, or more allocations in flight at once than the seed's headroom
+  // (the precondition). They are evidence of a wrap, not proof of one.
+  const std::string wrapped = seeded.issued != 0 && seeded.refused < demand
+      ? "; this is consistent with the counter wrapping past 2^32. Either an allocation kept its increment, "
+        "or this device holds more than " + std::to_string(kMargin) + " allocations in flight at once, the "
+        "seed's headroom (the test's precondition, not the allocator's). kMargin has to stay below a "
+        "counter's demand, so a device that needs more headroom needs a larger frame here"
+      : "";
+  EXPECT_EQ(seeded.issued, 0u) << "a counter past its capacity issued nodes (it moved from where it started)" << wrapped;
+  EXPECT_EQ(seeded.refused, demand) << "the refusals are not the frame's demand" << wrapped;
 
   lim.test_refused_seed = uint32_t(0u - uint32_t(demand / counters));  // the refusals end each low word at 2^32
   const t1::Usage carried = first_recording(lim);
@@ -953,7 +972,7 @@ TEST_P(FrameGpuTest, ANodeCounterPastTwoToThe32IssuesNoNodeTwiceAndReportsTheOve
   ASSERT_EQ(base_stats.renders, 1u);
   o.limits.test_counter_seed = 0u - kMargin;
   fr::FrameStats stats;
-  expect_same(render(*dev_, b, o, &stats), base, "counters started 2^17 below 2^32");
+  expect_same(render(*dev_, b, o, &stats), base, "counters started kMargin below 2^32");
   EXPECT_GT(stats.renders, 1u) << "the frame that ran out of nodes was not recorded again";
 }
 

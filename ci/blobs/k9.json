@@ -1,0 +1,10 @@
+{
+  "format": "palladion.gate-blobs/1",
+  "blobs": [
+    {
+      "name": "narration-s4.wav",
+      "blob": "sha256:ab18e2ffcfa04134dbc7d56ff095403ae2bab2b58cccbb5a8e5583c2216e3a0c",
+      "size": 2712878
+    }
+  ]
+}
