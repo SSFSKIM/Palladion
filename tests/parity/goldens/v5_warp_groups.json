@@ -51,9 +51,14 @@
      true
     ],
     "during": [
-     true,
-     true,
-     true
+     [
+      0,
+      [
+       true,
+       true,
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "linear",
@@ -235,9 +240,14 @@
      true
     ],
     "during": [
-     true,
-     true,
-     true
+     [
+      0,
+      [
+       true,
+       true,
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "linear",
@@ -419,9 +429,14 @@
      true
     ],
     "during": [
-     true,
-     true,
-     true
+     [
+      0,
+      [
+       true,
+       true,
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "linear",
@@ -603,9 +618,14 @@
      true
     ],
     "during": [
-     true,
-     true,
-     true
+     [
+      0,
+      [
+       true,
+       true,
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "linear",

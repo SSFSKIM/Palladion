@@ -31,7 +31,12 @@
      true
     ],
     "during": [
-     true
+     [
+      0,
+      [
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "smooth",
@@ -109,7 +114,12 @@
      true
     ],
     "during": [
-     true
+     [
+      0,
+      [
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "smooth",
@@ -187,7 +197,12 @@
      true
     ],
     "during": [
-     true
+     [
+      0,
+      [
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "smooth",
@@ -265,7 +280,12 @@
      true
     ],
     "during": [
-     true
+     [
+      0,
+      [
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "smooth",

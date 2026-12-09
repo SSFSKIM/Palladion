@@ -33,6 +33,12 @@
    },
    "fps": 30,
    "frames": 15,
+   "groups": [
+    [
+     "TransformFromCopy",
+     1
+    ]
+   ],
    "lag_ratio": 0.0,
    "name": "TransformFromCopy: a square copied into a circle",
    "pairs": 1,
@@ -175,6 +181,12 @@
    },
    "fps": 30,
    "frames": 15,
+   "groups": [
+    [
+     "TransformFromCopy",
+     3
+    ]
+   ],
    "lag_ratio": 0.3,
    "name": "TransformFromCopy: two members copied into three, the first repeated, under a lag",
    "pairs": 3,
@@ -384,6 +396,12 @@
    },
    "fps": 30,
    "frames": 15,
+   "groups": [
+    [
+     "TransformFromCopy",
+     1
+    ]
+   ],
    "lag_ratio": 0.0,
    "name": "TransformFromCopy: along an arc",
    "pairs": 1,
@@ -498,6 +516,12 @@
    },
    "fps": 30,
    "frames": 15,
+   "groups": [
+    [
+     "ClockwiseTransform",
+     1
+    ]
+   ],
    "lag_ratio": 0.0,
    "name": "ClockwiseTransform: by its default arc",
    "pairs": 1,
@@ -618,6 +642,12 @@
    },
    "fps": 30,
    "frames": 15,
+   "groups": [
+    [
+     "CounterclockwiseTransform",
+     2
+    ]
+   ],
    "lag_ratio": 0.0,
    "name": "CounterclockwiseTransform: a family by its default arc",
    "pairs": 2,
