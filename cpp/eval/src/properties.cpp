@@ -65,6 +65,8 @@ const PropertyInfo* property_info(schema::PropertyId id) {
 
 std::span<const PropertyInfo> properties() { return kRows; }
 
+[[gnu::noinline]] Turn turn_of(double angle) { return {std::cos(angle), std::sin(angle)}; }
+
 std::array<double, 4> unit_quaternion(std::array<double, 4> q) {
   const double length = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
   if (!(length > 0) || !std::isfinite(length)) return {0, 0, 0, 1};
