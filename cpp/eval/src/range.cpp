@@ -34,7 +34,10 @@
 //   Two need no scene evaluator: a start from a constant base (its own double), and a
 //   read-free clip's end (no live reads, no captures): end_value_of restated in f64
 //   through the same programs' point kernels and tween_value, bit for bit the
-//   evaluator's (signed zeros included), else the memo.
+//   evaluator's (signed zeros included), else the memo. Both are outside the memo's
+//   bake gate by construction: neither reads anything, so on a node the deferred
+//   evaluator masks (an ancestor follows a Spring without its bake) they give the
+//   value the clip has once the bake exists, where clip_memo would refuse.
 // - Progress, clip-local seconds and time: one ulp outward at each end, then no
 //   further than their real values reach ([0, 1]; at or above 0).
 // - Runtime inputs: one in an expression is refused where that expression is used;
@@ -1103,7 +1106,9 @@ std::optional<std::vector<double>> RangeEvaluator::Impl::memo(Memo::Kind kind, s
   // it, a memo whose node reaches a Spring without its bake (its ancestors, its read
   // targets, a box read's subtree, transitively: the condition under which its value
   // is NaN); that refusal is forwarded as the one message. A memo it gives nothing for
-  // and refuses nothing is one no frame state needs: refused by name.
+  // and refuses nothing is one no frame state needs: refused by name. (A read-free end
+  // and a constant start never come here, so that gate does not apply to them: they
+  // depend on no bake.)
   const SceneEvaluator* e = evaluator(d);
   if (!e) return std::nullopt;
   ir::Diagnostics why;
