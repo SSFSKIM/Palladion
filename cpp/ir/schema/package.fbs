@@ -746,13 +746,14 @@ table TypesetResult {
 /// stated size, or the area or line a stretch gives it, else its longest line (a word
 /// longer than the width overflows to the right), with its lines at the box's top-left
 /// corner; `origin` is the left end of its first baseline. Its result is the text set
-/// alone at that width up to single-precision rounding of each length and outline
-/// coordinate; the two are not bit-identical. A Text under any other linear part
+/// alone at that width, where the width is positive, up to single-precision rounding
+/// of each length and outline coordinate; the two are not bit-identical. At a width
+/// of 0 the text breaks at every opportunity. A Text under any other linear part
 /// wraps only at its own stated `width`, along its own x axis before its transform,
 /// and a `height` beside that width is refused. Its box is the box of that setting's
-/// transformed extent, which `grow`, `shrink`, `basis` and a stretch resize without
-/// changing its lines. A text has one setting in a scene: a build whose key poses
-/// would set it on different lines is refused.
+/// transformed extent, which `grow`, `shrink` and `basis` resize without changing its
+/// lines. A text has one setting in a scene: a build whose key poses would set it on
+/// different lines is refused.
 ///
 /// The box in force at a time is the node's box with the greatest `frame` at or
 /// before the time's frame; before its first key pose the first applies, so
