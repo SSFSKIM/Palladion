@@ -127,6 +127,10 @@ Review (whole branch, `high`, base `fa2dbe3`).
   - a reported package must still be a file;
   - import and prune check the scene against the directory's name;
   - plan reads the bindings once.
+- **Round 3 (on `cbced03`, `medium`): four P2.**
+  - Fixed: the bindings snapshot skips unreadable entries; import and prune resolve the lock directory once; `ok` is false while a recovery waits to be retried.
+  - Dismissed: an entry already `locked` against a frame whose shown clip gained a newer take. The next build's render key differs, and the staleness check of `C6-D10` reports it.
+  - The review converged with this round.
 - **Logged to issue #2:**
   - the CLI's regenerate and accept have no frame source;
   - a plain SDK build, or an orphaned builder, writing into a run's `--out` is not excluded by the run's lock.

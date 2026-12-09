@@ -190,7 +190,7 @@ def bindings(lock_dir: str | os.PathLike[str]) -> dict[str, str]:
     for rid in lock.asset_ids():
         try:
             entry = lock.read_asset(rid)
-        except MaterializerError:
+        except (MaterializerError, OSError):  # left to the invocation that needs that entry
             continue
         if entry is not None:
             out[rid] = entry["blob"]
@@ -1174,7 +1174,7 @@ class Materializer:
         given = os.fspath(path)
         path = Path(os.path.expanduser(given))
         name = name or path.name.lower()
-        lock = LockDirectory(lock_dir)
+        lock = LockDirectory(os.path.realpath(lock_dir))  # the directory checked is the one written
         self._scope_existing(lock)  # before anything is pushed
         blob = self.store.put_file(path)
         push(self.store, self.remote, [blob])
@@ -1210,7 +1210,7 @@ class Materializer:
         return results
 
     def lock_prune(self, lock_dir: str | os.PathLike[str], asset: str) -> Path:
-        lock = LockDirectory(lock_dir)
+        lock = LockDirectory(os.path.realpath(lock_dir))  # the directory checked is the one written
         self._scope_existing(lock)
         p = lock.asset_path(asset)
         p.unlink()

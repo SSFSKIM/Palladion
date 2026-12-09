@@ -200,5 +200,5 @@ def run(
         if waiting:
             return log.stop("generation is not done", [o.asset for o in waiting], waiting)
     log.step("done", package=log.package)
-    log.ok = True
+    log.ok = not log.retry  # a recovery left to retry is not success, though the package is built
     return log
