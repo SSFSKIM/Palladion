@@ -468,6 +468,8 @@ class _Views:
                 d[k] = dict(d[k])
         v.__dict__.update(d)
         v.__dict__.update(_vs=self, _real=real, _ops=[], _paint={}, _values={}, _turned=False, _drawn_whole=set())
+        if self.builder is None:  # read-only (`.live`, `at_start`): whatever path would record an edit refuses
+            v.__dict__.update(_ops=_Refusing(v), _paint=_RefusingDict(v), _values=_RefusingDict(v))
         self.views[id(real)] = v
         members = _members_as_they_stand(real)
         v.__dict__.update(_submobjects=[self.view(m) for m in members], _members_seen=tuple(map(id, members)),
@@ -1234,6 +1236,11 @@ class _LiveView(_View):
 
     @property
     def z_index(self):
+        """`.live`'s: the handle's (its node's base). `at_start`'s: the node's, captured
+        when the animation starts, as every read of it is."""
+        node = self._real.node
+        if self._vs.captured and node is not None:
+            return node.read("z_index", 0, captured=True)
         return self._real.z_index
 
     @z_index.setter
@@ -1242,6 +1249,11 @@ class _LiveView(_View):
 
     @property
     def visible(self):
+        """`.live`'s: what was authored. `at_start`'s: whether the node is drawn when the
+        animation starts (its evaluated `visible`, captured), a boolean expression."""
+        node = self._real.node
+        if self._vs.captured and node is not None:
+            return node.read("visible", 0, captured=True) > 0.5
         return self._real.visible
 
     @visible.setter
@@ -1250,6 +1262,31 @@ class _LiveView(_View):
 
     def __repr__(self) -> str:
         return f"at_start({self._real!r})" if self._vs.captured else f"{self._real!r}.live"
+
+
+class _Refusing(list):
+    """A read-only view's record of edits: any write refuses, naming the view
+    (`_LiveView._refuse`), whichever method reached it."""
+
+    def __init__(self, view):
+        super().__init__()
+        self._view = view
+
+    def _no(self, *_args, **_kwargs):
+        self._view._refuse()
+
+    append = extend = insert = __setitem__ = __delitem__ = __iadd__ = pop = remove = clear = _no
+
+
+class _RefusingDict(dict):
+    def __init__(self, view):
+        super().__init__()
+        self._view = view
+
+    def _no(self, *_args, **_kwargs):
+        self._view._refuse()
+
+    __setitem__ = __delitem__ = setdefault = update = pop = popitem = clear = _no
 
 
 def _drawn_below(node, top) -> bool:

@@ -55,3 +55,24 @@ def test_at_start_reads_are_captured_and_its_edits_refused() -> None:
     assert all(r.captured for r in _reads([at_start(t).get_value()]))
     with pytest.raises(TypeError, match="at_start"):
         at_start(t).set_value(3)
+
+
+def test_at_start_reads_visible_and_z_index_captured() -> None:
+    s = square()
+    s.z_index = 2
+    vis, z = at_start(s).visible, at_start(s).z_index
+    for e in (vis, z):
+        reads = _reads([e])
+        assert reads and all(r.captured for r in reads)
+
+
+@pytest.mark.parametrize("edit", [
+    lambda v: v.fade_to("#FF0000", 0.5), lambda v: v.scale(2), lambda v: v.stretch(2, 0), lambda v: v.flip(),
+    lambda v: v.set_fill("#FF0000"), lambda v: v.set_stroke(width=8), lambda v: v.set_color("#FF0000"),
+    lambda v: v.set_opacity(0.5), lambda v: v.move_to([1, 0, 0]), lambda v: v.rotate(1.0)],
+    ids=["fade_to", "scale", "stretch", "flip", "set_fill", "set_stroke", "set_color", "set_opacity", "move_to",
+         "rotate"])
+@pytest.mark.parametrize("view", [at_start, lambda h: h.live], ids=["at_start", "live"])
+def test_every_edit_of_a_read_only_view_is_refused(view, edit) -> None:
+    with pytest.raises(TypeError, match="read of the engine's state"):
+        edit(view(square()))
