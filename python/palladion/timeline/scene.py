@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import weakref
 from fractions import Fraction
 from pathlib import Path
 
@@ -31,6 +32,17 @@ from palladion.theme.colors import color
 from palladion.theme.default import current_theme
 
 from .animation import Item
+
+
+# The scenes this process made, for the exit hook `import palladion` installs: weak references,
+# so a dropped scene leaves; appended as `__init__`'s last statement, so a scene whose
+# construction raised is not here.
+_made: list = []
+
+
+def scenes() -> list:
+    """The live scenes this process made, in the order they were made (not exported)."""
+    return [s for s in (r() for r in _made) if s is not None]
 
 
 class Scene:
@@ -71,6 +83,7 @@ class Scene:
         # The materializer is imported only by a scene that narrates, so core-only callers
         # of `palladion` need nothing beyond `python/` on their path.
         self._blob_store = None
+        _made.append(weakref.ref(self, _made.remove))
 
     @property
     def lock_dir(self):

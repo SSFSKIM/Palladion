@@ -19,7 +19,9 @@
 //   unordered); also when such a pair leaves the value held after them ambiguous:
 //   when a frame shows their hold, which a later writer that holds its end (a
 //   step after them, or a clip spanning their instant) prevents; a released clip
-//   spanning it only defers it to its end. No
+//   spanning it only defers it to its end. Zero-length writers at one instant that
+//   write the same value (equal steps, eval/src/equal_steps.h) are one write, not a
+//   pair: the predecessor is the first of them in the track's clip order. No
 //   writer before the clip: the property's base value (predecessor -1).
 // - Captures (captures.h): clips that need one another's captures or ends at one
 //   instant are EXPR_READ_CYCLE.
