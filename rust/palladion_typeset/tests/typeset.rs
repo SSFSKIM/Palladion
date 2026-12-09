@@ -2041,3 +2041,139 @@ fn s2_layout_dump() {
     }
     std::fs::write(path, out).unwrap();
 }
+
+/// A leaf's box and the content set in it: (box width, box height, content width,
+/// content height plus depth).
+fn fit(b: &LayoutBox) -> (f32, f32, f32, f32) {
+    let c = b.content.as_ref().expect("a leaf's content");
+    (b.width, b.height, c.width, c.height + c.depth)
+}
+
+#[test]
+fn a_text_leaf_wider_than_its_wrap_reports_the_setting_its_box_gets() {
+    // a column 2 em wide, items at the start: the text's first word overflows 2 em, so
+    // its box is that word's width, and it is set at that width; the square below starts
+    // where the text's content ends (its size was the 2-em breaks' height with the
+    // overflowing width)
+    for scale in [None, Some(0.5)] {
+        let b = layout(vec![
+            LayoutNode { parent: None, style: "display: flex; flex-direction: column; align-items: flex-start; width: 2em", ..Default::default() },
+            LayoutNode { parent: Some(0), style: "", leaf: Some(text("abcdefghijklmno a b c d e f g")), scale, ..Default::default() },
+            LayoutNode { parent: Some(0), style: "width: 1em; height: 1em", ..Default::default() },
+        ]);
+        let (bw, bh, cw, chd) = fit(&b[1]);
+        assert!(bw > 2.0, "{scale:?}: the first word overflows the column: {bw}");
+        assert_eq!(bh, chd, "{scale:?}: the box is as tall as its content");
+        assert!((bw - cw).abs() < 1e-4, "{scale:?}: the content is as wide as its box: {bw} {cw}");
+        assert_eq!(b[2].top, b[1].top + b[1].height, "{scale:?}");
+        // the overflowing word and the rest of the text: the rest fits beside or below it,
+        // in fewer lines than the 2-em breaks gave
+        let one_line = layout(vec![LayoutNode { parent: None, style: "", leaf: Some(text("abcdefghijklmno")), scale, ..Default::default() }]);
+        assert!(bh < 4.0 * one_line[0].height, "{scale:?}: {bh} against a line of {}", one_line[0].height);
+    }
+    // the same in a grid whose items sit at the start of a 2-em column
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: grid; grid-template-columns: 2em; justify-items: start", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "", leaf: Some(text("abcdefghijklmno a b c d e f g")), ..Default::default() },
+        LayoutNode { parent: Some(0), style: "width: 1em; height: 1em", ..Default::default() },
+    ]);
+    let (bw, bh, cw, chd) = fit(&b[1]);
+    assert!(bw > 2.0 && (bw - cw).abs() < 1e-4 && bh == chd, "grid: {:?}", fit(&b[1]));
+    assert_eq!(b[2].top, b[1].top + b[1].height);
+    // a ratio with no height to carry across does not give the width; an explicit
+    // `stretch` does
+    for (style, given) in [("aspect-ratio: 100", false), ("width: stretch", true)] {
+        let b = layout(vec![
+            LayoutNode { parent: None, style: "display: flex; flex-direction: column; align-items: flex-start; width: 2em", ..Default::default() },
+            LayoutNode { parent: Some(0), style, leaf: Some(text("abcdefghijklmno a b c d e f g")), ..Default::default() },
+            LayoutNode { parent: Some(0), style: "width: 1em; height: 1em", ..Default::default() },
+        ]);
+        let (bw, bh, _, chd) = fit(&b[1]);
+        assert_eq!(bw == 2.0, given, "{style}: {bw}");
+        assert_eq!(bh, chd, "{style}");
+        assert_eq!(b[2].top, b[1].top + b[1].height, "{style}");
+    }
+    // a setting that passes its wrap by less than the slack keeps the wrap's width, so the
+    // final setting is that one (a no-break space can shrink to fit the wrap)
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; flex-direction: column; align-items: flex-start; width: 4.61685em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "", leaf: Some(text("word\u{00a0}word word word")), ..Default::default() },
+    ]);
+    let (_, bh, _, chd) = fit(&b[1]);
+    assert_eq!(bh, chd, "{:?}", fit(&b[1]));
+    // the box's width given: stretched to the column, or stated; the text is set at that
+    // width and overflows it, as before
+    for style in ["", "width: 2em"] {
+        let root = if style.is_empty() { "display: flex; flex-direction: column; width: 2em" } else { "display: flex; flex-direction: column; align-items: flex-start; width: 2em" };
+        let b = layout(vec![
+            LayoutNode { parent: None, style: root, ..Default::default() },
+            LayoutNode { parent: Some(0), style, leaf: Some(text("abcdefghijklmno a b c d e f g")), ..Default::default() },
+            LayoutNode { parent: Some(0), style: "width: 1em; height: 1em", ..Default::default() },
+        ]);
+        let (bw, bh, cw, chd) = fit(&b[1]);
+        assert_eq!(bw, 2.0, "{style:?}");
+        assert!(cw > 2.0, "{style:?}: the word overflows its box: {cw}");
+        assert_eq!(bh, chd, "{style:?}");
+        assert_eq!(b[2].top, b[1].top + b[1].height, "{style:?}");
+    }
+}
+
+/// A text request set alone, at a wrap width or unwrapped.
+fn alone(t: &str, wrap: Option<f32>) -> Content {
+    match typeset_batch(&[Request::Text(TextRequest { text: t, wrap, ..Default::default() })]).results.into_iter().next().unwrap() {
+        Ok(Output::Content(c)) => c,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_text_set_at_its_own_width_keeps_its_lines() {
+    // one line, set again at the width its unwrapped setting reports (an f32, which can
+    // round below the line): still one line
+    // the last string is over 4,900 em wide, past where 1e-4 em covers an f32 width's
+    // rounding: the slack there is 2e-7 of the width
+    let long = vec!["word"; 2003].join(" ");
+    for t in ["word word word word word", "abcdefghijklmno a b c d e f g", "ab cd ef gh ij kl mn op", "a b c d", long.as_str()] {
+        let free = alone(t, None);
+        let again = alone(t, Some(free.width));
+        assert_eq!((again.height, again.depth), (free.height, free.depth), "{t:?}");
+    }
+}
+
+#[test]
+fn a_wrapped_text_set_at_its_longest_line_keeps_its_lines() {
+    // several lines, set again at their longest line's width: the same lines
+    let t = "word word word word word word word word";
+    let wrapped = alone(t, Some(13.0));
+    assert!(wrapped.depth > 0.5, "it wraps: {wrapped:?}");
+    let again = alone(t, Some(wrapped.width));
+    assert_eq!((again.width, again.height, again.depth), (wrapped.width, wrapped.height, wrapped.depth));
+}
+
+#[test]
+fn a_fit_content_text_leaf_holds_its_content_at_any_scale() {
+    // one line and several lines, each in a column whose items sit at its start, set at
+    // the leaf's own em and magnified: the box is as tall as the content the final pass
+    // sets, and the item below starts where it ends
+    let para = "the rate at which a sum of two odd but real terms can grow or end";
+    for (t, column) in [("word word word word word", "display: flex; flex-direction: column; align-items: flex-start"), (para, "display: flex; flex-direction: column; align-items: flex-start; width: 6.5em")] {
+        for scale in [None, Some(0.7f32), Some(1.3)] {
+            let b = layout(vec![
+                LayoutNode { parent: None, style: column, ..Default::default() },
+                LayoutNode { parent: Some(0), style: "", leaf: Some(text(t)), scale, ..Default::default() },
+                LayoutNode { parent: Some(0), style: "width: 1em; height: 1em", ..Default::default() },
+            ]);
+            let (_, bh, _, chd) = fit(&b[1]);
+            assert!((bh - chd).abs() <= 1e-5 * chd.max(1.0), "{t:?} at {scale:?}: {:?}", fit(&b[1]));
+            assert_eq!(b[2].top, b[1].top + b[1].height, "{t:?} at {scale:?}");
+        }
+    }
+    // a grid with one `1fr` track and no width: the track takes the text's one-line width,
+    // and the text stays on one line in it
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: grid; grid-template-columns: 1fr", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "", leaf: Some(text("word word word word word")), ..Default::default() },
+    ]);
+    let one = alone("word word word word word", None);
+    assert_eq!(fit(&b[1]), (one.width, one.height + one.depth, one.width, one.height + one.depth));
+}

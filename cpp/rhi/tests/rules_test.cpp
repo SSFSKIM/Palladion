@@ -3,7 +3,10 @@
 #include "../src/common.h"
 
 #include <gtest/gtest.h>
+#include <unistd.h>
 
+#include <csignal>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <vector>
@@ -460,6 +463,59 @@ TEST(TimestampHistory, KeepsTheLastSubmissionsThatWroteAny) {
     uint64_t three[3];
     EXPECT_FALSE(h.read(12, three));  // only two were written
     EXPECT_TRUE(h.read(9999, {}));    // reading none always succeeds
+}
+
+// The watchdogs' stall clock: a long gap between observations keeps the stall already observed and adds none of
+// itself, so a stuck serial observed in bursts still reaches the bound.
+TEST(StallClock, AGapBetweenObservationsIsDiscountedNotAReset) {
+    using namespace std::chrono_literals;
+    StallClock c;
+    const StallClock::Clock::time_point t0{};
+    EXPECT_FALSE(c.observe(7, true, t0, 20s));
+    // An observer that polls for 7 s, then is away 3 s (a long callback), again and again, while nothing moves.
+    StallClock::Clock::time_point t = t0;
+    bool aborted = false;
+    for (int round = 0; round < 10 && !aborted; ++round) {
+        for (int i = 0; i < 7 && !aborted; ++i) aborted = c.observe(7, true, t += 1s, 20s);
+        if (!aborted) aborted = c.observe(7, true, t += 3s, 20s);
+    }
+    EXPECT_TRUE(aborted) << "the stall observed between gaps was discarded";
+    EXPECT_EQ(t - t0, 26s) << "the 3 s gaps counted toward the stall (7 s observed in each 10 s; 20 s at 26 s)";
+    // Progress resets it.
+    EXPECT_FALSE(c.observe(8, true, t += 1s, 20s));
+    EXPECT_EQ(c.stalled(), StallClock::Clock::duration{});
+}
+
+// It accrues only while work is outstanding, and restarts at the transition from idle to outstanding: idle seen at 0,
+// work first seen at 1.5 s, nothing moving, aborts at 21.5 s (20 s of observed work), not at 20 s.
+TEST(StallClock, ItStartsWhenWorkBecomesOutstanding) {
+    using namespace std::chrono_literals;
+    StallClock c;
+    StallClock::Clock::time_point t{};
+    EXPECT_FALSE(c.observe(3, false, t, 20s));
+    EXPECT_FALSE(c.observe(3, true, t += 1500ms, 20s));  // the transition: the clock starts here
+    bool aborted = false;
+    while (!aborted) aborted = c.observe(3, true, t += 250ms, 20s);
+    EXPECT_EQ(t, StallClock::Clock::time_point{} + 21500ms);
+    // Idle again holds it at zero, whatever passes.
+    EXPECT_FALSE(c.observe(3, false, t += 60s, 20s));
+    EXPECT_EQ(c.stalled(), StallClock::Clock::duration{});
+}
+
+// The stall abort ends in abort() whatever stderr is: here a pipe whose reader has gone, where the diagnostic's write
+// raises SIGPIPE (its default action ends the process first). In a child process (gtest's death test).
+TEST(StallAbort, AbortsWhenStderrIsAPipeWithNoReader) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(
+        {
+            int fds[2];
+            if (pipe(fds) != 0) std::_Exit(3);
+            close(fds[0]);
+            dup2(fds[1], STDERR_FILENO);
+            std::signal(SIGPIPE, SIG_DFL);
+            stallAbort("[rhi] stalled: %d\n", 1);
+        },
+        testing::KilledBySignal(SIGABRT), "");
 }
 
 }  // namespace
