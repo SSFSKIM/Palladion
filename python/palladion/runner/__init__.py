@@ -401,7 +401,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     store = getattr(scene, "_blob_store", None)
     blob_root = flags.blob_root if flags.blob_root is not None else (store.root if store is not None else None)
     runner = Runner(out=out, stem=stem, project=_project_root(script_path.parent), blob_root=blob_root,
-                    needs_blobs=bool(getattr(core, "_blobs", None)))
+                    needs_blobs=bool(core.blobs))
     runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size)})
     status = EXIT_OK
     from palladion.mobject.typeset import measure_provider, set_measure_provider
