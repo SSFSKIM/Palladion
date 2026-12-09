@@ -453,6 +453,16 @@ def test_put_start_and_end_on_to_an_end_that_meets_the_start_collapses_without_n
     assert np.all(np.isfinite(got)) and np.allclose(got, 0.0)
 
 
+def test_put_start_and_end_on_from_a_path_whose_ends_meet_at_a_value_stays_finite() -> None:
+    # The path's own vector is (R - 1, 0): 0 at R = 1, where Manim returns early.
+    p = VMobject(expression_points=True).set_points_as_corners([ORIGIN, (R - 1.0, 0, 0)])
+    p.put_start_and_end_on(ORIGIN, RIGHT)
+    got = at(p.points, radius(1.0))
+    assert np.all(np.isfinite(got))
+    ref = VMobject().set_points_as_corners([ORIGIN, (1.0, 0, 0)]).put_start_and_end_on(ORIGIN, RIGHT)
+    assert np.allclose(at(p.points, radius(2.0)), ref.points)
+
+
 def test_next_to_takes_an_expression_buff() -> None:
     a = VMobject().set_points_as_corners([ORIGIN, RIGHT, UR])
     b = VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, UR]).next_to(a, RIGHT, buff=R)
