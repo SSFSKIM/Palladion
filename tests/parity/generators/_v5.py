@@ -73,7 +73,7 @@ def style_of(m) -> list:
 def record(name: str, steps: list, play: str, watch: list, frames: int, *, add=(), extra=None) -> dict:
     """Runs one case (the module's docstring) and returns its golden."""
     objs = run_program(steps, Namespace(**(extra or {})), manim.ManimColor, lambda step, v: None)
-    anim = objs[play]
+    anim = manim.animation.animation.prepare_animation(objs[play])  # a `.animate` chain is built, as `play` builds it
     scene = manim.Scene()
     for n in add:
         scene.add(objs[n])
