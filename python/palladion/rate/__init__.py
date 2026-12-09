@@ -180,7 +180,7 @@ def wiggle(t, wiggles: float = 2):
 
 def squish_rate_func(func, a: float = 0.4, b: float = 0.6):
     def result(t, *args, **kwargs):
-        if a == b:
+        if a is b or (not _is(a) and not _is(b) and a == b):
             return a
         new_t = _if(t < a, lambda: 0.0, lambda: _if(t > b, lambda: 1.0, lambda: (t - a) / (b - a)))
         return func(new_t, *args, **kwargs)

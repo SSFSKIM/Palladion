@@ -20,6 +20,8 @@ from functools import reduce
 
 import numpy as np
 
+from palladion.expr import Expr
+
 OUT = np.array((0.0, 0.0, 1.0))
 DOWN = np.array((0.0, -1.0, 0.0))
 
@@ -145,11 +147,11 @@ def bezier(points):
 
 
 def partial_bezier_points(points, a: float, b: float) -> np.ndarray:
-    if a == 1:
+    if not isinstance(a, Expr) and a == 1:
         arr = np.array(points)
         arr[:] = arr[-1]
         return arr
-    if b == 0:
+    if not isinstance(b, Expr) and b == 0:
         arr = np.array(points)
         arr[:] = arr[0]
         return arr

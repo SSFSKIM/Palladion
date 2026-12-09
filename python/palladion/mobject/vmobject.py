@@ -81,8 +81,9 @@ _NONE3 = (None, None, None)
 
 
 def _identity(node) -> bool:
-    return tuple(node.base("rotation")) == (0.0, 0.0, 0.0, 1.0) and node.base("angle") == 0 \
-        and tuple(node.base("scale")) == (1, 1, 1)
+    return all(not is_expr(a) and a == b
+               for a, b in zip((*node.base("rotation"), node.base("angle"), *node.base("scale")),
+                               (0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0), strict=True))
 
 
 def _equal_2d(p0: np.ndarray, p1: np.ndarray, atol: float) -> np.ndarray:
@@ -368,7 +369,7 @@ class VMobject(VectorFamily, Mobject):
 
         _guard_edit(self)
         T = tuple(T)
-        if T != _NONE3 or tuple(self.node.translation) != (0.0, 0.0, 0.0):
+        if T != _NONE3 or any(is_expr(c) or c != 0.0 for c in self.node.translation):
             self.node.translation = tuple(0.0 if c is None else c for c in T)
 
     @property
@@ -837,7 +838,7 @@ class VMobject(VectorFamily, Mobject):
         from .handle import _guard_edit
 
         _guard_edit(self)  # refused before any alias is written
-        if vectorized_mobject._T != self._T:
+        if any(a is not b if is_expr(a) or is_expr(b) else a != b for a, b in zip(vectorized_mobject._T, self._T, strict=True)):
             raise TypeError("append_vectorized_mobject: the two paths are placed by different expressions")
         if owner_of(self) is None and owner_of(vectorized_mobject) is None:
             new = vectorized_mobject._points

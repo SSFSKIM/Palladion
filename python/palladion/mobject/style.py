@@ -186,7 +186,7 @@ class StyleMixin:
 
     def set_stroke(self, color=None, width=None, opacity=None, background: bool = False, family: bool = True):
         _guard_family(self, family)
-        if background and width is not None and width != 0:
+        if background and width is not None and (is_expr(width) or width != 0):
             _pending("a background stroke", "C2's stroke layers")
         if family:
             for s in self._submobjects:
