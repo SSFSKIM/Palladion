@@ -242,9 +242,10 @@ def test_the_registry_the_hook_reads_holds_the_live_scenes(module):
     del s
     gc.collect()
     assert dropped() is None and len(module.scenes()) == before
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as raised:
         module.Scene(fps=0)
-    assert len(module.scenes()) == before
+    # Checked while the traceback still holds the half-made scene, as when the hook runs.
+    assert raised.value.__traceback__ is not None and len(module.scenes()) == before
 
 
 def test_pythoninspect_set_by_the_script_without_a_prompt_changes_nothing(tmp_path):
