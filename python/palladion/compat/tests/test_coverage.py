@@ -302,8 +302,7 @@ def _op(row):
 # built one passes the gate only once it leaves this list).
 DEFERRED = {("Mobject", "set_sheen"): "C2", ("Mobject", "set_cap_style"): "V1",
             # `.animate` refuses these, naming V5's animation (owners.ROW_CHILD)
-            ("animate", "apply_function"): "V5", ("animate", "apply_complex_function"): "V5",
-            ("animate", "put_start_and_end_on"): "V5", ("animate", "set_angle"): "V5"}
+            ("animate", "apply_function"): "V5", ("animate", "apply_complex_function"): "V5"}
 
 
 def _param(r):

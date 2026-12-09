@@ -337,6 +337,48 @@ def test_a_member_stretch_with_an_owner_turned_by_a_clip_is_refused() -> None:
         s.to_wire()
 
 
+@pytest.mark.parametrize("move", [lambda a: a.animate.shift(C.RIGHT), lambda a: a.animate.scale(2.0)])
+def test_a_members_edit_under_an_owner_a_clip_collapsed_is_refused_naming_the_clip(move) -> None:
+    # Manim moves the member's points wherever its owner left them; through an owner's map
+    # of scale 0 the move has no measure in the member's coordinates (it would come out 0)
+    a = square()
+    box = Box(a)
+    s = _scene(box)
+    collapse = box.animate.scale(0.0)
+    collapse.key = "collapse"
+    s.timeline = TL.Sequential(collapse, move(a))
+    with pytest.raises(NotImplementedError, match=r"collapsed.*AnimationBuilder 'collapse'"):
+        s.to_wire()
+
+
+def test_a_members_edit_before_its_owner_is_collapsed_compiles_and_a_later_scale_keeps_it_collapsed() -> None:
+    a = square()
+    box = Box(a)
+    s = _scene(box)
+    s.timeline = TL.Sequential(a.animate.shift(C.RIGHT), box.animate.scale(0.0))
+    s.to_wire()
+    a = square()
+    box = Box(a)
+    s = _scene(box)
+    s.timeline = TL.Sequential(box.animate(key="collapse").scale(0.0), box.animate(key="halve").scale(0.5),
+                               a.animate.shift(C.RIGHT))
+    with pytest.raises(NotImplementedError, match="by AnimationBuilder 'collapse'"):  # 0 times 0.5 is still 0
+        s.to_wire()
+
+
+def test_the_collapse_is_named_in_the_timelines_order_not_the_order_clips_were_written() -> None:
+    # a Succession's member under a rate other than linear is written after the leaves: the
+    # order of writing is not the order of the timeline
+    a = square()
+    box = Box(a)
+    s = _scene(box)
+    double = TL.Succession(box.animate(key="double").scale(2.0), rate_func=lambda p: p * p)
+    s.timeline = TL.Sequential(double, box.animate(key="collapse").scale(0.0), box.animate(key="halve").scale(0.5),
+                               a.animate.shift(C.RIGHT))
+    with pytest.raises(NotImplementedError, match="by AnimationBuilder 'collapse'"):
+        s.to_wire()
+
+
 def test_a_layout_items_scale_stays_refused() -> None:
     a = square()
     row = LayoutStub(a)

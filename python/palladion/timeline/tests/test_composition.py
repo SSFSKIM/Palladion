@@ -12,6 +12,7 @@ from palladion.core import Path as CorePath
 from palladion.core import Tracker
 from palladion.ir import schema_fb as fb
 from palladion.rate import linear
+from palladion.theme import constants as C
 from palladion.timeline.animation import Animation, Change
 
 from .test_animate import Played
@@ -253,6 +254,16 @@ class BringToBack(Animation):
         return [(m, "back") for m in self.mobjects]
 
 
+class BringToFront(Animation):
+    """A placement at the top, as Manim's `Scene.bring_to_front`."""
+
+    def __init__(self, *mobjects, **kw):
+        super().__init__(*mobjects, run_time=0, **kw)
+
+    def places(self):
+        return [(m, "front") for m in self.mobjects]
+
+
 def painted(color):
     from .test_animate import square
 
@@ -284,11 +295,80 @@ def test_a_node_placed_again_writes_its_new_rank_at_that_instant() -> None:
     x, y = subject("x"), subject("y")
     s = TL.Scene(fps=30)
     s.add(x, y)
-    s.timeline = TL.Sequential(TL.Wait(1), Show(x))
+    s.timeline = TL.Sequential(TL.Wait(1), Hide(x), Show(x))
     model = Model(s.to_wire())
     (x0, xs), (y0, ys) = z_writes(model, "x"), z_writes(model, "y")
     assert x0 < y0 and ys == [] and len(xs) == 1 and xs[0] > y0
     assert x.z_index == 0  # the handle reads back what its author wrote
+
+
+def test_introducing_what_is_on_screen_keeps_its_paint_place() -> None:
+    """Manim's `_setup_scene` adds an introducer's mobject only when it is not in the scene,
+    so an introduction of what is on screen moves nothing; one of what is off screen
+    (never added, or removed before it) places it at the top."""
+    from palladion.animation import FadeIn
+    from palladion.geometry import Square
+
+    a, b = Square(side_length=2, key="a"), Square(side_length=2, key="b").shift([0.5, 0.5, 0])
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(TL.Wait(1 / 30), FadeIn(a), TL.Wait(1 / 30))
+    model = Model(s.to_wire())
+    assert root_order(s) == ["a", "b"]
+    assert z_writes(model, "a") == (0.0, []) and z_writes(model, "b") == (0.0, [])  # a below b at every frame
+    x, y, z = subject("x"), subject("y"), subject("z")
+    s = TL.Scene(fps=30)
+    s.add(x, y)
+    s.timeline = TL.Sequential(TL.Wait(1), Show(z), Show(x), Show(z), TL.Wait(1))
+    model = Model(s.to_wire())
+    assert root_order(s) == ["x", "y", "z"] and all(z_writes(model, k)[1] == [] for k in "xyz")
+
+
+def test_a_members_introduction_is_ordered_before_its_groups_cleanup() -> None:
+    """A Succession's removal sits on its end, which no member's start can follow: x, on
+    screen from the start, is introduced by the first member and keeps its place."""
+    x, y = subject("x"), subject("y")
+    s = TL.Scene(fps=30)
+    s.add(x, y)
+    s.timeline = TL.Succession(Show(x), Hide(x))
+    model = Model(s.to_wire())
+    assert root_order(s) == ["x", "y"] and z_writes(model, "x") == (0.0, []) and z_writes(model, "y") == (0.0, [])
+
+
+def test_introductions_at_one_instant_are_taken_in_authored_order() -> None:
+    """Manim's `begin` of a group's members runs in their order: the third finds x on screen."""
+    x, y = subject("x"), subject("y")
+    s = TL.Scene(fps=30)
+    s.timeline = TL.AnimationGroup(Show(x), Show(y), Show(x))
+    model = Model(s.to_wire())
+    assert root_order(s) == ["x", "y"] and z_writes(model, "x") == (0.0, []) and z_writes(model, "y") == (0.0, [])
+
+
+def test_repeated_introductions_in_a_sequence_cost_work_linear_in_their_number(monkeypatch) -> None:
+    from palladion.timeline import compile as C
+
+    calls = [0]
+    before = C.Compiler._before
+
+    def counted(self, a, b):
+        calls[0] += 1
+        return before(self, a, b)
+
+    monkeypatch.setattr(C.Compiler, "_before", counted)
+
+    def work(n: int, branch: bool) -> int:
+        x, y = subject("x"), subject("y")
+        s = TL.Scene(fps=30)
+        s.add(x, y)
+        run = TL.Sequential(*[(Hide if k % 2 == 0 else Show)(x, run_time=1 / 30) for k in range(n)])
+        s.timeline = TL.Parallel(Show(x).at(3.0), run) if branch else run  # an unordered branch beside the run
+        calls[0] = 0
+        s.to_wire()
+        return calls[0]
+
+    for branch in (False, True):
+        small, large = work(100, branch), work(400, branch)
+        assert large <= 5 * small  # linear: 4x the events, about 4x the questions (cubic is 64x)
 
 
 def test_a_scene_placed_once_writes_no_ranks() -> None:
@@ -307,7 +387,7 @@ def test_placing_again_a_node_whose_z_index_is_an_expression_is_refused() -> Non
     x.node.z_index = t.value
     s = TL.Scene(fps=30)
     s.add(x, y)
-    s.timeline = TL.Sequential(TL.Wait(1), Show(y))
+    s.timeline = TL.Sequential(TL.Wait(1), Hide(y), Show(y))
     with pytest.raises(NotImplementedError, match="z_index"):
         s.to_wire()
 
@@ -320,10 +400,10 @@ def test_the_engine_paints_in_the_order_of_latest_placement(pld_ir, case) -> Non
 
     r, g, b = painted(RED), painted(GREEN), painted(BLUE)
     s = TL.Scene(fps=30)
-    if case == "again":  # adding what is on screen moves it to the top
+    if case == "again":  # introducing what is on screen keeps its place (Manim's `_setup_scene`)
         s.add(r, g)
         s.timeline = TL.Sequential(TL.Wait(1), Show(r), TL.Wait(1))
-        want = {15: "rg", 29: "rg", 30: "gr", 45: "gr"}
+        want = {15: "rg", 29: "rg", 30: "rg", 45: "rg"}
     elif case == "after removal":
         s.add(r, g)
         s.timeline = TL.Sequential(TL.Wait(1), Hide(r), Show(r), TL.Wait(1))
@@ -331,23 +411,23 @@ def test_the_engine_paints_in_the_order_of_latest_placement(pld_ir, case) -> Non
     elif case == "z_index":  # z_index sorts first, whatever the placements
         b.set_z_index(-1)
         s.add(r, g, b)
-        s.timeline = TL.Sequential(TL.Wait(1), Show(r), Show(b), TL.Wait(1))
-        want = {15: "brg", 45: "bgr", 75: "bgr"}
+        s.timeline = TL.Sequential(TL.Wait(1), Hide(r), Show(r), Hide(b), Show(b), TL.Wait(1))
+        want = {15: "brg", 75: "bgr", 135: "bgr"}
     elif case == "to back":
         s.add(r, g, b)
         s.timeline = TL.Sequential(TL.Wait(1), BringToBack(b), TL.Wait(1), Show(b), TL.Wait(1))
-        want = {15: "rgb", 30: "brg", 45: "brg", 75: "rgb"}
-    elif case == "tree order":  # ranks follow the tree, not the solved times
-        s.add(g, r)
+        want = {15: "rgb", 30: "brg", 45: "brg", 75: "brg"}  # an introduction of what is on screen: no move
+    elif case == "tree order":  # slots follow the tree, not the solved times
+        s.add(b)
         s.timeline = TL.Sequential(TL.Parallel(Show(r).at(2.0), Show(g).at(1.0)), TL.Wait(1))
-        want = {15: "gr", 45: "rg", 75: "rg"}
+        want = {15: "b", 45: "bg", 75: "brg"}
     elif case == "batch to back":  # Manim prepends the batch in its order
         s.add(r, g, b)
         s.timeline = TL.Sequential(TL.Wait(1), BringToBack(g, b), TL.Wait(1))
         want = {15: "rgb", 45: "gbr"}
     elif case == "timed placements":  # r is placed at 1 s (tree rank 4) and at 3 s (tree rank 2)
         s.add(g, b)
-        s.timeline = TL.Parallel(Show(r).at(3.0), Show(g).at(2.0), Show(r).at(1.0))
+        s.timeline = TL.Parallel(BringToFront(r).at(3.0), BringToFront(g).at(2.0), Show(r).at(1.0))
         want = {15: "gb", 45: "gbr", 75: "bgr", 105: "brg"}
     elif case == "morph before its source":  # g takes r's slot, whatever the order the tree visits them in
         s.add(b)
@@ -622,3 +702,550 @@ def test_restructuring_reads_the_kernels_members_not_a_classs_declaring_list() -
     s.add_foreground_mobjects(Declaring(b, c))
     s.bring_to_back(c)
     assert root_order(s) == ["c", "d", "b"]
+
+
+# -- a replacement at an item's start (`Animation.replaces`: a morph node in its source's slot) --------
+class Replace(Animation):
+    """At its start `source` goes off screen and `handle` comes on in its paint slot."""
+
+    def __init__(self, handle, source, **kw):
+        super().__init__(source, handle, **kw)
+        self.handle, self.source = handle, source
+
+    def replaces(self):
+        return [(self.handle, self.source)]
+
+
+class ReplacementTransformish(Animation):
+    """Stands for V5's `ReplacementTransform`: `morph` replaces `source` at the start, `target`
+    takes the morph's slot at the end, and the morph leaves."""
+
+    def __init__(self, source, target, morph, **kw):
+        super().__init__(source, target, morph, **kw)
+        self.source, self.target, self.morph = source, target, morph
+
+    def replaces(self):
+        return [(self.morph, self.source)]
+
+    def introduces_at_end(self):
+        return [(self.target, self.morph)]
+
+    def removes(self):
+        return [self.morph]
+
+
+@pytest.mark.parametrize("case", ["replace", "then introduce the source", "then introduce the handle",
+                                  "the handle on screen", "in a group"])
+def test_a_replacement_takes_the_sources_slot_at_the_start(pld_ir, case) -> None:
+    from palladion.theme.colors import BLUE, GREEN, RED
+
+    r, g, b = painted(RED), painted(GREEN), painted(BLUE)
+    s = TL.Scene(fps=30)
+    if case == "replace":  # g takes r's slot, below b; r leaves at the start
+        s.add(r, b)
+        s.timeline = TL.Sequential(TL.Wait(1), Replace(g, r), TL.Wait(1))
+        want = {15: "rb", 30: "gb", 45: "gb", 75: "gb"}
+    elif case == "then introduce the source":  # r is off screen after the replacement: back at the top
+        s.add(r, b)
+        s.timeline = TL.Sequential(TL.Wait(1), Replace(g, r), Show(r), TL.Wait(1))
+        want = {15: "rb", 45: "gb", 75: "gbr"}
+    elif case == "then introduce the handle":  # g is on screen in r's slot: its introduction keeps it
+        s.add(r, b)
+        s.timeline = TL.Sequential(TL.Wait(1), Replace(g, r), Show(g), TL.Wait(1))
+        want = {15: "rb", 45: "gb", 75: "gb"}
+    elif case == "the handle on screen":  # Manim's `Scene.replace`: b moves into r's slot
+        s.add(r, g, b)
+        s.timeline = TL.Sequential(TL.Wait(1), Replace(b, r), TL.Wait(1))
+        want = {15: "rgb", 45: "bg", 75: "bg"}
+    else:  # forwarded by a group
+        s.add(r, b)
+        s.timeline = TL.Sequential(TL.Wait(1), TL.AnimationGroup(Replace(g, r), TL.Wait(1)), TL.Wait(1))
+        want = {15: "rb", 45: "gb", 75: "gb"}
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    assert {f: "".join(paint_order(pld_ir, f)) for f in want} == want
+
+
+def test_a_succession_of_dependent_morphs_is_refused_naming_the_sequential() -> None:
+    a, b, c, m1, m2 = (subject(k) for k in ("a", "b", "c", "m1", "m2"))
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Succession(ReplacementTransformish(a, b, m1), ReplacementTransformish(b, c, m2))
+    with pytest.raises(NotImplementedError, match=r"Sequential\(ReplacementTransformish"):
+        s.to_wire()
+    s.timeline = TL.Sequential(ReplacementTransformish(a, b, m1), ReplacementTransformish(b, c, m2))
+    s.to_wire()  # two plays: b is on screen when the second begins
+
+
+def test_introductions_of_a_parallels_members_at_one_instant_are_taken_in_authored_order() -> None:
+    x, y = subject("x"), subject("y")
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Parallel(Show(x), Show(y), Show(x))
+    model = Model(s.to_wire())
+    assert root_order(s) == ["x", "y"] and z_writes(model, "x") == (0.0, []) and z_writes(model, "y") == (0.0, [])
+
+
+def test_a_replacement_right_after_a_succession_that_introduces_its_source_builds(pld_ir) -> None:
+    a, b, c, m1, m2 = (subject(k) for k in ("a", "b", "c", "m1", "m2"))
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Sequential(TL.Succession(ReplacementTransformish(a, b, m1)), ReplacementTransformish(b, c, m2))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+
+
+def test_replacing_a_node_drawn_inside_an_owner_is_refused() -> None:
+    from palladion.core import Group as CoreGroup
+
+    child, m = subject("child"), subject("m")
+    owner = M.Owner(CoreGroup(key="o"), child)
+    s = TL.Scene(fps=30)
+    s.add(owner)
+    s.timeline = TL.Sequential(Replace(m, child))
+    with pytest.raises(NotImplementedError, match="inside"):
+        s.to_wire()
+
+
+def test_a_sequence_held_past_its_last_child_ends_later_than_the_child(pld_ir) -> None:
+    """`until` holds a sequence after its last child: x hides at 1 s and comes back at 3 s."""
+    from .test_animate import square
+
+    x = square()
+    s = TL.Scene(fps=30)
+    s.add(x)
+    s.timeline = TL.Sequential(TL.Sequential(TL.Sequential(Hide(x)).until(3)), Show(x), TL.Wait(1))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    assert [len(pld_ir.entities(f)) for f in (15, 45, 75, 100)] == [1, 0, 0, 1]
+
+
+def test_a_replacement_after_a_succession_held_to_a_point_builds(pld_ir) -> None:
+    a, b, c, m1, m2 = (subject(k) for k in ("a", "b", "c", "m1", "m2"))
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Sequential(TL.Succession(ReplacementTransformish(a, b, m1)).until(1),
+                               ReplacementTransformish(b, c, m2))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+
+
+def test_replacing_a_collection_with_a_node_drawn_inside_an_owner_is_refused() -> None:
+    from palladion.core import Group as CoreGroup
+
+    free, child, z = subject("free"), subject("child"), subject("z")
+    owner = M.Owner(CoreGroup(key="o"), child)
+    s = TL.Scene(fps=30)
+    s.add(free, owner)
+    s.timeline = TL.Sequential(Replace(z, M.Group(free, child)))
+    with pytest.raises(NotImplementedError, match="inside"):
+        s.to_wire()
+
+
+def half(p):
+    return 0.5 * p
+
+
+def test_a_succession_whose_rate_stops_short_plays_manims_frames() -> None:
+    """Manim's Succession under a rate function that never reaches a member: the members
+    it reaches play on its clock, the one it stops in stays partial, the rest never begin
+    while it plays, and its `finish()` puts every member at its end (Manim 0.20.1, 10 fps:
+    pinned here)."""
+    from palladion.rate import smooth
+
+    from .test_animate import square
+
+    a, b, c = square(), square(at=(3.0, 0.0)), square(at=(-3.0, 0.0))
+    b.set_fill(opacity=0.0)
+    s = TL.Scene(fps=10)
+    s.add(a, b, c)
+    g, keys = _stopped([a.animate(rate_func=smooth).shift(C.RIGHT), b.animate(rate_func=smooth).set_fill(opacity=0.7),
+                        c.animate(rate_func=smooth).shift(C.UP)], rate_func=half, run_time=3)
+    s.timeline = g
+    pl = Played(s, *keys).watch(a, b, c)
+
+    def x_of(h, k):
+        return pl.points(h, k).min(axis=0)[0] - pl.points(h, 0).min(axis=0)[0]
+
+    # Manim's: a's shift runs over group time [0, 1], frames 0-20 (group time 1.5 t)
+    for k, want in ((5, 0.070103716545108), (10, 0.5), (15, 0.929896283454892), (20, 1.0), (29, 1.0)):
+        assert x_of(a, k) == pytest.approx(want, abs=1e-12), k
+    for k, want in ((20, 0.0), (25, 0.049072601581576), (29, 0.2631154575786), (30, 0.7)):
+        assert pl.prop(b, P.FillOpacity, k)[0] == pytest.approx(want, abs=1e-12), k
+    dy = [pl.points(c, k).min(axis=0)[1] - pl.points(c, 0).min(axis=0)[1] for k in (29, 30)]
+    assert dy == pytest.approx([0.0, 1.0])  # never begun while it plays; at its end by finish()
+
+
+def _centres(pl, h, frames) -> list:
+    return [tuple((pl.points(h, k).min(axis=0) + pl.points(h, k).max(axis=0))[:2] / 2
+                  - (pl.points(h, 0).min(axis=0) + pl.points(h, 0).max(axis=0))[:2] / 2) for k in frames]
+
+
+@pytest.mark.parametrize("name, moves, kw, want", [
+    # the third never begins while it plays; finish() ends the second, then begins and ends the third
+    ("unreached", (C.RIGHT, C.UP, 2 * C.LEFT), {"rate_func": half, "run_time": 3},
+     {5: (0.070103716545, 0.0), 10: (0.5, 0.0), 20: (1.0, 0.0), 25: (1.0, 0.070103716545),
+      29: (1.0, 0.375879225112), 30: (-1.0, 1.0)}),
+    # the last stays partial; finish() ends it from where it is
+    ("partial", (C.UP, C.RIGHT), {"rate_func": lambda p: 0.6 * p},
+     {5: (0.0, 0.114036530089), 10: (0.0, 0.734193421951), 15: (0.0, 0.988553420461), 19: (0.020174188323, 1.0),
+      20: (1.0, 1.0)}),
+])
+def test_members_on_one_object_a_rate_stops_short_of_finish_in_order_as_manims_apply_method(name, moves, kw,
+                                                                                            want) -> None:
+    """Pinned from Manim 0.20.1's `ApplyMethod` (a target made at its begin, the SDK's
+    `.animate`; Manim's own `.animate` makes it when written, AD7's named difference), 10
+    fps: centres of one square under shifts in a Succession whose rate never reaches 1."""
+    from .test_animate import square
+
+    a = square()
+    s = TL.Scene(fps=10)
+    s.add(a)
+    g, keys = _stopped([a.animate.shift(m) for m in moves], **kw)
+    s.timeline = g
+    pl = Played(s, *keys).watch(a)
+    got = _centres(pl, a, want)
+    for (k, w), x in zip(want.items(), got, strict=True):
+        assert x == pytest.approx(w, abs=1e-11), (name, k)
+
+
+def _stopped(members, *, fps=10, **kw):
+    for k, m in enumerate(members):
+        m.key = f"m{k}"
+    g = TL.Succession(*members, **kw)
+    return g, [f"m{k}" for k in range(len(members))]
+
+
+def test_a_member_a_stopped_succession_never_reaches_begins_only_at_its_end() -> None:
+    """Pinned Manim 0.20.1, 10 fps: an opaque square stays opaque while a FadeIn of it
+    waits third behind two one-second moves under rate p/2 (it begins and finishes when the
+    play ends)."""
+    from palladion.animation import FadeIn
+
+    from .test_animate import square
+
+    a, b, c = square(), square(at=(0.0, 3.0)), square(at=(0.0, -3.0))
+    s = TL.Scene(fps=10)
+    s.add(a, b, c)
+    g, keys = _stopped([a.animate.shift(C.RIGHT), b.animate.shift(C.RIGHT), FadeIn(c)], rate_func=lambda p: p / 2)
+    s.timeline = g
+    pl = Played(s, *keys)
+    assert [pl.model.value(pl.index(c), P.Opacity, k, pl.spans, unset=(1.0,))[0] for k in (0, 9, 21, 29, 30)] \
+        == pytest.approx([1.0] * 5)
+
+
+def test_a_stopped_succession_suspends_each_member_over_its_own_window() -> None:
+    """`a` follows `b`; b moves first, an unrelated object second, a's fill third, rate
+    p/2: Manim keeps a's updater running (a at b's x throughout, 0.75 at halfway), and
+    the fill lands at the end. No hold of a's translation is written."""
+    from .test_suspension import pair, releases
+
+    a, b = pair()
+    from .test_animate import square
+
+    d = square(at=(0.0, -3.0))
+    s = TL.Scene(fps=10)
+    s.add(a, b, d)
+    g, _ = _stopped([b.animate.shift(1.5 * C.RIGHT), d.animate.shift(C.RIGHT), a.animate.set_fill(opacity=1.0)],
+                    rate_func=lambda p: p / 2)
+    s.timeline = g
+    assert releases(s, a, P.Translation) == []
+
+
+def test_a_lagged_succession_whose_rate_stops_short_builds_as_manims() -> None:
+    """Pinned Manim 0.20.1, 10 fps: three one-second linear shifts of different dots, lag
+    0.5, rate p/4 (members over [0, 1], [0.5, 1.5], [1, 2]): only the first moves, 0.25 at
+    halfway, 0.475 at the last frame; finish() puts all three at their ends."""
+    from .test_animate import square
+
+    dots = [square(side=0.1, at=(0.0, float(k))) for k in range(3)]
+    s = TL.Scene(fps=10)
+    s.add(*dots)
+    g, keys = _stopped([d.animate(rate_func=linear).shift(C.RIGHT) for d in dots], lag_ratio=0.5,
+                       rate_func=lambda p: p / 4)
+    s.timeline = g
+    pl = Played(s, *keys).watch(*dots)
+
+    def xs(k):
+        return [pl.points(d, k).min(axis=0)[0] - pl.points(d, 0).min(axis=0)[0] for d in dots]
+
+    for k, want in ((5, (0.125, 0, 0)), (10, (0.25, 0, 0)), (15, (0.375, 0, 0)), (19, (0.475, 0, 0)),
+                    (20, (1, 1, 1))):
+        assert xs(k) == pytest.approx(want, abs=1e-12), k
+
+
+@pytest.mark.parametrize("lag, run_times", [(0, (1, 1, 1)), (0.5, (3, 0.5, 0.5, 1))])
+def test_member_finishes_at_one_frame_are_one_step_the_engine_takes(pld_ir, lag, run_times) -> None:
+    """Members whose windows close on one frame (a lag of 0; a long member outlasting short
+    ones) finish there in member order: one step per property, which the engine's resolver
+    orders (never two simultaneous clips of one property)."""
+    from .test_animate import square
+
+    a = square()
+    s = TL.Scene(fps=10)
+    s.add(a)
+    moves = [a.animate(run_time=r, rate_func=linear).shift(d) for r, d in zip(run_times, (C.RIGHT, C.UP, 2 * C.LEFT,
+                                                                                         C.DOWN), strict=False)]
+    for k, m in enumerate(moves):
+        m.key = f"m{k}"
+    s.timeline = TL.Succession(*moves, lag_ratio=lag)
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    if lag == 0:  # Manim's ApplyMethod at 10 fps: the first on the clock, the others finished at its end
+        pl = Played(s, *(m.key for m in moves)).watch(a)
+        got = [x for c in _centres(pl, a, (5, 9, 10)) for x in c]
+        assert got == pytest.approx([0.5, 0.0, 0.9, 0.0, -1.0, 1.0], abs=1e-12)
+
+
+@pytest.mark.parametrize("kw, frames, want", [
+    ({"lag_ratio": 0.5}, (9, 10, 11, 14, 15, 16, 20), [
+        (0.988553420461302, 0.0, 0.0), (1.0, 0.35, 0.0), (1.0, 0.513935395365797, 0.0),
+        (1.0, 0.691987394322912, 0.0), (1.0, 0.7, 0.5), (1.0, 0.7, 0.734193421951139), (1.0, 0.7, 1.0)]),
+    ({"lag_ratio": 0.5, "rate_func": "smooth", "run_time": 3}, (12, 14, 15, 16, 18, 19, 29, 30), [
+        (0.579444617669345, 0.0, 0.0), (0.971629552462791, 0.0, 0.0), (1.0, 0.35, 0.0),
+        (1.0, 0.592706924404709, 0.0), (1.0, 0.698250605053351, 0.0), (1.0, 0.7, 0.71524607968345),
+        (1.0, 0.7, 0.999632137799229), (1.0, 0.7, 1.0)]),
+])
+def test_a_succession_with_a_lag_below_one_hands_off_as_manims(kw, frames, want) -> None:
+    """Manim's Succession plays one member at a time: the next begins when the one before
+    ends, at its own lagged progress (a jump), on the group's clock. Pinned from Manim
+    0.20.1 at 10 fps: a's shift, b's fill opacity, c's rise."""
+    from palladion.rate import smooth
+
+    from .test_animate import square
+
+    a, b, c = square(), square(at=(3.0, 0.0)), square(at=(-3.0, 0.0))
+    b.set_fill(opacity=0.0)
+    s = TL.Scene(fps=10)
+    s.add(a, b, c)
+    kw = {**kw, "rate_func": smooth} if kw.get("rate_func") == "smooth" else kw
+    members = [a.animate(rate_func=smooth).shift(C.RIGHT), b.animate(rate_func=smooth).set_fill(opacity=0.7),
+               c.animate(rate_func=smooth).shift(C.UP)]
+    for k, m in enumerate(members):
+        m.key = f"m{k}"
+    s.timeline = TL.Succession(*members, **kw)
+    pl = Played(s, "m0", "m1", "m2").watch(a, b, c)
+    for k, w in zip(frames, want, strict=True):
+        got = (pl.points(a, k).min(axis=0)[0] - pl.points(a, 0).min(axis=0)[0], pl.prop(b, P.FillOpacity, k)[0],
+               pl.points(c, k).min(axis=0)[1] - pl.points(c, 0).min(axis=0)[1])
+        assert got == pytest.approx(w, abs=1e-12), k
+
+
+@pytest.mark.parametrize("lag", [1.5, -0.5])
+def test_a_succession_with_a_lag_above_one_or_below_zero_is_refused_naming_its_form(lag) -> None:
+    with pytest.raises(NotImplementedError, match="Wait" if lag > 1 else "lag_ratio"):
+        TL.Succession(TL.Wait(1), TL.Wait(1), lag_ratio=lag)
+
+
+def test_folded_runs_of_several_successions_stay_their_own(pld_ir) -> None:
+    """Four Successions of three right shifts at lag 0 one after another: each run of
+    finishes folds within its own Succession (3, 6, 9, 12 at their ends)."""
+    from .test_animate import square
+
+    a = square()
+    s = TL.Scene(fps=10)
+    s.add(a)
+    keys, groups = [], []
+    for g in range(4):
+        ms = [a.animate(rate_func=linear).shift(C.RIGHT) for _ in range(3)]
+        for k, m in enumerate(ms):
+            m.key = f"g{g}m{k}"
+            keys.append(m.key)
+        groups.append(TL.Succession(*ms, lag_ratio=0))
+    s.timeline = TL.Sequential(*groups)
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    pl = Played(s, *keys).watch(a)
+    assert [x for x, _ in _centres(pl, a, (10, 20, 30, 40))] == pytest.approx([3.0, 6.0, 9.0, 12.0], abs=1e-12)
+
+
+def test_a_folded_finish_that_reads_what_an_earlier_one_moved_is_refused() -> None:
+    # ApplyMethod ends the move_to at 5.5 (its box read after the shift); one step reading the
+    # box from before the fold would end at 6.5
+    from .test_animate import square
+
+    a = square(at=(0.0, 0.0))
+    s = TL.Scene(fps=10)
+    s.add(a)
+    s.timeline = TL.Succession(TL.Wait(1), a.animate.shift(C.RIGHT), a.animate.move_to((5.5, 0.5, 0.0)),
+                               lag_ratio=0)
+    with pytest.raises(NotImplementedError, match=r"member 3 .*reads .*captured"):
+        s.to_wire()
+
+
+def test_introductions_folded_on_one_frame_are_one_step(pld_ir) -> None:
+    from palladion.animation import FadeIn
+
+    from .test_animate import square
+
+    a = square()
+    a.node.key = "a"
+    s = TL.Scene(fps=10)
+    s.timeline = TL.Succession(TL.Wait(1), FadeIn(a), FadeIn(a), rate_func=lambda p: p / 4)
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    model = Model(s.to_wire())
+    assert len(model.clips(model.node("a"), P.Visible)) == 1  # one step on screen, at the play's end
+
+
+
+def test_a_folded_finish_that_reads_what_a_later_one_moves_is_refused() -> None:
+    # the engine captures a step of no length after every step at its instant: Manim's b,
+    # begun before a moves, goes to 0.5 (pinned, 0.20.1)
+    from .test_animate import square
+
+    a, b = square(at=(0.0, 0.0)), square(at=(0.0, 2.0))
+    s = TL.Scene(fps=10)
+    s.add(a, b)
+    s.timeline = TL.Succession(TL.Wait(1), b.animate.move_to(a), a.animate.shift(C.RIGHT), lag_ratio=0)
+    with pytest.raises(NotImplementedError, match=r"member 2 .*reads .*captured"):
+        s.to_wire()
+
+
+class OpacityFromX(Animation):
+    """Ends with its subject's opacity at another node's x, read when it starts: a finish
+    that reads, where its value does not."""
+
+    def __init__(self, mob, other, **kw):
+        super().__init__(mob, rate_func=linear, **kw)
+        self.other = other
+
+    def changes(self):
+        x = self.other.node.read("translation", 0, captured=True)
+        return [Change(n, "opacity", lambda p, cur: cur, finish=lambda cur: (x,)) for n in self.subjects()]
+
+
+def test_a_folded_finish_that_reads_captured_state_is_checked_on_its_finish() -> None:
+    from .test_animate import square
+
+    a, b = square(), square(at=(0.0, 2.0))
+    s = TL.Scene(fps=10)
+    s.add(a, b)
+    s.timeline = TL.Succession(TL.Wait(1), a.animate.shift(C.RIGHT), OpacityFromX(b, a), lag_ratio=0)
+    with pytest.raises(NotImplementedError, match=r"member 3 .*reads .*captured"):
+        s.to_wire()
+
+
+class OpacityWhileX(Animation):
+    """Reads another node's x while it plays and ends at a constant: a read its finish,
+    which a step of no length writes, does not hold."""
+
+    def __init__(self, mob, other, **kw):
+        super().__init__(mob, rate_func=linear, **kw)
+        self.other = other
+
+    def changes(self):
+        x = self.other.node.read("translation", 0, captured=True)
+        return [Change(n, "opacity", lambda p, cur: (x * (1 - p) + p,), finish=lambda cur: (1.0,))
+                for n in self.subjects()]
+
+
+def test_a_folded_member_that_reads_only_while_it_plays_folds() -> None:
+    from .test_animate import square
+
+    a, b = square(), square(at=(0.0, 2.0))
+    s = TL.Scene(fps=10)
+    s.add(a, b)
+    s.timeline = TL.Succession(TL.Wait(1), a.animate.shift(C.RIGHT), OpacityWhileX(b, a), lag_ratio=0)
+    s.to_wire()
+
+
+def test_a_folded_finish_that_reads_its_own_object_is_refused_whatever_the_others_write() -> None:
+    # a paint edit then a move_to (which reads the box): refused although paint moves no box
+    from .test_animate import square
+
+    a = square()
+    s = TL.Scene(fps=10)
+    s.add(a)
+    s.timeline = TL.Succession(TL.Wait(1), a.animate.set_fill(opacity=0.5), a.animate.move_to((3.0, 0.0, 0.0)),
+                               lag_ratio=0)
+    with pytest.raises(NotImplementedError, match=r"member 3 .*reads .*captured.*lag_ratio"):
+        s.to_wire()
+
+
+def test_a_cleanup_at_a_folded_frame_comes_after_the_members_introductions(pld_ir) -> None:
+    """Manim's Succession cleans its members up when the play ends, after every finish:
+    a FadeIn then a remover at one frame leave the object off screen (pinned with FadeOut,
+    Manim 0.20.1)."""
+    from palladion.animation import FadeIn
+
+    from .test_animate import square
+
+    a = square()
+    a.node.key = "a"
+    s = TL.Scene(fps=10)
+    ms = [TL.Wait(1, key="w"), FadeIn(a, key="in"), Hide(a, key="out")]
+    s.timeline = TL.Succession(*ms, lag_ratio=0)
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    model = Model(s.to_wire())
+    steps = model.clips(model.node("a"), P.Visible)
+    assert [c.end for c in steps] == [(0.0,)]  # one step at the play's end, off
+
+
+class Swap(Animation):
+    """Stands for a replacement: at its start the source goes off and the target comes on."""
+
+    def __init__(self, source, target, **kw):
+        super().__init__(source, target, **kw)
+        self.source, self.target = source, target
+
+    def replaces(self):
+        return [(self.target, self.source)]
+
+
+@pytest.mark.parametrize("kind", [Morphish, Swap])
+def test_a_member_shared_by_a_replaced_group_and_its_replacement_stays_on_screen(pld_ir, kind) -> None:
+    # one item's removal and introduction of a node at one instant: the removal comes first
+    from .test_animate import square
+
+    a, b, c = square(), square(at=(2.0, 0.0)), square(at=(4.0, 0.0))
+    for h, k in ((a, "a"), (b, "b"), (c, "c")):
+        h.node.key = k
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(kind(M.VGroup(a, b), M.VGroup(b, c), run_time=1, key="m"))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    model = Model(s.to_wire())
+    ends = {k: [cl.end for cl in model.clips(model.node(k), P.Visible)][-1:] for k in "abc"}
+    assert ends == {"a": [(0.0,)], "b": [(1.0,)], "c": [(1.0,)]}
+
+
+class Const(Animation):
+    """Sets its subjects' opacity to a number."""
+
+    def __init__(self, mob, v: float, **kw):
+        super().__init__(mob, rate_func=linear, **kw)
+        self.v = v
+
+    def changes(self):
+        return [Change(n, "opacity", lambda p, cur, v=self.v: (v,)) for n in self.subjects()]
+
+
+class CopyIfZero(Animation):
+    """Ends with its subject's opacity at another node's, read captured, only where the
+    opacity it starts from is the number 0: a finish whose read only the value before it
+    in a fold reaches."""
+
+    def __init__(self, mob, other, **kw):
+        super().__init__(mob, rate_func=linear, **kw)
+        self.other = other
+
+    def changes(self):
+        y = self.other.node
+
+        def finish(cur):
+            if isinstance(cur[0], float) and cur[0] == 0.0:
+                return (y.read("opacity", 0, captured=True),)
+            return cur
+
+        return [Change(n, "opacity", lambda p, cur: cur, finish=finish) for n in self.subjects()]
+
+
+def test_a_fold_is_checked_on_the_value_it_emits() -> None:
+    x, y = subject("x"), subject("y")
+    s = TL.Scene(fps=10)
+    s.add(x, y)
+    s.timeline = TL.Succession(TL.Wait(1), Const(x, 0.0), CopyIfZero(x, y), Const(y, 0.25), lag_ratio=0)
+    with pytest.raises(NotImplementedError, match=r"member 3 \(CopyIfZero\) .*reads .*captured"):
+        s.to_wire()

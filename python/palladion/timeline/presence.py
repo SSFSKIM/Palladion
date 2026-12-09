@@ -1,8 +1,8 @@
 """Presence and paint order (C3 AD3, AD5; owner V3): the part of the timeline's compile
 (`compile.py`) that writes who is on screen when, and in which order nodes paint.
 
-**Presence** (AD5): per node, from each animation's `introduces`, `introduces_at_end`
-and `removes`: a node is on screen from frame 0 if `scene.add` put it there, else from
+**Presence** (AD5): per node, from each animation's `introduces`, `introduces_at_end`,
+`removes` and `replaces` (at its start, the source off screen and the handle on): a node is on screen from frame 0 if `scene.add` put it there, else from
 its first introduction; introducing a collection or an owner introduces its members;
 introducing an item of an owner that is not on screen brings the owner on as a frame
 only. Each change is a write of `visible`: a removal a step at the remover's end, an
@@ -12,9 +12,18 @@ instant merged in Manim's order (what ends, then what begins).
 
 **Paint order** (AD5): at every frame, `z_index` first, then the tree order of each
 node's latest placement at or before the frame. A placement is what `scene.add` put on
-screen (in its order), an introduction (again, or of what is on screen: Manim's `add`
-moves it to the top), a bring to front or back (`Item.places`); a morph's target takes its
-source's rank. The scene's foreground mobjects paint above the rest of their `z_index`.
+screen (in its order), an introduction of a node off screen at that instant (never added,
+or removed before it), a bring to front or back (`Item.places`); a morph's target, and a
+replacement's handle (`replaces`, at the start), take their source's rank, whether or not
+the handle is on screen (Manim's `Scene.replace`). A replacement is a removal of the source
+and an introduction of the handle at the item's start, in authored order, so later
+introductions weigh them as any other; a Succession whose member replaces what an earlier
+member brings on only at the Succession's cleanup is refused, naming the Sequential. An introduction of a node on screen at that instant places nothing: it keeps
+its place, as Manim's `Animation._setup_scene` adds only what is not in the scene and
+`Scene.add_mobjects_from_animations` skips introducers (`scene.add` itself, before the
+timeline, still moves what it adds again to the top). The tree decides "on screen": where it
+does not prove the node on screen there (an introduction or a removal of it that the tree
+does not order against this one), the introduction places it, as one of a node off screen. The scene's foreground mobjects paint above the rest of their `z_index`.
 Ranks never depend on a pin's value or on solved times. The root's children
 are in the order of first placement; where a node is placed twice, ranks are written into
 `z_index` (`placement_ranks`). Named differences: a later member of a `Succession` inside
@@ -34,7 +43,7 @@ from dataclasses import dataclass, field
 from palladion.core import Node
 from palladion.core import timing as T
 
-from .animation import Item, Parallel, Sequential
+from .animation import Item, Parallel, Sequential, played
 from .composition import AnimationGroup, Succession
 
 
@@ -73,6 +82,7 @@ class PresenceMixin:
         `clean_up_from_scene` run."""
         from palladion.narration.narration import Narration
 
+        item = played(item)
         if isinstance(item, (Sequential, Parallel)):
             for c in item.items:
                 self._walk_presence(c, cleanup)
@@ -103,7 +113,7 @@ class PresenceMixin:
     def _group_presence(self, g: AnimationGroup, iv, end_iv) -> None:
         """A lagged group's members begin with it (nested groups' too); a Succession among
         them makes its own intervals."""
-        for a in g.animations:
+        for a in g._played():
             if isinstance(a, Succession):
                 self._walk_presence(a, end_iv)
             elif isinstance(a, AnimationGroup):
@@ -194,7 +204,10 @@ class PresenceMixin:
             for top in family_nodes([h], type(item).__name__):
                 if top.parent is None or top.parent is self.core.root:
                     src = family_nodes([source], type(item).__name__) if source is not None else []
-                    place(top, src[0] if src else "top", item, iv, which, order)
+                    if src:  # a morph's target takes its source's rank, as Manim's `Scene.replace`
+                        place(top, src[0], item, iv, which, order)
+                    elif not on_screen(top, (id(self.item_of[id(iv)]), which, order)):
+                        place(top, "top", item, iv, which, order)
                 skip: set[int] = set()
                 for n in _subtree(top):  # introducing a node introduces what it owns
                     if id(n) in skip:
@@ -222,20 +235,77 @@ class PresenceMixin:
                             place(top_a, "top", item, iv, which, order)
                         slots.setdefault(id(top_a), (order, len(slots)))
 
-        def remove(h, item: Item, iv, order: int) -> None:
+        def remove(h, item: Item, iv, order: int, which: str = "end") -> None:
             for top in family_nodes([h], type(item).__name__):
                 for n in _subtree(top):  # what an owner draws leaves with it: a later frame-only
-                    add(n, _Event(0.0, iv, "end", item, order))  # return of the owner brings none of it
+                    add(n, _Event(0.0, iv, which, item, order))  # return of the owner brings none of it
                     removed.add(id(n))
 
         def of(item, name: str) -> list:
             only = self.presence_methods.get(id(item))
             return getattr(item, name)() if only is None or name in only else []
 
+        # Each top node's own introductions and removals (an owner brought on as a frame only
+        # is not introduced), in authored order, to tell whether an introduction finds it on
+        # screen (`_on_screen`): (kind, the item whose interval it is at, its edge, order).
+        changes_of: dict[int, list] = {}
         for item, start_iv, end_iv, start_order, end_order in self.presence_items:
+            swaps = of(item, "replaces")  # at the start, the source off and the handle on in its slot
+            for kind, edge, iv, order, hs in (
+                    ("out", "start", start_iv, start_order, [source for _, source in swaps]),
+                    ("in", "start", start_iv, start_order, [h for h, _ in swaps]),
+                    ("in", "start", start_iv, start_order, of(item, "introduces")),
+                    ("in", "end", end_iv, end_order, [h for h, _ in of(item, "introduces_at_end")]),
+                    ("out", "end", end_iv, end_order, of(item, "removes"))):
+                for h in hs:
+                    for n in family_nodes([h], type(item).__name__):
+                        if n.parent is None or n.parent is self.core.root:
+                            changes_of.setdefault(id(n), []).append((kind, self.item_of[id(iv)], edge, order))
+        verdicts: dict[int, dict] = {}
+
+        def on_screen(top: Node, key: tuple) -> bool:
+            if id(top) not in verdicts:
+                verdicts[id(top)] = self._on_screen(id(top) in self.present, changes_of.get(id(top), []))
+            return verdicts[id(top)][key]
+
+        def inside(item: Item, group) -> bool:
+            while item is not None:
+                if item is group:
+                    return True
+                item = self.places[id(item)].parent
+            return False
+
+        deferred: dict[int, list] = {}  # node id -> (item, group) whose cleanup at the group's end puts it on
+        for item, start_iv, end_iv, start_order, end_order in self.presence_items:
+            for h, source in of(item, "replaces"):  # the source leaves as the handle takes its slot
+                src = family_nodes([source], type(item).__name__)
+                ids = {id(n) for n in src}
+                inner = next((n for n in src if n.parent is not None and n.parent is not self.core.root
+                              and id(n.parent) not in ids), None)
+                if inner is not None:
+                    raise NotImplementedError(
+                        f"{type(item).__name__} at {item.site[0]}:{item.site[1]} replaces {_name(inner)}, which is "
+                        f"drawn inside {_name(inner.parent)}: the handle would take a slot among the scene's own "
+                        "objects, not its place inside that one. Replace the object that draws it, or bring the "
+                        "handle on with an introduction")
+                for n in src:
+                    for earlier, group in deferred.get(id(n), ()):
+                        if inside(item, group):  # it would come back at the group's end, after this took it off
+                            raise NotImplementedError(
+                                f"{type(item).__name__} at {item.site[0]}:{item.site[1]} replaces {_name(n)}, which "
+                                f"{type(earlier).__name__} puts on screen only when the {type(group).__name__} that "
+                                "holds both ends (Manim cleans a group's members up at its end): write the two "
+                                f"in a Sequential, Sequential({type(earlier).__name__}(...), "
+                                f"{type(item).__name__}(...)), which plays as two plays do")
+                remove(source, item, start_iv, start_order, "start")
+                introduce(h, item, start_iv, "start", start_order, source)
             for h in of(item, "introduces"):
                 introduce(h, item, start_iv, "start", start_order)
             for h, source in of(item, "introduces_at_end"):
+                group = self.item_of.get(id(end_iv))
+                if end_iv is not self.intervals.get(id(item)) and group is not None:  # a cleanup deferred
+                    for n in family_nodes([h], type(item).__name__):
+                        deferred.setdefault(id(n), []).append((item, group))
                 introduce(h, item, end_iv, "end", end_order, source)
             for h in of(item, "removes"):
                 remove(h, item, end_iv, end_order)
@@ -276,10 +346,93 @@ class PresenceMixin:
         self.placement_ranks(placements)
         self.core.root.add(*self.presence_trackers)
 
+    def _instant_order(self, e: tuple, f: tuple) -> int:
+        """-1 when change `e` is at or before change `f`'s instant and taken before it, 1
+        when after, 0 when the tree does not order them. Changes are `(kind, item, edge,
+        order)`, the item the one whose interval's edge they sit on. At one instant of one
+        item, authored order decides (Manim begins a group's members in their order); a
+        group's start comes before what its members do, its end (a cleanup) after; then
+        the tree's order (`_before`: a removal at an item's end comes before an
+        introduction at the next one's start, what ends before what begins); at an
+        instant the tree names for both (a Parallel's members' start), authored order."""
+        (_, x, xe, xo), (_, y, ye, yo) = e, f
+        if x is y:
+            if xe == ye:
+                return -1 if xo < yo else 1 if xo > yo else 0
+            return -1 if xe == "start" else 1
+        if self._holds(x, y):
+            return -1 if xe == "start" else 1
+        if self._holds(y, x):
+            return 1 if ye == "start" else -1
+        if self._before(x, y):
+            return -1
+        if self._before(y, x):
+            return 1
+        if self._instant_of(x, xe) == self._instant_of(y, ye):  # one instant the tree names (a Parallel's start)
+            return -1 if xo < yo else 1 if xo > yo else 0
+        return 0
+
+    def _instant_of(self, item: Item, edge: str) -> tuple:
+        """The instant the tree places `item`'s `edge` at (`canonical`), cached."""
+        cache = self.__dict__.setdefault("_instants", {})
+        key = (id(item), edge)
+        if key not in cache:
+            cache[key] = self.canonical(_Event(1.0, self.intervals[id(item)], edge, item, 0))
+        return cache[key]
+
+    def _on_screen(self, present: bool, changes: list) -> dict:
+        """For each introduction among a top node's `changes` (in authored order), keyed by
+        `(id(item), edge, order)`: whether the tree proves the node on screen at its
+        instant: the latest of its changes proved before that instant are introductions
+        (with none, whether `scene.add` put it there, `present`), and no removal of it is
+        left unordered against the instant.
+
+        The work is linear along what the tree orders: the changes split into a run that
+        the tree orders change by change (a Sequential's), along which the state is carried
+        from the change before, and the rest (an unordered branch), against which each
+        introduction is reconciled; only an introduction of that rest is weighed against
+        every change."""
+        order = self._instant_order
+        run: list[int] = []
+        rest: list[int] = []
+        for k in range(len(changes)):
+            if not run or order(changes[run[-1]], changes[k]) < 0:
+                run.append(k)
+            elif len(run) == 1:  # a leading change the next does not follow: the run starts again
+                rest.append(run.pop())
+                run.append(k)
+            else:
+                rest.append(k)
+        prev = {k: (run[i - 1] if i else None) for i, k in enumerate(run)}
+
+        def verdict(c: tuple, latest: list, against: list) -> bool:
+            for j in against:
+                e = changes[j]
+                if e is c:
+                    continue
+                r = order(e, c)
+                if r == 0 and e[0] == "out":
+                    return False
+                if r < 0 and not any(order(e, m) < 0 for m in latest):
+                    latest = [m for m in latest if order(m, e) >= 0] + [e]
+            return all(e[0] == "in" for e in latest) if latest else present
+
+        out: dict[tuple, bool] = {}
+        for k, c in enumerate(changes):
+            if c[0] != "in":
+                continue
+            key = (id(c[1]), c[2], c[3])
+            if k in prev:
+                p = prev[k]
+                out[key] = verdict(c, [changes[p]] if p is not None else [], rest)
+            else:
+                out[key] = verdict(c, [], range(len(changes)))
+        return out
+
     def placement_ranks(self, placements: list) -> None:
         """Paint order at every frame (AD5): `z_index` first, then the tree order of each
-        node's latest placement at or before the frame (an introduction, an introduction
-        again, an introduction of what is on screen, a bring to front or back). Where no
+        node's latest placement at or before the frame (an introduction of what is off
+        screen, again after a removal, a bring to front or back). Where no
         node is placed twice, the order of the root's children says it (`paint_order`).
         Else each placement takes a rank in the tree's order (to the back below every rank
         before it; a morph's target its source's), and a node's `z_index` is written as
@@ -336,7 +489,7 @@ class PresenceMixin:
             if isinstance(v, X.Expr) and v.op != X.Op.Const:
                 raise NotImplementedError(
                     f"{_name(n)}: its z_index is an expression, and the scene places a node again (an introduction "
-                    "again, an introduction of what is on screen, a bring to front or back): its place among nodes "
+                    "after a removal, a bring to front or back): its place among nodes "
                     "of equal z_index is written into z_index, which an expression's value would cross. Give it a "
                     "number, or introduce each node once")
             z[nid] = float(v.value if isinstance(v, X.Expr) else v)
@@ -414,10 +567,13 @@ class PresenceMixin:
         def v(x):
             return value[x] if len(on) > 1 else value[x][0]
 
-        merged: dict[tuple, _Event] = {}
-        for ev in sorted(evs, key=lambda e: (e.which == "start", e.order)):
-            key = self.canonical(ev)
-            merged[key] = ev
+        buckets: dict[tuple, list] = {}
+        for ev in sorted(evs, key=lambda e: e.order):
+            buckets.setdefault(self.canonical(ev), []).append(ev)
+        # at a tie (one item's edge removes and introduces the node: a replacement whose target
+        # shares it) the removal comes first, so the introduction holds
+        merged = {key: max(at, key=lambda e, at=at: (*self._presence_rank(e, at), e.value))
+                  for key, at in buckets.items()}
         f = self.core.frame
         for key, ev in merged.items():
             self.current = ev.item
@@ -431,13 +587,55 @@ class PresenceMixin:
             node.tween(prop, start=v(ev.value), to=v(ev.value), during=step, site=ev.item.site)
         self.current = None
 
+    def _presence_rank(self, ev: _Event, at: list) -> tuple:
+        """Where `ev` comes among the writes `at` that one instant merges (the last one
+        holds): what ends before what begins, but at an interval of length 0 (members
+        finishing at one frame) the timeline's order; and a group's cleanup of a member
+        (Manim's `clean_up_from_scene` when the play ends, `end_iv` not the member's own)
+        after every introduction and finish there of the members of the group it cleans."""
+        group = self.item_of.get(id(ev.interval)) if ev.which == "end" else None
+        if group is not None and group is not ev.item and self.intervals.get(id(ev.item)) is not ev.interval:
+            inside = [x.order for x in at if x is not ev and id(x.interval) in self.instant_ivs
+                      and (x.item is group or self._holds(group, x.item))]
+            if inside:
+                return (True, max(inside), 1, ev.order)
+        return (ev.which == "start" or id(ev.interval) in self.instant_ivs, ev.order, 0, 0)
+
     def canonical(self, ev: _Event) -> tuple:
+        """The instant the tree places `ev` at (`_canonical`), one name for the start and
+        the end of an interval of length 0, so writes there merge (two steps of one
+        property at one instant have no order the engine can take)."""
+        alias = self.__dict__.get("_instant_alias")
+        if alias is None:
+            alias = self.__dict__["_instant_alias"] = {}
+
+            def find(k):
+                while k in alias:
+                    k = alias[k]
+                return k
+
+            for iv in self.instant_ivs.values():
+                item = self.item_of.get(id(iv))
+                if item is None:
+                    continue
+                a = find(self._canonical(_Event(1.0, iv, "start", item, 0)))
+                b = find(self._canonical(_Event(1.0, iv, "end", item, 0)))
+                if a != b:
+                    alias[b] = a
+        k = self._canonical(ev)
+        while k in alias:
+            k = alias[k]
+        return k
+
+    def _canonical(self, ev: _Event) -> tuple:
         """An instant the tree places `ev` at, named so that events the tree puts at one
         instant share it: a start follows its chain back (a Sequential child starts where
-        the one before it ends, a Parallel child with its group) to a pin, named by its
-        anchor and offset. Introductions the tree cannot place at one instant (two pins
-        to different anchors that the solve puts together) stay two steps, each writing
-        the same constant."""
+        the one before it ends, a group or not, and a Succession's member likewise; a
+        Parallel child, and a first child, with its group) to a pin,
+        named by its anchor and offset; an end climbs to the outermost Sequential or
+        Succession it ends (the last child's end is its parent's). Introductions the tree
+        cannot place at one instant (two pins to different anchors that the solve puts
+        together) stay two steps, each writing the same constant."""
         iv, which = ev.interval, ev.which
         if which == "start":
             item = self.item_of.get(id(iv))
@@ -446,19 +644,39 @@ class PresenceMixin:
                 if place is None or place.parent is None:
                     break
                 parent = place.parent
-                if isinstance(parent, Sequential) and place.index > 0:
-                    prev = parent.items[place.index - 1]
-                    if prev._until is None and id(prev) in self.intervals and not _is_group(prev):
-                        return ("end", id(self.intervals[id(prev)]))
+                if isinstance(parent, (Sequential, Succession)) and place.index > 0:
+                    parts = parent.items if isinstance(parent, Sequential) else parent.animations
+                    prev = parts[place.index - 1]
+                    if id(prev) in self.intervals:  # it starts where the one before ends, `until` or not
+                        return self._end_key(self.intervals[id(prev)])
                     break
-                if isinstance(parent, (Sequential, Parallel)) and id(parent) in self.intervals:
+                if isinstance(parent, (Sequential, Parallel, Succession)) and id(parent) in self.intervals:
                     item = parent
                     iv = self.intervals[id(parent)]
                     continue
                 break
             if item is not None and item._at is not None:  # pinned: one instant per anchor and offset
                 return ("pin", *self.anchor_key(item._at, item.site))
-        return (which, id(iv))
+            return (which, id(iv))
+        return self._end_key(iv)
+
+    def _end_key(self, iv) -> tuple:
+        """The end of `iv` named by the outermost Sequential or Succession whose last child
+        ends there: a sequence's end is its last part's unless its own `until` holds it
+        after that part (the solve puts an end no constraint holds at its earliest)."""
+        item = self.item_of.get(id(iv))
+        while item is not None:
+            place = self.places.get(id(item))
+            if place is None or place.parent is None:
+                break
+            parent = place.parent
+            parts = parent.items if isinstance(parent, Sequential) else \
+                parent.animations if isinstance(parent, Succession) else None
+            if parts is None or place.index != len(parts) - 1 or id(parent) not in self.intervals \
+                    or parent._until is not None:  # `until` may hold the sequence after its last child
+                break
+            item, iv = parent, self.intervals[id(parent)]
+        return ("end", id(iv))
 
     def paint_order(self, slots: dict, after: dict) -> None:
         root = self.core.root
@@ -535,13 +753,8 @@ class PresenceMixin:
 
 def _own_presence(g: AnimationGroup) -> frozenset:
     """The presence methods a group overrides: what it adds beyond its members'."""
-    return frozenset(k for k in ("introduces", "introduces_at_end", "removes", "places")
+    return frozenset(k for k in ("introduces", "introduces_at_end", "removes", "replaces", "places")
                      if getattr(type(g), k) is not getattr(AnimationGroup, k))
-
-
-def _is_group(item: Item) -> bool:
-    return isinstance(item, (Sequential, Parallel, Succession)) or (
-        isinstance(item, AnimationGroup) and bool(item._successions()))
 
 
 def _authored_visible(node: Node):
