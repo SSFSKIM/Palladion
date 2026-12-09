@@ -157,6 +157,10 @@ class KeyedGroup(VGroup):
 class Matrix(KeyedGroup):
     """Manim's `Matrix`: entries on a grid between two brackets."""
 
+    # One object made of pieces (V8's protocol): a layout container refuses it as an item until
+    # it has a node of its own, rather than laying its pieces out as separate items.
+    ONE_OBJECT = True
+
     def __init__(self, matrix, v_buff: float = 0.8, h_buff: float = 1.3, bracket_h_buff: float = MED_SMALL_BUFF,
                  bracket_v_buff: float = MED_SMALL_BUFF, add_background_rectangles_to_entries: bool = False,
                  include_background_rectangle: bool = False, element_to_mobject=MathTex,

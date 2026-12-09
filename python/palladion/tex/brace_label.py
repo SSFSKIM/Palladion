@@ -59,6 +59,10 @@ _LABEL_MOVES = ("shift it before the timeline names the brace label, or animate 
 class BraceLabel(KeyedGroup):
     """Manim's `BraceLabel`: `brace` on the `brace_direction` side of `obj`, `label` at its tip."""
 
+    # One object made of pieces (V8's protocol): a layout container refuses it as an item until
+    # it has a node of its own, rather than laying its pieces out as separate items.
+    ONE_OBJECT = True
+
     def __init__(self, obj, text, brace_direction=DOWN, label_constructor=MathTex,
                  font_size: float = DEFAULT_FONT_SIZE, buff: float = 0.2, brace_config: dict | None = None, *,
                  key: str | None = None, **kwargs) -> None:

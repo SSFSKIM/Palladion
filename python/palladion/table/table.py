@@ -80,6 +80,10 @@ from palladion.theme.constants import DOWN, LEFT, RIGHT, UP
 class Table(KeyedGroup):
     """Manim's `Table`: entries on a grid, with optional row and column labels, between lines."""
 
+    # One object made of pieces (V8's protocol): a layout container refuses it as an item until
+    # it has a node of its own, rather than laying its pieces out as separate items.
+    ONE_OBJECT = True
+
     def __init__(self, table, row_labels=None, col_labels=None, top_left_entry=None, v_buff: float = 0.8,
                  h_buff: float = 1.3, include_outer_lines: bool = False,
                  add_background_rectangles_to_entries: bool = False, entries_background_color=BLACK,
