@@ -470,6 +470,10 @@ TEST(DashLength, TheCountIsFromTheChordBeforeTheTrim) {
   const auto line = line_data({0, 0, 9, 0});
   expect_same(drawn(line, by_length(0.5, 0.0)), drawn(line, by_count(2, 0.0)));
   expect_same(drawn(line, by_length(0.5, -0.5)), drawn(line, by_count(2, -0.5)));
+  // In the schema's order: (1.5 / 0.3) * 0.8 is 4 exactly, where 1.5 * 0.8 / 0.3 is above it.
+  const auto short_line = line_data({0, 0, 1.5, 0});
+  expect_same(drawn(short_line, by_length(0.3, 0.8)), drawn(short_line, by_count(4, 0.8)));
+  EXPECT_NE(drawn(short_line, by_count(4, 0.8)).points, drawn(short_line, by_count(5, 0.8)).points);
   // The count beside a dash length is not read: none, and one past the limit, change nothing.
   expect_same(drawn(line, by_length(0.5, 0.5, 0)), drawn(line, by_count(9)));
   expect_same(drawn(line, by_length(0.5, 0.5, (1u << 20) + 1)), drawn(line, by_count(9)));
