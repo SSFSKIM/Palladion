@@ -152,7 +152,10 @@ fn document(t: &TextRequest, wrap: Option<f64>) -> Result<(String, Option<Vec<Pi
     };
     let placed = match wrap {
         // A positive width wraps; the smallest width Typst accepts stands for zero.
-        Some(w) => format!("#block(width: {}pt)[{body}]", (w * EM_PT).max(0.01)),
+        // The width gets `wrap_slack`: Typst keeps a line whole only within about 1e-6 pt
+        // of the block's width, and a width read back from a setting's f32 width rounds
+        // either way by a few 1e-6 pt, which would break that setting's own longest line.
+        Some(w) => format!("#block(width: {}pt)[{body}]", ((w + f64::from(wrap_slack(w as f32))) * EM_PT).max(0.01)),
         None => format!("#box[{body}]"),
     };
     let head = format!("{}#set smartquote(enabled: false)\n#set text(font: \"{family}\", weight: {weight}, style: \"{style}\")\n", page_setup());
@@ -161,6 +164,13 @@ fn document(t: &TextRequest, wrap: Option<f64>) -> Result<(String, Option<Vec<Pi
         p.doc = p.doc.start + at..p.doc.end + at;
     }
     Ok((format!("{head}{placed}\n"), pieces))
+}
+
+/// How far, in em, a line may exceed a wrap width `w` and still fit it: 1e-4 em, or
+/// 2e-7 of the width where that is more. Above an f32 width's rounding (at most 6e-8 of
+/// it) at every size, far below any piece of text.
+pub(crate) fn wrap_slack(w: f32) -> f32 {
+    (w.abs() * 2e-7).max(1e-4)
 }
 
 /// First baseline (page y, pt) and the right end of the longest line.
@@ -246,3 +256,4 @@ pub(crate) fn typeset_at(t: &TextRequest, wrap: Option<f64>) -> Result<Typeset, 
     }
     Ok(ts)
 }
+

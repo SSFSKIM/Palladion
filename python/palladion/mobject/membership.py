@@ -295,6 +295,16 @@ def _top(n: Node) -> Node:
     return n
 
 
+def members_now(handle) -> list:
+    """The members `handle` holds now, without declaring or resolving anything: a lazy
+    equation answers what was added to it (its glyphs once declared), a lazy selection
+    answers none. `submobjects`, indexing, `len` and iteration may declare (an equation
+    asks its typeset provider there); this never does."""
+    if handle.__dict__.get("_lazy"):
+        return []
+    return list(handle._submobjects)  # the kernel's list (a resolved selection's own, read without resolving)
+
+
 def reachable(handles) -> list:
     """The handles `handles` reach through their families, owners' members included."""
     out, seen = [], set()
@@ -544,5 +554,5 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
     return keep
 
 
-__all__ = ["settle", "reachable", "held", "last_held", "add_as_drawn", "drawn_through", "register_owner", "owner_of", "member_read", "to_scene", "scene_affine",
+__all__ = ["settle", "members_now", "reachable", "held", "last_held", "add_as_drawn", "drawn_through", "register_owner", "owner_of", "member_read", "to_scene", "scene_affine",
            "scene_linear", "link", "follow"]

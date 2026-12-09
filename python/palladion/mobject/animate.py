@@ -39,6 +39,7 @@ from __future__ import annotations
 
 
 import copy
+import itertools
 
 import numpy as np
 
@@ -50,10 +51,15 @@ from palladion.theme.colors import color as _color
 from palladion.timeline.animation import Animation, Change, _length
 
 from .frame import add, affine_vector
-from .lowering import _composed, _from_current, _placement_changes, _toward
 from . import manim_math as mm
+from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward
 from .style import STROKE_WIDTH_UNIT, _one_value, _paint_color
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
+
+# The order of a chain's edits across its views: each recorded operation ends with the next
+# number, so a member's edit is placed after the owner's edits written before it
+# (`lowering._in_start_frame`). Compared only between the views of one chain.
+_SEQ = itertools.count()
 
 # Manim's methods that change a collection's members or their order.
 FAMILY_METHODS = ("add", "insert", "remove", "add_to_back", "sort", "invert", "shuffle", "submobjects",
@@ -338,13 +344,12 @@ class AnimationBuilder(Animation):
 
 
 def _members_as_they_stand(h) -> list:
-    """`h`'s members as its target copy holds them now, without resolving what is lazy:
-    an equation's glyphs are not declared, nor a selection resolved, for a chain on it
-    (that would ask a provider at the author's line); the kernel's list, not a class's
-    declaring `submobjects`."""
-    if h.__dict__.get("_lazy"):
-        return []
-    return list(h._submobjects)
+    """`h`'s members as its target copy holds them now (`membership.members_now`): an
+    equation's glyphs are not declared, nor a selection resolved, for a chain on it (that
+    would ask a provider at the author's line)."""
+    from .membership import members_now
+
+    return members_now(h)
 
 
 def _family_ids(real) -> set:
@@ -419,7 +424,12 @@ class _Views:
         if isinstance(arg, Mobject) and not isinstance(arg, _View):
             return self.view(arg)
         if isinstance(arg, (list, tuple)) and any(isinstance(a, Mobject) for a in arg):
-            return type(arg)(self.viewed(a) for a in arg)
+            items = [self.viewed(a) for a in arg]
+            if type(arg) in (list, tuple):
+                return type(arg)(items)
+            if hasattr(arg, "_make"):  # a named tuple
+                return type(arg)._make(items)
+            return items if isinstance(arg, list) else tuple(items)  # a subclass (a handle's bound members): plain
         return arg
 
     def _make(self, real):
@@ -588,6 +598,11 @@ class _View:
         return self._real.get_num_points()
 
     def _point_groups(self, anchors: bool) -> list:
+        if self._vs.builder is None:  # `mob.live`
+            raise NotImplementedError(f"{_caller_name()} of {self._real!r}.live reads its points as the engine has "
+                                      "them at each instant, and the engine reads a node's box, not its points: read "
+                                      "the box (get_center, get_critical_point, width), and for several handles "
+                                      "read their group's (`VGroup(a, b).live`, not a group of live views)")
         raise NotImplementedError(f"{_caller_name()} under `.animate` reads the points of {self._real!r} as they are "
                                   "when the animation starts: the engine reads their box, not the points; write it "
                                   "as an animation of its own (V5) or read the box (get_center, get_critical_point, "
@@ -598,22 +613,66 @@ class _View:
                                   f"{self._real!r}: a change of the points is a warp (C3 AD8): write it with V5's "
                                   "warp animations")
 
+    # A path's points and the translation beside them are written only by an edit of the
+    # points, refused on a view before the shared node is touched (the path's setters
+    # clear the node's transform before they lower the points).
+    def _refuse_points(self, *_args) -> None:
+        self._view()
+
+    @property
+    def _points(self):
+        return self._view()
+
+    @_points.setter
+    def _points(self, value) -> None:
+        self._refuse_points()
+
+    @property
+    def _T(self):
+        return self._view()
+
+    @_T.setter
+    def _T(self, value) -> None:
+        self._refuse_points()
+
+    def _clear_transform(self) -> None:
+        self._refuse_points()
+
     def _box(self, which: str) -> tuple[list, list]:
         """The box (`"anchor"` or `"points"`) of this carrier's node and descendants as the
-        chain has it so far: captured at the start, then the recorded edits."""
-        for ov in self._owner_views():  # an owner's edit moves what it draws, which this box does not add
-            if ov._ops:
+        chain has it so far: captured at the start, then the recorded edits, its own and the
+        moves of the owners it is drawn inside, in the order written."""
+        from .membership import owner_of
+
+        tree, h = set(), self._real
+        while (o := owner_of(h)) is not None:
+            tree.add(id(o))
+            h = o
+        ops = list(self._ops)
+        for ov in self._owner_views():  # an owner's move carries what it draws; a size or turn is not a box's
+            if id(ov._real) in tree and all(op[0] == "shift" for op in ov._ops):
+                ops.extend(ov._ops)
+            elif ov._ops:
                 raise NotImplementedError(f"{_caller_name()} under `.animate` reads the box of {self._real!r} after "
                                           f"its owner {ov._real!r} was moved or sized in the same chain: write the "
                                           "move that reads the member as an animation of its own after this one, "
                                           "or read the owner's box")
-        if self._turned:
-            return self._turned_box(which)
         node = self._real.node
+        for w in (self._vs.views.values() if node is not None and node.children else ()):
+            # a member's edit changes this box by the union of what the members became
+            if w is not self and w._ops and _drawn_below(w._real.node, node):
+                raise NotImplementedError(f"{_caller_name()} under `.animate` reads the box of {self._real!r} after "
+                                          f"its member {w._real!r} was moved or sized in the same chain: the box is "
+                                          "then the union of what its members became, which this read does not "
+                                          "hold; write the member's edit as an animation of its own after this one, "
+                                          "or read the member's box")
+        ops.sort(key=lambda op: op[-1])
+        if self._turned:
+            return self._turned_box(which, ops)
         c = self._vs.captured
         lo = [Lin.of(node.read_box(which, d, captured=c)) for d in range(3)]
         hi = [Lin.of(node.read_box(which, d + 3, captured=c)) for d in range(3)]
-        for op in self._ops:
+        for op in ops:
             if op[0] == "shift":
                 v = op[1]
                 lo = [_lin_add(lo[d], v[d]) for d in range(3)]
@@ -649,7 +708,7 @@ class _View:
                     frontier.append(p)
         return out
 
-    def _turned_box(self, which: str) -> tuple[list, list]:
+    def _turned_box(self, which: str, ops: list) -> tuple[list, list]:
         """The box after a turn in the chain: the box of the turned points, never the turn
         of the box. The points are the path's own, constant in its node's coordinates,
         carried to the scene by the node's world transform captured at the start (any
@@ -668,7 +727,7 @@ class _View:
         for p in np.asarray(local(which == "anchor"), dtype=float):
             x = [add(add(add(W[i][0] * p[0] if p[0] else 0.0, W[i][1] * p[1] if p[1] else 0.0), 0.0), W[i][3])
                  for i in range(3)]  # the path is planar in its node: z is the node's
-            for op in self._ops:
+            for op in ops:
                 if op[0] == "shift":
                     x = [add(x[d], op[1][d]) for d in range(3)]
                 else:
@@ -709,8 +768,15 @@ class _View:
         they stand at the move's start (`lowering._item_move`)."""
         return v
 
+    def _affine_in(self, func, L, about):
+        """An edit about a point stays in the scene's coordinates, as a move does: the
+        chain's box reads are the scene's, and the lowering takes the composed map into a
+        member's own frame as it stands at the start (`lowering._member_changes`)."""
+        return func, L, about
+
     def _shift_own(self, v) -> None:
-        self._ops.append(("shift", as_point(v, "shift")))
+        self._ops.append(("shift", as_point(v, "shift"), next(_SEQ)))
+        _check_move(self)  # refused at the author's line if it cannot follow its owners' edits before it
 
     def _affine_own(self, func, L, about) -> None:
         if L is None:
@@ -725,14 +791,14 @@ class _View:
                 raise NotImplementedError(f"{_caller_name()} under `.animate` maps {self._real!r} by a length read "
                                           "at the start, other than along the axes: write it as an animation of its "
                                           "own")
-            self._ops.append(("affine", L, about, None))
+            self._ops.append(("affine", L, about, None, next(_SEQ)))
             _composed(self)
             return
         L = L.astype(float)
         if turn is None and np.any(np.abs(L - np.diag(np.diag(L))) > _TOL):
             raise NotImplementedError(f"{_caller_name()} under `.animate` is a linear map that is neither a turn nor "
                                       "a scale along the axes (a shear): write it as ApplyMatrix (a warp, C3 AD8)")
-        self._ops.append(("affine", L, about, turn))
+        self._ops.append(("affine", L, about, turn, next(_SEQ)))
         if turn is not None:
             self._turned = True
         _composed(self)  # refused at the author's line if a node's transform cannot follow
@@ -874,7 +940,16 @@ class _View:
             blend = tuple(add(c, alpha * add(t, -c)) for c, t in zip(cur, target, strict=True))
             self._paint["fill_color"] = self._paint["stroke_color"] = blend
         elif self._has_own_points() and self._material():  # a surface: the blend of its material's colour
-            clear = self._paint.get("fill_opacity") == 0  # as `get_color`: the stroke's colour where the fill is clear
+            # as `get_color`: the stroke's colour where the fill is clear, by the chain's fill opacity, else the
+            # handle's base one (its value at the chain's start), which must be a number to choose by
+            opacity = fold(self._paint["fill_opacity"] if "fill_opacity" in self._paint
+                           else self._real.node.base(MATERIAL_PAINT["fill_opacity"]))
+            if is_expr(opacity) or not isinstance(opacity, (int, float)):
+                raise NotImplementedError(f"`.animate.fade_to` on {self._real!r} chooses its fill's colour or its "
+                                          "stroke's by whether the fill is clear, and its fill opacity is not a "
+                                          "number (it varies with an expression): set the fill's opacity outright in "
+                                          "the chain first")
+            clear = opacity == 0
             cur = self._style.get("stroke_color", self._paint.get("stroke_color")) if clear else self._paint.get(
                 "fill_color")  # a surface's stroke (width 0) is kept in the style
             if cur is None:
@@ -998,7 +1073,7 @@ class _LiveView(_View):
         raise TypeError(f"{_caller_name()} edits {self._real!r}.live, which is a read of the engine's state: edit "
                         f"{self._real!r} itself (before the timeline), or write its `.animate` form on the timeline")
 
-    _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _refuse
+    _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _refuse_points = _refuse
 
     def _set_paint(self, name: str, value) -> None:
         self._refuse()
@@ -1024,6 +1099,16 @@ class _LiveView(_View):
 
     def __repr__(self) -> str:
         return f"{self._real!r}.live"
+
+
+def _drawn_below(node, top) -> bool:
+    """Whether `node` is drawn inside `top`'s node (a strict descendant)."""
+    n = node.parent if node is not None else None
+    while n is not None:
+        if n is top:
+            return True
+        n = n.parent
+    return False
 
 
 def _lin_add(a: Lin, v) -> Lin:

@@ -94,17 +94,24 @@ def test_a_paint_animation_under_a_taken_equation_compiles(fake, resolved, which
 
 
 @pytest.mark.parametrize("which", [w for w in ANIMATED if w != "equation"])
-def test_a_move_of_a_part_on_the_timeline_is_refused_by_the_kernel_for_now(fake, which) -> None:
-    """A glyph's node is drawn inside its equation's: the kernel does not yet move such a
-    node on the timeline, and says so when the scene is compiled. The whole equation
-    moves."""
+def test_a_part_on_the_timeline_moves_through_its_equation(fake, which) -> None:
+    """A glyph's node is drawn inside its equation's: a move of a part on the timeline
+    is a move of its glyphs' nodes, taken into the equation's coordinates."""
+    import numpy as np
+
+    from palladion.ir import schema_fb as fb
+    from palladion.timeline.tests.test_animate import Played
+
     eq = MathTex("a", "+b")
     s = taken(eq)
-    s.timeline = Sequential(Animation(eq), eq.animate.shift(UP))
-    s.to_wire()
-    s.timeline = Sequential(Animation(eq), ANIMATED[which](eq).animate.shift(UP))
-    with pytest.raises(NotImplementedError, match=r"TexGlyph.*drawn inside another's \(MathTex\)"):
-        s.to_wire()
+    part = ANIMATED[which](eq)
+    s.timeline = Sequential(Animation(eq, key="hold"), part.animate(key="move").shift(UP))
+    pl = Played(s, "hold", "move")
+    pl.by_node = {pl.index(eq): eq}  # the move is taken in through the equation's world
+    moved = {id(g) for g in part.family_members_with_points()}
+    for g in eq.declare_glyphs():
+        end = pl.prop(g, fb.PropertyId.Translation, 60)
+        np.testing.assert_allclose(end, UP if id(g) in moved else (0.0, 0.0, 0.0), atol=1e-12)
 
 
 def test_a_selection_saved_before_the_take_is_taken_with_its_equation(fake) -> None:

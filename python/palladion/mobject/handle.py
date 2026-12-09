@@ -162,7 +162,9 @@ class Mobject(Placement, StyleMixin):
         assignment does, so it is validated and settled, and one refused changes
         neither the handle nor the list. It is one list per handle, kept current by every
         change of membership, so a reference kept to it reads the members as they are.
-        Internal code reads `_submobjects`."""
+        Internal code reads `_submobjects`. A handle whose members are declared on demand
+        (an equation) declares them here, asking its typeset provider; `members_now(h)` in
+        `membership` reads what is there without declaring."""
         members = self._submobjects  # read each time: a view's members catch up with its handle's
         view = self.__dict__.get("_members_view")
         if view is None or view._handle is not self:  # none yet, or a copy's original's
@@ -222,6 +224,22 @@ class Mobject(Placement, StyleMixin):
         """Makes the members a view of this handle copies as they will be read: nothing
         by default; a lazy equation declares its glyphs, a selection resolves. The
         kernel calls it under `settling()` when a view needs the members."""
+
+    def _reveal(self, start, end) -> list:
+        """How this drawn member shows the part of itself between two proportions (C3 AD8):
+        the question a reveal (`Create` and its kin, V5) asks each family member with
+        points. `start` and `end` are each None (that end stays where it is, at 0 or 1)
+        or `f(p)`, the proportion in [0, 1] at the animation's linear progress `p`, its
+        rate function and lag already applied; the answer is the changes
+        (`timeline.animation.Change`) that show that part. The engine trims a Path2D or a
+        Glyph node only (a Text or Equation node refuses trim, pointing at its glyphs): a
+        path answers with its visible range (`VMobject`), a plot with its parameter range
+        (V7); any other handle has no proportion to show."""
+        kind = "a collection" if self.node is None else f"a {self.node.type_name} node"
+        raise NotImplementedError(f"{self!r} cannot be revealed by proportion: it is {kind}, and the engine's trim "
+                                  "(a visible range, C3 AD8) is a Path2D's or a Glyph node's only (a Text or "
+                                  "Equation node refuses it, pointing at its glyphs); reveal its paths or glyphs, "
+                                  "or fade it in")
 
     def _members_changed(self) -> None:
         """What follows a change of the members: the owners at or above this handle settle
@@ -286,6 +304,8 @@ class Mobject(Placement, StyleMixin):
         return ([self] if own else []) + list(self._submobjects)
 
     def __getitem__(self, value):
+        # Indexing, `len` and iteration read `split()`, which may declare an equation's
+        # glyphs; `membership.members_now(h)` never does.
         parts = self.split()
         if isinstance(value, slice):
             return self.get_group_class()(*parts[value])
@@ -612,6 +632,11 @@ def _authored_method() -> str:
     while f is not None and _internal(f.f_code.co_filename):
         inner, f = f, f.f_back
     name = inner.f_code.co_name if inner is not None else "an edit"
+    if name == "__init__":  # a constructor: the class the author made
+        own = inner.f_locals.get("self")
+        return type(own).__name__ if own is not None else "init"
+    if name.startswith("__") and name.endswith("__"):
+        return name[2:-2]
     return name.lstrip("_") or name
 
 

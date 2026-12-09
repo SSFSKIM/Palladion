@@ -38,6 +38,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -186,7 +187,8 @@ uint32_t renderFrames(Device& d, size_t& afterWarmup, size_t& atEnd) {
             d.destroy(stepGroup);
             // After frame f, word x holds the sum over frames 0..f of (frame + 1 + x).
             const uint32_t n = f + 1;
-            frames.release(k, serial, [&wrong, &s, n] {
+            frames.release(k, serial, [&wrong, &s, n](SubmitOutcome o) {
+                EXPECT_EQ(o, SubmitOutcome::Completed);
                 bool ok = true;
                 for (uint32_t x = 0; x < kWords; ++x) ok = ok && s.wordsMapped[x] == n * (n + 1) / 2 + n * x;
                 for (uint32_t x = 0; x < kSize; ++x) {
@@ -390,6 +392,21 @@ TEST_F(MetalPoolNesting, RecordingAbandonedAtDestruction) {
     EXPECT_EQ(next->errorCount(), 0u);
 }
 
+// A recording abandoned after it wrote timestamps, each of which ended a command buffer on the recording's allocator:
+// the device's teardown counts those buffers' references on the allocator, so it does not wait out its whole 2 s bound
+// for Metal's releases (which it did when it allowed for one command buffer only). Off the debug layer only, where the
+// device waits for them (NoThreadMissesAPool's child runs it there).
+TEST_F(MetalPoolNesting, RecordingWithTimestampsAbandonedAtDestruction) {
+    std::unique_ptr<Device> d = device();
+    if (!d) GTEST_SKIP() << "no Metal device here";
+    CommandEncoder* enc = d->beginCommands();
+    for (int i = 0; i < 3; ++i) ASSERT_NE(enc->writeTimestamp(), ~0u);
+    const auto t0 = std::chrono::steady_clock::now();
+    d.reset();
+    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    EXPECT_LT(s, 1.0) << "the device's destruction took " << s << " s";
+}
+
 // Runs the cases `filter` names in a child: this binary, with the runtime's missing-pool reports on, Metal's validation
 // switches off, and the rest of this process's environment. Returns its output.
 std::string runChild(std::string filter, int& status) {
@@ -448,7 +465,7 @@ TEST_F(MetalPools, NoThreadMissesAPool) {
     const std::string shown = output.substr(0, 4000);  // a failure's first reports
     EXPECT_EQ(output.find("MISSING POOLS"), std::string::npos) << shown;
     EXPECT_EQ(output.find("autoreleased with no pool in place"), std::string::npos) << shown;
-    EXPECT_NE(output.find("[  PASSED  ] 5 tests"), std::string::npos) << "the child did not pass:\n" << shown;
+    EXPECT_NE(output.find("[  PASSED  ] 6 tests"), std::string::npos) << "the child did not pass:\n" << shown;
     EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << "exit status " << status;
 }
 

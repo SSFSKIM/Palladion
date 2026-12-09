@@ -33,7 +33,7 @@ from palladion.mobject import RecordedBoxes, VMobject, using_measure_provider
 from palladion.timeline import Animation, Scene, Wait
 
 # The children whose rows are not all built: a row of theirs whose place is missing is pending.
-PENDING = {"C2+C5", "V3-helpers", "V3-marks", "V4", "V5", "V6", "V7", "V8", "V9"}
+PENDING = {"C2+C5", "V3-helpers", "V3-marks", "V5", "V6", "V7", "V8", "V9"}
 
 
 def _measured(make):
@@ -119,6 +119,7 @@ SAMPLES = {
     "Brace": lambda cls: cls(_path()),
     "ArrowTip": _arrow_tip,
     "BraceBetweenPoints": lambda cls: cls((0, 0, 0), (2, 0, 0)),
+    "DashedVMobject": lambda cls: cls(_path()),
     "squish_rate_func": lambda f: f(palladion.smooth)(0.5),
     "not_quite_there": lambda f: f(palladion.smooth)(0.5),
 }
@@ -194,6 +195,25 @@ CALLS = {
 }
 
 
+def _child_samples() -> dict:
+    """A child's own samples, kept in its package (`<package>.tests.coverage_samples`)."""
+    import importlib
+
+    out = {}
+    for package in ("palladion.animation",):
+        try:
+            module = importlib.import_module(f"{package}.tests.coverage_samples")
+        except ModuleNotFoundError as e:
+            if e.name not in (f"{package}.tests", f"{package}.tests.coverage_samples"):
+                raise
+            continue
+        out.update(module.SAMPLES)
+    return out
+
+
+SAMPLES.update(_child_samples())
+
+
 def _construct(name: str):
     target = getattr(palladion, name)
     if name in SAMPLES:
@@ -228,9 +248,9 @@ _BASES = {"subclass:Mobject": VMobject, "subclass:Scene": Scene, "subclass:Anima
 
 def _animated(name: str):
     """A handle whose `.animate` a row of the builder reads `name` on: the first of a path
-    family, a tracker and an equation whose class has the method (Manim's builder is
-    every mobject's), or _MISSING."""
-    for make in (_family, lambda: palladion.ValueTracker(0.0), lambda: palladion.MathTex("x")):
+    family, a tracker, an equation and a line whose class has the method (Manim's builder
+    is every mobject's), or _MISSING."""
+    for make in (_family, lambda: palladion.ValueTracker(0.0), lambda: palladion.MathTex("x"), palladion.Line):
         h = make()
         if hasattr(type(h), name):
             return h
@@ -283,7 +303,7 @@ def _op(row):
 DEFERRED = {("Mobject", "set_sheen"): "C2", ("Mobject", "set_cap_style"): "V1",
             # `.animate` refuses these, naming V5's animation (owners.ROW_CHILD)
             ("animate", "apply_function"): "V5", ("animate", "apply_complex_function"): "V5",
-            ("animate", "put_start_and_end_on"): "V5"}
+            ("animate", "put_start_and_end_on"): "V5", ("animate", "set_angle"): "V5"}
 
 
 def _param(r):

@@ -14,10 +14,18 @@ does not end at its start). The brace is then flipped, stretched to the target's
 and put `buff` below it, all in the frame turned so that `direction` points down.
 
 Manim turns the target there and back; here a copy is turned, so the author's target
-is left as it was. The `Line` that `BraceBetweenPoints` and `ArcBrace` measure is a
-construction aid and is not keyed. `get_tex` returns a new, unkeyed equation, as a
-copy is: it is the author's, not a piece of the brace, and may be asked for twice.
-`BraceLabel` and `BraceText` are V6's.
+is left as it was (an expression path's copy too). A live view takes no turn: with
+`direction` along an axis its box's corners are read and turned by quarter turns
+exactly; another direction is refused. The runs'
+length, where it varies, enters the template's points, which are affine in it, as the
+points at 0 plus it times their change to 1. A `BraceBetweenPoints` whose points vary
+and that is given no direction is turned by the segment's own direction, so it stays on
+the segment's right as Manim's is, whichever way the segment points.
+
+The `Line` that `BraceBetweenPoints` and `ArcBrace` measure is a construction aid and
+is not keyed. `get_tex` returns a new, unkeyed equation, as a copy is: it is the
+author's, not a piece of the brace, and may be asked for twice. `BraceLabel` and
+`BraceText` are V6's.
 """
 
 from __future__ import annotations
@@ -26,10 +34,15 @@ import re
 
 import numpy as np
 
+from palladion import expr as X
 from palladion.mobject import VMobject
+from palladion.mobject.values import Vector, as_point
+from palladion.mobject.values import point as point_of
 from palladion.theme.colors import BLACK
 from palladion.theme.constants import DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, DOWN, LEFT, ORIGIN, RIGHT, UP
 
+from ._params import classified
+from ._space import norm, varies
 from .arc import Arc
 from .line import Line
 
@@ -169,6 +182,14 @@ def _svg_path_points(segments) -> np.ndarray:
     return np.array(all_points, ndmin=2, dtype="float64").reshape(-1, 3)
 
 
+def _quarter(point, k: int):
+    """`point` turned by `k` quarter turns about the origin (counter-clockwise), exactly."""
+    x, y, z = point
+    for _ in range(k % 4):
+        x, y = -y, x
+    return point_of([x, y, z])
+
+
 class Brace(VMobject):
     """A curly brace on the `direction` side of `mobject`, `buff` from it, as wide as it;
     `sharpness` lengthens the straight runs (the tips stay the template's size).
@@ -177,20 +198,37 @@ class Brace(VMobject):
     `VMobjectFromSVGPath`'s, kept as attributes: Manim acts on them only in its OpenGL
     renderer, so the points do not depend on them."""
 
+    @classified(
+        expression=("buff", "sharpness"),
+        structural={"direction": "which side of the target the brace is on"},
+        targets=("mobject",),
+        inert=(
+            "stroke_width",
+            "fill_opacity",
+            "background_stroke_width",
+            "background_stroke_color",
+            "long_lines",
+            "should_subdivide_sharp_curves",
+            "should_remove_null_curves",
+        ),
+    )
     def __init__(self, mobject, direction=DOWN, buff: float = 0.2, sharpness: float = 2, stroke_width: float = 0,
                  fill_opacity: float = 1.0, background_stroke_width: float = 0, background_stroke_color=BLACK,
                  long_lines: bool = False, should_subdivide_sharp_curves: bool = False,
                  should_remove_null_curves: bool = False, **kwargs) -> None:
         self.buff = buff
-        angle = -np.arctan2(*direction[:2]) + np.pi
-        # Manim turns the target by -angle and back; a copy turned gives the same corners.
-        turned = mobject.copy()
-        turned.rotate(-angle, about_point=ORIGIN)
-        left = turned.get_corner(DOWN + LEFT)
-        right = turned.get_corner(DOWN + RIGHT)
-        target_width = right[0] - left[0]
-        linear_section_length = max(0, (target_width * sharpness - _DEFAULT_MIN_WIDTH) / 2)
-        self._path_segments = _PathReader(_PATH_TEMPLATE.format(linear_section_length, -linear_section_length)).read()
+        left, target_width, angle = self._measure(mobject, direction)
+        if varies(target_width) or varies(sharpness):
+            # The runs' length `L` that varies: the template's points are affine in it, so
+            # they are those at 0 plus `L` times the change to those at 1.
+            linear_section_length = np.maximum(0.0, (target_width * sharpness - _DEFAULT_MIN_WIDTH) / 2)
+            at_0, at_1 = (_svg_path_points(_PathReader(_PATH_TEMPLATE.format(x, -x)).read()).astype(object).view(Vector)
+                          for x in (0.0, 1.0))
+            self._template_points = at_0 + (at_1 - at_0) * linear_section_length
+        else:
+            linear_section_length = max(0, (target_width * sharpness - _DEFAULT_MIN_WIDTH) / 2)
+            self._template_points = _svg_path_points(
+                _PathReader(_PATH_TEMPLATE.format(linear_section_length, -linear_section_length)).read())
         self.long_lines = long_lines
         self.should_subdivide_sharp_curves = should_subdivide_sharp_curves
         self.should_remove_null_curves = should_remove_null_curves
@@ -198,11 +236,38 @@ class Brace(VMobject):
         self.set_stroke(background_stroke_color, background_stroke_width, background=True, family=False)
         self.flip(RIGHT)
         self.stretch_to_fit_width(target_width)
-        self.shift(left - self.get_corner(UP + LEFT) + self.buff * DOWN)
-        self.rotate(angle, about_point=ORIGIN)
+        self.shift(left - self.get_corner(UP + LEFT) + (Vector(DOWN) * buff if varies(buff) else buff * DOWN))
+        if isinstance(angle, np.ndarray):  # a turn given by its matrix
+            self.apply_matrix(angle, about_point=ORIGIN)
+        else:
+            self.rotate(angle, about_point=ORIGIN)
+
+    def _measure(self, mobject, direction):
+        """The lower left corner and the width of the target turned by `-angle` about the
+        origin, and `angle`, which turns `direction` to DOWN.
+
+        Manim turns the target there and back; a copy turned gives the same corners (an
+        expression path's too). A live view takes no turn: for a direction along an axis,
+        its corners are read from its box and turned by the quarter turns, exactly."""
+        angle = -np.arctan2(*direction[:2]) + np.pi
+        if getattr(mobject, "_real", None) is None:
+            turned = mobject.copy()
+            turned.rotate(-angle, about_point=ORIGIN)
+            left = turned.get_corner(DOWN + LEFT)
+            right = turned.get_corner(DOWN + RIGHT)
+            return left, right[0] - left[0], angle
+        if direction[0] != 0 and direction[1] != 0:
+            raise TypeError(f"{type(self).__name__}: a brace on a live view is measured along the view's box (a view "
+                            "takes no turn), which is turned by quarter turns only, so its direction is UP, DOWN, LEFT "
+                            "or RIGHT; for another direction, brace the mobject itself (an expression path follows "
+                            "what it is built from) or a copy turned to one of those directions, and turn the brace")
+        k = int(round(angle / (np.pi / 2))) % 4  # quarter turns that take `direction` to DOWN
+        left = _quarter(mobject.get_corner(_quarter(DOWN + LEFT, k)), -k)
+        right = _quarter(mobject.get_corner(_quarter(DOWN + RIGHT, k)), -k)
+        return left, right[0] - left[0], angle
 
     def generate_points(self) -> None:
-        self._set_points(_svg_path_points(self._path_segments))
+        self._set_points(self._template_points)
 
     def init_points(self) -> None:
         self.generate_points()
@@ -249,11 +314,37 @@ class BraceBetweenPoints(Brace):
     """A brace as long as the segment from `point_1` to `point_2`; with no `direction`, on
     its right as one goes from `point_1` to `point_2`."""
 
+    @classified(expression=("point_1", "point_2"), structural={"direction": "which side of the target the brace is on"})
     def __init__(self, point_1, point_2, direction=ORIGIN, **kwargs) -> None:
+        self._along = None
         if all(np.asarray(direction) == ORIGIN):
-            line_vector = np.array(point_2) - np.array(point_1)
-            direction = np.array([line_vector[1], -line_vector[0], 0])
+            if varies(point_1) or varies(point_2):
+                # The side is the segment's right, which a direction that varies would not
+                # say: the brace is turned by the segment's own direction (`_measure`).
+                self._along = as_point(point_1), as_point(point_2)
+                direction = DOWN
+            else:
+                line_vector = np.array(point_2) - np.array(point_1)
+                direction = np.array([line_vector[1], -line_vector[0], 0])
         super().__init__(Line(point_1, point_2), direction=direction, **kwargs)
+
+    def _measure(self, mobject, direction):
+        """With points that vary and no direction: the turn that takes the segment's
+        direction `u` to RIGHT (so its right side down), as its matrix `[[ux, -uy], [uy, ux]]`
+        (Manim's turn by `π` where the points coincide), and the start turned back by it,
+        which is the turned segment's lower left corner, its z the middle of the segment's
+        (Manim's corner takes the middle of the z bounds); the width is the segment's length."""
+        if self._along is None:
+            return super()._measure(mobject, direction)
+        p1, p2 = self._along
+        v = p2 - p1
+        n = norm([v[0], v[1]])
+        coincide = X.eq(n, 0.0)
+        ux, uy = X.where(coincide, -1.0, v[0] / n), X.where(coincide, 0.0, v[1] / n)
+        z = (np.maximum(p1[2], p2[2]) + np.minimum(p1[2], p2[2])) / 2 if varies([p1[2], p2[2]]) else \
+            (max(p1[2], p2[2]) + min(p1[2], p2[2])) / 2
+        left = point_of([ux * p1[0] + uy * p1[1], ux * p1[1] - uy * p1[0], z])
+        return left, n, np.array([[ux, -uy], [uy, ux]], dtype=object)
 
 
 class ArcBrace(Brace):
@@ -262,6 +353,12 @@ class ArcBrace(Brace):
     span, mapped through the complex exponential. Arcs of radius under 0.3 get the brace
     of radius 0.3, shifted to their centre."""
 
+    @classified(
+        structural={
+            "arc": "the brace's size (Manim's construction branches on the arc's radius against 1 and 0.3)",
+            "direction": "which side of the arc the brace is on",
+        },
+    )
     def __init__(self, arc: Arc | None = None, direction=RIGHT, **kwargs) -> None:
         if arc is None:
             arc = Arc(start_angle=-1, angle=2, radius=1)

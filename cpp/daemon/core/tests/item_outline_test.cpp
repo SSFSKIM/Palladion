@@ -1,0 +1,149 @@
+// A typeset item's outline as resource bytes (item_outline.h). The bytes are the library's
+// outline as given, so one letter gives one byte string at any size and in any place, within
+// one equation and across equations. Every item gives a PathData whose verbs and points
+// agree, a rule and the parts of a glyph assembly included.
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include <flatbuffers/flatbuffers.h>
+
+#include "palladion/daemon/core/item_outline.h"
+#include "palladion/ir/schema.h"
+
+namespace {
+
+using palladion::daemon::item_outline;
+using Bytes = std::vector<std::uint8_t>;
+
+PldTsRequest math(const std::string& source) {
+  PldTsRequest r{};
+  r.kind = PLD_TS_MATH;
+  r.source = {source.data(), source.size()};
+  return r;
+}
+
+// One call's arena; requests must outlive the call only.
+struct Batch {
+  PldTsResults* r = nullptr;
+  explicit Batch(const std::vector<PldTsRequest>& requests) {
+    if (pld_typeset(requests.data(), requests.size(), &r) != PLD_TS_OK) throw std::runtime_error("the batch failed");
+    for (std::size_t i = 0; i < r->result_count; ++i)
+      if (r->results[i].status != PLD_TS_OK) throw std::runtime_error("request " + std::to_string(i) + " failed");
+  }
+  ~Batch() { pld_typeset_free(r); }
+  Batch(const Batch&) = delete;
+  Batch& operator=(const Batch&) = delete;
+  const PldTsContent& content(std::size_t i) const { return r->results[i].content; }
+};
+
+// The items of `c` whose source range is [start, end), in emission order.
+std::vector<const PldTsItem*> at(const PldTsContent& c, std::uint32_t start, std::uint32_t end) {
+  std::vector<const PldTsItem*> out;
+  for (std::size_t i = 0; i < c.item_count; ++i)
+    if (c.items[i].source_start == start && c.items[i].source_end == end) out.push_back(&c.items[i]);
+  return out;
+}
+
+// The bytes are a verified PathData with at least one verb and as many points as its verbs take.
+void expect_outline(const Bytes& bytes) {
+  flatbuffers::Verifier v(bytes.data(), bytes.size());
+  ASSERT_TRUE(v.VerifyBuffer<palladion::schema::PathData>(nullptr));
+  const auto* p = flatbuffers::GetRoot<palladion::schema::PathData>(bytes.data());
+  ASSERT_TRUE(p->verbs() && p->verbs()->size() > 0);
+  std::size_t used = 0;
+  for (std::uint8_t verb : *p->verbs()) used += verb == PLD_TS_MOVE || verb == PLD_TS_LINE ? 1 : verb == PLD_TS_QUAD ? 2 : verb == PLD_TS_CUBIC ? 3 : 0;
+  EXPECT_EQ(p->points() ? p->points()->size() : 0, 2 * used);
+}
+
+TEST(ItemOutline, OneLetterGivesOneByteStringAtEverySizeAndPlace) {
+  // Math: x in two places of one equation and in a second equation; the text face's x at
+  // full size and in a superscript (0.7), within one equation. (A math letter in a script
+  // takes the font's script variant, another glyph, so the text face is the one letter the
+  // library sets at two sizes in one equation.)
+  const std::string a = "x + x", b = "a = x", c = "\\text{x} + y^{\\text{x}}";
+  // A layout leaf set at three times the em: the same equation at another size.
+  const std::string leaf_source = "x";
+  const PldTsRequest leaf = math(leaf_source);
+  const std::string flex = "display: flex";
+  const PldTsLayoutNode nodes[2] = {{PLD_TS_NONE, {flex.data(), flex.size()}, nullptr, 0, 0, 0},
+                                    {0, {nullptr, 0}, &leaf, PLD_TS_NODE_SCALE, 3.0f, 0}};
+  PldTsRequest layout{};
+  layout.kind = PLD_TS_LAYOUT;
+  layout.nodes = nodes;
+  layout.node_count = 2;
+  const Batch batch({math(a), math(b), math(c), layout});
+
+  const auto first = at(batch.content(0), 0, 1), second = at(batch.content(0), 4, 5), other = at(batch.content(1), 4, 5);
+  ASSERT_EQ(first.size(), 1u);
+  ASSERT_EQ(second.size(), 1u);
+  ASSERT_EQ(other.size(), 1u);
+  ASSERT_NE(first[0]->transform[4], second[0]->transform[4]) << "two places";
+  ASSERT_NE(first[0]->transform[4], other[0]->transform[4]) << "two places across equations";
+  const Bytes x = item_outline(*batch.r, *first[0]);
+  expect_outline(x);
+  EXPECT_EQ(item_outline(*batch.r, *second[0]), x);
+  EXPECT_EQ(item_outline(*batch.r, *other[0]), x);
+
+  ASSERT_EQ(batch.r->results[3].box_count, 2u);
+  const PldTsContent* scaled = batch.r->results[3].boxes[1].content;
+  ASSERT_NE(scaled, nullptr);
+  ASSERT_EQ(scaled->item_count, 1u);
+  ASSERT_FLOAT_EQ(scaled->items[0].transform[0], 3.0f * first[0]->transform[0]) << "the leaf's size";
+  EXPECT_EQ(item_outline(*batch.r, scaled->items[0]), x);
+
+  // "\text{x}" is bytes [6, 7), its superscript copy bytes [20, 21).
+  const auto full = at(batch.content(2), 6, 7), script = at(batch.content(2), 20, 21);
+  ASSERT_EQ(full.size(), 1u);
+  ASSERT_EQ(script.size(), 1u);
+  ASSERT_LT(script[0]->transform[0], full[0]->transform[0]) << "two sizes within one equation";
+  expect_outline(item_outline(*batch.r, *full[0]));
+  EXPECT_EQ(item_outline(*batch.r, *script[0]), item_outline(*batch.r, *full[0]));
+
+  // Across two calls the bytes are the same too: they hold nothing of the batch.
+  const Batch again({math(b)});
+  EXPECT_EQ(item_outline(*again.r, *at(again.content(0), 4, 5)[0]), x);
+}
+
+TEST(ItemOutline, ARuleGivesAnOutline) {
+  const Batch batch({math("\\frac{a}{b}")});
+  const PldTsContent& c = batch.content(0);
+  std::size_t rules = 0;
+  for (std::size_t i = 0; i < c.item_count; ++i)
+    if (c.items[i].flags & PLD_TS_ITEM_RULE) {
+      ++rules;
+      expect_outline(item_outline(*batch.r, c.items[i]));
+    }
+  EXPECT_EQ(rules, 1u) << "the fraction bar";
+  // Two equal rules in two places giving equal bytes is added by gate K3.h, the library fix
+  // that emits a shape in its own frame.
+}
+
+TEST(ItemOutline, AGlyphAssemblyGivesAnOutlinePerPart) {
+  // A delimiter taller than its largest variant is assembled from parts: each is an item of
+  // the delimiter's token (bytes [5, 6), the "(" after \left), and a repeated extender
+  // shares one outline.
+  const Batch batch({math("\\left( \\begin{matrix} a \\\\ b \\\\ c \\\\ d \\\\ e \\\\ f \\\\ g \\\\ h \\end{matrix} \\right)")});
+  const auto parts = at(batch.content(0), 5, 6);
+  ASSERT_GE(parts.size(), 3u);
+  std::vector<Bytes> seen;
+  for (const PldTsItem* p : parts) {
+    const Bytes b = item_outline(*batch.r, *p);
+    expect_outline(b);
+    seen.push_back(b);
+  }
+  EXPECT_NE(seen.front(), seen[1]) << "an end piece and an extender";
+  EXPECT_EQ(seen[1], seen[2]) << "the extender, repeated";
+}
+
+TEST(ItemOutline, AnItemNamingNoOutlineIsRefused) {
+  const Batch batch({math("x")});
+  PldTsItem item = batch.content(0).items[0];
+  item.outline = std::uint32_t(batch.r->outline_count);
+  EXPECT_THROW(item_outline(*batch.r, item), std::out_of_range);
+}
+
+}  // namespace
