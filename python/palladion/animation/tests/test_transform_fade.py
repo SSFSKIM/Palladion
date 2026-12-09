@@ -268,3 +268,102 @@ def test_pieces_of_a_rigid_owner_fade_once_as_a_groups_do(pld_ir, tmp_path) -> N
     grouped = golden.Evaluated(pld_ir, _pieces_of(owned=False), tmp_path, name="grouped")
     for k in (4, 8, 12):
         assert abs(owned.style("s", k)[7] - grouped.style("s", k)[7]) <= golden.TOL, k
+
+
+# -- a clean-up's target drawn inside an owner (V3's `places_at_end`) ------------------------
+@pytest.fixture
+def fake():
+    """The typesetter's stand-in (test_owned.py's): an equation's glyphs without the daemon."""
+    from palladion.mobject.typeset import using_measure_provider
+    from palladion.tex.tests.conftest import FakeStructures
+
+    with using_measure_provider(FakeStructures()) as p:
+        yield p
+
+
+def _owned_play(cls_name: str, kind: str, on_screen: bool):
+    """`cls_name` from a square onto a part drawn inside an owner: `kind` "part" (an
+    equation's `eq[2]`, its glyph `y`), "glyph" (that glyph declared) or "axes" (the
+    x axis's tip). The owner, keyed `own`, is on screen where `on_screen`, with a triangle
+    `o` added after it (above it)."""
+    import palladion
+    from palladion import MathTex, Square, Triangle, VGroup
+    from palladion.plot import Axes
+    from palladion.timeline import Scene, Sequential, Wait
+
+    if kind == "axes":
+        owner = Axes(x_range=(-2, 2, 1), y_range=(-1, 1, 1), x_length=4, y_length=2)
+        target = owner.x_axis.tip
+        target.node.key = "y"
+    else:
+        owner = MathTex("x", "+", "y")
+        glyphs = owner.declare_glyphs()
+        glyphs[0].node.key, glyphs[2].node.key = "x", "y"
+        target = owner[2] if kind == "part" else glyphs[2]
+    owner.node.key = "own"
+    a, o = Square().shift([-3.0, 0.0, 0.0]), Triangle()
+    o.node.key = "o"
+    scene = Scene(fps=30)
+    scene.add(a, *([owner, o] if on_screen else [o]))
+    src = VGroup(a) if cls_name == "TransformMatchingShapes" else a
+    scene.timeline = Sequential(Wait(1 / 30), getattr(palladion, cls_name)(src, target, key="f"), Wait(1 / 30))
+    return scene
+
+
+OWNED = [("FadeTransform", "part"), ("FadeTransform", "glyph"), ("FadeTransform", "axes"),
+         ("TransformMatchingShapes", "axes")]
+
+
+@pytest.mark.parametrize("cls_name, kind", OWNED, ids=[f"{c}-{k}" for c, k in OWNED])
+def test_a_target_inside_an_owner_on_screen_keeps_its_owners_slot_at_the_clean_up(cls_name, kind, fake, pld_ir,
+                                                                                  tmp_path) -> None:
+    """A named difference: Manim's clean-up `scene.add(part)` draws the part again on top,
+    above the triangle; here it stays drawn in its owner, whose place in the paint order
+    holds (the top-level target's case, which comes to the top, is the test above)."""
+    ev = golden.Evaluated(pld_ir, _owned_play(cls_name, kind, on_screen=True), tmp_path)
+    ev.pld_ir = pld_ir
+    for k in (0, 15, 32):
+        assert [x for x in _drawn(ev, k) if x in ("own", "o")] == ["own", "o"], (k, _drawn(ev, k))
+        assert ev.visible("y", k), k
+
+
+@pytest.mark.parametrize("cls_name, kind", OWNED, ids=[f"{c}-{k}" for c, k in OWNED])
+def test_a_target_inside_an_owner_off_screen_is_introduced_at_the_clean_up(cls_name, kind, fake, pld_ir,
+                                                                           tmp_path) -> None:
+    """The owner off screen: the clean-up introduces the target alone (the kernel's
+    `introduces_at_end`), drawn after the play and not before it; the rest of the owner
+    stays off screen."""
+    ev = golden.Evaluated(pld_ir, _owned_play(cls_name, kind, on_screen=False), tmp_path)
+    assert not ev.visible("y", 0) and ev.visible("y", 32)
+    if kind != "axes":
+        assert not ev.visible("x", 32)
+
+
+@pytest.mark.parametrize("cls_name, kind, refused", [
+    ("TransformMatchingShapes", "part", r"is a glyph of a typeset object, whose shape key is the build's outline"),
+    ("TransformMatchingShapes", "layout", r"has no shape key.*an item of a layout container"),
+    ("FadeTransform", "layout", r"is an item of a layout container, which places it at build"),
+], ids=["TransformMatchingShapes-part", "TransformMatchingShapes-layout", "FadeTransform-layout"])
+def test_a_target_whose_shape_or_box_python_does_not_hold_is_refused(cls_name, kind, refused, fake) -> None:
+    """What these plays read of the target is not Python's until the build: a glyph's
+    shape key (its outline signature, K3.g and K9) and a laid-out item's points and box
+    (the layout's solve, V8's measurement). The same plays onto an equation part
+    (`FadeTransform`) and an Axes member build (the tests above)."""
+    import palladion
+    from palladion import Circle, Square, VGroup
+    from palladion.layout import Flex
+    from palladion.timeline import Scene, Sequential
+
+    if kind == "layout":
+        target = Circle(radius=0.3)
+        owner = Flex(Square(0.5), target, gap=0.25)
+    else:
+        owner = palladion.MathTex("x", "+", "y")
+        target = owner[2]
+    a = Square()
+    scene = Scene(fps=30)
+    scene.add(a, owner)
+    with pytest.raises((NotImplementedError, TypeError), match=refused):
+        src = VGroup(a) if cls_name == "TransformMatchingShapes" else a
+        scene.timeline = Sequential(getattr(palladion, cls_name)(src, target))
+        scene.to_wire()
