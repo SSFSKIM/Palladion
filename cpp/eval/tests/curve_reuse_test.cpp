@@ -132,6 +132,37 @@ TEST(CurveReuse, APlotReadingAStillTrackerReusesAndOneUlpResamples) {
   expect_reuse(reused, 11, 20, true, "still again");
 }
 
+TEST(CurveReuse, AReadThatTurnsFromPlusToMinusZeroResamples) {
+  // A read the slot compares by bits, not by ==: the tracker's Value is +0.0 until
+  // frame 10, then time x -0.0 (-0.0 at any positive time). The curve's points are
+  // the same either way (t + z, sin t + z), but the read is not the same bits, so the
+  // plot samples again at frame 10.
+  Package s;
+  Spans span{s, {}};
+  const auto r = tracker(s);
+  s.base(r, P::Value, constant({0, 0}));
+  s.expr_clip(r, P::Value, span(10, 10), {(s.b.time() * -0.0).id, s.b.constant(0).id});
+  span.finish(20);
+  const E t = s.b.param(0);
+  const E z = read(s, r, C::Property, 0, P::Value);
+  const auto plot = s.curve(0, t * 2.0 + z, sin(t * 6.0) + z, 0, 1);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene before = e->evaluate(e->grid().frame_start(9));
+  const EvaluatedScene after = e->evaluate(e->grid().frame_start(10));
+  ASSERT_EQ(before.reads.size(), 1u);
+  ASSERT_TRUE(before.has_read[0] && after.has_read[0]);
+  EXPECT_EQ(before.reads[0], 0.0);
+  EXPECT_FALSE(std::signbit(before.reads[0])) << "+0.0 before";
+  EXPECT_TRUE(std::signbit(after.reads[0])) << "-0.0 after";
+  const auto reused = reuse_by_frame(*built, plot, 20);
+  expect_reuse(reused, 1, 10, true, "+0.0");
+  expect_reuse(reused, 10, 11, false, "-0.0, == to +0.0");
+  expect_reuse(reused, 11, 20, true, "-0.0 held");
+}
+
 TEST(CurveReuse, ACurveWithATimeLeafTakesNoSlot) {
   // A curve reading a still tracker and time, which adds nothing to its value (time
   // x 0): its samples are the same bits at every frame, but a curve whose sampling
@@ -187,6 +218,36 @@ TEST(CurveReuse, WhatFollowsTheSamplingRunsAtEveryUse) {
       << "the parent does move";
 }
 
+TEST(CurveReuse, ATrimOfAReusedCurveRunsAtEveryUse) {
+  // The slot holds the sampling before anything else: TrimEnd tweens from 0.25 to 1
+  // over frames [2, 10) while the read and the exponent hold, so every frame reuses
+  // the sampling and trims it anew. A slot that kept a trimmed path would trim it
+  // again: every frame's path must change with the trim and equal a fresh
+  // evaluator's.
+  Package s;
+  Spans span{s, {}};
+  const auto r = tracker(s);
+  s.base(r, P::Value, constant({1, 0}));
+  span.finish(14);
+  const auto plot = revealed(s, 0, read(s, r, C::Property, 0, P::Value));
+  s.tween(plot, P::TrimEnd, span(2, 8), constant({0.25}), constant({1}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  std::vector<double> previous;
+  for (std::int64_t f = 0; f < 14; ++f) {
+    const auto got = path_at(*e, plot, f);
+    auto fresh = evaluator(*built);
+    const auto want = path_at(*fresh, plot, f);
+    ASSERT_TRUE(got && want) << f;
+    EXPECT_EQ(got->points, want->points) << f;
+    EXPECT_EQ(got->verbs, want->verbs) << f;
+    if (f >= 3 && f <= 10) EXPECT_NE(got->points, previous) << "the trim moves at frame " << f;
+    previous = got->points;
+  }
+}
+
 TEST(CurveReuse, ABoxReadResamplesWhileTheBoxChangesAndReusesOnceHeld) {
   // The curve's reach is the square's right edge (its points box's max x), which
   // a scale tween moves from 0.25 to 1 over frames [5, 15).
@@ -232,6 +293,16 @@ TEST(CurveReuse, ANewToleranceExponentResamples) {
   auto e = evaluator(*built);
   ASSERT_TRUE(e);
   EXPECT_NE(path_at(*e, plot, 9)->points, path_at(*e, plot, 10)->points) << "the exponent does change";
+  // One entry per node: frame 20 (scale 1 again) does not get frame 9's sampling
+  // back after frame 10's replaced it; it samples the same points again. Frame 9's
+  // path is held, so the new one cannot reuse its address.
+  auto one = evaluator(*built);
+  ASSERT_TRUE(one);
+  const auto nine = path_at(*one, plot, 9);
+  (void)path_at(*one, plot, 10);
+  const auto twenty = path_at(*one, plot, 20);
+  EXPECT_NE(twenty.get(), nine.get());
+  EXPECT_EQ(twenty->points, nine->points);
 }
 
 TEST(CurveReuse, EachRuntimeInputSetSamplesItsOwnCurve) {
@@ -327,23 +398,29 @@ TEST(CurveReuse, ConstantAndVaryingCurvesFromSeveralThreadsAtOnce) {
   auto shared = evaluator(*built);
   ASSERT_TRUE(shared);
   constexpr int kThreads = 4;
-  std::vector<std::vector<std::vector<std::uint8_t>>> got(kThreads,
-                                                          std::vector<std::vector<std::uint8_t>>(std::size_t(frames)));
+  // Each call is checked as it returns (an absent snapshot is a mismatch), and the
+  // calls and mismatches are asserted after the join: no EXPECT off the main thread.
+  std::vector<std::int64_t> calls(kThreads, 0);
+  std::vector<std::vector<std::int64_t>> wrong(kThreads);  // the frames a call got wrong
   std::vector<std::thread> pool;
   for (int k = 0; k < kThreads; ++k)
     pool.emplace_back([&, k] {
-      ir::Diagnostics d;  // no EXPECT off the main thread
-      for (std::int64_t f = frames - 1 - k; f >= 0; f -= kThreads)
-        if (auto b = shared->snapshot(f, 2, d)) got[std::size_t(k)][std::size_t(f)] = std::move(*b);
-      for (std::int64_t i = 0; i < frames; ++i) {
-        const std::int64_t f = (i + k * frames / kThreads) % frames;
-        if (auto b = shared->snapshot(f, 2, d)) got[std::size_t(k)][std::size_t(f)] = std::move(*b);
-      }
+      auto check = [&](std::int64_t f) {
+        ir::Diagnostics d;
+        const auto b = shared->snapshot(f, 2, d);
+        ++calls[std::size_t(k)];
+        if (!b || *b != want[std::size_t(f)]) wrong[std::size_t(k)].push_back(f);
+      };
+      for (std::int64_t f = frames - 1 - k; f >= 0; f -= kThreads) check(f);
+      for (std::int64_t i = 0; i < frames; ++i) check((i + k * frames / kThreads) % frames);
     });
   for (std::thread& t : pool) t.join();
-  for (int k = 0; k < kThreads; ++k)
-    for (std::int64_t f = 0; f < frames; ++f)
-      EXPECT_EQ(got[std::size_t(k)][std::size_t(f)], want[std::size_t(f)]) << "thread " << k << " frame " << f;
+  for (int k = 0; k < kThreads; ++k) {
+    EXPECT_EQ(calls[std::size_t(k)], (frames - k + kThreads - 1) / kThreads + frames) << "thread " << k;
+    EXPECT_TRUE(wrong[std::size_t(k)].empty())
+        << "thread " << k << ": " << wrong[std::size_t(k)].size() << " calls wrong, the first at frame "
+        << wrong[std::size_t(k)].front();
+  }
 }
 
 }  // namespace
