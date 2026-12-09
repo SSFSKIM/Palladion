@@ -21,15 +21,20 @@ bool invalid(ir::Diagnostics& d, std::string message, std::uint64_t node_id) {
 
 constexpr std::uint32_t kMaxManimDashes = std::uint32_t(1) << 20;  // curve::manim_dashes' limit
 
-// Only the representation the dash uses is read: a nonempty pattern, else Manim's count and ratio.
+// Only the representation the dash uses is read: a nonempty pattern, else Manim's ratio with
+// its count or, above 0, its dash length (the count is then each instant's, and `count` unread).
+// The dash length is read in either: it has no meaning beside a pattern.
 std::string dash_problem(const S::Dash& dash) {
+  const double length = dash.dash_length();
+  if (!std::isfinite(length) || length < 0) return "its dash length is negative or not finite";
   if (const auto* p = dash.pattern(); p && p->size()) {
+    if (length > 0) return "its dash has a pattern and a dash length, which counts Manim's dashes only";
     for (double v : *p)
       if (!std::isfinite(v) || v < 0) return "its dash pattern holds a length that is negative or not finite";
     return {};
   }
   if (!std::isfinite(dash.ratio())) return "its dash ratio is not finite";
-  if (dash.count() > kMaxManimDashes) return "its dash count is above 2^20";
+  if (length == 0 && dash.count() > kMaxManimDashes) return "its dash count is above 2^20";
   return {};
 }
 
@@ -68,15 +73,24 @@ struct PathOpsPrep::Cache {
 };
 
 bool prepare_path_ops(const S::Path2D& path, const S::Node& node, bool tracked, PathOpsPrep& out,
-                      const std::string& node_name, std::int32_t, ir::Diagnostics& diagnostics) {
+                      const std::string& node_name, std::int32_t node_index, ir::Diagnostics& diagnostics) {
   out = {};
-  out.mode = path.trim_mode() == S::TrimMode::ArcLength ? curve::TrimMode::ArcLength : curve::TrimMode::Proportion;
+  if (auto why = path_ops_problem(path); !why.empty()) return invalid(diagnostics, node_name + ": " + why, node.id());
+  PathOpsSpec spec;
+  spec.mode = path.trim_mode() == S::TrimMode::ArcLength ? curve::TrimMode::ArcLength : curve::TrimMode::Proportion;
+  spec.dash = path.dash();
+  return prepare_path_ops(spec, node, tracked, out, node_name, node_index, diagnostics);
+}
+
+bool prepare_path_ops(const PathOpsSpec& spec, const S::Node& node, bool tracked, PathOpsPrep& out,
+                      const std::string&, std::int32_t, ir::Diagnostics&) {
+  out = {};
+  out.mode = spec.mode;
   bool trim_set = false;
   if (const auto* props = node.properties())
     for (const S::Property* p : *props)
       if (p->id() == S::PropertyId::TrimStart || p->id() == S::PropertyId::TrimEnd) trim_set = true;
-  if (auto why = path_ops_problem(path); !why.empty()) return invalid(diagnostics, node_name + ": " + why, node.id());
-  if (const S::Dash* dash = path.dash()) {
+  if (const S::Dash* dash = spec.dash) {
     out.dash = true;
     if (dash->pattern() && dash->pattern()->size()) {
       out.manim = false;
@@ -85,6 +99,7 @@ bool prepare_path_ops(const S::Path2D& path, const S::Node& node, bool tracked, 
       out.manim_dash.count = dash->count();
       out.manim_dash.ratio = dash->ratio();
       out.manim_dash.equal_lengths = dash->equal_lengths();
+      out.dash_length = dash->dash_length();
     }
   }
   out.any = out.dash || trim_set || tracked;
@@ -98,7 +113,8 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
                                             double offset) {
   auto out = std::make_shared<EvaluatedPath>();
   if (std::isnan(a) || std::isnan(b) || b < a) return out;  // nothing visible, whatever the source
-  if (ops.dash && ops.manim && ops.manim_dash.count == 0) return out;  // no dashes: likewise
+  const bool recount = ops.dash && ops.manim && ops.dash_length > 0;  // the count is the source's
+  if (ops.dash && ops.manim && !recount && ops.manim_dash.count == 0) return out;  // no dashes: likewise
   out->complete = source.complete;
   curve::PathD path{source.verbs, source.points};
   if (!ops.dash) {
@@ -108,7 +124,18 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
     return out;
   }
   const curve::Spline spline = curve::Spline::of(path);
-  if (spline.size() == 0) {
+  curve::ManimDash manim = ops.manim_dash;
+  if (recount) {
+    // Manim's DashedLine: from the chord of the path the dashes are laid on, whatever the
+    // trim shows of it. Past the limit of manim_dashes no dash is drawn, and the path is as
+    // complete as its source: the frame is drawn without it, not refused. Before anything
+    // of the path is drawn: one with no curve (moves, each closed where it stands) has a
+    // chord too.
+    const std::optional<std::uint32_t> count = curve::manim_dash_count(spline, ops.dash_length, manim.ratio);
+    if (!count) return out;
+    manim.count = *count;
+  }
+  if (spline.size() == 0) {  // no curve to dash: the source's dots, as they are
     *out = source;
     return out;
   }
@@ -121,9 +148,8 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
   try {
     std::vector<curve::Dash> dashes;
     if (ops.manim) {
-      curve::ManimDash d = ops.manim_dash;
-      d.offset = std::isfinite(offset) ? offset : 0;
-      dashes = curve::manim_dashes(spline, l, d);
+      manim.offset = std::isfinite(offset) ? offset : 0;
+      dashes = curve::manim_dashes(spline, l, manim);
     } else {
       dashes = curve::pattern_dashes(spline, *l, curve::DashPattern{ops.pattern, std::isfinite(offset) ? offset : 0});
     }
@@ -141,9 +167,16 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
 
 }  // namespace
 
+bool draws_as_source(const PathOpsPrep& ops, const EvaluatedNode& node) {
+  if (!ops.any) return true;
+  // Comparisons with NaN are false: a NaN end is never the whole range.
+  return !ops.dash && node[S::PropertyId::TrimStart][0] <= 0 && node[S::PropertyId::TrimEnd][0] >= 1;
+}
+
 std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep& ops,
                                                     const std::shared_ptr<const EvaluatedPath>& shared,
                                                     const EvaluatedNode& node) {
+  if (draws_as_source(ops, node)) return shared;  // curve::trim's whole range is the path itself
   const EvaluatedPath& source = *shared;
   const double a = node[S::PropertyId::TrimStart][0], b = node[S::PropertyId::TrimEnd][0];
   const double offset = ops.dash ? node[S::PropertyId::DashOffset][0] : 0.0;

@@ -4,8 +4,8 @@
 (`LICENSE`); `../../Cargo.toml` puts it in place of the registry crate with
 `[patch.crates-io]`. The package's `Cargo.toml` and `README.md` are crates.io's, unchanged;
 its examples are not vendored (the manifest's `[[example]]` entries are never built as a
-dependency). 0.16.1 is the newest release, and upstream's `main` still has both changed lines (as of
-`6d53ad8f`, 2026-12-08).
+dependency). 0.16.1 is the newest release, and upstream's `main` still has the first two
+changed lines (as of `6d53ad8f`, 2026-12-08).
 Each change is marked `Palladion:` in the source.
 
 - **`src/compute/flexbox.rs`, `resolve_flexible_lengths`: a line's gaps were subtracted
@@ -44,3 +44,116 @@ Each change is marked `Palladion:` in the source.
   flex with padding 0.1, to 0: CSS gives the item 0.2; taffy gave it 0, with or without
   children.
   Upstream: https://github.com/DioxusLabs/taffy/issues/1461.
+
+- **`src/compute/flexbox.rs`, `compute_preliminary`: a single-line column whose width was
+  not known found its stretched items' base sizes before it settled that width.** When no
+  width is handed down (a column sized by its content, clamped by `max-width`; a grid item
+  that is not stretched; an absolute box), taffy measured each stretched item's flex base
+  size with its width set to the container's available width (`determine_flex_base_size`),
+  took the container's width from the items' hypothetical widths afterwards, and stretched
+  the items to it without finding their main size again. An item whose height depends on its
+  width (a text) then got a height from one width and a final width that differs, and the
+  column's height followed the first. CSS lays a box out at a width already settled (an auto
+  width is its fit-content or stretch-fit width, css-sizing-3 §3), so a stretched item's
+  cross size is definite before its base size is found (css-flexbox-1 §9.8, rule 1; §9.9.2
+  gives a single-line column's intrinsic widths as its items' largest contributions). Now,
+  after `determine_available_space`, such a container (`is_column && !is_wrap`, no known
+  width) finds its width first, in the new `determine_column_cross_size`: each item's outer
+  width contribution, measured as `determine_hypothetical_cross_size` measures it at the
+  available width but with only the main size the item's style states, clamped by its min
+  and max main size and floored at its padding and border (its flexed size is not yet
+  known); the largest, clamped by the container's min and max width as
+  `determine_container_cross_size` clamps. The largest of the items' fit-content widths is
+  the container's fit-content width. The layout then runs again with that width as a known,
+  definite width, as if the parent had handed it down; a request for the width alone returns
+  it, as `compute_flexbox_layout` already does for a known width. Everything the width bears
+  on follows the stated-width path: stretched items' base sizes, the available width of
+  items that are not stretched, and percentages of the width in items' sizes, padding and
+  margins. An item whose width follows from its flexed height (an aspect ratio, a wrapping
+  column inside) contributes the width it has before it is flexed, and can then overflow the
+  column. Example: a column with `max-width: 9em` holding one stretched text that breaks
+  into three lines at 9 em: CSS gives the column 9 em and the text box its three lines'
+  height; taffy gave the box its one unwrapped line's height and set the text at 9 em inside
+  it. Likewise a column in a 2-em grid track that does not stretch it (`justify-items:
+  start`): it is as wide as its widest word, and its text is now broken at that width, not
+  at 2 em. Except for the two corrections that follow, a row, a column with a known width,
+  and a wrapping column (whose stretch after the base sizes is CSS's own rule) are laid out
+  as before. Two neighbouring defects that the settled width exposes are corrected with it,
+  in every flex container (the floor in every column). `determine_flex_base_size` and
+  `determine_container_main_size` measured an item whose cross size is a sizing keyword
+  (`min-content`, `max-content`, `fit-content`) as a stretched item, at the container's
+  cross size, while its final cross size follows the keyword; they now measure it under the
+  keyword's constraint, as `determine_hypothetical_cross_size` does, clamped by its min and
+  max cross size as its final cross size is, and do not stretch it. And in a column (whose
+  cross axis is the width, which the measurements pass as the basis of percentage padding) a
+  stretched item's border box, in those two measurements and in `determine_used_cross_size`,
+  is floored at its padding and border, as CSS floors the content box at zero, so a
+  percentage padding resolved against the settled width no longer leaves a negative content
+  box. Examples: a text with `width: max-content` in a `max-width: 9em` column had its
+  height measured at 9 em and was set on one line; a column 10 em wide by its `min-width`
+  handed its stretched text with `padding: 0 60%` a 10-em box holding 12 em of padding. A
+  row's stretched item is not floored: its measurement has no width to resolve a percentage
+  padding against, so a floor there would measure the item at a height whose padding it does
+  not subtract.
+
+- **`src/compute/flexbox.rs`, `collect_flex_lines`, `collect_balanced_flex_lines` and
+  `determine_container_main_size`: a multi-line column under a min-content height broke a
+  line before every item.** This is Chromium compatibility, not a reading of the
+  specification. css-flexbox-1 §9.9.1 gives a multi-line container's min-content main size
+  as the largest of its items' min-content contributions, clamped by their min and max
+  sizes. taffy approximated that by collecting a line before every item, which is a line
+  break no rule of §9.3 asks for, and its unclamped flex bases. Chromium lays an unbounded
+  wrapping column out on the lines it has under an indefinite height, whatever intrinsic
+  height it is measured under. taffy hands a min-content height to a column
+  wherever it measures one intrinsically: a grid's auto track, an item's automatic minimum
+  height (css-flexbox-1 §4.5), a block's width probe, and `height: min-content`. The column
+  then came out as wide as one line per item and as tall as one item, while its own layout
+  had one line. Three changes, each only for a column with no definite height measured under
+  a min-content height:
+  1. A column with no stated height and no max-height collects its lines as under an
+     indefinite height, as it already did under a definite available one: one line, or with
+     `flex-wrap: balance` the balanced lines its `flex-line-count` asks for (two lines for a
+     count of 2, as in Chromium).
+  2. A column whose style states a height (`stated_main_size`, a new field of
+     `AlgoConstants`, clamped by its min and max height) wraps against that height. A
+     content-size measurement, such as a parent's automatic-minimum probe, leaves the stated
+     height out of the known dimensions, so without this the column looked unbounded; the
+     height is used to collect lines only and is not returned as the measurement.
+  3. The container's main size is its longest line of the items' outer hypothetical main
+     sizes (their flex bases clamped by their min and max heights, with margins), where
+     taffy summed the flex bases; a row keeps taffy's sum.
+
+  Examples, each as Chromium lays it out: a grid with one auto track holding a column that
+  holds a wrapping column of two 3 × 4 items is 3 wide, not 6; a wrapping column with
+  `flex-basis: 0; flex-grow: 1` in a 6-em column, holding three 3 × 4 items, keeps its one
+  line 12 tall (its automatic minimum height) and overflows, where taffy gave it 6 and three
+  lines; a grid item with `width: max-content; height: min-content` holding a column that
+  holds that wrapping column is 3 × 8, not 6 × 4; a wrapping column with `height: 6em` in a
+  3 × 3 column shrinks to 4 with two lines; a wrapping column grown from basis 0 holding two
+  items with `flex-basis: 8em; max-height: 4em` is 8 tall, not 16.
+
+  Known differences from Chromium that this change introduced. Each is in a shape only the C
+  interface can state (the daemon's layout stage writes no `aspect-ratio`, keyword basis or
+  `flex-wrap: balance`), and each is logged on the repository's tech-debt issue:
+  - A wrapping item with `width: 8em; aspect-ratio: 1` and two 5-em-tall children, in a
+    2-em-tall column, shrinks to 5 em, where Chromium keeps it 8. Its measurement returns
+    the longest line, so the transferred size acts as a cap rather than a floor
+    (css-flexbox-1 §4.5).
+  - A wrapping item with `height: 6em; flex-basis: min-content` and two 4-em-tall children,
+    in an auto-height column, is measured at 4 em as in Chromium, but is laid out on one
+    line, so its children shrink to 2 em each and stack.
+  - With the `flexbox_balance` feature, a two-line balanced column whose middle item has a
+    negative margin is measured shorter than in Chromium (5 em against 6). The feature is
+    not enabled in this build.
+
+- **`src/compute/block.rs`, `determine_content_based_container_width`: a block with no width
+  measured its children's widths under a min-content height.** A block's height in flow is
+  indefinite, which taffy writes `MaxContent` and which `compute_block_layout` passes when
+  it lays the children out; the width probe passed `MinContent`, so a child whose width
+  depends on its available height was measured otherwise than it is laid out, and the
+  block's width disagreed with its own layout. The probe now passes `MaxContent`. Its first
+  case, a wrapping column that broke a line per item under the probe, is also covered by the
+  line rule above; over generated trees it still changes one in 140,000 beyond that rule (a
+  row whose text item was set narrower under the min-content height). Example: a block with
+  no width holding a single-line column that holds an auto-height wrapping column of two 3 ×
+  4 items: CSS gives all three 3 wide; taffy with the column patch gave 6.

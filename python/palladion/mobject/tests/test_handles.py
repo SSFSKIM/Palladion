@@ -389,3 +389,118 @@ def test_a_copy_lets_its_class_reset_what_a_copy_must_not_keep() -> None:
     outer = VGroup(k)
     assert k.copy()._key is None and outer.copy()[0]._key is None  # inside a copied group too
     assert k._key == "T" and pickle.loads(pickle.dumps(k))._key == "T"  # a load is the same object, keyed
+
+
+def test_a_python_read_during_the_compile_reads_the_authored_base_of_a_clipped_node() -> None:
+    """Once the compile has written a clip on a node's property, a read of its handle in
+    Python (an animation's `changes()` after an earlier change of it) is still a read of
+    its base: the clip is the engine's, the base is what Python holds."""
+    from palladion.core import Group as CoreGroup
+    from palladion.mobject import Owner
+    from palladion.theme.colors import RED
+    from palladion.timeline import Sequential
+    from palladion.timeline.animation import Animation
+
+    class Reads(Animation):
+        def changes(self):
+            m = self.mobject
+            self.got = (m.get_center(), m.z_index)
+            if m.node.type_name != "Group":
+                self.got += (m.get_fill_opacity(), m.get_stroke_width(), m.get_stroke_color(), m.get_fill_color())
+            return []
+
+    edits = (lambda m: m.animate.shift(UP), lambda m: m.animate.rotate(1.0), lambda m: m.animate.set_opacity(0.5),
+             lambda m: m.animate.set_stroke(RED, width=8), lambda m: m.animate.set_fill(RED, opacity=0.3))
+    for make in (lambda: tri().set_fill(opacity=0.6).set_stroke(width=2), lambda: Owner(CoreGroup(), tri())):
+        for edit in edits:
+            m = make()
+            before = (m.get_center(), m.z_index)
+            if m.node.type_name != "Group":
+                before += (m.get_fill_opacity(), m.get_stroke_width(), m.get_stroke_color(), m.get_fill_color())
+            s = Scene(fps=30)
+            s.add(m)
+            r = Reads(m)
+            s.timeline = Sequential(edit(m), r)
+            s.to_wire()
+            assert np.allclose(r.got[0], before[0]) and r.got[1:] == before[1:]
+    from palladion.three_d import ParametricSurface
+
+    surface = ParametricSurface(lambda u, v: (u, v, 0))
+    surface.set_fill(opacity=0.6)
+    before = (surface.get_fill_color(), surface.get_fill_opacity())
+    s = Scene(fps=30)
+    s.add(surface)
+
+    class ReadsPaint(Animation):
+        def changes(self):
+            self.got = (self.mobject.get_fill_color(), self.mobject.get_fill_opacity())
+            return []
+
+    r = ReadsPaint(surface)
+    s.timeline = Sequential(surface.animate.set_fill(RED, opacity=0.2), r)
+    s.to_wire()
+    assert r.got == before  # the material's colour and opacity, as authored
+
+
+_COPIES = {
+    "a part's copy": lambda eq: (eq[0], eq[0].copy()),
+    "a glyph's copy": lambda eq: (eq[0][0], eq[0][0].copy()),
+    "a group's copy of a glyph": lambda eq: (eq[0][0], VGroup(eq[0][0]).copy()),
+    "copy.deepcopy of a glyph": lambda eq: (eq[0][0], __import__("copy").deepcopy(eq[0][0])),
+    "a pickled glyph": lambda eq: (eq[0][0], __import__("pickle").loads(__import__("pickle").dumps(eq[0][0]))),
+}
+
+
+@pytest.mark.parametrize("how", list(_COPIES))
+def test_a_copy_places_the_companions_it_copies_through_its_attributes(how, monkeypatch) -> None:
+    """A glyph or selection reaches its typeset through an attribute (`_equation`), not
+    its family, so a copy of it copies the typeset too: `_copy_companions` names it, and
+    the copy bakes the owners above it (here an InWorld two units over) as it bakes the
+    family's, so the copy sits where the original is drawn. The overrides on the glyph
+    and selection classes are V6's (its glyph classes, with M6); the monkeypatch here
+    stands in for them."""
+    from palladion.mobject.typeset import using_measure_provider
+    from palladion.tex import MathTex
+    from palladion.tex.parts import TexGlyph, TexSelection
+    from palladion.tex.tests.conftest import FakeStructures
+
+    # V6's glyph classes name their typeset; this tree's tex classes, for the test.
+    for cls in (TexGlyph, TexSelection):
+        monkeypatch.setattr(cls, "_copy_companions", lambda self: [self._equation], raising=False)
+    with using_measure_provider(FakeStructures()):
+        eq = MathTex("abc")
+        InWorld(eq).shift(2 * RIGHT)
+        eq.shift(RIGHT)
+        original, copied = _COPIES[how](eq)
+        assert copied is not original or how == "a pickled glyph"
+        assert np.allclose(copied.get_center(), original.get_center()), how
+        glyph = copied[0] if isinstance(copied, VGroup) else copied
+        if how != "a pickled glyph":
+            assert glyph._equation is not eq
+            assert np.allclose(glyph._equation.get_center(), eq.get_center())  # one typeset copy, placed
+
+
+def test_a_handle_copies_no_companions_by_default() -> None:
+    assert tri()._copy_companions() == [] and InWorld(tri())._copy_companions() == []
+
+
+def test_a_companion_shared_by_the_family_is_walked_once(monkeypatch) -> None:
+    """Every glyph of an equation names the equation: its family is walked once, not once
+    per glyph (counted in handles visited)."""
+    from palladion.mobject import copying, membership
+    from palladion.mobject.typeset import using_measure_provider
+    from palladion.tex import MathTex
+    from palladion.tex.parts import TexGlyph, TexSelection
+    from palladion.tex.tests.conftest import FakeStructures
+
+    for cls in (TexGlyph, TexSelection):
+        monkeypatch.setattr(cls, "_copy_companions", lambda self: [self._equation], raising=False)
+    with using_measure_provider(FakeStructures()):
+        eq = MathTex("a" * 50, "b" * 50)
+        glyphs = eq.declare_glyphs()
+        visited = []
+        real = membership.reachable
+        monkeypatch.setattr(membership, "reachable", lambda hs: visited.append(len(out := real(hs))) or out)
+        got = copying._handles(eq[0])
+        assert len(glyphs) == 100 and {id(h) for h in got} == {id(h) for h in real([eq])}
+        assert sum(visited) <= 2 * len(got), (sum(visited), len(got))

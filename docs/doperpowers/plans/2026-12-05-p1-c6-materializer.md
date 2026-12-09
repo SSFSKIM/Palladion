@@ -21,7 +21,7 @@ Terms used below. **Asset id:** the stable name of one request slot in a scene (
 - [x] (2026-12-07T05:30Z) M2 — Core against the mock: blob store, ledger, tiers and records, conditioning, plates, closure. Reviewed clean at `e59aa2d` (build `28549c9`..`d4c1f32`, four fix rounds to `e59aa2d`); `A4` transport passed on the second Mac; real-R2 round trip, fresh-clone restore and presigned fetch pass under `-m real`.
 - [x] (2026-12-07T10:13Z) M3 — Real providers, relay, R2, forced alignment. Reviewed clean at `ec30b7b` (first half `d1f4824`..`d036dd1`, speech `4e4a11b`..`ee7b458`, fix rounds to `ec30b7b`); CI job `ci/jobs.d/c6.toml` green on mac and linux; C6's codes in `cpp/ir/diagnostics/c6.toml`. Real spend: OpenRouter $0.49826, ElevenLabs 370 credits.
 - [x] (2026-12-07) The project rule of `C6-D6` (`formats.find_project`, `PROJECT_NOT_FOUND`, `PROJECT_MISMATCH`) on trunk at `3847863`: pull request #35, reviewed in two rounds, carried at `bfb2b48` in the landing of #37.
-- [ ] M4 — Orchestration on `C1`'s trunk (K9.b landed at `33d77ccf`); the materializer's own project checks; whole-branch review at `high`.
+- [x] (2026-12-09) M4 — Orchestration on `C1`'s trunk: `palladion-materializer run`, the two ports bound to `C1`'s command lines, the project checks, frames that show clips, `examples/circle_area` narrated for real (62 credits); gate `materializer`, `materializer-engine`, `examples` green on mac, l4 and linux at `a9e0f62`. Whole-branch review at `high` from `fa2dbe3`, with fixes in `8051d68` and `cbced03`. Landing is the design session's.
 
 ## Design
 
@@ -461,4 +461,18 @@ One command runs everything that needs no network: `cd python/palladion_material
 
 ## Outcomes & Retrospective
 
-Pending.
+**Outcome (2026-12-09).** A scene script goes from declaration to locked assets and a closed package with one command, `palladion-materializer run <script>`. It runs the build loop of `C6-D11` against `C1`'s runner and the drift rule over every build of a run, then steps 7–8 over the last build's package. Every acceptance group of this document has its check: Formats (M1); Spend, Fresh clone, Blob store, Conditioning and plates (M2); Adapters, relay and speech (M3); Orchestration (M4). The M4 checks run against the built engine on the mini (Metal) and the L4 (Vulkan) in the gate job `materializer-engine`, and the example scene's real narration runs in `examples`. Real spend over the child: OpenRouter $0.49826, ElevenLabs 432 credits.
+
+**What the design got right.** Formats first, with a fixture other children could build against, let `C1` integrate speech before any provider code existed. The single journaled compare-and-write path for lock entries, together with the reservation rules, absorbed every concurrency and crash case the reviews raised without a change of state machine. Because the ports were faked in M2, M4 bound them to real command lines with no change to the driver's contract.
+
+**What execution changed.**
+- The drift rule moved from "the first build's set against the second's" to a rule over a run's builds. The cause is the SDK's exit hook, whose partial manifests are how a script that reads a narration's length at module level proceeds. The executor added two stops the rule implies but does not state, both found by review:
+  - a partial build that drops what stopped the previous one stops before spending again;
+  - a build that exits 0 must name its own package.
+- Frames that show clips (`within`, `CONDITIONING_CYCLE`) arrived during M4. Because the frame source answers a row rather than a key, the daemon's next head (anchors, `index`, `within`) needs no change here.
+- The project rule's "one lock directory per `(project, scene)`" collides with `examples/`, where every scene is `scene.py` under one project. The example scene therefore carries its own `palladion.json`, and a later narrated example needs the same until the examples convention changes.
+
+**Left open.**
+- The CLI's `materialize --regenerate` and `accept` have no frame source for `render` inputs (tech-debt issue #2). Nothing meets this until `C3` emits image and video nodes.
+- `run` pushing a lock's `tex` blobs waits for `c6/tex-entry` on trunk.
+- The verify-once memo in `blob_stage` is `C1`'s code and is not built.

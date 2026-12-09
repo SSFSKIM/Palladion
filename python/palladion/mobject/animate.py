@@ -23,6 +23,10 @@ equals for moves, scales and stretches. Differences, named:
   reads boxes, and the box of a turned shape is not the turn of its box. So are edits
   of control points (a warp's, AD8), `z_index`, and a change of a collection's
   members, which is not a value of progress (`Add`, `FadeIn`, `FadeOut`).
+- `put_start_and_end_on` and `Line.set_angle` read the line's two ends themselves (its
+  own points under its node's world transform captured at the start) and move them
+  along Manim's chords, the family following by the similarity that carries the ends
+  (`lowering._ends_changes`).
 
 A layout container (V8) declares, by `_layout_method(name)`, the methods it turns into
 one key pose of its own: the builder keeps those calls, in chain order, and hands
@@ -67,8 +71,8 @@ FAMILY_METHODS = ("add", "insert", "remove", "add_to_back", "sort", "invert", "s
 ANIMATION_ARGS = ("run_time", "rate_func", "lag_ratio", "key")
 # A handle's own bookkeeping, which a view sets itself or shares as it is (every other attribute
 # has its handles rebound to the chain's views, `_Views._make`).
-VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_style", "_background", "_pts", "_points",
-                              "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
+VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_read_only", "_style", "_background", "_pts",
+                              "_points", "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
                               "_turned", "_members_seen", "_made_from", "_on_demand", "_drawn_whole",
                               "_members_view"))
 # Manim's methods that place or transform the handle as a whole: on a container, its own node,
@@ -96,6 +100,93 @@ class AnimationBuilder(Animation):
         self._sealed = False  # animation arguments come once, before the first method
         self._adopted: list | None = None  # the handles the container's adoption brought in
         self._edits_family = False  # a call of the chain edits its handle's family (not NODE_ONLY)
+        self._ends_nodes: list = []  # the nodes whose own points `put_start_and_end_on` read (`_check`)
+
+    def _check(self, compiler) -> None:
+        """A line's ends (`put_start_and_end_on`, `set_angle`) are read from its own points
+        under its node's transform captured at the start: refused where a writer of the
+        node's geometry (a warp) is not proved to come after this chain, since the points
+        it moved are not where the read looks. A member's edit is taken into its owners'
+        frame as it stands at the start: refused where a clip the tree proves before it
+        left a node it is drawn inside at a scale of 0 (`_collapsed_owners`)."""
+        self._collapsed_owners(compiler)
+        for node in dict.fromkeys(self._ends_nodes):
+            for w in compiler.writers(node, "geometry"):
+                if w is not self and not compiler.before(self, w):
+                    where = f" (at {w.site[0]}:{w.site[1]})" if w.site[1] > 0 else ""
+                    raise NotImplementedError(
+                        f"`.animate.put_start_and_end_on` (or `set_angle`) of {self.mobjects[0]!r} reads its ends from "
+                        f"its own points, and {type(w).__name__}{where} writes its geometry before it or beside it: "
+                        "the ends it read are not where the line is. Write the ends' change before the geometry's")
+
+    def _collapsed_owners(self, compiler) -> None:
+        """Refuses an edit of a member whose owners' map is singular when it starts: a node
+        it is drawn inside holds a scale with a component 0 there, left by a clip the tree
+        proves before this chain (`Compiler.held`), refused naming the clip that took it to 0. Through that map the edit has no
+        measure in the member's coordinates (the lowering's solve would give none), where
+        Manim moves the member's points wherever the owner left them. A base of 0 is the
+        lowering's to refuse (`lowering._uncollapsed`); a scale that is not a number known
+        at compile is not decided here."""
+        from .lowering import _chain, _owner_attr
+        from .membership import _is_root
+
+        for v in self._views.views.values():
+            node = v._real.node
+            if not v._ops or v._ops[0][0] == "ends" or node is None or node.parent is None \
+                    or _is_root(node.parent):
+                continue
+            for n in _chain(node):
+                self._collapsed_beside(compiler, v, n)
+                held = compiler.held(n, "scale", at=self)
+                if held is None or all(c != 0 for c in held):
+                    continue
+                # the writer that took a component from nonzero to 0, in the tree's order
+                before = [w for w in compiler.writers(n, "scale") if w is not self and compiler.before(w, self)]
+                snapshot = list(before)  # a list being sorted reads as empty to its key
+                before.sort(key=lambda w: sum(1 for o in snapshot if o is not w and compiler.before(o, w)))
+                values = [compiler.held(n, "scale", at=w) for w in before] + [held]  # at each start, then now
+                culprit = None
+                for w, v0, v1 in zip(before, values, values[1:]):
+                    if v0 is not None and v1 is not None and any(x != 0 and y == 0 for x, y in zip(v0, v1)):
+                        culprit = w  # the latest such writer: a later one may have restored and collapsed again
+                by = ""
+                if culprit is not None:
+                    w = culprit
+                    name = type(w).__name__ + (f" {w.key!r}" if w.key is not None else "")
+                    by = f" by {name}" + (f" (at {w.site[0]}:{w.site[1]})" if w.site[1] > 0 else "")
+                owner = getattr(n, _owner_attr(), None)
+                inside = repr(owner) if owner is not None else n.type_name
+                raise NotImplementedError(
+                    f"`.animate` edits {v._real!r} inside {inside}, collapsed to a scale of 0{by} before it: "
+                    "through that map the edit has no measure in the member's coordinates. Edit the member before "
+                    "the collapse, or edit the owner")
+
+    def _collapsed_beside(self, compiler, v, n) -> None:
+        """Refuses an edit of a member beside a clip on the scale of `n` (a node it is drawn
+        inside) that starts or ends at 0 (one end known is enough) or changes sign (both
+        known): the solve places the edit's start, where its owners' map is read, and the
+        compile cannot prove that map invertible there. Manim gives no picture to keep:
+        both animations write the member's points, the later in the group winning each
+        frame, and the owner's finish undoes the member's move. Ends not known at compile
+        with no known 0, or a rate that overshoots through 0, are not decided here."""
+        from .lowering import _owner_attr
+
+        for by, start, end in compiler.beside(n, "scale", at=self):
+            zero = any(x is not None and any(c == 0 for c in x) for x in (start, end))  # one known end is enough
+            flips = start is not None and end is not None and any((a < 0) != (b < 0)
+                                                                  for a, b in zip(start, end, strict=True))
+            if not (zero or flips):
+                continue
+            names = ", ".join(type(w).__name__ + (f" {w.key!r}" if w.key is not None else "")
+                              + (f" (at {w.site[0]}:{w.site[1]})" if w.site[1] > 0 else "") for w in by)
+            owner = getattr(n, _owner_attr(), None)
+            inside = repr(owner) if owner is not None else n.type_name
+            raise NotImplementedError(
+                f"`.animate` edits {v._real!r} inside {inside}, and a clip beside it may collapse it to a scale of "
+                f"0: {names} takes its scale from {_fmt(start)} to {_fmt(end)}. Through a map of scale 0 the edit "
+                "has no measure in the member's coordinates, and the timeline does not order the edit's start "
+                "against that instant. Edit the member before or after that clip (in a Sequential), or edit the "
+                "owner")
 
     # -- Manim's builder -----------------------------------------------------------------
     def __call__(self, **kwargs) -> AnimationBuilder:
@@ -120,6 +211,10 @@ class AnimationBuilder(Animation):
         if name.startswith("_") or "_views" not in self.__dict__:
             raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}", name=name, obj=self)
         real = self.mobjects[0]
+        if "_read_only" in real.__dict__ and callable(getattr(type(real), name, None)):  # a method, not a probe
+            from .handle import refuse_read_only
+
+            refuse_read_only(real, f"`.animate.{name}`")
         layout = getattr(real, "_layout_method", None)
         if layout is not None and layout(name):
             def pose(*args, **kwargs):
@@ -188,6 +283,7 @@ class AnimationBuilder(Animation):
         views mapped to their copies, so an edit of the copy leaves this one, and a later
         change of an argument the author passed reaches neither."""
         new = super()._copy_tree(made)
+        new._ends_nodes = list(self._ends_nodes)  # its own record: an edit of the copy leaves this one's
         old = self._views
         vs = _Views(captured=old.captured, builder=new)
         fresh = {id(v): object.__new__(type(v)) for v in old.views.values()}
@@ -409,6 +505,7 @@ class _Views:
         self.captured, self.builder = captured, builder
         self.views: dict[int, object] = {}
         self.turning: list = []  # the signed angle of a rotate being recorded
+        self.reading_ends = False  # a line's ends being read for `put_start_and_end_on` (`_View._captured_ends`)
         self.adopted_by: dict[int, list] = {}  # id(member view) -> container views a pose of the chain adds it to
 
     def view(self, handle):
@@ -442,18 +539,31 @@ class _Views:
         v = object.__new__(cls)
         d = dict(real.__dict__)
         d.pop("_taken_by", None)
+        d.pop("_read_only", None)  # its edits are recorded: a clip on a read-only node is the compile's to refuse
         d.pop("_members_view", None)  # the real handle's bound list: the view binds its own when read
         for k in ("_style", "_background"):
             if k in d:
                 d[k] = dict(d[k])
         v.__dict__.update(d)
         v.__dict__.update(_vs=self, _real=real, _ops=[], _paint={}, _values={}, _turned=False, _drawn_whole=set())
+        if self.builder is None:  # read-only (`.live`, `at_start`): whatever path would record an edit refuses
+            v.__dict__.update(_ops=_Refusing(v), _paint=_RefusingDict(v), _values=_RefusingDict(v))
         self.views[id(real)] = v
         members = _members_as_they_stand(real)
         v.__dict__.update(_submobjects=[self.view(m) for m in members], _members_seen=tuple(map(id, members)),
                           _on_demand=_declares_on_demand(real))
         self._bind(v, real, d, {})
+        self._seal(v)
         return v
+
+    def _seal(self, v) -> None:
+        """A read-only view's style and background stroke as it reads them, in records that
+        refuse any write (`set_background_stroke` writes there, not through `_set_paint`)."""
+        if self.builder is not None:
+            return
+        for k in ("_style", "_background"):
+            if k in v.__dict__ and not isinstance(v.__dict__[k], _RefusingDict):
+                v.__dict__[k] = _RefusingDict(v, v.__dict__[k])
 
     def _bind(self, v, real, d: dict, made: dict) -> None:
         """The view's attributes from the real handle's `d`, each handle in them as its
@@ -478,6 +588,7 @@ class _Views:
         v._set_member_views([self.view(m) for m in members])
         v.__dict__["_members_seen"] = tuple(map(id, members))
         self._bind(v, real, dict(real.__dict__), v.__dict__["_made_from"])
+        self._seal(v)
         for h in real._taken_with():  # views made of its parts before it declared: what it set on them
             w = self.views.get(id(h))
             if w is not None and w is not v and w.__dict__.get("_on_demand"):
@@ -601,8 +712,8 @@ class _View:
         if self._vs.builder is None:  # `mob.live`
             raise NotImplementedError(f"{_caller_name()} of {self._real!r}.live reads its points as the engine has "
                                       "them at each instant, and the engine reads a node's box, not its points: read "
-                                      "the box (get_center, get_critical_point, width), and for several handles "
-                                      "read their group's (`VGroup(a, b).live`, not a group of live views)")
+                                      "the box (get_center, get_critical_point, width); a group's box is its members' "
+                                      "(`VGroup(a.live, b.live)` or `VGroup(a, b).live`)")
         raise NotImplementedError(f"{_caller_name()} under `.animate` reads the points of {self._real!r} as they are "
                                   "when the animation starts: the engine reads their box, not the points; write it "
                                   "as an animation of its own (V5) or read the box (get_center, get_critical_point, "
@@ -673,6 +784,8 @@ class _View:
         lo = [Lin.of(node.read_box(which, d, captured=c)) for d in range(3)]
         hi = [Lin.of(node.read_box(which, d + 3, captured=c)) for d in range(3)]
         for op in ops:
+            if op[0] == "ends":
+                raise _after_ends(self._real)
             if op[0] == "shift":
                 v = op[1]
                 lo = [_lin_add(lo[d], v[d]) for d in range(3)]
@@ -740,6 +853,138 @@ class _View:
     def _boxes(self, which: str) -> list:
         return [c._box(which) for c in self._carriers()]
 
+    def _scene_groups(self, anchors: bool) -> list:
+        """While `put_start_and_end_on` reads a line's ends (`_captured_ends`): the path's
+        own points as they are when the animation starts, constant in its node's
+        coordinates under the node's world transform captured there. Every other read of
+        the points, and a handle whose geometry is the build's, keeps the refusal
+        (`_point_groups`)."""
+        local = getattr(self._real, "_local_points", None)
+        if local is None or not self._vs.reading_ends:
+            return self._point_groups(anchors)
+        builder = self._vs.builder
+        if builder is not None and self._real.node is not None:  # every node whose points the ends read (a tip)
+            builder._ends_nodes.append(self._real.node)
+        if not self._real.get_num_points():
+            return []
+        for ov in self._owner_views():
+            if ov._ops:
+                raise NotImplementedError(f"{_caller_name()} under `.animate` reads the points of {self._real!r} "
+                                          f"after its owner {ov._real!r} was moved or sized in the same chain: write "
+                                          "the edit that reads them as an animation of its own after this one")
+        node = self._real.node
+        c = self._vs.captured
+        W = [[node.read_world(4 * col + row, captured=c) for col in range(4)] for row in range(3)]
+        rows = []
+        for p in np.asarray(local(anchors), dtype=float):
+            x = [add(add(add(W[i][0] * p[0] if p[0] else 0.0, W[i][1] * p[1] if p[1] else 0.0),
+                         W[i][2] * p[2] if p[2] else 0.0), W[i][3]) for i in range(3)]
+            for op in self._ops:
+                if op[0] == "ends":
+                    raise _after_ends(self._real)
+                x = [add(x[d], op[1][d]) for d in range(3)] if op[0] == "shift" else affine_vector(op[1], x, op[2])
+            rows.append(x)
+        out = np.empty((len(rows), 3), dtype=object)
+        for i, x in enumerate(rows):
+            out[i] = x
+        return [(out, (None, None, None))]
+
+    # -- a line's ends (V5) -------------------------------------------------------------------
+    def put_start_and_end_on(self, start, end):
+        """Manim's, under `.animate`: its start and end travel on straight lines from where
+        they are when the animation starts (captured) to `start` and `end`, and the family
+        follows by the similarity that carries the one pair to the other at each instant
+        (`lowering._ends_changes`). Manim's target is the family's image under one planar
+        similarity (its `scale`, `rotate` and `shift`), and a chord blend toward such an
+        image is itself a planar similarity at each instant, so every point is Manim's: a
+        point off the line too (an arced `Line`). That holds where the subject's own
+        `scale` is the kernel's plain map (`scales_plainly`); an override (an `Arrow`'s
+        keeps its tips' size and resets its stroke width, a subclass's may set its stroke)
+        refuses. A line its earlier clips collapsed to a point moves as a point, where Manim
+        rebuilds it between the new ends. Written alone in its chain (paint aside): what
+        comes before or after it there is an animation of its own."""
+        own = _overridden(self, "put_start_and_end_on")
+        if own is not None:  # a subclass's own method: run on the view, as any other method
+            return own(self, start, end)
+        return self._kernel_put_start_and_end_on(start, end)
+
+    def _kernel_put_start_and_end_on(self, start, end):
+        """The view's form itself, which `Line`'s and `Placement`'s methods reach on a view
+        (a subclass's override delegating to them with `super()`)."""
+        a1, b1 = as_point(start, "start"), as_point(end, "end")
+        dz = fold(add(b1[2], -a1[2]))
+        if is_expr(dz) or dz != 0:
+            raise NotImplementedError(f"`.animate.put_start_and_end_on` of {self._real!r} to ends at different "
+                                      "depths: the line would turn out of the scene's plane, which Manim "
+                                      "interpolates along chords")
+        return self._put_ends("put_start_and_end_on", a1, b1, scales=True)
+
+    def _put_ends(self, name: str, a1, b1, *, scales: bool):
+        """Records the ends' travel (`put_start_and_end_on`) on every carrier of the family;
+        `scales` where Manim's target calls the subject's own `scale`."""
+        if self._ops:
+            raise NotImplementedError(f"`.animate.{name}` of {self._real!r} after another move, scale or turn in one "
+                                      "chain: write that edit as an animation of its own before this one")
+        real = self._real
+        base = [fold(add(e, -s)) for s, e in zip(real.get_start(), real.get_end(), strict=True)]
+        if all(not is_expr(d) and d == 0 for d in base):
+            raise NotImplementedError(f"`.animate.{name}` of {real!r}, whose start and end coincide: there is no "
+                                      "direction to turn from (Manim rebuilds the line between the new ends, which "
+                                      "is a morph, C3 AD8); give it a length before the timeline")
+        if is_expr(base[2]) or base[2] != 0:
+            raise NotImplementedError(f"`.animate.{name}` of {real!r}, whose ends are not at one depth: its turn "
+                                      "would leave the scene's plane, which Manim interpolates along chords")
+        if scales and not scales_plainly(real):  # Manim's target calls the subject's own `scale`
+            raise NotImplementedError(f"`.animate.{name}` of {real!r}, whose own `scale` "
+                                      f"({type(real).__qualname__}.scale) is not the plain map of its points: Manim's "
+                                      "target is then not one similarity of the family, which this carries. The form "
+                                      "that will carry it is a ReplacementTransform to a copy put on the new ends, "
+                                      "which is not available yet (it arrives with the morphs)")
+        a0, b0 = self._captured_ends()
+        for m in self._carriers():
+            m._ops.append(("ends", tuple(a0), tuple(b0), tuple(a1), tuple(b1), next(_SEQ)))
+        return self
+
+    def _captured_ends(self) -> tuple:
+        """The line's start and end when the animation starts, through the class's own
+        `get_start` and `get_end` (an arrow's tip-aware ones), the only reads of the
+        points the chain answers."""
+        vs = self._vs
+        vs.reading_ends = True
+        try:
+            return self.get_start(), self.get_end()
+        finally:
+            vs.reading_ends = False
+
+    def set_angle(self, angle, about_point=None):
+        """`Line.set_angle` under `.animate`: Manim turns the line about `about_point` (its
+        start) by the angle it lacks, read when the animation starts, and interpolates
+        the points along chords; here the ends travel those chords and the family follows
+        by the similarity they carry (`put_start_and_end_on`), Manim's point for every
+        point of the family, an arrow's tips included (its `rotate` is the plain map)."""
+        if not callable(getattr(type(self._real), "set_angle", None)):
+            raise AttributeError(f"{type(self._real).__name__!r} object has no attribute 'set_angle'")
+        own = _overridden(self, "set_angle")
+        if own is not None:  # a subclass's own method: run on the view, as any other method
+            return own(self, angle, about_point) if about_point is not None else own(self, angle)
+        return self._kernel_set_angle(angle, about_point)
+
+    def _kernel_set_angle(self, angle, about_point=None):
+        """The view's form itself, which `Line.set_angle` reaches on a view."""
+        start, end = self._captured_ends()
+        about = as_point(start if about_point is None else about_point, "about_point")
+        v = [add(e, -s) for s, e in zip(start, end, strict=True)]
+        turn = add(angle, -X.arctan2(v[1], v[0]))
+        cs, sn = X.cos(turn), X.sin(turn)
+
+        def turned(q):
+            dx, dy = add(q[0], -about[0]), add(q[1], -about[1])
+            return point([add(about[0], add(cs * dx, -(sn * dy))), add(about[1], add(sn * dx, cs * dy)), q[2]])
+
+        # Manim's `set_angle` turns the family (`rotate`, the plain map for every subject):
+        # one similarity, which the ends carry; each end keeps its depth
+        return self._put_ends("set_angle", turned(start), turned(end), scales=False)
+
     def get_critical_point(self, direction):
         from .placement import _direction
 
@@ -775,10 +1020,14 @@ class _View:
         return func, L, about
 
     def _shift_own(self, v) -> None:
+        if any(op[0] == "ends" for op in self._ops):
+            raise _after_ends(self._real)
         self._ops.append(("shift", as_point(v, "shift"), next(_SEQ)))
         _check_move(self)  # refused at the author's line if it cannot follow its owners' edits before it
 
     def _affine_own(self, func, L, about) -> None:
+        if any(op[0] == "ends" for op in self._ops):
+            raise _after_ends(self._real)
         if L is None:
             raise NotImplementedError(f"{_caller_name()} under `.animate` maps the points of {self._real!r} by a "
                                       "function that is not linear: that is a warp (C3 AD8): write it with V5's "
@@ -1067,13 +1316,15 @@ def _toward_changes(builder: AnimationBuilder, index: int, count: int, node, tar
 
 class _LiveView(_View):
     """`mob.live`: the handle read through the engine at each instant (AD6); its reads
-    are expressions, never numbers, and it is not edited."""
+    are expressions, never numbers, and it is not edited. `at_start(mob)` is this view
+    with its reads captured."""
 
     def _refuse(self, *_args, **_kwargs):
-        raise TypeError(f"{_caller_name()} edits {self._real!r}.live, which is a read of the engine's state: edit "
+        raise TypeError(f"{_caller_name()} edits {self!r}, which is a read of the engine's state: edit "
                         f"{self._real!r} itself (before the timeline), or write its `.animate` form on the timeline")
 
     _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _refuse_points = _refuse
+    put_start_and_end_on = set_angle = _kernel_put_start_and_end_on = _kernel_set_angle = _refuse
 
     def _set_paint(self, name: str, value) -> None:
         self._refuse()
@@ -1083,6 +1334,11 @@ class _LiveView(_View):
 
     @property
     def z_index(self):
+        """`.live`'s: the handle's (its node's base). `at_start`'s: the node's, captured
+        when the animation starts, as every read of it is."""
+        node = self._real.node
+        if self._vs.captured and node is not None:
+            return node.read("z_index", 0, captured=True)
         return self._real.z_index
 
     @z_index.setter
@@ -1091,6 +1347,11 @@ class _LiveView(_View):
 
     @property
     def visible(self):
+        """`.live`'s: what was authored. `at_start`'s: whether the node is drawn when the
+        animation starts (its evaluated `visible`, captured), a boolean expression."""
+        node = self._real.node
+        if self._vs.captured and node is not None:
+            return node.read("visible", 0, captured=True) > 0.5
         return self._real.visible
 
     @visible.setter
@@ -1098,7 +1359,32 @@ class _LiveView(_View):
         self._refuse()
 
     def __repr__(self) -> str:
-        return f"{self._real!r}.live"
+        return f"at_start({self._real!r})" if self._vs.captured else f"{self._real!r}.live"
+
+
+class _Refusing(list):
+    """A read-only view's record of edits: any write refuses, naming the view
+    (`_LiveView._refuse`), whichever method reached it."""
+
+    def __init__(self, view):
+        super().__init__()
+        self._view = view
+
+    def _no(self, *_args, **_kwargs):
+        self._view._refuse()
+
+    append = extend = insert = __setitem__ = __delitem__ = __iadd__ = pop = remove = clear = _no
+
+
+class _RefusingDict(dict):
+    def __init__(self, view, items=()):
+        super().__init__(items)
+        self._view = view
+
+    def _no(self, *_args, **_kwargs):
+        self._view._refuse()
+
+    __setitem__ = __delitem__ = setdefault = update = pop = popitem = clear = _no
 
 
 def _drawn_below(node, top) -> bool:
@@ -1129,11 +1415,38 @@ def _lin_affine(a: Lin, k, about) -> Lin:
 
 
 def _extremum(boxes, dim: int, key) -> Lin:
-    if key < 0:
-        return lin_reduce([lo[dim] for lo, _ in boxes], True)
-    if key > 0:
-        return lin_reduce([hi[dim] for _, hi in boxes], False)
-    return lin_mid(lin_reduce([lo[dim] for lo, _ in boxes], True), lin_reduce([hi[dim] for _, hi in boxes], False))
+    from .placement import _box_extremum
+
+    return _box_extremum(boxes, dim, key)
+
+
+def scales_plainly(handle) -> bool:
+    """Whether `handle`'s own `scale` is the plain map `x -> p + k (x - p)` of its family's
+    points and nothing else: whether the `scale` its class resolves to carries the mark
+    of one (`placement.plain_scale`, set where the kernel defines it). An override without
+    the mark is not taken to be one, whatever it does (an arrow's keeps its tips' size;
+    an author's may call `super().scale` and set the stroke, for some factors only).
+    Where Manim builds a target with the subject's own `scale` (`put_start_and_end_on`, a
+    spiral's), the target is one similarity of the family only where this holds."""
+    return bool(getattr(getattr(type(handle), "scale", None), "plain_scale", False))
+
+
+def _overridden(view, name: str):
+    """The method `name` of the view's real class when it is not the kernel's (Placement's
+    `put_start_and_end_on`) or V4's `Line` one, which the view's own form stands for: a
+    subclass's override, which then runs on the view as any other method does."""
+    from palladion.geometry.line import Line
+
+    from .placement import Placement
+
+    f = getattr(type(view._real), name, None)
+    known = {getattr(Line, name, None), getattr(Placement, name, None)}
+    return None if f is None or f in known else f
+
+
+def _after_ends(real) -> Exception:
+    return NotImplementedError(f"`.animate` moves, sizes or reads {real!r} after `put_start_and_end_on` (or "
+                               "`set_angle`) in one chain: write that as an animation of its own after this one")
 
 
 def _caller_name() -> str:
@@ -1146,6 +1459,16 @@ def _caller_name() -> str:
 def live(handle):
     """`handle.live`: its view through the engine (`_LiveView`)."""
     return _Views(captured=False).view(handle)
+
+
+def at_start(handle):
+    """`handle` as it stands when the animation starts: its reads are the engine's state
+    at the start of the clip whose expression holds them (captured reads, AD7: what
+    `.animate` reads), so an animation's `changes()` can read another handle where it
+    stood when the animation began, whatever moves it during it. Its edits are refused,
+    as `.live`'s are. Read outside a clip's expression it means nothing: hand its reads
+    to a change."""
+    return _Views(captured=True).view(handle)
 
 
 class Always:
@@ -1175,4 +1498,12 @@ class Always:
 # raises MANIM_IDIOM, naming the form (compat/).
 idioms.install(AnimationBuilder, "animate")
 
-__all__ = ["AnimationBuilder", "Always", "FAMILY_METHODS", "live"]
+
+def _fmt(components) -> str:
+    """Components as numbers, or "a value not known at compile"."""
+    if components is None:
+        return "a value not known at compile"
+    return "(" + ", ".join(f"{c:g}" for c in components) + ")"
+
+
+__all__ = ["AnimationBuilder", "Always", "FAMILY_METHODS", "at_start", "live"]

@@ -2,9 +2,14 @@
 
 A blob appears only by atomic rename of a fully written and flushed temporary file
 from ``<root>/tmp/``; a corrupt blob is replaced by rename, never repaired in
-place, because the daemon maps blobs read-only. Root: ``--blob-root`` where a tool
+place, because the daemon maps blobs read-only (a put of bytes already stored also
+renames over the old file, so a blob's inode may change while its bytes never do).
+
+Root (``blob_root``; the native binary ports this rule): ``--blob-root`` where a tool
 takes one, else ``$PALLADION_BLOB_ROOT``, else ``$PALLADION_HOME/blobs``, with
-``PALLADION_HOME`` defaulting to ``${XDG_DATA_HOME:-$HOME/.local/share}/palladion``.
+``PALLADION_HOME`` defaulting to ``$XDG_DATA_HOME/palladion``, else
+``~/.local/share/palladion``. A variable that is set but empty counts as unset, and
+``~`` is ``os.path.expanduser("~")``: ``$HOME``, else the password database's entry.
 """
 
 from __future__ import annotations
@@ -70,8 +75,10 @@ class BlobStore:
     def check(self, blob_id: str, *, size: int | None = None, digest: bool = False) -> Path:
         """Existence, then size if given, then the full digest if asked.
 
-        A build checks existence and size; the digest is checked when a blob enters
-        the store, by ``lock verify``, and when the daemon closes a package.
+        The SDK's binding status asks for existence and size only. The digest is
+        checked when a blob enters a store (``put_stream`` hashes what it writes, and
+        ``expect`` holds it to an id), by ``lock verify``, and by the daemon's build
+        when it closes a package (C6-D8).
         """
         p = self.get(blob_id)
         if size is not None and p.stat().st_size != size:

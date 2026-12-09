@@ -448,9 +448,21 @@ TextureState shaderState(const Texture* root) {
     return root->desc.usage & kTexStorage ? TextureState::Storage : TextureState::Sampled;
 }
 
-void appendGroupUses(std::vector<Use>& out, const GroupBase& g, uint32_t shaderStages) {
-    // A table's resources are used until the group has been declared for these stages once.
-    const uint32_t tableStages = g.hasTable ? shaderStages & ~g.tableSynced : 0u;
+namespace {
+// The stages of g's table that need no declaration: synced, or settled in command buffer `cmd`.
+uint32_t coveredStages(const GroupBase& g, uint64_t cmd) {
+    uint32_t s = g.tableSynced;
+    if (cmd)
+        for (uint32_t i = 0; i < std::size(g.tableCovered); ++i)
+            if (g.tableCovered[i] == cmd) s |= 1u << i;
+    return s;
+}
+}  // namespace
+
+void appendGroupUses(std::vector<Use>& out, const GroupBase& g, uint32_t shaderStages, uint64_t cmd) {
+    // A table's resources are used until the group has been declared for these stages once (Metal: until confirmed,
+    // releaseTables).
+    const uint32_t tableStages = g.hasTable ? shaderStages & ~coveredStages(g, cmd) : 0u;
     for (const GroupResource& r : g.resources) {
         const uint32_t stages = shaderUseStages(r.visibility & (r.table ? tableStages : ~0u) & shaderStages);
         if (!stages || (!r.texture && !r.buffer)) continue;
@@ -469,6 +481,67 @@ void appendGroupUses(std::vector<Use>& out, const GroupBase& g, uint32_t shaderS
 
 void markTablesSynced(std::span<BindGroup* const> groups, uint32_t shaderStages) {
     for (BindGroup* g : groups) static_cast<const GroupBase*>(g)->tableSynced |= shaderStages;
+}
+
+void confirmTables(std::span<BindGroup* const> groups, const std::function<SettleOutcome(SubmitSerial)>& outcome) {
+    for (BindGroup* g : groups) {
+        const auto* x = static_cast<const GroupBase*>(g);
+        if (!x || !x->hasTable) continue;
+        for (uint32_t i = 0; i < std::size(x->tablePending); ++i) {
+            auto& pending = x->tablePending[i];
+            size_t kept = 0;
+            bool synced = false;
+            for (size_t k = 0; k < pending.size() && !synced; ++k) {
+                const TableSettle& t = *pending[k];
+                // Not yet submitted (the open encoder's): pending. Abandoned: no serial, so it leaves.
+                const SettleOutcome o = t.abandoned ? SettleOutcome::Failed
+                                        : t.serial  ? outcome(t.serial)
+                                                    : SettleOutcome::Pending;
+                synced = o == SettleOutcome::Succeeded;
+                if (o == SettleOutcome::Pending) pending[kept++] = std::move(pending[k]);
+            }
+            if (synced) {
+                x->tableSynced |= 1u << i;
+                x->tableCovered[i] = 0;
+                std::vector<std::shared_ptr<TableSettle>>().swap(pending);  // its storage freed
+            } else {
+                pending.resize(kept);
+            }
+        }
+    }
+}
+
+Dependency releaseTables(std::span<BindGroup* const> groups, uint32_t shaderStages, StateOf stateOf, uint64_t cmd,
+                         std::shared_ptr<TableSettle>& submission) {
+    Dependency d;
+    for (BindGroup* g : groups) {
+        const auto* x = static_cast<const GroupBase*>(g);
+        if (!x || !x->hasTable) continue;
+        const uint32_t unsynced = shaderStages & ~coveredStages(*x, cmd);
+        if (!unsynced) continue;
+        if (!submission) submission = std::make_shared<TableSettle>();
+        // Distinct submissions: one encoder's passes are recorded together, so its record is the latest if present.
+        for (uint32_t i = 0; i < std::size(x->tableCovered); ++i)
+            if (unsynced >> i & 1) {
+                x->tableCovered[i] = cmd;
+                auto& pending = x->tablePending[i];
+                if (pending.empty() || pending.back() != submission) pending.push_back(submission);
+            }
+        for (const GroupResource& r : x->resources) {
+            const uint32_t stages = shaderUseStages(r.visibility & unsynced);
+            if (!r.table || !stages || (!r.texture && !r.buffer)) continue;
+            Use u;
+            u.texture = rootOf(r.texture);
+            u.buffer = r.buffer;
+            const SyncLocal& L = stateOf(u).now.local[0];  // Metal derives every encoder on one queue
+            if (!L.writeStages) continue;
+            d.srcStages |= L.writeStages;
+            d.srcAccess |= L.writeAccess;
+            d.dstStages |= stages;
+            d.dstAccess |= r.type == BindingType::UniformBuffer ? kAccUniform : kAccShaderRead;
+        }
+    }
+    return d;
 }
 
 bool appendNativeUses(Errors& err, std::vector<Use>& out, const NativePassDesc& d, bool tileStage) {
@@ -525,7 +598,7 @@ bool appendNativeUses(Errors& err, std::vector<Use>& out, const NativePassDesc& 
     return ok;
 }
 
-void appendRenderPassUses(std::vector<Use>& out, const RenderPassDesc& d) {
+void appendRenderPassUses(std::vector<Use>& out, const RenderPassDesc& d, uint64_t cmd) {
     for (const ColorAttachment& c : d.color) {
         Use u;
         u.texture = rootOf(c.texture);
@@ -553,15 +626,16 @@ void appendRenderPassUses(std::vector<Use>& out, const RenderPassDesc& d) {
         u.access = d.depth.readOnly ? kAccDepthRead : kAccDepthRead | kAccDepthWrite;
         out.push_back(u);
     }
-    for (BindGroup* g : d.bindGroups) appendGroupUses(out, *static_cast<const GroupBase*>(g), kStageVertex | kStageFragment);
+    for (BindGroup* g : d.bindGroups)
+        appendGroupUses(out, *static_cast<const GroupBase*>(g), kStageVertex | kStageFragment, cmd);
     for (Buffer* b : d.vertexBuffers)
         out.push_back({nullptr, b, kUseVertexInput, false, false, TextureState::Sampled, kAccVertexAttribute});
     for (Buffer* b : d.indexBuffers)
         out.push_back({nullptr, b, kUseVertexInput, false, false, TextureState::Sampled, kAccIndex});
 }
 
-void appendComputePassUses(std::vector<Use>& out, const ComputePassDesc& d) {
-    for (BindGroup* g : d.bindGroups) appendGroupUses(out, *static_cast<const GroupBase*>(g), kStageCompute);
+void appendComputePassUses(std::vector<Use>& out, const ComputePassDesc& d, uint64_t cmd) {
+    for (BindGroup* g : d.bindGroups) appendGroupUses(out, *static_cast<const GroupBase*>(g), kStageCompute, cmd);
 }
 
 Use copySourceUse(Texture* t) {

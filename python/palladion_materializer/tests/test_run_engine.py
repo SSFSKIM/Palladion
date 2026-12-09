@@ -1,0 +1,371 @@
+"""``palladion-materializer run`` against the built engine (C6 M4, "Orchestration").
+
+The scene scripts run through C1's runner (``--build``) under the SDK's interpreter, the
+daemon builds their packages, and speech goes to the stand-in for ElevenLabs
+(``fake_elevenlabs``) through the real adapter. Steps 7 and 8 render conditioning frames
+through ``palladion keys`` and ``palladion render``. These tests need the release build
+(``cmake --build --preset release``): they skip without it, and fail instead under
+``PALLADION_REQUIRE_ENGINE=1`` (the gate's ``materializer-engine`` job).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+import pytest
+
+from conftest import PACKAGE
+from fake_elevenlabs import KEY, FakeElevenLabs
+from helpers import Env, video
+
+from palladion_materializer.adapters.mock import MockAdapter
+from palladion_materializer.blobstore import BlobStore
+from palladion_materializer.blobstore.remote import DirectoryRemote
+from palladion_materializer.core import Materializer
+from palladion_materializer.engine import EngineError, PackageFrames, ScriptBuilder, package_blobs, script_python
+from palladion_materializer.formats import LockDirectory, read_lock
+from palladion_materializer.orchestrate import run
+
+REPO = PACKAGE.parents[1]
+CLI = REPO / "build" / "release" / "bin" / "palladion"
+EXAMPLE = REPO / "examples" / "circle_area" / "scene.py"
+
+pytestmark = [pytest.mark.engine, pytest.mark.own_project]
+
+
+
+def _missing() -> str | None:
+    """Why the engine tests cannot run here: no release build, or no interpreter with the SDK's packages."""
+    if not (CLI.is_file() and (CLI.parent / "palladiond").is_file()):
+        return f"needs the release build ({CLI.parent})"
+    try:
+        python = script_python()
+    except Exception as e:  # noqa: BLE001 - reported as the reason
+        return str(e)
+    if subprocess.run([python, "-c", "import flatbuffers, numpy"], capture_output=True).returncode != 0:
+        return f"needs the SDK's interpreter (tools/env's python3 or $PALLADION_PYTHON), not {python}"
+    return None
+
+
+if (_why := _missing()) is not None:
+    if os.environ.get("PALLADION_REQUIRE_ENGINE") == "1":
+        raise RuntimeError(f"PALLADION_REQUIRE_ENGINE=1: {_why}")
+    pytest.skip(_why, allow_module_level=True)
+
+VOICE = '{"provider": "elevenlabs", "model": "eleven_multilingual_v2", "voice": "JBFqnCBsd6RMkjVDRZzb", "seed": 1}'
+
+HEAD = textwrap.dedent(f"""\
+    from pathlib import Path
+
+    import palladion
+    from palladion import BLUE, RED, Circle, FadeIn, Parallel, Scene, Sequential
+
+    V = {VOICE}
+    HERE = Path(__file__).resolve().parent
+
+
+    def bound(asset):  # whether the lock directory has an entry for the asset (for the drift scripts)
+        return (HERE / "scene.lock" / "assets" / (asset + ".json")).is_file()
+
+
+    """)
+TAIL = '\n\nif __name__ == "__main__":\n    palladion.run(scene)\n'
+
+
+def _project(root: Path, project: str = "demo") -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "palladion.json").write_text(json.dumps({"format": "palladion.project/1", "project": project}))
+    return root
+
+
+def _script(root: Path, body: str) -> Path:
+    p = root / "scene.py"
+    p.write_text(HEAD + textwrap.dedent(body) + TAIL)
+    return p
+
+
+@pytest.fixture
+def fake():
+    f = FakeElevenLabs()
+    yield f
+    f.close()
+
+
+@pytest.fixture
+def world(tmp_path, fake):
+    """A host: a materializer home (ledger, blobs, a directory remote), the ElevenLabs stand-in,
+    and a project directory ``proj`` (project ``demo``)."""
+    secrets = tmp_path / "secrets"
+    secrets.mkdir()
+    (secrets / "key").write_text(KEY + "\n")
+    env = Env(tmp_path, extra_env={"PALLADION_ELEVENLABS_API": fake.url,
+                                   "PALLADION_ELEVENLABS_KEY_FILE": str(secrets / "key"),
+                                   "PALLADION_CLI": str(CLI), "PALLADION_PYTHON": script_python()})
+    env.home.mkdir(parents=True)
+    (env.home / "config.json").write_text(json.dumps({"accounts": {"elevenlabs": "test"}}))
+    env.proj = _project(tmp_path / "proj")
+    return env
+
+
+def _run(env: Env, script: Path, *extra: str) -> tuple[subprocess.CompletedProcess, dict]:
+    p = subprocess.run([sys.executable, "-m", "palladion_materializer.cli", "--json", "run", str(script),
+                        "--conditioning-preset", "preview", *extra],
+                       env=env.env(), capture_output=True, text=True, timeout=600)
+    assert p.stdout, p.stderr
+    return p, json.loads(p.stdout)
+
+
+def _steps(log: dict) -> list[str]:
+    return [s["step"] for s in log["steps"]]
+
+
+def test_a_copy_of_the_example_scene_is_taken_to_a_closed_package(world, fake):
+    script = world.proj / "scene.py"
+    shutil.copyfile(EXAMPLE, script)  # a copy of a real narrated scene, with no lock directory
+    p, log = _run(world, script)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert _steps(log) == ["build", "speech", "build", "push", "done"]
+    assert [b["status"] for b in log["steps"] if b["step"] == "build"] == [4, 0]
+    assert [(o["asset"], o["outcome"]) for o in log["steps"][1]["outcomes"]] == [("narr/area", "locked")]
+    assert len(fake.charged()) == 1  # one call per utterance
+    entry = read_lock(world.proj / "scene.lock").assets["narr/area"]
+    assert entry["speech"]["timestamps"]["trust"] == "cue"
+    package = Path(log["package"])
+    assert package == world.proj / "scene.out" / "scene.pldn" and package.is_file()
+    blobs = package_blobs(CLI, package, {**world.env(), "PALLADION_BLOB_ROOT": str(world.home / "blobs")})
+    assert [(b["id"], b["present"]) for b in blobs] == [(entry["blob"], True)]  # closed: its blob is in the store
+    assert json.loads((world.proj / "scene.out" / "materialize.json").read_text())["steps"] == log["steps"]
+    p, log = _run(world, script)  # a rerun: one build, nothing to do, no call
+    assert p.returncode == 0 and _steps(log) == ["build", "push", "done"] and len(fake.charged()) == 1
+
+
+def test_lengths_read_at_module_level_at_two_places_take_three_builds(world, fake):
+    script = _script(world.proj, """\
+        scene = Scene(fps=30)
+        a = scene.narrate("narr/a", "A first sentence to say.", **V)
+        first = a.duration  # read at module level: the exit hook stops the script here until a is bound
+        b = scene.narrate("narr/b", "And a second one.", **V)
+        second = b.duration
+        dot = Circle(radius=0.5 + first / 100 + second / 100, color=BLUE, key="dot")
+        scene.timeline = Sequential(a, b, FadeIn(dot, run_time=0.5))
+        """)
+    p, log = _run(world, script)
+    assert p.returncode == 0, p.stdout + p.stderr
+    builds = [(s["status"], s["complete"], s["speech"]) for s in log["steps"] if s["step"] == "build"]
+    assert builds == [(4, False, ["narr/a"]), (4, False, ["narr/a", "narr/b"]), (0, True, ["narr/a", "narr/b"])]
+    assert [c["text"] for c in fake.charged()] == ["A first sentence to say.", "And a second one."]
+
+
+def test_an_utterance_that_changes_once_bound_is_drift_with_no_call_for_it(world, fake):
+    script = _script(world.proj, """\
+        scene = Scene(fps=30)
+        text = "The changed words." if bound("narr/a") else "The first words."
+        a = scene.narrate("narr/a", text, **V)
+        scene.timeline = Parallel(a)
+        """)
+    p, log = _run(world, script)
+    assert p.returncode == 1 and log["code"] == "SPEECH_REQUEST_DRIFT" and log["ids"] == ["narr/a"]
+    assert [c["text"] for c in fake.charged()] == ["The first words."]
+
+
+def test_an_utterance_declared_after_a_build_reached_run_is_drift(world, fake):
+    script = _script(world.proj, """\
+        scene = Scene(fps=30)
+        a = scene.narrate("narr/a", "The first words.", **V)
+        items = [a] + ([scene.narrate("narr/b", "Words added later.", **V)] if bound("narr/a") else [])
+        scene.timeline = Sequential(*items)
+        """)
+    p, log = _run(world, script)
+    assert p.returncode == 1 and log["code"] == "SPEECH_REQUEST_DRIFT" and log["ids"] == ["narr/b"]
+    assert [c["text"] for c in fake.charged()] == ["The first words."]
+
+
+def test_two_narrated_scenes_and_one_run_report_the_other_utterance_with_its_cost(world, fake):
+    script = _script(world.proj, """\
+        other = Scene(fps=30)
+        o = other.narrate("narr/other", "Words of a scene that never plays.", **V)
+        other.timeline = Parallel(o)
+        scene = Scene(fps=30)
+        n = scene.narrate("narr/own", "Words that play.", **V)
+        length = n.duration
+        scene.timeline = Parallel(n)
+        """)
+    p, log = _run(world, script)
+    assert p.returncode == 0, p.stdout + p.stderr
+    (unused,) = log["unused"]
+    assert unused["id"] == "narr/other" and unused["paid_this_run"]
+    assert unused["cost"] == {"amount": str(len("Words of a scene that never plays.")), "unit": "credits"}
+    assert len(fake.charged()) == 2
+
+
+def test_a_script_reading_another_blob_store_stops_after_one_materialization(world, fake):
+    script = _script(world.proj, """\
+        from palladion_materializer.blobstore.local import BlobStore
+
+        scene = Scene(fps=30)
+        scene.blob_store = BlobStore(HERE / "elsewhere")  # not the store the materializer writes
+        a = scene.narrate("narr/a", "Words in the wrong store.", **V)
+        scene.timeline = Parallel(a)
+        """)
+    p, log = _run(world, script)
+    assert p.returncode == 1 and log["ids"] == ["narr/a"] and "blob store" in log["stopped"]
+    assert _steps(log) == ["build", "speech", "build", "stop"] and len(fake.charged()) == 1
+    p, log = _run(world, script)  # a rerun makes no call
+    assert p.returncode == 1 and log["ids"] == ["narr/a"] and len(fake.charged()) == 1
+
+
+@pytest.mark.parametrize("body, status", [
+    ("raise RuntimeError('the script fails')\n", 1),  # the script itself
+    ('scene = Scene(fps=30)\na = scene.narrate("narr/a", "Words.", **V)\nscene.timeline = Parallel(a)\n'
+     'import os\nos.environ["PALLADION_DAEMON"] = "/nonexistent/palladiond"\n', 3),  # no daemon for the build
+])
+def test_a_build_that_fails_with_any_other_status_stops_with_nothing_spent(world, fake, body, status):
+    script = _script(world.proj, body)
+    if status == 3:  # the unbound status comes before the daemon: bind the speech first, then lose the daemon
+        script.write_text(script.read_text().replace('os.environ["PALLADION_DAEMON"]', 'if bound("narr/a"): os.environ["PALLADION_DAEMON"]'))
+    p, log = _run(world, script)
+    assert p.returncode == 1
+    last = [s for s in log["steps"] if s["step"] == "build"][-1]
+    assert last["status"] == status and _steps(log)[-1] == "stop"
+    assert len(fake.charged()) == (0 if status == 1 else 1)  # nothing spent after the failing build
+
+
+def test_a_successful_build_with_no_requests_file_has_nothing_to_materialize(world, fake):
+    script = _script(world.proj, 'scene = Scene(fps=30)\nscene.add(Circle(radius=1, color=BLUE, key="c"))\n')
+    p, log = _run(world, script)
+    assert p.returncode == 0 and _steps(log) == ["build", "done"]
+    assert not (world.proj / "scene.out" / "requests.json").exists() and fake.charged() == []
+
+
+def test_the_closure_of_a_package_is_what_palladion_blobs_lists_and_suffices_alone(world, fake, tmp_path):
+    texture = world.proj / "texture.bin"
+    texture.write_bytes(bytes(range(256)) * 64)  # an in-project file the scene names, with no import entry
+    script = _script(world.proj, """\
+        from palladion_materializer.blobstore.resolve import resolve_asset
+        from palladion_materializer.formats import find_project
+
+        scene = Scene(fps=30)
+        a = scene.narrate("narr/a", "A narration beside a file.", **V)
+        # The SDK has no file-reference node yet (C3): the script resolves the file through C6
+        # and names its blob in the package's blob table.
+        blob = resolve_asset(HERE / "texture.bin", find_project(__file__).root, None, scene.blob_store)
+        scene.core.blob(blob.split(":", 1)[1], size=(HERE / "texture.bin").stat().st_size, role="texture")
+        scene.timeline = Parallel(a)
+        """)
+    p, log = _run(world, script)
+    assert p.returncode == 0, p.stdout + p.stderr
+    package = Path(log["package"])
+    listed = package_blobs(CLI, package, {**world.env(), "PALLADION_BLOB_ROOT": str(world.home / "blobs")})
+    assert {b["role"] for b in listed} == {"narration", "texture"}
+    closure = tmp_path / "closure"
+    p = world.cli("closure", "export", "--package", package, closure)
+    assert p.returncode == 0, p.stderr
+    assert sorted(json.loads(p.stdout)) == sorted(b["id"] for b in listed)
+    files = sorted(str(f.relative_to(closure)) for f in closure.rglob("*") if f.is_file())
+    assert files == sorted(["MANIFEST.sha256"] + [f"sha256/{b['id'][7:9]}/{b['id'][7:]}" for b in listed])
+    before = {f: f.read_bytes() for f in closure.rglob("*") if f.is_file()}
+    # The closure alone as the blob root (an empty home, no remote): the daemon's own check at
+    # the build passes, and the build adds nothing to it.
+    empty = {**world.env(remote="none"), "PALLADION_HOME": str(tmp_path / "empty-home"),
+             "PALLADION_BLOB_ROOT": str(closure)}
+    q = subprocess.run([world.env()["PALLADION_PYTHON"], str(script), "--build", "--out", str(tmp_path / "again")],
+                       env=empty, capture_output=True, text=True, timeout=300)
+    assert q.returncode == 0, q.stderr
+    assert {f: f.read_bytes() for f in closure.rglob("*") if f.is_file()} == before  # nothing added or changed
+    report = json.loads((tmp_path / "again" / "report.json").read_text())
+    assert [j["ok"] for j in report["jobs"] if j["job"] == "build"] == [True]
+
+
+class _WithVideo:
+    """The builder, with a video request conditioned on a frame of the built package added to its
+    manifest: the SDK has no video node yet (C3), so the request is the test's."""
+
+    def __init__(self, builder: ScriptBuilder, frame: int):
+        self.builder, self.frame = builder, frame
+
+    def build(self):
+        b = self.builder.build()
+        if b.manifest is not None:
+            src = {"kind": "render", "frame": {"v": 1, "frame": self.frame}}
+            b.manifest["requests"].append(video("gen/clip", conditioning=[{"role": "first_frame", "source": src}]))
+        return b
+
+
+def test_steps_7_and_8_through_the_real_ports(world, tmp_path):
+    root = world.proj
+    LockDirectory.create(root / "scene.lock", "demo", "scene")  # a lock directory: the scene has a manifest
+    script = _script(root, """\
+        scene = Scene(fps=30)
+        dot = Circle(radius=1.5, color=BLUE, fill_opacity=1.0, key="dot")
+        dot.shift((-2.0, 0.0, 0.0))
+        scene.add(Circle(radius=0.3, color=RED, key="mark"))
+        scene.timeline = Sequential(FadeIn(dot, run_time=1.0))
+        """)
+    store = BlobStore(tmp_path / "blobs")
+    env = {**world.env(), "PALLADION_BLOB_ROOT": str(store.root), "PALLADION_HOME": str(world.home)}
+    made: list[PackageFrames] = []
+
+    def frames(package):
+        made.append(PackageFrames(CLI, package, "preview", env))
+        return made[-1]
+
+    def materializer():
+        return Materializer(home=world.home, store=store, remote=DirectoryRemote(tmp_path / "remote"),
+                            adapters=[MockAdapter(store, tmp_path / "mock")])
+
+    builder = _WithVideo(ScriptBuilder(script, root / "scene.out", script_python(), env), frame=25)
+    with materializer() as m:
+        log = run(builder, m, root / "scene.lock", frames=frames)
+        assert log.ok, log.as_json()
+        (o,) = [s for s in log.steps if s["step"] == "generation"][0]["outcomes"]
+        assert o["outcome"] == "candidate"
+        assert made[0].renders == 1  # the conditioning frame, rendered by the engine and frozen
+        assert m.approve("gen/clip", o["blob"], "tester", root / "scene.lock").outcome == "locked"
+        mock_calls = len(m.adapters[("mock", "recoverable/video")].calls())
+    entry = read_lock(root / "scene.lock").assets["gen/clip"]
+    (pin,) = entry["conditioning"]
+    package = root / "scene.out" / "scene.pldn"
+    assert pin["key"] == PackageFrames(CLI, package, "preview", env).render_key({"v": 1, "frame": 25}, (1920, 1080))
+    assert (pin["width"], pin["height"]) == (1920, 1080) and store.has(pin["blob"])
+    row = PackageFrames(CLI, package, "preview", env).frame_row({"v": 1, "frame": 25}, (1920, 1080))
+    assert pin["frame"] == {"v": 1, "frame": 25} and pin.get("index") == row.get("index")  # recorded when printed
+
+    def status():
+        b = builder.build()
+        request = next(r for r in b.manifest["requests"] if r["id"] == "gen/clip")
+        fs = frames(b.package)
+        with materializer() as m:
+            m.conditioner.frame_source = fs
+            return m.status(request, LockDirectory(root / "scene.lock")).status, fs
+
+    st, fs = status()  # an unchanged package: fresh by its render key, with no render
+    assert (st, fs.renders) == ("LOCKED", 0) and fs is not made[0]
+    script.write_text(script.read_text().replace("color=BLUE", "color=RED"))  # visibly changes frame 25
+    st, fs = status()
+    assert (st, fs.renders) == ("STALE_CONDITIONING", 1)
+    with materializer() as m:
+        assert len(m.adapters[("mock", "recoverable/video")].calls()) == mock_calls  # no call after the first
+
+
+def test_a_rendered_frame_is_the_pixels_of_its_render_key(world, tmp_path):
+    script = _script(world.proj, 'scene = Scene(fps=30)\nc = Circle(radius=1, color=BLUE, key="c")\n'
+                                 'scene.timeline = Sequential(FadeIn(c, run_time=1.0))\n')
+    b = ScriptBuilder(script, world.proj / "scene.out", script_python(), world.env()).build()
+    fs = PackageFrames(CLI, b.package, "preview", world.env())
+    key = fs.render_key({"v": 1, "frame": 0}, (320, 180))
+    png = fs.render_png({"v": 1, "frame": 0}, (320, 180))
+    from palladion_materializer.pngio import png_size
+
+    assert png_size(png) == (320, 180) and fs.renders == 1
+    assert fs.render_key({"v": 1, "frame": 0}, (320, 180)) == key
+    # An anchor goes to palladion keys as given (today's daemon refuses the form; the port does
+    # not rewrite it into an index of its own).
+    with pytest.raises(EngineError, match="palladion keys exited"):
+        fs.render_png({"v": 1, "anchor": "gen/x", "edge": "start", "offset": 0}, (320, 180))
+
