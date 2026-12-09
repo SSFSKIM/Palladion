@@ -180,6 +180,15 @@ class Typeset(VectorFamily, Mobject):
         f.edit(np.identity(3), None, vector)
         self._correction = (vector, self._mark())
 
+    def _centring_pending(self) -> bool:
+        """Whether the node is still to be centred on its ink box (at its first need)."""
+        return "_correction" not in self.__dict__
+
+    def _waive_centring(self) -> None:
+        """Never centres the node on its ink (Manim's `should_center=False`): what
+        holds now stays, with no centring vector to take off later."""
+        self._correction = None
+
     def _uncentre(self) -> None:
         """Takes off the centring of `_center_on_ink` that the translation still holds: a
         layout places an item by its ink box, so the item's translation is then its
@@ -273,16 +282,25 @@ class Typeset(VectorFamily, Mobject):
         self.scale(value / self.font_size)
 
     # Manim's glyphs are the typeset mobject's members, so a member put at the back is
-    # drawn beneath them; here the glyphs are one node, drawn before every member.
+    # drawn beneath them. While the glyphs here are one node, drawn before every member,
+    # a member at the back would be drawn over them, and both are refused; a subclass
+    # whose glyphs are its member nodes says so (`_glyphs_are_members`), and Manim's apply.
+    def _glyphs_are_members(self) -> bool:
+        return False
+
     def add_to_back(self, *mobjects):
         if not mobjects:  # Manim's: adding none changes nothing
             return self
+        if self._glyphs_are_members():
+            return super().add_to_back(*mobjects)
         raise NotImplementedError(
             f"{type(self).__name__} {self.node.source!r}.add_to_back: its glyphs are one node until V2's glyph nodes, "
             "drawn before its members, so a member at the back would be drawn over them: group them instead, "
             "the member first (VGroup(member, t))")
 
     def add_background_rectangle(self, color=None, opacity: float = 0.75, **kwargs):
+        if self._glyphs_are_members():
+            return super().add_background_rectangle(color, opacity, **kwargs)
         raise NotImplementedError(
             f"{type(self).__name__} {self.node.source!r}.add_background_rectangle: its glyphs are one node until V2's "
             "glyph nodes, drawn before its members, so the rectangle would be drawn over them: group them instead, "
