@@ -158,14 +158,12 @@ ir::Diagnostic& note(ir::Diagnostics& d, const ir::DiagnosticCode& c, const Job&
 // One node's items as TypesetResult.items, in the library's emission order (the order the keys'
 // ordinals count in): each item's own outline as a resource (item_outline, shared by every item
 // of the batch that draws the same outline), placed by its transform scaled to frame units.
-// False, with TYPESET_INTERNAL, for an item that names no outline of the batch.
-bool items(ir::PackageBuild& build, const PldTsResults& arena, const PldTsContent& content, double size,
+// Every item names an outline of the batch (result_of checks this first).
+void items(ir::PackageBuild& build, const PldTsResults& arena, const PldTsContent& content, double size,
            std::map<std::uint32_t, std::uint32_t>& resource_of, std::vector<S::TypesetItem>& out) {
   std::vector<std::array<std::uint32_t, 2>> ranges;
-  for (std::size_t i = 0; i < content.item_count; ++i) {
-    if (content.items[i].outline >= arena.outline_count) return false;
+  for (std::size_t i = 0; i < content.item_count; ++i)
     ranges.push_back({content.items[i].source_start, content.items[i].source_end});
-  }
   const std::vector<eval::GlyphKey> keys = eval::item_keys(ranges);
   for (std::size_t i = 0; i < content.item_count; ++i) {
     const PldTsItem& it = content.items[i];
@@ -176,17 +174,15 @@ bool items(ir::PackageBuild& build, const PldTsResults& arena, const PldTsConten
     out.emplace_back(S::ResourceRef(slot->second), flatbuffers::span<const double, 6>(m.data(), 6), it.source_start,
                      it.source_end, keys[i].ordinal, it.flags);
   }
-  return true;
 }
 
 // One node's outlines in frame units: each item's outline through its transform (em, y up),
-// scaled by the font size.
+// scaled by the font size. Every item names an outline of the batch (result_of checks this first).
 std::vector<std::uint8_t> outlines(const PldTsResults& arena, const PldTsContent& content, double size) {
   std::vector<std::uint8_t> verbs;
   std::vector<double> points;
   for (std::size_t i = 0; i < content.item_count; ++i) {
     const PldTsItem& item = content.items[i];
-    if (item.outline >= arena.outline_count) continue;
     const PldTsOutline& o = arena.outlines[item.outline];
     const float* t = item.transform;
     for (std::uint32_t v = 0; v < o.verb_count; ++v) verbs.push_back(arena.verbs[o.first_verb + v]);
@@ -205,21 +201,25 @@ std::vector<std::uint8_t> outlines(const PldTsResults& arena, const PldTsContent
 
 // What the stage writes for `j` had the library returned `content`: `units` frame units per
 // unit of `content` (the font size for a content set alone). Null, with TYPESET_INTERNAL naming
-// the node, for an item that names no outline of `arena`.
+// the node, for an item that names no outline of `arena`: checked for every item before any
+// resource is added, with or without Glyph children, so a refusal leaves `build` as it was.
 std::unique_ptr<S::TypesetResultT> result_of(ir::PackageBuild& build, const Job& j, const PldTsResults& arena,
                                              const PldTsContent& content, double units,
                                              std::map<std::uint32_t, std::uint32_t>& resource_of,
                                              ir::Diagnostics& diagnostics) {
+  for (std::size_t i = 0; i < content.item_count; ++i)
+    if (content.items[i].outline >= arena.outline_count) {
+      note(diagnostics, ir::code("TYPESET_INTERNAL"), j,
+           "the typesetting library returned an item that names no outline");
+      return nullptr;
+    }
   auto t = std::make_unique<S::TypesetResultT>();
   t->node = j.node;
   t->outlines = std::make_unique<S::ResourceRef>(build.add_resource(outlines(arena, content, units)));
   t->width = units * double(content.width);
   t->height = units * double(content.height);
   t->depth = units * double(content.depth);
-  if (j.items && !items(build, arena, content, units, resource_of, t->items)) {
-    note(diagnostics, ir::code("TYPESET_INTERNAL"), j, "the typesetting library returned an item that names no outline");
-    return nullptr;
-  }
+  if (j.items) items(build, arena, content, units, resource_of, t->items);
   return t;
 }
 
