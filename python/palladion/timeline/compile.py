@@ -1083,7 +1083,10 @@ def _turn_end(start, end) -> tuple:
     quaternion where the two lie more than a half turn apart: the same turn)."""
     from palladion.mobject.frame import unit_quaternion
 
-    s, e = unit_quaternion(start), unit_quaternion(end)
+    s, e = _numbers(start, 4), _numbers(end, 4)
+    if s is None or e is None:
+        raise TypeError("a turn between values that are not numbers at the compile")  # held: None
+    s, e = unit_quaternion(s), unit_quaternion(e)
     return tuple(0.0 - c for c in e) if sum(a * b for a, b in zip(s, e, strict=True)) < 0 else e
 
 

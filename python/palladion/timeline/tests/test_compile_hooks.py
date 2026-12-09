@@ -408,3 +408,23 @@ def test_held_after_a_turn_to_a_quaternion_that_is_not_unit_is_the_evaluators() 
     s.timeline = TL.Sequential(Turn(a), r)
     s.to_wire()
     assert r.got == (0.0, 0.0, 0.0, 1.0)  # normalized, and the shortest arc from the identity
+
+
+def test_held_after_a_turn_to_a_quaternion_of_an_input_is_none() -> None:
+    s = TL.Scene(fps=30)
+    angle = s.core.runtime_input("angle", 0.5)
+
+    class Turn(Animation):
+        def emit(self, compiler, interval) -> None:
+            compiler.tween(self.mobject.node, "rotation", to=(0.0, 0.0, angle, 1.0), during=interval)
+
+    class Reads(Animation):
+        def _check(self, compiler) -> None:
+            self.got = compiler.held(self.mobject.node, "rotation", at=self)
+
+    a = path("a")
+    s.add(a)
+    r = Reads(a)
+    s.timeline = TL.Sequential(Turn(a), r)
+    s.to_wire()
+    assert r.got is None  # not a number at the compile: no answer, and no read of the input
