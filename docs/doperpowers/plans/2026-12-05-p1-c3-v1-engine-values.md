@@ -8,11 +8,16 @@ When `V1` is on trunk, the engine evaluates what Manim scripts do with updaters,
 
 ## Progress
 
-- [x] M1 — the schema change, the whole of `Z2` and `Z3` in one diff, read by the schema owner before it lands (#40; approved, landing after `K9`'s clip with the renumbering).
-- [ ] M2 — reads, trackers, binding times, the cycle check, keys; the kernels' third leaf class and its cost. Evaluation runs as ordered steps (built; tests in progress).
-- [ ] M2b — `K1.e`, the evaluator's static path, on top of M2's steps (`C1`'s, given to this lane; ledger c215528).
-- [ ] M3 — state-at-start clips: captures before activation, one end-value rule.
-- [ ] M4 — expression paths, stroke join, cap and miter limit, the inherited stroke scale, bake order for springs; whole-branch review at `high`.
+- [x] M1 — the schema change (#40, on trunk at 622d6bc).
+- [x] M2 — reads, trackers, ordered steps, keys (#43, on trunk at b3f7a8d). The `expr/` hook of `AD3` (#52, sixth landing, 0b7d42e2).
+- [x] M3 — state-at-start clips, `AD13`'s elapsed parameter, `Node.copy()` (#59, seventh landing, 58acce27; schema 8).
+- [ ] `Clip.release` (`AD7`; #63, schema 9) and the instant states with `NodeReach` (#64): accepted for the eighth.
+- [ ] M2b — `K1.e`, the static path (`c3/v1-k1e`; review-clean at `high`): moved to the ninth; re-merged after the eighth, its three conflicts resolved once against landed code, then the timing pair.
+- [ ] `Z6`, V8's layout members (#67): accepted for the ninth; re-headed on #69 at schema 12.
+- [ ] The static path with morphs (`c3/v1-k1e-morph`; review-clean at `high`): stacks on V2's #72, tenth.
+- [ ] `Scene.blobs` for K9 (`c3/v1-scene-blobs`, f8180100).
+- [ ] M4 — expression paths first (started 2026-12-09), then the stroke fields and the spring bake order.
+- [ ] Queued, each its own pull request and schema version at its slot: the support read, the step clip, the glyph-choice member, `held(table, x)`, `LayoutTravel` placement.
 
 ## Plan of Work
 
@@ -53,6 +58,15 @@ When `V1` is on trunk, the engine evaluates what Manim scripts do with updaters,
 - **Captures at any shard start.** A frame is a pure function of package, time and settings (root `I2`): a capture may be memoised but never depend on which frame was evaluated first.
 - **`V2` waits on your landings**: its members are refused until your first milestone is on trunk, and a call site it needs changed is yours to change. Land each milestone as its own pull request as soon as it is review-clean, and answer `V2`'s executor directly (the design session gives you its id); what changes the composite or the ledger goes to the design session.
 - **Machines.** Build and run CPU tests on the L4 (`tools/on l4`); the kernel measurements need both backends, through the gate's hosts as repo-facts describes. A timed run takes the machine's measurement lock and records the load average.
+
+- **Rulings held for the queued work (2026-12-07 to 2026-12-09), with the session that gave each.** Each is restated in the pull request that builds it.
+  - *Support read* (schema owner, C1): `ReadChannel` gains `AnchorSupport` and `PointsSupport` with `Read.direction:ExprRef` of exactly three outputs, absent otherwise. It reads the support function of the AnchorBox or PointsBox point set: 0 for a zero direction, NaN for a non-finite one, 0 for an empty set; positively homogeneous. Binding time is the larger of the target's and the direction's. No Param leaf may appear in the direction; the direction's reads are cycle edges unless captured; it is a leaf with zero derivative. A group is the union over its descendants, visible-0 ones included. SDK: `node.read_support(which, (dx, dy, dz), captured=)`.
+  - *Step clip* (C1, `AD13`): it runs inside `ir::bake_stage` after springs and before morphs (C1's rule: every bake after layout is in `bake_stage`). Read rule: an earlier track advanced, otherwise the previous frame; a property with no track after every track. At render every read takes the baked value at its time. `BAKE_INPUT_UNAVAILABLE` for a spring target reading a stepped value or a step reading a morph; a runtime input reaching it is refused. C1's six properties: equality with evaluation for later tracks, thread-count-independent bytes, cost of frames times plan (measured), `sample_baked`'s linear case with springs bit-identical, non-finite values refused naming clip and frame, and a cross-host statement. Playback is linear, and held for a discrete property (Visible, Choice) by property id. Any evaluation of a package's graph goes through K1.h's `package_graph`.
+  - *Held read* (schema owner): `held(table, x)` in `palladion.expr` snaps to the table's own grid with a 2^-20 bias, and rounds for an integer target. It is for CPU-evaluated targets only. The emitter uses it for every discrete target of a grid-sampled bake. Tests: a frame index near 2^18 at 60 fps, and shutter steps on both sides of a frame instant at 8 steps.
+  - *Glyph choice* (`AD9`; split agreed with V2): mine are `GlyphAlt{source_start, source_end, ordinal, item}`, `Glyph.alternates`, `PropertyId Choice = 30`, the Python `Glyph(alternates=)` and the evaluator's pick. Choice k selects when it is a finite integer with 0 <= k <= len, otherwise nothing; k = 0 is the node's own key. Choice joins the geometry properties, and bounds cover only the chosen item.
+  - *`LayoutTravel` placement* (V8's fixtures A–F): the origin is `from + (to - from) * rate(p)` over [start, until), and the state-1 limit at `until` is the travel's own. A node's travels are sorted and disjoint (validator). The static path's moving spans and the read facts take each travel's span. The swept-bounds enclosure waits for M4.
+  - *Shared states* (with V2): every step run under an instant's lock has its needs listed before the lock is taken. The next branch touching `captures.cpp` asserts it, at lock depth above zero, in `ensure`.
+  - *Core*: `scene.blob(d)` named again without `size` keeps the stated size (next core branch). A Tween's rate keeps only `trace(rate)[0]` and drops extra outputs (residue, next branch touching `core/nodes.py`).
 
 ## Acceptance & Verification
 
