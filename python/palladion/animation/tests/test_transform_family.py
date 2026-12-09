@@ -53,10 +53,6 @@ def test_the_family_morph_draws_in_the_sources_slot(pld_ir, tmp_path) -> None:
     assert set(drawn(31)) == {"under", "b0", "b1", "b2", "over"}
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="V3's `paint_order` (timeline/presence.py) inserts each target taking one source's slot "
-                          "right after the source, so a family's members land reversed (b2, b1, b0); patch "
-                          "v3-paint-order-family-target.patch")
 def test_the_target_family_takes_the_slot_in_its_own_order(pld_ir, tmp_path) -> None:
     drawn = _slots(pld_ir, tmp_path)
     assert drawn(31) == ["under", "b0", "b1", "b2", "over"]
