@@ -74,6 +74,10 @@ def copy_handle(handle, memo: dict):
         if name == "_taken_by":  # a copy is a new handle the timeline has not taken
             new.__dict__.pop(name, None)
             continue
+        if name == "_held_handles":  # keyed by node: the copies' nodes
+            pairs = [(_copy_value(n, memo), _copy_value(h, memo)) for n, h in v.values()]
+            new.__dict__[name] = {id(n): (n, h) for n, h in pairs}
+            continue
         new.__dict__[name] = {} if name == "_parents" else _copy_value(v, memo)
     for m in new.__dict__.get("_submobjects", ()):
         m._parents[id(new)] = weakref.ref(new)

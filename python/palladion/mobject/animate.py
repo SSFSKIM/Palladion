@@ -119,7 +119,8 @@ class AnimationBuilder(Animation):
             return pose
         if name in FAMILY_METHODS:
             raise _membership(real, name)
-        if "_order" not in self.__dict__:  # the family as Manim's target copy has it, for lag_ratio
+        if self.lag_ratio and "_order" not in self.__dict__:  # the family as Manim's target copy has it, for
+            # lag_ratio only: an equation's glyphs are not declared for a chain that does not stagger
             self._order = [m._real for m in self._views.view(real).family_members_with_points()
                            if not (m._real._owns_members() and m._real._carries())]  # drawn parts, no carrier
         method = getattr(self._views.view(real), name)  # AttributeError, as Manim's getattr on the target
@@ -313,6 +314,16 @@ class AnimationBuilder(Animation):
         return f"<{self.mobjects[0]!r}.animate.{chain}>"
 
 
+def _members_as_they_stand(h) -> list:
+    """`h`'s members as its target copy holds them now, without resolving what is lazy:
+    an equation's glyphs are not declared, nor a selection resolved, for a chain on it
+    (that would ask a provider at the author's line); the kernel's list, not a class's
+    declaring `submobjects`."""
+    if h.__dict__.get("_lazy"):
+        return []
+    return list(h._submobjects)
+
+
 def _membership(real, name: str) -> Exception:
     if name in ("add", "insert", "add_to_back"):
         how = "introduce the new member with `Add(x)` (at once) or `FadeIn(x)`, after adding it to the collection " \
@@ -371,8 +382,13 @@ class _Views:
         v.__dict__.update(d)
         v.__dict__.update(_vs=self, _real=real, _ops=[], _paint={}, _values={}, _turned=False)
         self.views[id(real)] = v
-        v.__dict__["_submobjects"] = [self.view(m) for m in real.submobjects]
-        family = {id(h) for h in real.get_family()}
+        v.__dict__["_submobjects"] = [self.view(m) for m in _members_as_they_stand(real)]
+        family, stack = set(), [real]
+        while stack:
+            h = stack.pop()
+            if id(h) not in family:
+                family.add(id(h))
+                stack.extend(_members_as_they_stand(h))
         for k, val in d.items():  # named, nested and keyed members (`self.icon`, VDict's): the same views
             if k not in VIEW_BOOKKEEPING:
                 v.__dict__[k] = self._rebound(val, None if not k.startswith("_") else family)
