@@ -77,6 +77,7 @@ def first_build(tmp_path: Path) -> tuple[Path, Path, BlobStore, dict]:
     assert (manifest["project"], manifest["scene"]) == ("k9-test", "intro")
     report = json.loads((out / "report.json").read_text())
     assert report["status"] == runner.EXIT_UNBOUND and report["unbound"] == ["narr/seams"]
+    assert report["requests"]["complete"] is False, "the hook writes the union of the scenes made so far"
     assert report["diagnostic"]["code"] == "UNMATERIALIZED_SPEECH_DURATION"
     assert report["diagnostic"]["line"] == line_of(NARRATING, READS_LENGTH) and not report["jobs"]
     return script, out, store, manifest

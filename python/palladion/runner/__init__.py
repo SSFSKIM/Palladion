@@ -204,8 +204,9 @@ def write_requests(scene, script: Path, path: Path) -> dict | None:
         # find_project checks only `own`, and the materializer writes only there: entries read
         # from anywhere else were never checked against this project and scene.
         raise MaterializerError(PROJECT_MISMATCH, f"the scene reads its narrations from {read}, not from {own}, the "
-                                f"lock directory of {script.name}; its entries are not this scene's. Leave "
-                                "scene.lock_dir at its default", str(read))
+                                f"lock directory of {script.name}; its entries are not this scene's. Set "
+                                f"scene.lock_dir to {own} before its first narration (its default is beside the "
+                                "module that made the scene, which may not be the script)", str(read))
     project = find_project(script)  # PROJECT_NOT_FOUND, PROJECT_MISMATCH, LOCK_INVALID
     doc = {"format": FORMAT, "project": project.id, "scene": script.stem,
            "requests": list(getattr(scene, "speech_requests", ()))}
@@ -411,15 +412,17 @@ def _rebound(scene, store) -> list[str]:
     return out
 
 
-def _requests(runner: Runner, scene, script: Path, out: Path, blob_root: str | None) -> bool:
+def _requests(runner: Runner, scene, script: Path, out: Path, blob_root: str | None, *, complete: bool = True) -> bool:
     """Writes the request manifest (or removes a stale one) and reports it. With `blob_root`
     (a `--blob-root` other than the store the scene bound its narrations against), stops with
     the usage status when that store would bind a narration differently. False when the lock
     directory does not bind every speech request, which is reported."""
     doc = write_requests(scene, script, out / "requests.json")
     if doc is not None:
+        # `complete`: the scene `run` was handed, every request it declared; false for the exit
+        # hook's union of the scenes made before a module-level raise (C6's driver tells them apart).
         runner.report["requests"] = {"file": "requests.json", "project": doc["project"],
-                                     "ids": [r["id"] for r in doc["requests"]]}
+                                     "ids": [r["id"] for r in doc["requests"]], "complete": complete}
     if blob_root is not None:
         from palladion_materializer.blobstore.local import BlobStore
         changed = _rebound(scene, BlobStore(blob_root))
@@ -509,7 +512,7 @@ def exit_on_diagnostic(error: DiagnosticError, scenes: list) -> NoReturn:
     out.mkdir(parents=True, exist_ok=True)
     joined = _Joined(scenes, script_path.with_name(script_path.stem + ".lock"))
     try:
-        _requests(runner, joined, script_path, out, _other_store(flags, joined))
+        _requests(runner, joined, script_path, out, _other_store(flags, joined), complete=False)
     except _Stop as e:  # a --blob-root that would bind the speech differently: run's usage status
         status = e.status
     except _materializer_error() as e:
