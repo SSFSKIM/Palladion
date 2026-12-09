@@ -15,7 +15,7 @@ VGroup | same | C3 | VGroup |
 VDict | same | C3 | VDict | a collection whose members are reached by key
 VectorizedPoint | same | C3 | VectorizedPoint | an invisible anchor
 CurvesAsSubmobjects | same | C3 | CurvesAsSubmobjects |
-DashedVMobject | same | C3 | DashedVMobject | dashes by Manim's rule (count, ratio, offset, equal lengths); follows a path that moves. Equal lengths are exact by arc length where Manim estimates with ten chords a curve: at most 1.04e-4 units apart on the curved goldens (0.014 px at 1080p), equal within 1e-12 on straight paths and with `equal_lengths=False`
+DashedVMobject | same | C3 | DashedVMobject | dashes by Manim's rule (count, ratio, offset, equal lengths); follows a path that moves. Equal lengths are exact by arc length where Manim estimates with ten chords a curve: at most 1.04e-4 units apart on the curved goldens (0.014 px at 1080p), equal within 1e-12 on straight paths and with `equal_lengths=False`. The difference (Manim's ten-chord arc-length estimate per curve, `get_dash_proportions`, against the exact arc length) grows with how unevenly the curve is parameterised: about 0.035 units (about 5 px at 1080p) on `CubicBezier((-2,-1,0), (-1,1.5,0), (1,-1.5,0), (2,1,0))` with `num_dashes=7`, 1e-13 on a circle, nothing on a line
 TipableVMobject | general | C3 | path | the shared tip behaviour of arcs and lines (`add_tip`, `pop_tips`, `tip`), on every open path
 Point | general | C2+C5 | points | a point cloud of one point; for an anchor that draws nothing write `VectorizedPoint`, for a drawn dot `Dot`
 PMobject | general | C2+C5 | points | a point cloud: one node drawing many dots from an array
@@ -57,7 +57,7 @@ LabeledArrow | same | C3 | LabeledArrow |
 LabeledPolygram | same | C3 | LabeledPolygram | the label sits at the pole of inaccessibility found by the same PolyLabel search with Manim's `precision` parameter and default
 # -- lines
 Line | same | C3 | Line | a curved `Line` (`path_arc`) whose `buff` varies, or with a positive `buff` and ends that vary, is refused (ends that vary with no buff build); so is a `Line` met at a mobject's boundary where an end varies
-DashedLine | same | C3 | DashedLine | ends that vary are refused until the engine's `Dash.dash_length` (V2)
+DashedLine | same | C3 | DashedLine | ends that vary are refused at the author's line (AD3's guard), since its length decides how many dashes it has; the engine's `Dash.dash_length`, which recounts the dashes at each instant, is there, and the line does not use it yet
 TangentLine | same | C3 | TangentLine |
 Elbow | same | C3 | Elbow |
 Arrow | same | C3 | Arrow |
@@ -199,10 +199,10 @@ Succession | same | C3 | Succession | a `Sequential` of its members with the gro
 ChangeSpeed | same | C3 | ChangeSpeed | a time remap of the animations it holds, computed at build. `ChangeSpeed.add_updater` attaches an updater that takes a time step (`dt`), which is refused until `AD13`'s elapsed seconds and step clip; an updater that does not take `dt` is written as an expression of what it reads
 # -- creation
 ShowPartial | general | C3 | trim | the base of the reveals below: a path's visible range by Manim's proportion of curves
-Create | same | C3 | Create | an equation is revealed per glyph (its glyphs declared at the hand-over), as Manim reveals each member under its lag; a `Text` is refused until its letters are members (V6's `Text` milestone)
+Create | same | C3 | Create | a reveal of typeset content (a `Text` or an equation, or their letters and glyphs, which are members) is refused when the scene is handed over, naming the fade: the engine trims a glyph node, and a glyph does not yet answer the reveal. Manim reveals each letter or glyph under its lag, which is the form it takes once one does
 Uncreate | same | C3 | Uncreate |
 DrawBorderThenFill | same | C3 | DrawBorderThenFill |
-Write | same | C3 | Write | an equation is revealed per glyph (its glyphs declared at the hand-over), as Manim reveals each member under its lag; a `Text` is refused until its letters are members (V6's `Text` milestone). The run time and the lag are resolved when the animation is first read, not at the constructor, so an author who adds members between constructing a `Write` and playing it gets the larger count where Manim keeps the constructor's. The outline colour of a member shared by two families takes the first ancestor's, where Manim's later family wins
+Write | same | C3 | Write | a reveal of typeset content (a `Text` or an equation, or their letters and glyphs, which are members) is refused when the scene is handed over, naming the fade: the engine trims a glyph node, and a glyph does not yet answer the reveal. Manim reveals each letter or glyph under its lag, which is the form it takes once one does. The run time and the lag are resolved when the animation is first read, not at the constructor, so an author who adds members between constructing a `Write` and playing it gets the larger count where Manim keeps the constructor's. The outline colour of a member shared by two families takes the first ancestor's, where Manim's later family wins
 Unwrite | same | C3 | Unwrite |
 SpiralIn | same | C3 | SpiralIn | reads its subject when the animation starts, where Manim reads it at the constructor
 ShowIncreasingSubsets | same | C3 | ShowIncreasingSubsets |
