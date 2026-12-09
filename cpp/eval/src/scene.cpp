@@ -1,6 +1,8 @@
 #include "palladion/eval/scene.h"
 
 #include <algorithm>
+#include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <functional>
@@ -76,6 +78,12 @@ Mat4 inverse(const Mat4& m) {
 }
 
 std::array<double, 6> affine2(const Mat4& m) { return {m[0], m[1], m[4], m[5], m[12], m[13]}; }
+
+namespace {
+std::atomic<bool> g_curve_reuse{true};
+}  // namespace
+
+void set_curve_reuse(bool on) { g_curve_reuse.store(on, std::memory_order_relaxed); }
 
 namespace {
 
@@ -259,6 +267,12 @@ class Preparer {
     if (!through_) return true;
     for (std::uint32_t o : outputs)
       if (o < through_->size() && (*through_)[o].has_time) return true;
+    return false;
+  }
+  /// Whether the value has a Time leaf of its own (time through a read is the read's value).
+  bool own_time(std::span<const std::uint32_t> outputs) const {
+    for (std::uint32_t o : outputs)
+      if (o < facts_.size() && facts_[o].has_time) return true;
     return false;
   }
   bool reads(std::span<const std::uint32_t> outputs) const {
@@ -809,7 +823,14 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       p.curve = std::move(program);
       p.curve_varies = varies(outputs);
       p.curve_time = timed(outputs);
-      if (!p.curve_varies) p.samplings = std::make_shared<NodePrep::Samplings>();
+      if (!p.curve_varies) {
+        p.samplings = std::make_shared<NodePrep::Samplings>();
+      } else if (!own_time(outputs)) {
+        // It varies by its reads alone: what it reads through a read (time
+        // included) reaches its sampling as the read's value, which the slot keeps.
+        p.curve_reads = reads_of(e_.graph, outputs);
+        p.last = std::make_shared<NodePrep::LastSampling>();
+      }
       p.geometry.kind = NodeGeometry::Kind::Path;
       p.clipped_curve = true;  // narrowed once the tracks are known (clips_curve)
       return true;
@@ -1490,7 +1511,39 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
     int exponent = 0;
     std::frexp(std::max(local, 0x1p-1000), &exponent);
     const double tolerance = std::ldexp(1.0, exponent - 1);
-    if (p.curve_varies) {
+    if (p.last && g_curve_reuse.load(std::memory_order_relaxed)) {
+      // Reused when what it read, the inputs and the exponent are the same bits as
+      // the slot's; else sampled outside the lock and put in the slot.
+      auto same = [&](const NodePrep::LastSampling& last) {
+        if (!last.sampling.path || last.exponent != exponent) return false;
+        auto bits = [](double v) { return std::bit_cast<std::uint64_t>(v); };
+        const std::size_t r = p.curve_reads.size();
+        for (std::size_t k = 0; k < r; ++k)
+          if (bits(last.values[k]) != bits(scene.reads[p.curve_reads[k]])) return false;
+        for (std::size_t k = 0; k < inputs.size(); ++k)
+          if (bits(last.values[r + k]) != bits(inputs[k])) return false;
+        return true;
+      };
+      NodePrep::Sampling sampling;
+      {
+        std::lock_guard lock(p.last->mutex);
+        if (same(*p.last)) sampling = p.last->sampling;
+      }
+      if (!sampling.path) {
+        sampling.path = std::make_shared<EvaluatedPath>(sample_curve(*p.curve, p.t_min, p.t_max, seconds, inputs, scene.reads, tolerance));
+        sampling.bounds = path_bounds(*sampling.path);
+        std::vector<double> values;
+        values.reserve(p.curve_reads.size() + inputs.size());
+        for (std::uint32_t r : p.curve_reads) values.push_back(scene.reads[r]);
+        values.insert(values.end(), inputs.begin(), inputs.end());
+        std::lock_guard lock(p.last->mutex);
+        p.last->exponent = exponent;
+        p.last->values = std::move(values);
+        p.last->sampling = sampling;
+      }
+      local_bounds = sampling.bounds;
+      n.geometry.path = std::move(sampling.path);
+    } else if (p.curve_varies) {
       auto path = std::make_shared<EvaluatedPath>(sample_curve(*p.curve, p.t_min, p.t_max, seconds, inputs, scene.reads, tolerance));
       local_bounds = path_bounds(*path);
       n.geometry.path = std::move(path);
