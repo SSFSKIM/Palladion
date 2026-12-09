@@ -64,9 +64,11 @@ import math
 import numpy as np
 
 from palladion import expr as X
-from palladion.rate import smooth
-from palladion.timeline.animation import Animation, Change, _handles_only
+from palladion.theme import constants as C
+from palladion.timeline.animation import Change, _handles_only
 
+from . import _direct as D
+from ._base import ManimAnimation
 from ._proportion import curve_lengths, point_at, sample_curve
 
 
@@ -78,16 +80,15 @@ WALKS_WHOLE_PATH = ("MoveAlongPath walks the whole of its path, and this path's 
                     "walks whole as well")
 
 
-class MoveAlongPath(Animation):
+class MoveAlongPath(ManimAnimation):
     """Moves `mobject`'s centre along `path`, from the path's start to its end at the rate
-    function of progress."""
+    function of progress. Manim's `interpolate_mobject` applies `rate_func(alpha)` itself,
+    so `lag_ratio` and `reverse_rate_function` reach nothing, as there."""
 
-    def __init__(self, mobject, path, suspend_mobject_updating: bool = False, *, run_time=1.0, rate_func=smooth,
-                 lag_ratio: float = 0.0, key: str | None = None):
-        super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
+    def __init__(self, mobject, path, suspend_mobject_updating: bool = False, **kwargs):
         _handles_only((path,), type(self).__name__)
         self.path = path
-        self.suspend_mobject_updating = suspend_mobject_updating
+        super().__init__(mobject, suspend_mobject_updating=suspend_mobject_updating, **kwargs)
 
     def _handles(self) -> list:
         return [*self.mobjects, self.path]
@@ -106,24 +107,29 @@ class MoveAlongPath(Animation):
         self._path_moves = bool(compiler.may_change_during(self.path.node, self))
         self._as_built = _as_built(self.path)
 
-    def changes(self) -> list[Change]:
-        from palladion.mobject.animate import _Views
-        from palladion.mobject.membership import _is_root
+    def _set_up(self) -> dict:
+        """At the hand-over: the nodes the move carries, each with the frame it is drawn
+        in (a member under an owner moves through the owner's, `_direct.Frame`), and the
+        subject's centre as it stands when the move starts (Manim's `move_to`)."""
+        mobject = self.mobjects[0]
+        nodes = D.placed(mobject, type(self).__name__)
+        return {"centre": D.captured_point(mobject.animate, mobject, C.ORIGIN),
+                "nodes": [(n, f) for n, _, _, f in nodes]}
 
-        mobject, path = self.mobjects[0], self.path
-        name = type(self).__name__
+    def changes(self) -> list[Change]:
+        made = self._ready()
         # unplanned (a compile that does not plan), the path is read at each instant
-        point = _path_point(path, name, getattr(self, "_path_moves", True), getattr(self, "_as_built", None))
-        centre = _Views(captured=True).view(mobject).get_center()  # Manim's move_to: from where it stands
+        point = _path_point(self.path, type(self).__name__, getattr(self, "_path_moves", True),
+                            getattr(self, "_as_built", None))
+        centre, rate = made["centre"], self.rate_func
         out = []
-        for m in mobject._carriers():
-            node = m.node
-            if node.parent is not None and not _is_root(node.parent):
-                raise NotImplementedError(f"{name} moves {m!r}, whose node is drawn inside another's "
-                                          f"({node.parent.type_name}): a move in the scene's coordinates through its "
-                                          "owner's transform is not available yet; move the owner along the path")
-            out.append(Change(node, "translation", lambda p, cur: tuple(
-                _add(cur[d], _add(point(self.rate_func(p))[d], -centre[d])) for d in range(3))))
+        for node, frame in made["nodes"]:
+            def value(p, cur, frame=frame):
+                at = point(rate(p))
+                step = frame.vector([_add(at[d], -centre[d]) for d in range(3)])
+                return tuple(_add(cur[d], step[d]) for d in range(3))
+
+            out.append(Change(node, "translation", value))
         return out
 
 

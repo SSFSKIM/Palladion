@@ -9,7 +9,6 @@ from palladion import AnimationGroup, ChangeSpeed, Circle, Rotate, Scene, Sequen
 from palladion.rate import linear, smooth, there_and_back
 
 from . import golden
-from .hand_over import hand_over
 
 CASES = golden.load("v5_speedmodifier")
 
@@ -84,7 +83,6 @@ def test_two_change_speeds_in_one_timeline_build() -> None:
     scene = Scene()
     scene.add(sq)
     scene.timeline = Sequential(ChangeSpeed(Rotate(sq), {0.5: 0.5}), ChangeSpeed(Rotate(sq), {0.5: 2}))
-    hand_over(scene)  # the held animations are items the hand-over prepares
     scene.to_wire()
 
 
@@ -94,3 +92,27 @@ def test_a_change_speed_is_a_member_of_a_group() -> None:
     scene.add(a, b)
     scene.timeline = Sequential(AnimationGroup(ChangeSpeed(Rotate(a), {0.5: 0.5}), Rotate(b), lag_ratio=0.5))
     scene.to_wire()
+
+
+def test_the_held_copy_is_set_up_at_the_scenes_own_hand_over() -> None:
+    """The kernel's hand-over reaches the held animation through `animations` and sets it
+    up; a copy of the ChangeSpeed holds a copy of it, set up at its own hand-over."""
+    sq = Square()
+    scene = Scene()
+    scene.add(sq)
+    held = ChangeSpeed(Rotate(sq), {0.5: 2})
+    scene.timeline = Sequential(held)
+    scene.to_wire()
+    again = held.copy()
+    with pytest.raises(RuntimeError, match="before the hand-over asked its _prepare"):
+        again.changes()
+    scene.timeline = Sequential(again)
+    scene.to_wire()
+
+
+def test_a_keyword_the_class_sets_itself_raises_manims_type_error() -> None:
+    """Manim's constructor passes `run_time` and `rate_func` itself, and the rest of its
+    keywords on."""
+    with pytest.raises(TypeError, match="multiple values"):
+        ChangeSpeed(Rotate(Square()), {0.5: 2}, run_time=2)
+    assert ChangeSpeed(Rotate(Square()), {0.5: 2}, remover=True).remover

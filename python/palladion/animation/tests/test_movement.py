@@ -73,6 +73,7 @@ def test_the_path_is_read_at_each_instant_only_where_it_may_move_during_the_move
     move = palladion.MoveAlongPath(dot, path)
     if answer is not None:
         move._plan(golden.Planner(answer))
+    move._prepare()  # as the scene's hand-over does
     assert [_live(c) for c in move.changes()] == [answer is not False]
 
 
@@ -85,6 +86,7 @@ def test_a_move_along_a_path_whose_points_are_the_builds_is_refused_planned_or_n
     with pytest.raises(NotImplementedError, match="its geometry is the build's"):
         if planned:
             move._plan(golden.Planner(False))
+        move._prepare()  # as the scene's hand-over does
         move.changes()
 
 
@@ -108,6 +110,7 @@ def test_a_layout_items_path_is_read_where_the_layout_placed_it_captured_at_the_
     scene.add(dot, row)
     move = palladion.MoveAlongPath(dot, path)
     move._plan(golden.Planner(False))
+    move._prepare()  # as the scene's hand-over does
     assert move._as_built is None and [_live(c) for c in move.changes()] == [False]
     start, centre = np.array([float(c) for c in dot.node.translation]), np.asarray(dot.get_center(), dtype=float)
     scene.timeline = Sequential(Wait(1 / 30), move, Wait(1 / 30))

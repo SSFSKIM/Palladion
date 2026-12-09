@@ -119,10 +119,7 @@ class ChangeSpeed(ManimAnimation):
     """Plays `anim` with its speed changed: `speedinfo` maps shares of its run time to
     speed factors (Manim's arguments; the module's docstring)."""
 
-    def __init__(self, anim, speedinfo: dict, rate_func=None, affects_speed_updaters: bool = True, *,
-                 lag_ratio: float = 0.0, reverse_rate_function: bool = False, name: str | None = None,
-                 remover: bool = False, suspend_mobject_updating: bool = True, introducer: bool = False,
-                 key: str | None = None):
+    def __init__(self, anim, speedinfo: dict, rate_func=None, affects_speed_updaters: bool = True, **kwargs):
         if not isinstance(anim, Animation):
             raise TypeError(f"ChangeSpeed holds an animation, not {type(anim).__name__}")
         if anim._at is not None or anim._until is not None:
@@ -145,9 +142,7 @@ class ChangeSpeed(ManimAnimation):
         self.anim = held
         self.scaled_total_time, self._segments = total, segments
         super().__init__(*held.mobjects, run_time=total * held.run_time,
-                         rate_func=held.rate_func if rate_func is None else rate_func, lag_ratio=lag_ratio,
-                         reverse_rate_function=reverse_rate_function, name=name, remover=remover,
-                         suspend_mobject_updating=suspend_mobject_updating, introducer=introducer, key=key)
+                         rate_func=held.rate_func if rate_func is None else rate_func, **kwargs)
         self._bind()
         # Manim's own flags reach nothing it plays (the module's docstring): the compile
         # asks `subjects()` what is suspended, which is the held animation's answer.
@@ -173,7 +168,8 @@ class ChangeSpeed(ManimAnimation):
             "write it as an expression (`mob.always.<method>(...)`, `other.live`)")
 
     # The held animation is part of the timeline's tree (`animations`), so the hand-over
-    # settles, takes and prepares it as it does every item.
+    # settles, takes and prepares it as it does every item (its copy, `_copy_tree`, at
+    # the copy's own hand-over).
     @property
     def animations(self) -> list:
         return [self.anim]

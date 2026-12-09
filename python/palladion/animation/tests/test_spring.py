@@ -18,7 +18,6 @@ from palladion.animation import SpringTo
 from palladion.timeline import Parallel, Scene, Sequential, Wait
 
 from . import golden
-from .hand_over import hand_over
 
 SPRING = dict(stiffness=60.0, damping=6.0, run_time=1.5)
 TARGET = (2.0, 1.0)
@@ -67,7 +66,6 @@ def test_the_centre_is_the_one_when_the_spring_starts(pld_ir, tmp_path) -> None:
     scene.add(group, ref)
     scene.timeline = Parallel(Sequential(group.animate(run_time=0.5).shift(shift), SpringTo(group, TARGET, **SPRING)),
                               Sequential(Wait(0.5), SpringTo(ref, d, **SPRING)))
-    hand_over(scene)
     ev = golden.Evaluated(pld_ir, scene, tmp_path)
     frames = range(15, 61)
     ta, tb, tr = (np.array([ev.prop(k, "translation", f) for f in frames]) for k in ("a", "b", "ref"))
@@ -163,7 +161,6 @@ def test_the_spring_number_is_keyed_from_the_animation(pld_ir, tmp_path) -> None
     scene.add(VGroup(a, b))
     scene.timeline = Sequential(SpringTo(VGroup(a, b), TARGET, key="hop", **SPRING),
                                 SpringTo(VGroup(a, b), (0.0, 0.0), **SPRING))
-    hand_over(scene)
     ev = golden.Evaluated(pld_ir, scene, tmp_path)
     dump = json.loads(subprocess.run([pld_ir, "dump", str(ev.package)], capture_output=True, text=True,
                                      check=True).stdout)
@@ -182,7 +179,6 @@ def test_a_node_spring_and_a_collection_spring_on_one_node_do_not_build(node_fir
     scene.add(VGroup(a, b))
     one, both = SpringTo(a, (0.0, 1.0), **SPRING), SpringTo(VGroup(a, b), TARGET, **SPRING)
     scene.timeline = Sequential(one, both) if node_first else Sequential(both, one)
-    hand_over(scene)
     p = built(pld_ir, scene, tmp_path)
     assert p.returncode == 1
     error = json.loads(p.stderr.strip().splitlines()[0])
@@ -207,7 +203,6 @@ def test_springing_the_collection_both_times_builds_and_starts_where_the_first_l
     first = SpringTo(VGroup(a), (0.0, 1.0), **SPRING)
     scene.timeline = Parallel(Sequential(first, SpringTo(VGroup(a, b), TARGET, **SPRING)),
                               Sequential(Wait(1.5), SpringTo(unit, (1.0, 0.0), **SPRING)))
-    hand_over(scene)
     ev = golden.Evaluated(pld_ir, scene, tmp_path, "both")
     a2, b2 = pair()  # the first spring alone
     alone = Scene(fps=30)
@@ -222,3 +217,45 @@ def test_springing_the_collection_both_times_builds_and_starts_where_the_first_l
     np.testing.assert_allclose(da, db, rtol=0, atol=1e-12)
     assert np.linalg.norm(ta[0] - np.array([ev.prop("a", "translation", 44)])) > 1e-4  # it was moving at the hand-off
     np.testing.assert_allclose(np.outer(s, da[-1]), da * s[-1], rtol=0, atol=1e-9)  # from rest
+
+
+def _owned_pair():
+    """`a` a member of an owner placed, scaled and turned, `b` at the scene's root."""
+    a = Square(side_length=1.0, key="a").shift((-2.0, 0.5, 0))
+    b = Triangle(key="b").shift((1.0, -1.5, 0))
+    box = golden.Owned(VGroup(a), key="box")
+    box.scale(1.5).rotate(0.4).shift((-0.5, 0.25, 0.0))
+    return a, b, box
+
+
+def test_a_member_under_an_owner_moves_by_the_shared_displacement_in_the_scene(pld_ir, tmp_path) -> None:
+    """A collection's member drawn inside an owner moves through the owner's frame: its
+    points in the scene move by the same displacement as a member at the root, the
+    centre's spring."""
+    a, b, box = _owned_pair()
+    group = VGroup(a, b)
+    centre = group.get_center()
+    ref, d = reference(centre)
+    scene = Scene(fps=30)
+    scene.add(box, b, ref)
+    scene.timeline = Parallel(SpringTo(group, TARGET, **SPRING), SpringTo(ref, d, **SPRING))
+    ev = golden.Evaluated(pld_ir, scene, tmp_path)
+    n = 46
+    tr = translations(ev, "ref", n)
+    pa0, pb0 = ev.points("a", 0), ev.points("b", 0)
+    for k in range(n):
+        np.testing.assert_allclose(ev.points("a", k) - pa0, np.broadcast_to(tr[k], pa0.shape), rtol=0, atol=1e-9)
+        np.testing.assert_allclose(ev.points("b", k) - pb0, np.broadcast_to(tr[k], pb0.shape), rtol=0, atol=1e-9)
+    assert np.abs(tr[-1, :2] - (np.array(TARGET) - centre[:2])).max() < 0.05 and np.abs(tr[:, 0]).max() > 0.5
+
+
+def test_a_single_node_under_an_owner_is_refused_naming_the_collection() -> None:
+    """Its translation is in the owner's coordinates, and the bake takes no reads to take
+    the target there."""
+    a, _, box = _owned_pair()
+    scene = Scene()
+    scene.add(box)
+    scene.timeline = Sequential(SpringTo(a, TARGET, **SPRING))
+    with pytest.raises(NotImplementedError, match=r"SpringTo of .*drawn inside an owner.*SpringTo\(VGroup\(m\), "
+                                                  r"target\)"):
+        scene.to_wire()

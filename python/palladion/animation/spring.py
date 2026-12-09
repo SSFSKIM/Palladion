@@ -28,9 +28,15 @@ the build refuses a spring on a translation track that reads another node. Sprin
 a collection both times (`SpringTo(VGroup(a), ...)`), which starts from where the
 earlier spring left it and, like every spring here, from rest.
 
-The family is walked at the hand-over (`_prepare`) and checked again when the scene is
-compiled, at the spring's line (a family is live, so it is walked then, not when the
-spring is written).
+A member drawn inside an owner moves through its owner's frame, as the direct forms do
+(`_direct.Frame`): its clip adds the displacement taken into the owner's coordinates as
+they stand when the spring starts. A handle that is one such node is refused: its
+translation is in its owner's coordinates, and a spring's target is baked without
+reads, so the target cannot be taken there; the collection of it
+(`SpringTo(VGroup(m), ...)`) brings its centre to the target.
+
+The family, the frames and the centre are set up at the hand-over (`_base.HandOver`),
+not when the spring is written: a family is live.
 """
 
 from __future__ import annotations
@@ -42,10 +48,11 @@ from palladion.theme import constants as C
 from palladion.timeline.animation import Animation, Change
 
 from . import _direct as D
+from ._base import HandOver
 from .indication import child_key
 
 
-class SpringTo(Animation):
+class SpringTo(HandOver, Animation):
     def __init__(self, mobject, target, *, stiffness: float, damping: float, mass: float = 1.0,
                  run_time=(1.0, None), key: str | None = None):
         super().__init__(mobject, run_time=run_time, key=key)
@@ -57,18 +64,20 @@ class SpringTo(Animation):
         self.target = target
         self.stiffness, self.damping, self.mass = stiffness, damping, mass
 
-    def _one_node(self) -> bool:
-        h = self.mobjects[0]
-        return h.node is not None and len(family_nodes([h], "SpringTo")) == 1
-
-    def _prepare(self) -> None:
-        """At the hand-over: for a collection, the nodes the shared displacement moves and
-        the centre read when the spring starts."""
-        if self._one_node():
-            self._prepared = {}
-            return
+    def _set_up(self) -> dict:
+        """For one node, nothing; for a collection, the nodes the shared displacement
+        moves, each with its frame, and the centre read when the spring starts."""
         h = self.mobjects[0]
         where = "" if self.site is None else f" (the SpringTo at {self.site[0]}:{self.site[1]})"
+        if h.node is not None and len(family_nodes([h], "SpringTo")) == 1:
+            ((node, _, _, frame),) = D.placed(h, "SpringTo")
+            if frame is not D.ROOT:
+                raise NotImplementedError(
+                    f"SpringTo of {h!r}{where}, a node drawn inside an owner: its translation is in the owner's "
+                    "coordinates, and a spring's target is baked without reads, so a target in the scene's cannot be "
+                    "taken there. Spring the collection of it, `SpringTo(VGroup(m), target)`, which brings its "
+                    "centre to the target, or spring the owner")
+            return {}
         if not all(isinstance(c, numbers.Real) for c in self.target):
             raise NotImplementedError(
                 f"SpringTo of {h!r}{where} takes a target of constant numbers: a collection moves by one spring's "
@@ -80,10 +89,10 @@ class SpringTo(Animation):
             raise ValueError(f"SpringTo of {h!r}{where}: it has nothing to move, no member with a node of its own")
         chain = h.animate
         chain.site = self.site
-        self._prepared = {"centre": D.captured_point(chain, h, C.ORIGIN), "nodes": [n for n, _, _ in nodes]}
+        return {"centre": D.captured_point(chain, h, C.ORIGIN), "nodes": [(n, f) for n, _, _, f in nodes]}
 
     def emit(self, compiler, interval) -> None:
-        made = D.prepared(self)  # its family may have changed since it was written
+        made = self._ready()
         spring = dict(stiffness=self.stiffness, damping=self.damping, mass=self.mass)
         if not made:
             compiler.spring(self.mobjects[0].node, "translation", target=self.target, during=interval, **spring)
@@ -94,7 +103,7 @@ class SpringTo(Animation):
         compiler.spring(share, "value", target=(1.0, 0.0), during=interval, **spring)
         s = share.read("value", 0)
         d = [t - c for t, c in zip(self.target, made["centre"], strict=True)]
-        for node in made["nodes"]:
-            compiler.change(Change(node, "translation", lambda p, cur: tuple(c + x * s for c, x in zip(cur, d,
-                                                                                                   strict=True))),
-                            interval)
+        for node, frame in made["nodes"]:
+            local = frame.vector(d)
+            compiler.change(Change(node, "translation", lambda p, cur, local=local: tuple(
+                c + x * s for c, x in zip(cur, local, strict=True))), interval)
