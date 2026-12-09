@@ -11,10 +11,15 @@
 // - `from_current()` (a Tween's `from`), a Spring's start and a ProgressClip's
 //   current value (C3 AD7) resolve to the end value of the latest writer that ends
 //   at or before the clip starts: the one with the latest end, and of those the
-//   latest start. AMBIGUOUS_PREDECESSOR when that is not
+//   latest start. A released clip (Clip.release) holds nothing after its end, so it
+//   is never a candidate; a zero-length one is refused (PACKAGE_INVALID).
+//   AMBIGUOUS_PREDECESSOR when that is not
 //   unique, which on frames that no two writers share means two zero-length writers
 //   at one instant, or a zero-length clip at the instant of another (the two are
-//   unordered); also when such a pair leaves the value held after them ambiguous. No
+//   unordered); also when such a pair leaves the value held after them ambiguous:
+//   when a frame shows their hold, which a later writer that holds its end (a
+//   step after them, or a clip spanning their instant) prevents; a released clip
+//   spanning it only defers it to its end. No
 //   writer before the clip: the property's base value (predecessor -1).
 // - Captures (captures.h): clips that need one another's captures or ends at one
 //   instant are EXPR_READ_CYCLE.

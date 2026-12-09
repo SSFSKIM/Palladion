@@ -479,7 +479,7 @@ class Preparer {
   std::optional<std::vector<NodeFacts>> through_;  // facts_ with reads' binding times (facts_through_reads)
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> resolved_;  // (track, clip) -> predecessor
   std::map<std::pair<std::uint32_t, std::uint32_t>, const S::BakedTrackData*> bakes_;
-  std::set<std::uint32_t> path_ops_tracked_;  // nodes with a TrimStart, TrimEnd or DashOffset track
+  std::set<std::uint32_t> path_ops_tracked_;  // nodes with a TrimStart or TrimEnd track
   std::set<std::uint32_t> warped_;            // nodes with a Geometry track (WarpClips)
   std::set<std::int32_t> glyph_parents_;      // nodes with a Glyph child
   std::optional<TypesetIndex> typeset_;       // the typeset results by node
@@ -577,9 +577,8 @@ bool Preparer::run(std::span<const double> inputs) {
   const std::size_t count = comp_->nodes() ? comp_->nodes()->size() : 0;
   if (const auto* tracks = comp_->tracks())
     for (const S::Track* tr : *tracks)
-      if (tr->property() == S::PropertyId::TrimStart || tr->property() == S::PropertyId::TrimEnd ||
-          tr->property() == S::PropertyId::DashOffset)
-        path_ops_tracked_.insert(tr->node());
+      if (tr->property() == S::PropertyId::TrimStart || tr->property() == S::PropertyId::TrimEnd)
+        path_ops_tracked_.insert(tr->node());  // a dash offset matters only with a dash, declared below
       else if (tr->property() == S::PropertyId::Geometry && tr->clips() && tr->clips()->size())
         warped_.insert(tr->node());
   typeset_.emplace(pkg);
@@ -765,8 +764,7 @@ bool Preparer::geometry(std::uint32_t i) {
       bool declared = tracked || path.dash() != nullptr || path.trim_mode() != S::TrimMode::Proportion;
       if (const auto* props = n.properties())
         for (const S::Property* prop : *props)
-          declared = declared || prop->id() == S::PropertyId::TrimStart || prop->id() == S::PropertyId::TrimEnd ||
-                     prop->id() == S::PropertyId::DashOffset;
+          declared = declared || prop->id() == S::PropertyId::TrimStart || prop->id() == S::PropertyId::TrimEnd;
       if (declared && !prepare_path_ops(path, n, tracked, p.ops, name, std::int32_t(i), d_)) return false;
       if (p.ops.any && p.geometry.kind == NodeGeometry::Kind::PathResource) {
         // Trimmed or dashed: drawn inline from the resource's points (C3 V2).
@@ -985,6 +983,7 @@ bool Preparer::tracks() {
       ce.start = e_.grid.frame_start(span.start());
       ce.end = e_.grid.frame_start(span.end());
       ce.absolute = clip.mode() == S::ClipMode::Absolute;
+      ce.released = clip.release();
       ce.kind = clip.content_type();
       const std::string what = where + " clip " + std::to_string(c);
       switch (ce.kind) {
@@ -1065,6 +1064,18 @@ bool Preparer::tracks() {
       }
       out.clips.push_back(std::move(ce));
     }
+    // A released clip has positive length (the build's track stage), and is no
+    // clip's predecessor, whatever the clip's kind: it holds nothing to start from.
+    for (std::uint32_t c = 0; c < out.clips.size(); ++c)
+      if (out.clips[c].released && out.clips[c].end == out.clips[c].start)
+        return invalid(where + ": clip " + std::to_string(c) + " is released and has zero length",
+                       std::int32_t(tr.node()));
+    for (auto it = resolved_.lower_bound({t, 0}); it != resolved_.end() && it->first.first == t; ++it)
+      if (it->second >= 0 && std::uint32_t(it->second) < out.clips.size() &&
+          out.clips[std::uint32_t(it->second)].released)
+        return invalid(where + ": clip " + std::to_string(it->first.second) + "'s predecessor, clip " +
+                           std::to_string(it->second) + ", is released: it holds nothing to start from",
+                       std::int32_t(tr.node()));
     out.index = ClipIndex::of(out.clips);
     // Absolute clips of positive length on one track do not overlap (the build's
     // PROPERTY_CONFLICT): the selection rule (ClipIndex) holds by it.
@@ -1268,7 +1279,7 @@ void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const Value
   }
   for (std::uint32_t k : tr.index.additive) {
     const ClipEval& c = tr.clips[k];
-    if (t < c.start || activation.leaves_out(c)) continue;
+    if (t < c.start || (c.released && t >= c.end) || activation.leaves_out(c)) continue;
     Vec4 add{};
     if (t < c.end) {
       e.take_in_force(tr, &c, scene);
@@ -1339,9 +1350,9 @@ EvaluatedScene SceneEvaluator::Impl::blank_scene(std::int64_t t) const {
   return scene;
 }
 
-EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t) const {
+EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t, const Activation& activation) const {
   EvaluatedScene scene = blank_scene(t);
-  for (std::size_t s = 0; s < order.size(); ++s) run_step(scene, s, t, {});
+  for (std::size_t s = 0; s < order.size(); ++s) run_step(scene, s, t, activation);
   return scene;
 }
 
@@ -1475,7 +1486,7 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
     }
   }
   if (ops && p.ops.any && n.geometry.path) {  // C3 V2: trim and dash, before bounds are taken
-    n.geometry.path = apply_path_ops(p.ops, *n.geometry.path, n);
+    n.geometry.path = apply_path_ops(p.ops, n.geometry.path, n);
     local_bounds = n.geometry.path ? path_bounds(*n.geometry.path) : Bounds{};
   }
   n.bounds = world_bounds(local_bounds, n.world);
@@ -1509,6 +1520,39 @@ const FrameGrid& SceneEvaluator::grid() const { return impl_->grid; }
 std::int64_t SceneEvaluator::duration() const { return impl_->duration; }
 std::span<const double> SceneEvaluator::inputs() const { return impl_->inputs; }
 EvaluatedScene SceneEvaluator::evaluate(std::int64_t flicks) const { return impl_->evaluate(flicks); }
+EvaluatedScene SceneEvaluator::evaluate_in(std::int64_t t, InstantState state,
+                                           ir::Diagnostics& diagnostics) const {
+  const Impl& e = *impl_;
+  const Activation activation{t, nullptr, state == InstantState::LeftLimit};
+  // A hold this state selects with a tie (ClipIndex::Selection::tie). K1.i's
+  // same-value relaxation, when it lands, applies here too.
+  const auto* nodes = e.pkg->composition()->nodes();
+  const auto* tracks = e.pkg->composition()->tracks();
+  for (std::size_t k = 0; k < e.tracks.size(); ++k) {
+    const TrackEval& tr = e.tracks[k];
+    const ClipIndex::Selection sel =
+        tr.index.select(tr.clips, t, [&](std::uint32_t c) { return activation.leaves_out(tr.clips[c]); });
+    if (sel.active >= 0 || sel.tie < 0) continue;
+    const S::Node& n = *nodes->Get(tr.node);
+    std::string name = n.type_name() ? n.type_name()->str() : "node";
+    if (n.key()) name += "[" + n.key()->str() + "]";
+    const PropertyInfo* info = property_info(tr.property);
+    ir::Diagnostic& diag = diagnostics.add(
+        ir::code("AMBIGUOUS_PREDECESSOR"),
+        name + " (node " + std::to_string(tr.node) + ")." + std::string(info ? info->name : "?") + ": clips " +
+            std::to_string(sel.held) + " and " + std::to_string(sel.tie) +
+            " set it at the same instant and neither comes first, and the " +
+            (state == InstantState::LeftLimit ? "left limit" : "state with the steps applied") + " at " +
+            std::to_string(t) + " Flicks holds their value.");
+    diag.node_id = n.id();
+    if (const auto* p = tracks->Get(std::uint32_t(k))->clips()->Get(std::uint32_t(sel.tie))->provenance()) {
+      if (p->file()) diag.file = p->file()->str();
+      diag.line = p->line();
+    }
+    diag.time_start = t;
+  }
+  return e.evaluate(t, activation);
+}
 
 std::vector<std::int64_t> SceneEvaluator::step_times(std::int64_t frame, std::uint32_t shutter_steps) const {
   const std::int64_t start = impl_->grid.frame_start(frame);

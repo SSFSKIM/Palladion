@@ -70,6 +70,7 @@ struct Activation {
 struct ClipEval {
   std::int64_t start = 0, end = 0;  // Flicks, half-open
   bool absolute = true;
+  bool released = false;  // Clip.release: absent from its end (ClipIndex)
   S::ClipContent kind = S::ClipContent::NONE;
   // Tween
   bool from_current = false;
@@ -243,7 +244,8 @@ struct SceneEvaluator::Impl {
   };
   mutable SharedStates states;
 
-  EvaluatedScene evaluate(std::int64_t t) const;
+  /// Every step at `t`, the clips `activation` leaves out left out (none for a frame).
+  EvaluatedScene evaluate(std::int64_t t, const Activation& activation = {}) const;
 
   // The static path (K1.e, static_path.cpp): the steps of `order` that may vary
   // within a frame, found at creation; `off` when a later shutter step cannot start

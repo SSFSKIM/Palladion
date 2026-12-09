@@ -45,6 +45,28 @@ These are timings in milliseconds on `palladion-l4`, a release build. "Build" is
 
 ¹ Tier 0 refuses a frame with more than 65,536 visible draws, the strip format's paint index. This ceiling is inherited by `C2`.
 
+### Hidden glyphs (C3 `V6`'s numbers that follow a value)
+
+These rows were measured by `V6`'s executor, using the `PLD_GLYPH_CANDIDATES` and `PLD_GLYPH_STEPS` variant of `GlyphCost.DISABLED_ManyEquations`. That variant is `V6`'s and is committed here by `V2`.
+
+- **Scene:** 69 equations, glyph form: 966 glyph nodes.
+- **Setup:** release build on `palladion-l4`, under the measurement lock, two repetitions.
+- **The cases:**
+  - **constant:** every glyph drawing, with constant properties.
+  - **expressions:** every glyph drawing, with `Visible` and `Translation` as expressions of Time.
+  - **one in seven:** the same expressions, with `j mod 10 = 0` drawing, which is 2 of each equation's 14 items, or 138 draws.
+- **Timings:** snapshot per frame, median of 5, in milliseconds, at 1 and at 8 shutter steps.
+
+**These rows are indicative only.** The load average was 8 to 10 during the run. The 686-equation rows (10,291 nodes) were not stable under that load and are left out.
+
+| Date, load (1 min) | Case | Draws | Snapshot, 1 step | Snapshot, 8 steps |
+|---|---|---|---|---|
+| 2026-12-07, 8–10 | constant | 966 | 2.0 | 8.9–9.0 |
+| | expressions | 966 | 2.7–2.8 | 11.0–11.4 |
+| | one in seven | 138 | 2.1–2.4 | 6.0–6.5 |
+
+**Reading.** A hidden node still pays its property evaluation, transform and bounds. Emitting no draw saves the snapshot's draw work, roughly half the per-node cost at 8 steps in these rows. At 1 step it saves little.
+
 ### `pld-ir keys` per frame, before and after `K1.e`
 
 The four packages above, timed as `perf/workloads/static_paths/measure.py` times its scenes: (time of frames 0..1+F) − (time of frame 0 alone), over F, the median of 5 runs, the two builds alternating within each run. F is 20, and 5 for 7143 glyph. On `palladion-l4`, release, under the measurement lock, load 3.0 at the start and 10.3 at the end. "Before" is `c8a0e13`, "after" `19a331d` (the static path with its review's fixes). Nothing in these scenes moves, so after `K1.e` a frame at 8 shutter steps costs what one at 1 step does.

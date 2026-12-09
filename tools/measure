@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# tools/measure — run a command under this machine's measurement lock, which serialises Palladion's
+# own timed runs on the machine and nothing else (other projects take their own locks, so a timed
+# row records its load average beside it).
+#
+#   tools/measure <command> [args...]
+#
+# Waits up to 7200 s (PALLADION_MEASURE_WAIT overrides). Linux: flock on ~/locks/measure. macOS:
+# lockf(1) on ~/locks/measure.lock where ~/locks exists (the mini), else on
+# ~/.local/share/palladion-spikes/measure.lock, the file the spikes' wrapper on this Mac flocks
+# (lockf and flock exclude each other on it). The lock lives as long as the command (both tools'
+# command mode). A lock not taken in time exits 75 naming the file; the command never runs unlocked.
+#
+# Calls do not nest: a command run under tools/measure that calls tools/measure again waits for
+# itself until the wait runs out. A script that holds the lock across a matrix runs the benchmark
+# binaries directly; one that locks per row calls tools/measure per row and is not itself run under it.
+# PALLADION_MEASURE_LOCK_FILE names the file to the command, for its record; nothing reads it to skip
+# the lock.
+set -euo pipefail
+[ $# -gt 0 ] || { echo "usage: tools/measure <command> [args...]" >&2; exit 2; }
+wait_s="${PALLADION_MEASURE_WAIT:-7200}"
+if [ "$(uname -s)" = Darwin ]; then
+  if [ -d "$HOME/locks" ]; then file="$HOME/locks/measure.lock"; else file="$HOME/.local/share/palladion-spikes/measure.lock"; fi
+else
+  file="$HOME/locks/measure"
+fi
+mkdir -p "$(dirname "$file")"
+export PALLADION_MEASURE_LOCK_FILE="$file"
+if [ "$(uname -s)" = Darwin ]; then
+  # On a timeout lockf prints "lockf: <file>: already locked" and exits 75.
+  exec lockf -k -t "$wait_s" "$file" "$@"
+fi
+rc=0
+flock -w "$wait_s" -E 75 "$file" "$@" || rc=$?
+# 75 is flock's own refusal (-E), unless the command itself exited 75.
+[ "$rc" -ne 75 ] || echo "tools/measure: $file: not locked within ${wait_s} s, or the command exited 75" >&2
+exit "$rc"
