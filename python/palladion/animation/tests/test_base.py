@@ -150,3 +150,38 @@ def test_an_animation_groups_introducer_changes_nothing(pld_ir, tmp_path) -> Non
             assert got.visible(key, k) == want.visible(key, k), f"{key}, frame {k}"
             if got.visible(key, k):
                 np.testing.assert_array_equal(got.points(key, k), want.points(key, k))
+
+
+def _introducing(first):
+    from palladion.timeline.composition import Succession
+
+    from .._base import ManimGroup
+
+    class Introducing(ManimGroup, Succession):
+        pass
+
+    s = _subjects()
+    scene = Scene(fps=FPS)
+    scene.timeline = Sequential(Wait(1 / FPS), Introducing(first(s), FadeToColor(s["b"], "#FFFF00", run_time=RUN),
+                                                           introducer=True, key="play"), Wait(1 / FPS))
+    return scene
+
+
+def test_a_successions_introducer_reaches_the_first_leaf_of_a_first_member_that_is_a_group(pld_ir, tmp_path) -> None:
+    """Manim's `Succession._setup_scene` puts its non-introducer members' subjects on
+    screen at its start: the leaf that starts then introduces them, found through a
+    first member that is a group."""
+    from palladion.timeline.composition import AnimationGroup
+
+    scene = _introducing(lambda s: AnimationGroup(FadeToColor(s["a"], "#FF0000", run_time=RUN)))
+    ev = golden.Evaluated(pld_ir, scene, tmp_path)
+    start, _ = ev.spans["play"]
+    assert not ev.visible("a", start - 1) and not ev.visible("b", start - 1)
+    assert ev.visible("a", start) and ev.visible("b", start)
+
+
+def test_a_successions_introducer_whose_first_leaf_cannot_introduce_is_refused() -> None:
+    scene = _introducing(lambda s: Wait(RUN))
+    with pytest.raises(NotImplementedError, match=r"Introducing\(introducer=True\) puts its members' subjects on "
+                                                  r"screen at its start.*that is Wait, which cannot introduce them"):
+        scene.to_wire()

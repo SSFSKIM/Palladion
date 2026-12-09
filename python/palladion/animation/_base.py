@@ -130,15 +130,34 @@ class ManimGroup(HandOver):
 
     def _set_up(self):
         """Manim's `Succession._setup_scene` under `introducer`: what its members that do
-        not introduce their own act on comes on screen at the group's start, so the first
-        member (which starts then) introduces it as well."""
+        not introduce their own act on comes on screen at the group's start, so the leaf
+        that starts then (the first member, or a group's or a wrapper's first leaf)
+        introduces it as well; that leaf is a `ManimAnimation`, or the group is refused."""
         if isinstance(self, Succession) and self.animations:
-            first = self.animations[0]
-            assert isinstance(first, ManimAnimation), f"{type(self).__name__}'s first member introduces for it"
-            first._introduces_too = tuple(a.mobject for a in self.animations
-                                          if self.introducer and not getattr(a, "introducer", False)
-                                          and a.mobject is not None)
+            enter = tuple(a.mobject for a in self.animations if not getattr(a, "introducer", False)
+                          and a.mobject is not None) if self.introducer else ()
+            leaf = _first_leaf(self.animations[0])
+            if isinstance(leaf, ManimAnimation):
+                leaf._introduces_too = enter
+            elif enter:
+                raise NotImplementedError(
+                    f"{type(self).__name__}(introducer=True) puts its members' subjects on screen at its start, "
+                    f"through the animation that starts then, and that is {type(leaf).__name__}, which cannot "
+                    "introduce them: put them on screen before it (`scene.add`, or an `Add` first)")
         return super()._set_up()
+
+
+def _first_leaf(item):
+    """The leaf that starts when `item` starts: a group's first member, what a wrapper
+    stands for, followed down."""
+    while True:
+        held = item._stands_for()
+        if held is not None:
+            item = held
+        elif getattr(item, "animations", None):
+            item = item.animations[0]
+        else:
+            return item
 
 
 def _all_removers(animations) -> None:

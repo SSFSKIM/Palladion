@@ -96,7 +96,11 @@ class Broadcast(ManimGroup, LaggedStart):
     The copies are of `mobject` as it was before the timeline, where Manim copies it as it
     stands when the line runs: a scale, turn or change of paint it was given on the
     timeline before is not in them (an earlier move makes no difference: each copy goes to
-    `focal_point`)."""
+    `focal_point`).
+
+    The copies are made here, when the animation is constructed, as Manim makes them in
+    its constructor: a member added to `mobject` after this line is in no copy, and the
+    copies draw the family it had when the animation was built."""
 
     def __init__(self, mobject, focal_point=C.ORIGIN, n_mobs: int = 5, initial_opacity: float = 1,
                  final_opacity: float = 0, initial_width: float = 0.0, remover: bool = True, lag_ratio: float = 0.2,
