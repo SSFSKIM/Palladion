@@ -278,10 +278,13 @@ class PresenceMixin:
         for item, start_iv, end_iv, start_order, end_order in self.presence_items:
             for h, source in of(item, "replaces"):  # the source leaves as the handle takes its slot
                 src = family_nodes([source], type(item).__name__)
-                if src and src[0].parent is not None and src[0].parent is not self.core.root:
+                ids = {id(n) for n in src}
+                inner = next((n for n in src if n.parent is not None and n.parent is not self.core.root
+                              and id(n.parent) not in ids), None)
+                if inner is not None:
                     raise NotImplementedError(
-                        f"{type(item).__name__} at {item.site[0]}:{item.site[1]} replaces {_name(src[0])}, which is "
-                        f"drawn inside {_name(src[0].parent)}: the handle would take a slot among the scene's own "
+                        f"{type(item).__name__} at {item.site[0]}:{item.site[1]} replaces {_name(inner)}, which is "
+                        f"drawn inside {_name(inner.parent)}: the handle would take a slot among the scene's own "
                         "objects, not its place inside that one. Replace the object that draws it, or bring the "
                         "handle on with an introduction")
                 for n in src:
@@ -600,7 +603,7 @@ class PresenceMixin:
                 if isinstance(parent, (Sequential, Succession)) and place.index > 0:
                     parts = parent.items if isinstance(parent, Sequential) else parent.animations
                     prev = parts[place.index - 1]
-                    if prev._until is None and id(prev) in self.intervals:
+                    if id(prev) in self.intervals:  # it starts where the one before ends, `until` or not
                         return self._end_key(self.intervals[id(prev)])
                     break
                 if isinstance(parent, (Sequential, Parallel, Succession)) and id(parent) in self.intervals:
@@ -615,7 +618,8 @@ class PresenceMixin:
 
     def _end_key(self, iv) -> tuple:
         """The end of `iv` named by the outermost Sequential or Succession whose last child
-        ends there (a sequence's end is its last part's)."""
+        ends there: a sequence's end is its last part's unless its own `until` holds it
+        after that part (the solve puts an end no constraint holds at its earliest)."""
         item = self.item_of.get(id(iv))
         while item is not None:
             place = self.places.get(id(item))
@@ -624,7 +628,8 @@ class PresenceMixin:
             parent = place.parent
             parts = parent.items if isinstance(parent, Sequential) else \
                 parent.animations if isinstance(parent, Succession) else None
-            if parts is None or place.index != len(parts) - 1 or id(parent) not in self.intervals:
+            if parts is None or place.index != len(parts) - 1 or id(parent) not in self.intervals \
+                    or parent._until is not None:  # `until` may hold the sequence after its last child
                 break
             item, iv = parent, self.intervals[id(parent)]
         return ("end", id(iv))

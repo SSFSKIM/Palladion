@@ -803,3 +803,38 @@ def test_replacing_a_node_drawn_inside_an_owner_is_refused() -> None:
     s.timeline = TL.Sequential(Replace(m, child))
     with pytest.raises(NotImplementedError, match="inside"):
         s.to_wire()
+
+
+def test_a_sequence_held_past_its_last_child_ends_later_than_the_child(pld_ir) -> None:
+    """`until` holds a sequence after its last child: x hides at 1 s and comes back at 3 s."""
+    from .test_animate import square
+
+    x = square()
+    s = TL.Scene(fps=30)
+    s.add(x)
+    s.timeline = TL.Sequential(TL.Sequential(TL.Sequential(Hide(x)).until(3)), Show(x), TL.Wait(1))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    assert [len(pld_ir.entities(f)) for f in (15, 45, 75, 100)] == [1, 0, 0, 1]
+
+
+def test_a_replacement_after_a_succession_held_to_a_point_builds(pld_ir) -> None:
+    a, b, c, m1, m2 = (subject(k) for k in ("a", "b", "c", "m1", "m2"))
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Sequential(TL.Succession(ReplacementTransformish(a, b, m1)).until(1),
+                               ReplacementTransformish(b, c, m2))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+
+
+def test_replacing_a_collection_with_a_node_drawn_inside_an_owner_is_refused() -> None:
+    from palladion.core import Group as CoreGroup
+
+    free, child, z = subject("free"), subject("child"), subject("z")
+    owner = M.Owner(CoreGroup(key="o"), child)
+    s = TL.Scene(fps=30)
+    s.add(free, owner)
+    s.timeline = TL.Sequential(Replace(z, M.Group(free, child)))
+    with pytest.raises(NotImplementedError, match="inside"):
+        s.to_wire()
