@@ -80,6 +80,9 @@ class Env:
         """A checkout directory with ``requests.json``; returns (manifest path, lock dir)."""
         d = self.root / name
         d.mkdir(parents=True, exist_ok=True)
+        # Each checkout is a worktree of the project: its own project root (C6-D6), so its lock
+        # directory has the same place under the root as every other checkout's.
+        (d / "palladion.json").write_text(f'{{"format": "palladion.project/1", "project": "{PROJECT}"}}\n')
         m = d / "requests.json"
         if doc is not None:
             m.write_bytes(dump_bytes(doc))

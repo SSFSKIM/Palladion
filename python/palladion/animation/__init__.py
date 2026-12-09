@@ -1,6 +1,27 @@
-"""palladion.animation — the animation vocabulary (C3 AD1; V5). At V3's M1, the fixture's `FadeIn` and `SpringTo`."""
+"""palladion.animation — the animation vocabulary (C3 AD1; V5)."""
 
-from .fading import FadeIn
+from .add import Add
+from .creation import (Create, DrawBorderThenFill, ShowIncreasingSubsets, ShowSubmobjectsOneByOne, SpiralIn,
+                       Uncreate, Unwrite, Write)
+from .fading import FadeIn, FadeOut
+from .growing import GrowArrow, GrowFromCenter, GrowFromEdge, GrowFromPoint, SpinInFromNothing
+from .indication import (Blink, Circumscribe, Flash, FocusOn, Indicate, ShowPassingFlash,
+                         ShowPassingFlashWithThinningStrokeWidth, Wiggle)
+from .movement import MoveAlongPath
+from .rotation import Rotate, Rotating
+from .specialized import Broadcast
+from .speedmodifier import ChangeSpeed
 from .spring import SpringTo
+from .transform import CyclicReplace, FadeToColor, ScaleInPlace, ShrinkToCenter, Swap
+from palladion.morph import ReplacementTransform
+from .movement_warp import Homotopy
 
-__all__ = ["FadeIn", "SpringTo"]
+__all__ = ["FadeIn", "FadeOut", "SpringTo", "Rotate", "Rotating", "Create",
+           "GrowFromPoint", "GrowFromCenter", "GrowFromEdge", "GrowArrow", "SpinInFromNothing",
+           "FadeToColor", "ScaleInPlace", "ShrinkToCenter", "CyclicReplace", "Swap", "Add",
+           "Uncreate", "DrawBorderThenFill", "Write", "Unwrite", "SpiralIn", "ShowIncreasingSubsets",
+           "ShowSubmobjectsOneByOne",
+           "FocusOn", "Indicate", "Flash", "ShowPassingFlash", "ShowPassingFlashWithThinningStrokeWidth", "Wiggle",
+           "Circumscribe", "Blink", "Broadcast",
+           "MoveAlongPath", "ChangeSpeed"]
+__all__ += ["ReplacementTransform", "Homotopy"]

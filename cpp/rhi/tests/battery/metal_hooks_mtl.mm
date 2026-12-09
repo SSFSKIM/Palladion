@@ -8,6 +8,7 @@ size_t commandBuffersHeld(Device& d) { return metal::test::commandBuffersHeld(d)
 std::vector<std::pair<double, double>> pieceTimes(Device& d, SubmitSerial s) { return metal::test::pieceTimes(d, s); }
 double committedAt(Device& d, SubmitSerial s) { return metal::test::committedAt(d, s); }
 uint32_t commitsReported(Device& d, SubmitSerial s) { return metal::test::commitsReported(d, s); }
+int tableOutcome(Device& d, SubmitSerial s) { return metal::test::tableOutcome(d, s); }
 bool setPieceTimes(Device& d, SubmitSerial s, std::span<const std::pair<double, double>> t, bool arrived) {
     return metal::test::setPieceTimes(d, s, t, arrived);
 }

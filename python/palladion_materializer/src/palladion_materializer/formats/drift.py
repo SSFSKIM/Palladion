@@ -1,9 +1,11 @@
 """``SPEECH_REQUEST_DRIFT`` (C6-D11): the speech requests of a run must not change between builds.
 
-The orchestrator records the ``(id, request_hash)`` set of speech requests from the
-first build of a run (how it records it is the orchestrator's); a later build whose
-set differs fails, naming each id that was added, removed or changed. Two pure
-functions, standard library only, so the SDK can call them.
+``SpeechDrift`` is the rule over the builds of one run: a request once declared never
+changes its hash, and once a build has reached ``palladion.run`` (its manifest is
+complete) every later build declares exactly that build's set. Before then a build may
+add requests: a script that reads a narration's length at module level stops there,
+and the exit hook writes a partial manifest. ``check_speech_drift`` compares two sets
+directly. Standard library only, so the SDK can call them.
 """
 
 from __future__ import annotations
@@ -48,3 +50,40 @@ def check_speech_drift(recorded: SpeechSet, current: SpeechSet | Mapping[str, An
         "speech requests differ from the first build of this run: " + "; ".join(parts),
         ids=tuple(sorted(added + removed + changed)),
     )
+
+
+class SpeechDrift:
+    """The speech sets of one run's builds, checked as each build arrives.
+
+    ``declared`` holds every speech request a build of the run declared; ``complete`` is
+    the set of the first build that reached ``palladion.run``, or ``None`` before one did.
+    """
+
+    def __init__(self) -> None:
+        self.declared: dict[str, str] = {}
+        self.complete: dict[str, str] | None = None
+
+    def check(self, current: SpeechSet | Mapping[str, Any], *, complete: bool) -> None:
+        """Record a build's speech set, or raise ``SPEECH_REQUEST_DRIFT`` naming every id that
+        changed, or that was added or removed after a complete build; nothing is recorded then."""
+        now = _as_dict(current)
+        changed = sorted(i for i in now.keys() & self.declared.keys() if now[i] != self.declared[i])
+        added = sorted(now.keys() - self.complete.keys()) if self.complete is not None else []
+        removed = sorted(self.complete.keys() - now.keys()) if self.complete is not None else []
+        if changed or added or removed:
+            parts = [f"{label} {', '.join(ids)}" for label, ids in
+                     (("changed", changed), ("added after a complete build", added),
+                      ("removed after a complete build", removed)) if ids]
+            raise MaterializerError(
+                SPEECH_REQUEST_DRIFT,
+                "speech requests differ from what earlier builds of this run declared: " + "; ".join(parts),
+                ids=tuple(sorted(changed + added + removed)),
+            )
+        self.declared.update(now)
+        if complete and self.complete is None:
+            self.complete = dict(now)
+
+    def unused(self) -> list[str]:
+        """Ids an earlier, partial build declared that the complete build does not: materialized
+        for a scene the script made and did not run."""
+        return sorted(self.declared.keys() - (self.complete or {}).keys()) if self.complete is not None else []

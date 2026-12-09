@@ -2,8 +2,18 @@
 // `measure` job, in process. The daemon as a process is tested in tests/py/.
 #include <gtest/gtest.h>
 
+#include <blake3.h>
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
+#include <limits>
+#include <map>
+#include <memory>
+#include <set>
 #include <unistd.h>
 
 #include "palladion/daemon/core/build_id.h"
@@ -40,30 +50,87 @@ struct Item {
   wire::MeasureKind kind = wire::MeasureKind::Math;
   std::string source;
   float wrap_width = 0;
+  bool structure = false;
 };
 
 pd::Bytes measure_payload(const std::vector<Item>& items) {
   flatbuffers::FlatBufferBuilder fbb;
   std::vector<flatbuffers::Offset<wire::MeasureItem>> offsets;
   for (const Item& it : items) {
-    offsets.push_back(wire::CreateMeasureItemDirect(fbb, it.kind, it.source.c_str(), "", 0, false, it.wrap_width));
+    offsets.push_back(wire::CreateMeasureItemDirect(fbb, it.kind, it.source.c_str(), "", 0, false, it.wrap_width,
+                                                    it.structure));
   }
   fbb.Finish(wire::CreateMeasureRequestDirect(fbb, &offsets));
   return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
 }
 
-std::vector<pd::MeasureValue> run_measure(const pd::JobRegistry& registry, const pd::Roots& roots,
-                                          const pd::Bytes& payload) {
+pd::Bytes run_measure_bytes(const pd::JobRegistry& registry, const pd::Roots& roots, const pd::Bytes& payload) {
   const pd::JobRegistry::Job* job = registry.find("measure");
   EXPECT_TRUE(job->verify(payload));
-  const pd::JobReply reply = job->run(pd::JobRequest{"measure", roots, payload, {}, kBuild});
-  EXPECT_TRUE(pd::ipc::verify_root<wire::MeasureReply>(reply.payload));
-  const auto* r = flatbuffers::GetRoot<wire::MeasureReply>(reply.payload.data());
+  return job->run(pd::JobRequest{"measure", roots, payload, {}, kBuild}).payload;
+}
+
+std::vector<pd::MeasureValue> run_measure(const pd::JobRegistry& registry, const pd::Roots& roots,
+                                          const pd::Bytes& payload) {
+  const pd::Bytes reply = run_measure_bytes(registry, roots, payload);
+  EXPECT_TRUE(pd::ipc::verify_root<wire::MeasureReply>(reply));
+  const auto* r = flatbuffers::GetRoot<wire::MeasureReply>(reply.data());
   std::vector<pd::MeasureValue> out;
   for (const wire::MeasureResult* m : *r->results()) {
-    pd::MeasureValue v{m->status(), m->message()->str(), m->width(), m->height(), m->depth(), {}};
+    pd::MeasureValue v{m->status(), m->message()->str(), m->width(), m->height(), m->depth(), {}, {}};
     v.ink = {m->ink()->x0(), m->ink()->y0(), m->ink()->x1(), m->ink()->y1()};
+    if (const wire::MeasureStructure* st = m->structure()) {
+      pd::MeasureStructure& o = v.structure.emplace();
+      for (const auto* k : *st->kinds()) o.kinds.push_back(k->str());
+      for (const auto* n : *st->nodes()) o.nodes.push_back(*n);
+      for (const auto* it : *st->items()) o.items.push_back(*it);
+    }
     out.push_back(v);
+  }
+  return out;
+}
+
+// One request straight through the library, for comparison with what the job returns.
+struct Direct {
+  std::unique_ptr<PldTsResults, decltype(&pld_typeset_free)> arena{nullptr, &pld_typeset_free};
+  const PldTsContent* content = nullptr;
+};
+
+Direct typeset_directly(std::uint32_t kind, std::string_view source) {
+  PldTsRequest req{};
+  req.kind = kind;
+  req.source = {source.data(), source.size()};
+  PldTsResults* raw = nullptr;
+  EXPECT_EQ(pld_typeset(&req, 1, &raw), PLD_TS_OK);
+  Direct d;
+  d.arena.reset(raw);
+  EXPECT_EQ(raw->results[0].status, PLD_TS_OK);
+  d.content = &raw->results[0].content;
+  return d;
+}
+
+pd::MeasureValue measure_one(const pd::JobRegistry& r, const pd::Roots& roots, wire::MeasureKind kind,
+                             const std::string& source) {
+  auto v = run_measure(r, roots, measure_payload({{kind, source, 0, true}}));
+  EXPECT_EQ(v.size(), 1u);
+  EXPECT_EQ(v[0].status, PLD_TS_OK) << source << ": " << v[0].message;
+  EXPECT_TRUE(v[0].structure.has_value());
+  return v[0];
+}
+
+using Sig = std::array<std::uint8_t, 32>;
+Sig sig_of(const wire::MeasuredItem& it) {
+  Sig s;
+  std::copy(it.signature()->begin(), it.signature()->end(), s.begin());
+  return s;
+}
+
+// The signatures of the items whose source text, cut from `source` by their range, is `text`.
+std::vector<Sig> sigs_of_text(const pd::MeasureValue& v, std::string_view source, std::string_view text) {
+  std::vector<Sig> out;
+  for (const auto& it : v.structure->items) {
+    if (it.source_start() == PLD_TS_NONE) continue;
+    if (source.substr(it.source_start(), it.source_end() - it.source_start()) == text) out.push_back(sig_of(it));
   }
   return out;
 }
@@ -160,23 +227,25 @@ TEST(TypesetCache, StoresAtomicallyAndRejectsBadEntries) {
   const pd::TypesetCache cache(dir.path(), kBuild);
   const pd::CacheKey key = cache.key({1, 0, 0, 0.0f, "", "x"});
   const pd::CacheKey other = cache.key({1, 0, 0, 0.0f, "", "y"});
-  const pd::MeasureValue value{0, "", 1.5f, 0.75f, 0.25f, {0.1f, -0.25f, 1.4f, 0.75f}};
-  EXPECT_FALSE(cache.load(key));
+  const pd::MeasureValue value{0, "", 1.5f, 0.75f, 0.25f, {0.1f, -0.25f, 1.4f, 0.75f}, {}};
+  const pd::MeasureInput x{1, 0, 0, 0.0f, "", "x"};
+  const pd::MeasureInput y{1, 0, 0, 0.0f, "", "y"};
+  EXPECT_FALSE(cache.load(key, x));
   cache.store(key, value);
-  EXPECT_EQ(cache.load(key), value);
+  EXPECT_EQ(cache.load(key, x), value);
   EXPECT_EQ(count_files(dir.path(), true), 0u);
   EXPECT_EQ(count_files(dir.path(), false), 1u);
 
   // An entry stored under another key's name is a miss, and so is a torn one.
   fs::create_directories(cache.path_of(other).parent_path());
   fs::copy_file(cache.path_of(key), cache.path_of(other));
-  EXPECT_FALSE(cache.load(other));
+  EXPECT_FALSE(cache.load(other, y));
   const auto size = fs::file_size(cache.path_of(key));
   fs::resize_file(cache.path_of(key), size - 3);
-  EXPECT_FALSE(cache.load(key));
+  EXPECT_FALSE(cache.load(key, x));
   // Storing again replaces it.
   cache.store(key, value);
-  EXPECT_EQ(cache.load(key), value);
+  EXPECT_EQ(cache.load(key, x), value);
 }
 
 TEST(Measure, AnswersThroughTheLibraryAndThenFromTheCache) {
@@ -230,4 +299,366 @@ TEST(Measure, NeedsACacheRoot) {
   const pd::Roots roots{};
   const auto payload = measure_payload({{wire::MeasureKind::Math, "x"}});
   EXPECT_THROW(r.find("measure")->run(pd::JobRequest{"measure", roots, payload, {}, kBuild}), pd::JobError);
+}
+
+// ------------------------------------------------------------------- structure (K3.g)
+
+TEST(MeasureStructure, AnItemWithoutTheFlagKeepsItsKeyAndItsBytes) {
+  // The key without the flag is the derivation it had before the flag existed.
+  const pd::TypesetCache cache("/nowhere", kBuild);
+  const pd::MeasureInput plain{PLD_TS_MATH, 0, 0, 0.0f, "", "x^2"};
+  blake3_hasher h;
+  blake3_hasher_init(&h);
+  auto put_u32 = [&](std::uint32_t v) {
+    const std::uint8_t b[4] = {std::uint8_t(v), std::uint8_t(v >> 8), std::uint8_t(v >> 16), std::uint8_t(v >> 24)};
+    blake3_hasher_update(&h, b, 4);
+  };
+  auto put_bytes = [&](std::string_view s) {
+    put_u32(static_cast<std::uint32_t>(s.size()));
+    blake3_hasher_update(&h, s.data(), s.size());
+  };
+  put_bytes("palladion.typeset-cache/1");
+  put_bytes(kBuild);
+  for (std::uint32_t v : {PLD_TS_MATH, 0u, 0u, 0u}) put_u32(v);
+  put_bytes("");
+  put_bytes("x^2");
+  pd::CacheKey before;
+  blake3_hasher_finalize(&h, before.data(), before.size());
+  EXPECT_EQ(cache.key(plain), before);
+  pd::MeasureInput structured = plain;
+  structured.structure = true;
+  EXPECT_NE(cache.key(structured), before);
+
+  // A reply without the flag is the same bytes whether or not the same item was asked
+  // with the flag first (the structured miss stores both entries, and the plain one is
+  // what a plain miss stores), and holds no structure field.
+  TempDir a, b;
+  pd::JobRegistry r;
+  pd::register_builtin_jobs(r, false);
+  const std::vector<Item> items = {{wire::MeasureKind::Math, R"(\frac{a}{b} + x^2)"}, {wire::MeasureKind::Text, "Hi"}};
+  std::vector<Item> flagged = items;
+  for (Item& it : flagged) it.structure = true;
+  const pd::Roots ra{"/", a.path(), "", ""}, rb{"/", b.path(), "", ""};
+  const pd::Bytes fresh = run_measure_bytes(r, ra, measure_payload(items));
+  EXPECT_EQ(count_files(a.path() / "typeset", false), 2u);
+  run_measure(r, rb, measure_payload(flagged));
+  EXPECT_EQ(count_files(b.path() / "typeset", false), 4u);  // both kinds of entry
+  const pd::Bytes after = run_measure_bytes(r, rb, measure_payload(items));
+  EXPECT_EQ(after, fresh);
+  EXPECT_EQ(run_measure_bytes(r, ra, measure_payload(items)), fresh);  // and from its own cache
+  const auto* reply = flatbuffers::GetRoot<wire::MeasureReply>(fresh.data());
+  for (const wire::MeasureResult* m : *reply->results()) {
+    EXPECT_EQ(m->structure(), nullptr);
+  }
+}
+
+TEST(MeasureStructure, CarriesTheLibrarysNodesAndEveryItemInItsOrder) {
+  TempDir dir;
+  pd::JobRegistry r;
+  pd::register_builtin_jobs(r, false);
+  const pd::Roots roots{"/", dir.path(), "", ""};
+  const std::string src = R"(\frac{a}{b} + \left( x_i^2 \right) + {}' + \sqrt{y})";
+  const pd::MeasureValue v = measure_one(r, roots, wire::MeasureKind::Math, src);
+  const Direct d = typeset_directly(PLD_TS_MATH, src);
+  const pd::MeasureStructure& st = *v.structure;
+
+  // The node table, unchanged: parent, range and kind of every node in order.
+  ASSERT_EQ(st.nodes.size(), d.content->syntax_count);
+  for (std::size_t i = 0; i < st.nodes.size(); ++i) {
+    const PldTsSyntaxNode& n = d.content->syntax[i];
+    EXPECT_EQ(st.nodes[i].parent(), n.parent);
+    EXPECT_EQ(st.nodes[i].source_start(), n.source_start);
+    EXPECT_EQ(st.nodes[i].source_end(), n.source_end);
+    EXPECT_EQ(st.kinds.at(st.nodes[i].kind()), std::string_view(n.kind.ptr, n.kind.len));
+  }
+  // Each kind once.
+  EXPECT_EQ(std::set<std::string>(st.kinds.begin(), st.kinds.end()).size(), st.kinds.size());
+  // Parents first, and the children of a node in written order.
+  ASSERT_FALSE(st.nodes.empty());
+  EXPECT_EQ(st.nodes[0].parent(), PLD_TS_NONE);
+  std::map<std::uint32_t, std::uint32_t> last_start;  // parent -> start of its previous child with a range
+  for (std::size_t i = 1; i < st.nodes.size(); ++i) {
+    EXPECT_LT(st.nodes[i].parent(), i);
+    if (st.nodes[i].source_start() == PLD_TS_NONE) continue;
+    auto [it, fresh] = last_start.try_emplace(st.nodes[i].parent(), st.nodes[i].source_start());
+    if (!fresh) {
+      EXPECT_LE(it->second, st.nodes[i].source_start()) << "node " << i;
+      it->second = st.nodes[i].source_start();
+    }
+  }
+
+  // Every item, in the library's order, its values bit for bit.
+  ASSERT_EQ(st.items.size(), d.content->item_count);
+  bool saw_rule = false;
+  for (std::size_t i = 0; i < st.items.size(); ++i) {
+    const PldTsItem& li = d.content->items[i];
+    const wire::MeasuredItem& it = st.items[i];
+    EXPECT_EQ(it.node(), li.node) << i;
+    EXPECT_EQ(it.source_start(), li.source_start) << i;
+    EXPECT_EQ(it.source_end(), li.source_end) << i;
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(it.x()), std::bit_cast<std::uint32_t>(li.transform[4])) << i;
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(it.y()), std::bit_cast<std::uint32_t>(li.transform[5])) << i;
+    EXPECT_EQ(it.rule(), (li.flags & PLD_TS_ITEM_RULE) != 0) << i;
+    const bool drawn = !std::isnan(li.ink[0]);
+    EXPECT_EQ(it.inked(), drawn) << i;
+    const float want[4] = {drawn ? li.ink[0] : 0.0f, drawn ? li.ink[1] : 0.0f, drawn ? li.ink[2] : 0.0f,
+                           drawn ? li.ink[3] : 0.0f};
+    const float got[4] = {it.ink().x0(), it.ink().y0(), it.ink().x1(), it.ink().y1()};
+    EXPECT_EQ(std::memcmp(want, got, sizeof want), 0) << "item " << i << "'s ink, bit for bit";
+    EXPECT_NE(sig_of(it), Sig{}) << "item " << i << " has no signature";
+    saw_rule = saw_rule || it.rule();
+  }
+  EXPECT_TRUE(saw_rule);  // the fraction bar and the radical's bar
+}
+
+TEST(MeasureStructure, TextHasNoNodesAndAnItemPerCharacter) {
+  TempDir dir;
+  pd::JobRegistry r;
+  pd::register_builtin_jobs(r, false);
+  const pd::Roots roots{"/", dir.path(), "", ""};
+  const pd::MeasureValue v = measure_one(r, roots, wire::MeasureKind::Text, "Hello world");
+  EXPECT_TRUE(v.structure->nodes.empty());
+  EXPECT_TRUE(v.structure->kinds.empty());
+  const Direct d = typeset_directly(PLD_TS_TEXT, "Hello world");
+  ASSERT_EQ(v.structure->items.size(), d.content->item_count);
+  for (const auto& it : v.structure->items) {
+    EXPECT_EQ(it.node(), PLD_TS_NONE);
+    EXPECT_EQ(it.source_end(), it.source_start() + 1);  // one byte, one character
+  }
+  // The two l's of "Hello" and the l of "world" share a signature; H and e do not.
+  const auto ls = sigs_of_text(v, "Hello world", "l");
+  ASSERT_EQ(ls.size(), 3u);
+  EXPECT_EQ(ls[0], ls[1]);
+  EXPECT_EQ(ls[0], ls[2]);
+  EXPECT_NE(sigs_of_text(v, "Hello world", "H").at(0), sigs_of_text(v, "Hello world", "e").at(0));
+}
+
+TEST(MeasureStructure, ASignatureIsFreeOfSizeAndPlace) {
+  TempDir dir;
+  pd::JobRegistry r;
+  pd::register_builtin_jobs(r, false);
+  const pd::Roots roots{"/", dir.path(), "", ""};
+  // Two places in one equation, and a second equation.
+  const std::string one = "x + y + x";
+  const std::string two = R"(\frac{1}{x})";
+  const auto v1 = measure_one(r, roots, wire::MeasureKind::Math, one);
+  const auto v2 = measure_one(r, roots, wire::MeasureKind::Math, two);
+  const auto xs = sigs_of_text(v1, one, "x");
+  ASSERT_EQ(xs.size(), 2u);
+  EXPECT_EQ(xs[0], xs[1]);
+  EXPECT_EQ(sigs_of_text(v2, two, "x").at(0), xs[0]);
+  EXPECT_NE(sigs_of_text(v1, one, "y").at(0), xs[0]);  // another letter
+  // Two sizes: the text face's letter keeps its glyph in a superscript (a math letter
+  // there takes the script-style alternate, another glyph: the wire's comment says so).
+  const std::string sized = R"(\text{k}^{\text{k}})";
+  const auto vs = measure_one(r, roots, wire::MeasureKind::Math, sized);
+  ASSERT_EQ(vs.structure->items.size(), 2u);
+  const auto& base = vs.structure->items[0];
+  const auto& sup = vs.structure->items[1];
+  EXPECT_EQ(sig_of(base), sig_of(sup));
+  EXPECT_GT(sup.y(), base.y());  // raised, and smaller, but the same signature
+  // Across equations at two sizes: the same text letter alone.
+  const auto alone = measure_one(r, roots, wire::MeasureKind::Math, R"(\text{k})");
+  EXPECT_EQ(sig_of(alone.structure->items.at(0)), sig_of(base));
+}
+
+TEST(MeasureStructure, RulesAndAssembliesCarrySignatures) {
+  TempDir dir;
+  pd::JobRegistry r;
+  pd::register_builtin_jobs(r, false);
+  const pd::Roots roots{"/", dir.path(), "", ""};
+  auto rules = [&](const std::string& src) {
+    const auto v = measure_one(r, roots, wire::MeasureKind::Math, src);
+    std::vector<wire::MeasuredItem> out;
+    for (const auto& it : v.structure->items) {
+      if (it.rule()) out.push_back(it);
+    }
+    return out;
+  };
+  // Equal bars in two places of one equation, and in a second equation, have one
+  // signature; a bar of another length, and the same bar at script size, have another.
+  const auto two = rules(R"(\frac{a}{b} + \frac{a}{b})");
+  ASSERT_EQ(two.size(), 2u);
+  EXPECT_NE(two[0].x(), two[1].x());
+  EXPECT_EQ(sig_of(two[0]), sig_of(two[1]));
+  const auto again = rules(R"(x + \frac{a}{b})");
+  ASSERT_EQ(again.size(), 1u);
+  EXPECT_EQ(sig_of(again[0]), sig_of(two[0]));
+  const auto longer = rules(R"(\frac{abcd}{b})");
+  ASSERT_EQ(longer.size(), 1u);
+  EXPECT_NE(sig_of(longer[0]), sig_of(two[0]));
+  const auto script = rules(R"(x^{\frac{a}{b}})");
+  ASSERT_EQ(script.size(), 1u);
+  EXPECT_NE(sig_of(script[0]), sig_of(two[0]));
+
+  // A delimiter taller than the face's largest variant is one glyph assembly, an inked
+  // item with a signature of its own.
+  const std::string src = R"(\left( \begin{matrix} 1 \\ 2 \\ 3 \\ 4 \\ 5 \\ 6 \\ 7 \\ 8 \end{matrix} \right))";
+  const auto v = measure_one(r, roots, wire::MeasureKind::Math, src);
+  const auto opens = sigs_of_text(v, src, "(");
+  ASSERT_EQ(opens.size(), 1u);
+  EXPECT_NE(opens[0], Sig{});
+  EXPECT_NE(opens[0], sigs_of_text(v, src, ")").at(0));
+}
+
+TEST(MeasureStructure, ARulesOriginIsTheLeftEndOfItsCentreLine) {
+  // The header's rule (Drawing): a horizontal rule's origin is its left end, halfway
+  // between its ink box's top and bottom. Read from the wire, against the library's box
+  // as the same reply carries it.
+  TempDir dir;
+  pd::JobRegistry r;
+  pd::register_builtin_jobs(r, false);
+  const pd::Roots roots{"/", dir.path(), "", ""};
+  const std::string src = R"(x + \frac{a}{b})";
+  const auto v = measure_one(r, roots, wire::MeasureKind::Math, src);
+  const Direct d = typeset_directly(PLD_TS_MATH, src);
+  std::size_t bars = 0;
+  for (std::size_t i = 0; i < v.structure->items.size(); ++i) {
+    const auto& it = v.structure->items[i];
+    if (!it.rule()) continue;
+    ++bars;
+    ASSERT_TRUE(it.inked());
+    const wire::Ink& k = it.ink();
+    EXPECT_EQ(k.x0(), d.content->items[i].ink[0]);
+    EXPECT_EQ(k.y1(), d.content->items[i].ink[3]);
+    EXPECT_GT(it.x(), 0.5f) << "the bar stands after x +, not at the content's origin";
+    EXPECT_NEAR(it.x(), k.x0(), 1e-5);
+    EXPECT_NEAR(it.y(), 0.5 * (double(k.y0()) + double(k.y1())), 1e-5);
+  }
+  EXPECT_EQ(bars, 1u);
+}
+
+// The kind names C3's reader compares by value. They are the library parser's and may
+// change with Y6's version; a rename fails here. Extend the table as readers depend on
+// more names, and keep it to those.
+TEST(MeasureStructure, TheKindNamesReadersDependOnAreTheLibrarys) {
+  static const char* const kPinned[] = {
+      "ItemCurly",       "ItemAttachComponent", "ItemCmd",       "ClauseCommandName", "ItemBegin",
+      "ClauseArgument",  "ItemText",            "TokenWord",     "ItemNewLine",       "TokenAmpersand",
+      "TokenCaret",      "TokenUnderscore",     "TokenApostrophe",
+  };
+  TempDir dir;
+  pd::JobRegistry r;
+  pd::register_builtin_jobs(r, false);
+  const pd::Roots roots{"/", dir.path(), "", ""};
+  const std::string src =
+      R"({a+b} + x_i^2 + f' + \sqrt{y} + \text{word} + \begin{matrix} 1 & 2 \\ 3 & 4 \end{matrix})";
+  const auto v = measure_one(r, roots, wire::MeasureKind::Math, src);
+  const std::set<std::string> kinds(v.structure->kinds.begin(), v.structure->kinds.end());
+  for (const char* name : kPinned) EXPECT_TRUE(kinds.contains(name)) << name << " is not a kind of " << src;
+}
+
+TEST(MeasureStructure, ACachedStructureIsCheckedBeforeUse) {
+  TempDir dir;
+  pd::JobRegistry r;
+  pd::register_builtin_jobs(r, false);
+  const pd::Roots roots{"/", dir.path(), "", ""};
+  const std::string src = "a + b";
+  const auto first = measure_one(r, roots, wire::MeasureKind::Math, src);
+  const pd::TypesetCache cache(dir.path() / "typeset", kBuild);
+  pd::MeasureInput in{PLD_TS_MATH, 0, 0, 0.0f, "", src, true};
+  const pd::CacheKey key = cache.key(in);
+  EXPECT_EQ(cache.load(key, in), first);
+  pd::MeasureInput plain = in;
+  plain.structure = false;
+  EXPECT_FALSE(cache.load(key, plain));  // an entry with a structure answers no plain item
+
+  // Each malformation is refused by check_value, and a planted one is a miss that the
+  // job measures again.
+  auto broken = [&](auto edit) {
+    pd::MeasureValue v = first;
+    edit(*v.structure);
+    return pd::check_value(in, v);
+  };
+  auto item = [](const wire::MeasuredItem& it, std::uint32_t node, std::uint32_t s, std::uint32_t e, bool inked,
+                 wire::Ink ink) {
+    return wire::MeasuredItem(node, s, e, it.x(), it.y(), it.rule(), inked, ink,
+                              flatbuffers::span<const std::uint8_t, 32>(it.signature()->data(), 32));
+  };
+  EXPECT_EQ(pd::check_value(in, first), "");
+  EXPECT_NE(broken([](auto& st) { st.nodes[1] = wire::SyntaxNode(5, 0, 1, 0); }), "");          // a later parent
+  EXPECT_NE(broken([](auto& st) { st.nodes[0] = wire::SyntaxNode(0, 0, 5, 0); }), "");          // a root with a parent
+  EXPECT_NE(broken([](auto& st) { st.nodes[1] = wire::SyntaxNode(0, 0, 1, 99); }), "");         // no such kind
+  EXPECT_NE(broken([](auto& st) { st.nodes[1] = wire::SyntaxNode(0, 0, 6, 0); }), "");          // past the source
+  EXPECT_NE(broken([](auto& st) { st.nodes[1] = wire::SyntaxNode(0, PLD_TS_NONE, 1, 0); }), "");  // half unknown
+  EXPECT_NE(broken([&](auto& st) { st.items[0] = item(st.items[0], 999, 0, 1, true, {}); }), "");  // no such node
+  EXPECT_NE(broken([&](auto& st) { st.items[0] = item(st.items[0], 1, 2, 1, true, {}); }), "");    // reversed range
+  EXPECT_NE(broken([&](auto& st) { st.items[0] = item(st.items[0], 1, 0, 1, false, wire::Ink(0, 0, 1, 1)); }), "");
+  EXPECT_NE(broken([&](auto& st) { st.items[0] = item(st.items[0], 1, 0, 1, true, wire::Ink(1, 0, 0, 1)); }), "");
+  EXPECT_NE(broken([&](auto& st) {
+    st.items[0] = item(st.items[0], 1, 0, 1, true, wire::Ink(0, 0, std::numeric_limits<float>::infinity(), 1));
+  }), "");
+  pd::MeasureValue none = first;
+  none.structure.reset();
+  EXPECT_NE(pd::check_value(in, none), "");
+  EXPECT_EQ(pd::check_value(plain, none), "");
+  pd::MeasureInput text{PLD_TS_TEXT, 0, 0, 0.0f, "", src, true};
+  EXPECT_NE(pd::check_value(text, first), "");  // nodes in a text result
+
+  // A verified entry whose kind table points many entries at one string is a miss,
+  // refused before the strings are copied.
+  {
+    flatbuffers::FlatBufferBuilder fbb;
+    const auto name = fbb.CreateString(std::string(64, 'k'));
+    const std::vector<flatbuffers::Offset<flatbuffers::String>> many(1000, name);
+    const auto kinds = fbb.CreateVector(many);
+    const auto st = wire::CreateMeasureStructure(fbb, kinds);
+    const auto result = wire::CreateMeasureResult(fbb, 0, fbb.CreateString(""), 0, 0, 0, nullptr, st);
+    fbb.Finish(wire::CreateTypesetCacheEntry(fbb, fbb.CreateVector(key.data(), key.size()), result));
+    write_file(cache.path_of(key), std::string_view(reinterpret_cast<const char*>(fbb.GetBufferPointer()), fbb.GetSize()));
+    ASSERT_TRUE(pd::ipc::verify_root<wire::TypesetCacheEntry>(
+        std::span<const std::uint8_t>(fbb.GetBufferPointer(), fbb.GetSize())));
+    EXPECT_FALSE(cache.load(key, in));
+  }
+
+  pd::MeasureValue planted = first;
+  planted.structure->nodes[1] = wire::SyntaxNode(7, 0, 1, 0);
+  cache.store(key, planted);
+  EXPECT_FALSE(cache.load(key, in));
+  EXPECT_EQ(measure_one(r, roots, wire::MeasureKind::Math, src), first);
+  EXPECT_EQ(cache.load(key, in), first);  // replaced
+}
+
+TEST(MeasureStructure, AFailedItemHasNoStructure) {
+  TempDir dir;
+  pd::JobRegistry r;
+  pd::register_builtin_jobs(r, false);
+  const pd::Roots roots{"/", dir.path(), "", ""};
+  const auto v = run_measure(r, roots, measure_payload({{wire::MeasureKind::Text, "bad wrap", -1.0f, true},
+                                                        {static_cast<wire::MeasureKind>(9), "no kind", 0, true}}));
+  ASSERT_EQ(v.size(), 2u);
+  for (const auto& m : v) {
+    EXPECT_EQ(m.status, PLD_TS_ERR_INVALID);
+    EXPECT_FALSE(m.structure.has_value());
+  }
+}
+
+TEST(MeasureStructure, AReplyPastTheFrameLimitIsRefusedNamingTheItem) {
+  TempDir dir;
+  pd::JobRegistry r;
+  pd::register_builtin_jobs(r, false);
+  const pd::Roots roots{"/", dir.path(), "", ""};
+  // 60000 letters: 60000 items of 72 bytes, about 4.3 MB a structure. The first request
+  // measures it once; the second asks for it 20 times from the cache, and the reply
+  // passes 64 MiB at the 16th (item 15).
+  const std::string text(60000, 'a');
+  const auto one = measure_one(r, roots, wire::MeasureKind::Text, text);
+  ASSERT_EQ(one.structure->items.size(), 60000u);
+  const std::vector<Item> many(20, Item{wire::MeasureKind::Text, text, 0, true});
+  try {
+    run_measure_bytes(r, roots, measure_payload(many));
+    ADD_FAILURE() << "no refusal";
+  } catch (const pd::JobError& e) {
+    EXPECT_NE(std::string(e.what()).find("at request item 15 "), std::string::npos) << e.what();
+  }
+  // The same items without the structure fit.
+  const std::vector<Item> plain(20, Item{wire::MeasureKind::Text, text, 0, false});
+  EXPECT_EQ(run_measure(r, roots, measure_payload(plain)).size(), 20u);
+  // Items are answered in order: what lies more than a chunk past the refusal is never
+  // measured (no entry appears for it).
+  std::vector<Item> then = many;
+  for (int k = 0; k < 200; ++k) then.push_back({wire::MeasureKind::Math, "y_{" + std::to_string(k) + "}", 0, true});
+  const std::size_t before = count_files(dir.path() / "typeset", false);
+  EXPECT_THROW(run_measure_bytes(r, roots, measure_payload(then)), pd::JobError);
+  EXPECT_EQ(count_files(dir.path() / "typeset", false), before);
 }

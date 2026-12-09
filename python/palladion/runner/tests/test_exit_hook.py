@@ -77,6 +77,7 @@ def first_build(tmp_path: Path) -> tuple[Path, Path, BlobStore, dict]:
     assert (manifest["project"], manifest["scene"]) == ("k9-test", "intro")
     report = json.loads((out / "report.json").read_text())
     assert report["status"] == runner.EXIT_UNBOUND and report["unbound"] == ["narr/seams"]
+    assert report["requests"]["complete"] is False, "the hook writes the union of the scenes made so far"
     assert report["diagnostic"]["code"] == "UNMATERIALIZED_SPEECH_DURATION"
     assert report["diagnostic"]["line"] == line_of(NARRATING, READS_LENGTH) and not report["jobs"]
     return script, out, store, manifest
@@ -258,3 +259,47 @@ def test_pythoninspect_set_by_the_script_without_a_prompt_changes_nothing(tmp_pa
                        env={**os.environ, "PALLADION_BLOB_ROOT": str(tmp_path / "blobs")})
     assert p.returncode == runner.EXIT_UNBOUND, p.stderr
     assert (tmp_path / "out" / "requests.json").exists()
+
+
+MEASURES = """\
+import palladion
+from palladion.client import DaemonError
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import set_measure_provider
+from palladion.tex import MathTex
+from palladion.timeline import Scene
+
+
+class Failing:
+    def ink_box(self, request):
+        raise {raised}
+
+
+set_measure_provider(Failing())
+scene = Scene(fps=30)
+n = scene.narrate("narr/seams", {text!r}, key="narration", **{spec!r})
+eq = MathTex("x^2", key="eq")
+width = eq.width  # measured at module level
+palladion.run(scene)
+"""
+
+
+def test_a_measurement_refused_at_module_level_ends_as_at_the_hand_over(tmp_path):
+    """The manifest first, then the run's classification of the refusal: the daemon's status
+    for a daemon that could not be reached, the error status for a diagnostic at the node."""
+    project(tmp_path)
+    cases = {'DaemonError("no daemon at the socket")': (runner.EXIT_DAEMON, "daemon_error"),
+             'DiagnosticError("TYPESET_INVALID", "refused.", "x.py", 1)': (runner.EXIT_ERROR, "diagnostic")}
+    for raised, (status, key) in cases.items():
+        text = MEASURES.format(raised=raised, text=TEXT, spec=SPEC)
+        script = script_at(tmp_path / "scene.py", text)
+        out = tmp_path / "out"
+        p = launch([str(script), "--out", str(out)], tmp_path, PALLADION_BLOB_ROOT=str(tmp_path / "blobs"))
+        assert p.returncode == status, p.stderr
+        assert "Traceback" not in p.stderr and "could not be measured" in p.stderr, p.stderr
+        assert [r["id"] for r in load_manifest(out / "requests.json")["requests"]] == ["narr/seams"]
+        report = json.loads((out / "report.json").read_text())
+        assert report["status"] == status and key in report, report
+        if key == "diagnostic":
+            line = line_of(text, "eq = MathTex(\"x^2\", key=\"eq\")")
+            assert (report["diagnostic"]["file"], report["diagnostic"]["line"]) == (str(script), line), report
