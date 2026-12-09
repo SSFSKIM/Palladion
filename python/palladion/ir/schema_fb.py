@@ -145,10 +145,12 @@ class ReadChannel(object):
     # Component `component` of `property`, every track applied (absolute and additive).
     Property = 0
     # Element `component` (0-15, column-major as Mat4f) of the node's world transform,
-    # its ancestors' layout origins included.
+    # its ancestors' layout origins included (or of its transform relative to the read's
+    # frame, Read.frame).
     World = 1
     # Component `component` of the box over the anchors (the on-curve points) of the
-    # node and its descendants' evaluated geometry, in world coordinates: 0-2 the
+    # node and its descendants' evaluated geometry, in world coordinates (or the read's
+    # frame's, Read.frame): 0-2 the
     # minimum x, y, z, 3-5 the maximum. Visibility and opacity do not count. Zero in
     # every component when no node of the subtree has geometry (Manim's empty box).
     AnchorBox = 2
@@ -1238,8 +1240,24 @@ class Read(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # The node whose coordinates a World, AnchorBox or PointsBox read answers in: the
+    # node itself or one of its ancestors. The read is then taken through the product of
+    # the nodes' local transforms below `frame` down to the one read, as the world
+    # transform composes them (layout origins and a Glyph's item placement included);
+    # `frame`'s own transform and layout origin are not in it, so the read depends on
+    # nothing at or above `frame`. A captured read takes that product at the clip's
+    # start. 0xFFFFFFFF (the default) is the world, as without the field. Refused at
+    # validation (PACKAGE_INVALID) on a Property read and when `frame` is not the node or
+    # an ancestor of it.
+    # Read
+    def Frame(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
 def ReadStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(6)
 
 def ReadAddNode(builder, node):
     builder.PrependUint32Slot(0, node, 0)
@@ -1255,6 +1273,9 @@ def ReadAddComponent(builder, component):
 
 def ReadAddCaptured(builder, captured):
     builder.PrependBoolSlot(4, captured, 0)
+
+def ReadAddFrame(builder, frame):
+    builder.PrependUint32Slot(5, frame, 4294967295)
 
 def ReadEnd(builder):
     return builder.EndObject()
