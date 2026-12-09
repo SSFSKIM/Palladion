@@ -22,7 +22,8 @@ OpenColorIO comparison.
     python3 examples/tools/reference_check.py --out DIR [--frame N]
 
 DIR keeps the comparison's JSON, the converter's and pld-exact's JSON, the reference and the
-candidate as PNG, the difference heat map, the display list, and reference.json, the summary.
+candidate as PNG, the difference heat map, the display list, and reference.json, the summary;
+on a failure also the last 256 KiB of each daemon log (daemon-*.log).
 Raw frames and float images stay in a scratch directory on the host, removed when the check
 passes and kept, with its path printed, when it fails. DIR over ARTIFACT_CAP fails the check.
 Exit status: pld-compare's when every step ran (0 passed, 1 a check failed), else 2.
@@ -52,6 +53,7 @@ SCENE = "foundation_seams"
 FRAME = 1140
 PROFILE = "psnr-48"
 ARTIFACT_CAP = 64 * 2**20
+DAEMON_LOG_KEPT_BYTES = 256 * 2**10  # bytes of each daemon log kept when the check fails
 
 
 def validation_env() -> dict[str, str]:
@@ -130,8 +132,12 @@ def main() -> int:
     out = Path(a.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix="pld-reference-")).resolve()
-    if scratch == out or out in scratch.parents:
-        ap.error(f"the scratch directory {scratch} is inside --out: set TMPDIR elsewhere")
+    # Raw frames left in a failed run's scratch must never sit where the gate fetches artifacts.
+    artifacts = [out] + ([Path(os.environ["PALLADION_ARTIFACTS"]).resolve()]
+                         if os.environ.get("PALLADION_ARTIFACTS") else [])
+    if any(scratch == d or d in scratch.parents for d in artifacts):
+        shutil.rmtree(scratch)
+        ap.error(f"the scratch directory {scratch} is inside the artifacts: set TMPDIR elsewhere")
     print(f"reference: {SCENE} frame {a.frame}: raw frames in {scratch}, removed if the check passes", flush=True)
     result: dict = {"scene": SCENE, "frame": a.frame, "profile": PROFILE, "steps": {}}
     status = None
@@ -146,6 +152,11 @@ def main() -> int:
             result["error"] = f"{type(e).__name__}: {e}"
         finally:
             subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=env, capture_output=True)
+            if status != 0:  # the daemon's log names a backend error; the runtime directory goes next
+                for log in sorted(runtime.glob("*.log")):
+                    with log.open("rb") as f:
+                        f.seek(max(0, log.stat().st_size - DAEMON_LOG_KEPT_BYTES))
+                        (out / f"daemon-{log.name}").write_bytes(f.read())
     size = sum(f.stat().st_size for f in out.rglob("*") if f.is_file())
     result["artifact_bytes"] = size
     if size > ARTIFACT_CAP:
