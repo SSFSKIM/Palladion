@@ -264,6 +264,39 @@ class BringToFront(Animation):
         return [(m, "front") for m in self.mobjects]
 
 
+class CleanUp(Animation):
+    """A clean-up's `scene.add` of a target on screen at its end (Manim's FadeTransform
+    re-adds the target, which puts it on top), or a placement at the bottom there."""
+
+    def __init__(self, target, how, **kw):
+        super().__init__(target, run_time=1, **kw)
+        self.how = how
+
+    def places_at_end(self):
+        return [(self.mobjects[0], self.how)]
+
+
+@pytest.mark.parametrize("how", ["front", "back"])
+def test_a_clean_up_places_a_node_on_screen_again_at_its_end(how) -> None:
+    from palladion.geometry import Square
+
+    a, b = Square(side_length=2, key="a"), Square(side_length=2, key="b").shift([0.5, 0.5, 0])
+    s = TL.Scene(fps=30)
+    s.add(a, b)  # b, added after a and over it, paints above it
+    target, other = (a, b) if how == "front" else (b, a)
+    s.timeline = TL.Sequential(TL.Wait(1, key="w"), CleanUp(target, how, key="c"), TL.Wait(1, key="w2"))
+    model = Model(s.to_wire())
+    (t0, ts), (o0, os_) = z_writes(model, target.key), z_writes(model, other.key)
+    assert os_ == [] and len(ts) == 1  # one step, the target's
+    assert (t0 < o0 and ts[0] > o0) if how == "front" else (t0 > o0 and ts[0] < o0)
+    (clip,) = model.clips(model.node(target.key), P.ZIndex)  # a step pinned to the clean-up's end edge
+    t, K = model.comp.Timing(), fb.TimeAnchorKind
+    pins = {(t.Constraints(j).A().Kind(), t.Constraints(j).A().Index())
+            for j in range(t.ConstraintsLength())
+            if (t.Constraints(j).B().Kind(), t.Constraints(j).B().Index()) == (K.IntervalStart, clip.interval)}
+    assert pins == {(K.IntervalEnd, model.labels.index("c"))}
+
+
 def painted(color):
     from .test_animate import square
 

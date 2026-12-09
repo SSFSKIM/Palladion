@@ -340,6 +340,13 @@ class Animation(Item):
         `bring_to_front` and `bring_to_back`)."""
         return ()
 
+    def places_at_end(self):
+        """`(handle, "front" | "back")` pairs this animation moves, at its end, to the top
+        or the bottom of the paint order among nodes of its `z_index`: a clean-up's
+        `scene.add` of a handle already on screen (Manim's `Scene.add` re-adds it on top),
+        which `introduces_at_end` does not place."""
+        return ()
+
     # -- change (AD7) ------------------------------------------------------------------
     def subjects(self):
         """The nodes this animation acts on: its subjects' families' (a collection's members')."""

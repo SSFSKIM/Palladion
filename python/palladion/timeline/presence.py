@@ -326,6 +326,11 @@ class PresenceMixin:
                     while n.parent is not None and n.parent is not self.core.root:
                         n = n.parent
                     place(n, "top" if how == "front" else "back", item, start_iv, "start", start_order)
+            for h, how in of(item, "places_at_end"):  # a clean-up's `scene.add` of a node on screen
+                for n in family_nodes([h], type(item).__name__):
+                    while n.parent is not None and n.parent is not self.core.root:
+                        n = n.parent
+                    place(n, "top" if how == "front" else "back", item, end_iv, "end", end_order)
 
         # Which nodes keep their own visibility: an introduced top node, a removed node,
         # and every member of an owner brought on as a frame only (each waits for its own
@@ -770,7 +775,8 @@ class PresenceMixin:
 
 def _own_presence(g: AnimationGroup) -> frozenset:
     """The presence methods a group overrides: what it adds beyond its members'."""
-    return frozenset(k for k in ("introduces", "introduces_at_end", "removes", "replaces", "places")
+    return frozenset(k for k in ("introduces", "introduces_at_end", "removes", "replaces", "places",
+                                         "places_at_end")
                      if getattr(type(g), k) is not getattr(AnimationGroup, k))
 
 
