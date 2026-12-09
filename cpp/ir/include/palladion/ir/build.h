@@ -51,16 +51,18 @@ class PackageBuild {
   /// The package packed with every default stored (repacked after object()).
   const schema::ScenePackage& view();
   /// Adds a resource and returns the index a ResourceRef names it by until finish(),
-  /// which sorts the resources by hash, merges equal ones and rewrites every reference.
+  /// which drops the resources nothing refers to, sorts the rest by hash, merges
+  /// equal ones and rewrites every reference.
   std::uint32_t add_resource(std::vector<std::uint8_t> bytes);
   /// The resources a ResourceRef names until finish(): the wire's, then added ones.
   std::size_t resource_count() const { return resources_.size(); }
   std::span<const std::uint8_t> resource(std::uint32_t i) const { return resources_[i]; }
 
-  /// The package as built so far, closed: its resources hashed, sorted by hash and equal ones
-  /// merged, every reference rewritten, the IR hashed and the container laid out. For a stage
-  /// that evaluates the scene it is building (the morph bakes); it makes none of finish()'s
-  /// checks, and the build keeps its package and its resource indices and goes on.
+  /// The package as built so far, closed: the resources nothing refers to dropped, the rest
+  /// hashed, sorted by hash and equal ones merged, every reference rewritten, the IR hashed
+  /// and the container laid out. For a stage that evaluates the scene it is building (the
+  /// morph bakes); it makes none of finish()'s checks, and the build keeps its package and
+  /// its resource indices and goes on.
   std::optional<BuiltPackage> closed_so_far(Diagnostics& diagnostics);
 
   /// Stage 8: the package closed (closed_so_far), once it holds what the stages owe it.

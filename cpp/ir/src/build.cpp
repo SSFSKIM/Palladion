@@ -172,12 +172,29 @@ std::uint32_t PackageBuild::add_resource(std::vector<std::uint8_t> bytes) {
 }
 
 std::optional<BuiltPackage> PackageBuild::closed_so_far(Diagnostics& diagnostics) {
-  // Resources: hash, sort by hash, merge equal ones, and rewrite every reference.
+  // Resources: keep the referenced ones (a stage may have replaced what referred to
+  // one), hash, sort by hash, merge equal ones, and rewrite every reference.
   const std::size_t count = resources_.size();
+  view();
+  std::vector<char> used(count, 0);
+  bool refs_ok = true;
+  each_resource_ref(packed_, [&](std::uint32_t& index) {
+    if (index >= count)
+      refs_ok = false;
+    else
+      used[index] = 1;
+  });
+  if (!refs_ok) {
+    invalid(diagnostics, "a resource reference is out of range");
+    return std::nullopt;
+  }
   std::vector<Hash> hashes(count);
-  for (std::size_t i = 0; i < count; ++i) hashes[i] = blake3(resources_[i]);
-  std::vector<std::uint32_t> order(count);
-  std::iota(order.begin(), order.end(), 0u);
+  std::vector<std::uint32_t> order;
+  for (std::uint32_t i = 0; i < count; ++i)
+    if (used[i]) {
+      hashes[i] = blake3(resources_[i]);
+      order.push_back(i);
+    }
   std::stable_sort(order.begin(), order.end(), [&](auto a, auto b) { return hashes[a] < hashes[b]; });
   std::vector<std::uint32_t> remap(count);
   std::vector<std::uint32_t> kept;  // old index of each new resource
@@ -186,20 +203,8 @@ std::optional<BuiltPackage> PackageBuild::closed_so_far(Diagnostics& diagnostics
     remap[old] = static_cast<std::uint32_t>(kept.size() - 1);
   }
   // On a copy: the build keeps its package and its resource indices.
-  view();
   std::vector<std::uint8_t> ir = packed_;
-  bool refs_ok = true;
-  each_resource_ref(ir, [&](std::uint32_t& index) {
-    if (index >= count) {
-      refs_ok = false;
-      return;
-    }
-    index = remap[index];
-  });
-  if (!refs_ok) {
-    invalid(diagnostics, "a resource reference is out of range");
-    return std::nullopt;
-  }
+  each_resource_ref(ir, [&](std::uint32_t& index) { index = remap[index]; });
   std::unique_ptr<schema::ScenePackageT> closed(schema::GetScenePackage(ir.data())->UnPack());
   closed->resources.clear();
   std::vector<std::span<const std::uint8_t>> resources;
