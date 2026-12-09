@@ -108,7 +108,7 @@ class Evaluated:
         assert built.returncode == 0, built.stderr
         dump = json.loads(subprocess.run([pld_ir, "dump", str(self.package)], capture_output=True, text=True,
                                          check=True).stdout)
-        self.keys = {n["key"]: i for i, n in enumerate(dump["composition"]["nodes"]) if "key" in n}
+        self.ids = {n["key"]: str(n["id"]) for n in dump["composition"]["nodes"] if "key" in n}
         labels = [iv.get("label", "") for iv in dump["composition"]["timing"]["intervals"]]
         self.spans = {lab: (s["start"], s["end"]) for lab, s in zip(labels, dump["baked"]["solved"], strict=True)}
         self.resources = {h.hex(): data for h, data in container.read(self.package.read_bytes()).resources}
@@ -117,7 +117,7 @@ class Evaluated:
         self.frames = [json.loads(line)["nodes"] for line in out.stdout.splitlines()]
 
     def node(self, key: str, frame: int) -> dict:
-        return self.frames[frame][self.keys[key]]
+        return self.frames[frame][self.ids[key]]
 
     def visible(self, key: str, frame: int) -> bool:
         return bool(self.node(key, frame)["visible"])
@@ -135,6 +135,10 @@ class Evaluated:
         w = _hex(n["world"]).reshape(4, 4).T  # column-major
         return local @ w[:3, :2].T + w[:3, 3]
 
+    def prop(self, key: str, name: str, frame: int) -> list[float]:
+        """A property's components as evaluated, by its schema name."""
+        return [float.fromhex(v) for v in self.node(key, frame)["properties"][name]]
+
     def style(self, key: str, frame: int) -> np.ndarray:
         """Fill RGBA, stroke RGBA and the stroke's width in Manim's units, as drawn."""
         n = self.node(key, frame)
@@ -144,7 +148,9 @@ class Evaluated:
                          p["stroke_opacity"][0] * opacity, p["stroke_width"][0] / STROKE_WIDTH_UNIT])
 
 
-def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL) -> None:
+def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL) -> tuple:
+    """Compares `case` (the module's docstring) and returns the evaluation and the keys
+    of the recorded members' nodes, for what a test asserts beyond the golden."""
     objs = PROGRAMS.run(case["steps"], Namespace(), Color, lambda step, v: None)
     anim = objs[case["play"]]
     fps, frames = case["fps"], case["frames"]
@@ -190,3 +196,4 @@ def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL) -> None:
                 np.testing.assert_allclose(g[4:7], m[4:7], rtol=0, atol=tol, err_msg=f"{at}: stroke colour")
             if m[7] > 0:
                 np.testing.assert_allclose(g[8], m[8], rtol=0, atol=tol, err_msg=f"{at}: stroke width")
+    return ev, [u.node.key for u in units]
