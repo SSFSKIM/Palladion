@@ -1,0 +1,18 @@
+#include "metal_hooks.h"
+
+#include "../../src/metal/test_hooks.h"
+
+namespace battery::metal_hooks {
+
+size_t commandBuffersHeld(Device& d) { return metal::test::commandBuffersHeld(d); }
+std::vector<std::pair<double, double>> pieceTimes(Device& d, SubmitSerial s) { return metal::test::pieceTimes(d, s); }
+double committedAt(Device& d, SubmitSerial s) { return metal::test::committedAt(d, s); }
+bool setPieceTimes(Device& d, SubmitSerial s, std::span<const std::pair<double, double>> t, bool arrived) {
+    return metal::test::setPieceTimes(d, s, t, arrived);
+}
+double queuedWaitHolds() { return metal::test::queuedWaitHolds(); }
+void loseFeedbackFrom(Device& d, SubmitSerial s, std::chrono::milliseconds wait) {
+    metal::test::loseFeedbackFrom(d, s, wait);
+}
+
+}  // namespace battery::metal_hooks

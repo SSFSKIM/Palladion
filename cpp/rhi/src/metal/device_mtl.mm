@@ -37,9 +37,15 @@
 //    process holds at most 32 counter heaps (macOS 27, any size), so a heap per encoder ran out with about 32
 //    submissions in flight, and Metal then reported errors. Metal allows invalidating a heap's entries only while no
 //    GPU work uses the heap (MTL4Counters.h, invalidateCounterRange), so a heap is invalidated, and filled again from
-//    its start, only once every submission that wrote into it has been collected; when the next heap still has
-//    one in flight, writeTimestamp refuses. An entry still invalid when its submission completes was not written:
-//    the submission's timestamps are then not published, and the error is reported.
+//    its start, only once every submission that wrote into it has been collected; writeTimestamp refuses past
+//    kTimestampsInFlight, which keeps the next heap free. An entry still invalid when its submission completes was not
+//    written: the submission's timestamps are then not published, and the error is reported. The queue's wait after a
+//    timestamp times out after about 4 s (rhi.h, writeTimestamp), so each command buffer's commit feedback keeps its
+//    GPU start and end (Feedback::tracked) and readTimestamps refuses a timestamp when a command buffer committed
+//    after it started before the work up to it had ended (settleBrackets). A pass longer than that cannot be
+//    bracketed; if one must be, the candidate is
+//    k queued waits in a row on the one value, with this check behind them, once the k - 1 extra waits' cost is
+//    measured.
 //  * Autorelease pools: the caller needs none (rhi.h). Metal and the driver autorelease objects on the recording
 //    thread (encoders, labels, a released device's allocators; inside draws and dispatches under the validation
 //    layers), and with no pool in place they are never released, so every call that reaches Metal drains a pool of
@@ -50,6 +56,7 @@
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurfaceRef.h>
 #import <Metal/Metal.h>
+#include <mach/mach_time.h>
 
 #include "../common.h"
 #include "palladion/rhi/metal/native.h"
@@ -69,6 +76,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -119,10 +127,29 @@ constexpr NSUInteger kVertexSlotBase = 20;  // argument-table buffer slots 0..3 
 static_assert(kVertexSlotBase + kMaxVertexBuffers <= 31);
 constexpr uint64_t kBindArenaBytes = 4ull << 20;
 constexpr uint64_t kStagingChunk = 4ull << 20;
-// The device's timestamp heaps (the file's header comment): 4096 entries in all, Vulkan's query pool size, of which
-// between 3072 and 4096 can be in flight.
+// The device's timestamp heaps (the file's header comment), filled in turn, and the bounds writeTimestamp keeps
+// (Caps::maxTimestampsPerSubmission, Caps::maxTimestampsInFlight; why they are this low: rhi.h at writeTimestamp).
+// A heap is reused only once none of its entries is in flight, and a live heap after the current one means more
+// than (kTimestampHeaps - 1) * kHeapEntries entries in flight, so the in-flight bound refuses before a heap is
+// needed that is still in use.
 constexpr uint32_t kTimestampHeaps = 4;
-constexpr uint32_t kHeapEntries = 1024;
+constexpr uint32_t kHeapEntries = 256;
+constexpr uint32_t kTimestampsPerSubmission = 256;
+constexpr uint32_t kTimestampsInFlight = (kTimestampHeaps - 1) * kHeapEntries;  // 768
+// No queued wait times out sooner than this after it is queued (seconds): the shortest release measured is 3.9 s
+// (rhi.h at writeTimestamp). settleBrackets rests on it, and the rhi-gpu-hang job checks a wait still holds at 1.5
+// times it (test_hooks.h queuedWaitHolds).
+constexpr double kQueuedWaitHolds = 2.0;
+
+// Host time in seconds, the clock of Metal's GPU start and end times (MTL4CommitFeedback).
+double hostTime() {
+    static const double secondsPerTick = [] {
+        mach_timebase_info_data_t tb{};
+        mach_timebase_info(&tb);
+        return double(tb.numer) / double(tb.denom) * 1e-9;
+    }();
+    return double(mach_absolute_time()) * secondsPerTick;
+}
 // Every stage a pass, copy or native pass can write from (a native pass's tile kernel included).
 constexpr MTLStages kWriterStages = MTLStageVertex | MTLStageFragment | MTLStageTile | MTLStageDispatch | MTLStageBlit;
 
@@ -488,7 +515,7 @@ public:
                 // The feedback bound for serials the event proved finished: their outcome is a failure once it passes.
                 if (proven && through >= proven) proven = 0;
                 if (!proven && done > through) proven = done, provenAt = now;
-                if (proven && now - provenAt >= kFeedbackBound) {
+                if (proven && now - provenAt >= feedback->bound) {
                     feedback->close(proven);
                     raiseTo = through = feedback->through;
                     proven = 0;
@@ -511,6 +538,7 @@ public:
             }
         }
     }
+    uint32_t unsettled = 0;  // submissions with timestamps whose brackets are not yet settled (settleBrackets)
     uint64_t encoderIds = 0;
     // One texture per IOSurface plane at a time, so one SyncState tracks its bytes. A destroyed import's state passes
     // to the next import of the plane until the work it knew of has completed.
@@ -695,6 +723,9 @@ public:
         std::set<SubmitSerial> closed;                // timed out: their late feedback is ignored
         std::set<SubmitSerial> dropped;               // testing::dropFeedback: their feedback is ignored
         uint64_t commitsIn = 0;                       // commits whose feedback arrived: the watchdog's progress
+        // kFeedbackBound, unless the test hook that makes feedback count as lost (loseFeedbackFrom) shortens it with
+        // the drain's wait, so that a lost feedback closes its serial as a drain gives up on it.
+        std::chrono::milliseconds bound = kFeedbackBound;
         // The completion event, raised from the CPU to `through` (below). Set before the first submission.
         id<MTLSharedEvent> event = nil;
         bool reported(SubmitSerial s) const { return s <= through || early.count(s); }
@@ -719,7 +750,7 @@ public:
             for (SubmitSerial x = through + 1; x <= s; ++x)
                 if (!early.count(x)) {
                     fail(x, "submission " + std::to_string(x) + ": its commit feedback did not arrive within " +
-                                std::to_string(kFeedbackBound.count()) + " s, so its outcome is unknown");
+                                std::to_string(bound.count()) + " ms, so its outcome is unknown");
                     closed.insert(x);
                     report(x);
                 }
@@ -733,7 +764,7 @@ public:
                 std::unique_lock lock(mutex);
                 if (through < s) {
                     const auto start = std::chrono::steady_clock::now();
-                    if (!cv.wait_for(lock, kFeedbackBound, [&] { return through >= s; })) {
+                    if (!cv.wait_for(lock, bound, [&] { return through >= s; })) {
                         close(s);
                         raiseTo = through;
                     }
@@ -754,19 +785,36 @@ public:
             if (!outcomes(s - 1, s, &f)) return std::nullopt;
             return f;
         }
+        // What readTimestamps' bracket check reads (settleBrackets). A submission that wrote timestamps commits a
+        // piece per timestamp plus the last (submit), and every piece holds GPU work. Kept for a submission with
+        // timestamps until they leave `timestamps` (collect), and for any other while one with timestamps committed
+        // before it is not settled (it may have started inside that one's brackets).
+        struct Tracked {
+            SubmitSerial doneAtCommit = 0;  // the latest serial the GPU had completed when this one was committed
+            double committedAt = 0;         // host time, in seconds, of its first commit
+            uint32_t timestamps = 0;
+            std::vector<std::pair<double, double>> times;  // each commit's GPU start and end (host time; 0 unknown)
+            uint32_t reported = 0;                         // commits whose feedback arrived
+            std::vector<bool> refused;                     // once settled: per timestamp
+            bool settled = false;
+        };
+        std::map<SubmitSerial, Tracked> tracked;
     };
     std::shared_ptr<Feedback> feedback = std::make_shared<Feedback>();
-    void drainFeedback(SubmitSerial upTo) {
+    std::chrono::milliseconds feedbackWait{10'000};  // how long a drain waits (a test hook shortens it)
+    // False when a feedback did not arrive within feedbackWait (reported).
+    bool drainFeedback(SubmitSerial upTo) {
         std::vector<std::string> gpuErrors;
         bool arrived;
         {
             std::unique_lock lock(feedback->mutex);
-            arrived = feedback->cv.wait_for(lock, std::chrono::seconds(10), [&] { return feedback->through >= upTo; });
+            arrived = feedback->cv.wait_for(lock, feedbackWait, [&] { return feedback->through >= upTo; });
             gpuErrors.swap(feedback->gpuErrors);
         }
         for (const std::string& e : gpuErrors) errors.report("metal command buffer: %s", e.c_str());
         if (!arrived)
             errors.report("metal: commit feedback for submissions up to %llu did not arrive", (unsigned long long)upTo);
+        return arrived;
     }
     bool failedBetween(SubmitSerial after, SubmitSerial through) override {
         if (through <= after) return false;
@@ -939,6 +987,7 @@ public:
     }
     bool readTimestamps(SubmitSerial s, std::span<uint64_t> out) override {
         Pool pool;
+        std::fill(out.begin(), out.end(), 0);  // until read: a refused or unread entry reads 0 (rhi.h)
         if (!caps_.timestamps) return false;
         if (!completed(s)) {
             errors.report("readTimestamps: submission %llu has not completed", (unsigned long long)s);
@@ -951,7 +1000,102 @@ public:
                           (unsigned long long)s, out.size());
             return false;
         }
-        return true;
+        if (out.empty()) return true;
+        // The bracket check (rhi.h, writeTimestamp), on the feedback of every submission that has completed. The
+        // submission's own is kept as long as its timestamps are, so it is missing only when a feedback never
+        // arrived, which drainFeedback has reported. A feedback that did not arrive is an error counted, so every entry
+        // reads 0 (rhi.h), not kTimestampNotYet, nor the figures read above.
+        if (!drainFeedback(std::min<SubmitSerial>(event.signaledValue, lastSerial))) {
+            std::fill(out.begin(), out.end(), 0);
+            return false;
+        }
+        settleBrackets();
+        std::lock_guard lock(feedback->mutex);
+        const auto t = feedback->tracked.find(s);
+        if (t == feedback->tracked.end() || t->second.reported < t->second.times.size()) {
+            std::fill(out.begin(), out.end(), 0);
+            errors.report("readTimestamps: submission %llu: its command buffers' GPU times are missing, so its "
+                          "timestamps' brackets cannot be checked",
+                          (unsigned long long)s);
+            return false;
+        }
+        // A refused timestamp is not an error of the device or the caller (rhi.h): it reads 0, and is not counted.
+        // Until a later submission the check needs has completed, the others read kTimestampNotYet.
+        const Feedback::Tracked& r = t->second;
+        const std::vector<bool> refused = r.settled ? r.refused : brokenBrackets(r.times);
+        bool all = true;
+        for (size_t i = 0; i < out.size(); ++i)
+            if (refused[i] || !r.settled) out[i] = refused[i] ? 0 : kTimestampNotYet, all = false;
+        return all;
+    }
+    // Timestamp i ends piece i (submit): its bracket held if no command buffer committed after it, its submission's
+    // or a later one's (`after`: their earliest start, 0 if one is unknown), started on the GPU before every piece up
+    // to it had ended. Every piece holds GPU work, so a time of 0 is one Metal did not report, and a timestamp that
+    // needs it is refused too. A start equal to an end is in order.
+    static std::vector<bool> brokenBrackets(std::span<const std::pair<double, double>> pieces,
+                                            double after = std::numeric_limits<double>::infinity()) {
+        const size_t n = pieces.size();
+        std::vector<double> laterStart(n, 0.0);  // the earliest start of a command buffer after piece i (0: unknown)
+        double least = after;
+        for (size_t j = n; j-- > 1;) {
+            least = pieces[j].first > 0 && least > 0 ? std::min(least, pieces[j].first) : 0.0;
+            laterStart[j - 1] = least;
+        }
+        std::vector<bool> broken(n - 1, false);
+        double endSoFar = 0;  // the latest end of a piece up to i (-1: one is unknown)
+        for (size_t i = 0; i + 1 < n; ++i) {
+            endSoFar = pieces[i].second > 0 && endSoFar >= 0 ? std::max(endSoFar, pieces[i].second) : -1.0;
+            broken[i] = endSoFar < 0 || laterStart[i] <= 0 || laterStart[i] < endSoFar;
+        }
+        return broken;
+    }
+    // Settles every submission with timestamps whose check can be made (readTimestamps). Once the GPU has completed
+    // it, the work that may have started inside its brackets is known: its own later pieces, and the submissions
+    // committed before it completed. When its last timestamp was written within kQueuedWaitHolds of its first commit,
+    // none of its queued waits can have timed out before then, so no later submission started inside a bracket and
+    // only its own pieces are checked; otherwise each such submission's feedback is needed first.
+    void settleBrackets() {
+        const SubmitSerial done = event.signaledValue;
+        std::lock_guard lock(feedback->mutex);
+        auto& all = feedback->tracked;
+        SubmitSerial oldestOpen = ~SubmitSerial(0);
+        unsettled = 0;
+        for (auto it = all.begin(); it != all.end(); ++it) {
+            Feedback::Tracked& r = it->second;
+            if (!r.timestamps || r.settled) continue;
+            const auto open = [&] {
+                oldestOpen = std::min(oldestOpen, it->first);
+                ++unsettled;
+            };
+            if (it->first > done || r.reported < r.times.size()) {
+                open();
+                continue;
+            }
+            double lastEnd = 0;
+            for (uint32_t i = 0; i < r.timestamps; ++i) lastEnd = std::max(lastEnd, r.times[i].second);
+            double after = std::numeric_limits<double>::infinity();
+            if (!(lastEnd > 0 && lastEnd - r.committedAt < kQueuedWaitHolds)) {
+                bool pending = false;
+                for (auto later = std::next(it); later != all.end() && later->second.doneAtCommit < it->first;
+                     ++later) {
+                    if (later->second.reported < later->second.times.size()) {
+                        pending = true;
+                        break;
+                    }
+                    for (const auto& time : later->second.times)
+                        after = time.first > 0 ? std::min(after, time.first) : 0.0;
+                }
+                if (pending) {
+                    open();
+                    continue;
+                }
+            }
+            r.refused = brokenBrackets(r.times, after);
+            r.settled = true;
+        }
+        // A submission without timestamps is kept only for those committed before it that are not settled.
+        for (auto it = all.begin(); it != all.end() && it->first < oldestOpen;)
+            it = it->second.timestamps ? std::next(it) : all.erase(it);
     }
     // Includes the GPU errors of every submission that has completed (waits for their feedback, never for the GPU).
     uint32_t errorCount() override {
@@ -1063,6 +1207,8 @@ bool MtlDev::init(const DeviceOptions& opt) {
     caps_.adapter = device.name.UTF8String;
     caps_.driverVersion = std::string("macOS ") + NSProcessInfo.processInfo.operatingSystemVersionString.UTF8String;
     caps_.timestamps = freq != 0;
+    caps_.maxTimestampsPerSubmission = kTimestampsPerSubmission;
+    caps_.maxTimestampsInFlight = kTimestampsInFlight;
     caps_.sampleCounts = 1u | ([device supportsTextureSampleCount:2] ? 2u : 0u) |
                          ([device supportsTextureSampleCount:4] ? 4u : 0u) |
                          ([device supportsTextureSampleCount:8] ? 8u : 0u);
@@ -1609,6 +1755,17 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
         errors.report("submit with pass '%s' still open", e->rules.label());
         e->closePass();
     }
+    // Tracked for the bracket check (settleBrackets): a submission with timestamps, and any other while one with
+    // timestamps is not settled. Its last command buffer gets GPU work of its own, so every commit's feedback carries
+    // GPU times.
+    const bool track = !e->ended.empty() || unsettled > 0;
+    if (track) {
+        id<MTL4ComputeCommandEncoder> ce = [e->cmd computeCommandEncoder];
+        ce.label = @"rhi timestamp tail";
+        [ce setComputePipelineState:tsWait];
+        [ce dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+        [ce endEncoding];
+    }
     [e->cmd endCommandBuffer];
     const SubmitSerial serial = ++lastSerial;
     id<MTL4CommandBuffer> cmds[2];  // the next commit's: the uploads' and one of the encoder's
@@ -1709,12 +1866,23 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
     const uint32_t commits = uint32_t(e->ended.size()) + 1;
     std::shared_ptr<std::atomic<uint32_t>> left =
         commits > 1 ? std::make_shared<std::atomic<uint32_t>>(commits) : nullptr;
+    if (track) {
+        std::lock_guard lock(feedback->mutex);
+        Feedback::Tracked& r = feedback->tracked[serial];
+        r.doneAtCommit = event.signaledValue;
+        r.committedAt = hostTime();
+        r.timestamps = uint32_t(e->ended.size());
+        r.times.assign(commits, {0.0, 0.0});
+        if (r.timestamps) ++unsettled;
+    }
+    uint32_t piece = 0;
     auto commit = [&] {
         // The block's own copies (it captures a C++ reference as a reference): it may outlive the device.
         std::shared_ptr<Feedback> fbState = feedback;
         std::shared_ptr<std::atomic<uint32_t>> remaining = left;
         const PassNames names = e->passNames;
         const SubmitSerial ser = serial;
+        const uint32_t index = piece++;
         MTL4CommitOptions* opts = [MTL4CommitOptions new];
         [opts addFeedbackHandler:^(id<MTL4CommitFeedback> fb) {
           @autoreleasepool {  // on Metal's thread, which has none: fb.error is autoreleased
@@ -1730,6 +1898,10 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
                                                                   (names.more ? ", ...)" : ")")
                                                             : std::string()) +
                                              ": " + error.localizedDescription.UTF8String);
+                  if (auto p = fbState->tracked.find(ser); p != fbState->tracked.end()) {
+                      p->second.times[index] = {fb.GPUStartTime, fb.GPUEndTime};
+                      ++p->second.reported;
+                  }
                   if (remaining && remaining->fetch_sub(1) != 1) return;
                   // The serial's outcome is known now (C1 K2.g): a test's injected failure joins it here, as a
                   // GPU error would have.
@@ -1833,11 +2005,16 @@ void MtlDev::collect() {
                 tsHeaps[h].live -= uint32_t(n);
                 i += n;
             }
+            SubmitSerial unread = p.serial;  // whose tracking goes with its timestamps
             if (missing)
                 errors.report("readTimestamps: %zu of the %zu timestamps of submission %llu were not written", missing,
                               ns.size(), (unsigned long long)p.serial);
             else
-                timestamps.add(p.serial, std::move(ns));
+                unread = timestamps.add(p.serial, std::move(ns));
+            if (unread) {
+                std::lock_guard lock(feedback->mutex);
+                feedback->tracked.erase(unread);
+            }
         }
         freeAllocators.push_back(p.allocator);
         if (p.uploadAllocator) freeAllocators.push_back(p.uploadAllocator);
@@ -1860,6 +2037,7 @@ void MtlDev::collect() {
         }
         garbage.pop_front();
     }
+    if (unsettled) settleBrackets();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -2022,16 +2200,21 @@ uint32_t MtlDev::takeTimestamp() {
             return ~0u;
         }
     }
+    auto inFlight = [&] {
+        uint32_t n = 0;
+        for (const TsHeap& h : tsHeaps) n += h.live;
+        return n;
+    };
+    if (inFlight() >= kTimestampsInFlight) collect();
+    if (inFlight() >= kTimestampsInFlight) {
+        errors.report("writeTimestamp: more than %u timestamps in flight (Caps::maxTimestampsInFlight)",
+                      kTimestampsInFlight);
+        return ~0u;
+    }
     if (tsHeaps[tsCurrent].heap && tsHeaps[tsCurrent].used == kHeapEntries) {
-        // On to the next heap, once no submission in flight uses it: only then may it be invalidated.
+        // On to the next heap, which no submission in flight uses (the bound above: kTimestampsInFlight), so it may be
+        // invalidated.
         const uint32_t next = (tsCurrent + 1) % kTimestampHeaps;
-        if (tsHeaps[next].live) collect();
-        if (tsHeaps[next].live) {
-            errors.report("writeTimestamp: too many timestamps in flight: the next counter heap (%u of %u, %u entries)"
-                          " still holds %u of submissions not yet completed",
-                          next, kTimestampHeaps, kHeapEntries, tsHeaps[next].live);
-            return ~0u;
-        }
         tsCurrent = next;
         if (tsHeaps[next].heap) [tsHeaps[next].heap invalidateCounterRange:NSMakeRange(0, kHeapEntries)];
         tsHeaps[next].used = 0;
@@ -2058,6 +2241,11 @@ uint32_t MtlDev::takeTimestamp() {
 uint32_t MtlEnc::writeTimestamp() {
     Pool pool;
     if (!dev->caps_.timestamps || copyOnly || !outsidePass("writeTimestamp")) return ~0u;
+    if (timestampCount == kTimestampsPerSubmission) {
+        errors().report("writeTimestamp: more than %u timestamps in one submission (Caps::maxTimestampsPerSubmission)",
+                        kTimestampsPerSubmission);
+        return ~0u;
+    }
     // What ending the command buffer needs, before anything is claimed or ended: the next command buffer, and the
     // event submit orders later work with.
     if (!dev->tsEvent) dev->tsEvent = [dev->device newEvent];
@@ -2268,6 +2456,50 @@ void waitOnQueue(Device& d, id<MTLSharedEvent> event, uint64_t value) {
 }
 
 void failArgumentTables(Device& d, uint32_t n) { static_cast<detail::MtlDev&>(d).failTables = n; }
+
+size_t commandBuffersHeld(Device& d) {
+    auto& m = static_cast<detail::MtlDev&>(d);
+    return m.freeCommandBuffers.size() + (m.open ? 1 + m.open->ended.size() : 0);
+}
+
+std::vector<std::pair<double, double>> pieceTimes(Device& d, SubmitSerial s) {
+    auto& m = static_cast<detail::MtlDev&>(d);
+    m.drainFeedback(s);
+    std::lock_guard lock(m.feedback->mutex);
+    auto p = m.feedback->tracked.find(s);
+    return p == m.feedback->tracked.end() ? std::vector<std::pair<double, double>>{} : p->second.times;
+}
+
+double committedAt(Device& d, SubmitSerial s) {
+    auto& m = static_cast<detail::MtlDev&>(d);
+    std::lock_guard lock(m.feedback->mutex);
+    auto p = m.feedback->tracked.find(s);
+    return p == m.feedback->tracked.end() ? 0.0 : p->second.committedAt;
+}
+
+double queuedWaitHolds() { return detail::kQueuedWaitHolds; }
+
+void loseFeedbackFrom(Device& d, SubmitSerial s, std::chrono::milliseconds wait) {
+    auto& m = static_cast<detail::MtlDev&>(d);
+    std::lock_guard lock(m.feedback->mutex);
+    m.feedback->through = std::min(m.feedback->through, s - 1);
+    m.feedback->early.clear();
+    m.feedback->bound = wait;
+    m.feedbackWait = wait;
+}
+
+bool setPieceTimes(Device& d, SubmitSerial s, std::span<const std::pair<double, double>> times, bool arrived) {
+    auto& m = static_cast<detail::MtlDev&>(d);
+    m.drainFeedback(s);
+    std::lock_guard lock(m.feedback->mutex);
+    auto p = m.feedback->tracked.find(s);
+    if (p == m.feedback->tracked.end() || p->second.times.size() != times.size()) return false;
+    p->second.times.assign(times.begin(), times.end());
+    p->second.reported = arrived ? uint32_t(times.size()) : 0;
+    for (auto q = m.feedback->tracked.begin(); q != m.feedback->tracked.end() && q->first <= s; ++q)
+        q->second.settled = false;  // checked again at the next read
+    return true;
+}
 
 }  // namespace palladion::rhi::metal::test
 

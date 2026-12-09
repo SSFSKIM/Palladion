@@ -802,6 +802,7 @@ public:
         return x->mapped;
     }
     bool readTimestamps(SubmitSerial s, std::span<uint64_t> out) override {
+        std::fill(out.begin(), out.end(), 0);  // until read (rhi.h)
         if (!caps_.timestamps) return false;
         if (!completed(s)) {
             errors.report("readTimestamps: submission %llu has not completed", (unsigned long long)s);
@@ -1139,6 +1140,8 @@ bool VkDev::init(const DeviceOptions& opt) {
     // that takes 100 ms on Metal on the same GPU): published as no timestamps rather than as GPU durations.
     caps_.timestamps = props.limits.timestampComputeAndGraphics && qf[family].timestampValidBits > 0 &&
                        driver.driverID != VK_DRIVER_ID_MESA_KOSMICKRISP;
+    caps_.maxTimestampsPerSubmission = kQueries;  // no lower limit than the in-flight bound
+    caps_.maxTimestampsInFlight = kQueries;
     if (caps_.timestamps) {
         VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
         qpi.queryType = VK_QUERY_TYPE_TIMESTAMP;
