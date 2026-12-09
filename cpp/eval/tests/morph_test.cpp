@@ -1155,7 +1155,6 @@ TEST(Morph, UnderTheTopologyRuleEveryContourMeetsTheEmptyChoicesPoint) {
   HideAndShow topology(-1, 2, S::MorphRule::Topology), manim(-1, 2, S::MorphRule::Manim);
   ir::Diagnostics d;
   auto bt = topology.build(d);
-  SKIP_UNTIL_THE_PICK(d);
   auto bm = manim.build(d);
   ASSERT_TRUE(bt && bm) << messages(d);
   for (const auto [node, empty_is_target] : {std::pair{topology.out, true}, std::pair{topology.back, false}}) {
@@ -1196,7 +1195,6 @@ TEST(Morph, AGlyphEndpointTakesTheAlternateItsChoiceSelects) {
   const auto m = morph(s, 0, glyph, z, iv);
   ir::Diagnostics d;
   auto built = build_staged(s, {.layout = [&](ir::PackageBuild& pb) { h.typeset(pb); }}, d);
-  SKIP_UNTIL_THE_PICK(d);
   ASSERT_TRUE(built) << messages(d);
   const auto bake = bake_of(*built, m);
   ASSERT_TRUE(bake);

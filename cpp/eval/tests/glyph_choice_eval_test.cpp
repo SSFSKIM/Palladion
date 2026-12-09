@@ -52,6 +52,14 @@ std::vector<std::uint8_t> draw_bytes(const S::Draw2D& d) {
   return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
 }
 
+/// The draws of a frame's overlay, over its steps (none: no steps, or steps without draws).
+std::size_t draw_count(const std::vector<std::uint8_t>& snap) {
+  std::size_t n = 0;
+  if (const auto* steps = root(snap).overlay() ? root(snap).overlay()->steps() : nullptr)
+    for (const S::OverlayStep* st : *steps) n += st->draws() ? st->draws()->size() : 0;
+  return n;
+}
+
 bool same_bits(const Mat4& a, const Mat4& b) {
   for (int k = 0; k < 16; ++k)
     if (std::bit_cast<std::uint64_t>(a[k]) != std::bit_cast<std::uint64_t>(b[k])) return false;
@@ -157,8 +165,9 @@ TEST(GlyphChoiceEval, TheEmptyChoiceDrawsNothingAndKeepsChoiceZerosPlacement) {
     EXPECT_EQ(hidden.nodes[reader][P::Value][0], x.world[12]);
     EXPECT_LT(shown.nodes[reader][P::Value][1], -1);  // the digit's right edge, the equation at x = -2
     EXPECT_EQ(hidden.nodes[reader][P::Value][1], 0);  // Manim's empty box
-    EXPECT_EQ(step(snapshot_of(*e, 5)).draws()->size(), 1u);
-    EXPECT_EQ(step(snapshot_of(*e, 15)).draws()->size(), 0u);
+    const auto drawn = snapshot_of(*e, 5), none = snapshot_of(*e, 15);
+    EXPECT_EQ(draw_count(drawn), 1u);
+    EXPECT_EQ(draw_count(none), 0u);
   }
 }
 
