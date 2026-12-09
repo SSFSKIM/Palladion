@@ -162,7 +162,10 @@ def test_a_clip_bound_after_the_frames_were_built_still_waits(m, tmp_path):
     doc = manifest(clip("gen/b", within=["gen/a"]), clip("gen/a"))
     (o,) = [o for o in m.materialize(doc, lock).outcomes if o.asset == "gen/a"]
     m.approve("gen/a", o.blob, "owner", lock)
-    out = {o.asset: o for o in m.materialize(doc, lock, bound_before=set()).outcomes}  # built before the approval
+    out = {o.asset: o for o in m.materialize(doc, lock, bound_before={}).outcomes}  # built before the approval
     assert out["gen/b"].outcome == "waiting" and "build again" in out["gen/b"].message
-    out = {o.asset: o for o in m.materialize(doc, lock, bound_before={"gen/a"}).outcomes}
+    other = {"gen/a": "sha256:" + "0" * 64}  # built when another take was bound
+    out = {o.asset: o for o in m.materialize(doc, lock, bound_before=other).outcomes}
+    assert out["gen/b"].outcome == "waiting"
+    out = {o.asset: o for o in m.materialize(doc, lock, bound_before={"gen/a": o.blob}).outcomes}
     assert out["gen/b"].outcome == "candidate"

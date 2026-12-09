@@ -32,7 +32,7 @@ from typing import Any, Callable, Protocol
 
 from .codes import MaterializerError
 from .conditioning import FrameSource
-from .core import Materializer, Outcome
+from .core import RETRYABLE, Materializer, Outcome, bindings
 from .engine import EXIT_OK, EXIT_UNBOUND, Build
 from .formats.drift import SpeechDrift, speech_requests
 from .formats.lockfile import LockDirectory
@@ -57,6 +57,7 @@ class RunLog:
     ok: bool = False
     package: str | None = None
     stopped: str | None = None  # why the run stopped short
+    retry: bool = False  # the resume walk left work to retry (a remote that did not take a result)
     code: str | None = None  # the diagnostic code that stopped it (SPEECH_REQUEST_DRIFT)
     ids: list[str] = field(default_factory=list)  # the ids that stopped it
     outcomes: list[Outcome] = field(default_factory=list)  # the outcomes that stopped it
@@ -78,7 +79,7 @@ class RunLog:
 
     def as_json(self) -> dict:
         return {"format": "palladion.materializer-run/0", "ok": self.ok, "package": self.package,
-                "stopped": self.stopped, "code": self.code, "ids": self.ids, "unused": self.unused, "steps": self.steps}
+                "stopped": self.stopped, "code": self.code, "retry": self.retry, "ids": self.ids, "unused": self.unused, "steps": self.steps}
 
     def lines(self) -> list[str]:
         out = []
@@ -89,7 +90,7 @@ class RunLog:
                 out.append(f"build {s['n']}: status {s['status']}, {state} manifest, speech "
                            f"{', '.join(s['speech']) or 'none'}"
                            + (f"; unbound {', '.join(s['unbound'])}" if s["unbound"] else ""))
-            elif k in ("speech", "generation"):
+            elif k in ("speech", "generation", "resume"):
                 for o in s["outcomes"]:
                     out.append(f"{k}: {o['asset']} {o['outcome']}" + (f" {o['code']}" if o.get("code") else "")
                                + (f" ({o['message']})" if o.get("message") else ""))
@@ -128,10 +129,15 @@ def run(
     walked = materializer.walk()
     if walked.walked:
         log.step("resume", outcomes=[o.as_json() for o in walked.walked])
+        log.retry = any(o.outcome in RETRYABLE for o in walked.walked)
     while True:
-        lock_before = set(LockDirectory(lock_dir).asset_ids())  # what this build's package can show
+        lock_before = bindings(lock_dir)  # what this build's package can show
         b = builder.build()
-        current = speech_requests(validate_manifest(b.manifest, materializer.capabilities)) if b.manifest else {}
+        try:
+            current = speech_requests(validate_manifest(b.manifest, materializer.capabilities)) if b.manifest else {}
+        except MaterializerError as e:  # an asset ring (CONDITIONING_CYCLE), a manifest the formats refuse
+            log.code = e.code
+            return log.stop(f"{e.code}: {e.message}", list(e.ids))
         log.step("build", n=len(log.builds) + 1, status=b.status, complete=b.complete, speech=sorted(current),
                  unbound=b.unbound, **({"output": b.output} if b.status not in (EXIT_OK, EXIT_UNBOUND) else {}))
         if b.status not in (EXIT_OK, EXIT_UNBOUND):
@@ -164,7 +170,8 @@ def run(
         if open_:
             return log.stop("speech is not bound: a later run, or a person, has to act first",
                             [o.asset for o in open_], open_)
-        bound_here.update({o.asset: o for o in rep.outcomes})
+        for o in rep.outcomes:  # the first outcome is the one that bound it (a call, or none)
+            bound_here.setdefault(o.asset, o)
         blockers = list(b.unbound)
 
     log.package = str(b.package) if b.package is not None else None

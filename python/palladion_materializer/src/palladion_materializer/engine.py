@@ -150,6 +150,8 @@ class ScriptBuilder:
         # The package this build's report names (a file left by an earlier build is not this one's).
         built = [j for j in report.get("jobs", []) if j.get("job") == "build" and j.get("ok") and j.get("package")]
         package = Path(built[-1]["package"]) if proc.returncode == EXIT_OK and built else None
+        if package is not None and not package.is_file():  # reported, then moved or removed: not a package
+            package = None
         return Build(proc.returncode, manifest, report, package, _tail(proc.stderr))
 
 

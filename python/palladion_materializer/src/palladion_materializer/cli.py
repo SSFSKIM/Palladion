@@ -331,7 +331,7 @@ def _run_locked(args: argparse.Namespace, m: Materializer, script: Path, out: Pa
     out.mkdir(parents=True, exist_ok=True)
     (out / "materialize.json").write_bytes(dump_bytes(log.as_json()))
     _out(args, log.as_json(), "\n".join(log.lines()))
-    return 0 if log.ok else 1
+    return 0 if log.ok and not log.retry else 1
 
 
 def _blob(args: argparse.Namespace, store: BlobStore, remote: Any, env: dict) -> int:

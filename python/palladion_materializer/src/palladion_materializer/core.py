@@ -181,6 +181,22 @@ def topo_order(manifest: Mapping[str, Any], shows: Mapping[str, Iterable[str]] =
     return out
 
 
+def bindings(lock_dir: str | os.PathLike[str]) -> dict[str, str]:
+    """The lock directory's asset bindings, id -> blob (an entry that does not read is left out)."""
+    lock = LockDirectory(lock_dir)
+    if not lock.header_path.is_file():
+        return {}
+    out = {}
+    for rid in lock.asset_ids():
+        try:
+            entry = lock.read_asset(rid)
+        except MaterializerError:
+            continue
+        if entry is not None:
+            out[rid] = entry["blob"]
+    return out
+
+
 def cap_for(request: Mapping[str, Any], tier: str) -> int:
     cap = request.get("attempt_cap")
     if request["kind"] == "speech":
@@ -681,17 +697,27 @@ class Materializer:
                 "others, so its input would be its own output; move the frame outside the clip's span, or break "
                 "the ring", ids=tuple(sorted(set(ring))))
 
-    def _unbound_shown(self, shows: Iterable[str], lock: LockDirectory, bound_before: set[str]) -> str | None:
-        """The first clip a request's frames show that is not bound in this checkout, or was not
-        when the frames' package was built (``bound_before``): its frame would show the plate."""
+    def _unbound_shown(self, shows: Iterable[str], lock: LockDirectory, bound_before: Mapping[str, str]) -> str | None:
+        """The first clip a request's frames show that is not bound in this checkout to the take it
+        was bound to when the frames' package was built (``bound_before``, id -> blob): otherwise
+        the frame shows the plate, or another take."""
         for b in shows:
-            if b not in bound_before:
-                return b
             try:
-                self.conditioner._bound_blob(b, lock)
+                if self.conditioner._bound_blob(b, lock) != bound_before.get(b):
+                    return b
             except (ConditioningUnavailable, MaterializerError):
                 return b
         return None
+
+    def _scope_existing(self, lock: LockDirectory) -> None:
+        """``scope`` for a command that names only a lock directory (import, prune): it exists with a
+        header (``LOCK_INVALID``), and its name is its scene's (``<scene>.lock``)."""
+        header = lock.header()
+        if lock.path.name != header["scene"] + ".lock":
+            raise MaterializerError(PROJECT_MISMATCH, f"lock.json names scene {header['scene']}, but the directory is "
+                                    f"{lock.path.name}, which is scene {lock.path.name.removesuffix('.lock')}'s",
+                                    str(lock.header_path))
+        self.scope(header["project"], header["scene"], lock.path)
 
     # --- materialize --------------------------------------------------------------
 
@@ -722,7 +748,7 @@ class Materializer:
             return replace(st, reason=str(e), inputs_unchecked=True, base=base)
 
     def _prepare(self, request: dict, lock: LockDirectory, project: str, scene: str, *, regenerate: bool, persist: bool,
-                 shows: Iterable[str] = (), bound_before: set[str] = frozenset()) -> Outcome | tuple[L.Reservation, Adapter]:
+                 shows: Iterable[str] = (), bound_before: Mapping[str, str] = {}) -> Outcome | tuple[L.Reservation, Adapter]:
         rid, kind = request["id"], request["kind"]
         st = self.status(request, lock, hydrate_missing=persist, remember=persist)
         if st.status in S_REJECTED:
@@ -799,13 +825,14 @@ class Materializer:
         ids: Iterable[str] | None = None,
         kinds: Iterable[str] | None = None,
         regenerate: bool = False,
-        bound_before: Iterable[str] | None = None,
+        bound_before: Mapping[str, str] | None = None,
     ) -> Report:
         """Make what the manifest needs. ``regenerate`` asks for a new take of each of ``ids``.
 
-        ``bound_before``: the asset ids the lock directory bound when the frame source's package
-        was built (default: those it binds as this call starts). A request whose conditioning
-        frame shows a clip bound since then waits: the package shows that clip's plate."""
+        ``bound_before``: the lock directory's bindings (asset id -> blob, ``bindings``) when the
+        frame source's package was built (default: as this call starts). A request whose
+        conditioning frame shows a clip bound, or bound to another take, since then waits: the
+        package shows that clip's plate or the other take."""
         manifest = self._validate(manifest)
         ids = set(ids) if ids is not None else None
         kinds = set(kinds) if kinds is not None else None
@@ -816,7 +843,7 @@ class Materializer:
             raise UsageError(f"not in the manifest: {', '.join(sorted(ids - known))}")
         project, scene = manifest["project"], manifest["scene"]
         self.scope(project, scene, lock_dir)
-        before = set(bound_before) if bound_before is not None else set(LockDirectory(lock_dir).asset_ids())
+        before = dict(bound_before) if bound_before is not None else bindings(lock_dir)
         shows: dict[str, list[str]] = {}
         if kinds is None or kinds & {"image", "video"}:
             shows = self.shows(manifest)
@@ -831,7 +858,7 @@ class Materializer:
         return report
 
     def _materialize_one(self, request: dict, lock: LockDirectory, project: str, scene: str, *, regenerate: bool,
-                         shows: Iterable[str] = (), bound_before: set[str] = frozenset()) -> Outcome:
+                         shows: Iterable[str] = (), bound_before: Mapping[str, str] = {}) -> Outcome:
         prepared = self._prepare(request, lock, project, scene, regenerate=regenerate, persist=True, shows=shows,
                                  bound_before=bound_before)
         if isinstance(prepared, Outcome):
@@ -876,6 +903,7 @@ class Materializer:
         exists = lock.header_path.is_file()
         shows = self.shows(manifest)
         ring = set(find_cycle(depends_on(manifest, shows)) or ())
+        bound_now = bindings(lock_dir) if exists else {}
         out = []
         for request in topo_order(manifest, {} if ring else shows):
             rid = request["id"]
@@ -889,7 +917,7 @@ class Materializer:
                 out.append(dict(item, would="refused", code=CONDITIONING_CYCLE))
                 continue
             prepared = self._prepare(request, lock, manifest["project"], manifest["scene"], regenerate=False, persist=False,
-                                     shows=shows.get(rid, ()), bound_before=set(lock.asset_ids()) if exists else set())
+                                     shows=shows.get(rid, ()), bound_before=bound_now)
             if isinstance(prepared, Outcome):
                 item["would"] = prepared.outcome
                 if prepared.code:
@@ -1147,8 +1175,7 @@ class Materializer:
         path = Path(os.path.expanduser(given))
         name = name or path.name.lower()
         lock = LockDirectory(lock_dir)
-        header = lock.header()  # LOCK_INVALID for a missing or headerless target, before anything is pushed
-        self.scope(header["project"], header["scene"], lock_dir)
+        self._scope_existing(lock)  # before anything is pushed
         blob = self.store.put_file(path)
         push(self.store, self.remote, [blob])
         entry = {
@@ -1184,8 +1211,7 @@ class Materializer:
 
     def lock_prune(self, lock_dir: str | os.PathLike[str], asset: str) -> Path:
         lock = LockDirectory(lock_dir)
-        header = lock.header()
-        self.scope(header["project"], header["scene"], lock_dir)
+        self._scope_existing(lock)
         p = lock.asset_path(asset)
         p.unlink()
         fsync_dir(p.parent)

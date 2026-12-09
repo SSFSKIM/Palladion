@@ -91,3 +91,15 @@ def test_an_existing_lock_directory_without_lock_json_is_invalid(m, tmp_path):
     with pytest.raises(MaterializerError) as e:  # an import or a prune checks its target too
         m.lock_prune(root / "riemann.lock", "narr/intro")
     assert e.value.code == LOCK_INVALID
+
+
+def test_prune_and_import_refuse_a_lock_directory_whose_header_names_another_scene(m, tmp_path):
+    root = _project(tmp_path / "proj")
+    LockDirectory.create(root / "riemann.lock", "demo", "other")
+    with pytest.raises(MaterializerError) as e:
+        m.lock_prune(root / "riemann.lock", "narr/intro")
+    assert e.value.code == PROJECT_MISMATCH
+    (root / "f.txt").write_text("x")
+    with pytest.raises(MaterializerError) as e:
+        m.import_file(root / "f.txt", root / "riemann.lock", "owner")
+    assert e.value.code == PROJECT_MISMATCH and not (root / "riemann.lock" / "imports").exists()
