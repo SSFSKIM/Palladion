@@ -83,7 +83,8 @@ std::vector<BlobEntry> list_blobs(const schema::ScenePackage& package, const std
 /// another size, another digest or unreadable is LOCK_BLOB_MISMATCH, C6's codes, each naming
 /// the blob, its role and the store. A file whose digest this process remembers (C6-D8: by
 /// device, inode, size, modification and change time, for a file both of whose times were a
-/// second older than its hash) is compared by that digest and not read.
+/// second older than its hash and whose change time is not a whole second, as on a file system
+/// that records only seconds) is compared by that digest and not read.
 bool blob_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir::Diagnostics& diagnostics);
 
 /// The blob files this process has read and hashed in the blob stage (a measure of its work,

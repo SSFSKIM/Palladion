@@ -479,26 +479,33 @@ std::atomic<std::int64_t> g_blob_clock_offset{0};
 // C6-D8's memo: the digest this process computed for a blob file, by what fstat says of the
 // file. Sound because a blob is never modified in place and is replaced only by rename: other
 // bytes at a path are another inode, or a new change time, which nothing can set back.
+struct FileTime {
+  std::int64_t sec = 0, nsec = 0;  // since the epoch, as the file system states it
+  auto operator<=>(const FileTime&) const = default;
+};
+
 struct FileKey {
   std::uint64_t dev = 0, ino = 0, size = 0;
-  std::int64_t mtime = 0, ctime = 0;  // nanoseconds since the epoch
+  FileTime mtime, ctime;
   auto operator<=>(const FileKey&) const = default;
 };
 
 FileKey key_of(const struct stat& st) {
-  const auto ns = [](const struct timespec& t) { return std::int64_t(t.tv_sec) * 1'000'000'000 + t.tv_nsec; };
+  const auto time = [](const struct timespec& t) { return FileTime{std::int64_t(t.tv_sec), std::int64_t(t.tv_nsec)}; };
 #ifdef __APPLE__
-  return {std::uint64_t(st.st_dev), std::uint64_t(st.st_ino), std::uint64_t(st.st_size), ns(st.st_mtimespec),
-          ns(st.st_ctimespec)};
+  return {std::uint64_t(st.st_dev), std::uint64_t(st.st_ino), std::uint64_t(st.st_size), time(st.st_mtimespec),
+          time(st.st_ctimespec)};
 #else
-  return {std::uint64_t(st.st_dev), std::uint64_t(st.st_ino), std::uint64_t(st.st_size), ns(st.st_mtim),
-          ns(st.st_ctim)};
+  return {std::uint64_t(st.st_dev), std::uint64_t(st.st_ino), std::uint64_t(st.st_size), time(st.st_mtim),
+          time(st.st_ctim)};
 #endif
 }
 
 // A digest is remembered only for a file whose times are both this much older than the start
 // of its hash (git's racy-clean rule: a write in the same tick of a coarse clock as the hash
-// would leave the key unchanged). The memo is emptied when it reaches its cap.
+// would leave the key unchanged), and whose change time has a non-zero nanosecond part: where
+// the file system records whole seconds, a backward clock step can repeat a change time on a
+// reused inode, so nothing there is remembered. The memo is emptied when it reaches its cap.
 constexpr std::int64_t kRacyMargin = 1'000'000'000;
 constexpr std::size_t kMemoCap = 16384;
 
@@ -533,10 +540,13 @@ std::optional<std::string> file_sha256_hex(const std::filesystem::path& path, st
       return curve::to_hex(it->second);
     }
   }
-  const std::int64_t start =
+  // The latest time a file may carry to be remembered: the margin before the hash starts.
+  const std::int64_t latest =
       std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch())
           .count() +
-      g_blob_clock_offset.load(std::memory_order_relaxed);
+      g_blob_clock_offset.load(std::memory_order_relaxed) - kRacyMargin;
+  FileTime before{latest / 1'000'000'000, latest % 1'000'000'000};
+  if (before.nsec < 0) before = {before.sec - 1, before.nsec + 1'000'000'000};
   void* map = nullptr;
   if (n != 0) {
     map = ::mmap(nullptr, n, PROT_READ, MAP_PRIVATE, fd, 0);
@@ -553,7 +563,7 @@ std::optional<std::string> file_sha256_hex(const std::filesystem::path& path, st
   struct stat after {};
   const bool unchanged = ::fstat(fd, &after) == 0 && key_of(after) == key;
   ::close(fd);
-  if (unchanged && key.mtime < start - kRacyMargin && key.ctime < start - kRacyMargin) {
+  if (unchanged && key.ctime.nsec != 0 && key.mtime < before && key.ctime < before) {
     const std::lock_guard lock(g_memo_mutex);
     if (g_memo.size() >= kMemoCap) g_memo.clear();
     g_memo.emplace(key, digest);

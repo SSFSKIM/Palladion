@@ -13,6 +13,8 @@
 #include <set>
 #include <span>
 #include <string_view>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "palladion/curve/shape_key.h"
@@ -418,19 +420,30 @@ TEST(BlobStage, ACorruptBlobOfTheRightSizeStopsTheBuild) {
   EXPECT_TRUE(jobs::build_package(p.wire(), ok, {.threads = 0, .blob_root = s.root})) << et::messages(ok);
 }
 
-// C6-D8's memo of blob digests. The tests move the memo's clock an hour on instead of waiting
-// for the files they write to be a second old.
+// C6-D8's memo of blob digests. The tests move the memo's clock on (an hour, unless they say)
+// instead of waiting for the files they write to be a second old.
 struct OldFiles {
-  OldFiles() { jobs::detail::set_blob_clock_offset(std::chrono::hours(1)); }
+  explicit OldFiles(std::chrono::nanoseconds by = std::chrono::hours(1)) { jobs::detail::set_blob_clock_offset(by); }
   ~OldFiles() { jobs::detail::set_blob_clock_offset({}); }
 };
 
-et::Package with_narration() {
+// A package naming one blob of the narration's size, under the narration's id or `digest`.
+et::Package with_narration(const Digest& digest = digest_of(kNarration)) {
   et::Package p;
   p.path(0, et::unit_square());
   p.t().root = p.seq({p.frames(1)});
-  name_blob(p, digest_of(kNarration), kNarration.size(), "narration");
+  name_blob(p, digest, kNarration.size(), "narration");
   return p;
+}
+
+timespec mtime_of(const std::filesystem::path& path) {
+  struct stat st {};
+  EXPECT_EQ(::stat(path.c_str(), &st), 0);
+#ifdef __APPLE__
+  return st.st_mtimespec;
+#else
+  return st.st_mtim;
+#endif
 }
 
 // Builds `p` against the store; `hashed` is the blob files the build read.
@@ -454,8 +467,11 @@ TEST(BlobMemo, AnUnchangedOldBlobIsHashedOnce) {
   }
 }
 
-// A blob used within a second of being written is not remembered (git's racy-clean rule).
+// A blob used within a second of being written is not remembered (git's racy-clean rule). The
+// clock is half a second on, so a margin of zero would remember the file; a pause of more than
+// half a second between the write and the hash would make the file truly old and fail this.
 TEST(BlobMemo, AYoungBlobIsHashedOnEveryBuild) {
+  OldFiles half(std::chrono::milliseconds(500));
   Store s;
   s.put(digest_of(kNarration), kNarration);
   et::Package p = with_narration();
@@ -467,8 +483,9 @@ TEST(BlobMemo, AYoungBlobIsHashedOnEveryBuild) {
   }
 }
 
-// Other bytes of the same size at the path, by rename (another inode) or written in place (a
-// new modification and change time), are hashed again and refused.
+// Other bytes of the same size at the path, by rename (another inode), written in place (a new
+// modification and change time), or written in place with the modification time set back (the
+// change time the only sign), are hashed again and refused.
 TEST(BlobMemo, ABlobReplacedOrModifiedIsHashedAgainAndRefused) {
   OldFiles old;
   Store s;
@@ -484,6 +501,18 @@ TEST(BlobMemo, ABlobReplacedOrModifiedIsHashedAgainAndRefused) {
         std::fstream f(path, std::ios::binary | std::ios::in | std::ios::out);
         f.seekp(1);
         f << 'O';
+      },
+      [&] {
+        const timespec was = mtime_of(path);
+        {
+          std::fstream f(path, std::ios::binary | std::ios::in | std::ios::out);
+          f.seekp(1);
+          f << 'O';
+        }
+        const timespec times[2] = {{0, UTIME_OMIT}, was};
+        ASSERT_EQ(::utimensat(AT_FDCWD, path.c_str(), times, 0), 0);
+        const timespec now = mtime_of(path);
+        ASSERT_TRUE(now.tv_sec == was.tv_sec && now.tv_nsec == was.tv_nsec);
       },
   };
   for (const auto& change : changes) {
@@ -525,6 +554,30 @@ TEST(BlobMemo, ARememberedCorruptBlobIsRefusedWithoutBeingRead) {
   std::uint64_t hashed = 0;
   EXPECT_TRUE(build_counting(p, s, d, hashed)) << et::messages(d);
   EXPECT_EQ(hashed, 1u);
+}
+
+// The remembered digest is compared with the id a package asks for, not taken as a verdict:
+// one file under two ids (a hard link, made before it is remembered) is refused under the id
+// that is not its digest, naming its digest, without being read again.
+TEST(BlobMemo, ARememberedDigestIsComparedWithTheIdAsked) {
+  OldFiles old;
+  Store s;
+  s.put(digest_of(kNarration), kNarration);
+  const std::string narration_hex = palladion::curve::to_hex(digest_of(kNarration));
+  const auto alias = jobs::blob_path(s.root, "sha256:" + palladion::curve::to_hex(digest_of(kOther)));
+  std::filesystem::create_directories(alias.parent_path());
+  std::filesystem::create_hard_link(jobs::blob_path(s.root, "sha256:" + narration_hex), alias);
+  et::Package p = with_narration();
+  ir::Diagnostics d;
+  std::uint64_t hashed = 0;
+  EXPECT_TRUE(build_counting(p, s, d, hashed)) << et::messages(d);
+  EXPECT_EQ(hashed, 1u);
+  et::Package q = with_narration(digest_of(kOther));
+  ir::Diagnostics dq;
+  EXPECT_FALSE(build_counting(q, s, dq, hashed));
+  EXPECT_EQ(hashed, 0u);
+  EXPECT_TRUE(dq.contains("LOCK_BLOB_MISMATCH")) << et::messages(dq);
+  EXPECT_NE(et::messages(dq).find("hashes to sha256:" + narration_hex), std::string::npos) << et::messages(dq);
 }
 
 }  // namespace
