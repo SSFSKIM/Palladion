@@ -12,17 +12,20 @@ on the result (`examples/tools/picks.py`), their outcome kept as picks.json.
 
 Each scene's `--out/<dir>` is this job's alone and replaced whole by every run: a directory
 holding files without the marker an earlier run wrote is refused before anything runs, and
-nothing is deleted. So is an `--out` that is examples/, lies inside it or contains it, since the
+nothing is deleted; so is a SUPPORTED entry that is not one directory directly under examples/,
+or two entries naming one directory. So is an `--out` that is examples/, lies inside it or contains it, since the
 results would land on the checked-in files. Nothing is published until every scene has run:
 the selected files are measured in scratch, and only when they fit under ARTIFACT_CAP beside
 what `--out` already holds are they copied out; otherwise each scene's directory gets a short
-summary of what was left unpublished and the job fails, so the artifacts cannot grow back
+summary of what was left unpublished (printed to the log instead where even that would not
+fit) and the job fails, so the artifacts cannot grow back
 unnoticed. A scratch directory is removed once the whole job, size cap included, has passed; on
 a failure it is kept, its path printed before the scene runs.
 """
 
 import argparse
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -74,7 +77,19 @@ def artifact_bytes(out: Path) -> int:
 
 
 def overlaps(out: Path, examples: Path) -> bool:
-    return out == examples or examples in out.parents or out in examples.parents
+    """Whether `out` is `examples`, lies inside it or contains it, by filesystem identity (a path
+    that differs only in case names the same directory on a case-insensitive filesystem)."""
+    first = out
+    while not first.exists() and first != first.parent:
+        first = first.parent
+    if any(os.path.samefile(d, examples) for d in (first, *first.parents)):
+        return True  # out is examples or lies inside it
+    return out.exists() and any(os.path.samefile(out, d) for d in (examples, *examples.parents))
+
+
+def bad_name(name: str) -> bool:
+    """Whether a SUPPORTED entry fails to name one direct child of examples/."""
+    return name in ("", ".", "..") or "/" in name or "\\" in name or Path(name).is_absolute()
 
 
 def main() -> int:
@@ -90,7 +105,13 @@ def main() -> int:
         return 2
     listed = scenes(ROOT / "examples/SUPPORTED")
     names = [name for name, _ in listed]
-    twice = sorted({n for n in names if names.count(n) > 1})
+    bad = [n for n in names if bad_name(n)]
+    if bad:
+        print(f"examples: examples/SUPPORTED names {', '.join(map(repr, bad))}: each entry is one directory "
+              "directly under examples/, with no '/', '..' or absolute path", flush=True)
+        return 2
+    folded = [n.casefold() for n in names]  # one directory on a case-insensitive filesystem
+    twice = sorted({n for n in names if folded.count(n.casefold()) > 1})
     if twice:
         print(f"examples: listed twice in examples/SUPPORTED: {', '.join(twice)}; each scene has one artifact "
               "directory", flush=True)
@@ -128,15 +149,22 @@ def main() -> int:
     picked = {name: selected(run) for name, run in runs.items()}
     size = (artifact_bytes(out_root) if out_root.exists() else 0) + sum(f.stat().st_size for files in picked.values() for f in files)
     fits = size <= ARTIFACT_CAP
+    summaries = {name: json.dumps({"reason": f"the job's artifacts ({size} bytes) exceed the cap ({ARTIFACT_CAP} bytes)",
+                                   "files": {f.name: f.stat().st_size for f in files}}, indent=2) + "\n"
+                 for name, files in picked.items()}
+    # Where even the summaries would not fit, they go to the job's log instead.
+    held = artifact_bytes(out_root) if out_root.exists() else 0
+    summaries_fit = held + sum(len(t.encode()) for t in summaries.values()) <= ARTIFACT_CAP
     for name, files in picked.items():
         dest = out_root / name
         if fits:
             for f in files:
                 shutil.copy(f, dest / f.name)
+        elif summaries_fit:
+            (dest / "unpublished.json").write_text(summaries[name])
         else:
-            (dest / "unpublished.json").write_text(json.dumps(
-                {"reason": f"the job's artifacts ({size} bytes) exceed the cap ({ARTIFACT_CAP} bytes)",
-                 "files": {f.name: f.stat().st_size for f in files}}, indent=2) + "\n")
+            print(f"examples: {name}: unpublished (no room for its summary under --out):\n{summaries[name]}",
+                  end="", flush=True)
     print(f"examples: {len(listed) - len(failed)} of {len(listed)} scenes passed; "
           f"{size / 2**20:.1f} MiB of artifacts (cap {ARTIFACT_CAP // 2**20} MiB)"
           f"{'' if fits else ', none published'}", flush=True)

@@ -133,3 +133,49 @@ def test_a_scene_with_picks_has_them_checked_and_their_outcome_kept(tmp_path):
     assert (out / "one" / "picks.json").read_text() == '{"checked": true}'
     p = run(script, tmp_path / "out2", tmp_path, PLD_PICKS_EXIT="1")
     assert p.returncode == 1 and "FAILED one" in p.stdout, p.stdout
+
+
+@pytest.mark.parametrize("entry", ["../old", "one/../../old", "/abs", "one/sub", ".."])
+def test_a_malformed_listing_is_refused_before_any_artifact_is_touched(tmp_path, entry):
+    script = layout(tmp_path, "one\n")
+    out = tmp_path / "out"
+    assert run(script, out, tmp_path).returncode == 0
+    before = sorted(f.name for f in (out / "one").iterdir())
+    old = tmp_path / "old"  # what `--out/../old` names, made to look like the job's own
+    old.mkdir()
+    (old / MARKER).write_text("")
+    (old / "keep").write_text("mine")
+    (tmp_path / "examples" / "SUPPORTED").write_text(f"one\n{entry}\n")
+    p = run(script, out, tmp_path)
+    assert p.returncode == 2 and "directly under examples/" in p.stdout, p.stdout
+    assert sorted(f.name for f in (out / "one").iterdir()) == before
+    assert (old / "keep").read_text() == "mine"
+
+
+def test_two_entries_naming_one_directory_are_refused(tmp_path):
+    script = layout(tmp_path, "one\nONE --size 64x36\n")
+    p = run(script, tmp_path / "out", tmp_path)
+    assert p.returncode == 2 and "listed twice" in p.stdout, p.stdout
+    assert not (tmp_path / "out").exists()
+
+
+def test_an_out_inside_examples_by_another_case_is_refused(tmp_path):
+    script = layout(tmp_path, "one\n")
+    if not (tmp_path / "EXAMPLES").exists():
+        pytest.skip("a case-sensitive filesystem: EXAMPLES is another directory")
+    p = run(script, tmp_path / "EXAMPLES" / "new", tmp_path)
+    assert p.returncode == 2 and "overlaps" in p.stdout, p.stdout
+    assert not (tmp_path / "examples" / "new").exists()
+    assert not list((tmp_path / "scratch").iterdir()), "a scene ran"
+
+
+def test_a_summary_that_would_not_fit_goes_to_the_log(tmp_path):
+    script = layout(tmp_path, "one\n")
+    out = tmp_path / "out"
+    (out / "other").mkdir(parents=True)
+    (out / "other" / "big").write_bytes(b"\0" * (64 * 2**20 - 200))
+    p = run(script, out, tmp_path, PLD_PLDN_BYTES=str(4096))
+    assert p.returncode == 1 and "exceed the cap" in p.stdout, p.stdout
+    assert not (out / "one" / "unpublished.json").exists()
+    assert "one: unpublished" in p.stdout and '"scene.pldn": 4096' in p.stdout, p.stdout
+    assert size(out) <= 64 * 2**20
