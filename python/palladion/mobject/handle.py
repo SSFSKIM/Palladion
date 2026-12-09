@@ -436,6 +436,13 @@ class Mobject(Placement, StyleMixin):
             self._held_handles = {id(n): (n, h) for n, h in state["_held_handles"].values()}
 
     # -- copy ----------------------------------------------------------------------------
+    def _copy_companions(self) -> list:
+        """Handles outside its family that a copy of it copies with it through its
+        attributes (a glyph's typeset, V6). A copy places them where they are drawn, as it
+        places the family, so the copy sits where the original is: a subclass whose
+        attributes reach such a handle names it here."""
+        return []
+
     def _copied(self) -> None:
         """Called on a copy once its attributes are copied (not on an unpickled handle,
         which is the same object): a subclass resets what a copy must not keep, as a node's

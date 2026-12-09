@@ -440,3 +440,43 @@ def test_a_python_read_during_the_compile_reads_the_authored_base_of_a_clipped_n
     s.timeline = Sequential(surface.animate.set_fill(RED, opacity=0.2), r)
     s.to_wire()
     assert r.got == before  # the material's colour and opacity, as authored
+
+
+_COPIES = {
+    "a part's copy": lambda eq: (eq[0], eq[0].copy()),
+    "a glyph's copy": lambda eq: (eq[0][0], eq[0][0].copy()),
+    "a group's copy of a glyph": lambda eq: (eq[0][0], VGroup(eq[0][0]).copy()),
+    "copy.deepcopy of a glyph": lambda eq: (eq[0][0], __import__("copy").deepcopy(eq[0][0])),
+    "a pickled glyph": lambda eq: (eq[0][0], __import__("pickle").loads(__import__("pickle").dumps(eq[0][0]))),
+}
+
+
+@pytest.mark.parametrize("how", list(_COPIES))
+def test_a_copy_places_the_companions_it_copies_through_its_attributes(how, monkeypatch) -> None:
+    """A glyph or selection reaches its typeset through an attribute (`_equation`), not
+    its family, so a copy of it copies the typeset too: `_copy_companions` names it, and
+    the copy bakes the owners above it (here an InWorld two units over) as it bakes the
+    family's, so the copy sits where the original is drawn."""
+    from palladion.mobject.typeset import using_measure_provider
+    from palladion.tex import MathTex
+    from palladion.tex.parts import TexGlyph, TexSelection
+    from palladion.tex.tests.conftest import FakeStructures
+
+    # V6's glyph classes name their typeset; this tree's tex classes, for the test.
+    for cls in (TexGlyph, TexSelection):
+        monkeypatch.setattr(cls, "_copy_companions", lambda self: [self._equation], raising=False)
+    with using_measure_provider(FakeStructures()):
+        eq = MathTex("abc")
+        InWorld(eq).shift(2 * RIGHT)
+        eq.shift(RIGHT)
+        original, copied = _COPIES[how](eq)
+        assert copied is not original or how == "a pickled glyph"
+        assert np.allclose(copied.get_center(), original.get_center()), how
+        glyph = copied[0] if isinstance(copied, VGroup) else copied
+        if how != "a pickled glyph":
+            assert glyph._equation is not eq
+            assert np.allclose(glyph._equation.get_center(), eq.get_center())  # one typeset copy, placed
+
+
+def test_a_handle_copies_no_companions_by_default() -> None:
+    assert tri()._copy_companions() == [] and InWorld(tri())._copy_companions() == []

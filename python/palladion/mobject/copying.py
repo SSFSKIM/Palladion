@@ -105,9 +105,7 @@ def _copy_top_nodes(handle, memo: dict) -> None:
     """Copies, before any handle, the largest subtrees the family's nodes form (an owner's
     node with its members'), so a member reached as a handle of its own, before or after
     its owner, finds its node inside the owner's copy rather than a second, detached one."""
-    from .membership import reachable
-
-    nodes = [h.node for h in reachable([handle]) if getattr(h, "node", None) is not None]
+    nodes = [h.node for h in _handles(handle) if getattr(h, "node", None) is not None]
     ids = {id(n) for n in nodes}
     for n in nodes:
         a = n.parent
@@ -150,9 +148,22 @@ def copy_placed(handle, memo: dict | None = None):
 
 
 def _handles(handle) -> list:
+    """The handles a copy of `handle` copies: its family's, then each one's companions
+    (`Mobject._copy_companions`, copied through its attributes) with their families, and
+    theirs in turn, each once. A companion's owners are not copied, so it is baked as a
+    member of the family is."""
     from .membership import reachable
 
-    return reachable([handle])
+    out = reachable([handle])
+    seen = {id(h) for h in out}
+    i = 0
+    while i < len(out):
+        for c in out[i]._copy_companions():
+            new = [h for h in reachable([c]) if id(h) not in seen]
+            seen.update(id(h) for h in new)
+            out.extend(new)
+        i += 1
+    return out
 
 
 def _bake(orig, memo: dict, A: np.ndarray, b, held) -> None:
