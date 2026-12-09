@@ -195,5 +195,5 @@ requirements and never relaxes a plan.
 - No session approves a fork's workflow run. A fork controls its own copy of the
   workflow, and an approval gives it the hosted runners' compute.
 - Nothing the gate posts, and nothing a workflow prints or uploads, carries a machine's
-  hostname or address (beyond the aliases `mini` and `palladion-l4`), a token, an account
+  hostname or address (beyond the aliases `mini`, `palladion-l4` and `l40s`), a token, an account
   identifier or the environment.
