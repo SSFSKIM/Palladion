@@ -551,7 +551,8 @@ public:
     // was released by its signal before any can have timed out, so no later submission is needed for the check; past
     // that, readTimestamps reports the entries kTimestampNotYet until those submissions have completed. The 2 s is
     // about half the shortest release measured (3.9 s, the mini), and the on-demand rhi-gpu-hang job checks that a
-    // queued wait still holds at 3 s; that premise is measured on the mini only (an Apple M2 Pro, macOS 27.0). A timestamp whose check needs a GPU time Metal did not report is refused.
+    // queued wait still holds at 3 s; that premise is measured on the mini only (an Apple M2 Pro, macOS 27.0). A
+    // timestamp whose check needs a GPU time Metal did not report is refused.
     // Measured cost:
     //   whole frame, a pair around each frame (pld-frame-measure --pipelined N --frame-pair, against the same with
     //     --no-timestamps: both arms make the same two submissions around each frame and wait for the second in the
