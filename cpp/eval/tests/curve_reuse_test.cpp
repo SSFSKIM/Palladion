@@ -472,11 +472,13 @@ TEST(CurveReuse, ConstantAndVaryingCurvesFromSeveralThreadsAtOnce) {
 // SceneEvaluator::snapshot calls (evaluation and the snapshot's bytes), with the
 // slot off (set_curve_reuse(false): sampled at every instant, as before it) and on,
 // the two alternating within each of PLD_REUSE_REPEATS repeats (default 5), one
-// evaluator per mode for the whole run. Each mode's row is the median per-frame time
-// over every timed call. Every timed frame's bytes are checked, outside the timed
-// region, against a fresh evaluator's with the slot off. Run it in a release build:
-//   PALLADION_SELF_CHECK=0 PLD_REUSE_FRAMES=240 PLD_REUSE_STEPS=8 PLD_REUSE_REPEATS=7 pld_eval_scene_test
-//     --gtest_also_run_disabled_tests --gtest_filter=CurveReuseCost.*
+// evaluator per mode for the whole run, each warmed in its own mode by an untimed
+// snapshot of the held frame before the timed ones. Each mode's row is the median
+// per-frame time over every timed call. Every timed frame's bytes are checked,
+// outside the timed region, against a fresh evaluator's with the slot off. Run it
+// in a release build:
+//   PALLADION_SELF_CHECK=0 PLD_REUSE_FRAMES=240 PLD_REUSE_STEPS=8 PLD_REUSE_REPEATS=7 \
+//     pld_eval_scene_test --gtest_also_run_disabled_tests --gtest_filter=CurveReuseCost.*
 TEST(CurveReuseCost, DISABLED_PlotAtRest) {
   using Clock = std::chrono::steady_clock;
   auto env = [](const char* name, int fallback) {
@@ -520,6 +522,14 @@ TEST(CurveReuseCost, DISABLED_PlotAtRest) {
     }
     std::optional<SceneEvaluator> e[2] = {evaluator(*built), evaluator(*built)};  // off, on
     ASSERT_TRUE(e[0] && e[1]);
+    {
+      ir::Diagnostics d;
+      for (int on : {0, 1}) {
+        std::optional<ReuseOff> off;
+        if (!on) off.emplace();
+        ASSERT_TRUE(e[on]->snapshot(first - 1, steps, d)) << messages(d);
+      }
+    }
     std::vector<double> ms[2];
     for (int rep = 0; rep < repeats; ++rep)
       for (int i = 0; i < 2; ++i) {  // off then on, on then off: alternating which runs first
@@ -540,11 +550,13 @@ TEST(CurveReuseCost, DISABLED_PlotAtRest) {
     for (int on : {0, 1}) {
       std::vector<double> v = ms[on];
       std::sort(v.begin(), v.end());
+      const std::size_t mid = v.size() / 2;
+      const double median = v.size() % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;
       std::printf(
           "curve reuse cost: sin(%gt) reuse %s | %d held frames x %d repeats, %u steps, %zu points, self-check %s | "
           "per frame (median of %zu) %.4f ms\n",
           k, on ? "on " : "off", frames, repeats, steps, points, ir::self_check() ? "on" : "off", v.size(),
-          v[v.size() / 2]);
+          median);
     }
   }
 }
