@@ -1068,69 +1068,7 @@ namespace {
 
 // The branch review's fix wave 1.
 
-// A fractional flex factor beside a gap can be laid out wrongly by the pinned library (taffy
-// 0.16.1 takes the line's gaps from the free space a second time when the unfrozen factors sum
-// below 1, and items freeze during the solve), so any grow or shrink strictly between 0 and 1 on
-// an item of a flex container with a gap and two or more items in the flow is refused, naming the
-// container as a limit of the layout library.
-std::string flex_limit(double gap, std::vector<double> grow, std::vector<double> shrink, double width, bool wrap,
-                       std::uint32_t& row) {
-  et::Package p;
-  row = jt::flex(p, 0, et::constant({gap}), S::FlexAlign::Start);
-  flex_of(p, row).width = et::constant({width});
-  flex_of(p, row).wrap = wrap;
-  for (std::size_t i = 0; i < grow.size(); ++i) {
-    const std::uint32_t a = p.path(row, rect(2, 2));
-    if (grow[i] != 0) item(p, a).grow = grow[i];
-    if (shrink[i] != 0) item(p, a).shrink = shrink[i];
-  }
-  p.t().root = p.seq({p.frames(1)});
-  ir::Diagnostics d;
-  const std::uint64_t trees = jobs::layout_trees();
-  if (jt::build(p, d)) return "";
-  EXPECT_EQ(jobs::layout_trees(), trees) << "refused before the request";
-  return et::messages(d);
-}
-
-TEST(LayoutMembers, AFractionalFactorBesideAGapIsRefused) {
-  std::uint32_t row = 0;
-  // grow 0.5 on one of two 2-wide items in a row 10 wide with a gap of 2 (CSS gives it 4, the
-  // library 2).
-  std::string m = flex_limit(2, {0.5, 0}, {0, 0}, 10, false, row);
-  EXPECT_NE(m.find("LAYOUT_UNSUPPORTED: Flex (node " + std::to_string(row) + ")"), std::string::npos) << m;
-  EXPECT_NE(m.find("layout library"), std::string::npos) << m;
-  EXPECT_NE(m.find("whole factors (0, or 1 and above)"), std::string::npos) << m;
-  // Two halves sum to 1 and never freeze, so the library lays them out rightly; the guard refuses
-  // them all the same (it is wider than the fault, for the one landing it lives).
-  EXPECT_NE(flex_limit(2, {0.5, 0.5}, {0, 0}, 10, false, row), "");
-  // Shrink, and wrap, alike.
-  EXPECT_NE(flex_limit(1, {0, 0}, {0.5, 0}, 3, false, row), "");
-  EXPECT_NE(flex_limit(1, {0.5, 0.6}, {0, 0}, 10, true, row), "");
-}
-
-// The reviewer's freezing case: in a row 12 wide with a gap of 2, a nested grid (one fixed 4-wide
-// track and an item in its flow) with basis 0 and shrink 0.5 beside a 10-wide path with shrink 0.5.
-// The grid freezes at its min-content width, the unfrozen sum falls to 0.5, and CSS shrinks the
-// path to 8 where the library gives 6. The factors total 1, which a guard by sums let through.
-TEST(LayoutMembers, AFractionalFactorThatFreezesIsRefused) {
-  et::Package p;
-  const std::uint32_t row = jt::flex(p, 0, et::constant({2}), S::FlexAlign::Start);
-  flex_of(p, row).width = et::constant({12});
-  const std::uint32_t g = jt::grid(p, row, 0, 0, et::constant({0}), et::constant({0}));
-  track(grid_of(p, g).column_tracks, S::TrackSizing::Fixed, 4);
-  p.path(g, rect(1, 1));
-  item(p, g).basis = et::constant({0});
-  item(p, g).shrink = 0.5;
-  const std::uint32_t path = p.path(row, rect(10, 1));
-  item(p, path).shrink = 0.5;
-  p.t().root = p.seq({p.frames(1)});
-  ir::Diagnostics d;
-  EXPECT_FALSE(jt::build(p, d));
-  EXPECT_NE(et::messages(d).find("LAYOUT_UNSUPPORTED: Flex (node " + std::to_string(row) + ")"), std::string::npos)
-      << et::messages(d);
-}
-
-// What the guard leaves alone is laid out as CSS has it:
+// Flex factors beside a gap, and without one, laid out as CSS has them:
 // - whole factors with a gap: grow 1 and 2 on two 2-wide items, row 10 wide, gap 2: the free 4
 //   goes 4/3 and 8/3, so [-5, -5/3] and [1/3, 5];
 // - a fractional factor with gap 0: grow 0.5 alone, the free 6 times 0.5 is 3: [-5, 0], [0, 2];
@@ -1195,12 +1133,12 @@ TEST(LayoutMembers, AFactorsTextRoundTripsInSinglePrecision) {
 namespace {
 
 // What an empty nested container (no item in its flow) does with a stated size and padding: the
-// library lays a childless node out as a leaf with its style, which takes its width, height and
-// padding (taffy's border-box sizing: a stated width and height are the border box, padding
-// inside them). As an item of a row aligned to the start, beside a 1 by 1 square, it takes a w by
-// h box and the square sits after it. Size and padding (3 by 2, padding 0.5): 3 by 2. Size only:
-// 3 by 2. Padding only (0.5): 1 by 1. Neither: 0 by 0. A flex container is emptied by taking its
-// one item out of the flow, a grid has no item at all. Pinned as the library lays it out today.
+// library lays it out by its own algorithm (flex or grid) with no items, which takes its width,
+// height and padding (taffy's border-box sizing: a stated width and height are the border box,
+// padding inside them). As an item of a row aligned to the start, beside a 1 by 1 square, it
+// takes a w by h box and the square sits after it. Size and padding (3 by 2, padding 0.5): 3 by
+// 2. Size only: 3 by 2. Padding only (0.5): 1 by 1. Neither: 0 by 0. A flex container is emptied
+// by taking its one item out of the flow, a grid has no item at all.
 TEST(LayoutMembers, AnEmptyNestedContainerTakesItsSizeAndPadding) {
   struct Case {
     bool size, padding;
@@ -1233,80 +1171,6 @@ TEST(LayoutMembers, AnEmptyNestedContainerTakesItsSizeAndPadding) {
       expect_box(*l, empty, {-width / 2, height / 2 - k.h, -width / 2 + k.w, height / 2});
       expect_box(*l, sq, {-width / 2 + k.w, height / 2 - 1, width / 2, height / 2});
     }
-}
-
-}  // namespace
-
-namespace {
-
-// A nested grid with no item in its flow that states column or row tracks is refused as a limit of
-// the layout library, which sizes a childless node as a leaf and so reserves no room for its
-// tracks: no item at all, or every item out of the flow; column tracks or row tracks. A root grid
-// (no box of its own), a count of columns (auto tracks, zero when empty) and areas alone (auto
-// tracks too) are no refusal.
-TEST(LayoutMembers, AnEmptyNestedGridWithTracksIsRefused) {
-  enum class Kind { NoItem, OutOfFlow, RowTracks, Root, Count, Areas };
-  for (const Kind kind : {Kind::NoItem, Kind::OutOfFlow, Kind::RowTracks, Kind::Root, Kind::Count, Kind::Areas}) {
-    et::Package p;
-    const bool root = kind == Kind::Root;
-    const std::uint32_t row = root ? 0 : jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start);
-    const std::uint32_t g = jt::grid(p, row, kind == Kind::Count ? 2 : 0, 0, et::constant({0.5}), et::constant({0}));
-    S::GridContainerT& gc = grid_of(p, g);
-    if (kind == Kind::RowTracks)
-      track(gc.row_tracks, S::TrackSizing::Fixed, 2);
-    else if (kind == Kind::Areas)
-      gc.areas = {"a b"};
-    else if (kind != Kind::Count)
-      track(gc.column_tracks, S::TrackSizing::Fixed, 2), track(gc.column_tracks, S::TrackSizing::Fixed, 3);
-    if (kind == Kind::OutOfFlow) item(p, p.path(g, rect(1, 1))).in_flow = false;
-    if (!root) p.path(row, rect(1, 1));
-    p.t().root = p.seq({p.frames(1)});
-    ir::Diagnostics d;
-    const bool refused = kind == Kind::NoItem || kind == Kind::OutOfFlow || kind == Kind::RowTracks;
-    SCOPED_TRACE(int(kind));
-    EXPECT_EQ(!jt::build(p, d), refused) << et::messages(d);
-    if (refused) {
-      const std::string m = et::messages(d);
-      EXPECT_NE(m.find("LAYOUT_UNSUPPORTED: Grid (node " + std::to_string(g) + ")"), std::string::npos) << m;
-      EXPECT_NE(m.find("layout library"), std::string::npos) << m;
-      EXPECT_NE(m.find(kind == Kind::RowTracks ? "state the grid's height" : "state the grid's width"),
-                std::string::npos)
-          << m;
-    }
-  }
-}
-
-// Per axis: where an empty nested grid states the size of each axis it states tracks on, the
-// library's leaf layout takes that size and its box is right, so it builds. Both sizes with
-// tracks on both axes: its 3 by 2 box, beside a 1 by 1 square in a row aligned to the start (4
-// wide, 2 tall: [-2, 1] x [-1, 1]). Column tracks with a width and no row tracks: built. Column
-// tracks without a width: refused, naming the width; adding the width clears it.
-TEST(LayoutMembers, AnEmptyNestedGridThatStatesItsSizeIsLaidOut) {
-  enum class Kind { Both, ColumnsWithWidth, ColumnsWithoutWidth };
-  for (const Kind kind : {Kind::Both, Kind::ColumnsWithWidth, Kind::ColumnsWithoutWidth}) {
-    et::Package p;
-    const std::uint32_t row = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start);
-    const std::uint32_t g = jt::grid(p, row, 0, 0, et::constant({0}), et::constant({0}));
-    S::GridContainerT& gc = grid_of(p, g);
-    track(gc.column_tracks, S::TrackSizing::Fixed, 2);
-    if (kind != Kind::ColumnsWithoutWidth) gc.width = et::constant({3});
-    if (kind == Kind::Both) {
-      track(gc.row_tracks, S::TrackSizing::Fixed, 5);
-      gc.height = et::constant({2});
-    }
-    p.path(row, rect(1, 1));
-    p.t().root = p.seq({p.frames(1)});
-    ir::Diagnostics d;
-    auto l = jt::build(p, d);
-    SCOPED_TRACE(int(kind));
-    if (kind == Kind::ColumnsWithoutWidth) {
-      EXPECT_FALSE(l);
-      EXPECT_NE(et::messages(d).find("state the grid's width"), std::string::npos) << et::messages(d);
-      continue;
-    }
-    ASSERT_TRUE(l) << et::messages(d);
-    if (kind == Kind::Both) expect_box(*l, g, {-2, -1, 1, 1});
-  }
 }
 
 }  // namespace
