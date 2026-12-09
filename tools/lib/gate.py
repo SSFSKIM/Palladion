@@ -306,6 +306,17 @@ def entries_for(cfg: Config, job: str, host: str, groups) -> list[Entry]:
     return [e for e in cfg.jobs[job] if host in e.hosts and (groups is None or set(groups) & set(e.groups))]
 
 
+def left_out(cfg: Config, names: list[str], hosts: list[str]) -> list[Entry]:
+    """The entries asked for (every entry of a named job, a named group's entries of its
+    members) that run on none of `hosts`: what the host filter left out of the run."""
+    out: list[Entry] = []
+    for n in names:
+        asked = [e for j in cfg.groups[n] for e in cfg.jobs[j] if n in e.groups] if n in cfg.groups \
+            else cfg.jobs.get(n, [])
+        out += [e for e in asked if not set(e.hosts) & set(hosts) and e not in out]
+    return out
+
+
 def selection_key(groups) -> str:
     return "all" if groups is None else ",".join(sorted(groups))
 
@@ -326,6 +337,9 @@ def plan(cfg: Config, names: list[str], hosts: list[str]) -> dict[tuple[str, str
                     if h in hosts and entries_for(cfg, j, h, frozenset([n])):
                         select(j, h, frozenset([n]))
         elif n in cfg.jobs:
+            if not any(h in hosts for h in cfg.job_hosts(n)):  # asked for by name, so never dropped in silence
+                raise GateError(f"{n} has no entry on {', '.join(hosts)}: its entries run on "
+                                f"{', '.join(cfg.job_hosts(n))} (name one of those with --host, or drop {n})")
             for h in cfg.job_hosts(n):
                 if h in hosts:
                     select(n, h, None)
@@ -1520,6 +1534,11 @@ def cmd_run(a) -> int:
             raise GateError(f"unknown host {h!r}; hosts: {', '.join(cfg.hosts)}")
     here = a.as_.split(",") if a.as_ else local_hosts(cfg)
     nodes = plan(cfg, a.names, hosts)
+    dropped = left_out(cfg, a.names, hosts)
+    left_says = "; ".join(f"{e.name} from {e.source} on {', '.join(e.hosts)}" for e in dropped)
+    if dropped:
+        print(f"gate: --host leaves out {len(dropped)} entr{'y' if len(dropped) == 1 else 'ies'} asked for: {left_says}",
+              flush=True)
     if a.skip_consumers:
         consumers = {k for k, n in nodes.items() if n.inputs}
         changed = True
@@ -1842,6 +1861,7 @@ def cmd_run(a) -> int:
     lost = {m.name: m.lost for m in machines.values() if m.lost}
     summary = {"run_id": run_id, "commit": head, "dirty": dirty, "requested": a.names, "hosts": hosts, "as": here,
                "picks": picks, "lost": lost,
+               "left_out": [{"job": e.name, "entry": e.source, "hosts": e.hosts} for e in dropped],
                "nodes": [{"job": n.job, "host": n.host, "machine": n.machine, "status": n.status, "reason": n.reason,
                           "seconds": round(n.seconds, 1),
                           "run_s": None if n.run_s is None else round(n.run_s, 1),
@@ -1856,7 +1876,8 @@ def cmd_run(a) -> int:
     lost_says = "; ".join(f"{m}: {why}" for m, why in lost.items())
     print(f"gate: {len(passed)} passed, {len(failed)} failed, {len(skipped)} skipped"
           f"{f', {len(unfetched)} unfetched' if unfetched else ''}"
-          f"{f', {len(gone)} lost ({lost_says}; run again)' if gone else ''}; logs in {run_dir}", flush=True)
+          f"{f', {len(gone)} lost ({lost_says}; run again)' if gone else ''}"
+          f"{f', {len(dropped)} left out by --host ({left_says})' if dropped else ''}; logs in {run_dir}", flush=True)
     for n in failed + unfetched + gone:
         print(f"gate:   {n.status.upper()} {n.job}@{n.host}: {n.reason}; "
               f"log {node_dir(run_dir, n.host, n.job) / 'log.txt'}")

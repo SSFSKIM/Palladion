@@ -126,6 +126,61 @@ def test_consumer_is_skipped_when_a_consumed_host_is_not_run(repo, tmp_path):
     assert r.returncode == 1
 
 
+FILTERED = {"ci/jobs.d/k0.toml": """
+        [[job]]
+        name = "unit"
+        hosts = ["a", "b"]
+        run = "true"
+        groups = ["premerge"]
+        [[job]]
+        name = "examples"
+        hosts = ["b", "c"]
+        run = "true"
+        groups = ["premerge"]
+    """, "ci/jobs.d/k1.toml": """
+        [[job]]
+        name = "unit"
+        hosts = ["c"]
+        run = "true"
+        groups = ["premerge"]
+    """}
+
+
+def test_a_named_job_with_no_entry_on_the_chosen_hosts_is_refused(repo, tmp_path):
+    for path, text in FILTERED.items():
+        write(repo, path, text)
+    r, status, rd = run(repo, tmp_path, "unit", "examples", "--host", "a")
+    assert r.returncode != 0 and not (rd / "summary.json").exists(), r.stdout + r.stderr
+    assert "examples has no entry on a: its entries run on b, c" in r.stderr
+
+
+def test_a_job_whose_entries_the_host_filter_leaves_out_names_them(repo, tmp_path):
+    for path, text in FILTERED.items():
+        write(repo, path, text)
+    r, status, rd = run(repo, tmp_path, "unit", "--host", "a")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert status == {("unit", "a"): "pass"}
+    assert "1 left out by --host (unit from ci/jobs.d/k1.toml on c)" in r.stdout
+    left = json.loads((rd / "summary.json").read_text())["left_out"]
+    assert left == [{"job": "unit", "entry": "ci/jobs.d/k1.toml", "hosts": ["c"]}]
+    # with every host of the job chosen, nothing is left out and nothing is said
+    r, _, rd = run(repo, tmp_path, "unit", "--host", "a,c")
+    assert "left out" not in r.stdout
+    assert json.loads((rd / "summary.json").read_text())["left_out"] == []
+
+
+def test_a_group_narrowed_by_the_host_filter_reports_what_it_left_out(repo, tmp_path):
+    for path, text in FILTERED.items():
+        write(repo, path, text)
+    r, status, rd = run(repo, tmp_path, "premerge", "--host", "a")
+    assert r.returncode == 0, r.stdout + r.stderr  # a narrowed group is not a failure
+    assert status == {("unit", "a"): "pass"}
+    assert ("2 left out by --host (unit from ci/jobs.d/k1.toml on c; examples from ci/jobs.d/k0.toml on b, c)"
+            in r.stdout)
+    left = json.loads((rd / "summary.json").read_text())["left_out"]
+    assert {(e["job"], e["entry"]) for e in left} == {("unit", "ci/jobs.d/k1.toml"), ("examples", "ci/jobs.d/k0.toml")}
+
+
 def test_timeout_fails_the_job(repo, tmp_path):
     write(repo, "ci/jobs.d/k0.toml", """
         [[job]]
