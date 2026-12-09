@@ -471,3 +471,14 @@ def test_a_copy_keeps_its_centring_as_the_handles_not_as_an_authored_offset(boxe
     s2.add(Flex(eq2, cp2))
     s2.to_wire()
     assert np.allclose(cp2.node.translation, eq2.node.translation) and any(eq2.node.translation)
+
+
+def test_a_copy_keeps_a_subclass_attribute_that_shares_the_centring_markers_name() -> None:
+    from palladion.geometry import Square
+
+    class Marked(Square):
+        def __init__(self):
+            super().__init__()
+            self._correction = 2
+
+    assert Marked().copy()._correction == 2

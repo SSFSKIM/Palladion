@@ -1638,3 +1638,15 @@ def test_a_views_z_index_is_the_nodes() -> None:
     g = M.VGroup(s)
     g.z_index = 3  # a collection has no node: its own
     assert g.live.z_index == 3
+
+
+def test_a_surfaces_fade_from_a_clear_fill_blends_from_its_stroke_as_the_static_call() -> None:
+    from palladion.three_d import ParametricSurface
+
+    def chain(m):
+        return m.set_fill(BLUE, opacity=0).set_stroke(WHITE, width=0).fade_to(RED, 0.5).set_opacity(1)
+
+    static = chain(ParametricSurface(lambda u, v: (u, v, 0)))
+    s = ParametricSurface(lambda u, v: (u, v, 0))
+    got = {c.prop: c.tween[1] for c in chain(s.animate).changes()}
+    assert np.allclose(got["base_color"], static.node.base_color)

@@ -874,7 +874,9 @@ class _View:
             blend = tuple(add(c, alpha * add(t, -c)) for c, t in zip(cur, target, strict=True))
             self._paint["fill_color"] = self._paint["stroke_color"] = blend
         elif self._has_own_points() and self._material():  # a surface: the blend of its material's colour
-            cur = self._paint.get("fill_color")
+            clear = self._paint.get("fill_opacity") == 0  # as `get_color`: the stroke's colour where the fill is clear
+            cur = self._style.get("stroke_color", self._paint.get("stroke_color")) if clear else self._paint.get(
+                "fill_color")  # a surface's stroke (width 0) is kept in the style
             if cur is None:
                 raise NotImplementedError(f"`.animate.fade_to` reads the colour {self._real!r} has when the animation "
                                           "starts, which a surface's material holds linear and a colour of the SDK "

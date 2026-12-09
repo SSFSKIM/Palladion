@@ -83,7 +83,9 @@ def copy_handle(handle, memo: dict):
             continue
         if name != "_parents":
             new.__dict__[name] = _copy_value(v, memo)
-    c = handle.__dict__.get("_correction")
+    from .typeset import Typeset
+
+    c = handle.__dict__.get("_correction") if isinstance(handle, Typeset) else None
     if c is not None:  # a typeset's centring is marked by the translation its node stores (identity): the copy's
         from .frame import authored  # node stores its own, so the mark follows it when it was current
 

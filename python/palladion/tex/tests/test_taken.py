@@ -249,6 +249,8 @@ AUTHOR_EDITS = {
     "sort_alphabetically": lambda eq: eq.sort_alphabetically(),
     "submobjects =": lambda eq: setattr(eq, "submobjects", [Square(0.2)]),
     "gradient": lambda eq: eq.set_color_by_gradient(RED, "#00FF00"),
+    "match_style of a lazy part": lambda eq: eq.match_style(MathTex("y")[0]),
+    "match_style, not the family": lambda eq: eq.match_style(Square(0.2), family=False),
 }
 
 

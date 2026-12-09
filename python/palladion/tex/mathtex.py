@@ -450,6 +450,7 @@ class SingleStringMathTex(Typeset):
         equation with no glyph declared and nothing added, or a mobject with no members)
         paints this equation as a whole, which declares nothing; a source whose members
         may differ is matched member by member, which declares this equation's glyphs."""
+        _guard_edit(self)  # refused before the source is read: a refusal declares and asks nothing
         if not family:
             uniform = True  # Manim's non-recursive match reads only the source's own style
         elif isinstance(vmobject, SingleStringMathTex):
