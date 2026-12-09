@@ -264,6 +264,199 @@ class BringToFront(Animation):
         return [(m, "front") for m in self.mobjects]
 
 
+class CleanUp(Animation):
+    """A clean-up's `scene.add` of a target on screen at its end (Manim's FadeTransform
+    re-adds the target, which puts it on top), or a placement at the bottom there."""
+
+    def __init__(self, target, how, **kw):
+        super().__init__(target, run_time=1, **kw)
+        self.how = how
+
+    def places_at_end(self):
+        return [(self.mobjects[0], self.how)]
+
+
+@pytest.mark.parametrize("how", ["front", "back"])
+def test_a_clean_up_places_a_node_on_screen_again_at_its_end(how) -> None:
+    from palladion.geometry import Square
+
+    a, b = Square(side_length=2, key="a"), Square(side_length=2, key="b").shift([0.5, 0.5, 0])
+    s = TL.Scene(fps=30)
+    s.add(a, b)  # b, added after a and over it, paints above it
+    target, other = (a, b) if how == "front" else (b, a)
+    s.timeline = TL.Sequential(TL.Wait(1, key="w"), CleanUp(target, how, key="c"), TL.Wait(1, key="w2"))
+    model = Model(s.to_wire())
+    (t0, ts), (o0, os_) = z_writes(model, target.key), z_writes(model, other.key)
+    assert os_ == [] and len(ts) == 1  # one step, the target's
+    assert (t0 < o0 and ts[0] > o0) if how == "front" else (t0 > o0 and ts[0] < o0)
+    (clip,) = model.clips(model.node(target.key), P.ZIndex)  # a step pinned to the clean-up's end edge
+    t, K = model.comp.Timing(), fb.TimeAnchorKind
+    pins = {(t.Constraints(j).A().Kind(), t.Constraints(j).A().Index())
+            for j in range(t.ConstraintsLength())
+            if (t.Constraints(j).B().Kind(), t.Constraints(j).B().Index()) == (K.IntervalStart, clip.interval)}
+    assert pins == {(K.IntervalEnd, model.labels.index("c"))}
+
+
+def test_a_groups_clean_up_places_after_every_members_start() -> None:
+    # Manim begins every member, then cleans each up: b's introduction at the group's
+    # start comes before a's re-add at its end, so a ends above b.
+    from palladion.geometry import Square
+
+    a, b = Square(side_length=2, key="a"), Square(side_length=2, key="b").shift([0.5, 0.5, 0])
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Sequential(TL.AnimationGroup(CleanUp(a, "front"), Show(b)), TL.Wait(1))
+    model = Model(s.to_wire())
+    (a0, as_), (b0, bs) = z_writes(model, "a"), z_writes(model, "b")
+    assert as_ and as_[-1] > (bs[-1] if bs else b0)
+
+
+class IntroduceAt(Animation):
+    """A clean-up that brings an off-screen target on at its end and places it there."""
+
+    def __init__(self, target, how, **kw):
+        super().__init__(target, run_time=1, **kw)
+        self.how = how
+
+    def introduces_at_end(self):
+        return [(self.mobjects[0], None)]
+
+    def places_at_end(self):
+        return [(self.mobjects[0], self.how)]
+
+
+def test_an_introduction_and_its_own_placement_at_the_front_are_one_placement() -> None:
+    # One placement per node: nothing re-ranks the scene, so a square whose z_index
+    # follows a tracker builds.
+    from palladion.geometry import Square
+
+    t = M.ValueTracker(0.0, key="t")
+    q, h = Square(key="q"), Square(key="h")
+    q.node.z_index = t.value
+    s = TL.Scene(fps=30)
+    s.add(q, t)
+    s.timeline = TL.Sequential(TL.Wait(1), IntroduceAt(h, "front"))
+    s.to_wire()
+
+
+def test_an_introduction_placed_at_the_back_keeps_the_back() -> None:
+    from palladion.geometry import Square
+
+    x, h = Square(key="x"), Square(key="h")
+    s = TL.Scene(fps=30)
+    s.add(x)
+    s.timeline = TL.Sequential(TL.Wait(1), IntroduceAt(h, "back"), TL.Wait(1))
+    model = Model(s.to_wire())
+    (x0, xs), (h0, hs) = z_writes(model, "x"), z_writes(model, "h")
+    assert (hs[-1] if hs else h0) < (xs[-1] if xs else x0)
+
+
+def test_a_clean_up_of_a_node_drawn_inside_an_owner_is_refused() -> None:
+    from palladion.geometry import Square
+
+    a, b, c = Square(key="a"), Square(key="b"), Square(key="c")
+    w = M.InWorld(M.VGroup(a, b), key="w")
+    s = TL.Scene(fps=30)
+    s.add(w, c)
+    s.timeline = TL.Sequential(TL.Wait(1), CleanUp(a, "front"))
+    with pytest.raises(NotImplementedError, match=r"'a'.*'w'"):
+        s.to_wire()
+
+
+def test_a_successions_own_clean_up_places_at_its_end() -> None:
+    from palladion.geometry import Square
+
+    class Lifting(TL.Succession):
+        def places_at_end(self):
+            return [(x, "front")]
+
+    x, y = Square(side_length=2, key="x"), Square(side_length=2, key="y").shift([0.5, 0.5, 0])
+    s = TL.Scene(fps=30)
+    s.add(x, y)
+    s.timeline = TL.Sequential(Lifting(Show(x), Show(y)), TL.Wait(1))
+    model = Model(s.to_wire())
+    (x0, xs), (y0, ys) = z_writes(model, "x"), z_writes(model, "y")
+    assert xs and xs[-1] > (ys[-1] if ys else y0)
+
+
+def test_a_successions_clean_up_comes_in_member_order_within_its_groups() -> None:
+    # The group cleans its members up in order: a's, then the Succession's (b's), so b
+    # ends on top.
+    from palladion.geometry import Square
+
+    a, b = Square(side_length=2, key="a"), Square(side_length=2, key="b").shift([0.5, 0.5, 0])
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(TL.AnimationGroup(CleanUp(a, "front"), TL.Succession(CleanUp(b, "front"))),
+                               TL.Wait(1))
+    model = Model(s.to_wire())
+    (a0, as_), (b0, bs) = z_writes(model, "a"), z_writes(model, "b")
+    assert (bs[-1] if bs else b0) > (as_[-1] if as_ else a0)
+
+
+def test_a_replacement_in_a_succession_of_what_its_group_brings_on_at_its_end_is_refused() -> None:
+    a, b, c, m1, m2 = (subject(k) for k in ("a", "b", "c", "m1", "m2"))
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.AnimationGroup(ReplacementTransformish(a, b, m1),
+                                   TL.Succession(ReplacementTransformish(b, c, m2)))
+    with pytest.raises(NotImplementedError, match="Sequential"):
+        s.to_wire()
+
+
+class IntroduceTwo(Animation):
+    """Brings two off-screen nodes on at its end, then places the first at the front."""
+
+    def __init__(self, x, y, **kw):
+        super().__init__(x, y, run_time=1, **kw)
+
+    def introduces_at_end(self):
+        return [(m, None) for m in self.mobjects]
+
+    def places_at_end(self):
+        return [(self.mobjects[0], "front")]
+
+
+def test_a_placement_folded_into_its_introduction_takes_the_later_place() -> None:
+    from palladion.geometry import Square
+
+    x, y, q = Square(key="x"), Square(key="y"), Square(key="q")
+    s = TL.Scene(fps=30)
+    s.add(q)
+    s.timeline = TL.Sequential(Hide(q), Show(q), IntroduceTwo(x, y), TL.Wait(1))  # q placed twice: ranks are written
+    model = Model(s.to_wire())
+    (x0, xs), (y0, ys) = z_writes(model, "x"), z_writes(model, "y")
+    assert (xs[-1] if xs else x0) > (ys[-1] if ys else y0)
+
+
+class ReplaceThenFront(Animation):
+    """Brings `handle` on in `source`'s slot, then places it at the front, both at its start."""
+
+    def __init__(self, handle, source, **kw):
+        super().__init__(handle, run_time=1, **kw)
+        self.handle, self.source = handle, source
+
+    def introduces(self):
+        return []
+
+    def replaces(self):
+        return [(self.handle, self.source)]
+
+    def places(self):
+        return [(self.handle, "front")]
+
+
+def test_a_placement_folded_into_a_replacement_drops_the_sources_slot() -> None:
+    a, b, c = subject("a"), subject("b"), subject("c")
+    s = TL.Scene(fps=30)
+    s.add(a, c)
+    s.timeline = TL.Sequential(ReplaceThenFront(b, a), TL.Wait(1))
+    model = Model(s.to_wire())
+    order = root_order(s)
+    rank = {k: (z_writes(model, k)[1][-1] if z_writes(model, k)[1] else z_writes(model, k)[0]) for k in order}
+    assert sorted(order, key=lambda k: (rank[k], order.index(k)))[-1] == "b"
+
+
 def painted(color):
     from .test_animate import square
 
