@@ -372,6 +372,17 @@ class Mobject(Placement, StyleMixin):
         """An owner's members' nodes are its node's children: they come with it."""
         return False
 
+    def _base_box(self, which: str):
+        """`(lo, hi)`, two 3-lists of numbers in this handle's own coordinates (where its
+        points are), that placement reads take in place of its points (`which`: "anchor"
+        for what `get_critical_point` reduces, "points" for every point), or None to read
+        the points. Consulted for a carrier (`_carries`) only. For one whose points Python cannot read (a region whose points
+        are expressions of a tracker): the box at its base state, so `next_to` places
+        against it once, as Manim's does where the line runs. The reads map its corners up
+        the owners above as they map points: under a turned owner they take the box of
+        the turned box. `.live` reads the engine's box and does not consult it."""
+        return None
+
     def _placed_members(self) -> list:
         """What settlement places under this handle (`membership`), apart from the
         author's list (`submobjects`, indexing, `len`, iteration and `remove` name the

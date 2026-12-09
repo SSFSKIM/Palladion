@@ -6,7 +6,8 @@ MANIM-LICENSE.community.txt beside this file), with Manim's names, parameters an
 arithmetic, written on the four primitives each kind of handle supplies (`handle.py`).
 
 Every read and edit is in scene coordinates (Z4): a handle's own point groups are
-mapped up the chain of owners above it (`_scene_groups`), and an edit's vector and
+mapped up the chain of owners above it (`_scene_groups`; a carrier that gives a box,
+`_base_box`, is read by the box's corners instead, `_placed_groups`), and an edit's vector and
 about-point are mapped down it (`_shift_in`, `_affine_in`). Reads reduce points plus
 translation: numbers when both are constants, expressions otherwise (AD3). Manim reduces two point sets (AD4): `get_critical_point` and what is
 built on it (`get_center`, `move_to`, `next_to`, ...) take the anchors of a
@@ -88,15 +89,27 @@ class Placement:
         member_read(self)
         return to_scene(self, self._point_groups(anchors))
 
+    def _placed_groups(self, anchors: bool) -> list:
+        """What placement reads reduce for this handle, in scene coordinates: its own point
+        groups (`_scene_groups`), or, where it gives a box (`_base_box`), the box's eight
+        corners mapped through the same chain."""
+        box = self._base_box("anchor" if anchors else "points")
+        if box is None:
+            return self._scene_groups(anchors)
+        lo, hi = (np.asarray(v, dtype=float) for v in box)
+        corners = np.array([[(lo, hi)[i >> k & 1][k] for k in range(3)] for i in range(8)])
+        member_read(self)
+        return to_scene(self, [(corners, (None, None, None))])
+
     def _boundary_groups(self, carriers: list | None = None) -> list:
         if self._BOUNDARY_ANCHORS:  # a VMobject: the anchors of its family
-            return [g for m in (self._carriers() if carriers is None else carriers) for g in m._scene_groups(True)]
+            return [g for m in (self._carriers() if carriers is None else carriers) for g in m._placed_groups(True)]
         return self._all_groups()
 
     def _all_groups(self, skip: frozenset = frozenset()) -> list:
         """Manim's `get_all_points`: own points, then each submobject's, a member reached
         twice counted twice (as `get_merged_array` counts it)."""
-        own = self._scene_groups(False) if self._carries() else []
+        own = self._placed_groups(False) if self._carries() else []
         kids, skip = self._geo_kids(skip)
         return own + [g for s in kids for g in s._all_groups(skip)]
 
@@ -116,7 +129,7 @@ class Placement:
         return not self.has_points()
 
     def _own_points(self) -> np.ndarray:
-        return _stack(self._scene_groups(False) if self._carries() else [])
+        return _stack(self._placed_groups(False) if self._carries() else [])
 
     def throw_error_if_no_points(self) -> None:
         if self.has_no_points():
@@ -143,7 +156,7 @@ class Placement:
             if is_view(m):
                 out.append(m._box("anchor" if anchors else "points"))
                 continue
-            groups = [g for g in m._scene_groups(anchors) if len(g[0])]
+            groups = [g for g in m._placed_groups(anchors) if len(g[0])]
             if groups:
                 out.append(([lin_reduce([_end(a, off, d, True) for a, off in groups], True) for d in range(3)],
                             [lin_reduce([_end(a, off, d, False) for a, off in groups], False) for d in range(3)]))
@@ -254,7 +267,7 @@ class Placement:
         """Manim's `reduce_across_dimension`: a leaf with no points contributes 0. A
         branch left with nothing only because the walk skipped what it held (another,
         rigid owner draws it) is absent (`None`), not an empty leaf."""
-        own = [g for g in (self._scene_groups(False) if self._carries() else []) if len(g[0])]
+        own = [g for g in (self._placed_groups(False) if self._carries() else []) if len(g[0])]
         kids, skip = self._geo_kids(skip)
         if not own and not self._geometry_children():
             return Lin(0.0)

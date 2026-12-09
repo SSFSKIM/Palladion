@@ -1,0 +1,66 @@
+"""`Mobject._base_box`: a carrier whose points Python cannot read (a region whose points
+are expressions of a tracker) is placed by the box it gives, in its own coordinates, at
+its base state; every placement read takes the box's corners through the owners above it
+as it takes points (so under a turned owner it reads the box of the turned box)."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from palladion.geometry import Polygon, Square
+from palladion.mobject import InWorld, VGroup, VMobject
+from palladion.theme import ORIGIN, PI, RIGHT, UP, UR, DL, OUT
+
+LO, HI = [1.0, 2.0, 0.0], [3.0, 5.0, 0.0]
+
+
+class Region(VMobject):
+    """A carrier whose points do not say where it is (here a decoy far off, standing for
+    points that are expressions Python cannot evaluate); its box is given."""
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.set_points_as_corners([[10, 10, 0], [11, 10, 0], [10, 11, 0], [10, 10, 0]])
+
+    def _base_box(self, which):
+        return list(LO), list(HI)
+
+
+def reference():
+    """An ordinary shape whose box is the region's."""
+    return Polygon([1, 2, 0], [3, 2, 0], [3, 5, 0], [1, 5, 0])
+
+
+def test_the_box_places_the_region() -> None:
+    r = Region()
+    assert np.allclose(r.get_center(), [2.0, 3.5, 0.0])
+    assert r.width == pytest.approx(2.0) and r.height == pytest.approx(3.0)
+    assert np.allclose(r.get_corner(UR), HI) and np.allclose(r.get_corner(DL), LO)
+    assert r.get_x(RIGHT) == pytest.approx(3.0)
+
+
+def test_a_label_goes_next_to_the_region() -> None:
+    r, label = Region(), Square(side_length=0.5)
+    label.next_to(r, RIGHT, buff=0.25)
+    assert np.allclose(label.get_center(), [3.0 + 0.25 + 0.25, 3.5, 0.0])
+
+
+def test_a_group_combines_the_box_with_an_ordinary_shape() -> None:
+    g = VGroup(Region(), Square(side_length=2))  # the square spans [-1, 1] on both axes
+    assert g.width == pytest.approx(4.0) and g.height == pytest.approx(6.0)
+    assert np.allclose(g.get_center(), [1.0, 2.0, 0.0])
+    assert np.allclose(g.get_corner(UR), [3.0, 5.0, 0.0])
+
+
+@pytest.mark.parametrize("turn", [0.0, PI / 6], ids=["shifted and scaled", "turned"])
+def test_under_an_owner_the_box_reads_as_its_points_would(turn) -> None:
+    r, ref = Region(), reference()
+    for m in (r, ref):
+        w = InWorld(VGroup(m), key="w")
+        w.shift(RIGHT + 2 * UP).scale(2, about_point=ORIGIN).rotate(turn, axis=OUT, about_point=ORIGIN)
+    assert np.allclose(r.get_center(), ref.get_center())
+    assert r.width == pytest.approx(ref.width) and r.height == pytest.approx(ref.height)
+    assert np.allclose(r.get_corner(UR), ref.get_corner(UR))
+    if not turn:
+        assert np.allclose(r.get_center(), 2 * np.array([2.0, 3.5, 0.0]) + [2.0, 4.0, 0.0])
