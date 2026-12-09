@@ -87,33 +87,64 @@ def test_a_machine_without_the_agents_directory_gets_nothing(tmp_path):
     home.mkdir()
     assert remote_sh(home, gate.hold_command("~/locks/l4-holds", "r1", "r1")).strip() == "hold-absent"
     assert not (home / "locks").exists()
-    said, sent = [], []
-    def runner(cmd):
-        sent.append(cmd)
-        return SimpleNamespace(returncode=0, stdout="hold-absent\n", stderr="")
-    h = gate.MachineHold("m", "~/locks/l4-holds", "r1", said.append, runner=runner, refresh=0.01)
+    said = []
+    h = gate.MachineHold("~/locks/l4-holds", "r1", said.append, refresh=0.01)
+    h.command("m")
+    h.noted(SimpleNamespace(returncode=0, stdout="hold-absent\n", stderr=""))
     h.start()
+    h.ssh_run = lambda *a, **k: pytest.fail("no ssh to a machine without the directory")
     h.remove()
-    assert said == [] and len(sent) == 1  # it stops asking once it knows
+    assert said == [] and h.thread is None
+
+
+def until(cond, seconds=10):
+    deadline = time.time() + seconds
+    while not cond():
+        assert time.time() < deadline, "timed out"
+        time.sleep(0.01)
 
 
 def test_a_failing_machine_is_said_once_and_never_fails_the_run(tmp_path):
     said, sent = [], []
-    def runner(cmd):
+    h = gate.MachineHold("~/locks/l4-holds", "r1", said.append, refresh=0.01)
+    h.command("m")
+    def ssh_run(cmd, timeout, keep=False):
         sent.append(cmd)
         if len(sent) == 2:
             raise OSError("ssh vanished")
         return SimpleNamespace(returncode=255, stdout="", stderr="ssh: connect: Connection timed out\n")
-    h = gate.MachineHold("m", "~/locks/l4-holds", "r1", said.append, runner=runner, refresh=0.01)
+    h.ssh_run = ssh_run
+    h.noted(SimpleNamespace(returncode=255, stdout="", stderr="ssh: connect: Connection timed out\n"))
     h.start()
-    while len(sent) < 4:
-        time.sleep(0.01)
-    h.remove()
+    try:
+        until(lambda: len(sent) >= 4)
+    finally:
+        h.remove()
     assert len(said) == 1 and said[0].startswith(gate.HOLD_SAY + "not written on m (ssh: connect")
     assert "rm -f" in sent[-1]
 
 
-@pytest.mark.parametrize("bad", ["/abs/dir", "~/a b", "~/$(x)", 3])
+def test_the_runs_end_kills_a_renewal_and_waits_briefly_for_the_removal(tmp_path, monkeypatch):
+    """A machine that stops answering keeps the run's end waiting REMOVE_WAIT at most."""
+    hang = tmp_path / "hang"
+    hang.write_text("#!/bin/sh\nexec sleep 30\n")
+    hang.chmod(0o755)
+    monkeypatch.setattr(gate, "SSH", [str(hang)])
+    monkeypatch.setattr(gate, "REMOVE_WAIT", 0.5)
+    said = []
+    h = gate.MachineHold("~/locks/l4-holds", "r1", said.append, refresh=0.01)
+    h.command("m")
+    h.written = True
+    h.start()
+    until(lambda: h.proc is not None)
+    renewal = h.proc
+    t0 = time.time()
+    h.remove()
+    assert time.time() - t0 < 3 and renewal.wait(timeout=5) is not None
+    assert len(said) == 1 and "not removed on m" in said[0] and "lapses within 25 min" in said[0]
+
+
+@pytest.mark.parametrize("bad", ["/abs/dir", "~/a b", "~/$(x)", 3, "~/../other", "~/a/../../b", "~/locks/", "~//x"])
 def test_hold_dir_is_a_plain_directory_under_home(checkout, bad):
     write(checkout, "ci/hosts.toml", f'[host.h]\ndescription = "x"\nhold_dir = {json.dumps(bad)}\n')
     with pytest.raises(gate.GateError, match="hold_dir"):
@@ -124,11 +155,11 @@ JOB = """
 [[job]]
 name = "x"
 hosts = ["r"]
-run = 'for i in $(seq 100); do ls "$HOME"/locks/l4-holds/*.json >/dev/null 2>&1 && break; sleep 0.1; done; cat "$HOME"/locks/l4-holds/*.json > "$PALLADION_ARTIFACTS/hold.json"'
+run = 'cat "$HOME"/locks/l4-holds/*.json > "$PALLADION_ARTIFACTS/hold.json"'
 """
 
 
-def test_a_run_holds_the_machine_while_it_has_work_there_and_lets_go(remote, tmp_path):  # noqa: F811
+def test_a_run_holds_the_machine_from_its_first_contact_and_lets_go(remote, tmp_path):  # noqa: F811
     checkout, home, env, _ = remote
     write(checkout, "ci/hosts.toml", (checkout / "ci/hosts.toml").read_text()
           .replace('ssh = "fakehost"', 'ssh = "fakehost"\nhold_dir = "~/locks/l4-holds"'))
@@ -138,5 +169,7 @@ def test_a_run_holds_the_machine_while_it_has_work_there_and_lets_go(remote, tmp
     assert status[("x", "r")][0] == "pass", r.stdout + r.stderr
     held = json.loads((rd / "r/x/artifacts/hold.json").read_text())
     assert held["by"] == "gate" and held["reason"].startswith("gate run ")
+    first = (home / "ssh.log").read_text().splitlines()[0]
+    assert "df -Pk" in first and "l4-holds" in first  # the preflight, before the sync, wrote it
     assert list((home / "locks/l4-holds").iterdir()) == []
     assert gate.HOLD_SAY not in r.stdout

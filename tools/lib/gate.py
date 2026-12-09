@@ -140,7 +140,8 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
             raise GateError(f"ci/hosts.toml: {h}: announce_file needs slots = 1 (two holders would share one line)")
         if not isinstance(spec.get("foreign_job", ""), str):
             raise GateError(f"ci/hosts.toml: {h}: foreign_job is a process pattern (pgrep -f)")
-        if not HOLD_DIR_RE.fullmatch(str(spec.get("hold_dir", "~/x"))):
+        hd = str(spec.get("hold_dir", "~/x"))
+        if not HOLD_DIR_RE.fullmatch(hd) or ".." in hd.split("/") or hd.endswith("/") or "//" in hd:
             raise GateError(f"ci/hosts.toml: {h}: hold_dir is a directory under ~ on that machine (~/...)")
         ceiling = spec.get("foreign_wait_min", FOREIGN_WAIT_MIN)
         if type(ceiling) not in (int, float) or ceiling <= 0:
@@ -707,6 +708,7 @@ class Machine:
         self.synced = False
         self.blobs_there: set[str] = set()  # blobs this run found or put in the machine's store
         self.announced: dict[str, str] = {}  # announce_file -> a host of this run that names it
+        self.holds: list[MachineHold] = []  # the run's holds on this machine (`hold_dir`)
 
     def release(self, root: Path, run_id: str, hosts: dict[str, dict]) -> None:
         """The run has no more nodes here: remove its line (release_here)."""
@@ -728,7 +730,12 @@ class Machine:
         if self.ssh is None:  # the volume the checkout, and so its build directories, live on
             free, installed = shutil.disk_usage(ROOT).free, True  # CI bootstraps before the gate
         else:
-            r = bounded([*SSH, self.ssh, preflight_command(lock_hash)], 120)
+            # the run's first contact with the machine also publishes its holds, before any sync
+            r = bounded([*SSH, self.ssh, "; ".join([preflight_command(lock_hash),
+                                                    *(f"({h.command(self.ssh)})" for h in self.holds)])], 120)
+            for h in self.holds:
+                h.noted(r)
+                h.start()
             try:
                 free = int(r.stdout.splitlines()[0].split()[3]) * 1024
             except (IndexError, ValueError):
@@ -901,7 +908,8 @@ def preflight_command(lock_hash: str) -> str:
 
 HOLD_DIR_RE = re.compile(r"~/[A-Za-z0-9._/-]+")
 HOLD_SAY = "=== l4-hold: "
-HOLD_TIMEOUT = 60  # seconds for one write or removal over ssh
+HOLD_TIMEOUT = 60  # seconds for one renewal over ssh
+REMOVE_WAIT = 15  # seconds a run's end waits for its hold's removal
 
 
 def hold_name(run_id: str) -> str:
@@ -929,58 +937,98 @@ def hold_command(hold_dir: str, name: str, run_id: str | None) -> str:
 
 class MachineHold:
     """While a run has work on a machine whose hosts name a `hold_dir`, a file there keeps
-    the machine's idle agent from pausing it (the L4's, tools/l4agent): written when the run
-    starts, rewritten every REFRESH seconds to reach WINDOW ahead, removed when it ends. A
-    run killed outright leaves a hold that lapses WINDOW after its last rewrite. Nothing
-    here fails or delays the run: a failure is said once, and a machine without the
-    directory gets nothing."""
+    the machine's idle agent from pausing it (the L4's, tools/l4agent). It is first written
+    by the run's preflight there (its first contact, before any sync), then rewritten every
+    REFRESH seconds to reach WINDOW ahead, and removed when the run ends. A run killed
+    outright leaves a hold that lapses WINDOW after its last rewrite. Nothing here fails the
+    run or keeps it waiting: a failure is said once, a machine without the directory gets
+    nothing, and the ssh calls are the hold's own (never in IN_FLIGHT, which a run's end kills).
 
-    def __init__(self, ssh: str, hold_dir: str, run_id: str, say, runner=None,
-                 refresh: float = gate_announce.REFRESH):
-        self.ssh, self.hold_dir, self.run_id, self.say = ssh, hold_dir, run_id, say
-        self.name = hold_name(run_id)
-        self.runner = runner or (lambda cmd: bounded([*SSH, ssh, cmd], HOLD_TIMEOUT))
-        self.refresh = refresh
-        self.told = False
-        self.absent = False
+    The file is named for this invocation (the run id and this process), so a `--resume` of a
+    run still going, which the live lock then refuses, never removes the running one's hold."""
+
+    def __init__(self, hold_dir: str, run_id: str, say, refresh: float = gate_announce.REFRESH):
+        self.hold_dir, self.run_id, self.say, self.refresh = hold_dir, run_id, say, refresh
+        self.name = f"{hold_name(run_id)}-{os.getpid()}"
+        self.ssh = ""
+        self.told = self.absent = self.written = False
         self.stop = threading.Event()
         self.thread: threading.Thread | None = None
+        self.proc: subprocess.Popen | None = None  # the renewal in flight
+        self.lock = threading.Lock()
+
+    def command(self, ssh: str, remove: bool = False) -> str:
+        self.ssh = ssh
+        return hold_command(self.hold_dir, self.name, None if remove else self.run_id)
 
     def tell(self, what: str) -> None:
         if not self.told:
             self.told = True
             self.say(f"{HOLD_SAY}{what}")
 
-    def send(self, payload: str | None) -> None:
-        """Write the hold (payload: the run id) or remove it (None)."""
-        if self.absent:
-            return
-        try:
-            r = self.runner(hold_command(self.hold_dir, self.name, payload))
-        except Exception as e:  # noqa: BLE001  never the run's failure
-            self.tell(f"{'not written' if payload else 'not removed'} ({e!r}); it lapses on its own")
-            return
-        if "hold-absent" in r.stdout:
+    def noted(self, r) -> None:
+        """What a write said (its output lines are hold-written, hold-absent, or neither)."""
+        out = r.stdout.splitlines()
+        if "hold-absent" in out:
             self.absent = True  # no agent on this machine: nothing to write, nothing to say
-        elif r.returncode or not ("hold-written" in r.stdout or "hold-removed" in r.stdout):
+        elif "hold-written" in out:
+            self.written = True
+        else:
             err = (r.stderr.strip().splitlines() or [f"exit {r.returncode}"])[-1]
-            self.tell(f"{'not written' if payload else 'not removed'} on {self.ssh} ({err}); it lapses on its own")
+            self.tell(f"not written on {self.ssh} ({err}); tried again in {self.refresh / 60:g} min")
+
+    def ssh_run(self, cmd: str, timeout: float, keep: bool = False):
+        """One ssh call of the hold's own. At `timeout` it is killed, or with `keep` left to
+        finish on its own (the run is ending and must not wait for it)."""
+        p = subprocess.Popen([*SSH, self.ssh, cmd], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             stdin=subprocess.DEVNULL, text=True, start_new_session=True)
+        with self.lock:
+            self.proc = None if keep else p
+        try:
+            out, err = p.communicate(timeout=timeout)
+            return subprocess.CompletedProcess(p.args, p.returncode, out, err)
+        except subprocess.TimeoutExpired:
+            if not keep:
+                os.killpg(p.pid, signal.SIGKILL)
+                p.communicate()
+            return subprocess.CompletedProcess(p.args, 124, "", f"no answer in {timeout:.0f} s")
+        finally:
+            with self.lock:
+                self.proc = None
 
     def keep(self) -> None:
-        self.send(self.run_id)
         while not self.stop.wait(self.refresh) and not self.absent:
-            self.send(self.run_id)
+            try:
+                r = self.ssh_run(self.command(self.ssh), HOLD_TIMEOUT)
+            except Exception as e:  # noqa: BLE001  never the run's failure
+                r = subprocess.CompletedProcess([], 1, "", repr(e))
+            if not self.stop.is_set():
+                self.noted(r)
 
     def start(self) -> None:
-        """In the background: a machine that does not answer must not hold the run up."""
-        self.thread = threading.Thread(target=self.keep, daemon=True)
-        self.thread.start()
+        if not self.absent and self.thread is None and not self.stop.is_set():
+            self.thread = threading.Thread(target=self.keep, daemon=True)
+            self.thread.start()
 
     def remove(self) -> None:
+        """Stop renewing, and remove the file without keeping the run waiting long: a removal
+        the machine does not answer in REMOVE_WAIT is left to finish, and the hold lapses."""
         self.stop.set()
-        if self.thread is not None:
-            self.thread.join()
-        self.send(None)
+        with self.lock:
+            p = self.proc
+        if p is not None:  # a renewal now could land after the removal
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(p.pid, signal.SIGKILL)
+        if self.absent or not self.ssh:
+            return
+        try:
+            r = self.ssh_run(self.command(self.ssh, remove=True), REMOVE_WAIT, keep=True)
+        except Exception as e:  # noqa: BLE001
+            r = subprocess.CompletedProcess([], 1, "", repr(e))
+        if "hold-removed" not in r.stdout.splitlines() and "hold-absent" not in r.stdout.splitlines() \
+                and self.written:
+            err = (r.stderr.strip().splitlines() or [f"exit {r.returncode}"])[-1]
+            self.tell(f"not removed on {self.ssh} ({err}); it lapses within {gate_announce.WINDOW.seconds // 60} min")
 
 
 IN_FLIGHT: set[int] = set()  # process groups of this run's transfers and remote nodes
@@ -1181,12 +1229,10 @@ def cmd_run(a) -> int:
     live = None
     remote = sorted({machine_of[k] for k, n in nodes.items()  # machines with work left in this run
                      if n.status == "pending" and machine_of[k] not in (None, "local")})
-    holds = [MachineHold(ssh, hd, run_id, lambda s: print(f"gate: {s}", flush=True))
-             for ssh in remote
-             for hd in sorted({cfg.hosts[n.host]["hold_dir"] for k, n in nodes.items()
-                               if machine_of[k] == ssh and n.status == "pending" and cfg.hosts[n.host].get("hold_dir")})]
-    for h in holds:  # from before the first sync, the live lock's wait included, to the run's end
-        h.start()
+    for ssh in remote:  # written by the machine's preflight, before its first sync; removed below
+        machines[ssh].holds = [MachineHold(hd, run_id, lambda s: print(f"gate: {s}", flush=True)) for hd in sorted(
+            {cfg.hosts[n.host]["hold_dir"] for k, n in nodes.items()
+             if machine_of[k] == ssh and n.status == "pending" and cfg.hosts[n.host].get("hold_dir")})]
     try:
         if remote:  # its syncs own ~/c1/<worktree> on those machines until it ends
             holder_text = " ".join(["run", run_id, *remote])
@@ -1207,8 +1253,9 @@ def cmd_run(a) -> int:
         if live is not None:
             stop_in_flight()  # stopped by a signal: nothing of this run writes there after this
             os.close(live)
-        for h in holds:
-            h.remove()
+        for m in machines.values():
+            for h in m.holds:
+                h.remove()
 
     summary = {"run_id": run_id, "commit": head, "dirty": dirty, "requested": a.names, "hosts": hosts, "as": here,
                "nodes": [{"job": n.job, "host": n.host, "status": n.status, "reason": n.reason,
