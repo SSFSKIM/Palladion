@@ -262,3 +262,13 @@ def test_a_number_held_in_a_cycle_with_an_owner_pickles(fake) -> None:
     assert part._equation is number and number.get_value() == 12
     number.set_value(7)
     assert number.get_value() == 7 and world is not None
+
+
+def test_preparing_an_animation_of_an_equation_paints_none_of_its_selections(fake) -> None:
+    """`.animate` records on a view: the real equation's record of what a selection made
+    later starts from is the author's base paint, whether or not the animation is used."""
+    for eq in (MathTex("x + y"), Integer(12)):
+        tex = "x" if isinstance(eq, MathTex) else "1"
+        before = eq.select_tex(tex)
+        eq.animate.set_color(RED).set_opacity(0.5)
+        assert paint(eq.select_tex(tex)) == paint(before) == EMPTY

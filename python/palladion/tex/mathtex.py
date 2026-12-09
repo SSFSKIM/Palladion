@@ -323,6 +323,7 @@ class SingleStringMathTex(Typeset):
         # What a selection made now starts from (`TexSelection`), and its selections
         # (`_registry`); the constructor's own paint reaches neither, as in Manim.
         self._selection_paint = VGroup()
+        self._selection_paint._record_of = self  # a copy's names the copy; a view shares the real one
         self._selections = _Selections(self)
         self._selections_hear = False
         self._revision = 0  # raised when its source changes (a number's set_value)
@@ -467,6 +468,8 @@ class SingleStringMathTex(Typeset):
         selection the walk did not reach as a member takes it on its own record only."""
         if reached is None or not self._selections_hear:
             return
+        if self._selection_paint.__dict__.get("_record_of") is not self:
+            return  # a view: an animation being prepared records nothing on the real equation's selections
         registry = self._registry().refs  # a copy's or a loaded equation's is filled from what it holds
         for s in [self._selection_paint, *(r() for r in list(registry.values()))]:
             if s is not None and id(s) not in reached:
@@ -728,10 +731,11 @@ class SingleStringMathTex(Typeset):
 
     def _companions(self) -> list:
         """Its parts, then every other selection of it that is still held (one saved before
-        the timeline took the equation is the equation's glyphs under another name)."""
+        the timeline took the equation is the equation's glyphs under another name). A
+        part a number's `set_value` replaced is none of them, however long it lives."""
         parts = {id(p) for p in self._parts}
         live = [r() for r in list(self._registry().refs.values())]
-        return [*self._parts, *(s for s in live if s is not None and id(s) not in parts)]
+        return [*self._parts, *(s for s in live if s is not None and id(s) not in parts and not s._replaced())]
 
     def _taken_with(self) -> list:
         """Its parts, its other live selections and its declared glyphs are the timeline's

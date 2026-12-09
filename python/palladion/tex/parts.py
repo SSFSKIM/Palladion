@@ -182,6 +182,7 @@ class TexSelection(VGroup):
             self._equation._register(self)
             take_with(self._equation, self)
             take_with(self, *members)  # taken while lazy: its glyphs are taken with it
+            self._sync_members_view()  # a list taken from `submobjects` holds them too
         return self.__dict__["_members"]
 
     def _taken_with(self) -> list:
@@ -203,6 +204,17 @@ class TexSelection(VGroup):
         real selection, so the view never resolves against the real equation."""
         self._submobjects
 
+    @property
+    def submobjects(self) -> list:
+        """The kernel's bound list, read after the members: after a change of the
+        equation's source it holds what the selection selects now (or the read raises)."""
+        self._submobjects
+        return super().submobjects
+
+    @submobjects.setter
+    def submobjects(self, value) -> None:
+        VGroup.submobjects.fset(self, value)
+
     @_submobjects.setter
     def _submobjects(self, members) -> None:
         self.__dict__["_lazy"] = False
@@ -215,6 +227,11 @@ class TexSelection(VGroup):
                 raise TypeError(f"{self!r} holds only glyphs of its equation, not {m!r}: a part's glyphs and other "
                                 f"mobjects are one collection as VGroup(part, mobject), and a mobject drawn with the "
                                 f"equation is added to the equation itself")
+
+    def _replaced(self) -> bool:
+        """Whether it is a part of a value its number no longer shows: it selects nothing
+        and cannot select again, so it is no longer one of the equation's selections."""
+        return self._requery is None and self.__dict__.get("_revision", self._equation._revision) != self._equation._revision
 
     @property
     def resolved(self) -> bool:

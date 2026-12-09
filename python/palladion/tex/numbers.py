@@ -273,7 +273,8 @@ class DecimalNumber(SingleStringMathTex):
         an owner or another equation holding an old glyph or part (`VGroup(d[0])`,
         `InWorld(d, d[0][0])`) is refused before anything changes; take it out first. A
         selection by TeX or by term is not replaced: wherever it is held, it selects
-        again in the new value (and holds nothing where the new value has no match).
+        again in the new value (and holds nothing where the new value has no match), and
+        a list already taken from its `submobjects` holds what it selects.
 
         Everything that can fail is checked before its one change of the tree, on the
         new parts while they are detached; the change of the tree is then made at once.
@@ -282,12 +283,23 @@ class DecimalNumber(SingleStringMathTex):
         # Refused first, by what is true today: once the timeline has taken the number, or
         # a part, glyph or selection of it, a new value would show from the first frame,
         # and a value that changes on the timeline is a following number, not built yet.
-        if any(is_taken(h) for h in (self, *self._companions(), *(self._glyphs or ()))):
+        taken = next((h for h in (self, *self._companions(), *(self._glyphs or ())) if is_taken(h)), None)
+        if taken is not None:
             raise NotImplementedError(
-                f"{type(self).__name__} showing {self._describe()}: its value is set after the timeline took it, "
-                "which would show the new value from the first frame; a number whose value changes on the timeline "
-                "(ChangingDecimal, ChangeDecimalToValue, `.animate.set_value`) is not built yet: set its value "
-                "before the timeline names it, or show a second number and fade from one to the other")
+                f"{type(self).__name__} showing {self._describe()}: its value is set after the timeline took "
+                f"{'it' if taken is self else repr(taken)}, which would show the new value from the first frame; a "
+                "number whose value changes on the timeline (ChangingDecimal, ChangeDecimalToValue, "
+                "`.animate.set_value`) is not built yet: set its value before the timeline names it, or show a "
+                "second number and fade from one to the other")
+        # What was added to the number is dropped with the old characters: not one the
+        # timeline has taken, which would then never be on screen.
+        dropped = next((m for a in self._submobjects if not self._is_own(a) for m in a.get_family() if is_taken(m)),
+                       None)
+        if dropped is not None:
+            raise ValueError(
+                f"{type(self).__name__} showing {self._describe()}: set_value drops what was added to the number, "
+                f"as Manim's does, and the timeline has taken {dropped!r}: set the value before the timeline names "
+                "it, or keep it beside the number in a VGroup")
         # Manim makes a new rectangle around the new characters in the same rebuild, which
         # here would have to join the one change of the tree (not built yet).
         if self.include_background_rectangle:
@@ -320,8 +332,18 @@ class DecimalNumber(SingleStringMathTex):
         except BaseException:
             _restore(saved)
             self._fresh_revision(old, old + 2)
+            self._select_again()  # one that selected in the refused value selects in the restored one
             raise
+        self._select_again()
         return self
+
+    def _select_again(self) -> None:
+        """Every live selection by a query resolves in the source as it is now, so a list
+        taken from its `submobjects` holds what it selects."""
+        for ref in list(self._registry().refs.values()):
+            sel = ref()
+            if sel is not None and sel._requery is not None:
+                sel._submobjects
 
     def _fresh_revision(self, old: int, fresh: int) -> None:
         """A revision number is never reused: the restored source takes a fresh one, so a

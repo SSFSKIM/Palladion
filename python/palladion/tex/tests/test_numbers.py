@@ -13,7 +13,7 @@ import palladion
 from palladion.core import Glyph
 from palladion.tex import DecimalNumber, Integer, MathTex, Variable
 from palladion.text import Text
-from palladion.theme import BLUE, DOWN, LEFT, RED, RIGHT, UL, UP, WHITE
+from palladion.theme import BLUE, DOWN, LEFT, ORIGIN, PI, RED, RIGHT, UL, UP, WHITE
 
 
 def texts(d) -> list[str]:
@@ -497,8 +497,8 @@ def test_resolved_follows_the_value(fake) -> None:
     s = d.select_tex("2")
     assert len(s) == 1 and s.resolved
     d.set_value(21)
-    assert not s.resolved
-    assert len(s) == 1 and s.resolved
+    assert s.resolved  # set_value selects again at once, so a list taken from it follows
+    assert len(s) == 1 and list(s) == [d[0][0]]
 
 
 @pytest.mark.parametrize("which", ["the number", "a part", "a glyph", "a selection"])
@@ -514,7 +514,7 @@ def test_a_value_set_after_the_timeline_took_the_number_is_refused_by_what_is_bu
     s.add(d)
     s.timeline = Sequential(held.animate.set_color(RED))
     for edit in (lambda: d.set_value(34), lambda: d.increment_value(1)):
-        with pytest.raises(NotImplementedError, match="after the timeline took it.*not built yet"):
+        with pytest.raises(NotImplementedError, match="after the timeline took .*not built yet"):
             edit()
     assert d.get_value() == 12 and [p.tex_string for p in d[:2]] == ["1", "2"]
     s.to_wire()
@@ -527,3 +527,94 @@ def test_a_value_set_under_animate_is_refused(fake) -> None:
     with pytest.raises(NotImplementedError):
         d.animate.set_value(34)
     assert d.get_value() == 12
+
+
+def test_every_read_of_a_selection_agrees_after_set_value(fake) -> None:
+    """`len`, `submobjects` and a list taken from `submobjects` before the change all hold
+    what the selection selects in the new value."""
+    d = Integer(12)
+    s = d.select_tex("1")
+    members = s.submobjects
+    assert len(s) == len(s.submobjects) == len(members) == 1
+    d.set_value(34)
+    assert len(s) == 0 and s.submobjects == [] and members == []
+    d.set_value(31)
+    assert list(s) == s.submobjects == members == [d[1][0]]
+
+
+def test_an_old_parts_issued_list_keeps_what_it_held(fake) -> None:
+    """A part of the old value cannot select again: reading it raises, and a list taken
+    from its `submobjects` before the change, a plain list the part can no longer fill,
+    keeps the old glyph, which nothing can hand over."""
+    d = Integer(12)
+    part = d[0]
+    members, old = part.submobjects, part.submobjects[0]
+    d.set_value(34)
+    with pytest.raises(ValueError, match="12.*34|34.*12"):
+        part.submobjects
+    assert members == [old]
+
+
+def test_a_number_out_of_a_layout_stays_where_the_layout_and_the_author_put_it(fake) -> None:
+    """A number is never centred on its ink (its glyphs are where Manim's constructor puts
+    them): the waiver survives a layout's uncentring."""
+    from palladion.layout import Flex
+
+    d = Integer(12)
+    np.testing.assert_allclose(d.get_center(), [0, 0, 0], atol=1e-12)
+    f = Flex(d)
+    d.shift(RIGHT)
+    f.remove(d)
+    np.testing.assert_allclose(d.get_center(), [1, 0, 0], atol=1e-12)
+    assert not d._centring_pending()
+
+
+def test_a_refused_set_value_leaves_an_issued_list_as_it_was(fake) -> None:
+    """The change of the tree refuses after a selection held beside the number selected
+    in the new value: the list taken from it holds the restored value's members."""
+    from palladion.geometry import Square
+    from palladion.mobject import InWorld
+
+    d = Integer(12)
+    s = d.select_tex("2")
+    items = s.submobjects
+    d.add(Square())
+    InWorld(d, s).rotate(PI / 3, axis=RIGHT, about_point=ORIGIN)
+    with pytest.raises(ValueError, match="picture plane"):  # the Square, dropped through the turned owner
+        d.set_value(34)
+    assert d.get_value() == 12 and [p.tex_string for p in d[:2]] == ["1", "2"]
+    assert len(items) == 1 and items == [d[1][0]] and len(s) == 1
+
+
+def test_a_number_whose_value_was_set_goes_on_the_timeline(fake) -> None:
+    """The parts of the old value are no longer the number's selections, held or not: an
+    animation of the number walks only what it shows now. A part of the old value read
+    directly still says it was replaced."""
+    from palladion.timeline import Scene, Sequential
+
+    d = Integer(12)
+    old = d[0]
+    d.set_value(34)
+    s = Scene(fps=30)
+    s.add(d)
+    s.timeline = Sequential(d.animate.shift(RIGHT), d[0].animate.set_color(RED))
+    s.to_wire()
+    assert all(sel is not old for sel in d._taken_with())
+    with pytest.raises(ValueError, match="replaced"):
+        old.submobjects
+
+
+def test_a_value_that_would_drop_a_member_the_timeline_took_is_refused(fake) -> None:
+    from palladion.geometry import Square
+    from palladion.timeline import Scene, Sequential
+
+    d = Integer(12)
+    sq = Square()
+    d.add(sq)
+    s = Scene(fps=30)
+    s.add(d)
+    s.timeline = Sequential(sq.animate.set_color(RED))
+    with pytest.raises(ValueError, match="drops what was added.*Square"):
+        d.set_value(34)
+    assert d.get_value() == 12 and sq.node.parent is d.node
+    s.to_wire()
