@@ -16,6 +16,8 @@ and of its value when the animation starts, a path's visible range, a warp, a mo
 | `fading.py` | `manim/animation/fading.py` | The fade is the node's opacity; the shift and scale are recorded on the kernel's view of the subject |
 | `rotation.py` | `manim/animation/rotation.py` | A turn of each node about the point, read when the animation starts |
 | `creation.py` | `manim/animation/creation.py` | A partial path is the path's visible range (the engine's trim), asked of each drawn member |
+| `indication.py` | `manim/animation/indication.py` (all but `ApplyWave`) | The mobjects an animation makes are handles it introduces and removes, placed from what they read when it starts; a passing flash is a visible range with both ends moving; `Wiggle` is each node's translation, angle and scale |
+| `specialized.py` | `manim/animation/specialized.py` | `Broadcast`'s copies are handles it introduces; each `Restore` is an affine map of progress on the copy's nodes and a tween of its opacity |
 
 The frames equal the pinned release's (goldens `tests/parity/goldens/v5_*.json`, compared
 in evaluation of the built package by `tests/golden.py`).

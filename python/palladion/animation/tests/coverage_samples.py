@@ -16,3 +16,6 @@ def _one(cls):
 
 
 SAMPLES = {name: _one for name in ("Create", "FadeIn", "FadeOut", "Rotate")}
+SAMPLES.update({name: _one for name in ("FocusOn", "Indicate", "Flash", "ShowPassingFlash",
+                                         "ShowPassingFlashWithThinningStrokeWidth", "Wiggle", "Circumscribe", "Blink",
+                                         "Broadcast")})
