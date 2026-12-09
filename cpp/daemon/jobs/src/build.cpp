@@ -576,7 +576,9 @@ std::optional<std::string> file_sha256_hex(const std::filesystem::path& path, st
 std::uint64_t blob_hashes() { return g_blob_hashes.load(std::memory_order_relaxed); }
 
 void detail::set_blob_clock_offset(std::chrono::nanoseconds offset) {
+  const std::lock_guard lock(g_memo_mutex);
   g_blob_clock_offset.store(offset.count(), std::memory_order_relaxed);
+  g_memo.clear();
 }
 
 bool blob_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir::Diagnostics& d) {

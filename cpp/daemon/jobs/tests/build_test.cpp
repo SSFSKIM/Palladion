@@ -421,7 +421,9 @@ TEST(BlobStage, ACorruptBlobOfTheRightSizeStopsTheBuild) {
 }
 
 // C6-D8's memo of blob digests. The tests move the memo's clock on (an hour, unless they say)
-// instead of waiting for the files they write to be a second old.
+// instead of waiting for the files they write to be a second old; moving it empties the memo,
+// so each test starts with none. A miss a test expects needs a key that differs: another inode,
+// or a change time the file system has stamped later (stamp_past).
 struct OldFiles {
   explicit OldFiles(std::chrono::nanoseconds by = std::chrono::hours(1)) { jobs::detail::set_blob_clock_offset(by); }
   ~OldFiles() { jobs::detail::set_blob_clock_offset({}); }
@@ -444,6 +446,35 @@ timespec mtime_of(const std::filesystem::path& path) {
 #else
   return st.st_mtim;
 #endif
+}
+
+timespec ctime_of(const std::filesystem::path& path) {
+  struct stat st {};
+  EXPECT_EQ(::stat(path.c_str(), &st), 0);
+#ifdef __APPLE__
+  return st.st_ctimespec;
+#else
+  return st.st_ctim;
+#endif
+}
+
+// Returns once the file system in `dir` stamps a change time later than `t`, by rewriting a
+// scratch file there. Linux stamps files from a clock that moves once per timer tick, so a file
+// changed, or created on a reused inode, in the tick a remembered key was taken in could keep
+// that key. Fails the test if the clock has not moved in two seconds.
+void stamp_past(const timespec& t, const std::filesystem::path& dir) {
+  const auto scratch = dir / "tick";
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  for (;;) {
+    std::ofstream(scratch, std::ios::binary | std::ios::trunc) << 't';
+    const timespec now = ctime_of(scratch);
+    if (now.tv_sec > t.tv_sec || (now.tv_sec == t.tv_sec && now.tv_nsec > t.tv_nsec)) break;
+    if (std::chrono::steady_clock::now() > deadline) {
+      ADD_FAILURE() << "the file system's clock did not move in two seconds";
+      break;
+    }
+  }
+  std::filesystem::remove(scratch);
 }
 
 // Builds `p` against the store; `hashed` is the blob files the build read.
@@ -498,11 +529,13 @@ TEST(BlobMemo, ABlobReplacedOrModifiedIsHashedAgainAndRefused) {
         std::filesystem::rename(tmp, path);
       },
       [&] {
+        stamp_past(ctime_of(path), s.root);
         std::fstream f(path, std::ios::binary | std::ios::in | std::ios::out);
         f.seekp(1);
         f << 'O';
       },
       [&] {
+        stamp_past(ctime_of(path), s.root);
         const timespec was = mtime_of(path);
         {
           std::fstream f(path, std::ios::binary | std::ios::in | std::ios::out);
@@ -516,6 +549,7 @@ TEST(BlobMemo, ABlobReplacedOrModifiedIsHashedAgainAndRefused) {
       },
   };
   for (const auto& change : changes) {
+    if (std::filesystem::exists(path)) stamp_past(ctime_of(path), s.root);  // put writes in place
     s.put(digest_of(kNarration), kNarration);
     et::Package p = with_narration();
     std::uint64_t hashed = 0;
@@ -549,6 +583,8 @@ TEST(BlobMemo, ARememberedCorruptBlobIsRefusedWithoutBeingRead) {
     EXPECT_TRUE(d.contains("LOCK_BLOB_MISMATCH")) << et::messages(d);
     EXPECT_NE(et::messages(d).find("hashes to sha256:"), std::string::npos) << et::messages(d);
   }
+  const auto path = jobs::blob_path(s.root, "sha256:" + palladion::curve::to_hex(digest_of(kNarration)));
+  stamp_past(ctime_of(path), s.root);  // put writes in place
   s.put(digest_of(kNarration), kNarration);
   ir::Diagnostics d;
   std::uint64_t hashed = 0;
@@ -578,6 +614,31 @@ TEST(BlobMemo, ARememberedDigestIsComparedWithTheIdAsked) {
   EXPECT_EQ(hashed, 0u);
   EXPECT_TRUE(dq.contains("LOCK_BLOB_MISMATCH")) << et::messages(dq);
   EXPECT_NE(et::messages(dq).find("hashes to sha256:" + narration_hex), std::string::npos) << et::messages(dq);
+}
+
+// A store removed and made again under one clock: the second store's file, of the same size
+// and other bytes, is read as itself whatever inode it is given (Linux reuses a freed inode).
+TEST(BlobMemo, AFileInAStoreMadeAgainIsReadAsItself) {
+  OldFiles old;
+  timespec remembered{};
+  {
+    Store s;
+    s.put(digest_of(kNarration), kNarration);
+    et::Package p = with_narration();
+    ir::Diagnostics d;
+    std::uint64_t hashed = 0;
+    EXPECT_TRUE(build_counting(p, s, d, hashed)) << et::messages(d);
+    remembered = ctime_of(jobs::blob_path(s.root, "sha256:" + palladion::curve::to_hex(digest_of(kNarration))));
+  }
+  stamp_past(remembered, std::filesystem::temp_directory_path());
+  Store s;
+  s.put(digest_of(kNarration), "vOice");
+  et::Package p = with_narration();
+  ir::Diagnostics d;
+  std::uint64_t hashed = 0;
+  EXPECT_FALSE(build_counting(p, s, d, hashed));
+  EXPECT_EQ(hashed, 1u);
+  EXPECT_TRUE(d.contains("LOCK_BLOB_MISMATCH")) << et::messages(d);
 }
 
 }  // namespace

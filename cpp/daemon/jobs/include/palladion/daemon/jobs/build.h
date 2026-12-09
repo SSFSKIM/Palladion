@@ -93,7 +93,8 @@ std::uint64_t blob_hashes();
 
 namespace detail {
 /// Moves the clock the blob stage's memo compares a file's times with (0 outside tests), so a
-/// test makes a file it just wrote old enough to be remembered without a sleep.
+/// test makes a file it just wrote old enough to be remembered without a sleep. Empties the
+/// memo: a digest admitted under one clock is not trusted under another.
 void set_blob_clock_offset(std::chrono::nanoseconds offset);
 }  // namespace detail
 
