@@ -1,8 +1,8 @@
 // The static path (K1.e): a frame's snapshot is the same bytes whether its static
 // steps are evaluated once or at every shutter step, and whether the overlay's steps
 // are compared by value or by canonical encoding (the reference path, set_static_path).
-// A generated set: static steps under moving ancestors, live and captured reads,
-// constant expressions, runtime inputs with two input sets, ProgressClips reading
+// A generated set: static steps under moving ancestors, live and captured reads (in
+// the world and in a moving frame), constant expressions, runtime inputs with two input sets, ProgressClips reading
 // their progress and their elapsed time, 3D content and an in-world card, layout
 // poses; every frame of each, at 1, 2 and 8 shutter steps.
 #include <gtest/gtest.h>
@@ -318,6 +318,56 @@ TEST(StaticPath, LayoutPosesChangeAtFrames) {
   });
   ASSERT_TRUE(built);
   same_as_reference("layout", *built);
+}
+
+/// A read of `node` in the coordinates of its ancestor-or-self `frame` (Read.frame).
+E framed(Package& s, std::uint32_t node, C channel, std::uint32_t component, std::uint32_t frame,
+         bool captured = false) {
+  const E leaf = read(s, node, channel, component, P::Translation, captured);
+  s.pkg->composition->reads.back()->frame = frame;
+  return leaf;
+}
+
+TEST(StaticPath, ReadsInAMovingFrame) {
+  // A camera's content group pans, zooms and turns. A path placed in it by reads in its
+  // coordinates, one placed in the world by such a read, and the box of a plot under a
+  // panning group all hold while it moves; a capture in its coordinates, and the box of a
+  // plot under a zooming group (its sampling follows the zoom), are there too.
+  using PV = S::PathVerb;
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.tween(view, P::Translation, span(5, 20), constant({0, 0, 0}), constant({3, -1, 0}));
+  s.tween(view, P::Scale, span(5, 20), constant({1, 1, 1}), constant({2.5, 2.5, 1}));
+  s.tween(view, P::Angle, span(8, 10), constant({0}), constant({0.6}));
+  const auto g = s.group(view);
+  s.base(g, P::Translation, constant({1, 0.5, 0}));
+  const auto sq = s.path(g, unit_square());
+  const auto label = s.path(view, unit_square());
+  s.base(label, P::Translation,
+         expr({(framed(s, sq, C::World, 12, view) + 0.5).id, framed(s, g, C::AnchorBox, 4, view).id,
+               s.b.constant(0).id}));
+  const auto hud = s.path(0, unit_square());
+  s.base(hud, P::Translation, expr({framed(s, g, C::PointsBox, 3, g).id, s.b.constant(-2).id, s.b.constant(0).id}));
+  const auto pan = s.group();
+  s.tween(pan, P::Translation, span(10, 15), constant({0, 0, 0}), constant({2, 1, 0}));
+  const E t = s.b.param(0);
+  const auto plot = s.curve(pan, t, sin(t * 3.0), 0, 2);
+  s.expr_path(0, path_verbs({PV::MoveTo, PV::LineTo}),
+              {framed(s, plot, C::PointsBox, 0, pan), framed(s, plot, C::PointsBox, 1, pan),
+               framed(s, plot, C::PointsBox, 3, pan), framed(s, plot, C::PointsBox, 4, pan)});
+  const auto zoom = s.group();
+  s.tween(zoom, P::Scale, span(12, 10), constant({1, 1, 1}), constant({3, 3, 1}));
+  const auto plot2 = s.curve(zoom, t, sin(t * 3.0), 0, 2);
+  const auto sized = s.path(0, unit_square());
+  s.base(sized, P::Scale, expr({framed(s, plot2, C::PointsBox, 3, zoom).id, s.b.constant(1).id, s.b.constant(1).id}));
+  const auto caught = s.path(0, unit_square());
+  progress(s, caught, P::Translation, span(9, 12),
+           {framed(s, sq, C::World, 12, view, true), s.b.param(2), s.b.param(3)});
+  span.finish(40);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  same_as_reference("reads-in-a-moving-frame", *built);
 }
 
 /// A still filled square whose red channel is `red`, frame 3 at 8 shutter steps: the

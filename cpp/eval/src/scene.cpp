@@ -7,6 +7,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <unordered_map>
 
 #include "palladion/eval/bake.h"
 #include "palladion/eval/plot.h"
@@ -75,6 +76,27 @@ Mat4 inverse(const Mat4& m) {
 
 std::array<double, 6> affine2(const Mat4& m) { return {m[0], m[1], m[4], m[5], m[12], m[13]}; }
 
+Bounds world_bounds(const Bounds& local, const Mat4& m) {
+  Bounds out;
+  if (local.empty()) return out;
+  for (int j = 0; j < 3; ++j) {
+    double lo = 0, hi = 0;
+    for (int k = 0; k < 3; ++k) {
+      const double c = m[k * 4 + j];
+      if (c > 0) {
+        lo = lo + c * local.min[k];
+        hi = hi + c * local.max[k];
+      } else if (c < 0) {
+        lo = lo + c * local.max[k];
+        hi = hi + c * local.min[k];
+      }
+    }
+    out.min[j] = lo + m[12 + j];
+    out.max[j] = hi + m[12 + j];
+  }
+  return out;
+}
+
 namespace {
 
 constexpr Mat4 kIdentity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -105,30 +127,6 @@ Mat4 local_transform(const EvaluatedNode& n) {
   m[13] = t[1];
   m[14] = t[2];
   return m;
-}
-
-/// A local box's world bounds, axis by axis: each world axis sums the local extents
-/// its matrix row weighs, skipping zero weights, so an infinite extent (unbounded
-/// geometry) stays infinite where it reaches and makes no NaN where it does not.
-Bounds world_bounds(const Bounds& local, const Mat4& m) {
-  Bounds out;
-  if (local.empty()) return out;
-  for (int j = 0; j < 3; ++j) {
-    double lo = 0, hi = 0;
-    for (int k = 0; k < 3; ++k) {
-      const double c = m[k * 4 + j];
-      if (c > 0) {
-        lo = lo + c * local.min[k];
-        hi = hi + c * local.max[k];
-      } else if (c < 0) {
-        lo = lo + c * local.max[k];
-        hi = hi + c * local.min[k];
-      }
-    }
-    out.min[j] = lo + m[12 + j];
-    out.max[j] = hi + m[12 + j];
-  }
-  return out;
 }
 
 void extend(Bounds& b, double x, double y, double z) {
@@ -654,6 +652,7 @@ bool Preparer::run(std::span<const double> inputs) {
     e_.order_of[s] = std::int32_t(e_.order.size());
     e_.order.push_back(step);
   }
+  for (std::uint32_t i = 0; i < graph->unplaced.size(); ++i) e_.nodes[i].unplaced = graph->unplaced[i] != 0;
   // Captures (captures.h): what a clip computes once runs a part of the scene.
   if (!graph->waits.empty()) {
     std::vector<Predecessor> preds;
@@ -669,9 +668,10 @@ bool Preparer::run(std::span<const double> inputs) {
   if (const auto* reads = comp_->reads())
     for (std::uint32_t r = 0; r < reads->size(); ++r) {
       const S::Read& e = *reads->Get(r);
-      e_.read_entries.push_back({e.node(), e.channel(), e.property(), e.component(), e.captured()});
-      if (e.channel() == S::ReadChannel::AnchorBox || e.channel() == S::ReadChannel::PointsBox)
-        e_.read_boxes[{e.node(), e.channel()}].push_back(r);
+      e_.read_entries.push_back({e.node(), e.channel(), e.property(), e.component(), e.captured(), e.frame()});
+      if (e.channel() == S::ReadChannel::AnchorBox || e.channel() == S::ReadChannel::PointsBox ||
+          (e.channel() == S::ReadChannel::World && e.frame() != kWorldFrame))
+        e_.read_groups[{e.node(), e.channel(), e.frame()}].push_back(r);
     }
 
   bool three_d = false;
@@ -1330,12 +1330,12 @@ void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const Value
       tr.index.select(tr.clips, t, [&](std::uint32_t k) { return activation.leaves_out(tr.clips[k]); }, false);
   const std::int32_t active = sel.active, held = sel.held;
   if (active >= 0) {
-    e.take_in_force(tr, &tr.clips[std::size_t(active)], scene);
+    e.take_in_force(tr, &tr.clips[std::size_t(active)], scene, activation);
     clip_value(e, tr, tr.clips[std::size_t(active)], t, reads, out);
   } else if (held >= 0) {
     out = e.end_of(tr, tr.clips[std::size_t(held)]);
   } else {
-    e.take_in_force(tr, nullptr, scene);
+    e.take_in_force(tr, nullptr, scene, activation);
     read(base, t, e.inputs, reads, dims, out);
   }
   for (std::uint32_t k : tr.index.additive) {
@@ -1343,7 +1343,7 @@ void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const Value
     if (t < c.start || (c.released && t >= c.end) || activation.leaves_out(c)) continue;
     Vec4 add{};
     if (t < c.end) {
-      e.take_in_force(tr, &c, scene);
+      e.take_in_force(tr, &c, scene, activation);
       clip_value(e, tr, c, t, reads, add);
     } else {
       add = e.end_of(tr, c);
@@ -1357,22 +1357,97 @@ void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const Value
 
 }  // namespace
 
-void SceneEvaluator::Impl::take_reads(const EvalStep& step, EvaluatedScene& scene) const {
-  take_reads(step.reads, scene);
+void SceneEvaluator::Impl::take_reads(const EvalStep& step, EvaluatedScene& scene, const Activation& activation) const {
+  take_reads(step.reads, scene, activation);
 }
 
-void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, EvaluatedScene& scene) const {
+Mat4 SceneEvaluator::Impl::local_of(const EvaluatedNode& n, std::uint32_t i, std::int64_t t,
+                                    const Activation& activation) const {
+  const NodePrep& p = nodes[i];
+  Mat4 local = local_transform(n);
+  if (p.glyph) {
+    // T(origin) * local * L(linear): the item's placement plays the part a layout
+    // origin does, and its linear part applies to the outline first (glyph_nodes.h).
+    const GlyphPrep& g = p.glyph_prep;
+    Mat4 linear = kIdentity;
+    linear[0] = g.linear[0];
+    linear[1] = g.linear[1];
+    linear[4] = g.linear[2];
+    linear[5] = g.linear[3];
+    local = multiply(local, linear);
+    local[12] = local[12] + g.origin[0];
+    local[13] = local[13] + g.origin[1];
+  }
+  if (!p.layout.empty()) {
+    // The pose in force (the first before it), as a translation before the
+    // authored transform: T(origin) * local. State 1 at a frame's start is the
+    // left limit there: the previous frame's pose.
+    std::int64_t frame = grid.frame_at(t);
+    if (activation.steps && t == activation.before && grid.frame_start(frame) == t) --frame;
+    auto pose = std::upper_bound(p.layout.begin(), p.layout.end(), frame,
+                                 [](std::int64_t f, const auto& box) { return f < box.first; });
+    const auto& origin = (pose == p.layout.begin() ? pose : std::prev(pose))->second;
+    local[12] = local[12] + origin[0];
+    local[13] = local[13] + origin[1];
+  }
+  return local;
+}
+
+Mat4 SceneEvaluator::Impl::relative(const EvaluatedScene& scene, std::uint32_t n, std::uint32_t frame,
+                                    const Activation& activation) const {
+  std::vector<std::uint32_t> chain;  // n up to just below `frame`
+  for (std::int32_t m = std::int32_t(n); m >= 0 && std::uint32_t(m) != frame; m = nodes[std::size_t(m)].parent)
+    chain.push_back(std::uint32_t(m));
+  if (chain.empty()) return kIdentity;
+  Mat4 out = below(nullptr, local_of(scene.nodes[chain.back()], chain.back(), scene.time, activation));
+  for (std::size_t k = chain.size() - 1; k-- > 0;)
+    out = below(&out, local_of(scene.nodes[chain[k]], chain[k], scene.time, activation));
+  return out;
+}
+
+void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, EvaluatedScene& scene,
+                                      const Activation& activation) const {
   for (std::uint32_t r : reads) {
     if (scene.has_read[r]) continue;
     const ReadEntry& e = read_entries[r];
+    // Every read of a group takes its component now, a live one for a live read, a
+    // capture for a capture (a frame takes no capture).
+    auto take_group = [&](auto&& value) {
+      for (std::uint32_t q : read_groups.at({e.node, e.channel, e.frame})) {
+        if (read_entries[q].captured != e.captured) continue;
+        scene.reads[q] = value(read_entries[q].component);
+        scene.has_read[q] = 1;
+      }
+    };
     switch (e.channel) {
       case S::ReadChannel::Property:
         scene.reads[r] = scene.nodes[e.node].properties[std::size_t(e.property)][e.component];
         break;
       case S::ReadChannel::World:
-        scene.reads[r] = scene.nodes[e.node].world[e.component];
+        if (e.frame == kWorldFrame) {
+          scene.reads[r] = scene.nodes[e.node].world[e.component];
+        } else {  // from the properties of the nodes below the frame (reads.h)
+          const Mat4 m = relative(scene, e.node, e.frame, activation);
+          take_group([&](std::uint32_t c) { return m[c]; });
+        }
         break;
       default: {
+        // In a frame: R(m) of each node of the subtree, from R of its node down, one
+        // product of locals per node (relative's composition, continued).
+        std::unordered_map<std::uint32_t, Mat4> in_frame;
+        if (e.frame != kWorldFrame) {
+          std::vector<std::uint32_t> stack{e.node};
+          in_frame.emplace(e.node, relative(scene, e.node, e.frame, activation));
+          while (!stack.empty()) {
+            const std::uint32_t x = stack.back();
+            stack.pop_back();
+            for (std::uint32_t c : children[x]) {
+              const Mat4 local = local_of(scene.nodes[c], c, scene.time, activation);
+              in_frame.emplace(c, below(&in_frame.at(x), local));
+              stack.push_back(c);
+            }
+          }
+        }
         const std::array<double, 6> box = subtree_box(
             e.node, e.channel == S::ReadChannel::AnchorBox, scene, children,
             [&](std::uint32_t m) -> std::optional<LocalPath> {
@@ -1386,14 +1461,10 @@ void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, Eval
                                             : std::span<const double>{}};
               }
               return std::nullopt;
-            });
-        // Every read of this box takes its component now, a live one for a live read,
-        // a capture for a capture (a frame takes no capture).
-        for (std::uint32_t q : read_boxes.at({e.node, e.channel})) {
-          if (read_entries[q].captured != e.captured) continue;
-          scene.reads[q] = box[read_entries[q].component];
-          scene.has_read[q] = 1;
-        }
+            },
+            e.frame == kWorldFrame ? std::function<const Mat4&(std::uint32_t)>{}
+                                   : [&](std::uint32_t m) -> const Mat4& { return in_frame.at(m); });
+        take_group([&](std::uint32_t c) { return box[c]; });
       }
     }
     scene.has_read[r] = 1;
@@ -1425,7 +1496,7 @@ void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::i
   // A tracked property takes the reads of its values in force (track_value), a
   // warp's when it applies (run_geometry); every other step all it waits for.
   if (!step.reads.empty() && !(step.kind == EvalStep::Kind::Property && p.track[std::size_t(step.property)] >= 0))
-    take_reads(step, scene);
+    take_reads(step, scene, activation);
   EvaluatedNode& n = scene.nodes[i];
   switch (step.kind) {
     case EvalStep::Kind::Property: {
@@ -1446,34 +1517,10 @@ void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::i
     }
     case EvalStep::Kind::Transform: {
       const EvaluatedNode* parent = p.parent >= 0 ? &scene.nodes[std::size_t(p.parent)] : nullptr;
-      Mat4 local = local_transform(n);
-      if (p.glyph) {
-        // T(origin) * local * L(linear): the item's placement plays the part a layout
-        // origin does, and its linear part applies to the outline first (glyph_nodes.h).
-        const GlyphPrep& g = p.glyph_prep;
-        Mat4 linear = kIdentity;
-        linear[0] = g.linear[0];
-        linear[1] = g.linear[1];
-        linear[4] = g.linear[2];
-        linear[5] = g.linear[3];
-        local = multiply(local, linear);
-        local[12] = local[12] + g.origin[0];
-        local[13] = local[13] + g.origin[1];
-      }
-      if (!p.layout.empty()) {
-        // The pose in force (the first before it), as a translation before the
-        // authored transform: T(origin) * local. State 1 at a frame's start is the
-        // left limit there: the previous frame's pose.
-        std::int64_t frame = grid.frame_at(t);
-        if (activation.steps && t == activation.before && grid.frame_start(frame) == t) --frame;
-        auto pose = std::upper_bound(p.layout.begin(), p.layout.end(), frame,
-                                     [](std::int64_t f, const auto& box) { return f < box.first; });
-        const auto& origin = (pose == p.layout.begin() ? pose : std::prev(pose))->second;
-        local[12] = local[12] + origin[0];
-        local[13] = local[13] + origin[1];
-      }
-      n.local = local;
-      n.world = parent ? multiply(parent->world, local) : local;
+      n.local = local_of(n, std::uint32_t(i), t, activation);
+      n.world = below(parent ? &parent->world : nullptr, n.local);
+      // An unplaced node's geometry step may have run first (reads.h): its bounds follow.
+      if (p.unplaced) n.bounds = world_bounds(n.local_bounds, n.world);
       break;
     }
     case EvalStep::Kind::Paint: {
@@ -1549,7 +1596,7 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
     const ClipEval* held = sel.held >= 0 ? &tr.clips[std::size_t(sel.held)] : nullptr;
     if (active || held) {
       n.geometry.kind = NodeGeometry::Kind::Path;
-      n.geometry.path = active ? warp_at(tr, *active, t, scene) : warp_end(tr, *held);
+      n.geometry.path = active ? warp_at(tr, *active, t, scene, activation) : warp_end(tr, *held);
       local_bounds = n.geometry.path ? path_bounds(*n.geometry.path) : Bounds{};
     }
   }
@@ -1557,6 +1604,7 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
     n.geometry.path = apply_path_ops(p.ops, n.geometry.path, n);
     local_bounds = n.geometry.path ? path_bounds(*n.geometry.path) : Bounds{};
   }
+  n.local_bounds = local_bounds;
   n.bounds = world_bounds(local_bounds, n.world);
 }
 

@@ -1,16 +1,18 @@
 // Reads (C3 AD6, reads.h) on packages built through the build's stages: a tracker
 // driving another node through a read; both binding times carried through reads; the
 // cycle check; world and box reads, an ancestor's layout origin included; keys under
-// a whole-frame shift; the nodes a node's state can depend on (NodeReach); paths
-// whose points are expressions (expr_path.h).
+// a whole-frame shift; the nodes a node's state can depend on (NodeReach); reads in
+// an ancestor's coordinates (Read.frame); paths whose points are expressions (expr_path.h).
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <bit>
 #include <functional>
 #include <numbers>
 #include <string_view>
 #include <thread>
 
+#include "../src/scene_impl.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/validate.h"
 #include "palladion/ir/self_check.h"
@@ -450,6 +452,399 @@ TEST(NodesReached, ANodePastTheCountIsInvalid) {
     EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
     EXPECT_TRUE(r->reached(count - 1, d)) << reads;
   }
+}
+
+// ------------------------------------------------------------------ reads in a frame (Read.frame)
+
+/// A read of `node` in the coordinates of `frame`; its index in Composition.reads in `index`.
+E framed(Package& s, std::uint32_t node, C channel, std::uint32_t component, std::uint32_t frame,
+         std::uint32_t* index = nullptr, bool captured = false) {
+  const E leaf = read(s, node, channel, component, P::Translation, captured);
+  s.pkg->composition->reads.back()->frame = frame;
+  if (index) *index = std::uint32_t(s.pkg->composition->reads.size() - 1);
+  return leaf;
+}
+
+/// The local transforms of the nodes below `frame` (-1: the world) down to `n`, composed
+/// top-down: each below the product above it, as the world transform composes them.
+Mat4 product_below(Package& s, const EvaluatedScene& sc, std::uint32_t n, std::int32_t frame) {
+  std::vector<std::uint32_t> chain;
+  for (std::int32_t m = std::int32_t(n); m >= 0 && m != frame; m = s.pkg->composition->nodes[std::size_t(m)]->parent)
+    chain.push_back(std::uint32_t(m));
+  if (chain.empty()) return {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  Mat4 out = sc.nodes[chain.back()].local;
+  for (std::size_t k = chain.size() - 1; k-- > 0;) out = multiply(out, sc.nodes[chain[k]].local);
+  return out;
+}
+
+/// The nodes of `node`'s subtree in `s`.
+std::vector<std::uint32_t> subtree_of(Package& s, std::uint32_t node) {
+  std::vector<std::uint32_t> out{node};
+  for (std::size_t at = 0; at < out.size(); ++at)
+    for (std::uint32_t i = 0; i < s.pkg->composition->nodes.size(); ++i)
+      if (s.pkg->composition->nodes[i]->parent == std::int32_t(out[at])) out.push_back(i);
+  return out;
+}
+
+/// Extends box (min x, y, z, max x, y, z) by local point (x, y, z) through m.
+void extend_box(std::array<double, 6>& box, const Mat4& m, double x, double y, double z) {
+  for (int j = 0; j < 3; ++j) {
+    const double v = m[j] * x + m[4 + j] * y + m[8 + j] * z + m[12 + j];
+    box[std::size_t(j)] = std::min(box[std::size_t(j)], v);
+    box[std::size_t(j) + 3] = std::max(box[std::size_t(j) + 3], v);
+  }
+}
+
+/// A group whose opacity reads every leaf (times 0): each read is taken at every step.
+void take_all(Package& s, const std::vector<E>& leaves) {
+  E sum = s.b.constant(1);
+  for (const E& l : leaves) sum = sum + l * 0.0;
+  s.base(s.group(), P::Opacity, expr({sum.id}));
+}
+
+TEST(ReadFrame, AReadInAFrameIsTheWorldReadThroughTheFramesInverse) {
+  // A rotated, unevenly scaled frame under a turned ancestor; below it a laid-out square
+  // in a row, and a turned group holding a square, a mesh and a curve. Each world and box
+  // read in a frame is the world one carried back through the frame's world inverse; a
+  // world element is, bit for bit, the product of the locals below the frame, composed as
+  // the world transform composes them (which is that product from the root, bit for bit).
+  Package s;
+  const auto top = s.group();
+  s.base(top, P::Translation, constant({0.5, -0.25, 0}));
+  s.base(top, P::Angle, constant({0.3}));
+  s.base(top, P::Scale, constant({1.5, 1.5, 1}));
+  const auto f = s.group(top);
+  s.base(f, P::Translation, constant({1, 2, 0}));
+  s.base(f, P::Angle, constant({0.7}));
+  s.base(f, P::Scale, constant({2, 0.5, 1}));
+  S::NodeKindUnion flex;
+  flex.Set(S::FlexContainerT{});
+  const auto row = s.add(std::move(flex), f, "Row");
+  s.base(row, P::Translation, constant({0.25, 0, 0}));
+  const auto sq = s.path(row, unit_square());  // laid out at (3, 0)
+  s.base(sq, P::Angle, constant({0.2}));
+  const auto inner = s.group(f);
+  s.base(inner, P::Translation, constant({-1, 0.5, 0}));
+  s.base(inner, P::Angle, constant({-0.4}));
+  s.base(inner, P::Scale, constant({0.8, 1.2, 1}));
+  const auto p = s.path(inner, unit_square());
+  s.base(p, P::Translation, constant({0.3, 0.1, 0}));
+  const auto mesh = s.mesh(inner);  // a box's corners stand in for its points
+  const E t = s.b.param(0);
+  const auto curve = s.curve(inner, t, sin(t * 3.0), 0, 2);
+  s.camera();  // the mesh is 3D content
+  s.light();
+  s.t().root = s.frames(10);
+  struct Q {
+    std::uint32_t node;
+    C channel;
+    std::uint32_t frame;
+    std::vector<std::uint32_t> reads;
+  };
+  std::vector<Q> qs = {{sq, C::World, f, {}},          {p, C::World, f, {}},           {p, C::World, inner, {}},
+                       {p, C::World, p, {}},           {sq, C::World, row, {}},        {f, C::AnchorBox, f, {}},
+                       {f, C::PointsBox, f, {}},       {inner, C::PointsBox, inner, {}}, {inner, C::AnchorBox, f, {}},
+                       {f, C::PointsBox, top, {}},     {mesh, C::PointsBox, inner, {}}};
+  std::vector<E> leaves;
+  for (Q& q : qs)
+    for (std::uint32_t c = 0; c < (q.channel == C::World ? 16u : 6u); ++c) {
+      q.reads.push_back(0);
+      leaves.push_back(framed(s, q.node, q.channel, c, q.frame, &q.reads.back()));
+    }
+  take_all(s, leaves);
+  auto built = build(s, [&](ir::PackageBuild& pb) {
+    auto box = std::make_unique<S::LayoutBoxT>();
+    box->node = sq;
+    box->frame = 0;
+    box->origin = std::make_unique<S::Vec2>(3, 0);
+    box->min = std::make_unique<S::Vec2>(2, -1);
+    box->max = std::make_unique<S::Vec2>(4, 1);
+    pb.object().baked->layout.push_back(std::move(box));
+  });
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene sc = e->evaluate(3 * s.frame);
+  EXPECT_EQ(sc.nodes[sq].local[12], 3);  // its layout origin, in its local
+  for (std::uint32_t n = 0; n < sc.nodes.size(); ++n) EXPECT_EQ(product_below(s, sc, n, -1), sc.nodes[n].world) << n;
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  for (const Q& q : qs) {
+    const Mat4 back = inverse(sc.nodes[q.frame].world);
+    const std::string what = "node " + std::to_string(q.node) + " channel " + std::to_string(int(q.channel)) +
+                             " frame " + std::to_string(q.frame);
+    if (q.channel == C::World) {
+      const Mat4 bits = product_below(s, sc, q.node, std::int32_t(q.frame));
+      const Mat4 near = multiply(back, sc.nodes[q.node].world);
+      for (std::uint32_t c = 0; c < 16; ++c) {
+        ASSERT_TRUE(sc.has_read[q.reads[c]]) << what;
+        EXPECT_EQ(sc.reads[q.reads[c]], bits[c]) << what << " element " << c;
+        EXPECT_NEAR(sc.reads[q.reads[c]], near[c], 1e-12) << what << " element " << c;
+      }
+      continue;
+    }
+    std::array<double, 6> want{inf, inf, inf, -inf, -inf, -inf};
+    for (std::uint32_t m : subtree_of(s, q.node)) {
+      const Mat4 to = multiply(back, sc.nodes[m].world);
+      if (m == sq || m == p) {
+        for (auto [x, y] : {std::pair{-1.0, -1.0}, {1.0, -1.0}, {1.0, 1.0}, {-1.0, 1.0}}) extend_box(want, to, x, y, 0);
+      } else if (m == curve) {
+        const auto& pts = sc.nodes[m].geometry.path->points;
+        for (std::size_t k = 0; k + 1 < pts.size(); k += 2) extend_box(want, to, pts[k], pts[k + 1], 0);
+      } else if (m == mesh) {  // its local box's corners: [0, 1]^2 at z = 0
+        for (auto [x, y] : {std::pair{0.0, 0.0}, {1.0, 0.0}, {0.0, 1.0}, {1.0, 1.0}}) extend_box(want, to, x, y, 0);
+      }
+    }
+    for (std::uint32_t c = 0; c < 6; ++c) EXPECT_NEAR(sc.reads[q.reads[c]], want[c], 1e-12) << what << " component " << c;
+  }
+}
+
+TEST(ReadFrame, AReadInAMovingFrameHoldsBitForBit) {
+  // A view group that pans, zooms and turns (a camera's content group), a group and a
+  // square under it, and a curve under a group that only pans. Reads in those groups'
+  // coordinates hold bit for bit through the moves, and their binding time is constant;
+  // the same reads in the world move. A curve's box in a zooming frame is time-varying:
+  // its sampling follows the zoom.
+  Package s;
+  const auto iv = s.frames(20);
+  s.t().root = s.seq({s.frames(5), iv, s.frames(5)});
+  const auto view = s.group();
+  s.tween(view, P::Translation, iv, constant({0, 0, 0}), constant({3, -1, 0}));
+  s.tween(view, P::Scale, iv, constant({1, 1, 1}), constant({2.5, 2.5, 1}));
+  s.tween(view, P::Angle, iv, constant({0}), constant({0.6}));
+  const auto g = s.group(view);
+  s.base(g, P::Translation, constant({1, 0.5, 0}));
+  s.base(g, P::Angle, constant({0.25}));
+  const auto sq = s.path(g, unit_square());
+  s.base(sq, P::Translation, constant({0.5, 0, 0}));
+  const auto pan = s.group();
+  s.tween(pan, P::Translation, iv, constant({0, 0, 0}), constant({2, 1, 0}));
+  const E t = s.b.param(0);
+  const auto plot = s.curve(pan, t, sin(t * 3.0), 0, 2);
+  const auto zoom = s.group();
+  s.tween(zoom, P::Scale, iv, constant({1, 1, 1}), constant({3, 3, 1}));
+  const auto plot2 = s.curve(zoom, t, sin(t * 3.0), 0, 2);
+  std::vector<std::uint32_t> held;
+  std::vector<E> held_leaves, leaves;
+  auto hold = [&](std::uint32_t node, C channel, std::uint32_t component, std::uint32_t frame) {
+    held.push_back(0);
+    held_leaves.push_back(framed(s, node, channel, component, frame, &held.back()));
+  };
+  for (std::uint32_t c : {0u, 1u, 4u, 12u, 13u}) hold(sq, C::World, c, view);
+  for (std::uint32_t c = 0; c < 6; ++c) {
+    hold(g, C::AnchorBox, c, view);
+    hold(g, C::PointsBox, c, g);
+    hold(plot, C::PointsBox, c, pan);
+  }
+  std::uint32_t moving = 0, zoomed = 0;
+  const E world = framed(s, sq, C::World, 12, kWorldFrame, &moving);
+  const E plot2_box = framed(s, plot2, C::PointsBox, 3, zoom, &zoomed);
+  leaves = held_leaves;
+  leaves.push_back(world);
+  leaves.push_back(plot2_box);
+  take_all(s, leaves);
+  // Binding times: what K1.e's static path reads (static_path.cpp, through scene.cpp's ValueSource).
+  {
+    const S::ScenePackage& pkg = s.pack();
+    const Graph gr = from_schema(pkg.composition()->expr());
+    std::string err;
+    const auto plain = validate(gr, 0, err);
+    ASSERT_FALSE(plain.empty()) << err;
+    ir::Diagnostics d;
+    const auto through = facts_through_reads(pkg, gr, plain, d);
+    ASSERT_TRUE(through) << messages(d);
+    for (const E& l : held_leaves) EXPECT_FALSE((*through)[l.id].has_time) << l.id;
+    EXPECT_TRUE((*through)[world.id].has_time);
+    EXPECT_TRUE((*through)[plot2_box.id].has_time);
+  }
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene first = e->evaluate(0);
+  for (std::int64_t at : {std::int64_t(0), 5 * s.frame, 9 * s.frame + s.frame / 3, 17 * s.frame, 25 * s.frame,
+                          29 * s.frame}) {
+    const EvaluatedScene sc = e->evaluate(at);
+    for (std::uint32_t r : held) {
+      ASSERT_TRUE(sc.has_read[r]);
+      EXPECT_EQ(std::bit_cast<std::uint64_t>(sc.reads[r]), std::bit_cast<std::uint64_t>(first.reads[r]))
+          << "read " << r << " at " << at;
+    }
+  }
+  EXPECT_NE(e->evaluate(25 * s.frame).reads[moving], first.reads[moving]);
+}
+
+TEST(ReadFrame, ACapturedReadInAFrameIsTakenAtTheClipsStart) {
+  // A view group pans over [0, 30) and a square under it rises; a clip over [10, 20)
+  // places a path by a capture of the square's place in the view: its value at 10,
+  // held over the clip, with nothing of the pan in it.
+  Package s;
+  const auto whole = s.frames(30), clip = s.frames(10);
+  s.t().root = s.par({whole, s.seq({s.frames(10), clip})});
+  const auto view = s.group();
+  s.tween(view, P::Translation, whole, constant({0, 0, 0}), constant({6, 0, 0}));
+  const auto sq = s.path(view, unit_square());
+  s.tween(sq, P::Translation, whole, constant({0.5, 0, 0}), constant({0.5, 3, 0}));
+  const auto follower = s.path(0, unit_square());
+  progress(s, follower, P::Translation, clip,
+           {framed(s, sq, C::World, 12, view, nullptr, true), framed(s, sq, C::World, 13, view, nullptr, true),
+            s.b.param(3)});
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene start = e->evaluate(10 * s.frame);
+  ASSERT_GT(start.nodes[sq][P::Translation][1], 0.5);
+  ASSERT_GT(start.nodes[view].world[12], 1);
+  for (std::int64_t f : {10, 13, 19}) {
+    const EvaluatedScene sc = e->evaluate(f * s.frame);
+    EXPECT_EQ(sc.nodes[follower].world[12], 0.5) << f;  // the square's x in the view, not the pan's
+    EXPECT_EQ(sc.nodes[follower].world[13], start.nodes[sq][P::Translation][1]) << f;
+  }
+}
+
+TEST(ReadFrame, AFrameOnAPropertyReadOrOffTheParentChainIsInvalid) {
+  struct Case {
+    C channel;
+    int frame;  // -1: a sibling of the read node; -2: past the node count; else as is
+    std::string says;
+  };
+  for (const Case& k : {Case{C::Property, 0, "only a World or box read"}, Case{C::World, -1, "or an ancestor of it"},
+                        Case{C::AnchorBox, -2, "does not exist"}}) {
+    Package s;
+    const auto a = s.group();
+    const auto n = s.group(a);
+    const auto sibling = s.group(a);
+    s.t().root = s.frames(10);
+    (void)read(s, n, C::Property, 0, P::Opacity);
+    const std::uint32_t frame = k.frame == -1 ? sibling : k.frame == -2 ? 99u : std::uint32_t(n);
+    std::uint32_t index = 0;
+    const E leaf = framed(s, n, k.channel, 0, frame, &index);
+    s.pkg->composition->reads.back()->property = k.channel == C::Property ? P::Opacity : P::Translation;
+    s.base(s.group(), P::Opacity, expr({leaf.id}));
+    const ir::Diagnostics d = refused(s);
+    ASSERT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+    const std::string m = messages(d);
+    EXPECT_NE(m.find("Composition.reads[" + std::to_string(index) + "]"), std::string::npos) << m;
+    EXPECT_NE(m.find("(node " + std::to_string(n) + ")"), std::string::npos) << m;
+    EXPECT_NE(m.find(k.frame == -2 ? "node 99" : "(node " + std::to_string(frame) + ")"), std::string::npos) << m;
+    EXPECT_NE(m.find(k.says), std::string::npos) << m;
+    ir::Diagnostics r;
+    EXPECT_FALSE(NodeReach::of(s.pack(), r));
+    EXPECT_TRUE(r.contains("PACKAGE_INVALID")) << messages(r);
+  }
+}
+
+TEST(ReadFrame, AFramesPlaceFromAReadInItIsNoCycle) {
+  // A camera's content group following its content: its translation from a world or box
+  // read of a child in its own coordinates reads nothing of its own transform. In the
+  // world the same read is a cycle; and so it is for a curve's box, whose points follow
+  // the group's scale.
+  for (C channel : {C::World, C::PointsBox, C::AnchorBox}) {
+    for (bool in_frame : {true, false}) {
+      Package s;
+      s.t().root = s.frames(10);
+      const auto view = s.group();
+      s.base(view, P::Scale, constant({2, 2, 1}));
+      const auto child = s.path(view, unit_square());
+      s.base(child, P::Translation, constant({0.5, 0.25, 0}));
+      const std::uint32_t component = channel == C::World ? 12 : 3;
+      const E x = framed(s, child, channel, component, in_frame ? view : kWorldFrame);
+      s.base(view, P::Translation, expr({(-x).id, s.b.constant(0).id, s.b.constant(0).id}));
+      if (!in_frame) {
+        EXPECT_TRUE(refused(s).contains("EXPR_READ_CYCLE")) << int(channel);
+        continue;
+      }
+      auto built = build(s);
+      ASSERT_TRUE(built) << int(channel);
+      auto e = evaluator(*built);
+      ASSERT_TRUE(e);
+      const EvaluatedScene sc = e->evaluate(0);
+      EXPECT_EQ(sc.nodes[view].world[12], channel == C::World ? -0.5 : -1.5) << int(channel);
+      EXPECT_EQ(sc.nodes[child].world[12], (channel == C::World ? -0.5 : -1.5) + 2 * 0.5) << int(channel);
+      if (channel != C::World) {  // the child's bounds are placed whichever step ran last
+        EXPECT_EQ(sc.nodes[child].bounds.min[0], sc.nodes[view].world[12] + 2 * (0.5 - 1)) << int(channel);
+        EXPECT_EQ(sc.nodes[child].bounds.max[0], sc.nodes[view].world[12] + 2 * (0.5 + 1)) << int(channel);
+      }
+    }
+  }
+  Package s;
+  s.t().root = s.frames(10);
+  const auto view = s.group();
+  const E t = s.b.param(0);
+  const auto plot = s.curve(view, t, sin(t * 3.0), 0, 2);
+  s.base(view, P::Scale, expr({framed(s, plot, C::PointsBox, 3, view).id, s.b.constant(1).id, s.b.constant(1).id}));
+  EXPECT_TRUE(refused(s).contains("EXPR_READ_CYCLE"));
+}
+
+TEST(ReadFrame, ReachStopsBelowTheFrame) {
+  // root 0 > top > view > g > {sq, plot}; m reads in the view's coordinates. What it
+  // reaches stops below the view, but a curve's box brings every ancestor of the curve.
+  for (int which = 0; which < 4; ++which) {
+    Package s;
+    s.t().root = s.frames(10);
+    const auto top = s.group();
+    const auto view = s.group(top);
+    const auto g = s.group(view);
+    const auto sq = s.path(g, unit_square());
+    const auto m = s.group();
+    std::vector<std::uint32_t> want;
+    const E t = s.b.param(0);
+    switch (which) {
+      case 0:
+        s.base(m, P::Opacity, expr({framed(s, sq, C::World, 12, view).id}));
+        want = {0, g, sq};
+        break;
+      case 1:
+        s.base(m, P::Opacity, expr({framed(s, g, C::PointsBox, 3, view).id}));
+        want = {0, g, sq};
+        break;
+      case 2: {
+        const auto plot = s.curve(g, t, t, 0, 1);
+        s.base(m, P::Opacity, expr({framed(s, g, C::PointsBox, 3, view).id}));
+        want = {0, top, view, g, sq, plot};
+        break;
+      }
+      default:
+        s.base(m, P::Opacity, expr({framed(s, sq, C::World, 12, kWorldFrame).id}));
+        want = {0, top, view, g, sq};
+    }
+    std::sort(want.begin(), want.end());
+    ir::Diagnostics d;
+    const auto out = reached(s, m, d);
+    ASSERT_TRUE(out) << messages(d);
+    EXPECT_EQ(*out, want) << which;
+  }
+}
+
+TEST(ReadFrame, TheFrameIsInThePackageHashAndItsDrawsKeys) {
+  // The same scene with a world read, and with it in either of two frames: three packages,
+  // and the follower's draw differs with each.
+  std::vector<ir::Hash> packages, frames;
+  for (std::uint32_t pick = 0; pick < 3; ++pick) {
+    Package s;
+    s.t().root = s.frames(10);
+    const auto top = s.group();
+    s.base(top, P::Translation, constant({1, 0, 0}));
+    const auto view = s.group(top);
+    s.base(view, P::Translation, constant({0, 2, 0}));
+    const auto sq = s.path(view, unit_square());
+    s.base(sq, P::Translation, constant({0.5, 0, 0}));
+    const auto follower = s.path(0, unit_square());
+    const std::uint32_t frame = pick == 0 ? kWorldFrame : pick == 1 ? top : view;
+    s.base(follower, P::Translation,
+           expr({framed(s, sq, C::World, 12, frame).id, framed(s, sq, C::World, 13, frame).id, s.b.constant(0).id}));
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    packages.push_back(built->container->package_hash);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    frames.push_back(key_of(*e, 0));
+  }
+  for (std::size_t a = 0; a < 3; ++a)
+    for (std::size_t b = a + 1; b < 3; ++b) {
+      EXPECT_NE(packages[a], packages[b]) << a << " " << b;
+      EXPECT_NE(frames[a], frames[b]) << a << " " << b;
+    }
 }
 
 // ------------------------------------------------------------------ expression paths
