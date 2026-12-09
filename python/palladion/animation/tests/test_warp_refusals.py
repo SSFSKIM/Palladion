@@ -199,7 +199,7 @@ ROWS = [
     ("PhaseFlow: an elastic run time", lambda: PhaseFlow(W.current, Square(), run_time=(1, 2)),
      lambda: PhaseFlow(W.current, Square(), run_time=2), ValueError, "elastic run time"),
     ("PhaseFlow: a group whose run time is not whole frames", lambda: flows(LaggedStart, lag_ratio=0.25),
-     lambda: flows(LaggedStart, 3, lag_ratio=0.25), ValueError, r"LaggedStart's run time of 5/4 s is not whole frames"),
+     lambda: flows(LaggedStart, 3, lag_ratio=0.25), ValueError, r"or that of the lagged group that steps it, is not whole frames"),
     ("PhaseFlow: part of a frame", lambda: PhaseFlow(W.current, Square(), run_time=1.01),
      lambda: PhaseFlow(W.current, Square(), run_time=1.1), ValueError, "not whole frames at 30 fps"),
 ]
