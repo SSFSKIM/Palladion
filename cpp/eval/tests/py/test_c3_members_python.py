@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import os
 import subprocess
+from collections import deque
 from pathlib import Path as FsPath
 
+import numpy as np
 import pytest
 
 from palladion.core import (Dash, Equation, ExprPath, Glyph, Group, Morph, Path, Scene, TextStyle, Tracker)
@@ -275,7 +277,7 @@ def one(member: str) -> Scene:
 
 @pytest.mark.parametrize("member,named", [
     ("stroke_scale", "stroke_scale"),
-    ("ExprPath", "ExprPath"), ("join", "join"), ("WarpClip", "WarpClip"), ("Morph", "Morph"),
+    ("join", "join"), ("WarpClip", "WarpClip"), ("Morph", "Morph"),
     ("Glyph", "Glyph"), ("glyph_warp", "WarpClip"),
 ])
 def test_the_build_refuses_each_member_not_evaluated_yet(tmp_path: FsPath, member: str, named: str) -> None:
@@ -287,7 +289,7 @@ def test_the_build_refuses_each_member_not_evaluated_yet(tmp_path: FsPath, membe
 
 
 
-@pytest.mark.parametrize("member", ["Read", "Tracker", "value", "ProgressClip", "dash", "trim_start"])
+@pytest.mark.parametrize("member", ["Read", "Tracker", "value", "ProgressClip", "dash", "trim_start", "ExprPath"])
 def test_each_member_the_engine_evaluates_builds(tmp_path: FsPath, member: str) -> None:
     wire = tmp_path / "s.wire"
     one(member).write_wire(wire)
@@ -385,3 +387,48 @@ def test_a_progress_function_takes_elapsed_seconds_when_it_takes_one_more_argume
     s.write_wire(wire)
     p = subprocess.run([PLD_IR, "build", str(wire), "-o", str(tmp_path / "s.pldn")], capture_output=True, text=True)
     assert p.returncode == 0, p.stdout + p.stderr
+
+
+def test_an_expression_path_from_the_sdk_replays_without_python(tmp_path: FsPath) -> None:
+    # A cubic whose handle follows a tracker tweened 0 -> 1 over one beat: before the
+    # tween its frames are those of the same path with the handle at 0, after it those
+    # of the handle at 1, and it moves between (pld-ir renders it with no Python).
+    def make(handle) -> Scene:
+        s = Scene(fps=30)
+        lead, b, tail = s.beat(0.2), s.beat(1), s.beat(0.2)
+        s.timeline = s.seq(lead, b, tail)
+        t = Tracker(key="t")
+        x = t.read("value") if handle is None else handle
+        p = ExprPath([V.MoveTo, V.CubicTo], [(0, 0), (x, 1), (2, x * 0.5), (3, 0)], key="p")
+        p.stroke_width = 0.04
+        s.add(t, p)
+        t.tween("value", to=(1.0, 0.0), during=b)
+        return s
+
+    moving = keys_of(tmp_path, make(None), "moving")
+    at_0, at_1 = keys_of(tmp_path, make(0.0), "at0"), keys_of(tmp_path, make(1.0), "at1")
+    assert moving[0] == at_0[0] and moving[-1] == at_1[-1]
+    assert len(set(at_0)) == 1 and at_0[0] != at_1[0]  # a constant path holds one frame
+    assert len(set(moving)) > 20  # it moves
+
+
+def test_an_expression_path_whose_verbs_and_points_disagree_is_refused_in_python() -> None:
+    with pytest.raises(ValueError, match="consume 4 points"):
+        ExprPath([V.MoveTo, V.CubicTo], [(0, 0), (1, 1)])
+    # Each verb as given, before it is narrowed to a byte: 256 would become MoveTo, 1.99 LineTo.
+    for verbs in ([256, V.LineTo], [V.MoveTo, 1.99], [V.MoveTo, float("nan")], [V.MoveTo, 9], [V.MoveTo, 1 + 2j],
+                  [V.MoveTo, True], deque([V.MoveTo, True]), np.array([0, 1], dtype="timedelta64[s]")):
+        with pytest.raises(ValueError, match="PathVerb values"):
+            ExprPath(verbs, [(0, 0), (1, 1)])
+    # A segment needs a point to start from; an empty path needs none.
+    with pytest.raises(ValueError, match="start with MoveTo"):
+        ExprPath([V.CubicTo], [(0, 0), (1, 1), (2, 0)])
+    assert ExprPath([], []).verbs.size == 0
+    # Integral values of a real type are verbs, whatever the type.
+    assert list(ExprPath(np.array([0.0, 1.0]), [(0, 0), (1, 1)]).verbs) == [V.MoveTo, V.LineTo]
+    assert list(ExprPath(np.array([0, 1], dtype=np.uint16), [(0, 0), (1, 1)]).verbs) == [V.MoveTo, V.LineTo]
+    # A scalar verb is a stream of one.
+    for one in (V.MoveTo, np.uint8(0)):
+        assert list(ExprPath(one, [(0, 0)]).verbs) == [V.MoveTo]
+    with pytest.raises(ValueError, match="PathVerb values"):
+        ExprPath(True, [(0, 0)])

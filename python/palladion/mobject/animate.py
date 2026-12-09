@@ -446,6 +446,11 @@ class _View:
         return self._real.get_num_points()
 
     def _point_groups(self, anchors: bool) -> list:
+        if self._vs.builder is None:  # `mob.live`
+            raise NotImplementedError(f"{_caller_name()} of {self._real!r}.live reads its points as the engine has "
+                                      "them at each instant, and the engine reads a node's box, not its points: read "
+                                      "the box (get_center, get_critical_point, width), and for several handles "
+                                      "read their group's (`VGroup(a, b).live`, not a group of live views)")
         raise NotImplementedError(f"{_caller_name()} under `.animate` reads the points of {self._real!r} as they are "
                                   "when the animation starts: the engine reads their box, not the points; write it "
                                   "as an animation of its own (V5) or read the box (get_center, get_critical_point, "
