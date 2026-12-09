@@ -2417,6 +2417,22 @@ TEST_P(FrameGpuTest, BracketsPastTheTimestampBudgetAreMissingNotErrors) {
   const fr::PassTime c2 = out2.stats.passes[size_t(fr::Pass::Composite)];
   EXPECT_EQ(c2.measured, 1u);
   EXPECT_EQ(c2.missing, 1u);
+  // Nested: a 3D step's own pass opens inside Step3D, so its bracket also leaves room for Step3D's
+  // close. With 5: the frame's first (1), step 0's Step3D (2), its Opaque would need 2 more, Step3D's
+  // close and the frame's last (6 > 5): missing; Step3D closes (3); step 1's Step3D would need
+  // 3 + 2 + the last = 6: missing, and its Opaque too; the frame's last (4).
+  o.passes = fr::pass_bit(fr::Pass::Step3D) | fr::pass_bit(fr::Pass::Opaque);
+  fr::FrameRenderer r3(dev, resolve(b.preset, dev.caps()), o);
+  r3.render(input(b));  // the pools grow on a first frame; the second is recorded once
+  const fr::FrameOutput out3 = r3.render(input(b));
+  EXPECT_EQ(dev_->errorCount(), seen);
+  ASSERT_EQ(out3.stats.renders, 1u);
+  EXPECT_EQ(out3.stats.gpu_time, fr::GpuTime::Measured);
+  const fr::PassTime step = out3.stats.passes[size_t(fr::Pass::Step3D)], opaque = out3.stats.passes[size_t(fr::Pass::Opaque)];
+  EXPECT_EQ(step.measured, 1u);
+  EXPECT_EQ(step.missing, 1u);
+  EXPECT_EQ(opaque.measured, 0u);
+  EXPECT_EQ(opaque.missing, 2u);
 }
 
 // K6.d, FrameStats::gpu_ns from more than one read: an entry the device has not checked yet

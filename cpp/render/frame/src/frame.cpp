@@ -90,7 +90,9 @@ const std::vector<ViewTransformEntry>& views() {
 // take them as given) and pass through untracked.
 class CaptureEncoder final : public CommandEncoder {
  public:
-  explicit CaptureEncoder(CommandEncoder& e) : e_(e) {}
+  // `written`: the recording's count of its encoder's timestamps (FrameRenderer::Impl::Stamps), which a
+  // capture's own timestamps advance, so the frame's brackets after it stay within the budget.
+  CaptureEncoder(CommandEncoder& e, uint32_t& written) : e_(e), written_(written) {}
 
   RenderPass* beginRenderPass(const RenderPassDesc& d) override {
     render_.in = e_.beginRenderPass(d);
@@ -103,7 +105,11 @@ class CaptureEncoder final : public CommandEncoder {
   void copyTextureToBuffer(Texture* src, Buffer* dst, uint64_t off, uint32_t row) override { e_.copyTextureToBuffer(src, dst, off, row); }
   void copyBufferToBuffer(Buffer* src, uint64_t so, Buffer* dst, uint64_t dof, uint64_t n) override { e_.copyBufferToBuffer(src, so, dst, dof, n); }
   void clearBuffer(Buffer* b, uint64_t off, uint64_t n) override { e_.clearBuffer(b, off, n); }
-  uint32_t writeTimestamp() override { return e_.writeTimestamp(); }
+  uint32_t writeTimestamp() override {
+    const uint32_t i = e_.writeTimestamp();
+    if (i != ~0u) written_ = std::max(written_, i + 1);
+    return i;
+  }
   NativePass* beginNativePass(const NativePassDesc& d) override { return e_.beginNativePass(d); }
   void handOff(Texture* t) override { e_.handOff(t); }
   void handOff(Buffer* b) override { e_.handOff(b); }
@@ -143,6 +149,7 @@ class CaptureEncoder final : public CommandEncoder {
     }
   };
   CommandEncoder& e_;
+  uint32_t& written_;
   Render render_;
   Compute compute_;
 };
@@ -211,11 +218,12 @@ struct FrameRenderer::Impl {
       uint32_t before = ~0u, after = ~0u;  // ~0u: not written (past the budget, or refused by the encoder)
     };
     uint32_t first = ~0u, last = ~0u;  // around the recording (profile)
-    uint32_t written = 0;              // the encoder's timestamps so far, by the last index one of ours returned
+    uint32_t written = 0;              // the encoder's timestamps so far, by the last index one returned (a capture's included)
+    uint32_t open = 0;                 // brackets written and not yet closed (Step3D around a 3D step's own)
     std::vector<Bracket> brackets;     // one per pass instance asked for
     void clear() {
       first = last = ~0u;
-      written = 0;
+      written = open = 0;
       brackets.clear();
     }
   };
@@ -355,17 +363,22 @@ struct FrameRenderer::Impl {
     return i;
   }
   // Opens a bracket around the next instance of pass `p` when FrameOptions::passes names it: its index
-  // in st.brackets, or kNoBracket. Written only while the pair, and the recording's last timestamp,
-  // fit the budget; otherwise kept unwritten, to be counted missing.
+  // in st.brackets, or kNoBracket. Written only while the pair, the closes of the brackets still open
+  // around it and the recording's last timestamp fit the budget; otherwise kept unwritten, to be
+  // counted missing.
   size_t open(CommandEncoder& enc, Stamps& st, Pass p) {
     if (!(passes & pass_bit(p))) return kNoBracket;
     Stamps::Bracket b{p};
-    if (st.written + 2 + (profile ? 1u : 0u) <= ts_budget) b.before = stamp(enc, st);
+    if (st.written + 2 + st.open + (profile ? 1u : 0u) <= ts_budget) {
+      b.before = stamp(enc, st);
+      if (b.before != ~0u) ++st.open;
+    }
     st.brackets.push_back(b);
     return st.brackets.size() - 1;
   }
   void close(CommandEncoder& enc, Stamps& st, size_t i) {
     if (i == kNoBracket || st.brackets[i].before == ~0u) return;
+    --st.open;
     st.brackets[i].after = stamp(enc, st);
   }
   // Tier 1's passes inside a 3D step (tier1::PassTimer), bracketed as FrameOptions::passes asks.
@@ -406,9 +419,11 @@ struct FrameRenderer::Impl {
         std::find(ns.begin(), ns.end(), Device::kTimestampNotYet) != ns.end()) {
       // An entry the device has not checked yet (on Metal, a recording past 2 s): every entry is checked once the
       // device's last submission has completed (rhi.h, readTimestamps). A later submission's failure is its own frame's.
+      const SubmitSerial last = dev.lastSubmitted();
       try {
-        dev.wait(dev.lastSubmitted());
+        dev.wait(last);
       } catch (const rhi::SubmissionFailed&) {
+        dev.settle(last);  // a failure is known before the failed submission has run out (rhi.h, wait)
       }
       dev.readTimestamps(s.serial, ns);
     }
@@ -540,7 +555,7 @@ struct FrameRenderer::Impl {
       }
       composite(enc, s, k);
       if (s.capture) {
-        CaptureEncoder ce(enc);
+        CaptureEncoder ce(enc, s.stamps.written);
         try {
           s.capture(ce, StepCapture{k, s.stats.tier1 ? &tier1->y10() : nullptr, &s.y5});
         } catch (...) {

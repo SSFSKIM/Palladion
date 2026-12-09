@@ -10,7 +10,10 @@ foreach(require IN ITEMS 0 1)
     set(req --unset=PALLADION_REQUIRE_GPU)
   endif()
   execute_process(
-    COMMAND "${CMAKE_COMMAND}" -E env --unset=VK_ADD_DRIVER_FILES ${req} VK_DRIVER_FILES=/nonexistent/none.json
+    # The GPU tests' load guard (cmake/gpu_test_guard.cpp) is off: no GPU work runs here, and a busy
+    # machine would otherwise refuse the binary before it reaches device creation.
+    COMMAND "${CMAKE_COMMAND}" -E env --unset=VK_ADD_DRIVER_FILES --unset=PALLADION_LOAD_CEILING --unset=PALLADION_LOAD_STOP
+            ${req} VK_DRIVER_FILES=/nonexistent/none.json
             VK_ICD_FILENAMES=/nonexistent/none.json PLD_FRAME_GPU_BACKENDS=vulkan "${BIN}" "--gtest_filter=${FILTER}"
     RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
   set(all "${out}${err}")

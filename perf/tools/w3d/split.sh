@@ -10,8 +10,9 @@
 #   tier0, step3d, composite    that pass alone, with the frame's pair
 #   inner3d      the 3D step's own passes (abuf_px_cs: opaque, build, resolve; tile: tile, tile_depth)
 #   all          every pass at once
-#   view         composite alone under the formula view (test:reinhard-w4): the view's share is the
-#                composite's time under AgX less this
+#   view         composite alone under the formula view (test:reinhard-w4): the composite's time under
+#                AgX less this is AgX's cost over the formula's (a few operations a pixel), not the
+#                view's whole cost, which no arm isolates
 #   noentity-ref, noentity-composite   without the entity buffer: its share
 # Rounds interleave the arms, so drift in the machine's state spreads over all of them. Each row
 # takes the measurement lock itself (tools/measure) and carries its load average; uptime.txt and
