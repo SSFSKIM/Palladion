@@ -61,10 +61,10 @@ def record(mob) -> list:
 
 
 class Namespace:
-    """Palladion's classes under Manim's names, `ClassRef(name)`, `List` and `Dict`."""
+    """Palladion's classes under Manim's names, `ClassRef(name)`, `List`, `Dict` and `Fn`."""
 
     EXTRA = {"MathTex": MathTex, "Text": Text, "List": lambda *items: list(items),
-             "Dict": lambda *pairs: {k: v for k, v in pairs}}
+             "Dict": lambda *pairs: {k: v for k, v in pairs}, "Fn": lambda n: RECORD.FUNCTIONS[n]}
 
     def __getattr__(self, name):
         if name == "ClassRef":

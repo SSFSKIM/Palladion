@@ -1,0 +1,280 @@
+"""Function graphs: `ParametricFunction` (also as `ParametricCurve`), `FunctionGraph` and
+`ImplicitFunction` (C3 V7, M2).
+
+Ported from `manim/mobject/graphing/functions.py` of Manim CE 0.20.1 (MIT: the licences
+of 3Blue1Brown and of the Manim Community developers, MANIM-LICENSE.txt and
+MANIM-LICENSE.community.txt beside this file; NOTICE.md): the parameters, their defaults,
+the sample parameters (`np.arange` by the step, through the scaling, split at each
+declared discontinuity less and plus `dt`) and the smoothing of the points through them.
+
+**The curve is the engine's.** A function that traces (arithmetic, numpy's ufuncs, a
+tracker's value) becomes a core `ParametricCurve`, which the engine samples at every
+frame's tolerance under a certificate and breaks where the function breaks (`tan x`,
+`1/x`, `floor x`), so nothing joins across a pole. One that cannot be traced (it needs a
+number: `math.tan`, a branch, `.real`), or a plot given `samples=n`, is sampled once at
+build into a core `SampledCurve` of points (root I2's closure), its pieces split at the
+declared discontinuities. A function that reads a tracker is re-realized per frame; one
+of constants once.
+
+**Near a pole the drawn path is clipped:** the engine cuts a plot's polyline to a box
+2^8 frames wide and high about the frame's centre, through the plot's world transform,
+so the box follows the camera and no pan or pull-back can show the cut. A plot whose
+points must reach farther than 128 frame heights from the view's centre is drawn only
+to there: give it a parameter range that stays inside, or move the view to it.
+
+**Reads are Manim's points.** Placement, `points` and the areas built on a graph read the
+control points Manim's construction gives (the function at Manim's sample parameters,
+joined as corners and smoothed), computed in Python when first read and carried through
+the node's transform as edits move it (`mobject/frame.py`). A function that reads a
+tracker has no constant points: such a read raises, naming `axes.i2gp(x, graph)`, a
+point that follows the tracker.
+"""
+
+from __future__ import annotations
+
+from typing import Callable
+
+import numpy as np
+
+from palladion.core import ParametricCurve as CoreCurve
+from palladion.core import SampledCurve
+from palladion.expr import Expr
+from palladion.mobject import Mobject, VMobject
+from palladion.mobject.frame import frame_of
+from palladion.theme.colors import PURE_YELLOW
+from palladion.theme.default import current_theme
+
+from ._values import contains_expr
+from .scale import LinearBase
+
+DEFAULT_SAMPLES = 1024
+
+
+def _components(p) -> tuple:
+    """A point's x and y, and z where it is not the number 0 (the engine draws 2D curves)."""
+    seq = list(p) if not isinstance(p, Expr) else [p]
+    if len(seq) == 3 and not isinstance(seq[2], Expr) and float(seq[2]) == 0:
+        seq = seq[:2]
+    return tuple(seq)
+
+
+class ParametricFunction(Mobject):
+    """A parametric curve `function(t) -> (x, y, z)` over `t_range` (Manim's)."""
+
+    _VECTOR = True
+    _BOUNDARY_ANCHORS = True  # placement reduces the anchors, as for a VMobject
+
+    def __init__(self, function: Callable, t_range=(0, 1), scaling=LinearBase(), dt: float = 1e-8,
+                 discontinuities=None, use_smoothing: bool = True, use_vectorized: bool = False, *,
+                 samples: int | None = None, key: str | None = None, **style):
+        def internal_parametric_function(t):
+            out = function(t)
+            return out if contains_expr(out) else np.asarray(out)
+
+        self.function = internal_parametric_function
+        if len(t_range) == 2:
+            t_range = (*t_range, 0.01)
+        self.scaling = scaling
+        self.dt = dt
+        self.discontinuities = discontinuities
+        self.use_smoothing = use_smoothing
+        self.use_vectorized = use_vectorized
+        self.t_min, self.t_max, self.t_step = t_range
+        self._manim_points = None
+        super().__init__(self._curve_node(samples, key))
+        self._init_style(**style)
+
+    def _init_style(self, fill_color=None, fill_opacity=None, stroke_color=None, stroke_opacity=None,
+                    stroke_width=None, *, color=None, z_index=0) -> None:
+        """VMobject's keywords and defaults (the current theme's paint)."""
+        theme = current_theme()
+        self.set_color(theme.color if color is None else color, family=False)
+        self.set_fill(fill_color, theme.fill_opacity if fill_opacity is None else fill_opacity, family=False)
+        self.set_stroke(stroke_color, theme.stroke_width if stroke_width is None else stroke_width,
+                        theme.stroke_opacity if stroke_opacity is None else stroke_opacity, family=False)
+        if z_index:
+            self.z_index = z_index
+
+    # -- the node ------------------------------------------------------------------------
+    def _boundary_times(self) -> list:
+        """Manim's pieces: the range, less `dt` either side of each discontinuity in it."""
+        if self.discontinuities is None:
+            return [self.t_min, self.t_max]
+        inside = np.array([t for t in self.discontinuities if self.t_min <= t <= self.t_max])
+        times = np.array([self.t_min, self.t_max, *(inside - self.dt), *(inside + self.dt)])
+        times.sort()
+        return list(times)
+
+    def _curve_node(self, samples, key):
+        scale = self.scaling.function
+        if samples is None:
+            try:
+                return CoreCurve(lambda u: _components(self.function(scale(u))), (self.t_min, self.t_max), key=key,
+                                 type_name=type(self).__name__)
+            except Exception:  # it needs a number (math, float(), a branch): sampled below; a real error shows there
+                pass
+        n = DEFAULT_SAMPLES if samples is None else int(samples)
+        if n < 2:
+            raise ValueError(f"a sampled curve has at least 2 samples, not {n}")
+        times = self._boundary_times()
+        rows: list = []
+        for t1, t2 in zip(times[0::2], times[1::2], strict=True):
+            if rows:  # a break between pieces: the engine starts a new run after a point that is not finite
+                rows.append((np.nan, np.nan))
+            for t in np.linspace(t1, t2, n):
+                p = self.function(float(scale(t)))
+                if contains_expr(p):
+                    raise TypeError("a curve whose function needs a number cannot also read a value that varies: "
+                                    "write the function with numpy's functions so it traces")
+                rows.append(tuple(float(c) for c in np.asarray(p, dtype=float)[:2]))
+        return SampledCurve(lambda i: rows[int(i)], (0, len(rows) - 1), len(rows), key=key,
+                            type_name=type(self).__name__)
+
+    # -- Manim's names ---------------------------------------------------------------------
+    def get_function(self):
+        return self.function
+
+    def get_point_from_function(self, t):
+        return self.function(t)
+
+    # -- reads: Manim's control points -----------------------------------------------------
+    def _construction_points(self) -> np.ndarray:
+        """Manim's `generate_points`, in the node's coordinates (where the curve is when made)."""
+        if self._manim_points is None:
+            calc = VMobject()
+            times = self._boundary_times()
+            for t1, t2 in zip(times[0::2], times[1::2], strict=True):
+                t_range = np.array([*self.scaling.function(np.arange(t1, t2, self.t_step)),
+                                    self.scaling.function(t2)])
+                if self.use_vectorized:
+                    x, y, z = self.function(t_range)
+                    if not isinstance(z, np.ndarray):
+                        z = np.zeros_like(x)
+                    points = np.stack([x, y, z], axis=1)
+                else:
+                    points = [self.function(t) for t in t_range]
+                    if any(contains_expr(p) for p in points):
+                        raise TypeError(f"{type(self).__name__}: its function reads a value that varies, so its "
+                                        "points are not numbers in Python: read a point of it as axes.i2gp(x, graph), "
+                                        "which follows the value")
+                    points = np.array(points, dtype=float)
+                calc.start_new_path(points[0])
+                calc.add_points_as_corners(points[1:])
+            if self.use_smoothing:
+                calc.make_smooth()
+            self._manim_points = np.array(calc.points, dtype=float)
+        return self._manim_points
+
+    def _point_groups(self, anchors: bool) -> list:
+        pts = self._construction_points()
+        if len(pts) == 0:
+            return []
+        if anchors:
+            pts = np.append(pts[::4], pts[-1:], 0)
+        return frame_of(self).map_groups([(pts, (None, None, None))])
+
+    def _affine_own(self, func, L, about) -> None:
+        if L is None:
+            raise TypeError(f"{type(self).__name__}: a map that is not linear is a warp of the drawn curve (C3 AD8); "
+                            "or plot the mapped function")
+        super()._affine_own(func, L, about)
+
+    @property
+    def points(self) -> np.ndarray:
+        """Manim's control points, where the curve now is."""
+        (pts, off), = self._point_groups(False) or [(np.zeros((0, 3)), (None,) * 3)]
+        if any(o is not None for o in off):
+            from palladion.mobject.values import point as make_point
+            return np.array([make_point([p[i] + (off[i] or 0.0) for i in range(3)]) for p in pts], dtype=object)
+        return pts
+
+    @points.setter
+    def points(self, value) -> None:
+        Mobject._assign_points(self, value)
+
+    def get_num_curves(self) -> int:
+        return len(self._construction_points()) // 4
+
+    def get_anchors(self) -> np.ndarray:
+        """Manim's: each curve's start and end anchor, in turn."""
+        pts = self.points
+        if len(pts) == 1:
+            return pts
+        return np.array([p for pair in zip(pts[0::4], pts[3::4], strict=True) for p in pair])
+
+    def get_subpaths(self) -> list:
+        calc = VMobject()
+        calc._set_points(self.points)
+        return calc.get_subpaths()
+
+    def point_from_proportion(self, alpha: float):
+        calc = VMobject()
+        calc._set_points(self.points)
+        return calc.point_from_proportion(alpha)
+
+
+ParametricCurve = ParametricFunction
+
+
+class FunctionGraph(ParametricFunction):
+    """The graph y = function(x) across the frame by default (Manim's)."""
+
+    def __init__(self, function: Callable, x_range=None, color=PURE_YELLOW, **kwargs):
+        if x_range is None:
+            r = current_theme().frame_x_radius
+            x_range = (-r, r)
+        self.x_range = x_range
+
+        def parametric_function(t):
+            y = function(t)
+            return np.array([t, y, 0]) if not contains_expr((t, y)) else _point(t, y)
+
+        self.parametric_function = parametric_function
+        self.underlying_function = function
+        super().__init__(parametric_function, self.x_range, color=color, **kwargs)
+
+    def get_function(self):
+        return self.function
+
+    def get_point_from_function(self, x):
+        return self.parametric_function(x)
+
+
+def _point(x, y):
+    from palladion.mobject.values import point as make_point
+
+    return make_point([x, y, 0.0])
+
+
+class ImplicitFunction(VMobject):
+    """The curve f(x, y) = 0 over a box, found once at build (Manim's, through the
+    contouring Manim calls, ported in `_isoline/`)."""
+
+    def __init__(self, func: Callable, x_range=None, y_range=None, min_depth: int = 5, max_quads: int = 1500,
+                 use_smoothing: bool = True, **kwargs):
+        self.function = func
+        self.min_depth = min_depth
+        self.max_quads = max_quads
+        self.use_smoothing = use_smoothing
+        theme = current_theme()
+        self.x_range = x_range or [-theme.frame_width / 2, theme.frame_width / 2]
+        self.y_range = y_range or [-theme.frame_height / 2, theme.frame_height / 2]
+        super().__init__(**kwargs)
+
+    def generate_points(self):
+        from ._isoline import plot_isoline
+
+        p_min = np.array([self.x_range[0], self.y_range[0]])
+        p_max = np.array([self.x_range[1], self.y_range[1]])
+        curves = plot_isoline(fn=lambda u: self.function(u[0], u[1]), pmin=p_min, pmax=p_max,
+                              min_depth=self.min_depth, max_quads=self.max_quads)
+        curves = [np.pad(curve, [(0, 0), (0, 1)]) for curve in curves if curve != []]
+        for curve in curves:
+            self.start_new_path(curve[0])
+            self.add_points_as_corners(curve[1:])
+        if self.use_smoothing:
+            self.make_smooth()
+        return self
+
+
+__all__ = ["ParametricFunction", "ParametricCurve", "FunctionGraph", "ImplicitFunction"]
