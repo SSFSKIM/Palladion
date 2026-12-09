@@ -253,7 +253,11 @@ class Scene:
         (`AnimationGroup(group=...)`), which the compile writes too: all settled (and a lazy
         one resolved) at the hand-over, before any clip is written."""
         items = self._timeline_items()
-        groups = [g for it in items if (g := it.__dict__.get("group")) is not None]
+        from palladion.mobject.handle import Mobject
+
+        from .composition import AnimationGroup
+
+        groups = [g for it in items if isinstance(it, AnimationGroup) and isinstance(g := it.group, Mobject)]
         return [m for it in items for m in it._handles()] + groups
 
     def narrate(self, asset_id: str, text: str, *, key: str | None = None, **spec):

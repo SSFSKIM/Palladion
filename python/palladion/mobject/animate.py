@@ -188,6 +188,8 @@ class AnimationBuilder(Animation):
                 return tuple(remap(y) for y in x)
             if type(x) is dict:
                 return {k: remap(y) for k, y in x.items()}
+            if type(x) is set:
+                return set(x)
             return x
 
         for key, v in old.views.items():
@@ -450,9 +452,10 @@ class _Views:
         the real one's as they now stand, and what the declaration set is bound again."""
         real = v._real
         members = _members_as_they_stand(real)
-        if tuple(map(id, members)) == v.__dict__["_members_seen"]:
-            return
-        before = set(self.views)
+        made = v.__dict__["_made_from"]
+        if tuple(map(id, members)) == v.__dict__["_members_seen"] and len(made) == len(real.__dict__) and all(
+                made.get(k, v) is val for k, val in real.__dict__.items()):  # nothing declared since (a part
+            return  # with no glyph changes only what it knows)
         v.__dict__.update(_submobjects=[self.view(m) for m in members], _members_seen=tuple(map(id, members)))
         self._bind(v, real, dict(real.__dict__), v.__dict__["_made_from"])
         for h in real._taken_with():  # views made of its parts before it declared: what it set on them
@@ -463,8 +466,7 @@ class _Views:
         # it now start from in this chain (`set_color(RED).fade_to(BLUE, 0.5)` blends from red).
         drawn = {id(n) for n in real._paint_nodes()}
         whole = {k: val for k, val in v._paint.items() if k in v._drawn_whole}
-        for key in set(self.views) - before:
-            w = self.views[key]
+        for w in list(self.views.values()):  # made now, or before it declared (a read of a glyph)
             if whole and id(w._real.node) in drawn:
                 for k, val in whole.items():
                     w._paint.setdefault(k, val)
@@ -796,15 +798,15 @@ class _View:
     # A paint of the handle alone (`family=False`) on one whose members are declared on
     # demand: Manim's has no points of its own, so it declares first and the paint stays
     # its own, drawn by none of its members.
-    def set_fill(self, color=None, opacity=None, family: bool = True):
-        if not family and self.__dict__["_on_demand"]:
+    def set_fill(self, *args, **kwargs):
+        if self.__dict__["_on_demand"] and not kwargs.get("family", args[2] if len(args) > 2 else True):
             self._resolve_for_view()
-        return super().set_fill(color, opacity, family)
+        return super().set_fill(*args, **kwargs)
 
-    def set_stroke(self, color=None, width=None, opacity=None, background: bool = False, family: bool = True):
-        if not family and self.__dict__["_on_demand"]:
+    def set_stroke(self, *args, **kwargs):
+        if self.__dict__["_on_demand"] and not kwargs.get("family", args[4] if len(args) > 4 else True):
             self._resolve_for_view()
-        return super().set_stroke(color, width, opacity, background, family)
+        return super().set_stroke(*args, **kwargs)
 
     def _lower_to_node(self) -> None:
         self._view()
@@ -828,7 +830,7 @@ class _View:
         when the fill is fully transparent. Each is the chain's own edit or the value the
         animation starts with (read there, as an expression, and chosen there). A handle
         whose members are declared on demand declares them first: each blends from its own."""
-        if family and self.__dict__["_on_demand"]:
+        if self.__dict__["_on_demand"]:
             self._resolve_for_view()
         if self._has_own_points() and self._paints():
             target = [float(c) for c in _paint_color(color)]

@@ -264,3 +264,60 @@ def test_a_lazy_part_copies(taken) -> None:
     c = eq[0].copy()
     c.shift(C.UP)
     np.testing.assert_allclose(c.get_center() - eq[0].get_center(), C.UP, atol=1e-9)
+
+
+def test_a_copied_chain_keeps_its_own_record_of_whole_paint() -> None:
+    eq = MathTex("x", "y")
+    a = eq.animate.set_color(RED)
+    b = a.copy()
+    b.set_color(BLUE, family=False)
+    pl = play(eq, a, FadeIn(eq[0]))
+    for g in eq.declare_glyphs():
+        np.testing.assert_allclose(pl.prop(g, P.FillColor, 30), tuple(RED), atol=1e-6)
+
+
+def test_a_glyph_view_made_by_an_argument_starts_from_the_chains_earlier_paint() -> None:
+    eq = MathTex("x", "y")
+    chain = eq.animate.set_color(RED).align_to(eq[0][0], C.UP).fade_to(BLUE, 0.5)
+    pl = play(eq, chain)
+    pl.by_node = {pl.index(g): g for g in eq.declare_glyphs()}
+    half = np.asarray(tuple(RED)) + 0.5 * (np.asarray(tuple(BLUE)) - np.asarray(tuple(RED)))
+    for g in eq.declare_glyphs():
+        np.testing.assert_allclose(pl.prop(g, P.FillColor, 30), half, atol=1e-6)
+
+
+def test_a_part_with_no_glyph_is_painted_by_tex() -> None:
+    eq = MathTex("{}", "x")
+    pl = play(eq, eq.animate.set_color_by_tex("{}", RED))
+    (g,) = eq.declare_glyphs()
+    assert not pl.model.clips(pl.index(g), P.FillColor)
+
+
+@pytest.mark.parametrize("read", [False, True], ids=["lazy", "read first"])
+def test_a_blend_of_the_equation_alone_draws_on_none_of_its_glyphs(read) -> None:
+    eq = MathTex("x", "y")
+    if read:
+        eq[0].get_center()
+    pl = play(eq, eq.animate.fade_to(RED, 0.5, family=False))
+    for g in eq.declare_glyphs():
+        assert not pl.model.clips(pl.index(g), P.FillColor)
+
+
+def test_a_paint_method_with_a_keyword_only_family_is_forwarded_as_called() -> None:
+    class Tile(M.VMobject):
+        def set_fill(self, color=None, opacity=None, *, family=True):
+            return super().set_fill(color, opacity, family=family)
+
+    t = Tile().set_points_as_corners([[0, 0, 0], [1, 0, 0], [1, 1, 0]])
+    pl = play(t, t.animate.set_fill(RED))
+    np.testing.assert_allclose(pl.prop(t, P.FillColor, 30), tuple(RED), atol=1e-6)
+
+
+def test_an_animations_own_group_attribute_is_not_a_handle() -> None:
+    sq = M.VMobject().set_points_as_corners([[0, 0, 0], [1, 0, 0], [1, 1, 0]])
+    a = sq.animate.shift(C.UP)
+    a.group = "axes"
+    s = TL.Scene(fps=30)
+    s.add(sq)
+    s.timeline = a
+    s.to_wire()
