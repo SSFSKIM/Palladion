@@ -317,8 +317,9 @@ class Succession(AnimationGroup):
     """Its members one after another (`lag_ratio=1`), as a `Sequential` of them: their
     run times scaled to the group's, the group's rate function across them, each member
     starting from what the one before it left. Hand-offs fall on the frame grid. Under a
-    rate function that stops short of a member it plays as Manim's frames for that,
-    a lagged group's (`_stands_for`)."""
+    rate function that stops short of a member's end, the member it is in stays partial
+    and those after it begin and finish at the play's end, in member order, as Manim's
+    `finish()` does (`_unfinished`)."""
 
     def __init__(self, *animations, lag_ratio: float = 1, **kwargs):
         super().__init__(*animations, lag_ratio=lag_ratio, **kwargs)
@@ -352,36 +353,19 @@ class Succession(AnimationGroup):
         each member suspends its own nodes from its start to its hand-off (its own leaf)."""
         return []
 
-    def _stops_short(self) -> bool:
-        """Whether its rate function, never decreasing, ends before the group's time
-        reaches the end of a member before the last (Manim never begins the members after
-        it while the group plays)."""
+    def _unfinished(self) -> list[int]:
+        """The members whose end the group's time never reaches (its rate function, never
+        decreasing, ends below their end): Manim's Succession leaves the one it is in
+        partial and never begins those after it while it plays, and its `finish()` begins
+        and finishes each in member order when the play ends."""
         from palladion.core import timing as T
 
-        if len(self.timings) < 2:
-            return False
-        try:
-            ys = [float(self.rate_func(i / 1024)) for i in range(1025)]
-        except TypeError:
-            return False  # a rate function that does not take numbers: the compile says so
-        if any(b < a for a, b in zip(ys, ys[1:])):
-            return False  # a rate function that decreases: refused by the clock
         M = T.to_flicks(_exact(self.max_end_time))
-        return any(ys[-1] * M < T.to_flicks(_exact(e)) for _, e in self.timings[:-1])
-
-    def _stands_for(self):
-        """Where its rate function stops short of a member (`_stops_short`): Manim's frames,
-        an `AnimationGroup(lag_ratio=1)` of its members under its rate function and run
-        time (Manim's Succession plays the members it reaches on its clock and never
-        begins the rest, and its `finish()` puts each member at its end, as the group's
-        does; measured bit-identical on Manim 0.20.1). The group begins every member at
-        its start, where Manim's Succession begins each when it is reached: the same
-        frames while no two members write one property of one object, refused otherwise
-        (`_StopsShort`)."""
-        if self.lag_ratio != 1 or not self._stops_short():
-            return None
-        return _StopsShort(*self.animations, group=self.group, lag_ratio=1, rate_func=self.rate_func,
-                           run_time=self.run_time, key=self.key)
+        try:
+            reached = float(self.rate_func(1.0)) * M
+        except TypeError:
+            return []  # a rate function that does not take numbers: the compile says so
+        return [k for k, (_, e) in enumerate(self.timings) if reached < T.to_flicks(_exact(e))]
 
     def clock(self, frame_flicks: int) -> tuple[int, list[int]]:
         """The group on the frame grid of `frame_flicks`: `N`, its run time in whole frames,
@@ -391,7 +375,8 @@ class Succession(AnimationGroup):
         are the emitter's Flicks. A run longer than the engine's timing holds (2^48 Flicks)
         is refused before anything is sampled; under a linear rate function the hand-offs
         are exact from the members' cumulative times, under another found by bisection
-        over the frames (never a table of them)."""
+        over the frames (never a table of them). A member after one whose end the time
+        never reaches begins at `N` (`_unfinished`)."""
         from palladion.core import timing as T
 
         R = T.to_flicks(_exact(self.run_time))
@@ -417,12 +402,9 @@ class Succession(AnimationGroup):
                                       "in a Sequential, each with its own rate function")
         for e in ends:
             lo, hi = bounds[-1], N
-            if float(rate(hi / N)) * M < e:
-                raise NotImplementedError(
-                    f"{type(self).__name__}(lag_ratio={self.lag_ratio}): its rate function stops short of a member, "
-                    "which Manim never begins while it plays and finishes at its end. Write it as "
-                    "Sequential(Succession(<the members it reaches>, lag_ratio=..., rate_func=<its rate scaled to "
-                    "their time>, run_time=<its run time>), Succession(<the rest>, run_time=0))")
+            if float(rate(hi / N)) * M < e:  # never reached: the member after begins at the play's end
+                bounds.append(N)
+                continue
             while lo < hi:  # the first frame at or past the member's end
                 mid = (lo + hi) // 2
                 if float(rate(mid / N)) * M >= e:
@@ -446,28 +428,6 @@ class Succession(AnimationGroup):
             return tuple(change.value(q, cur))
 
         return value
-
-
-class _StopsShort(AnimationGroup):
-    """A `Succession` whose rate function stops short of a member, played as Manim's
-    frames for it (`Succession._stands_for`)."""
-
-    def changes(self) -> list[Change]:
-        seen: dict[tuple, int] = {}
-        for k, a in enumerate(self._played()):
-            if isinstance(a, Succession):
-                continue
-            for c in a.changes():
-                j = seen.setdefault((id(c.node), c.prop), k)
-                if j != k:
-                    name = c.node.type_name if c.node.key is None else f"{c.node.type_name} {c.node.key!r}"
-                    raise NotImplementedError(
-                        f"Succession whose rate function stops short of a member, with members {j + 1} and {k + 1} "
-                        f"writing {name}'s {c.prop}: Manim begins each member from what the one before left and its "
-                        "finish() puts those it never reaches at their ends, which one clip from the group's start "
-                        "does not hold. Write it as Sequential(Succession(<the members it reaches>, rate_func=<its "
-                        "rate scaled to their time>, run_time=<its run time>), Succession(<the rest>, run_time=0))")
-        return super().changes()
 
 
 # Expression helpers that fold numbers: a nested group's member is asked for its value

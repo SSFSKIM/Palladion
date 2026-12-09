@@ -179,6 +179,7 @@ class Compiler(PresenceMixin):
         self.present = self._present_now()
         self.leaves: list = []  # (animation, interval) whose emit writes its clips
         self.remapped: list = []  # a Succession's members under a rate function other than linear
+        self.fold_of: dict[int, int] = {}  # a remapped member -> its run of members finishing at one frame
         self.member_clips: list = []  # (member, its own interval): a lagged group's member that writes its own clips
         self.member_span: dict[int, tuple] = {}  # member id -> (first frame, end frame, the group's frames)
         self.item_of: dict[int, Item] = {}  # core interval id -> the item it is
@@ -297,12 +298,36 @@ class Compiler(PresenceMixin):
         f = self.core.frame
         N, bounds = g.clock(f)
         exact = g._linear() and T.to_flicks(g.run_time) == T.to_flicks(g.max_end_time)
+        members = g._played()
+        # Members whose windows close on one frame (a lag of 0, a long member outlasting short
+        # ones, those a rate never reaches) finish there in member order: their clips are
+        # folded into one step per property (`_emit_folded`), as two simultaneous clips of one
+        # property have no order the engine can take.
+        runs, k = [], 0
+        while k < len(members):
+            j = k
+            while j < len(members) and bounds[j + 1] == bounds[j]:
+                j += 1
+            if j - k >= 2:
+                runs.append(range(k, j))
+            k = max(j, k + 1)
+        folded = {m for r in runs for m in r}
         parts = []
-        for k, a in enumerate(g._played()):
+        for k, a in enumerate(members):
             frames = bounds[k + 1] - bounds[k]
             # its own leaf where its boundaries are its own run time, compared as the emitter writes it
-            own = exact and T.to_flicks(g.timings[k][1]) - T.to_flicks(g.timings[k][0]) == frames * f \
+            own = exact and k not in folded and \
+                T.to_flicks(g.timings[k][1]) - T.to_flicks(g.timings[k][0]) == frames * f \
                 and T.to_flicks(g.timings[k][0]) == bounds[k] * f
+            if k in folded and (not a._groupable() or a._writes_own_clips()
+                                or isinstance(a, (Succession, AnimationGroup)) and (isinstance(a, Succession)
+                                                                                     or a._branches())):
+                names = ", ".join(f"{i + 1} ({type(members[i]).__name__})" for r in runs if k in r for i in r)
+                raise NotImplementedError(
+                    f"{g.key or 'Succession'}: members {names} finish at one frame (Manim finishes them there in "
+                    f"member order), and {type(a).__name__} is not a value of its progress, so its finish cannot be "
+                    "folded with the others into one step: write the members in a Sequential, or give them windows "
+                    "of their own (a lag_ratio of 1)")
             if isinstance(a, (Succession, AnimationGroup)) and (isinstance(a, Succession) or a._branches()):
                 if not own:
                     raise NotImplementedError("a group with intervals of its own inside a Succession that rescales "
@@ -324,6 +349,8 @@ class Compiler(PresenceMixin):
                 self.leaves.append((a, ivk))
             else:
                 self.remapped.append((g, k, (bounds[k], bounds[k + 1], N), a, ivk))
+                if k in folded:
+                    self.fold_of[id(a)] = next(id(r) for r in runs if k in r)
             parts.append(ivk)
         return self.core.seq(*parts, label=g.key or "Succession", site=g.site)
 
@@ -1039,6 +1066,32 @@ class Compiler(PresenceMixin):
                 self.extra_exprs.extend(x for x in v if isinstance(x, Expr))
         return clip
 
+    def _emit_folded(self, run: list, changes: dict) -> None:
+        """Members `run` ((member, its interval), in member order) whose windows close on
+        one frame: per node and property, one step on the interval of the last member that
+        writes it, its value each writer's finish in member order from the value before
+        (Manim's `finish()` of each, in turn); a property one member writes is its own."""
+        writers: dict[tuple, list] = {}
+        for a, iv in run:
+            for c in changes[id(a)]:
+                writers.setdefault((id(c.node), c.prop), []).append((a, iv, c))
+        for ws in writers.values():
+            a, iv, last = ws[-1]
+            finishes = [_finish_of(c) for _, _, c in ws]
+
+            def composed(cur, finishes=finishes):
+                for fin in finishes:
+                    cur = tuple(fin(cur))
+                return cur
+
+            self.current = a
+            self.change(Change(last.node, last.prop, lambda p, cur, fn=composed: fn(cur), finish=composed,
+                               stretches=any(c.stretches for *_, c in ws), from_scene=any(c.from_scene for *_, c in ws),
+                               chain=last.chain if all(c.chain is last.chain for *_, c in ws) else None,
+                               deepens=any(c.deepens for *_, c in ws),
+                               by=tuple(dict.fromkeys(m for x, _, c in ws for m in (c.by or (x,))))), iv)
+        self.current = None
+
     def emit_leaves(self) -> None:
         for a, _ in self.leaves:
             _rate_traces(a)
@@ -1049,13 +1102,20 @@ class Compiler(PresenceMixin):
         for a, iv in self.leaves:
             self.current = a
             a.emit(self, iv)
+        changes = {id(a): a.changes() for *_, a, _ in self.remapped}  # each member asked once
+        runs: dict[int, list] = {}
         for g, k, span, a, iv in self.remapped:
+            if id(a) in self.fold_of:
+                runs.setdefault(self.fold_of[id(a)], []).append((a, iv))
+                continue
             self.current = a
-            for c in a.changes():
+            for c in changes[id(a)]:
                 # it ends on its finish, not on the last sample of the group's clock
                 self.change(Change(c.node, c.prop, g.member_value(k, span, c), finish=_finish_of(c),
                                    stretches=c.stretches, from_scene=c.from_scene, chain=c.chain,
                                    deepens=c.deepens, by=c.by), iv)
+        for run in runs.values():
+            self._emit_folded(run, changes)
         for a, iv in self.member_clips:  # a lagged group's member, on its own interval
             self.current = a
             a._write_clips(self, iv)

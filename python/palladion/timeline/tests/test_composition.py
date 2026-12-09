@@ -847,9 +847,9 @@ def half(p):
 
 def test_a_succession_whose_rate_stops_short_plays_manims_frames() -> None:
     """Manim's Succession under a rate function that never reaches a member: the members
-    it reaches play on its clock, the rest never begin while it plays, and its `finish()`
-    puts every member at its end. Those are the frames of `AnimationGroup(lag_ratio=1)`
-    under the same rate (Manim 0.20.1, 10 fps, measured bit-identical): pinned here."""
+    it reaches play on its clock, the one it stops in stays partial, the rest never begin
+    while it plays, and its `finish()` puts every member at its end (Manim 0.20.1, 10 fps:
+    pinned here)."""
     from palladion.rate import smooth
 
     from .test_animate import square
@@ -858,10 +858,10 @@ def test_a_succession_whose_rate_stops_short_plays_manims_frames() -> None:
     b.set_fill(opacity=0.0)
     s = TL.Scene(fps=10)
     s.add(a, b, c)
-    g = TL.Succession(a.animate(rate_func=smooth).shift(C.RIGHT), b.animate(rate_func=smooth).set_fill(opacity=0.7),
-                      c.animate(rate_func=smooth).shift(C.UP), rate_func=half, run_time=3, key="g")
+    g, keys = _stopped([a.animate(rate_func=smooth).shift(C.RIGHT), b.animate(rate_func=smooth).set_fill(opacity=0.7),
+                        c.animate(rate_func=smooth).shift(C.UP)], rate_func=half, run_time=3)
     s.timeline = g
-    pl = Played(s, "g").watch(a, b, c)
+    pl = Played(s, *keys).watch(a, b, c)
 
     def x_of(h, k):
         return pl.points(h, k).min(axis=0)[0] - pl.points(h, 0).min(axis=0)[0]
@@ -875,16 +875,124 @@ def test_a_succession_whose_rate_stops_short_plays_manims_frames() -> None:
     assert dy == pytest.approx([0.0, 1.0])  # never begun while it plays; at its end by finish()
 
 
-def test_a_succession_that_stops_short_with_two_members_on_one_property_is_refused() -> None:
+def _centres(pl, h, frames) -> list:
+    return [tuple((pl.points(h, k).min(axis=0) + pl.points(h, k).max(axis=0))[:2] / 2
+                  - (pl.points(h, 0).min(axis=0) + pl.points(h, 0).max(axis=0))[:2] / 2) for k in frames]
+
+
+@pytest.mark.parametrize("name, moves, kw, want", [
+    # the third never begins while it plays; finish() ends the second, then begins and ends the third
+    ("unreached", (C.RIGHT, C.UP, 2 * C.LEFT), {"rate_func": half, "run_time": 3},
+     {5: (0.070103716545, 0.0), 10: (0.5, 0.0), 20: (1.0, 0.0), 25: (1.0, 0.070103716545),
+      29: (1.0, 0.375879225112), 30: (-1.0, 1.0)}),
+    # the last stays partial; finish() ends it from where it is
+    ("partial", (C.UP, C.RIGHT), {"rate_func": lambda p: 0.6 * p},
+     {5: (0.0, 0.114036530089), 10: (0.0, 0.734193421951), 15: (0.0, 0.988553420461), 19: (0.020174188323, 1.0),
+      20: (1.0, 1.0)}),
+])
+def test_members_on_one_object_a_rate_stops_short_of_finish_in_order_as_manims_apply_method(name, moves, kw,
+                                                                                            want) -> None:
+    """Pinned from Manim 0.20.1's `ApplyMethod` (a target made at its begin, the SDK's
+    `.animate`; Manim's own `.animate` makes it when written, AD7's named difference), 10
+    fps: centres of one square under shifts in a Succession whose rate never reaches 1."""
     from .test_animate import square
 
     a = square()
     s = TL.Scene(fps=10)
     s.add(a)
-    s.timeline = TL.Succession(a.animate.shift(C.RIGHT), a.animate.shift(C.UP), a.animate.shift(C.LEFT),
-                               rate_func=half, run_time=3)
-    with pytest.raises(NotImplementedError, match="Sequential"):
-        s.to_wire()
+    g, keys = _stopped([a.animate.shift(m) for m in moves], **kw)
+    s.timeline = g
+    pl = Played(s, *keys).watch(a)
+    got = _centres(pl, a, want)
+    for (k, w), x in zip(want.items(), got, strict=True):
+        assert x == pytest.approx(w, abs=1e-11), (name, k)
+
+
+def _stopped(members, *, fps=10, **kw):
+    for k, m in enumerate(members):
+        m.key = f"m{k}"
+    g = TL.Succession(*members, **kw)
+    return g, [f"m{k}" for k in range(len(members))]
+
+
+def test_a_member_a_stopped_succession_never_reaches_begins_only_at_its_end() -> None:
+    """Pinned Manim 0.20.1, 10 fps: an opaque square stays opaque while a FadeIn of it
+    waits third behind two one-second moves under rate p/2 (it begins and finishes when the
+    play ends)."""
+    from palladion.animation import FadeIn
+
+    from .test_animate import square
+
+    a, b, c = square(), square(at=(0.0, 3.0)), square(at=(0.0, -3.0))
+    s = TL.Scene(fps=10)
+    s.add(a, b, c)
+    g, keys = _stopped([a.animate.shift(C.RIGHT), b.animate.shift(C.RIGHT), FadeIn(c)], rate_func=lambda p: p / 2)
+    s.timeline = g
+    pl = Played(s, *keys)
+    assert [pl.model.value(pl.index(c), P.Opacity, k, pl.spans, unset=(1.0,))[0] for k in (0, 9, 21, 29, 30)] \
+        == pytest.approx([1.0] * 5)
+
+
+def test_a_stopped_succession_suspends_each_member_over_its_own_window() -> None:
+    """`a` follows `b`; b moves first, an unrelated object second, a's fill third, rate
+    p/2: Manim keeps a's updater running (a at b's x throughout, 0.75 at halfway), and
+    the fill lands at the end. No hold of a's translation is written."""
+    from .test_suspension import pair, releases
+
+    a, b = pair()
+    from .test_animate import square
+
+    d = square(at=(0.0, -3.0))
+    s = TL.Scene(fps=10)
+    s.add(a, b, d)
+    g, _ = _stopped([b.animate.shift(1.5 * C.RIGHT), d.animate.shift(C.RIGHT), a.animate.set_fill(opacity=1.0)],
+                    rate_func=lambda p: p / 2)
+    s.timeline = g
+    assert releases(s, a, P.Translation) == []
+
+
+def test_a_lagged_succession_whose_rate_stops_short_builds_as_manims() -> None:
+    """Pinned Manim 0.20.1, 10 fps: three one-second linear shifts of different dots, lag
+    0.5, rate p/4 (members over [0, 1], [0.5, 1.5], [1, 2]): only the first moves, 0.25 at
+    halfway, 0.475 at the last frame; finish() puts all three at their ends."""
+    from .test_animate import square
+
+    dots = [square(side=0.1, at=(0.0, float(k))) for k in range(3)]
+    s = TL.Scene(fps=10)
+    s.add(*dots)
+    g, keys = _stopped([d.animate(rate_func=linear).shift(C.RIGHT) for d in dots], lag_ratio=0.5,
+                       rate_func=lambda p: p / 4)
+    s.timeline = g
+    pl = Played(s, *keys).watch(*dots)
+
+    def xs(k):
+        return [pl.points(d, k).min(axis=0)[0] - pl.points(d, 0).min(axis=0)[0] for d in dots]
+
+    for k, want in ((5, (0.125, 0, 0)), (10, (0.25, 0, 0)), (15, (0.375, 0, 0)), (19, (0.475, 0, 0)),
+                    (20, (1, 1, 1))):
+        assert xs(k) == pytest.approx(want, abs=1e-12), k
+
+
+@pytest.mark.parametrize("lag, run_times", [(0, (1, 1, 1)), (0.5, (3, 0.5, 0.5, 1))])
+def test_member_finishes_at_one_frame_are_one_step_the_engine_takes(pld_ir, lag, run_times) -> None:
+    """Members whose windows close on one frame (a lag of 0; a long member outlasting short
+    ones) finish there in member order: one step per property, which the engine's resolver
+    orders (never two simultaneous clips of one property)."""
+    from .test_animate import square
+
+    a = square()
+    s = TL.Scene(fps=10)
+    s.add(a)
+    moves = [a.animate(run_time=r, rate_func=linear).shift(d) for r, d in zip(run_times, (C.RIGHT, C.UP, 2 * C.LEFT,
+                                                                                         C.DOWN), strict=False)]
+    for k, m in enumerate(moves):
+        m.key = f"m{k}"
+    s.timeline = TL.Succession(*moves, lag_ratio=lag)
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    if lag == 0:  # Manim's ApplyMethod at 10 fps: the first on the clock, the others finished at its end
+        pl = Played(s, *(m.key for m in moves)).watch(a)
+        assert _centres(pl, a, (5, 9, 10)) == pytest.approx([(0.5, 0.0), (0.9, 0.0), (-1.0, 1.0)], abs=1e-12)
 
 
 @pytest.mark.parametrize("kw, frames, want", [
