@@ -1,7 +1,7 @@
 """substitute() and replace_leaves(): leaves replaced all at once, found by identity,
 rebuilt through the intern table (so a substituted tree is the tree built by hand), the
-type of each leaf kept, and a replacement that reads an enclosing loop's variable
-carried into a loop body as a state, as loop() carries it."""
+type of each leaf kept, and a replacement that reads a loop variable refused where it
+would land in a loop's body or where no loop being traced owns the variable."""
 
 from __future__ import annotations
 
@@ -151,47 +151,6 @@ def test_a_loop_free_field_inside_a_loop_body() -> None:
     assert float(g) == x
 
 
-def test_a_field_with_a_loop_inside_a_loop_body_carries_the_outer_variables() -> None:
-    # The field's own loop reads p0; substituted with the outer loop's variables, its
-    # body would hold a free variable the outer loop never sees, unless it is carried in
-    # as a state of the field's loop, as loop() carries it when written by hand.
-    field = E.summation(3, lambda j: p(0) * (j + 1))
-
-    def bound(k, x):
-        return x + 0.1 * E.substitute([field], {0: x + k})[0]
-
-    def by_hand(k, x):
-        return x + 0.1 * E.summation(3, lambda j: (x + k) * (j + 1))
-
-    g = E.loop(4, 1.0, bound)
-    assert g is E.loop(4, 1.0, by_hand)
-    assert all(n.owner is None for n in loop_leaves(g))
-    E.Graph().index(g)
-    x = 1.0
-    for k in range(4):
-        x = x + 0.1 * sum((x + k) * (j + 1) for j in range(3))
-    assert float(g) == pytest.approx(x, rel=1e-15)
-
-
-def test_carrying_through_two_loops_matches_loop_order() -> None:
-    # The field's inner loop already carries its outer i; the replacement appears before
-    # i in the body, so loop() would carry it first.
-    field = E.summation(2, lambda i: E.summation(3, lambda j: p(0) * (j + 1) + i * j))
-
-    def bound(k, x):
-        return x * 0.5 + E.substitute([field], {0: x - k})[0]
-
-    def by_hand(k, x):
-        return x * 0.5 + E.summation(2, lambda i: E.summation(3, lambda j: (x - k) * (j + 1) + i * j))
-
-    g = E.loop(3, 2.0, bound)
-    assert g is E.loop(3, 2.0, by_hand)
-    x = 2.0
-    for k in range(3):
-        x = x * 0.5 + sum((x - k) * (j + 1) + i * j for i in range(2) for j in range(3))
-    assert float(g) == pytest.approx(x, rel=1e-15)
-
-
 def test_a_replacement_with_a_closed_loop_inside_a_body() -> None:
     inner = E.summation(3, lambda j: j * E.time())
     s = E.summation(2, lambda k: k + p(0))
@@ -199,21 +158,28 @@ def test_a_replacement_with_a_closed_loop_inside_a_body() -> None:
     assert g is E.summation(2, lambda k: k + inner)
 
 
-def test_an_untouched_body_inside_an_opened_one() -> None:
-    # Only the initial value of the field's first loop reads p0; its second loop's body
-    # reads nothing replaced but carries i, which the opened body's tracing renames.
-    fields = (E.loop(3, p(0), lambda k, s: s * 2.0 + k),
-              E.summation(2, lambda i: p(0) + E.summation(3, lambda j: i * j)))
+
+def test_a_replacement_reading_a_loop_variable_is_refused_in_a_loop_body() -> None:
+    # The field's own loop reads p0: the outer loop's variables would land in its body,
+    # which binds only its own.
+    field = E.summation(3, lambda j: p(0) * (j + 1))
+    with pytest.raises(ValueError, match="lands in a loop's body"):
+        E.loop(4, 1.0, lambda k, x: x + 0.1 * E.substitute([field], {0: x + k})[0])
+    nested = E.summation(2, lambda i: p(0) + E.summation(3, lambda j: i * j))
+    with pytest.raises(ValueError, match="lands in a loop's body"):
+        E.loop(2, 1.0, lambda k, x: E.substitute([nested], {0: k})[0])
+
+
+def test_a_loop_variable_in_a_loops_initial_value_is_its_tracers() -> None:
+    # A loop's initial values stand outside its body: there the traced loop's variables
+    # may land.
+    field = E.loop(3, p(0), lambda q, s: s * 2.0 + q)
 
     def bound(k, x):
-        a, b = E.substitute(fields, {0: x + k})
-        return x * 0.25 + a + b
+        return x * 0.25 + E.substitute([field], {0: x + k})[0]
 
     def by_hand(k, x):
-        y = x + k
-        a = E.loop(3, y, lambda q, s: s * 2.0 + q)
-        b = E.summation(2, lambda i: y + E.summation(3, lambda j: i * j))
-        return x * 0.25 + a + b
+        return x * 0.25 + E.loop(3, x + k, lambda q, s: s * 2.0 + q)
 
     g = E.loop(3, 1.0, bound)
     assert g is E.loop(3, 1.0, by_hand)
@@ -222,6 +188,64 @@ def test_an_untouched_body_inside_an_opened_one() -> None:
         a = x + k
         for q in range(3):
             a = a * 2.0 + q
-        b = sum((x + k) + sum(i * j for j in range(3)) for i in range(2))
-        x = x * 0.25 + a + b
-    assert float(g) == pytest.approx(x, rel=1e-15)
+        x = x * 0.25 + a
+    assert float(g) == x
+
+
+def test_a_loop_variable_no_traced_loop_owns_is_refused() -> None:
+    leaked = []
+    E.summation(2, lambda k: leaked.append(k) or k)
+    with pytest.raises(ValueError, match="outside its loop"):
+        E.substitute([p(0) + 1.0], {0: leaked[0]})
+    bound = E.summation(2, lambda k: k * 3.0).args[0].args[1].args[1]  # LoopIndex * 3.0
+    assert bound.op == Op.Mul and bound.has_loop
+    with pytest.raises(ValueError, match="outside its loop"):
+        E.substitute([p(0)], {0: bound})
+
+
+def test_an_authored_state_that_passes_a_variable_through_is_kept() -> None:
+    def f(k, q):
+        # b is the author's state, which only passes k through: nothing reads it.
+        return E.loop(2, (0.0, k), lambda j, a, b: (a + q, b))[0]
+
+    def bound(k, x):
+        got = E.substitute([f(k, p(0))], {0: 2.0})[0]
+        assert got is f(k, 2.0)
+        return x + got
+
+    g = E.loop(3, 0.0, bound)
+    assert g is E.loop(3, 0.0, lambda k, x: x + f(k, 2.0))
+    assert float(g) == 3 * 2 * 2.0
+
+
+def test_sibling_loops_sharing_a_body_are_rebuilt_once() -> None:
+    def build(x):
+        for _ in range(20):  # two loops per level whose bodies are one node
+            x = E.summation(2, lambda k, x=x: k * x) + E.summation(3, lambda k, x=x: k * x)
+        return x
+
+    f = build(p(0))
+    start = clock.perf_counter()
+    (g,) = E.substitute([f], {0: E.time()})
+    assert clock.perf_counter() - start < 0.05
+    assert g is build(E.time())
+
+
+def test_deeply_nested_loops() -> None:
+    def build(x):
+        for _ in range(600):  # each loop's body holds the one before
+            x = E.loop(1, 0.0, lambda k, s, x=x: s + x)
+        return x
+
+    (g,) = E.substitute([build(p(0))], {0: E.time()})
+    assert g is build(E.time())
+
+
+def test_a_huge_expression_as_a_key_is_refused_quickly() -> None:
+    key = p(0)
+    for _ in range(200):
+        key = key * key + p(1)
+    start = clock.perf_counter()
+    with pytest.raises(TypeError, match="index"):
+        E.substitute([p(0)], {key: 1.0})
+    assert clock.perf_counter() - start < 0.5
