@@ -116,12 +116,19 @@ class Narration(Item):
 
         self.malformed = None
         lock = LockDirectory(scene.lock_dir)
+        from palladion_materializer.codes import MaterializerError
+
         try:
             entry = lock.read_asset(asset_id) if os.path.isdir(scene.lock_dir) else None
-        except Exception as e:  # recorded, raised at the hand-over: the script runs on, its requests listed
-            path = str(lock.asset_path(asset_id))
-            where = os.path.relpath(path, os.path.dirname(os.path.abspath(scene.lock_dir)))
-            self.malformed = f"{where}: {str(e).replace(path, where)}"
+        except MaterializerError as e:  # an entry that is not palladion.lock/1 (an I/O error propagates):
+            if e.code != "LOCK_INVALID":  # recorded, raised at the hand-over, the script running on
+                raise
+            raw = str(lock.asset_path(asset_id))
+            where = os.path.relpath(os.path.realpath(raw), os.path.realpath(scene._dir))
+            message = e.message
+            for form in {raw, os.path.abspath(raw), os.path.realpath(raw)}:
+                message = message.replace(form, where)
+            self.malformed = f"{where}: {message}"
             self.status, self.entry = _Malformed(self.malformed), None
             return
         # An entry of another kind binds nothing: it was made for another request (unbound).

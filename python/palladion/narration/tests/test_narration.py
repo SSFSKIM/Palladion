@@ -142,6 +142,7 @@ def test_a_malformed_lock_entry_is_kept_as_a_request_and_refused_at_the_hand_ove
     shutil.copytree(FIXTURE / "riemann.lock", lock)
     (lock / "assets" / "narr" / "seg1.json").write_text("{ not json")
     s = scene(store, lock)
+    s._dir = tmp_path  # the script's directory, beside its lock
     n = s.narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)  # no traceback at the script's line
     assert not n.bound and n.status.status == "malformed" and s.unbound == [REQUEST["id"]]
     assert [r["id"] for r in s.speech_requests] == [REQUEST["id"]]
@@ -166,8 +167,31 @@ def test_an_entry_of_another_kind_is_an_invalid_entry(tmp_path: Path, store) -> 
     entry["kind"] = "image"
     (lock / "assets" / "narr" / "seg1.json").write_text(json.dumps(entry))
     s = scene(store, lock)
+    s._dir = tmp_path
     n = s.narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)  # no traceback at the script's line
     assert not n.bound and s.unbound == [REQUEST["id"]] and [r["id"] for r in s.speech_requests] == [REQUEST["id"]]
     with pytest.raises(DiagnosticError) as e:
         s.to_wire()
     assert e.value.code == "LOCK_INVALID" and "riemann.lock/assets/narr/seg1.json" in str(e.value)
+
+
+def test_a_malformed_entry_is_named_from_the_scenes_directory(tmp_path: Path, store) -> None:
+    lock = tmp_path / "locks" / "n.lock"
+    shutil.copytree(FIXTURE / "riemann.lock", lock)
+    (lock / "assets" / "narr" / "seg1.json").write_text("{ not json")
+    s = scene(store, lock)
+    s._dir = tmp_path  # the script's directory
+    s.narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
+    with pytest.raises(DiagnosticError, match=r"locks/n\.lock/assets/narr/seg1\.json"):
+        s.to_wire()
+
+
+def test_an_unreadable_entry_is_not_called_malformed(tmp_path: Path, store, monkeypatch) -> None:
+    from palladion_materializer.formats import LockDirectory
+
+    def denied(self, asset_id):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(LockDirectory, "read_asset", denied)
+    with pytest.raises(PermissionError):
+        scene(store).narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
