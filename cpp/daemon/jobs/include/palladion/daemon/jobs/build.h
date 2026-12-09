@@ -53,8 +53,8 @@ bool glyph_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
 /// writes `baked.layout`: what an item's box is, the coordinates, and what a key pose is are in
 /// src/layout.cpp's header. Refusals are LAYOUT_UNSUPPORTED or TYPESET_*, naming the node.
 /// Makes one counted call into the library, holding one tree per root container per key pose
-/// of that root, or none; before it, in a build that holds a turned, stretched or mirrored text
-/// stating `width`, one more, setting those texts alone in one batch.
+/// of that root, or none; before it, in a build where a turned, stretched or mirrored text in a
+/// container's flow states `width`, one more, setting those texts alone in one batch.
 bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
 
 /// The layout trees this process has sent to the library: one per root container per key pose
