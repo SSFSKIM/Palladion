@@ -67,10 +67,6 @@ struct ClientOptions {
   /// call: the connection is closed (a queued job is withdrawn; a started one runs on
   /// unanswered), nothing is sent again, and the exception propagates.
   std::function<void(const std::string&, std::uint64_t)> progress;
-  /// Called by stop() once its budget is spent with the connection open, before it takes what
-  /// is waiting: a test's barrier, so what the peer has sent by then is the test's choice and
-  /// not the scheduler's.
-  std::function<void()> stop_expired;
   double start_timeout = 60, hello_timeout = 30, stall_timeout = 30;
   bool replay = true;
 };
@@ -86,6 +82,11 @@ fs::path default_daemon();
 std::string build_id_of(const fs::path& daemon);
 fs::path runtime_dir();
 fs::path socket_path(const std::string& build_id, const fs::path& directory = {});
+
+class Client;
+namespace testing {
+void on_stop_expired(Client&, std::function<void()>);  // src/testing.h: the probe's, not the product's
+}
 
 class Client {
  public:
@@ -138,6 +139,9 @@ class Client {
   std::size_t buffered() const { return rbuf_.size() - rpos_; }
   Reply await(const std::string& job, std::uint64_t request);
   void report(const std::string& line) const;
+
+  friend void testing::on_stop_expired(Client&, std::function<void()>);
+  std::function<void()> stop_expired_;  // testing::on_stop_expired's barrier; empty in the product
 
   ClientOptions o_;
   std::string build_id_;

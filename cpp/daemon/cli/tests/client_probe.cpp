@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "palladion/daemon/cli/client.h"
+#include "testing.h"
 
 namespace cli = palladion::daemon::cli;
 
@@ -117,11 +118,6 @@ int main(int argc, char** argv) {
       if (!progress_dir.empty()) std::fclose(std::fopen((progress_dir / what).c_str(), "w"));
       if (what == progress_throw) throw Interrupted{};
     };
-  if (!at_stop_expiry.empty())
-    o.stop_expired = [&] {
-      std::fclose(std::fopen((at_stop_expiry / "expired").c_str(), "w"));
-      while (!std::filesystem::exists(at_stop_expiry / "drain")) usleep(1000);
-    };
   // The commands, each its words.
   std::vector<std::vector<std::string>> commands;
   for (std::size_t i = 0; i < pos.size();) {
@@ -147,6 +143,11 @@ int main(int argc, char** argv) {
   int pid = 0;
   try {
     cli::Client c(o);
+    if (!at_stop_expiry.empty())
+      cli::testing::on_stop_expired(c, [&] {
+        std::fclose(std::fopen((at_stop_expiry / "expired").c_str(), "w"));
+        while (!std::filesystem::exists(at_stop_expiry / "drain")) usleep(1000);
+      });
     if (!go.empty()) await_file(go);
     try {
       for (std::size_t i = 0; i < commands.size(); ++i) {

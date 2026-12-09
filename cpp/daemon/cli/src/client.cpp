@@ -982,7 +982,7 @@ void Client::stop(double wait) {
   // The budget is spent with the connection open: take what is waiting without blocking, up
   // to a bound, so a peer that never stops sending cannot hold the stop.
   constexpr std::size_t kDrainCap = 64 << 10;  // a true reply to stop is under 1 KiB
-  if (o_.stop_expired) o_.stop_expired();
+  if (stop_expired_) stop_expired_();
   bool ended = false, broken = false, more = false;
   for (std::size_t taken = 0;;) {
     if (taken >= kDrainCap) {
