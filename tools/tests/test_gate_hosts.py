@@ -358,3 +358,24 @@ def test_the_posted_status_names_the_machine_and_a_lost_context_is_an_error(worl
                                   {"pref": "connection closed"}) == \
         ("error", "pref stopped answering: 2 job(s) not run; run again")
     assert gate_mod.context_state([node("a", "g", "fail"), node("b", "g", "lost")], {"pref": "x"})[0] == "failure"
+
+
+# ------------------------------------------------------------------ sweep
+
+def test_sweep_names_machines_by_host_machine_or_all_and_is_a_dry_run(world, tmp_path):
+    checkout, machines, _ = world
+    gone = machines / "cpu/c1/gone"
+    gone.mkdir(parents=True)
+    (gone / ".pld-sync-manifest").write_text("")
+    old = time.time() - 3 * 86400
+    for p in (gone / ".pld-sync-manifest", gone):
+        os.utime(p, (old, old))
+    r = gate(world, "sweep", "lin")
+    assert r.returncode == 0 and "cpu: " in r.stdout and "gone    gone" in r.stdout, r.stdout + r.stderr
+    assert gone.is_dir()
+    r = gate(world, "sweep", "all")
+    assert [x.split(":")[0] for x in r.stdout.splitlines() if not x.startswith(" ")][1:] == ["pref", "main", "cpu"]
+    assert gate(world, "sweep", "nowhere").returncode != 0
+    assert gate(world, "sweep", "cpu", "--fresh").returncode != 0  # --fresh goes with --remove
+    r = gate(world, "sweep", "cpu", "--remove")
+    assert r.returncode == 0 and not gone.exists(), r.stdout + r.stderr
