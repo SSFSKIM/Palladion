@@ -125,19 +125,21 @@ class MoveAlongPath(ManimAnimation):
         """After the clips are written, of the node whose curves the move samples (the
         path's own; a member of it, such as an arrow's tip, is not walked): its visible
         range is the whole of it for the whole move (`WALKS_WHOLE_PATH`): no writer of its
-        trim beside the move, and the trim it holds when the move starts is [0, 1]; and
+        trim beside the move, and the trim it holds when the move starts covers [0, 1]
+        (`trim_start <= 0`, `trim_end >= 1`: a lagged reveal that overshoots leaves 2); and
         its shape is the one Python holds (`WALKS_BUILT_SHAPE`): nothing before the move or
         beside it warps the node's geometry or morphs it (a morph of the path takes it off
         screen, and Manim's path is left with the morph's last shape)."""
         super()._check(compiler)
         node = self.path.node
-        for prop, whole in (("trim_start", 0.0), ("trim_end", 1.0)):
+        for prop, whole, covers in (("trim_start", 0.0, lambda v: v <= 0.0), ("trim_end", 1.0, lambda v: v >= 1.0)):
             if not hasattr(node, prop):
                 continue
             for w in compiler.writers(node, prop):
                 if w is not self and not compiler.before(w, self) and not compiler.before(self, w):
                     raise NotImplementedError(f"{WALKS_WHOLE_PATH} ({type(w).__name__} beside it)")
-            if compiler.held(node, prop, at=self) != (whole,):
+            held = compiler.held(node, prop, at=self)
+            if held is None or not covers(held[0]):
                 raise NotImplementedError(f"{WALKS_WHOLE_PATH} (its {prop} when the move starts is not {whole})")
         shapers = [w for w in compiler.writers(node, "geometry") if w is not self]
         shapers += [it for it in compiler.items if isinstance(it, Animation) and it is not self

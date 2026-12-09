@@ -55,6 +55,17 @@ def test_a_move_after_a_create_of_its_path_builds() -> None:
     scene.to_wire()
 
 
+def test_a_move_after_a_reveal_that_overshoots_its_path_builds() -> None:
+    """The control of the trim refusal by coverage: a lagged Create whose rate function
+    overshoots leaves the path's trim_end at 2, which draws (and walks) the whole path."""
+    dot, path = _dot_and_path()
+    scene = Scene(fps=30)
+    scene.add(dot)
+    scene.timeline = Sequential(palladion.Create(palladion.VGroup(path, palladion.Square()), rate_func=lambda t: t),
+                                palladion.MoveAlongPath(dot, path))
+    scene.to_wire()
+
+
 def test_a_create_of_a_member_of_the_path_beside_the_move_builds() -> None:
     """Only the path's own curves are walked: an arrow's tip, a member with a node of its
     own, may be revealed beside the move."""
