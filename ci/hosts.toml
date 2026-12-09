@@ -123,11 +123,11 @@ hold_dir = "~/locks/l4-holds"
 wake_s = 2760
 
 [machine.palladion-cpu]
-description = "the CPU build machine (16 cores, no GPU), powered off after 30 idle minutes"
+description = "the CPU build machine (32 cores, no GPU), powered off after 30 idle minutes"
 slots = 2
 min_free_gb = 10
 wake_s = 600  # it starts on an ssh and answers in about two minutes
-build_load = 16  # its cores: hand builds of every lane share them
+build_load = 32  # its core count: hand builds of every lane share them
 
 [machine.l40s]
 description = "an NVIDIA L40S pod on an allowance, started by the first ssh"
