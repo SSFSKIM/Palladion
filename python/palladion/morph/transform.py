@@ -42,6 +42,7 @@ from __future__ import annotations
 import numpy as np
 
 from palladion.animation._base import ManimAnimation
+from palladion.animation.growing import STRAIGHT_PATH_THRESHOLD
 from palladion.core import Morph
 from palladion.mobject.handle import Mobject, family_nodes
 from palladion.rate import smooth
@@ -56,7 +57,11 @@ def child_key(key: str | None, role: str) -> str | None:
 
 def _arc_about_out(path_arc, axis, what: str) -> float:
     """Manim's `path_along_arc(path_arc, axis)` as an arc about OUT, the plane's own: the
-    engine's morph turns in its node's plane. An arc about IN is the same arc reversed."""
+    engine's morph turns in its node's plane. An arc about IN is the same arc reversed.
+    Below Manim's threshold the path is straight, and Manim reads no axis
+    (`Transform.path_arc` takes `straight_path()` first)."""
+    if abs(path_arc) < STRAIGHT_PATH_THRESHOLD:
+        return 0.0
     a = np.asarray(axis, dtype=float).reshape(-1)
     if a.shape != (3,) or not np.all(np.isfinite(a)):
         raise ValueError(f"{what}: path_arc_axis is a vector of 3 numbers, not {axis!r}")
@@ -87,10 +92,11 @@ class ReplacementTransform(ManimAnimation):
     morph. Something that follows the source (`always_next_to(source)`) does not follow
     the morph, since the source stays still, off screen; nothing can follow the
     in-between shape yet. Following the target places it after the replacement only:
-    the target is still and off screen until the morph ends. Where the source's or the
-    target's node opacity is below 1 and the fill or stroke opacity differs too, the drawn
-    opacity is the product of two interpolations, where Manim's is one. Opacity that
-    changes during the morph (a fade of either end beside it) is not supported yet."""
+    the target is still and off screen until the morph ends. Opacity that changes during
+    the morph (a fade of either end beside it, a target opacity that follows an
+    expression) is not supported yet; nor is a node opacity other than 1 at either end
+    beside a fill or stroke opacity that differs between the ends, whose drawn opacity
+    would be the product of two interpolations, where Manim's is one (`_check`)."""
 
     def __init__(self, mobject, target_mobject, *, path_func=None, path_arc: float = 0,
                  path_arc_axis=OUT, path_arc_centers=None, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
@@ -157,6 +163,36 @@ class ReplacementTransform(ManimAnimation):
                         f"{type(self).__name__} at {self.site[0]}:{self.site[1]}: {type(w).__name__} changes its "
                         f"{role}'s opacity before it and is written after it on the timeline, so the morph took that "
                         "opacity to be 1: write the fade before the morph in the timeline's order")
+        self._check_opacity(compiler)
+
+    def _check_opacity(self, compiler) -> None:
+        """The node opacities the morph blends, as the clips written say: the target's is
+        read at each instant of the morph, so it must be a number known at compile (not
+        an expression, which may move while nothing writes it); and where either end's is
+        not 1, the drawn opacity is the node's interpolation times the bake's, which is
+        Manim's single interpolation only where the fill and stroke opacity are the same
+        at both ends."""
+        where = f"{type(self).__name__} at {self.site[0]}:{self.site[1]}"
+        source, target = self.mobject.node, self.target_mobject.node
+        ends = {role: compiler.held(n, "opacity", at=self) for role, n in (("source", source), ("target", target))}
+        if ends["target"] is None:
+            raise NotImplementedError(
+                f"{where}: the morph blends toward its target's opacity, read at each instant, and the target's "
+                "opacity is not a number known at compile (it follows an expression, or a clip whose end is not "
+                "one), so it may move while the morph plays. Give the target a constant opacity, or fade the result "
+                "after the morph")
+        if ends["source"] == (1.0,) and ends["target"] == (1.0,):
+            return
+        for prop in ("fill_opacity", "stroke_opacity"):
+            s, t = compiler.held(source, prop, at=self), compiler.held(target, prop, at=self)
+            if s is None or t is None or s != t:
+                raise NotImplementedError(
+                    f"{where}: an end's node opacity is not 1 (source {_shown(ends['source'])}, target "
+                    f"{_shown(ends['target'])}) and the {prop.replace('_', ' ')} is not the same at both ends "
+                    f"(source {_shown(s)}, target {_shown(t)}): the drawn opacity would be the product of two "
+                    "interpolations, where Manim's is one. Bring the node opacity to 1 before the morph (fade it in "
+                    "fully) and put the transparency in the fill and stroke opacity, or morph at full opacity and "
+                    "fade after")
 
     def _handles(self) -> list:
         return [*self.mobjects, self.target_mobject, *([self.morph] if self.morph is not None else [])]
@@ -196,6 +232,10 @@ class ReplacementTransform(ManimAnimation):
 
             out.append(Change(node, "opacity", opacity))
         return out
+
+
+def _shown(held) -> str:
+    return "not known at compile" if held is None else f"{held[0]:g}"
 
 
 def _opaque(node) -> bool:

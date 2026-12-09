@@ -47,6 +47,9 @@ CASES = [
          {"rate_func": "$there_and_back"}),
     case("into a target elsewhere with another fill and stroke", 30, DRESSED),
     case("a circle into a triangle: curves subdivided unevenly", 30, CIRCLE_TRIANGLE),
+    # Manim takes the straight path below its threshold before it reads the axis.
+    case("no arc, about RIGHT: the straight path, the axis unread", 30, DRESSED,
+         {"path_arc": 0, "path_arc_axis": [1.0, 0.0, 0.0]}),
 ]
 
 if __name__ == "__main__":

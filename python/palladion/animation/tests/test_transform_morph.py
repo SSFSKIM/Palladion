@@ -253,24 +253,34 @@ def test_a_source_at_half_its_node_opacity_equals_manim(how, pld_ir, tmp_path) -
     assert _same_opacity(ev, "m.morph", first, case) <= golden.TOL
 
 
-def test_node_and_paint_opacity_both_changing_is_a_product_of_two_interpolations(pld_ir, tmp_path) -> None:
-    """A named difference: a source at node opacity 0.5 (paint 1) into a target at paint
-    0.5 (node 1). Manim interpolates one alpha, (1 - a) 0.5 + a 0.5 = 0.5 throughout;
-    here the drawn opacity is the product ((1 - a) + a 0.5) ((1 - a) 0.5 + a), which
-    reaches 0.5625 at a = 1/2: off by up to 0.0625."""
+@pytest.mark.parametrize("how", ["cut short", "base"])
+def test_node_and_paint_opacity_both_changing_is_refused(how) -> None:
+    """A source at node opacity 0.5 (paint 1) into a target at paint 0.5 (node 1): Manim
+    interpolates one alpha, (1 - a) 0.5 + a 0.5 = 0.5 throughout, where the node's
+    interpolation times the bake's would reach 0.5625 at a = 1/2. Refused, naming the
+    rewrite; the same source into a target at full paint builds (the test above)."""
     case = COMPOSED["a source at half opacity into a target at half fill"]
-    scene, first = _faded_source_scene(case, "base")
-    ev = golden.Evaluated(pld_ir, scene, tmp_path)
-    _same_points(ev, "m.morph", first, case)
-    from palladion.rate import smooth
+    scene, _ = _faded_source_scene(case, how)
+    with pytest.raises(NotImplementedError, match=r"an end's node opacity is not 1 \(source 0.5, target 1\) and the "
+                                                  r"fill opacity is not the same at both ends \(source 1, target "
+                                                  r"0.5\).*product of two interpolations"):
+        scene.to_wire()
 
-    style = golden.decode(case["style"])
-    for k in range(case["frames"]):
-        a = float(smooth(k / case["frames"]))
-        got = ev.style("m.morph", first + k)[3]
-        assert abs(style[k, 0][3] - 0.5) <= golden.TOL
-        assert abs(got - ((1 - a) + a * 0.5) * ((1 - a) * 0.5 + a)) <= golden.TOL, k
-    assert 0.06 < _same_opacity(ev, "m.morph", first, case) <= 0.0625
+
+def test_a_target_whose_opacity_follows_a_tracker_is_refused() -> None:
+    """The morph reads the target's opacity at each instant; one that follows an
+    expression has no writer the check could see while the tracker moves under it."""
+    from palladion import Circle, ReplacementTransform, Square
+    from palladion.mobject import ValueTracker
+    from palladion.timeline import Parallel, Sequential
+
+    a, b = Square(), Circle()
+    t = ValueTracker(1.0)
+    b.node.opacity = t.value
+    scene = _scene(a)
+    scene.timeline = Sequential(Parallel(ReplacementTransform(a, b), t.animate.set_value(0.2)))
+    with pytest.raises(NotImplementedError, match="the target's opacity is not a number known at compile"):
+        scene.to_wire()
 
 
 def test_the_target_is_read_where_it_stands_at_the_morphs_end(pld_ir, tmp_path) -> None:
@@ -400,6 +410,9 @@ def test_the_check_refuses_only_a_writer_beside_the_morph() -> None:
 
         def before(self, x, y):
             return (x, y) in ((before, morph), (morph, after))
+
+        def held(self, node, prop, *, at):  # both ends whole: the opacity check passes
+            return (1.0,)
 
     morph._check(Compiler(before))
     morph._check(Compiler(after))
