@@ -48,9 +48,9 @@ def test_no_script_is_owed_on_v10s_own_line():
     summary, and `parity-owed.txt` among a gate node's artifacts) and fails nothing; on
     V10's own line (PALLADION_PARITY_LINE=v10) it fails, so a V10 head is not reported for
     a slot with a debt open."""
-    owed = parity_owed.owed()
     if os.environ.get("PALLADION_PARITY_LINE") != "v10":
-        pytest.skip(f"not V10's line; {len(owed)} owed: reported in the run's summary")
+        pytest.skip("not V10's line: what is owed is reported in the run's summary")
+    owed = parity_owed.owed()
     assert not owed, "owed: " + "; ".join(f"{s} ({', '.join(n)} on trunk)" for s, n in owed.items())
 
 
@@ -140,10 +140,23 @@ def test_a_visible_draw_of_an_unregistered_colour_is_refused():
 
 
 def test_a_scene_is_owed_once_every_name_it_waits_for_is_on_trunk(monkeypatch):
+    class Explicit:
+        def __init__(self, mobject, *, color=None, scale_factor=1.2):
+            pass
+
+    class Open:
+        def __init__(self, mobject, **kwargs):
+            pass
+
+    monkeypatch.setattr(palladion, "StandInExplicit", Explicit, raising=False)
+    monkeypatch.setattr(palladion, "StandInOpen", Open, raising=False)
     monkeypatch.setattr(composed_palladion, "WAITS", {
-        "A": ("Circle", "Scene(fps)", "Circle(radius, color)"), "B": ("Circle", "NoSuchName"),
-        "C": ("Circle", "<a milestone>"), "D": ("Scene(no_such)",), "E": ("Scene(fps, no_such)",),
-        "F": ("NoSuchName(radius)",),
-        "G": ("Circle(no_such)",)})  # Circle takes **kwargs: reported, to be read at V10's line
-    assert parity_owed.owed() == {"A": ("Circle", "Scene(fps)", "Circle(radius, color)"), "G": ("Circle(no_such)",)}
-    assert parity_owed.report()[0] == "parity owed: 2 of 7 unwritten composed scenes"
+        "A": ("StandInExplicit", "StandInExplicit(color, scale_factor)"),
+        "B": ("StandInExplicit", "NoSuchName"),
+        "C": ("StandInExplicit", "<a milestone>"),
+        "D": ("StandInExplicit(color, scale_factor, rate_func)",),  # a parameter it lacks
+        "E": ("NoSuchName(color)",),
+        "F": ("StandInOpen(rate_func)",)})  # **kwargs: reported, to be read at V10's line
+    assert parity_owed.owed() == {"A": ("StandInExplicit", "StandInExplicit(color, scale_factor)"),
+                                  "F": ("StandInOpen(rate_func)",)}
+    assert parity_owed.report()[0] == "parity owed: 2 of 6 unwritten composed scenes"

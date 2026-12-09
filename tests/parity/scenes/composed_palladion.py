@@ -312,7 +312,7 @@ SCENES = {f.__name__: f for f in (
 WAITS = {
     "FadeWithShiftAndScale": ("FadeIn(shift, scale)", "FadeOut(shift, scale)"),
     "CreateShapes": ("Create",),
-    "IndicateShapes": ("Indicate(color, scale_factor)",),
+    "IndicateShapes": ("Indicate(color, scale_factor, rate_func)",),
     "GrowShapes": ("GrowFromCenter", "GrowFromEdge", "GrowArrow"),
     "RotateAndMoveAlongPath": ("Rotate(angle, about_point)", "MoveAlongPath"),
     "ShortMemberInAPlay": ("Scene(frame_clock)",),
