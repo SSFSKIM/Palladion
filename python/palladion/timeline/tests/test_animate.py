@@ -710,6 +710,64 @@ def test_a_member_on_screen_before_a_container_adopts_it_keeps_its_presence() ->
     assert model.base.get((i, P.Visible), (1.0,)) == (1.0,) and not model.clips(i, P.Visible)
 
 
+class WrappingContainer(PosedContainer):
+    """Stands for V8's item group (in the style of `test_membership._placing`): a
+    collection it adds is laid out as one item, under a grouping owner it makes then, which
+    settlement places in the collection's place."""
+
+    def _placed_members(self) -> list:
+        return [next((g for c, g in self.__dict__.get("_wrapped", ()) if c is m), m) for m in self._submobjects]
+
+    def _layout_adopt(self, calls):
+        import weakref
+
+        from palladion.core import Group
+
+        class Item(M.Owner):
+            RIGID = False
+
+        made = []
+        for name, args, _ in calls:
+            for c in (args if name == "add" else ()):
+                if c.node is None:  # its group goes in its place first, then takes its members
+                    g = Item(Group(type_name="Item", key="item"))
+                    g._parents[id(self)] = weakref.ref(self)
+                    self.__dict__.setdefault("_wrapped", []).append((c, g))
+                    made.append((c, g))
+        super()._layout_adopt(calls)
+        for c, g in made:
+            g.add(c)
+
+
+def test_a_collection_on_screen_joined_on_animate_under_a_new_group_stays_drawn() -> None:
+    old, a, b = square(), square(at=(2.0, 0.0)), square(at=(3.0, 0.0))
+    old.node.key, a.node.key, b.node.key = "old", "a", "b"
+    t = M.VGroup(a, b)
+    box = WrappingContainer(old)
+    s = TL.Scene(fps=30)
+    s.add(box, t)
+    s.timeline = TL.Sequential(TL.Wait(1), box.animate.add(t))
+    model = Model(s.to_wire())
+    (_, g), = box._wrapped
+    assert a.node.parent is g.node and g.node.parent is box.node
+    for k in ("item", "a", "b"):
+        i = model.node(k)
+        assert model.base.get((i, P.Visible), (1.0,)) == (1.0,) and not model.clips(i, P.Visible), k
+
+
+def test_a_new_group_over_a_collection_not_on_screen_is_on_from_the_pose() -> None:
+    old, a = square(), square(at=(2.0, 0.0))
+    old.node.key, a.node.key = "old", "a"
+    t = M.VGroup(a)
+    box = WrappingContainer(old)
+    s = TL.Scene(fps=30)
+    s.add(box)
+    s.timeline = TL.Sequential(TL.Wait(1), box.animate.add(t))
+    model = Model(s.to_wire())
+    i = model.node("item")
+    assert model.base[(i, P.Visible)] == (0.0,) and [c.end for c in model.clips(i, P.Visible)] == [(1.0,)]
+
+
 def test_an_earlier_introduction_of_the_container_leaves_out_what_it_adopts_later() -> None:
     from palladion.animation import FadeIn
 

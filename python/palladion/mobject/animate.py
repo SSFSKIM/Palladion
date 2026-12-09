@@ -355,7 +355,10 @@ class AnimationBuilder(Animation):
         hook that fails leaves the container's members as they were, and is asked again
         next time. What it brought in is structure, not presence: those handles are on
         screen from the pose (`_presence`), not from frame 0, unless the scene already
-        had them on screen (`on_scene`, ids of the handles `scene.add` put there)."""
+        had them on screen (`on_scene`, ids of the handles `scene.add` put there). A
+        grouping owner the adoption made (a layout's item group over a collection) whose
+        members were all on screen is on screen too: it draws nothing of its own, and
+        absent it would hide them until the pose."""
         if not self._layout_calls or self._adopted is not None:
             return
         from .membership import reachable
@@ -368,7 +371,17 @@ class AnimationBuilder(Animation):
             real._set_members(members)
             raise
         seen = {id(h) for h in before}
-        self._adopted = [h for h in reachable([real]) if id(h) not in seen and id(h) not in on_scene]
+        new = [h for h in reachable([real]) if id(h) not in seen and id(h) not in on_scene]
+        on, grew = set(on_scene), True
+        while grew:  # a group over groups that are on screen is too
+            grew = False
+            for h in new:
+                if id(h) not in on and h.node is not None and h._owns_members() and not h.RIGID:
+                    below = reachable([h])[1:]
+                    if below and all(id(m) in on for m in below):
+                        on.add(id(h))
+                        grew = True
+        self._adopted = [h for h in new if id(h) not in on]
         self._members_before = members
         self._layout_undo = undo  # this adoption's own undo of what it wrote on the items, or None
 
