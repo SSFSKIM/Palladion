@@ -129,36 +129,83 @@ def test_a_configured_source_is_recognised_from_the_entries_apt_reads(tmp_path):
                                            tmp_path)
 
 
-def test_only_the_sources_a_missing_package_needs_are_added(monkeypatch):
-    """A hosted runner lacks only the LLVM packages: apt.llvm.org is added, Launchpad never."""
-    candidates = {"g++-14"}  # what the configured sources offer
-    added, ran = [], []
+class FakeApt:
+    """jammy as apt sees it: a name with no package of its own (`g++-14` before the PPA)
+    is read as a pattern, which `apt-cache policy` and `apt-get install` both follow."""
+    PATTERN_MATCHES = {"g++-14": ["clang-14", "libclang-14-dev"]}
+
+    def __init__(self, offered):
+        self.offered, self.installed, self.added, self.ran = set(offered), set(), [], []
+
+    def subprocess_run(self, cmd, **k):
+        if cmd[:2] == ["dpkg-query", "-W"]:
+            ok = cmd[-1] in self.installed
+            return subprocess.CompletedProcess(cmd, 0 if ok else 1, "install ok installed 1.0" if ok else "", "")
+        if cmd[:2] == ["apt-cache", "policy"]:
+            names = [cmd[2]] if cmd[2] in self.offered else self.PATTERN_MATCHES.get(cmd[2], [])
+            return subprocess.CompletedProcess(cmd, 0, "".join(f"{n}:\n  Candidate: 1.0\n" for n in names), "")
+        raise AssertionError(cmd)
+
+    def run(self, cmd, **k):
+        self.ran.append(cmd)
+        if "install" in cmd:
+            pkgs = cmd[cmd.index("-q") + 1:]
+            if any(p not in self.offered and p not in self.PATTERN_MATCHES for p in pkgs):
+                raise subprocess.CalledProcessError(100, cmd)
+            for p in pkgs:
+                self.installed.update([p] if p in self.offered else self.PATTERN_MATCHES[p])
+
+    def add_source(self, src, sudo):
+        self.added.append(src.get("name") or src["ppa"])
+        self.offered.add("clang-20" if src.get("name") == "llvm-20" else "g++-14")
+
+
+def ensure_with(monkeypatch, apt):
     ctx = bootstrap.Ctx.__new__(bootstrap.Ctx)
     ctx.platform = "linux-x86_64"
     system = {"linux-x86_64": {"apt": ["clang-20", "g++-14"], "apt_sources": [
         {"list": "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-20 main", "key": "https://apt.llvm.org/k",
          "name": "llvm-20"}, {"ppa": "ubuntu-toolchain-r/test"}]}}
-
-    def fake_subprocess_run(cmd, **k):
-        if cmd[:2] == ["dpkg-query", "-W"]:
-            return subprocess.CompletedProcess(cmd, 0, "", "")  # nothing installed yet
-        if cmd[:2] == ["apt-cache", "policy"]:
-            have = cmd[2] in candidates
-            return subprocess.CompletedProcess(cmd, 0, f"{cmd[2]}:\n  Candidate: {'1.0' if have else '(none)'}\n", "")
-        if "install" in cmd:
-            return subprocess.CompletedProcess(cmd, 0 if {"clang-20", "g++-14"} <= candidates else 100, "", "")
-        raise AssertionError(cmd)
-
-    def fake_add(src, sudo):
-        added.append(src.get("name") or src["ppa"])
-        if src.get("name") == "llvm-20":
-            candidates.add("clang-20")
-
-    monkeypatch.setattr(bootstrap.subprocess, "run", fake_subprocess_run)
-    monkeypatch.setattr(bootstrap, "run", lambda cmd, **k: ran.append(cmd))
-    monkeypatch.setattr(bootstrap, "add_source", fake_add)
+    monkeypatch.setattr(bootstrap.subprocess, "run", apt.subprocess_run)
+    monkeypatch.setattr(bootstrap, "run", apt.run)
+    monkeypatch.setattr(bootstrap, "add_source", apt.add_source)
     monkeypatch.setattr(bootstrap, "source_configured", lambda src: False)
     monkeypatch.setattr(bootstrap.os, "geteuid", lambda: 0)
-    bootstrap.ensure_system(ctx, system, dry=False)
-    assert added == ["llvm-20"]
-    assert ran[-1] == ["apt-get", "install", "-y", "-q", "clang-20", "g++-14"]
+    monkeypatch.setattr(bootstrap, "RETRY_WAITS", (0,))
+    return bootstrap.ensure_system(ctx, system, dry=False)
+
+
+def test_a_source_is_added_only_for_a_package_without_a_candidate_of_its_own(monkeypatch):
+    """The hosted image offers neither package by name: both sources are added, and
+    `g++-14` is not taken as satisfied by what it matches as a pattern."""
+    apt = FakeApt(offered=set())
+    found = ensure_with(monkeypatch, apt)
+    assert apt.added == ["llvm-20", "ubuntu-toolchain-r/test"]
+    assert {"clang-20", "g++-14"} <= apt.installed and "clang-14" not in apt.installed
+    assert dict(found)["apt:g++-14"] != "missing"
+
+
+def test_a_source_the_configured_ones_make_needless_is_not_added(monkeypatch):
+    """A machine whose sources already offer `g++-14` never reaches Launchpad."""
+    apt = FakeApt(offered={"g++-14"})
+    ensure_with(monkeypatch, apt)
+    assert apt.added == ["llvm-20"]
+    assert apt.ran[-1] == ["apt-get", "install", "-y", "-q", "clang-20", "g++-14"]
+
+
+def test_a_package_still_missing_after_the_install_stops_bootstrap(monkeypatch):
+    apt = FakeApt(offered=set())
+    apt.add_source = lambda src, sudo: None  # the sources offer nothing after all
+    monkeypatch.setattr(FakeApt, "PATTERN_MATCHES", {"g++-14": ["clang-14"], "clang-20": ["clang-20-doc"]})
+    with pytest.raises(SystemExit, match="still not installed: clang-20, g\\+\\+-14"):
+        ensure_with(monkeypatch, apt)
+
+
+def test_a_name_apt_reads_as_a_pattern_has_no_candidate_of_its_own():
+    """jammy without the PPA: `apt-cache policy g++-14` reports what the pattern matches."""
+    policy = ("clang-14:\n  Installed: 1:14.0.0-1ubuntu1.1\n  Candidate: 1:14.0.0-1ubuntu1.1\n"
+              "libclang-14-dev:\n  Installed: (none)\n  Candidate: 1:14.0.0-1ubuntu1.1\n")
+    assert bootstrap.candidate(policy, "g++-14") is None
+    with_ppa = "g++-14:\n  Installed: (none)\n  Candidate: 14.3.0-12ubuntu1~22~ppa2\n  Version table:\n"
+    assert bootstrap.candidate(with_ppa, "g++-14") == "14.3.0-12ubuntu1~22~ppa2"
+    assert bootstrap.candidate("clang-20:\n  Installed: (none)\n  Candidate: (none)\n", "clang-20") is None

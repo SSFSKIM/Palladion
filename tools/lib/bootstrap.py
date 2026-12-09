@@ -382,6 +382,20 @@ def retrying(step, service: str, waits=RETRY_WAITS, sleep=time.sleep) -> None:
             sleep(wait)
 
 
+def candidate(policy: str, pkg: str) -> str | None:
+    """The candidate version `apt-cache policy` gives for exactly `pkg`. apt reads a name
+    with a regular-expression character (`g++-14`) as a pattern when no package has that
+    name, and then reports the packages it matches instead: only `pkg`'s own block counts."""
+    block = None
+    for ln in policy.splitlines():
+        if ln and not ln[0].isspace():
+            block = ln.rstrip(":")
+        elif block == pkg and ln.strip().startswith("Candidate:"):
+            v = ln.split(":", 1)[1].strip()
+            return None if v == "(none)" else v
+    return None
+
+
 def uninstallable(pkgs: list[str]) -> list[str]:
     """The packages apt has no candidate for from the sources configured now (names
     only: the lock states no versions)."""
@@ -389,7 +403,7 @@ def uninstallable(pkgs: list[str]) -> list[str]:
     for p in pkgs:
         r = subprocess.run(["apt-cache", "policy", p], capture_output=True, text=True, check=True,
                            env={**os.environ, "LC_ALL": "C"})
-        if "Candidate:" not in r.stdout or "Candidate: (none)" in r.stdout:
+        if candidate(r.stdout, p) is None:
             out.append(p)
     return out
 
@@ -454,16 +468,19 @@ def ensure_system(ctx: Ctx, system: dict, dry: bool) -> list[tuple[str, str]]:
     if miss and not dry:
         sudo = [] if os.geteuid() == 0 else ["sudo", "-n"]
         retrying(lambda: run([*sudo, "apt-get", "update", "-q", "--error-on=any"]), "the Ubuntu package index")
-        if subprocess.run([*sudo, "apt-get", "install", "-y", "-q", *miss]).returncode:
-            # A source is added only while a package is still without a candidate, one source
-            # at a time in the lock's order, and never twice: a fresh hosted runner lacks only
-            # the LLVM packages, so it never needs Launchpad.
-            for src in req.get("apt_sources", []):
-                if not uninstallable(miss) or source_configured(src):
-                    continue
-                add_source(src, sudo)
-                retrying(lambda: run([*sudo, "apt-get", "update", "-q", "--error-on=any"]), "the Ubuntu package index")
-            retrying(lambda: run([*sudo, "apt-get", "install", "-y", "-q", *miss]), "the Ubuntu package archive")
+        # A source is added only while a package is still without a candidate of its own,
+        # one source at a time in the lock's order, and never twice. Asked before installing,
+        # not after a failed install: apt-get exits 0 having installed what a name such as
+        # `g++-14` matched as a pattern.
+        for src in req.get("apt_sources", []):
+            if not uninstallable(miss) or source_configured(src):
+                continue
+            add_source(src, sudo)
+            retrying(lambda: run([*sudo, "apt-get", "update", "-q", "--error-on=any"]), "the Ubuntu package index")
+        retrying(lambda: run([*sudo, "apt-get", "install", "-y", "-q", *miss]), "the Ubuntu package archive")
+        if still := missing_pkgs():
+            raise SystemExit("bootstrap: these packages are still not installed: " + ", ".join(still) +
+                             " (no source configured offers them; see apt_sources in deps.lock)")
     for p in req.get("apt", []):
         r = subprocess.run(["dpkg-query", "-W", "-f=${Version}", p], capture_output=True, text=True)
         found.append((f"apt:{p}", r.stdout.strip() or "missing"))
