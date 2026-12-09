@@ -574,6 +574,95 @@ def test_a_placement_folded_into_a_replacement_drops_the_sources_slot() -> None:
     assert sorted(order, key=lambda k: (rank[k], order.index(k)))[-1] == "b"
 
 
+class BringOnAtEnd(Animation):
+    def __init__(self, x, **kw):
+        super().__init__(x, run_time=1, **kw)
+
+    def introduces_at_end(self):
+        return [(self.mobjects[0], None)]
+
+
+class RemoveAndLift(CleanUp):
+    """Takes its target off at its end and asks to place it at the front there."""
+
+    def removes(self):
+        return [self.mobjects[0]]
+
+
+def test_a_groups_clean_up_lifts_what_an_earlier_member_brings_on_at_its_end() -> None:
+    from palladion.geometry import Square
+
+    a, c = Square(key="a"), Square(key="c")
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Sequential(TL.AnimationGroup(BringOnAtEnd(a), BringOnAtEnd(c), CleanUp(a, "front")),
+                               TL.Wait(1))
+    model = Model(s.to_wire())
+    (a0, as_), (c0, cs) = z_writes(model, "a"), z_writes(model, "c")
+    assert (as_[-1] if as_ else a0) > (cs[-1] if cs else c0)
+
+
+def test_a_groups_clean_up_does_not_lift_what_it_takes_off_there() -> None:
+    from palladion.geometry import Square
+
+    a, b = Square(key="a"), Square(key="b")
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(TL.AnimationGroup(RemoveAndLift(a, "front"), TL.Wait(1)), TL.Wait(1))
+    assert _no_z_clips(Model(s.to_wire()))
+
+
+def test_a_groups_clean_up_beside_an_introduction_in_another_branch_builds() -> None:
+    from palladion.geometry import Square
+
+    a, b = Square(key="a"), Square(key="b")
+    s = TL.Scene(fps=30)
+    s.add(b)
+    s.timeline = TL.Parallel(TL.AnimationGroup(CleanUp(a, "front"), TL.Wait(1)), Show(a))
+    s.to_wire()
+
+
+def test_a_clean_up_lifts_an_owner_a_members_introduction_brought_on() -> None:
+    from palladion.geometry import Square
+
+    m, other, z = Square(key="m"), Square(key="other"), Square(key="z")
+    w = M.InWorld(M.VGroup(m, other), key="w")
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Sequential(Show(m), Show(z), CleanUp(w, "front"), TL.Wait(1))
+    model = Model(s.to_wire())
+    (w0, ws), (z0, zs) = z_writes(model, "w"), z_writes(model, "z")
+    assert (ws[-1] if ws else w0) > (zs[-1] if zs else z0)
+    assert model.base.get((model.node("other"), P.Visible)) == (0.0,)  # its other member is not brought on
+
+
+def test_clean_ups_of_one_node_are_asked_once_each() -> None:
+    from palladion.geometry import Square
+
+    def comparisons(n: int) -> int:
+        a = Square(key="a")
+        s = TL.Scene(fps=30)
+        s.add(a)
+        items = [x for k in range(n) for x in (Show(a).at(2.0 * k), CleanUp(a, "front").at(2.0 * k + 0.5))]
+        s.timeline = TL.Parallel(*items)
+        from palladion.timeline import presence
+
+        calls = [0]
+        real = presence.PresenceMixin._instant_order
+
+        def counted(self, e, f):
+            calls[0] += 1
+            return real(self, e, f)
+
+        presence.PresenceMixin._instant_order = counted
+        try:
+            s.to_wire()
+        finally:
+            presence.PresenceMixin._instant_order = real
+        return calls[0]
+
+    small, large = comparisons(12), comparisons(24)
+    assert large < 5 * small  # quadratic at most in the node's changes
+
+
 def painted(color):
     from .test_animate import square
 
