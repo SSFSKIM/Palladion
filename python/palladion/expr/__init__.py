@@ -110,8 +110,13 @@ class Expr:
                 owner: object = None) -> Expr:
         # `owner` tells apart runtime-input slots of different scenes: slot 0 of one
         # scene is not slot 0 of another. The arguments are keyed by identity (`==` of an
-        # expression is a condition); an entry lives as long as its node, which holds them.
-        key = (op, type_, tuple(id(a) for a in args), _bits(value), index, owner)
+        # expression is a condition), and so are the owners the emitter tells apart with
+        # `is` (a runtime input's scene, a loop leaf's loop); a read's target and a sampled
+        # table keep their value equality. An entry lives as long as its node, which holds
+        # what its key names: the arguments frozen into a tuple it never gives up.
+        args = tuple(args)
+        who = id(owner) if op in (Op.RuntimeInput, Op.LoopIndex, Op.LoopState) else owner
+        key = (op, type_, tuple(id(a) for a in args), _bits(value), index, who)
         e = _INTERN.get(key)
         if e is not None:
             return e
@@ -135,6 +140,9 @@ class Expr:
         if hasattr(self, "has_loop"):  # fully built: immutable
             raise AttributeError("an Expr is immutable")
         object.__setattr__(self, name, value)
+
+    def __delattr__(self, name):
+        raise AttributeError("an Expr is immutable")
 
     def __repr__(self) -> str:
         return self._render(None, None)

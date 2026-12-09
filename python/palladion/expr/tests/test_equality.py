@@ -101,3 +101,20 @@ def test_hash_consing_and_loops_do_not_compare_operands() -> None:
     assert a is b and (a == b) is not True
     r = E.loop(4, (t, k), lambda i, s, u: (s * u + i, u + t))
     assert r[0].op == Op.LoopResult and r[0].args[0] is r[1].args[0]
+
+
+def test_the_intern_key_holds_only_what_the_node_holds() -> None:
+    # Operands are frozen into the node's own tuple: a list given to the constructor and
+    # changed afterwards changes neither the node nor what a later lookup finds.
+    x, y = E.param(0), E.param(1)
+    ops = [x]
+    n = E.Expr(Op.Neg, E.Type.F64, ops)
+    ops[0] = y
+    assert isinstance(n.args, tuple) and n.args[0] is x and -x is n and -y is not n and (-y).args[0] is y
+    with pytest.raises(AttributeError):
+        del n.args
+    # A runtime input's owner is told apart by identity, as the emitter does; an owner
+    # that is an expression never meets `==` in the lookup.
+    t = E.time()
+    a, b = E.runtime_input(0, t), E.runtime_input(0, hash(t))
+    assert a is not b and a is E.runtime_input(0, t)
