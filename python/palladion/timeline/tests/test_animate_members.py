@@ -703,3 +703,12 @@ def test_a_rotation_writer_is_planar_only_when_its_tween_says_so() -> None:
         s.to_wire()
     s.timeline = TL.Sequential(SpinAboutOut(a), a.animate.rotate(0.2))
     s.to_wire()
+
+    class SpinAboutOutInArrays(TL.Animation):  # the same tween, its ends as arrays (the core takes them)
+        def changes(self):
+            end = np.array([0.0, 0.0, math.sin(0.2), math.cos(0.2)])
+            return [TL.Change(self.mobjects[0].node, "rotation", lambda p, cur: tuple(end),
+                              tween=(np.array([0.0, 0.0, 0.0, 1.0]), end, linear))]
+
+    s.timeline = TL.Sequential(SpinAboutOutInArrays(a), a.animate.rotate(0.2))
+    s.to_wire()

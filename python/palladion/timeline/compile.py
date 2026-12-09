@@ -770,6 +770,8 @@ class Compiler(PresenceMixin):
 
 def _about_out(q) -> bool:
     """Whether a quaternion value is known to be a turn about OUT (x = y = 0)."""
+    if hasattr(q, "tolist"):  # an array, as the core takes one
+        q = q.tolist()
     return (isinstance(q, (tuple, list)) and len(q) == 4
             and all(isinstance(c, (int, float)) and c == 0 for c in q[:2]))
 
