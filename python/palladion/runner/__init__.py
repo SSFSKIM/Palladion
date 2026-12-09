@@ -541,7 +541,7 @@ def _requests(runner: Runner, scene, script: Path, out: Path, blob_root: str | N
 def _other_store(flags: argparse.Namespace, scene) -> str | None:
     """`--blob-root` when it names a store other than the one the scene's narrations were bound
     against at construction, for `_requests` to check; else None."""
-    store = getattr(scene, "_blob_store", None)
+    store = getattr(scene, "selected_blob_store", None)
     if flags.blob_root is None or not getattr(scene, "narrations", ()):
         return None
     if store is not None and Path(flags.blob_root).resolve() == Path(store.root).resolve():
@@ -576,7 +576,8 @@ class _Joined:
             self.requests += [r for r in getattr(s, "requests", ()) if r not in self.requests]
         self.unbound = [n.asset_id for n in self.narrations if not n.bound]
         # The store the narrations were bound against (read unforced, as `run` reads it).
-        self._blob_store = next((s._blob_store for s in scenes if getattr(s, "narrations", ())), None)
+        self.selected_blob_store = next((getattr(s, "selected_blob_store", None) for s in scenes
+                                         if getattr(s, "narrations", ())), None)
         # The lock directory the requests were read from: one other than the script's own,
         # where any scene named one, so that write_requests refuses it as run would.
         reads = [Path(s.lock_dir) for s in scenes if getattr(s, "requests", ()) and s.lock_dir is not None]
@@ -729,10 +730,10 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     size = _size(flags.size)
     core = getattr(scene, "core", scene)  # the vocabulary's scene holds the core one
     # The store the build checks blobs in: --blob-root, else the one the scene selected (the
-    # timeline scene's `blob_store`, read unforced so an unset one imports nothing), the store
-    # its narrations' bindings were read from; else C6's default rule. A --blob-root other than
+    # timeline scene's `selected_blob_store`, which creates and imports nothing), the store its
+    # narrations' bindings were read from; else C6's default rule. A --blob-root other than
     # the scene's store may not bind a narration differently from it (`_rebound`).
-    store = getattr(scene, "_blob_store", None)
+    store = getattr(scene, "selected_blob_store", None)
     blob_root = flags.blob_root if flags.blob_root is not None else (store.root if store is not None else None)
     runner = Runner(out=out, stem=stem, project=_project_root(script_path.parent), blob_root=blob_root,
                     needs_blobs=bool(core.blobs))
