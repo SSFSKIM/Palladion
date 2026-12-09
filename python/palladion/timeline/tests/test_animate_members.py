@@ -377,6 +377,38 @@ def test_the_collapse_is_named_in_the_timelines_order_not_the_order_clips_were_w
         s.to_wire()
 
 
+@pytest.mark.parametrize("owner", ["flip", "shrink", "grow"])
+def test_a_members_edit_beside_a_clip_that_may_collapse_its_owner_is_refused_naming_it(owner) -> None:
+    # The member's map is read through its owner's at the clip's start, an instant the solve
+    # places: beside a clip whose scale crosses or reaches 0, the compile cannot prove that
+    # map invertible there (the flip passes 0 exactly where the move starts: it would never
+    # move). Pinned Manim gives no picture to build here: both animations write the member's
+    # points, the later in the group winning each frame, and at the end the owner's finish
+    # puts it back at its start (x 1 at t = 2, then 0 on finish).
+    a = square()
+    box = Box(a)
+    s = _scene(box)
+    by = {"flip": -1.0, "shrink": 0.0, "grow": 2.0}[owner]
+    scale = box.animate(run_time=2, rate_func=linear, key="own").scale(by)
+    if owner == "grow":  # it starts at 0, where a clip before both left it
+        s.timeline = TL.Sequential(box.animate(key="squash").scale(0.0),
+                                   TL.Parallel(scale, a.animate(rate_func=linear).shift(C.RIGHT)))
+    else:
+        s.timeline = TL.Parallel(scale, TL.Sequential(TL.Wait(1), a.animate(rate_func=linear).shift(C.RIGHT)))
+    with pytest.raises(NotImplementedError, match="may collapse it to a scale of 0: AnimationBuilder 'own'"):
+        s.to_wire()
+
+
+@pytest.mark.parametrize("by", [2.0, 0.5])
+def test_a_members_edit_beside_a_clip_that_keeps_its_owner_uncollapsed_compiles(by) -> None:
+    a = square()
+    box = Box(a)
+    s = _scene(box)
+    s.timeline = TL.Parallel(box.animate(run_time=2, rate_func=linear).scale(by),
+                             TL.Sequential(TL.Wait(1), a.animate(rate_func=linear).shift(C.RIGHT)))
+    s.to_wire()
+
+
 def test_a_layout_items_scale_stays_refused() -> None:
     a = square()
     row = LayoutStub(a)

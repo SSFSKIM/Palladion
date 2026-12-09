@@ -940,6 +940,25 @@ class Compiler(PresenceMixin):
                 return None
         return value
 
+    def beside(self, node: Node, prop: str, *, at: Item) -> list[tuple[tuple, tuple | None, tuple | None]]:
+        """The clips written on `node.prop` that the tree orders neither before nor after
+        `at` (in `Animation._check`): each as `(authors, start, end)`, the components it
+        starts from (`held` at its leaf) and those it ends on, each None where that is not
+        a number known at compile. `at`'s own clips are not among them."""
+        out = []
+        for leaf, by, end in self.written.get((id(node), prop), []):
+            if leaf is at or by == (at,) or self._before(leaf, at) or self._before(at, leaf):
+                continue
+            start = self.held(node, prop, at=leaf)
+            stop = None
+            if start is not None and end is not None:
+                try:
+                    stop = _numbers(end(start), getattr(type(node), prop).components)
+                except (TypeError, ValueError, AttributeError, ArithmeticError):
+                    stop = None  # a value that needs the engine's state, not numbers
+            out.append((by, start, stop))
+        return out
+
     def _touch(self, node: Node) -> None:
         self.touched.setdefault(id(node), (node, self.current))
 

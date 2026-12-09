@@ -136,6 +136,7 @@ class AnimationBuilder(Animation):
                     or _is_root(node.parent):
                 continue
             for n in _chain(node):
+                self._collapsed_beside(compiler, v, n)
                 held = compiler.held(n, "scale", at=self)
                 if held is None or all(c != 0 for c in held):
                     continue
@@ -159,6 +160,31 @@ class AnimationBuilder(Animation):
                     f"`.animate` edits {v._real!r} inside {inside}, collapsed to a scale of 0{by} before it: "
                     "through that map the edit has no measure in the member's coordinates. Edit the member before "
                     "the collapse, or edit the owner")
+
+    def _collapsed_beside(self, compiler, v, n) -> None:
+        """Refuses an edit of a member beside a clip on the scale of `n` (a node it is drawn
+        inside) that starts or ends at 0 or changes sign: the solve places the edit's start,
+        where its owners' map is read, and the compile cannot prove that map invertible
+        there. Manim gives no picture to keep: both animations write the member's points,
+        the later in the group winning each frame, and the owner's finish undoes the
+        member's move. A scale that is not a number known at compile, or one a rate
+        overshoots through 0, is not decided here."""
+        from .lowering import _owner_attr
+
+        for by, start, end in compiler.beside(n, "scale", at=self):
+            if start is None or end is None or all((a > 0 and b > 0) or (a < 0 and b < 0)
+                                                   for a, b in zip(start, end, strict=True)):
+                continue
+            names = ", ".join(type(w).__name__ + (f" {w.key!r}" if w.key is not None else "")
+                              + (f" (at {w.site[0]}:{w.site[1]})" if w.site[1] > 0 else "") for w in by)
+            owner = getattr(n, _owner_attr(), None)
+            inside = repr(owner) if owner is not None else n.type_name
+            raise NotImplementedError(
+                f"`.animate` edits {v._real!r} inside {inside}, and a clip beside it may collapse it to a scale of "
+                f"0: {names} takes its scale from {_fmt(start)} to {_fmt(end)}. Through a map of scale 0 the edit "
+                "has no measure in the member's coordinates, and the timeline does not order the edit's start "
+                "against that instant. Edit the member before or after that clip (in a Sequential), or edit the "
+                "owner")
 
     # -- Manim's builder -----------------------------------------------------------------
     def __call__(self, **kwargs) -> AnimationBuilder:
@@ -1469,5 +1495,10 @@ class Always:
 # Manim's `.animate` names whose meaning is hidden state (`become`, `restore`, ...): each
 # raises MANIM_IDIOM, naming the form (compat/).
 idioms.install(AnimationBuilder, "animate")
+
+
+def _fmt(components) -> str:
+    return "(" + ", ".join(f"{c:g}" for c in components) + ")"
+
 
 __all__ = ["AnimationBuilder", "Always", "FAMILY_METHODS", "at_start", "live"]
