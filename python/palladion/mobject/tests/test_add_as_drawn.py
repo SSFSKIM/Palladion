@@ -114,6 +114,84 @@ def test_a_layout_container_is_refused() -> None:
     _refused(g, placed(2.0), "layout")
 
 
+def _slotted(*members, wrap=()):
+    """A test layout container in the style of `test_membership._placing`: each collection
+    in `wrap` is one item, under a grouping owner of its own that settlement places in its
+    place. An item's slot is a translation that moves with its extent, modelled here by its
+    count of pieces (10 units per piece along x), then the container's transform."""
+    import weakref
+
+    from palladion.mobject.frame import frame_of
+    from palladion.mobject.membership import held
+    from palladion.mobject.owner import LayoutOwner
+
+    class ItemGroup(Owner):
+        RIGID = False
+
+    class Slotted(LayoutOwner):
+        def __init__(self):
+            super().__init__(Group(type_name="Slotted", key="box"))
+            self._wrapped = []
+            for c in wrap:
+                g = ItemGroup(Group(type_name="Item"), c)
+                g._parents[id(self)] = weakref.ref(self)
+                self._wrapped.append((c, g))
+            self.add(*members)
+
+        def _placed_members(self) -> list:
+            return [next((g for c, g in self.__dict__.get("_wrapped", ()) if c is m), m) for m in self._submobjects]
+
+        def _member_groups(self, member, groups):
+            o = np.array([10.0 * len(held(member)) if member._owns_members() else 5.0, 0.0, 0.0])
+            return frame_of(self).map_groups([(a + o, off) for a, off in groups])
+
+    return Slotted()
+
+
+def test_a_piece_added_to_an_item_a_layout_lays_out_is_mapped_by_the_slot_read_before() -> None:
+    # The item's slot moves from 10 to 20 along x as the add grows it; the piece is mapped
+    # by the slot it was built against, so it keeps its place beside the item's other piece.
+    from palladion.mobject.membership import owner_of
+
+    a = tri("a")
+    g = Collection(a)
+    box = _slotted(g, wrap=[g])
+    box.node.scale = 2.0
+    (_, item), = box._wrapped
+    built = a.get_center() + 2 * UP  # a read of the item, as the label's frame makes it
+    p = tri("p").move_to(built)
+    add_as_drawn(g, p)
+    assert owner_of(p) is item and p.node.parent is item.node
+    assert np.allclose(p.get_center() - a.get_center(), 2 * UP)  # beside its piece, in the slot as it now is
+    assert np.allclose(a.get_center(), built - 2 * UP + 2 * 10 * RIGHT)  # the slot did move, by 10 at scale 2
+
+
+def test_a_piece_moved_from_one_slot_to_another_of_one_layout_is_mapped() -> None:
+    # Its placing owner is the same container before and after: the slot is what changed.
+    from palladion.mobject.membership import owner_of
+
+    p, b = tri("p"), tri("b")
+    h = Collection(b, tri("c"))
+    _slotted(p, h, wrap=[h])
+    gap = p.get_center() - b.get_center()  # p's own slot is at 5 along x, h's at 20
+    add_as_drawn(h, p)  # into h's, which moves to 30 as p joins
+    assert owner_of(p) is owner_of(b)
+    assert np.allclose(p.get_center() - b.get_center(), gap)
+
+
+def test_a_piece_that_would_be_a_layouts_own_item_is_refused() -> None:
+    g = VGroup(tri("a"))
+    _slotted(g)  # a collection with no item group: its members are items one by one
+    _refused(g, placed(2.0), "layout")
+
+
+def test_an_unreadable_slot_is_refused_and_nothing_changes() -> None:
+    g = Collection(tri("a"))
+    box = _slotted(g, wrap=[g])
+    box.node.translation = (X.time(), 0.0, 0.0)
+    _refused(g, placed(2.0), "varies")
+
+
 def _tree(*nodes) -> list:
     """Each node's parent and children, to compare the scene graph before and after."""
     return [(n.parent, list(n.children)) for n in nodes]

@@ -140,16 +140,58 @@ def _placing_owner(h):
     return o
 
 
+def _placing(h) -> tuple:
+    """`(owner, item)`: `h`'s placing owner (`_placing_owner`) and, when that is a layout
+    container, the handle in `h`'s chain the container holds directly, whose slot places
+    `h` (`h` itself, or the grouping owner `h` is under); None for any other owner."""
+    from .owner import LayoutOwner
+
+    child, o = h, owner_of(h)
+    while o is not None and not o.RIGID:
+        child, o = o, owner_of(o)
+    return o, (child if isinstance(o, LayoutOwner) else None)
+
+
+def _slots(collection) -> dict:
+    """The slots a piece added to `collection` may land in, read now: for each grouping
+    owner a layout container holds directly in the chains above the collection's outermost
+    handles with a node, `id(item) -> (container, affine, error)`, the affine
+    `scene_affine(item)` (the map of the item's members, since a grouping owner holds no
+    transform) or the error reading it raised."""
+    from .owner import LayoutOwner
+
+    out, tops, stack = {}, [], [collection]
+    while stack:
+        h = stack.pop()
+        if h.node is not None:
+            tops.append(h)
+        else:
+            stack.extend(members_now(h))
+    for child in tops:
+        while (o := owner_of(child)) is not None:
+            if isinstance(o, LayoutOwner) and child._owns_members() and not child.RIGID and id(child) not in out:
+                try:
+                    out[id(child)] = (o, scene_affine(child), None)
+                except Exception as e:
+                    out[id(child)] = (o, None, e)
+            child = o
+    return out
+
+
 def add_as_drawn(collection, *mobjects):
     """`collection.add(*mobjects)`, keeping each added piece where it reads in the scene
     now, whatever owner it lands under: for a piece built from scene reads (a highlighted
     cell, a replaced label). A plain add into an in-world plane places in the plane's
     frame; this maps each handle whose owner changed by the inverse of its new owners'
     affine composed with its old. An owner that `KEEPS_MEMBERS_PLACED` converts in its own
-    hook and is left to. Refused where the map has no form (a collapsed or varying owner
-    chain, a layout container) or its result does (a piece drawn flat off its in-world
-    plane, a node transform that cannot hold it); a refusal leaves the scene graph and
-    every piece exactly as they were."""
+    hook and is left to. A piece that lands, through grouping owners, in an item a layout
+    container already lays out (a table or brace label a `Flex` holds) is mapped by that
+    item's slot as read before the add: the add changes the item's extent, which may move
+    the slot, and the piece was built against the slot the item had. Refused where the map
+    has no form (a collapsed or varying owner chain, a piece that would be a layout
+    container's own item, whose slot does not exist yet) or its result does (a piece drawn
+    flat off its in-world plane, a node transform that cannot hold it); a refusal leaves
+    the scene graph and every piece exactly as they were."""
     from collections.abc import Iterable
 
     from .collection import VDict
@@ -174,24 +216,34 @@ def add_as_drawn(collection, *mobjects):
             old, err = scene_affine(h), None
         except Exception as e:
             old, err = None, e
-        before[id(h)] = (_placing_owner(h), old, err)
+        before[id(h)] = (_placing(h), old, err)
+    slots = _slots(collection)  # before the add, which may move them
     undo = _Undo(collection, pieces)
     try:
         collection.add(*args)
         edits = []
         for h in handles:
-            old_owner, old, err = before[id(h)]
-            new_owner = _placing_owner(h)
-            if new_owner is old_owner:
+            (old_owner, old_item), old, err = before[id(h)]
+            new_owner, new_item = _placing(h)
+            if new_owner is old_owner and new_item is old_item:
                 continue
             if any(getattr(o, "KEEPS_MEMBERS_PLACED", False) for o in (old_owner, new_owner)):  # the hook converts (#62)
                 continue
             if isinstance(new_owner, LayoutOwner):
-                raise TypeError(f"add_as_drawn: {h!r} would be an item of a layout container, which places its items "
-                                "at build: add it to a collection outside the layout")
-            if err is not None:
-                raise err
-            new = scene_affine(h)
+                slot = slots.get(id(new_item)) if new_item is not h else None
+                if slot is None or slot[0] is not new_owner:
+                    raise TypeError(f"add_as_drawn: {h!r} would be an item of a layout container of its own, whose "
+                                    "slot is solved at build: add it to a collection outside the layout, or to one "
+                                    "the container already lays out as one item")
+                if err is not None:
+                    raise err
+                _, new, new_err = slot
+                if new_err is not None:
+                    raise new_err
+            else:
+                if err is not None:
+                    raise err
+                new = scene_affine(h)
             S, s = old if old is not None else (np.identity(3), [0.0, 0.0, 0.0])
             D, d = new if new is not None else (np.identity(3), [0.0, 0.0, 0.0])
             off = [fold(v) for v in (*s, *d)]
