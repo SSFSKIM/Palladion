@@ -224,3 +224,21 @@ def test_the_lock_directory_is_fixed_once_a_narration_has_read_it(store, tmp_pat
     with pytest.raises(ValueError, match="has read its lock directory"):
         s.lock_dir = tmp_path / "elsewhere.lock"
     assert Path(s.lock_dir) == FIXTURE / "riemann.lock"
+
+
+def test_the_lock_directory_a_narration_read_does_not_follow_the_working_directory(store, tmp_path,
+                                                                                    monkeypatch) -> None:
+    """A relative lock directory is fixed where the narration read it; a link to it, or a
+    spelling of it through `..`, names the same directory, and another one through `..`
+    does not."""
+    monkeypatch.chdir(FIXTURE)
+    s = Scene(fps=30)
+    s.lock_dir, s.blob_store = "riemann.lock", store
+    s.narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
+    monkeypatch.chdir(tmp_path)
+    assert Path(s.lock_dir) == FIXTURE / "riemann.lock"
+    (tmp_path / "link.lock").symlink_to(FIXTURE / "riemann.lock")
+    s.lock_dir = tmp_path / "link.lock"  # the same directory
+    with pytest.raises(ValueError, match="has read its lock directory"):
+        s.lock_dir = FIXTURE / "riemann.lock" / ".." / ".." / "s4-narration" / "riemann.lock" / ".." / "other.lock"
+    assert Path(s.lock_dir) == FIXTURE / "riemann.lock"

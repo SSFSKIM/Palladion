@@ -84,7 +84,7 @@ class Scene:
         directory, the one the runner checks (another directory set again after is refused
         at its line; the same one again is not a change)."""
         if self._lock_read:
-            if os.path.abspath(value) == os.path.abspath(self._lock_dir):
+            if os.path.realpath(value) == os.path.realpath(self._lock_dir):
                 return  # the directory the narrations read, as they named it
             raise ValueError(f"scene.lock_dir = {os.fspath(value)!r}: a narration of this scene has read its lock "
                              f"directory, {os.fspath(self._lock_dir)!r}; every narration of a scene reads one: set "
@@ -92,8 +92,10 @@ class Scene:
         self._lock_dir = value
 
     def _lock_dir_read(self):
-        """The lock directory, for a narration: fixed from now on."""
-        self._lock_read = True
+        """The lock directory, for a narration: fixed from now on, as an absolute path (a
+        later change of the working directory does not move it)."""
+        if not self._lock_read:
+            self._lock_dir, self._lock_read = Path(os.path.abspath(self._lock_dir)), True
         return self._lock_dir
 
     @property
