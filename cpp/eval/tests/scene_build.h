@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -63,6 +64,16 @@ inline std::vector<std::uint8_t> mesh_data(const std::vector<double>& positions,
   flatbuffers::FlatBufferBuilder fbb;
   fbb.ForceDefaults(true);
   return finish(fbb, S::CreateMeshDataDirect(fbb, &positions, nullptr, nullptr, &indices));
+}
+
+/// Manim's `smooth`, the SDK's default rate function (palladion.rate), as the SDK traces it on
+/// progress `t`: its `error` a number, the rest operations of the graph.
+inline E manim_smooth(Builder& b, E t) {
+  const double error = 1.0 / (1 + std::exp(-(-10.0 / 2)));  // sigmoid(-inflection / 2)
+  const E sigmoid = 1.0 / (1.0 + exp(-(10.0 * (t - 0.5))));
+  const E clipped = min(max((sigmoid - error) / (1 - 2 * error), b.constant(0.0)), b.constant(1.0));
+  const E inside = b.op(ExprOp::And, b.op(ExprOp::Le, b.constant(0.0), t), b.op(ExprOp::Le, t, b.constant(1.0)));
+  return select(inside, clipped, select(lt(t, b.constant(0.0)), b.constant(0.0), b.constant(1.0)));
 }
 
 /// A package under construction: node 0 is the root group.

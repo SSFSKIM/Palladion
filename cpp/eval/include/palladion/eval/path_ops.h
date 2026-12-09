@@ -17,7 +17,15 @@ namespace palladion::eval {
 /// The validation stage: a dash pattern's numbers, and the members not evaluated yet (warps).
 bool check_path_ops(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
-/// What a Path2D and its node declare of trim and dash, read once.
+/// What a node's kind declares of its path operations: a Path2D's trim mode and dash, read from
+/// it (the Path2D overload of prepare_path_ops); a Glyph's outline is trimmed by proportion of
+/// curves and has no dash (C3 AD8, package.fbs TrimStart).
+struct PathOpsSpec {
+  curve::TrimMode mode = curve::TrimMode::Proportion;
+  const schema::Dash* dash = nullptr;
+};
+
+/// What a node declares of trim and dash, read once.
 struct PathOpsPrep {
   /// False when the path is drawn as its source: no dash, and TrimStart and TrimEnd neither
   /// set nor tracked (`tracked` covers TrimStart, TrimEnd and DashOffset).
@@ -31,15 +39,22 @@ struct PathOpsPrep {
   struct Cache;
   std::shared_ptr<Cache> cache;
 };
+bool prepare_path_ops(const PathOpsSpec& spec, const schema::Node& node, bool tracked, PathOpsPrep& out,
+                      const std::string& node_name, std::int32_t node_index, ir::Diagnostics& diagnostics);
+/// A Path2D's: its dash checked (PACKAGE_INVALID), then the spec of its trim mode and dash.
 bool prepare_path_ops(const schema::Path2D& path, const schema::Node& node, bool tracked, PathOpsPrep& out,
                       const std::string& node_name, std::int32_t node_index, ir::Diagnostics& diagnostics);
+/// Whether `node` draws as its source at this instant: no path operation, or no dash and a range
+/// [TrimStart, TrimEnd] with TrimStart <= 0 and TrimEnd >= 1 (a NaN end is never that).
+/// apply_path_ops then returns the source itself, and a path resource is drawn by its hash.
+bool draws_as_source(const PathOpsPrep& ops, const EvaluatedNode& node);
 /// The path to draw, from `source` (local units, verbs kept) and `node`'s TrimStart,
 /// TrimEnd and DashOffset; empty verbs draw nothing, and an empty range (reversed or NaN) or a
 /// Manim dash of count 0 is complete whatever the source. A Manim count above 2^20 is refused at build; a general pattern
 /// that would make more than 2^20 dashes on the frame's path gives a path marked incomplete,
 /// which no snapshot draws.
 /// `source` is the path the evaluator holds shared: the cache keeps it rather than a copy and
-/// recognizes it by identity on the next step.
+/// recognizes it by identity on the next step. Where draws_as_source holds, `source` itself.
 std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep& ops,
                                                     const std::shared_ptr<const EvaluatedPath>& source,
                                                     const EvaluatedNode& node);

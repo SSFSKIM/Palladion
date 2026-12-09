@@ -56,7 +56,10 @@ enum PropertyId : ushort {
   Value = 23,         // 2: a Tracker's value (C3 AD6); the second component is a complex value's imaginary part
   StrokeScale = 24,   // 1: multiplies the stroke width of the node and its subtree, inherited as Opacity is
                       //    (the camera content's zoom, C3 AD4)
-  TrimStart = 25,     // 1: the start of a Path2D's visible range, measured by its trim_mode (C3 AD8)
+  TrimStart = 25,     // 1: the start of a path's visible range (C3 AD8): a Path2D's, measured by its
+                      // trim_mode, or a Glyph's outline, by proportion of curves. A package stating it
+                      // on any other node kind is refused at validation (on a Text or an Equation, trim
+                      // its glyphs).
   TrimEnd = 26,       // 1: the end of that range
   DashOffset = 27,    // 1: shifts a Path2D's dash pattern along the path (Path2D.dash)
   MorphProgress = 28, // 1: a Morph path's progress from its source (0) to its target (1)
