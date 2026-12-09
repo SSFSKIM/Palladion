@@ -259,25 +259,36 @@ def gpu_busy(run=subprocess.run) -> str:
 # ------------------------------------------------------------------ holds
 
 def read_small(p: Path, limit: int = 65536):
-    """A user-owned file read safely by root: a regular file, not followed through a symlink, bounded."""
+    """A user-owned file read safely by root: a regular file, not followed through a symlink, bounded.
+    Returns (bytes, mtime) or None."""
     try:
         fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         return None
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
             return None
-        return os.read(fd, limit)
+        return os.read(fd, limit), st.st_mtime
     finally:
         os.close(fd)
 
 
-def load_hold(f: Path):
-    raw = read_small(f)
+def load_hold(f: Path, max_hold_s: float = MAX_HOLD_S):
+    """A hold file as a dict whose "until" is its effective expiry: the writer's `until`, but never more
+    than max_hold_s after the file was written (its mtime, on this machine's clock). The ceiling binds every
+    writer; a writer that refreshes by write-and-rename moves it. None when the file is not a hold."""
+    got = read_small(f)
+    if not got:
+        return None
+    raw, mtime = got
     try:
-        return json.loads(raw) if raw else None
+        h = json.loads(raw)
     except ValueError:
         return None
+    if not isinstance(h, dict) or not isinstance(h.get("until"), (int, float)) or isinstance(h["until"], bool):
+        return None
+    return {**h, "until": min(h["until"], mtime + max_hold_s)}
 
 
 def holds(paths: Paths, now: float) -> list[dict]:
@@ -289,19 +300,19 @@ def holds(paths: Paths, now: float) -> list[dict]:
     except OSError:
         return out
     for f in files:
-        h = load_hold(f)
-        if isinstance(h, dict) and isinstance(h.get("until"), (int, float)) and h["until"] > now:
-            # The ceiling binds every writer (the gate writes its own files): honoured, but capped.
-            out.append({**h, "until": min(h["until"], now + paths.max_hold_s), "id": f.stem})
+        h = load_hold(f, paths.max_hold_s)
+        if h and h["until"] > now:
+            out.append({**h, "id": f.stem})
     return out
 
 
 def sweep_holds(paths: Paths, now: float) -> None:
+    """Removes expired holds (by their effective expiry) and files that are not holds."""
     if paths.holds.is_symlink() or not paths.holds.is_dir():
         return
     for f in paths.holds.glob("*.json"):
-        h = load_hold(f)
-        if not isinstance(h, dict) or not isinstance(h.get("until"), (int, float)) or h["until"] <= now:
+        h = load_hold(f, paths.max_hold_s)
+        if not h or h["until"] <= now:
             try:
                 f.unlink()
             except OSError:
@@ -317,7 +328,9 @@ def add_hold(paths: Paths, now: float, until: float, reason: str, by: str) -> st
         raise SystemExit("l4agent: a hold needs a reason")
     paths.holds.mkdir(parents=True, exist_ok=True)
     hid = time.strftime("%Y%m%dT%H%M%S", time.gmtime(now)) + "-" + secrets.token_hex(3)
-    write_json(paths.holds / f"{hid}.json", {"until": until, "reason": reason, "by": by, "created": now})
+    f = paths.holds / f"{hid}.json"
+    write_json(f, {"until": until, "reason": reason, "by": by, "created": now})
+    os.utime(f, (now, now))  # written at `now`: the ceiling runs from here (a no-op but for tests' clocks)
     return hid
 
 

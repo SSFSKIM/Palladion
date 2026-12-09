@@ -614,12 +614,26 @@ def test_a_pause_call_on_a_boot_whose_clock_was_never_saved_keeps_the_fence(box)
     assert what == "pausing" and fw.closed and box.paths.pausing.exists()
 
 
-def test_a_hold_written_by_another_writer_is_capped_at_the_ceiling_not_dropped(box):
+def test_the_hold_ceiling_runs_from_when_the_file_was_written_whoever_wrote_it(box):
     box.paths.holds.mkdir(parents=True)
-    far = T0 + 10 * 24 * 3600  # a writer with a wrong clock, or no ceiling of its own
-    (box.paths.holds / "20261209-070000-run-abc1234-1.json").write_text(
-        json.dumps({"until": far, "reason": "gate run", "by": "gate", "created": T0}))
-    [h] = l4agent.holds(box.paths, T0)
-    assert h["until"] == T0 + box.paths.max_hold_s and h["id"] == "20261209-070000-run-abc1234-1"
+    name = "20261209-070000-run-abc1234-1"
+    f = box.paths.holds / f"{name}.json"
+    payload = json.dumps({"until": T0 + 10 * 24 * 3600, "reason": "gate run", "by": "gate", "created": T0})
+    f.write_text(payload)  # a writer with no ceiling of its own, or a wrong clock
+    ceiling = box.paths.max_hold_s
+    os.utime(f, (T0 - 13 * 3600, T0 - 13 * 3600))  # written 13 h ago: past the ceiling
+    assert l4agent.holds(box.paths, T0) == []
     l4agent.sweep_holds(box.paths, T0)
-    assert (box.paths.holds / "20261209-070000-run-abc1234-1.json").exists()  # honoured, not deleted
+    assert not f.exists()
+    tmp = box.paths.holds / f"{name}.tmp"  # the gate's write-and-rename
+    tmp.write_text(payload)
+    os.utime(tmp, (T0, T0))
+    os.replace(tmp, f)
+    [h] = l4agent.holds(box.paths, T0 + 60)
+    assert h["until"] == T0 + ceiling and h["id"] == name
+    tmp.write_text(payload)  # a refresh 5 min later moves the expiry
+    os.utime(tmp, (T0 + 300, T0 + 300))
+    os.replace(tmp, f)
+    [h] = l4agent.holds(box.paths, T0 + 360)
+    assert h["until"] == T0 + 300 + ceiling
+    assert l4agent.holds(box.paths, T0 + 300 + ceiling) == []
