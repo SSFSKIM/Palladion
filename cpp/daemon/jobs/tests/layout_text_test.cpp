@@ -6,6 +6,7 @@
 // A text no width can reach is laid out as before.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <functional>
@@ -22,6 +23,8 @@
 #include "layout_items.h"
 #include "layout_text.h"
 #include "palladion/eval/glyph_nodes.h"
+#include "palladion/ir/reflect.h"
+#include "palladion/ir/schema.h"
 #include "palladion_typeset.h"
 #include "typeset_call.h"
 
@@ -1282,10 +1285,12 @@ TEST(LayoutText, EveryTextAWidthReachesIsSetAndKeepsOneResult) {
   EXPECT_NEAR(l->of(eq)[0]->max()->x() - l->of(eq)[0]->min()->x(), l->typeset(eq)->width(), 1e-5);
 }
 
-// The build cannot remove a resource, so each re-set text leaves its one-line outline in the
-// package unreferenced: a column whose width wraps two texts holds exactly two resources more than
-// the same column without a width, and one TypesetResult per text.
-TEST(LayoutText, AReSetLeavesOneUnreferencedOutlinePerText) {
+// A re-set text leaves no resource behind. The rewrite replaces each text's TypesetResult, so its
+// first, one-line outline is no longer referred to, and PackageBuild::finish() keeps only the
+// resources the finished package refers to. A column whose width wraps two texts therefore holds
+// as many resources as the same column without a width, where the texts keep their one-line
+// setting, and every one of its resources is referred to; one TypesetResult per text.
+TEST(LayoutText, AReSetLeavesNoUnreferencedResource) {
   auto make = [](bool width) {
     et::Package p;
     const std::uint32_t col = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start, S::FlexDirection::Column);
@@ -1294,12 +1299,26 @@ TEST(LayoutText, AReSetLeavesOneUnreferencedOutlinePerText) {
     jt::text(p, col, "Another sentence that wraps here");
     return p;
   };
+  // The distinct resources a built package's references name.
+  auto referred = [](const jt::Laid& l) {
+    std::vector<std::uint8_t> ir(l.c->ir.begin(), l.c->ir.end());
+    std::vector<char> named(l.c->resources.size(), 0);
+    auto& root = *reinterpret_cast<flatbuffers::Table*>(flatbuffers::GetMutableRoot<S::ScenePackage>(ir.data()));
+    ir::for_each_resource_ref(ir::object_of<S::ScenePackage>(), root,
+                              [&](std::uint32_t& index) { named.at(index) = 1; });
+    return std::size_t(std::count(named.begin(), named.end(), 1));
+  };
   et::Package wrapped = make(true), one_line = make(false);
   ir::Diagnostics d;
   const auto lw = build(wrapped, d), lo = build(one_line, d);
   ASSERT_TRUE(lw && lo) << et::messages(d);
   EXPECT_EQ(lw->baked().typeset()->size(), 2u);
-  EXPECT_EQ(lw->c->resources.size(), lo->c->resources.size() + 2);
+  for (const S::TypesetResult* t : *lw->baked().typeset())
+    EXPECT_GT(lines(*t, source_of(wrapped, t->node()), kEm), 1.5)
+        << "node " << t->node() << " is set again on several lines";
+  EXPECT_EQ(referred(*lw), lw->c->resources.size()) << "every resource of the re-set package is referred to";
+  EXPECT_EQ(referred(*lo), lo->c->resources.size());
+  EXPECT_EQ(lw->c->resources.size(), lo->c->resources.size());
 }
 
 // A text set again would bind its Glyph children to items of another setting; that binding is not

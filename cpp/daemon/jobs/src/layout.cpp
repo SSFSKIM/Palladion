@@ -71,8 +71,8 @@
 // columns are no trigger: none of them can change the width a text is set at, and a package that
 // states none of the new members bakes as it always did, `baked.typeset` included. An Equation
 // never wraps and is always a box. Such a text is set again, and its result replaces the node's
-// one TypesetResult (typeset_call.h; the replaced result's resources stay in the package
-// unreferenced, since a build cannot remove one):
+// one TypesetResult (typeset_call.h; the replaced result's resources are referred to no more,
+// and PackageBuild::finish() drops them):
 // - Upright (its own positive uniform scale s): a typeset leaf of the layout's request, the typeset
 //   stage's request for it with PLD_TS_NODE_SCALE at font size times s times k (k the scales of the
 //   nested containers above it), set by the library at its solved content-box width inside the
