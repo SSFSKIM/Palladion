@@ -73,31 +73,35 @@
 // never wraps and is always a box. Such a text is set again, and its result replaces the node's
 // one TypesetResult (typeset_call.h; the replaced result's resources stay in the package
 // unreferenced, since a build cannot remove one):
-// - Upright (its own positive uniform scale s): a typeset leaf of the layout's request, the
-//   typeset stage's request for it with PLD_TS_NODE_SCALE at font size times s times k (k the
-//   scales of the nested containers above it), set by the library at its solved content-box width
-//   inside the layout's own call. It is CSS's box: it wraps at the width it is given, a stretch
-//   (a grid's default) stretches it, and with no stretch its box is its longest line
-//   (fit-content). Its stated `width` and `height` are its box; it has no measured size. Its
-//   `LayoutBox` is the border box the layout gave it, `origin` the left end of its first baseline
-//   (the content's origin, at the box's top-left corner plus its height above that baseline) and
-//   `baseline` that origin's y, in its container's coordinates. Its content comes back in the
-//   tree's em, each length multiplied by the scale in single precision, and is written in its own
-//   frame units (em times font size, before s) by dividing out the scale as sent: against the
-//   text set alone at that width, each of width, height and depth is within 2^-24 of its own
-//   magnitude, and each outline coordinate (a x + c y + e of an item's transform) within 2^-24
-//   of the sum of its terms' magnitudes, not of the coordinate itself, which can cancel to zero.
-//   The scale is refused, naming the text, outside 2^-16 to 2^16 in single precision.
+// - Upright (its own positive uniform scale s): a typeset leaf of the layout's request, the typeset
+//   stage's request for it with PLD_TS_NODE_SCALE at font size times s times k (k the scales of the
+//   nested containers above it), set by the library at its solved content-box width inside the
+//   layout's own call. It is CSS's box. Where its width is given (its stated `width`, a stretch
+//   such as a grid's default, its main size in a row) it breaks at that width; a word wider than a
+//   stated or stretched width overflows it to the right, while in a row the box is never narrower
+//   than its longest word (CSS's automatic minimum). Where its box takes its content's width (no
+//   stated width and nothing stretching it: CSS's fit-content) the box is its longest line, which a
+//   word wider than the room widens past it. Its stated `width` and `height` are its box; it has no
+//   measured size. Its `LayoutBox` is the border box the layout gave it, `origin` the left end of
+//   its first baseline (the content's origin, at the box's top-left corner plus its height above
+//   that baseline) and `baseline` that origin's y, in its container's coordinates. Its content
+//   comes back in the tree's em, each length multiplied by the scale in single precision, and is
+//   written in its own frame units (em times font size, before s) by dividing out the scale as
+//   sent: against the text set alone at that width, each of width, height and depth is within 2^-24
+//   of its own magnitude, and each outline coordinate (a x + c y + e of an item's transform) within
+//   2^-24 of the sum of its terms' magnitudes, not of the coordinate itself, which can cancel to
+//   zero. The scale is refused, naming the text, outside 2^-16 to 2^16 in single precision.
 // - Turned, stretched or mirrored: set again only where it states `width`, alone, at that width
 //   along its own axis (AD11: the width over its font size, in its own em, which neither its own
 //   scale nor a container's divides), exactly as the typeset stage sets a text, in one more
 //   counted call made only in a build that holds such a text (one batch for all of them, one
 //   request per value its width takes over the key poses, before the layout's request is
 //   composed). That setting's box through its linear part is its size in the layout, as for
-//   every turned text, with no baseline: its width is not its box, and its grow, shrink, basis
-//   and the containers' widths move its box and never its lines. A `height` beside that width is
-//   refused (the two lengths would lie in two frames), and so is a width of 0 (the library reads
-//   it as one line).
+//   every turned text, with no baseline: its width is not its box. Its `grow`, `shrink` and
+//   `basis` resize that box without changing its lines, and a stretch does not resize it (a box
+//   of definite size, as every sized box); a container's width only places it. A `height`
+//   beside that width is refused (the two lengths would lie in two frames), and so is a width of
+//   0 (the library reads it as one line).
 // - A node has one TypesetResult, so a text has one setting in a scene: where two poses of its
 //   root set it on other lines (any difference in what its result would hold), it is refused,
 //   naming the text, the two frames and the swept member that moved its width.

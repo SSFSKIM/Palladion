@@ -187,7 +187,7 @@ TEST(LayoutText, TheSettingOfATypesetItem) {
   EXPECT_EQ(setting(lc::text_setting(5, upright_text, width, kColumn, none)), lc::Setting::Leaf);
   EXPECT_EQ(setting(lc::text_setting(5, upright_text, width, kGrid, none)), lc::Setting::Leaf);
   // Turned, stretched or mirrored: set alone at a width only where it states one; its grow,
-  // shrink, basis and the containers' widths move its box and never its lines.
+  // shrink and basis resize its box and never its lines, and a container's width reaches nothing.
   const lc::TextSetting turned = lc::text_setting(5, turned_text, width, kRow, reached);
   EXPECT_EQ(turned.setting, lc::Setting::StatedWidth);
   EXPECT_EQ(member_of(turned.by), "LayoutItem.width");
@@ -422,6 +422,154 @@ TEST(LayoutText, AContainersWidthReachesATextAndItIsSetAtTheSolvedWidth) {
     EXPECT_NEAR(sb[0]->max()->y(), b.min()->y(), 1e-5) << what << ": the next item sits below the text";
     EXPECT_NEAR(sb[0]->min()->y(), b.min()->y() - 2, 1e-5) << what;
   }
+}
+
+// A column narrower than one word of the sentence ("sentence" is 2.43 frame units; the column is
+// 2), aligned to the start, with no gap and a 2 by 2 square below. CSS's answer: the column does
+// not stretch the text, so its box is fit-content, max(min-content, min(max-content, available)):
+// here its longest word, wider than the column, which it overflows to the right; the text breaks
+// at that width, the box is as tall as those lines (their height and depth), and the square sits
+// directly below them. (Before the library's measure fix the box was as tall as the breaks at 2
+// and the lines were set at the wider box, so the square sat below a gap.)
+TEST(LayoutText, AColumnNarrowerThanAWordGivesTheTextItsLongestLine) {
+  et::Package p;
+  const std::uint32_t col = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start, S::FlexDirection::Column);
+  flex_of(p, col).width = et::constant({2});
+  const std::uint32_t t = jt::text(p, col, kSentence);
+  const std::uint32_t square = p.path(col, et::unit_square());
+  ir::Diagnostics d;
+  const auto l = build(p, d);
+  ASSERT_TRUE(l) << et::messages(d);
+  const auto tb = l->of(t), sb = l->of(square);
+  ASSERT_EQ(tb.size(), 1u);
+  ASSERT_EQ(sb.size(), 1u);
+  const S::LayoutBox& b = *tb[0];
+  const S::TypesetResult& r = *l->typeset(t);
+  const double hd = r.height() + r.depth();
+  EXPECT_TRUE(set_alone_at(*l, t, kSentence, kEm, leaf_wrap(b, kEm), false)) << "its lines: set at its box's width";
+  EXPECT_GT(lines(r, kSentence, kEm), 1.5);
+  EXPECT_GT(r.width(), 2) << "its longest line is a word wider than the column";
+  EXPECT_NEAR(b.min()->x(), -1, 1e-5) << "at the column's start";
+  EXPECT_NEAR(b.max()->x() - b.min()->x(), r.width(), 1e-5) << "its box is its longest line";
+  EXPECT_NEAR(b.max()->y() - b.min()->y(), hd, 1e-5) << "as tall as its lines";
+  EXPECT_NEAR(b.max()->y(), (hd + 2) / 2, 1e-5) << "the column is centred";
+  expect_at_top_left(b, r, 1, "fit-content");
+  EXPECT_NEAR(sb[0]->max()->y(), b.min()->y(), 1e-5) << "the square sits directly below the lines";
+  EXPECT_NEAR(sb[0]->min()->y(), b.min()->y() - 2, 1e-5);
+}
+
+// Where a text's width is given, a word wider than that width overflows it, and the box and the
+// lines agree: CSS's answer for a box of definite width is to break the text at that width and let
+// an unbreakable word overflow to the right, the box as tall as the lines (no height stated or
+// stretched), the next item placed from those lines. The width is 2, the word "sentence" 2.43:
+// - its own `width` 2, in a column aligned to the start, a square below;
+// - stretched across a column 2 wide (`align` Stretch), a square below.
+// On a row's main axis CSS's answer differs: a flex item's automatic minimum size (min-width:
+// auto) is its min-content width, its longest word, so a `basis` of 2 gives a box as wide as
+// "sentence" and nothing overflows; the square beside it starts where the box ends, and the row
+// is as tall as the lines.
+TEST(LayoutText, AWordWiderThanAGivenWidthAndTheBoxAgreeWithTheLines) {
+  for (const std::string name : {"its own width", "stretched across a column"}) {
+    et::Package p;
+    const bool own = name == "its own width";
+    const std::uint32_t col = jt::flex(p, 0, et::constant({0}), own ? S::FlexAlign::Start : S::FlexAlign::Stretch,
+                                       S::FlexDirection::Column);
+    if (!own) flex_of(p, col).width = et::constant({2});
+    const std::uint32_t t = jt::text(p, col, kSentence);
+    if (own) item(p, t).width = et::constant({2});
+    const std::uint32_t square = p.path(col, et::unit_square());
+    ir::Diagnostics d;
+    const auto l = build(p, d);
+    ASSERT_TRUE(l) << name << "\n" << et::messages(d);
+    const S::LayoutBox &b = *l->of(t).at(0), &sq = *l->of(square).at(0);
+    const S::TypesetResult& r = *l->typeset(t);
+    EXPECT_NEAR(b.max()->x() - b.min()->x(), 2, 1e-5) << name << ": the width it is given";
+    EXPECT_TRUE(set_alone_at(*l, t, kSentence, kEm, float(2.0) / float(kEm), false)) << name;
+    EXPECT_GT(r.width(), 2) << name << ": the word overflows the box";
+    expect_at_top_left(b, r, 1, name + ": overflowing to the right");
+    EXPECT_NEAR(b.max()->y() - b.min()->y(), r.height() + r.depth(), 1e-5) << name << ": as tall as its lines";
+    EXPECT_NEAR(sq.max()->y(), b.min()->y(), 1e-5) << name << ": the square sits below the lines";
+  }
+  {
+    et::Package p;
+    const std::uint32_t row = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start);
+    const std::uint32_t t = jt::text(p, row, kSentence);
+    item(p, t).basis = et::constant({2});
+    const std::uint32_t square = p.path(row, et::unit_square());
+    ir::Diagnostics d;
+    const auto l = build(p, d);
+    ASSERT_TRUE(l) << et::messages(d);
+    const S::LayoutBox &b = *l->of(t).at(0), &sq = *l->of(square).at(0);
+    const S::TypesetResult& r = *l->typeset(t);
+    const double w = b.max()->x() - b.min()->x();
+    EXPECT_GT(w, 2) << "its automatic minimum, its longest word";
+    EXPECT_TRUE(set_alone_at(*l, t, kSentence, kEm, leaf_wrap(b, kEm), false));
+    EXPECT_NEAR(r.width(), w, 1e-5) << "its longest line fills the box: nothing overflows";
+    expect_at_top_left(b, r, 1, "basis");
+    EXPECT_NEAR(b.max()->y() - b.min()->y(), r.height() + r.depth(), 1e-5) << "as tall as its lines";
+    EXPECT_NEAR(sq.min()->x(), b.max()->x(), 1e-5) << "the square starts where the box ends";
+  }
+}
+
+// An upright text given a width of 0 (its own `width`) breaks at every opportunity: one word a
+// line, CSS's answer for a box with no room. A request set alone at 0 would be one line (the
+// library reads 0 there as "unwrapped"), so the comparison is with the text set alone at a width
+// below every word, 1e-6 em, which the library sets as it sets 0 in a leaf (its narrowest block).
+// Its box is 0 wide, and every word overflows it to the right.
+TEST(LayoutText, AnUprightTextGivenAWidthOfZeroBreaksAtEveryOpportunity) {
+  et::Package p;
+  const std::uint32_t col = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start, S::FlexDirection::Column);
+  const std::uint32_t t = jt::text(p, col, "Every word alone");
+  item(p, t).width = et::constant({0});
+  ir::Diagnostics d;
+  const auto l = build(p, d);
+  ASSERT_TRUE(l) << et::messages(d);
+  const S::LayoutBox& b = *l->of(t).at(0);
+  EXPECT_NEAR(b.max()->x() - b.min()->x(), 0, 1e-9);
+  EXPECT_TRUE(set_alone_at(*l, t, "Every word alone", kEm, 1e-6f, false));
+  EXPECT_GT(lines(*l->typeset(t), "Every word alone", kEm), 2.5) << "three words, three lines";
+}
+
+// WAITING FOR THE LAYOUT LIBRARY'S FIX (K3: a text set at exactly its own unwrapped width can
+// break again; the fix sets a text unwrapped whenever its unwrapped setting fits the wrap within a
+// small slack, the measure and the final setting through one function). Disabled until the
+// library head that holds it is merged; enable it then, and it must pass. On 07d12bf3 it fails:
+// "word word word word word" unwrapped is one line 12.042 em wide, and set in a block that wide
+// it breaks into two.
+//
+// A short text of several words in a column whose `width` is comfortably wider than it (so a
+// width reaches it and it is a leaf), nothing stated on the item, a square below. CSS's answer:
+// the column does not stretch the text (align Center, and Start), so its box is fit-content,
+// min(max-content, available), its one line; the text set at that width is that one line; the box
+// is as wide as the line and as tall as its height and depth, and the square sits directly below.
+// The result depends on the rounding of the width, so several texts and font sizes are tried.
+TEST(LayoutText, DISABLED_AShortTextInAWideColumnStaysOnOneLine) {
+  for (const S::FlexAlign align : {S::FlexAlign::Center, S::FlexAlign::Start})
+    for (const std::string source : {"word word word word word", "A label of a few words", "Some short words here",
+                                     "Five words on one line"})
+      for (const double size : {kEm, 0.5, 1.0, 0.37}) {
+        const std::string what = source + " at " + std::to_string(size) +
+                                 (align == S::FlexAlign::Start ? ", start" : ", centre");
+        et::Package p;
+        const std::uint32_t col = jt::flex(p, 0, et::constant({0}), align, S::FlexDirection::Column);
+        flex_of(p, col).width = et::constant({40});
+        const std::uint32_t t = jt::text(p, col, source, size);
+        const std::uint32_t square = p.path(col, et::unit_square());
+        ir::Diagnostics d;
+        const auto l = build(p, d);
+        ASSERT_TRUE(l) << what << "\n" << et::messages(d);
+        const S::LayoutBox &b = *l->of(t).at(0), &sq = *l->of(square).at(0);
+        const S::TypesetResult& r = *l->typeset(t);
+        const double hd = r.height() + r.depth(), bw = b.max()->x() - b.min()->x(), bh = b.max()->y() - b.min()->y();
+        const std::string numbers = what + ": " + std::to_string(lines(r, source, size)) + " lines, content " +
+                                    std::to_string(r.width()) + " by " + std::to_string(hd) + ", box " +
+                                    std::to_string(bw) + " by " + std::to_string(bh);
+        EXPECT_LT(lines(r, source, size), 1.2) << numbers;
+        EXPECT_TRUE(set_alone_at(*l, t, source, size, 0, false)) << numbers;
+        EXPECT_NEAR(bw, r.width(), 1e-5) << numbers;
+        EXPECT_NEAR(bh, hd, 1e-5) << numbers;
+        EXPECT_NEAR(sq.max()->y(), b.min()->y(), 1e-5) << numbers;
+      }
 }
 
 // One package per trigger, each holding one text a width reaches; `giver` is the node that states
@@ -711,6 +859,46 @@ TEST(LayoutText, ATurnedOrStretchedTextIsSetAloneAtItsStatedWidth) {
       EXPECT_NEAR(b.max()->y() - b.min()->y(), h, 1e-5) << what;
       if (name == "turned") EXPECT_GT(h, w) << "tall and narrow";
     }
+  }
+}
+
+// A turned text's box is of definite size, the box of its setting under its transform, so a
+// stretch does not resize it (CSS: a stretch stretches only an item whose cross size is auto, and
+// so for every sized box since part 2a), and `grow`, `shrink` and `basis` do (on a row's main axis;
+// a box with no content has no automatic minimum). Its lines are the same in every case. The text,
+// turned a quarter, states width 6: in a column 20 wide that stretches its items it keeps its
+// transformed extent; in a row 20 wide it grows to 20; with basis 10 it is 10; shrunk in a row 1
+// wide it is 1.
+TEST(LayoutText, ATurnedTextIsNotResizedByAStretch) {
+  std::vector<std::uint8_t> outline;
+  for (const std::string name : {"a column that stretches", "grow", "basis", "shrink"}) {
+    et::Package p;
+    const bool column = name == "a column that stretches";
+    const std::uint32_t c =
+        jt::flex(p, 0, et::constant({0}), column ? S::FlexAlign::Stretch : S::FlexAlign::Start,
+                 column ? S::FlexDirection::Column : S::FlexDirection::Row);
+    flex_of(p, c).width = et::constant({name == "shrink" ? 1.0 : 20.0});
+    const std::uint32_t t = jt::text(p, c, kSentence);
+    p.base(t, S::PropertyId::Angle, et::constant({std::numbers::pi / 2}));
+    item(p, t).width = et::constant({6});
+    if (name == "grow") item(p, t).grow = 1;
+    if (name == "basis") item(p, t).basis = et::constant({10});
+    if (name == "shrink") item(p, t).shrink = 1;
+    ir::Diagnostics d;
+    const auto l = build(p, d);
+    ASSERT_TRUE(l) << name << "\n" << et::messages(d);
+    const S::TypesetResult& r = *l->typeset(t);
+    EXPECT_TRUE(set_alone_at(*l, t, kSentence, kEm, float(6.0 / kEm), true)) << name;
+    const auto bytes = l->c->resource(r.outlines()->index());
+    if (column)
+      outline.assign(bytes.begin(), bytes.end());
+    else
+      EXPECT_EQ(std::vector<std::uint8_t>(bytes.begin(), bytes.end()), outline) << name << ": the same lines";
+    const S::LayoutBox& b = *l->of(t).at(0);
+    const double extent = r.height() + r.depth();  // the turned extent's width
+    const double want = column ? extent : name == "grow" ? 20 : name == "basis" ? 10 : 1;
+    EXPECT_NEAR(b.max()->x() - b.min()->x(), want, 1e-5) << name;
+    EXPECT_NEAR(b.max()->y() - b.min()->y(), r.width(), 1e-5) << name << ": its height is its extent's";
   }
 }
 
