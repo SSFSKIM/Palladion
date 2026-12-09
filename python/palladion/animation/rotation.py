@@ -29,40 +29,50 @@ _TOL = 1e-12
 
 class _Turn(Recorded):
     """A turn by `angle` about `axis` through a point read when the animation starts:
-    `about_point`, else the critical point of the subject's box toward `about_edge` (its
-    centre when that is None too). `staggered`: whether Manim's lag reaches the turn."""
+    `about_point`, else the critical point of the subject's box toward `edge` (its centre
+    when that is None too). `staggered`: whether Manim's lag reaches the turn."""
 
-    def __init__(self, mobject, angle, axis, about_point, about_edge, *, run_time, rate_func, lag_ratio, key,
+    def __init__(self, mobject, angle, axis, about_point, edge, *, run_time, rate_func, lag_ratio, key,
                  staggered: bool):
         super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio if staggered else 0.0,
                          key=key)
         self.lag_ratio = lag_ratio
         self.staggered = staggered
-        self.angle, self.axis, self.about_point, self.about_edge = angle, axis, about_point, about_edge
+        self.angle, self.axis, self.about_point = angle, axis, about_point
+        self._edge = edge
         from palladion.mobject.placement import _direction
 
         a = _direction(axis)
-        self._axis = None
-        if abs(a[0]) > _TOL or abs(a[1]) > _TOL:  # out of the plane: written directly (`changes`)
-            self._axis = a / np.linalg.norm(a)
-            # Read now, as the chain's reads are: the point is a captured read (AD7), and the
-            # drawn members a lag staggers are asked before any clip is written.
-            if about_point is not None:
-                from palladion.mobject.values import as_point
+        # About OUT or IN the recorded chain turns each node's angle; about any other axis
+        # the turn is written directly (`changes`).
+        self._axis = a / np.linalg.norm(a) if abs(a[0]) > _TOL or abs(a[1]) > _TOL else None
 
-                self._pivot = list(as_point(about_point, "about_point"))
-            else:
-                self._pivot = D.captured_point(self.target, mobject, C.ORIGIN if about_edge is None else about_edge)
-            self._members = D.drawn(mobject, lag_ratio if staggered else 0)
+    def _prepare(self) -> None:
+        """At the hand-over, on a fresh chain each time: the turn recorded on it, or, out of
+        the plane, the pivot (a captured read, AD7) and the nodes the turn writes."""
+        h = self.mobjects[0]
+        self.target = h.animate(lag_ratio=self.lag_ratio if self.staggered else 0.0)
+        self.target.site = self.site
+        if self._axis is None:
+            self.target.rotate(self.angle, self.axis, about_point=self.about_point, about_edge=self._edge)
+            self._prepared = {}
+            return
+        if self.about_point is not None:
+            from palladion.mobject.values import as_point
+
+            centre = list(as_point(self.about_point, "about_point"))
         else:
-            self.target.rotate(angle, axis, about_point=about_point, about_edge=about_edge)
+            centre = D.captured_point(self.target, h, C.ORIGIN if self._edge is None else self._edge)
+        members = D.drawn(h, self.lag_ratio if self.staggered else 0)
+        self._prepared = {"centre": centre, "nodes": D.placed(h, type(self).__name__, members)}
 
     def changes(self) -> list[Change]:
+        made = D.prepared(self)
         if self._axis is None:
             return super().changes()
-        centre, u, theta = self._pivot, self._axis, float(self.angle)
+        centre, u, theta = made["centre"], self._axis, float(self.angle)
         out = []
-        for node, i, n in D.placed(self.mobjects[0], type(self).__name__, self._members):
+        for node, i, n in made["nodes"]:
             def phi(p, i=i, n=n):
                 return self.alpha(p, i, n) * theta if self.staggered else self.rate_func(p) * theta
 
@@ -98,10 +108,11 @@ class Rotating(_Turn):
     at a steady rate by default. Manim turns the whole object at the rate function of
     its progress, so a `lag_ratio` is kept and staggers nothing."""
 
-    def __init__(self, mobject, angle: float = C.TAU, axis=C.OUT, about_point=None, about_edge=None, *,
-                 run_time=5, rate_func=linear, lag_ratio: float = 0.0, key: str | None = None):
+    def __init__(self, mobject, angle: float = C.TAU, axis=C.OUT, about_point=None, about_edge=None, run_time=5,
+                 rate_func=linear, *, lag_ratio: float = 0.0, key: str | None = None):
         super().__init__(mobject, angle, axis, about_point, about_edge, run_time=run_time, rate_func=rate_func,
                          lag_ratio=lag_ratio, key=key, staggered=False)
+        self.about_edge = about_edge
 
 
 __all__ = ["Rotate", "Rotating"]

@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from . import golden
+from .hand_over import hand_over
 
 CASES = golden.load("v5_transform")
 
@@ -30,6 +31,7 @@ def test_a_second_swap_starts_where_the_first_left_and_brings_both_back(pld_ir, 
     scene.add(a, c)
     scene.timeline = Sequential(Wait(1 / 30), Swap(a, c, run_time=0.5), Swap(a, c, path_arc=-1.0, run_time=0.5),
                                 Wait(1 / 30))
+    hand_over(scene)
     ev = golden.Evaluated(pld_ir, scene, tmp_path)
     for key, other in (("a", "c"), ("c", "a")):
         np.testing.assert_allclose(ev.points(key, 16).mean(axis=0), ev.points(other, 0).mean(axis=0), rtol=0,

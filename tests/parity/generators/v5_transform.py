@@ -56,6 +56,9 @@ CASES = [
          steps=THREE, watch=("a", "b", "c"), path_arc=0.005),
     case("CyclicReplace of a group and a circle, clockwise, linear", "CyclicReplace", "$g", "$c",
          steps=THREE + LINEAR, watch=("g", "c"), path_arc=-2.0, rate_func="$lin"),
+    # Manim's Group ignores a repeated mobject: the cycle is of a and b only.
+    case("CyclicReplace with a repeated argument: one cycle of the distinct members", "CyclicReplace", "$a", "$a",
+         "$b", steps=THREE, watch=("a", "b")),
     dict(name="Swap of two by its defaults", frames=30, play="anim", watch=["a", "c"], add=["a", "c"],
          steps=THREE + [["new", "anim", "Swap", "$a", "$c"]]),
     case("Swap under a lag", "Swap", "$g", "$c", frames=30, steps=THREE, watch=("g", "c"), lag_ratio=0.5),

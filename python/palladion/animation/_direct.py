@@ -10,16 +10,27 @@ starts and from reads captured then (the about-point, a mobject's centre). A nod
 of the scene, `M` a turn times a factor, is `T -> c + M (T - c)` with the turn on `R`
 (or on `angle` about OUT) and the factor on `S`.
 
-What these read is read when the animation is written, as the chain's reads are: a
-point is a captured read (an expression, taken when the animation starts), and the
-drawn members a lag staggers are asked then, since a node's points are not read once a
-clip animates it.
+What these read (the family, the drawn members a lag staggers, the pivot as a captured
+read: an expression taken when the animation starts) is set up in `_prepare()`, which
+the kernel asks of every item at the hand-over, after the tree settles and before any
+clip is written, and again at each hand-over; a class's `changes()` asks it itself
+where the kernel does not (`prepared`).
 """
 
 from __future__ import annotations
 
 from palladion import expr as X
 from palladion.mobject.frame import add
+
+
+def prepared(anim) -> dict:
+    """What `anim._prepare()` set up (`anim._prepared`) for this compile: the hand-over's,
+    or, under a kernel that does not ask `_prepare` yet, made now and not kept, so the
+    next compile makes its own."""
+    if "_prepared" not in anim.__dict__:
+        anim._prepare()
+        return anim.__dict__.pop("_prepared")
+    return anim._prepared
 
 
 def placed(handle, what: str, members=None) -> list[tuple]:
@@ -49,8 +60,8 @@ def placed(handle, what: str, members=None) -> list[tuple]:
     if members is None:
         return [(n, 0, 1) for n in top]
     index = {id(m.node): i for i, m in enumerate(members) if m.node is not None}
-    if len(members) > 1 and (len(index) != len(members) or any(id(n) not in index for n in top)
-                             or any(i not in {id(n) for n in top} for i in index)):
+    roots = {id(n) for n in top}
+    if len(members) > 1 and (len(index) != len(members) or roots != set(index)):
         raise NotImplementedError(f"{what}(lag_ratio=...) staggers the drawn members of {handle!r}, which a node of it "
                                   "carries as one: one transform cannot stagger what it carries; write it without a "
                                   "lag_ratio, or stagger animations of its own members")
@@ -135,4 +146,4 @@ def _one(v) -> bool:
     return isinstance(v, (int, float)) and v == 1
 
 
-__all__ = ["placed", "drawn", "captured_point", "turn_matrix", "about", "compose"]
+__all__ = ["prepared", "placed", "drawn", "captured_point", "turn_matrix", "about", "compose"]

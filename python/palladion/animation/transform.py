@@ -66,19 +66,26 @@ class CyclicReplace(Animation):
         self.group = Group(*mobjects)
         super().__init__(self.group, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
         self.path_arc = path_arc
-        # The centres are captured reads through a chain's view (taken when the animation
-        # starts, AD7), and the drawn members a lag staggers are asked now: once a clip
-        # animates a node, its points are not read.
+
+    def _prepare(self) -> None:
+        """At the hand-over: the members as the group holds them (Manim's Group ignores a
+        repeated one), each one's centre as a captured read through a chain's view (taken
+        when the animation starts, AD7), and the drawn members a lag staggers."""
+        members = list(self.group.submobjects)
         reads = self.group.animate
-        self._centres = [D.captured_point(reads, m, C.ORIGIN) for m in mobjects]
-        self._members = D.drawn(self.group, lag_ratio)
+        self._prepared = {
+            "members": members,
+            "centres": [D.captured_point(reads, m, C.ORIGIN) for m in members],
+            "lagged": {id(n): (i, k) for n, i, k in D.placed(self.group, type(self).__name__,
+                                                               D.drawn(self.group, self.lag_ratio))},
+            "nodes": [[n for n, _, _ in D.placed(m, type(self).__name__)] for m in members],
+        }
 
     def changes(self) -> list[Change]:
-        members = list(self.mobjects[0].submobjects)
-        centres = self._centres
+        made = D.prepared(self)
+        members, centres, lagged = made["members"], made["centres"], made["lagged"]
         arc = float(self.path_arc)
         straight = abs(arc) < STRAIGHT_PATH_THRESHOLD
-        lagged = {id(n): (i, k) for n, i, k in D.placed(self.group, type(self).__name__, self._members)}
         out = []
         for j, m in enumerate(members):
             # Manim's path_along_arc: the centre of the arc from s to e = s + v is
@@ -89,7 +96,7 @@ class CyclicReplace(Animation):
                 t = math.tan(arc / 2)
                 w = [add(w[0], -0.5 * v[1] / t if not _zero(v[1]) else 0.0),
                      add(w[1], 0.5 * v[0] / t if not _zero(v[0]) else 0.0), w[2]]
-            for node, _, _ in D.placed(m, type(self).__name__):
+            for node in made["nodes"][j]:
                 i, k = lagged[id(node)]
 
                 def translation(p, cur, i=i, k=k, v=v, w=w):

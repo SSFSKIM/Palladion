@@ -16,6 +16,10 @@ from palladion.timeline.animation import Animation, _handles_only
 class Add(Animation):
     """Puts `mobjects` on screen at once (or at the start of `run_time`, which it then holds)."""
 
+    # Manim's `Add.begin()` is `pass`: it suspends no updater, so what follows an
+    # expression keeps following it while an `Add` with a run time plays.
+    suspend_mobject_updating = False
+
     def __init__(self, *mobjects, run_time=0.0, rate_func=smooth, lag_ratio: float = 0.0, key: str | None = None):
         if not mobjects:
             raise TypeError("Add takes at least one mobject")

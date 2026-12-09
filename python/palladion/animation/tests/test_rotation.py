@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from . import golden
+from .hand_over import hand_over
 
 CASES = golden.load("v5_rotation")
 
@@ -29,6 +30,7 @@ def test_a_turn_out_of_the_plane_after_one_in_it_turns_what_the_first_left(pld_i
     scene.add(sq)
     scene.timeline = Sequential(Wait(1 / 30), Rotate(sq, 0.7, run_time=0.5), Rotate(sq, np.pi, axis=UP, run_time=0.5),
                                 Rotate(sq, -np.pi, axis=UP, run_time=0.5), Wait(1 / 30))
+    hand_over(scene)
     ev = golden.Evaluated(pld_ir, scene, tmp_path)
     turned = ev.points("sq", 16)
     flipped = ev.points("sq", 31)

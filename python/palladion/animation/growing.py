@@ -36,20 +36,38 @@ class GrowFromPoint(Recorded):
                  key: str | None = None):
         super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key, backwards=True)
         self.point, self.point_color = point, point_color
-        # Recorded now, as every chain is (its reads are captured expressions, taken when
-        # the animation starts): once a clip is written on a node, its points are not read.
-        self._start(self.target)
-        if point_color is not None:
-            self.target.set_color(point_color)
 
     def introduces(self):
         return self.mobjects
+
+    def _handles(self) -> list:
+        from palladion.mobject.handle import Mobject
+
+        return [self.mobjects[0]] + ([self.point] if isinstance(self.point, Mobject) else [])
+
+    def _prepare(self) -> None:
+        """At the hand-over: the start's edits on a fresh chain (they walk the family and
+        set up captured reads), so each hand-over records its own."""
+        self.target = self.mobjects[0].animate(lag_ratio=self.lag_ratio)
+        self.target.site = self.site
+        self._start(self.target)
+        if self.point_color is not None:
+            self.target.set_color(self.point_color)
+        self._prepared = self._more()
 
     def _start(self, target) -> None:
         """Manim's `create_starting_mobject`, on the chain: the subject at nothing, at the point."""
         target.scale(0)
         if self.point is not None:
             target.move_to(self.point)
+
+    def _more(self) -> dict:
+        """What a subclass sets up beside the chain."""
+        return {}
+
+    def changes(self) -> list[Change]:
+        D.prepared(self)
+        return super().changes()
 
 
 class GrowFromCenter(GrowFromPoint):
@@ -118,22 +136,27 @@ class SpinInFromNothing(GrowFromCenter):
 
     def __init__(self, mobject, angle: float = C.PI / 2, point_color=None, *, run_time=1.0, rate_func=smooth,
                  lag_ratio: float = 0.0, key: str | None = None):
-        self.angle = angle
         super().__init__(mobject, point_color, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
-        # Read now, as the chain's reads are: the centre is a captured read (AD7), and the
-        # drawn members are asked before any clip is written.
-        self._pivot = D.captured_point(self.target, mobject, C.ORIGIN)
-        self._members = D.drawn(mobject, lag_ratio)
+        self.angle = angle
 
     def _start(self, target) -> None:
         """The start's place is written directly (`changes`); the chain keeps its colour only."""
 
-    def changes(self) -> list[Change]:
-        out = super().changes()
+    def _more(self) -> dict:
         h = self.mobjects[0]
-        c = self._pivot
+        # Manim's start is the subject's own `scale(0)`: asked of it on a chain that is
+        # discarded, so a subject whose scale is not a scale of its points (an Arrow's keeps
+        # its tip) refuses here, with the kernel's message, rather than differ from Manim.
+        h.animate.scale(0)
+        return {"centre": D.captured_point(self.target, h, C.ORIGIN),
+                "nodes": D.placed(h, type(self).__name__, D.drawn(h, self.lag_ratio))}
+
+    def changes(self) -> list[Change]:
+        made = D.prepared(self)
+        out = Recorded.changes(self)
+        c = made["centre"]
         theta = 0.0 if abs(self.angle) < STRAIGHT_PATH_THRESHOLD else float(self.angle)
-        for node, i, n in D.placed(h, type(self).__name__, self._members):
+        for node, i, n in made["nodes"]:
             def a_of(p, i=i, n=n):
                 return self.alpha(p, i, n)
 
