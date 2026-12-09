@@ -424,7 +424,12 @@ class _Views:
         if isinstance(arg, Mobject) and not isinstance(arg, _View):
             return self.view(arg)
         if isinstance(arg, (list, tuple)) and any(isinstance(a, Mobject) for a in arg):
-            return type(arg)(self.viewed(a) for a in arg)
+            items = [self.viewed(a) for a in arg]
+            if type(arg) in (list, tuple):
+                return type(arg)(items)
+            if hasattr(arg, "_make"):  # a named tuple
+                return type(arg)._make(items)
+            return items if isinstance(arg, list) else tuple(items)  # a subclass (a handle's bound members): plain
         return arg
 
     def _make(self, real):
@@ -905,7 +910,14 @@ class _View:
             blend = tuple(add(c, alpha * add(t, -c)) for c, t in zip(cur, target, strict=True))
             self._paint["fill_color"] = self._paint["stroke_color"] = blend
         elif self._has_own_points() and self._material():  # a surface: the blend of its material's colour
-            clear = self._paint.get("fill_opacity") == 0  # as `get_color`: the stroke's colour where the fill is clear
+            opacity = self._paint.get("fill_opacity")  # the chain's, else the base the animation starts from
+            if opacity is None:
+                opacity = fold(self._real.get_fill_opacity())
+                if is_expr(opacity) or not isinstance(opacity, (int, float)):
+                    raise NotImplementedError(f"`.animate.fade_to` on {self._real!r} chooses its fill's colour or its "
+                                              "stroke's by whether the fill is clear, and its fill opacity is not a "
+                                              "number before the chain: set the fill's opacity in the chain first")
+            clear = opacity == 0  # as `get_color`: the stroke's colour where the fill is clear
             cur = self._style.get("stroke_color", self._paint.get("stroke_color")) if clear else self._paint.get(
                 "fill_color")  # a surface's stroke (width 0) is kept in the style
             if cur is None:

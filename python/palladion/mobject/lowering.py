@@ -214,7 +214,8 @@ def _node_changes(v, node, A, b, theta, centre, k, r_of, local_point=None) -> li
                 _unturned(node, v)
             elif _differs(d[0], d[2]):  # in depth only: a turn about OUT keeps it, a tilt does not
                 _untilted(node, v)
-            out.append(Change(node, "scale", _scale_lines(d, r_of), stretches=stretch, chain=chain))
+            out.append(Change(node, "scale", _scale_lines(d, r_of), stretches=stretch, chain=chain,
+                              deepens=not stretch and _differs(d[0], d[2])))
         return out
     _unturned(node, v, angle_ok=True)
     A2 = A[:2, :2]
@@ -231,7 +232,8 @@ def _node_changes(v, node, A, b, theta, centre, k, r_of, local_point=None) -> li
     out.append(Change(node, "translation", _translation_turn(theta, k, kz, c, e, b[2], r_of), chain=chain))
     out.append(Change(node, "angle", lambda p, cur: (add(cur[0], r_of(p) * theta),), from_scene=True, chain=chain))
     if abs(k - 1) > _TOL or abs(kz - 1) > _TOL:
-        out.append(Change(node, "scale", _scale_lines(np.array([k, k, kz]), r_of), chain=chain))
+        out.append(Change(node, "scale", _scale_lines(np.array([k, k, kz]), r_of), chain=chain,
+                          deepens=abs(kz - k) > _TOL * max(1.0, abs(k))))
     return out
 
 
@@ -261,6 +263,7 @@ def _member_changes(v, node, chain, r_of) -> list[Change]:
                     "turned: along the scene's axes the stretch is a shear in its coordinates, which the member's "
                     "node cannot hold; animate the owner, or stretch the member before the timeline")
     _uncollapsed(v, chain)
+    _on_plane(v, node, A, b)
     captured = v._vs.captured
     W = _world_linear(node.parent, captured)
     t = None
@@ -284,6 +287,65 @@ def _member_changes(v, node, chain, r_of) -> list[Change]:
     local = _solve(W, v_)
     return _node_changes(v, node, A, local, theta, centre, k, r_of,
                          local_point=lambda p: _solve(W, [add(p[i], -frame_t()[i]) for i in range(3)]))
+
+
+def _on_plane(v, node, A, b) -> None:
+    """A member drawn flat on an in-world card (`embed`) is drawn by the x and y of its
+    node alone: refused where the map moves it off the card's plane, a depth the plane
+    would not draw, as a base edit's depth is (`embed.refuse_off_plane`). The plane is the
+    one the bases place (what a clip reaches is its own to say); a depth that depends on a
+    value read at the start cannot be proved 0, and is refused too."""
+    from .embed import _card_above, _draws_flat
+
+    card = _card_above(node)
+    if card is None or not _draws_flat(node):
+        return
+    where = f"{card.type_name} {card.key or ''}".rstrip()
+
+    def refuse(why):
+        raise NotImplementedError(f"`.animate` moves {v._real!r}, drawn on the in-world plane of {where}, {why}: a "
+                                  "plane draws what it holds flat (each node by its x and y), so that depth would not "
+                                  "be drawn; move, scale and turn it along the plane by vectors and about points "
+                                  "given as numbers, or animate the card")
+
+    frame = _base_frame(node.parent)
+    if frame is None:
+        refuse("by a map whose depth there cannot be proved to keep it on that plane (the plane is placed by "
+               "values read at the start)")
+    W, t = frame
+    n = np.linalg.inv(W)[2]  # the depth, in the node's frame, of a scene vector
+    depth = 0.0
+    for i in range(3):
+        if abs(n[i]) <= 1e-12:
+            continue
+        vi = b[i]
+        for j in range(3):
+            vi = add(vi, _mul(add(A[i, j], -1.0) if i == j else A[i, j], float(t[j])))
+        vi = fold(vi)
+        if is_expr(vi):
+            refuse("by an amount read at the start, which cannot be proved to keep it on that plane")
+        depth += n[i] * vi
+    if abs(depth) > 1e-9:
+        refuse(f"off that plane (a depth of {depth:g} in its coordinates)")
+
+
+def _base_frame(node):
+    """`(W, t)`, `node`'s world transform as its bases place it (numbers), or None where a
+    base is not one."""
+    from .frame import linear_of
+
+    path = []
+    while node is not None:
+        path.append(node)
+        node = node.parent
+    W, t = np.identity(3), np.zeros(3)
+    for n in reversed(path):
+        vals = [fold(c) for c in (*n.translation, *n.rotation, n.angle, *n.scale)]
+        if not all(isinstance(c, (int, float)) for c in vals):
+            return None
+        t = t + W @ np.array(vals[:3], dtype=float)
+        W = W @ linear_of(n)
+    return W, t
 
 
 def _plane_turn_only(n) -> bool:

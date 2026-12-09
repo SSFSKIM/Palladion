@@ -180,6 +180,7 @@ class AnimationGroup(Animation):
                 self._holds(k, c)
             out.append(Change(node, prop, self._composed(ws), finish=_finish_of(ws[-1][1]),
                               stretches=any(c.stretches for _, c in ws), from_scene=any(c.from_scene for _, c in ws),
+                              deepens=any(c.deepens for _, c in ws),
                               chain=_one_chain_of(ws)))
         return out
 

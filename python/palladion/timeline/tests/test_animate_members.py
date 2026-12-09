@@ -712,3 +712,81 @@ def test_a_rotation_writer_is_planar_only_when_its_tween_says_so() -> None:
 
     s.timeline = TL.Sequential(SpinAboutOutInArrays(a), a.animate.rotate(0.2))
     s.to_wire()
+
+
+# -- the combined review's cases (2f60ba98) ---------------------------------------------------------
+def test_a_members_move_off_its_cards_plane_is_refused_and_one_along_it_is_converted() -> None:
+    """A card draws what it holds by x and y alone: a move along its normal would not be
+    drawn, so it is refused, as a base edit's depth is; a move along the card converts."""
+    sq = square()
+    card = M.InWorld(sq)
+    card.rotate(math.pi / 2, axis=C.UP)
+    s = _scene(card)
+    s.timeline = sq.animate.shift(C.RIGHT)
+    with pytest.raises(NotImplementedError, match="off that plane"):
+        s.to_wire()
+    s.timeline = sq.animate(rate_func=linear, key="up").shift(C.UP)
+    r = Run(s, [card, sq], ["up"])
+    np.testing.assert_allclose(r.points(sq, 30), r.points(sq, 0) + C.UP, atol=1e-12)
+
+
+def test_a_members_scale_about_a_read_point_on_a_card_is_refused_as_unproved() -> None:
+    sq = square()
+    card = M.InWorld(sq)
+    s = _scene(card)
+    s.timeline = sq.animate.scale(2)
+    with pytest.raises(NotImplementedError, match="cannot be proved to keep it on that plane"):
+        s.to_wire()
+    s.timeline = sq.animate.scale(2, about_point=C.ORIGIN)  # a point on the plane, given as numbers
+    s.to_wire()
+
+
+def test_a_member_a_prepare_adds_to_a_card_is_checked_for_depth_on_the_first_build() -> None:
+    deep = M.VMobject().set_points_as_corners([[0, 0, 1], [1, 0, 1], [1, 1, 1]])
+    card = M.InWorld(square())
+
+    class Adds(TL.Animation):
+        def _prepare(self):
+            if deep not in card.submobjects:
+                card.add(deep)
+
+    s = _scene(card)
+    s.timeline = Adds(card)
+    with pytest.raises(ValueError, match="lies on the in-world plane"):
+        s.to_wire()
+
+
+def test_an_owners_members_list_passed_to_its_own_chain_is_viewed() -> None:
+    class Nudging(Box):
+        def nudge(self, members):
+            for m in members:
+                m.shift(0.1 * C.UP)
+            return self
+
+    a, b = square(), square(at=(2.0, 0.0))
+    box = Nudging(a, b)
+    r = run([box], [box, a, b], box.animate(rate_func=linear).nudge(box.submobjects))
+    np.testing.assert_allclose(r.points(b, 30), r.points(b, 0) + 0.1 * C.UP, atol=1e-12)
+
+
+def test_a_member_turn_after_its_owner_is_tilted_by_a_clip_is_refused() -> None:
+    a = square()
+    box = Box(a)
+    s = _scene(box)
+    s.timeline = TL.Sequential(Tilt(box), a.animate.rotate(math.pi / 2, about_point=C.ORIGIN))
+    with pytest.raises(NotImplementedError, match="Tilt writes the rotation of Box, which draws it"):
+        s.to_wire()
+    s.timeline = TL.Sequential(a.animate.rotate(math.pi / 2, about_point=C.ORIGIN), Tilt(box))  # the turn first
+    s.to_wire()
+
+
+def test_a_depth_stretch_after_a_tilt_by_a_clip_is_refused_and_a_turn_about_out_is_not() -> None:
+    a = square()
+    s = _scene(a)
+    s.timeline = TL.Sequential(Tilt(a), a.animate.stretch(2.0, 2, about_point=C.ORIGIN))
+    with pytest.raises(NotImplementedError, match="Tilt writes its rotation"):
+        s.to_wire()
+    s.timeline = TL.Sequential(a.animate.stretch(2.0, 2, about_point=C.ORIGIN), Tilt(a))  # the stretch first
+    s.to_wire()
+    s.timeline = TL.Sequential(TL.Animation(a), a.animate.rotate(0.3), a.animate.stretch(2.0, 2))
+    s.to_wire()

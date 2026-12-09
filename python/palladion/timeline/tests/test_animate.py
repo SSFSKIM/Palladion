@@ -1656,6 +1656,30 @@ def test_a_views_z_index_is_the_nodes() -> None:
     assert g.live.z_index == 3
 
 
+def test_a_surfaces_fade_reads_a_fill_cleared_before_the_chain_as_the_static_call() -> None:
+    """`set_fill(BLUE)` sets the colour alone: the fill is still clear when `fade_to` runs,
+    so it blends from the stroke, as the static call does."""
+    from palladion.three_d import ParametricSurface
+
+    def chain(m):
+        return m.shift(C.RIGHT).set_fill(BLUE).fade_to(RED, 0.5).set_opacity(1)
+
+    static = ParametricSurface(lambda u, v: (u, v, 0)).set_fill(opacity=0).set_stroke(WHITE, width=0)
+    chain(static)
+    s = ParametricSurface(lambda u, v: (u, v, 0)).set_fill(opacity=0).set_stroke(WHITE, width=0)
+    got = {c.prop: c.tween[1] for c in chain(s.animate).changes() if c.tween is not None}
+    assert np.allclose(got["base_color"], static.node.base_color)
+
+
+def test_a_surfaces_fade_from_a_fill_opacity_that_varies_is_refused() -> None:
+    from palladion import expr as X
+    from palladion.three_d import ParametricSurface
+
+    s = ParametricSurface(lambda u, v: (u, v, 0)).set_fill(opacity=1 + 0 * X.time())
+    with pytest.raises(NotImplementedError, match="fill opacity is not a number"):
+        s.animate.set_fill(BLUE).fade_to(RED, 0.5)
+
+
 def test_a_surfaces_fade_from_a_clear_fill_blends_from_its_stroke_as_the_static_call() -> None:
     from palladion.three_d import ParametricSurface
 

@@ -153,6 +153,7 @@ class Compiler(PresenceMixin):
         self.turners: dict[int, list] = {}  # node id -> the animations that turn it
         self.tilters: dict[int, list] = {}  # node id -> (node, animation, chain) that may turn it out of the plane
         self.stretchers: dict[int, list] = {}  # node id -> (node, animation) that stretch it unevenly
+        self.deepeners: dict[int, list] = {}  # node id -> (animation, chain) that scale it unevenly in depth alone
         self.scene_turners: dict[int, list] = {}  # node id -> (animation, chain) that turn it from the scene's coordinates
         self.frame_turners: dict[int, list] = {}  # node id -> (animation, chain) that turn it
         self.frame_stretchers: dict[int, list] = {}  # node id -> (node, animation, chain) that stretch it unevenly
@@ -566,7 +567,7 @@ class Compiler(PresenceMixin):
         where it suspends a followed property."""
         node = c.node
         self._touch(node)
-        self._wrote(node, c.prop, c.stretches, c.from_scene, c.chain,
+        self._wrote(node, c.prop, c.stretches, c.from_scene, c.chain, deepens=c.deepens,
                     planar=c.tween is not None and _about_out(c.tween[0]) and _about_out(c.tween[1]))
         release = self.released(node, c.prop, interval)
         if release is None:
@@ -614,7 +615,7 @@ class Compiler(PresenceMixin):
         self.touched.setdefault(id(node), (node, self.current))
 
     def _wrote(self, node: Node, prop: str, stretches: bool = False, from_scene: bool = False,
-               chain: object = None, planar: bool = False) -> None:
+               chain: object = None, planar: bool = False, deepens: bool = False) -> None:
         """Who turns a node and who stretches it: a stretch along the scene's axes of a node
         another animation turns is a shear, which its transform cannot hold."""
         self.writers.setdefault((id(node), prop), []).append(self.current)
@@ -630,6 +631,8 @@ class Compiler(PresenceMixin):
             self.frame_stretchers.setdefault(id(node), []).append((node, self.current, chain))
         if from_scene:
             self.scene_turners.setdefault(id(node), []).append((self.current, chain))
+        if deepens:
+            self.deepeners.setdefault(id(node), []).append((self.current, chain))
 
     def _check_stretches(self) -> None:
         """Refuses an uneven stretch of a node another animation turns, unless the stretch
@@ -649,21 +652,33 @@ class Compiler(PresenceMixin):
 
     def _check_tilts(self) -> None:
         """Refuses a turn about OUT lowered from the scene's coordinates (an `angle` change
-        with `from_scene`) that is not proved to come before every writer of that node's
-        `rotation` not known to stay about OUT: the node's transform is `T · R · Rz(angle) ·
-        S`, so once `R` is not about OUT, a change of `angle` turns the node about its own
-        normal, not the scene's OUT. Writers are told apart by their chain, so two in one
-        group, which run together, are weighed against each other. A clip of the node's own
-        angle is what that transform draws, and is not refused."""
-        for nid, tilts in self.tilters.items():
-            for a, a_chain in self.scene_turners.get(nid, ()):
-                later = [t for _, t, t_chain in tilts if not _one_chain(a_chain, t_chain) and not self._before(a, t)]
+        with `from_scene`), or a scale uneven in depth alone (`deepens`), not proved to come
+        before every writer of the `rotation` of its node, or of a node it is drawn inside,
+        that is not known to stay about OUT: a node's transform is `T · R · Rz(angle) · S`,
+        so once `R` above or at it is not about OUT, a change of `angle` turns the node
+        about its own normal, not the scene's OUT, and a scale in depth stretches along a
+        tilted axis. Writers are told apart by their chain, so two in one group, which run
+        together, are weighed against each other. A clip of the node's own angle is what
+        that transform draws, and is not refused."""
+        from palladion.mobject.lowering import _chain
+
+        changes = [(nid, a, a_chain, "turns {} about OUT") for nid, ws in self.scene_turners.items()
+                   for a, a_chain in ws]
+        changes += [(nid, a, a_chain, "stretches {} in depth") for nid, ws in self.deepeners.items()
+                    for a, a_chain in ws]
+        for nid, a, a_chain, what in changes:
+            node = self.touched[nid][0]
+            for n in (node, *_chain(node)):
+                later = [t for _, t, t_chain in self.tilters.get(id(n), ())
+                         if not _one_chain(a_chain, t_chain) and not self._before(a, t)]
                 if later:
+                    whose = "its rotation" if n is node else f"the rotation of {_name(n)}, which draws it"
                     raise NotImplementedError(
-                        f"{type(a).__name__} turns {_name(tilts[0][0])} about OUT, and {type(later[0]).__name__} "
-                        "writes its rotation, which may turn it out of the plane, before it or beside it: a turn "
-                        "about OUT of a node turned out of the plane is not available yet (its angle would turn it "
-                        "about its own normal). Turn it about OUT before its rotation is written")
+                        f"{type(a).__name__} {what.format(_name(node))}, and {type(later[0]).__name__} writes "
+                        f"{whose}, which may turn it out of the plane, before it or beside it: that change of a "
+                        "node turned out of the plane is not available yet (its angle would turn it about its own "
+                        "normal, its depth scale stretch it along a tilted axis). Make the change before the "
+                        "rotation is written")
 
     def _check_member_turns(self) -> None:
         """Refuses a member's turn taken from the scene's coordinates (`Change.from_scene`)
@@ -764,7 +779,8 @@ class Compiler(PresenceMixin):
             for c in a.changes():
                 # it ends on its finish, not on the last sample of the group's clock
                 self.change(Change(c.node, c.prop, g.member_value(k, span, c), finish=_finish_of(c),
-                                   stretches=c.stretches, from_scene=c.from_scene, chain=c.chain), iv)
+                                   stretches=c.stretches, from_scene=c.from_scene, chain=c.chain,
+                                   deepens=c.deepens), iv)
         self.current = None
 
 

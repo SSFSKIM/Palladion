@@ -190,6 +190,10 @@ class Change:
     # its owner and member edits itself, so the compile weighs only changes of two chains
     # against each other.
     chain: object = None
+    # A scale uneven in depth alone (x and y even): right only while the node and what draws
+    # it are not turned out of the plane, so the compile refuses it after a rotation writer;
+    # a turn about OUT keeps it.
+    deepens: bool = False
 
 
 class Animation(Item):
