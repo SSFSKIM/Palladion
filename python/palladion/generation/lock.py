@@ -18,12 +18,12 @@ class Malformed:
         self.reason = reason
 
 
-def read_lock_entry(scene, asset_id: str, kind: str | None = None):
+def read_lock_entry(scene, asset_id: str):
     """`(entry, malformed)`: the scene's lock entry for `asset_id` (None when there is
-    none), or, for an entry that is not `palladion.lock/1` (C6's `LOCK_INVALID`) or, with
-    `kind`, an entry of another kind, None and why, naming the entry by its path relative
-    to the scene's directory. An I/O error propagates. Reading fixes the scene's lock
-    directory (`Scene._lock_dir_read`)."""
+    none), or, for an entry that is not `palladion.lock/1` (C6's `LOCK_INVALID`), None and
+    why, naming the entry by its path relative to the scene's directory. An entry of another
+    kind is returned: C6's `binding_status` judges it (`LOCK_KIND_MISMATCH`). An I/O error
+    propagates. Reading fixes the scene's lock directory (`Scene._lock_dir_read`)."""
     from palladion_materializer.codes import MaterializerError
     from palladion_materializer.formats import LockDirectory
 
@@ -43,12 +43,6 @@ def read_lock_entry(scene, asset_id: str, kind: str | None = None):
         if e.code != "LOCK_INVALID":
             raise
         return None, named(f"{e.where}: {e.message}" if e.where else e.message)  # the field the validator names
-    if kind is not None and entry is not None and entry["kind"] != kind:
-        def an(word: str) -> str:
-            return f"{'an' if word[:1] in 'aeiou' else 'a'} {word}"
-
-        return None, named(f"the id holds {an(entry['kind'])} entry and the script declares {an(kind)} request: "
-                           "remove the entry or declare the request under another id")
     return entry, None
 
 
