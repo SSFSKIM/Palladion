@@ -8,7 +8,9 @@ takes `(n1 - n0) · 2 / (v0 + v1)` of the held run time, and within it the held
 animation's progress is a parabola of the new time (`speed_modifier`). A speed at 0
 defaults to 1 and one at 1 to the last one given. The new run time is the sum of the
 segments' times the held run time. The held animation's rate function is replaced by
-the remap applied after `rate_func` (the held one's unless given): the held animation
+the remap applied after `rate_func` (the held one's unless given), read at each frame
+(so `set_rate_func` after construction counts, and an outer ChangeSpeed's remap, which
+replaces an inner one's rate function, composes with the inner's): the held animation
 asks it at its own progress, so a lag over its members, or a group's clock over its
 members (`AnimationGroup.interpolate`), runs on remapped time.
 
@@ -55,8 +57,9 @@ def _f_inv_1(init_speed, final_speed) -> float:
 
 def _segments(speedinfo: dict) -> tuple[dict, float, list[tuple]]:
     """Manim's constructor on `speedinfo`: the nodes with the two ends filled in, the time
-    the held animation takes at run time 1 (`get_scaled_total_time`), and per segment `(curr_time, init_speed, final_speed,
-    dur, prevnode)`, its bounds and function's constants, in Manim's arithmetic."""
+    the held animation takes at run time 1 (`get_scaled_total_time`), and per segment
+    `(curr_time, init_speed, final_speed, dur, prevnode)`, its bounds and function's
+    constants, in Manim's arithmetic."""
     info = dict(speedinfo)  # Manim fills in the author's dict; here a copy
     if 0 not in info:
         info[0] = 1
@@ -130,8 +133,8 @@ class ChangeSpeed(ManimAnimation):
         if _intervals_of_its_own(anim):
             raise NotImplementedError(
                 f"ChangeSpeed({type(anim).__name__}(...), ...) is not available: a Succession (here or among its "
-                "members) makes intervals of its own, which the compile builds from the item's type, so a ChangeSpeed, one "
-                "leaf, cannot give it the remapped clock (the kernel would need an item to stand for the group it "
+                "members) makes intervals of its own, which the compile builds from the item's type, so a "
+                "ChangeSpeed, one leaf, cannot give it the remapped clock (the kernel would need an item to stand for the group it "
                 "holds, with that group's rate function replaced); change the speed of each member instead")
         if not anim._groupable():
             raise TypeError(f"ChangeSpeed cannot hold {type(anim).__name__}: its motion is not a value of its progress "
@@ -139,16 +142,23 @@ class ChangeSpeed(ManimAnimation):
         self.speedinfo, total, segments = _segments(speedinfo)
         self.affects_speed_updaters = affects_speed_updaters
         held = anim.copy()
-        rate = held.rate_func if rate_func is None else rate_func
-        held.rate_func = _remap(rate, total, segments)
         self.anim = held
-        self.scaled_total_time = total
-        super().__init__(*held.mobjects, run_time=total * held.run_time, rate_func=rate, lag_ratio=lag_ratio,
+        self.scaled_total_time, self._segments = total, segments
+        super().__init__(*held.mobjects, run_time=total * held.run_time,
+                         rate_func=held.rate_func if rate_func is None else rate_func, lag_ratio=lag_ratio,
                          reverse_rate_function=reverse_rate_function, name=name, remover=remover,
                          suspend_mobject_updating=suspend_mobject_updating, introducer=introducer, key=key)
+        self._bind()
         # Manim's own flags reach nothing it plays (the module's docstring): the compile
         # asks `subjects()` what is suspended, which is the held animation's answer.
         self.suspend_mobject_updating = True
+
+    def _bind(self) -> None:
+        """The held animation's rate function: the remap of this ChangeSpeed's `rate_func`
+        as it stands now. Manim's `func` reads `self.rate_func` at each frame, so a
+        `set_rate_func` after construction, or an outer ChangeSpeed replacing this one's
+        rate function, reaches the motion: bound again whenever the changes are asked."""
+        self.anim.rate_func = _remap(self.rate_func, self.scaled_total_time, self._segments)
 
     def get_scaled_total_time(self) -> float:
         """The time the held animation takes under the assumption that its run time is 1."""
@@ -171,6 +181,7 @@ class ChangeSpeed(ManimAnimation):
     def _copy_tree(self, made: dict):
         new = super()._copy_tree(made)
         new.anim = self.anim._copy_tree(made)
+        new._bind()
         return new
 
     # -- presence and suspension: the held animation's -----------------------------------
@@ -187,6 +198,7 @@ class ChangeSpeed(ManimAnimation):
         return self.anim.places()
 
     def subjects(self):
+        # Goes when the kernel answers "the nodes this item suspends" for any item.
         return _suspended(self.anim)
 
     def _handles(self) -> list:
@@ -196,6 +208,7 @@ class ChangeSpeed(ManimAnimation):
         return self.anim._groupable()
 
     def changes(self):
+        self._bind()
         return self.anim.changes()
 
 

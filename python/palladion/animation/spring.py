@@ -19,7 +19,14 @@ translation, its value at the start plus `(target - centre) · s`, the centre re
 the spring starts (a captured read, AD7) and `s` the number's spring read live. A
 spring is linear in its start and target, and so is the bake's integration and its
 playback between samples, so each member moves exactly as its own spring to its own
-target would, up to rounding, and the centre as one node sprung from it.
+target would, up to rounding, and the centre as one node sprung from it. The target is
+constant numbers there (a product with a target that moves is not a spring toward it);
+the tracker is keyed `<key>.spring` when the animation is keyed.
+
+A node that a collection's spring moves cannot also be sprung alone in the same scene:
+the build refuses a spring on a translation track that reads another node. Spring it as
+a collection both times (`SpringTo(VGroup(a), ...)`), which starts from where the
+earlier spring left it and, like every spring here, from rest.
 
 The family is walked at the hand-over (`_prepare`) and checked again when the scene is
 compiled, at the spring's line (a family is live, so it is walked then, not when the
@@ -28,11 +35,14 @@ spring is written).
 
 from __future__ import annotations
 
+import numbers
+
 from palladion.mobject.handle import family_nodes
 from palladion.theme import constants as C
 from palladion.timeline.animation import Animation, Change
 
 from . import _direct as D
+from .indication import child_key
 
 
 class SpringTo(Animation):
@@ -58,9 +68,15 @@ class SpringTo(Animation):
             self._prepared = {}
             return
         h = self.mobjects[0]
+        where = "" if self.site is None else f" (the SpringTo at {self.site[0]}:{self.site[1]})"
+        if not all(isinstance(c, numbers.Real) for c in self.target):
+            raise NotImplementedError(
+                f"SpringTo of {h!r}{where} takes a target of constant numbers: a collection moves by one spring's "
+                "response from 0 to 1 times the displacement from its centre to the target, and that product is a "
+                "spring toward the target only while the target holds still. Give the target as numbers, or spring "
+                "a single node")
         nodes = D.placed(h, "SpringTo")
         if not nodes:
-            where = "" if self.site is None else f" (the SpringTo at {self.site[0]}:{self.site[1]})"
             raise ValueError(f"SpringTo of {h!r}{where}: it has nothing to move, no member with a node of its own")
         chain = h.animate
         chain.site = self.site
@@ -74,7 +90,7 @@ class SpringTo(Animation):
             return
         from palladion.core import Tracker
 
-        share = Tracker(key=None)  # the spring's progress, 0 to 1: nothing else reads it
+        share = Tracker(key=child_key(self.key, "spring"))  # the spring's progress, 0 to 1: nothing else reads it
         compiler.spring(share, "value", target=(1.0, 0.0), during=interval, **spring)
         s = share.read("value", 0)
         d = [t - c for t, c in zip(self.target, made["centre"], strict=True)]

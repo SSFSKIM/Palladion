@@ -62,6 +62,19 @@ CASES = [
     case("ChangeSpeed of an introducer, its speed falling to zero at the end", 30,
          SQUARE + info((1.0, 0.0)) + [["new", "fi", "FadeIn", "$sq", {"run_time": 0.5, "shift": [0.0, 1.0, 0.0]}],
                                       ["new", "f", "ChangeSpeed", "$fi", "$info"]], ["sq"], []),
+    # Manim's outer remap replaces the inner ChangeSpeed's rate function, which the inner
+    # remap reads at each frame: the two compose (the inner keeps `affects_speed_updaters`
+    # off, since Manim allows one such ChangeSpeed unplayed at a time).
+    case("ChangeSpeed of a ChangeSpeed: the two remaps compose", 40,
+         SQUARE + info((0.5, 0.5), (1.0, 1.0)) + [
+             ["new", "r", "Rotate", "$sq", {"angle": 1.5707963267948966, "run_time": 0.75}],
+             ["new", "inner", "ChangeSpeed", "$r", "$info", {"affects_speed_updaters": False}],
+             ["new", "f", "ChangeSpeed", "$inner", "$info"]], ["sq"], ["sq"]),
+    case("ChangeSpeed whose rate function is set after construction", 40,
+         SQUARE + info((0.5, 0.5), (1.0, 1.0)) + [["new", "r", "Rotate", "$sq", {"angle": 1.5707963267948966}],
+                                                  ["new", "lin", "rate_linear"],
+                                                  ["new", "f", "ChangeSpeed", "$r", "$info"],
+                                                  ["do", "f", "set_rate_func", ["$lin"]]], ["sq"], ["sq"]),
 ]
 
 if __name__ == "__main__":
