@@ -34,6 +34,7 @@ from fractions import Fraction
 
 from palladion.core import FROM_CURRENT, Node
 from palladion.core import timing as T
+from palladion.ir.schema_fb import ExprOp
 
 from .animation import Animation, Change, Hold, Item, Parallel, Sequential, TimePoint
 from .composition import AnimationGroup, Succession, _finish_of
@@ -86,7 +87,9 @@ class Compiler(PresenceMixin):
         self.cues: dict[tuple, T.Cue] = {}
         self.brief: set[int] = set()  # intervals of a fixed length that rounds to no frames
         self.predicates: dict[int, Node] = {}  # node id -> the tracker of its authored visibility predicate
-        self.writers: dict[tuple, list] = {}  # (node id, property) -> the items that write it
+        self.leaf_writers: dict[tuple, list] = {}  # (node id, property) -> the leaves whose clips write it
+        self.authors: dict[tuple, list] = {}  # (node id, property) -> the animations that write it (`writers`)
+        self.written: dict[tuple, list] = {}  # (node id, property) -> (leaf, authors, end of the clip) per clip
         self.freezes: list = []  # (item, node, property, interval): a followed property its animation holds
         self.order = 0  # the timeline's order of events, for paint slots
         self.current: Item | None = None
@@ -171,9 +174,11 @@ class Compiler(PresenceMixin):
         self.core.timeline = iv
         self.pins()
         self._check_member_targets()
+        self._hooks("_plan")
         self.emit_leaves()
         self._check_stretches()
         self._check_tilts()
+        self._hooks("_check")
         self.presence_items: list = []
         self.presence_methods: dict[int, frozenset] = {}  # a group's own presence methods, layered on its members
         self.presence_trackers: list = []
@@ -537,7 +542,7 @@ class Compiler(PresenceMixin):
                 for prop in _followed(n):
                     if prop == "z_index":
                         continue
-                    writers = self.writers.get((id(n), prop), ())
+                    writers = self.leaf_writers.get((id(n), prop), ())
                     if any(w is item for w in writers) or any(not ordered(w, item) for w in writers):
                         continue
                     target, tprop = (self.predicates[id(n)], "value") if prop == "visible" and \
@@ -568,7 +573,7 @@ class Compiler(PresenceMixin):
         node = c.node
         self._touch(node)
         self._wrote(node, c.prop, c.stretches, c.from_scene, c.chain, deepens=c.deepens,
-                    planar=c.tween is not None and _about_out(c.tween[0]) and _about_out(c.tween[1]))
+                    planar=c.tween is not None and _about_out(c.tween[0]) and _about_out(c.tween[1]), by=c.by)
         release = self.released(node, c.prop, interval)
         if release is None:
             return
@@ -577,6 +582,7 @@ class Compiler(PresenceMixin):
             start, end, rate = c.tween
             clip = node.tween(c.prop, start=start, to=end, during=interval, rate=rate, release=release, site=site)
             self._exprs(clip)
+            self._clip_written(node, c.prop, c.by, None if release else (lambda cur, end=end: end))
             return
         prop = getattr(type(node), c.prop)
         n = prop.components
@@ -593,6 +599,7 @@ class Compiler(PresenceMixin):
             return out
 
         self._exprs(node.progress(c.prop, fn, during=interval, release=release, site=site))
+        self._clip_written(node, c.prop, c.by, None if release else (lambda cur: fn(1.0, *cur)))
 
     def tween(self, node: Node, prop: str, **kw):
         """A tween on `node` for the animation being compiled, at its author's line."""
@@ -601,7 +608,9 @@ class Compiler(PresenceMixin):
         release = self.released(node, prop, kw["during"])
         if release is None:
             return None
-        return self._exprs(node.tween(prop, site=self.current.site, release=release, **kw))
+        clip = self._exprs(node.tween(prop, site=self.current.site, release=release, **kw))
+        self._clip_written(node, prop, (), None if release or kw.get("additive") else (lambda cur: clip.end))
+        return clip
 
     def spring(self, node: Node, prop: str, **kw):
         self._touch(node)
@@ -609,16 +618,125 @@ class Compiler(PresenceMixin):
         release = self.released(node, prop, kw["during"])
         if release is None:
             return None
-        return self._exprs(node.spring(prop, site=self.current.site, release=release, **kw))
+        clip = self._exprs(node.spring(prop, site=self.current.site, release=release, **kw))
+        self._clip_written(node, prop, (), None)  # where a spring settles is the build's
+        return clip
+
+    def _clip_written(self, node: Node, prop: str, by: tuple, end) -> None:
+        """Records a clip written on `node.prop` for `held`: the leaf it is written over,
+        its authors, and `end(current) -> components` (None where its end is not known at
+        compile)."""
+        self.written.setdefault((id(node), prop), []).append((self.current, tuple(by) or (self.current,), end))
+
+    # -- what an animation's hooks ask (`Animation._plan`, `Animation._check`) ------------
+    def _hooks(self, name: str) -> None:
+        """Asks every animation of the tree, each lagged group and each of its members, in
+        authored order, its hook `name` with this compiler."""
+        for it in self.items:
+            if isinstance(it, Animation):
+                getattr(it, name)(self)
+
+    def before(self, a: Item, b: Item) -> bool:
+        """Whether `a` is proved to end no later than `b` starts by the timeline's structure
+        alone (see `_before`): what an animation's check orders two items by. Both are
+        items of this timeline."""
+        return self._before(a, b)
+
+    def may_change_during(self, node: Node, item: Item) -> bool:
+        """Whether `node` may change while `item` plays, decided from the tree before any
+        clip is written, conservatively: True when another animation the tree does not
+        prove to end before `item` starts or to start after it ends carries `node`, or a
+        node that draws it, among its subjects' families' nodes, or when a transform
+        property of `node` or of a node that draws it follows an expression (`always`, a
+        live read); else False. `item`'s own groups and members are not "another"."""
+        chain = []
+        n = node
+        while n is not None:
+            chain.append(n)
+            n = n.parent
+        if any(_follows(x, prop) for x in chain for prop in ("translation", "rotation", "angle", "scale")):
+            return True
+        ids = {id(x) for x in chain}
+        mine = set()  # item, the groups that hold it and the members it holds
+        x = item
+        while x is not None:
+            mine.add(id(x))
+            x = self.places[id(x)].parent
+        subjects = self.__dict__.setdefault("_subject_ids", {})
+        for other in self.items:
+            if not isinstance(other, Animation) or id(other) in mine or self._holds(item, other) \
+                    or self._before(other, item) or self._before(item, other):
+                continue
+            if id(other) not in subjects:
+                subjects[id(other)] = {id(x) for x in other.subjects()}
+            if subjects[id(other)] & ids:
+                return True
+        return False
+
+    def _holds(self, outer: Item, inner: Item) -> bool:
+        x = self.places[id(inner)].parent
+        while x is not None:
+            if x is outer:
+                return True
+            x = self.places[id(x)].parent
+        return False
+
+    def writers(self, node: Node, prop: str) -> list[Animation]:
+        """The animations whose clips write `node.prop`, in the order they were emitted: a
+        leaf's own, and of a lagged group's clip the members whose changes it composes.
+        Known once every clip is written (in `Animation._check`); presence and paint order,
+        written after, are not among them."""
+        return list(dict.fromkeys(self.authors.get((id(node), prop), ())))
+
+    def held(self, node: Node, prop: str, *, at: Item) -> tuple[float, ...] | None:
+        """The components `node.prop` holds when `at` starts, read from the clips written
+        (in `Animation._check`): the base, then the end of each clip the tree proves to end
+        before `at` starts, in that order. None when that is not a number known at compile:
+        an expression, a clip the tree does not order against `at` or against another one
+        before it, a clip whose end is not a number (a spring, an additive tween, a value
+        reading the engine's state), or a clip on the property this compile did not write.
+        `at`'s own clips (and a group's clip `at` alone writes) are not before it."""
+        recs = self.written.get((id(node), prop), [])
+        p = node._prop(prop)
+        if sum(1 for c in node._clips if c.prop is p) != len(recs):
+            return None
+        value = _numbers(node.base(prop), p.components)
+        if value is None:
+            return None
+        before = []
+        for k, (leaf, by, end) in enumerate(recs):
+            if leaf is at or by == (at,):
+                continue
+            if self._before(leaf, at):
+                before.append((k, leaf, end))
+            elif not self._before(at, leaf):
+                return None
+        for i, (k, a, _) in enumerate(before):  # each pair ordered: a chain, in the tree's order
+            for j, b, _ in before[i + 1:]:
+                if a is not b and not self._before(a, b) and not self._before(b, a):
+                    return None
+        before.sort(key=lambda r: sum(1 for o in before if o[1] is not r[1] and self._before(o[1], r[1])))
+        for _, _, end in before:
+            if end is None:
+                return None
+            try:
+                value = _numbers(end(value), p.components)
+            except (TypeError, ValueError, AttributeError, ArithmeticError):
+                return None  # a value that needs the engine's state, not numbers
+            if value is None:
+                return None
+        return value
 
     def _touch(self, node: Node) -> None:
         self.touched.setdefault(id(node), (node, self.current))
 
     def _wrote(self, node: Node, prop: str, stretches: bool = False, from_scene: bool = False,
-               chain: object = None, planar: bool = False, deepens: bool = False) -> None:
-        """Who turns a node and who stretches it: a stretch along the scene's axes of a node
-        another animation turns is a shear, which its transform cannot hold."""
-        self.writers.setdefault((id(node), prop), []).append(self.current)
+               chain: object = None, planar: bool = False, deepens: bool = False, by: tuple = ()) -> None:
+        """Who writes a node's property, who turns a node and who stretches it: a stretch
+        along the scene's axes of a node another animation turns is a shear, which its
+        transform cannot hold."""
+        self.leaf_writers.setdefault((id(node), prop), []).append(self.current)
+        self.authors.setdefault((id(node), prop), []).extend(by or (self.current,))
         if prop in ("angle", "rotation"):
             self.turners.setdefault(id(node), []).append(self.current)
         if prop == "rotation" and not planar:  # a writer not known to stay about OUT may tilt it
@@ -780,7 +898,7 @@ class Compiler(PresenceMixin):
                 # it ends on its finish, not on the last sample of the group's clock
                 self.change(Change(c.node, c.prop, g.member_value(k, span, c), finish=_finish_of(c),
                                    stretches=c.stretches, from_scene=c.from_scene, chain=c.chain,
-                                   deepens=c.deepens), iv)
+                                   deepens=c.deepens, by=c.by), iv)
         self.current = None
 
 
@@ -790,6 +908,23 @@ def _about_out(q) -> bool:
         q = q.tolist()
     return (isinstance(q, (tuple, list)) and len(q) == 4
             and all(isinstance(c, (int, float)) and c == 0 for c in q[:2]))
+
+
+def _numbers(v, components: int) -> tuple[float, ...] | None:
+    """A property's value as its components when each is a number, else None."""
+    from palladion.expr import Expr
+
+    items = tuple(v) if isinstance(v, tuple) else (v,)
+    out = []
+    for x in items:
+        if isinstance(x, Expr):
+            if x.op != ExprOp.Const:
+                return None
+            x = x.value
+        if isinstance(x, bool) or not isinstance(x, (int, float)):
+            return None
+        out.append(float(x))
+    return tuple(out) if len(out) == components else None
 
 
 def _one_chain(a: object, b: object) -> bool:

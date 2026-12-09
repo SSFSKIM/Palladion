@@ -103,7 +103,9 @@ class Item:
         handle's members may change once the clips are being written (`handle.emitting`).
         Every item of the tree is asked, groups' and successions' members included, in
         authored order, under `settling()`; it is asked again at each hand-over (a scene
-        written twice), so what it keeps it computes afresh."""
+        written twice), so what it keeps it computes afresh. It has no compiler: what an
+        animation decides from the rest of the timeline it decides in
+        `Animation._plan(compiler)`, which the compile asks after this."""
 
     def at(self, point):
         """Starts this item at `point`: a narration cue, another item's `.start` or
@@ -194,6 +196,9 @@ class Change:
     # it are not turned out of the plane, so the compile refuses it after a rotation writer;
     # a turn about OUT keeps it.
     deepens: bool = False
+    # The animations whose changes this one composes (a lagged group's members that write
+    # this property, at any depth), empty for an animation's own: who `Compiler.writers` names.
+    by: tuple = ()
 
 
 class Animation(Item):
@@ -318,6 +323,27 @@ class Animation(Item):
         """Per node and property, the value as a function of linear progress and the
         value at the start. A `Wait` changes nothing."""
         return []
+
+    # -- the compile's hooks --------------------------------------------------------------
+    def _plan(self, compiler) -> None:
+        """Asked by the compile (`compile.py`) once the timeline's intervals exist and
+        before any clip is written: what this animation decides from the rest of the
+        timeline (whether another animation may change its subject while it plays,
+        `compiler.may_change_during`) it decides here and keeps for `changes()` or
+        `emit()`. Every animation of the tree is asked, each lagged group and each of its
+        members, in authored order: a member's `changes()` is called by its group without
+        the compiler, so this is where a member sees it. Asked again at each compile, so
+        what it keeps it computes afresh. Not `Item._prepare()`, which runs at the
+        hand-over without a compiler, for declarations (what a subject's members need
+        from a provider). Does nothing by default."""
+
+    def _check(self, compiler) -> None:
+        """Asked by the compile after every animation's clips are written (and before
+        presence and paint order): what this animation refuses about the timeline as
+        written it refuses here, reading `compiler.writers`, `compiler.before` and
+        `compiler.held`, raising at its own line. Every animation of the tree is asked,
+        each lagged group and each of its members, in authored order. Does nothing by
+        default."""
 
     def emit(self, compiler, interval) -> None:
         """Writes this animation's clips over `interval` (a core interval): by default

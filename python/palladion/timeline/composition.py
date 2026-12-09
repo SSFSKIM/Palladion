@@ -178,10 +178,11 @@ class AnimationGroup(Animation):
             node, prop = ws[0][1].node, ws[0][1].prop
             for k, c in ws:
                 self._holds(k, c)
+            by = tuple(dict.fromkeys(m for k, c in ws for m in (c.by or (self.animations[k],))))
             out.append(Change(node, prop, self._composed(ws), finish=_finish_of(ws[-1][1]),
                               stretches=any(c.stretches for _, c in ws), from_scene=any(c.from_scene for _, c in ws),
                               deepens=any(c.deepens for _, c in ws),
-                              chain=_one_chain_of(ws)))
+                              chain=_one_chain_of(ws), by=by))
         return out
 
     def _turns_after_stretch(self, writers: dict) -> None:
