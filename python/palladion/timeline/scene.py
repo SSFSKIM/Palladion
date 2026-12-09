@@ -55,7 +55,7 @@ def _script() -> str | None:
     file = getattr(main, "__file__", None)
     if main is None or getattr(main, "__spec__", None) is not None or not file or not os.path.isfile(file):
         return None
-    return file
+    return os.path.realpath(file)  # as the runner resolves it: a script started through a link is its target
 
 
 class Scene:
