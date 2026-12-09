@@ -63,7 +63,8 @@ __all__ = [
     "Expr", "Op", "Type", "time", "param", "runtime_input", "const", "lift", "call_site", "where", "select", "eq", "logical_not",
     "logical_and", "logical_or", "sin", "cos", "tan", "arcsin", "arccos", "arctan", "arctan2", "sinh",
     "cosh", "tanh", "exp", "log", "sqrt", "floor", "ceil", "minimum", "maximum", "trace", "Graph", "loop",
-    "summation", "read", "leaves", "add_escape_case", "set_reactive_form", "mod", "floor_divide", "SampledTable",
+    "summation", "read", "leaves", "replace_leaves", "substitute", "add_escape_case", "set_reactive_form",
+    "mod", "floor_divide", "SampledTable",
     "sampled", "sampled_function_bytes",
 ]
 
@@ -760,6 +761,156 @@ def _substitute(roots, mapping: dict[int, Expr]) -> list[Expr]:
             same = all(a is b for a, b in zip(args, e.args, strict=True))
             done[id(e)] = e if same else Expr(e.op, e.type, args, e.value, e.index, e.owner)
     return [done[id(r)] for r in roots]
+
+
+_LOOP_LEAVES = (Op.LoopIndex, Op.LoopState)
+_KIND = {Type.F64: "number", Type.Bool: "boolean", Type.Tuple: "tuple"}
+
+
+def replace_leaves(roots, leaf: Callable) -> tuple[Expr, ...]:
+    """`roots` (expressions or numbers; a number is lifted) with their leaves replaced, as
+    a tuple in the roots' order.
+
+    `leaf(e)` is called once for each distinct leaf the roots read (what `leaves()`
+    yields, loop bodies included), in `leaves()`'s order across the roots, and returns
+    the leaf's replacement (an expression or a number) or None to keep it. Every
+    replacement is made at once: a replacement is never itself walked, so a swap holds.
+    It has its leaf's type (a number for a number, a boolean for a boolean), else
+    TypeError. A loop's index and states belong to their loop: a replacement for one
+    raises ValueError.
+
+    Nodes are found and shared by identity (`is`), never by `==`, which builds a
+    condition. The result is built through the intern table like any construction: it
+    is the very object the same tree built by hand is, a root with nothing replaced comes
+    back as itself, and a node reached along many paths is rebuilt once.
+
+    A leaf inside a loop's body is replaced too. A replacement that reads a loop variable
+    of the roots' own context (a loop whose body is being traced) is carried into each
+    loop body it lands in as a state, as `loop()` carries an enclosing loop's variables:
+    the result is what tracing those loops by hand builds, and no body reads a variable
+    its loop does not bind."""
+    roots = [lift(r) for r in roots]
+    got: dict[int, Expr] = {}  # a replaced leaf's replacement
+    dirty: dict[int, bool] = {}  # whether a node reads a replaced leaf, its loop bodies included
+    top = {id(r): len(r.args) // 2 - 1 for r in roots if r.op == Op.Loop}  # the highest state a result reads
+    stack = [(r, False) for r in reversed(roots)]
+    while stack:  # post-order; leaves are met in leaves()'s order
+        e, ready = stack.pop()
+        if id(e) in dirty:
+            continue
+        if not e.args:
+            r = leaf(e)
+            if r is not None and r is not e:
+                if e.op in _LOOP_LEAVES:
+                    raise ValueError(f"replace_leaves(): {e!r} is a loop variable, which belongs to its loop and "
+                                     "is not replaced")
+                r = lift(r)
+                if r.type != e.type:
+                    raise TypeError(f"replace_leaves(): the replacement for {e._shown()} is a {_KIND[r.type]} "
+                                    f"({r._shown()}) where the leaf is a {_KIND[e.type]}: a leaf is replaced by a "
+                                    "value of its own type")
+                got[id(e)] = r
+            dirty[id(e)] = id(e) in got
+        elif not ready:
+            stack.append((e, True))
+            stack.extend((a, False) for a in reversed(e.args) if id(a) not in dirty)
+        else:
+            if e.op == Op.LoopResult:
+                top[id(e.args[0])] = max(top.get(id(e.args[0]), -1), e.index)
+            dirty[id(e)] = any(dirty[id(a)] for a in e.args)
+    if not got:
+        return tuple(roots)
+
+    # A node that reads no loop leaf has one result wherever it stands: a replacement is
+    # written in the roots' context, and an opened body below reads that context directly.
+    fixed: dict[int, Expr] = {}
+
+    def rebuild(nodes, ctx: dict[int, Expr]) -> list[Expr]:
+        """`nodes` rebuilt in a context: the roots' (`ctx` empty), or a loop body opened
+        as loop() traces it, `ctx` taking its bound leaves to their traced form."""
+        done: dict[int, Expr] = {}
+
+        def known(e):
+            return ctx[id(e)] if id(e) in ctx else (done if e.has_loop else fixed).get(id(e))
+
+        stack = [(r, False) for r in reversed(nodes)]
+        while stack:
+            e, ready = stack.pop()
+            if known(e) is not None:
+                continue
+            memo = done if e.has_loop else fixed
+            if not dirty[id(e)] and not (ctx and e.has_loop):
+                memo[id(e)] = e
+            elif not e.args:
+                memo[id(e)] = got[id(e)]
+            elif not ready:
+                stack.append((e, True))
+                stack.extend((a, False) for a in reversed(_reach(e)) if known(a) is None)
+            elif e.op == Op.Loop:
+                memo[id(e)] = loop_(e, [known(a) for a in _reach(e)])
+            else:
+                args = tuple(known(a) for a in e.args)
+                same = all(a is b for a, b in zip(args, e.args, strict=True))
+                memo[id(e)] = e if same else Expr(e.op, e.type, args, e.value, e.index, e.owner)
+        return [known(r) for r in nodes]
+
+    def loop_(e: Expr, inits: list[Expr]) -> Expr:
+        """Loop node `e` with its initial values rebuilt as `inits`; a body that reads a
+        replaced leaf is opened, rebuilt and closed again as loop() closes it."""
+        n = len(e.args) // 2
+        if not any(dirty[id(u)] for u in e.args[n:]):
+            same = all(a is b for a, b in zip(inits, e.args, strict=False))
+            return e if same else Expr(Op.Loop, Type.Tuple, tuple(inits) + e.args[n:], e.value, e.index)
+        # Its own states, then those loop() carried in: a suffix of states that no
+        # LoopResult reads, each a loop leaf passed through unchanged.
+        m = n
+        while m - 1 > top.get(id(e), n - 1):
+            init, update = e.args[m - 1], e.args[n + m - 1]
+            if not (init.op in _LOOP_LEAVES and update.op == Op.LoopState and update.owner is None
+                    and update.index == m - 1):
+                break
+            m -= 1
+        token = object()
+        k = Expr(Op.LoopIndex, Type.F64, owner=token)
+        states = [Expr(Op.LoopState, e.args[j].type, (), 0.0, j, token) for j in range(m)]
+        # A carried state reads its initial value; the bound leaves stay referenced while
+        # the map is keyed by their ids.
+        bound = [(Expr(Op.LoopIndex, Type.F64), k)] + [
+            (Expr(Op.LoopState, e.args[j].type, (), 0.0, j), states[j] if j < m else inits[j]) for j in range(n)]
+        updates = rebuild(e.args[n:n + m], {id(b): v for b, v in bound})
+        outer = [x for x in _free_leaves(updates) if x.owner is not token]
+        close = {id(k): bound[0][0]}
+        for j, st in enumerate(states):
+            close[id(st)] = bound[1 + j][0]
+        for i, x in enumerate(outer):
+            close[id(x)] = Expr(Op.LoopState, x.type, (), 0.0, m + i)
+        updates = _substitute(updates, close) + [close[id(x)] for x in outer]
+        return Expr(Op.Loop, Type.Tuple, tuple(inits[:m] + outer + updates), e.value, e.index)
+
+    return tuple(rebuild(roots, {}))
+
+
+def substitute(roots, params) -> tuple[Expr, ...]:
+    """`roots` (expressions or numbers) with domain parameter `i` replaced by `params[i]`
+    (an expression or a number), as a tuple in the roots' order: `replace_leaves()`
+    applied to the `Param` leaves, so all at once (`{0: param(1), 1: param(0)}` swaps),
+    found by identity, interned (a substituted tree is the tree built by hand; an
+    untouched root is itself), and into loop bodies, an enclosing loop's variable in a
+    replacement carried in as a state.
+
+    `params` is keyed by a parameter's index, an int (`param(i)` is keyed by `i`); an
+    expression as a key raises TypeError. A parameter is a number: a boolean value raises
+    TypeError. A parameter not in `params` stays, and an index no root reads is no error."""
+    by_index: dict[int, Expr] = {}
+    for i, v in params.items():
+        if isinstance(i, (bool, np.bool_)) or not isinstance(i, (int, np.integer)):
+            raise TypeError(f"substitute(): a parameter is keyed by its index, an int (param(i) by i), not "
+                            f"{i!r} ({type(i).__name__})")
+        v = lift(v)
+        if v.type != Type.F64:
+            raise TypeError(f"substitute(): param({i}) is a number; its value {v._shown()} is a boolean")
+        by_index[int(i)] = v
+    return replace_leaves(roots, lambda e: by_index.get(e.index) if e.op == Op.Param else None)
 
 
 def trace(fn: Callable, arity: int = 1) -> tuple[Expr, ...]:
