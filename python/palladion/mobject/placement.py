@@ -136,10 +136,32 @@ class Placement:
         kids, skip = self._geo_kids(skip)
         return own + [g for s in kids for g in s._all_groups(skip)]
 
+    def _refuse_point_reads(self) -> None:
+        """Raises the message of the first handle this read reaches that gives a box and
+        refuses to hand its points out (`_refuses_point_reads`): through the family and,
+        under a rigid owner, what it draws."""
+        from .membership import held
+
+        seen, stack = set(), [self]
+        while stack:
+            h = stack.pop()
+            if id(h) in seen:
+                continue
+            seen.add(id(h))
+            if h._base_box("points") is not None or h._base_box("anchor") is not None:
+                msg = h._refuses_point_reads()
+                if msg is not None:
+                    raise TypeError(msg)
+            stack.extend(h._geometry_children())
+            if h._owns_members():
+                stack.extend(held(h))
+
     def get_points_defining_boundary(self) -> np.ndarray:
+        self._refuse_point_reads()
         return _stack(self._boundary_groups())
 
     def get_all_points(self) -> np.ndarray:
+        self._refuse_point_reads()
         return _stack(self._all_groups())
 
     def get_num_points(self) -> int:
@@ -218,6 +240,7 @@ class Placement:
         return pack([self.get_critical_point(d) for d in ((-1, -1, -1), (0, 0, 0), (1, 1, 1))])
 
     def get_center_of_mass(self):
+        self._refuse_point_reads()
         groups = [g for g in self._all_groups() if len(g[0])]
         n = sum(len(a) for a, _ in groups)
         if all(all(e is None for e in off) for _, off in groups) and all(a.dtype != object for a, _ in groups):
@@ -232,6 +255,7 @@ class Placement:
         that share a translation are chosen among by their numbers; between groups
         moved by different expressions the choice is an expression (`where`)."""
         direction = _direction(direction)
+        self._refuse_point_reads()
         groups = [g for g in self._boundary_groups() if len(g[0])]
         if not groups:  # Manim's argmax over no points raises
             raise ValueError(f"{type(self).__name__}.get_boundary_point: attempt to get argmax of an empty sequence "
@@ -372,10 +396,12 @@ class Placement:
         return self.get_coord(2, direction)
 
     def get_start(self):
+        self._refuse_point_reads()
         self.throw_error_if_no_points()
         return _row(self._scene_groups(False), 0)
 
     def get_end(self):
+        self._refuse_point_reads()
         self.throw_error_if_no_points()
         return _row(self._scene_groups(False), -1)
 

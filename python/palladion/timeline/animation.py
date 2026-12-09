@@ -344,7 +344,13 @@ class Animation(Item):
         """`(handle, "front" | "back")` pairs this animation moves, at its end, to the top
         or the bottom of the paint order among nodes of its `z_index`: a clean-up's
         `scene.add` of a handle already on screen (Manim's `Scene.add` re-adds it on top),
-        which `introduces_at_end` does not place."""
+        which `introduces_at_end` does not place. Only a node of the scene's own is placed,
+        and only one on screen there or one this animation introduces at its end (the
+        introduction and the placement are then one, the one asked for); one off screen is
+        left alone. Named difference: Manim's `scene.add(part)`
+        draws a part again on top of everything, while here a node drawn inside an owner (a
+        part of an equation, an `InWorld` member, a laid-out item) keeps its owner's place
+        in the paint order."""
         return ()
 
     # -- change (AD7) ------------------------------------------------------------------

@@ -187,3 +187,40 @@ def test_replace_still_refuses_an_empty_owner_with_no_box() -> None:
 
     with pytest.raises(Warning, match="no points"):
         Square().replace(Owner(CoreGroup()))
+
+
+class Guarded(EmptyRegion):
+    """A region whose points are expressions: a read that hands its points out is refused."""
+
+    def _refuses_point_reads(self):
+        return "Guarded's points follow a tracker: read them with .live"
+
+
+@pytest.mark.parametrize("read", ["get_all_points", "get_points_defining_boundary", "get_boundary_point",
+                                  "get_center_of_mass"])
+def test_a_points_read_of_a_region_that_refuses_it_raises_its_message(read) -> None:
+    from palladion.mobject import InWorld
+
+    args = (RIGHT,) if read == "get_boundary_point" else ()
+    for m in (Guarded(), VGroup(Guarded(), Square()), InWorld(VGroup(Guarded()), key="w")):
+        with pytest.raises(TypeError, match=r"\.live"):
+            getattr(m, read)(*args)
+
+
+def test_box_reads_of_a_group_holding_it_still_take_the_box() -> None:
+    g = VGroup(Guarded(), Square(side_length=2))
+    assert g.width == pytest.approx(4.0) and np.allclose(g.get_center(), [1.0, 2.0, 0.0])
+    label = Square(side_length=0.5).next_to(g, RIGHT, buff=0.25)
+    assert label.get_center()[0] == pytest.approx(3.5)
+    assert np.allclose(g.get_corner(UR), HI)
+    assert Square(side_length=1).replace(Guarded(), stretch=True).width == pytest.approx(2.0)
+
+
+@pytest.mark.parametrize("read", ["get_start", "get_end"])
+def test_an_end_of_a_region_that_refuses_point_reads_raises_its_message(read) -> None:
+    class GuardedPath(Region):
+        def _refuses_point_reads(self):
+            return "GuardedPath's points follow a tracker: read them with .live"
+
+    with pytest.raises(TypeError, match=r"\.live"):
+        getattr(GuardedPath(), read)()

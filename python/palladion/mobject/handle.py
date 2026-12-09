@@ -384,6 +384,14 @@ class Mobject(Placement, StyleMixin):
         the turned box. `.live` reads the engine's box and does not consult it."""
         return None
 
+    def _refuses_point_reads(self) -> str | None:
+        """For a handle that gives a box (`_base_box`): the message a read that hands its
+        points out (`get_all_points`, `get_points_defining_boundary`, `get_boundary_point`,
+        `get_center_of_mass`, `get_start`, `get_end`) raises as a TypeError, on it or on a
+        group holding it, or None to hand out what the reads reduce (the box's corners).
+        Box reads (centre, width, `next_to`, corners, `replace`) take the box either way."""
+        return None
+
     def _placed_members(self) -> list:
         """What settlement places under this handle (`membership`), apart from the
         author's list (`submobjects`, indexing, `len`, iteration and `remove` name the
