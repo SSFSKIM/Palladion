@@ -165,11 +165,30 @@ class VMobject(VectorFamily, Mobject):
             self.z_index = z_index
         self.generate_points()
         if self._submobjects:
-            paint = {k: self._get_paint(k) for k in
-                     ("fill_color", "fill_opacity", "stroke_color", "stroke_width", "stroke_opacity")}
+            self._paint_members()
+
+    _PAINT = ("fill_color", "fill_opacity", "stroke_color", "stroke_width", "stroke_opacity")
+
+    def _paint_members(self) -> None:
+        """Manim's `init_colors`: the path's paint as it stands reaches the members it made.
+        A paint `generate_points` gave as an expression (`self.node.fill_color = (r, 0, 0)`)
+        is copied to the members' nodes as the node stores it, never evaluated (a colour of
+        the SDK holds numbers)."""
+        stored = {k: self.node.base(k) for k in self._PAINT}
+        if any(is_expr(fold(c)) for v in stored.values() for c in (v if isinstance(v, tuple) else (v,))):
+            from .handle import guard_family
+
             for s in self._submobjects:
-                s.set_fill(paint["fill_color"], paint["fill_opacity"])
-                s.set_stroke(paint["stroke_color"], paint["stroke_width"], paint["stroke_opacity"])
+                guard_family(s)
+                for m in s.get_family():
+                    if m._paints():
+                        for k, v in stored.items():
+                            setattr(m.node, k, v)
+            return
+        paint = {k: self._get_paint(k) for k in self._PAINT}
+        for s in self._submobjects:
+            s.set_fill(paint["fill_color"], paint["fill_opacity"])
+            s.set_stroke(paint["stroke_color"], paint["stroke_width"], paint["stroke_opacity"])
 
     def generate_points(self) -> None:
         """Builds the points of a shape class (Manim's hook); a plain path has none."""

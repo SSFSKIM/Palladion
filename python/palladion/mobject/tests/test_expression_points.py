@@ -682,3 +682,54 @@ def test_a_refused_append_writes_no_alias() -> None:
     with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
         d.append_vectorized_mobject(circle(R))
     assert d._alias == alias and d.is_closed() == closed
+
+
+# -- the merges' review (#101 over #84 and #93) -----------------------------------------------
+
+@pytest.mark.parametrize("view", ["live", "animate"])
+def test_a_point_replacement_on_a_view_is_refused_before_the_node_changes(view) -> None:
+    p = circle(1.0)
+    p.node.translation = (4.0, 7.0, 0.0)
+    before = tuple(p.node.translation), p.node.points
+    with pytest.raises((NotImplementedError, TypeError)):
+        getattr(p, view).set_anchors_and_handles([ORIGIN], [(R, 0, 0)], [RIGHT], [UP])
+    assert (tuple(p.node.translation), p.node.points) == before
+
+
+def test_next_to_with_an_expression_buff_moves_no_depth() -> None:
+    s = TL.Scene()
+    r = s.core.runtime_input("buff", 0.5, min=0, max=1)
+    p = VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, UP, ORIGIN])
+    p.next_to(ORIGIN, RIGHT, buff=r)
+    assert all(not is_expr(c) and c == 0 for c in p.get_all_points()[:, 2])
+    s.add(InWorld(p))
+    s.to_wire()  # a horizontal move on an in-world plane: no depth to refuse
+
+
+def test_the_off_plane_check_classifies_symbolic_depths_without_reading_them() -> None:
+    def scene():
+        s = TL.Scene()
+        return s, s.core.runtime_input("depth", 1.0, min=0, max=2)
+
+    s, r = scene()
+    p = VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, (0, 1, r), ORIGIN])
+    s.add(InWorld(p))
+    with pytest.raises(ValueError, match="depth varies with an expression.*InWorld of its own"):
+        s.to_wire()  # the plane's refusal with its rewrite, not a read of the runtime input
+    s, r = scene()
+    flat = VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, (0, 1, r), ORIGIN])
+    flat.node.scale = (1.0, 1.0, 0.0)  # the node flattens z: the points' depths draw nothing
+    s.add(InWorld(flat))
+    s.to_wire()
+
+
+def test_a_shape_that_paints_its_path_with_an_expression_passes_it_to_its_members() -> None:
+    class Glowing(VMobject):
+        expression_points = True
+
+        def generate_points(self) -> None:
+            self.add(VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, UP]))
+            self.node.fill_color = (R, 0.0, 0.0)
+
+    g = Glowing()
+    assert g[0].node.base("fill_color")[0] is R  # copied as stored, never evaluated

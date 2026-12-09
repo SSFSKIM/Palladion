@@ -603,6 +603,31 @@ class _View:
                                   f"{self._real!r}: a change of the points is a warp (C3 AD8): write it with V5's "
                                   "warp animations")
 
+    # A path's points and the translation beside them are written only by an edit of the
+    # points, refused on a view before the shared node is touched (the path's setters
+    # clear the node's transform before they lower the points).
+    def _refuse_points(self, *_args) -> None:
+        self._view()
+
+    @property
+    def _points(self):
+        return self._view()
+
+    @_points.setter
+    def _points(self, value) -> None:
+        self._refuse_points()
+
+    @property
+    def _T(self):
+        return self._view()
+
+    @_T.setter
+    def _T(self, value) -> None:
+        self._refuse_points()
+
+    def _clear_transform(self) -> None:
+        self._refuse_points()
+
     def _box(self, which: str) -> tuple[list, list]:
         """The box (`"anchor"` or `"points"`) of this carrier's node and descendants as the
         chain has it so far: captured at the start, then the recorded edits."""
@@ -879,7 +904,15 @@ class _View:
             blend = tuple(add(c, alpha * add(t, -c)) for c, t in zip(cur, target, strict=True))
             self._paint["fill_color"] = self._paint["stroke_color"] = blend
         elif self._has_own_points() and self._material():  # a surface: the blend of its material's colour
-            clear = self._paint.get("fill_opacity") == 0  # as `get_color`: the stroke's colour where the fill is clear
+            # as `get_color`: the stroke's colour where the fill is clear, by the chain's fill opacity, else the
+            # handle's base one (its value at the chain's start), which must be a number to choose by
+            opacity = fold(self._paint["fill_opacity"] if "fill_opacity" in self._paint
+                           else self._real.node.base(MATERIAL_PAINT["fill_opacity"]))
+            if is_expr(opacity):
+                raise NotImplementedError(f"`.animate.fade_to` on {self._real!r} blends from its fill's colour or, "
+                                          "where the fill is clear, its stroke's, and its fill opacity varies with an "
+                                          "expression: set the fill opacity outright in the chain first")
+            clear = opacity == 0
             cur = self._style.get("stroke_color", self._paint.get("stroke_color")) if clear else self._paint.get(
                 "fill_color")  # a surface's stroke (width 0) is kept in the style
             if cur is None:
@@ -1003,7 +1036,7 @@ class _LiveView(_View):
         raise TypeError(f"{_caller_name()} edits {self._real!r}.live, which is a read of the engine's state: edit "
                         f"{self._real!r} itself (before the timeline), or write its `.animate` form on the timeline")
 
-    _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _refuse
+    _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _refuse_points = _refuse
 
     def _set_paint(self, name: str, value) -> None:
         self._refuse()
