@@ -44,6 +44,10 @@ While the scene is handed over, typeset handles measure themselves through the d
 provider of its own. A script that reads or places a `MathTex` or `Text` before it calls
 `palladion.run` needs a provider before then.
 
+A script that raises a diagnostic at module level, before it reaches `palladion.run`, ends the
+same way, through the exit hook `import palladion` installs (`exit_on_diagnostic`): the
+manifest first, for every scene the script made, then the diagnostic at its `file:line`.
+
 Exit status: 0 done; 1 the build or a job reported an error, or the script raised a diagnostic
 while the scene was handed over (report.json's `diagnostic`); 2 a usage error (a `--blob-root`
 that rebinds speech among them), or a project the run cannot decide (`PROJECT_NOT_FOUND`,
@@ -63,6 +67,7 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NoReturn
 
 import flatbuffers
 
@@ -76,7 +81,8 @@ from .measure import DaemonMeasure
 SCHEMA = Path(__file__).resolve().parents[3] / "cpp" / "daemon" / "jobs" / "schema" / "jobs.fbs"
 EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_DAEMON, EXIT_UNBOUND = 0, 1, 2, 3, 4
 
-__all__ = ["run", "Runner", "main_flags", "EXIT_OK", "EXIT_ERROR", "EXIT_USAGE", "EXIT_DAEMON", "EXIT_UNBOUND"]
+__all__ = ["run", "Runner", "main_flags", "exit_on_diagnostic", "EXIT_OK", "EXIT_ERROR", "EXIT_USAGE", "EXIT_DAEMON",
+           "EXIT_UNBOUND"]
 
 
 def _schema_id() -> str:
@@ -114,6 +120,15 @@ def main_flags(argv: list[str] | None = None) -> argparse.Namespace:
     except ValueError as e:
         p.error(str(e))  # the usage status, before anything is written
     return flags
+
+
+def _invocation(argv: list[str] | None, script) -> tuple[argparse.Namespace, Path, Path]:
+    """The flags, the script and the output directory of this process's run: `run`'s, and the
+    exit hook's for a script that never reached it."""
+    flags = main_flags(argv)
+    script_path = Path(script or sys.argv[0] or "scene.py").resolve()
+    out = Path(flags.out).resolve() if flags.out else script_path.with_name(f"{script_path.stem}.out")
+    return flags, script_path, out
 
 
 # The native CLI's bound on a dimension (cpp/daemon/cli `positive`), inside the uint32 that
@@ -426,6 +441,93 @@ def _requests(runner: Runner, scene, script: Path, out: Path, blob_root: str | N
     return False
 
 
+def _other_store(flags: argparse.Namespace, scene) -> str | None:
+    """`--blob-root` when it names a store other than the one the scene's narrations were bound
+    against at construction, for `_requests` to check; else None."""
+    store = getattr(scene, "_blob_store", None)
+    if flags.blob_root is None or not getattr(scene, "narrations", ()):
+        return None
+    if store is not None and Path(flags.blob_root).resolve() == Path(store.root).resolve():
+        return None
+    return flags.blob_root
+
+
+def _report_diagnostic(runner: Runner, e: DiagnosticError) -> None:
+    print(f"palladion: {e}", file=sys.stderr)
+    runner.report["diagnostic"] = {"code": e.code, "message": str(e), "file": e.file, "line": e.line}
+
+
+def _finish(runner: Runner, status: int) -> None:
+    runner.report["status"] = status
+    runner.write_report()
+    print(f"palladion: {'done' if status == EXIT_OK else 'failed'}: {runner.out}", file=sys.stderr)
+
+
+class _Joined:
+    """The scenes a script made, as one scene for the request manifest: every speech request
+    any of them declared, in order, each once. `run` lists the one scene it is handed; at a
+    raise before it, which scene that would be is unknown, and a manifest without the request
+    whose length was read would leave the script raising there after every materialization."""
+
+    def __init__(self, scenes: list, own: Path):
+        self.narrations, self.speech_requests = [], []
+        for s in scenes:
+            for n, r in zip(getattr(s, "narrations", ()), getattr(s, "speech_requests", ())):
+                if r not in self.speech_requests:
+                    self.narrations.append(n)
+                    self.speech_requests.append(r)
+        self.unbound = [n.asset_id for n in self.narrations if not n.bound]
+        # The store the narrations were bound against (read unforced, as `run` reads it).
+        self._blob_store = next((s._blob_store for s in scenes if getattr(s, "narrations", ())), None)
+        # The lock directory the narrations were read from: one other than the script's own,
+        # where any scene named one, so that write_requests refuses it as run would.
+        reads = [Path(s.lock_dir) for s in scenes if getattr(s, "narrations", ()) and s.lock_dir is not None]
+        self.lock_dir = next((d for d in reads if os.path.realpath(d) != os.path.realpath(own)),
+                             reads[0] if reads else None)
+
+
+in_control = False  # whether `run` has started in this process: the exit hook stands aside
+
+
+def exit_on_diagnostic(error: DiagnosticError, scenes: list) -> NoReturn:
+    """Ends a scene script that raised `error` at module level, before it called `run`, as
+    `run` ends a build with that diagnostic (called by the exit hook `import palladion`
+    installs, which decides that it applies). `<out>` is run's, from the same command line;
+    `requests.json` is written first, for the scenes made so far (`_Joined`); then the
+    diagnostic and `report.json`. The status is the unbound one for a speech length read
+    before its speech was materialized, else the error one; a manifest the project cannot
+    have, or a `--blob-root` that would bind the speech differently, is run's usage status.
+    Does not return."""
+    try:
+        flags, script_path, out = _invocation(None, None)
+    except SystemExit as e:  # a usage error, reported: run stops there too, before writing anything
+        print(f"palladion: {error}", file=sys.stderr)
+        _exit(e.code)
+    runner = Runner(out=out, stem=script_path.stem, project=_project_root(script_path.parent))
+    runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(_size(flags.size))})
+    status = EXIT_UNBOUND if error.code == "UNMATERIALIZED_SPEECH_DURATION" else EXIT_ERROR
+    out.mkdir(parents=True, exist_ok=True)
+    joined = _Joined(scenes, script_path.with_name(script_path.stem + ".lock"))
+    try:
+        _requests(runner, joined, script_path, out, _other_store(flags, joined))
+    except _Stop as e:  # a --blob-root that would bind the speech differently: run's usage status
+        status = e.status
+    except _materializer_error() as e:
+        print(f"palladion: {e}", file=sys.stderr)
+        runner.report["requests_error"] = str(e)
+        status = EXIT_USAGE
+    _report_diagnostic(runner, error)
+    _finish(runner, status)
+    _exit(status)
+
+
+def _exit(status: int) -> NoReturn:
+    """Ends the process from inside `sys.excepthook`. CPython handles a SystemExit the hook
+    raises as one the script raised: the interpreter's own shutdown, waiting for non-daemon
+    threads, then the exit handlers and the flushes, with `status`."""
+    raise SystemExit(status)
+
+
 def _measure_failed(runner: Runner, e: Exception) -> int:
     """The status of a typeset node's measurement refused at the hand-over: C3 wraps the
     provider's error in one that names the node's line and source (kept as the message), and
@@ -448,10 +550,10 @@ def _measure_failed(runner: Runner, e: Exception) -> int:
 def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | None = None) -> int:
     """Builds `scene` through the daemon and makes the artifacts the command line asks for;
     exits the process with the run's status (returns it when `argv` is given, for tests)."""
-    flags = main_flags(argv)
-    script_path = Path(script or sys.argv[0] or "scene.py").resolve()
+    global in_control
+    in_control = True
+    flags, script_path, out = _invocation(argv, script)
     stem = script_path.stem
-    out = Path(flags.out).resolve() if flags.out else script_path.with_name(f"{stem}.out")
     want_lint = flags.lint or flags.all
     want_dump = flags.dump or flags.all
     want_sheet = flags.sheet or flags.all
@@ -464,8 +566,6 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     # the scene's store may not bind a narration differently from it (`_rebound`).
     store = getattr(scene, "_blob_store", None)
     blob_root = flags.blob_root if flags.blob_root is not None else (store.root if store is not None else None)
-    other_store = (flags.blob_root is not None and bool(getattr(scene, "narrations", ()))
-              and (store is None or Path(flags.blob_root).resolve() != Path(store.root).resolve()))
     runner = Runner(out=out, stem=stem, project=_project_root(script_path.parent), blob_root=blob_root,
                     needs_blobs=bool(core.blobs))
     runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size)})
@@ -475,7 +575,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     provide = current_measure_provider() is None  # a provider the script set stays in place
     try:
         out.mkdir(parents=True, exist_ok=True)
-        if not _requests(runner, scene, script_path, out, flags.blob_root if other_store else None):
+        if not _requests(runner, scene, script_path, out, _other_store(flags, scene)):
             raise _Stop(EXIT_UNBOUND)
         if provide:
             set_measure_provider(DaemonMeasure(runner.connect))
@@ -503,8 +603,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         runner.report["requests_error"] = str(e)
         status = EXIT_USAGE
     except DiagnosticError as e:  # raised in the script's own terms while the scene was handed over
-        print(f"palladion: {e}", file=sys.stderr)
-        runner.report["diagnostic"] = {"code": e.code, "message": str(e), "file": e.file, "line": e.line}
+        _report_diagnostic(runner, e)
         status = EXIT_ERROR
     except JobFailed as e:  # the daemon answered: the job's error, not an unreachable daemon
         print(f"palladion: {e}", file=sys.stderr)
@@ -522,9 +621,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             set_measure_provider(None)
         if runner.client is not None:
             runner.client.close()
-    runner.report["status"] = status
-    runner.write_report()
-    print(f"palladion: {'done' if status == EXIT_OK else 'failed'}: {out}", file=sys.stderr)
+    _finish(runner, status)
     if argv is not None:
         return status
     sys.exit(status)
