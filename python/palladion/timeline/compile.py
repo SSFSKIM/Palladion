@@ -61,8 +61,10 @@ class Clock:
     `Compiler.clock`): `interval`, whose linear progress p runs from 0 to 1, and the
     animation's window there, `start` to `end`, exact fractions of that progress. An
     animation on a clock of its own has the window (0, 1). `frames` is the whole number
-    of frames the interval spans at the scene's rate (a lagged group's clock always is),
-    None where its length is not whole frames or is solved at build. A lagged group's member runs on
+    of frames the interval spans at the scene's rate, None where its authored length is not
+    whole frames (the core then places the beat on the nearer frame at build) or is solved
+    at build; a lagged group's clock counts as whole only where the group's run time is
+    whole frames. A lagged group's member runs on
     the group's clock, as `AnimationGroup.begin` begins every member at the group's start:
     what it captures is captured there, and its progress is Manim's member alpha.
     `Compiler.warp` and `Compiler.tween` take one as `during` (a morph's progress clip is
@@ -71,7 +73,7 @@ class Clock:
     interval: T.Interval
     start: Fraction = Fraction(0)
     end: Fraction = Fraction(1)
-    frames: int | None = None  # the whole frames `interval` spans at the scene's rate; None where it is not whole
+    frames: int | None = None  # the whole frames the authored length spans at the scene's rate; None where it is not whole
 
     def progress(self, p):
         """The animation's linear progress at the clock's progress `p` (an expression or a
@@ -462,6 +464,7 @@ class Compiler(PresenceMixin):
         M = Fraction(g.max_end_time)
         R = Fraction(g.run_time)
         N = (2 * T.to_flicks(R) + f) // (2 * f)  # the group's clock: its run time in whole frames
+        whole = N if T.to_flicks(R) == N * f else None  # `Clock.frames`: N only where R is whole frames
 
         def frame_at(x) -> int:  # a time of the group's own, as a frame of its clock
             return min(N, (2 * T.to_flicks(Fraction(x) / M * R) + f) // (2 * f)) if M else 0
@@ -484,8 +487,8 @@ class Compiler(PresenceMixin):
             self.item_of[id(ivm)] = a
             self.member_clips.append((a, ivm))
             self.member_span[id(a)] = (b0, b1, N)
-            self.member_clock[id(a)] = (Clock(iv, Fraction(start) / M, Fraction(end) / M, N) if M
-                                        else Clock(iv, Fraction(0), Fraction(0), N))
+            self.member_clock[id(a)] = (Clock(iv, Fraction(start) / M, Fraction(end) / M, whole) if M
+                                        else Clock(iv, Fraction(0), Fraction(0), whole))
             self.member_group[id(a)] = g
             branches.append(self.core.seq(wait, ivm, label="lagged member", site=a.site))
         return self.core.par(*branches, label=g.key or type(g).__name__, site=g.site)
