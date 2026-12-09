@@ -114,7 +114,7 @@ def test_a_failing_machine_is_said_once_and_never_fails_the_run(tmp_path):
             raise OSError("ssh vanished")
         return SimpleNamespace(returncode=255, stdout="", stderr="ssh: connect: Connection timed out\n")
     h.ssh_run = ssh_run
-    h.noted(SimpleNamespace(returncode=255, stdout="", stderr="ssh: connect: Connection timed out\n"))
+    h.noted(SimpleNamespace(returncode=0, stdout="hold-written\n", stderr=""))
     h.start()
     try:
         until(lambda: len(sent) >= 4)
@@ -142,6 +142,13 @@ def test_the_runs_end_kills_a_renewal_and_waits_briefly_for_the_removal(tmp_path
     h.remove()
     assert time.time() - t0 < 3 and renewal.wait(timeout=5) is not None
     assert len(said) == 1 and "not removed on m" in said[0] and "lapses within 25 min" in said[0]
+
+
+def test_one_machine_has_one_hold_dir(checkout):
+    write(checkout, "ci/hosts.toml", '[host.a]\ndescription = "x"\nssh = "m"\nhold_dir = "~/h1"\n'
+          '[host.b]\ndescription = "y"\nssh = "m"\nhold_dir = "~/h2"\n')
+    with pytest.raises(gate.GateError, match="one machine with two hold_dir"):
+        gate.load_config(checkout)
 
 
 @pytest.mark.parametrize("bad", ["/abs/dir", "~/a b", "~/$(x)", 3, "~/../other", "~/a/../../b", "~/locks/", "~//x"])
@@ -182,8 +189,8 @@ FENCED = ("palladion-l4 is pausing: nothing used it for 20 minutes. Run your com
 class Contact:
     """A first contact's ssh calls as the machine answers them, on a fake clock."""
 
-    def __init__(self, answers):
-        self.answers, self.now, self.said, self.calls = list(answers), 0.0, [], 0
+    def __init__(self, answers, on_demand=True):
+        self.answers, self.now, self.said, self.calls, self.on_demand = list(answers), 0.0, [], 0, on_demand
 
     def run(self):
         self.calls += 1
@@ -192,7 +199,7 @@ class Contact:
         return SimpleNamespace(returncode=rc, stdout="ok\n" if rc == 0 else "", stderr=err)
 
     def __call__(self):
-        return gate.first_contact("palladion-l4", "true", self.said.append, run=self.run,
+        return gate.first_contact("palladion-l4", "true", self.said.append, on_demand=self.on_demand, run=self.run,
                                   sleep=lambda s: setattr(self, "now", self.now + s), clock=lambda: self.now)
 
 
@@ -206,7 +213,25 @@ def test_first_contact_with_a_paused_machine_waits_out_the_resume():
 def test_first_contact_with_a_pausing_machine_is_tried_again_into_the_resume():
     c = Contact([(1, 255, FENCED), (1, 255, FENCED), (75, 0, "")])
     assert c().returncode == 0 and c.calls == 3
-    assert len(c.said) == 2 and "Connection closed" in c.said[0] and "attempt 2 of 6 in 60 s" in c.said[0]
+    assert len(c.said) == 2 and "Connection closed" in c.said[0] and "attempt 2 in 60 s" in c.said[0]
+
+
+def test_first_contact_outlasts_the_fence_of_an_accepted_pause_still_online():
+    """The agent keeps its fence 600 s after a pause the provider accepted, plus a tick."""
+    c = Contact([(1, 255, FENCED)] * 11 + [(70, 0, "")])
+    assert c().returncode == 0 and c.calls == 12
+
+
+@pytest.mark.parametrize("err", ["Host key verification failed.\n", "user@palladion-l4: Permission denied (publickey).\n",
+                                 "ensure-up: palladion-l4: no capacity in the region\n"])
+def test_first_contact_takes_a_definite_refusal_at_once(err):
+    c = Contact([(2, 255, err)])
+    assert c().returncode == 255 and c.calls == 1 and c.said == []
+
+
+def test_first_contact_with_a_machine_that_never_pauses_is_one_attempt():
+    c = Contact([(1, 255, FENCED)], on_demand=False)
+    assert c().returncode == 255 and c.calls == 1
 
 
 def test_first_contact_with_a_resume_the_hook_gives_up_on_fails_with_its_reason():
@@ -216,14 +241,29 @@ def test_first_contact_with_a_resume_the_hook_gives_up_on_fails_with_its_reason(
     assert r.returncode == 255 and c.calls == 1 and "no capacity" in r.stderr
 
 
-def test_first_contact_stops_after_its_attempts():
-    c = Contact([(1, 255, FENCED)] * gate.CONTACT_ATTEMPTS)
-    assert c().returncode == 255 and c.calls == gate.CONTACT_ATTEMPTS and len(c.said) == gate.CONTACT_ATTEMPTS - 1
-    bound = gate.CONTACT_TIMEOUT + (gate.CONTACT_ATTEMPTS - 1) * (gate.CONTACT_FAST_S + gate.CONTACT_GAP_S)
-    assert bound == 2460
+def test_first_contact_stops_trying_after_its_window():
+    c = Contact([(1, 255, FENCED)] * 40)
+    assert c().returncode == 255 and gate.CONTACT_RETRY_S <= c.now < gate.CONTACT_RETRY_S + 62 and c.calls < 40
+    bound = gate.CONTACT_RETRY_S + gate.CONTACT_FAST_S + gate.CONTACT_GAP_S + gate.CONTACT_TIMEOUT
+    assert bound == 2640
 
 
 def test_first_contact_with_a_resuming_machine_waits_for_its_admission():
     """Another caller is resuming it: this one waits on the hook's shared lock, then is admitted."""
     c = Contact([(40, 0, "")])
     assert c().returncode == 0 and c.calls == 1 and c.said == []
+
+
+def test_a_stopped_run_makes_no_new_contact_attempt(monkeypatch):
+    calls = []
+    def run():
+        calls.append(1)
+        gate.stop_in_flight()  # the run is stopped while this attempt is refused
+        return SimpleNamespace(returncode=255, stdout="", stderr=FENCED)
+    monkeypatch.setattr(gate, "CONTACT_GAP_S", 5)
+    try:
+        t0 = time.time()
+        r = gate.first_contact("palladion-l4", "true", lambda s: None, on_demand=True, run=run)
+        assert r.returncode == 255 and calls == [1] and time.time() - t0 < 2
+    finally:
+        gate.STOPPING.clear()
