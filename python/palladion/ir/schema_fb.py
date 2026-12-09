@@ -2107,7 +2107,9 @@ class LayoutItem(object):
     # Whether the item takes part in the layout. An item out of the flow has no slot:
     # it gets no LayoutBox at such a pose, so its last box stays in force (its first,
     # if none came before). Independent of Visible: a hidden item in the flow keeps
-    # its slot (C3 AD5).
+    # its slot (C3 AD5). A container that was never in its parent's flow has no box:
+    # it is placed by its authored transform alone, and its own items are laid out
+    # in it as in a root container.
     # LayoutItem
     def InFlow(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
@@ -2667,19 +2669,23 @@ class GridContainer(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
         return o == 0
 
+    # CSS align-items and justify-items. The default, Stretch, is CSS's `normal`: an
+    # item with no stated size on an axis (a nested container, a text a width
+    # reaches) fills its area there, and an item with a stated size keeps it and sits
+    # at the area's start. Start places every item at the start at its own size.
     # GridContainer
     def Align(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
-        return 0
+        return 3
 
     # GridContainer
     def JustifyItems(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
-        return 0
+        return 3
 
 def GridContainerStart(builder):
     builder.StartObject(17)
@@ -2739,10 +2745,10 @@ def GridContainerStartAreasVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
 def GridContainerAddAlign(builder, align):
-    builder.PrependUint8Slot(15, align, 0)
+    builder.PrependUint8Slot(15, align, 3)
 
 def GridContainerAddJustifyItems(builder, justifyItems):
-    builder.PrependUint8Slot(16, justifyItems, 0)
+    builder.PrependUint8Slot(16, justifyItems, 3)
 
 def GridContainerEnd(builder):
     return builder.EndObject()
@@ -5728,13 +5734,25 @@ def TypesetResultEnd(builder):
 # a base translation offsets the node from its slot. The dump and lint take drawn
 # bounds from the evaluated scene.
 #
+# Where the layout gives an item another size than its extent's (the item states
+# `width` or `height`, or grows or shrinks), `min` and `max` are the border box
+# the layout gave it. The extent sits at that box's top-left corner, as
+# CSS places the content of a start-aligned block, and overflows a box smaller than
+# it to the right and down. A nested container's box is its own border box.
+#
 # A Text or Equation whose measured linear part acts in the container's plane as a
 # positive uniform scale within the typesetting interface's range (2^-16 to 2^16) is
 # laid out at that scale with its first baseline. Under any other linear part (a turn,
 # a stretch or a mirror in that plane, a scale out of that range) it is placed by the
 # box of its transformed extent and has no baseline of its own. `baseline` is the first
 # baseline of a text laid out at its scale, and min.y, the bottom edge, for every other
-# box.
+# leaf box. For a nested container it is the first baseline of the container's final
+# layout by CSS's rule: that of the item of its first line or row that aligns on
+# baselines, else of its first item in the flow's order, an item without a baseline
+# giving the bottom edge of its own box; a nested container with no item in the flow
+# reports min.y. Every baseline is in the coordinates of `min` and `max`. A box is
+# written where it differs from the node's previous one, also where only `baseline`
+# differs.
 #
 # The box in force at a time is the node's box with the greatest `frame` at or
 # before the time's frame; before its first key pose the first applies, so

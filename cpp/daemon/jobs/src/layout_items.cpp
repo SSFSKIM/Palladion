@@ -96,7 +96,7 @@ struct Items::Bounds {
   // measured from its top-left corner. An empty extent is a point at the origin.
   Extent extent() const {
     Extent e;
-    if (x0 <= x1) e = {x1 - x0, y1 - y0, -x0, y1, false};
+    if (x0 <= x1) e.w = x1 - x0, e.h = y1 - y0, e.ox = -x0, e.oy = y1;
     return e;
   }
 };
@@ -255,6 +255,7 @@ std::optional<Extent> Items::measure(std::uint32_t node, ir::Diagnostics& d) {
   const Affine m = transform(node, false, d);  // the measured linear part
   if (refused_) return std::nullopt;
   if (const S::TypesetResult* t = typeset_[node]) {
+    const bool text = n.kind_type() == S::NodeKind::Text;
     if (const std::optional<double> s = uniform_scale(m); s && *s >= kMinScale && *s <= kMaxScale) {
       // Set at its own scale: its typeset box, scaled, with its baseline.
       Extent e;
@@ -262,12 +263,15 @@ std::optional<Extent> Items::measure(std::uint32_t node, ir::Diagnostics& d) {
       e.h = (t->height() + t->depth()) * *s;
       e.oy = t->height() * *s;
       e.baseline = true;
+      e.text = text;
       return e;
     }
     Bounds b;  // a sized box: the box of its transformed extent, with no baseline
     for (const double x : {0.0, t->width()})
       for (const double y : {-t->depth(), t->height()}) b.add(m, x, y);
-    return b.extent();
+    Extent e = b.extent();
+    e.text = text;
+    return e;
   }
   if (const S::PathData* data = path_data(n)) {
     Bounds b;

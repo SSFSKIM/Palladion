@@ -18,10 +18,12 @@ namespace palladion::daemon::jobs::layout {
 /// An item's box in frame units (the request's em), and where its local origin sits from the
 /// box's top-left corner (x right, y down). `baseline`: a typeset item's first baseline lies
 /// `oy` below the top (the origin is the left end of its baseline); a box without one aligns
-/// on baselines by its bottom edge.
+/// on baselines by its bottom edge (a typeset item has one exactly when it is set at its own
+/// positive uniform scale). `text`: the item is a Text (an Equation never wraps).
 struct Extent {
   double w = 0, h = 0, ox = 0, oy = 0;
   bool baseline = false;
+  bool text = false;
 };
 
 /// LAYOUT_UNSUPPORTED naming node `i` by its type name, index, id and provenance.

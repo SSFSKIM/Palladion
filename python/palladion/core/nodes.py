@@ -696,7 +696,7 @@ class Grid(_Container):
     `height` and `padding` are frame units (None: absent); `column_tracks` and
     `row_tracks` are GridTracks (None: `columns`, `rows` tracks of auto); `areas` one
     string per row, CSS's grid-template-areas; `align` and `justify_items` as Flex's
-    align (None: start)."""
+    align (None: the schema's default, stretch, which is CSS's `normal`)."""
 
     KIND = fb.NodeKind.GridContainer
     TABLE = "GridContainer"
@@ -711,7 +711,7 @@ class Grid(_Container):
                                                   column_tracks=column_tracks, row_tracks=row_tracks, areas=areas,
                                                   **aligned), self)
         super().__init__(*children, **kw)
-        self.align = self.justify_items = None  # unwritten: the schema's default, start
+        self.align = self.justify_items = None  # unwritten: the schema's default, stretch (CSS's `normal`)
         for name, v in members.items():
             setattr(self, name, v)
 

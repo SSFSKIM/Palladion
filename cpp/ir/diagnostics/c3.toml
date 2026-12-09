@@ -59,3 +59,8 @@ fix = "Give the text an authored width, so it wraps where its glyphs were declar
 severity = "error"
 summary = "A morph's source or target cannot be its endpoint: it is itself a morph, which has no points of its own to align (its geometry is what the build bakes from two other shapes), or it is drawn in a plane the morph is not drawn in (one on the screen and one on an in-world card, or cards that do not lie in one plane)."
 fix = "Name a shape with points of its own (the shape the other morph ends at, or the one it starts from), and put the morph and its endpoints on the screen together or on cards in one plane."
+
+[LAYOUT_AREAS_INVALID]
+severity = "error"
+summary = "A grid's areas are not CSS grid-template-areas (names and '.' separated by spaces, every row as long, every name one rectangle), or an item names an area its grid does not have."
+fix = "Write each row of areas as names and '.' cells, every row naming every column and every name covering one rectangle, and give an item's area as one of those names (or place it by column and row); the message names the node."
