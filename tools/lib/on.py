@@ -75,8 +75,9 @@ LIVE_ENV = "PALLADION_GATE_LIVE_RUN"  # set by a gate run for its own syncs
 # user whose working directory is DIR or inside it (DIR resolved: pwd -P). Linux reads
 # /proc, macOS lsof; it ends with `scan-ok` only when the scan completed (else
 # `scan-failed`), so a caller that deletes reads only a completed scan as idle.
-# - name: the executable's file (palladiond re-executes itself through /proc/self/exe, so
-#   its command name on Linux is "exe");
+# - name: on Linux the command line's first word (palladiond re-executes itself through
+#   /proc/self/exe, so its command name is "exe", and a rebuilt binary's file is gone or
+#   renamed, as NFS's .nfsXXXX); on macOS lsof's command name;
 # - run id: the process's PALLADION_GATE_RUN_ID (Linux only: macOS shows no environment);
 # - run tag: the <tag> of a `--socket /tmp/pld-run-<tag>/...` argument, which a daemon a
 #   gate job started carries (tools/lib/gate.py runtime_dir), on either system.
@@ -85,7 +86,8 @@ procs_under() { local root=$1 p c n r t;
   if [ -d /proc/self ]; then
     for p in /proc/[0-9]*; do c=$(readlink "$p/cwd" 2>/dev/null) || continue;
       case "$c/" in "$root"/*)
-        n=$(readlink "$p/exe" 2>/dev/null); n=${n%% (deleted)}; n=${n##*/};
+        n=$(tr '\0' '\n' < "$p/cmdline" 2>/dev/null | head -n 1); n=${n##*/};
+        [ -n "$n" ] || { n=$(readlink "$p/exe" 2>/dev/null); n=${n%% (deleted)}; n=${n##*/}; };
         [ -n "$n" ] || n=$(cat "$p/comm" 2>/dev/null);
         r=$(tr '\0' '\n' < "$p/environ" 2>/dev/null | sed -n 's/^PALLADION_GATE_RUN_ID=//p' | head -n 1);
         t=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null | grep -o -- '--socket /tmp/pld-run-[0-9a-f]\{12\}/' | head -n 1);
