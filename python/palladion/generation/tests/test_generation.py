@@ -230,7 +230,7 @@ def test_an_unbound_asset_carries_its_plate_and_the_final_declared_size(scene, s
         assert h.plate == plate(h.request, store) and store.has(h.plate.blob)
         assert h.size == plate({**h.request, "tier": "final"}, store).size  # the final's, at either tier
     assert img.size == (1536, 864) and vid.size == (1920, 1080) and final.size == (1920, 1080)
-    assert vid.plate.size == (854, 480)  # the draft plate is the draft's; layout reads .size
+    assert vid.plate.size == (1920, 1080)  # a plate's size is the final rendition's too (C6's plates.declared_size)
     assert vid.plate.duration_flicks == 5 * FLICKS
     scene.to_wire()  # an unbound image or video does not stop the build
     assert scene.unbound == []
