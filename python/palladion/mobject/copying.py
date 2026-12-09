@@ -159,6 +159,8 @@ def _handles(handle) -> list:
     i = 0
     while i < len(out):
         for c in out[i]._copy_companions():
+            if id(c) in seen:  # reached already, with its family (a typeset every glyph names)
+                continue
             new = [h for h in reachable([c]) if id(h) not in seen]
             seen.update(id(h) for h in new)
             out.extend(new)

@@ -456,7 +456,9 @@ def test_a_copy_places_the_companions_it_copies_through_its_attributes(how, monk
     """A glyph or selection reaches its typeset through an attribute (`_equation`), not
     its family, so a copy of it copies the typeset too: `_copy_companions` names it, and
     the copy bakes the owners above it (here an InWorld two units over) as it bakes the
-    family's, so the copy sits where the original is drawn."""
+    family's, so the copy sits where the original is drawn. The overrides on the glyph
+    and selection classes are V6's (its glyph classes, with M6); the monkeypatch here
+    stands in for them."""
     from palladion.mobject.typeset import using_measure_provider
     from palladion.tex import MathTex
     from palladion.tex.parts import TexGlyph, TexSelection
@@ -480,3 +482,25 @@ def test_a_copy_places_the_companions_it_copies_through_its_attributes(how, monk
 
 def test_a_handle_copies_no_companions_by_default() -> None:
     assert tri()._copy_companions() == [] and InWorld(tri())._copy_companions() == []
+
+
+def test_a_companion_shared_by_the_family_is_walked_once(monkeypatch) -> None:
+    """Every glyph of an equation names the equation: its family is walked once, not once
+    per glyph (counted in handles visited)."""
+    from palladion.mobject import copying, membership
+    from palladion.mobject.typeset import using_measure_provider
+    from palladion.tex import MathTex
+    from palladion.tex.parts import TexGlyph, TexSelection
+    from palladion.tex.tests.conftest import FakeStructures
+
+    for cls in (TexGlyph, TexSelection):
+        monkeypatch.setattr(cls, "_copy_companions", lambda self: [self._equation], raising=False)
+    with using_measure_provider(FakeStructures()):
+        eq = MathTex("a" * 50, "b" * 50)
+        glyphs = eq.declare_glyphs()
+        visited = []
+        real = membership.reachable
+        monkeypatch.setattr(membership, "reachable", lambda hs: visited.append(len(out := real(hs))) or out)
+        got = copying._handles(eq[0])
+        assert len(glyphs) == 100 and {id(h) for h in got} == {id(h) for h in real([eq])}
+        assert sum(visited) <= 2 * len(got), (sum(visited), len(got))
