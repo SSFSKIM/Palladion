@@ -670,6 +670,8 @@ class Compiler(PresenceMixin):
         of the value at the start (AD7), at the author's line of the animation; released
         where it suspends a followed property."""
         node = c.node
+        if _draws_nothing(node):
+            return
         self._touch(node)
         release = self.released(node, c.prop, interval)
         if release is None:
@@ -702,6 +704,8 @@ class Compiler(PresenceMixin):
 
     def tween(self, node: Node, prop: str, **kw):
         """A tween on `node` for the animation being compiled, at its author's line."""
+        if _draws_nothing(node):
+            return None
         self._touch(node)
         release = self.released(node, prop, kw["during"])
         if release is None:
@@ -713,6 +717,8 @@ class Compiler(PresenceMixin):
         return clip
 
     def spring(self, node: Node, prop: str, **kw):
+        if _draws_nothing(node):
+            return None
         self._touch(node)
         release = self.released(node, prop, kw["during"])
         if release is None:
@@ -730,6 +736,8 @@ class Compiler(PresenceMixin):
         the animation."""
         if not hasattr(node, "warp"):
             raise TypeError(f"{type(self.current).__name__}: a {node.type_name} node has no geometry to warp")
+        if _draws_nothing(node):
+            return None
         self._touch(node)
         release = self.released(node, "geometry", during)
         if release is None:
@@ -1041,6 +1049,18 @@ class Compiler(PresenceMixin):
             self.current = a
             a._write_clips(self, iv)
         self.current = None
+
+
+def _draws_nothing(node: Node) -> bool:
+    """Whether `node` draws nothing and holds nothing at any instant: a path of no control
+    points (its points are fixed at build; a clip never adds one) with no children (a
+    handle's `VMobject()` with no points, a Table's dummy corner). Manim interpolates such a
+    mobject to no effect, so the compile writes nothing on it: no clip, and it is not an
+    object the animation acts on (`never_on_screen`). A read of one of its properties sees
+    its base (a named difference: Manim's colour of it changes, which draws nothing)."""
+    from palladion.core.nodes import ExprPath, Path
+
+    return isinstance(node, (Path, ExprPath)) and len(node.points) == 0 and not node.children
 
 
 def _about_out(q) -> bool:

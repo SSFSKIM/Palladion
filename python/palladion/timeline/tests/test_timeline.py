@@ -189,6 +189,30 @@ def test_an_animation_of_a_node_never_on_screen_is_refused() -> None:
         s.to_wire()
 
 
+def test_an_animation_of_a_handle_that_draws_and_holds_nothing_records_nothing() -> None:
+    """Manim interpolates a mobject with no points and no members (a Table's dummy corner
+    `VMobject()`), which draws nothing: a no-op. Off screen or on, it writes no clip and is
+    not refused as never on screen; in a lagged group, beside a member that moves."""
+    from palladion.mobject import VMobject
+    from palladion.timeline import AnimationGroup
+
+    from .wiremodel import Model
+
+    for on_screen in (False, True):
+        s = Scene(fps=30)
+        a, dummy = square("a"), VMobject()
+        dummy.node.key = "dummy"
+        s.add(a, *([dummy] if on_screen else []))
+        s.timeline = Sequential(dummy.animate.set_opacity(0.5).shift((1, 0, 0)),
+                                AnimationGroup(dummy.animate.set_color("#FF0000"), a.animate.shift((1, 0, 0))))
+        m = Model(s.to_wire())
+        assert ("dummy" in m.keys) == on_screen
+        if on_screen:
+            k = m.node("dummy")
+            assert not [key for key in m.tracks if key[0] == k]
+        assert m.tracks  # the square's move is written
+
+
 def test_the_fixture_scene_builds_with_its_cues_as_constants(pld_ir) -> None:
     from palladion.layout import Flex, Grid
     from palladion.mobject import InWorld
