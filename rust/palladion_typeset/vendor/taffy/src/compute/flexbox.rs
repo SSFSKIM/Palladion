@@ -228,6 +228,10 @@ struct AlgoConstants {
     has_definite_main_size: bool,
     /// Whether the node has a known cross size which is definite
     has_definite_cross_size: bool,
+    /// Palladion: the main size the container's own style states, clamped by its min and max main
+    /// size, which a content-size measurement leaves out of the known dimensions; used only to
+    /// collect a column's lines under a min-content main size (vendor/taffy/PATCHES.md)
+    stated_main_size: Option<f32>,
 
     /// The size of the virtual container containing the flex items.
     container_size: Size<f32>,
@@ -382,6 +386,27 @@ fn compute_preliminary(tree: &mut impl LayoutFlexboxContainer, node: NodeId, inp
     // 2. Determine the available main and cross space for the flex items
     debug_log!("determine_available_space");
     let available_space = determine_available_space(known_dimensions, available_space, &constants);
+
+    // Palladion: a single-line column whose width is not known settles its width before its
+    // items' base sizes, as CSS does (vendor/taffy/PATCHES.md): from the items' contributions
+    // at the available width, clamped by its own min and max width. The layout then runs at
+    // that width, as if the parent had handed it down, so a stretched item's cross size is
+    // definite when its flex base size is found (css-flexbox-1 §9.8).
+    if constants.is_column && !constants.is_wrap && known_dimensions.width.is_none() {
+        let width = determine_column_cross_size(tree, &constants, available_space, &flex_items);
+        if run_mode == RunMode::ComputeSize && inputs.axis == RequestedAxis::Horizontal {
+            return LayoutOutput::from_outer_size(Size { width, height: 0.0 });
+        }
+        return compute_preliminary(
+            tree,
+            node,
+            LayoutInput {
+                known_dimensions: Size { width: Some(width), height: known_dimensions.height },
+                known_dimensions_are_definite: Size { width: true, height: inputs.known_dimensions_are_definite.height },
+                ..inputs
+            },
+        );
+    }
 
     // 3. Determine the flex base size and hypothetical main size of each item.
     debug_log!("determine_flex_base_size");
@@ -753,6 +778,23 @@ fn compute_constants(
 
     let container_size = Size::zero();
     let inner_container_size = Size::zero();
+    let min_size = style
+        .min_size()
+        .maybe_resolve(parent_size, |val, basis| tree.calc(val, basis))
+        .maybe_apply_aspect_ratio(aspect_ratio)
+        .maybe_add(box_sizing_adjustment);
+    let max_size = style
+        .max_size()
+        .maybe_resolve(parent_size, |val, basis| tree.calc(val, basis))
+        .maybe_apply_aspect_ratio(aspect_ratio)
+        .maybe_add(box_sizing_adjustment);
+    let stated_main_size = style
+        .size()
+        .maybe_resolve(parent_size, |val, basis| tree.calc(val, basis))
+        .maybe_apply_aspect_ratio(aspect_ratio)
+        .maybe_add(box_sizing_adjustment)
+        .main(dir)
+        .maybe_clamp(min_size.main(dir), max_size.main(dir));
 
     AlgoConstants {
         dir,
@@ -765,16 +807,8 @@ fn compute_constants(
         is_balance,
         #[cfg(feature = "flexbox_balance")]
         line_count,
-        min_size: style
-            .min_size()
-            .maybe_resolve(parent_size, |val, basis| tree.calc(val, basis))
-            .maybe_apply_aspect_ratio(aspect_ratio)
-            .maybe_add(box_sizing_adjustment),
-        max_size: style
-            .max_size()
-            .maybe_resolve(parent_size, |val, basis| tree.calc(val, basis))
-            .maybe_apply_aspect_ratio(aspect_ratio)
-            .maybe_add(box_sizing_adjustment),
+        min_size,
+        max_size,
         border,
         gap,
         content_box_inset,
@@ -793,6 +827,7 @@ fn compute_constants(
         known_cross_size_is_definite,
         has_definite_main_size,
         has_definite_cross_size,
+        stated_main_size,
         container_size,
         inner_container_size,
     }
@@ -1038,6 +1073,15 @@ fn determine_flex_base_size(
                 None => AvailableSpace::MaxContent,
             },
         };
+        // Palladion: an item whose cross size is a sizing keyword is measured under that
+        // keyword's constraint, as its final cross size is, and is not stretched; a stretched
+        // item's border box is floored at its padding and border (vendor/taffy/PATCHES.md).
+        let keyword_cross_space = keyword_cross_space(tree, constants, child, cross_axis_available_space);
+        let cross_axis_available_space = keyword_cross_space.unwrap_or(cross_axis_available_space);
+        // (in a column, whose cross axis is the width: a row's measurement resolves no percentage
+        // padding, as it has no width to resolve it against)
+        let padding_border_cross =
+            if constants.is_column { (child.padding + child.border).cross_axis_sum(dir) } else { 0.0 };
 
         // Known dimensions for child sizing
         let mut child_cross_size_is_definite = child.size.cross(dir).is_some();
@@ -1051,11 +1095,12 @@ fn determine_flex_base_size(
                 ckd.cross(dir).maybe_clamp(transferred_min_size.cross(dir), transferred_max_size.cross(dir)),
             );
             if child.align_self == AlignSelf::STRETCH
+                && keyword_cross_space.is_none()
                 && !child.margin_is_auto.cross_start(constants.dir)
                 && !child.margin_is_auto.cross_end(constants.dir)
                 && ckd.cross(dir).is_none()
             {
-                ckd.set_cross(dir, cross_axis_available_space.into_option());
+                ckd.set_cross(dir, cross_axis_available_space.into_option().maybe_max(padding_border_cross));
                 // The cross size of a stretched item is definite if the container has a definite
                 // cross size (https://www.w3.org/TR/css-flexbox-1/#definite-sizes)
                 child_cross_size_is_definite =
@@ -1265,6 +1310,19 @@ fn determine_flex_base_size(
     }
 }
 
+/// Palladion: where a column with no definite main size collects its lines under a min-content
+/// main size (vendor/taffy/PATCHES.md). A column whose style states its height wraps against that
+/// height, as its layout does, although a content-size measurement leaves the height out of the
+/// known dimensions; `None` otherwise, when the collectors' own rules apply.
+fn stated_column_line_space(constants: &AlgoConstants, available_space: Size<AvailableSpace>) -> Option<AvailableSpace> {
+    let dir = constants.dir;
+    if dir.is_row() || constants.has_definite_main_size || available_space.main(dir) != AvailableSpace::MinContent {
+        return None;
+    }
+    let inset = constants.content_box_inset.main_axis_sum(dir);
+    constants.stated_main_size.map(|size| AvailableSpace::Definite((size - inset).max(0.0)))
+}
+
 /// Collect flex items into flex lines.
 ///
 /// # [9.3. Main Size Determination](https://www.w3.org/TR/css-flexbox-1/#main-sizing)
@@ -1296,24 +1354,32 @@ fn collect_flex_lines<'a>(
         lines.push(FlexLine { items: flex_items.as_mut_slice(), cross_size: 0.0, offset_cross: 0.0 });
         lines
     } else {
-        let main_axis_available_space = match constants.max_size.main(constants.dir) {
-            Some(max_size) => AvailableSpace::Definite({
-                let available = available_space.main(constants.dir).into_option().unwrap_or(max_size);
-                // If the container's main size is not definite then it is at most the max main size,
-                // so the max size (and not the available space) is the limit that items wrap against.
-                let available = if constants.has_definite_main_size { available } else { available.min(max_size) };
-                available.maybe_max(constants.min_size.main(constants.dir))
-            }),
-            // A column container's automatic main size is content-based, so definite available space
-            // handed down by an ancestor does not constrain where its lines wrap. Automatic widths
-            // resolve against available space, so rows do wrap against it.
-            None if !constants.dir.is_row()
-                && !constants.has_definite_main_size
-                && available_space.main(constants.dir).is_definite() =>
-            {
-                AvailableSpace::MaxContent
+        let main_axis_available_space = if let Some(space) = stated_column_line_space(constants, available_space) {
+            space
+        } else {
+            match constants.max_size.main(constants.dir) {
+                Some(max_size) => AvailableSpace::Definite({
+                    let available = available_space.main(constants.dir).into_option().unwrap_or(max_size);
+                    // If the container's main size is not definite then it is at most the max main size,
+                    // so the max size (and not the available space) is the limit that items wrap against.
+                    let available = if constants.has_definite_main_size { available } else { available.min(max_size) };
+                    available.maybe_max(constants.min_size.main(constants.dir))
+                }),
+                // A column container's automatic main size is content-based, so definite available space
+                // handed down by an ancestor does not constrain where its lines wrap. Automatic widths
+                // resolve against available space, so rows do wrap against it.
+                // Palladion: nor does a min-content height, under which taffy broke a line before every
+                // item; Chromium keeps an unbounded wrapping column on its lines under every intrinsic
+                // height (vendor/taffy/PATCHES.md).
+                None if !constants.dir.is_row()
+                    && !constants.has_definite_main_size
+                    && (available_space.main(constants.dir).is_definite()
+                        || available_space.main(constants.dir) == AvailableSpace::MinContent) =>
+                {
+                    AvailableSpace::MaxContent
+                }
+                None => available_space.main(constants.dir),
             }
-            None => available_space.main(constants.dir),
         };
 
         match main_axis_available_space {
@@ -1385,7 +1451,9 @@ fn collect_balanced_flex_lines<'a>(
     // If the container's known main size is derived from its own content (and is thus indefinite)
     // then items are balanced without a size limit, matching how the container was sized under a
     // min/max-content constraint.
-    let main_axis_available_space = if constants.known_main_size_is_definite {
+    let main_axis_available_space = if let Some(space) = stated_column_line_space(constants, available_space) {
+        space
+    } else if constants.known_main_size_is_definite {
         match constants.max_size.main(constants.dir) {
             Some(max_size) => AvailableSpace::Definite({
                 let available = available_space.main(constants.dir).into_option().unwrap_or(max_size);
@@ -1397,9 +1465,13 @@ fn collect_balanced_flex_lines<'a>(
             // A column container's automatic main size is content-based, so definite available space
             // handed down by an ancestor does not constrain where its lines wrap. Automatic widths
             // resolve against available space, so rows do wrap against it.
+            // Palladion: nor does a min-content height, under which taffy broke a line before every
+            // item; Chromium keeps an unbounded wrapping column on its lines under every intrinsic
+            // height, balanced lines included (vendor/taffy/PATCHES.md).
             None if !constants.dir.is_row()
                 && !constants.has_definite_main_size
-                && available_space.main(constants.dir).is_definite() =>
+                && (available_space.main(constants.dir).is_definite()
+                    || available_space.main(constants.dir) == AvailableSpace::MinContent) =>
             {
                 AvailableSpace::MaxContent
             }
@@ -1548,6 +1620,12 @@ fn determine_container_main_size(
                             .items
                             .iter()
                             .map(|child| {
+                                // Palladion: a column's line is as long as its items' outer hypothetical
+                                // main sizes, which their min and max main sizes bound, as in its layout
+                                // (vendor/taffy/PATCHES.md)
+                                if constants.is_column {
+                                    return child.hypothetical_outer_size.main(constants.dir);
+                                }
                                 let padding_border_sum = (child.padding + child.border).main_axis_sum(constants.dir);
                                 (child.flex_basis.maybe_max(child.min_size.main(constants.dir))
                                     + child.margin.main_axis_sum(constants.dir))
@@ -1640,6 +1718,17 @@ fn determine_container_main_size(
                                         .max(0.0)
                                     })
                                     .maybe_clamp(child_min_cross, child_max_cross);
+                                // Palladion: a keyword cross size's constraint, and the floor of a
+                                // stretched width, as in `determine_flex_base_size`
+                                let keyword_cross_space =
+                                    keyword_cross_space(tree, constants, item, cross_axis_available_space);
+                                let cross_axis_available_space =
+                                    keyword_cross_space.unwrap_or(cross_axis_available_space);
+                                let padding_border_cross = if constants.is_column {
+                                    (item.padding + item.border).cross_axis_sum(dir)
+                                } else {
+                                    0.0
+                                };
 
                                 let child_available_space = available_space.with_cross(dir, cross_axis_available_space);
 
@@ -1660,8 +1749,14 @@ fn determine_container_main_size(
                                             transferred_max_size.cross(dir),
                                         ),
                                     );
-                                    if item.align_self == AlignSelf::STRETCH && ckd.cross(dir).is_none() {
-                                        ckd.set_cross(dir, cross_axis_available_space.into_option());
+                                    if item.align_self == AlignSelf::STRETCH
+                                        && keyword_cross_space.is_none()
+                                        && ckd.cross(dir).is_none()
+                                    {
+                                        ckd.set_cross(
+                                            dir,
+                                            cross_axis_available_space.into_option().maybe_max(padding_border_cross),
+                                        );
                                     }
                                     ckd
                                 };
@@ -2091,6 +2186,117 @@ fn determine_hypothetical_cross_size(
     }
 }
 
+/// Palladion: the constraint an item whose cross size is a sizing keyword other than `stretch`
+/// (`min-content`, `max-content`, `fit-content`, `fit-content(...)`) is measured under for its
+/// main size, as `determine_hypothetical_cross_size` measures its cross size (the available
+/// space when the keyword cannot be resolved), clamped by its min and max cross size; `None` for
+/// any other cross size. Such an item is
+/// not stretched (vendor/taffy/PATCHES.md).
+fn keyword_cross_space(
+    tree: &impl LayoutFlexboxContainer,
+    constants: &AlgoConstants,
+    item: &FlexItem,
+    available: AvailableSpace,
+) -> Option<AvailableSpace> {
+    let dir = constants.dir;
+    let style = item.size_style.cross(dir);
+    if !style.is_sizing_keyword() || style.is_stretch() {
+        return None;
+    }
+    let inner_cross = constants.node_inner_size.cross(dir);
+    let stretch_size = inner_cross
+        .map(|val| constants.divided_cross_space(val))
+        .maybe_sub(item.margin.cross_axis_sum(dir))
+        .maybe_max(0.0);
+    let space = match resolve_sizing_keyword(style, stretch_size, inner_cross, |val, basis| tree.calc(val, basis)) {
+        Some(SizingKeywordResolution::Measure(space)) => space,
+        _ => available,
+    };
+    // clamped by the item's min and max cross size, as its final cross size is
+    let min = item.min_size.maybe_apply_aspect_ratio(item.aspect_ratio).cross(dir);
+    let max = item.max_size.maybe_apply_aspect_ratio(item.aspect_ratio).cross(dir);
+    Some(match space {
+        AvailableSpace::Definite(val) => AvailableSpace::Definite(val.maybe_clamp(min, max)),
+        AvailableSpace::MinContent => min.map_or(AvailableSpace::MinContent, AvailableSpace::Definite),
+        AvailableSpace::MaxContent => max.map_or(AvailableSpace::MaxContent, AvailableSpace::Definite),
+    })
+}
+
+/// Palladion: the outer width of a single-line column whose width is not known, settled before
+/// its items' base sizes (vendor/taffy/PATCHES.md). Each item's outer width contribution is
+/// measured as `determine_hypothetical_cross_size` measures it, at the available width (auto as
+/// fit-content), but with only the main size its style states (clamped by its min and max main
+/// size), as the flexed one is not yet known; the largest, clamped by the container's min and
+/// max width, is the container's content width. The largest of the items' fit-content widths is the container's
+/// own fit-content width (css-flexbox-1 §9.9.2, its min-content and max-content cross sizes;
+/// css-sizing-3 fit-content).
+fn determine_column_cross_size(
+    tree: &mut impl LayoutFlexboxContainer,
+    constants: &AlgoConstants,
+    available_space: Size<AvailableSpace>,
+    flex_items: &[FlexItem],
+) -> f32 {
+    let dir = constants.dir;
+    let largest = flex_items
+        .iter()
+        .map(|child| {
+            let padding_border_sum = (child.padding + child.border).cross_axis_sum(dir);
+            let transferred_min_cross = child.min_size.maybe_apply_aspect_ratio(child.aspect_ratio).cross(dir);
+            let transferred_max_cross = child.max_size.maybe_apply_aspect_ratio(child.aspect_ratio).cross(dir);
+            let child_cross =
+                child.size.cross(dir).maybe_clamp(transferred_min_cross, transferred_max_cross).maybe_max(padding_border_sum);
+            let child_available_cross = available_space
+                .cross(dir)
+                .map_definite_value(|val| (val - child.margin.cross_axis_sum(dir)).max(0.0))
+                .maybe_clamp(transferred_min_cross, transferred_max_cross)
+                .maybe_max(padding_border_sum);
+            // the container's width is not known, so only a keyword that needs no basis applies
+            let child_available_cross =
+                match resolve_sizing_keyword(child.size_style.cross(dir), None, None, |val, basis| tree.calc(val, basis)) {
+                    Some(SizingKeywordResolution::Measure(available)) => available,
+                    _ => child_available_cross,
+                };
+            let child_available_main =
+                available_space.main(dir).maybe_sub(child.margin.main_axis_sum(dir)).maybe_max(0.0);
+            // a stated height, as its min and max height and its padding and border bound it
+            let child_main = child
+                .size
+                .main(dir)
+                .maybe_clamp(child.min_size.main(dir), child.max_size.main(dir))
+                .maybe_max((child.padding + child.border).main_axis_sum(dir));
+            let child_inner_cross = child_cross.unwrap_or_else(|| {
+                tree.compute_child_layout(
+                    child.node,
+                    LayoutInput {
+                        run_mode: RunMode::ComputeSize,
+                        sizing_mode: SizingMode::ContentSize,
+                        axis: dir.cross_axis().into(),
+                        // a stated height is known; a flexed one is not yet
+                        known_dimensions: Size::NONE.with_main(dir, child_main),
+                        known_dimensions_are_definite: Size { width: true, height: true },
+                        parent_size: constants.node_inner_size,
+                        available_space: Size::MAX_CONTENT
+                            .with_main(dir, child_available_main)
+                            .with_cross(dir, child_available_cross),
+                        vertical_margins_are_collapsible: Line::FALSE,
+                    },
+                )
+                .size
+                .get_abs(dir.cross_axis())
+                .maybe_clamp(transferred_min_cross, transferred_max_cross)
+                .max(padding_border_sum)
+            });
+            child_inner_cross + child.margin.cross_axis_sum(dir)
+        })
+        .fold(0.0, f32_max);
+
+    // as `determine_container_cross_size` sizes a container from its lines
+    let padding_border_sum = constants.content_box_inset.cross_axis_sum(dir);
+    (largest + padding_border_sum)
+        .maybe_clamp(constants.min_size.cross(dir), constants.max_size.cross(dir))
+        .max(padding_border_sum - constants.scrollbar_gutter.cross(dir))
+}
+
 /// Calculate the base lines of the children.
 #[inline]
 fn calculate_children_base_lines(
@@ -2302,10 +2508,17 @@ fn determine_used_cross_size(
                         .maybe_resolve(constants.node_inner_size, |val, basis| tree.calc(val, basis))
                         .maybe_add(box_sizing_adjustment);
 
-                    (line_cross_size - child.margin.cross_axis_sum(constants.dir)).max(0.0).maybe_clamp(
-                        child.min_size.cross(constants.dir),
-                        max_size_ignoring_aspect_ratio.cross(constants.dir),
-                    )
+                    // Palladion: in a column, floored at the item's padding and border
+                    // (vendor/taffy/PATCHES.md)
+                    let padding_border_floor = if constants.is_column {
+                        (child.padding + child.border).cross_axis_sum(constants.dir)
+                    } else {
+                        0.0
+                    };
+                    (line_cross_size - child.margin.cross_axis_sum(constants.dir))
+                        .max(0.0)
+                        .maybe_clamp(child.min_size.cross(constants.dir), max_size_ignoring_aspect_ratio.cross(constants.dir))
+                        .max(padding_border_floor)
                 } else {
                     child.hypothetical_inner_size.cross(constants.dir)
                 },

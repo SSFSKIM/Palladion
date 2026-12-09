@@ -602,6 +602,31 @@ Results runCases(Rig& r) {
             want[i] = Rig::kTableTexel[i % 4] + word(33, i % 4, acc);
         out["table>one group, four passes, three submissions"] = {readWords(enc, copies[0]), want};
     }
+    // A slow write into a table's buffer; a pass declares the table and dispatches nothing; the host waits for the
+    // submission; in the next one a reader of the table declares nothing of it. On Metal the reader's only ordering
+    // and visibility for that write is what settled the table at the idle pass (a producer barrier with device
+    // visibility; completion makes nothing visible), which the bytes do not show on the hardware measured (Apple M1
+    // Max): the symbolic checker's SyncTables case is the evidence.
+    {
+        Buffer* x = r.storage();
+        Buffer* o = r.storage();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.dispatch(enc, r.writeBuffer, r.writer(r.uniform(36, 256, ws), x), 0, 4);
+        BindGroup* table = r.table(x, o);
+        BindGroup* gs[] = {table};
+        if (ComputePass* c = enc->beginComputePass({gs, "table, idle"})) c->end();
+        r.d.wait(r.d.submit(enc));
+        enc = r.d.beginCommands();
+        ComputePass* c = enc->beginComputePass({gs, "table"});
+        c->setPipeline(r.readTable);
+        c->setBindGroup(3, table);
+        c->dispatch(4);
+        c->end();
+        const uint32_t acc = spin(36, ws);
+        std::vector<uint32_t> want(kWords, 0);
+        for (uint32_t i = 0; i < 1024; ++i) want[i] = Rig::kTableTexel[i % 4] + word(36, i % 4, acc);
+        out["table>declared by an idle pass, read after a completion"] = {readWords(enc, o), want};
+    }
     // A slow compute write, then a pass that declares a write of the buffer but runs no work in that stage, then a
     // reader. The reader must still wait for the compute write itself: no work ran in the declared stage to carry an
     // ordering through it (on Metal, two barriers do not combine through a stage in which nothing ran).
@@ -746,6 +771,42 @@ TEST_F(Hazards, DroppedBarriersAreCaught) {
                                                                  std::to_string(res.size()) + ": " + names);
     recordObservation("hazard.dropped-barriers.validation-errors", std::to_string(validationErrors));
     EXPECT_GT(wrongCases + validationErrors, 0u) << "with no dependencies recorded, nothing looked wrong";
+}
+
+// Metal: a table's settling covers later passes of its own command buffer only, and a timestamp ends the command
+// buffer (writeTimestamp). A slow write into a table's buffer, then three dispatches through the table in one
+// submission: the first declares the table (its write joins the pass's barrier, and a producer barrier settles it);
+// the second, in the same command buffer, does not (it records one barrier fewer than the first); the third, after a
+// timestamp, declares it again (as many barriers as the first). Each also waits for the previous one's write of its
+// output, so every one records a barrier of its own.
+TEST_F(Hazards, ATablesSettlingCoversItsCommandBufferUntilATimestampEndsIt) {
+    if (dev().caps().backend != Backend::Metal || !dev().caps().timestamps) GTEST_SKIP() << "Metal, with timestamps";
+    Rig r(dev(), 2000, 0);
+    ASSERT_TRUE(r.ok());
+    Buffer* x = r.storage();
+    Buffer* o = r.storage();
+    CommandEncoder* enc = r.d.beginCommands();
+    r.dispatch(enc, r.writeBuffer, r.writer(r.uniform(37, 256, 2000), x), 0, 4);
+    // Made after the write was recorded: a buffer in a table is read-only to shaders, so the writer would be refused.
+    BindGroup* table = r.table(x, o);
+    auto use = [&] {
+        const SyncCounters before = r.d.syncCounters();
+        BindGroup* gs[] = {table};
+        ComputePass* c = enc->beginComputePass({gs, "table"});
+        c->setPipeline(r.readTable);
+        c->setBindGroup(3, table);
+        c->dispatch(4);
+        c->end();
+        const SyncCounters after = r.d.syncCounters();
+        return std::pair{after.barriers - before.barriers, after.memoryDependencies - before.memoryDependencies};
+    };
+    const auto first = use(), same = use();
+    ASSERT_NE(enc->writeTimestamp(), ~0u);
+    const auto split = use();
+    r.d.wait(r.d.submit(enc));
+    EXPECT_EQ(same.first + 1, first.first) << "the same command buffer settled the table again";
+    EXPECT_EQ(split.first, first.first) << "after a timestamp the table was not declared again";
+    EXPECT_GT(split.second, same.second);
 }
 
 // Pass by pass, the barriers derived synchronisation records: none where nothing is pending, one stage-precise

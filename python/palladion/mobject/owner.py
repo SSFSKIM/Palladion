@@ -38,6 +38,9 @@ _CONTAINERS = ("FlexContainer", "GridContainer")
 
 class Owner(Mobject):
     RIGID = True
+    # Manim's VGroup (Axes, a MathTex): placement reduces its members' anchors, and a view of
+    # it reads its node's anchor box, as the engine's (a curved member's handles stay out).
+    _BOUNDARY_ANCHORS = True
     # Set by an owner whose members stay where they were drawn as they come and go (a
     # Manim mobject's points are absolute): it converts them in `_members_moving`.
     KEEPS_MEMBERS_PLACED = False

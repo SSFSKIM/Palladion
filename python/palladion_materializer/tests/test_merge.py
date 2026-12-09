@@ -7,7 +7,7 @@ import pytest
 from entries import H2, speech_entry, video_entry
 
 from palladion_materializer.blobstore import BlobStore
-from palladion_materializer.formats import LockDirectory, read_lock
+from palladion_materializer.formats import LockDirectory, read_lock, write_tex
 
 
 @pytest.fixture
@@ -75,3 +75,31 @@ def test_same_asset_changed_on_both_sides_conflicts(git):
     run("commit", "-q", "-m", "b")
     assert run("merge", "--no-edit", "a", check=False).returncode != 0
     assert run("diff", "--name-only", "--diff-filter=U").stdout.split() == ["riemann.lock/assets/gen/x.json"]
+
+
+def test_different_tex_entries_merge_without_conflict(git, tmp_path):
+    """Two branches that each typeset a different equation, the first in a scene with no lock yet, merge cleanly."""
+    from test_tex import REQUEST, SVG, SVG2, TOOLCHAIN
+
+    repo, run = git
+    (repo / "riemann.py").write_text("")
+    run("add", "-A")
+    run("commit", "-q", "-m", "base")
+    store = BlobStore(tmp_path / "blobs")
+    lock_dir = repo / "riemann.lock"
+
+    def typeset(branch, request, data):
+        run("checkout", "-q", "main")
+        run("checkout", "-q", "-b", branch)
+        entry = write_tex(lock_dir, "calculus-series", "riemann", request, store.put_bytes(data), len(data),
+                          TOOLCHAIN, branch)
+        run("add", "-A")
+        run("commit", "-q", "-m", branch)
+        return entry
+
+    a = typeset("a", REQUEST, SVG)
+    b = typeset("b", {**REQUEST, "source": "e^{i\\pi} + 1 = 0"}, SVG2)
+    merge = run("merge", "--no-edit", "a", check=False)
+    assert merge.returncode == 0, merge.stdout + merge.stderr
+    assert run("diff", "--name-only", "--diff-filter=U").stdout == ""
+    assert read_lock(lock_dir).tex == {a["key"]: a, b["key"]: b}

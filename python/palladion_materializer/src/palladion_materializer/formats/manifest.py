@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from typing import Any, Mapping
 
-from ..codes import CONDITIONING_UNSUPPORTED, MANIFEST_INVALID
+from ..codes import CONDITIONING_CYCLE, CONDITIONING_UNSUPPORTED, MANIFEST_INVALID, MaterializerError
 from ..durable import write_atomic
 from . import capabilities as caps
 from ._check import Checker
@@ -168,7 +168,36 @@ def validate_manifest(
         raise ck.fail("$.format", f"expected {FORMAT!r}, got {doc['format']!r}")
     ck.segment(doc["project"], "$.project")
     ck.segment(doc["scene"], "$.scene")
-    requests = ck.lst(doc["requests"], "$.requests")
+    _check_requests(ck, doc["requests"], capabilities, file)
+    return doc
+
+
+def validate_requests(
+    requests: Any,
+    capabilities: Mapping[ModelKey, caps.ModelCapabilities] = caps.DEFAULT,
+    *,
+    file: str | None = None,
+) -> list:
+    """Check a bare list of requests as ``validate_manifest`` checks a manifest's; returns it unchanged.
+
+    For a caller that holds requests before it has a manifest (the authoring SDK, which
+    refuses a request where the author wrote it). The list is checked as a whole: ids are
+    unique in it and an ``asset`` source names a request of it. Places in a message read
+    ``$.requests[i]...``, as in a manifest.
+    """
+    ck = Checker(MANIFEST_INVALID, file)
+    try:
+        dumps(requests)
+    except JsonFormatError as e:
+        raise ck.fail("$.requests" + e.where[1:], e.message) from None
+    _check_requests(ck, requests, capabilities, file)
+    return requests
+
+
+def _check_requests(
+    ck: Checker, requests: Any, capabilities: Mapping[ModelKey, caps.ModelCapabilities], file: str | None
+) -> None:
+    requests = ck.lst(requests, "$.requests")
 
     kinds_by_id: dict[str, str] = {}
     for i, r in enumerate(requests):
@@ -272,7 +301,6 @@ def validate_manifest(
             deps[r["id"]].append(target)
 
     _check_acyclic(ck, deps)
-    return doc
 
 
 def _check_acyclic(ck: Checker, deps: dict[str, list[str]]) -> None:
@@ -283,7 +311,10 @@ def _check_acyclic(ck: Checker, deps: dict[str, list[str]]) -> None:
         for nxt in deps.get(node, ()):
             if state.get(nxt) == 1:
                 cycle = trail[trail.index(nxt):] + [nxt]
-                raise ck.fail("$.requests", "conditioning assets form a cycle: " + " -> ".join(cycle))
+                # The ring diagnostic of C6-D10, whichever edges make it (here asset sources alone).
+                raise MaterializerError(CONDITIONING_CYCLE, "conditioning assets form a cycle: " + " -> ".join(cycle),
+                                        f"{ck.file}:$.requests" if ck.file else "$.requests",
+                                        ids=tuple(sorted(set(cycle))))
             if state.get(nxt) is None:
                 visit(nxt, trail + [nxt])
         state[node] = 2

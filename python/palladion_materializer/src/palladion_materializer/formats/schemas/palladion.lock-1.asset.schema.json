@@ -58,7 +58,9 @@
       "additionalProperties": false,
       "properties": {
         "blob": {"$ref": "#/$defs/blob_id"},
+        "frame": {"description": "A render pin's descriptor, as the request gave it (a record).", "type": "object"},
         "height": {"minimum": 1, "type": "integer"},
+        "index": {"description": "The frame index a render pin's descriptor resolved to (a record).", "minimum": 0, "type": "integer"},
         "key": {"description": "Fast key: render key of a render source, blob id of a blob or asset source.", "minLength": 1, "type": "string"},
         "kind": {"$ref": "#/$defs/source_kind"},
         "role": {"$ref": "#/$defs/role"},

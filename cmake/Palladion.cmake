@@ -156,9 +156,14 @@ endfunction()
 # A Rust crate built by Cargo into this build directory (one target directory
 # per build directory: a shared one would serialize builds on Cargo's lock and
 # let worktrees overwrite each other's library). Third-party crates are shared
-# across worktrees through sccache.
+# across worktrees through sccache, and the crate's own outputs through a
+# per-machine store keyed by its content (cmake/rust_prebuilt.py): a build whose
+# crate content the machine has built before runs no Cargo. TESTS (release only)
+# also builds the crate's test executables, which `${PALLADION_RUST_PREBUILT} test`
+# runs (pld_rust_test).
+set(PALLADION_RUST_PREBUILT "${CMAKE_CURRENT_LIST_DIR}/rust_prebuilt.py")
 function(pld_rust_staticlib name)
-  cmake_parse_arguments(A "" "MANIFEST;CRATE;INCLUDE" "NATIVE_LIBS" ${ARGN})
+  cmake_parse_arguments(A "TESTS" "MANIFEST;CRATE;INCLUDE" "NATIVE_LIBS" ${ARGN})
   find_program(PALLADION_CARGO cargo HINTS "$ENV{HOME}/.cargo/bin" REQUIRED)
   if(CMAKE_BUILD_TYPE STREQUAL "Release")
     set(profile release)
@@ -173,17 +178,48 @@ function(pld_rust_staticlib name)
   if(EXISTS "${PALLADION_SCCACHE}" AND NOT DEFINED ENV{PALLADION_NO_SCCACHE})
     set(wrapper "RUSTC_WRAPPER=${PALLADION_SCCACHE}" ${_pld_sccache_env})
   endif()
+  set(tests "")
+  if(A_TESTS AND profile STREQUAL "release")
+    set(tests --tests)
+  endif()
+  get_filename_component(crate_dir "${A_MANIFEST}" DIRECTORY)
+  set(prebuilt "${Python3_EXECUTABLE}" "${PALLADION_RUST_PREBUILT}")
+  set(args --crate-dir "${crate_dir}" --crate-name ${A_CRATE} --target-dir "${target_dir}" --profile ${profile} ${tests}
+           -- "${PALLADION_CARGO}" build --quiet --locked --manifest-path "${A_MANIFEST}" ${flag})
   add_custom_target(${name}_cargo ALL
-    COMMAND ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${target_dir}" ${wrapper}
-            "${PALLADION_CARGO}" build --quiet --locked --manifest-path "${A_MANIFEST}" ${flag}
+    COMMAND ${CMAKE_COMMAND} -E env ${wrapper} ${prebuilt} build ${args}
     BYPRODUCTS "${lib}"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     COMMENT "cargo build ${A_CRATE} (${profile})"
     VERBATIM)
+  if(tests)  # a target of its own: what links the library does not wait for the tests to compile
+    add_custom_target(${name}_rust_tests ALL
+      COMMAND ${CMAKE_COMMAND} -E env ${wrapper} ${prebuilt} build-tests ${args}
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+      COMMENT "cargo test --no-run ${A_CRATE}"
+      VERBATIM)
+    add_dependencies(${name}_rust_tests ${name}_cargo)
+  endif()
   add_library(${name} STATIC IMPORTED GLOBAL)
   set_target_properties(${name} PROPERTIES
     IMPORTED_LOCATION "${lib}"
     INTERFACE_INCLUDE_DIRECTORIES "${A_INCLUDE}")
   target_link_libraries(${name} INTERFACE ${A_NATIVE_LIBS})
   add_dependencies(${name} ${name}_cargo)
+endfunction()
+
+# The tests pld_rust_staticlib(... TESTS) built, as a ctest test: the stored test
+# executables on a hit, `cargo test` otherwise (it then only runs what was built).
+function(pld_rust_test name)
+  cmake_parse_arguments(A "" "MANIFEST" "" ${ARGN})
+  get_filename_component(crate_dir "${A_MANIFEST}" DIRECTORY)
+  set(env "")
+  if(EXISTS "${PALLADION_SCCACHE}" AND NOT DEFINED ENV{PALLADION_NO_SCCACHE})
+    set(env "RUSTC_WRAPPER=${PALLADION_SCCACHE}" ${_pld_sccache_env})
+  endif()
+  add_test(NAME ${name}
+    COMMAND ${CMAKE_COMMAND} -E env ${env}
+            "${Python3_EXECUTABLE}" "${PALLADION_RUST_PREBUILT}" test --crate-dir "${crate_dir}" --target-dir "${CMAKE_BINARY_DIR}/cargo"
+            -- "${PALLADION_CARGO}" test --quiet --locked --release --manifest-path "${A_MANIFEST}"
+    WORKING_DIRECTORY "${crate_dir}")
 endfunction()
