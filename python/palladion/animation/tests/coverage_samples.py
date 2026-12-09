@@ -30,3 +30,12 @@ SAMPLES.update({name: _one for name in ("FocusOn", "Indicate", "Flash", "ShowPas
                                          "ShowPassingFlashWithThinningStrokeWidth", "Wiggle", "Circumscribe", "Blink",
                                          "Broadcast")})
 SAMPLES["MoveAlongPath"] = lambda cls: cls(_path(), _path())
+
+
+def _change_speed(cls):
+    from palladion.animation import Rotate
+
+    return cls(Rotate(_path()), {0.5: 0.5})
+
+
+SAMPLES["ChangeSpeed"] = _change_speed

@@ -128,9 +128,15 @@ EXTRA = {"Subpaths": _subpaths, "Placed": _placed, "Follower": _follower}
 class Namespace:
     """Palladion's vocabulary, `EXTRA`, `rate_<name>()` giving a rate function and
     `class_<Name>()` a class by reference, `numpy_<name>()` numpy's function `name` (an
-    `int_func`), and `Owned`, a rigid owner of its members."""
+    `int_func`), `Owned`, a rigid owner of its members, and the names a test adds
+    (`extra`, as its generator gives the runner)."""
+
+    def __init__(self, **extra):
+        self.extra = extra
 
     def __getattr__(self, name):
+        if name in self.extra:
+            return self.extra[name]
         if name == "Owned":
             return Owned
         if name in EXTRA:
@@ -239,11 +245,16 @@ def resolve(objs: dict, name: str):
     return obj
 
 
-def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, compiler=None) -> tuple:
+def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, compiler=None, extra: dict | None = None,
+            steps: list | None = None) -> tuple:
     """Compares `case` (the module's docstring) and returns the evaluation and the keys
     of the recorded members' nodes, for what a test asserts beyond the golden. With
-    `compiler` (a `Planner`), the played tree is planned with it first (`plan`)."""
-    objs = PROGRAMS.run(case["steps"], Namespace(), Color, lambda step, v: None)
+    `compiler` (a `Planner`), the played tree is planned with it first (`plan`). `extra`
+    adds names to the program's namespace (those its generator gave Manim's); `steps`
+    replaces the program on this side, for a Manim program whose rewrite here is another
+    (an idiom's), naming the same objects and playing one animation."""
+    objs = PROGRAMS.run(case["steps"] if steps is None else steps, Namespace(**(extra or {})), Color,
+                        lambda step, v: None)
     names = [case["play"]] if isinstance(case["play"], str) else case["play"]
     anim = objs[names[0]]  # several played together are a Parallel (Manim's `play(a, b)`)
     fps, frames = case["fps"], case["frames"]
