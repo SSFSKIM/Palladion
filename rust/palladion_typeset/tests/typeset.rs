@@ -2071,6 +2071,15 @@ fn a_text_leaf_wider_than_its_wrap_reports_the_setting_its_box_gets() {
         let one_line = layout(vec![LayoutNode { parent: None, style: "", leaf: Some(text("abcdefghijklmno")), scale, ..Default::default() }]);
         assert!(bh < 4.0 * one_line[0].height, "{scale:?}: {bh} against a line of {}", one_line[0].height);
     }
+    // the same in a grid whose items sit at the start of a 2-em column
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: grid; grid-template-columns: 2em; justify-items: start", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "", leaf: Some(text("abcdefghijklmno a b c d e f g")), ..Default::default() },
+        LayoutNode { parent: Some(0), style: "width: 1em; height: 1em", ..Default::default() },
+    ]);
+    let (bw, bh, cw, chd) = fit(&b[1]);
+    assert!(bw > 2.0 && (bw - cw).abs() < 1e-4 && bh == chd, "grid: {:?}", fit(&b[1]));
+    assert_eq!(b[2].top, b[1].top + b[1].height);
     // the box's width given: stretched to the column, or stated; the text is set at that
     // width and overflows it, as before
     for style in ["", "width: 2em"] {

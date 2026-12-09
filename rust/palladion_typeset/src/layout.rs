@@ -22,6 +22,29 @@ fn typeset_leaf(leaf: &Leaf, wrap: Option<f32>) -> Result<Typeset, TsError> {
     }
 }
 
+/// Whether node `i`'s box takes the width of its content (see `fits` in `solve`).
+fn fits_content(nodes: &[Node], parent: Option<usize>, i: usize) -> bool {
+    use taffy::{AlignItemsKeyword as K, Display, FlexDirection, Position};
+    let s = &nodes[i].style;
+    if !s.size.width.is_auto() || !s.min_size.width.is_auto() || !s.max_size.width.is_auto() {
+        return false;
+    }
+    if s.position == Position::Absolute {
+        return s.inset.left.is_auto() || s.inset.right.is_auto();
+    }
+    let Some(p) = parent else { return false };
+    let ps = &nodes[p].style;
+    let stretched = |a: taffy::AlignItems| matches!(a.keyword, K::Normal | K::Stretch);
+    match ps.display {
+        Display::Flex => {
+            matches!(ps.flex_direction, FlexDirection::Column | FlexDirection::ColumnReverse)
+                && !stretched(s.align_self.unwrap_or(ps.align_items))
+        }
+        Display::Grid => !stretched(s.justify_self.unwrap_or(ps.justify_items)),
+        _ => false,
+    }
+}
+
 /// A leaf's content set at a wrap width, once per key.
 fn set_leaf(measured: &mut HashMap<Key, Typeset>, index: usize, leaf: &Leaf, wrap: Option<f32>) -> Result<Key, TsError> {
     let key = (index, wrap.map(f32::to_bits));
@@ -134,6 +157,12 @@ pub(crate) fn solve(nodes: &[LayoutNode]) -> Result<Vec<(LayoutBox, Option<Types
         t.measured = n.leaf.is_some() || n.baseline.is_some();
         tnodes.push(t);
     }
+    // A text leaf whose box takes the width of its content (CSS's fit-content): its width
+    // is not stated or bounded, and nothing stretches it: the cross axis of a column flex
+    // that does not stretch it, a grid area that does not stretch it, or an absolute box
+    // with a free side. Elsewhere its box's width is given, and the final setting breaks
+    // at that width.
+    let fits: Vec<bool> = (0..nodes.len()).map(|i| fits_content(&tnodes, nodes[i].parent, i)).collect();
     // Measured leaves, by node and wrap width; the first error stops the layout.
     let mut measured: HashMap<Key, Typeset> = HashMap::new();
     let mut error: Option<TsError> = None;
@@ -177,15 +206,16 @@ pub(crate) fn solve(nodes: &[LayoutNode]) -> Result<Vec<(LayoutBox, Option<Types
                         return Size::ZERO;
                     }
                 };
-                // A box whose width is not given takes the width of its content, and the
-                // final setting below breaks the text at that width. When the content set
-                // at the wrap comes out wider (an unbreakable piece overflows it, or the
+                // A box that takes the width of its content (`fits`), when that width is not
+                // given, is as wide as the content reported here, and the final setting
+                // below breaks the text at that width. When the content set at the wrap
+                // comes out wider (an unbreakable piece overflows it, or the
                 // min-content probe's wrap of 0), those are not the breaks the final setting
                 // makes: CSS's fit-content box is max(min-content, available) wide and
                 // breaks at that width. So the text is set once more at its own width, and
                 // the size reported is that one setting's. The second setting is not
                 // repeated, whatever width it comes out at.
-                if let (None, Some(w)) = (known.width, wrap) {
+                if let (None, Some(w), true) = (known.width, wrap, fits[index]) {
                     let own = measured[&key].content.width;
                     if own > w + FIT_SLACK {
                         match set_leaf(&mut measured, index, leaf, Some(own)) {
