@@ -34,10 +34,10 @@ void tween_value(schema::PropertyId id, std::span<const double> from, std::span<
                  std::span<double> out);
 
 /// The cosine and sine of a node's Angle, as its local transform takes them: one compiled
-/// function (properties.cpp, never inlined), so that every caller gets the same two
-/// doubles. A compiler may fuse a sine and a cosine of one argument into one sincos call,
-/// whose results need not round as the two calls do; scene evaluation and the range
-/// evaluator (range.cpp) must agree bit for bit on a constant turn.
+/// function (properties.cpp), so that every caller, scene evaluation and the range evaluator
+/// (range.cpp) alike, gets the same two doubles for a turn. They are std::cos's and std::sin's
+/// as two separate calls, never fused into one sincos (whose last bit differs on Apple's libm),
+/// so a turn also agrees with an expression's sin and cos of the same angle (expr_ops.cpp).
 struct Turn {
   double cos = 1, sin = 0;
 };

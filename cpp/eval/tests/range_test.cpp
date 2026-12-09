@@ -1741,64 +1741,174 @@ TEST(RangeEvaluator, APlacedPoseIsAnsweredAsABakedOne) {
 }
 
 /// a and b, squares the layout stage places in turn; under a, a trimmed path; `live`
-/// follows a's world x; `once` captures a's box when its clip starts at frame 5; `cut`
-/// trims itself by a's world x (points from the evaluator); `seen` shows by b's world x;
-/// `apart` reads nothing placed. 7 nodes and the root.
-std::uint32_t forget_scene(Package& s, std::uint32_t& b) {
-  const auto a = s.path(0, unit_square());
-  const auto under = s.path(a, every_verb());
-  s.base(under, P::TrimEnd, constant({0.5}));
+/// follows a's world x; `once` captures a's box when its clip starts at frame 5; `both`
+/// captures a's and b's world x there; `start` starts a clip from a base that reads a's
+/// world x (a clip start cached per track); `cut` trims itself by a's world x (points
+/// from the evaluator); `seen` shows by b's world x; `kid` shows through its parent,
+/// which shows by a's world x; `apart` reads nothing placed.
+struct ForgetScene {
+  std::uint32_t a = 0, b = 0, under = 0, count = 0;
+};
+ForgetScene forget_scene(Package& s) {
+  ForgetScene x;
+  const auto a = x.a = s.path(0, unit_square());
+  x.under = s.path(a, every_verb());
+  s.base(x.under, P::TrimEnd, constant({0.5}));
   const auto live = s.group();
   s.base(live, P::Translation, expr({(read(s, a, C::World, 12) * 0.5).id, s.b.constant(0).id, s.b.constant(0).id}));
   const auto once = s.path(0, unit_square());
   const auto cut = s.path(0, every_verb());
   s.base(cut, P::TrimEnd, expr({(read(s, a, C::World, 12) * 0.05 + 0.3).id}));
-  b = s.path(0, unit_square());
+  const auto b = x.b = s.path(0, unit_square());
   const auto seen = s.path(0, unit_square());
   s.base(seen, P::Visible, expr({lt(s.b.constant(-3.5), read(s, b, C::World, 12)).id}));
+  const auto both = s.path(0, unit_square());
+  const auto start = s.path(0, unit_square());
+  s.base(start, P::Translation, expr({read(s, a, C::World, 12).id, s.b.constant(0).id, s.b.constant(0).id}));
+  const auto parent = s.group();
+  s.base(parent, P::Visible, expr({lt(s.b.constant(4), read(s, a, C::World, 12)).id}));
+  s.path(parent, unit_square());
   const auto apart = s.path(0, unit_square());
   const auto lead = s.frames(5), iv = s.frames(10), rest = s.frames(15);
   s.t().root = s.seq({lead, iv, rest});
   progress(s, once, P::Translation, iv, {captured(s, a, C::PointsBox, 3) + s.b.param(0), s.b.param(2), s.b.param(3)});
+  progress(s, both, P::Translation, iv,
+           {captured(s, a, C::World, 12) + captured(s, b, C::World, 12) + s.b.param(0), s.b.param(2), s.b.param(3)});
+  progress(s, start, P::Translation, iv, {s.b.param(1) + s.b.param(0), s.b.param(2), s.b.param(3)});
   s.tween(apart, P::Translation, iv, constant({0, 0, 0}), constant({4, 1, 0}));
-  return a;
+  x.count = std::uint32_t(s.pkg->composition->nodes.size());
+  return x;
+}
+
+Later a_rows(const ForgetScene& x) {
+  return travels({{x.a, 13, 22, 18, 2, 2, 8, 4}}, poses({{x.a, 0, 5, 0}, {x.a, 3, 6, 1}, {x.a, 12, 2, 2}}));
+}
+Later ab_rows(const ForgetScene& x) {
+  return [x](ir::PackageBuild& pb) {
+    a_rows(x)(pb);
+    travels({{x.b, 5, 10, 10, -3, 1, -4, 2}}, poses({{x.b, 0, -3, 1}}))(pb);
+  };
+}
+const PlacedPose kAPoses[3] = {{0, {5, 0}}, {3, {6, 1}}, {12, {2, 2}}};
+const PlacedTravel kATravel[1] = {{13, 22, 18, {2, 2}, {8, 4}}};
+const PlacedPose kBPoses[1] = {{0, {-3, 1}}};
+const PlacedTravel kBTravel[1] = {{5, 10, 10, {-3, 1}, {-4, 2}}};
+
+/// A trial answer for `node` at `origin` over each span: x's and y's bit for bit.
+void same_trial(const RangeEvaluator& x, const RangeEvaluator& y, std::uint32_t node,
+                const std::array<Interval, 2>& origin, std::initializer_list<std::pair<std::int64_t, std::int64_t>> spans,
+                const std::string& label) {
+  for (auto [t0, t1] : spans) {
+    const std::string at = label + ": trial of node " + std::to_string(node) + " over [" + std::to_string(t0) + ", " +
+                           std::to_string(t1) + ")";
+    ir::Diagnostics dx, dy;
+    const auto bx = x.box(node, t0, t1, dx, &origin), by = y.box(node, t0, t1, dy, &origin);
+    ASSERT_EQ(bool(bx), bool(by)) << at << messages(dx) << messages(dy);
+    if (bx)
+      for (std::size_t k = 0; k < 6; ++k) {
+        EXPECT_EQ(bx->components[k].lo, by->components[k].lo) << at << " box " << k;
+        EXPECT_EQ(bx->components[k].hi, by->components[k].hi) << at << " box " << k;
+      }
+    const auto vx = x.visible(node, t0, t1, dx, &origin), vy = y.visible(node, t0, t1, dy, &origin);
+    ASSERT_EQ(bool(vx), bool(vy)) << at;
+    if (vx) {
+      EXPECT_EQ(vx->may, vy->may) << at;
+      EXPECT_EQ(vx->always, vy->always) << at;
+    }
+  }
 }
 
 TEST(RangeEvaluator, PlacingKeepsOnlyAnswersThePlacedNodeCannotChange) {
   // place() forgets the answers of what reaches the placed node and keeps the rest: with
   // every answer cached before each place(), the answers after it are bit for bit those
   // of a fresh evaluator on the package with the rows baked, for every node (a live
-  // read of a's world, a value taken once from a's box, a trimmed path under a and one
-  // trimmed by a's place, a presence read from b's place, a node that reads neither).
+  // read of a's world, values taken once from a's box and from a's and b's world, a
+  // clip started from a base that reads a, a trimmed path under a and one trimmed by
+  // a's place, a presence read from b's place and one through a parent that reads a, a
+  // node that reads neither), and for a trial of the node under a, asked before and
+  // after.
   Package plain, zero, one, two;
-  std::uint32_t b = 0;
-  const auto a = forget_scene(plain, b);
-  for (Package* s : {&zero, &one, &two}) forget_scene(*s, b);
-  const auto a_rows = travels({{a, 13, 22, 18, 2, 2, 8, 4}}, poses({{a, 0, 5, 0}, {a, 3, 6, 1}, {a, 12, 2, 2}}));
-  const auto b_rows = [&](ir::PackageBuild& pb) {
-    travels({{b, 5, 10, 10, -3, 1, -4, 2}}, poses({{b, 0, -3, 1}}))(pb);
-  };
-  Subject p(plain), fresh0(zero), fresh1(one, a_rows), fresh2(two, [&](ir::PackageBuild& pb) {
-    a_rows(pb);
-    b_rows(pb);
-  });
+  const ForgetScene x = forget_scene(plain);
+  for (Package* s : {&zero, &one, &two}) forget_scene(*s);
+  Subject p(plain), fresh0(zero), fresh1(one, a_rows(x)), fresh2(two, ab_rows(x));
   ASSERT_TRUE(p.ok() && fresh0.ok() && fresh1.ok() && fresh2.ok());
   const std::int64_t f = plain.frame;
-  const std::uint32_t count = 8;
   const auto spans = {std::pair{0 * f, 5 * f}, std::pair{4 * f, 6 * f}, std::pair{5 * f, 15 * f},
                       std::pair{11 * f, 13 * f}, std::pair{15 * f, 30 * f}, std::pair{0 * f, 30 * f},
                       std::pair{6 * f, 6 * f + 1}};
-  same_answers(*p.r, *fresh0.r, count, spans, "before placing");  // every answer cached
+  const std::array<Interval, 2> origin = {Interval::point(1), Interval::of(0, 0.5)};
+  same_answers(*p.r, *fresh0.r, x.count, spans, "before placing");  // every answer cached
+  same_trial(*p.r, *fresh0.r, x.under, origin, spans, "before placing");
   ir::Diagnostics d;
-  const PlacedPose a_poses[3] = {{0, {5, 0}}, {3, {6, 1}}, {12, {2, 2}}};
-  const PlacedTravel a_travel[1] = {{13, 22, 18, {2, 2}, {8, 4}}};
-  ASSERT_TRUE(p.r->place(a, a_poses, d, a_travel)) << messages(d);
-  same_answers(*p.r, *fresh1.r, count, spans, "a placed");
-  const PlacedPose b_poses[1] = {{0, {-3, 1}}};
-  const PlacedTravel b_travel[1] = {{5, 10, 10, {-3, 1}, {-4, 2}}};
-  ASSERT_TRUE(p.r->place(b, b_poses, d, b_travel)) << messages(d);
-  same_answers(*p.r, *fresh2.r, count, spans, "b placed");
+  ASSERT_TRUE(p.r->place(x.a, kAPoses, d, kATravel)) << messages(d);
+  same_answers(*p.r, *fresh1.r, x.count, spans, "a placed");
+  same_trial(*p.r, *fresh1.r, x.under, origin, spans, "a placed");
+  ASSERT_TRUE(p.r->place(x.b, kBPoses, d, kBTravel)) << messages(d);
+  same_answers(*p.r, *fresh2.r, x.count, spans, "b placed");
+  same_trial(*p.r, *fresh2.r, x.under, origin, spans, "b placed");
   EXPECT_GE(p.r->work().repacks, 1u) << "the trimmed paths' points need the scene";
+}
+
+TEST(RangeEvaluator, TwoPlacementsBeforeAPointQueryKeepBothRows) {
+  // a and b placed with no query between: the one pack holds both batches, so the value
+  // `both` takes once from a's and b's world x is the baked package's.
+  Package plain, two;
+  const ForgetScene x = forget_scene(plain);
+  forget_scene(two);
+  Subject p(plain), fresh2(two, ab_rows(x));
+  ASSERT_TRUE(p.ok() && fresh2.ok());
+  ir::Diagnostics d;
+  ASSERT_TRUE(p.r->place(x.a, kAPoses, d, kATravel)) << messages(d);
+  ASSERT_TRUE(p.r->place(x.b, kBPoses, d, kBTravel)) << messages(d);
+  EXPECT_EQ(p.r->work().repacks, 0u);
+  const std::int64_t f = plain.frame;
+  same_answers(*p.r, *fresh2.r, x.count, {std::pair{5 * f, 15 * f}, std::pair{0 * f, 30 * f}}, "both placed");
+  EXPECT_EQ(p.r->work().repacks, 1u);
+}
+
+TEST(RangeEvaluator, PlacingHoldsNoReachSetsOfItsOwn) {
+  // place() makes the sets of what its node reaches for its own call and drops them; a
+  // trial keeps its node's, which a later place() of that node reuses.
+  Package s;
+  std::vector<std::uint32_t> squares;
+  for (int k = 0; k < 3; ++k) squares.push_back(s.path(0, unit_square()));
+  s.t().root = s.frames(10);
+  Subject x(s);
+  ASSERT_TRUE(x.ok());
+  ir::Diagnostics d;
+  for (std::size_t k = 0; k < 2; ++k) {
+    const PlacedPose pose[1] = {{0, {double(k), 0}}};
+    ASSERT_TRUE(x.r->place(squares[k], pose, d)) << messages(d);
+  }
+  EXPECT_EQ(x.r->work().reach_sets_held, 0u);
+  const std::array<Interval, 2> origin = {Interval::point(2), Interval::point(0)};
+  ASSERT_TRUE(x.r->box(squares[2], 0, s.frame, d, &origin)) << messages(d);
+  EXPECT_EQ(x.r->work().reach_sets_held, 1u);
+  const PlacedPose pose[1] = {{0, {2, 0}}};
+  ASSERT_TRUE(x.r->place(squares[2], pose, d)) << messages(d);
+  EXPECT_EQ(x.r->work().reach_sets_held, 1u);
+}
+
+TEST(RangeEvaluator, ATravelWhoseSpanOverflowsFlicksIsRefusedAsTheSceneRefusesIt) {
+  // Frames -5e11 and 5e11 each start in int64 Flicks at 60 fps, but their difference does
+  // not: the scene evaluator refuses such a row ("its span does not fit in int64
+  // Flicks"), and so does place(), before publishing any row.
+  Package s;
+  const auto a = s.path(0, unit_square());
+  s.t().root = s.frames(10);
+  Subject x(s);
+  ASSERT_TRUE(x.ok());
+  ir::Diagnostics d;
+  const auto before = x.r->box(a, 0, s.frame, d);
+  ASSERT_TRUE(before) << messages(d);
+  const std::int64_t far = 500'000'000'000;
+  const PlacedPose pose[1] = {{0, {3, 0}}};
+  const PlacedTravel huge[1] = {{-far, far, far, {0, 0}, {1, 1}}};
+  EXPECT_FALSE(x.r->place(a, pose, d, huge));
+  EXPECT_TRUE(says(d, "PACKAGE_INVALID", {"does not fit in int64 Flicks"})) << messages(d);
+  const auto after = x.r->box(a, 0, s.frame, d);
+  ASSERT_TRUE(after) << messages(d);
+  for (std::size_t k = 0; k < 6; ++k) EXPECT_EQ(after->components[k].lo, before->components[k].lo) << k;
 }
 
 TEST(RangeEvaluator, PlacingPacksOnlyWhenAValueAtAnInstantIsNeeded) {

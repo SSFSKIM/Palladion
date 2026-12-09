@@ -117,6 +117,9 @@ struct RangeWork {
   /// Packages packed with place()'s rows: once per scene evaluator made after a
   /// place(), none while no value at an instant is needed.
   std::uint64_t repacks = 0;
+  /// Nodes whose reach sets are held (one per node tried at a trial origin; place()
+  /// keeps none of its own).
+  std::uint64_t reach_sets_held = 0;
 };
 
 /// A layout travel the stage writes after creation (LayoutTravel's fields): over
