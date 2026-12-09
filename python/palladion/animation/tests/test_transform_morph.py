@@ -7,34 +7,11 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from palladion.morph.transform import KernelLacksReplaces, _kernel_replaces
-
 from . import golden
 
 CASES = golden.load("v5_transform_morph")
 COMPOSED = {c["name"]: c for c in golden.load("v5_transform_morph_compose")}
 
-# V3's kernel puts a handle in another's paint slot at an animation's start (`replaces`);
-# until it does, a morph is refused at the hand-over with that diagnostic, and only it.
-needs_replaces = pytest.mark.xfail(not _kernel_replaces(), strict=True, raises=KernelLacksReplaces,
-                                   reason="the kernel's `Animation.replaces` (V3): a morph node in its source's "
-                                          "paint slot at the start")
-
-
-@pytest.mark.skipif(_kernel_replaces(), reason="the kernel has `Animation.replaces`")
-def test_the_hand_over_refuses_while_the_kernel_lacks_replaces() -> None:
-    from palladion import Circle, ReplacementTransform, Square
-    from palladion.timeline import Scene, Sequential
-
-    a = Square()
-    scene = Scene(fps=30)
-    scene.add(a)
-    scene.timeline = Sequential(ReplacementTransform(a, Circle()))
-    with pytest.raises(KernelLacksReplaces, match=r"paint slot.*`Animation\.replaces`"):
-        scene.to_wire()
-
-
-@needs_replaces
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
 def test_the_evaluated_package_equals_manim_at_every_frame(case, pld_ir, tmp_path) -> None:
     golden.compare(case, pld_ir, tmp_path, drawn_during={"a": ["play.morph"]})
@@ -49,7 +26,6 @@ def _drawn(ev, dump: dict, frame: int) -> list:
     return [n.get("key") for n in top]
 
 
-@needs_replaces
 def test_the_morph_draws_in_the_sources_paint_slot_and_leaves_it_to_the_target(pld_ir, tmp_path) -> None:
     import json
     import subprocess
@@ -72,7 +48,6 @@ def test_the_morph_draws_in_the_sources_paint_slot_and_leaves_it_to_the_target(p
     assert _drawn(ev, dump, 31) == ["under", "b", "over"]
 
 
-@needs_replaces
 def test_a_source_moved_earlier_is_morphed_from_where_it_then_stands(pld_ir, tmp_path) -> None:
     """The bake samples the source at the morph's start: a square moved there on the
     timeline morphs as Manim's square moved before the play."""
@@ -95,7 +70,6 @@ def test_a_source_moved_earlier_is_morphed_from_where_it_then_stands(pld_ir, tmp
                                    err_msg=f"frame {k}")
 
 
-@needs_replaces
 def test_an_arc_about_in_is_the_arc_about_out_reversed(pld_ir, tmp_path) -> None:
     import copy
 
@@ -104,18 +78,6 @@ def test_an_arc_about_in_is_the_arc_about_out_reversed(pld_ir, tmp_path) -> None
     assert kwargs == {"path_arc": -2.5}
     kwargs.update(path_arc=2.5, path_arc_axis=[0.0, 0.0, -1.0])
     golden.compare(case, pld_ir, tmp_path, drawn_during={"a": ["play.morph"]})
-
-
-def test_a_family_is_refused_until_family_alignment() -> None:
-    from palladion import Circle, ReplacementTransform, Square, VGroup
-    from palladion.timeline import Scene, Sequential
-
-    a = VGroup(Square(), Circle())
-    scene = Scene(fps=30)
-    scene.add(a)
-    scene.timeline = Sequential(ReplacementTransform(a, Circle()))
-    with pytest.raises(NotImplementedError, match="family alignment"):
-        scene.to_wire()
 
 
 def test_a_path_func_an_arc_out_of_the_plane_or_a_remover_is_refused() -> None:
@@ -164,7 +126,6 @@ def _same_opacity(ev, key: str, first: int, case: dict, member: int = 0) -> floa
                for k in range(case["frames"]))
 
 
-@needs_replaces
 def test_a_chain_of_two_plays_leaves_the_last_target_alone(pld_ir, tmp_path) -> None:
     """`ReplacementTransform(a, b)` then `ReplacementTransform(b, c)` as two plays: each
     play's frames are Manim's play of it, and only `c` is on screen after both."""
@@ -191,7 +152,6 @@ def test_a_chain_of_two_plays_leaves_the_last_target_alone(pld_ir, tmp_path) -> 
                   "r2.morph": [False, False, False, True, True, False]}
 
 
-@needs_replaces
 def test_a_chain_as_a_succession_is_refused_naming_the_sequential(pld_ir, tmp_path) -> None:
     """Manim's `Succession` cleans its members up at its end, and its play shows the group
     of its members' subjects from its start: `b` stands still while `a` morphs onto it,
@@ -209,24 +169,15 @@ def test_a_chain_as_a_succession_is_refused_naming_the_sequential(pld_ir, tmp_pa
                                            ReplacementTransform(objs["b"], objs["c"], run_time=0.5)))
     with pytest.raises(NotImplementedError) as refused:
         scene.to_wire()
-    if isinstance(refused.value, KernelLacksReplaces):
-        raise refused.value
     assert refused.match(r"only when the Succession .* ends.*write the two in a Sequential")
 
 
-@pytest.mark.xfail(strict=True, raises=(TypeError, KernelLacksReplaces),
-                   reason="a lagged group's member interval (V3's coming `self.during`): neither class is a "
-                          "member yet; and the kernel's `Animation.replaces`")
 def test_two_morphs_in_one_animation_group_equal_manim(pld_ir, tmp_path) -> None:
-    try:
-        golden.compare(COMPOSED["two morphs in one AnimationGroup"], pld_ir, tmp_path, keys={"r1": "r1", "r2": "r2"},
-                       drawn_during={"a": ["r1.morph"], "c": ["r2.morph"]})
-    except TypeError as e:  # the kernel's groupability refusal, and no other
-        assert "ReplacementTransform cannot be a member of AnimationGroup" in str(e), e
-        raise
+    """A morph is a lagged group's member: its morph node spans the member's own interval."""
+    golden.compare(COMPOSED["two morphs in one AnimationGroup"], pld_ir, tmp_path, keys={"r1": "r1", "r2": "r2"},
+                   drawn_during={"a": ["r1.morph"], "c": ["r2.morph"]})
 
 
-@needs_replaces
 def test_two_morphs_side_by_side_in_a_parallel_equal_manims_group(pld_ir, tmp_path) -> None:
     """What a group of two morphs plays as today: the same frames, in a `Parallel`."""
     from palladion import ReplacementTransform
@@ -250,7 +201,6 @@ def test_two_morphs_side_by_side_in_a_parallel_equal_manims_group(pld_ir, tmp_pa
 _HALF = {"run_time": 0.5}
 
 
-@needs_replaces
 def test_a_source_at_half_its_paint_opacity_equals_manim(pld_ir, tmp_path) -> None:
     golden.compare(COMPOSED["a source at half opacity"], pld_ir, tmp_path, drawn_during={"a": ["play.morph"]})
 
@@ -280,7 +230,6 @@ def _faded_source_scene(case: dict, how: str):
     return scene, 1
 
 
-@needs_replaces
 @pytest.mark.parametrize("how", ["cut short", "base"])
 def test_a_source_at_half_its_node_opacity_equals_manim(how, pld_ir, tmp_path) -> None:
     """The bake holds the endpoints' fill and stroke paint, not a node's own opacity: the
@@ -292,7 +241,6 @@ def test_a_source_at_half_its_node_opacity_equals_manim(how, pld_ir, tmp_path) -
     assert _same_opacity(ev, "m.morph", first, case) <= golden.TOL
 
 
-@needs_replaces
 def test_node_and_paint_opacity_both_changing_is_a_product_of_two_interpolations(pld_ir, tmp_path) -> None:
     """A named difference: a source at node opacity 0.5 (paint 1) into a target at paint
     0.5 (node 1). Manim interpolates one alpha, (1 - a) 0.5 + a 0.5 = 0.5 throughout;
@@ -313,7 +261,6 @@ def test_node_and_paint_opacity_both_changing_is_a_product_of_two_interpolations
     assert 0.06 < _same_opacity(ev, "m.morph", first, case) <= 0.0625
 
 
-@needs_replaces
 def test_the_target_is_read_where_it_stands_at_the_morphs_end(pld_ir, tmp_path) -> None:
     """A named difference: a morph played beside a move of its target. Manim copies the
     target when the play begins, so its in-betweens head for where the target stood and
@@ -346,7 +293,6 @@ def test_the_target_is_read_where_it_stands_at_the_morphs_end(pld_ir, tmp_path) 
     assert case["present"]["during"] == [True, True] and not any(ev.visible("b", 1 + k) for k in range(15))
 
 
-@needs_replaces
 def test_the_morph_paints_in_its_sources_z_index_band(pld_ir, tmp_path) -> None:
     import json
     import subprocess
@@ -370,7 +316,6 @@ def test_the_morph_paints_in_its_sources_z_index_band(pld_ir, tmp_path) -> None:
     assert _drawn(ev, dump, 31) == ["b", "low", "high"]  # the target in its own band: 0, in a's place
 
 
-@needs_replaces
 def test_a_copy_owns_its_morph_node(pld_ir, tmp_path) -> None:
     """A copy made after a hand-over makes its own morph node: both play, each Manim's."""
     from palladion import ReplacementTransform
@@ -402,16 +347,11 @@ def test_the_harness_refuses_a_stand_in_drawing_twice_or_watched(drawn, refused,
         golden.compare(CASES[0], "pld-ir is not reached", tmp_path, drawn_during=drawn)
 
 
-@pytest.mark.xfail(strict=True, raises=(pytest.fail.Exception, KernelLacksReplaces),
-                   reason="the kernel's `Animation._check(compiler)` after emission, with `compiler.writers` and "
-                          "`compiler.before` (V3's next head): a fade of an end beside the morph is refused")
 @pytest.mark.parametrize("fade_first", [True, False], ids=["fade listed first", "fade listed second"])
 def test_a_fade_of_the_target_beside_the_morph_is_refused(fade_first, pld_ir, tmp_path) -> None:
     """The ruled value is the target's opacity at the morph's end, which needs every
-    writer over the morph's span; until the compile gives them, a fade of the target
-    (ending at 0.5) beside the morph is refused in either sibling order, naming what to
-    write instead. Today it builds: with the fade listed first the morph reads the
-    target's opacity live; listed second, it does not see it."""
+    writer over the morph's span: a fade of the target (ending at 0.5) beside the morph is
+    refused in either sibling order, naming what to write instead."""
     from palladion import Circle, FadeIn, ReplacementTransform, Square
     from palladion.rate import smooth
     from palladion.timeline import Parallel, Sequential
@@ -425,8 +365,6 @@ def test_a_fade_of_the_target_beside_the_morph_is_refused(fade_first, pld_ir, tm
     scene.timeline = Sequential(Parallel(*((fade, morph) if fade_first else (morph, fade))))
     with pytest.raises(NotImplementedError) as refused:
         scene.to_wire()
-    if isinstance(refused.value, KernelLacksReplaces):
-        raise refused.value
     assert refused.match(r"changes its target's opacity while it plays.*Fade before the morph, or fade the result "
                          r"after it")
 
@@ -438,6 +376,7 @@ def test_the_check_refuses_only_a_writer_beside_the_morph() -> None:
 
     a, b = Square(), Circle()
     morph = ReplacementTransform(a, b)
+    morph._prepare()
     before, after, beside = FadeIn(b), FadeIn(b), FadeIn(b)
 
     class Compiler:
@@ -454,4 +393,3 @@ def test_the_check_refuses_only_a_writer_beside_the_morph() -> None:
     morph._check(Compiler(after))
     with pytest.raises(NotImplementedError, match="changes its target's opacity while it plays"):
         morph._check(Compiler(beside))
-    morph._check(object())  # a kernel without `writers` does not ask

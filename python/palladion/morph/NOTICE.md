@@ -6,6 +6,8 @@ texts are beside this file: `MANIM-LICENSE.txt` (3Blue1Brown LLC) and
 
 | Here | Written from (Manim CE 0.20.1) | What changed |
 |---|---|---|
+| `family.py` | `manim/mobject/mobject.py` (`align_data`, `null_point_align`, `push_self_into_submobjects`, `align_submobjects`, `add_n_more_submobjects`), `manim/mobject/types/vectorized_mobject.py` (`get_point_mobject`) | Run on a tree read from the handles at the hand-over, never on the handles: it decides which leaf morphs into which and leaves the point alignment of each pair to the build. A repeat's distribution is V6's port (`palladion.tex.matching._distribute`) |
+| `morphing.py` | `manim/animation/transform.py` (`Transform`), `manim/utils/paths.py` (`path_along_arc`) | One morph node per aligned pair, under a group node where there are several; a faded copy is the leaf's node with the morph node's opacity taking its paint to 0 at that end; a point is a hidden node of one null curve under its owner's node, in its owner's paint |
 | `transform.py` (`ReplacementTransform`) | `manim/animation/transform.py`, `manim/utils/paths.py` (`path_along_arc`) | The source is not changed: a morph node takes its paint slot for the animation's length, its geometry and style baked by the build from the source at the start and the target at the end (Manim's alignment, the engine's) and interpolated by Manim's alpha, straight or along the arc; the target takes the slot at the end. An arc about IN is the arc about OUT reversed |
 
 The frames equal the pinned release's (golden `tests/parity/goldens/v5_transform_morph.json`,
