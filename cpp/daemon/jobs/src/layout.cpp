@@ -137,11 +137,13 @@
 //   the node and the frame, and nothing of the package's layout is written.
 // - Limits of the layout library, refused rather than baked wrong (marked LAYOUT-LIBRARY-LIMIT
 //   in the code, deleted when the library's fix is on trunk). A nested grid with no item in its
-//   flow that states column or row tracks: the library sizes a childless node as a leaf, which
-//   takes its width, height and padding but no tracks. And a flex container with a gap
-//   on its main axis (as sent, at a pose) and two or more items in the flow, whose items' grow or
-//   shrink factors sum to more than 0 and less than 1 (with wrap: any one such factor), since the
-//   library then takes the gap from the free space twice (taffy 0.16.1, resolve_flexible_lengths).
+//   flow that states tracks on an axis whose size it does not state (column tracks without a
+//   width, row tracks without a height): the library sizes a childless node as a leaf, which
+//   takes its width, height and padding but no tracks. And a flex container with a gap on its
+//   main axis (as sent, at a pose) and two or more items in the flow, one of which has a grow or
+//   shrink strictly between 0 and 1: the library takes the gap from the free space twice when a
+//   line's unfrozen factors sum below 1 (taffy 0.16.1, resolve_flexible_lengths), and which
+//   factors are unfrozen is known only in the solve.
 //
 // Coordinates: the request's em is one frame unit. A container's border box is centred on its
 // local origin; an item's box (`min`, `max`) and `origin` are in its container's local
@@ -365,25 +367,20 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       }
     }
   // LAYOUT-LIBRARY-LIMIT (deleted when the library's fix is on trunk). A limit of the pinned
-  // layout library (taffy 0.16.1, compute/flexbox.rs,
-  // resolve_flexible_lengths): where the unfrozen flex factors of a line sum to a positive value
-  // below 1, it takes the line's gaps from the free space a second time, so a flex container with
-  // a gap on its main axis and two or more items in the flow lays such a line out wrongly. Without
-  // wrap the line is the flow, and its factors' sums decide; with wrap the lines are not known
-  // before the solve, and any fractional factor could be a line's only flexible one. Refused (at
-  // the poses where the gap as sent is not zero, below), never baked wrong.
+  // layout library (taffy 0.16.1, compute/flexbox.rs, resolve_flexible_lengths): where the flex
+  // factors of a line's unfrozen items sum to a positive value below 1, it takes the line's gaps
+  // from the free space a second time. Items freeze during the solve, so which factors are left
+  // unfrozen is not known before it; but that sum needs a factor strictly between 0 and 1. So a
+  // flex container with two or more items in the flow, one of which has a grow or a shrink
+  // strictly between 0 and 1, is refused at a pose where its gap as sent is not zero (below). This
+  // is wider than the fault (two halves that never freeze are laid out rightly), for a guard that
+  // lives until the library's fix.
   std::vector<bool> fractional(count, false);
   for (const Container& c : containers) {
     if (c.grid || flow[c.node].size() < 2) continue;
     const auto below_one = [](double v) { return v > 0 && v < 1; };
-    double grow = 0, shrink = 0;
-    bool any = false;
-    for (const std::uint32_t i : flow[c.node]) {
-      grow += member[i].grow;
-      shrink += member[i].shrink;
-      any = any || below_one(member[i].grow) || below_one(member[i].shrink);
-    }
-    fractional[c.node] = c.wrap ? any : below_one(grow) || below_one(shrink);
+    for (const std::uint32_t i : flow[c.node])
+      if (below_one(member[i].grow) || below_one(member[i].shrink)) fractional[c.node] = true;
   }
   // The wrap warning is for a container nothing can give a main size: one that is not an item in
   // another container's flow and states none of its own.
@@ -583,31 +580,34 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
           const Container& self_c = containers[std::size_t(c)];
           // LAYOUT-LIBRARY-LIMIT (deleted when the library's fix is on trunk): the library's
           // dispatch (rust/palladion_typeset/src/boxtree.rs, child_layout) lays a childless node
-          // out as a leaf, so a nested grid with no item in its flow reserves no room for the
-          // tracks it states. A count of columns or rows, or areas alone, are auto tracks, which
-          // an empty grid sizes to zero either way; a root grid has no box of its own.
-          if (self_c.grid && parent != PLD_TS_NONE && flow[node].empty() &&
-              ((self_c.column_tracks && self_c.column_tracks->size()) ||
-               (self_c.row_tracks && self_c.row_tracks->size())) &&
-              faulted.emplace(node, "empty grid tracks").second) {
-            at_node(d, pkg, node,
-                    "it states column or row tracks and has no item in its flow at frame " +
-                        std::to_string(t.frame) +
-                        ", and the layout library lays a nested grid with no item out as if it had no tracks (a "
-                        "limit of the library): state the grid's width and height, or keep an item in its flow");
-            ok = false;
+          // out as a leaf, which takes its stated width, height and padding but no tracks, so a
+          // nested grid with no item in its flow reserves no room for the tracks of an axis whose
+          // size it does not state. Per axis: column tracks without a width, row tracks without a
+          // height. A count of columns or rows, or areas alone, are auto tracks, which an empty
+          // grid sizes to zero either way; a root grid has no box of its own.
+          if (self_c.grid && parent != PLD_TS_NONE && flow[node].empty()) {
+            const bool columns = self_c.column_tracks && self_c.column_tracks->size() && !self_c.width.present;
+            const bool rows = self_c.row_tracks && self_c.row_tracks->size() && !self_c.height.present;
+            if ((columns || rows) && faulted.emplace(node, "empty grid tracks").second) {
+              const std::string size = columns && rows ? "width and height" : columns ? "width" : "height";
+              at_node(d, pkg, node,
+                      std::string("it states ") + (columns && rows ? "column and row" : columns ? "column" : "row") +
+                          " tracks without its " + size + " and has no item in its flow at frame " +
+                          std::to_string(t.frame) +
+                          ", and the layout library lays a nested grid with no item out as if it had no tracks (a "
+                          "limit of the library): state the grid's " + size + ", or keep an item in its flow");
+              ok = false;
+            }
           }
           if (fractional[node] && std::strtod(layout::em(at(self_c.a) * k, k).c_str(), nullptr) != 0 &&
               faulted.emplace(node, "fractional factors").second) {
             at_node(d, pkg, node,
-                    std::string("its items' flex factors ") +
-                        (self_c.wrap ? "include one above 0 and below 1, which a line may hold as its only flexible "
-                                       "item,"
-                                     : "sum to more than 0 and less than 1") +
-                        " beside a gap at frame " + std::to_string(t.frame) +
-                        ", which the layout library lays out wrongly (a limit of the library: it takes the gap from "
-                        "the free space twice): give factors that sum to at least 1, or set the gap to 0 and space "
-                        "the items by padding or a nested container");
+                    "one of its items has a grow or shrink factor above 0 and below 1, beside a gap at frame " +
+                        std::to_string(t.frame) +
+                        ", which the layout library can lay out wrongly (a limit of the library: it takes the gap "
+                        "from the free space twice when a line's unfrozen factors sum below 1): with a gap, write "
+                        "whole factors (0, or 1 and above), or set the gap to 0 and space the items by padding or a "
+                        "nested container");
             ok = false;
           }
           for (const std::uint32_t i : flow[node]) {
