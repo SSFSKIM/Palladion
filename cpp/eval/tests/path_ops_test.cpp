@@ -135,6 +135,68 @@ TEST(PathOps, ATrimCutsThePatternLaidOnTheWholePath) {
   for (std::size_t k = 0; k < want.size(); ++k) EXPECT_NEAR(p.points[k], want[k], 1e-12) << k;
 }
 
+TEST(PathOps, AnArcLengthTrimCutsManimDashesLaidByArcLengthOnTheWholePath) {
+  // An L of arc length 7, (0, 0) to (3, 0) to (3, 4), its curves of unequal length, under three
+  // of Manim's dashes at ratio 0.5 placed by arc length (equal_lengths): dash 1/6 and void 1/4 of
+  // the path, so dashes over [0, 1/6], [5/12, 7/12] and [5/6, 1], the second across the corner.
+  // A trim in arc length ending a hair past the second dash's end, in its void, shows the first two
+  // dashes whole, bit for bit as the untrimmed path draws them, and nothing of the third; the same
+  // trim by proportion of curves (7/12 of two curves: (3, 2/3)) cuts the second dash. V5's dashed
+  // Create relies on this.
+  const auto l = path_data({V::MoveTo, V::LineTo, V::LineTo}, {0, 0, 3, 0, 3, 4});
+  auto drawn = [&](S::TrimMode mode, double end) {
+    Package s;
+    S::DashT dash;
+    dash.count = 3;
+    dash.ratio = 0.5;
+    const auto i = dashed_path(s, l, std::move(dash), mode);
+    if (end < 1) s.base(i, P::TrimEnd, constant({end}));
+    auto b = build(s);
+    EXPECT_TRUE(b);
+    auto e = b ? evaluator(*b) : std::nullopt;
+    EXPECT_TRUE(e);
+    if (!e) return EvaluatedPath{};
+    const EvaluatedScene scene = e->evaluate(0);
+    return geometry(scene, i);
+  };
+  const EvaluatedPath whole = drawn(S::TrimMode::ArcLength, 1);
+  ASSERT_EQ(std::count(whole.verbs.begin(), whole.verbs.end(), std::uint8_t(V::MoveTo)), 3);
+  const double past = 7.0 / 12 + 1e-9;
+  const EvaluatedPath cut = drawn(S::TrimMode::ArcLength, past);
+  // The points before verb `k`, and where each subpath starts.
+  auto points_before = [](const EvaluatedPath& p, std::size_t k) {
+    std::size_t n = 0;
+    for (std::size_t j = 0; j < k; ++j)
+      n += p.verbs[j] == std::uint8_t(V::Close)     ? 0
+           : p.verbs[j] == std::uint8_t(V::CubicTo) ? 6
+           : p.verbs[j] == std::uint8_t(V::QuadTo)  ? 4
+                                                    : 2;
+    return n;
+  };
+  auto starts = [](const EvaluatedPath& p) {
+    std::vector<std::size_t> out;
+    for (std::size_t j = 0; j < p.verbs.size(); ++j)
+      if (p.verbs[j] == std::uint8_t(V::MoveTo)) out.push_back(j);
+    return out;
+  };
+  // The first two of the untrimmed path's subpaths, unchanged.
+  const std::size_t third = starts(whole).at(2);
+  EXPECT_EQ(cut.verbs, std::vector<std::uint8_t>(whole.verbs.begin(), whole.verbs.begin() + std::ptrdiff_t(third)));
+  EXPECT_EQ(cut.points, std::vector<double>(whole.points.begin(),
+                                            whole.points.begin() + std::ptrdiff_t(points_before(whole, third))));
+  // Where the second dash lies: from 35/12 along x, round the corner, up to 13/12.
+  ASSERT_EQ(starts(cut).size(), 2u);
+  const std::size_t at = points_before(cut, starts(cut)[1]);
+  EXPECT_NEAR(cut.points[at], 35.0 / 12, 1e-12);
+  EXPECT_NEAR(cut.points[at + 1], 0, 1e-12);
+  EXPECT_NEAR(last_point(cut)[0], 3, 1e-12);
+  EXPECT_NEAR(last_point(cut)[1], 13.0 / 12, 1e-12);
+  // By proportion of curves the same end falls inside the second dash, at (3, 2/3).
+  const EvaluatedPath by_curves = drawn(S::TrimMode::Proportion, past);
+  EXPECT_NEAR(last_point(by_curves)[0], 3, 1e-12);
+  EXPECT_NEAR(last_point(by_curves)[1], 2.0 / 3, 1e-6);
+}
+
 TEST(PathOps, AnOffsetOnAnUndashedPathLeavesItAResource) {
   Package s;
   const auto iv = s.frames(10);
