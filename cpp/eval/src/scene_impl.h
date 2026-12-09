@@ -156,13 +156,18 @@ struct NodePrep {
     std::map<int, Sampling> by_exponent;  // tolerance 2^exponent
   };
   std::shared_ptr<Samplings> samplings;
-  // One that varies by what it reads alone (no Time leaf of its own) keeps its latest
-  // sampling with the values it was sampled from: the values of `curve_reads` (the
-  // Read leaves its expressions reach, those that make it vary), every runtime input
-  // and the tolerance exponent. An instant whose values are the same bits takes it
-  // again; any other samples and replaces it. One slot: instants evaluated at once
-  // on several threads with different values may replace each other's (time only;
-  // each instant gets the sampling of its own values either way).
+  // One that varies by what it reads alone (no Time leaf of its own; time through a
+  // read arrives as the read's value) keeps its latest sampling with the values it
+  // was sampled from: the values of `curve_reads` (the Read leaves its expressions
+  // reach, those that make it vary), every runtime input and the tolerance exponent.
+  // Those are all sample_curve reads: the world transform reaches it only through
+  // the tolerance exponent (anything else of the world that sampling comes to read
+  // goes in the key, or the curve takes no slot). An instant whose values are the
+  // same bits takes it again; any other samples and replaces it. The slot holds the
+  // sampling only: what run_geometry does with it after (a clip to the view through
+  // the world transform, morph, warp, trim, dash, bounds) runs at every use. One
+  // slot: instants evaluated at once on several threads with different values may
+  // replace each other's (time only; each instant gets its own values' sampling).
   std::vector<std::uint32_t> curve_reads;
   struct LastSampling {
     std::mutex mutex;

@@ -108,6 +108,85 @@ TEST(CurveReuse, ALiveReadOfATrackerResamplesWhileItMovesAndReusesOnceHeld) {
   expect_reuse(reused, 16, 30, true, "held");
 }
 
+TEST(CurveReuse, APlotReadingAStillTrackerReusesAndOneUlpResamples) {
+  // The target case: a plot reading a tracker. The tracker's Value holds still while
+  // a tween of its Translation runs over [2, 8) and one of the plot's opacity over
+  // [4, 12): the read is time-tainted (it reads a tracked property), the plot reuses
+  // its sampling. At frame 10 the Value steps up by one ulp: the plot samples again
+  // at that instant, and reuses from the next.
+  Package s;
+  Spans span{s, {}};
+  const auto r = tracker(s);
+  const double v = 0.5, up = std::nextafter(0.5, 1.0);
+  s.base(r, P::Value, constant({v, 0}));
+  s.tween(r, P::Translation, span(2, 6), constant({0, 0, 0}), constant({1, 0, 0}));
+  s.tween(r, P::Value, span(10, 0), constant({v, 0}), constant({up, 0}));
+  span.finish(20);
+  const auto plot = revealed(s, 0, read(s, r, C::Property, 0, P::Value));
+  s.tween(plot, P::Opacity, span(4, 8), constant({1}), constant({0.5}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto reused = reuse_by_frame(*built, plot, 20);
+  expect_reuse(reused, 1, 10, true, "still, other tweens running");
+  expect_reuse(reused, 10, 11, false, "one ulp up");
+  expect_reuse(reused, 11, 20, true, "still again");
+}
+
+TEST(CurveReuse, ACurveWithATimeLeafTakesNoSlot) {
+  // A curve reading a still tracker and time, which adds nothing to its value (time
+  // x 0): its samples are the same bits at every frame, but a curve whose sampling
+  // reads seconds is sampled at every instant, never reused.
+  Package s;
+  Spans span{s, {}};
+  const auto r = tracker(s);
+  s.base(r, P::Value, constant({1, 0}));
+  span.finish(10);
+  const E t = s.b.param(0);
+  const E k = read(s, r, C::Property, 0, P::Value);
+  const auto plot = s.curve(0, t * k * 2.0, sin(t * k * 6.0) + s.b.time() * 0.0, 0, 1);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_reuse(reuse_by_frame(*built, plot, 10), 1, 10, false, "time leaf");
+}
+
+TEST(CurveReuse, WhatFollowsTheSamplingRunsAtEveryUse) {
+  // A curve far wider than the view (x over [-4096, 4096], beyond any box about it)
+  // under a parent that moves between frames, its read still: the tolerance exponent
+  // stays, so the sampling is reused, and the node's world bounds, and any cut to
+  // the view through its world transform, are the moved instant's: every frame
+  // equals a fresh evaluator's, path and bounds.
+  Package s;
+  Spans span{s, {}};
+  const auto r = tracker(s);
+  s.base(r, P::Value, constant({1, 0}));
+  const auto parent = s.group();
+  s.tween(parent, P::Translation, span(2, 6), constant({0, 0, 0}), constant({2048, 3, 0}));
+  span.finish(12);
+  const E t = s.b.param(0);
+  const E k = read(s, r, C::Property, 0, P::Value);
+  const auto plot = s.curve(parent, t * k * 4096.0, sin(t * 3.0) * k, -1, 1);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (std::int64_t f = 0; f < 12; ++f) {
+    const EvaluatedScene got = e->evaluate(e->grid().frame_start(f));
+    auto fresh = evaluator(*built);
+    const EvaluatedScene want = fresh->evaluate(fresh->grid().frame_start(f));
+    const EvaluatedNode &g = got.nodes[plot], &w = want.nodes[plot];
+    EXPECT_EQ(g.geometry.path->points, w.geometry.path->points) << f;
+    EXPECT_EQ(g.geometry.path->verbs, w.geometry.path->verbs) << f;
+    for (int j = 0; j < 3; ++j) {
+      EXPECT_EQ(g.bounds.min[j], w.bounds.min[j]) << f;
+      EXPECT_EQ(g.bounds.max[j], w.bounds.max[j]) << f;
+    }
+    EXPECT_EQ(snapshot_of(*e, f), snapshot_of(*fresh, f)) << f;
+  }
+  EXPECT_NE(e->evaluate(e->grid().frame_start(1)).nodes[plot].bounds.min[0],
+            e->evaluate(e->grid().frame_start(8)).nodes[plot].bounds.min[0])
+      << "the parent does move";
+}
+
 TEST(CurveReuse, ABoxReadResamplesWhileTheBoxChangesAndReusesOnceHeld) {
   // The curve's reach is the square's right edge (its points box's max x), which
   // a scale tween moves from 0.25 to 1 over frames [5, 15).
