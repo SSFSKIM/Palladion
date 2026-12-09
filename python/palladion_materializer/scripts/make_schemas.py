@@ -279,11 +279,57 @@ imp = schema(
     {},
 )
 
+tex = schema(
+    "urn:palladion:schema:palladion.lock/1:tex",
+    "Palladion lock tex entry (palladion.lock/1, tex/<64 hex of the key>.json)",
+    "The output of external TeX for one equation, keyed by the identity hash of its whole request; "
+    "the file name is the key's hex. Create-only: only a deliberate re-materialization replaces it. "
+    "Honoured when blob is in the store at size (LOCK_BLOB_MISSING, LOCK_BLOB_MISMATCH). Shape: C6-D7. "
+    + NOFLOAT + " The library also checks that key is the hash of request and that the file name is key.",
+    {"type": "object", "additionalProperties": False,
+     "required": ["kind", "key", "request", "blob", "size", "media_type", "toolchain", "by", "at"],
+     "properties": {
+         "kind": {"const": "tex"},
+         "key": {"$ref": "#/$defs/blob_id"},
+         "request": {"$ref": "#/$defs/tex_request"},
+         "blob": {"$ref": "#/$defs/blob_id"},
+         "size": {"type": "integer", "minimum": 0},
+         "media_type": {"type": "string", "minLength": 1},
+         "toolchain": {"type": "object", "additionalProperties": {"type": "string"},
+                       "description": "Which tool versions ran; recorded, compared by no reader, outside the key."},
+         "by": {"type": "string", "minLength": 1},
+         "at": {"$ref": "#/$defs/utc_time"},
+     }},
+    {
+        "tex_request": {
+            "type": "object", "additionalProperties": False,
+            "required": ["source", "preamble", "template", "arguments"],
+            "description": "Everything asked of the tools; key is sha256 of its canonical JSON.",
+            "properties": {
+                "source": {"type": "string", "minLength": 1,
+                           "description": "The body exactly as TeX is given it for this one equation."},
+                "preamble": {"type": "string"},
+                "template": {"type": "string", "description": "The TeX wrapper, environment included."},
+                "arguments": {
+                    "type": "object", "additionalProperties": False, "required": ["compiler", "dvisvgm"],
+                    "description": "Arguments in the order passed; no file name, path or anything of the host.",
+                    "properties": {
+                        "compiler": {"type": "array", "minItems": 1,
+                                     "prefixItems": [{"type": "string", "minLength": 1, "pattern": r"^[^/\\]+$",
+                                                      "description": "The program's name, never a path to it."}],
+                                     "items": {"type": "string"}},
+                        "dvisvgm": {"type": "array", "items": {"type": "string"}},
+                    }},
+            }},
+    },
+)
+
 FILES = {
     "palladion.requests-1.schema.json": requests,
     "palladion.lock-1.lock.schema.json": lock_header,
     "palladion.lock-1.asset.schema.json": asset,
     "palladion.lock-1.import.schema.json": imp,
+    "palladion.lock-1.tex.schema.json": tex,
 }
 
 

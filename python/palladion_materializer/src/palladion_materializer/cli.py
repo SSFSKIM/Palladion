@@ -131,6 +131,8 @@ def build_parser() -> argparse.ArgumentParser:
     ls = s.add_subparsers(dest="lock_cmd", required=True)
     c = ls.add_parser("verify")
     _scene_args(c)
+    c = ls.add_parser("push", help="push every blob the lock names (tex SVGs included) to the remote")
+    _scene_args(c)
     c = ls.add_parser("prune")
     _scene_args(c)
     c.add_argument("asset")
@@ -245,6 +247,10 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
             res = m.lock_verify(_lock_dir(args))
             _out(args, res, "\n".join(f"{r['section']}/{r['id']} {r['status']}" for r in res))
             return 0 if all(r["status"] == "ok" for r in res) else 1
+        if args.lock_cmd == "push":
+            ids = m.lock_push(_lock_dir(args))
+            _out(args, ids, "\n".join(ids))
+            return 0
         p = m.lock_prune(_lock_dir(args), args.asset)
         _out(args, {"removed": str(p)}, f"removed {p}")
         return 0
