@@ -27,13 +27,20 @@ def pytest_terminal_summary(terminalreporter) -> None:
     """The composed set's debts, in every run that loads this directory: a scene owed its
     script fails only on V10's own line (`test_composed.py`), so elsewhere this summary,
     and `parity-owed.txt` among a gate node's artifacts, is where a landing's debts are read."""
-    sys.path[:0] = [str(HERE), str(HERE / "scenes")]
-    import parity_owed
-
-    lines = parity_owed.report()
     terminalreporter.write_sep("-", "composed parity: scripts owed")
+    try:
+        sys.path[:0] = [str(HERE), str(HERE / "scenes")]
+        import parity_owed
+
+        lines = parity_owed.report()
+    except Exception as e:  # off V10's line the debt is reported, never failed (its test fails on the line)
+        lines = [f"parity owed: not checked ({type(e).__name__}: {e})"]
     for line in lines:
         terminalreporter.write_line(line)
     artifacts = os.environ.get("PALLADION_ARTIFACTS")
     if artifacts:
-        Path(artifacts, "parity-owed.txt").write_text("\n".join(lines) + "\n")
+        try:
+            Path(artifacts).mkdir(parents=True, exist_ok=True)
+            Path(artifacts, "parity-owed.txt").write_text("\n".join(lines) + "\n")
+        except OSError as e:
+            terminalreporter.write_line(f"parity owed: not written to {artifacts} ({e})")

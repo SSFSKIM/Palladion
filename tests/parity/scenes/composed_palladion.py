@@ -304,19 +304,19 @@ SCENES = {f.__name__: f for f in (
     FollowersOfMovingShapes, LaggedGroups, *RATE_SCENES.values())}
 
 # Every registered scene not in `SCENES`, with what its script waits for. A name is a
-# name of `from palladion import *`, or `Scene(<parameter>)`, and is checked: once every
-# name a scene waits for is there, its script is owed (`tests/parity/test_composed.py`
-# reports it). A milestone in angle brackets has no name to check yet, so the scene is
-# read again by hand at each rerun. Nothing is written around a missing name.
+# name of `from palladion import *`, written `Name(p, q)` where the script needs those
+# parameters of it too, and is checked: once every name a scene waits for is there, its
+# script is owed (`tests/parity/parity_owed.py` reports it). A milestone in angle brackets
+# has no name to check yet, so its scene is never reported owed: V10 reads those again by
+# hand at each rerun. Nothing is written around a missing name.
 WAITS = {
-    "FadeWithShiftAndScale": ("FadeIn", "FadeOut"),
+    "FadeWithShiftAndScale": ("FadeIn(shift, scale)", "FadeOut(shift, scale)"),
     "CreateShapes": ("Create",),
-    "IndicateShapes": ("Indicate",),
+    "IndicateShapes": ("Indicate(color, scale_factor)",),
     "GrowShapes": ("GrowFromCenter", "GrowFromEdge", "GrowArrow"),
-    "RotateAndMoveAlongPath": ("Rotate", "MoveAlongPath"),
+    "RotateAndMoveAlongPath": ("Rotate(angle, about_point)", "MoveAlongPath"),
     "ShortMemberInAPlay": ("Scene(frame_clock)",),
     "FractionalPlayAndWaits": ("Scene(frame_clock)", "<V5.M5: a time-step updater and its zero step>"),
-    "ElapsedTimeUpdaters": ("<V1: elapsed seconds>", "<V5.M5: a time-step updater>"),
-    "TimeStepAcrossPlays": ("Scene(frame_clock)", "<V1: elapsed seconds>",
-                            "<V5.M5: a time-step updater and its zero step>"),
+    "ElapsedTimeUpdaters": ("<V5.M5: a time-step updater>",),
+    "TimeStepAcrossPlays": ("Scene(frame_clock)", "<V5.M5: a time-step updater and its zero step>"),
 }

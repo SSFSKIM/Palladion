@@ -140,7 +140,10 @@ def test_a_visible_draw_of_an_unregistered_colour_is_refused():
 
 
 def test_a_scene_is_owed_once_every_name_it_waits_for_is_on_trunk(monkeypatch):
-    monkeypatch.setattr(composed_palladion, "WAITS", {"A": ("Circle", "Scene(fps)"), "B": ("Circle", "NoSuchName"),
-                                                      "C": ("Circle", "<a milestone>"), "D": ("Scene(no_such)",)})
-    assert parity_owed.owed() == {"A": ("Circle", "Scene(fps)")}
-    assert parity_owed.report()[0] == "parity owed: 1 of 4 unwritten composed scenes"
+    monkeypatch.setattr(composed_palladion, "WAITS", {
+        "A": ("Circle", "Scene(fps)", "Circle(radius, color)"), "B": ("Circle", "NoSuchName"),
+        "C": ("Circle", "<a milestone>"), "D": ("Scene(no_such)",), "E": ("Scene(fps, no_such)",),
+        "F": ("NoSuchName(radius)",),
+        "G": ("Circle(no_such)",)})  # Circle takes **kwargs: reported, to be read at V10's line
+    assert parity_owed.owed() == {"A": ("Circle", "Scene(fps)", "Circle(radius, color)"), "G": ("Circle(no_such)",)}
+    assert parity_owed.report()[0] == "parity owed: 2 of 7 unwritten composed scenes"

@@ -2,8 +2,9 @@
 scenes whose script waits only for names that are now on trunk.
 
 `composed_palladion.WAITS` gives each unwritten scene what it waits for. A name is a
-name of `from palladion import *`, or `Scene(<parameter>)`; a milestone in angle
-brackets has no name yet and keeps its scene unowed until it is replaced by one. Another
+name of `from palladion import *`, or `Name(p, q)` where those parameters are needed
+too; a milestone in angle brackets has no name yet and keeps its scene unowed until it
+is replaced by one (V10 reads those by hand at each rerun). Another
 lane's landing brings the names, so a debt is reported, not failed, except on V10's own
 line (`test_composed.py`)."""
 from __future__ import annotations
@@ -16,12 +17,20 @@ import composed_palladion
 
 
 def on_trunk(name: str) -> bool | None:
-    """Whether trunk has `name`; None for a milestone with no name to check."""
+    """Whether trunk has `name`, and every parameter it names; None for a milestone with
+    no name to check. A parameter counts as there where the signature takes `**kwargs`:
+    a debt reported too early is read at V10's line, one never reported is not."""
     if name.startswith("<"):
         return None
-    if name.startswith("Scene(") and name.endswith(")"):
-        return name[len("Scene("):-1] in inspect.signature(palladion.Scene).parameters
-    return hasattr(palladion, name)
+    base, _, params = name.partition("(")
+    if not hasattr(palladion, base):
+        return False
+    if not params:
+        return True
+    taken = inspect.signature(getattr(palladion, base)).parameters
+    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in taken.values()):
+        return True
+    return all(p.strip() in taken for p in params.rstrip(")").split(","))
 
 
 def owed() -> dict[str, tuple[str, ...]]:
