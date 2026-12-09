@@ -4,6 +4,7 @@
 #include <cmath>
 #include <charconv>
 #include <limits>
+#include <map>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -330,6 +331,41 @@ bool check_stroke_styles(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     locate(x, pkg, ctx);
     ok = false;
   });
+  return ok;
+}
+
+/// TrimStart and TrimEnd are a path's visible range (C3 AD8): a Path2D's or a Glyph's outline.
+/// Set or animated (a track holding a clip) on any other kind they would do nothing: refused, a
+/// typeset node pointed at its glyphs. One diagnostic per node.
+bool check_trim_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  const schema::Composition* comp = pkg.composition();
+  const auto* nodes = comp ? comp->nodes() : nullptr;
+  if (nodes == nullptr) return true;
+  auto trim = [](schema::PropertyId id) { return id == schema::PropertyId::TrimStart || id == schema::PropertyId::TrimEnd; };
+  std::map<std::uint32_t, schema::PropertyId> stated;  // node -> the first trim property it states
+  for (std::uint32_t i = 0; i < nodes->size(); ++i)
+    if (const auto* props = nodes->Get(i)->properties())
+      for (const schema::Property* p : *props)
+        if (trim(p->id())) stated.try_emplace(i, p->id());
+  if (const auto* tracks = comp->tracks())
+    for (const schema::Track* tr : *tracks)
+      if (trim(tr->property()) && tr->clips() && tr->clips()->size() && tr->node() < nodes->size())
+        stated.try_emplace(tr->node(), tr->property());
+  bool ok = true;
+  for (const auto& [i, id] : stated) {
+    const schema::NodeKind kind = nodes->Get(i)->kind_type();
+    if (kind == schema::NodeKind::Path2D || kind == schema::NodeKind::Glyph) continue;
+    const std::string what = "node " + std::to_string(i) + " (" + std::string(schema::EnumNameNodeKind(kind)) +
+                             "): " + std::string(property_info(id)->name) + " is a path's visible range, a Path2D's or a Glyph's";
+    const bool typeset = kind == schema::NodeKind::Text || kind == schema::NodeKind::Equation;
+    ir::Diagnostic& x = d.add(ir::code("PACKAGE_INVALID"),
+                              what + (typeset ? "; trim the glyphs (its Glyph nodes)" : "; this node has no path") +
+                                  " (C3 AD8)");
+    Context ctx;
+    ctx.node = i;
+    locate(x, pkg, ctx);
+    ok = false;
+  }
   return ok;
 }
 
@@ -689,8 +725,9 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
                           std::vector<NodeFacts>* through_out) {
   const schema::Composition* comp = pkg.composition();
   if (comp == nullptr) return true;
-  // V2's checks (validate.h).
+  // V2's checks, and the node kinds a trim may sit on (validate.h).
   bool members = check_stroke_styles(pkg, diagnostics);
+  members = check_trim_kinds(pkg, diagnostics) && members;
   members = check_path_ops(pkg, diagnostics) && members;
   members = check_morphs(pkg, diagnostics) && members;
   members = check_glyph_nodes(pkg, diagnostics) && members;

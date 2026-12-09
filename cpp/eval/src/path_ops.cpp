@@ -68,15 +68,24 @@ struct PathOpsPrep::Cache {
 };
 
 bool prepare_path_ops(const S::Path2D& path, const S::Node& node, bool tracked, PathOpsPrep& out,
-                      const std::string& node_name, std::int32_t, ir::Diagnostics& diagnostics) {
+                      const std::string& node_name, std::int32_t node_index, ir::Diagnostics& diagnostics) {
   out = {};
-  out.mode = path.trim_mode() == S::TrimMode::ArcLength ? curve::TrimMode::ArcLength : curve::TrimMode::Proportion;
+  if (auto why = path_ops_problem(path); !why.empty()) return invalid(diagnostics, node_name + ": " + why, node.id());
+  PathOpsSpec spec;
+  spec.mode = path.trim_mode() == S::TrimMode::ArcLength ? curve::TrimMode::ArcLength : curve::TrimMode::Proportion;
+  spec.dash = path.dash();
+  return prepare_path_ops(spec, node, tracked, out, node_name, node_index, diagnostics);
+}
+
+bool prepare_path_ops(const PathOpsSpec& spec, const S::Node& node, bool tracked, PathOpsPrep& out,
+                      const std::string&, std::int32_t, ir::Diagnostics&) {
+  out = {};
+  out.mode = spec.mode;
   bool trim_set = false;
   if (const auto* props = node.properties())
     for (const S::Property* p : *props)
       if (p->id() == S::PropertyId::TrimStart || p->id() == S::PropertyId::TrimEnd) trim_set = true;
-  if (auto why = path_ops_problem(path); !why.empty()) return invalid(diagnostics, node_name + ": " + why, node.id());
-  if (const S::Dash* dash = path.dash()) {
+  if (const S::Dash* dash = spec.dash) {
     out.dash = true;
     if (dash->pattern() && dash->pattern()->size()) {
       out.manim = false;
@@ -141,9 +150,16 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
 
 }  // namespace
 
+bool draws_as_source(const PathOpsPrep& ops, const EvaluatedNode& node) {
+  if (!ops.any) return true;
+  // Comparisons with NaN are false: a NaN end is never the whole range.
+  return !ops.dash && node[S::PropertyId::TrimStart][0] <= 0 && node[S::PropertyId::TrimEnd][0] >= 1;
+}
+
 std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep& ops,
                                                     const std::shared_ptr<const EvaluatedPath>& shared,
                                                     const EvaluatedNode& node) {
+  if (draws_as_source(ops, node)) return shared;  // curve::trim's whole range is the path itself
   const EvaluatedPath& source = *shared;
   const double a = node[S::PropertyId::TrimStart][0], b = node[S::PropertyId::TrimEnd][0];
   const double offset = ops.dash ? node[S::PropertyId::DashOffset][0] : 0.0;

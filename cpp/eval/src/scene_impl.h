@@ -192,6 +192,12 @@ struct NodePrep {
   // C3 V2's path operations (path_ops.h), morph (morph_bake.h) and glyph item
   // (glyph_nodes.h); `glyph` is set for a Glyph node.
   PathOpsPrep ops;
+  /// With `ops` on a path resource (a Path2D's, a Glyph's outline): its points, which the
+  /// operations cut. At an instant where they are the identity (draws_as_source) the node's
+  /// geometry stays the resource, by its hash; elsewhere it is the cut path, inline. A frame
+  /// draws the resource by hash only when every shutter step does (frame_snapshot.cpp,
+  /// Impl::ops_on_resources).
+  std::shared_ptr<const EvaluatedPath> ops_source;
   bool morph = false;
   MorphPrep morph_prep;
   bool glyph = false;
@@ -221,6 +227,8 @@ struct SceneEvaluator::Impl {
   std::vector<double> inputs;
   Graph graph;
   std::vector<NodePrep> nodes;
+  /// The nodes with an `ops_source` that can switch between the resource and its cut, ascending.
+  std::vector<std::uint32_t> ops_on_resources;
   std::vector<std::uint32_t> roots;
   std::vector<TrackEval> tracks;
   std::int32_t camera = -1;  // the first Camera node
@@ -403,6 +411,9 @@ void read(const ValueSource& v, std::int64_t t, std::span<const double> inputs, 
 /// compared by canonical encoding, as before it. The same bytes and diagnostics
 /// either way; for tests (static_path_test.cpp), which compare the two.
 void set_static_path(bool on);
+
+/// The evaluator's prepared state, for tests (scene.cpp).
+const SceneEvaluator::Impl& impl_of(const SceneEvaluator& e);
 
 /// The 2D affine [a b c d e f] of a world matrix's x and y (z dropped).
 std::array<double, 6> affine2(const Mat4& m);
