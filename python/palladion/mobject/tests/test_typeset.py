@@ -270,6 +270,31 @@ def test_a_gradient_across_glyphs_is_refused_before_any_paint_changes(boxes) -> 
     assert t.get_color().hex == "#FC6255"
 
 
+def test_a_gradient_through_a_group_reaches_an_equations_glyphs() -> None:
+    """Manim: VGroup(Square(), MathTex("abc")).set_color_by_gradient(RED, BLUE) grades the
+    square and the three glyphs, RED first and BLUE last. An equation whose glyphs are its
+    members declares them when the walk asks, as it does for the gradient on it alone."""
+    from palladion.tex.tests.conftest import FakeStructures
+    from palladion.theme import BLUE, RED, Color
+
+    with using_measure_provider(FakeStructures()):
+        square = VMobject().set_points_as_corners([LEFT, UP, RIGHT, DOWN, LEFT])
+        eq = MathTex("abc")
+        group = VGroup(square, eq)
+        group.set_color_by_gradient(RED, BLUE)
+        glyphs = eq.declare_glyphs()
+        assert len(glyphs) == 3 and group.family_members_with_points() == [square, *glyphs]
+        alone = MathTex("abc").set_color_by_gradient(RED, BLUE).declare_glyphs()
+        assert square.get_color() == Color(RED) and glyphs[-1].get_fill_color() == Color(BLUE)
+        # Four stops through the group, three on the equation alone: its first glyph is graded on.
+        assert alone[0].get_fill_color() == Color(RED) and glyphs[0].get_fill_color() != Color(RED)
+        # Every equation the walk meets declares, not only the first.
+        a, b = MathTex("ab"), MathTex("cd")
+        VGroup(a, b).set_color_by_gradient(RED, BLUE)
+        assert a.declare_glyphs()[0].get_fill_color() == Color(RED)
+        assert b.declare_glyphs()[-1].get_fill_color() == Color(BLUE)
+
+
 @pytest.mark.parametrize("assign", ["translation", "scale", "angle"])
 def test_a_size_read_does_not_move_a_layout_item_after_a_direct_node_edit(assign) -> None:
     # The centring a read gave is the vector the translation holds: an assignment to the
